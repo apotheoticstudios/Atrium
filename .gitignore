@@ -1,0 +1,10 @@
+docs/team/review-status.log
+/docs/team/accounts.local.json
+/node_modules/
+/dist/
+/target/
+/.local/
+/.team/
+.DS_Store
+*.tsbuildinfo
+/src-tauri/gen/

@@ -1,0 +1,5 @@
+Read DEVELOPMENT.md and docs/team/contract.md. Follow only your assigned role in docs/team. During stage 0 return written feedback only. For Phase 1 return source files as specified in the assignment. Do not install packages, contact services or access game data. Flag contract changes for Codex. Treat repository examples as references. Never claim a test passed without running it.
+
+## Effort for both accounts
+
+Use Opus 5.6. Put a single Task types line at the top of each assignment. Use comma-separated tags. Coding, debugging, refactoring, writing tests, migrations and recovery work always require xhigh. Use high for review, planning or design, medium for research or documentation, and low for status or summary. Mixed tasks use the highest required level. Untagged or unknown work defaults to xhigh. Use assignmentOptions from docs/team/effort.mjs with canWrite set to true for any code-writing session. If a lower-effort task expands into coding, hand off to a fresh xhigh session before producing code.
