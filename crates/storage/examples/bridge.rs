@@ -1,5 +1,5 @@
 // Test-only JSON transport. Reopen the database for every UI action.
-use atrium_storage::{Action, Metadata, Store};
+use atrium_storage::{Action, Inspect, Metadata, Store};
 use serde::Deserialize;
 use serde_json::json;
 use std::{fs::File, io::Write, path::PathBuf};
@@ -9,9 +9,21 @@ use zip::{write::SimpleFileOptions, ZipWriter};
 #[serde(untagged)]
 enum Request {
     Action(Action),
-    Import { fixture: u32, details: Metadata },
-    Files { inspect: String },
-    Remove { remove: String },
+    Preview {
+        preview: Inspect,
+        #[serde(default)]
+        compare: bool,
+    },
+    Import {
+        fixture: u32,
+        details: Metadata,
+    },
+    Files {
+        inspect: String,
+    },
+    Remove {
+        remove: String,
+    },
 }
 
 fn main() {
@@ -29,6 +41,13 @@ fn main() {
     .unwrap();
     let result = match request {
         Request::Action(action) => json!(store.execute(action)),
+        Request::Preview { preview, compare } => {
+            let folder = dir.join("test-data");
+            if compare {
+                std::fs::create_dir_all(&folder).unwrap();
+            }
+            json!(store.inspect(preview, compare.then_some(folder.as_path())))
+        }
         Request::Files { inspect } => json!(store.list_files(&inspect)),
         Request::Remove { remove } => json!(store.remove_version(&remove)),
         Request::Import { fixture, details } => {

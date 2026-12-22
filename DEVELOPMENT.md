@@ -1,6 +1,6 @@
 # Atrium development plan
 
-Target Windows and Skyrim Special Edition first. Build on macOS against synthetic files. Verify deployment, tools and launching on Windows before calling them supported. Proposed stack: Tauri 2, Rust, SQLite, React and TypeScript. No hosted Atrium service or mandatory Atrium account.
+Target Windows and Skyrim Special Edition first. Build on macOS against synthetic files. Verify deployment, tools and launching on Windows before calling them supported. The app uses Tauri 2, Rust, SQLite, React and TypeScript. No hosted Atrium service or mandatory Atrium account.
 
 ## First demonstration
 
@@ -43,7 +43,7 @@ Record the commit, relevant files, behaviour, tradeoff and licence for each inve
 
 ## Integration routine
 
-Codex owns shared schemas, dependencies, app entry points, CI and integration. Claude 1 owns crates/storage and crates/deploy. Claude 2 owns ui/features and ui/tests. Use separate working directories for concurrent implementation once Git is available. Until then run design reviews only. Each contributor returns changed paths, tests run, failures and open decisions. Codex checks both changes together, runs the stage exit test and records the result before advancing. No pushes or publication during planning.
+Codex owns shared schemas, dependencies, app entry points, CI and integration. Claude 1 owns crates/storage and crates/deploy. Claude 2 owns ui/features and ui/tests. Each Claude worker uses a separate local Git clone and runs its own checks. Codex integrates the reviewed files in the main checkout. Each contributor returns changed paths, tests run, failures and open decisions. Codex checks both changes together, runs the stage exit test and records the result before advancing. No pushes or publication during planning.
 
 After each completed phase, Codex reviews the diff, commits the phase changes and pushes to `origin/main`. Verify the commit on GitHub and report the checks. Keep credentials, local proposals, build output and unrelated edits out of the commit. If the remote branch has advanced, reconcile the changes before pushing. Never force-push.
 
@@ -81,4 +81,19 @@ Claude 1 supplied Windows path validation and its tests. Claude 2 supplied the m
 
 ### Exit checks
 
-The macOS checks cover duplicate ZIPs, shared files, independent pins across restarts, removal protection, cancellation during publication and verification, and rejection of unsafe paths, links, corrupt entries and excessive expansion. The packaged app imported two synthetic archives through the native picker, displayed both manifests and removed each unused version. Automated UI tests deliver drop events through the desktop adapter. Windows verification remains pending.
+The macOS checks cover duplicate ZIPs, shared files, independent pins across restarts, removal protection, cancellation during publication and verification, and rejection of unsafe paths, links, corrupt entries and excessive expansion. The packaged app imported two synthetic archives through the native picker, displayed both manifests and removed each unused version. Automated UI tests deliver drop events through the desktop adapter. The Phase 2 Windows and macOS GitHub checks passed on commit 8f74b14.
+
+
+## Phase 3 conflict preview
+
+The profile editor keeps manual order, priority rules and individual file choices together in a draft. Database migration 3 adds profile rules and file winners. Saving checks the original revision, references and graph, then commits all changes together. Clones get independent copies of the rules and choices.
+
+[Vortex sorting](https://github.com/Nexus-Mods/Vortex/blob/50655f6e3d8233a090ede6ba645646baf055f96d/src/renderer/src/extensions/mod_management/util/sort.ts#L79-L124), GPL v3, translates before and after rules into graph edges, sorts them and reports cycles. Atrium implements a stable topological sort that uses manual row order for ties. Disabled rows keep their positions. A cycle returns a closed path for the UI and blocks saving. Rules attach to mod families. A file choice pins a specific version and overrides priority.
+
+The preview resolves enabled manifests relative to Data and groups equivalent paths. Only the native picker supplies a comparison folder. The backend hashes winning files and existing target files on a worker thread and reports blockers. The comparison is a read-only snapshot. Phase 4 must recheck the target identity, profile revision, source objects and destination paths before any write. Deployment, restore and purge remain pending.
+
+### Division of work and checks
+
+Claude 1 built the file index, winner selection, directory checks, hashing and storage tests. Claude 2 built the searchable conflict explorer, comparison results, keyboard navigation and component tests. Codex built the priority graph, database migration, draft handling, priority editor, desktop commands and cross-layer tests. Both workers used Opus 5.6 at xhigh with the standard tools, file edits and shell access in private project copies. Their logs, account mapping and working directories stay out of Git.
+
+The isolated Mac app imported Oak and Snow, displayed one texture conflict, changed winners by order and explicit choice, then predicted one addition and one replacement. The test folder retained BASE and its unrelated notes file. Tests also cover old databases, stale saves, clone isolation, long rule chains, file aliases and blocked links.

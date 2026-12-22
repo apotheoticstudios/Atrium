@@ -1,7 +1,12 @@
 //! One offline catalogue per game. Only tests opt into the Phase 1 fixtures.
+mod analysis;
+pub mod preview;
+pub use analysis::{Draft, Inspect, Report};
 mod bookmarks;
 mod library;
 mod path_key;
+mod priority;
+pub use priority::{Policy, Rule};
 mod unpack;
 pub use bookmarks::Bookmark;
 pub use library::{Archive, ImportResult, LibraryFile, Metadata, Progress};
@@ -10,7 +15,7 @@ mod rows;
 use rows::{read_rows, replace_rows};
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use std::{collections::HashSet, path::Path, time::Duration};
+use std::{path::Path, time::Duration};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -37,6 +42,7 @@ pub struct Profile {
     pub name: String,
     pub revision: i64,
     pub rows: Vec<Row>,
+    pub policy: Policy,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -82,6 +88,7 @@ pub enum Action {
     Save {
         target: Target,
         rows: Vec<Row>,
+        policy: Option<Policy>,
     },
     Compact {
         value: bool,
@@ -129,7 +136,8 @@ impl Store {
         db.busy_timeout(Duration::from_secs(3))?;
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;")?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        match tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
+        let schema = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?;
+        match schema {
             0 => {
                 tx.execute_batch(include_str!("schema.sql"))?;
                 if sample {
@@ -140,13 +148,16 @@ impl Store {
                 tx.execute_batch(include_str!("library.sql"))?;
             }
             1 => tx.execute_batch(include_str!("library.sql"))?,
-            2 => (),
+            2 | 3 => (),
             _ => {
                 return Err(Failure::new(
                     "NEWER_DATABASE",
                     "Open this workspace with a newer version of Atrium.",
                 ))
             }
+        }
+        if schema < 3 {
+            tx.execute_batch(include_str!("priority.sql"))?;
         }
         tx.commit()?;
         Ok(Self(db, path.with_extension("library")))
@@ -204,6 +215,7 @@ fn snapshot(db: &Connection) -> Result<Workspace> {
             let id: String = r.get(0)?;
             Ok(Profile {
                 rows: read_rows(db, &id)?,
+                policy: priority::read(db, &id)?,
                 id,
                 name: r.get(1)?,
                 revision: r.get(2)?,
@@ -282,6 +294,7 @@ fn mutate(tx: &Transaction<'_>, action: Action) -> Result<()> {
             if let Some(source) = source {
                 check(tx, &source)?;
                 replace_rows(tx, &id, &read_rows(tx, &source.id)?)?;
+                priority::replace(tx, &id, &priority::read(tx, &source.id)?)?;
             }
             select(tx, &id)?;
         }
@@ -298,27 +311,28 @@ fn mutate(tx: &Transaction<'_>, action: Action) -> Result<()> {
             tx.execute("DELETE FROM profiles WHERE id=?1", [&target.id])?;
             tx.execute("UPDATE settings SET selected_id=(SELECT id FROM profiles ORDER BY rowid LIMIT 1) WHERE selected_id IS NULL",[])?;
         }
-        Action::Save { target, rows } => {
+        Action::Save {
+            target,
+            rows,
+            policy,
+        } => {
             check(tx, &target)?;
-            let mut families = HashSet::new();
-            let mut lookup = tx.prepare("SELECT mod_id FROM variants WHERE id=?1")?;
-            for row in &rows {
-                use rusqlite::OptionalExtension;
-                let family = lookup
-                    .query_row([&row.variant_id], |r| r.get::<_, String>(0))
-                    .optional()?
-                    .ok_or(Failure::new(
-                        "UNKNOWN_VARIANT",
-                        "That version is unavailable. Reload the library.",
-                    ))?;
-                if !families.insert(family) {
-                    return Err(Failure::new(
-                        "DUPLICATE_MOD",
-                        "Choose one version of each mod.",
-                    ));
-                }
+            let policy = match policy {
+                Some(value) => value,
+                None => priority::read(tx, &target.id)?,
+            };
+            if !priority::resolve(tx, &rows, &policy.rules)?
+                .cycle
+                .is_empty()
+            {
+                return Err(Failure::new(
+                    "RULE_CYCLE",
+                    "Priority rules form a loop. Open Conflicts to review the cycle before saving.",
+                ));
             }
+            priority::validate_overrides(tx, &rows, &policy)?;
             replace_rows(tx, &target.id, &rows)?;
+            priority::replace(tx, &target.id, &policy)?;
             tx.execute(
                 "UPDATE profiles SET revision=revision+1 WHERE id=?1",
                 [&target.id],

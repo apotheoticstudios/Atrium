@@ -1,6 +1,7 @@
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import type { Dispatch, LibraryApi } from './types'
+import type { PreviewApi } from './preview'
 import './style.css'
 
 // Use the bridge bundled by the desktop runtime. No remote page or shell APIs.
@@ -27,6 +28,12 @@ const dispatch: Dispatch = async (action) => {
   if (!desktop) throw new Error('Open Atrium in the desktop app to access your local profiles.')
   return desktop.core.invoke('workspace', { action })
 }
+const preview: PreviewApi | undefined = desktop
+  ? {
+      inspect: (request) => desktop.core.invoke('inspect_profile', { request }),
+      compare: (target) => desktop.core.invoke('compare_folder', { target }),
+    }
+  : undefined
 const library: LibraryApi | undefined = desktop
   ? {
       choose: () => desktop.core.invoke('choose_zips'),
@@ -55,5 +62,5 @@ if (desktop) {
   })
 }
 createRoot(document.getElementById('root')!).render(
-  <App dispatch={dispatch} library={library} onCloseGuard={onCloseGuard} />,
+  <App dispatch={dispatch} preview={preview} library={library} onCloseGuard={onCloseGuard} />,
 )

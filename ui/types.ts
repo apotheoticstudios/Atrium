@@ -1,5 +1,7 @@
 export type Row = { variantId: string; enabled: boolean }
-export type Profile = { id: string; name: string; revision: number; rows: Row[] }
+export type Rule = { before: string; after: string }
+export type Policy = { rules: Rule[]; overrides: Record<string, string> }
+export type Profile = { id: string; name: string; revision: number; rows: Row[]; policy: Policy }
 export type Variant = {
   id: string
   modId: string
@@ -31,7 +33,7 @@ export type Action =
   | { type: 'create'; name: string; source?: Target }
   | { type: 'rename'; target: Target; name: string }
   | { type: 'delete'; target: Target }
-  | { type: 'save'; target: Target; rows: Row[] }
+  | { type: 'save'; target: Target; rows: Row[]; policy?: Policy }
   | { type: 'compact'; value: boolean }
 export type Dispatch = (action: Action) => Promise<Workspace>
 

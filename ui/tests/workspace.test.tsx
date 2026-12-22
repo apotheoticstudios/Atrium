@@ -6,6 +6,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { beforeEach, afterEach, expect, test } from 'vitest'
 import { App } from '../App'
+import type { PreviewApi } from '../preview'
 import { inferMetadata, bytes } from '../features/format'
 import type { Dispatch, LibraryApi, DropResult } from '../types'
 import { move, pin, sameRows } from '../features/order'
@@ -36,7 +37,7 @@ function bridge(action: unknown) {
   if (result.Err) throw result.Err
   return result.Ok
 }
-async function mount(library?: LibraryApi) {
+async function mount(library?: LibraryApi, preview?: PreviewApi) {
   document.body.innerHTML = '<div id="root"></div>'
   root = createRoot(document.getElementById('root')!)
   await act(async () =>
@@ -44,6 +45,7 @@ async function mount(library?: LibraryApi) {
       <App
         dispatch={dispatch}
         library={library}
+        preview={preview}
         onCloseGuard={(fn) => {
           guard = fn
           return () => {
@@ -332,4 +334,68 @@ test('filename metadata, binary sizes and year suffixes', () => {
   expect(inferMetadata('Oak-1.2.zip')).toEqual({ name: 'Oak', version: '1.2' })
   expect(inferMetadata('Pack 2025.zip').name).toBe('Pack 2025')
   expect(bytes(2048)).toBe('2.0 KiB')
+})
+
+test('inspect a real conflict, persist a choice, fix a cycle and compare a saved profile', async () => {
+  await act(async () => root.unmount())
+  live = true
+  const oak = await api.importZip(1, { name: 'Oak', version: '1.0', category: '', author: '' })
+  const snow = await api.importZip(2, { name: 'Snow', version: '1.0', category: '', author: '' })
+  const rows = [oak, snow].map((r) => ({ variantId: r.variantId, enabled: true }))
+  const target = { id: 'default', revision: 1 }
+  await dispatch({ type: 'save', target, rows })
+  const preview: PreviewApi = {
+    inspect: async (req) => bridge({ preview: req }),
+    compare: async (target) => bridge({ preview: { target }, compare: true }),
+  }
+  const reopen = async () => {
+    await act(async () => root.unmount())
+    await mount(api, preview)
+    await click('Conflicts')
+  }
+  await mount(api, preview)
+  await click('Review conflicts')
+  expect(query('.cx-why').textContent).toContain('Snow 1.0 wins')
+  await click('Use this file from Oak 1.0')
+  expect(query('.cx-why').textContent).toContain('Oak 1.0 wins')
+  expect(query<HTMLButtonElement>('.intro .primary').disabled).toBe(true)
+  await click('Save changes')
+  await reopen()
+  expect(query('.cx-why').textContent).toContain('Oak 1.0 wins')
+  await click('Use mod order')
+  await click('Priority rules (0)')
+  expect(labelled('Conflicts for Snow').textContent).toContain('1 won')
+  expect(labelled('Conflicts for Oak').textContent).toContain('1 lost')
+  const library = await dispatch({ type: 'load' })
+  const oakMod = library.variants.find((v) => v.id === oak.variantId)!
+  const snowMod = library.variants.find((v) => v.id === snow.variantId)!
+  await input(labelled('Earlier mod'), snowMod.modId)
+  await click('Add rule')
+  expect(labelled('Conflicts for Oak').textContent).toContain('1 won')
+  expect(query('.cx-why').textContent).toContain('Manual order alone would select Snow 1.0')
+  expect(query('.cx-why').textContent).toContain('Oak 1.0 wins')
+  await input(labelled('Earlier mod'), oakMod.modId)
+  await click('Add rule')
+  expect(query('.priority-warning').textContent).toContain('Oak → Snow → Oak')
+  expect(document.querySelector('.cx')).toBeNull()
+  await click('Save changes')
+  expect(query('.alert').textContent).toContain('loop')
+  expect((await dispatch({ type: 'load' })).profiles[0].revision).toBe(3)
+  await click('Remove rule Oak before Snow')
+  await click('Save changes')
+  await reopen()
+  await click('Compare folder')
+  expect(query('.comparison-path').textContent).toContain('test-data')
+  expect(query('.cx-result').textContent).toContain('Add')
+  await click('Close comparison')
+  expect(query('.cx-why').textContent).toContain('Oak 1.0 wins')
+  await click('Mod list')
+  await act(async () => labelled('Enable Oak').click())
+  await click('Conflicts')
+  expect(query('.cx-why').textContent).toContain('Snow 1.0 wins')
+  await click('Discard')
+  await click('Mod list')
+  await click('Remove Oak')
+  await click('Save changes')
+  expect((await dispatch({ type: 'load' })).profiles[0].policy.rules).toEqual([])
 })

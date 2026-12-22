@@ -13,7 +13,9 @@ export default defineConfig({
         '**/.git/**',
         '**/docs/team/accounts.local.json',
         '**/.local/**',
-        '**/.team/**',
+        // Vitest may run inside a private worker checkout under .team.
+        // The development server must never serve these directories.
+        ...(process.env.VITEST ? [] : ['**/.team/**']),
       ],
     },
   },

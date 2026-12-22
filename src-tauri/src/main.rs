@@ -1,7 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use atrium_storage::{
-    Action, Failure, ImportResult, LibraryFile, Metadata, Progress, Store, Workspace,
+    Action, Failure, ImportResult, Inspect, LibraryFile, Metadata, Progress, Report, Store,
+    Workspace,
 };
 use serde::Serialize;
 use std::{
@@ -28,6 +29,41 @@ fn db(app: &AppHandle) -> Result<MutexGuard<'_, Store>, Failure> {
 #[tauri::command]
 fn workspace(app: AppHandle, action: Action) -> Result<Workspace, Failure> {
     db(&app)?.execute(action)
+}
+
+#[tauri::command]
+async fn inspect_profile(app: AppHandle, request: Inspect) -> Result<Report, Failure> {
+    tauri::async_runtime::spawn_blocking(move || db(&app)?.inspect(request, None))
+        .await
+        .map_err(worker_error)?
+}
+
+#[tauri::command]
+async fn compare_folder(
+    app: AppHandle,
+    target: atrium_storage::Target,
+) -> Result<Option<Report>, Failure> {
+    let Some(chosen) = rfd::AsyncFileDialog::new()
+        .set_title("Compare a test Data folder (read only)")
+        .pick_folder()
+        .await
+    else {
+        return Ok(None);
+    };
+    let folder = chosen.path().to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        db(&app)?
+            .inspect(
+                Inspect {
+                    target,
+                    draft: None,
+                },
+                Some(&folder),
+            )
+            .map(Some)
+    })
+    .await
+    .map_err(worker_error)?
 }
 
 // The WebView can only import the paths chosen in the native dialog or
@@ -216,6 +252,8 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             workspace,
+            inspect_profile,
+            compare_folder,
             choose_zips,
             import_zip,
             cancel_import,

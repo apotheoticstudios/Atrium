@@ -1,8 +1,8 @@
 # Atrium
 
-Atrium 0.2.0 is an offline desktop mod library for Skyrim Special Edition. You can import ZIP archives and organise profiles without a game installation. Deployment, launching Skyrim, installer choices and Nexus downloads are later phases.
+Atrium 0.3.0 is an offline desktop mod library for Skyrim Special Edition. Import ZIPs, organise profiles and preview file conflicts without a game installation. Deployment, launching Skyrim, installer choices and Nexus downloads are later phases.
 
-On macOS, open `target/debug/bundle/macos/Atrium.app` after building. The separate developer script `Start-Atrium.command` requests new Claude code proposals and can consume subscription usage.
+On macOS, open `target/debug/bundle/macos/Atrium.app` after building. The separate developer script `Start-Atrium.command` runs two Claude Code sessions with file editing and shell access. It uses your subscriptions. Only run it when you intend to start development work.
 
 ## Try the local library
 
@@ -13,6 +13,15 @@ On macOS, open `target/debug/bundle/macos/Atrium.app` after building. The separa
 5. Use **Library → Bookmarks → Save link** to keep a mod page or download URL. Atrium stores the full address locally. Use permanent links without secrets. **Open** sends that link to your browser.
 
 Importing leaves profiles unchanged. Profiles share a single copy of each extracted file. To remove a version, first remove it from every profile and save. Disabled rows still use their versions. **Remove version** deletes Atrium’s ZIP copy and any files unique to it. Your original ZIP stays in place.
+
+## Review conflicts
+
+1. Add two mods that supply the same file. Open **Conflicts** and choose the **Conflicts** filter to see paths with different contents. **Identical** lists duplicate copies separately.
+2. Select a file to see all providers and why one wins. Use **Use this file** to pick another provider or **Use mod order** to clear your choice.
+3. Open **Priority rules** to change manual priority or make one mod load before another. Later mods win, unless you chose a specific file. Atrium shows the effective order and highlights loops that prevent saving. Rules follow version changes and pause for disabled mods. Disabling, replacing or removing a version clears choices tied to that version in your draft.
+4. Save and choose **Compare folder**. Pick a disposable folder that represents Skyrim’s Data directory. Atrium checks the contents and shows additions, replacements, unchanged files and blockers. It writes nothing to that folder. Comparing a large library can take time while Atrium checks file contents.
+
+For example, let Oak supply `Data/textures/stone.dds` and Snow supply `Textures/STONE.dds`. The files conflict. With Oak above Snow, Snow wins. Cloning the profile and reversing the order lets Oak win in the clone. These rules cover files only. Plugin record order and installer options are separate work.
 
 ## Formats and storage
 

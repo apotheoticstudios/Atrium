@@ -1,3 +1,4 @@
+import { workerOptions } from './workers.mjs'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
@@ -30,7 +31,7 @@ test('role briefs independently set model and effort', () => {
   }
 })
 
-for (const phase of [1, 2]) {
+for (const phase of [1, 2, 3]) {
   test('both Phase ' + phase + ' source assignments receive extra high effort', () => {
     for (const role of ['storage', 'interface']) {
       const brief = readFileSync(new URL(role + '-phase' + phase + '.md', import.meta.url), 'utf8')
@@ -43,3 +44,12 @@ for (const phase of [1, 2]) {
     }
   })
 }
+
+test('Claude coding workers can use the default tools, edit and run tests', () => {
+  const args = workerOptions('Task types: coding')
+  assert.equal(args[args.indexOf('--tools') + 1], 'default')
+  assert.equal(args[args.indexOf('--permission-mode') + 1], 'acceptEdits')
+  assert.ok(args.includes('Bash'))
+  assert.ok(!args.includes('--dangerously-skip-permissions'))
+  assert.equal(args[args.indexOf('--effort') + 1], 'xhigh')
+})

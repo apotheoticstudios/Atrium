@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Boxes,
+  Split,
   Check,
   ChevronRight,
   Copy,
@@ -18,26 +19,43 @@ import { ProfilePicker } from './features/ProfilePicker'
 import { ProfileDialog, type Prompt } from './features/ProfileDialog'
 import { ModTable } from './features/ModTable'
 import { sameRows } from './features/order'
+import { ConflictPanel } from './features/ConflictPanel'
+import { policyForRows, samePolicy } from './features/policy'
+import type { Draft, PreviewApi } from './preview'
 import { LibraryPanel } from './features/Library'
 import type { Action, Dispatch, Profile, Row, Workspace, LibraryApi, Offer, Variant } from './types'
 
-const pages = { mods: 'Mod list', library: 'Library', profiles: 'Profiles', settings: 'Settings' }
+const pages = {
+  mods: 'Mod list',
+  library: 'Library',
+  conflicts: 'Conflicts',
+  profiles: 'Profiles',
+  settings: 'Settings',
+}
 type Page = keyof typeof pages
-const icons = { mods: ListOrdered, library: Library, profiles: Layers3, settings: Settings2 }
+const icons = {
+  mods: ListOrdered,
+  library: Library,
+  conflicts: Split,
+  profiles: Layers3,
+  settings: Settings2,
+}
 const target = ({ id, revision }: Profile) => ({ id, revision })
 const enabled = (rows: Row[]) => rows.filter((row) => row.enabled).length
 
 export function App({
   dispatch,
   library,
+  preview,
   onCloseGuard,
 }: {
   dispatch: Dispatch
   library?: LibraryApi
+  preview?: PreviewApi
   onCloseGuard?: (guard: (close: () => void) => boolean) => () => void
 }) {
   const [data, setData] = useState<Workspace>()
-  const [draft, setDraft] = useState<Row[] | null>(null)
+  const [draft, setDraft] = useState<Draft | null>(null)
   const [page, setPage] = useState<Page>('mods')
   const [prompt, setPrompt] = useState<Prompt>()
   const [error, setError] = useState<string>()
@@ -65,8 +83,17 @@ export function App({
   }, [library])
   const content = useRef<HTMLElement>(null)
   const profile = data?.profiles.find((p) => p.id === data.selectedId)
-  const rows = draft ?? profile?.rows ?? []
-  const dirty = !!profile && !sameRows(rows, profile.rows)
+  const rows = draft?.rows ?? profile?.rows ?? []
+  const policy = draft?.policy ?? profile?.policy ?? { rules: [], overrides: {} }
+  const dirty = !!profile && (!sameRows(rows, profile.rows) || !samePolicy(policy, profile.policy))
+  function changeRows(next: Row[], notice: string) {
+    const filtered = policyForRows(policy, next, data!.variants)
+    setDraft({ rows: next, policy: filtered })
+    setError(undefined)
+    setMessage(
+      samePolicy(filtered, policy) ? notice : notice + ' · Removed affected rules or file choices',
+    )
+  }
   const perform = useCallback(
     async (action: Action, notice = '', go?: Page) => {
       if (pending.current) return
@@ -174,10 +201,7 @@ export function App({
         inspect={inspect}
         rows={rows}
         hasProfile={!!profile}
-        change={(next, notice) => {
-          setDraft(next)
-          setMessage(notice)
-        }}
+        change={changeRows}
         openLibrary={() => setPage('library')}
       />
     )
@@ -242,6 +266,7 @@ export function App({
         </div>
         <nav aria-label="Workspace">
           {(Object.keys(pages) as Page[]).map((k) => {
+            if (k === 'conflicts' && !preview) return null
             const Icon = icons[k]
             return (
               <button
@@ -329,7 +354,46 @@ export function App({
               )}
             </div>
           )}
-          {page === 'mods' && profile && modList()}
+          {page === 'mods' && profile && (
+            <>
+              {preview && rows.length > 0 && (
+                <div className="conflict-shortcut">
+                  <span>
+                    Manual priority · Later mods win unless a rule or file choice overrides them.
+                  </span>
+                  <button onClick={() => setPage('conflicts')}>
+                    <Split />
+                    Review conflicts
+                  </button>
+                </div>
+              )}
+              {modList()}
+            </>
+          )}
+          {page === 'conflicts' &&
+            preview &&
+            (profile ? (
+              <ConflictPanel
+                key={profile.id}
+                profile={profile}
+                draft={dirty ? draft : null}
+                variants={data.variants}
+                api={preview}
+                goToMods={() => setPage('mods')}
+                goToLibrary={() => setPage('library')}
+                changeRows={changeRows}
+                changePolicy={(next, notice) => {
+                  setError(undefined)
+                  setDraft({ rows, policy: next })
+                  setMessage(notice)
+                }}
+              />
+            ) : (
+              <section className="empty">
+                <h1>Create a profile to review conflicts</h1>
+                {create}
+              </section>
+            ))}
           {page === 'library' &&
             (library ? (
               <LibraryPanel
@@ -434,7 +498,7 @@ export function App({
                   Profiles share the same files. Importing a ZIP does not change Skyrim or run
                   installers.
                 </p>
-                <p>Atrium 0.2.0 · Apotheotic Studios</p>
+                <p>Atrium 0.3.0 · Apotheotic Studios</p>
               </section>
             </>
           )}
@@ -445,7 +509,7 @@ export function App({
               (dirty
                 ? 'Unsaved changes'
                 : page === 'mods' && rows.length > 1
-                  ? 'Lower rows have higher file priority.'
+                  ? 'Review conflicts to see effective file priority.'
                   : '')}
           </span>
           {dirty && profile ? (
@@ -462,7 +526,10 @@ export function App({
               <button
                 className="primary"
                 onClick={() =>
-                  void perform({ type: 'save', target: target(profile), rows }, 'Changes saved')
+                  void perform(
+                    { type: 'save', target: target(profile), rows, policy },
+                    'Changes saved',
+                  )
                 }
               >
                 <Check /> Save changes

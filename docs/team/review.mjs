@@ -1,7 +1,6 @@
-import { assignmentOptions } from './effort.mjs'
-import { execFileSync, execFile } from 'node:child_process'
-import { promisify } from 'node:util'
-import { readFileSync, writeFileSync, mkdirSync, mkdtempSync } from 'node:fs'
+import { runWorkers } from './workers.mjs'
+import { execFileSync } from 'node:child_process'
+import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
@@ -18,10 +17,11 @@ if (
   expected[0] === expected[1]
 )
   throw Error('Invalid local account mapping')
-const phase2 = process.argv.includes('--phase2')
-const coding = phase2 || process.argv.includes('--phase1')
-const log = new URL(coding ? '../../.team/status.log' : './review-status.log', import.meta.url)
-if (coding) mkdirSync(new URL('../../.team/', import.meta.url), { recursive: true })
+if (process.argv.includes('--run') && !process.argv.includes('--phase3')) {
+  throw Error('Select the active phase with --phase3. Prior briefs are archived.')
+}
+const log = new URL('../../.team/status.log', import.meta.url)
+mkdirSync(new URL('../../.team/', import.meta.url), { recursive: true })
 if (process.argv.includes('--run')) {
   writeFileSync(log, new Date().toISOString() + '\n')
   const report = (message) => {
@@ -93,56 +93,4 @@ if (!process.argv.includes('--run')) {
   console.log('Two accounts verified.')
   process.exit(0)
 }
-const root = new URL(coding ? '../../.team/' : './reviews/', import.meta.url)
-mkdirSync(root, { recursive: true })
-const out = mkdtempSync(new URL('run-', root))
-console.log(
-  'Running ' +
-    (phase2 ? 'Phase 2 coding' : coding ? 'Phase 1 coding' : 'reviews') +
-    ' with Opus 5.6. Results in ' +
-    out,
-)
-const shared = coding
-  ? 'Write only the requested file blocks. Never claim tests were run.'
-  : ['../../CLAUDE.md', '../../DEVELOPMENT.md', 'contract.md'].map(read).join('\n')
-await Promise.all(
-  roles.map(async (role, i) => {
-    try {
-      const brief = read(role + (phase2 ? '-phase2' : coding ? '-phase1' : '') + '.md')
-      const { effort, args } = assignmentOptions(brief, { canWrite: coding })
-      console.log(role + ' effort ' + effort)
-      const cwd = join(out, role)
-      mkdirSync(cwd)
-      const task = promisify(execFile)(
-        'claude',
-        ['-p', ...args, '--tools', '', '--no-session-persistence', shared + '\n' + brief],
-        { cwd, env: assigned[i], timeout: 900000 },
-      )
-      task.child.stdin.end()
-      const { stdout } = await task
-      if (!stdout.trim()) throw Error('Empty output')
-      writeFileSync(join(out, role + '.md'), stdout, { flag: 'wx' })
-      if (coding) {
-        const names = phase2
-          ? i === 0
-            ? ['path_key.rs', 'path_tests.rs']
-            : ['ImportFields.tsx', 'format.ts']
-          : i === 0
-            ? ['schema.sql', 'rows.rs']
-            : ['ProfilePicker.tsx', 'order.ts']
-        const blocks = [...stdout.matchAll(/^@@FILE ([\w.]+)\r?\n([\s\S]*?)^@@END\s*$/gm)]
-        for (const name of names) {
-          const matches = blocks.filter((m) => m[1] === name)
-          if (matches.length !== 1) throw Error('Unexpected output')
-          writeFileSync(join(cwd, name), matches[0][2], { flag: 'wx' })
-        }
-      }
-      console.log(role + (coding ? ' code saved' : ' review saved'))
-    } catch (err) {
-      console.error(
-        role + ' task failed (' + (err.killed ? 'timeout' : err.code || 'empty response') + ')',
-      )
-      process.exitCode = 1
-    }
-  }),
-)
+await runWorkers(assigned, 3)

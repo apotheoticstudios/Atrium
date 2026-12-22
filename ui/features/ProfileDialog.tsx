@@ -70,9 +70,11 @@ export function ProfileDialog({
             will stay intact.
           </p>
         )}
-        {prompt.kind === 'discard' && <p>Your changes to this mod list will be lost.</p>}
+        {prompt.kind === 'discard' && (
+          <p>Your changes to this profile, including its rules and file choices, will be lost.</p>
+        )}
         {prompt.kind === 'clone' && (
-          <p>Copy this mod order and its pinned versions into a separate profile.</p>
+          <p>Copy the mod order, versions, rules and file choices into a separate profile.</p>
         )}
         {!destructive && (
           <label>
