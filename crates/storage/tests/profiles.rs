@@ -19,7 +19,7 @@ impl Db {
         Self(dir)
     }
     fn open(&self) -> Store {
-        Store::open(&self.0.join("test.db")).unwrap()
+        Store::open_sample(&self.0.join("test.db")).unwrap()
     }
 }
 impl Drop for Db {

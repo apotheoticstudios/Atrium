@@ -1,6 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
-import type { Dispatch } from './types'
+import type { Dispatch, LibraryApi } from './types'
 import './style.css'
 
 // Use the bridge bundled by the desktop runtime. No remote page or shell APIs.
@@ -13,11 +13,9 @@ type DesktopWindow = {
 declare global {
   interface Window {
     __TAURI__?: {
-      core: {
-        invoke: (
-          command: 'workspace',
-          args: { action: Parameters<Dispatch>[0] },
-        ) => ReturnType<Dispatch>
+      core: { invoke: <T>(command: string, args?: Record<string, unknown>) => Promise<T> }
+      event: {
+        listen: <T>(event: string, cb: (event: { payload: T }) => void) => Promise<() => void>
       }
       window: { getCurrentWindow: () => DesktopWindow }
     }
@@ -29,6 +27,20 @@ const dispatch: Dispatch = async (action) => {
   if (!desktop) throw new Error('Open Atrium in the desktop app to access your local profiles.')
   return desktop.core.invoke('workspace', { action })
 }
+const library: LibraryApi | undefined = desktop
+  ? {
+      choose: () => desktop.core.invoke('choose_zips'),
+      drop: (cb) =>
+        desktop.event.listen<Parameters<typeof cb>[0]>('zip-drop', (e) => cb(e.payload)),
+      progress: (cb) =>
+        desktop.event.listen<Parameters<typeof cb>[0]>('import-progress', (e) => cb(e.payload)),
+      importZip: (token, details) => desktop.core.invoke('import_zip', { token, details }),
+      cancel: (token) => desktop.core.invoke('cancel_import', { token }),
+      files: (id) => desktop.core.invoke('library_files', { id }),
+      remove: (id) => desktop.core.invoke('remove_version', { id }),
+      open: (id) => desktop.core.invoke('open_bookmark', { id }),
+    }
+  : undefined
 let guard: ((close: () => void) => boolean) | undefined
 function onCloseGuard(handler: typeof guard) {
   guard = handler
@@ -43,5 +55,5 @@ if (desktop) {
   })
 }
 createRoot(document.getElementById('root')!).render(
-  <App dispatch={dispatch} onCloseGuard={onCloseGuard} />,
+  <App dispatch={dispatch} library={library} onCloseGuard={onCloseGuard} />,
 )

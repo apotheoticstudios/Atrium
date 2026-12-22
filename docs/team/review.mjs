@@ -18,7 +18,8 @@ if (
   expected[0] === expected[1]
 )
   throw Error('Invalid local account mapping')
-const coding = process.argv.includes('--phase1')
+const phase2 = process.argv.includes('--phase2')
+const coding = phase2 || process.argv.includes('--phase1')
 const log = new URL(coding ? '../../.team/status.log' : './review-status.log', import.meta.url)
 if (coding) mkdirSync(new URL('../../.team/', import.meta.url), { recursive: true })
 if (process.argv.includes('--run')) {
@@ -96,7 +97,10 @@ const root = new URL(coding ? '../../.team/' : './reviews/', import.meta.url)
 mkdirSync(root, { recursive: true })
 const out = mkdtempSync(new URL('run-', root))
 console.log(
-  'Running ' + (coding ? 'Phase 1 coding' : 'reviews') + ' with Opus 5.6. Results in ' + out,
+  'Running ' +
+    (phase2 ? 'Phase 2 coding' : coding ? 'Phase 1 coding' : 'reviews') +
+    ' with Opus 5.6. Results in ' +
+    out,
 )
 const shared = coding
   ? 'Write only the requested file blocks. Never claim tests were run.'
@@ -104,7 +108,7 @@ const shared = coding
 await Promise.all(
   roles.map(async (role, i) => {
     try {
-      const brief = read(role + (coding ? '-phase1' : '') + '.md')
+      const brief = read(role + (phase2 ? '-phase2' : coding ? '-phase1' : '') + '.md')
       const { effort, args } = assignmentOptions(brief, { canWrite: coding })
       console.log(role + ' effort ' + effort)
       const cwd = join(out, role)
@@ -119,7 +123,13 @@ await Promise.all(
       if (!stdout.trim()) throw Error('Empty output')
       writeFileSync(join(out, role + '.md'), stdout, { flag: 'wx' })
       if (coding) {
-        const names = i === 0 ? ['schema.sql', 'rows.rs'] : ['ProfilePicker.tsx', 'order.ts']
+        const names = phase2
+          ? i === 0
+            ? ['path_key.rs', 'path_tests.rs']
+            : ['ImportFields.tsx', 'format.ts']
+          : i === 0
+            ? ['schema.sql', 'rows.rs']
+            : ['ProfilePicker.tsx', 'order.ts']
         const blocks = [...stdout.matchAll(/^@@FILE ([\w.]+)\r?\n([\s\S]*?)^@@END\s*$/gm)]
         for (const name of names) {
           const matches = blocks.filter((m) => m[1] === name)

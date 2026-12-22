@@ -6,7 +6,8 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { beforeEach, afterEach, expect, test } from 'vitest'
 import { App } from '../App'
-import type { Dispatch } from '../types'
+import { inferMetadata, bytes } from '../features/format'
+import type { Dispatch, LibraryApi, DropResult } from '../types'
 import { move, pin, sameRows } from '../features/order'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -20,23 +21,29 @@ HTMLDialogElement.prototype.close = function () {
 let dir: string
 let root: Root
 let guard: ((close: () => void) => boolean) | undefined
-const dispatch: Dispatch = async (action) => {
+let live = false
+const dispatch: Dispatch = async (action) => bridge(action)
+function bridge(action: unknown) {
   const binary = resolve(
     'target/debug/examples',
     process.platform === 'win32' ? 'bridge.exe' : 'bridge',
   )
-  const out = execFileSync(binary, [dir], { encoding: 'utf8', input: JSON.stringify(action) })
+  const out = execFileSync(binary, live ? [dir, 'library'] : [dir], {
+    encoding: 'utf8',
+    input: JSON.stringify(action),
+  })
   const result = JSON.parse(out)
   if (result.Err) throw result.Err
   return result.Ok
 }
-async function mount() {
+async function mount(library?: LibraryApi) {
   document.body.innerHTML = '<div id="root"></div>'
   root = createRoot(document.getElementById('root')!)
   await act(async () =>
     root.render(
       <App
         dispatch={dispatch}
+        library={library}
         onCloseGuard={(fn) => {
           guard = fn
           return () => {
@@ -48,6 +55,7 @@ async function mount() {
   )
 }
 beforeEach(async () => {
+  live = false
   dir = mkdtempSync(join(tmpdir(), 'atrium-ui-'))
   await mount()
 })
@@ -198,4 +206,130 @@ test('dragging a handle moves the row only on drop and Escape cancels', async ()
   } finally {
     document.elementFromPoint = original
   }
+})
+
+const archive = (token: number) => ({ token, filename: 'Pines v' + token + '.0.zip', bytes: 250 })
+let drop: (payload: DropResult) => void
+const api: LibraryApi = {
+  choose: async () => [archive(1)],
+  drop: async (cb) => {
+    drop = cb
+    return () => {}
+  },
+  progress: async () => () => {},
+  cancel: async () => {},
+  importZip: async (token, details) => bridge({ fixture: token, details }),
+  files: async (id) => bridge({ inspect: id }),
+  remove: async (id) => bridge({ remove: id }),
+  open: async () => {},
+}
+async function startLibrary(library = api) {
+  await act(async () => root.unmount())
+  live = true
+  await mount(library)
+}
+test('import progress and cancellation apply only to the current archive', async () => {
+  let notify!: Parameters<LibraryApi['progress']>[0]
+  let cancel!: () => void
+  let cancelled: number | undefined
+  await startLibrary({
+    ...api,
+    progress: async (listener) => {
+      notify = listener
+      return () => {}
+    },
+    importZip: () =>
+      new Promise((_, reject) => {
+        cancel = () => reject({ code: 'CANCELLED' })
+      }),
+    cancel: async (token) => {
+      cancelled = token
+      cancel()
+    },
+  })
+  await act(async () => drop({ Ok: [archive(1), archive(2)] }))
+  await click('Import')
+  expect(guard?.(() => {})).toBe(true)
+  const progress = { stage: 'Extracting files', done: 4, total: 10 }
+  await act(async () => notify({ token: 2, progress }))
+  expect(query('dialog [role=status]').textContent).toBe('Preparing')
+  await act(async () => notify({ token: 1, progress }))
+  expect(query<HTMLProgressElement>('progress').position).toBe(0.4)
+  await click('Cancel import')
+  expect(cancelled).toBe(1)
+  expect(query('dialog').textContent).toContain('Pines v2.0.zip')
+  await click('Cancel')
+  expect(guard?.(() => {})).toBe(false)
+  expect((await dispatch({ type: 'load' })).variants).toHaveLength(0)
+})
+test('local catalogue starts empty, imports, deduplicates, and preserves an unsaved profile across a drop', async () => {
+  await startLibrary()
+  expect((await dispatch({ type: 'load' })).variants).toEqual([])
+  await click('Add from library')
+  await click('Import ZIP')
+  expect(query<HTMLInputElement>('dialog input').value).toBe('Pines')
+  await click('Import')
+  await click('Done')
+  await click('Add Pines')
+  await act(async () => drop({ Ok: [archive(1), archive(2)] }))
+  await click('Import')
+  expect(query('dialog [role=status]').textContent).toContain('already in the library')
+  await click('Next archive')
+  await click('Import')
+  await click('Done')
+  expect((await dispatch({ type: 'load' })).profiles[0].rows).toHaveLength(0)
+  await click('Save changes')
+  const data = await dispatch({ type: 'load' })
+  expect(data.variants).toHaveLength(2)
+  expect(data.profiles[0].rows[0].variantId).toEqual(
+    data.variants.find((v) => v.version === '1.0')!.id,
+  )
+  await click('Pines')
+  expect(query('dialog').textContent).toContain('Data/pine.txt')
+  expect(query('dialog').textContent).toContain('Used by Default')
+  await click('Close')
+  await input(labelled('Version of Pines'), data.variants.find((v) => v.version === '2.0')!.id)
+  await click('Save changes')
+  expect((await dispatch({ type: 'load' })).profiles[0].rows[0].variantId).toEqual(
+    data.variants.find((v) => v.version === '2.0')!.id,
+  )
+  await click('Pines')
+  expect(query('dialog').textContent).toContain('Used by Default')
+  await input(labelled('Inspect version'), data.variants.find((v) => v.version === '1.0')!.id)
+  expect(query('dialog').textContent).toContain('Pines v1.0.zip')
+  expect(query('dialog').textContent).toContain('No saved profile')
+  await click('Remove version')
+  await click('Confirm removal')
+  const after = await dispatch({ type: 'load' })
+  expect(after.variants.map((v) => v.version)).toEqual(['2.0'])
+  expect(after.profiles[0].rows[0].variantId).toBe(after.variants[0].id)
+})
+test('remove an unused version only after confirmation', async () => {
+  await startLibrary()
+  await act(async () => drop({ Ok: [archive(1)] }))
+  await click('Import')
+  await click('Done')
+  await click('Pines')
+  await click('Remove version')
+  await click('Confirm removal')
+  expect((await dispatch({ type: 'load' })).variants).toHaveLength(0)
+})
+test('save, inspect and remove a bookmark without downloading anything', async () => {
+  await startLibrary()
+  await click('Library')
+  await click('Bookmarks (0)')
+  await click('Save link')
+  await input(query('[name=title]'), 'Pines')
+  await input(query('[name=url]'), 'https://example.org/mod')
+  await click('Save bookmark')
+  expect(query('.bookmark').textContent).toContain('https://example.org/mod')
+  await click('Remove Pines')
+  await click('Remove')
+  expect((await dispatch({ type: 'load' })).bookmarks).toEqual([])
+})
+test('filename metadata, binary sizes and year suffixes', () => {
+  expect(inferMetadata('Pines v2.1.0.ZIP')).toEqual({ name: 'Pines', version: '2.1.0' })
+  expect(inferMetadata('Oak-1.2.zip')).toEqual({ name: 'Oak', version: '1.2' })
+  expect(inferMetadata('Pack 2025.zip').name).toBe('Pack 2025')
+  expect(bytes(2048)).toBe('2.0 KiB')
 })

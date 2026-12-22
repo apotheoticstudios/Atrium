@@ -1,4 +1,10 @@
-//! Single-game store for the isolated Phase 1 workspace.
+//! One offline catalogue per game. Only tests opt into the Phase 1 fixtures.
+mod bookmarks;
+mod library;
+mod path_key;
+mod unpack;
+pub use bookmarks::Bookmark;
+pub use library::{Archive, ImportResult, LibraryFile, Metadata, Progress};
 mod rows;
 
 use rows::{read_rows, replace_rows};
@@ -22,6 +28,7 @@ pub struct Variant {
     pub version: String,
     pub category: String,
     pub author: String,
+    pub archive: Option<Archive>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -39,6 +46,7 @@ pub struct Workspace {
     pub variants: Vec<Variant>,
     pub selected_id: Option<String>,
     pub compact: bool,
+    pub bookmarks: Vec<Bookmark>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -50,6 +58,13 @@ pub struct Workspace {
 )]
 pub enum Action {
     Load,
+    Bookmark {
+        title: String,
+        url: String,
+    },
+    Unbookmark {
+        id: String,
+    },
     Create {
         name: String,
         source: Option<Target>,
@@ -80,7 +95,7 @@ pub struct Target {
     pub revision: i64,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Clone, Debug, Serialize)]
 pub struct Failure {
     pub code: &'static str,
     pub message: &'static str,
@@ -100,10 +115,16 @@ impl From<rusqlite::Error> for Failure {
     }
 }
 type Result<T> = std::result::Result<T, Failure>;
-pub struct Store(Connection);
+pub struct Store(Connection, std::path::PathBuf);
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
+        Self::init(path, false)
+    }
+    pub fn open_sample(path: &Path) -> Result<Self> {
+        Self::init(path, true)
+    }
+    fn init(path: &Path, sample: bool) -> Result<Self> {
         let mut db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(3))?;
         db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;")?;
@@ -111,9 +132,15 @@ impl Store {
         match tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
             0 => {
                 tx.execute_batch(include_str!("schema.sql"))?;
-                tx.execute_batch(include_str!("sample.sql"))?;
+                if sample {
+                    tx.execute_batch(include_str!("sample.sql"))?;
+                } else {
+                    tx.execute_batch("INSERT INTO profiles(id,name) VALUES('default','Default'); UPDATE settings SET selected_id='default';")?;
+                }
+                tx.execute_batch(include_str!("library.sql"))?;
             }
-            1 => (),
+            1 => tx.execute_batch(include_str!("library.sql"))?,
+            2 => (),
             _ => {
                 return Err(Failure::new(
                     "NEWER_DATABASE",
@@ -122,7 +149,7 @@ impl Store {
             }
         }
         tx.commit()?;
-        Ok(Self(db))
+        Ok(Self(db, path.with_extension("library")))
     }
 
     // Return the same snapshot that the command committed, without an intervening writer.
@@ -147,7 +174,7 @@ fn snapshot(db: &Connection) -> Result<Workspace> {
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     let mut variants_query = db.prepare(
-        "SELECT id,mod_id,name,version,category,author FROM variants ORDER BY name, rowid",
+        "SELECT v.id,v.mod_id,v.name,v.version,v.category,v.author,a.filename,a.bytes,a.expanded_bytes,a.file_count,a.digest FROM variants v LEFT JOIN archives a ON a.variant_id=v.id ORDER BY v.name COLLATE NOCASE,v.rowid DESC",
     )?;
     let variants = variants_query
         .query_map([], |r| {
@@ -158,6 +185,16 @@ fn snapshot(db: &Connection) -> Result<Workspace> {
                 version: r.get(3)?,
                 category: r.get(4)?,
                 author: r.get(5)?,
+                archive: match r.get::<_, Option<String>>(6)? {
+                    Some(filename) => Some(Archive {
+                        filename,
+                        bytes: r.get(7)?,
+                        expanded_bytes: r.get(8)?,
+                        file_count: r.get(9)?,
+                        digest: r.get(10)?,
+                    }),
+                    None => None,
+                },
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;
@@ -178,6 +215,7 @@ fn snapshot(db: &Connection) -> Result<Workspace> {
         variants,
         selected_id,
         compact,
+        bookmarks: bookmarks::list(db)?,
     })
 }
 
@@ -226,6 +264,10 @@ fn select(db: &Connection, id: &str) -> Result<()> {
 fn mutate(tx: &Transaction<'_>, action: Action) -> Result<()> {
     match action {
         Action::Load => (),
+        Action::Bookmark { title, url } => bookmarks::save(tx, title, url)?,
+        Action::Unbookmark { id } => {
+            tx.execute("DELETE FROM bookmarks WHERE id=?1", [id])?;
+        }
         Action::Select { id } => select(tx, &id)?,
         Action::Compact { value } => {
             tx.execute("UPDATE settings SET compact=?1 WHERE singleton=1", [value])?;

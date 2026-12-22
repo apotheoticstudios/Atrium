@@ -1,17 +1,24 @@
 # Atrium
 
-Phase 1 is an offline desktop workspace for Skyrim Special Edition profiles. All 12 mods and 14 versions are sample metadata. This build does not import archives, deploy files, start Skyrim or connect to Nexus.
+Atrium 0.2.0 is an offline desktop mod library for Skyrim Special Edition. You can import ZIP archives and organise profiles without a game installation. Deployment, launching Skyrim, installer choices and Nexus downloads are later phases.
 
-Open the built macOS app in `target/debug/bundle/macos/Atrium.app`. The developer collaboration script `Start-Atrium.command` requests new Claude code proposals and can consume subscription usage. It is separate from the app.
+On macOS, open `target/debug/bundle/macos/Atrium.app` after building. The separate developer script `Start-Atrium.command` requests new Claude code proposals and can consume subscription usage.
 
-## Try it
+## Try the local library
 
-1. In **Profiles**, clone Northern Wilds and give the copy a new name.
-2. In **Mod list**, switch Aether Skies to 1.8.0. Drag its handle or focus it and press Alt + Down. Disabled mods keep their positions.
-3. Choose **Add mods**, add a sample from the library and select **Save changes**. Quit and reopen. The copy should still be selected with its chosen versions and order.
-4. Select Northern Wilds. Its copy of Aether Skies should still be 2.4.1.
+1. Open **Library** and choose **Import ZIP**, or drop up to 32 ZIPs onto the app. Review each name and version before importing. You can skip an archive or cancel the queue.
+2. Give two different ZIPs the same mod name and different version numbers to group them. Importing the same ZIP twice returns the existing version.
+3. Click a mod name to search its files and check its size, SHA-256 and saved profiles. **Inspect version** lets you browse other versions without changing a profile.
+4. Select a version in the table, choose **Add**, then **Save changes**. In **Profiles**, clone your profile. In **Mod list**, choose a different version in the clone. Drag the handle or focus it and press Alt + Down to change priority. Save, then reopen the app to check both selections.
+5. Use **Library → Bookmarks → Save link** to keep a mod page or download URL. Atrium stores the full address locally. Use permanent links without secrets. **Open** sends that link to your browser.
 
-Save or discard drafts before leaving the selected profile. Profile operations and settings save immediately. The first launch seeds the database once, so deleting the last profile leaves an empty profile list. The local database is `sample-skyrim-se.sqlite3` inside the platform app data directory for `studio.apotheotic.atrium`.
+Importing leaves profiles unchanged. Profiles share a single copy of each extracted file. To remove a version, first remove it from every profile and save. Disabled rows still use their versions. **Remove version** deletes Atrium’s ZIP copy and any files unique to it. Your original ZIP stays in place.
+
+## Formats and storage
+
+Use standard, unencrypted ZIPs with Store or Deflate compression. Atrium rejects ZIP64 archives, links, dangerous or conflicting paths and excessive expansion. It supports up to 50,000 entries, a 32 MiB central directory, archives and individual files under 4 GiB, and 8 GiB total extracted data. Files over 16 MiB must expand by at most 1,000 times. Leave space for both the archive and its extracted contents during import. Atrium never runs files from an archive.
+
+A new library starts with an empty **Default** profile. Atrium keeps the SQLite catalogue in `skyrim-se.sqlite3` and the files in `skyrim-se.library` under the app data directory for `studio.apotheotic.atrium`. Quit the app and copy both together for a backup. The Phase 1 sample database `sample-skyrim-se.sqlite3` stays separate.
 
 ## Development
 

@@ -5,7 +5,7 @@ import {
   ChevronRight,
   Copy,
   Database,
-  FlaskConical,
+  HardDrive,
   Layers3,
   Library,
   ListOrdered,
@@ -18,7 +18,8 @@ import { ProfilePicker } from './features/ProfilePicker'
 import { ProfileDialog, type Prompt } from './features/ProfileDialog'
 import { ModTable } from './features/ModTable'
 import { sameRows } from './features/order'
-import type { Action, Dispatch, Profile, Row, Workspace } from './types'
+import { LibraryPanel } from './features/Library'
+import type { Action, Dispatch, Profile, Row, Workspace, LibraryApi, Offer, Variant } from './types'
 
 const pages = { mods: 'Mod list', library: 'Library', profiles: 'Profiles', settings: 'Settings' }
 type Page = keyof typeof pages
@@ -28,9 +29,11 @@ const enabled = (rows: Row[]) => rows.filter((row) => row.enabled).length
 
 export function App({
   dispatch,
+  library,
   onCloseGuard,
 }: {
   dispatch: Dispatch
+  library?: LibraryApi
   onCloseGuard?: (guard: (close: () => void) => boolean) => () => void
 }) {
   const [data, setData] = useState<Workspace>()
@@ -41,6 +44,25 @@ export function App({
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
   const pending = useRef(false)
+  const importing = useRef(false)
+  const [queue, setQueue] = useState<Offer[]>([])
+  useEffect(() => {
+    if (!library) return
+    const sub = library.drop((result) => {
+      if (pending.current || importing.current || document.querySelector('dialog[open]')) return
+      if ('Err' in result) {
+        setError(result.Err.message)
+        return
+      }
+      if (!result.Ok.length) return
+      setError(undefined)
+      setPage('library')
+      setQueue(result.Ok)
+    })
+    return () => {
+      void sub.then((stop) => stop())
+    }
+  }, [library])
   const content = useRef<HTMLElement>(null)
   const profile = data?.profiles.find((p) => p.id === data.selectedId)
   const rows = draft ?? profile?.rows ?? []
@@ -84,7 +106,7 @@ export function App({
   useEffect(
     () =>
       onCloseGuard?.((close) => {
-        if (pending.current) return true
+        if (pending.current || importing.current) return true
         if (!dirty) return false
         setPrompt({ kind: 'discard', proceed: close })
         return true
@@ -143,6 +165,23 @@ export function App({
         )}
       </div>
     )
+  function modList(inspect?: (item: Variant) => void) {
+    return (
+      <ModTable
+        key={JSON.stringify([page, profile?.id])}
+        variants={data!.variants}
+        library={page === 'library'}
+        inspect={inspect}
+        rows={rows}
+        hasProfile={!!profile}
+        change={(next, notice) => {
+          setDraft(next)
+          setMessage(notice)
+        }}
+        openLibrary={() => setPage('library')}
+      />
+    )
+  }
   const count = new Set(data.variants.map((v) => v.modId)).size
   const create = (
     <button className="primary" onClick={() => open({ kind: 'create' })}>
@@ -227,7 +266,7 @@ export function App({
           <ChevronRight />
           {pages[page]}
           <span className="sample">
-            <FlaskConical /> Sample data
+            <HardDrive /> Local library
           </span>
         </header>
         {error && !prompt && (
@@ -276,7 +315,8 @@ export function App({
               <div>
                 <h1>Library</h1>
                 <p>
-                  {count} sample mods · {data.variants.length} versions
+                  {count} {count === 1 ? 'mod' : 'mods'} · {data.variants.length}{' '}
+                  {data.variants.length === 1 ? 'version' : 'versions'}
                   {profile ? ' · Adding to ' + profile.name : ' · Create a profile to add mods'}
                 </p>
               </div>
@@ -289,20 +329,42 @@ export function App({
               )}
             </div>
           )}
-          {(page === 'library' || (page === 'mods' && profile)) && (
-            <ModTable
-              key={JSON.stringify([page, profile?.id])}
-              variants={data.variants}
-              library={page === 'library'}
-              rows={rows}
-              hasProfile={!!profile}
-              change={(next, notice) => {
-                setDraft(next)
-                setMessage(notice)
-              }}
-              openLibrary={() => setPage('library')}
-            />
-          )}
+          {page === 'mods' && profile && modList()}
+          {page === 'library' &&
+            (library ? (
+              <LibraryPanel
+                api={library}
+                dispatch={dispatch}
+                data={data}
+                dirty={dirty}
+                update={(next) => {
+                  if (!dirty) {
+                    setDraft(null)
+                    setData(next)
+                    return
+                  }
+                  // Keep the revision the user edited. A second instance may have
+                  // removed a version referenced only by this unsaved draft.
+                  const available = new Set(next.variants.map((v) => v.id))
+                  if (rows.some((r) => !available.has(r.variantId))) {
+                    setError(
+                      'A version in your draft was removed elsewhere. Reload to see the latest library.',
+                    )
+                    return
+                  }
+                  setData({ ...data, variants: next.variants, bookmarks: next.bookmarks })
+                }}
+                queue={queue}
+                setQueue={setQueue}
+                lock={(value) => {
+                  importing.current = value
+                }}
+              >
+                {modList}
+              </LibraryPanel>
+            ) : (
+              modList()
+            ))}
           {page === 'profiles' && (
             <>
               <div className="intro">
@@ -366,12 +428,13 @@ export function App({
                 {dirty && <p>Save or discard your mod changes before changing preferences.</p>}
               </section>
               <section className="setting">
-                <h2>Sample workspace</h2>
+                <h2>Local storage</h2>
                 <p>
-                  This build uses sample mods for Skyrim Special Edition. Profiles and preferences
-                  are stored in a local SQLite database. No game files are read or changed.
+                  Atrium stores your ZIPs, extracted files, bookmarks and profiles on this device.
+                  Profiles share the same files. Importing a ZIP does not change Skyrim or run
+                  installers.
                 </p>
-                <p>Atrium 0.1.0 · Apotheotic Studios</p>
+                <p>Atrium 0.2.0 · Apotheotic Studios</p>
               </section>
             </>
           )}

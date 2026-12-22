@@ -2,11 +2,11 @@
 cd "${0:A:h}" || exit 1
 export PATH="$HOME/.cargo/bin:/opt/homebrew/bin:$HOME/.local/bin:/usr/local/bin:$PATH"
 mkdir -p .team
-echo 'Atrium Phase 1 — collecting source proposals and fetching Rust dependencies.'
+echo 'Atrium Phase 2 — collecting source proposals and fetching Rust dependencies.'
 export CARGO_HOME="$PWD/.local/cargo"
 cargo fetch --target "$(rustc -vV | awk '/^host:/ {print $2}')" >.team/fetch.log 2>&1 &
 fetch_pid=$!
-node docs/team/review.mjs --run --login --phase1
+node docs/team/review.mjs --run --login --phase2
 team_result=$?
 wait $fetch_pid
 fetch_result=$?

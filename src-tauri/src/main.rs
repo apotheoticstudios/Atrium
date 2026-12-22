@@ -1,33 +1,228 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
-use atrium_storage::{Action, Failure, Store, Workspace};
-use std::sync::Mutex;
-use tauri::Manager;
+use atrium_storage::{
+    Action, Failure, ImportResult, LibraryFile, Metadata, Progress, Store, Workspace,
+};
+use serde::Serialize;
+use std::{
+    collections::VecDeque,
+    path::PathBuf,
+    process::Command,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard,
+    },
+    time::Instant,
+};
+use tauri::{AppHandle, DragDropEvent, Emitter, Manager, WindowEvent};
 
+type Database = Mutex<Store>;
+fn db(app: &AppHandle) -> Result<MutexGuard<'_, Store>, Failure> {
+    app.state::<Database>().inner().try_lock().map_err(|_| {
+        Failure::new(
+            "BUSY",
+            "The library is busy. Finish the current operation first.",
+        )
+    })
+}
 #[tauri::command]
-fn workspace(store: tauri::State<'_, Mutex<Store>>, action: Action) -> Result<Workspace, Failure> {
-    store
-        .lock()
-        .map_err(|_| {
-            Failure::new(
-                "STORE_LOCK",
-                "Restart Atrium to reconnect to your profiles.",
-            )
-        })?
-        .execute(action)
+fn workspace(app: AppHandle, action: Action) -> Result<Workspace, Failure> {
+    db(&app)?.execute(action)
 }
 
+// The WebView can only import the paths chosen in the native dialog or
+// delivered by a real file drop. Do not accept arbitrary paths over IPC.
+#[derive(Default)]
+struct Offers {
+    next: u64,
+    entries: VecDeque<(u64, PathBuf, Arc<AtomicBool>)>,
+}
+#[derive(Clone, Serialize)]
+struct Offer {
+    token: u64,
+    filename: String,
+    bytes: u64,
+}
+#[derive(Clone, Serialize)]
+struct Update {
+    token: u64,
+    progress: Progress,
+}
+type Queue = Mutex<Offers>;
+
+fn offer(app: &AppHandle, paths: &[PathBuf]) -> Result<Vec<Offer>, Failure> {
+    if paths.len() > 32 {
+        return Err(Failure::new(
+            "TOO_MANY",
+            "Choose up to 32 ZIP archives at a time.",
+        ));
+    }
+    let mut queue = app.state::<Queue>().inner().lock().unwrap();
+    let mut result = Vec::new();
+    for path in paths {
+        let meta = path.symlink_metadata()?;
+        if !meta.is_file()
+            || !path
+                .extension()
+                .is_some_and(|v| v.eq_ignore_ascii_case("zip"))
+        {
+            return Err(Failure::new(
+                "NOT_ZIP",
+                "Choose ZIP archives only. Folders, links, RAR and 7z files are unsupported.",
+            ));
+        }
+        queue.next += 1;
+        let token = queue.next;
+        let filename = path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+        result.push(Offer {
+            token,
+            filename,
+            bytes: meta.len(),
+        });
+        queue
+            .entries
+            .push_back((token, path.clone(), Arc::new(AtomicBool::new(false))));
+        if queue.entries.len() > 128 {
+            queue.entries.pop_front();
+        }
+    }
+    Ok(result)
+}
+#[tauri::command]
+async fn choose_zips(app: AppHandle) -> Result<Vec<Offer>, Failure> {
+    let chosen = rfd::AsyncFileDialog::new()
+        .set_title("Import ZIP archives")
+        .add_filter("ZIP archives", &["zip"])
+        .pick_files()
+        .await
+        .unwrap_or_default();
+    let paths = chosen
+        .iter()
+        .map(|f| f.path().to_owned())
+        .collect::<Vec<_>>();
+    offer(&app, &paths)
+}
+
+#[tauri::command]
+fn cancel_import(queue: tauri::State<'_, Queue>, token: u64) {
+    if let Some((_, _, cancel)) = queue.lock().unwrap().entries.iter().find(|e| e.0 == token) {
+        cancel.store(true, Ordering::Relaxed)
+    }
+}
+fn worker_error(_: impl std::fmt::Display) -> Failure {
+    Failure::new(
+        "WORKER",
+        "The operation stopped unexpectedly. Reload the library and try again.",
+    )
+}
+#[tauri::command]
+async fn import_zip(
+    app: AppHandle,
+    token: u64,
+    details: Metadata,
+) -> Result<ImportResult, Failure> {
+    let (_, path, cancel) = app
+        .state::<Queue>()
+        .inner()
+        .lock()
+        .unwrap()
+        .entries
+        .iter()
+        .find(|e| e.0 == token)
+        .cloned()
+        .ok_or_else(|| Failure::new("EXPIRED", "Choose the archive again."))?;
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut store = db(&app)?;
+        let mut last = None;
+        let mut phase = "";
+        let result = store.import_zip(&path, details, |progress| {
+            if cancel.load(Ordering::Relaxed) {
+                return false;
+            }
+            let now = Instant::now();
+            if phase != progress.stage
+                || last.is_none_or(|at| now.duration_since(at).as_millis() >= 80)
+            {
+                last = Some(now);
+                phase = progress.stage;
+                let _ = app.emit("import-progress", Update { token, progress });
+            }
+            true
+        });
+        if result.is_ok() || cancel.load(Ordering::Relaxed) {
+            app.state::<Queue>()
+                .inner()
+                .lock()
+                .unwrap()
+                .entries
+                .retain(|e| e.0 != token);
+        }
+        result
+    })
+    .await
+    .map_err(worker_error)?
+}
+#[tauri::command]
+async fn library_files(app: AppHandle, id: String) -> Result<Vec<LibraryFile>, Failure> {
+    tauri::async_runtime::spawn_blocking(move || db(&app)?.list_files(&id))
+        .await
+        .map_err(worker_error)?
+}
+#[tauri::command]
+async fn remove_version(app: AppHandle, id: String) -> Result<(), Failure> {
+    tauri::async_runtime::spawn_blocking(move || db(&app)?.remove_version(&id))
+        .await
+        .map_err(worker_error)?
+}
+#[tauri::command]
+fn open_bookmark(app: AppHandle, id: String) -> Result<(), Failure> {
+    // Resolve only a stored, validated HTTP(S) URL. Never use a shell string.
+    let url = db(&app)?.bookmark_url(&id)?;
+    #[cfg(target_os = "macos")]
+    let opener = "/usr/bin/open";
+    #[cfg(target_os = "windows")]
+    let opener =
+        PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join("explorer.exe");
+    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+    let opener = "xdg-open";
+    let mut child = Command::new(opener)
+        .arg(url)
+        .spawn()
+        .map_err(|_| Failure::new("OPEN", "Could not open the browser. Copy the link instead."))?;
+    std::thread::spawn(move || {
+        let _ = child.wait();
+    });
+    Ok(())
+}
 fn main() {
     tauri::Builder::default()
+        .manage(Queue::default())
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             std::fs::create_dir_all(&dir)?;
-            let store = Store::open(&dir.join("sample-skyrim-se.sqlite3"))
+            let store = Store::open(&dir.join("skyrim-se.sqlite3"))
                 .map_err(|e| std::io::Error::other(e.message))?;
             app.manage(Mutex::new(store));
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![workspace])
+        .on_window_event(|window, event| {
+            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+                let _ = window.emit("zip-drop", offer(window.app_handle(), paths));
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            workspace,
+            choose_zips,
+            import_zip,
+            cancel_import,
+            library_files,
+            remove_version,
+            open_bookmark
+        ])
         .run(tauri::generate_context!())
         .expect("Unable to start Atrium");
 }

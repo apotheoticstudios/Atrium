@@ -1,7 +1,7 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Atrium",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "identifier": "studio.apotheotic.atrium",
   "build": {
     "beforeDevCommand": "npm run dev",
@@ -14,7 +14,7 @@
     "windows": [{
       "title": "Atrium",
       "width": 1280, "height": 820, "minWidth": 880, "minHeight": 620,
-      "backgroundColor": "#141619", "dragDropEnabled": false
+      "backgroundColor": "#141619", "dragDropEnabled": true
     }],
     "security": {
       "csp": "default-src 'self'; img-src 'self' data: asset:; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost"

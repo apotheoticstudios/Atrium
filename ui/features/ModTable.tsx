@@ -33,6 +33,7 @@ const glyphs = {
 }
 type Filter = 'all' | 'enabled' | 'disabled' | 'available' | 'added'
 type Props = {
+  inspect?: (item: Variant) => void
   library: boolean
   variants: Variant[]
   rows: Row[]
@@ -41,7 +42,15 @@ type Props = {
   hasProfile: boolean
 }
 
-export function ModTable({ library, variants, rows, change, openLibrary, hasProfile }: Props) {
+export function ModTable({
+  inspect,
+  library,
+  variants,
+  rows,
+  change,
+  openLibrary,
+  hasProfile,
+}: Props) {
   const [query, setQuery] = useState('')
   const [filter, setFilter] = useState<Filter>('all')
   const [drag, setDrag] = useState<number | null>(null)
@@ -189,7 +198,10 @@ export function ModTable({ library, variants, rows, change, openLibrary, hasProf
             <tbody>
               {visible.map(({ variant: v, i }) => {
                 const versions = families.get(v.modId)!
-                const Icon = glyphs[v.category as keyof typeof glyphs] ?? Mountain
+                const category = Object.hasOwn(glyphs, v.category)
+                  ? (v.category as keyof typeof glyphs)
+                  : undefined
+                const Icon = category ? glyphs[category] : Mountain
                 return (
                   <tr
                     key={v.modId}
@@ -265,12 +277,25 @@ export function ModTable({ library, variants, rows, change, openLibrary, hasProf
                     )}
                     <td>
                       <div className="mod-name">
-                        <span className={'tile ' + v.category}>
+                        <span className={'tile ' + (category ?? '')}>
                           <Icon />
                         </span>
                         <span>
-                          <b>{v.name}</b>
-                          <small>{v.author}</small>
+                          {inspect && v.archive ? (
+                            <button
+                              className="inspect"
+                              title="Inspect archive and versions"
+                              onClick={() => inspect(v)}
+                            >
+                              {v.name}
+                            </button>
+                          ) : (
+                            <b>{v.name}</b>
+                          )}
+                          <small>
+                            {v.author}
+                            {library && v.archive ? ' · ' + v.archive.fileCount + ' files' : ''}
+                          </small>
                         </span>
                       </div>
                     </td>

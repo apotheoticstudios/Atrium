@@ -804,3 +804,191 @@ dialog .actions {
 .grip svg {
   pointer-events: none;
 }
+
+/* Local library */
+.library-bar,
+.bookmark,
+.file-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+.library-bar {
+  border-bottom: 1px solid var(--line);
+  padding-bottom: 14px;
+  margin-bottom: 16px;
+}
+.library-bar button:not(.primary) {
+  background: none;
+  border-color: transparent;
+  color: var(--soft);
+}
+.library-bar button[aria-pressed='true'] {
+  background: #362e25;
+  color: var(--gold);
+}
+.library-bar button:not(.primary):hover {
+  background: #292c32;
+}
+.drop-area {
+  width: 100%;
+  min-height: 235px;
+  flex-direction: column;
+  gap: 8px;
+  border: 1px dashed #49505a;
+  background:
+    linear-gradient(#161a1fd9, #151a1ff7),
+    url(/wilds.png) center/cover;
+  border-radius: 12px;
+  font-size: 14px;
+  color: var(--soft);
+  font-weight: 400;
+}
+.drop-area > svg,
+.bookmarks .empty > svg {
+  color: var(--gold);
+  width: 32px;
+  height: 32px;
+  margin-bottom: 5px;
+}
+.drop-area b {
+  font-size: 19px;
+  color: #f3f3f3;
+}
+.drop-area:hover:not(:disabled) {
+  border-color: var(--gold);
+}
+.bookmark,
+.file-summary {
+  padding: 15px;
+  border-radius: 8px;
+  background: var(--well);
+  margin: 12px 0;
+  border: 1px solid var(--line);
+  gap: 14px;
+}
+.bookmark > svg,
+.file-summary > svg {
+  color: var(--gold);
+  width: 20px;
+  height: 20px;
+}
+.bookmark div {
+  min-width: 0;
+  flex: 1;
+}
+.bookmark small,
+.bookmark b {
+  display: block;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  user-select: text;
+}
+button.inspect {
+  justify-content: flex-start;
+  border: 0;
+  background: none;
+  min-height: 0;
+  padding: 0;
+  font-size: 14px;
+  color: #f1f3f4;
+  white-space: normal;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+button.inspect:hover:not(:disabled) {
+  background: none;
+  color: var(--gold);
+  text-decoration: underline;
+}
+dialog.library-dialog {
+  width: min(520px, 94vw);
+  max-height: 90vh;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+.library-dialog code {
+  display: block;
+  font-size: 11px;
+  padding: 6px 0;
+  color: var(--soft);
+  user-select: all;
+}
+.library-dialog .inspect-version {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 14px 0;
+}
+.inspect-version select {
+  appearance: auto;
+  max-width: 100%;
+  background: #141619;
+  border: 1px solid #383b41;
+  border-radius: 6px;
+  padding: 5px 8px;
+}
+.import-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  border: none;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  column-gap: 14px;
+}
+.import-fields legend {
+  position: absolute;
+  clip-path: inset(100%);
+}
+.import-fields label {
+  margin-top: 8px;
+}
+.import-fields p {
+  grid-column: 1/-1;
+  grid-row: 2;
+  font-size: 12px;
+  margin: 1px 0;
+  color: var(--dim);
+}
+.library-dialog .progress {
+  margin: 12px 0;
+  font-size: 13px;
+}
+.library-dialog progress {
+  width: 100%;
+  accent-color: var(--gold);
+  display: block;
+  margin-top: 5px;
+}
+.file-list {
+  max-height: 210px;
+  overflow: auto;
+  padding: 6px 0;
+  font-size: 12px;
+  color: var(--soft);
+}
+.file-list div {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 2px;
+  border-bottom: 1px solid #363a41;
+}
+.file-list small {
+  white-space: nowrap;
+}
+td.category,
+.version {
+  overflow-wrap: anywhere;
+}
+.version-select {
+  max-width: 100%;
+}
+.version-select select {
+  max-width: 100%;
+  text-overflow: ellipsis;
+}

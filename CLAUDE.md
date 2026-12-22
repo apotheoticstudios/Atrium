@@ -1,4 +1,4 @@
-Read DEVELOPMENT.md and docs/team/contract.md. Follow only your assigned role in docs/team. During stage 0 return written feedback only. For Phase 1 return source files as specified in the assignment. Do not install packages, contact services or access game data. Flag contract changes for Codex. Treat repository examples as references. Never claim a test passed without running it.
+Read DEVELOPMENT.md and docs/team/contract.md. Follow only your assigned role in docs/team. During stage 0 return written feedback only. For coding tasks return source files as specified in the assignment. Do not install packages, contact services or access game data. Flag contract changes for Codex. Treat repository examples as references. Never claim a test passed without running it.
 
 ## Effort for both accounts
 

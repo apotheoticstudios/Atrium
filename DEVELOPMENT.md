@@ -45,6 +45,8 @@ Record the commit, relevant files, behaviour, tradeoff and licence for each inve
 
 Codex owns shared schemas, dependencies, app entry points, CI and integration. Claude 1 owns crates/storage and crates/deploy. Claude 2 owns ui/features and ui/tests. Use separate working directories for concurrent implementation once Git is available. Until then run design reviews only. Each contributor returns changed paths, tests run, failures and open decisions. Codex checks both changes together, runs the stage exit test and records the result before advancing. No pushes or publication during planning.
 
+After each completed phase, Codex reviews the diff, commits the phase changes and pushes to `origin/main`. Verify the commit on GitHub and report the checks. Keep credentials, local proposals, build output and unrelated edits out of the commit. If the remote branch has advanced, reconcile the changes before pushing. Never force-push.
+
 ## Stage 0 decisions
 
 The two [review reports](docs/team/reviews/run-ZseBKD) informed the [v1 demo contract](docs/team/contract.md). Stage 1 starts with typed commands and fixture data. Storage implements the profile tables and migrations. Interface builds the picker, library and ordered rows against the same fixture. Show selected and deployed profiles separately. Keep drag and keyboard changes in a draft until Save. Preserve drafts on stale revisions. Provide Move buttons, Alt+Arrow shortcuts and spoken position changes. Show file winners even for unchanged files. Defer the Plugins screen to stage 6.
@@ -62,3 +64,21 @@ The sample workspace targets one game. Its local database and synthetic catalogu
 ### Division of work
 
 Claude 1 supplied schema.sql, rows.rs and the row-level tests. Claude 2 supplied ProfilePicker.tsx and order.ts. Codex reviewed and integrated those files, built the rest of the desktop application, and added the cross-layer tests. Source proposals land in separate ignored folders. The launcher never executes or installs a proposal. The normal app does not require Claude accounts.
+
+## Phase 2 local library
+
+The app opens an empty local catalogue with a Default profile. The native picker and window drop handler issue tokens for local ZIPs. The webview supplies a token and mod metadata. Import runs on a worker thread and reports progress for the matching token. Importing never changes a profile or runs an installer.
+
+The importer copies and hashes the ZIP in private staging, checks the directory and member limits, then streams files into objects named by SHA-256. The manifest preserves archive paths for inspection. Treat them as archive-relative until an installer determines the game-relative paths. For this phase, one ZIP digest identifies one variant. Extend that mapping for installer choices in Phase 6.
+
+A writer lock serialises library changes. SQLite records versions, file references and bookmarks. Ordinary failures and cancellation roll back new objects and leave shared files intact. A forced process exit can still leave unreferenced objects or staging files. Plan recovery under the writer lock before deployment.
+
+### Reference and contributors
+
+[Vortex InstallManager](https://github.com/Nexus-Mods/Vortex/blob/50655f6e3d8233a090ede6ba645646baf055f96d/src/renderer/src/extensions/mod_management/InstallManager.ts#L1806-L1941), GPL v3, extracts to a temporary installation path and removes that path after processing. Atrium takes the same staging approach. It preserves the ZIP alongside shared file objects, which costs extra space but lets profiles reuse individual files across versions. The implementation uses original code.
+
+Claude 1 supplied Windows path validation and its tests. Claude 2 supplied the metadata fields, file size formatting and version suggestions. Codex integrated both proposals, wrote the importer, catalogue and desktop commands, built the library flows and checked them against the Rust storage layer.
+
+### Exit checks
+
+The macOS checks cover duplicate ZIPs, shared files, independent pins across restarts, removal protection, cancellation during publication and verification, and rejection of unsafe paths, links, corrupt entries and excessive expansion. The packaged app imported two synthetic archives through the native picker, displayed both manifests and removed each unused version. Automated UI tests deliver drop events through the desktop adapter. Windows verification remains pending.

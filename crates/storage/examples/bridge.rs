@@ -1,11 +1,47 @@
-// JSON transport used solely by UI integration tests. One process per action
-// deliberately exercises the database close/reopen path.
-use atrium_storage::{Action, Store};
+// Test-only JSON transport. Reopen the database for every UI action.
+use atrium_storage::{Action, Metadata, Store};
+use serde::Deserialize;
+use serde_json::json;
+use std::{fs::File, io::Write, path::PathBuf};
+use zip::{write::SimpleFileOptions, ZipWriter};
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Request {
+    Action(Action),
+    Import { fixture: u32, details: Metadata },
+    Files { inspect: String },
+    Remove { remove: String },
+}
+
 fn main() {
-    let action: Action = serde_json::from_reader(std::io::stdin()).unwrap();
-    let dir = std::env::args_os()
-        .nth(1)
-        .expect("temporary test directory");
-    let mut store = Store::open(&std::path::PathBuf::from(dir).join("test.sqlite3")).unwrap();
-    println!("{}", serde_json::to_string(&store.execute(action)).unwrap());
+    let request: Request = serde_json::from_reader(std::io::stdin()).unwrap();
+    let dir = PathBuf::from(
+        std::env::args_os()
+            .nth(1)
+            .expect("temporary test directory"),
+    );
+    let mut store = if std::env::args_os().nth(2).is_some() {
+        Store::open(&dir.join("library.sqlite3"))
+    } else {
+        Store::open_sample(&dir.join("test.sqlite3"))
+    }
+    .unwrap();
+    let result = match request {
+        Request::Action(action) => json!(store.execute(action)),
+        Request::Files { inspect } => json!(store.list_files(&inspect)),
+        Request::Remove { remove } => json!(store.remove_version(&remove)),
+        Request::Import { fixture, details } => {
+            let path = dir.join(format!("Pines v{fixture}.0.zip"));
+            if !path.exists() {
+                let mut zip = ZipWriter::new(File::create_new(&path).unwrap());
+                zip.start_file("Data/pine.txt", SimpleFileOptions::default())
+                    .unwrap();
+                write!(zip, "{fixture}").unwrap();
+                zip.finish().unwrap();
+            }
+            json!(store.import_zip(&path, details, |_| true))
+        }
+    };
+    println!("{result}");
 }

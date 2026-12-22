@@ -30,9 +30,16 @@ test('role briefs independently set model and effort', () => {
   }
 })
 
-test('both Phase 1 source assignments receive extra high effort', () => {
-  for (const role of ['storage', 'interface']) {
-    const brief = readFileSync(new URL(role + '-phase1.md', import.meta.url), 'utf8')
-    assert.equal(assignmentOptions(brief, { canWrite: true }).effort, 'xhigh')
-  }
-})
+for (const phase of [1, 2]) {
+  test('both Phase ' + phase + ' source assignments receive extra high effort', () => {
+    for (const role of ['storage', 'interface']) {
+      const brief = readFileSync(new URL(role + '-phase' + phase + '.md', import.meta.url), 'utf8')
+      assert.deepEqual(assignmentOptions(brief, { canWrite: true }).args, [
+        '--model',
+        'claude-opus-5-6',
+        '--effort',
+        'xhigh',
+      ])
+    }
+  })
+}
