@@ -96,7 +96,7 @@ fn object(root: &Path, digest: &str, archive: bool) -> Result<PathBuf> {
 }
 fn directory(dir: &Path) -> Result<()> {
     fs::create_dir_all(dir)?;
-    if !dir.symlink_metadata()?.is_dir() {
+    if !crate::preview::real_directory(dir) {
         return Err(Failure::new(
             "INVALID_LIBRARY",
             "The library must use local directories.",
@@ -107,7 +107,7 @@ fn directory(dir: &Path) -> Result<()> {
 
 // Serialize filesystem changes across app instances. Keep this lock until
 // cleanup finishes, including when an operation returns early.
-fn lock(root: &Path) -> Result<File> {
+pub(super) fn lock(root: &Path) -> Result<File> {
     directory(root)?;
     let guard = File::options()
         .read(true)

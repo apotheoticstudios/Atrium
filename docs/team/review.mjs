@@ -1,6 +1,6 @@
 import { runWorkers } from './workers.mjs'
 import { execFileSync } from 'node:child_process'
-import { readFileSync, writeFileSync, mkdirSync } from 'node:fs'
+import { readFileSync, writeFileSync, mkdirSync, existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { homedir } from 'node:os'
 const read = (path) => readFileSync(new URL(path, import.meta.url), 'utf8')
@@ -10,6 +10,15 @@ const envs = ['.claude', '.claude-second'].map((dir) => ({
   CLAUDE_CONFIG_DIR: join(homedir(), dir),
 }))
 delete envs[0].CLAUDE_CONFIG_DIR
+const phase = 4
+const running = process.argv.includes('--run')
+if (running) {
+  if (!process.argv.includes('--phase' + phase)) stop('That assignment is archived.')
+  if (readFileStatus('phase' + phase + '.started')) stop('This team assignment already started.')
+}
+function readFileStatus(file) {
+  return existsSync(new URL('../../.team/' + file, import.meta.url))
+}
 const expected = JSON.parse(read('accounts.local.json'))
 if (
   expected.length !== 2 ||
@@ -17,9 +26,6 @@ if (
   expected[0] === expected[1]
 )
   throw Error('Invalid local account mapping')
-if (process.argv.includes('--run') && !process.argv.includes('--phase3')) {
-  throw Error('Select the active phase with --phase3. Prior briefs are archived.')
-}
 const log = new URL('../../.team/status.log', import.meta.url)
 mkdirSync(new URL('../../.team/', import.meta.url), { recursive: true })
 if (process.argv.includes('--run')) {
@@ -93,4 +99,6 @@ if (!process.argv.includes('--run')) {
   console.log('Two accounts verified.')
   process.exit(0)
 }
-await runWorkers(assigned, 3)
+const marker = new URL('../../.team/phase' + phase + '.started', import.meta.url)
+writeFileSync(marker, new Date().toISOString(), { flag: 'wx' })
+await runWorkers(assigned, phase)

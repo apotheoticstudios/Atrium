@@ -1,5 +1,8 @@
 //! One offline catalogue per game. Only tests opt into the Phase 1 fixtures.
 mod analysis;
+mod deployment;
+mod journal;
+pub use deployment::{DeploymentPlan, DeploymentState, Resolution};
 pub mod preview;
 pub use analysis::{Draft, Inspect, Report};
 mod bookmarks;
@@ -108,7 +111,7 @@ pub struct Failure {
     pub message: &'static str,
 }
 impl Failure {
-    pub fn new(code: &'static str, message: &'static str) -> Self {
+    pub const fn new(code: &'static str, message: &'static str) -> Self {
         Self { code, message }
     }
 }
@@ -148,7 +151,7 @@ impl Store {
                 tx.execute_batch(include_str!("library.sql"))?;
             }
             1 => tx.execute_batch(include_str!("library.sql"))?,
-            2 | 3 => (),
+            2..=4 => (),
             _ => {
                 return Err(Failure::new(
                     "NEWER_DATABASE",
@@ -158,6 +161,9 @@ impl Store {
         }
         if schema < 3 {
             tx.execute_batch(include_str!("priority.sql"))?;
+        }
+        if schema < 4 {
+            tx.execute_batch(include_str!("deployment.sql"))?;
         }
         tx.commit()?;
         Ok(Self(db, path.with_extension("library")))
@@ -274,6 +280,11 @@ fn select(db: &Connection, id: &str) -> Result<()> {
 }
 
 fn mutate(tx: &Transaction<'_>, action: Action) -> Result<()> {
+    if let Action::Save { target, .. } | Action::Delete { target } | Action::Rename { target, .. } =
+        &action
+    {
+        deployment::protect(tx, &target.id, matches!(action, Action::Delete { .. }))?;
+    }
     match action {
         Action::Load => (),
         Action::Bookmark { title, url } => bookmarks::save(tx, title, url)?,

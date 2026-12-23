@@ -1,5 +1,5 @@
 // Test-only JSON transport. Reopen the database for every UI action.
-use atrium_storage::{Action, Inspect, Metadata, Store};
+use atrium_storage::{Action, Inspect, Metadata, Resolution, Store, Target};
 use serde::Deserialize;
 use serde_json::json;
 use std::{fs::File, io::Write, path::PathBuf};
@@ -9,6 +9,9 @@ use zip::{write::SimpleFileOptions, ZipWriter};
 #[serde(untagged)]
 enum Request {
     Action(Action),
+    Deploy {
+        deployment: DeploymentRequest,
+    },
     Preview {
         preview: Inspect,
         #[serde(default)]
@@ -26,6 +29,27 @@ enum Request {
     },
 }
 
+#[derive(Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum DeploymentRequest {
+    Status,
+    Choose,
+    Preview {
+        target: Option<Target>,
+    },
+    Apply {
+        id: String,
+    },
+    Resolve {
+        id: String,
+        path: String,
+        action: Resolution,
+    },
+    Recover {
+        id: String,
+    },
+}
+
 fn main() {
     let request: Request = serde_json::from_reader(std::io::stdin()).unwrap();
     let dir = PathBuf::from(
@@ -40,6 +64,20 @@ fn main() {
     }
     .unwrap();
     let result = match request {
+        Request::Deploy { deployment } => match deployment {
+            DeploymentRequest::Status => json!(store.deployment_state()),
+            DeploymentRequest::Choose => {
+                let root = dir.join("test-data");
+                std::fs::create_dir_all(&root).unwrap();
+                json!(store.choose_target(&root))
+            }
+            DeploymentRequest::Preview { target } => json!(store.preview_deployment(target)),
+            DeploymentRequest::Apply { id } => json!(store.apply_deployment(&id)),
+            DeploymentRequest::Resolve { id, path, action } => {
+                json!(store.resolve_deployment(&id, &path, action))
+            }
+            DeploymentRequest::Recover { id } => json!(store.recover_deployment(&id)),
+        },
         Request::Action(action) => json!(store.execute(action)),
         Request::Preview { preview, compare } => {
             let folder = dir.join("test-data");

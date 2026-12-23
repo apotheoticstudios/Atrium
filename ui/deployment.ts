@@ -1,0 +1,51 @@
+import type { Target } from './types'
+
+export type ProfileRef = Target & { name: string }
+export type Recovery = { id: string; paths: string[] }
+export type DeploymentState = {
+  folder: string | null
+  deployed: ProfileRef | null
+  managed: number
+  released: string[]
+  recovery: Recovery | null
+}
+export type Change = {
+  path: string
+  operation: 'add' | 'replace' | 'remove' | 'restore' | 'unchanged'
+  before: string | null
+  after: string | null
+  source: string | null
+}
+export type Issue = {
+  code: string
+  path: string
+  message: string
+  expected: string | null
+  actual: string | null
+  action: 'keep' | 'reclaim' | null
+}
+export type DeploymentPlan = {
+  id: string
+  kind: 'deploy' | 'purge'
+  folder: string
+  current: ProfileRef | null
+  next: ProfileRef | null
+  changes: Change[]
+  blockers: Issue[]
+}
+export type DeploymentApi = {
+  status: () => Promise<DeploymentState>
+  choose: () => Promise<DeploymentState | null>
+  preview: (target: Target | null) => Promise<DeploymentPlan>
+  apply: (id: string) => Promise<DeploymentState>
+  resolve: (id: string, path: string, action: 'keep' | 'reclaim') => Promise<DeploymentState>
+  recover: (id: string) => Promise<DeploymentState>
+}
+export type DeploymentProps = {
+  api: DeploymentApi
+  state: DeploymentState
+  selected: ProfileRef | null
+  dirty: boolean
+  onState: (state: DeploymentState) => void
+  onBusy: (busy: boolean) => void
+}

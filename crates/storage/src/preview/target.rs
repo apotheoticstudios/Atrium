@@ -102,12 +102,22 @@ impl Target {
             Some(existing) if stored => existing,
             _ => return "blocked",
         };
+        self.observe(file, existing, report, Some(&winner.digest))
+    }
+
+    fn observe(
+        &mut self,
+        file: &mut PreviewFile,
+        existing: Option<PathBuf>,
+        report: &mut Report,
+        expected: Option<&String>,
+    ) -> &'static str {
         let Some(path) = existing else {
             return "add";
         };
         match fingerprint(&path, &mut self.buffer) {
             Ok(digest) => {
-                let same = digest == winner.digest;
+                let same = Some(&digest) == expected;
                 file.before_digest = Some(digest);
                 if same {
                     "unchanged"
@@ -405,4 +415,55 @@ mod tests {
         assert_eq!(listed, ["", "textures", "textures/rocks"]);
         assert!(report.0.is_empty());
     }
+}
+
+pub(crate) fn real_directory(dir: &Path) -> bool {
+    inspect(dir, true).is_ok()
+}
+
+pub(crate) fn verified_backup(root: &Path, digest: &str) -> bool {
+    let backups = root.join("backups");
+    super::is_digest(digest)
+        && real_directory(root)
+        && real_directory(&backups)
+        && fingerprint(&backups.join(digest), &mut vec![0; CHUNK])
+            .is_ok_and(|actual| actual == digest)
+}
+
+/// Check paths no longer provided by a mod, including every path during purge.
+/// Share the same alias, reparse point and file checks as a normal comparison.
+pub(super) fn observe_paths<'a>(
+    root: &Path,
+    paths: impl Iterator<Item = (&'a String, &'a String)>,
+    report: &mut Report,
+) -> Vec<PreviewFile> {
+    let mut target = Target::open(root, root, true, report);
+    paths
+        .map(|(key, path)| {
+            let mut file = PreviewFile {
+                key: key.clone(),
+                path: path.clone(),
+                providers: Vec::new(),
+                winner_id: String::new(),
+                reason: String::new(),
+                operation: None,
+                before_digest: None,
+            };
+            let operation =
+                if check_path(path, false).as_ref() != Some(&(path.clone(), key.clone())) {
+                    report.add(
+                        "INVALID_PATH",
+                        path,
+                        "The saved path is invalid. Restore the catalogue from backup.",
+                    );
+                    "blocked"
+                } else if let Some(existing) = target.locate(&mut file, report) {
+                    target.observe(&mut file, existing, report, None)
+                } else {
+                    "blocked"
+                };
+            file.operation = Some(operation.to_owned());
+            file
+        })
+        .collect()
 }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   Boxes,
+  FolderSync,
   Split,
   Check,
   ChevronRight,
@@ -19,6 +20,8 @@ import { ProfilePicker } from './features/ProfilePicker'
 import { ProfileDialog, type Prompt } from './features/ProfileDialog'
 import { ModTable } from './features/ModTable'
 import { sameRows } from './features/order'
+import { Deployment } from './features/Deployment'
+import type { DeploymentApi, DeploymentState } from './deployment'
 import { ConflictPanel } from './features/ConflictPanel'
 import { policyForRows, samePolicy } from './features/policy'
 import type { Draft, PreviewApi } from './preview'
@@ -29,6 +32,7 @@ const pages = {
   mods: 'Mod list',
   library: 'Library',
   conflicts: 'Conflicts',
+  deployment: 'Deployment',
   profiles: 'Profiles',
   settings: 'Settings',
 }
@@ -37,6 +41,7 @@ const icons = {
   mods: ListOrdered,
   library: Library,
   conflicts: Split,
+  deployment: FolderSync,
   profiles: Layers3,
   settings: Settings2,
 }
@@ -47,11 +52,13 @@ export function App({
   dispatch,
   library,
   preview,
+  deployment,
   onCloseGuard,
 }: {
   dispatch: Dispatch
   library?: LibraryApi
   preview?: PreviewApi
+  deployment?: DeploymentApi
   onCloseGuard?: (guard: (close: () => void) => boolean) => () => void
 }) {
   const [data, setData] = useState<Workspace>()
@@ -61,7 +68,13 @@ export function App({
   const [error, setError] = useState<string>()
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
+  const [installed, setInstalled] = useState<DeploymentState>()
+  const [deploying, setDeploying] = useState(false)
   const pending = useRef(false)
+  const deploymentBusy = useCallback((value: boolean) => {
+    pending.current = value
+    setDeploying(value)
+  }, [])
   const importing = useRef(false)
   const [queue, setQueue] = useState<Offer[]>([])
   useEffect(() => {
@@ -107,6 +120,11 @@ export function App({
         setMessage(notice)
         setPrompt(undefined)
         if (go) setPage(go)
+        if (deployment) {
+          const snapshot = await deployment.status()
+          setInstalled(snapshot)
+          if (action.type === 'load' && snapshot.recovery) setPage('deployment')
+        }
       } catch (err) {
         setError(
           (err as { message?: string })?.message ??
@@ -117,7 +135,7 @@ export function App({
         pending.current = false
       }
     },
-    [dispatch],
+    [dispatch, deployment],
   )
   useEffect(() => {
     void perform({ type: 'load' })
@@ -233,7 +251,14 @@ export function App({
       <button
         className="icon remove"
         aria-label={'Delete ' + p.name}
-        title="Delete profile"
+        disabled={installed?.deployed?.id === p.id || !!installed?.recovery}
+        title={
+          installed?.recovery
+            ? 'Finish recovery first'
+            : installed?.deployed?.id === p.id
+              ? 'Purge or switch deployments first'
+              : 'Delete profile'
+        }
         onClick={() => open({ kind: 'delete', profile: p })}
       >
         <Trash2 />
@@ -241,8 +266,8 @@ export function App({
     </div>
   )
   return (
-    <div className={'app' + (data.compact ? ' compact' : '')} aria-busy={busy}>
-      <aside inert={busy}>
+    <div className={'app' + (data.compact ? ' compact' : '')} aria-busy={busy || deploying}>
+      <aside inert={busy || deploying}>
         <div className="brand">
           <img src="/atrium.svg" alt="" />
           ATRIUM
@@ -267,6 +292,7 @@ export function App({
         <nav aria-label="Workspace">
           {(Object.keys(pages) as Page[]).map((k) => {
             if (k === 'conflicts' && !preview) return null
+            if (k === 'deployment' && !deployment) return null
             const Icon = icons[k]
             return (
               <button
@@ -276,6 +302,9 @@ export function App({
               >
                 <Icon />
                 {pages[k]}
+                {k === 'deployment' && installed?.recovery && (
+                  <span aria-label="Needs recovery">!</span>
+                )}
                 {k === 'mods' && <span>{rows.length}</span>}
               </button>
             )
@@ -290,9 +319,24 @@ export function App({
           <Boxes /> <strong>Skyrim Special Edition</strong>
           <ChevronRight />
           {pages[page]}
-          <span className="sample">
-            <HardDrive /> Local library
-          </span>
+          {installed?.deployed || installed?.recovery ? (
+            <button
+              className="sample deployment-link"
+              disabled={deploying}
+              onClick={() => setPage('deployment')}
+            >
+              <FolderSync />
+              <span>
+                {installed.recovery
+                  ? 'Recovery required'
+                  : 'Deployed · ' + installed.deployed?.name}
+              </span>
+            </button>
+          ) : (
+            <span className="sample">
+              <HardDrive /> Local library
+            </span>
+          )}
         </header>
         {error && !prompt && (
           <div className="alert" role="alert">
@@ -325,7 +369,15 @@ export function App({
                     {enabled(rows)} enabled
                   </span>
                   <span>{rows.length - enabled(rows)} disabled</span>
-                  <span>Not deployed</span>
+                  <span>
+                    {installed?.recovery
+                      ? 'Recovery required'
+                      : installed?.deployed?.id === profile.id
+                        ? installed.deployed.revision === profile.revision && !dirty
+                          ? 'Deployed'
+                          : 'Earlier version deployed'
+                        : 'Not deployed'}
+                  </span>
                 </div>
               </section>
             ) : (
@@ -429,6 +481,18 @@ export function App({
             ) : (
               modList()
             ))}
+          {page === 'deployment' && deployment && installed && (
+            <Deployment
+              api={deployment}
+              state={installed}
+              selected={
+                profile ? { id: profile.id, revision: profile.revision, name: profile.name } : null
+              }
+              dirty={dirty}
+              onState={setInstalled}
+              onBusy={deploymentBusy}
+            />
+          )}
           {page === 'profiles' && (
             <>
               <div className="intro">
@@ -451,6 +515,11 @@ export function App({
                     </div>
                     <div className="card-copy">
                       <h2>{p.name}</h2>
+                      {installed?.deployed?.id === p.id && (
+                        <p className="deployment-revision">
+                          Deployed · revision {installed.deployed.revision}
+                        </p>
+                      )}
                       <p>
                         {p.rows.length} mods · {enabled(p.rows)} enabled
                       </p>
@@ -498,12 +567,12 @@ export function App({
                   Profiles share the same files. Importing a ZIP does not change Skyrim or run
                   installers.
                 </p>
-                <p>Atrium 0.3.0 · Apotheotic Studios</p>
+                <p>Atrium 0.4.0 · Apotheotic Studios</p>
               </section>
             </>
           )}
         </main>
-        <footer>
+        <footer inert={deploying}>
           <span role="status" className="status">
             {message ||
               (dirty

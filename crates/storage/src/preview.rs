@@ -292,3 +292,16 @@ fn is_digest(digest: &str) -> bool {
             .bytes()
             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
+
+pub(crate) use target::{real_directory, verified_backup};
+pub(crate) fn observe_paths<'a>(
+    root: &Path,
+    paths: impl Iterator<Item = (&'a String, &'a String)>,
+) -> Analysis {
+    let mut report = Report::default();
+    let files = target::observe_paths(root, paths, &mut report);
+    Analysis {
+        files,
+        blockers: report.0.into_iter().collect(),
+    }
+}

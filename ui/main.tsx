@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import type { Dispatch, LibraryApi } from './types'
 import type { PreviewApi } from './preview'
+import type { DeploymentApi } from './deployment'
 import './style.css'
 
 // Use the bridge bundled by the desktop runtime. No remote page or shell APIs.
@@ -34,6 +35,17 @@ const preview: PreviewApi | undefined = desktop
       compare: (target) => desktop.core.invoke('compare_folder', { target }),
     }
   : undefined
+const deployment: DeploymentApi | undefined = desktop
+  ? {
+      status: () => desktop.core.invoke('deployment', { request: { type: 'status' } }),
+      choose: () => desktop.core.invoke('choose_deployment_folder'),
+      preview: (target) => desktop.core.invoke('preview_deployment', { target }),
+      apply: (id) => desktop.core.invoke('deployment', { request: { type: 'apply', id } }),
+      resolve: (id, path, action) =>
+        desktop.core.invoke('deployment', { request: { type: 'resolve', id, path, action } }),
+      recover: (id) => desktop.core.invoke('deployment', { request: { type: 'recover', id } }),
+    }
+  : undefined
 const library: LibraryApi | undefined = desktop
   ? {
       choose: () => desktop.core.invoke('choose_zips'),
@@ -62,5 +74,11 @@ if (desktop) {
   })
 }
 createRoot(document.getElementById('root')!).render(
-  <App dispatch={dispatch} preview={preview} library={library} onCloseGuard={onCloseGuard} />,
+  <App
+    dispatch={dispatch}
+    deployment={deployment}
+    preview={preview}
+    library={library}
+    onCloseGuard={onCloseGuard}
+  />,
 )

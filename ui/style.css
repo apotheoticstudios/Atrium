@@ -992,3 +992,18 @@ td.category,
   max-width: 100%;
   text-overflow: ellipsis;
 }
+
+header .deployment-link {
+  min-width: 0;
+  max-width: 40%;
+  min-height: 30px;
+  color: var(--gold);
+}
+.deployment-link span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+.card-copy .deployment-revision {
+  color: var(--gold);
+}

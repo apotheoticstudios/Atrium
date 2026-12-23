@@ -1,8 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 use atrium_storage::{
-    Action, Failure, ImportResult, Inspect, LibraryFile, Metadata, Progress, Report, Store,
-    Workspace,
+    Action, DeploymentPlan, DeploymentState, Failure, ImportResult, Inspect, LibraryFile, Metadata,
+    Progress, Report, Resolution, Store, Workspace,
 };
 use serde::Serialize;
 use std::{
@@ -61,6 +61,64 @@ async fn compare_folder(
                 Some(&folder),
             )
             .map(Some)
+    })
+    .await
+    .map_err(worker_error)?
+}
+
+#[tauri::command]
+async fn choose_deployment_folder(app: AppHandle) -> Result<Option<DeploymentState>, Failure> {
+    let Some(chosen) = rfd::AsyncFileDialog::new()
+        .set_title("Select a disposable deployment folder. Do not select Skyrim.")
+        .pick_folder()
+        .await
+    else {
+        return Ok(None);
+    };
+    tauri::async_runtime::spawn_blocking(move || db(&app)?.choose_target(chosen.path()).map(Some))
+        .await
+        .map_err(worker_error)?
+}
+
+#[tauri::command]
+async fn preview_deployment(
+    app: AppHandle,
+    target: Option<atrium_storage::Target>,
+) -> Result<DeploymentPlan, Failure> {
+    tauri::async_runtime::spawn_blocking(move || db(&app)?.preview_deployment(target))
+        .await
+        .map_err(worker_error)?
+}
+
+#[derive(serde::Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+enum DeploymentAction {
+    Status,
+    Apply {
+        id: String,
+    },
+    Resolve {
+        id: String,
+        path: String,
+        action: Resolution,
+    },
+    Recover {
+        id: String,
+    },
+}
+
+#[tauri::command]
+async fn deployment(app: AppHandle, request: DeploymentAction) -> Result<DeploymentState, Failure> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let mut store = db(&app)?;
+        match request {
+            DeploymentAction::Status => store.deployment_state(),
+            DeploymentAction::Apply { id } => store.apply_deployment(&id),
+            DeploymentAction::Resolve { id, path, action } => {
+                store.resolve_deployment(&id, &path, action)
+            }
+            DeploymentAction::Recover { id } => store.recover_deployment(&id),
+        }
     })
     .await
     .map_err(worker_error)?
@@ -254,6 +312,9 @@ fn main() {
             workspace,
             inspect_profile,
             compare_folder,
+            choose_deployment_folder,
+            preview_deployment,
+            deployment,
             choose_zips,
             import_zip,
             cancel_import,
