@@ -1,7 +1,13 @@
 import type { Target } from './types'
 
 export type Group = 'saves' | 'ini' | 'plugins' | 'output'
-export type GroupInfo = { group: Group; files: number; bytes: number }
+export type GroupInfo = {
+  group: Group
+  files: number
+  bytes: number
+  /** Why this folder cannot be counted or copied. */
+  problem: string | null
+}
 export type ProfileData = { folder: string; groups: GroupInfo[] }
 export type Installation = {
   folder: string

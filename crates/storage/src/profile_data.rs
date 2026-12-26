@@ -20,6 +20,7 @@
 //!   folder gets that name once it is complete.
 //! - Links, Finder aliases, special files, names that are unsafe on Windows and names
 //!   that Windows could confuse are refused if the group would otherwise take them.
+//!   `summary` reports this for the one group, so the others still work.
 //! - Nothing here deletes a profile's files. They stay on disk after the profile is
 //!   deleted from the catalogue. A cloned profile starts without any.
 //!
@@ -27,8 +28,8 @@
 //! - The caller holds the library lock for `import` and `export`, and calls from a
 //!   worker thread. Copying many files takes a while.
 //! - A crash can leave copies in `library/staging/profile-*` or in a hidden
-//!   `.atrium-export-*` folder at the destination. Neither is needed again, but nothing
-//!   here cleans them up.
+//!   `.atrium-export-*` folder at the destination. Neither is needed again. The next
+//!   start deletes the first, but nothing cleans up the second.
 //! - Output is not flushed to the drive, because that takes several milliseconds per
 //!   file and tools can make it again. It may be damaged if the power fails soon after
 //!   a copy. The other groups are flushed.
@@ -104,6 +105,8 @@ pub struct GroupInfo {
     pub group: Group,
     pub files: usize,
     pub bytes: u64,
+    /// Why this group cannot be counted or copied.
+    pub problem: Option<&'static str>,
 }
 
 /// Counts the files in every group.
@@ -332,16 +335,19 @@ impl Vault {
 
     fn summary(&self) -> Result<ProfileData> {
         let groups = GROUPS.map(|group| {
-            let tree = scan(&self.folder(group), group, usize::MAX)?;
-            Ok(GroupInfo {
+            let scanned = scan(&self.folder(group), group, usize::MAX);
+            let problem = scanned.as_ref().err().map(|failure| failure.message);
+            let tree = scanned.unwrap_or_default();
+            GroupInfo {
                 group,
                 files: tree.files.len(),
                 bytes: tree.bytes,
-            })
+                problem,
+            }
         });
         Ok(ProfileData {
             folder: self.root.to_str().ok_or_else(bad_library)?.to_owned(),
-            groups: groups.into_iter().collect::<Result<_>>()?,
+            groups: groups.into(),
         })
     }
 
@@ -658,19 +664,19 @@ fn bad_library() -> Failure {
 fn not_a_file() -> Failure {
     Failure::new(
         "UNSAFE_FILE",
-        "This folder has a link, alias or special file where a regular file belongs. Nothing was copied.",
+        "This folder has a link, alias or special file where a regular file belongs. Nothing here can be copied until it is gone.",
     )
 }
 fn unsafe_name() -> Failure {
     Failure::new(
         "UNSAFE_NAME",
-        "A file or folder name here does not work on Windows. Rename it and try again. Nothing was copied.",
+        "A file or folder name here does not work on Windows. Nothing here can be copied until you rename it.",
     )
 }
 fn ambiguous() -> Failure {
     Failure::new(
         "AMBIGUOUS_NAME",
-        "Some names here are too similar for Windows to tell apart. Rename one of them. Nothing was copied.",
+        "Some names here are too similar for Windows to tell apart. Nothing here can be copied until you rename one.",
     )
 }
 fn name_taken() -> Failure {

@@ -11,8 +11,8 @@ const empty: LaunchState = {
   data: {
     folder: '/atrium/profiles/a',
     groups: [
-      { group: 'saves', files: 2, bytes: 2048 },
-      { group: 'ini', files: 0, bytes: 0 },
+      { group: 'saves', files: 2, bytes: 2048, problem: null },
+      { group: 'ini', files: 0, bytes: 0, problem: null },
     ],
   },
   tools: [],
@@ -211,7 +211,8 @@ test('only checks a saved profile with a game, and labels every result', async (
 
 test('imports, exports and shows one group, and counts what an import added', async () => {
   await render()
-  const grown = { ...empty.data!, groups: [{ group: 'saves' as const, files: 5, bytes: 9 }] }
+  const [saves] = empty.data!.groups
+  const grown = { ...empty.data!, groups: [{ ...saves!, files: 5 }] }
   answer('import', () => ({ ...empty, data: grown }))
   await press('Import Saves')
   expect(respond.mock.lastCall).toEqual([
@@ -228,11 +229,32 @@ test('imports, exports and shows one group, and counts what an import added', as
   expect(sent('show')[0]![1]).toEqual({ type: 'show', group: 'plugins' })
 })
 
+test('a folder with a bad file says why and leaves the others usable', async () => {
+  const [saves] = empty.data!.groups
+  const problem = 'This folder has a link.'
+  const output = { group: 'output' as const, files: 0, bytes: 0, problem }
+  now = { ...empty, data: { folder: '/a', groups: [saves!, output] } }
+  await render()
+  const row = button('Show Tool output in Finder')!.closest('li')!
+  expect(row.textContent).toContain(problem)
+  expect(row.textContent).toContain('Blocked')
+  expect(row.textContent).not.toContain('Empty')
+  // Its own buttons stay on, because the file may be gone by the time they are used.
+  for (const label of ['Import Tool output', 'Export Tool output', 'Export Saves'])
+    expect(button(label)!.disabled, label).toBe(false)
+  const fixed = { folder: '/a', groups: [saves!, { ...output, files: 502, problem: null }] }
+  answer('import', () => ({ ...empty, data: fixed }))
+  await press('Import Tool output')
+  expect(status('folders')).toBe('The import into Tool output finished.')
+  expect(row.textContent).toContain('502 files')
+})
+
 test('a failed action explains itself and reads the folders again', async () => {
   await render()
   respond.mockImplementation(async (_, action) => {
     if (action.type === 'status') return now
-    now = { ...empty, data: { folder: '/a', groups: [{ group: 'saves', files: 3, bytes: 1 }] } }
+    const [saves] = empty.data!.groups
+    now = { ...empty, data: { folder: '/a', groups: [{ ...saves!, files: 3 }] } }
     throw { code: 'IO', message: 'The disk is full.' }
   })
   await press('Import Saves')

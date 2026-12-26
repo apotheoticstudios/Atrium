@@ -41,6 +41,8 @@ pub struct Recovery {
 #[derive(Debug, Serialize)]
 pub struct DeploymentState {
     pub folder: Option<String>,
+    /// The chosen folder is not where it was, or something else took its place.
+    pub missing: bool,
     pub deployed: Option<ProfileRef>,
     pub managed: usize,
     pub released: Vec<String>,
@@ -91,7 +93,7 @@ pub(super) fn protect(db: &Connection, id: &str, delete: bool) -> Result<()> {
 }
 
 fn state(db: &Connection) -> Result<DeploymentState> {
-    let folder = db
+    let folder: Option<String> = db
         .query_row("SELECT folder FROM deployment", [], |r| r.get(0))
         .optional()?;
     let deployed = db
@@ -127,6 +129,7 @@ fn state(db: &Connection) -> Result<DeploymentState> {
         None
     };
     Ok(DeploymentState {
+        missing: folder.is_some() && Location::load(db).is_err(),
         folder,
         deployed,
         managed,
@@ -161,6 +164,31 @@ impl Store {
         )?;
         tx.execute("DELETE FROM deployment_plan", [])?;
         tx.execute("DELETE FROM created_dirs", [])?;
+        let view = state(&tx)?;
+        tx.commit()?;
+        Ok(view)
+    }
+
+    /// Ends the deployment when its folder is gone, since nothing there can be purged or
+    /// recovered. No file is touched and the backups stay in the library.
+    pub fn forget_target(&mut self) -> Result<DeploymentState> {
+        let _guard = library::lock(&self.1)?;
+        let tx = self.0.transaction_with_behavior(Immediate)?;
+        match Location::load(&tx) {
+            Err(failure) if failure.code == location::MOVED.code => (),
+            Err(failure) => return Err(failure),
+            Ok(_) => {
+                return Err(Failure::new(
+                    "TARGET_FOUND",
+                    "The test folder is there. Recover or purge its deployment instead.",
+                ))
+            }
+        }
+        tx.execute_batch(
+            "DELETE FROM file_journal; DELETE FROM deployment_operation;
+             DELETE FROM deployment_plan; DELETE FROM managed_files;
+             DELETE FROM created_dirs; DELETE FROM deployment;",
+        )?;
         let view = state(&tx)?;
         tx.commit()?;
         Ok(view)

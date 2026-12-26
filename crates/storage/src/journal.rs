@@ -799,7 +799,7 @@ fn damaged_source(step: &Step) -> Failure {
     }
     Failure::new(
         "DAMAGED_OBJECT",
-        "A library file is missing or damaged. Remove that version and import its ZIP again.",
+        "A library file is missing or damaged. Import that version's ZIP again to repair it.",
     )
 }
 fn damaged_backup() -> Failure {

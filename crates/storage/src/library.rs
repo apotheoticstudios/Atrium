@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io::Read,
+    io::{ErrorKind, Read},
     path::{Path, PathBuf},
 };
 use unicode_normalization::UnicodeNormalization;
@@ -31,6 +31,8 @@ pub struct Metadata {
 pub struct ImportResult {
     pub variant_id: String,
     pub already_imported: bool,
+    /// The library had lost or damaged files of this ZIP and has them again.
+    pub repaired: bool,
 }
 #[derive(Clone, Serialize)]
 pub struct Progress {
@@ -127,24 +129,122 @@ pub(super) fn lock(root: &Path) -> Result<File> {
     Ok(guard)
 }
 
-fn existing(db: &Connection, digest: &str) -> Result<Option<ImportResult>> {
+fn existing(db: &Connection, digest: &str) -> Result<Option<String>> {
     Ok(db
         .query_row(
             "SELECT variant_id FROM archives WHERE digest=?1",
             [digest],
-            |r| {
-                Ok(ImportResult {
-                    variant_id: r.get(0)?,
-                    already_imported: true,
-                })
-            },
+            |r| r.get(0),
         )
         .optional()?)
+}
+
+// Before it changes the library, an import lists the file names of the objects it adds in
+// its staging folder, and a removal lists the ones it deletes.
+const OBJECTS: &str = "objects";
+fn record(stage: &Path, names: &[String]) -> Result<()> {
+    Ok(fs::write(stage.join(OBJECTS), names.join("\n"))?)
+}
+
+/// Cleans up after an operation that was stopped, which leaves its staging folder behind.
+/// Only deletes objects listed there that no version uses. Opening the library does not
+/// depend on any of this, so problems are logged and tried again on the next start.
+pub(super) fn sweep(db: &Connection, root: &Path) {
+    let log = |result: Result<()>| {
+        if let Err(failure) = result {
+            eprintln!("Atrium library cleanup: {}", failure.code);
+        }
+    };
+    let stages: Vec<_> = fs::read_dir(root.join("staging"))
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter(|entry| {
+            let name = entry.file_name();
+            ["import-", "profile-", "remove-"]
+                .iter()
+                .any(|prefix| name.to_string_lossy().starts_with(prefix))
+        })
+        .collect();
+    if stages.is_empty() {
+        return;
+    }
+    // Another window may be using these, and it holds the lock for as long as it does.
+    let _guard = match lock(root) {
+        Ok(guard) => guard,
+        Err(failure) => return log(Err(failure)),
+    };
+    for stage in stages {
+        log(discard(db, root, &stage.path()));
+    }
+}
+
+fn discard(db: &Connection, root: &Path, stage: &Path) -> Result<()> {
+    let mut archives = db.prepare("SELECT 1 FROM archives WHERE digest=?1")?;
+    let mut files = db.prepare("SELECT 1 FROM variant_files WHERE digest=?1")?;
+    let listed = fs::read_to_string(stage.join(OBJECTS)).unwrap_or_default();
+    let mut locked = None;
+    for name in listed.lines() {
+        let (digest, archive) = match name.strip_suffix(".zip") {
+            Some(digest) => (digest, true),
+            None => (name, false),
+        };
+        // Being stopped can also cut the list short in the middle of a name.
+        let Ok(path) = object(root, digest, archive) else {
+            continue;
+        };
+        let used = if archive { &mut archives } else { &mut files };
+        if used.exists([digest])? {
+            continue;
+        }
+        match fs::remove_file(path) {
+            Err(error) if error.kind() != ErrorKind::NotFound => locked = Some(error),
+            _ => (),
+        }
+    }
+    // Keep the list for another try if a file could not be deleted.
+    match locked {
+        Some(error) => Err(error.into()),
+        None => Ok(fs::remove_dir_all(stage)?),
+    }
+}
+
+const CHUNK: usize = 64 * 1024;
+/// Whether an object has the contents that its name promises.
+fn intact(
+    path: &Path,
+    digest: &str,
+    bytes: u64,
+    mut each: impl FnMut(u64) -> Result<()>,
+) -> Result<bool> {
+    let meta = path.symlink_metadata();
+    if !meta.is_ok_and(|meta| meta.is_file() && meta.len() == bytes) {
+        return Ok(false);
+    }
+    let Ok(mut file) = File::open(path) else {
+        return Ok(false);
+    };
+    let mut hash = Sha256::new();
+    let mut buf = [0; CHUNK];
+    let mut done = 0;
+    loop {
+        each(done)?;
+        match file.read(&mut buf) {
+            Ok(0) => return Ok(unpack::hex(hash) == digest),
+            Ok(n) => {
+                done += n as u64;
+                hash.update(&buf[..n]);
+            }
+            Err(_) => return Ok(false),
+        }
+    }
 }
 
 #[derive(Default)]
 struct Published(Vec<PathBuf>);
 impl Published {
+    /// Moves a verified staged file into the library unless a good copy is there already.
+    /// Returns whether the library needed it.
     fn put(
         &mut self,
         src: &Path,
@@ -152,39 +252,23 @@ impl Published {
         digest: &str,
         bytes: u64,
         progress: &mut unpack::Report<'_>,
-    ) -> Result<()> {
-        if dest.try_exists()? {
-            // Check an existing blob before reusing it, including a file left
-            // between a rename and a commit by an interrupted import.
-            let meta = dest.symlink_metadata()?;
-            if meta.is_file() && meta.len() == bytes {
-                let mut file = File::open(&dest)?;
-                let mut hash = Sha256::new();
-                let mut buf = [0; 64 * 1024];
-                let mut done = 0;
-                loop {
-                    if bytes > buf.len() as u64 {
-                        unpack::report(progress, "Verifying shared file", done, bytes)?;
-                    }
-                    let n = file.read(&mut buf)?;
-                    if n == 0 {
-                        break;
-                    }
-                    done += n as u64;
-                    hash.update(&buf[..n]);
-                }
-                if unpack::hex(hash) == digest {
-                    return Ok(());
-                }
+    ) -> Result<bool> {
+        let shared = intact(&dest, digest, bytes, |done| {
+            if bytes <= CHUNK as u64 {
+                return Ok(());
             }
-            return Err(Failure::new(
-                "DAMAGED_OBJECT",
-                "An existing library file failed verification. The import was stopped.",
-            ));
+            unpack::report(progress, "Verifying shared file", done, bytes)
+        })?;
+        if shared {
+            return Ok(false);
         }
+        // Another version may use a damaged object, so a rollback must not take back its repair.
+        let damaged = dest.symlink_metadata().is_ok();
         fs::rename(src, &dest)?;
-        self.0.push(dest);
-        Ok(())
+        if !damaged {
+            self.0.push(dest);
+        }
+        Ok(true)
     }
 }
 impl Drop for Published {
@@ -232,8 +316,13 @@ impl Store {
             .tempdir_in(root.join("staging"))?;
         let zip = stage.path().join("source.zip");
         let (digest, bytes) = unpack::copy_archive(source, &zip, &mut progress)?;
-        if let Some(known) = existing(&self.0, &digest)? {
-            return Ok(known);
+        if let Some(variant_id) = existing(&self.0, &digest)? {
+            let repaired = self.repair(&variant_id, stage.path(), &digest, bytes, &mut progress)?;
+            return Ok(ImportResult {
+                variant_id,
+                already_imported: true,
+                repaired,
+            });
         }
         let members = unpack::extract(stage.path(), &mut progress)?;
         let expanded: u64 = members.iter().map(|m| m.bytes).sum();
@@ -273,6 +362,16 @@ impl Store {
              VALUES(?1,?2,?3,?4,?5,?6)",
             params![id, digest, filename, bytes, expanded, members.len()],
         )?;
+        let mut added = Vec::new();
+        for m in &members {
+            if !object(root, &m.digest, false)?.try_exists()? {
+                added.push(m.digest.clone());
+            }
+        }
+        if !object(root, &digest, true)?.try_exists()? {
+            added.push(format!("{digest}.zip"));
+        }
+        record(stage.path(), &added)?;
         let mut published = Published::default();
         {
             let mut insert = tx.prepare(
@@ -312,7 +411,45 @@ impl Store {
         Ok(ImportResult {
             variant_id: id,
             already_imported: false,
+            repaired: false,
         })
+    }
+
+    /// Checks every object of a known ZIP, and replaces them from its staged copy if one is
+    /// missing or damaged.
+    fn repair(
+        &self,
+        id: &str,
+        stage: &Path,
+        digest: &str,
+        bytes: u64,
+        progress: &mut unpack::Report<'_>,
+    ) -> Result<bool> {
+        let files = self.list_files(id)?;
+        let total = files.iter().map(|f| f.bytes).sum();
+        let mut checked = 0;
+        let mut damaged = false;
+        for f in &files {
+            let blob = object(&self.1, &f.digest, false)?;
+            damaged = !intact(&blob, &f.digest, f.bytes, |done| {
+                unpack::report(progress, "Checking library files", checked + done, total)
+            })?;
+            if damaged {
+                break;
+            }
+            checked += f.bytes;
+        }
+        let mut published = Published::default();
+        if damaged {
+            for m in unpack::extract(stage, progress)? {
+                let blob = object(&self.1, &m.digest, false)?;
+                published.put(&stage.join(&m.digest), blob, &m.digest, m.bytes, progress)?;
+            }
+        }
+        let zip = object(&self.1, digest, true)?;
+        damaged |= published.put(&stage.join("source.zip"), zip, digest, bytes, progress)?;
+        published.0.clear();
+        Ok(damaged)
     }
 
     pub fn remove_version(&mut self, id: &str) -> Result<()> {
@@ -340,7 +477,7 @@ impl Store {
             .ok_or_else(|| {
                 Failure::new("MISSING_VERSION", "This version is no longer available.")
             })?;
-        let mut obsolete = vec![object(&self.1, &digest, true)?];
+        let mut names = vec![format!("{digest}.zip")];
         {
             let mut q = tx.prepare(
                 "SELECT DISTINCT f.digest FROM variant_files f
@@ -349,24 +486,21 @@ impl Store {
                      WHERE other.digest=f.digest AND other.variant_id<>?1
                  )",
             )?;
-            for item in q.query_map([id], |r| r.get::<_, String>(0))? {
-                obsolete.push(object(&self.1, &item?, false)?)
+            for item in q.query_map([id], |r| r.get(0))? {
+                names.push(item?)
             }
         }
         tx.execute("DELETE FROM variants WHERE id=?1", [id])?;
+        let stage = tempfile::Builder::new()
+            .prefix("remove-")
+            .tempdir_in(self.1.join("staging"))?
+            .keep();
+        record(&stage, &names)?;
         tx.commit()?;
-        // No source ZIP or other user's file is ever a removal target.
-        let mut failed = false;
-        for path in obsolete {
-            if let Err(e) = fs::remove_file(path) {
-                failed |= e.kind() != std::io::ErrorKind::NotFound;
-            }
-        }
-        if failed {
-            return Err(Failure::new(
-                "CLEANUP",
-                "Version removed, but some unreferenced files were locked. Reload the library.",
-            ));
+        // No source ZIP or other user's file is ever a removal target. The version is gone
+        // whatever happens here, and the next start finishes with a file that is locked now.
+        if let Err(failure) = discard(&self.0, &self.1, &stage) {
+            eprintln!("Atrium library cleanup: {}", failure.code);
         }
         Ok(())
     }

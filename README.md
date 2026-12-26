@@ -6,10 +6,10 @@ On macOS, double-click `Start-Atrium.command` after building. It opens the debug
 
 ## Try the local library
 
-1. Open **Library** and choose **Import ZIP**, or drop up to 32 ZIPs onto the app. Review each name and version before importing. You can skip an archive or cancel the queue.
-2. Give two different ZIPs the same mod name and different version numbers to group them. Importing the same ZIP twice returns the existing version.
+1. Open **Library** and choose **Import ZIP**, or drop up to 32 ZIPs onto the app. Atrium suggests a name and version from the file name, including the ones Nexus Mods uses. Review them before importing. You can skip an archive, cancel the queue or drop more ZIPs while it is open.
+2. Give two different ZIPs the same mod name and different version numbers to group them. Importing the same ZIP twice returns the existing version. It also repairs library files of that version that are missing or damaged.
 3. Click a mod name to search its files and check its size, SHA-256 and saved profiles. **Inspect version** lets you browse other versions without changing a profile.
-4. Select a version in the table, choose **Add**, then **Save changes**. In **Profiles**, clone your profile. In **Mod list**, choose a different version in the clone. Drag the handle or focus it and press Alt + Down to change priority. Save, then reopen the app to check both selections.
+4. Select a version in the table, choose **Add**, then **Save changes**. In **Profiles**, clone your profile. In **Mod list**, choose a different version in the clone. Drag the handle to change priority, or focus it and press Alt with ↑, ↓, Home or End. Save, then reopen the app to check both selections.
 5. Use **Library → Bookmarks → Save link** to keep a mod page or download URL. Atrium stores the full address locally. Use permanent links without secrets. **Open** sends that link to your browser.
 
 Importing leaves profiles unchanged. Profiles share a single copy of each extracted file. To remove a version, first remove it from every profile and save. Disabled rows still use their versions. **Remove version** deletes Atrium’s ZIP copy and any files unique to it. Your original ZIP stays in place.
@@ -33,7 +33,7 @@ For example, let Oak supply `Data/textures/stone.dds` and Snow supply `Textures/
 
 In **Launcher → Profile folders**, choose **Import** on a row and select a folder containing the files. The **Saves** row accepts `.ess` and `.skse`. The **INI files** row accepts `Skyrim.ini`, `SkyrimPrefs.ini` and `SkyrimCustom.ini`. The **Plugin lists** row accepts `plugins.txt` and `loadorder.txt`. Put these files directly in the chosen folder. Only **Tool output** includes subfolders.
 
-Atrium skips identical files. A name clash with different contents stops the import. Use the folder icon to view your copies. **Export** creates a new folder inside the destination. Cloning a profile starts it with empty private folders. Deleting a profile leaves its files under `skyrim-se.library/profiles/<id>`. These are offline copies. Skyrim still uses its own saves and settings.
+Atrium skips identical files. A name clash with different contents stops the import. Use the folder icon to view your copies. If a row says **Blocked**, open its folder, remove or rename the file it describes and try again. The other rows keep working. **Export** creates a new folder inside the destination. Cloning a profile starts it with empty private folders. Deleting a profile leaves its files under `skyrim-se.library/profiles/<id>`. These are offline copies. Skyrim still uses its own saves and settings.
 
 If an import stops, choose the same folder to retry. Keep your source files. Atrium flushes each save, INI and plugin list to disk. It lets the operating system finish writing generated tool output in the background, so a power loss can affect recent copies.
 
@@ -48,6 +48,7 @@ Use a disposable local folder. Keep other apps from modifying it while Atrium wo
 3. Select another saved profile. **Preview switch** shows what will change. Atrium keeps the first original across switches. **Preview purge** restores those originals and removes managed additions. Files Atrium never managed stay in place.
 4. If another program edits or deletes a managed file, Atrium blocks the operation. Keep that change to stop managing the path. To use that path again, review **Manage again** and confirm. The next deployment takes the file then present as its new original.
 5. If a deployment stops partway, reopen Atrium and review **Recovery**. Confirm recovery to undo the interrupted changes. If recovery reports unexpected contents, save a copy of your edits elsewhere before restoring the expected files and retrying. Keep your database, library and target folder together until recovery finishes.
+6. If the test folder was moved or replaced, put it back and choose **Reload status**. If it is gone for good, choose **Stop using this folder**. Atrium forgets that deployment and any unfinished recovery, changes no files and keeps the backups. It cannot restore originals in that folder afterwards.
 
 Leave enough free space for backups and staged copies. The library keeps verified backups after purge. The app does not launch Skyrim or run files from mods.
 

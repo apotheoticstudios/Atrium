@@ -223,10 +223,12 @@ export function Launcher({ api, selected, dirty, onBusy, goToDeployment }: Launc
   )
 
   function transfer(type: 'import' | 'export', group: Group, label: string) {
-    const before = filesIn(state, group)?.files ?? 0
+    const before = filesIn(state, group)
     void run({ type, group }, (next) => {
       if (type === 'export') return `Exported a copy of ${label} to a new folder.`
-      const added = (filesIn(next, group)?.files ?? 0) - before
+      // A blocked folder was not counted, so the number of new files is unknown.
+      if (before?.problem) return `The import into ${label} finished.`
+      const added = (filesIn(next, group)?.files ?? 0) - (before?.files ?? 0)
       return added > 0
         ? `Imported ${count(added, 'file')} into ${label}.`
         : `Nothing new to import into ${label}. Atrium skips other file types and files you already have.`
@@ -439,11 +441,19 @@ export function Launcher({ api, selected, dirty, onBusy, goToDeployment }: Launc
                   </span>
                   <div>
                     <b>{label}</b>
-                    <small>{about}</small>
+                    <small>{info?.problem ?? about}</small>
                   </div>
-                  <span className="ln-dim">
-                    {info?.files ? `${count(info.files, 'file')} · ${bytes(info.bytes)}` : 'Empty'}
-                  </span>
+                  {info?.problem ? (
+                    <span className="ln-chip blocked">
+                      <OctagonX /> Blocked
+                    </span>
+                  ) : (
+                    <span className="ln-dim">
+                      {info?.files
+                        ? `${count(info.files, 'file')} · ${bytes(info.bytes)}`
+                        : 'Empty'}
+                    </span>
+                  )}
                   <div className="actions">
                     <button
                       aria-label={'Import ' + label}
@@ -454,7 +464,7 @@ export function Launcher({ api, selected, dirty, onBusy, goToDeployment }: Launc
                     </button>
                     <button
                       aria-label={'Export ' + label}
-                      disabled={!ready || !info?.files}
+                      disabled={!ready || !(info?.files || info?.problem)}
                       onClick={() => transfer('export', id, label)}
                     >
                       <FolderOutput /> Export

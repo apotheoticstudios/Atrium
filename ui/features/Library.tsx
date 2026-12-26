@@ -107,9 +107,11 @@ function ImportDialog({
       const item = latest.variants.find((v) => v.id === response.variantId)
       const label = item ? item.name + ' ' + item.version : offer.filename
       setResult(
-        response.alreadyImported
-          ? label + ' is already in the library. No duplicate was created.'
-          : label + ' was added to the library. Add it to a profile when you’re ready.',
+        response.repaired
+          ? label + ' is repaired. The library had lost or damaged some of its files.'
+          : response.alreadyImported
+            ? label + ' is already in the library. No duplicate was created.'
+            : label + ' was added to the library. Add it to a profile when you’re ready.',
       )
     } catch (e) {
       if ((e as { code?: string })?.code === 'CANCELLED') {
@@ -362,7 +364,7 @@ type Props = {
   dirty: boolean
   lock: (active: boolean) => void
   queue: Offer[]
-  setQueue: (queue: Offer[]) => void
+  setQueue: (update: (queue: Offer[]) => Offer[]) => void
   children: (inspect: (item: Variant) => void) => ReactNode
 }
 export function LibraryPanel({
@@ -406,7 +408,11 @@ export function LibraryPanel({
       setWorking(false)
     }
   }
-  const choose = () => void perform(async () => setQueue(await api.choose()))
+  const choose = () =>
+    void perform(async () => {
+      const chosen = await api.choose()
+      setQueue((queue) => [...queue, ...chosen])
+    })
   const close = () => {
     setBookmark(undefined)
     setAdding(false)
@@ -528,8 +534,8 @@ export function LibraryPanel({
           api={api}
           data={data}
           lock={lock}
-          close={() => setQueue([])}
-          advance={() => setQueue(queue.slice(1))}
+          close={() => setQueue(() => [])}
+          advance={() => setQueue((queue) => queue.slice(1))}
           refresh={refresh}
         />
       )}

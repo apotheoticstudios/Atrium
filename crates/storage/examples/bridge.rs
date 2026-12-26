@@ -52,6 +52,7 @@ enum DeploymentRequest {
     Recover {
         id: String,
     },
+    Forget,
 }
 
 fn main() {
@@ -90,6 +91,7 @@ fn main() {
                 json!(store.resolve_deployment(&id, &path, action))
             }
             DeploymentRequest::Recover { id } => json!(store.recover_deployment(&id)),
+            DeploymentRequest::Forget => json!(store.forget_target()),
         },
         Request::Action(action) => json!(store.execute(action)),
         Request::Preview { preview, compare } => {

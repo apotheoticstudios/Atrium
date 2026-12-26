@@ -543,3 +543,104 @@ fn a_mod_cannot_create_a_target_that_locks_out_recovery() {
     assert!(!f.data.join("SKYRIMSE.EXE").exists());
     assert!(f.store.deployment_state().unwrap().recovery.is_none());
 }
+
+#[test]
+fn a_test_folder_that_is_gone_can_be_forgotten() {
+    let mut f = Fixture::new();
+    f.deploy_a();
+    let aside = f.data.with_extension("aside");
+    assert!(!f.store.deployment_state().unwrap().missing);
+    assert_eq!(f.store.forget_target().unwrap_err().code, "TARGET_FOUND");
+
+    fs::rename(&f.data, &aside).unwrap();
+    f.reopen();
+    let state = f.store.deployment_state().unwrap();
+    assert!(state.missing);
+    assert_eq!(state.managed, 2);
+    // Putting the folder back is still enough.
+    fs::rename(&aside, &f.data).unwrap();
+    assert!(!f.store.deployment_state().unwrap().missing);
+    assert_eq!(f.store.preview_deployment(None).unwrap().changes.len(), 2);
+
+    fs::rename(&f.data, &aside).unwrap();
+    let state = f.store.forget_target().unwrap();
+    assert!(state.folder.is_none() && state.deployed.is_none() && !state.missing);
+    assert_eq!(state.managed, 0);
+    assert_eq!(fs::read(aside.join("textures/stone.dds")).unwrap(), b"SNOW");
+    assert_eq!(f.store.forget_target().unwrap_err().code, "NO_TARGET");
+
+    // Everything that the lost folder blocked works again.
+    f.store
+        .execute(Action::Delete {
+            target: profile(&f.a),
+        })
+        .unwrap();
+    fs::create_dir(&f.data).unwrap();
+    f.store.choose_target(&f.data).unwrap();
+    let plan = f.store.preview_deployment(Some(profile(&f.b))).unwrap();
+    f.store.apply_deployment(&plan.id).unwrap();
+    assert_eq!(fs::read(f.texture()).unwrap(), b"OAK");
+    let purge = f.store.preview_deployment(None).unwrap();
+    f.store.apply_deployment(&purge.id).unwrap();
+    assert_eq!(fs::read_dir(&f.data).unwrap().count(), 0);
+}
+
+#[test]
+fn an_interrupted_deployment_can_be_forgotten_with_its_folder() {
+    let mut f = Fixture::new();
+    f.deploy_a();
+    let db = Connection::open(&f.db).unwrap();
+    db.execute(
+        "INSERT INTO deployment_operation VALUES(1,'interrupted',?1,'[\"textures/stone.dds\"]')",
+        [&f.b],
+    )
+    .unwrap();
+    db.execute(
+        "INSERT INTO file_journal(id,payload) VALUES('interrupted','{}')",
+        [],
+    )
+    .unwrap();
+    fs::remove_dir_all(&f.data).unwrap();
+    assert_eq!(
+        f.store.recover_deployment("interrupted").unwrap_err().code,
+        "TARGET_CHANGED"
+    );
+    let state = f.store.forget_target().unwrap();
+    assert!(state.recovery.is_none() && state.folder.is_none());
+    f.store
+        .execute(Action::Rename {
+            target: profile(&f.a),
+            name: "Edited".into(),
+        })
+        .unwrap();
+    fs::create_dir(&f.data).unwrap();
+    f.store.choose_target(&f.data).unwrap();
+    let plan = f.store.preview_deployment(Some(profile(&f.b))).unwrap();
+    f.store.apply_deployment(&plan.id).unwrap();
+}
+
+#[test]
+fn renaming_a_deployed_profile_does_not_make_the_deployment_outdated() {
+    let mut f = Fixture::new();
+    f.deploy_a();
+    let at = |revision| Target {
+        id: "default".into(),
+        revision,
+    };
+    let rename = |revision, name: &str| Action::Rename {
+        target: at(revision),
+        name: name.into(),
+    };
+    let save = Action::Save {
+        target: at(3),
+        rows: vec![],
+        policy: None,
+    };
+    // Only the save changes files, so from then on an earlier version is deployed.
+    for (action, saved) in [(rename(2, "First"), 3), (save, 4), (rename(4, "Second"), 5)] {
+        let view = f.store.execute(action).unwrap();
+        assert_eq!(view.profiles[0].revision, saved);
+        let deployed = f.store.deployment_state().unwrap().deployed.unwrap();
+        assert_eq!(deployed.revision, 3);
+    }
+}

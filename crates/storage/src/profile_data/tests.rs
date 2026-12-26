@@ -103,10 +103,10 @@ fn summary_creates_folders_and_matches_the_interface() {
         json!({
             "folder": world.vault(ID).to_str().unwrap(),
             "groups": [
-                { "group": "saves", "files": 0, "bytes": 0 },
-                { "group": "ini", "files": 0, "bytes": 0 },
-                { "group": "plugins", "files": 0, "bytes": 0 },
-                { "group": "output", "files": 0, "bytes": 0 },
+                { "group": "saves", "files": 0, "bytes": 0, "problem": null },
+                { "group": "ini", "files": 0, "bytes": 0, "problem": null },
+                { "group": "plugins", "files": 0, "bytes": 0, "problem": null },
+                { "group": "output", "files": 0, "bytes": 0, "problem": null },
             ],
         })
     );
@@ -370,6 +370,24 @@ fn a_file_and_a_folder_cannot_share_a_name() {
     assert_eq!(code(world.import(Group::Output)), "AMBIGUOUS_NAME");
     assert_eq!(tree(&output), before);
     world.assert_no_leftovers();
+}
+
+#[test]
+fn a_bad_file_blocks_only_its_own_group() {
+    let world = World::new();
+    put(&world.vault("default/output/PROGRA~1/x.txt"), "1");
+    world.pick(&[("Save1.ess", "12345")]);
+    for data in [
+        world.import(Group::Saves),
+        world.export(Group::Saves),
+        summary(&world.library(), ID),
+    ] {
+        let data = data.unwrap();
+        assert_eq!(counts(&data), [(1, 5), (0, 0), (0, 0), (0, 0)]);
+        let blocked: Vec<_> = data.groups.iter().filter(|g| g.problem.is_some()).collect();
+        assert_eq!((blocked.len(), blocked[0].group), (1, Group::Output));
+    }
+    assert_eq!(code(world.export(Group::Output)), "UNSAFE_NAME");
 }
 
 #[test]
@@ -838,7 +856,8 @@ mod links {
         let save = world.vault("default/saves/Save9.ess");
         put(&world.path("private.txt"), "private");
         symlink(world.path("private.txt"), save).unwrap();
-        assert_eq!(code(summary(&world.library(), ID)), "UNSAFE_FILE");
+        let data = summary(&world.library(), ID).unwrap();
+        assert!(data.groups[0].problem.unwrap().contains("link"));
         assert_eq!(code(world.export(Group::Saves)), "UNSAFE_FILE");
         assert!(tree(&world.path("exports")).is_empty());
     }

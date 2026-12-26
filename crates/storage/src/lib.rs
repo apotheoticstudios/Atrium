@@ -171,7 +171,9 @@ impl Store {
             tx.execute_batch(include_str!("launcher.sql"))?;
         }
         tx.commit()?;
-        Ok(Self(db, path.with_extension("library")))
+        let root = path.with_extension("library");
+        library::sweep(&db, &root);
+        Ok(Self(db, root))
     }
 
     // Return the same snapshot that the command committed, without an intervening writer.
@@ -320,6 +322,11 @@ fn mutate(tx: &Transaction<'_>, action: Action) -> Result<()> {
             tx.execute(
                 "UPDATE profiles SET name=?1,revision=revision+1 WHERE id=?2",
                 params![name, target.id],
+            )?;
+            // A new name changes no files, so an up-to-date deployment stays up to date.
+            tx.execute(
+                "UPDATE deployment SET revision=revision+1 WHERE profile_id=?1 AND revision=?2",
+                params![target.id, target.revision],
             )?;
         }
         Action::Delete { target } => {

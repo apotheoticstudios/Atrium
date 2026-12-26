@@ -5,6 +5,7 @@ import {
   readdirSync,
   mkdtempSync,
   readFileSync,
+  renameSync,
   rmSync,
   writeFileSync,
 } from 'node:fs'
@@ -49,6 +50,7 @@ const api: DeploymentApi = {
   apply: (id) => send({ type: 'apply', id }),
   resolve: (id, path, action) => send({ type: 'resolve', id, path, action }),
   recover: (id) => send({ type: 'recover', id }),
+  forget: () => send({ type: 'forget' }),
 }
 const read = (name: string) => readFileSync(join(dir, 'test-data', name), 'utf8')
 const write = (name: string, text: string) => writeFileSync(join(dir, 'test-data', name), text)
@@ -184,6 +186,7 @@ test('a stale preview writes nothing, takes focus and leads to a fresh one', asy
 test('a failed rollback never claims nothing changed, and recovery stays required until it works', async () => {
   const idle: DeploymentState = {
     folder: '/test',
+    missing: false,
     deployed: null,
     managed: 0,
     released: [],
@@ -225,6 +228,41 @@ test('a failed rollback never claims nothing changed, and recovery stays require
   await press('Recover')
   expect(text('.dp-done')).toContain('Recovery finished')
   expect(button('Preview deploy')!.disabled).toBe(false)
+})
+
+test('a missing test folder can be put back or given up for another one', async () => {
+  const folder = join(dir, 'test-data')
+  await press('Choose folder')
+  await press('Preview deploy')
+  await apply()
+  renameSync(folder, folder + '-aside')
+  await press('Preview purge')
+  expect(document.activeElement?.getAttribute('role')).toBe('alert')
+  expect(text('.cx-blockers')).toContain('The test folder is missing')
+  expect(text('header .deployment-link')).toBe('Test folder missing')
+  expect(button('Preview purge')!.disabled).toBe(true)
+  expect(button('Preview update')!.disabled).toBe(true)
+  renameSync(folder + '-aside', folder)
+  await press('Reload status')
+  expect(document.querySelector('.cx-blockers')).toBeNull()
+  expect(button('Preview purge')!.disabled).toBe(false)
+
+  renameSync(folder, folder + '-aside')
+  await press('Preview purge')
+  await press('Stop using this folder…')
+  expect(text('dialog')).toContain(folder)
+  await press('Cancel')
+  expect((await api.status()).managed).toBe(1)
+  await press('Stop using this folder…')
+  await press('Stop using folder')
+  expect(document.activeElement?.className).toBe('dp-done')
+  expect(document.querySelector('header .deployment-link')).toBeNull()
+  // The folder that went away keeps the deployed copy, and a new one works.
+  expect(readFileSync(join(folder + '-aside', 'pine.txt'), 'utf8')).toBe('2')
+  await press('Choose folder')
+  await press('Preview deploy')
+  await apply()
+  expect(read('pine.txt')).toBe('2')
 })
 
 test('pages large previews, searches by source or path and shows the full hashes', async () => {

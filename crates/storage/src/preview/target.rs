@@ -95,7 +95,7 @@ impl Target {
             report.add(
                 "DAMAGED_OBJECT",
                 &file.path,
-                format!("The library copy from {label} is missing, unreadable or damaged. Remove that version and import its ZIP again."),
+                format!("The library copy from {label} is missing, unreadable or damaged. Import its ZIP again to repair it."),
             );
         }
         let existing = match located {

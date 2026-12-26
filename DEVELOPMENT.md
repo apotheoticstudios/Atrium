@@ -71,7 +71,9 @@ The app opens an empty local catalogue with a Default profile. The native picker
 
 The importer copies and hashes the ZIP in private staging, checks the directory and member limits, then streams files into objects named by SHA-256. The manifest preserves archive paths for inspection. Treat them as archive-relative until an installer determines the game-relative paths. For this phase, one ZIP digest identifies one variant. Extend that mapping for installer choices in Phase 6.
 
-A writer lock serialises library changes. SQLite records versions, file references and bookmarks. Ordinary failures and cancellation roll back new objects and leave shared files intact. A forced process exit can still leave unreferenced objects or staging files. Plan recovery under the writer lock before deployment.
+A writer lock serialises library changes. SQLite records versions, file references and bookmarks. Ordinary failures and cancellation roll back new objects and leave shared files intact. A forced process exit leaves a staging folder behind. Imports and removals first list the objects they add or delete in that folder. The next start takes the writer lock, deletes the listed objects that no version uses, then deletes the folder. It leaves unlisted objects alone, because a catalogue restored from a backup may not know them yet. Importing a known ZIP again checks its objects and replaces the missing or damaged ones.
+
+The desktop opens the library on the first command. If that fails, the window shows the reason and a **Retry** button.
 
 ### Reference and contributors
 
@@ -100,7 +102,7 @@ The isolated Mac app imported Oak and Snow, displayed one texture conflict, chan
 
 ## Phase 4 deployment
 
-The app uses one writer lock per library. Choosing a disposable root records its canonical path and filesystem identity. A preview binds an opaque ID to the saved profile revision, current deployment, file changes, original digests and blockers. Apply and resolution regenerate that preview under lock. Any difference requires a new preview. Releasing an external edit protects the path across restarts and target changes until the user explicitly reclaims it.
+The app uses one writer lock per library. Choosing a disposable root records its canonical path and filesystem identity. A preview binds an opaque ID to the saved profile revision, current deployment, file changes, original digests and blockers. Apply and resolution regenerate that preview under lock. Any difference requires a new preview. A root that was moved, deleted or replaced blocks every operation. `forget_target` then clears the deployment, its journal and any pending recovery from the database without touching a file. It refuses while the root can still be verified. Releasing an external edit protects the path across restarts and target changes until the user explicitly reclaims it.
 
 The SQLite operation record precedes all target writes. The file journal records staging, moves and rollback. The engine verifies displaced bytes, uses exclusive moves on macOS and Windows, and keeps original and rollback copies in the library. Publication updates ownership and clears the journal in one transaction. If rollback cannot verify a file, Atrium keeps the operation pending for review. Only managed files and empty directories created by Atrium are eligible for cleanup. The recovery tests interrupt both writes and rollback, including stopping a separate process with the journal on disk.
 
@@ -128,7 +130,7 @@ The page arranges existing parts in the layout of MO2: ModTable, ConflictExplore
 
 Each change to the draft requests the whole file list. One request runs at a time and replaced drafts are skipped. In a release build on macOS a request took 0.36 s for 500 mods with 200 files each and 1.5 s for 2,000 mods with 200 files each. Add a summary command to the backend if that feels slow.
 
-The desktop rejects a library call while another one runs. `ui/queue.ts` now sends calls in order, apart from those that open a dialog or cancel an import. **Compare folder** opens a dialog, so queuing it could hold up Save. If this page is opened while a comparison is reading files, its check fails as busy until the user presses **Retry**. Waiting for the lock in `inspect_profile` would fix that.
+The desktop rejects a library call while another one runs. `ui/queue.ts` now sends calls in order, apart from those that open a dialog or cancel an import. **Compare folder** opens a dialog, so queuing it could hold up Save. The checks on this page wait until a comparison has finished reading files.
 
 Launching, saves, LOOT, separators and conflicts inside BSA archives are left out until the backend supports them. Deploy takes the place of Run.
 
@@ -142,7 +144,7 @@ Claude 1 wrote the profile file storage and its unit tests. Claude 2 built the l
 
 ### Profile data
 
-Each group lives under `profiles/<id>` in the library. Matching files are staged on the library volume and linked from that temporary copy into the new profile path. The source and other profiles keep independent copies. A stopped import can leave a subset of complete files. Reimporting the same folder skips matching bytes. Export stages a fresh child folder and publishes it with an exclusive rename on macOS and Windows. Do not move or edit the participating folders during transfer. The library needs hard link support. Import limits are 50,000 entries scanned, 32 GiB per group and 16 MiB per INI or plugin list.
+Each group lives under `profiles/<id>` in the library. Matching files are staged on the library volume and linked from that temporary copy into the new profile path. The source and other profiles keep independent copies. A stopped import can leave a subset of complete files. Reimporting the same folder skips matching bytes. Export stages a fresh child folder and publishes it with an exclusive rename on macOS and Windows. Do not move or edit the participating folders during transfer. The library needs hard link support. A link, special file or unsafe name blocks only its own group, and the launcher shows the reason there. Import limits are 50,000 entries scanned, 32 GiB per group and 16 MiB per INI or plugin list.
 
 ### References
 

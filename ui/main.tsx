@@ -53,6 +53,7 @@ const deployment: DeploymentApi | undefined = desktop
       resolve: (id, path, action) =>
         invoke('deployment', { request: { type: 'resolve', id, path, action } }),
       recover: (id) => invoke('deployment', { request: { type: 'recover', id } }),
+      forget: () => invoke('deployment', { request: { type: 'forget' } }),
     }
   : undefined
 const library: LibraryApi | undefined = desktop

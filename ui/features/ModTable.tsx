@@ -248,7 +248,7 @@ export function ModTable({
                           <button
                             className="icon grip"
                             aria-label={'Move ' + v.name}
-                            title="Drag or use Alt + ↑ / ↓"
+                            title="Drag, or use Alt with ↑, ↓, Home or End"
                             disabled={!canMove}
                             onPointerDown={(e) => {
                               if (e.button !== 0 || !e.isPrimary || !canMove) return
@@ -284,9 +284,15 @@ export function ModTable({
                                 stopDrag()
                                 return
                               }
-                              if (e.altKey && ['ArrowUp', 'ArrowDown'].includes(e.key)) {
+                              const moves: Record<string, number> = {
+                                ArrowUp: i - 1,
+                                ArrowDown: i + 1,
+                                Home: 0,
+                                End: rows.length - 1,
+                              }
+                              if (e.altKey && e.key in moves) {
                                 e.preventDefault()
-                                reorder(i, i + (e.key === 'ArrowUp' ? -1 : 1))
+                                reorder(i, moves[e.key])
                               }
                             }}
                           >

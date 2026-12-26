@@ -86,6 +86,7 @@ const progress = {
   resolve: 'Saving your choice…',
   apply: 'Applying changes. Keep Atrium open…',
   recover: 'Recovering files. Keep Atrium open…',
+  forget: 'Clearing the old deployment…',
 }
 const same = (a: ProfileRef | null, b: ProfileRef | null) =>
   a?.id === b?.id && a?.revision === b?.revision
@@ -118,11 +119,12 @@ export function Deployment({
   const [unknown, setUnknown] = useState(false)
   const pending = useRef(false)
   const origin = useRef<HTMLElement>(null)
-  const { folder, deployed, managed, released, recovery } = state
+  const { folder, missing, deployed, managed, released, recovery } = state
   const busy = !!task
   // Never offer to apply a preview of anything but the saved profile that is selected now.
   const review =
     plan &&
+    !missing &&
     !recovery &&
     !unknown &&
     plan.folder === folder &&
@@ -139,16 +141,21 @@ export function Deployment({
   }, [plan, review])
   const hint = unknown
     ? 'Reload deployment status before continuing.'
-    : recovery
-      ? 'Recover the last deployment before you make changes.'
-      : !folder
-        ? 'Choose a test folder to start.'
-        : !selected
-          ? 'Create or select a profile first.'
-          : dirty
-            ? 'Save or discard your changes first. Only saved profiles are deployed.'
-            : ''
-  const ready = { deploy: !busy && !hint, purge: !busy && !unknown && !recovery && !!deployed }
+    : missing
+      ? 'Atrium cannot find the test folder it was using.'
+      : recovery
+        ? 'Recover the last deployment before you make changes.'
+        : !folder
+          ? 'Choose a test folder to start.'
+          : !selected
+            ? 'Create or select a profile first.'
+            : dirty
+              ? 'Save or discard your changes first. Only saved profiles are deployed.'
+              : ''
+  const ready = {
+    deploy: !busy && !hint,
+    purge: !busy && !unknown && !missing && !recovery && !!deployed,
+  }
 
   // A disabled button loses focus. Give it back unless a result took it.
   useEffect(() => {
@@ -250,6 +257,11 @@ export function Deployment({
       if (latest.recovery) throw new Error('The deployment still needs review.')
       setDone('Recovery finished. The folder is back to how it was before that deployment.')
     })
+  const forget = () =>
+    void run('forget', async () => {
+      onState(await api.forget())
+      setDone('Atrium stopped using that folder. Choose another one to deploy again.')
+    })
 
   const changes = review?.changes ?? []
   const counts = useMemo(() => countChanges(changes), [changes])
@@ -312,6 +324,7 @@ export function Deployment({
             </button>
           ) : (
             error.kind &&
+            !missing &&
             !recovery && (
               <button disabled={!ready[error.kind]} onClick={() => preview(error.kind!)}>
                 Preview again
@@ -320,7 +333,26 @@ export function Deployment({
           )}
         </div>
       )}
-      {recovery && (
+      {missing && (
+        <section className="cx-blockers" aria-labelledby="dp-missing">
+          <h2 id="dp-missing">
+            <TriangleAlert /> The test folder is missing
+          </h2>
+          <p>
+            It was moved, deleted or replaced. Put it back and reload the status to carry on. If it
+            is gone for good, stop using it and choose another folder.
+          </p>
+          <div className="actions">
+            <button disabled={busy} onClick={refresh}>
+              Reload status
+            </button>
+            <button disabled={busy || unknown} onClick={() => setAsking(true)}>
+              Stop using this folder…
+            </button>
+          </div>
+        </section>
+      )}
+      {recovery && !missing && (
         <section className="cx-blockers" aria-labelledby="dp-recovery">
           <h2 id="dp-recovery">
             <TriangleAlert /> The last deployment stopped partway
@@ -358,16 +390,18 @@ export function Deployment({
             {folder ?? 'Not chosen'}
             <button
               className={folder ? undefined : 'primary'}
-              disabled={busy || unknown || !!deployed || !!recovery}
+              disabled={busy || unknown || missing || !!deployed || !!recovery}
               onClick={choose}
             >
               <FolderOpen />
               {folder ? 'Change folder' : 'Choose folder'}
             </button>
             <small>
-              {deployed
-                ? 'Purge before you change folders.'
-                : 'Use a folder you can throw away. Do not choose your Skyrim folder.'}
+              {missing
+                ? 'Put this folder back or stop using it first.'
+                : deployed
+                  ? 'Purge before you change folders.'
+                  : 'Use a folder you can throw away. Do not choose your Skyrim folder.'}
             </small>
           </dd>
         </div>
@@ -464,7 +498,23 @@ export function Deployment({
           </div>
         </Modal>
       )}
-      {asking && (recovery || review) && (
+      {asking && missing && (
+        <Modal close={() => setAsking(false)}>
+          <h2 id="library-title">Stop using this folder?</h2>
+          <code>{folder}</code>
+          <p>
+            Atrium forgets what it deployed there and changes no files. If the folder comes back,
+            purge cannot put its original files back. Their backups stay in the Atrium library.
+          </p>
+          <div className="actions">
+            <button onClick={() => setAsking(false)}>Cancel</button>
+            <button className="primary" onClick={forget}>
+              Stop using folder
+            </button>
+          </div>
+        </Modal>
+      )}
+      {asking && !missing && (recovery || review) && (
         <Modal close={() => setAsking(false)}>
           <h2 id="library-title">{recovery ? 'Recover this deployment?' : title(review!) + '?'}</h2>
           <p>

@@ -4,6 +4,8 @@ export type ProfileRef = Target & { name: string }
 export type Recovery = { id: string; paths: string[] }
 export type DeploymentState = {
   folder: string | null
+  /** The chosen folder is not where it was, or something else took its place. */
+  missing: boolean
   deployed: ProfileRef | null
   managed: number
   released: string[]
@@ -40,6 +42,7 @@ export type DeploymentApi = {
   apply: (id: string) => Promise<DeploymentState>
   resolve: (id: string, path: string, action: 'keep' | 'reclaim') => Promise<DeploymentState>
   recover: (id: string) => Promise<DeploymentState>
+  forget: () => Promise<DeploymentState>
 }
 export type DeploymentProps = {
   api: DeploymentApi

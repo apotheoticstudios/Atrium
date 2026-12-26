@@ -49,7 +49,7 @@ export type LibraryApi = {
   importZip: (
     token: number,
     details: import('./features/ImportFields').Metadata,
-  ) => Promise<{ variantId: string; alreadyImported: boolean }>
+  ) => Promise<{ variantId: string; alreadyImported: boolean; repaired: boolean }>
   cancel: (token: number) => Promise<void>
   files: (id: string) => Promise<LibraryFile[]>
   remove: (id: string) => Promise<void>

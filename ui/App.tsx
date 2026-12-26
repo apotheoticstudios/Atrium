@@ -115,10 +115,16 @@ export function App({
   )
   const importing = useRef(false)
   const [queue, setQueue] = useState<Offer[]>([])
+  const importOpen = useRef(false)
+  useEffect(() => {
+    importOpen.current = queue.length > 0
+  }, [queue])
   useEffect(() => {
     if (!library) return
     const sub = library.drop((result) => {
-      if (pending.current || importing.current || document.querySelector('dialog[open]')) return
+      const busy = pending.current || importing.current || document.querySelector('dialog[open]')
+      // An open import takes more ZIPs. Anything else has to finish first.
+      if (busy && !importOpen.current) return
       if ('Err' in result) {
         setError(result.Err.message)
         return
@@ -127,7 +133,7 @@ export function App({
       setError(undefined)
       setTab('downloads')
       setPage((now) => (now === 'organizer' ? now : 'library'))
-      setQueue(result.Ok)
+      setQueue((queue) => [...queue, ...result.Ok])
     })
     return () => {
       void sub.then((stop) => stop())
@@ -305,6 +311,7 @@ export function App({
     modList(true)
   )
   function deployedStatus(p: Profile) {
+    if (installed?.missing) return 'Test folder missing'
     if (installed?.recovery) return 'Recovery required'
     if (installed?.deployed?.id !== p.id) return 'Not deployed'
     return installed.deployed.revision === p.revision && !dirty
@@ -415,9 +422,11 @@ export function App({
             >
               <FolderSync />
               <span>
-                {installed.recovery
-                  ? 'Recovery required'
-                  : 'Deployed · ' + installed.deployed?.name}
+                {installed.missing
+                  ? 'Test folder missing'
+                  : installed.recovery
+                    ? 'Recovery required'
+                    : 'Deployed · ' + installed.deployed?.name}
               </span>
             </button>
           ) : (

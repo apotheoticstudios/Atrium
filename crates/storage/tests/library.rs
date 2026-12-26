@@ -1,5 +1,6 @@
-use atrium_storage::{Action, Metadata, Store};
+use atrium_storage::{Action, Metadata, Progress, Store};
 use serde_json::json;
+use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
     io::Write,
@@ -247,6 +248,150 @@ fn cancellation_during_verification_keeps_the_shared_file() {
         .join(&files[0].digest);
     assert_eq!(fs::read(blob).unwrap(), shared);
     assert_eq!(store.execute(Action::Load).unwrap().variants.len(), 1);
+}
+#[test]
+fn importing_a_known_zip_again_repairs_its_damaged_and_missing_files() {
+    let (dir, mut store) = setup();
+    let file = make(
+        dir.path(),
+        &[("a", b"green"), ("b", b"brown"), ("c", b"moss")],
+    );
+    let first = store.import_zip(&file, details("1"), |_| true).unwrap();
+    let second = store.import_zip(&file, details("1"), |_| true).unwrap();
+    assert!(!first.repaired && !second.repaired);
+
+    let library = dir.path().join("local.library");
+    let files = store.list_files(&first.variant_id).unwrap();
+    let blob = |i: usize| library.join("blobs").join(&files[i].digest);
+    let archive = fs::read_dir(library.join("archives")).unwrap();
+    let archive = archive.last().unwrap().unwrap().path();
+    fs::write(blob(0), "GREEN").unwrap();
+    fs::remove_file(blob(1)).unwrap();
+    fs::write(&archive, "short").unwrap();
+
+    // Stopping the check leaves everything as it was.
+    let error = store
+        .import_zip(&file, details("1"), |p| p.stage != "Checking library files")
+        .unwrap_err();
+    assert_eq!(error.code, "CANCELLED");
+    assert_eq!(fs::read(blob(0)).unwrap(), b"GREEN");
+
+    let again = store.import_zip(&file, details("1"), |_| true).unwrap();
+    assert!(again.already_imported && again.repaired);
+    assert_eq!(again.variant_id, first.variant_id);
+    for (i, body) in ["green", "brown", "moss"].iter().enumerate() {
+        assert_eq!(fs::read_to_string(blob(i)).unwrap(), *body);
+    }
+    assert_eq!(fs::read(&archive).unwrap(), fs::read(&file).unwrap());
+    assert_eq!(count(&dir, "staging"), 0);
+    assert_eq!(count(&dir, "blobs"), 3);
+}
+#[test]
+fn a_new_zip_repairs_a_damaged_shared_file_and_a_rollback_keeps_the_repair() {
+    let (dir, mut store) = setup();
+    let old = make(dir.path(), &[("shared", b"shared")]);
+    let old = store.import_zip(&old, details("1"), |_| true).unwrap();
+    let digest = store.list_files(&old.variant_id).unwrap()[0].digest.clone();
+    let blob = dir.path().join("local.library/blobs").join(digest);
+    fs::write(&blob, "broken").unwrap();
+    let next = make(dir.path(), &[("new", b"new"), ("shared", b"shared")]);
+    let error = store
+        .import_zip(&next, details("2"), |p| p.stage != "Saving archive")
+        .unwrap_err();
+    assert_eq!(error.code, "CANCELLED");
+    // The first version still needs this file, so only the new one goes.
+    assert_eq!(fs::read(&blob).unwrap(), b"shared");
+    assert_eq!(count(&dir, "blobs"), 1);
+    store.import_zip(&next, details("2"), |_| true).unwrap();
+    assert_eq!(count(&dir, "blobs"), 2);
+}
+/// Copies everything as it is now, which is what a crash at this point would leave behind.
+fn snapshot(from: &Path, to: &Path) {
+    for entry in fs::read_dir(from).unwrap().map(Result::unwrap) {
+        let to = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            fs::create_dir(&to).unwrap();
+            snapshot(&entry.path(), &to);
+        } else if entry.file_name() != "writer.lock" {
+            fs::copy(entry.path(), to).unwrap();
+        }
+    }
+}
+#[test]
+fn a_restart_clears_what_a_stopped_import_left_and_keeps_files_in_use() {
+    let (dir, mut store) = setup();
+    let first = make(dir.path(), &[("shared", b"shared"), ("old", b"old")]);
+    let first = store.import_zip(&first, details("1"), |_| true).unwrap();
+    let files = store.list_files(&first.variant_id).unwrap();
+    // A catalogue restored from a backup may not know a file yet. The import uses it, but
+    // did not add it.
+    let digest = Sha256::digest("known")
+        .iter()
+        .fold(String::new(), |s, b| s + &format!("{b:02x}"));
+    fs::write(
+        dir.path().join("local.library/blobs").join(&digest),
+        "known",
+    )
+    .unwrap();
+    let next = make(
+        dir.path(),
+        &[("shared", b"shared"), ("new", b"new"), ("known", b"known")],
+    );
+    let stopped = tempdir().unwrap();
+    let stop = |progress: Progress| {
+        if progress.stage == "Saving archive" {
+            snapshot(dir.path(), stopped.path());
+        }
+        true
+    };
+    store.import_zip(&next, details("2"), stop).unwrap();
+
+    // An import can also be stopped just after it was saved. Its list then names files in use.
+    let library = stopped.path().join("local.library");
+    let saved = library.join("staging/import-saved");
+    let zip = first.variant_id.replace("zip-", "") + ".zip";
+    let names = [files[0].digest.as_str(), &files[1].digest, &zip].join("\n");
+    fs::create_dir(&saved).unwrap();
+    fs::write(saved.join("objects"), names).unwrap();
+    assert_eq!(count(&stopped, "staging"), 2);
+    assert_eq!(count(&stopped, "archives"), 2);
+    assert_eq!(count(&stopped, "blobs"), 4);
+
+    // Another window may still be importing, so its files stay while it holds the lock.
+    let lock = File::create(library.join("writer.lock")).unwrap();
+    lock.try_lock().unwrap();
+    Store::open(&stopped.path().join("local.db")).unwrap();
+    assert_eq!(count(&stopped, "staging"), 2);
+    drop(lock);
+
+    let mut store = Store::open(&stopped.path().join("local.db")).unwrap();
+    assert_eq!(count(&stopped, "staging"), 0);
+    assert_eq!(count(&stopped, "archives"), 1);
+    assert_eq!(count(&stopped, "blobs"), 3);
+    assert!(library.join("blobs").join(digest).exists());
+    for file in files {
+        let blob = library.join("blobs").join(file.digest);
+        assert_eq!(fs::read_to_string(blob).unwrap(), file.path);
+    }
+    store.import_zip(&next, details("2"), |_| true).unwrap();
+}
+#[test]
+fn a_restart_finishes_a_removal_that_could_not_delete_its_files() {
+    let (dir, mut store) = setup();
+    let file = make(dir.path(), &[("leaf", b"green")]);
+    let version = store.import_zip(&file, details("1"), |_| true).unwrap();
+    let digest = &store.list_files(&version.variant_id).unwrap()[0].digest;
+    let blob = dir.path().join("local.library/blobs").join(digest);
+    // Deleting a folder as a file fails, so it stands in for a file that is locked.
+    fs::remove_file(&blob).unwrap();
+    fs::create_dir(&blob).unwrap();
+    store.remove_version(&version.variant_id).unwrap();
+    assert_eq!(count(&dir, "staging"), 1);
+    drop(store);
+    fs::remove_dir(&blob).unwrap();
+    fs::write(&blob, "green").unwrap();
+    let mut store = Store::open(&dir.path().join("local.db")).unwrap();
+    clean(&dir, &mut store);
 }
 #[test]
 fn extreme_expansion_is_blocked_before_extraction() {

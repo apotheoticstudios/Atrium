@@ -12,9 +12,9 @@ const INVALID: Failure = Failure::new(
     "INVALID_TARGET",
     "Choose a local disposable folder outside Skyrim and the Atrium library. Links and drive roots are not supported.",
 );
-const MOVED: Failure = Failure::new(
+pub(super) const MOVED: Failure = Failure::new(
     "TARGET_CHANGED",
-    "The original test folder moved or was replaced. Put it back before continuing.",
+    "The test folder moved or was replaced. Put it back, or stop using it in Deployment.",
 );
 
 #[derive(Debug)]

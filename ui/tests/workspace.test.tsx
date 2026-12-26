@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process'
 import { join, resolve } from 'node:path'
 import { tmpdir } from 'node:os'
-import { mkdtempSync, rmSync } from 'node:fs'
+import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { beforeEach, afterEach, expect, test } from 'vitest'
@@ -107,6 +107,17 @@ test('clone, toggle, pin and keyboard reorder survive a restart without changing
     )
   })
   expect(query('tbody tr .mod-name b').textContent).toBe('Pines of the North')
+  const press = (key: string) =>
+    act(async () => {
+      labelled('Move Aether Skies').dispatchEvent(
+        new KeyboardEvent('keydown', { key, altKey: true, bubbles: true }),
+      )
+    })
+  await press('End')
+  expect(query('tbody tr:last-child .mod-name b').textContent).toBe('Aether Skies')
+  await press('Home')
+  expect(query('tbody tr .mod-name b').textContent).toBe('Aether Skies')
+  await press('ArrowDown')
   await click('Save changes')
   await act(async () => root.unmount())
   await mount()
@@ -251,8 +262,15 @@ test('import progress and cancellation apply only to the current archive', async
       cancel()
     },
   })
-  await act(async () => drop({ Ok: [archive(1), archive(2)] }))
+  await click('New profile')
+  await act(async () => drop({ Ok: [archive(3)] }))
+  await click('Cancel')
+  expect(document.querySelector('dialog')).toBeNull()
+  await act(async () => drop({ Ok: [archive(1)] }))
   await click('Import')
+  // More ZIPs join the queue without touching the import that is running.
+  await act(async () => drop({ Ok: [archive(2)] }))
+  expect(query('dialog').textContent).toContain('1 more in queue')
   expect(guard?.(() => {})).toBe(true)
   const progress = { stage: 'Extracting files', done: 4, total: 10 }
   await act(async () => notify({ token: 2, progress }))
@@ -308,6 +326,17 @@ test('local catalogue starts empty, imports, deduplicates, and preserves an unsa
   expect(after.variants.map((v) => v.version)).toEqual(['2.0'])
   expect(after.profiles[0].rows[0].variantId).toBe(after.variants[0].id)
 })
+test('importing a ZIP again repairs files that the library lost', async () => {
+  await startLibrary()
+  await act(async () => drop({ Ok: [archive(1)] }))
+  await click('Import')
+  await click('Done')
+  rmSync(join(dir, 'library.library', 'blobs'), { recursive: true })
+  await act(async () => drop({ Ok: [archive(1)] }))
+  await click('Import')
+  expect(query('dialog [role=status]').textContent).toContain('Pines 1.0 is repaired')
+  expect(readdirSync(join(dir, 'library.library', 'blobs'))).toHaveLength(1)
+})
 test('remove an unused version only after confirmation', async () => {
   await startLibrary()
   await act(async () => drop({ Ok: [archive(1)] }))
@@ -335,6 +364,15 @@ test('filename metadata, binary sizes and year suffixes', () => {
   expect(inferMetadata('Pines v2.1.0.ZIP')).toEqual({ name: 'Pines', version: '2.1.0' })
   expect(inferMetadata('Oak-1.2.zip')).toEqual({ name: 'Oak', version: '1.2' })
   expect(inferMetadata('Pack 2025.zip').name).toBe('Pack 2025')
+  expect(inferMetadata('Oak 1.2 (1).zip')).toEqual({ name: 'Oak', version: '1.2' })
+  expect(inferMetadata('Pack (2).zip').name).toBe('Pack (2)')
+  // Nexus Mods adds a mod ID, the version and the upload time.
+  expect(inferMetadata('Static-3-Mesh Fix-12345-v1-2-0b-1600000000 (1).zip')).toEqual({
+    name: 'Static-3-Mesh Fix',
+    version: '1.2.0b',
+  })
+  expect(inferMetadata('Pines-6289-3-1650000000.zip')).toEqual({ name: 'Pines', version: '3' })
+  expect([...inferMetadata('🌲'.repeat(80) + '.zip').name]).toHaveLength(64)
   expect(bytes(2048)).toBe('2.0 KiB')
 })
 
@@ -412,7 +450,7 @@ test('the Mod Organizer previews a change before saving, keeps its place and imp
   const other = (await dispatch({ type: 'create', name: 'Other' })).selectedId!
   await dispatch({ type: 'select', id: 'default' })
   // The first save above made revision 2, which is what this fake target holds.
-  const idle = { folder: null, managed: 0, released: [], recovery: null }
+  const idle = { folder: null, missing: false, managed: 0, released: [], recovery: null }
   const deployed = { id: 'default', name: 'Default', revision: 2 }
   await mount(
     api,

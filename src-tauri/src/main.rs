@@ -13,31 +13,54 @@ use std::{
     process::Command,
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc, Mutex, MutexGuard,
+        Arc, Mutex, MutexGuard, PoisonError, TryLockError,
     },
     time::Instant,
 };
 use tauri::{AppHandle, DragDropEvent, Emitter, Manager, WindowEvent};
 
 type Database = Mutex<Store>;
-fn db(app: &AppHandle) -> Result<MutexGuard<'_, Store>, Failure> {
-    app.state::<Database>().inner().try_lock().map_err(|_| {
-        Failure::new(
+/// Opens the library on first use, so that a failure reaches the page, which offers a retry.
+fn database(app: &AppHandle) -> Result<&Database, Failure> {
+    if app.try_state::<Database>().is_none() {
+        let dir = app.path().app_data_dir().map_err(std::io::Error::other)?;
+        std::fs::create_dir_all(&dir)?;
+        app.manage(Mutex::new(Store::open(&dir.join("skyrim-se.sqlite3"))?));
+    }
+    Ok(app.state::<Database>().inner())
+}
+fn acquire<T>(store: &Mutex<T>) -> Result<MutexGuard<'_, T>, Failure> {
+    match store.try_lock() {
+        Ok(guard) => Ok(guard),
+        // A panic rolls back its transaction on the way out, so later calls are safe.
+        Err(TryLockError::Poisoned(guard)) => Ok(guard.into_inner()),
+        Err(TryLockError::WouldBlock) => Err(Failure::new(
             "BUSY",
             "The library is busy. Finish the current operation first.",
-        )
-    })
+        )),
+    }
+}
+fn db(app: &AppHandle) -> Result<MutexGuard<'_, Store>, Failure> {
+    acquire(database(app)?)
 }
 #[tauri::command]
-fn workspace(app: AppHandle, action: Action) -> Result<Workspace, Failure> {
-    db(&app)?.execute(action)
+async fn workspace(app: AppHandle, action: Action) -> Result<Workspace, Failure> {
+    tauri::async_runtime::spawn_blocking(move || db(&app)?.execute(action))
+        .await
+        .map_err(worker_error)?
 }
 
 #[tauri::command]
 async fn inspect_profile(app: AppHandle, request: Inspect) -> Result<Report, Failure> {
-    tauri::async_runtime::spawn_blocking(move || db(&app)?.inspect(request, None))
-        .await
-        .map_err(worker_error)?
+    tauri::async_runtime::spawn_blocking(move || {
+        // The page starts these checks by itself, so they wait for a comparison to finish.
+        let store = database(&app)?.lock();
+        store
+            .unwrap_or_else(PoisonError::into_inner)
+            .inspect(request, None)
+    })
+    .await
+    .map_err(worker_error)?
 }
 
 #[tauri::command]
@@ -107,6 +130,7 @@ enum DeploymentAction {
     Recover {
         id: String,
     },
+    Forget,
 }
 
 #[tauri::command]
@@ -120,6 +144,7 @@ async fn deployment(app: AppHandle, request: DeploymentAction) -> Result<Deploym
                 store.resolve_deployment(&id, &path, action)
             }
             DeploymentAction::Recover { id } => store.recover_deployment(&id),
+            DeploymentAction::Forget => store.forget_target(),
         }
     })
     .await
@@ -297,14 +322,6 @@ fn open_bookmark(app: AppHandle, id: String) -> Result<(), Failure> {
 fn main() {
     tauri::Builder::default()
         .manage(Queue::default())
-        .setup(|app| {
-            let dir = app.path().app_data_dir()?;
-            std::fs::create_dir_all(&dir)?;
-            let store = Store::open(&dir.join("skyrim-se.sqlite3"))
-                .map_err(|e| std::io::Error::other(e.message))?;
-            app.manage(Mutex::new(store));
-            Ok(())
-        })
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
                 let _ = window.emit("zip-drop", offer(window.app_handle(), paths));
@@ -327,4 +344,25 @@ fn main() {
         ])
         .run(tauri::generate_context!())
         .expect("Unable to start Atrium");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_running_operation_keeps_the_library_busy() {
+        let store = Mutex::new(());
+        std::thread::scope(|scope| {
+            let stopped = scope.spawn(|| {
+                let _guard = store.lock();
+                panic!("stops while it holds the library");
+            });
+            assert!(stopped.join().is_err());
+        });
+        let running = acquire(&store).unwrap();
+        assert_eq!(acquire(&store).unwrap_err().code, "BUSY");
+        drop(running);
+        assert!(acquire(&store).is_ok());
+    }
 }
