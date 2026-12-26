@@ -1,0 +1,470 @@
+//! Filesystem primitives for the journal. Every change to a disk goes through one
+//! of these, so links are refused in one place and tests can interrupt each step.
+//! Paths are absolute. On Windows they are also verbatim, which allows long names.
+use crate::{unpack::hex, Failure, Result};
+use sha2::{Digest, Sha256};
+use std::{
+    fs::{self, File, Metadata},
+    io::{self, ErrorKind, Read, Write},
+    path::{Path, PathBuf},
+    thread,
+    time::Duration,
+};
+
+const CHUNK: usize = 128 * 1024;
+/// Pauses in milliseconds while a virus scanner or indexer lets go of a file.
+const PAUSES: [u64; 6] = [20, 50, 100, 250, 500, 1000];
+
+/// What a path holds right now.
+#[derive(Debug, PartialEq)]
+pub(super) enum Found {
+    Absent,
+    File(String),
+    /// A folder, link or special file, or a file that changed while it was read.
+    Other,
+}
+impl Found {
+    pub(super) fn is(&self, digest: &Option<String>) -> bool {
+        match (self, digest) {
+            (Self::Absent, None) => true,
+            (Self::File(found), Some(digest)) => found == digest,
+            _ => false,
+        }
+    }
+}
+
+/// A path inside Data whose existing parents are all real folders.
+pub(super) struct Place {
+    pub path: PathBuf,
+    /// Relative paths of the missing parents, outermost first.
+    pub absent: Vec<String>,
+    /// Windows refuses to rename or delete these folders while they are open.
+    _pins: Vec<File>,
+}
+
+/// Checks every folder from Data down to the parent of `relative`, which has
+/// already passed `check_path`.
+pub(super) fn place(root: &Path, relative: &str) -> Result<Place> {
+    let mut place = Place {
+        path: root.to_path_buf(),
+        absent: Vec::new(),
+        _pins: Vec::new(),
+    };
+    let mut start = 0;
+    loop {
+        if place.absent.is_empty() {
+            match folder(&place.path).map_err(fault)? {
+                Some((meta, _)) if is_link(&meta) => return Err(linked()),
+                Some((meta, pin)) if meta.is_dir() => place._pins.extend(pin),
+                Some(_) => {
+                    return Err(Failure::new(
+                        "TARGET_NOT_DIRECTORY",
+                        "Mods need a folder where the target has a file.",
+                    ))
+                }
+                None if start == 0 => return Err(no_target()),
+                None => place.absent.push(relative[..start - 1].to_owned()),
+            }
+        } else {
+            place.absent.push(relative[..start - 1].to_owned());
+        }
+        let Some(length) = relative[start..].find('/') else {
+            place.path.push(&relative[start..]);
+            return Ok(place);
+        };
+        place.path.push(&relative[start..start + length]);
+        start += length + 1;
+    }
+}
+
+/// Resolves the Data or library folder, which must not be a link itself.
+pub(super) fn real_folder(path: &Path) -> io::Result<Option<PathBuf>> {
+    // A trailing separator would make the OS follow a link before we see it.
+    let path: PathBuf = path.components().collect();
+    match peek(&path)? {
+        Some(meta) if is_folder(&meta) => fs::canonicalize(path).map(Some),
+        _ => Ok(None),
+    }
+}
+
+/// Reads metadata without following a link. None means nothing is there.
+pub(super) fn peek(path: &Path) -> io::Result<Option<Metadata>> {
+    match path.symlink_metadata() {
+        Ok(meta) => Ok(Some(meta)),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+
+pub(super) fn exists(path: &Path) -> Result<bool> {
+    Ok(peek(path).map_err(fault)?.is_some())
+}
+
+#[cfg(windows)]
+fn folder(path: &Path) -> io::Result<Option<(Metadata, Option<File>)>> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut options = File::options();
+    // Share reading and writing but not deletion, as for a working directory.
+    options.read(true).share_mode(0x1 | 0x2);
+    // FILE_FLAG_BACKUP_SEMANTICS opens folders. FILE_FLAG_OPEN_REPARSE_POINT opens
+    // a link itself, never its destination.
+    options.custom_flags(0x0200_0000 | 0x0020_0000);
+    match retry(|| options.open(path)) {
+        Ok(pin) => Ok(Some((pin.metadata()?, Some(pin)))),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error),
+    }
+}
+#[cfg(not(windows))]
+fn folder(path: &Path) -> io::Result<Option<(Metadata, Option<File>)>> {
+    Ok(peek(path)?.map(|meta| (meta, None)))
+}
+
+/// Hashes a regular file.
+pub(super) fn look(path: &Path) -> Result<Found> {
+    if !exists(path)? {
+        return Ok(Found::Absent);
+    }
+    let digest = match open(path).map_err(fault)? {
+        Some(mut file) => stream(&mut file, |_| Ok(())).map_err(fault)?,
+        None => None,
+    };
+    Ok(digest.map_or(Found::Other, Found::File))
+}
+
+pub(super) fn holds(path: &Path, digest: &str) -> Result<bool> {
+    Ok(matches!(look(path)?, Found::File(found) if found == digest))
+}
+
+/// Writes a flushed copy to a new file. Returns false if the source is unusable or
+/// its bytes do not match, and then leaves the partial copy for the caller.
+pub(super) fn copy(source: &Path, dest: &Path, digest: &str) -> Result<bool> {
+    let Some(mut input) = open(source).map_err(fault)? else {
+        return Ok(false);
+    };
+    let mut write = || {
+        checkpoint("create")?;
+        let mut output = File::create_new(dest)?;
+        let found = stream(&mut input, |bytes| {
+            checkpoint("write")?;
+            output.write_all(bytes)
+        })?;
+        checkpoint("flush")?;
+        flush(&output)?;
+        Ok(found)
+    };
+    Ok(write().map_err(fault)?.as_deref() == Some(digest))
+}
+
+/// Opens a regular file, or returns None for anything else.
+fn open(path: &Path) -> io::Result<Option<File>> {
+    let seen = match peek(path)? {
+        Some(meta) if is_file(&meta) => meta,
+        _ => return Ok(None),
+    };
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // Refuse a file that is open for writing, and never follow a link.
+        options.share_mode(0x1).custom_flags(0x0020_0000);
+    }
+    let file = retry(|| options.open(path))?;
+    // Check the handle too, in case a link took the file's place after the first look.
+    let opened = file.metadata()?;
+    Ok((!is_link(&opened) && same_file(&seen, &opened)).then_some(file))
+}
+
+/// Returns the digest, or None if the file's length changed on the way.
+fn stream(
+    file: &mut File,
+    mut each: impl FnMut(&[u8]) -> io::Result<()>,
+) -> io::Result<Option<String>> {
+    let length = file.metadata()?.len();
+    let mut hash = Sha256::new();
+    let mut buffer = vec![0; CHUNK];
+    let mut done = 0;
+    loop {
+        let n = match file.read(&mut buffer) {
+            Ok(0) => break,
+            Ok(n) => n,
+            Err(error) if error.kind() == ErrorKind::Interrupted => continue,
+            Err(error) => return Err(error),
+        };
+        done += n as u64;
+        if done > length {
+            break;
+        }
+        hash.update(&buffer[..n]);
+        each(&buffer[..n])?;
+    }
+    Ok((done == length).then(|| hex(hash)))
+}
+
+/// Renames within one volume. Fails instead of replacing whatever is at `to`.
+pub(super) fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+    retry(|| {
+        checkpoint("move")?;
+        rename_new(from, to)
+    })
+}
+
+#[cfg(windows)]
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn MoveFileExW(from: *const u16, to: *const u16, flags: u32) -> i32;
+    }
+    // The only flag. Without the others this neither replaces a file nor copies
+    // to another volume.
+    const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
+    let wide = |path: &Path| -> Vec<u16> { path.as_os_str().encode_wide().chain([0]).collect() };
+    let (from, to) = (wide(from), wide(to));
+    // SAFETY: both buffers end in NUL and outlive the call.
+    if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    use std::{
+        ffi::{c_char, c_int, c_uint, CString},
+        os::unix::ffi::OsStrExt,
+    };
+    extern "C" {
+        fn renamex_np(from: *const c_char, to: *const c_char, flags: c_uint) -> c_int;
+    }
+    const RENAME_EXCL: c_uint = 0x4;
+    let (source, dest) = (
+        CString::new(from.as_os_str().as_bytes())?,
+        CString::new(to.as_os_str().as_bytes())?,
+    );
+    // SAFETY: both strings end in NUL and outlive the call.
+    if unsafe { renamex_np(source.as_ptr(), dest.as_ptr(), RENAME_EXCL) } == 0 {
+        return Ok(());
+    }
+    // Refuse a filesystem without exclusive rename support. A check followed
+    // by a replacing rename could destroy an edit made between the two calls.
+    Err(io::Error::last_os_error())
+}
+#[cfg(not(any(windows, target_os = "macos")))]
+fn rename_new(from: &Path, to: &Path) -> io::Result<()> {
+    rename_checked(from, to)
+}
+
+/// For systems without an exclusive rename. A file created between the check and
+/// the rename would be replaced.
+#[cfg(not(any(windows, target_os = "macos")))]
+fn rename_checked(from: &Path, to: &Path) -> io::Result<()> {
+    if peek(to)?.is_some() {
+        return Err(ErrorKind::AlreadyExists.into());
+    }
+    fs::rename(from, to)
+}
+
+pub(super) fn create_folder(path: &Path) -> io::Result<()> {
+    retry(|| {
+        checkpoint("create folder")?;
+        fs::create_dir(path)
+    })
+}
+
+/// Removes a folder only if it is real and empty. Otherwise leaves it alone.
+pub(super) fn remove_empty(path: &Path) -> io::Result<()> {
+    if !peek(path)?.is_some_and(|meta| is_folder(&meta)) {
+        return Ok(());
+    }
+    let removed = retry(|| {
+        checkpoint("remove folder")?;
+        fs::remove_dir(path)
+    });
+    match removed {
+        Err(error)
+            if !matches!(
+                error.kind(),
+                ErrorKind::NotFound | ErrorKind::DirectoryNotEmpty
+            ) =>
+        {
+            Err(error)
+        }
+        _ => Ok(()),
+    }
+}
+
+pub(super) fn remove_file(path: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        // Windows refuses to delete a read-only file.
+        let mut permissions = path.symlink_metadata()?.permissions();
+        if permissions.readonly() {
+            #[allow(clippy::permissions_set_readonly_false)]
+            permissions.set_readonly(false);
+            fs::set_permissions(path, permissions)?;
+        }
+    }
+    retry(|| {
+        checkpoint("remove")?;
+        fs::remove_file(path)
+    })
+}
+
+/// Creates an empty file and flushes it.
+pub(super) fn flush_marker(path: &Path) -> io::Result<()> {
+    checkpoint("flush")?;
+    flush(&File::create_new(path)?)
+}
+
+/// Makes renames in a folder durable. Windows moves are already written through.
+pub(super) fn sync_folder(path: &Path) -> io::Result<()> {
+    if cfg!(windows) {
+        return Ok(());
+    }
+    checkpoint("sync folder")?;
+    flush(&File::open(path)?)
+}
+
+fn flush(file: &File) -> io::Result<()> {
+    #[cfg(test)]
+    if probe::SKIP_FLUSH.get() {
+        return Ok(());
+    }
+    file.sync_all()
+}
+
+fn retry<T>(mut action: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    for pause in PAUSES {
+        match action() {
+            Err(error) if is_busy(&error) => thread::sleep(Duration::from_millis(pause)),
+            done => return done,
+        }
+    }
+    action()
+}
+
+/// Windows reports a file in use as ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION
+/// or ERROR_LOCK_VIOLATION.
+fn is_busy(error: &io::Error) -> bool {
+    error.kind() == ErrorKind::ResourceBusy
+        || (cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33)))
+}
+
+pub(super) fn is_link(meta: &Metadata) -> bool {
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        // FILE_ATTRIBUTE_REPARSE_POINT also covers junctions and cloud placeholders.
+        if meta.file_attributes() & 0x400 != 0 {
+            return true;
+        }
+    }
+    meta.file_type().is_symlink()
+}
+
+pub(super) fn is_folder(meta: &Metadata) -> bool {
+    meta.is_dir() && !is_link(meta)
+}
+
+pub(super) fn is_file(meta: &Metadata) -> bool {
+    meta.is_file() && !is_link(meta)
+}
+
+#[cfg(unix)]
+fn same_file(a: &Metadata, b: &Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt;
+    a.dev() == b.dev() && a.ino() == b.ino()
+}
+/// The open flag already refuses links on Windows.
+#[cfg(not(unix))]
+fn same_file(_: &Metadata, _: &Metadata) -> bool {
+    true
+}
+
+/// Explains a failure that the user has to clear before trying again.
+pub(super) fn fault(error: io::Error) -> Failure {
+    eprintln!("Atrium deployment: {error}");
+    if is_busy(&error) || error.kind() == ErrorKind::PermissionDenied {
+        Failure::new(
+            "TARGET_LOCKED",
+            "A file or folder is in use or protected. Close the game and other tools, check permissions, then try again.",
+        )
+    } else if error.kind() == ErrorKind::StorageFull {
+        Failure::new(
+            "DISK_FULL",
+            "The drive is full. Free some space, then try again.",
+        )
+    } else {
+        Failure::new(
+            "TARGET_IO",
+            "Could not read or write a file. Check that both drives are connected, then try again.",
+        )
+    }
+}
+
+pub(super) fn no_target() -> Failure {
+    Failure::new(
+        "INVALID_TARGET",
+        "The Data folder is missing, a link or not a folder.",
+    )
+}
+
+pub(super) fn linked() -> Failure {
+    Failure::new(
+        "TARGET_LINK",
+        "The target has a link or reparse point here. Atrium does not follow links.",
+    )
+}
+
+/// Runs before every change to a disk or the journal, so tests can stop there.
+#[cfg(not(test))]
+#[inline(always)]
+pub(super) fn checkpoint(_: &str) -> io::Result<()> {
+    Ok(())
+}
+#[cfg(test)]
+pub(super) use probe::checkpoint;
+
+#[cfg(test)]
+pub(super) mod probe {
+    use std::{
+        cell::{Cell, RefCell},
+        io,
+    };
+
+    type Probe = Box<dyn FnMut(&str) -> io::Result<()>>;
+    thread_local! {
+        pub static PROBE: RefCell<Option<Probe>> = const { RefCell::new(None) };
+        /// Exhaustive tests simulate interruptions, not power loss.
+        pub static SKIP_FLUSH: Cell<bool> = const { Cell::new(false) };
+    }
+    pub fn checkpoint(name: &str) -> io::Result<()> {
+        PROBE.with_borrow_mut(|probe| probe.as_mut().map_or(Ok(()), |probe| probe(name)))
+    }
+}
+
+#[cfg(all(test, not(windows)))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_rename_replaces_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let [from, to] = ["from", "to"].map(|name| dir.path().join(name));
+        {
+            let rename = rename_new;
+            fs::write(&from, "new").unwrap();
+            fs::write(&to, "old").unwrap();
+            let error = rename(&from, &to).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::AlreadyExists);
+            assert_eq!(fs::read(&to).unwrap(), b"old");
+            fs::remove_file(&to).unwrap();
+            rename(&from, &to).unwrap();
+            assert_eq!(fs::read(&to).unwrap(), b"new");
+            let error = rename(&from, &from).unwrap_err();
+            assert_eq!(error.kind(), ErrorKind::NotFound);
+        }
+    }
+}

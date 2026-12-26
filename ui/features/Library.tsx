@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import {
   Archive,
   BookmarkPlus,
@@ -28,7 +28,7 @@ function reason(err: unknown) {
   return (err as { message?: string })?.message ?? 'The operation failed. Please try again.'
 }
 
-function Modal({
+export function Modal({
   children,
   close,
   locked = false,
@@ -38,7 +38,8 @@ function Modal({
   locked?: boolean
 }) {
   const dialog = useRef<HTMLDialogElement>(null)
-  useEffect(() => {
+  // A dialog only returns focus if it closes before React removes it.
+  useLayoutEffect(() => {
     const d = dialog.current!
     d.showModal()
     return () => d.close()

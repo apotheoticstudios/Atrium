@@ -1,8 +1,8 @@
 # Atrium
 
-Atrium 0.3.0 is an offline desktop mod library for Skyrim Special Edition. Import ZIPs, organise profiles and preview file conflicts without a game installation. Deployment, launching Skyrim, installer choices and Nexus downloads are later phases.
+Atrium 0.4.0 is an offline desktop mod library for Skyrim Special Edition. Import ZIPs, organise profiles and preview file conflicts without a game installation. **Deployment** copies a saved profile into a disposable test folder, switches profiles and purges to restore the original files. Never choose your Skyrim folder. Launching Skyrim, installer choices and Nexus downloads are later phases.
 
-On macOS, open `target/debug/bundle/macos/Atrium.app` after building. The separate developer script `Start-Atrium.command` runs two Claude Code sessions with file editing and shell access. It uses your subscriptions. Only run it when you intend to start development work.
+On macOS, double-click `Start-Atrium.command` after building. It opens the debug app if available, then falls back to the release app. The separate developer launcher `Start-Atrium-Team.command` runs two Claude Code sessions with editing and shell access. It uses your subscriptions and refuses a second run of the same assignment.
 
 ## Try the local library
 
@@ -22,6 +22,29 @@ Importing leaves profiles unchanged. Profiles share a single copy of each extrac
 4. Save and choose **Compare folder**. Pick a disposable folder that represents Skyrim’s Data directory. Atrium checks the contents and shows additions, replacements, unchanged files and blockers. It writes nothing to that folder. Comparing a large library can take time while Atrium checks file contents.
 
 For example, let Oak supply `Data/textures/stone.dds` and Snow supply `Textures/STONE.dds`. The files conflict. With Oak above Snow, Snow wins. Cloning the profile and reversing the order lets Oak win in the clone. These rules cover files only. Plugin record order and installer options are separate work.
+
+## Deploy to a test folder
+
+Use a disposable local folder. Keep other apps from modifying it while Atrium works. Backups restore file contents only. They do not preserve timestamps, permissions or Windows alternate data streams.
+
+1. Save your profile, open **Deployment** and choose a test folder that represents the contents of Data. Keep it separate from the Atrium library and your game.
+2. Choose **Preview deploy**. Check additions, replacements, removals and restores. Search by path or mod name, filter the list or turn on **Full hashes**. Confirm **Apply** to write files.
+3. Select another saved profile. **Preview switch** shows what will change. Atrium keeps the first original across switches. **Preview purge** restores those originals and removes managed additions. Files Atrium never managed stay in place.
+4. If another program edits or deletes a managed file, Atrium blocks the operation. Keep that change to stop managing the path. To use that path again, review **Manage again** and confirm. The next deployment takes the file then present as its new original.
+5. If a deployment stops partway, reopen Atrium and review **Recovery**. Confirm recovery to undo the interrupted changes. If recovery reports unexpected contents, save a copy of your edits elsewhere before restoring the expected files and retrying. Keep your database, library and target folder together until recovery finishes.
+
+Leave enough free space for backups and staged copies. The library keeps verified backups after purge. The app does not launch Skyrim or run files from mods.
+
+## Mod Organizer
+
+**Mod Organizer** puts your profile, mod list, files and library on one page, laid out like Mod Organizer 2.
+
+1. The left side holds the profile, the mod list and its search box. Turn mods on, reorder them and change versions as you would in **Mod list**. Both pages share the same unsaved changes. The **Conflicts** column counts the files each mod wins and loses. It updates before you save.
+2. Select a mod to see its conflicts. It overwrites the green mods, and the red mods overwrite it.
+3. **Plugins** and **Archives** list the plugin and BSA files that win, and the mod each one comes from. **Data** lists every file. Pick one to choose a different winner. **Downloads** is your library. Drop ZIPs anywhere on the page to import them.
+4. Drag the handle at the bottom corner of the mod list to resize the two sides. They stack in a narrow window.
+
+This page does not set plugin load order, look inside BSA archives, sort with LOOT, manage saves or launch the game yet.
 
 ## Formats and storage
 

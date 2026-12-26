@@ -611,7 +611,7 @@ tr.below td {
 .catalogue th:first-child {
   padding-left: 18px;
 }
-.catalogue button {
+.catalogue .controls button {
   min-height: 30px;
   margin-left: auto;
 }

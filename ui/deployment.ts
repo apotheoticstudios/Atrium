@@ -48,4 +48,5 @@ export type DeploymentProps = {
   dirty: boolean
   onState: (state: DeploymentState) => void
   onBusy: (busy: boolean) => void
+  reload?: () => void
 }

@@ -1,202 +1,107 @@
-//! Durable write-ahead record for one deployment. Operations journal only
-//! changed paths. Backups remain immutable for both rollback and later purge.
-use crate::{path_key::check_path, preview::real_directory, unpack::hex, Failure, Result};
+//! Applies file changes to Data so that stopping at any moment can be undone.
+//!
+//! `execute` works in this order:
+//! 1. Compare every path with its expected contents, and keep a verified copy of
+//!    each file that will be replaced or removed in `library/backups`.
+//! 2. Save the plan in `file_journal`, then copy the new files into a staging folder
+//!    inside Data. That keeps them on the same volume.
+//! 3. For each step, move the old file into staging, check its bytes, then move the
+//!    new file into place. A move is a single rename that never replaces anything.
+//! 4. Record that everything is in place, then delete staging.
+//!
+//! The journal row is written between phases, not for every file. During step 3 the
+//! files still in staging show how far each path got, because each rename either
+//! happened or did not. `rollback` relies on that, then on file contents. It only
+//! takes away bytes that the plan put there. Unknown contents stay where they are
+//! and are reported as NEEDS_REVIEW.
+//!
+//! Limits:
+//! - The caller holds the game lock and vouches for the root. Other programs do not
+//!   take that lock, so files are checked again after each move.
+//! - Windows holds parent folders open during a move. Elsewhere, a parent swapped for
+//!   a link between its check and the move would be followed.
+//! - Surviving power loss needs a journaling filesystem such as NTFS or APFS. On
+//!   exFAT, expect damaged files to be reported for review.
+//! - Backups hold contents only. A file restored from one gets new timestamps and
+//!   permissions, and loses alternate data streams.
+//! - Until `execute` returns, the drive holds both the old and the new files.
+mod disk;
+#[cfg(test)]
+mod tests;
+
+use crate::{path_key::check_path, Failure, Result};
+use disk::{
+    checkpoint, copy, create_folder, exists, fault, flush_marker, holds, is_file, is_folder,
+    is_link, linked, look, move_new, no_target, peek, place, real_folder, remove_empty,
+    remove_file, sync_folder, Found,
+};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use sha2::Sha256;
 use std::{
-    collections::BTreeSet,
-    fs::{self, File},
+    collections::{BTreeSet, HashSet},
+    fs,
     io::{self, ErrorKind},
     path::{Path, PathBuf},
 };
 
-#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+/// One file to change. Digests are lowercase SHA-256 and None means no file.
+/// `path` is relative to Data, uses `/` and matches the spelling on disk. `after`
+/// comes from `library/backups` if `restore` is set, otherwise `library/blobs`.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Step {
     pub path: String,
     pub before: Option<String>,
     pub after: Option<String>,
     pub restore: bool,
 }
-#[derive(Deserialize, Serialize)]
-struct Record {
+
+const VERSION: u32 = 1;
+const UPDATE: &str = "UPDATE file_journal SET payload=?2 WHERE id=?1";
+const STAGE: &str = ".atrium-";
+
+// Staged files are named by step and purpose, never after a mod's file.
+/// Waiting to be moved into place.
+const NEW: &str = "new";
+/// Moved out of the way by `execute`.
+const OLD: &str = "old";
+/// Taken back out of Data by `rollback`.
+const GONE: &str = "gone";
+/// Copied from the library by `rollback`.
+const BACK: &str = "back";
+/// An empty folder waiting to be moved into place.
+const DIR: &str = "dir";
+/// An empty file that only exists to be flushed.
+const FLUSH: &str = "flush";
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Phase {
+    /// Nothing has changed except the staging folder.
+    Staging,
+    /// Any step may be done or half done. Staging shows which.
+    Moving,
+    /// Every step may be done and staging proves nothing. Judge by contents.
+    Applied,
+    /// Rolled back. Only staging is left to delete.
+    Undone,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Journal {
+    version: u32,
+    phase: Phase,
+    stage: String,
+    /// Folders that were missing before, outermost first.
+    dirs: Vec<String>,
     steps: Vec<Step>,
-    directories: Vec<String>,
+    /// Steps that an earlier rollback reported for review.
+    reported: BTreeSet<usize>,
 }
 
-const CHANGED: Failure = Failure::new(
-    "TARGET_CHANGED",
-    "A target changed during deployment. Make a fresh preview.",
-);
-const REVIEW:Failure=Failure::new("NEEDS_REVIEW","A file has unexpected contents. Preserve your edits elsewhere and restore the expected file before retrying recovery.");
-const DAMAGED: Failure = Failure::new(
-    "DAMAGED_BACKUP",
-    "A source file or backup failed verification. Restore it from a trusted copy and retry.",
-);
-const UNSAFE: Failure = Failure::new(
-    "UNSAFE_PATH",
-    "The deployment contains a link or unsafe path. Check the target and library.",
-);
-
-fn safe_file(path: &Path) -> Result<File> {
-    let meta = path.symlink_metadata()?;
-    if !meta.is_file() {
-        return Err(UNSAFE);
-    }
-    let mut options = File::options();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::{MetadataExt, OpenOptionsExt};
-        if meta.file_attributes() & 0x400 != 0 {
-            return Err(UNSAFE);
-        }
-        options.custom_flags(0x0020_0000);
-    }
-    let file = options.open(path)?;
-    let opened = file.metadata()?;
-    if !opened.is_file() {
-        return Err(UNSAFE);
-    }
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        if meta.dev() != opened.dev() || meta.ino() != opened.ino() {
-            return Err(CHANGED);
-        }
-    }
-    Ok(file)
-}
-fn digest(path: &Path) -> Result<Option<String>> {
-    match path.symlink_metadata() {
-        Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
-        Err(e) => return Err(e.into()),
-        _ => (),
-    }
-    let mut file = safe_file(path)?;
-    let mut hash = Sha256::default();
-    io::copy(&mut file, &mut hash)?;
-    Ok(Some(hex(hash)))
-}
-fn copy(source: &Path, destination: &Path, expected: &str) -> Result<()> {
-    let mut input = safe_file(source)?;
-    let mut tmp = tempfile::NamedTempFile::new_in(destination.parent().ok_or(UNSAFE)?)?;
-    io::copy(&mut input, &mut tmp)?;
-    tmp.as_file().sync_all()?;
-    if digest(tmp.path())?.as_deref() != Some(expected) {
-        return Err(DAMAGED);
-    }
-    tmp.persist_noclobber(destination)
-        .map_err(|e| Failure::from(e.error))?;
-    Ok(())
-}
-fn backup(library: &Path, source: &Path, hash: &str) -> Result<()> {
-    let dest = library.join("backups").join(hash);
-    if !real_directory(library) || !real_directory(&library.join("backups")) {
-        return Err(UNSAFE);
-    }
-    match digest(&dest)? {
-        None => copy(source, &dest, hash),
-        Some(found) if found == hash => Ok(()),
-        _ => Err(DAMAGED),
-    }
-}
-fn validate(step: &Step) -> Result<()> {
-    if check_path(&step.path, false).is_none_or(|(path, _)| path != step.path)
-        || step.before == step.after
-        || step
-            .before
-            .iter()
-            .chain(&step.after)
-            .any(|s| s.len() != 64 || !s.bytes().all(|b| matches!(b,b'0'..=b'9'|b'a'..=b'f')))
-    {
-        return Err(UNSAFE);
-    }
-    Ok(())
-}
-fn destination(root: &Path, step: &Step) -> Result<PathBuf> {
-    validate(step)?;
-    if !real_directory(root) {
-        return Err(UNSAFE);
-    }
-    let mut dir = root.to_owned();
-    for part in step.path.split('/').take(step.path.matches('/').count()) {
-        dir.push(part);
-        if !real_directory(&dir) {
-            return Err(UNSAFE);
-        }
-    }
-    Ok(root.join(&step.path))
-}
-fn missing(root: &Path, steps: &[Step]) -> Result<Vec<String>> {
-    let mut dirs = BTreeSet::new();
-    for s in steps {
-        validate(s)?;
-        for (offset, _) in s.path.match_indices('/') {
-            let part = &s.path[..offset];
-            let dir = root.join(part);
-            match dir.symlink_metadata() {
-                Ok(_) if real_directory(&dir) => (),
-                Err(e) if e.kind() == ErrorKind::NotFound => {
-                    dirs.insert(part.to_owned());
-                }
-                _ => return Err(UNSAFE),
-            }
-        }
-    }
-    Ok(dirs.into_iter().collect())
-}
-
-pub fn cleanup(root: &Path, dirs: &[String]) {
-    let mut dirs = dirs.to_vec();
-    dirs.sort_by_key(|s| std::cmp::Reverse(s.len()));
-    for dir in dirs {
-        if check_path(&dir, true).is_none_or(|(p, _)| p != dir) || !real_directory(root) {
-            continue;
-        }
-        let mut path = root.to_owned();
-        if dir.split('/').all(|s| {
-            path.push(s);
-            real_directory(&path)
-        }) {
-            let _ = fs::remove_dir(&path);
-        }
-    }
-}
-
-fn workdir(root: &Path, id: &str) -> Result<PathBuf> {
-    if id.len() != 32 || !id.bytes().all(|n| n.is_ascii_hexdigit()) || !real_directory(root) {
-        return Err(UNSAFE);
-    }
-    Ok(root.join(format!(".atrium-{id}")))
-}
-fn moved(file: &Path, slot: &Path, hash: &str) -> Result<()> {
-    if slot.symlink_metadata().is_ok() || digest(file)?.as_deref() != Some(hash) {
-        return Err(CHANGED);
-    }
-    for attempt in 0..=3 {
-        match fs::rename(file, slot) {
-            Ok(()) => break,
-            Err(e)
-                if attempt < 3
-                    && (e.kind() == ErrorKind::PermissionDenied
-                        || e.raw_os_error() == Some(32)) =>
-            {
-                std::thread::sleep(std::time::Duration::from_millis(50));
-            }
-            Err(e) => return Err(e.into()),
-        }
-    }
-    if digest(slot)?.as_deref() != Some(hash) {
-        // Preserve a late external edit even when the rename raced a writer.
-        if fs::hard_link(slot, file).is_ok() {
-            let _ = fs::remove_file(slot);
-        }
-        return Err(REVIEW);
-    }
-    Ok(())
-}
-
+/// Applies the steps and returns the folders it created, outermost first. The journal
+/// row stays until the caller deletes it along with recording ownership. After an
+/// error the caller runs `rollback`, which does nothing if no row was written.
 pub fn execute(
     db: &Connection,
     library: &Path,
@@ -204,217 +109,707 @@ pub fn execute(
     id: &str,
     steps: &[Step],
 ) -> Result<Vec<String>> {
+    check_idle(db)?;
+    if db.query_row("SELECT EXISTS(SELECT 1 FROM file_journal)", [], |r| {
+        r.get::<_, bool>(0)
+    })? {
+        return Err(Failure::new(
+            "RECOVERY_REQUIRED",
+            "An earlier operation did not finish. Recover it before applying changes.",
+        ));
+    }
+    if !are_valid(steps) {
+        return Err(Failure::new(
+            "INVALID_PLAN",
+            "The list of file changes is not valid. No game files were changed. Preview again.",
+        ));
+    }
     if steps.is_empty() {
         return Ok(Vec::new());
     }
-    let working = workdir(root, id)?;
-    if working.symlink_metadata().is_ok() || !real_directory(library) {
-        return Err(UNSAFE);
-    }
-    let record = Record {
+    let _durable = Durable::new(db)?;
+    let token: String = db.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
+    let stage = format!("{STAGE}{token}");
+    let area = Area::open(library, root, &stage)?;
+    let mut journal = Journal {
+        version: VERSION,
+        phase: Phase::Staging,
+        stage,
+        dirs: area.survey(steps)?,
         steps: steps.to_vec(),
-        directories: missing(root, steps)?,
+        reported: BTreeSet::new(),
     };
-    let backups = library.join("backups");
-    if !backups.try_exists()? {
-        fs::create_dir(&backups)?
-    }
-    if !real_directory(&backups) {
-        return Err(UNSAFE);
-    }
-    for step in steps {
-        if let Some(hash) = &step.before {
-            let path = destination(root, step)?;
-            if digest(&path)?.as_ref() != Some(hash) {
-                return Err(CHANGED);
-            }
-            backup(library, &path, hash)?;
-        }
-    }
-    let payload = serde_json::to_string(&record).map_err(|_| UNSAFE)?;
-    db.execute(
-        "INSERT INTO file_journal(id,payload) VALUES(?1,?2)",
-        params![id, payload],
-    )?;
-    checkpoint();
-    fs::create_dir(&working)?;
-    checkpoint();
-    // Stage on the same volume, without exposing a link to the library.
-    for (index, step) in steps.iter().enumerate() {
-        if let Some(hash) = &step.after {
-            let source = library.join(if step.restore { "backups" } else { "blobs" });
-            if !real_directory(&source) || !real_directory(&working) {
-                return Err(UNSAFE);
-            }
-            copy(
-                &source.join(hash),
-                &working.join(format!("{index}.new")),
-                hash,
-            )?;
-            checkpoint();
-        }
-    }
-    for (n, dir) in record.directories.iter().enumerate() {
-        let path = root.join(dir);
-        if !path.parent().is_some_and(real_directory) {
-            return Err(UNSAFE);
-        }
-        fs::create_dir(path)?;
-        db.execute(
-            "UPDATE file_journal SET dirs=?1 WHERE id=?2",
-            params![n + 1, id],
-        )?;
-        checkpoint();
-    }
-    for (i, step) in steps.iter().enumerate() {
-        let dest = destination(root, step)?;
-        if !real_directory(&working) || digest(&dest)? != step.before {
-            return Err(CHANGED);
-        }
-        db.execute(
-            "UPDATE file_journal SET started=?1 WHERE id=?2",
-            params![i + 1, id],
-        )?;
-        checkpoint();
-        if let Some(hash) = &step.before {
-            moved(&dest, &working.join(format!("{i}.old")), hash)?;
-            checkpoint();
-        }
-        if let Some(hash) = &step.after {
-            // An exclusive link from private staging refuses any new occupant.
-            let staged = working.join(format!("{i}.new"));
-            if digest(&staged)?.as_ref() != Some(hash) {
-                return Err(DAMAGED);
-            }
-            fs::hard_link(&staged, destination(root, step)?)?;
-            checkpoint();
-            fs::remove_file(staged)?;
-        }
-        if digest(&dest)? != step.after {
-            return Err(CHANGED);
-        }
-        checkpoint();
-    }
-    for (i, step) in steps.iter().enumerate() {
-        if digest(&destination(root, step)?)? != step.after {
-            return Err(CHANGED);
-        }
-        if let Some(hash) = &step.before {
-            let old = working.join(format!("{i}.old"));
-            if digest(&old)?.as_ref() != Some(hash) {
-                return Err(REVIEW);
-            }
-            fs::remove_file(old)?;
-            checkpoint();
-        }
-    }
-    fs::remove_dir(working)?;
-    checkpoint();
-    Ok(record.directories)
+    area.keep_originals(steps)?;
+    journal.write(db, id, "INSERT INTO file_journal(id,payload) VALUES(?1,?2)")?;
+    area.fill(&journal)?;
+    journal.advance(db, id, Phase::Moving)?;
+    area.apply(&journal)?;
+    journal.advance(db, id, Phase::Applied)?;
+    area.clear();
+    Ok(journal.dirs)
 }
 
+/// Undoes everything the operation changed, and succeeds if it has no journal row.
+/// Safe to repeat after an error or interruption. Files that changed since stay as
+/// they are and give NEEDS_REVIEW, while the rest are still restored.
+///
+/// Paths the operation never reached are left alone even if they no longer match
+/// `before`. The next preview reports those as external changes.
 pub fn rollback(db: &Connection, library: &Path, root: &Path, id: &str) -> Result<()> {
-    let Some((json, started, dirs)) = db
-        .query_row(
-            "SELECT payload,started,dirs FROM file_journal WHERE id=?1",
-            [id],
-            |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    r.get::<_, usize>(1)?,
-                    r.get::<_, usize>(2)?,
-                ))
-            },
-        )
-        .optional()?
-    else {
+    check_idle(db)?;
+    let Some(mut journal) = Journal::load(db, id)? else {
         return Ok(());
     };
-    let record: Record = serde_json::from_str(&json).map_err(|_| REVIEW)?;
-    let working = workdir(root, id)?;
-    if started > record.steps.len() || dirs > record.directories.len() {
-        return Err(REVIEW);
+    let _durable = Durable::new(db)?;
+    let area = Area::open(library, root, &journal.stage)?;
+    if journal.phase == Phase::Staging && area.has_moved(&journal)? {
+        // The files are ahead of the journal, so staging is not disposable after all.
+        journal.advance(db, id, Phase::Moving)?;
     }
-    if !working.try_exists()? {
-        fs::create_dir(&working)?
+    if matches!(journal.phase, Phase::Moving | Phase::Applied) {
+        area.undo_all(db, id, &mut journal)?;
+        journal.advance(db, id, Phase::Undone)?;
     }
-    if !real_directory(&working) {
-        return Err(UNSAFE);
-    }
-    for (i, step) in record.steps[..started].iter().enumerate().rev() {
-        let dest = destination(root, step)?;
-        let actual = digest(&dest)?;
-        let old = working.join(format!("{i}.old"));
-        let undo = working.join(format!("{i}.undo"));
-        let held = digest(&old)?;
-        let reversed = digest(&undo)?;
-        if held.is_some() && held != step.before || reversed.is_some() && reversed != step.after {
-            return Err(REVIEW);
-        }
-        if actual == step.before {
-            continue;
-        }
-        // Absence during replacement is explainable only when one of the
-        // displaced files is still present in our journalled staging directory.
-        if actual != step.after && !(actual.is_none() && (held.is_some() || reversed.is_some())) {
-            return Err(REVIEW);
-        }
-        let backups = library.join("backups");
-        if let Some(hash) = &step.before {
-            if !real_directory(library)
-                || !real_directory(&backups)
-                || digest(&backups.join(hash))?.as_ref() != Some(hash)
-            {
-                return Err(DAMAGED);
-            }
-        }
-        if let Some(hash) = actual {
-            moved(&dest, &undo, &hash)?;
-            checkpoint();
-        }
-        if let Some(hash) = &step.before {
-            copy(&backups.join(hash), &destination(root, step)?, hash)?;
-            checkpoint();
-        }
-        if digest(&dest)? != step.before {
-            return Err(REVIEW);
-        }
-    }
-    // Never recursively delete even this private directory. An unknown file
-    // here may be a user's edit.
-    for (i, step) in record.steps.iter().enumerate() {
-        for (ext, expected) in [
-            ("old", &step.before),
-            ("new", &step.after),
-            ("undo", &step.after),
-        ] {
-            let slot = working.join(format!("{i}.{ext}"));
-            if let Some(hash) = digest(&slot)? {
-                if expected.as_ref() != Some(&hash) {
-                    return Err(REVIEW);
-                }
-                fs::remove_file(slot)?;
-                checkpoint();
-            }
-        }
-    }
-    fs::remove_dir(working)?;
-    db.execute("UPDATE file_journal SET started=0 WHERE id=?1", [id])?;
-    cleanup(root, &record.directories[..dirs]);
+    area.clear();
     Ok(())
 }
 
-#[cfg(not(test))]
-fn checkpoint() {}
-#[cfg(test)]
-thread_local! { static STOP:std::cell::Cell<usize>=const{std::cell::Cell::new(0)}; }
-#[cfg(test)]
-fn checkpoint() {
-    STOP.with(|stop| {
-        let left = stop.get();
-        if left > 0 {
-            stop.set(left - 1);
-            assert_ne!(left, 1, "simulated interruption")
+/// Removes the given folders if they are real and empty, innermost first. Anything
+/// else stays, and problems are only logged.
+pub fn cleanup(root: &Path, dirs: &[String]) {
+    let Ok(Some(root)) = real_folder(root) else {
+        return;
+    };
+    let mut dirs: Vec<_> = dirs
+        .iter()
+        .filter(|dir| path_key(dir, true).is_some())
+        .collect();
+    // A folder's path is always longer than its parent's.
+    dirs.sort_by_key(|dir| std::cmp::Reverse(dir.len()));
+    for dir in dirs {
+        if let Err(failure) = remove_owned(&root, dir) {
+            eprintln!("Atrium cleanup: {dir}: {}", failure.code);
         }
-    });
+    }
+}
+
+impl Journal {
+    fn load(db: &Connection, id: &str) -> Result<Option<Self>> {
+        let payload = db
+            .query_row("SELECT payload FROM file_journal WHERE id=?1", [id], |r| {
+                r.get::<_, String>(0)
+            })
+            .optional()?;
+        let Some(payload) = payload else {
+            return Ok(None);
+        };
+        // These paths are about to be moved or deleted, so trust none of them.
+        match serde_json::from_str::<Self>(&payload) {
+            Ok(journal) if journal.is_valid() => Ok(Some(journal)),
+            _ => Err(damaged_journal()),
+        }
+    }
+
+    fn is_valid(&self) -> bool {
+        self.version == VERSION
+            && self.stage.strip_prefix(STAGE).is_some_and(|token| {
+                token.len() == 32 && token.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+            && self.dirs.iter().all(|dir| path_key(dir, true).is_some())
+            && are_valid(&self.steps)
+    }
+
+    fn advance(&mut self, db: &Connection, id: &str, phase: Phase) -> Result<()> {
+        self.phase = phase;
+        self.write(db, id, UPDATE)
+    }
+
+    /// Commits twice. After power loss on Windows, SQLite can lose its latest commit
+    /// because it cannot flush the deletion of its own rollback file. The second
+    /// commit flushes the first, and both hold the same row.
+    fn write(&self, db: &Connection, id: &str, sql: &str) -> Result<()> {
+        let payload = serde_json::to_string(self).map_err(|_| damaged_journal())?;
+        for sql in [sql, UPDATE] {
+            checkpoint("journal").map_err(fault)?;
+            if db.execute(sql, params![id, payload])? != 1 {
+                return Err(damaged_journal());
+            }
+        }
+        Ok(())
+    }
+}
+
+/// The folders one operation works in.
+struct Area {
+    root: PathBuf,
+    library: PathBuf,
+    blobs: PathBuf,
+    backups: PathBuf,
+    stage: PathBuf,
+}
+
+impl Area {
+    fn open(library: &Path, root: &Path, stage: &str) -> Result<Self> {
+        let root = real_folder(root).map_err(fault)?.ok_or_else(no_target)?;
+        let library = real_folder(library)
+            .map_err(fault)?
+            .filter(|library| !library.starts_with(&root) && !root.starts_with(library))
+            .ok_or_else(bad_library)?;
+        let area = Self {
+            blobs: library.join("blobs"),
+            backups: library.join("backups"),
+            stage: root.join(stage),
+            root,
+            library,
+        };
+        if !exists(&area.backups)? {
+            create_folder(&area.backups).map_err(fault)?;
+            sync_folder(&area.library).map_err(fault)?;
+        }
+        for (path, required) in [(&area.backups, true), (&area.blobs, false)] {
+            match peek(path).map_err(fault)? {
+                Some(meta) if is_folder(&meta) => (),
+                None if !required => (),
+                _ => return Err(bad_library()),
+            }
+        }
+        Ok(area)
+    }
+
+    fn staged(&self, index: usize, kind: &str) -> PathBuf {
+        self.stage.join(format!("{index}.{kind}"))
+    }
+
+    fn source(&self, step: &Step, digest: &str) -> PathBuf {
+        let folder = if step.restore {
+            &self.backups
+        } else {
+            &self.blobs
+        };
+        folder.join(digest)
+    }
+
+    /// Checks what is where before reading any contents. Returns missing folders.
+    fn survey(&self, steps: &[Step]) -> Result<Vec<String>> {
+        let mut dirs = Vec::new();
+        let mut planned = HashSet::new();
+        for step in steps {
+            // Mods may spell a new folder differently. Windows sees one folder.
+            for dir in at(step, self.check(step))? {
+                if path_key(&dir, true).is_some_and(|key| planned.insert(key)) {
+                    dirs.push(dir);
+                }
+            }
+        }
+        Ok(dirs)
+    }
+
+    /// Returns the folders that this step needs and that do not exist yet.
+    fn check(&self, step: &Step) -> Result<Vec<String>> {
+        let place = place(&self.root, &step.path)?;
+        match peek(&place.path).map_err(fault)? {
+            Some(meta) if is_link(&meta) => Err(linked()),
+            Some(meta) if !meta.is_file() => Err(Failure::new(
+                "TARGET_NOT_FILE",
+                "The target has a folder or special file where a mod supplies a file.",
+            )),
+            found if found.is_some() != step.before.is_some() => Err(stale()),
+            _ if step.after.is_none() => Ok(Vec::new()),
+            _ => Ok(place.absent),
+        }
+    }
+
+    fn keep_originals(&self, steps: &[Step]) -> Result<()> {
+        let mut verified = HashSet::new();
+        for step in steps {
+            if let Some(digest) = &step.before {
+                let place = at(step, place(&self.root, &step.path))?;
+                if !at(step, self.keep(&place.path, digest, &mut verified))? {
+                    return at(step, Err(stale()));
+                }
+            }
+        }
+        sync_folder(&self.backups).map_err(fault)?;
+        for step in steps {
+            if let Some(digest) = &step.after {
+                if !exists(&self.source(step, digest))? {
+                    return at(step, Err(damaged_source(step)));
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// Makes sure that backups hold a file's contents. Returns false if the file does
+    /// not match `digest`. `verified` lists backups that need no further check.
+    fn keep(&self, file: &Path, digest: &str, verified: &mut HashSet<String>) -> Result<bool> {
+        let kept = self.backups.join(digest);
+        if verified.contains(digest) || holds(&kept, digest)? {
+            verified.insert(digest.to_owned());
+            return holds(file, digest);
+        }
+        // An interrupted copy may have left this behind.
+        let partial = self.backups.join(format!("{digest}.partial"));
+        remove_if_present(&partial)?;
+        if !copy(file, &partial, digest)? {
+            remove_if_present(&partial)?;
+            return Ok(false);
+        }
+        // Whatever has this name does not have the contents it promises.
+        remove_if_present(&kept)?;
+        move_new(&partial, &kept).map_err(fault)?;
+        verified.insert(digest.to_owned());
+        Ok(true)
+    }
+
+    fn fill(&self, journal: &Journal) -> Result<()> {
+        create_folder(&self.stage).map_err(fault)?;
+        for index in 0..journal.dirs.len() {
+            create_folder(&self.staged(index, DIR)).map_err(fault)?;
+        }
+        for (index, step) in journal.steps.iter().enumerate() {
+            if let Some(digest) = &step.after {
+                let new = self.staged(index, NEW);
+                if !at(step, copy(&self.source(step, digest), &new, digest))? {
+                    return at(step, Err(damaged_source(step)));
+                }
+            }
+        }
+        sync_folder(&self.stage).map_err(fault)?;
+        sync_folder(&self.root).map_err(fault)
+    }
+
+    fn apply(&self, journal: &Journal) -> Result<()> {
+        let mut touched = BTreeSet::new();
+        for (index, dir) in journal.dirs.iter().enumerate() {
+            let place = place(&self.root, dir)?;
+            move_new(&self.staged(index, DIR), &place.path)
+                .map_err(|error| conflict(error, changed))?;
+            touch(&mut touched, &place.path);
+        }
+        for (index, step) in journal.steps.iter().enumerate() {
+            touch(&mut touched, &at(step, self.swap(index, step))?);
+        }
+        self.flush_moves(&touched)
+    }
+
+    /// Takes the old file away and puts the new one in its place, checking both.
+    fn swap(&self, index: usize, step: &Step) -> Result<PathBuf> {
+        let move_file =
+            |from: &Path, to: &Path| move_new(from, to).map_err(|error| conflict(error, changed));
+        let mut target = place(&self.root, &step.path)?;
+        if let Some(before) = &step.before {
+            if !peek(&target.path)
+                .map_err(fault)?
+                .is_some_and(|meta| is_file(&meta))
+            {
+                return Err(changed());
+            }
+            // Checking after the move leaves no gap in which an edit could be lost.
+            let old = self.staged(index, OLD);
+            move_file(&target.path, &old)?;
+            let unchanged = holds(&old, before)?;
+            // Reading a large file takes a while, so look at the parents again.
+            target = place(&self.root, &step.path)?;
+            if !unchanged {
+                move_file(&old, &target.path)?;
+                return Err(changed());
+            }
+        }
+        if let Some(after) = &step.after {
+            move_file(&self.staged(index, NEW), &target.path)?;
+            if !holds(&target.path, after)? {
+                return Err(changed());
+            }
+        }
+        Ok(target.path)
+    }
+
+    /// Makes every move so far survive power loss.
+    fn flush_moves(&self, touched: &BTreeSet<PathBuf>) -> Result<()> {
+        // NTFS logs changes in order, so flushing a new file also flushes the moves
+        // before it. Other systems flush each folder.
+        let marker = self.staged(0, FLUSH);
+        remove_if_present(&marker)?;
+        flush_marker(&marker).map_err(fault)?;
+        remove_file(&marker).map_err(fault)?;
+        for folder in touched.iter().chain([&self.stage]) {
+            match sync_folder(folder) {
+                // A folder that is gone was removed, and its parent is listed too.
+                Err(error) if error.kind() != ErrorKind::NotFound => return Err(fault(error)),
+                _ => (),
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether any file from Data is in staging.
+    fn has_moved(&self, journal: &Journal) -> Result<bool> {
+        for index in 0..journal.steps.len() {
+            if exists(&self.staged(index, OLD))? {
+                return Ok(true);
+            }
+        }
+        Ok(false)
+    }
+
+    fn undo_all(&self, db: &Connection, id: &str, journal: &mut Journal) -> Result<()> {
+        match peek(&self.stage).map_err(fault)? {
+            Some(meta) if is_folder(&meta) => (),
+            Some(_) => return Err(linked()),
+            None => {
+                // Someone deleted staging, so it no longer proves anything. Record that
+                // before an empty one takes its place.
+                if journal.phase == Phase::Moving {
+                    journal.advance(db, id, Phase::Applied)?;
+                }
+                create_folder(&self.stage).map_err(fault)?;
+            }
+        }
+        let mut touched = BTreeSet::new();
+        let mut problem = None;
+        let mut reported = journal.reported.clone();
+        for index in (0..journal.steps.len()).rev() {
+            match self.undo(journal, index, &mut touched) {
+                Ok(()) => (),
+                Err(failure) if matches!(failure.code, "NEEDS_REVIEW" | "DAMAGED_BACKUP") => {
+                    let path = &journal.steps[index].path;
+                    eprintln!("Atrium recovery: {path}: {}", failure.code);
+                    if failure.code == "NEEDS_REVIEW" {
+                        reported.insert(index);
+                    }
+                    problem.get_or_insert(failure);
+                }
+                // A full drive or a running game would stop the other steps too.
+                Err(failure) => return Err(failure),
+            }
+        }
+        for (index, dir) in journal.dirs.iter().enumerate().rev() {
+            // A folder that is still staged never reached Data. Any there is not ours.
+            if journal.phase == Phase::Applied || !exists(&self.staged(index, DIR))? {
+                remove_owned(&self.root, dir)?;
+                touch(&mut touched, &self.under(dir));
+            }
+        }
+        self.flush_moves(&touched)?;
+        let Some(failure) = problem else {
+            return Ok(());
+        };
+        if reported != journal.reported {
+            journal.reported = reported;
+            journal.advance(db, id, journal.phase)?;
+        }
+        if journal.phase == Phase::Applied {
+            // Do not leave an empty folder in Data while the user decides.
+            let _ = remove_empty(&self.stage);
+        }
+        Err(failure)
+    }
+
+    /// Returns one path to its earlier state, from wherever an interruption left it.
+    fn undo(&self, journal: &Journal, index: usize, touched: &mut BTreeSet<PathBuf>) -> Result<()> {
+        let step = &journal.steps[index];
+        let [new, old, gone] = [NEW, OLD, GONE].map(|kind| self.staged(index, kind));
+        let traced = journal.phase == Phase::Moving;
+        let unplaced = traced && exists(&new)?;
+        let displaced = exists(&old)?;
+        if unplaced && !displaced {
+            return Ok(());
+        }
+        let mut place = self.place_or_review(&step.path)?;
+        let found = look(&place.path)?;
+        // A removal leaves no staged file to wait for, but a file that is still in its
+        // place was not removed or is back already.
+        if traced && step.after.is_none() && !displaced && found != Found::Absent {
+            return Ok(());
+        }
+        let retreating = exists(&gone)?;
+        if retreating && found == Found::Absent && !look(&gone)?.is(&step.after) {
+            // An edit landed just before the last attempt took the file away.
+            move_new(&gone, &place.path).map_err(|error| conflict(error, review))?;
+            return Err(review());
+        }
+        if !found.is(&step.before) {
+            // Atrium empties a path only while its staged files say so. Once reported,
+            // a path that is still empty can be filled without losing anything.
+            let explained = found.is(&step.after)
+                || (found == Found::Absent
+                    && (retreating
+                        || (unplaced && displaced)
+                        || journal.reported.contains(&index)));
+            if !explained {
+                return Err(review());
+            }
+            // Have the old bytes ready before taking the new ones away.
+            let source = match &step.before {
+                None => None,
+                // The interruption may have come before the check, so this could be an
+                // edit. Either way it goes back where it was.
+                Some(_) if displaced && traced && (unplaced || step.after.is_none()) => {
+                    Some(old.clone())
+                }
+                Some(digest) if displaced && holds(&old, digest)? => Some(old.clone()),
+                Some(digest) => Some(self.retrieve(index, digest)?),
+            };
+            if found != Found::Absent {
+                self.discard(&gone, &step.after)?;
+                move_new(&place.path, &gone).map_err(|error| conflict(error, review))?;
+                if !look(&gone)?.is(&step.after) {
+                    move_new(&gone, &place.path).map_err(|error| conflict(error, review))?;
+                    return Err(review());
+                }
+            }
+            if let Some(source) = source {
+                if !place.absent.is_empty() {
+                    for dir in &place.absent {
+                        create_folder(&self.under(dir)).map_err(|error| conflict(error, review))?;
+                        touch(touched, &self.under(dir));
+                    }
+                    place = self.place_or_review(&step.path)?;
+                }
+                move_new(&source, &place.path).map_err(|error| conflict(error, review))?;
+            }
+            touch(touched, &place.path);
+        }
+        self.discard(&old, &step.before)?;
+        self.discard(&gone, &step.after)
+    }
+
+    fn place_or_review(&self, relative: &str) -> Result<disk::Place> {
+        place(&self.root, relative).map_err(|failure| {
+            if is_obstacle(&failure) {
+                review()
+            } else {
+                failure
+            }
+        })
+    }
+
+    /// Copies earlier contents from the library into staging. A mod's file is also in
+    /// blobs, which helps if its backup is damaged.
+    fn retrieve(&self, index: usize, digest: &str) -> Result<PathBuf> {
+        let back = self.staged(index, BACK);
+        if holds(&back, digest)? {
+            return Ok(back);
+        }
+        for folder in [&self.backups, &self.blobs] {
+            remove_if_present(&back)?;
+            if copy(&folder.join(digest), &back, digest)? {
+                return Ok(back);
+            }
+        }
+        Err(damaged_backup())
+    }
+
+    /// Deletes a staged file. The library has the expected contents, and gets a copy
+    /// of anything else first because it may be someone's edit.
+    fn discard(&self, path: &Path, expected: &Option<String>) -> Result<()> {
+        match look(path)? {
+            Found::Absent => return Ok(()),
+            found if found.is(expected) => (),
+            Found::File(digest) => {
+                if !self.keep(path, &digest, &mut HashSet::new())? {
+                    return Err(review());
+                }
+                sync_folder(&self.backups).map_err(fault)?;
+                eprintln!("Atrium recovery: kept an unexpected file as backup {digest}");
+            }
+            Found::Other => return Err(review()),
+        }
+        remove_file(path).map_err(fault)
+    }
+
+    /// Deletes staging as far as possible. Its files are all in the library too, so
+    /// one that is locked is no reason to fail.
+    fn clear(&self) {
+        if !matches!(peek(&self.stage), Ok(Some(meta)) if is_folder(&meta)) {
+            return;
+        }
+        let log = |result: io::Result<()>| {
+            if let Err(error) = result {
+                eprintln!("Atrium staging: {}: {error}", self.stage.display());
+            }
+        };
+        // Finish listing first, since some systems skip names while others are deleted.
+        let entries: Vec<_> = match fs::read_dir(&self.stage) {
+            Ok(entries) => entries.flatten().collect(),
+            Err(error) => return log(Err(error)),
+        };
+        for entry in entries {
+            let name = entry.file_name();
+            let Some((index, kind)) = name.to_str().and_then(|name| name.split_once('.')) else {
+                continue;
+            };
+            if index.parse::<usize>().is_ok() {
+                log(match kind {
+                    DIR => remove_empty(&entry.path()),
+                    NEW | OLD | GONE | BACK | FLUSH => remove_file(&entry.path()),
+                    _ => Ok(()),
+                });
+            }
+        }
+        log(remove_empty(&self.stage));
+    }
+
+    fn under(&self, relative: &str) -> PathBuf {
+        let mut path = self.root.clone();
+        path.extend(relative.split('/'));
+        path
+    }
+}
+
+/// Makes each journal write survive power loss. SQLite's FULL does not sync the folder
+/// after a commit, and macOS needs its own flush. Puts the settings back when dropped.
+struct Durable<'a> {
+    db: &'a Connection,
+    synchronous: i64,
+    fullfsync: i64,
+}
+impl<'a> Durable<'a> {
+    fn new(db: &'a Connection) -> Result<Self> {
+        let read = |name| db.pragma_query_value(None, name, |r| r.get(0));
+        let durable = Self {
+            db,
+            synchronous: read("synchronous")?,
+            fullfsync: read("fullfsync")?,
+        };
+        db.pragma_update(None, "synchronous", 3)?;
+        db.pragma_update(None, "fullfsync", 1)?;
+        Ok(durable)
+    }
+}
+impl Drop for Durable<'_> {
+    fn drop(&mut self) {
+        for (name, value) in [
+            ("synchronous", self.synchronous),
+            ("fullfsync", self.fullfsync),
+        ] {
+            if let Err(error) = self.db.pragma_update(None, name, value) {
+                eprintln!("Atrium database error: {error}");
+            }
+        }
+    }
+}
+
+/// Inside a transaction, journal writes would vanish with it.
+fn check_idle(db: &Connection) -> Result<()> {
+    if db.is_autocommit() {
+        return Ok(());
+    }
+    Err(Failure::new(
+        "DATABASE_BUSY",
+        "Another database change is still open. Restart Atrium and try again.",
+    ))
+}
+
+/// Returns the comparison key of a safe path that is already in its final form.
+fn path_key(path: &str, directory: bool) -> Option<String> {
+    check_path(path, directory)
+        .filter(|(display, _)| display == path)
+        .map(|(_, key)| key)
+}
+
+/// Also rejects two steps for one file, and a file that is another step's folder.
+fn are_valid(steps: &[Step]) -> bool {
+    let mut keys = HashSet::new();
+    steps.iter().all(|step| {
+        let mut digests = [&step.before, &step.after].into_iter().flatten();
+        step.before != step.after
+            && digests.all(|digest| is_digest(digest))
+            && path_key(&step.path, false).is_some_and(|key| keys.insert(key))
+    }) && !keys.iter().any(|key| {
+        key.match_indices('/')
+            .any(|(i, _)| keys.contains(&key[..i]))
+    })
+}
+
+fn is_digest(digest: &str) -> bool {
+    digest.len() == 64
+        && digest
+            .bytes()
+            .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
+}
+
+fn remove_owned(root: &Path, dir: &str) -> Result<()> {
+    match place(root, dir) {
+        Ok(place) => remove_empty(&place.path).map_err(fault),
+        // Someone replaced a parent, so nothing beneath it is ours.
+        Err(failure) if is_obstacle(&failure) => Ok(()),
+        Err(failure) => Err(failure),
+    }
+}
+
+fn remove_if_present(path: &Path) -> Result<()> {
+    if exists(path)? {
+        remove_file(path).map_err(fault)?;
+    }
+    Ok(())
+}
+
+/// Notes that something in the parent of `path` moved.
+fn touch(touched: &mut BTreeSet<PathBuf>, path: &Path) {
+    touched.extend(path.parent().map(Path::to_owned));
+}
+
+/// Logs the path, since a failure has no room for it.
+fn at<T>(step: &Step, result: Result<T>) -> Result<T> {
+    result.inspect_err(|failure| eprintln!("Atrium deployment: {}: {}", step.path, failure.code))
+}
+
+fn is_obstacle(failure: &Failure) -> bool {
+    matches!(failure.code, "TARGET_LINK" | "TARGET_NOT_DIRECTORY")
+}
+
+/// A path that filled or emptied since it was checked is someone else's change.
+fn conflict(error: io::Error, explain: fn() -> Failure) -> Failure {
+    match error.kind() {
+        ErrorKind::AlreadyExists | ErrorKind::NotFound => explain(),
+        _ => fault(error),
+    }
+}
+
+fn stale() -> Failure {
+    Failure::new(
+        "STALE_PLAN",
+        "The target changed after the preview. No game files were changed. Preview again.",
+    )
+}
+fn changed() -> Failure {
+    Failure::new(
+        "TARGET_CHANGED",
+        "Something else changed the target while Atrium was applying. That change was kept. Recover to undo the rest.",
+    )
+}
+fn review() -> Failure {
+    Failure::new(
+        "NEEDS_REVIEW",
+        "Some files were changed or removed outside Atrium and were left as they are. Move any edited copies elsewhere, then recover again.",
+    )
+}
+fn bad_library() -> Failure {
+    Failure::new(
+        "INVALID_LIBRARY",
+        "The library must be a local folder outside Data.",
+    )
+}
+fn damaged_source(step: &Step) -> Failure {
+    if step.restore {
+        return damaged_backup();
+    }
+    Failure::new(
+        "DAMAGED_OBJECT",
+        "A library file is missing or damaged. Remove that version and import its ZIP again.",
+    )
+}
+fn damaged_backup() -> Failure {
+    Failure::new(
+        "DAMAGED_BACKUP",
+        "The saved copy of an earlier file is missing or damaged. The current file was left in place.",
+    )
+}
+fn damaged_journal() -> Failure {
+    Failure::new(
+        "DAMAGED_JOURNAL",
+        "The record of this operation is damaged. No files were touched.",
+    )
 }

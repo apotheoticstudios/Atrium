@@ -5,6 +5,7 @@ import {
   Split,
   Check,
   ChevronRight,
+  Columns2,
   Copy,
   Database,
   HardDrive,
@@ -23,13 +24,25 @@ import { sameRows } from './features/order'
 import { Deployment } from './features/Deployment'
 import type { DeploymentApi, DeploymentState } from './deployment'
 import { ConflictPanel } from './features/ConflictPanel'
+import { Organizer, type Tab } from './features/Organizer'
 import { policyForRows, samePolicy } from './features/policy'
 import type { Draft, PreviewApi } from './preview'
 import { LibraryPanel } from './features/Library'
-import type { Action, Dispatch, Profile, Row, Workspace, LibraryApi, Offer, Variant } from './types'
+import type {
+  Action,
+  Dispatch,
+  Policy,
+  Profile,
+  Row,
+  Workspace,
+  LibraryApi,
+  Offer,
+  Variant,
+} from './types'
 
 const pages = {
   mods: 'Mod list',
+  organizer: 'Mod Organizer',
   library: 'Library',
   conflicts: 'Conflicts',
   deployment: 'Deployment',
@@ -39,6 +52,7 @@ const pages = {
 type Page = keyof typeof pages
 const icons = {
   mods: ListOrdered,
+  organizer: Columns2,
   library: Library,
   conflicts: Split,
   deployment: FolderSync,
@@ -64,6 +78,7 @@ export function App({
   const [data, setData] = useState<Workspace>()
   const [draft, setDraft] = useState<Draft | null>(null)
   const [page, setPage] = useState<Page>('mods')
+  const [tab, setTab] = useState<Tab>('plugins')
   const [prompt, setPrompt] = useState<Prompt>()
   const [error, setError] = useState<string>()
   const [message, setMessage] = useState('')
@@ -87,7 +102,8 @@ export function App({
       }
       if (!result.Ok.length) return
       setError(undefined)
-      setPage('library')
+      setTab('downloads')
+      setPage((now) => (now === 'organizer' ? now : 'library'))
       setQueue(result.Ok)
     })
     return () => {
@@ -106,6 +122,11 @@ export function App({
     setMessage(
       samePolicy(filtered, policy) ? notice : notice + ' · Removed affected rules or file choices',
     )
+  }
+  function changePolicy(next: Policy, notice: string) {
+    setError(undefined)
+    setDraft({ rows, policy: next })
+    setMessage(notice)
   }
   const perform = useCallback(
     async (action: Action, notice = '', go?: Page) => {
@@ -162,7 +183,9 @@ export function App({
     if (dirty) setPrompt({ kind: 'discard', proceed })
     else proceed()
   }
-  const choose = (id: string) => protect(() => void perform({ type: 'select', id }, '', 'mods'))
+  // Changing profile keeps the Mod Organizer open.
+  const home = page === 'organizer' ? page : 'mods'
+  const choose = (id: string) => protect(() => void perform({ type: 'select', id }, '', home))
   const open = (dialog: Prompt) =>
     protect(() => {
       setError(undefined)
@@ -179,13 +202,13 @@ export function App({
         prompt.proceed()
         break
       case 'create':
-        void perform({ type: 'create', name }, 'Profile created', 'mods')
+        void perform({ type: 'create', name }, 'Profile created', home)
         break
       case 'clone':
         void perform(
           { type: 'create', name, source: target(prompt.profile) },
           'Profile cloned',
-          'mods',
+          home,
         )
         break
       case 'rename':
@@ -210,12 +233,12 @@ export function App({
         )}
       </div>
     )
-  function modList(inspect?: (item: Variant) => void) {
+  function modList(catalogue: boolean, inspect?: (item: Variant) => void) {
     return (
       <ModTable
         key={JSON.stringify([page, profile?.id])}
         variants={data!.variants}
-        library={page === 'library'}
+        library={catalogue}
         inspect={inspect}
         rows={rows}
         hasProfile={!!profile}
@@ -223,6 +246,47 @@ export function App({
         openLibrary={() => setPage('library')}
       />
     )
+  }
+  const libraryView = library ? (
+    <LibraryPanel
+      api={library}
+      dispatch={dispatch}
+      data={data}
+      dirty={dirty}
+      update={(next) => {
+        if (!dirty) {
+          setDraft(null)
+          setData(next)
+          return
+        }
+        // Keep the revision the user edited. A second instance may have
+        // removed a version referenced only by this unsaved draft.
+        const available = new Set(next.variants.map((v) => v.id))
+        if (rows.some((r) => !available.has(r.variantId))) {
+          setError(
+            'A version in your draft was removed elsewhere. Reload to see the latest library.',
+          )
+          return
+        }
+        setData({ ...data, variants: next.variants, bookmarks: next.bookmarks })
+      }}
+      queue={queue}
+      setQueue={setQueue}
+      lock={(value) => {
+        importing.current = value
+      }}
+    >
+      {(inspect) => modList(true, inspect)}
+    </LibraryPanel>
+  ) : (
+    modList(true)
+  )
+  function deployedStatus(p: Profile) {
+    if (installed?.recovery) return 'Recovery required'
+    if (installed?.deployed?.id !== p.id) return 'Not deployed'
+    return installed.deployed.revision === p.revision && !dirty
+      ? 'Deployed'
+      : 'Earlier version deployed'
   }
   const count = new Set(data.variants.map((v) => v.modId)).size
   const create = (
@@ -291,7 +355,7 @@ export function App({
         </div>
         <nav aria-label="Workspace">
           {(Object.keys(pages) as Page[]).map((k) => {
-            if (k === 'conflicts' && !preview) return null
+            if ((k === 'conflicts' || k === 'organizer') && !preview) return null
             if (k === 'deployment' && !deployment) return null
             const Icon = icons[k]
             return (
@@ -369,15 +433,7 @@ export function App({
                     {enabled(rows)} enabled
                   </span>
                   <span>{rows.length - enabled(rows)} disabled</span>
-                  <span>
-                    {installed?.recovery
-                      ? 'Recovery required'
-                      : installed?.deployed?.id === profile.id
-                        ? installed.deployed.revision === profile.revision && !dirty
-                          ? 'Deployed'
-                          : 'Earlier version deployed'
-                        : 'Not deployed'}
-                  </span>
+                  <span>{deployedStatus(profile)}</span>
                 </div>
               </section>
             ) : (
@@ -419,7 +475,7 @@ export function App({
                   </button>
                 </div>
               )}
-              {modList()}
+              {modList(false)}
             </>
           )}
           {page === 'conflicts' &&
@@ -434,11 +490,7 @@ export function App({
                 goToMods={() => setPage('mods')}
                 goToLibrary={() => setPage('library')}
                 changeRows={changeRows}
-                changePolicy={(next, notice) => {
-                  setError(undefined)
-                  setDraft({ rows, policy: next })
-                  setMessage(notice)
-                }}
+                changePolicy={changePolicy}
               />
             ) : (
               <section className="empty">
@@ -446,40 +498,39 @@ export function App({
                 {create}
               </section>
             ))}
-          {page === 'library' &&
-            (library ? (
-              <LibraryPanel
-                api={library}
-                dispatch={dispatch}
-                data={data}
-                dirty={dirty}
-                update={(next) => {
-                  if (!dirty) {
-                    setDraft(null)
-                    setData(next)
-                    return
+          {page === 'library' && libraryView}
+          {page === 'organizer' &&
+            preview &&
+            (profile ? (
+              <Organizer
+                profile={profile}
+                profiles={data.profiles}
+                draft={dirty ? draft : null}
+                variants={data.variants}
+                api={preview}
+                deployment={
+                  deployment && {
+                    status: deployedStatus(profile),
+                    open: () => setPage('deployment'),
                   }
-                  // Keep the revision the user edited. A second instance may have
-                  // removed a version referenced only by this unsaved draft.
-                  const available = new Set(next.variants.map((v) => v.id))
-                  if (rows.some((r) => !available.has(r.variantId))) {
-                    setError(
-                      'A version in your draft was removed elsewhere. Reload to see the latest library.',
-                    )
-                    return
-                  }
-                  setData({ ...data, variants: next.variants, bookmarks: next.bookmarks })
-                }}
-                queue={queue}
-                setQueue={setQueue}
-                lock={(value) => {
-                  importing.current = value
-                }}
-              >
-                {modList}
-              </LibraryPanel>
+                }
+                downloads={libraryView}
+                tab={tab}
+                setTab={setTab}
+                choose={choose}
+                reload={reload}
+                goToConflicts={() => setPage('conflicts')}
+                changeRows={changeRows}
+                changePolicy={changePolicy}
+              />
             ) : (
-              modList()
+              <>
+                <section className="empty">
+                  <h1>Create a profile</h1>
+                  {create}
+                </section>
+                {libraryView}
+              </>
             ))}
           {page === 'deployment' && deployment && installed && (
             <Deployment
@@ -491,6 +542,7 @@ export function App({
               dirty={dirty}
               onState={setInstalled}
               onBusy={deploymentBusy}
+              reload={reload}
             />
           )}
           {page === 'profiles' && (

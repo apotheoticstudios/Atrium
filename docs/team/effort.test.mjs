@@ -31,7 +31,7 @@ test('role briefs independently set model and effort', () => {
   }
 })
 
-for (const phase of [1, 2, 3]) {
+for (const phase of [1, 2, 3, 4]) {
   test('both Phase ' + phase + ' source assignments receive extra high effort', () => {
     for (const role of ['storage', 'interface']) {
       const brief = readFileSync(new URL(role + '-phase' + phase + '.md', import.meta.url), 'utf8')

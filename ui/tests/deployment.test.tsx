@@ -1,0 +1,280 @@
+import { execFileSync } from 'node:child_process'
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, expect, test } from 'vitest'
+import { App } from '../App'
+import type { DeploymentApi, DeploymentState } from '../deployment'
+import type { Dispatch, Row } from '../types'
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+HTMLDialogElement.prototype.showModal = function () {
+  this.open = true
+}
+HTMLDialogElement.prototype.close = function () {
+  this.open = false
+}
+let dir: string
+let root: Root | undefined
+let other: string
+let rows: Row[]
+// Real storage and real files. Each call reopens the database, as a restart would.
+function bridge(request: unknown) {
+  const binary = process.platform === 'win32' ? 'bridge.exe' : 'bridge'
+  const out = execFileSync(resolve('target/debug/examples', binary), [dir, 'library'], {
+    encoding: 'utf8',
+    input: JSON.stringify(request),
+  })
+  const result = JSON.parse(out)
+  if (result.Err) throw result.Err
+  return result.Ok
+}
+const dispatch: Dispatch = async (action) => bridge(action)
+const send = async (deployment: unknown) => bridge({ deployment })
+const api: DeploymentApi = {
+  status: () => send({ type: 'status' }),
+  choose: () => send({ type: 'choose' }),
+  preview: (target) => send({ type: 'preview', target }),
+  apply: (id) => send({ type: 'apply', id }),
+  resolve: (id, path, action) => send({ type: 'resolve', id, path, action }),
+  recover: (id) => send({ type: 'recover', id }),
+}
+const read = (name: string) => readFileSync(join(dir, 'test-data', name), 'utf8')
+const write = (name: string, text: string) => writeFileSync(join(dir, 'test-data', name), text)
+const text = (css: string) => document.querySelector(css)?.textContent ?? ''
+const button = (label: string) =>
+  [...document.querySelectorAll('button')].find(
+    (b) => b.getAttribute('aria-label') === label || b.textContent?.trim() === label,
+  )
+async function press(label: string) {
+  const found = button(label)
+  if (!found || found.disabled) throw Error('Missing or disabled button ' + label)
+  await act(async () => found.click())
+}
+async function apply() {
+  await press('Apply 1 change…')
+  await press('Apply 1 change')
+}
+async function mount(deployment = api) {
+  await act(async () => root?.unmount())
+  document.body.innerHTML = '<div id="root"></div>'
+  root = createRoot(document.getElementById('root')!)
+  await act(async () => root!.render(<App dispatch={dispatch} deployment={deployment} />))
+}
+beforeEach(async () => {
+  dir = mkdtempSync(join(tmpdir(), 'atrium-deploy-'))
+  mkdirSync(join(dir, 'test-data'))
+  write('pine.txt', 'BASE')
+  write('notes.txt', 'UNRELATED')
+  // Both mods supply pine.txt: Oak writes "1" and Snow writes "2". The last one wins.
+  rows = ['Oak', 'Snow'].map((name, i) => {
+    const details = { name, version: '1.0', category: '', author: '' }
+    return { variantId: bridge({ fixture: i + 1, details }).variantId, enabled: true }
+  })
+  bridge({ type: 'save', target: { id: 'default', revision: 1 }, rows })
+  other = bridge({ type: 'create', name: 'Reversed' }).selectedId
+  bridge({ type: 'save', target: { id: other, revision: 1 }, rows: [...rows].reverse() })
+  bridge({ type: 'select', id: 'default' })
+  await mount()
+  await press('Deployment')
+})
+afterEach(async () => {
+  await act(async () => root?.unmount())
+  root = undefined
+  rmSync(dir, { recursive: true, force: true })
+})
+
+test('deploys, switches across restarts and purges, and writes only once confirmed', async () => {
+  expect(button('Preview deploy')!.disabled).toBe(true)
+  await press('Choose folder')
+  await press('Preview deploy')
+  expect(document.activeElement?.textContent).toBe('Preview: Deploy Default')
+  expect(text('[aria-labelledby=dp-review]')).toContain('Snow 1.0')
+  await press('Apply 1 change…')
+  await press('Cancel')
+  expect(read('pine.txt')).toBe('BASE')
+  await apply()
+  expect(read('pine.txt')).toBe('2')
+  expect(document.activeElement?.textContent).toBe('Default is deployed.')
+  for (const [id, winner] of [
+    [other, '1'],
+    ['default', '2'],
+  ]) {
+    bridge({ type: 'select', id })
+    await mount()
+    await press('Deployment')
+    await press('Preview switch')
+    await apply()
+    expect(read('pine.txt')).toBe(winner)
+  }
+  await press('Preview update')
+  expect(text('[aria-labelledby=dp-review]')).toContain('already matches this profile')
+  expect(button('Apply…')).toBeUndefined()
+  await press('Profiles')
+  await press('Delete Reversed')
+  await press('Delete profile')
+  await press('Deployment')
+  await press('Preview purge')
+  await apply()
+  expect(read('pine.txt')).toBe('BASE')
+  expect(read('notes.txt')).toBe('UNRELATED')
+})
+
+test('an outside edit blocks a purge until it is kept, and is the original once managed again', async () => {
+  await press('Choose folder')
+  await press('Preview deploy')
+  await apply()
+  write('pine.txt', 'MINE')
+  await press('Preview purge')
+  expect(text('[aria-labelledby=dp-blockers]')).toContain('pine.txt')
+  expect(button('Apply 1 change…')!.disabled).toBe(true)
+  await press('Keep my edit: pine.txt')
+  await press('Cancel')
+  expect((await api.status()).released).toEqual([])
+  await press('Keep my edit: pine.txt')
+  await press('Keep change')
+  await press('Apply…')
+  await press('Apply')
+  expect(read('pine.txt')).toBe('MINE')
+  expect(text('.dp-done')).toContain('apart from the edits you kept')
+  await press('Preview deploy')
+  expect(button('Apply 1 change…')!.disabled).toBe(true)
+  await press('Manage again: pine.txt')
+  await press('Manage path')
+  await apply()
+  expect(read('pine.txt')).toBe('2')
+  await press('Preview purge')
+  await apply()
+  expect(read('pine.txt')).toBe('MINE')
+})
+
+test('a stale preview writes nothing, takes focus and leads to a fresh one', async () => {
+  await press('Choose folder')
+  await press('Preview deploy')
+  write('pine.txt', 'NEW')
+  await apply()
+  expect(read('pine.txt')).toBe('NEW')
+  expect(document.activeElement?.getAttribute('role')).toBe('alert')
+  expect(document.activeElement?.textContent).toContain('Nothing was applied.')
+  await press('Preview again')
+  // Another window reverses the order of the selected profile.
+  bridge({ type: 'save', target: { id: 'default', revision: 2 }, rows: [...rows].reverse() })
+  await apply()
+  expect(read('pine.txt')).toBe('NEW')
+  expect(text('main [role=alert]')).toContain('changed elsewhere')
+  await press('Reload')
+  await press('Preview deploy')
+  await apply()
+  expect(read('pine.txt')).toBe('1')
+})
+
+test('a failed rollback never claims nothing changed, and recovery stays required until it works', async () => {
+  const idle: DeploymentState = {
+    folder: '/test',
+    deployed: null,
+    managed: 0,
+    released: [],
+    recovery: null,
+  }
+  let now = idle
+  let fails = true
+  await mount({
+    ...api,
+    status: async () => now,
+    preview: async () => ({
+      id: 'p',
+      kind: 'deploy',
+      folder: '/test',
+      current: null,
+      next: { id: 'default', name: 'Default', revision: 2 },
+      changes: [{ path: 'a.txt', operation: 'add', before: null, after: 'aa', source: 'Oak' }],
+      blockers: [],
+    }),
+    apply: async () => {
+      now = { ...idle, recovery: { id: 'op', paths: ['a.txt'] } }
+      throw { code: 'RECOVERY_REQUIRED', message: 'Interrupted.' }
+    },
+    recover: async () => {
+      if (fails) throw { code: 'NEEDS_REVIEW', message: 'Unexpected contents.' }
+      return (now = idle)
+    },
+  })
+  await press('Deployment')
+  await press('Preview deploy')
+  await apply()
+  expect(text('main [role=alert]')).toBe('Interrupted.')
+  expect(button('Preview deploy')!.disabled).toBe(true)
+  await press('Recover…')
+  await press('Recover')
+  expect(text('main [role=alert]')).toBe('Recovery is not finished. Unexpected contents.')
+  fails = false
+  await press('Recover…')
+  await press('Recover')
+  expect(text('.dp-done')).toContain('Recovery finished')
+  expect(button('Preview deploy')!.disabled).toBe(false)
+})
+
+test('pages large previews, searches by source or path and shows the full hashes', async () => {
+  await api.choose()
+  const many = Array.from({ length: 5000 }, (_, i) => ({
+    path: 'meshes/' + i + '.nif',
+    operation: i % 5 ? ('add' as const) : ('unchanged' as const),
+    before: null,
+    after: 'a'.repeat(64),
+    source: i === 6 ? 'Snow' : 'Oak',
+  }))
+  await mount({
+    ...api,
+    preview: async (target) => ({ ...(await api.preview(target)), changes: many }),
+  })
+  await press('Deployment')
+  await press('Preview deploy')
+  expect(document.querySelectorAll('.dp tbody tr')).toHaveLength(100)
+  await press('Next files')
+  expect(text('.dp-pages')).toContain('101–200')
+  await press('Unchanged 1,000')
+  expect(text('.dp-pages')).toContain('1–100')
+  await press('All changes 4,000')
+  const search = document.querySelector<HTMLInputElement>('.dp input[type=search]')!
+  async function find(value: string) {
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, value)
+      search.dispatchEvent(new Event('input', { bubbles: true }))
+    })
+  }
+  await find('SNOW')
+  expect(document.querySelectorAll('.dp tbody tr')).toHaveLength(1)
+  expect(text('.dp tbody')).toContain('meshes/6.nif')
+  expect(text('.dp tbody')).not.toContain('a'.repeat(64))
+  await act(async () => document.querySelector<HTMLInputElement>('.dp-full input')!.click())
+  expect(text('.dp tbody')).toContain('a'.repeat(64))
+  await find('MESHES\\7.nif')
+  expect(text('.dp tbody')).toContain('meshes/7.nif')
+})
+
+test('blocks actions when a failed call leaves deployment state unknown until refreshed', async () => {
+  await api.choose()
+  let broken = false
+  await mount({
+    ...api,
+    status: async () => {
+      if (broken) throw Error('unavailable')
+      return api.status()
+    },
+    preview: async () => {
+      broken = true
+      throw Error('unavailable')
+    },
+  })
+  await press('Deployment')
+  await press('Preview deploy')
+  expect(button('Preview deploy')!.disabled).toBe(true)
+  expect(button('Change folder')!.disabled).toBe(true)
+  await press('Reload status')
+  expect(button('Preview deploy')!.disabled).toBe(true)
+  broken = false
+  await press('Reload status')
+  expect(button('Preview deploy')!.disabled).toBe(false)
+})

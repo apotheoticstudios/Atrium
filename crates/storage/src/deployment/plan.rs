@@ -1,6 +1,21 @@
 use super::*;
 use crate::{check, priority, read_rows, unpack::hex};
 use sha2::{Digest, Sha256};
+use std::io::{self, BufWriter, Write};
+
+// Large profiles can list hundreds of thousands of paths. Hash the serialised
+// plan incrementally instead of keeping a second copy of it in memory.
+#[derive(Default)]
+struct PlanHasher(Sha256);
+impl Write for PlanHasher {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        self.0.update(bytes);
+        Ok(bytes.len())
+    }
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 #[derive(Debug, Serialize)]
@@ -77,13 +92,16 @@ impl Prepared {
     // The client returns only the random id. Recompute the entire proposal under
     // lock and compare it to what the user saw, including no-op files and issues.
     pub fn fingerprint(&self) -> Result<String> {
-        let mut hash = Sha256::new();
+        let mut hash = PlanHasher::default();
+        let mut out = BufWriter::new(&mut hash);
         serde_json::to_writer(
-            &mut hash,
+            &mut out,
             &(&self.location.identity, &self.plan, &self.files),
         )
         .map_err(|_| INVALID)?;
-        Ok(hex(hash))
+        out.flush()?;
+        drop(out);
+        Ok(hex(hash.0))
     }
 
     pub fn load(tx: &Connection, library: &Path, id: &str) -> Result<Self> {
@@ -178,6 +196,7 @@ pub(super) fn prepare(
         .collect::<Result<BTreeSet<_>>>()?;
     let mut files = BTreeMap::new();
     let mut dirs = HashMap::new();
+    let mut verified = HashMap::new();
     if let Some(target) = target {
         let policy = priority::read(db, &target.id)?;
         let order = priority::resolve(db, &read_rows(db, &target.id)?, &policy.rules)?;
@@ -211,18 +230,50 @@ pub(super) fn prepare(
                 continue;
             }
             let path = align(&file.path, &file.key, &mut dirs);
+            // A mod must not turn the disposable target into a directory the
+            // game-installation guard would refuse to reopen during recovery.
+            if location::GAME_FILES.iter().any(|name| {
+                path.split('/')
+                    .next()
+                    .is_some_and(|part| part.eq_ignore_ascii_case(name))
+            }) {
+                plan.blockers.push(Issue {
+                    code: "GAME_EXECUTABLE".into(),
+                    path,
+                    expected: None,
+                    actual: None,
+                    action: None,
+                    message:
+                        "This path is reserved for the game. Disable the mod and preview again."
+                            .into(),
+                });
+                continue;
+            }
             let winner = file
                 .providers
                 .iter()
                 .find(|p| p.variant_id == file.winner_id)
                 .ok_or(INVALID)?;
             if released.contains(&file.key) {
-                plan.blockers.push(Issue{code:"RELEASED".into(),path:path.clone(),expected:None,actual:file.before_digest.clone(),action:Some(Resolution::Reclaim),
+                plan.blockers.push(Issue {
+                    code:"RELEASED".into(),
+                    path:path.clone(),
+                    expected:None,
+                    actual:file.before_digest.clone(),
+                    action:Some(Resolution::Reclaim),
                     message:"You kept this external change. Manage the path again to use its current contents as the new original.".into()});
             }
             let original = match old {
                 Some(old) => {
                     check_current(&mut plan, &old, &path, &file.before_digest);
+                    check_backup(
+                        library,
+                        &mut verified,
+                        &mut plan,
+                        &old,
+                        &path,
+                        &file.before_digest,
+                    );
                     old.original
                 }
                 None => file.before_digest.clone(),
@@ -265,13 +316,17 @@ pub(super) fn prepare(
         }
         let old = previous.remove(&file.key).ok_or(INVALID)?;
         check_current(&mut plan, &old, &file.path, &file.before_digest);
+        check_backup(
+            library,
+            &mut verified,
+            &mut plan,
+            &old,
+            &file.path,
+            &file.before_digest,
+        );
         let operation = if file.before_digest == old.original {
             "unchanged"
-        } else if let Some(original) = &old.original {
-            if !preview::verified_backup(library, original) {
-                plan.blockers.push(Issue{code:"BACKUP_MISSING".into(),path:file.path.clone(),expected:Some(original.clone()),actual:None,action:None,
-                message:"The original backup is missing or damaged. Restore your library backup before continuing.".into()});
-            }
+        } else if old.original.is_some() {
             "restore"
         } else {
             "remove"
@@ -307,6 +362,37 @@ fn check_current(plan: &mut DeploymentPlan, old: &Owned, path: &str, actual: &Op
                 "A managed file changed outside Atrium."
             }
             .into(),
+        });
+    }
+}
+
+// A profile switch must not carry forward a broken restore point. If the
+// original is still present, execute() backs it up before displacing it.
+fn check_backup(
+    library: &Path,
+    verified: &mut HashMap<String, bool>,
+    plan: &mut DeploymentPlan,
+    old: &Owned,
+    path: &str,
+    current: &Option<String>,
+) {
+    let Some(original) = &old.original else {
+        return;
+    };
+    if current.as_ref() == Some(original) {
+        return;
+    }
+    if !*verified
+        .entry(original.clone())
+        .or_insert_with(|| preview::verified_backup(library, original))
+    {
+        plan.blockers.push(Issue {
+            code:"BACKUP_MISSING".into(),
+            path:path.to_owned(),
+            expected:Some(original.clone()),
+            actual:None,
+            action:None,
+            message:"The original backup is missing or damaged. Restore your library backup before continuing.".into(),
         });
     }
 }

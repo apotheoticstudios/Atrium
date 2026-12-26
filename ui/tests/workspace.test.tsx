@@ -6,6 +6,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { beforeEach, afterEach, expect, test } from 'vitest'
 import { App } from '../App'
+import type { DeploymentApi } from '../deployment'
 import type { PreviewApi } from '../preview'
 import { inferMetadata, bytes } from '../features/format'
 import type { Dispatch, LibraryApi, DropResult } from '../types'
@@ -37,7 +38,7 @@ function bridge(action: unknown) {
   if (result.Err) throw result.Err
   return result.Ok
 }
-async function mount(library?: LibraryApi, preview?: PreviewApi) {
+async function mount(library?: LibraryApi, preview?: PreviewApi, deployment?: DeploymentApi) {
   document.body.innerHTML = '<div id="root"></div>'
   root = createRoot(document.getElementById('root')!)
   await act(async () =>
@@ -46,6 +47,7 @@ async function mount(library?: LibraryApi, preview?: PreviewApi) {
         dispatch={dispatch}
         library={library}
         preview={preview}
+        deployment={deployment}
         onCloseGuard={(fn) => {
           guard = fn
           return () => {
@@ -398,4 +400,72 @@ test('inspect a real conflict, persist a choice, fix a cycle and compare a saved
   await click('Remove Oak')
   await click('Save changes')
   expect((await dispatch({ type: 'load' })).profiles[0].policy.rules).toEqual([])
+})
+
+test('the Mod Organizer previews a change before saving, keeps its place and imports a dropped ZIP', async () => {
+  await act(async () => root.unmount())
+  live = true
+  const oak = await api.importZip(1, { name: 'Oak', version: '1.0', category: '', author: '' })
+  const snow = await api.importZip(2, { name: 'Snow', version: '1.0', category: '', author: '' })
+  const rows = [oak, snow].map((r) => ({ variantId: r.variantId, enabled: true }))
+  await dispatch({ type: 'save', target: { id: 'default', revision: 1 }, rows })
+  const other = (await dispatch({ type: 'create', name: 'Other' })).selectedId!
+  await dispatch({ type: 'select', id: 'default' })
+  // The first save above made revision 2, which is what this fake target holds.
+  const idle = { folder: null, managed: 0, released: [], recovery: null }
+  const deployed = { id: 'default', name: 'Default', revision: 2 }
+  await mount(
+    api,
+    { inspect: async (req) => bridge({ preview: req }), compare: async () => null },
+    { status: async () => ({ ...idle, deployed }) } as Partial<DeploymentApi> as DeploymentApi,
+  )
+  const conflicts = (name: string) =>
+    labelled('Enable ' + name)
+      .closest('tr')!
+      .querySelector('.conflicts-col')!.textContent
+  const enabled = async () =>
+    (await dispatch({ type: 'load' })).profiles
+      .find((p) => p.id === 'default')!
+      .rows.map((r) => r.enabled)
+  await click('Mod Organizer')
+  expect(query('.mo-deploy b').textContent).toBe('Deployed')
+  expect(conflicts('Oak')).toContain('1 lost')
+  expect(conflicts('Snow')).toContain('1 won')
+  await act(async () => labelled('Enable Snow').click())
+  expect(query('.mo-deploy b').textContent).toBe('Earlier version deployed')
+  expect(conflicts('Oak')).toBe('')
+  expect(await enabled()).toEqual([true, true])
+  await click('Save changes')
+  expect(await enabled()).toEqual([true, false])
+  expect(query('.mo-deploy b').textContent).toBe('Earlier version deployed')
+  // Another window renames the profile, so the revision held here is out of date.
+  await dispatch({ type: 'rename', target: { id: 'default', revision: 3 }, name: 'Renamed' })
+  await click('Move down Oak')
+  await click('Discard')
+  expect(labelled('Enable Oak').closest('tr')!.sectionRowIndex).toBe(0)
+  expect(query('[role=alert]').textContent).toContain('This profile changed elsewhere')
+  await click('Reload')
+  expect(document.querySelector('[role=alert]')).toBeNull()
+  await input(query('.organizer [aria-label=Profile]'), other)
+  expect(query('.organizer').textContent).toContain('No mods in this profile')
+  expect(query('.mo-deploy b').textContent).toBe('Not deployed')
+  // Another window switches profile during the import. The result must stay on screen.
+  await dispatch({ type: 'select', id: 'default' })
+  await act(async () => drop({ Ok: [archive(3)] }))
+  await click('Import')
+  await click('Done')
+  await click('Add Pines')
+  expect(query('.mo-active').textContent).toBe('Active 2 of 3')
+})
+test('a ZIP dropped on the Mod Organizer without any profile still opens the import', async () => {
+  await startLibrary()
+  await dispatch({ type: 'delete', target: { id: 'default', revision: 1 } })
+  await act(async () => root.unmount())
+  await mount(api, { inspect: async () => Promise.reject(), compare: async () => null })
+  await click('Mod Organizer')
+  expect(query('h1').textContent).toBe('Create a profile')
+  await act(async () => drop({ Ok: [archive(1)] }))
+  await click('Import')
+  await click('Done')
+  expect((await dispatch({ type: 'load' })).variants).toHaveLength(1)
 })

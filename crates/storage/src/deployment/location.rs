@@ -1,6 +1,13 @@
 use super::*;
 use std::fs;
 
+pub(super) const GAME_FILES: [&str; 4] = [
+    "SkyrimSE.exe",
+    "Skyrim.exe",
+    "SkyrimVR.exe",
+    "SkyrimSELauncher.exe",
+];
+
 const INVALID: Failure = Failure::new(
     "INVALID_TARGET",
     "Choose a local disposable folder outside Skyrim and the Atrium library. Links and drive roots are not supported.",
@@ -83,12 +90,7 @@ fn identify(path: &Path) -> Result<String> {
         return Err(INVALID);
     }
     for dir in path.ancestors().take(2) {
-        for exe in [
-            "SkyrimSE.exe",
-            "Skyrim.exe",
-            "SkyrimVR.exe",
-            "SkyrimSELauncher.exe",
-        ] {
+        for exe in GAME_FILES {
             if dir.join(exe).try_exists().unwrap_or(true) {
                 return Err(INVALID);
             }

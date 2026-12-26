@@ -90,10 +90,44 @@ The profile editor keeps manual order, priority rules and individual file choice
 
 [Vortex sorting](https://github.com/Nexus-Mods/Vortex/blob/50655f6e3d8233a090ede6ba645646baf055f96d/src/renderer/src/extensions/mod_management/util/sort.ts#L79-L124), GPL v3, translates before and after rules into graph edges, sorts them and reports cycles. Atrium implements a stable topological sort that uses manual row order for ties. Disabled rows keep their positions. A cycle returns a closed path for the UI and blocks saving. Rules attach to mod families. A file choice pins a specific version and overrides priority.
 
-The preview resolves enabled manifests relative to Data and groups equivalent paths. Only the native picker supplies a comparison folder. The backend hashes winning files and existing target files on a worker thread and reports blockers. The comparison is a read-only snapshot. Phase 4 must recheck the target identity, profile revision, source objects and destination paths before any write. Deployment, restore and purge remain pending.
+The preview resolves enabled manifests relative to Data and groups equivalent paths. Only the native picker supplies a comparison folder. The backend hashes winning files and existing target files on a worker thread and reports blockers. The comparison is a read-only snapshot. Phase 4 must recheck the target identity, profile revision, source objects and destination paths before any write. `ui/features/Deployment.tsx` covers deploy, switch, purge, outside edits and recovery for a disposable folder.
 
 ### Division of work and checks
 
 Claude 1 built the file index, winner selection, directory checks, hashing and storage tests. Claude 2 built the searchable conflict explorer, comparison results, keyboard navigation and component tests. Codex built the priority graph, database migration, draft handling, priority editor, desktop commands and cross-layer tests. Both workers used Opus 5.6 at xhigh with the standard tools, file edits and shell access in private project copies. Their logs, account mapping and working directories stay out of Git.
 
 The isolated Mac app imported Oak and Snow, displayed one texture conflict, changed winners by order and explicit choice, then predicted one addition and one replacement. The test folder retained BASE and its unrelated notes file. Tests also cover old databases, stale saves, clone isolation, long rule chains, file aliases and blocked links.
+
+## Phase 4 deployment
+
+The app uses one writer lock per library. Choosing a disposable root records its canonical path and filesystem identity. A preview binds an opaque ID to the saved profile revision, current deployment, file changes, original digests and blockers. Apply and resolution regenerate that preview under lock. Any difference requires a new preview. Releasing an external edit protects the path across restarts and target changes until the user explicitly reclaims it.
+
+The SQLite operation record precedes all target writes. The file journal records staging, moves and rollback. The engine verifies displaced bytes, uses exclusive moves on macOS and Windows, and keeps original and rollback copies in the library. Publication updates ownership and clears the journal in one transaction. If rollback cannot verify a file, Atrium keeps the operation pending for review. Only managed files and empty directories created by Atrium are eligible for cleanup. The recovery tests interrupt both writes and rollback, including stopping a separate process with the journal on disk.
+
+Claude 1 supplied the file journal, disk operations and crash tests. Claude 2 supplied the deployment UI and component tests. The integrated screen combines its paged file search, operation filters and hash viewer with the workspace's existing deployment controls and native bridge tests. Codex integrated the profile planner, root identity checks, SQLite state, desktop commands, external change handling and end-to-end tests. The app launcher no longer starts Claude. The separate team launcher checks both identities and refuses duplicate work.
+
+### Reference notes
+
+[Vortex activation storage](https://github.com/Nexus-Mods/Vortex/blob/50655f6e3d8233a090ede6ba645646baf055f96d/src/renderer/src/extensions/mod_management/util/activationStore.ts) and [external changes](https://github.com/Nexus-Mods/Vortex/blob/50655f6e3d8233a090ede6ba645646baf055f96d/src/renderer/src/extensions/mod_management/util/externalChanges.ts), GPL v3. Vortex records the active file list, tracks leftovers after purge and classifies external changes before presenting decisions. Atrium stores its ownership records in SQLite and requires an explicit choice before taking back a released file. No source code was copied.
+
+### Test boundary
+
+Only disposable folders are supported. Use a local filesystem that supports exclusive renames. Keep the folder and its parents stable while deploying. File identity checks do not protect against another program continuously swapping directories. Backups preserve file contents, consume disk space and remain available after purge. Crash tests simulate process interruption, not hardware failure.
+
+## Mod Organizer page
+
+The page arranges existing parts in the layout of MO2: ModTable, ConflictExplorer, LibraryPanel and the shared profile draft. It adds no backend command and no dependency. The Plugins tab only lists files. Load order stays in stage 6.
+
+### Reference notes
+
+- MO2 at commit [4ba22f0](https://github.com/ModOrganizer2/modorganizer/tree/4ba22f0d8b6f9e08e44008b8395cd774551b4ebe/src), GPL v3 or later: `mainwindow.ui` for the layout, `modlistview.cpp` and `settings.cpp` for the row colours, and `modinfowithconflictinfo.cpp` for conflicts. The profile, mod list and filter sit on the left. Run sits above the Plugins, Archives, Data, Saves and Downloads tabs on the right. Selecting a mod marks the mods it overwrites green and the mods that overwrite it red.
+- MO2 compares each pair of mods by priority. Atrium does the same in its effective order, so priority rules count. A file choice beats every other provider, and identical copies are not a conflict. Atrium also names the relation in text, because colour alone is not accessible.
+- No upstream source code was copied.
+
+### Limits
+
+Each change to the draft requests the whole file list. One request runs at a time and replaced drafts are skipped. In a release build on macOS a request took 0.36 s for 500 mods with 200 files each and 1.5 s for 2,000 mods with 200 files each. Add a summary command to the backend if that feels slow.
+
+The desktop rejects a library call while another one runs. `ui/queue.ts` now sends calls in order, apart from those that open a dialog or cancel an import. **Compare folder** opens a dialog, so queuing it could hold up Save. If this page is opened while a comparison is reading files, its check fails as busy until the user presses **Retry**. Waiting for the lock in `inspect_profile` would fix that.
+
+Launching, saves, LOOT, separators and conflicts inside BSA archives are left out until the backend supports them. Deploy takes the place of Run.

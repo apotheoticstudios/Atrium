@@ -20,6 +20,7 @@ import {
 } from 'lucide-react'
 import type { Row, Variant } from '../types'
 import { move, pin } from './order'
+import type { Counts, Relations } from './policy'
 
 const glyphs = {
   Weather: CloudSun,
@@ -31,8 +32,17 @@ const glyphs = {
   Gameplay: TentTree,
   Weapons: Swords,
 }
+const relations = { overwritten: 'Overwritten', overwrites: 'Overwrites', both: 'Both ways' }
+const compact = new Intl.NumberFormat('en', { notation: 'compact' })
 type Filter = 'all' | 'enabled' | 'disabled' | 'available' | 'added'
 type Props = {
+  // Adds a conflict column and lets rows be selected by mod family.
+  conflicts?: {
+    counts: Counts
+    related: Relations
+    selected: string | undefined
+    select: (modId: string) => void
+  }
   inspect?: (item: Variant) => void
   library: boolean
   variants: Variant[]
@@ -43,6 +53,7 @@ type Props = {
 }
 
 export function ModTable({
+  conflicts,
   inspect,
   library,
   variants,
@@ -95,9 +106,12 @@ export function ModTable({
     if (!canMove || next === rows) return
     const id = rows[i].variantId
     change(next, find(id).name + ' moved to position ' + (to + 1) + ' of ' + rows.length)
-    requestAnimationFrame(() =>
-      table.current?.rows[to + 1]?.querySelector<HTMLButtonElement>('.grip')?.focus(),
-    )
+    requestAnimationFrame(() => {
+      const moved = table.current?.rows[to + 1]
+      moved?.querySelector<HTMLButtonElement>('.grip')?.focus()
+      // Focusing alone does not scroll to a row that never lost focus.
+      moved?.scrollIntoView?.({ block: 'nearest' })
+    })
   }
   function destination(x: number, y: number) {
     const tr = document.elementFromPoint(x, y)?.closest('tbody tr')
@@ -112,6 +126,11 @@ export function ModTable({
     setQuery('')
     setFilter('all')
   }
+  const priorityHead = (
+    <th className="priority-col" title="Later rows have higher priority">
+      {conflicts ? 'Priority' : '#'}
+    </th>
+  )
   if (!library && !rows.length)
     return (
       <div className="empty">
@@ -184,14 +203,14 @@ export function ModTable({
                   <>
                     <th className="drag-col" aria-label="Reorder" />
                     <th className="check-col" aria-label="Enabled" />
-                    <th className="priority-col" title="Later rows have higher priority">
-                      #
-                    </th>
+                    {!conflicts && priorityHead}
                   </>
                 )}
                 <th>Mod name</th>
+                {conflicts && <th className="conflicts-col">Conflicts</th>}
                 <th className="category">Category</th>
                 <th className="version">Version</th>
+                {conflicts && priorityHead}
                 <th className="controls" aria-label="Actions" />
               </tr>
             </thead>
@@ -202,12 +221,25 @@ export function ModTable({
                   ? (v.category as keyof typeof glyphs)
                   : undefined
                 const Icon = category ? glyphs[category] : Mountain
+                const selected = conflicts?.selected === v.modId
+                const relation = conflicts?.related.get(v.id)
+                const stats = conflicts?.counts.get(v.id)
+                const priority = <td className="number">{String(i + 1).padStart(2, '0')}</td>
                 return (
                   <tr
                     key={v.modId}
                     className={
                       (!library && !rows[i].enabled ? 'muted ' : '') +
+                      (selected ? 'selected ' : relation ? relation + ' ' : '') +
                       (over === i ? (drag! < i ? 'below' : 'above') : '')
+                    }
+                    onClick={
+                      conflicts &&
+                      ((e) => {
+                        const target = e.target as Element
+                        if (!target.closest('button:not(.inspect), input, label'))
+                          conflicts.select(v.modId)
+                      })
                     }
                   >
                     {!library && (
@@ -227,11 +259,13 @@ export function ModTable({
                             onPointerMove={(e) => {
                               if (drag !== i || !e.currentTarget.hasPointerCapture(e.pointerId))
                                 return
-                              const main = table.current?.closest('main')
-                              if (main) {
-                                const bounds = main.getBoundingClientRect()
-                                if (e.clientY < bounds.top + 26) main.scrollBy(0, -12)
-                                if (e.clientY > bounds.bottom - 26) main.scrollBy(0, 12)
+                              const scroller = table.current?.closest(
+                                conflicts ? '.table-frame' : 'main',
+                              )
+                              if (scroller) {
+                                const bounds = scroller.getBoundingClientRect()
+                                if (e.clientY < bounds.top + 26) scroller.scrollBy(0, -12)
+                                if (e.clientY > bounds.bottom - 26) scroller.scrollBy(0, 12)
                               }
                               const to = destination(e.clientX, e.clientY)
                               setOver(to === i ? null : to)
@@ -272,7 +306,7 @@ export function ModTable({
                             }
                           />
                         </td>
-                        <td className="number">{String(i + 1).padStart(2, '0')}</td>
+                        {!conflicts && priority}
                       </>
                     )}
                     <td>
@@ -281,7 +315,11 @@ export function ModTable({
                           <Icon />
                         </span>
                         <span>
-                          {inspect && v.archive ? (
+                          {conflicts ? (
+                            <button className="inspect" aria-pressed={selected} title={v.name}>
+                              {v.name}
+                            </button>
+                          ) : inspect && v.archive ? (
                             <button
                               className="inspect"
                               title="Inspect archive and versions"
@@ -299,8 +337,27 @@ export function ModTable({
                         </span>
                       </div>
                     </td>
+                    {conflicts && (
+                      <td
+                        className="conflicts-col"
+                        title={stats && `Files won: ${stats.wins}, lost: ${stats.losses}`}
+                      >
+                        {relation ? (
+                          <em>{relations[relation]}</em>
+                        ) : (
+                          <>
+                            {!!stats?.wins && (
+                              <span className="won">{compact.format(stats.wins)} won </span>
+                            )}
+                            {!!stats?.losses && (
+                              <span className="lost">{compact.format(stats.losses)} lost</span>
+                            )}
+                          </>
+                        )}
+                      </td>
+                    )}
                     <td className="category">{v.category}</td>
-                    <td className="version">
+                    <td className="version" title={v.version}>
                       {versions.length === 1 ? (
                         v.version
                       ) : (
@@ -325,6 +382,7 @@ export function ModTable({
                         </label>
                       )}
                     </td>
+                    {conflicts && priority}
                     <td className="controls">
                       {library ? (
                         i >= 0 ? (

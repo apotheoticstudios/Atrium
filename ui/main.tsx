@@ -3,6 +3,7 @@ import { App } from './App'
 import type { Dispatch, LibraryApi } from './types'
 import type { PreviewApi } from './preview'
 import type { DeploymentApi } from './deployment'
+import { queued } from './queue'
 import './style.css'
 
 // Use the bridge bundled by the desktop runtime. No remote page or shell APIs.
@@ -25,25 +26,29 @@ declare global {
 }
 
 const desktop = window.__TAURI__
+// Commands that open a dialog or cancel an import must not wait in this queue.
+function invoke<T>(command: string, args: Record<string, unknown>) {
+  return queued(() => desktop!.core.invoke<T>(command, args))
+}
 const dispatch: Dispatch = async (action) => {
   if (!desktop) throw new Error('Open Atrium in the desktop app to access your local profiles.')
-  return desktop.core.invoke('workspace', { action })
+  return invoke('workspace', { action })
 }
 const preview: PreviewApi | undefined = desktop
   ? {
-      inspect: (request) => desktop.core.invoke('inspect_profile', { request }),
+      inspect: (request) => invoke('inspect_profile', { request }),
       compare: (target) => desktop.core.invoke('compare_folder', { target }),
     }
   : undefined
 const deployment: DeploymentApi | undefined = desktop
   ? {
-      status: () => desktop.core.invoke('deployment', { request: { type: 'status' } }),
+      status: () => invoke('deployment', { request: { type: 'status' } }),
       choose: () => desktop.core.invoke('choose_deployment_folder'),
-      preview: (target) => desktop.core.invoke('preview_deployment', { target }),
-      apply: (id) => desktop.core.invoke('deployment', { request: { type: 'apply', id } }),
+      preview: (target) => invoke('preview_deployment', { target }),
+      apply: (id) => invoke('deployment', { request: { type: 'apply', id } }),
       resolve: (id, path, action) =>
-        desktop.core.invoke('deployment', { request: { type: 'resolve', id, path, action } }),
-      recover: (id) => desktop.core.invoke('deployment', { request: { type: 'recover', id } }),
+        invoke('deployment', { request: { type: 'resolve', id, path, action } }),
+      recover: (id) => invoke('deployment', { request: { type: 'recover', id } }),
     }
   : undefined
 const library: LibraryApi | undefined = desktop
@@ -53,11 +58,11 @@ const library: LibraryApi | undefined = desktop
         desktop.event.listen<Parameters<typeof cb>[0]>('zip-drop', (e) => cb(e.payload)),
       progress: (cb) =>
         desktop.event.listen<Parameters<typeof cb>[0]>('import-progress', (e) => cb(e.payload)),
-      importZip: (token, details) => desktop.core.invoke('import_zip', { token, details }),
+      importZip: (token, details) => invoke('import_zip', { token, details }),
       cancel: (token) => desktop.core.invoke('cancel_import', { token }),
-      files: (id) => desktop.core.invoke('library_files', { id }),
-      remove: (id) => desktop.core.invoke('remove_version', { id }),
-      open: (id) => desktop.core.invoke('open_bookmark', { id }),
+      files: (id) => invoke('library_files', { id }),
+      remove: (id) => invoke('remove_version', { id }),
+      open: (id) => invoke('open_bookmark', { id }),
     }
   : undefined
 let guard: ((close: () => void) => boolean) | undefined

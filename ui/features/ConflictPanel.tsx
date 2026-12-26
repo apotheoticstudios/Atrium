@@ -15,7 +15,7 @@ import {
 import type { Policy, Profile, Row, Variant } from '../types'
 import type { Draft, PreviewApi, Report } from '../preview'
 import { ConflictExplorer } from './ConflictExplorer'
-import { conflictCounts } from './policy'
+import { conflictCounts, withChoice } from './policy'
 import { move } from './order'
 import './priority.css'
 
@@ -30,7 +30,7 @@ type Props = {
   changePolicy: (policy: Policy, notice: string) => void
 }
 
-const failure = (err: unknown) =>
+export const failure = (err: unknown) =>
   (err as { message?: string })?.message || 'Could not inspect this profile. Retry the preview.'
 
 export function ConflictPanel(props: Props) {
@@ -90,10 +90,8 @@ export function ConflictPanel(props: Props) {
   }
   function override(key: string, id: string | null) {
     if (loading || comparing) return
-    const overrides = id === null ? { ...policy.overrides } : { ...policy.overrides, [key]: id }
-    if (id === null) delete overrides[key]
     changePolicy(
-      { ...policy, overrides },
+      withChoice(policy, key, id),
       id === null ? 'Using file priority again' : 'File choice updated',
     )
   }

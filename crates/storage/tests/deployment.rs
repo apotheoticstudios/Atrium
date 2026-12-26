@@ -169,15 +169,15 @@ fn deploy_switch_back_and_purge_across_restarts() {
         f.store.choose_target(&f.data).unwrap_err().code,
         "TARGET_IN_USE"
     );
-    for (id, winner) in [(&f.b, "OAK"), (&f.a, "SNOW")] {
+    for (id, winner) in [(f.b.clone(), "OAK"), (f.a.clone(), "SNOW")] {
         f.reopen();
-        let p = f.store.preview_deployment(Some(profile(id))).unwrap();
+        let p = f.store.preview_deployment(Some(profile(&id))).unwrap();
         assert_eq!(
             p.changes.iter().map(|c| c.operation).collect::<Vec<_>>(),
             ["unchanged", "replace"]
         );
         let state = f.store.apply_deployment(&p.id).unwrap();
-        assert_eq!(state.deployed.unwrap().id, *id);
+        assert_eq!(state.deployed.unwrap().id, id);
         assert_eq!(fs::read_to_string(f.texture()).unwrap(), winner);
         assert_eq!(fs::read(f.tree()).unwrap(), b"TREE");
     }
@@ -346,6 +346,12 @@ fn missing_original_blocks_the_entire_purge() {
             .join("backups")
             .join(original);
     fs::write(&backup, "BROKEN").unwrap();
+    let switch = f.store.preview_deployment(Some(profile(&f.b))).unwrap();
+    assert!(switch.blockers.iter().any(|b| b.code == "BACKUP_MISSING"));
+    assert_eq!(
+        f.store.apply_deployment(&switch.id).unwrap_err().code,
+        "BLOCKED"
+    );
     let p = f.store.preview_deployment(None).unwrap();
     assert!(p.blockers.iter().any(|b| b.code == "BACKUP_MISSING"));
     assert!(f.store.apply_deployment(&p.id).is_err());
@@ -507,4 +513,33 @@ fn parent_symlink_on_purge_is_a_blocker() {
     assert!(p.blockers.iter().any(|b| b.code == "TARGET_LINK"));
     assert_eq!(f.store.apply_deployment(&p.id).unwrap_err().code, "BLOCKED");
     assert_eq!(fs::read(other.join("oak.nif")).unwrap(), b"TREE");
+}
+
+#[test]
+fn a_mod_cannot_create_a_target_that_locks_out_recovery() {
+    let mut f = Fixture::new();
+    let launcher = archive(
+        &mut f.store,
+        f.data.parent().unwrap(),
+        "Launcher",
+        &[("Data/SKYRIMSE.EXE", "fake")],
+    );
+    f.store
+        .execute(Action::Save {
+            target: profile(&f.a),
+            rows: vec![launcher],
+            policy: None,
+        })
+        .unwrap();
+    let p = f
+        .store
+        .preview_deployment(Some(Target {
+            id: f.a.clone(),
+            revision: 3,
+        }))
+        .unwrap();
+    assert_eq!(p.blockers[0].code, "GAME_EXECUTABLE");
+    assert_eq!(f.store.apply_deployment(&p.id).unwrap_err().code, "BLOCKED");
+    assert!(!f.data.join("SKYRIMSE.EXE").exists());
+    assert!(f.store.deployment_state().unwrap().recovery.is_none());
 }
