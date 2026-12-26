@@ -35,6 +35,8 @@ In **Launcher → Profile folders**, choose **Import** on a row and select a fol
 
 Atrium skips identical files. A name clash with different contents stops the import. Use the folder icon to view your copies. **Export** creates a new folder inside the destination. Cloning a profile starts it with empty private folders. Deleting a profile leaves its files under `skyrim-se.library/profiles/<id>`. These are offline copies. Skyrim still uses its own saves and settings.
 
+If an import stops, choose the same folder to retry. Keep your source files. Atrium flushes each save, INI and plugin list to disk. It lets the operating system finish writing generated tool output in the background, so a power loss can affect recent copies.
+
 **Tools → Add tool** registers a local application. On macOS you can open a registered Mac app after confirming its path. Windows executables can be listed only. Removing a shortcut leaves the original app in place.
 
 ## Deploy to a test folder

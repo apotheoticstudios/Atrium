@@ -300,6 +300,24 @@ fn importing_again_adds_only_what_is_new() {
 }
 
 #[test]
+fn an_interrupted_import_can_be_repeated() {
+    let world = World::new();
+    world.pick(&[("a/1.txt", "one"), ("a/2.txt", "two"), ("b/3.txt", "three")]);
+    // A crash stops between two files, so one is in place and staging is still there.
+    let stale = world.path("atrium.library/staging/profile-crash/0");
+    put(&stale, "one");
+    fs::create_dir_all(world.vault("default/output/a")).unwrap();
+    fs::hard_link(&stale, world.vault("default/output/a/1.txt")).unwrap();
+    let data = world.import(Group::Output).unwrap();
+    assert_eq!(counts(&data)[3], (3, 11));
+    assert_eq!(
+        tree(&world.vault("default/output")),
+        tree(&world.path("picked"))
+    );
+    assert!(stale.exists());
+}
+
+#[test]
 fn a_different_file_blocks_the_whole_import() {
     let world = World::new();
     // One has another size. The other can only be told apart by its contents.
@@ -835,7 +853,7 @@ mod links {
         let locked = ["picked/b", "atrium.library/profiles/default/output/b"]
             .map(|folder| world.path(folder).join("locked.txt"));
         for path in &locked {
-            fs::set_permissions(path, fs::Permissions::from_mode(0)).unwrap();
+            fs::set_permissions(path, fs::Permissions::from_mode(0o000)).unwrap();
         }
         if File::open(&locked[0]).is_ok() {
             return; // Root can read everything.

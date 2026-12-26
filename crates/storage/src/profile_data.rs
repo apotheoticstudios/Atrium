@@ -17,8 +17,7 @@
 //!   back what was added. After a crash the profile may have some of the files, all
 //!   complete, and importing again adds the rest.
 //! - `export` always makes a new folder, named after the group and profile ID. The
-//!   folder gets that name once it is complete. A crash can leave a hidden
-//!   `.atrium-export-` folder behind.
+//!   folder gets that name once it is complete.
 //! - Links, Finder aliases, special files, names that are unsafe on Windows and names
 //!   that Windows could confuse are refused if the group would otherwise take them.
 //! - Nothing here deletes a profile's files. They stay on disk after the profile is
@@ -26,7 +25,13 @@
 //!
 //! Limits:
 //! - The caller holds the library lock for `import` and `export`, and calls from a
-//!   worker thread. Reading and flushing many files takes a while.
+//!   worker thread. Copying many files takes a while.
+//! - A crash can leave copies in `library/staging/profile-*` or in a hidden
+//!   `.atrium-export-*` folder at the destination. Neither is needed again, but nothing
+//!   here cleans them up.
+//! - Output is not flushed to the drive, because that takes several milliseconds per
+//!   file and tools can make it again. It may be damaged if the power fails soon after
+//!   a copy. The other groups are flushed.
 //! - Nobody may move the library or the chosen folder during a call. A folder swapped
 //!   for a link between its check and its use would be followed.
 //! - The library needs a filesystem with hard links, such as APFS or NTFS.
@@ -150,7 +155,7 @@ pub fn export(library: &Path, id: &str, group: Group, destination: &Path) -> Res
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)?;
         }
-        copy(&origin.join(&file.path), file.bytes, &dest)?;
+        copy(group, &origin.join(&file.path), file.bytes, &dest)?;
     }
 
     let label = format!("Atrium {} {id}", group.name());
@@ -235,7 +240,7 @@ fn import_within(
         .tempdir_in(staging)?;
     for (index, (_, file)) in fresh.iter().enumerate() {
         let staged = stage.path().join(index.to_string());
-        copy(&source.join(&file.path), file.bytes, &staged)?;
+        copy(group, &source.join(&file.path), file.bytes, &staged)?;
     }
     publish(stage.path(), &dir, &mut current.folders, &fresh)?;
     vault.summary()
@@ -481,14 +486,17 @@ fn read(
     Ok((hex(hash), opened))
 }
 
-/// Writes a flushed copy to a new file.
-fn copy(source: &Path, bytes: u64, dest: &Path) -> Result<()> {
+/// Writes a copy to a new file, and flushes it unless a tool can make it again.
+fn copy(group: Group, source: &Path, bytes: u64, dest: &Path) -> Result<()> {
     let mut output = File::create_new(dest)?;
     let (_, meta) = read(source, bytes, |chunk| output.write_all(chunk))?;
     if let Ok(modified) = meta.modified() {
         output.set_modified(modified)?;
     }
-    Ok(output.sync_all()?)
+    if group != Group::Output {
+        output.sync_all()?;
+    }
+    Ok(())
 }
 
 /// Links staged files, which are named by position, into the profile. `folders` lists
