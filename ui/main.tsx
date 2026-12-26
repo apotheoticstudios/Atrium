@@ -2,6 +2,7 @@ import { createRoot } from 'react-dom/client'
 import { App } from './App'
 import type { Dispatch, LibraryApi } from './types'
 import type { PreviewApi } from './preview'
+import type { LauncherApi } from './launcher'
 import type { DeploymentApi } from './deployment'
 import { queued } from './queue'
 import './style.css'
@@ -39,6 +40,9 @@ const preview: PreviewApi | undefined = desktop
       inspect: (request) => invoke('inspect_profile', { request }),
       compare: (target) => desktop.core.invoke('compare_folder', { target }),
     }
+  : undefined
+const launcher: LauncherApi | undefined = desktop
+  ? (target, action) => invoke('launcher', { target, action })
   : undefined
 const deployment: DeploymentApi | undefined = desktop
   ? {
@@ -82,6 +86,7 @@ createRoot(document.getElementById('root')!).render(
   <App
     dispatch={dispatch}
     deployment={deployment}
+    launcher={launcher}
     preview={preview}
     library={library}
     onCloseGuard={onCloseGuard}

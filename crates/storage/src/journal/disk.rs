@@ -203,7 +203,7 @@ fn stream(
 }
 
 /// Renames within one volume. Fails instead of replacing whatever is at `to`.
-pub(super) fn move_new(from: &Path, to: &Path) -> io::Result<()> {
+pub(crate) fn move_new(from: &Path, to: &Path) -> io::Result<()> {
     retry(|| {
         checkpoint("move")?;
         rename_new(from, to)
@@ -352,7 +352,7 @@ fn is_busy(error: &io::Error) -> bool {
         || (cfg!(windows) && matches!(error.raw_os_error(), Some(5 | 32 | 33)))
 }
 
-pub(super) fn is_link(meta: &Metadata) -> bool {
+pub(crate) fn is_link(meta: &Metadata) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::fs::MetadataExt;

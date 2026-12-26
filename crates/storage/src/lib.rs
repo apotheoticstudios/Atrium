@@ -2,6 +2,8 @@
 mod analysis;
 mod deployment;
 mod journal;
+pub mod launcher;
+pub mod profile_data;
 pub use deployment::{DeploymentPlan, DeploymentState, Resolution};
 pub mod preview;
 pub use analysis::{Draft, Inspect, Report};
@@ -151,7 +153,7 @@ impl Store {
                 tx.execute_batch(include_str!("library.sql"))?;
             }
             1 => tx.execute_batch(include_str!("library.sql"))?,
-            2..=4 => (),
+            2..=5 => (),
             _ => {
                 return Err(Failure::new(
                     "NEWER_DATABASE",
@@ -164,6 +166,9 @@ impl Store {
         }
         if schema < 4 {
             tx.execute_batch(include_str!("deployment.sql"))?;
+        }
+        if schema < 5 {
+            tx.execute_batch(include_str!("launcher.sql"))?;
         }
         tx.commit()?;
         Ok(Self(db, path.with_extension("library")))

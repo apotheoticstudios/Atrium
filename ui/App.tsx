@@ -11,6 +11,7 @@ import {
   HardDrive,
   Layers3,
   Library,
+  Rocket,
   ListOrdered,
   Pencil,
   Plus,
@@ -21,6 +22,8 @@ import { ProfilePicker } from './features/ProfilePicker'
 import { ProfileDialog, type Prompt } from './features/ProfileDialog'
 import { ModTable } from './features/ModTable'
 import { sameRows } from './features/order'
+import { Launcher } from './features/Launcher'
+import type { LauncherApi } from './launcher'
 import { Deployment } from './features/Deployment'
 import type { DeploymentApi, DeploymentState } from './deployment'
 import { ConflictPanel } from './features/ConflictPanel'
@@ -46,6 +49,7 @@ const pages = {
   library: 'Library',
   conflicts: 'Conflicts',
   deployment: 'Deployment',
+  launcher: 'Launcher',
   profiles: 'Profiles',
   settings: 'Settings',
 }
@@ -56,6 +60,7 @@ const icons = {
   library: Library,
   conflicts: Split,
   deployment: FolderSync,
+  launcher: Rocket,
   profiles: Layers3,
   settings: Settings2,
 }
@@ -67,12 +72,14 @@ export function App({
   library,
   preview,
   deployment,
+  launcher,
   onCloseGuard,
 }: {
   dispatch: Dispatch
   library?: LibraryApi
   preview?: PreviewApi
   deployment?: DeploymentApi
+  launcher?: LauncherApi
   onCloseGuard?: (guard: (close: () => void) => boolean) => () => void
 }) {
   const [data, setData] = useState<Workspace>()
@@ -90,6 +97,22 @@ export function App({
     pending.current = value
     setDeploying(value)
   }, [])
+  const launchAction = useCallback<LauncherApi>(
+    async (target, action) => {
+      try {
+        const next = await launcher!(target, action)
+        if (next && action.type === 'bindDemo' && deployment)
+          setInstalled(await deployment.status())
+        return next
+      } catch (err) {
+        // Let the user reload the whole workspace through the existing draft guard.
+        const failure = err as { code?: string; message?: string }
+        if (failure?.code === 'STALE_PROFILE') setError(failure.message ?? 'Reload your profile.')
+        throw err
+      }
+    },
+    [launcher, deployment],
+  )
   const importing = useRef(false)
   const [queue, setQueue] = useState<Offer[]>([])
   useEffect(() => {
@@ -357,6 +380,7 @@ export function App({
           {(Object.keys(pages) as Page[]).map((k) => {
             if ((k === 'conflicts' || k === 'organizer') && !preview) return null
             if (k === 'deployment' && !deployment) return null
+            if (k === 'launcher' && !launcher) return null
             const Icon = icons[k]
             return (
               <button
@@ -532,6 +556,15 @@ export function App({
                 {libraryView}
               </>
             ))}
+          {page === 'launcher' && launcher && (
+            <Launcher
+              api={launchAction}
+              selected={profile ? { ...target(profile), name: profile.name } : null}
+              dirty={dirty}
+              onBusy={deploymentBusy}
+              goToDeployment={() => setPage('deployment')}
+            />
+          )}
           {page === 'deployment' && deployment && installed && (
             <Deployment
               api={deployment}
@@ -619,7 +652,7 @@ export function App({
                   Profiles share the same files. Importing a ZIP does not change Skyrim or run
                   installers.
                 </p>
-                <p>Atrium 0.4.0 · Apotheotic Studios</p>
+                <p>Atrium 0.5.0 · Apotheotic Studios</p>
               </section>
             </>
           )}

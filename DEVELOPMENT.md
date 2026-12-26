@@ -131,3 +131,26 @@ Each change to the draft requests the whole file list. One request runs at a tim
 The desktop rejects a library call while another one runs. `ui/queue.ts` now sends calls in order, apart from those that open a dialog or cancel an import. **Compare folder** opens a dialog, so queuing it could hold up Save. If this page is opened while a comparison is reading files, its check fails as busy until the user presses **Retry**. Waiting for the lock in `inspect_profile` would fix that.
 
 Launching, saves, LOOT, separators and conflicts inside BSA archives are left out until the backend supports them. Deploy takes the place of Run.
+
+## Phase 5 on macOS
+
+SQLite migration 5 stores one selected Skyrim SE folder and a local tools list. The launcher reads Steam library paths and the install directory for app 489830. A manual selection must contain SkyrimSE.exe and Data/Skyrim.esm. The version reader follows bounded PE32+ resource offsets to the fixed file version without loading code. A missing or unreadable runtime blocks the check. SKSE presence alone says nothing about compatibility.
+
+A demo has a marker and an empty Data folder. Selecting a demo, binding its Data folder for deployment and applying a preview are three separate actions. The native picker supplies new paths. The interface sends profile revisions, group names and tool IDs. The Mac asks for confirmation before opening a registered application and resolves the ID again afterwards. The app never starts the game during a check.
+
+Claude 1 wrote the profile file storage and its unit tests. Claude 2 built the launcher, focus handling and component tests. Codex integrated the screen and storage with the desktop commands, game detection, version reader, tool registry, database migration and deployment engine. Additional tests exercise those parts together with real ZIPs, SQLite and temporary data.
+
+### Profile data
+
+Each group lives under `profiles/<id>` in the library. Matching files are staged on the library volume and linked from that temporary copy into the new profile path. The source and other profiles keep independent copies. A stopped import can leave a subset of complete files. Reimporting the same folder skips matching bytes. Export stages a fresh child folder and publishes it with an exclusive rename on macOS and Windows. Do not move or edit the participating folders during transfer. The library needs hard link support. Import limits are 50,000 entries scanned, 32 GiB per group and 16 MiB per INI or plugin list.
+
+### References
+
+- [Vortex profile management](https://github.com/Nexus-Mods/Vortex/blob/50655f6e3d8233a090ede6ba645646baf055f96d/src/renderer/src/extensions/profile_management/index.ts), GPL v3, registers files for synchronisation to and from profiles. Atrium currently makes those transfers explicit so a switch cannot replace live settings.
+- [MO2 Skyrim SE support](https://github.com/ModOrganizer2/modorganizer-game_bethesda/blob/a6a23403134afe08645aa97d6d376aab9d2ba861/src/games/skyrimse/gameskyrimse.cpp) and [local saves](https://github.com/ModOrganizer2/modorganizer-game_bethesda/blob/a6a23403134afe08645aa97d6d376aab9d2ba861/src/gamebryo/gamebryolocalsavegames.cpp) informed the Steam ID, plugin list names and separation of save storage from live redirection. Upstream licence unconfirmed for this plugin. No upstream code was copied.
+
+### Verification boundary
+
+The packaged Mac test app ran launch checks on a private demo, selected it for deployment and previewed the default profile. The automated tests also deploy and purge conflicting ZIPs there, switch between independent save folders and restore an original from an upgraded Phase 4 catalogue. The Phase 4 Windows run exercised 49 forward cases and 443 forward/rollback combinations. Windows omits directory flushes, so the coverage threshold now accounts for that difference. The loops still exercise every reachable interruption point.
+
+The full Phase 5 exit test remains open. On Windows, validate actual installations and editions, launch Skyrim and SKSE, safely route saves, settings, plugin lists and output, and switch two profiles without cross-writing. Keep game deployment disabled until the Windows checks pass.

@@ -1,0 +1,207 @@
+/* Launcher and setup page. Everything is scoped under .ln.
+   style.css loads last, so rules that change a shared class need two classes to win. */
+.ln {
+  container-type: inline-size;
+  min-width: 0;
+}
+.ln .intro {
+  gap: 18px;
+  margin-bottom: 16px;
+}
+.ln-top {
+  display: grid;
+  gap: 14px;
+  margin-bottom: 14px;
+}
+.ln .setting {
+  min-width: 0;
+  margin: 0;
+  padding: 16px 18px;
+}
+.ln .setting + .setting {
+  margin-top: 14px;
+}
+.ln-top .setting + .setting {
+  margin-top: 0;
+}
+.ln-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 14px;
+  min-height: 32px;
+}
+.ln h2 {
+  font-size: 16px;
+}
+.ln p {
+  margin: 4px 0;
+  font-size: 13px;
+}
+.ln .ln-bad {
+  color: #ffb8b0;
+}
+.ln .ln-status:not(:empty) {
+  margin: 10px 0 0;
+  color: #e5e7eb;
+  font-weight: 550;
+}
+.ln .setting .priority-warning {
+  margin: 10px 0 0;
+}
+.ln code,
+.ln pre {
+  font:
+    11.5px/1.5 ui-monospace,
+    'Cascadia Mono',
+    Consolas,
+    monospace;
+  color: var(--soft);
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+.ln code {
+  display: block;
+}
+.ln .setting button {
+  min-height: 32px;
+  padding: 0 11px;
+}
+.ln .setting button.icon {
+  min-height: 0;
+  padding: 0;
+}
+.ln-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 14px;
+}
+.ln dl {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 32px;
+  margin: 12px 0 0;
+}
+.ln dd {
+  margin: 3px 0 0;
+  font-variant-numeric: tabular-nums;
+}
+.ln .ln-dim {
+  font-size: 12px;
+  color: var(--dim);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+.ln-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  font-weight: 550;
+  white-space: nowrap;
+  color: var(--soft);
+  background: #272b31;
+}
+.ln-chip svg {
+  width: 12px;
+  height: 12px;
+}
+.ln-chip.ok,
+.ln-chip.ready,
+.ln-chip.steam {
+  color: #88c6a1;
+  background: #253e35;
+}
+.ln-chip.warning,
+.ln-chip.missing {
+  color: #ffb275;
+  background: #483326;
+}
+.ln-chip.blocked {
+  color: #ffb8b0;
+  background: #4a2c29;
+}
+.ln-chip.demo {
+  color: #c6aaf7;
+  background: #363049;
+}
+
+.ln ul {
+  list-style: none;
+  margin: 12px 0 0;
+  padding: 0;
+}
+.ln li {
+  display: flex;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 9px 0;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+.ln li:last-child {
+  padding-bottom: 0;
+}
+.ln li > div:not(.actions) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.ln li b {
+  font-weight: 570;
+}
+.ln-top li {
+  align-items: flex-start;
+}
+/* Lines up the check names, whichever level is beside them. */
+.ln-top li .ln-chip {
+  min-width: 80px;
+}
+.ln details {
+  margin-top: 10px;
+  border-top: 1px solid var(--line);
+}
+.ln summary {
+  cursor: pointer;
+  padding: 10px 0 4px;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--soft);
+}
+.ln pre {
+  max-height: 240px;
+  overflow: auto;
+  margin: 6px 0 0;
+  padding: 10px 12px;
+  white-space: pre-wrap;
+  background: #141619;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+}
+.ln summary:focus-visible,
+.ln pre:focus-visible {
+  outline-offset: -2px;
+}
+
+@container (min-width: 720px) {
+  .ln-top {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}
+@container (max-width: 560px) {
+  .ln .intro,
+  .ln section li {
+    flex-wrap: wrap;
+  }
+  .ln section:not(.ln-top *) li .actions {
+    width: 100%;
+    padding-left: 46px;
+  }
+}

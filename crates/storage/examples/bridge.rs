@@ -9,6 +9,10 @@ use zip::{write::SimpleFileOptions, ZipWriter};
 #[serde(untagged)]
 enum Request {
     Action(Action),
+    Launcher {
+        launcher: atrium_storage::launcher::LaunchAction,
+        target: Option<Target>,
+    },
     Deploy {
         deployment: DeploymentRequest,
     },
@@ -64,6 +68,15 @@ fn main() {
     }
     .unwrap();
     let result = match request {
+        Request::Launcher { launcher, target } => {
+            use atrium_storage::launcher::LaunchAction;
+            let picked = match launcher {
+                LaunchAction::Import { .. } => Some(dir.join("incoming")),
+                LaunchAction::Export { .. } => Some(dir.join("export")),
+                _ => None,
+            };
+            json!(store.launcher(target, launcher, picked.as_deref()))
+        }
         Request::Deploy { deployment } => match deployment {
             DeploymentRequest::Status => json!(store.deployment_state()),
             DeploymentRequest::Choose => {

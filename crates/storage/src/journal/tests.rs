@@ -305,7 +305,10 @@ fn an_interruption_anywhere_can_be_undone_even_if_the_undo_is_interrupted() {
             break;
         }
     }
-    assert!(points.0 > 50 && points.1 > 500, "{points:?}");
+    // Windows skips directory flushes in disk::sync_folder. Still interrupt
+    // EVERY reachable operation and rollback above, including the last one.
+    let minimum = if cfg!(windows) { (49, 443) } else { (51, 501) };
+    assert!(points.0 >= minimum.0 && points.1 >= minimum.1, "{points:?}");
 }
 
 #[test]

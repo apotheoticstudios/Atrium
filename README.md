@@ -1,6 +1,6 @@
 # Atrium
 
-Atrium 0.4.0 is an offline desktop mod library for Skyrim Special Edition. Import ZIPs, organise profiles and preview file conflicts without a game installation. **Deployment** copies a saved profile into a disposable test folder, switches profiles and purges to restore the original files. Never choose your Skyrim folder. Launching Skyrim, installer choices and Nexus downloads are later phases.
+Atrium 0.5.0 is an offline desktop mod library for Skyrim Special Edition. Import ZIPs, organise profiles, resolve conflicts and try deployment without installing Skyrim. **Launcher** checks a saved profile against a demo folder or reads a copy of an installation. **Deployment** works with disposable folders only. Game launch, installer choices and Nexus downloads are still in development.
 
 On macOS, double-click `Start-Atrium.command` after building. It opens the debug app if available, then falls back to the release app. The separate developer launcher `Start-Atrium-Team.command` runs two Claude Code sessions with editing and shell access. It uses your subscriptions and refuses a second run of the same assignment.
 
@@ -22,6 +22,20 @@ Importing leaves profiles unchanged. Profiles share a single copy of each extrac
 4. Save and choose **Compare folder**. Pick a disposable folder that represents Skyrim’s Data directory. Atrium checks the contents and shows additions, replacements, unchanged files and blockers. It writes nothing to that folder. Comparing a large library can take time while Atrium checks file contents.
 
 For example, let Oak supply `Data/textures/stone.dds` and Snow supply `Textures/STONE.dds`. The files conflict. With Oak above Snow, Snow wins. Cloning the profile and reversing the order lets Oak win in the clone. These rules cover files only. Plugin record order and installer options are separate work.
+
+## Try Launcher on a Mac
+
+1. Save your profile. Choose **Launcher → Use demo → Run checks**. Atrium creates an empty Data folder under its own app data directory. Review the file counts, warnings and any blockers in the report. The checks leave game files alone.
+2. Choose **Use demo for deployment → Open Deployment**. This selects the test folder. Preview and confirm changes separately. Purge any existing deployment before switching targets.
+3. For a read-only check of a Windows installation, choose **Change folder** or **Choose folder** and select the folder containing `SkyrimSE.exe` and `Data/Skyrim.esm`. **Detect in Steam** checks common Steam folders and libraries listed by Steam. Atrium reads the executable version and checks for `skse64_loader.exe`. It cannot verify SKSE compatibility or start Skyrim yet. **Forget** clears the game path and leaves the test deployment and its files intact.
+
+### Keep separate files for each profile
+
+In **Launcher → Profile folders**, choose **Import** on a row and select a folder containing the files. The **Saves** row accepts `.ess` and `.skse`. The **INI files** row accepts `Skyrim.ini`, `SkyrimPrefs.ini` and `SkyrimCustom.ini`. The **Plugin lists** row accepts `plugins.txt` and `loadorder.txt`. Put these files directly in the chosen folder. Only **Tool output** includes subfolders.
+
+Atrium skips identical files. A name clash with different contents stops the import. Use the folder icon to view your copies. **Export** creates a new folder inside the destination. Cloning a profile starts it with empty private folders. Deleting a profile leaves its files under `skyrim-se.library/profiles/<id>`. These are offline copies. Skyrim still uses its own saves and settings.
+
+**Tools → Add tool** registers a local application. On macOS you can open a registered Mac app after confirming its path. Windows executables can be listed only. Removing a shortcut leaves the original app in place.
 
 ## Deploy to a test folder
 
@@ -50,7 +64,7 @@ This page does not set plugin load order, look inside BSA archives, sort with LO
 
 Use standard, unencrypted ZIPs with Store or Deflate compression. Atrium rejects ZIP64 archives, links, dangerous or conflicting paths and excessive expansion. It supports up to 50,000 entries, a 32 MiB central directory, archives and individual files under 4 GiB, and 8 GiB total extracted data. Files over 16 MiB must expand by at most 1,000 times. Leave space for both the archive and its extracted contents during import. Atrium never runs files from an archive.
 
-A new library starts with an empty **Default** profile. Atrium keeps the SQLite catalogue in `skyrim-se.sqlite3` and the files in `skyrim-se.library` under the app data directory for `studio.apotheotic.atrium`. Quit the app and copy both together for a backup. The Phase 1 sample database `sample-skyrim-se.sqlite3` stays separate.
+A new library starts with an empty **Default** profile. Atrium keeps the SQLite catalogue in `skyrim-se.sqlite3` and the files in `skyrim-se.library` under the app data directory for `studio.apotheotic.atrium`. Purge any test deployment before moving your workspace. Quit the app and back up both together. Include the adjacent `skyrim-se.demo` folder if you want to keep your test data. The Phase 1 sample database `sample-skyrim-se.sqlite3` stays separate.
 
 ## Development
 

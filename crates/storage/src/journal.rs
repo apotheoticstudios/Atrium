@@ -32,9 +32,10 @@ mod tests;
 use crate::{path_key::check_path, Failure, Result};
 use disk::{
     checkpoint, copy, create_folder, exists, fault, flush_marker, holds, is_file, is_folder,
-    is_link, linked, look, move_new, no_target, peek, place, real_folder, remove_empty,
-    remove_file, sync_folder, Found,
+    linked, look, no_target, peek, place, real_folder, remove_empty, remove_file, sync_folder,
+    Found,
 };
+pub(crate) use disk::{is_link, move_new};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{

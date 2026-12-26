@@ -1,0 +1,42 @@
+import type { Target } from './types'
+
+export type Group = 'saves' | 'ini' | 'plugins' | 'output'
+export type GroupInfo = { group: Group; files: number; bytes: number }
+export type ProfileData = { folder: string; groups: GroupInfo[] }
+export type Installation = {
+  folder: string
+  runtime: string | null
+  source: 'steam' | 'manual' | 'demo'
+  skse: boolean
+  valid: boolean
+}
+export type Check = { label: string; detail: string; level: 'ok' | 'warning' | 'blocked' }
+export type Tool = {
+  id: string
+  name: string
+  path: string
+  status: 'ready' | 'missing' | 'unsupported'
+}
+export type LaunchState = {
+  game: Installation | null
+  platform: string
+  data: ProfileData | null
+  tools: Tool[]
+  checks: Check[]
+  report: string | null
+}
+export type LaunchAction =
+  | { type: 'status' | 'choose' | 'detect' | 'demo' | 'bindDemo' | 'forget' | 'check' | 'addTool' }
+  | { type: 'show' | 'import' | 'export'; group: Group }
+  | { type: 'runTool' | 'removeTool'; id: string }
+export type LauncherApi = (
+  target: Target | null,
+  action: LaunchAction,
+) => Promise<LaunchState | null>
+export type LauncherProps = {
+  api: LauncherApi
+  selected: (Target & { name: string }) | null
+  dirty: boolean
+  onBusy: (busy: boolean) => void
+  goToDeployment: () => void
+}

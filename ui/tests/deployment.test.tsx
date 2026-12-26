@@ -1,5 +1,13 @@
 import { execFileSync } from 'node:child_process'
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  existsSync,
+  mkdirSync,
+  readdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { act } from 'react'
@@ -7,6 +15,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { App } from '../App'
 import type { DeploymentApi, DeploymentState } from '../deployment'
+import type { LauncherApi } from '../launcher'
 import type { Dispatch, Row } from '../types'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -57,11 +66,13 @@ async function apply() {
   await press('Apply 1 change…')
   await press('Apply 1 change')
 }
-async function mount(deployment = api) {
+async function mount(deployment = api, launcher?: LauncherApi) {
   await act(async () => root?.unmount())
   document.body.innerHTML = '<div id="root"></div>'
   root = createRoot(document.getElementById('root')!)
-  await act(async () => root!.render(<App dispatch={dispatch} deployment={deployment} />))
+  await act(async () =>
+    root!.render(<App dispatch={dispatch} deployment={deployment} launcher={launcher} />),
+  )
 }
 beforeEach(async () => {
   dir = mkdtempSync(join(tmpdir(), 'atrium-deploy-'))
@@ -277,4 +288,70 @@ test('blocks actions when a failed call leaves deployment state unknown until re
   broken = false
   await press('Reload status')
   expect(button('Preview deploy')!.disabled).toBe(false)
+})
+
+test('prepares an offline game, checks the saved profile, explicitly deploys, then purges', async () => {
+  const launcher: LauncherApi = async (target, launcher) => bridge({ target, launcher })
+  const demo = join(dir, 'library.demo', 'Data', 'pine.txt')
+  await mount(api, launcher)
+  await press('Launcher')
+  await press('Use demo')
+  await press('Run checks')
+  expect(text('[aria-label="Full report"]')).toContain(
+    '2 enabled mods · 1 winning file · 0 blockers',
+  )
+  expect((await api.status()).folder).toBeNull()
+  await press('Use demo for deployment')
+  await press('Open Deployment')
+  await press('Preview deploy')
+  expect(existsSync(demo)).toBe(false)
+  await apply()
+  expect(readFileSync(demo, 'utf8')).toBe('2')
+  await mount(api, launcher)
+  await press('Launcher')
+  await press('Run checks')
+  expect(text('[aria-labelledby="ln-checks"]')).toContain('1 unchanged')
+  await press('Open Deployment')
+  await press('Preview purge')
+  await apply()
+  expect(existsSync(demo)).toBe(false)
+  expect(read('pine.txt')).toBe('BASE')
+})
+
+test('imports and exports a private save from Launcher and keeps it out of another profile', async () => {
+  const launcher: LauncherApi = async (target, launcher) => bridge({ target, launcher })
+  mkdirSync(join(dir, 'incoming'))
+  mkdirSync(join(dir, 'export'))
+  writeFileSync(join(dir, 'incoming', 'slot.ess'), 'save bytes')
+  writeFileSync(join(dir, 'incoming', 'notes.txt'), 'private')
+  await mount(api, launcher)
+  await press('Launcher')
+  await press('Import Saves')
+  expect(text('[aria-labelledby="ln-folders"]')).toContain('Imported 1 file')
+  await press('Export Saves')
+  const files = readdirSync(join(dir, 'export'), { recursive: true, withFileTypes: true }).filter(
+    (f) => f.isFile(),
+  )
+  expect(files.map((f) => f.name)).toEqual(['slot.ess'])
+  expect(readFileSync(join(files[0]!.parentPath, 'slot.ess'), 'utf8')).toBe('save bytes')
+  bridge({ type: 'select', id: other })
+  await mount(api, launcher)
+  await press('Launcher')
+  expect(button('Export Saves')!.disabled).toBe(true)
+  bridge({ type: 'select', id: 'default' })
+  await mount(api, launcher)
+  await press('Launcher')
+  expect(button('Export Saves')!.disabled).toBe(false)
+})
+
+test('offers a workspace reload when a saved profile changes while Launcher is open', async () => {
+  await mount(api, async (target, launcher) => bridge({ target, launcher }))
+  await press('Launcher')
+  await press('Use demo')
+  bridge({ type: 'save', target: { id: 'default', revision: 2 }, rows: [...rows].reverse() })
+  await press('Run checks')
+  expect(text('.alert')).toContain('changed elsewhere')
+  await press('Reload')
+  await press('Run checks')
+  expect(text('[aria-label="Full report"]')).toContain('2 enabled mods')
 })

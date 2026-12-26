@@ -10,7 +10,7 @@ const envs = ['.claude', '.claude-second'].map((dir) => ({
   CLAUDE_CONFIG_DIR: join(homedir(), dir),
 }))
 delete envs[0].CLAUDE_CONFIG_DIR
-const phase = 4
+const phase = 5
 const running = process.argv.includes('--run')
 if (running) {
   if (!process.argv.includes('--phase' + phase)) stop('That assignment is archived.')

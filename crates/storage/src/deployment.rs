@@ -5,6 +5,9 @@ mod plan;
 
 use crate::{journal, library, path_key::check_path, preview, Failure, Result, Store, Target};
 use location::Location;
+pub(crate) use location::GAME_FILES;
+#[cfg(windows)]
+pub(crate) use location::{handle_id, path_id};
 pub use plan::DeploymentPlan;
 use plan::{prepare, Prepared};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior::Immediate};

@@ -8,7 +8,7 @@ if ! zsystem flock -t 0 -f lockfd .team/workers.lock; then
   echo 'The team is already running.'
   exit 1
 fi
-node docs/team/review.mjs --run --phase4
+node docs/team/review.mjs --run --phase5
 team_result=$?
 zsystem flock -u $lockfd
 echo "Team exit $team_result"

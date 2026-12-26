@@ -1,5 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod launcher;
+
 use atrium_storage::{
     Action, DeploymentPlan, DeploymentState, Failure, ImportResult, Inspect, LibraryFile, Metadata,
     Progress, Report, Resolution, Store, Workspace,
@@ -310,6 +312,7 @@ fn main() {
         })
         .invoke_handler(tauri::generate_handler![
             workspace,
+            launcher::launcher,
             inspect_profile,
             compare_folder,
             choose_deployment_folder,

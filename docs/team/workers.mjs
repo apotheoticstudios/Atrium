@@ -40,7 +40,7 @@ function checkout(out, role, phase) {
   // Workers start from the last integrated commit plus this phase's contract.
   for (const file of [
     'CLAUDE.md',
-    'ui/deployment.ts',
+    'ui/launcher.ts',
     'docs/team/' + role + '-phase' + phase + '.md',
   ]) {
     copyFileSync(join(root, file), join(cwd, file))

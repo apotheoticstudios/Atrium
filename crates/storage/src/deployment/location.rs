@@ -1,7 +1,7 @@
 use super::*;
 use std::fs;
 
-pub(super) const GAME_FILES: [&str; 4] = [
+pub(crate) const GAME_FILES: [&str; 4] = [
     "SkyrimSE.exe",
     "Skyrim.exe",
     "SkyrimVR.exe",
@@ -105,11 +105,11 @@ fn identify(path: &Path) -> Result<String> {
             return Err(INVALID);
         }
     }
-    directory_id(path)
+    path_id(path)
 }
 
 #[cfg(unix)]
-fn directory_id(path: &Path) -> Result<String> {
+pub(crate) fn path_id(path: &Path) -> Result<String> {
     use std::os::unix::fs::MetadataExt;
     let info = path.symlink_metadata()?;
     let created = info
@@ -121,19 +121,24 @@ fn directory_id(path: &Path) -> Result<String> {
 }
 
 #[cfg(windows)]
-fn directory_id(path: &Path) -> Result<String> {
-    use std::{
-        fs::File,
-        os::windows::{fs::OpenOptionsExt, io::AsRawHandle},
-    };
+pub(crate) fn path_id(path: &Path) -> Result<String> {
+    use std::os::windows::fs::OpenOptionsExt;
     use windows_sys::Win32::Storage::FileSystem::{
-        FileIdInfo, GetFileInformationByHandleEx, FILE_FLAG_BACKUP_SEMANTICS,
-        FILE_FLAG_OPEN_REPARSE_POINT, FILE_ID_INFO,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
     };
-    let handle = File::options()
+    let handle = fs::File::options()
         .read(true)
         .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT)
         .open(path)?;
+    handle_id(&handle)
+}
+
+#[cfg(windows)]
+pub(crate) fn handle_id(handle: &fs::File) -> Result<String> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileIdInfo, GetFileInformationByHandleEx, FILE_ID_INFO,
+    };
     let mut info = std::mem::MaybeUninit::<FILE_ID_INFO>::uninit();
     // SAFETY: the owned handle lives through the call and FileIdInfo writes
     // exactly FILE_ID_INFO on success. Never read an unsuccessful output.
