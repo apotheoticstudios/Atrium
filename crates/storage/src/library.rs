@@ -6,7 +6,7 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    fs::{self, File},
+    fs::{self, File, TryLockError},
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
 };
@@ -126,7 +126,12 @@ pub(super) fn lock(root: &Path) -> Result<File> {
         .create(true)
         .truncate(false)
         .open(root.join("writer.lock"))?;
-    guard.try_lock().map_err(|_| {
+    // On a Mac, a program that is just being started shares the lock for a moment.
+    let locked = retry(|| match guard.try_lock() {
+        Err(TryLockError::WouldBlock) => Err(ErrorKind::ResourceBusy.into()),
+        done => Ok(done?),
+    });
+    locked.map_err(|_| {
         Failure::new(
             "LIBRARY_BUSY",
             "Another library operation is running. Try again shortly.",

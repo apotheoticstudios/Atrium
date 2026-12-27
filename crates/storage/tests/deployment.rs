@@ -679,7 +679,11 @@ fn latest_preview_wins_and_concurrent_writers_cannot_start() {
         "LIBRARY_BUSY"
     );
     assert!(!f.tree().exists());
-    drop(lock);
+    // An operation that is about to finish is worth a short wait.
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        drop(lock);
+    });
     f.store.apply_deployment(&p.id, |_| true).unwrap();
 }
 
