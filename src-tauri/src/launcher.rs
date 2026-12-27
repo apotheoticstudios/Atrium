@@ -1,9 +1,8 @@
-use super::{db, worker_error};
+use super::{db, dialog, worker_error};
 use atrium_storage::{
     launcher::{LaunchAction, LaunchState},
     Failure, Target,
 };
-use rfd::AsyncFileDialog;
 use std::{path::Path, process::Command};
 use tauri::AppHandle;
 
@@ -52,10 +51,10 @@ pub async fn launcher(
                 }
                 _ => "Create a new profile export inside this folder",
             };
-            Some(AsyncFileDialog::new().set_title(title).pick_folder().await)
+            Some(dialog(&app).set_title(title).pick_folder().await)
         }
         LaunchAction::AddTool {} => {
-            let dialog = AsyncFileDialog::new().set_title("Register a local application");
+            let dialog = dialog(&app).set_title("Register a local application");
             #[cfg(target_os = "macos")]
             let dialog = dialog.add_filter("Applications", &["app", "exe"]);
             #[cfg(not(target_os = "macos"))]

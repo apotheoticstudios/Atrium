@@ -27,7 +27,7 @@ For example, let Oak supply `Data/textures/stone.dds` and Snow supply `Textures/
 
 1. Save your profile. Choose **Launcher → Use demo → Run checks**. Atrium creates an empty Data folder under its own app data directory. Review the file counts, warnings and any blockers in the report. The checks leave game files alone.
 2. Choose **Use demo for deployment → Open Deployment**. This selects the test folder. Preview and confirm changes separately. Purge any existing deployment before switching targets.
-3. For a read-only check of a Windows installation, choose **Change folder** or **Choose folder** and select the folder containing `SkyrimSE.exe` and `Data/Skyrim.esm`. **Detect in Steam** checks common Steam folders and libraries listed by Steam. Atrium reads the executable version and checks for `skse64_loader.exe`. It cannot verify SKSE compatibility or start Skyrim yet. **Forget** clears the game path and leaves the test deployment and its files intact.
+3. For a read-only check of a Windows installation, choose **Change folder** or **Choose folder** and select the folder containing `SkyrimSE.exe` and `Data/Skyrim.esm`. **Detect in Steam** checks the folder that Steam registered on Windows, common Steam folders and libraries listed by Steam. Atrium reads the executable version and checks for `skse64_loader.exe`. It cannot verify SKSE compatibility or start Skyrim yet. **Forget** clears the game path and leaves the test deployment and its files intact.
 
 ### Keep separate files for each profile
 
@@ -41,16 +41,16 @@ If an import stops, choose the same folder to retry. Keep your source files. Atr
 
 ## Deploy to a test folder
 
-Use a disposable local folder. Keep other apps from modifying it while Atrium works. Backups restore file contents only. They do not preserve timestamps, permissions or Windows alternate data streams.
+Use a disposable local folder. Keep other apps from modifying it while Atrium works. Backups restore file contents only. They do not preserve timestamps, permissions, attributes such as read-only and hidden, or Windows alternate data streams. On Windows, use a folder on an NTFS drive.
 
 1. Save your profile, open **Deployment** and choose a test folder that represents the contents of Data. Keep it separate from the Atrium library and your game.
 2. Choose **Preview deploy**. Check additions, replacements, removals and restores. Search by path or mod name, filter the list or turn on **Full hashes**. Confirm **Apply** to write files.
 3. Select another saved profile. **Preview switch** shows what will change. Atrium keeps the first original across switches. **Preview purge** restores those originals and removes managed additions. Files Atrium never managed stay in place.
-4. If another program edits or deletes a managed file, Atrium blocks the operation. Keep that change to stop managing the path. To use that path again, review **Manage again** and confirm. The next deployment takes the file then present as its new original.
-5. If a deployment stops partway, reopen Atrium and review **Recovery**. Confirm recovery to undo the interrupted changes. If recovery reports unexpected contents, save a copy of your edits elsewhere before restoring the expected files and retrying. Keep your database, library and target folder together until recovery finishes.
+4. If another program edits or deletes a managed file, Atrium blocks the operation. Keep that change to stop managing the path. An operation that removes a file needs no decision if that path is already how Atrium found it. To use that path again, review **Manage again** and confirm. The next deployment takes the file then present as its new original.
+5. The window stays open until a running deployment has finished. If one stops partway anyway, such as in a power cut, reopen Atrium and review **Recovery**. Confirm recovery to undo the interrupted changes. If some files hold unexpected contents, the list then shows only those. In that case, save a copy of your edits elsewhere before restoring the expected files and retrying. Keep your database, library and target folder together until recovery finishes.
 6. If the test folder was moved or replaced, put it back and choose **Reload status**. If it is gone for good, choose **Stop using this folder**. Atrium forgets that deployment and any unfinished recovery, changes no files and keeps the backups. It cannot restore originals in that folder afterwards.
 
-Leave enough free space for backups and staged copies. The library keeps verified backups after purge. The app does not launch Skyrim or run files from mods.
+Leave enough free space for backups and staged copies. The library keeps verified backups of your original files after purge. The app does not launch Skyrim or run files from mods.
 
 ## Mod Organizer
 
@@ -67,7 +67,7 @@ This page does not set plugin load order, look inside BSA archives, sort with LO
 
 Use standard, unencrypted ZIPs with Store or Deflate compression. Atrium rejects ZIP64 archives, links, dangerous or conflicting paths and excessive expansion. It supports up to 50,000 entries, a 32 MiB central directory, archives and individual files under 4 GiB, and 8 GiB total extracted data. Files over 16 MiB must expand by at most 1,000 times. Leave space for both the archive and its extracted contents during import. Atrium never runs files from an archive.
 
-A new library starts with an empty **Default** profile. Atrium keeps the SQLite catalogue in `skyrim-se.sqlite3` and the files in `skyrim-se.library` under the app data directory for `studio.apotheotic.atrium`. Purge any test deployment before moving your workspace. Quit the app and back up both together. Include the adjacent `skyrim-se.demo` folder if you want to keep your test data. The Phase 1 sample database `sample-skyrim-se.sqlite3` stays separate.
+A new library starts with an empty **Default** profile. Atrium keeps the SQLite catalogue in `skyrim-se.sqlite3` and the files in `skyrim-se.library`. Both are in `%LOCALAPPDATA%\studio.apotheotic.atrium` on Windows and `~/Library/Application Support/studio.apotheotic.atrium` on a Mac. A library that is already in `%APPDATA%\studio.apotheotic.atrium` stays there. Purge any test deployment before moving your workspace. Quit the app and back up both together. Include the adjacent `skyrim-se.demo` folder if you want to keep your test data. The Phase 1 sample database `sample-skyrim-se.sqlite3` stays separate.
 
 ## Development
 

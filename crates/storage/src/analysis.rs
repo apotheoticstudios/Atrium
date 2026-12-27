@@ -1,6 +1,6 @@
 use crate::{
     check,
-    preview::{analyze, Analysis},
+    preview::{Analysis, Winners},
     priority, read_rows, Failure, Policy, Result, Row, Store, Target,
 };
 use serde::{Deserialize, Serialize};
@@ -50,22 +50,18 @@ impl Store {
             },
         };
         let resolution = priority::resolve(&tx, &rows, &policy.rules)?;
-        let analysis = if resolution.cycle.is_empty() {
-            Some(analyze(
-                &tx,
-                &self.1,
-                &resolution.order,
-                &policy.overrides,
-                folder,
-            )?)
+        let winners = if resolution.cycle.is_empty() {
+            Some(Winners::read(&tx, &resolution.order, &policy.overrides)?)
         } else {
             None
         };
+        // Comparing can take minutes. Another window could not finish a deployment while this
+        // one was still reading the catalogue.
         tx.commit()?;
         Ok(Report {
             order: resolution.order,
             cycle: resolution.cycle,
-            analysis,
+            analysis: winners.map(|winners| winners.compare(&self.1, folder)),
             folder: folder.map(|dir| dir.to_string_lossy().into_owned()),
             revision: request.target.revision,
         })

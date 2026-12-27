@@ -54,10 +54,22 @@ impl Location {
         Ok(location)
     }
     pub fn verify(&self) -> Result<()> {
-        if identify(&self.path).ok().as_ref() != Some(&self.identity) {
-            return Err(MOVED);
+        match identify(&self.path) {
+            Ok(found) if is_same_folder(&found, &self.identity) => Ok(()),
+            _ => Err(MOVED),
         }
-        Ok(())
+    }
+}
+
+/// A Mac renumbers a drive when it is connected again, and copying files into a folder can move
+/// its creation time. Only the folder's own number lasts there.
+/// shortcut: another drive with the same name and folder number passes too, compare drive UUIDs
+/// if people use Macs for more than development.
+fn is_same_folder(a: &str, b: &str) -> bool {
+    if cfg!(target_os = "macos") {
+        a.split(':').nth(1) == b.split(':').nth(1)
+    } else {
+        a == b
     }
 }
 
@@ -135,28 +147,48 @@ pub(crate) fn path_id(path: &Path) -> Result<String> {
 
 #[cfg(windows)]
 pub(crate) fn handle_id(handle: &fs::File) -> Result<String> {
+    let (drive, file) = file_number(handle).ok_or(Failure::new(
+        "INVALID_TARGET",
+        "This drive has an unsupported format. Choose a folder on an NTFS drive.",
+    ))?;
+    Ok(format!("{drive}:{file:x}"))
+}
+
+/// The numbers of a drive and of a file on it. FAT32 and exFAT have none that last.
+#[cfg(windows)]
+pub(crate) fn file_number(handle: &fs::File) -> Option<(u64, u128)> {
+    use windows_sys::Win32::Storage::FileSystem::{FileIdInfo, FILE_ID_INFO};
+    // SAFETY: FileIdInfo fills a FILE_ID_INFO.
+    let info: FILE_ID_INFO = unsafe { query(handle, FileIdInfo) }?;
+    let file = u128::from_le_bytes(info.FileId.Identifier);
+    Some((info.VolumeSerialNumber, file))
+}
+
+/// When anything about a file last changed, in steps of 100 nanoseconds since 1601.
+#[cfg(windows)]
+pub(crate) fn change_time(handle: &fs::File) -> Option<i64> {
+    use windows_sys::Win32::Storage::FileSystem::{FileBasicInfo, FILE_BASIC_INFO};
+    // SAFETY: FileBasicInfo fills a FILE_BASIC_INFO.
+    let info: FILE_BASIC_INFO = unsafe { query(handle, FileBasicInfo) }?;
+    Some(info.ChangeTime)
+}
+
+/// # Safety
+/// `class` has to be the one that fills a `T`.
+#[cfg(windows)]
+unsafe fn query<T>(handle: &fs::File, class: i32) -> Option<T> {
     use std::os::windows::io::AsRawHandle;
-    use windows_sys::Win32::Storage::FileSystem::{
-        FileIdInfo, GetFileInformationByHandleEx, FILE_ID_INFO,
-    };
-    let mut info = std::mem::MaybeUninit::<FILE_ID_INFO>::uninit();
-    // SAFETY: the owned handle lives through the call and FileIdInfo writes
-    // exactly FILE_ID_INFO on success. Never read an unsuccessful output.
-    let ok = unsafe {
-        GetFileInformationByHandleEx(
-            handle.as_raw_handle(),
-            FileIdInfo,
-            info.as_mut_ptr().cast(),
-            std::mem::size_of::<FILE_ID_INFO>() as u32,
-        )
-    };
+    use windows_sys::Win32::Storage::FileSystem::GetFileInformationByHandleEx;
+    let mut info = std::mem::MaybeUninit::<T>::uninit();
+    let ok = GetFileInformationByHandleEx(
+        handle.as_raw_handle(),
+        class,
+        info.as_mut_ptr().cast(),
+        std::mem::size_of::<T>() as u32,
+    );
+    // Never read an unsuccessful output.
     if ok == 0 {
-        return Err(INVALID);
+        return None;
     }
-    let info = unsafe { info.assume_init() };
-    Ok(format!(
-        "{}:{:x}",
-        info.VolumeSerialNumber,
-        u128::from_le_bytes(info.FileId.Identifier)
-    ))
+    Some(info.assume_init())
 }

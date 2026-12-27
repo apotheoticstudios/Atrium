@@ -5,6 +5,7 @@ import {
   readdirSync,
   mkdtempSync,
   readFileSync,
+  realpathSync,
   renameSync,
   rmSync,
   writeFileSync,
@@ -77,7 +78,8 @@ async function mount(deployment = api, launcher?: LauncherApi) {
   )
 }
 beforeEach(async () => {
-  dir = mkdtempSync(join(tmpdir(), 'atrium-deploy-'))
+  // Windows may give a shortened path here, such as C:\Users\RUNNER~1. Atrium shows the full one.
+  dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'atrium-deploy-')))
   mkdirSync(join(dir, 'test-data'))
   write('pine.txt', 'BASE')
   write('notes.txt', 'UNRELATED')

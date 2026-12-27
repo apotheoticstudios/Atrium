@@ -1,4 +1,7 @@
-use crate::{unpack, Failure, Result, Store};
+use crate::{
+    journal::{hand_over_folder, retry},
+    unpack, Failure, Result, Store,
+};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -49,9 +52,12 @@ pub struct LibraryFile {
 impl From<std::io::Error> for Failure {
     fn from(error: std::io::Error) -> Self {
         eprintln!("Atrium library: {error}");
+        if error.kind() == ErrorKind::StorageFull {
+            return crate::DISK_FULL;
+        }
         Self::new(
             "IO",
-            "Could not read or write a library file. Check permissions and free space.",
+            "Could not read or write a file. Close other programs that use it, and check permissions and free space.",
         )
     }
 }
@@ -174,6 +180,10 @@ pub(super) fn sweep(db: &Connection, root: &Path) {
         Ok(guard) => guard,
         Err(failure) => return log(Err(failure)),
     };
+    // Undoing a deployment can need files of a version that no profile has any more.
+    if let Err(failure) = crate::deployment::idle(db) {
+        return log(Err(failure));
+    }
     for stage in stages {
         log(discard(db, root, &stage.path()));
     }
@@ -264,7 +274,7 @@ impl Published {
         }
         // Another version may use a damaged object, so a rollback must not take back its repair.
         let damaged = dest.symlink_metadata().is_ok();
-        fs::rename(src, &dest)?;
+        retry(|| fs::rename(src, &dest))?;
         if !damaged {
             self.0.push(dest);
         }
@@ -274,7 +284,7 @@ impl Published {
 impl Drop for Published {
     fn drop(&mut self) {
         for path in &self.0 {
-            if let Err(e) = fs::remove_file(path) {
+            if let Err(e) = retry(|| fs::remove_file(path)) {
                 eprintln!("Import rollback: {e}")
             }
         }
@@ -406,6 +416,10 @@ impl Store {
             &mut progress,
         )?;
         unpack::report(&mut progress, "Saving archive", 1, 1)?;
+        // The commit flushes the drive, and these with it.
+        for folder in ["blobs", "archives"] {
+            hand_over_folder(&root.join(folder))?;
+        }
         tx.commit()?;
         published.0.clear();
         Ok(ImportResult {
@@ -457,6 +471,8 @@ impl Store {
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        // Undoing a deployment can need files of a version that no profile has any more.
+        crate::deployment::idle(&tx)?;
         if tx.query_row(
             "SELECT EXISTS(SELECT 1 FROM profile_mods WHERE variant_id=?1)",
             [id],
@@ -480,8 +496,9 @@ impl Store {
         let mut names = vec![format!("{digest}.zip")];
         {
             let mut q = tx.prepare(
-                "SELECT DISTINCT f.digest FROM variant_files f
-                 WHERE f.variant_id=?1 AND NOT EXISTS(
+                "SELECT f.digest FROM
+                 (SELECT DISTINCT digest FROM variant_files WHERE variant_id=?1) f
+                 WHERE NOT EXISTS(
                      SELECT 1 FROM variant_files other
                      WHERE other.digest=f.digest AND other.variant_id<>?1
                  )",

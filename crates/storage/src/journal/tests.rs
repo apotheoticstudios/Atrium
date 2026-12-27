@@ -32,18 +32,26 @@ struct World {
     db: Connection,
 }
 
-/// A replacement, a removal, additions in new folders and a restored original.
+/// A replacement, a removal, additions in new folders and a restored original. The files
+/// that go away again are a mod's.
 fn plan() -> Vec<Step> {
     vec![
         step(STONE, Some("BASE"), Some("SNOW")),
-        step(OAK, Some("TREE"), None),
+        mod_step(OAK, "TREE", None),
         step("sound/fx/wind.wav", None, Some("WIND")),
         step("sound/again.wav", None, Some("WIND")),
         Step {
             restore: true,
-            ..step(MENU, Some("MOD MENU"), Some("MENU"))
+            ..mod_step(MENU, "MOD MENU", Some("MENU"))
         },
     ]
+}
+
+fn mod_step(path: &str, before: &str, after: Option<&str>) -> Step {
+    Step {
+        from_mod: true,
+        ..step(path, Some(before), after)
+    }
 }
 
 fn step(path: &str, before: Option<&str>, after: Option<&str>) -> Step {
@@ -52,6 +60,7 @@ fn step(path: &str, before: Option<&str>, after: Option<&str>) -> Step {
         before: before.map(sha),
         after: after.map(sha),
         restore: false,
+        from_mod: false,
     }
 }
 
@@ -83,7 +92,7 @@ impl World {
         for (path, text) in FILES {
             world.put(path, text);
         }
-        for text in ["SNOW", "WIND"] {
+        for text in ["SNOW", "WIND", "TREE", "MOD MENU"] {
             world.store("blobs", text);
         }
         world.store("backups", "MENU");
@@ -109,6 +118,11 @@ impl World {
     }
     fn backup(&self, text: &str) -> Option<String> {
         fs::read_to_string(self.library().join("backups").join(sha(text))).ok()
+    }
+    /// Contents that the library can give back.
+    fn kept(&self, text: &str) -> Option<String> {
+        let blob = self.library().join("blobs").join(sha(text));
+        self.backup(text).or_else(|| fs::read_to_string(blob).ok())
     }
 
     fn execute(&self, steps: &[Step]) -> Result<Vec<String>> {
@@ -146,7 +160,7 @@ impl World {
     }
 
     fn assert_originals_kept(&self) {
-        for text in ["BASE", "TREE", "MOD MENU", "MENU"] {
+        for text in ["BASE", "MENU"] {
             assert_eq!(self.backup(text).as_deref(), Some(text));
         }
         let names = fs::read_dir(self.library().join("backups")).unwrap();
@@ -217,8 +231,10 @@ fn applies_and_undoes_every_kind_of_change() {
     assert_eq!(world.execute(&plan()).unwrap(), ["sound", "sound/fx"]);
     assert_eq!(world.tree(), applied());
     world.assert_originals_kept();
+    // The library already has these.
+    assert!(world.backup("TREE").is_none() && world.backup("MOD MENU").is_none());
 
-    // The caller's transaction failed. Staging is gone, so this uses the backups.
+    // The caller's transaction failed. Staging is gone, so this uses the library.
     assert_eq!(world.journal().unwrap().phase, Phase::Applied);
     world.rollback().unwrap();
     assert_eq!(world.tree(), original);
@@ -250,19 +266,20 @@ fn oak_and_snow_switch_and_purge_restores_the_original() {
         step(OAK, None, Some("TREE")),
     ]);
     assert_eq!(owned, ["meshes"]);
-    assert!(run(&[step(STONE, Some("SNOW"), Some("OAK"))]).is_empty());
-    assert!(run(&[step(STONE, Some("OAK"), Some("SNOW"))]).is_empty());
+    assert!(run(&[mod_step(STONE, "SNOW", Some("OAK"))]).is_empty());
+    assert!(run(&[mod_step(STONE, "OAK", Some("SNOW"))]).is_empty());
     run(&[
         Step {
             restore: true,
-            ..step(STONE, Some("SNOW"), Some("BASE"))
+            ..mod_step(STONE, "SNOW", Some("BASE"))
         },
-        step(OAK, Some("TREE"), None),
+        mod_step(OAK, "TREE", None),
     ]);
     cleanup(&world.data(), &owned);
     assert_eq!(world.tree(), original);
-    for text in ["BASE", "SNOW", "OAK", "TREE"] {
-        assert!(world.backup(text).is_some());
+    assert!(world.backup("BASE").is_some());
+    for text in ["SNOW", "OAK", "TREE"] {
+        assert!(world.backup(text).is_none());
     }
 }
 
@@ -279,7 +296,7 @@ fn an_interruption_anywhere_can_be_undone_even_if_the_undo_is_interrupted() {
                 let now = world.read(path);
                 if text.is_some() && now != *text {
                     // Whatever is not there any more is safe in the library.
-                    assert_eq!(world.backup(text.as_ref().unwrap()), *text);
+                    assert_eq!(world.kept(text.as_ref().unwrap()), *text);
                     assert!(now.is_none() || now == applied[path], "{path} {now:?}");
                 }
             }
@@ -305,10 +322,8 @@ fn an_interruption_anywhere_can_be_undone_even_if_the_undo_is_interrupted() {
             break;
         }
     }
-    // Windows skips directory flushes in disk::sync_folder. Still interrupt
-    // EVERY reachable operation and rollback above, including the last one.
-    let minimum = if cfg!(windows) { (49, 443) } else { (51, 501) };
-    assert!(points.0 >= minimum.0 && points.1 >= minimum.1, "{points:?}");
+    // Every reachable operation and rollback is interrupted above, including the last one.
+    assert!(points.0 >= 40 && points.1 >= 400, "{points:?}");
 }
 
 #[test]
@@ -496,9 +511,14 @@ fn recovery_leaves_edits_and_restores_the_rest() {
     world.put("sound/again.wav", "MINE");
     world.put("sound/extra.txt", "extra");
     fs::remove_file(world.data().join(MENU)).unwrap();
-    for _ in 0..2 {
+    assert!(unresolved(&world.db, ID).is_empty());
+    for expected in [
+        &[STONE, "sound/again.wav", MENU][..],
+        &[STONE, "sound/again.wav"],
+    ] {
         // The missing menu is reported once, then restored because nothing is lost.
         assert_eq!(code(world.rollback()), "NEEDS_REVIEW");
+        assert_eq!(unresolved(&world.db, ID), expected);
         assert_eq!(world.read(STONE).as_deref(), Some("EDIT"));
         assert_eq!(world.read("sound/again.wav").as_deref(), Some("MINE"));
         assert_eq!(world.read(OAK).as_deref(), Some("TREE"));
@@ -611,14 +631,12 @@ fn damaged_backups_are_replaced_or_reported() {
     let world = World::new();
     let backups = world.library().join("backups");
     fs::write(backups.join(sha("BASE")), "BAD!").unwrap();
-    fs::write(backups.join(format!("{}.partial", sha("TREE"))), "TR").unwrap();
+    fs::write(backups.join(format!("{}.partial", sha("BASE"))), "BA").unwrap();
     world.execute(&plan()).unwrap();
     world.assert_originals_kept();
 
-    // The mod's own file can stand in for its backup, but nothing else has BASE.
+    // The library has the mods' files, but nothing else has BASE.
     fs::write(backups.join(sha("BASE")), "BAD!").unwrap();
-    fs::remove_file(backups.join(sha("MOD MENU"))).unwrap();
-    world.store("blobs", "MOD MENU");
     for _ in 0..2 {
         assert_eq!(code(world.rollback()), "DAMAGED_BACKUP");
         assert_eq!(world.read(STONE).as_deref(), Some("SNOW"));
@@ -628,6 +646,31 @@ fn damaged_backups_are_replaced_or_reported() {
     world.store("backups", "BASE");
     world.rollback().unwrap();
     assert_eq!(world.tree(), World::new().tree());
+}
+
+#[test]
+fn a_mod_file_gets_a_backup_if_the_library_cannot_give_it_back() {
+    let world = World::new();
+    let blobs = world.library().join("blobs");
+    fs::write(blobs.join(sha("TREE")), "BAD!").unwrap();
+    fs::remove_file(blobs.join(sha("MOD MENU"))).unwrap();
+    world.execute(&plan()).unwrap();
+    for text in ["TREE", "MOD MENU"] {
+        assert_eq!(world.backup(text).as_deref(), Some(text));
+    }
+    world.rollback().unwrap();
+    assert_eq!(world.tree(), World::new().tree());
+
+    // The same contents can be an original at one path and a mod's at another.
+    let world = World::new();
+    world.put("a.txt", "TREE");
+    world
+        .execute(&[
+            mod_step(OAK, "TREE", None),
+            step("a.txt", Some("TREE"), None),
+        ])
+        .unwrap();
+    assert_eq!(world.backup("TREE").as_deref(), Some("TREE"));
 }
 
 #[test]
@@ -673,7 +716,9 @@ fn occupied_paths_are_refused() {
     let world = World::new();
     let add = |path| world.execute(&[step(path, None, Some("SNOW"))]);
     assert_eq!(code(add("empty")), "TARGET_NOT_FILE");
-    assert_eq!(code(add("notes.txt/new.txt")), "TARGET_NOT_DIRECTORY");
+    let failure = add("notes.txt/new.txt").unwrap_err();
+    assert_eq!(failure.code, "TARGET_NOT_DIRECTORY");
+    assert!(failure.message.starts_with("notes.txt/new.txt: "));
     assert_eq!(code(add("notes.txt")), "STALE_PLAN");
     assert!(world.journal().is_none());
 }
@@ -779,18 +824,51 @@ fn short_waits_for_a_busy_file_are_hidden() {
 }
 
 #[test]
-fn journal_settings_are_put_back() {
+fn staging_that_was_locked_is_deleted_by_the_next_operation() {
     let world = World::new();
-    let read = |name| -> i64 {
-        world
-            .db
-            .pragma_query_value(None, name, |r| r.get(0))
-            .unwrap()
-    };
-    world.db.pragma_update(None, "synchronous", 1).unwrap();
-    world.execute(&plan()).unwrap();
-    world.rollback().unwrap();
-    assert_eq!((read("synchronous"), read("fullfsync")), (1, 0));
+    let mut writes = 0;
+    PROBE.set(Some(Box::new(move |name| {
+        writes += usize::from(name == "journal");
+        // Three phases, each written twice, and then only staging is left to delete.
+        if name == "remove" && writes == 6 {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
+        Ok(())
+    })));
+    let result = world.execute(&plan());
+    PROBE.set(None);
+    result.unwrap();
+    assert!(staging(&world.data()).unwrap().join("0.old").exists());
+    world.commit();
+
+    world.put(".atrium-other/0.old", "UNFINISHED");
+    world
+        .execute(&[mod_step(STONE, "SNOW", Some("TREE"))])
+        .unwrap();
+    let mut left = world.tree();
+    left.retain(|path, _| path.starts_with(STAGE));
+    assert_eq!(left.len(), 2, "{left:?}");
+    assert_eq!(left[".atrium-other/0.old"].as_deref(), Some("UNFINISHED"));
+}
+
+#[test]
+fn a_full_drive_keeps_no_staging() {
+    let world = World::new();
+    let original = world.tree();
+    let data = world.data();
+    PROBE.set(Some(Box::new(move |name| {
+        let full = staging(&data).is_some_and(|stage| stage.join("0.new").exists());
+        if full && matches!(name, "create" | "mark") {
+            return Err(ErrorKind::StorageFull.into());
+        }
+        Ok(())
+    })));
+    let result = world.execute(&plan());
+    let undone = world.rollback();
+    PROBE.set(None);
+    assert_eq!(code(result), "DISK_FULL");
+    undone.unwrap();
+    assert_eq!(world.tree(), original);
 }
 
 #[test]
@@ -975,14 +1053,25 @@ mod windows {
     fn a_locked_file_fails_and_can_be_undone() {
         let world = World::new();
         let original = world.tree();
-        let lock = |path: PathBuf| fs::File::options().read(true).share_mode(0).open(path);
-        let held = lock(world.data().join(MENU)).unwrap();
-        assert_eq!(code(world.execute(&plan())), "TARGET_LOCKED");
-        assert!(world.journal().is_none());
-        drop(held);
+        let lock = |path: &str, share| {
+            let mut options = fs::File::options();
+            let options = options.read(true).share_mode(share);
+            options.open(world.data().join(path)).unwrap()
+        };
+        // The game lets others read an archive that it has open, which is FILE_SHARE_READ.
+        for share in [0, 1] {
+            let held = lock(MENU, share);
+            let failure = world.execute(&plan()).unwrap_err();
+            assert_eq!(failure.code, "TARGET_LOCKED");
+            assert!(failure.message.starts_with(MENU));
+            // Nothing was copied yet.
+            assert!(world.journal().is_none());
+            drop(held);
+            assert_eq!(world.tree(), original);
+        }
 
         world.execute(&plan()).unwrap();
-        let held = lock(world.data().join(STONE)).unwrap();
+        let held = lock(STONE, 0);
         assert_eq!(code(world.rollback()), "TARGET_LOCKED");
         drop(held);
         world.rollback().unwrap();
@@ -1023,7 +1112,7 @@ mod windows {
     fn long_paths_work() {
         let world = World::new();
         let original = world.tree();
-        let folder = vec!["long folder name for a deep mod"; 12].join("/");
+        let folder = ["long folder name for a deep mod"; 12].join("/");
         let path = format!("{folder}/file.nif");
         let dirs = world.execute(&[step(&path, None, Some("SNOW"))]).unwrap();
         assert_eq!(dirs.len(), 12);

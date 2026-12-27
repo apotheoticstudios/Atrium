@@ -6,10 +6,12 @@ use super::{PreviewFile, Provider, Report};
 use crate::{path_key::check_path, unpack::hex};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{BTreeMap, HashMap},
     fs::{self, File, Metadata},
     io::{self, ErrorKind, Read},
     path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 const CHUNK: usize = 128 * 1024;
@@ -274,6 +276,52 @@ fn inspect(path: &Path, folder: bool) -> Result<Metadata, Fault> {
     }
 }
 
+/// The numbers of a drive and a file, its size and when anything about it last changed. Writing
+/// to a file or replacing it changes that time, even if a program then sets the file's date back.
+type Stamp = (u64, u128, u64, Duration);
+/// What each file held when this run of Atrium last read it. A large mod list takes minutes to
+/// read, so files that have not changed since are read only once. The journal does not use this
+/// and checks the bytes of everything it moves.
+/// shortcut: forgotten on quit, so the first preview after a start reads everything, keep it in
+/// the catalogue if that takes too long.
+static KNOWN: Mutex<BTreeMap<Stamp, String>> = Mutex::new(BTreeMap::new());
+
+fn known() -> MutexGuard<'static, BTreeMap<Stamp, String>> {
+    KNOWN.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Has a file read again next time. Programs can hide a change, for example by writing through
+/// a memory map, and then every preview would repeat the mistake.
+pub(crate) fn forget(file: &Path) {
+    if let Some(stamp) = File::open(file).ok().and_then(|file| stamp(&file)) {
+        known().remove(&stamp);
+    }
+}
+
+/// None for a file that has to be read every time.
+fn stamp(file: &File) -> Option<Stamp> {
+    let meta = file.metadata().ok()?;
+    #[cfg(unix)]
+    let ((drive, number), changed) = {
+        use std::os::unix::fs::MetadataExt;
+        let changed = Duration::new(meta.ctime().try_into().ok()?, meta.ctime_nsec() as u32);
+        ((meta.dev(), u128::from(meta.ino())), changed)
+    };
+    #[cfg(windows)]
+    let ((drive, number), changed) = {
+        const FROM_1601_TO_1970: Duration = Duration::from_secs(11_644_473_600);
+        let ticks: u64 = crate::deployment::change_time(file)?.try_into().ok()?;
+        let changed = Duration::new(ticks / 10_000_000, (ticks % 10_000_000) as u32 * 100);
+        let numbers = crate::deployment::file_number(file)?;
+        (numbers, changed.checked_sub(FROM_1601_TO_1970)?)
+    };
+    // A second change within one tick of the clock would go unnoticed.
+    let age = SystemTime::now()
+        .duration_since(UNIX_EPOCH + changed)
+        .ok()?;
+    (age > Duration::from_secs(2)).then_some((drive, number, meta.len(), changed))
+}
+
 /// Streams a regular file through SHA-256.
 fn fingerprint(path: &Path, buffer: &mut [u8]) -> Result<String, Fault> {
     let seen = inspect(path, false)?;
@@ -290,6 +338,10 @@ fn fingerprint(path: &Path, buffer: &mut [u8]) -> Result<String, Fault> {
     let opened = file.metadata()?;
     if is_link(&opened) || !same_file(&seen, &opened) {
         return Err(Fault::Changed);
+    }
+    let before = stamp(&file);
+    if let Some(digest) = before.and_then(|stamp| known().get(&stamp).cloned()) {
+        return Ok(digest);
     }
     let mut hash = Sha256::new();
     let mut done = 0;
@@ -309,7 +361,11 @@ fn fingerprint(path: &Path, buffer: &mut [u8]) -> Result<String, Fault> {
     if done != opened.len() {
         return Err(Fault::Changed);
     }
-    Ok(hex(hash))
+    let digest = hex(hash);
+    if let Some(stamp) = before.filter(|_| before == stamp(&file)) {
+        known().insert(stamp, digest.clone());
+    }
+    Ok(digest)
 }
 
 fn is_link(meta: &Metadata) -> bool {
@@ -405,6 +461,76 @@ pub(super) fn observe_paths<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_unchanged_files_are_not_read_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let [file, other] = ["stone.dds", "other.dds"].map(|name| dir.path().join(name));
+        let read = |path: &Path| fingerprint(path, &mut [0; 64]).ok().unwrap();
+        // Without a buffer this only succeeds if it does not need to read.
+        let recall = |path: &Path| fingerprint(path, &mut []).ok();
+        let settle = || std::thread::sleep(Duration::from_millis(2100));
+
+        let start = std::time::Instant::now();
+        fs::write(&file, "SNOW").unwrap();
+        let date = fs::metadata(&file).unwrap().modified().unwrap();
+        let snow = read(&file);
+        let recalled = recall(&file).is_some();
+        assert!(!recalled || start.elapsed() > Duration::from_secs(2));
+        settle();
+        assert_eq!(read(&file), snow);
+        assert_eq!(recall(&file), Some(snow.clone()));
+
+        // As when an archive tool overwrites it with a file of the same size and date.
+        let keep_date = |path: &Path| {
+            let file = File::options().write(true).open(path).unwrap();
+            file.set_modified(date).unwrap();
+        };
+        fs::write(&file, "MOSS").unwrap();
+        keep_date(&file);
+        fs::write(&other, "ROCK").unwrap();
+        keep_date(&other);
+        settle();
+        assert_eq!(recall(&file), None);
+        let moss = read(&file);
+        assert_ne!(moss, snow);
+        let rock = read(&other);
+        fs::rename(&other, &file).unwrap();
+        settle();
+        assert_eq!(read(&file), rock);
+        assert_ne!(rock, moss);
+    }
+
+    #[test]
+    fn a_hidden_edit_is_found_after_a_failed_deployment() {
+        let dir = tempfile::tempdir().unwrap();
+        let data = dir.path().join("Data");
+        fs::create_dir(&data).unwrap();
+        let file = data.join("stone.dds");
+        fs::write(&file, "EDIT").unwrap();
+        let mut store = crate::Store::open(&dir.path().join("test.db")).unwrap();
+        store.choose_target(&data).unwrap();
+        let [snow, base] = ["SNOW", "BASE"].map(|text| hex(Sha256::new_with_prefix(text)));
+        let backups = store.1.join("backups");
+        fs::create_dir_all(&backups).unwrap();
+        fs::write(backups.join(&base), "BASE").unwrap();
+        let sql = format!(
+            "UPDATE deployment SET profile_id='default',revision=1;
+             INSERT INTO managed_files VALUES('stone.dds','stone.dds','{snow}','{base}');"
+        );
+        store.0.execute_batch(&sql).unwrap();
+        std::thread::sleep(Duration::from_millis(2100));
+        // As if the edit had not changed the time of the last change.
+        known().insert(stamp(&File::open(&file).unwrap()).unwrap(), snow);
+
+        let plan = store.preview_deployment(None).unwrap();
+        assert!(plan.blockers.is_empty());
+        let failure = store.apply_deployment(&plan.id).unwrap_err();
+        assert_eq!(failure.code, "STALE_PLAN");
+        assert_eq!(fs::read_to_string(&file).unwrap(), "EDIT");
+        let plan = store.preview_deployment(None).unwrap();
+        assert_eq!(plan.blockers.len(), 1);
+    }
 
     #[test]
     fn only_simple_case_differences_are_the_same_name() {

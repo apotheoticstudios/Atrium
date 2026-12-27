@@ -6,26 +6,34 @@ use atrium_storage::{
     Action, DeploymentPlan, DeploymentState, Failure, ImportResult, Inspect, LibraryFile, Metadata,
     Progress, Report, Resolution, Store, Workspace,
 };
+use rfd::AsyncFileDialog;
 use serde::Serialize;
 use std::{
     collections::VecDeque,
     path::PathBuf,
-    process::Command,
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex, MutexGuard, PoisonError, TryLockError,
     },
     time::Instant,
 };
-use tauri::{AppHandle, DragDropEvent, Emitter, Manager, WindowEvent};
+use tauri::{AppHandle, DragDropEvent, Emitter, Manager, RunEvent, WindowEvent};
 
 type Database = Mutex<Store>;
 /// Opens the library on first use, so that a failure reaches the page, which offers a retry.
 fn database(app: &AppHandle) -> Result<&Database, Failure> {
     if app.try_state::<Database>().is_none() {
-        let dir = app.path().app_data_dir().map_err(std::io::Error::other)?;
+        const NAME: &str = "skyrim-se.sqlite3";
+        let mut dir = app.path().app_data_dir().map_err(std::io::Error::other)?;
+        // Windows can copy that folder between PCs that share an account, which is no place for
+        // many gigabytes. Libraries that are already there stay, and one that cannot be reached
+        // is an error rather than a reason to start an empty one.
+        if !dir.join(NAME).try_exists()? {
+            let local = app.path().app_local_data_dir();
+            dir = local.map_err(std::io::Error::other)?;
+        }
         std::fs::create_dir_all(&dir)?;
-        app.manage(Mutex::new(Store::open(&dir.join("skyrim-se.sqlite3"))?));
+        app.manage(Mutex::new(Store::open(&dir.join(NAME))?));
     }
     Ok(app.state::<Database>().inner())
 }
@@ -43,6 +51,16 @@ fn acquire<T>(store: &Mutex<T>) -> Result<MutexGuard<'_, T>, Failure> {
 fn db(app: &AppHandle) -> Result<MutexGuard<'_, Store>, Failure> {
     acquire(database(app)?)
 }
+/// A dialog that stays in front of the window. The page waits for its answer, so Atrium would
+/// look frozen if the dialog ended up behind it.
+fn dialog(app: &AppHandle) -> AsyncFileDialog {
+    let dialog = AsyncFileDialog::new();
+    match app.get_webview_window("main") {
+        Some(window) => dialog.set_parent(&window),
+        None => dialog,
+    }
+}
+
 #[tauri::command]
 async fn workspace(app: AppHandle, action: Action) -> Result<Workspace, Failure> {
     tauri::async_runtime::spawn_blocking(move || db(&app)?.execute(action))
@@ -68,7 +86,7 @@ async fn compare_folder(
     app: AppHandle,
     target: atrium_storage::Target,
 ) -> Result<Option<Report>, Failure> {
-    let Some(chosen) = rfd::AsyncFileDialog::new()
+    let Some(chosen) = dialog(&app)
         .set_title("Compare a test Data folder (read only)")
         .pick_folder()
         .await
@@ -93,7 +111,7 @@ async fn compare_folder(
 
 #[tauri::command]
 async fn choose_deployment_folder(app: AppHandle) -> Result<Option<DeploymentState>, Failure> {
-    let Some(chosen) = rfd::AsyncFileDialog::new()
+    let Some(chosen) = dialog(&app)
         .set_title("Select a disposable deployment folder. Do not select Skyrim.")
         .pick_folder()
         .await
@@ -133,10 +151,14 @@ enum DeploymentAction {
     Forget,
 }
 
+/// Quitting waits for this, so that closing the window does not leave a deployment half done.
+static DEPLOYING: Mutex<()> = Mutex::new(());
+
 #[tauri::command]
 async fn deployment(app: AppHandle, request: DeploymentAction) -> Result<DeploymentState, Failure> {
     tauri::async_runtime::spawn_blocking(move || {
         let mut store = db(&app)?;
+        let _deploying = DEPLOYING.lock();
         match request {
             DeploymentAction::Status => store.deployment_state(),
             DeploymentAction::Apply { id } => store.apply_deployment(&id),
@@ -207,15 +229,12 @@ fn offer(app: &AppHandle, paths: &[PathBuf]) -> Result<Vec<Offer>, Failure> {
         queue
             .entries
             .push_back((token, path.clone(), Arc::new(AtomicBool::new(false))));
-        if queue.entries.len() > 128 {
-            queue.entries.pop_front();
-        }
     }
     Ok(result)
 }
 #[tauri::command]
 async fn choose_zips(app: AppHandle) -> Result<Vec<Offer>, Failure> {
-    let chosen = rfd::AsyncFileDialog::new()
+    let chosen = dialog(&app)
         .set_title("Import ZIP archives")
         .add_filter("ZIP archives", &["zip"])
         .pick_files()
@@ -303,21 +322,48 @@ async fn remove_version(app: AppHandle, id: String) -> Result<(), Failure> {
 fn open_bookmark(app: AppHandle, id: String) -> Result<(), Failure> {
     // Resolve only a stored, validated HTTP(S) URL. Never use a shell string.
     let url = db(&app)?.bookmark_url(&id)?;
-    #[cfg(target_os = "macos")]
-    let opener = "/usr/bin/open";
-    #[cfg(target_os = "windows")]
-    let opener =
-        PathBuf::from(std::env::var_os("SystemRoot").unwrap_or_default()).join("explorer.exe");
-    #[cfg(not(any(target_os = "windows", target_os = "macos")))]
-    let opener = "xdg-open";
-    let mut child = Command::new(opener)
-        .arg(url)
-        .spawn()
-        .map_err(|_| Failure::new("OPEN", "Could not open the browser. Copy the link instead."))?;
+    browse(&url)
+        .map_err(|_| Failure::new("OPEN", "Could not open the browser. Copy the link instead."))
+}
+
+#[cfg(not(windows))]
+fn browse(url: &str) -> std::io::Result<()> {
+    let opener = if cfg!(target_os = "macos") {
+        "/usr/bin/open"
+    } else {
+        "xdg-open"
+    };
+    let mut child = std::process::Command::new(opener).arg(url).spawn()?;
     std::thread::spawn(move || {
         let _ = child.wait();
     });
     Ok(())
+}
+/// Explorer splits an address at its equals signs and then opens Documents.
+#[cfg(windows)]
+fn browse(url: &str) -> std::io::Result<()> {
+    use std::{ffi::c_void, ptr::null};
+    #[link(name = "shell32")]
+    extern "system" {
+        fn ShellExecuteW(
+            window: *const c_void,
+            verb: *const u16,
+            file: *const u16,
+            parameters: *const u16,
+            folder: *const u16,
+            show: i32,
+        ) -> *mut c_void;
+    }
+    const SW_SHOWNORMAL: i32 = 1;
+    let url: Vec<u16> = url.encode_utf16().chain([0]).collect();
+    // SAFETY: the address ends in NUL and outlives the call. Everything else is optional.
+    let code =
+        unsafe { ShellExecuteW(null(), null(), url.as_ptr(), null(), null(), SW_SHOWNORMAL) };
+    if code as usize > 32 {
+        Ok(())
+    } else {
+        Err(std::io::ErrorKind::Other.into())
+    }
 }
 fn main() {
     tauri::Builder::default()
@@ -342,8 +388,13 @@ fn main() {
             remove_version,
             open_bookmark
         ])
-        .run(tauri::generate_context!())
-        .expect("Unable to start Atrium");
+        .build(tauri::generate_context!())
+        .expect("Unable to start Atrium")
+        .run(|_, event| {
+            if let RunEvent::Exit = event {
+                drop(DEPLOYING.lock());
+            }
+        });
 }
 
 #[cfg(test)]

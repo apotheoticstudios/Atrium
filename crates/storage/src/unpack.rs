@@ -1,11 +1,16 @@
 //! ZIPs are always unpacked into a fresh private directory. A member name is
 //! catalogue metadata, never a destination passed to the OS.
-use crate::{library::Progress, path_key::check_path, Failure, Result};
+use crate::{
+    journal::{hand_over, retry},
+    library::Progress,
+    path_key::check_path,
+    Failure, Result,
+};
 use sha2::{Digest, Sha256};
 use std::{
     collections::HashSet,
     fs::{self, File},
-    io::{BufReader, Read, Seek, SeekFrom, Write},
+    io::{BufReader, ErrorKind, Read, Seek, SeekFrom, Write},
     path::Path,
 };
 use zip::{CompressionMethod, ZipArchive};
@@ -36,8 +41,10 @@ pub(crate) fn hex(hash: Sha256) -> String {
 fn damaged() -> Failure {
     Failure::new("BAD_ZIP","The ZIP is damaged or unsupported. Use a standard, unencrypted ZIP with Store or Deflate compression.")
 }
-fn unsafe_file() -> Failure {
-    Failure::new("UNSAFE_ENTRY","The ZIP contains a link, unsafe path, special file or conflicting file names. Nothing was installed.")
+fn unsafe_file(name: &str) -> Failure {
+    // Escaped and cut short, since such a name can hold anything.
+    let name: String = name.chars().take(200).collect();
+    Failure::new("UNSAFE_ENTRY","The ZIP has a link, unsafe path, special file or conflicting name here. Nothing was installed.").about(format_args!("{name:?}"))
 }
 fn limit() -> Failure {
     Failure::new(
@@ -63,7 +70,16 @@ pub(crate) fn copy_archive(
     dest: &Path,
     f: &mut Report<'_>,
 ) -> Result<(String, u64)> {
-    let info = source.symlink_metadata()?;
+    let info = source.symlink_metadata().map_err(|error| {
+        if error.kind() == ErrorKind::NotFound {
+            Failure::new(
+                "MISSING_ZIP",
+                "This ZIP was moved or deleted. Choose it again.",
+            )
+        } else {
+            error.into()
+        }
+    })?;
     if !info.is_file()
         || !source
             .extension()
@@ -180,17 +196,22 @@ pub(crate) fn extract(dir: &Path, f: &mut Report<'_>) -> Result<Vec<Member>> {
         {
             return Err(damaged());
         }
+        // Finder writes UTF-8 without saying so, which would garble every accent.
+        let name = std::str::from_utf8(file.name_raw()).unwrap_or(file.name());
         let folder = file.is_dir();
         let mode = file.unix_mode().unwrap_or(0) & 0o170000;
         if file.is_symlink()
             || (mode != 0 && mode != if folder { 0o040000 } else { 0o100000 })
             || (folder && file.size() != 0)
         {
-            return Err(unsafe_file());
+            return Err(unsafe_file(name));
         }
-        let (path, key) = check_path(file.name(), folder).ok_or_else(unsafe_file)?;
+        // Earlier versions garbled such names, and their ZIPs still have to repair the library.
+        let (path, key) = check_path(name, folder)
+            .or_else(|| check_path(file.name(), folder))
+            .ok_or_else(|| unsafe_file(name))?;
         if !seen.insert(key.clone()) {
-            return Err(unsafe_file());
+            return Err(unsafe_file(name));
         }
         let end = file
             .data_start()
@@ -223,7 +244,7 @@ pub(crate) fn extract(dir: &Path, f: &mut Report<'_>) -> Result<Vec<Member>> {
             .match_indices('/')
             .any(|(i, _)| regular.contains(&key[..i]))
         {
-            return Err(unsafe_file());
+            return Err(unsafe_file(key));
         }
     }
 
@@ -253,14 +274,18 @@ pub(crate) fn extract(dir: &Path, f: &mut Report<'_>) -> Result<Vec<Member>> {
         if written != bytes {
             return Err(damaged());
         }
+        hand_over(&out)?;
         drop(out);
         let digest = hex(hash);
         let dest = dir.join(&digest);
-        if dest.try_exists()? {
-            fs::remove_file(tmp)?
-        } else {
-            fs::rename(tmp, dest)?
-        }
+        let known = dest.try_exists()?;
+        retry(|| {
+            if known {
+                fs::remove_file(&tmp)
+            } else {
+                fs::rename(&tmp, &dest)
+            }
+        })?;
         entries.push(Member {
             key,
             path,

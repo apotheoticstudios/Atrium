@@ -4,6 +4,7 @@ mod install;
 mod version;
 use crate::{
     check, library,
+    path_key::plain_path,
     preview::real_directory,
     profile_data::{self, Group, ProfileData},
     Failure, Inspect, Result, Store, Target,
@@ -99,8 +100,36 @@ fn tool_status(path: &Path) -> &'static str {
     }
 }
 
+/// Where Steam says it is, since people install it in any folder.
+#[cfg(windows)]
+fn registered_steam() -> Option<PathBuf> {
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::{
+        w,
+        Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ},
+    };
+    let mut text = [0u16; 1024];
+    let mut size = std::mem::size_of_val(&text) as u32;
+    // SAFETY: both names end in NUL, and `size` is the size of `text`.
+    let code = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            w!("Software\\Valve\\Steam"),
+            w!("SteamPath"),
+            RRF_RT_REG_SZ,
+            std::ptr::null_mut(),
+            text.as_mut_ptr().cast(),
+            &mut size,
+        )
+    };
+    let end = text.iter().position(|unit| *unit == 0)?;
+    (code == 0 && end > 0).then(|| std::ffi::OsString::from_wide(&text[..end]).into())
+}
+
 fn steam_roots() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
+    #[cfg(windows)]
+    dirs.extend(registered_steam());
     if let Some(home) = std::env::var_os("HOME") {
         let home = PathBuf::from(home);
         dirs.push(home.join("Library/Application Support/Steam"));
@@ -142,7 +171,7 @@ impl Store {
                     id: r.get(0)?,
                     name: r.get(1)?,
                     status: tool_status(Path::new(&path)),
-                    path,
+                    path: plain_path(&path),
                 })
             })?
             .collect::<rusqlite::Result<_>>()?;
@@ -337,6 +366,11 @@ impl Store {
         }
         if let Some(t) = &target {
             let item = match deployed.deployed.as_ref() {
+                Some(_) if deployed.missing => Check::new(
+                    "Deployment",
+                    "blocked",
+                    "The test folder moved or was replaced. Open Deployment to fix this.",
+                ),
                 Some(current) if current.id == t.id && current.revision == t.revision => {
                     Check::new(
                         "Deployment",
@@ -423,7 +457,10 @@ impl Store {
             }
         }
         Ok(LaunchState {
-            game,
+            game: game.map(|game| Installation {
+                folder: plain_path(&game.folder),
+                ..game
+            }),
             platform,
             data,
             tools: self.tools()?,

@@ -1,4 +1,4 @@
-use super::check_path;
+use super::{check_path, plain_path};
 
 fn key(raw: &str) -> String {
     check_path(raw, false)
@@ -145,6 +145,18 @@ fn rejects_disguised_paths() {
         "a\u{200B}b",
         "a<\u{338}b",
     ]);
+}
+
+#[test]
+fn shows_windows_folders_the_way_people_write_them() {
+    for (stored, shown) in [
+        (r"\\?\C:\Games\Data", r"C:\Games\Data"),
+        (r"\\?\UNC\server\share", r"\\?\UNC\server\share"),
+        (r"C:\Games", r"C:\Games"),
+        ("/Users/me/Data", "/Users/me/Data"),
+    ] {
+        assert_eq!(plain_path(stored), shown);
+    }
 }
 
 #[test]

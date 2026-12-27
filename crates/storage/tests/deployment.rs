@@ -203,6 +203,60 @@ fn deploy_switch_back_and_purge_across_restarts() {
     assert!(!f.data.join("meshes").exists());
     assert_eq!(fs::read(f.data.join("notes.txt")).unwrap(), b"UNRELATED");
     assert!(f.store.preview_deployment(None).unwrap().changes.is_empty());
+    // Only the original needs a backup. The library has the mods' files already.
+    let backups = fs::read_dir(f.db.with_extension("library").join("backups")).unwrap();
+    assert_eq!(backups.count(), 1);
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+fn a_mac_folder_is_still_known_after_its_drive_was_reconnected() {
+    use std::os::unix::fs::MetadataExt;
+    let mut f = Fixture::new();
+    f.deploy_a();
+    let folder = fs::metadata(&f.data).unwrap().ino();
+    Connection::open(&f.db)
+        .unwrap()
+        .execute(
+            "UPDATE deployment SET identity=?1",
+            [format!("999:{folder}:1")],
+        )
+        .unwrap();
+    f.reopen();
+    assert!(!f.store.deployment_state().unwrap().missing);
+    let purge = f.store.preview_deployment(None).unwrap();
+    f.store.apply_deployment(&purge.id).unwrap();
+    assert_eq!(fs::read(f.texture()).unwrap(), b"BASE");
+}
+
+#[test]
+fn an_emptied_folder_only_asks_about_files_that_had_an_original() {
+    let mut f = Fixture::new();
+    f.deploy_a();
+    fs::remove_file(f.tree()).unwrap();
+    fs::remove_file(f.texture()).unwrap();
+    // Purging would remove the tree anyway. The texture had an original, so that is a choice.
+    let p = f.store.preview_deployment(None).unwrap();
+    let asked: Vec<_> = p.blockers.iter().map(|b| (&*b.code, &*b.path)).collect();
+    assert_eq!(asked, [("EXTERNAL_CHANGE", "textures/stone.dds")]);
+    fs::write(f.texture(), "BASE").unwrap();
+    let p = f.store.preview_deployment(None).unwrap();
+    f.store.apply_deployment(&p.id).unwrap();
+    assert_eq!(f.store.deployment_state().unwrap().managed, 0);
+    assert_eq!(fs::read(f.texture()).unwrap(), b"BASE");
+    assert!(!f.tree().exists());
+}
+
+#[test]
+fn an_edited_file_is_one_problem_even_if_its_original_was_never_replaced() {
+    let mut f = Fixture::new();
+    // The folder already has what the mod supplies, so nothing is backed up.
+    fs::write(f.texture(), "SNOW").unwrap();
+    f.deploy_a();
+    fs::write(f.texture(), "MY FILE").unwrap();
+    let p = f.store.preview_deployment(None).unwrap();
+    let codes: Vec<_> = p.blockers.iter().map(|b| &*b.code).collect();
+    assert_eq!(codes, ["EXTERNAL_CHANGE"]);
 }
 
 #[test]
@@ -389,6 +443,13 @@ fn interrupted_before_first_write_is_recoverable_and_protects_both_profiles() {
             name: "Edited".into()
         })
         .is_err());
+    let version = f.store.execute(Action::Load).unwrap().variants[0]
+        .id
+        .clone();
+    assert_eq!(
+        f.store.remove_version(&version).unwrap_err().code,
+        "RECOVERY_REQUIRED"
+    );
     assert_eq!(
         f.store.recover_deployment("wrong").unwrap_err().code,
         "STALE_PLAN"

@@ -20,7 +20,7 @@ mod rows;
 use rows::{read_rows, replace_rows};
 use rusqlite::{params, Connection, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use std::{path::Path, time::Duration};
+use std::{borrow::Cow, fmt::Display, path::Path, time::Duration};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -110,20 +110,42 @@ pub struct Target {
 #[derive(Clone, Debug, Serialize)]
 pub struct Failure {
     pub code: &'static str,
-    pub message: &'static str,
+    pub message: Cow<'static, str>,
 }
 impl Failure {
     pub const fn new(code: &'static str, message: &'static str) -> Self {
+        let message = Cow::Borrowed(message);
         Self { code, message }
     }
+    /// Names the file or folder that the message is about.
+    pub(crate) fn about(self, path: impl Display) -> Self {
+        let message = format!("{path}: {}", self.message).into();
+        Self { message, ..self }
+    }
 }
+pub(crate) const DISK_FULL: Failure = Failure::new(
+    "DISK_FULL",
+    "The drive is full. Free some space, then try again.",
+);
 impl From<rusqlite::Error> for Failure {
     fn from(err: rusqlite::Error) -> Self {
+        use rusqlite::ErrorCode::*;
         eprintln!("Atrium database error: {err}");
-        Self::new(
-            "DATABASE",
-            "Could not access the local database. Check disk space and try again.",
-        )
+        match err.sqlite_error_code() {
+            Some(DatabaseBusy | DatabaseLocked) => Self::new(
+                "DATABASE_LOCKED",
+                "Something else is using the catalogue, such as a second Atrium window. Close it or wait, then try again.",
+            ),
+            Some(DatabaseCorrupt | NotADatabase) => Self::new(
+                "DAMAGED_DATABASE",
+                "The catalogue file is damaged. Quit Atrium, then restore the file from a backup.",
+            ),
+            Some(DiskFull) => DISK_FULL,
+            _ => Self::new(
+                "DATABASE",
+                "Could not access the local database. Check permissions and disk space, then try again.",
+            ),
+        }
     }
 }
 type Result<T> = std::result::Result<T, Failure>;
@@ -139,7 +161,9 @@ impl Store {
     fn init(path: &Path, sample: bool) -> Result<Self> {
         let mut db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(3))?;
-        db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=FULL;")?;
+        // Commits have to survive power loss. FULL does not sync the folder after a commit, and
+        // a Mac needs its own flush. Windows can still lose the latest one, see `Journal::write`.
+        db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=EXTRA; PRAGMA fullfsync=ON;")?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let schema = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?;
         match schema {

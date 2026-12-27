@@ -45,8 +45,8 @@ mod tests;
 
 use crate::{
     deployment::GAME_FILES,
-    journal::{is_link, move_new},
-    path_key::check_path,
+    journal::{hand_over, is_link, move_new},
+    path_key::{check_path, plain_path},
     preview::real_directory,
     unpack::hex,
     Failure, Result,
@@ -54,6 +54,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     fmt::Display,
     fs::{self, File, Metadata},
@@ -106,7 +107,7 @@ pub struct GroupInfo {
     pub files: usize,
     pub bytes: u64,
     /// Why this group cannot be counted or copied.
-    pub problem: Option<&'static str>,
+    pub problem: Option<Cow<'static, str>>,
 }
 
 /// Counts the files in every group.
@@ -153,12 +154,13 @@ pub fn export(library: &Path, id: &str, group: Group, destination: &Path) -> Res
     // The temporary folder itself is private to this user. The export should not be.
     let files = stage.path().join("files");
     fs::create_dir(&files)?;
-    for file in tree.files.values() {
+    for (index, file) in tree.files.values().enumerate() {
         let dest = files.join(&file.path);
         if let Some(parent) = dest.parent() {
             fs::create_dir_all(parent)?;
         }
-        copy(group, &origin.join(&file.path), file.bytes, &dest)?;
+        let last = index + 1 == tree.files.len();
+        copy(group, &origin.join(&file.path), file.bytes, &dest, last)?;
     }
 
     let label = format!("Atrium {} {id}", group.name());
@@ -243,7 +245,8 @@ fn import_within(
         .tempdir_in(staging)?;
     for (index, (_, file)) in fresh.iter().enumerate() {
         let staged = stage.path().join(index.to_string());
-        copy(group, &source.join(&file.path), file.bytes, &staged)?;
+        let last = index + 1 == fresh.len();
+        copy(group, &source.join(&file.path), file.bytes, &staged, last)?;
     }
     publish(stage.path(), &dir, &mut current.folders, &fresh)?;
     vault.summary()
@@ -336,8 +339,10 @@ impl Vault {
     fn summary(&self) -> Result<ProfileData> {
         let groups = GROUPS.map(|group| {
             let scanned = scan(&self.folder(group), group, usize::MAX);
-            let problem = scanned.as_ref().err().map(|failure| failure.message);
-            let tree = scanned.unwrap_or_default();
+            let (tree, problem) = match scanned {
+                Ok(tree) => (tree, None),
+                Err(failure) => (Tree::default(), Some(failure.message)),
+            };
             GroupInfo {
                 group,
                 files: tree.files.len(),
@@ -455,13 +460,13 @@ fn read(
         use windows_sys::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
         options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
     }
-    let mut file = options.open(path)?;
+    let mut file = options.open(path).map_err(|error| refuse(error.into()))?;
     // The handle must point to the expected regular file, even on Windows.
     let opened = file.metadata()?;
     #[cfg(unix)]
     let same = same_file(&seen, &opened);
-    #[cfg(windows)]
-    let same = crate::deployment::path_id(path)? == crate::deployment::handle_id(&file)?;
+    #[cfg(not(unix))]
+    let same = true; // The open flag never follows a link, and exFAT has no file IDs.
     if !same || !opened.is_file() || is_link(&opened) || opened.len() != bytes {
         return Err(refuse(changed()));
     }
@@ -492,15 +497,21 @@ fn read(
     Ok((hex(hash), opened))
 }
 
-/// Writes a copy to a new file, and flushes it unless a tool can make it again.
-fn copy(group: Group, source: &Path, bytes: u64, dest: &Path) -> Result<()> {
+/// Writes a copy to a new file, and flushes it unless a tool can make it again. A full flush
+/// takes much longer and covers the whole drive, so only the `last` copy needs one.
+fn copy(group: Group, source: &Path, bytes: u64, dest: &Path, last: bool) -> Result<()> {
     let mut output = File::create_new(dest)?;
     let (_, meta) = read(source, bytes, |chunk| output.write_all(chunk))?;
     if let Ok(modified) = meta.modified() {
         output.set_modified(modified)?;
     }
-    if group != Group::Output {
+    if group == Group::Output {
+        return Ok(());
+    }
+    if last {
         output.sync_all()?;
+    } else {
+        hand_over(&output)?;
     }
     Ok(())
 }
@@ -635,10 +646,8 @@ fn same_file(a: &Metadata, b: &Metadata) -> bool {
     a.dev() == b.dev() && a.ino() == b.ino()
 }
 
-/// Logs the path, since a failure has no room for it.
 fn refuse(path: impl Display, failure: Failure) -> Failure {
-    eprintln!("Atrium profile data: {path}: {}", failure.code);
-    failure
+    failure.about(plain_path(&path.to_string()))
 }
 
 fn explain(path: &str, error: io::Error) -> Failure {

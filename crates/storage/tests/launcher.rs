@@ -83,6 +83,16 @@ fn demo_checks_are_read_only_and_binding_is_separate_from_apply() {
         .checks
         .iter()
         .any(|c| c.detail.contains("1 unchanged")));
+    let away = temp.path().join("away");
+    fs::rename(&folder, &away).unwrap();
+    let moved = again
+        .launcher(default_profile(2), A::Status {}, None)
+        .unwrap();
+    assert!(moved
+        .checks
+        .iter()
+        .any(|c| c.label == "Deployment" && c.level == "blocked"));
+    fs::rename(&away, &folder).unwrap();
     again
         .launcher(default_profile(2), A::Forget {}, None)
         .unwrap();

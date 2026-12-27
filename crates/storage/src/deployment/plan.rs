@@ -75,16 +75,21 @@ pub(super) struct Prepared {
 }
 
 impl Prepared {
-    pub fn steps(&self) -> Vec<journal::Step> {
+    pub fn steps(&self) -> Result<Vec<journal::Step>> {
         self.plan
             .changes
             .iter()
             .filter(|c| c.before != c.after)
-            .map(|c| journal::Step {
-                path: c.path.clone(),
-                before: c.before.clone(),
-                after: c.after.clone(),
-                restore: c.operation == "restore",
+            .map(|c| {
+                let next = self.files.get(&key(&c.path)?);
+                Ok(journal::Step {
+                    path: c.path.clone(),
+                    before: c.before.clone(),
+                    after: c.after.clone(),
+                    restore: c.operation == "restore",
+                    // Files that no mod supplies any more were managed and never hold an original.
+                    from_mod: next.is_none_or(|file| file.original != c.before),
+                })
             })
             .collect()
     }
@@ -265,8 +270,7 @@ pub(super) fn prepare(
             }
             let original = match old {
                 Some(old) => {
-                    check_current(&mut plan, &old, &path, &file.before_digest);
-                    check_backup(
+                    check_old(
                         library,
                         &mut verified,
                         &mut plan,
@@ -315,15 +319,17 @@ pub(super) fn prepare(
             continue;
         }
         let old = previous.remove(&file.key).ok_or(INVALID)?;
-        check_current(&mut plan, &old, &file.path, &file.before_digest);
-        check_backup(
-            library,
-            &mut verified,
-            &mut plan,
-            &old,
-            &file.path,
-            &file.before_digest,
-        );
+        // Nothing is left to decide about a path that is how Atrium found it.
+        if file.before_digest != old.original {
+            check_old(
+                library,
+                &mut verified,
+                &mut plan,
+                &old,
+                &file.path,
+                &file.before_digest,
+            );
+        }
         let operation = if file.before_digest == old.original {
             "unchanged"
         } else if old.original.is_some() {
@@ -348,7 +354,14 @@ pub(super) fn prepare(
     })
 }
 
-fn check_current(plan: &mut DeploymentPlan, old: &Owned, path: &str, actual: &Option<String>) {
+fn check_old(
+    library: &Path,
+    verified: &mut HashMap<String, bool>,
+    plan: &mut DeploymentPlan,
+    old: &Owned,
+    path: &str,
+    actual: &Option<String>,
+) {
     if actual.as_ref() != Some(&old.digest) {
         plan.blockers.push(Issue {
             code: "EXTERNAL_CHANGE".into(),
@@ -363,23 +376,14 @@ fn check_current(plan: &mut DeploymentPlan, old: &Owned, path: &str, actual: &Op
             }
             .into(),
         });
+        return;
     }
-}
-
-// A profile switch must not carry forward a broken restore point. If the
-// original is still present, execute() backs it up before displacing it.
-fn check_backup(
-    library: &Path,
-    verified: &mut HashMap<String, bool>,
-    plan: &mut DeploymentPlan,
-    old: &Owned,
-    path: &str,
-    current: &Option<String>,
-) {
+    // A profile switch must not carry forward a broken restore point. If the
+    // original is still present, execute() backs it up before displacing it.
     let Some(original) = &old.original else {
         return;
     };
-    if current.as_ref() == Some(original) {
+    if actual.as_ref() == Some(original) {
         return;
     }
     if !*verified

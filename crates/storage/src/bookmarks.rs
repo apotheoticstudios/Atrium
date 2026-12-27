@@ -1,5 +1,5 @@
 use crate::{Failure, Result};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use url::Url;
 
@@ -73,7 +73,11 @@ impl crate::Store {
     pub fn bookmark_url(&self, id: &str) -> Result<String> {
         let url: String = self
             .0
-            .query_row("SELECT url FROM bookmarks WHERE id=?1", [id], |r| r.get(0))?;
+            .query_row("SELECT url FROM bookmarks WHERE id=?1", [id], |r| r.get(0))
+            .optional()?
+            .ok_or_else(|| {
+                Failure::new("MISSING_LINK", "This link was removed. Reload the library.")
+            })?;
         parse_address(&url)
     }
 }

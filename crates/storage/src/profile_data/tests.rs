@@ -857,7 +857,7 @@ mod links {
         put(&world.path("private.txt"), "private");
         symlink(world.path("private.txt"), save).unwrap();
         let data = summary(&world.library(), ID).unwrap();
-        assert!(data.groups[0].problem.unwrap().contains("link"));
+        assert!(data.groups[0].problem.as_ref().unwrap().contains("link"));
         assert_eq!(code(world.export(Group::Saves)), "UNSAFE_FILE");
         assert!(tree(&world.path("exports")).is_empty());
     }

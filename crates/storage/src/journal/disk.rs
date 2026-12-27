@@ -136,8 +136,9 @@ pub(super) fn holds(path: &Path, digest: &str) -> Result<bool> {
     Ok(matches!(look(path)?, Found::File(found) if found == digest))
 }
 
-/// Writes a flushed copy to a new file. Returns false if the source is unusable or
-/// its bytes do not match, and then leaves the partial copy for the caller.
+/// Writes a copy to a new file. Returns false if the source is unusable or its bytes do
+/// not match, and then leaves the partial copy for the caller. Call `sync_folder` on the
+/// same drive before relying on any number of copies.
 pub(super) fn copy(source: &Path, dest: &Path, digest: &str) -> Result<bool> {
     let Some(mut input) = open(source).map_err(fault)? else {
         return Ok(false);
@@ -150,7 +151,7 @@ pub(super) fn copy(source: &Path, dest: &Path, digest: &str) -> Result<bool> {
             output.write_all(bytes)
         })?;
         checkpoint("flush")?;
-        flush(&output)?;
+        hand_over(&output)?;
         Ok(found)
     };
     Ok(write().map_err(fault)?.as_deref() == Some(digest))
@@ -312,19 +313,35 @@ pub(super) fn remove_file(path: &Path) -> io::Result<()> {
     })
 }
 
-/// Creates an empty file and flushes it.
-pub(super) fn flush_marker(path: &Path) -> io::Result<()> {
-    checkpoint("flush")?;
-    flush(&File::create_new(path)?)
+/// Makes all that was handed over to this folder's drive survive power loss.
+pub(super) fn sync_folder(path: &Path) -> io::Result<()> {
+    if cfg!(windows) {
+        return flush_marker(path);
+    }
+    checkpoint("sync folder")?;
+    flush(&File::open(path)?)
 }
 
-/// Makes renames in a folder durable. Windows moves are already written through.
-pub(super) fn sync_folder(path: &Path) -> io::Result<()> {
+/// Windows cannot flush a folder. NTFS logs changes in order, so flushing a new file also
+/// flushes the moves before it.
+fn flush_marker(folder: &Path) -> io::Result<()> {
+    let marker = folder.join(format!("0.{}", super::FLUSH));
+    // An interruption may have left it behind.
+    if peek(&marker)?.is_some() {
+        remove_file(&marker)?;
+    }
+    checkpoint("flush")?;
+    flush(&File::create_new(&marker)?)?;
+    remove_file(&marker)
+}
+
+/// `sync_folder` has to follow for any folder on the same drive. NTFS needs no more than that.
+pub(crate) fn hand_over_folder(path: &Path) -> io::Result<()> {
     if cfg!(windows) {
         return Ok(());
     }
     checkpoint("sync folder")?;
-    flush(&File::open(path)?)
+    hand_over(&File::open(path)?)
 }
 
 fn flush(file: &File) -> io::Result<()> {
@@ -335,7 +352,67 @@ fn flush(file: &File) -> io::Result<()> {
     file.sync_all()
 }
 
-fn retry<T>(mut action: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+/// Passes a file on to its drive, which may hold it in memory until the next `flush` of
+/// anything there. That takes far longer than this does.
+pub(crate) fn hand_over(file: &File) -> io::Result<()> {
+    #[cfg(test)]
+    if probe::SKIP_FLUSH.get() {
+        return Ok(());
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::fd::AsRawFd;
+        extern "C" {
+            fn fsync(file: std::ffi::c_int) -> std::ffi::c_int;
+        }
+        // SAFETY: the descriptor stays open for the call.
+        while unsafe { fsync(file.as_raw_fd()) } != 0 {
+            let error = io::Error::last_os_error();
+            if error.kind() != ErrorKind::Interrupted {
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::io::AsRawHandle;
+        use windows_sys::{
+            Wdk::Storage::FileSystem::NtFlushBuffersFileEx, Win32::System::IO::IO_STATUS_BLOCK,
+        };
+        const FLUSH_FLAGS_NO_SYNC: u32 = 0x2;
+        let mut status = IO_STATUS_BLOCK::default();
+        // SAFETY: the handle stays open for the call, and the flag takes no parameters.
+        let code = unsafe {
+            NtFlushBuffersFileEx(
+                file.as_raw_handle(),
+                FLUSH_FLAGS_NO_SYNC,
+                std::ptr::null(),
+                0,
+                &mut status,
+            )
+        };
+        if code >= 0 {
+            return Ok(());
+        }
+    }
+    // Some filesystems only know the full flush.
+    #[cfg(not(target_os = "macos"))]
+    file.sync_all()
+}
+
+/// Asks for the access that a move needs. Windows refuses it while another program keeps the
+/// file open, and it is better to know that before copying everything.
+#[cfg(windows)]
+pub(super) fn can_move(path: &Path) -> io::Result<()> {
+    use std::os::windows::fs::OpenOptionsExt;
+    let mut options = File::options();
+    // DELETE, and FILE_FLAG_OPEN_REPARSE_POINT to never follow a link.
+    options.access_mode(0x1_0000).custom_flags(0x0020_0000);
+    retry(|| options.open(path)).map(drop)
+}
+
+pub(crate) fn retry<T>(mut action: impl FnMut() -> io::Result<T>) -> io::Result<T> {
     for pause in PAUSES {
         match action() {
             Err(error) if is_busy(&error) => thread::sleep(Duration::from_millis(pause)),
@@ -392,10 +469,7 @@ pub(super) fn fault(error: io::Error) -> Failure {
             "A file or folder is in use or protected. Close the game and other tools, check permissions, then try again.",
         )
     } else if error.kind() == ErrorKind::StorageFull {
-        Failure::new(
-            "DISK_FULL",
-            "The drive is full. Free some space, then try again.",
-        )
+        crate::DISK_FULL
     } else {
         Failure::new(
             "TARGET_IO",
@@ -448,6 +522,15 @@ pub(super) mod probe {
 #[cfg(all(test, not(windows)))]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_flush_marker_is_never_left_behind() {
+        let dir = tempfile::tempdir().unwrap();
+        // As after a power cut.
+        fs::write(dir.path().join("0.flush"), "").unwrap();
+        flush_marker(dir.path()).unwrap();
+        assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+    }
 
     #[test]
     fn no_rename_replaces_a_file() {

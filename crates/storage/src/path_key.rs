@@ -34,8 +34,21 @@ pub(crate) fn check_path(raw: &str, directory: bool) -> Option<(String, String)>
     Some((path.to_string(), keys.join("/")))
 }
 
+/// The usual spelling of a folder that Windows resolved to a form like `\\?\C:\Games`. Only for
+/// showing, since the long form is what gets stored and compared.
+pub(crate) fn plain_path(path: &str) -> String {
+    match path.strip_prefix(r"\\?\") {
+        Some(plain) if plain.get(1..3) == Some(r":\") => plain.to_owned(),
+        _ => path.to_owned(),
+    }
+}
+
 /// Lower, upper, lower approximates case folding, so sigma and sharp s variants match.
 fn component_key(part: &str) -> String {
+    // The same result for plain names, which nearly all are, in a fraction of the time.
+    if part.is_ascii() {
+        return part.to_ascii_lowercase();
+    }
     part.nfkc()
         .flat_map(char::to_lowercase)
         .flat_map(char::to_uppercase)

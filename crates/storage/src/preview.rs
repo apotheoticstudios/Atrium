@@ -90,43 +90,72 @@ pub fn analyze(
     overrides: &BTreeMap<String, String>,
     target: Option<&Path>,
 ) -> Result<Analysis> {
-    let mut report = Report::default();
-    let (mut claims, labels) = collect(db, ordered, &mut report)?;
-    choose(&mut claims, overrides, &mut report);
-    find_clashes(&mut claims, &labels, &mut report);
+    Ok(Winners::read(db, ordered, overrides)?.compare(root, target))
+}
 
-    let mut target = target.map(|dir| Target::open(dir, root, claims.is_empty(), &mut report));
-    let files = claims
-        .into_iter()
-        .map(|(key, claim)| {
-            let winner = claim.winner();
-            let mut file = PreviewFile {
-                path: winner.path.clone(),
-                winner_id: winner.variant_id.clone(),
-                reason: claim.reason.to_owned(),
-                operation: None,
-                before_digest: None,
-                key,
-                providers: Vec::new(),
-            };
-            if let Some(target) = &mut target {
-                // Only a well-formed digest may name a file in the library.
-                let operation = if claim.blocked || !is_digest(&winner.digest) {
-                    "blocked"
-                } else {
-                    let label = &labels[&winner.variant_id];
-                    target.compare(&mut file, winner, label, &mut report)
-                };
-                file.operation = Some(operation.to_owned());
-            }
-            file.providers = claim.providers;
-            file
+/// What the catalogue says about every file, before a look at any disk.
+pub(crate) struct Winners {
+    claims: Claims,
+    labels: Labels,
+    report: Report,
+}
+
+impl Winners {
+    pub(crate) fn read(
+        db: &Connection,
+        ordered: &[Row],
+        overrides: &BTreeMap<String, String>,
+    ) -> Result<Self> {
+        let mut report = Report::default();
+        let (mut claims, labels) = collect(db, ordered, &mut report)?;
+        choose(&mut claims, overrides, &mut report);
+        find_clashes(&mut claims, &labels, &mut report);
+        Ok(Self {
+            claims,
+            labels,
+            report,
         })
-        .collect();
-    Ok(Analysis {
-        files,
-        blockers: report.0.into_iter().collect(),
-    })
+    }
+
+    pub(crate) fn compare(self, root: &Path, target: Option<&Path>) -> Analysis {
+        let Self {
+            claims,
+            labels,
+            mut report,
+        } = self;
+        let mut target = target.map(|dir| Target::open(dir, root, claims.is_empty(), &mut report));
+        let files = claims
+            .into_iter()
+            .map(|(key, claim)| {
+                let winner = claim.winner();
+                let mut file = PreviewFile {
+                    path: winner.path.clone(),
+                    winner_id: winner.variant_id.clone(),
+                    reason: claim.reason.to_owned(),
+                    operation: None,
+                    before_digest: None,
+                    key,
+                    providers: Vec::new(),
+                };
+                if let Some(target) = &mut target {
+                    // Only a well-formed digest may name a file in the library.
+                    let operation = if claim.blocked || !is_digest(&winner.digest) {
+                        "blocked"
+                    } else {
+                        let label = &labels[&winner.variant_id];
+                        target.compare(&mut file, winner, label, &mut report)
+                    };
+                    file.operation = Some(operation.to_owned());
+                }
+                file.providers = claim.providers;
+                file
+            })
+            .collect();
+        Analysis {
+            files,
+            blockers: report.0.into_iter().collect(),
+        }
+    }
 }
 
 type Claims = BTreeMap<String, Claim>;
@@ -293,7 +322,7 @@ fn is_digest(digest: &str) -> bool {
             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-pub(crate) use target::{real_directory, verified_backup};
+pub(crate) use target::{forget, real_directory, verified_backup};
 pub(crate) fn observe_paths<'a>(
     root: &Path,
     paths: impl Iterator<Item = (&'a String, &'a String)>,

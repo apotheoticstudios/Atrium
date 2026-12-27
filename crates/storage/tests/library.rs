@@ -155,6 +155,30 @@ fn stored_members_keep_their_display_paths_without_creating_archive_directories(
     assert!(!dir.path().join("local.library/Textures").exists());
 }
 #[test]
+fn names_in_a_zip_from_finder_keep_their_accents() {
+    let (dir, mut store) = setup();
+    let path = make(dir.path(), &[("Café.esp", b"x"), ("Why？.txt", b"y")]);
+    // Finder does not set the flag that says names are UTF-8. Both headers have one.
+    let mut zip = fs::read(&path).unwrap();
+    for (header, flags) in [(b"PK\x03\x04", 7), (b"PK\x01\x02", 9)] {
+        for start in 0..zip.len() - 9 {
+            if zip[start..].starts_with(header) {
+                assert_ne!(zip[start + flags] & 8, 0);
+                zip[start + flags] &= !8;
+            }
+        }
+    }
+    fs::write(&path, zip).unwrap();
+    let id = store.import_zip(&path, details("1"), |_| true);
+    let id = id.unwrap().variant_id;
+    let files = store.list_files(&id).unwrap();
+    // Atrium does not allow the second name, so it stays as garbled as in earlier versions.
+    assert_eq!(
+        [&*files[0].path, &*files[1].path],
+        ["Café.esp", "Why∩╝ƒ.txt"]
+    );
+}
+#[test]
 fn traversal_aliases_and_links_leave_no_payload() {
     let (dir, mut store) = setup();
     for path in [
@@ -202,6 +226,25 @@ fn traversal_aliases_and_links_leave_no_payload() {
         "UNSAFE_ENTRY"
     );
     clean(&dir, &mut store);
+}
+#[test]
+fn failures_name_their_cause() {
+    let (dir, mut store) = setup();
+    let file = make(dir.path(), &[("a", b"one")]);
+    fs::remove_file(&file).unwrap();
+    let import = store.import_zip(&file, details("1"), |_| true);
+    assert_eq!(import.unwrap_err().code, "MISSING_ZIP");
+    assert_eq!(store.bookmark_url("gone").unwrap_err().code, "MISSING_LINK");
+
+    let db = dir.path().join("local.db");
+    let other = rusqlite::Connection::open(&db).unwrap();
+    other.execute_batch("BEGIN IMMEDIATE").unwrap();
+    let action = serde_json::from_value(json!({"type":"compact","value":true})).unwrap();
+    assert_eq!(store.execute(action).unwrap_err().code, "DATABASE_LOCKED");
+    drop((store, other));
+    fs::write(&db, [b'x'; 4096]).unwrap();
+    let opened = Store::open(&db).map(drop);
+    assert_eq!(opened.unwrap_err().code, "DAMAGED_DATABASE");
 }
 #[test]
 fn cancellation_rolls_back_even_during_publication() {

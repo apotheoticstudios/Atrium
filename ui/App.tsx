@@ -208,6 +208,14 @@ export function App({
       }),
     [dirty, onCloseGuard],
   )
+  // Windows reloads the page on F5 and from the right-click menu, which would lose all of this.
+  useEffect(() => {
+    const ask = (event: BeforeUnloadEvent) => {
+      if (dirty || pending.current || importing.current) event.preventDefault()
+    }
+    window.addEventListener('beforeunload', ask)
+    return () => window.removeEventListener('beforeunload', ask)
+  }, [dirty])
   function protect(proceed: () => void) {
     if (dirty) setPrompt({ kind: 'discard', proceed })
     else proceed()

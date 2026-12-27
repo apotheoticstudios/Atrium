@@ -1,4 +1,4 @@
-//! Read the fixed version from a PE32+ version resource without loading the
+//! Read the version from a PE32+ version resource without loading the
 //! executable. Binary offsets are untrusted. Read only bounded header ranges.
 use std::io::{Read, Seek, SeekFrom};
 
@@ -100,7 +100,10 @@ pub(super) fn runtime(file: &mut (impl Read + Seek)) -> Option<String> {
     if size < 92 {
         return None;
     }
-    let value = bytes::<92>(file, resolve(dword(&entry, 0)?, size)?)?;
+    let mut value = vec![0; size.min(64 * 1024) as usize];
+    file.seek(SeekFrom::Start(resolve(dword(&entry, 0)?, size)?))
+        .ok()?;
+    file.read_exact(&mut value).ok()?;
     if !(92..=size).contains(&u32::from(word(&value, 0)?))
         || word(&value, 2)? != 52
         || word(&value, 4)? != 0
@@ -114,6 +117,10 @@ pub(super) fn runtime(file: &mut (impl Read + Seek)) -> Option<String> {
         }
     }
     let (ms, ls) = (dword(&value, 48)?, dword(&value, 52)?);
+    // Skyrim SE 1.5.97 has only a placeholder here, and its version as text further on.
+    if (ms, ls) == (0x0001_0000, 0) {
+        return product_version(&value);
+    }
     Some(format!(
         "{}.{}.{}.{}",
         ms >> 16,
@@ -121,6 +128,24 @@ pub(super) fn runtime(file: &mut (impl Read + Seek)) -> Option<String> {
         ls >> 16,
         ls & 0xffff
     ))
+}
+
+fn product_version(resource: &[u8]) -> Option<String> {
+    let units: Vec<u16> = (0..resource.len() / 2)
+        .filter_map(|i| word(resource, 2 * i))
+        .collect();
+    let key: Vec<u16> = "ProductVersion\0".encode_utf16().collect();
+    let start = units.windows(key.len()).position(|found| found == key)? + key.len();
+    // Zeros may pad the key, and another one ends the text.
+    let text = units[start..].iter().skip_while(|unit| **unit == 0);
+    let text: String = text
+        .take_while(|unit| **unit != 0)
+        .take(32)
+        .map(|unit| char::from_u32(u32::from(*unit)).unwrap_or('?'))
+        .collect();
+    let is_version =
+        text.split('.').count() == 4 && text.split('.').all(|n| n.parse::<u16>().is_ok());
+    is_version.then_some(text)
 }
 
 #[cfg(test)]
@@ -161,6 +186,29 @@ pub(super) fn fixture() -> Vec<u8> {
 mod tests {
     use super::*;
     use std::io::Cursor;
+    #[test]
+    fn reads_the_text_when_the_numbers_are_a_placeholder() {
+        // Adds the text to the resource, whose size is in two places, and clears the numbers.
+        let with = |text: &str| {
+            let mut v = fixture();
+            let more: Vec<u8> = format!("ProductVersion\0\0{text}\0")
+                .encode_utf16()
+                .flat_map(u16::to_le_bytes)
+                .collect();
+            v[732..732 + more.len()].copy_from_slice(&more);
+            let size = 92 + more.len() as u32;
+            v[612..616].copy_from_slice(&size.to_le_bytes());
+            v[640..642].copy_from_slice(&(size as u16).to_le_bytes());
+            v[688..692].copy_from_slice(&0x0001_0000u32.to_le_bytes());
+            v[692..696].fill(0);
+            runtime(&mut Cursor::new(v))
+        };
+        assert_eq!(with("1.5.97.0").as_deref(), Some("1.5.97.0"));
+        for unknown in ["", "1.5", "1.5.97.x", "1.5.97.0.0", "99999.0.0.0"] {
+            assert_eq!(with(unknown), None, "{unknown}");
+        }
+    }
+
     #[test]
     fn reads_resource_and_rejects_malformed_or_truncated_headers() {
         let v = fixture();

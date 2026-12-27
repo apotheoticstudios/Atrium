@@ -3,11 +3,15 @@
 mod location;
 mod plan;
 
-use crate::{journal, library, path_key::check_path, preview, Failure, Result, Store, Target};
+use crate::{
+    journal, library,
+    path_key::{check_path, plain_path},
+    preview, Failure, Result, Store, Target,
+};
 use location::Location;
 pub(crate) use location::GAME_FILES;
 #[cfg(windows)]
-pub(crate) use location::{handle_id, path_id};
+pub(crate) use location::{change_time, file_number, path_id};
 pub use plan::DeploymentPlan;
 use plan::{prepare, Prepared};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior::Immediate};
@@ -36,6 +40,7 @@ pub struct ProfileRef {
 #[derive(Debug, Serialize)]
 pub struct Recovery {
     pub id: String,
+    /// Every file of the operation, or only the ones that need review once recovery was tried.
     pub paths: Vec<String>,
 }
 #[derive(Debug, Serialize)]
@@ -61,7 +66,7 @@ fn key(path: &str) -> Result<String> {
         .map(|(_, k)| k)
         .ok_or(INVALID)
 }
-fn idle(db: &Connection) -> Result<()> {
+pub(super) fn idle(db: &Connection) -> Result<()> {
     if db.query_row(
         "SELECT EXISTS(SELECT 1 FROM deployment_operation) OR EXISTS(SELECT 1 FROM file_journal)",
         [],
@@ -117,20 +122,21 @@ fn state(db: &Connection) -> Result<DeploymentState> {
         .collect::<rusqlite::Result<_>>()?;
     let pending = db
         .query_row("SELECT id,paths FROM deployment_operation", [], |r| {
-            Ok((r.get(0)?, r.get::<_, String>(1)?))
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
         })
         .optional()?;
     let recovery = if let Some((id, json)) = pending {
-        Some(Recovery {
-            id,
-            paths: serde_json::from_str(&json).map_err(|_| INVALID)?,
-        })
+        let mut paths = journal::unresolved(db, &id);
+        if paths.is_empty() {
+            paths = serde_json::from_str(&json).map_err(|_| INVALID)?;
+        }
+        Some(Recovery { id, paths })
     } else {
         None
     };
     Ok(DeploymentState {
         missing: folder.is_some() && Location::load(db).is_err(),
-        folder,
+        folder: folder.as_deref().map(plain_path),
         deployed,
         managed,
         released,
@@ -253,7 +259,7 @@ impl Store {
                 "Resolve all blockers and preview again.",
             ));
         }
-        let steps = work.steps();
+        let steps = work.steps()?;
         let paths: Vec<_> = steps.iter().map(|s| &s.path).collect();
         tx.execute(
             "INSERT INTO deployment_operation(singleton,id,profile_id,paths) VALUES(1,?1,?2,?3)",
@@ -277,6 +283,11 @@ impl Store {
         match result {
             Ok(view) => Ok(view),
             Err(error) => {
+                for step in &steps {
+                    let mut file = work.location.path.clone();
+                    file.extend(step.path.split('/'));
+                    preview::forget(&file);
+                }
                 // Do not undo a transaction SQLite already marked complete.
                 if self.rollback(id).is_err() {
                     return Err(RECOVERY);
@@ -379,7 +390,13 @@ mod restart {
         let mut s = Store::open(&db).unwrap();
         s.choose_target(&data).unwrap();
         let (base, snow, oak) = (digest(b"BASE"), digest(b"SNOW"), digest(b"OAK"));
-        fs::write(s.1.join("blobs").join(&oak), b"OAK").unwrap();
+        let blobs = s.1.join("blobs");
+        fs::write(blobs.join(&oak), b"OAK").unwrap();
+        // The deployed version was removed, but this file of it was locked at the time.
+        fs::write(blobs.join(&snow), b"SNOW").unwrap();
+        let removal = s.1.join("staging/remove-version");
+        fs::create_dir_all(&removal).unwrap();
+        fs::write(removal.join("objects"), &snow).unwrap();
         s.0.execute("UPDATE deployment SET profile_id='default',revision=1", [])
             .unwrap();
         s.0.execute(
@@ -398,6 +415,7 @@ mod restart {
             before: Some(snow.clone()),
             after: Some(oak),
             restore: false,
+            from_mod: true,
         };
         journal::execute(&s.0, &s.1, &data, id, &[step]).unwrap();
         drop(s);
@@ -427,6 +445,11 @@ mod restart {
         );
         assert!(repaired.recover_deployment(id).is_err());
         assert_eq!(fs::read(&file).unwrap(), b"SNOW");
+        // Now that nothing needs it any more, the next start deletes it.
+        assert!(blobs.join(&snow).exists());
+        drop(repaired);
+        Store::open(&db).unwrap();
+        assert!(!blobs.join(&snow).exists());
     }
 
     #[test]

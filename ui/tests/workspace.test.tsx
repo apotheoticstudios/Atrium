@@ -72,6 +72,10 @@ function query<T extends HTMLElement = HTMLElement>(css: string): T {
   if (!el) throw Error('Missing ' + css + ' in ' + document.body.textContent)
   return el
 }
+/** False if the page asks before a reload, which would lose what is not saved. */
+function mayReload() {
+  return window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+}
 function labelled(label: string) {
   return query('[aria-label="' + label + '"]')
 }
@@ -160,7 +164,9 @@ test('filter prevents hidden moves, close and selection guards keep drafts, stal
   await input(labelled('Filter mods'), 'disabled')
   expect((labelled('Move Echoes of the Reach') as HTMLButtonElement).disabled).toBe(true)
   await click('Clear')
+  expect(mayReload()).toBe(true)
   await click('Remove Emberlight')
+  expect(mayReload()).toBe(false)
   let closed = false
   await act(async () => {
     expect(
@@ -272,6 +278,7 @@ test('import progress and cancellation apply only to the current archive', async
   await act(async () => drop({ Ok: [archive(2)] }))
   expect(query('dialog').textContent).toContain('1 more in queue')
   expect(guard?.(() => {})).toBe(true)
+  expect(mayReload()).toBe(false)
   const progress = { stage: 'Extracting files', done: 4, total: 10 }
   await act(async () => notify({ token: 2, progress }))
   expect(query('dialog [role=status]').textContent).toBe('Preparing')
