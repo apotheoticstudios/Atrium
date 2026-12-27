@@ -106,6 +106,8 @@ The app uses one writer lock per library. Choosing a disposable root records its
 
 The SQLite operation record precedes all target writes. The file journal records staging, moves and rollback. The engine verifies displaced bytes, uses exclusive moves on macOS and Windows, and keeps verified copies of everything it replaces in the library. Originals and outside edits go to `backups`. A mod's file only does if its copy in `blobs` is damaged. Files are handed to the drive one by one and flushed together before each phase is recorded, which relies on NTFS logging its changes in order. A failure names the file it is about. Publication updates ownership and clears the journal in one transaction. If rollback cannot verify a file, Atrium keeps the operation pending for review. Only managed files and empty directories created by Atrium are eligible for cleanup. Staging that another program holds gets a mark, and the next deployment deletes it. The recovery tests interrupt both writes and rollback, including stopping a separate process with the journal on disk.
 
+Previews, choices, deployments and recovery report their stages through the same callback as ZIP imports. Every report says whether the task can still stop. A deployment can until its staged copies are flushed, right before the journal records that files are moving. Until then only its staging has to go, so the folder is as it was. Recovery only reports. The desktop passes the reports on as `deployment-progress` events, and `cancel_deployment` sets a flag that is read between files. Launch checks and **Compare folder** compare the same files but show no progress yet.
+
 Claude 1 supplied the file journal, disk operations and crash tests. Claude 2 supplied the deployment UI and component tests. The integrated screen combines its paged file search, operation filters and hash viewer with the workspace's existing deployment controls and native bridge tests. Codex integrated the profile planner, root identity checks, SQLite state, desktop commands, external change handling and end-to-end tests. The app launcher no longer starts Claude. The separate team launcher checks both identities and refuses duplicate work.
 
 ### Reference notes
@@ -130,7 +132,7 @@ The page arranges existing parts in the layout of MO2: ModTable, ConflictExplore
 
 Each change to the draft requests the whole file list. One request runs at a time and replaced drafts are skipped. In a release build on macOS a request for 2,000 mods with 200 files each takes 0.8 s. Its answer is 188 MB, and the page needs longer than that to read it. Add a summary command to the backend, with file lists in pages, before supporting lists of that size.
 
-The desktop rejects a library call while another one runs. `ui/queue.ts` now sends calls in order, apart from those that open a dialog or cancel an import. **Compare folder** opens a dialog, so queuing it could hold up Save. The checks on this page wait until a comparison has finished reading files.
+The desktop rejects a library call while another one runs. `ui/queue.ts` now sends calls in order, apart from those that open a dialog or cancel something. **Compare folder** opens a dialog, so queuing it could hold up Save. The checks on this page wait until a comparison has finished reading files.
 
 Saves, LOOT, separators and conflicts inside BSA archives are left out until the backend supports them.
 
@@ -166,7 +168,7 @@ On Windows, `ShellExecuteW` starts the program in its own folder. Windows then a
 
 The packaged Mac test app ran launch checks on a private demo, selected it for deployment and previewed the default profile. The automated tests also deploy and purge conflicting ZIPs there, switch between independent save folders and restore an original from an upgraded Phase 4 catalogue. The recovery test stops a deployment at each of its changes to the disk or journal, then each rollback in the same way. On a Mac that makes 49 points and 644 combinations. Windows needs fewer flushes and has fewer of both.
 
-Starting programs has not been tried on Windows. A Mac only type-checked that code with the Windows switches turned on. Try the following on a Windows PC, with no real mods at stake.
+Starting programs and cancelling a deployment have not been tried on Windows. A Mac only type-checked the code for starting programs with the Windows switches turned on. Try the following on a Windows PC, with no real mods at stake.
 
 1. Run SKSE and Skyrim with Steam open, then once with Steam closed. The confirmation must be in front of the window, and **Cancel** must start nothing.
 2. Change the mod list without saving, or rename `Data/Skyrim.esm`. Skyrim and SKSE must be blocked with a reason. Tools must still start.
@@ -174,5 +176,6 @@ Starting programs has not been tried on Windows. A Mac only type-checked that co
 4. Run a tool that needs administrator rights. Accept once and decline once. Declining must show an error and leave Atrium usable.
 5. Run a tool that was just downloaded, and one on a network drive.
 6. Close Atrium while Skyrim runs. The game must keep running.
+7. Deploy a few thousand files to a test folder and cancel while Atrium copies them. The folder must be exactly as before, with no `.atrium-` folder left in it. Then apply the same preview and let it finish.
 
 The full Phase 5 exit test remains open. On Windows, validate actual installations and editions, launch Skyrim and SKSE, safely route saves, settings, plugin lists and output, and switch two profiles without cross-writing. Keep game deployment disabled until the Windows checks pass.

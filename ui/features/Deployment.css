@@ -2,6 +2,41 @@
   gap: 18px;
   margin-bottom: 14px;
 }
+/* In view wherever the page is scrolled. Most tasks end before it shows, so it does not make
+   the page jump for them. */
+.dp .dp-task {
+  position: sticky;
+  top: 8px;
+  bottom: 8px;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 14px;
+  padding: 10px 16px 14px;
+  animation: dp-wait 0.3s step-end;
+}
+@keyframes dp-wait {
+  from {
+    visibility: hidden;
+    max-height: 0;
+    margin: 0;
+    padding-block: 0;
+    border-width: 0;
+  }
+}
+.dp .dp-task p {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  min-height: 36px;
+  max-width: none;
+  margin: 0;
+}
+.dp-task progress {
+  flex: 1 0 100%;
+  accent-color: var(--gold);
+}
 .dp-done {
   width: fit-content;
   margin-bottom: 14px;
@@ -40,6 +75,9 @@
   display: inline;
   margin-left: 8px;
   font-weight: 400;
+}
+.dp .cx-blockers .actions + ul {
+  margin-top: 12px;
 }
 .dp .cx-blockers code,
 .dp td code {

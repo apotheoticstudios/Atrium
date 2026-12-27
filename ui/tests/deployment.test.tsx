@@ -16,9 +16,9 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { App } from '../App'
-import type { DeploymentApi, DeploymentState } from '../deployment'
+import type { DeploymentApi, DeploymentState, Issue } from '../deployment'
 import type { LauncherApi } from '../launcher'
-import type { Dispatch, Row } from '../types'
+import type { Dispatch, Progress, Row } from '../types'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 HTMLDialogElement.prototype.showModal = function () {
@@ -52,6 +52,8 @@ const api: DeploymentApi = {
   resolve: (id, path, action) => send({ type: 'resolve', id, path, action }),
   recover: (id) => send({ type: 'recover', id }),
   forget: () => send({ type: 'forget' }),
+  progress: async () => () => {},
+  cancel: async () => {},
 }
 const read = (name: string) => readFileSync(join(dir, 'test-data', name), 'utf8')
 const write = (name: string, text: string) => writeFileSync(join(dir, 'test-data', name), text)
@@ -165,6 +167,111 @@ test('an outside edit blocks a purge until it is kept, and is the original once 
   expect(read('pine.txt')).toBe('MINE')
 })
 
+test('shows how far a task is, and cancels it only while that still works', async () => {
+  let notify!: (progress: Progress) => void
+  let go!: () => void
+  let fail!: (err: unknown) => void
+  let cancels = 0
+  const held = () => new Promise<void>((resolve, reject) => ([go, fail] = [resolve, reject]))
+  await mount({
+    ...api,
+    preview: (target) => held().then(() => api.preview(target)),
+    apply: (id) => held().then(() => api.apply(id)),
+    progress: async (listener) => {
+      notify = listener
+      return () => {}
+    },
+    cancel: async () => {
+      cancels++
+    },
+  })
+  const report = (stage: string, done: number, total: number, cancellable: boolean) =>
+    act(async () => notify({ stage, done, total, cancellable }))
+  const bar = () => document.querySelector<HTMLProgressElement>('.dp-task progress')
+  await press('Deployment')
+  await press('Choose folder')
+  await press('Preview deploy')
+  expect(text('.dp-task')).toBe('Checking files…')
+  await report('Checking files', 1200, 4000, true)
+  expect(text('.dp-task')).toContain('1,200 of 4,000 files')
+  expect(bar()!.position).toBe(0.3)
+  await press('Cancel')
+  expect(cancels).toBe(1)
+  expect(button('Cancelling…')!.disabled).toBe(true)
+  await act(async () => fail({ code: 'CANCELLED', message: 'Cancelled. Nothing was changed.' }))
+  expect(document.activeElement?.className).toBe('dp-done')
+  expect(document.activeElement?.textContent).toBe('Cancelled. Nothing was changed.')
+  expect(document.querySelector('main [role=alert]')).toBeNull()
+  await report('Checking files', 1300, 4000, true)
+  expect(document.querySelector('.dp-task')).toBeNull()
+
+  await press('Preview deploy')
+  expect(bar()).toBeNull()
+  await act(async () => go())
+  await apply()
+  await report('Copying files', 0, 1, true)
+  await press('Cancel')
+  // This click came too late, so the deployment goes on and says so.
+  await report('Moving files into place', 0, 1, false)
+  expect(text('.dp-task')).toBe('Moving files into place. Keep Atrium open…0 of 1 file')
+  await report('Cleaning up', 0, 0, false)
+  expect(text('.dp-task')).toBe('Cleaning up. Keep Atrium open…')
+  expect(bar()!.position).toBe(-1)
+  await act(async () => go())
+  expect(text('.dp-done')).toBe('Default is deployed.')
+  expect(read('pine.txt')).toBe('2')
+})
+
+test('settles every outside edit at once, but only after a confirmation', async () => {
+  const issue = (path: string, action: Issue['action']): Issue => ({
+    code: 'EXTERNAL_CHANGE',
+    path,
+    message: 'A managed file changed outside Atrium.',
+    expected: null,
+    actual: 'b'.repeat(64),
+    action,
+  })
+  const settled: unknown[] = []
+  let blockers = [issue('a.esp', 'keep'), issue('b.esp', 'keep'), issue('c.esp', 'reclaim')]
+  let cancelled = false
+  await api.choose()
+  await mount({
+    ...api,
+    preview: async (target) => {
+      if (cancelled) throw { code: 'CANCELLED', message: 'Cancelled. Nothing was changed.' }
+      return { ...(await api.preview(target)), blockers }
+    },
+    resolve: async (_, path, action) => {
+      settled.push([path, action])
+      return api.status()
+    },
+  })
+  await press('Deployment')
+  await press('Preview deploy')
+  // One of a kind has its own button already.
+  expect(document.querySelectorAll('.cx-blockers .actions button')).toHaveLength(1)
+  await press('Keep all 2 edits…')
+  expect(text('dialog')).toContain('Stop managing these 2 paths?')
+  await press('Cancel')
+  expect(settled).toEqual([])
+  await press('Keep all 2 edits…')
+  blockers = [issue('c.esp', 'reclaim'), issue('d.esp', 'reclaim')]
+  await press('Keep all')
+  expect(settled).toEqual([[null, 'keep']])
+  await press('Manage again: d.esp')
+  await press('Manage path')
+  await press('Manage all 2 again…')
+  expect(text('dialog')).toContain('Manage these 2 paths again?')
+  // The choice stays when only the preview after it is cancelled.
+  cancelled = true
+  await press('Manage all')
+  expect(settled.slice(1)).toEqual([
+    ['d.esp', 'reclaim'],
+    [null, 'reclaim'],
+  ])
+  expect(text('.dp-done')).toBe('Your choice is saved. Preview again to continue.')
+})
+
 test('a stale preview writes nothing, takes focus and leads to a fresh one', async () => {
   await press('Choose folder')
   await press('Preview deploy')
@@ -209,22 +316,25 @@ test('a failed rollback never claims nothing changed, and recovery stays require
       blockers: [],
     }),
     apply: async () => {
-      now = { ...idle, recovery: { id: 'op', paths: ['a.txt'] } }
+      now = { ...idle, recovery: { id: 'op', paths: ['a.txt', 'b.txt'], review: false } }
       throw { code: 'RECOVERY_REQUIRED', message: 'Interrupted.' }
     },
     recover: async () => {
-      if (fails) throw { code: 'NEEDS_REVIEW', message: 'Unexpected contents.' }
-      return (now = idle)
+      if (!fails) return (now = idle)
+      now = { ...idle, recovery: { id: 'op', paths: ['a.txt'], review: true } }
+      throw { code: 'NEEDS_REVIEW', message: 'Unexpected contents.' }
     },
   })
   await press('Deployment')
   await press('Preview deploy')
   await apply()
   expect(text('main [role=alert]')).toBe('Interrupted.')
+  expect(text('.cx-blockers')).toContain('The deployment was changing 2 files:')
   expect(button('Preview deploy')!.disabled).toBe(true)
   await press('Recover…')
   await press('Recover')
   expect(text('main [role=alert]')).toBe('Recovery is not finished. Unexpected contents.')
+  expect(text('.cx-blockers')).toContain('Recovery could not restore 1 file:')
   fails = false
   await press('Recover…')
   await press('Recover')

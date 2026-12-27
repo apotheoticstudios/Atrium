@@ -91,7 +91,9 @@ impl Lab {
             .iter()
             .map(|(key, id)| (key.to_string(), id.to_string()))
             .collect::<BTreeMap<_, _>>();
-        let result = analyze(&db, &self.library(), rows, &overrides, target);
+        let result = analyze(&db, &self.library(), rows, &overrides, target, &mut |_| {
+            true
+        });
         drop(db);
         assert_eq!(tree(self.dir.path()), before);
         result
@@ -401,7 +403,10 @@ fn missing_and_incomplete_manifests_block() {
     let db = Connection::open(&path).unwrap();
     let mut rows = on(&["sky-2", "never-seen", "pine-3"]);
     rows[2].enabled = false;
-    let view = analyze(&db, dir.path(), &rows, &BTreeMap::new(), None).unwrap();
+    let view = analyze(&db, dir.path(), &rows, &BTreeMap::new(), None, &mut |_| {
+        true
+    })
+    .unwrap();
     assert!(view.files.is_empty());
     assert_eq!(blocks(&view), [("MISSING_MANIFEST", ""); 2]);
     assert!(view.blockers[0].message.starts_with("Aether Skies 2.4.1 "));

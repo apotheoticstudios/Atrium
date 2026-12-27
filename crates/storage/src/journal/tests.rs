@@ -126,10 +126,12 @@ impl World {
     }
 
     fn execute(&self, steps: &[Step]) -> Result<Vec<String>> {
-        execute(&self.db, &self.library(), &self.data(), ID, steps)
+        let (library, data) = (self.library(), self.data());
+        execute(&self.db, &library, &data, ID, steps, &mut |_| true)
     }
     fn rollback(&self) -> Result<()> {
-        rollback(&self.db, &self.library(), &self.data(), ID)
+        let (library, data) = (self.library(), self.data());
+        rollback(&self.db, &library, &data, ID, &mut |_| true)
     }
     /// Stands in for the caller's final transaction.
     fn commit(&self) {
@@ -755,7 +757,14 @@ fn the_caller_must_be_ready() {
     assert_eq!(code(world.execute(&[])), "RECOVERY_REQUIRED");
     assert_eq!(world.tree(), applied());
     // Another operation's journal is not this one's.
-    rollback(&world.db, &world.library(), &world.data(), "other").unwrap();
+    rollback(
+        &world.db,
+        &world.library(),
+        &world.data(),
+        "other",
+        &mut |_| true,
+    )
+    .unwrap();
     assert_eq!(world.tree(), applied());
 }
 
@@ -789,7 +798,8 @@ fn a_damaged_journal_is_never_followed() {
 fn unusable_folders_are_refused() {
     let world = World::new();
     let (library, data) = (world.library(), world.data());
-    let run = |library: &Path, data: &Path| execute(&world.db, library, data, ID, &plan());
+    let run =
+        |library: &Path, data: &Path| execute(&world.db, library, data, ID, &plan(), &mut |_| true);
     assert_eq!(code(run(&library, &data.join("none"))), "INVALID_TARGET");
     assert_eq!(
         code(run(&library, &data.join("notes.txt"))),
@@ -932,9 +942,9 @@ fn interrupted_child() {
     let stop = || std::process::exit(86);
     during(at, stop, || {
         if undoing {
-            rollback(&db, &library, &data, ID).unwrap();
+            rollback(&db, &library, &data, ID, &mut |_| true).unwrap();
         } else {
-            execute(&db, &library, &data, ID, &plan()).unwrap();
+            execute(&db, &library, &data, ID, &plan(), &mut |_| true).unwrap();
         }
     });
 }
@@ -1008,7 +1018,9 @@ mod links {
         let link = world.dir.path().join("link");
         symlink(world.data(), &link).unwrap();
         for link in [link.clone(), link.join("")] {
-            let result = execute(&world.db, &world.library(), &link, ID, &plan());
+            let result = execute(&world.db, &world.library(), &link, ID, &plan(), &mut |_| {
+                true
+            });
             assert_eq!(code(result), "INVALID_TARGET");
             cleanup(&link, &["empty".to_owned()]);
         }

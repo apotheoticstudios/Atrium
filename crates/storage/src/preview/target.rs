@@ -3,7 +3,10 @@
 //! spellings are noticed and never resolved. The result is a snapshot. Applying
 //! it must check every path again.
 use super::{PreviewFile, Provider, Report};
-use crate::{path_key::check_path, unpack::hex};
+use crate::{
+    path_key::check_path,
+    unpack::{self, hex},
+};
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -424,12 +427,16 @@ pub(crate) fn verified_backup(root: &Path, digest: &str) -> bool {
 /// Share the same alias, reparse point and file checks as a normal comparison.
 pub(super) fn observe_paths<'a>(
     root: &Path,
-    paths: impl Iterator<Item = (&'a String, &'a String)>,
+    paths: impl ExactSizeIterator<Item = (&'a String, &'a String)>,
     report: &mut Report,
-) -> Vec<PreviewFile> {
+    progress: &mut unpack::Report<'_>,
+) -> crate::Result<Vec<PreviewFile>> {
     let mut target = Target::open(root, root, true, report);
+    let total = paths.len() as u64;
     paths
-        .map(|(key, path)| {
+        .zip(0..)
+        .map(|((key, path), done)| {
+            unpack::report(progress, "Checking deployed files", done, total)?;
             let mut file = PreviewFile {
                 key: key.clone(),
                 path: path.clone(),
@@ -453,7 +460,7 @@ pub(super) fn observe_paths<'a>(
                     "blocked"
                 };
             file.operation = Some(operation.to_owned());
-            file
+            Ok(file)
         })
         .collect()
 }
@@ -523,12 +530,12 @@ mod tests {
         // As if the edit had not changed the time of the last change.
         known().insert(stamp(&File::open(&file).unwrap()).unwrap(), snow);
 
-        let plan = store.preview_deployment(None).unwrap();
+        let plan = store.preview_deployment(None, |_| true).unwrap();
         assert!(plan.blockers.is_empty());
-        let failure = store.apply_deployment(&plan.id).unwrap_err();
+        let failure = store.apply_deployment(&plan.id, |_| true).unwrap_err();
         assert_eq!(failure.code, "STALE_PLAN");
         assert_eq!(fs::read_to_string(&file).unwrap(), "EDIT");
-        let plan = store.preview_deployment(None).unwrap();
+        let plan = store.preview_deployment(None, |_| true).unwrap();
         assert_eq!(plan.blockers.len(), 1);
     }
 

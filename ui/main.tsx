@@ -27,7 +27,7 @@ declare global {
 }
 
 const desktop = window.__TAURI__
-// Commands that open a dialog or cancel an import must not wait in this queue.
+// Commands that open a dialog or cancel something must not wait in this queue.
 function invoke<T>(command: string, args: Record<string, unknown>) {
   return queued(() => desktop!.core.invoke<T>(command, args))
 }
@@ -54,6 +54,9 @@ const deployment: DeploymentApi | undefined = desktop
         invoke('deployment', { request: { type: 'resolve', id, path, action } }),
       recover: (id) => invoke('deployment', { request: { type: 'recover', id } }),
       forget: () => invoke('deployment', { request: { type: 'forget' } }),
+      progress: (cb) =>
+        desktop.event.listen<Parameters<typeof cb>[0]>('deployment-progress', (e) => cb(e.payload)),
+      cancel: () => desktop.core.invoke('cancel_deployment'),
     }
   : undefined
 const library: LibraryApi | undefined = desktop

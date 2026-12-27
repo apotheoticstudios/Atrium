@@ -70,9 +70,11 @@ fn demo_checks_are_read_only_and_binding_is_separate_from_apply() {
         .launcher(default_profile(2), A::BindDemo {}, None)
         .unwrap();
     let file = folder.join("textures/meadow.dds");
-    let p = store.preview_deployment(default_profile(2)).unwrap();
+    let p = store
+        .preview_deployment(default_profile(2), |_| true)
+        .unwrap();
     assert!(!file.exists());
-    store.apply_deployment(&p.id).unwrap();
+    store.apply_deployment(&p.id, |_| true).unwrap();
     assert_eq!(fs::read(&file).unwrap(), b"MEADOW");
     drop(store);
     let mut again = Store::open(&db).unwrap();
@@ -98,8 +100,8 @@ fn demo_checks_are_read_only_and_binding_is_separate_from_apply() {
         .unwrap();
     assert_eq!(fs::read(&file).unwrap(), b"MEADOW");
     assert!(again.deployment_state().unwrap().deployed.is_some());
-    let p = again.preview_deployment(None).unwrap();
-    again.apply_deployment(&p.id).unwrap();
+    let p = again.preview_deployment(None, |_| true).unwrap();
+    again.apply_deployment(&p.id, |_| true).unwrap();
     assert!(!file.exists());
 }
 
@@ -326,8 +328,10 @@ fn upgrading_a_phase_four_database_keeps_the_deployed_profile_and_originals() {
     fs::create_dir(&folder).unwrap();
     fs::write(folder.join("meadow.dds"), "BASE").unwrap();
     mod_profile(tmp.path(), &mut store);
-    let plan = store.preview_deployment(default_profile(2)).unwrap();
-    store.apply_deployment(&plan.id).unwrap();
+    let plan = store
+        .preview_deployment(default_profile(2), |_| true)
+        .unwrap();
+    store.apply_deployment(&plan.id, |_| true).unwrap();
     drop(store);
     rusqlite::Connection::open(&db)
         .unwrap()
@@ -340,7 +344,7 @@ fn upgrading_a_phase_four_database_keeps_the_deployed_profile_and_originals() {
         .launcher(default_profile(2), A::Status {}, None)
         .unwrap();
     assert!(state.game.is_none() && state.tools.is_empty());
-    let purge = upgraded.preview_deployment(None).unwrap();
-    upgraded.apply_deployment(&purge.id).unwrap();
+    let purge = upgraded.preview_deployment(None, |_| true).unwrap();
+    upgraded.apply_deployment(&purge.id, |_| true).unwrap();
     assert_eq!(fs::read(folder.join("meadow.dds")).unwrap(), b"BASE");
 }

@@ -1,5 +1,8 @@
 use super::*;
-use crate::{check, priority, read_rows, unpack::hex};
+use crate::{
+    check, priority, read_rows,
+    unpack::{self, hex},
+};
 use sha2::{Digest, Sha256};
 use std::io::{self, BufWriter, Write};
 
@@ -17,6 +20,8 @@ impl Write for PlanHasher {
     }
 }
 use std::collections::{BTreeMap, BTreeSet, HashMap};
+
+const BACKUPS: &str = "Checking backups";
 
 #[derive(Debug, Serialize)]
 pub(super) struct Owned {
@@ -109,7 +114,12 @@ impl Prepared {
         Ok(hex(hash.0))
     }
 
-    pub fn load(tx: &Connection, library: &Path, id: &str) -> Result<Self> {
+    pub fn load(
+        tx: &Connection,
+        library: &Path,
+        id: &str,
+        progress: &mut unpack::Report<'_>,
+    ) -> Result<Self> {
         let (target, expected) = tx
             .query_row(
                 "SELECT profile_id,revision,fingerprint FROM deployment_plan WHERE id=?1",
@@ -127,7 +137,7 @@ impl Prepared {
             )
             .optional()?
             .ok_or(STALE)?;
-        let rebuilt = prepare(tx, library, id.to_owned(), target.as_ref())?;
+        let rebuilt = prepare(tx, library, id.to_owned(), target.as_ref(), progress)?;
         if rebuilt.fingerprint()? != expected {
             return Err(STALE);
         }
@@ -168,6 +178,7 @@ pub(super) fn prepare(
     library: &Path,
     id: String,
     target: Option<&Target>,
+    progress: &mut unpack::Report<'_>,
 ) -> Result<Prepared> {
     idle(db)?;
     let location = Location::load(db)?;
@@ -217,6 +228,7 @@ pub(super) fn prepare(
             &order.order,
             &policy.overrides,
             Some(&location.path),
+            progress,
         )?;
         plan.blockers
             .extend(analysis.blockers.into_iter().map(Issue::from));
@@ -229,7 +241,9 @@ pub(super) fn prepare(
                 ))
             })?
             .collect::<rusqlite::Result<HashMap<_, _>>>()?;
-        for file in analysis.files {
+        let total = analysis.files.len() as u64;
+        for (file, done) in analysis.files.into_iter().zip(0..) {
+            unpack::report(progress, BACKUPS, done, total)?;
             let old = previous.remove(&file.key);
             if file.operation.as_deref() == Some("blocked") {
                 continue;
@@ -311,10 +325,13 @@ pub(super) fn prepare(
     let rest = preview::observe_paths(
         &location.path,
         previous.iter().map(|(key, f)| (key, &f.path)),
-    );
+        progress,
+    )?;
     plan.blockers
         .extend(rest.blockers.into_iter().map(Issue::from));
-    for file in rest.files {
+    let total = rest.files.len() as u64;
+    for (file, done) in rest.files.into_iter().zip(0..) {
+        unpack::report(progress, BACKUPS, done, total)?;
         if file.operation.as_deref() == Some("blocked") {
             continue;
         }

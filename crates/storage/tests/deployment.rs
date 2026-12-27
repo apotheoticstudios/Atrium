@@ -1,6 +1,7 @@
 use atrium_storage::{Action, Metadata, Resolution, Row, Store, Target};
 use rusqlite::Connection;
 use std::{
+    collections::{BTreeMap, BTreeSet},
     fs::{self, File},
     io::Write,
     path::{Path, PathBuf},
@@ -48,6 +49,21 @@ fn profile(id: &str) -> Target {
         id: id.to_string(),
         revision: 2,
     }
+}
+
+/// Everything below a folder, with the contents of each file.
+fn contents(folder: &Path) -> BTreeMap<PathBuf, Option<Vec<u8>>> {
+    let mut found = BTreeMap::new();
+    for entry in fs::read_dir(folder).unwrap() {
+        let path = entry.unwrap().path();
+        if path.is_dir() {
+            found.extend(contents(&path));
+            found.insert(path, None);
+        } else {
+            found.insert(path.clone(), Some(fs::read(&path).unwrap()));
+        }
+    }
+    found
 }
 
 impl Fixture {
@@ -125,17 +141,20 @@ impl Fixture {
     fn deploy_a(&mut self) {
         let plan = self
             .store
-            .preview_deployment(Some(profile(&self.a)))
+            .preview_deployment(Some(profile(&self.a)), |_| true)
             .unwrap();
         assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
-        self.store.apply_deployment(&plan.id).unwrap();
+        self.store.apply_deployment(&plan.id, |_| true).unwrap();
     }
 }
 
 #[test]
 fn deploy_switch_back_and_purge_across_restarts() {
     let mut f = Fixture::new();
-    let first = f.store.preview_deployment(Some(profile(&f.a))).unwrap();
+    let first = f
+        .store
+        .preview_deployment(Some(profile(&f.a)), |_| true)
+        .unwrap();
     assert_eq!(
         first
             .changes
@@ -147,13 +166,16 @@ fn deploy_switch_back_and_purge_across_restarts() {
     assert_eq!(fs::read(f.texture()).unwrap(), b"BASE");
     assert!(!f.tree().exists());
     f.reopen();
-    let state = f.store.apply_deployment(&first.id).unwrap();
+    let state = f.store.apply_deployment(&first.id, |_| true).unwrap();
     assert_eq!(state.managed, 2);
     assert_eq!(state.deployed.unwrap().id, f.a);
     assert_eq!(fs::read(f.texture()).unwrap(), b"SNOW");
     assert_eq!(fs::read(f.tree()).unwrap(), b"TREE");
     assert_eq!(
-        f.store.apply_deployment(&first.id).unwrap_err().code,
+        f.store
+            .apply_deployment(&first.id, |_| true)
+            .unwrap_err()
+            .code,
         "STALE_PLAN"
     );
     assert_eq!(
@@ -171,12 +193,15 @@ fn deploy_switch_back_and_purge_across_restarts() {
     );
     for (id, winner) in [(f.b.clone(), "OAK"), (f.a.clone(), "SNOW")] {
         f.reopen();
-        let p = f.store.preview_deployment(Some(profile(&id))).unwrap();
+        let p = f
+            .store
+            .preview_deployment(Some(profile(&id)), |_| true)
+            .unwrap();
         assert_eq!(
             p.changes.iter().map(|c| c.operation).collect::<Vec<_>>(),
             ["unchanged", "replace"]
         );
-        let state = f.store.apply_deployment(&p.id).unwrap();
+        let state = f.store.apply_deployment(&p.id, |_| true).unwrap();
         assert_eq!(state.deployed.unwrap().id, id);
         assert_eq!(fs::read_to_string(f.texture()).unwrap(), winner);
         assert_eq!(fs::read(f.tree()).unwrap(), b"TREE");
@@ -186,7 +211,7 @@ fn deploy_switch_back_and_purge_across_restarts() {
             target: profile(&f.b),
         })
         .unwrap();
-    let purge = f.store.preview_deployment(None).unwrap();
+    let purge = f.store.preview_deployment(None, |_| true).unwrap();
     assert_eq!(
         purge
             .changes
@@ -195,14 +220,19 @@ fn deploy_switch_back_and_purge_across_restarts() {
             .collect::<Vec<_>>(),
         ["remove", "restore"]
     );
-    let state = f.store.apply_deployment(&purge.id).unwrap();
+    let state = f.store.apply_deployment(&purge.id, |_| true).unwrap();
     assert_eq!(state.managed, 0);
     assert!(state.deployed.is_none());
     assert_eq!(fs::read(f.texture()).unwrap(), b"BASE");
     assert!(!f.tree().exists());
     assert!(!f.data.join("meshes").exists());
     assert_eq!(fs::read(f.data.join("notes.txt")).unwrap(), b"UNRELATED");
-    assert!(f.store.preview_deployment(None).unwrap().changes.is_empty());
+    assert!(f
+        .store
+        .preview_deployment(None, |_| true)
+        .unwrap()
+        .changes
+        .is_empty());
     // Only the original needs a backup. The library has the mods' files already.
     let backups = fs::read_dir(f.db.with_extension("library").join("backups")).unwrap();
     assert_eq!(backups.count(), 1);
@@ -224,8 +254,8 @@ fn a_mac_folder_is_still_known_after_its_drive_was_reconnected() {
         .unwrap();
     f.reopen();
     assert!(!f.store.deployment_state().unwrap().missing);
-    let purge = f.store.preview_deployment(None).unwrap();
-    f.store.apply_deployment(&purge.id).unwrap();
+    let purge = f.store.preview_deployment(None, |_| true).unwrap();
+    f.store.apply_deployment(&purge.id, |_| true).unwrap();
     assert_eq!(fs::read(f.texture()).unwrap(), b"BASE");
 }
 
@@ -236,12 +266,12 @@ fn an_emptied_folder_only_asks_about_files_that_had_an_original() {
     fs::remove_file(f.tree()).unwrap();
     fs::remove_file(f.texture()).unwrap();
     // Purging would remove the tree anyway. The texture had an original, so that is a choice.
-    let p = f.store.preview_deployment(None).unwrap();
+    let p = f.store.preview_deployment(None, |_| true).unwrap();
     let asked: Vec<_> = p.blockers.iter().map(|b| (&*b.code, &*b.path)).collect();
     assert_eq!(asked, [("EXTERNAL_CHANGE", "textures/stone.dds")]);
     fs::write(f.texture(), "BASE").unwrap();
-    let p = f.store.preview_deployment(None).unwrap();
-    f.store.apply_deployment(&p.id).unwrap();
+    let p = f.store.preview_deployment(None, |_| true).unwrap();
+    f.store.apply_deployment(&p.id, |_| true).unwrap();
     assert_eq!(f.store.deployment_state().unwrap().managed, 0);
     assert_eq!(fs::read(f.texture()).unwrap(), b"BASE");
     assert!(!f.tree().exists());
@@ -254,7 +284,7 @@ fn an_edited_file_is_one_problem_even_if_its_original_was_never_replaced() {
     fs::write(f.texture(), "SNOW").unwrap();
     f.deploy_a();
     fs::write(f.texture(), "MY FILE").unwrap();
-    let p = f.store.preview_deployment(None).unwrap();
+    let p = f.store.preview_deployment(None, |_| true).unwrap();
     let codes: Vec<_> = p.blockers.iter().map(|b| &*b.code).collect();
     assert_eq!(codes, ["EXTERNAL_CHANGE"]);
 }
@@ -264,10 +294,13 @@ fn external_change_must_be_fresh_and_explicitly_kept_then_reclaimed() {
     let mut f = Fixture::new();
     f.deploy_a();
     fs::write(f.tree(), "MY FILE").unwrap();
-    let old = f.store.preview_deployment(None).unwrap();
+    let old = f.store.preview_deployment(None, |_| true).unwrap();
     assert_eq!(old.blockers[0].code, "EXTERNAL_CHANGE");
     assert_eq!(
-        f.store.apply_deployment(&old.id).unwrap_err().code,
+        f.store
+            .apply_deployment(&old.id, |_| true)
+            .unwrap_err()
+            .code,
         "BLOCKED"
     );
     assert_eq!(fs::read(f.texture()).unwrap(), b"SNOW");
@@ -275,49 +308,176 @@ fn external_change_must_be_fresh_and_explicitly_kept_then_reclaimed() {
     let path = "meshes/oak.nif";
     assert_eq!(
         f.store
-            .resolve_deployment(&old.id, path, Resolution::Keep)
+            .resolve_deployment(&old.id, Some(path), Resolution::Keep, |_| true)
             .unwrap_err()
             .code,
         "STALE_PLAN"
     );
-    let p = f.store.preview_deployment(None).unwrap();
+    let p = f.store.preview_deployment(None, |_| true).unwrap();
     assert!(f
         .store
-        .resolve_deployment(&p.id, "notes.txt", Resolution::Keep)
+        .resolve_deployment(&p.id, Some("notes.txt"), Resolution::Keep, |_| true)
         .is_err());
     let state = f
         .store
-        .resolve_deployment(&p.id, path, Resolution::Keep)
+        .resolve_deployment(&p.id, Some(path), Resolution::Keep, |_| true)
         .unwrap();
     assert_eq!(state.released, [path]);
     assert_eq!(state.managed, 1);
-    let p = f.store.preview_deployment(None).unwrap();
-    f.store.apply_deployment(&p.id).unwrap();
+    let p = f.store.preview_deployment(None, |_| true).unwrap();
+    f.store.apply_deployment(&p.id, |_| true).unwrap();
     assert_eq!(fs::read(f.tree()).unwrap(), b"UPDATED");
     f.reopen();
-    let p = f.store.preview_deployment(Some(profile(&f.a))).unwrap();
+    let p = f
+        .store
+        .preview_deployment(Some(profile(&f.a)), |_| true)
+        .unwrap();
     assert_eq!(p.blockers[0].action, Some(Resolution::Reclaim));
     f.store
-        .resolve_deployment(&p.id, path, Resolution::Reclaim)
+        .resolve_deployment(&p.id, Some(path), Resolution::Reclaim, |_| true)
         .unwrap();
     f.deploy_a();
     assert_eq!(fs::read(f.tree()).unwrap(), b"TREE");
-    let p = f.store.preview_deployment(None).unwrap();
-    f.store.apply_deployment(&p.id).unwrap();
+    let p = f.store.preview_deployment(None, |_| true).unwrap();
+    f.store.apply_deployment(&p.id, |_| true).unwrap();
     assert_eq!(fs::read(f.tree()).unwrap(), b"UPDATED");
+}
+
+#[test]
+fn every_outside_change_can_be_kept_or_managed_again_at_once() {
+    let mut f = Fixture::new();
+    f.deploy_a();
+    fs::write(f.tree(), "MY TREE").unwrap();
+    fs::write(f.texture(), "MY STONE").unwrap();
+    let old = f.store.preview_deployment(None, |_| true).unwrap();
+    fs::write(f.tree(), "NEWER").unwrap();
+    // Only what the preview showed can be settled, and none of it if anything changed.
+    let failure = f
+        .store
+        .resolve_deployment(&old.id, None, Resolution::Keep, |_| true)
+        .unwrap_err();
+    assert_eq!(failure.code, "STALE_PLAN");
+    assert_eq!(f.store.deployment_state().unwrap().managed, 2);
+
+    let plan = f.store.preview_deployment(None, |_| true).unwrap();
+    assert_eq!(plan.blockers.len(), 2);
+    let state = f
+        .store
+        .resolve_deployment(&plan.id, None, Resolution::Keep, |_| true)
+        .unwrap();
+    assert_eq!(state.released, ["meshes/oak.nif", "textures/stone.dds"]);
+    assert_eq!(state.managed, 0);
+
+    let plan = f
+        .store
+        .preview_deployment(Some(profile(&f.a)), |_| true)
+        .unwrap();
+    assert_eq!(plan.blockers.len(), 2);
+    let failure = f
+        .store
+        .resolve_deployment(&plan.id, None, Resolution::Keep, |_| true)
+        .unwrap_err();
+    assert_eq!(failure.code, "STALE_PLAN");
+    let state = f
+        .store
+        .resolve_deployment(&plan.id, None, Resolution::Reclaim, |_| true)
+        .unwrap();
+    assert!(state.released.is_empty());
+    f.deploy_a();
+    let purge = f.store.preview_deployment(None, |_| true).unwrap();
+    f.store.apply_deployment(&purge.id, |_| true).unwrap();
+    assert_eq!(fs::read(f.tree()).unwrap(), b"NEWER");
+    assert_eq!(fs::read(f.texture()).unwrap(), b"MY STONE");
+}
+
+#[test]
+fn a_deployment_can_be_cancelled_until_its_first_file_moves() {
+    let mut f = Fixture::new();
+    // Adds and replaces a file, then removes and restores them.
+    for target in [Some(profile(&f.a)), None] {
+        let before = contents(&f.data);
+        let managed = f.store.deployment_state().unwrap().managed;
+        let mut cancelled = BTreeSet::new();
+        for stop in 1.. {
+            let plan = f
+                .store
+                .preview_deployment(target.clone(), |_| true)
+                .unwrap();
+            let (mut calls, mut asked, mut too_late) = (0, None, false);
+            let result = f.store.apply_deployment(&plan.id, |progress| {
+                calls += 1;
+                assert!(progress.done <= progress.total);
+                too_late |= !progress.cancellable;
+                assert_ne!(progress.cancellable, too_late, "{}", progress.stage);
+                if calls == stop {
+                    asked = Some(progress.clone());
+                }
+                calls != stop && progress.cancellable
+            });
+            let asked = asked.unwrap();
+            if !asked.cancellable {
+                // Every answer from here on was no, and it still finished.
+                assert_ne!(result.unwrap().managed, managed);
+                assert_eq!((asked.stage, asked.done), ("Moving files into place", 0));
+                break;
+            }
+            assert_eq!(result.unwrap_err().code, "CANCELLED");
+            assert_eq!(contents(&f.data), before, "{}", asked.stage);
+            let state = f.store.deployment_state().unwrap();
+            assert!(state.recovery.is_none() && state.managed == managed);
+            cancelled.insert(asked.stage);
+        }
+        assert!(cancelled.is_superset(&BTreeSet::from([
+            "Backing up files",
+            "Checking backups",
+            "Checking the folder",
+            "Copying files",
+        ])));
+        let compared = if target.is_some() {
+            "Checking files"
+        } else {
+            "Checking deployed files"
+        };
+        assert!(cancelled.contains(compared));
+    }
+    assert_eq!(fs::read(f.texture()).unwrap(), b"BASE");
+    assert!(!f.tree().exists());
+}
+
+#[test]
+fn a_cancelled_preview_or_choice_changes_nothing() {
+    let mut f = Fixture::new();
+    f.deploy_a();
+    fs::write(f.tree(), "MY FILE").unwrap();
+    let plan = f.store.preview_deployment(None, |_| true).unwrap();
+    let failure = f.store.preview_deployment(None, |_| false).unwrap_err();
+    assert_eq!(failure.code, "CANCELLED");
+    // So the earlier preview still counts.
+    let mut settle = |go_on: bool| {
+        f.store
+            .resolve_deployment(&plan.id, None, Resolution::Keep, |_| go_on)
+    };
+    assert_eq!(settle(false).unwrap_err().code, "CANCELLED");
+    assert_eq!(settle(true).unwrap().released, ["meshes/oak.nif"]);
 }
 
 #[test]
 fn stale_directory_identity_and_revision_prevent_writes() {
     let mut f = Fixture::new();
-    let p = f.store.preview_deployment(Some(profile(&f.a))).unwrap();
+    let p = f
+        .store
+        .preview_deployment(Some(profile(&f.a)), |_| true)
+        .unwrap();
     fs::write(f.texture(), "NEW").unwrap();
     assert_eq!(
-        f.store.apply_deployment(&p.id).unwrap_err().code,
+        f.store.apply_deployment(&p.id, |_| true).unwrap_err().code,
         "STALE_PLAN"
     );
     assert!(!f.tree().exists());
-    let p = f.store.preview_deployment(Some(profile(&f.a))).unwrap();
+    let p = f
+        .store
+        .preview_deployment(Some(profile(&f.a)), |_| true)
+        .unwrap();
     f.store
         .execute(Action::Rename {
             target: profile(&f.a),
@@ -325,15 +485,18 @@ fn stale_directory_identity_and_revision_prevent_writes() {
         })
         .unwrap();
     assert_eq!(
-        f.store.apply_deployment(&p.id).unwrap_err().code,
+        f.store.apply_deployment(&p.id, |_| true).unwrap_err().code,
         "STALE_PROFILE"
     );
-    let p = f.store.preview_deployment(Some(profile(&f.b))).unwrap();
+    let p = f
+        .store
+        .preview_deployment(Some(profile(&f.b)), |_| true)
+        .unwrap();
     fs::rename(&f.data, f.data.with_extension("moved")).unwrap();
     fs::create_dir_all(f.data.join("textures")).unwrap();
     fs::write(f.texture(), "NEW").unwrap();
     assert_eq!(
-        f.store.apply_deployment(&p.id).unwrap_err().code,
+        f.store.apply_deployment(&p.id, |_| true).unwrap_err().code,
         "TARGET_CHANGED"
     );
     assert!(!f.tree().exists());
@@ -343,16 +506,25 @@ fn stale_directory_identity_and_revision_prevent_writes() {
 fn deletion_and_external_edits_to_unchanged_files_are_blockers() {
     let mut f = Fixture::new();
     f.deploy_a();
-    let p = f.store.preview_deployment(Some(profile(&f.b))).unwrap();
+    let p = f
+        .store
+        .preview_deployment(Some(profile(&f.b)), |_| true)
+        .unwrap();
     fs::remove_file(f.tree()).unwrap();
     assert_eq!(
-        f.store.apply_deployment(&p.id).unwrap_err().code,
+        f.store.apply_deployment(&p.id, |_| true).unwrap_err().code,
         "STALE_PLAN"
     );
-    let p = f.store.preview_deployment(Some(profile(&f.b))).unwrap();
+    let p = f
+        .store
+        .preview_deployment(Some(profile(&f.b)), |_| true)
+        .unwrap();
     assert_eq!(p.blockers[0].actual, None);
     assert!(p.blockers[0].expected.is_some());
-    assert_eq!(f.store.apply_deployment(&p.id).unwrap_err().code, "BLOCKED");
+    assert_eq!(
+        f.store.apply_deployment(&p.id, |_| true).unwrap_err().code,
+        "BLOCKED"
+    );
     assert!(!f.tree().exists());
     assert_eq!(fs::read(f.texture()).unwrap(), b"SNOW");
 }
@@ -391,7 +563,7 @@ fn refuses_game_library_and_link_targets() {
 fn missing_original_blocks_the_entire_purge() {
     let mut f = Fixture::new();
     f.deploy_a();
-    let original = f.store.preview_deployment(None).unwrap().changes[1]
+    let original = f.store.preview_deployment(None, |_| true).unwrap().changes[1]
         .after
         .clone()
         .unwrap();
@@ -400,15 +572,21 @@ fn missing_original_blocks_the_entire_purge() {
             .join("backups")
             .join(original);
     fs::write(&backup, "BROKEN").unwrap();
-    let switch = f.store.preview_deployment(Some(profile(&f.b))).unwrap();
+    let switch = f
+        .store
+        .preview_deployment(Some(profile(&f.b)), |_| true)
+        .unwrap();
     assert!(switch.blockers.iter().any(|b| b.code == "BACKUP_MISSING"));
     assert_eq!(
-        f.store.apply_deployment(&switch.id).unwrap_err().code,
+        f.store
+            .apply_deployment(&switch.id, |_| true)
+            .unwrap_err()
+            .code,
         "BLOCKED"
     );
-    let p = f.store.preview_deployment(None).unwrap();
+    let p = f.store.preview_deployment(None, |_| true).unwrap();
     assert!(p.blockers.iter().any(|b| b.code == "BACKUP_MISSING"));
-    assert!(f.store.apply_deployment(&p.id).is_err());
+    assert!(f.store.apply_deployment(&p.id, |_| true).is_err());
     assert_eq!(fs::read(f.tree()).unwrap(), b"TREE");
     assert_eq!(fs::read(f.texture()).unwrap(), b"SNOW");
 }
@@ -426,8 +604,9 @@ fn interrupted_before_first_write_is_recoverable_and_protects_both_profiles() {
     f.reopen();
     let pending = f.store.deployment_state().unwrap().recovery.unwrap();
     assert_eq!(pending.paths, ["textures/stone.dds"]);
+    assert!(!pending.review);
     assert_eq!(
-        f.store.preview_deployment(None).unwrap_err().code,
+        f.store.preview_deployment(None, |_| true).unwrap_err().code,
         "RECOVERY_REQUIRED"
     );
     assert!(f
@@ -451,24 +630,42 @@ fn interrupted_before_first_write_is_recoverable_and_protects_both_profiles() {
         "RECOVERY_REQUIRED"
     );
     assert_eq!(
-        f.store.recover_deployment("wrong").unwrap_err().code,
+        f.store
+            .recover_deployment("wrong", |_| true)
+            .unwrap_err()
+            .code,
         "STALE_PLAN"
     );
-    let state = f.store.recover_deployment(&pending.id).unwrap();
+    let state = f.store.recover_deployment(&pending.id, |_| true).unwrap();
     assert!(state.recovery.is_none());
     assert_eq!(state.deployed.unwrap().id, f.a);
     assert_eq!(fs::read(f.texture()).unwrap(), b"SNOW");
-    assert_eq!(f.store.preview_deployment(None).unwrap().changes.len(), 2);
+    assert_eq!(
+        f.store
+            .preview_deployment(None, |_| true)
+            .unwrap()
+            .changes
+            .len(),
+        2
+    );
 }
 
 #[test]
 fn latest_preview_wins_and_concurrent_writers_cannot_start() {
     let mut f = Fixture::new();
-    let old = f.store.preview_deployment(Some(profile(&f.b))).unwrap();
+    let old = f
+        .store
+        .preview_deployment(Some(profile(&f.b)), |_| true)
+        .unwrap();
     let mut other = Store::open(&f.db).unwrap();
-    let p = other.preview_deployment(Some(profile(&f.a))).unwrap();
+    let p = other
+        .preview_deployment(Some(profile(&f.a)), |_| true)
+        .unwrap();
     assert_eq!(
-        f.store.apply_deployment(&old.id).unwrap_err().code,
+        f.store
+            .apply_deployment(&old.id, |_| true)
+            .unwrap_err()
+            .code,
         "STALE_PLAN"
     );
     let lock = File::options()
@@ -478,12 +675,12 @@ fn latest_preview_wins_and_concurrent_writers_cannot_start() {
         .unwrap();
     lock.try_lock().unwrap();
     assert_eq!(
-        f.store.apply_deployment(&p.id).unwrap_err().code,
+        f.store.apply_deployment(&p.id, |_| true).unwrap_err().code,
         "LIBRARY_BUSY"
     );
     assert!(!f.tree().exists());
     drop(lock);
-    f.store.apply_deployment(&p.id).unwrap();
+    f.store.apply_deployment(&p.id, |_| true).unwrap();
 }
 
 #[test]
@@ -517,20 +714,26 @@ fn redeploy_changed_profile_restores_files_dropped_from_mod_list() {
     );
     let p = f
         .store
-        .preview_deployment(Some(Target {
-            id: f.a.clone(),
-            revision: 3,
-        }))
+        .preview_deployment(
+            Some(Target {
+                id: f.a.clone(),
+                revision: 3,
+            }),
+            |_| true,
+        )
         .unwrap();
     assert_eq!(
         p.changes.iter().map(|c| c.operation).collect::<Vec<_>>(),
         ["remove", "unchanged"]
     );
-    assert_eq!(f.store.apply_deployment(&p.id).unwrap().managed, 1);
+    assert_eq!(
+        f.store.apply_deployment(&p.id, |_| true).unwrap().managed,
+        1
+    );
     assert!(!f.tree().exists());
     assert_eq!(fs::read(f.texture()).unwrap(), b"SNOW");
-    let p = f.store.preview_deployment(None).unwrap();
-    f.store.apply_deployment(&p.id).unwrap();
+    let p = f.store.preview_deployment(None, |_| true).unwrap();
+    f.store.apply_deployment(&p.id, |_| true).unwrap();
     assert_eq!(fs::read(f.texture()).unwrap(), b"BASE");
 }
 
@@ -539,24 +742,30 @@ fn first_unchanged_file_survives_switch_and_purge() {
     let mut f = Fixture::new();
     fs::write(f.texture(), "SNOW").unwrap();
     f.deploy_a();
-    let switch = f.store.preview_deployment(Some(profile(&f.b))).unwrap();
-    f.store.apply_deployment(&switch.id).unwrap();
-    let purge = f.store.preview_deployment(None).unwrap();
-    f.store.apply_deployment(&purge.id).unwrap();
+    let switch = f
+        .store
+        .preview_deployment(Some(profile(&f.b)), |_| true)
+        .unwrap();
+    f.store.apply_deployment(&switch.id, |_| true).unwrap();
+    let purge = f.store.preview_deployment(None, |_| true).unwrap();
+    f.store.apply_deployment(&purge.id, |_| true).unwrap();
     assert_eq!(fs::read(f.texture()).unwrap(), b"SNOW");
 }
 
 #[test]
 fn damaged_library_source_never_writes_a_partial_deployment() {
     let mut f = Fixture::new();
-    let p = f.store.preview_deployment(Some(profile(&f.a))).unwrap();
+    let p = f
+        .store
+        .preview_deployment(Some(profile(&f.a)), |_| true)
+        .unwrap();
     let object = p.changes[1].after.clone().unwrap();
     fs::write(
         f.db.with_extension("library").join("blobs").join(object),
         "CORRUPT",
     )
     .unwrap();
-    assert!(f.store.apply_deployment(&p.id).is_err());
+    assert!(f.store.apply_deployment(&p.id, |_| true).is_err());
     assert_eq!(fs::read(f.texture()).unwrap(), b"BASE");
     assert!(!f.tree().exists());
 }
@@ -570,9 +779,12 @@ fn parent_symlink_on_purge_is_a_blocker() {
     let other = f.data.join("elsewhere");
     fs::rename(f.data.join("meshes"), &other).unwrap();
     symlink(&other, f.data.join("meshes")).unwrap();
-    let p = f.store.preview_deployment(None).unwrap();
+    let p = f.store.preview_deployment(None, |_| true).unwrap();
     assert!(p.blockers.iter().any(|b| b.code == "TARGET_LINK"));
-    assert_eq!(f.store.apply_deployment(&p.id).unwrap_err().code, "BLOCKED");
+    assert_eq!(
+        f.store.apply_deployment(&p.id, |_| true).unwrap_err().code,
+        "BLOCKED"
+    );
     assert_eq!(fs::read(other.join("oak.nif")).unwrap(), b"TREE");
 }
 
@@ -594,13 +806,19 @@ fn a_mod_cannot_create_a_target_that_locks_out_recovery() {
         .unwrap();
     let p = f
         .store
-        .preview_deployment(Some(Target {
-            id: f.a.clone(),
-            revision: 3,
-        }))
+        .preview_deployment(
+            Some(Target {
+                id: f.a.clone(),
+                revision: 3,
+            }),
+            |_| true,
+        )
         .unwrap();
     assert_eq!(p.blockers[0].code, "GAME_EXECUTABLE");
-    assert_eq!(f.store.apply_deployment(&p.id).unwrap_err().code, "BLOCKED");
+    assert_eq!(
+        f.store.apply_deployment(&p.id, |_| true).unwrap_err().code,
+        "BLOCKED"
+    );
     assert!(!f.data.join("SKYRIMSE.EXE").exists());
     assert!(f.store.deployment_state().unwrap().recovery.is_none());
 }
@@ -621,7 +839,14 @@ fn a_test_folder_that_is_gone_can_be_forgotten() {
     // Putting the folder back is still enough.
     fs::rename(&aside, &f.data).unwrap();
     assert!(!f.store.deployment_state().unwrap().missing);
-    assert_eq!(f.store.preview_deployment(None).unwrap().changes.len(), 2);
+    assert_eq!(
+        f.store
+            .preview_deployment(None, |_| true)
+            .unwrap()
+            .changes
+            .len(),
+        2
+    );
 
     fs::rename(&f.data, &aside).unwrap();
     let state = f.store.forget_target().unwrap();
@@ -638,11 +863,14 @@ fn a_test_folder_that_is_gone_can_be_forgotten() {
         .unwrap();
     fs::create_dir(&f.data).unwrap();
     f.store.choose_target(&f.data).unwrap();
-    let plan = f.store.preview_deployment(Some(profile(&f.b))).unwrap();
-    f.store.apply_deployment(&plan.id).unwrap();
+    let plan = f
+        .store
+        .preview_deployment(Some(profile(&f.b)), |_| true)
+        .unwrap();
+    f.store.apply_deployment(&plan.id, |_| true).unwrap();
     assert_eq!(fs::read(f.texture()).unwrap(), b"OAK");
-    let purge = f.store.preview_deployment(None).unwrap();
-    f.store.apply_deployment(&purge.id).unwrap();
+    let purge = f.store.preview_deployment(None, |_| true).unwrap();
+    f.store.apply_deployment(&purge.id, |_| true).unwrap();
     assert_eq!(fs::read_dir(&f.data).unwrap().count(), 0);
 }
 
@@ -663,7 +891,10 @@ fn an_interrupted_deployment_can_be_forgotten_with_its_folder() {
     .unwrap();
     fs::remove_dir_all(&f.data).unwrap();
     assert_eq!(
-        f.store.recover_deployment("interrupted").unwrap_err().code,
+        f.store
+            .recover_deployment("interrupted", |_| true)
+            .unwrap_err()
+            .code,
         "TARGET_CHANGED"
     );
     let state = f.store.forget_target().unwrap();
@@ -676,8 +907,11 @@ fn an_interrupted_deployment_can_be_forgotten_with_its_folder() {
         .unwrap();
     fs::create_dir(&f.data).unwrap();
     f.store.choose_target(&f.data).unwrap();
-    let plan = f.store.preview_deployment(Some(profile(&f.b))).unwrap();
-    f.store.apply_deployment(&plan.id).unwrap();
+    let plan = f
+        .store
+        .preview_deployment(Some(profile(&f.b)), |_| true)
+        .unwrap();
+    f.store.apply_deployment(&plan.id, |_| true).unwrap();
 }
 
 #[test]

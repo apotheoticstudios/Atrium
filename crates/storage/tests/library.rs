@@ -267,6 +267,15 @@ fn cancellation_rolls_back_even_during_publication() {
         );
         clean(&dir, &mut store);
     }
+    // The end can no longer be stopped, and says so.
+    let mut last = None;
+    store
+        .import_zip(&file, details("1"), |p| {
+            last = Some(p.clone());
+            p.cancellable
+        })
+        .unwrap();
+    assert!(!last.unwrap().cancellable);
 }
 #[test]
 fn cancellation_during_verification_keeps_the_shared_file() {
@@ -382,7 +391,7 @@ fn a_restart_clears_what_a_stopped_import_left_and_keeps_files_in_use() {
     );
     let stopped = tempdir().unwrap();
     let stop = |progress: Progress| {
-        if progress.stage == "Saving archive" {
+        if !progress.cancellable {
             snapshot(dir.path(), stopped.path());
         }
         true

@@ -39,7 +39,14 @@ export type Dispatch = (action: Action) => Promise<Workspace>
 
 export type Bookmark = { id: string; title: string; url: string }
 export type Offer = { token: number; filename: string; bytes: number }
-export type Progress = { stage: string; done: number; total: number }
+export type Progress = {
+  stage: string
+  done: number
+  /** 0 if unknown. */
+  total: number
+  /** Whether cancelling still works. */
+  cancellable: boolean
+}
 export type LibraryFile = { path: string; bytes: number; digest: string }
 export type DropResult = { Ok: Offer[] } | { Err: { message: string } }
 export type LibraryApi = {

@@ -51,6 +51,26 @@ fn acquire<T>(store: &Mutex<T>) -> Result<MutexGuard<'_, T>, Failure> {
 fn db(app: &AppHandle) -> Result<MutexGuard<'_, Store>, Failure> {
     acquire(database(app)?)
 }
+/// Passes progress on to the page, though not every one of thousands of files. Answers false
+/// once `cancel` is set, for as long as the operation can still stop.
+fn reporter<'a>(
+    cancel: &'a AtomicBool,
+    mut send: impl FnMut(Progress) + 'a,
+) -> impl FnMut(Progress) -> bool + 'a {
+    let mut last = None;
+    move |progress| {
+        if progress.cancellable && cancel.load(Ordering::Relaxed) {
+            return false;
+        }
+        let kind = (progress.stage, progress.cancellable);
+        let now = Instant::now();
+        if last.is_none_or(|(sent, at)| sent != kind || now.duration_since(at).as_millis() >= 80) {
+            last = Some((kind, now));
+            send(progress);
+        }
+        true
+    }
+}
 /// A dialog that stays in front of the window. The page waits for its answer, so Atrium would
 /// look frozen if the dialog ended up behind it.
 fn dialog(app: &AppHandle) -> AsyncFileDialog {
@@ -128,9 +148,27 @@ async fn preview_deployment(
     app: AppHandle,
     target: Option<atrium_storage::Target>,
 ) -> Result<DeploymentPlan, Failure> {
-    tauri::async_runtime::spawn_blocking(move || db(&app)?.preview_deployment(target))
-        .await
-        .map_err(worker_error)?
+    tauri::async_runtime::spawn_blocking(move || {
+        db(&app)?.preview_deployment(target, deployment_progress(&app))
+    })
+    .await
+    .map_err(worker_error)?
+}
+
+/// Set by the page. Only one deployment task runs at a time, and each one clears it first.
+// shortcut: read between files, pass it on to the hashing and copying if single files take too long
+static CANCEL_DEPLOYMENT: AtomicBool = AtomicBool::new(false);
+
+#[tauri::command]
+fn cancel_deployment() {
+    CANCEL_DEPLOYMENT.store(true, Ordering::Relaxed)
+}
+/// Call this with the library held, so that it cannot revive a task that is being cancelled.
+fn deployment_progress(app: &AppHandle) -> impl FnMut(Progress) -> bool + '_ {
+    CANCEL_DEPLOYMENT.store(false, Ordering::Relaxed);
+    reporter(&CANCEL_DEPLOYMENT, |progress| {
+        let _ = app.emit("deployment-progress", progress);
+    })
 }
 
 #[derive(serde::Deserialize)]
@@ -142,7 +180,8 @@ enum DeploymentAction {
     },
     Resolve {
         id: String,
-        path: String,
+        /// Without one, this settles every path that offers the action.
+        path: Option<String>,
         action: Resolution,
     },
     Recover {
@@ -161,11 +200,15 @@ async fn deployment(app: AppHandle, request: DeploymentAction) -> Result<Deploym
         let _deploying = DEPLOYING.lock();
         match request {
             DeploymentAction::Status => store.deployment_state(),
-            DeploymentAction::Apply { id } => store.apply_deployment(&id),
-            DeploymentAction::Resolve { id, path, action } => {
-                store.resolve_deployment(&id, &path, action)
+            DeploymentAction::Apply { id } => {
+                store.apply_deployment(&id, deployment_progress(&app))
             }
-            DeploymentAction::Recover { id } => store.recover_deployment(&id),
+            DeploymentAction::Resolve { id, path, action } => {
+                store.resolve_deployment(&id, path.as_deref(), action, deployment_progress(&app))
+            }
+            DeploymentAction::Recover { id } => {
+                store.recover_deployment(&id, deployment_progress(&app))
+            }
             DeploymentAction::Forget => store.forget_target(),
         }
     })
@@ -276,23 +319,10 @@ async fn import_zip(
         .cloned()
         .ok_or_else(|| Failure::new("EXPIRED", "Choose the archive again."))?;
     tauri::async_runtime::spawn_blocking(move || {
-        let mut store = db(&app)?;
-        let mut last = None;
-        let mut phase = "";
-        let result = store.import_zip(&path, details, |progress| {
-            if cancel.load(Ordering::Relaxed) {
-                return false;
-            }
-            let now = Instant::now();
-            if phase != progress.stage
-                || last.is_none_or(|at| now.duration_since(at).as_millis() >= 80)
-            {
-                last = Some(now);
-                phase = progress.stage;
-                let _ = app.emit("import-progress", Update { token, progress });
-            }
-            true
+        let progress = reporter(&cancel, |progress| {
+            let _ = app.emit("import-progress", Update { token, progress });
         });
+        let result = db(&app)?.import_zip(&path, details, progress);
         if result.is_ok() || cancel.load(Ordering::Relaxed) {
             app.state::<Queue>()
                 .inner()
@@ -397,6 +427,7 @@ fn main() {
             choose_deployment_folder,
             preview_deployment,
             deployment,
+            cancel_deployment,
             choose_zips,
             import_zip,
             cancel_import,
@@ -431,5 +462,39 @@ mod tests {
         assert_eq!(acquire(&store).unwrap_err().code, "BUSY");
         drop(running);
         assert!(acquire(&store).is_ok());
+    }
+
+    #[test]
+    fn the_page_hears_of_every_stage_and_cancels_only_while_that_works() {
+        let cancel = AtomicBool::new(false);
+        let mut sent = Vec::new();
+        let mut report = reporter(&cancel, |p| sent.push((p.stage, p.done, p.cancellable)));
+        let mut at = |stage, done, cancellable| {
+            report(Progress {
+                stage,
+                done,
+                total: 1000,
+                cancellable,
+            })
+        };
+        for done in 0..1000 {
+            assert!(at("Copying files", done, true));
+        }
+        assert!(at("Saving", 0, true));
+        assert!(at("Saving", 1, false));
+        cancel.store(true, Ordering::Relaxed);
+        assert!(at("Moving files", 0, false));
+        assert!(!at("Copying files", 0, true));
+        drop(report);
+        assert!(sent.len() < 100, "{}", sent.len());
+        assert_eq!(sent[0], ("Copying files", 0, true));
+        assert_eq!(
+            sent[sent.len() - 3..],
+            [
+                ("Saving", 0, true),
+                ("Saving", 1, false),
+                ("Moving files", 0, false)
+            ]
+        );
     }
 }

@@ -1,7 +1,12 @@
-import type { Target } from './types'
+import type { Progress, Target } from './types'
 
 export type ProfileRef = Target & { name: string }
-export type Recovery = { id: string; paths: string[] }
+export type Recovery = {
+  id: string
+  paths: string[]
+  /** Recovery was tried, and `paths` are only the files that it could not restore. */
+  review: boolean
+}
 export type DeploymentState = {
   folder: string | null
   /** The chosen folder is not where it was, or something else took its place. */
@@ -40,9 +45,13 @@ export type DeploymentApi = {
   choose: () => Promise<DeploymentState | null>
   preview: (target: Target | null) => Promise<DeploymentPlan>
   apply: (id: string) => Promise<DeploymentState>
-  resolve: (id: string, path: string, action: 'keep' | 'reclaim') => Promise<DeploymentState>
+  /** Without a path, this settles every issue of the plan that offers the action. */
+  resolve: (id: string, path: string | null, action: 'keep' | 'reclaim') => Promise<DeploymentState>
   recover: (id: string) => Promise<DeploymentState>
   forget: () => Promise<DeploymentState>
+  progress: (cb: (progress: Progress) => void) => Promise<() => void>
+  /** Stops the task that is running, if it still can. That task then fails with CANCELLED. */
+  cancel: () => Promise<void>
 }
 export type DeploymentProps = {
   api: DeploymentApi

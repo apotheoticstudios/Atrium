@@ -46,7 +46,7 @@ enum DeploymentRequest {
     },
     Resolve {
         id: String,
-        path: String,
+        path: Option<String>,
         action: Resolution,
     },
     Recover {
@@ -85,12 +85,14 @@ fn main() {
                 std::fs::create_dir_all(&root).unwrap();
                 json!(store.choose_target(&root))
             }
-            DeploymentRequest::Preview { target } => json!(store.preview_deployment(target)),
-            DeploymentRequest::Apply { id } => json!(store.apply_deployment(&id)),
-            DeploymentRequest::Resolve { id, path, action } => {
-                json!(store.resolve_deployment(&id, &path, action))
+            DeploymentRequest::Preview { target } => {
+                json!(store.preview_deployment(target, |_| true))
             }
-            DeploymentRequest::Recover { id } => json!(store.recover_deployment(&id)),
+            DeploymentRequest::Apply { id } => json!(store.apply_deployment(&id, |_| true)),
+            DeploymentRequest::Resolve { id, path, action } => {
+                json!(store.resolve_deployment(&id, path.as_deref(), action, |_| true))
+            }
+            DeploymentRequest::Recover { id } => json!(store.recover_deployment(&id, |_| true)),
             DeploymentRequest::Forget => json!(store.forget_target()),
         },
         Request::Action(action) => json!(store.execute(action)),

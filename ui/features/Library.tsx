@@ -99,7 +99,7 @@ function ImportDialog({
   async function run() {
     if (running) return
     lock(true)
-    setProgress({ stage: 'Preparing', done: 0, total: 1 })
+    setProgress({ stage: 'Preparing', done: 0, total: 1, cancellable: true })
     setError('')
     try {
       const response = await api.importZip(offer.token, fields)
@@ -171,7 +171,7 @@ function ImportDialog({
             {progress ? (
               <button
                 type="button"
-                disabled={cancelling || progress.stage === 'Saving archive'}
+                disabled={cancelling || !progress.cancellable}
                 onClick={() => {
                   setCancelling(true)
                   void api.cancel(offer.token).catch((e) => {

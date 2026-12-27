@@ -3,7 +3,7 @@
 //! the library or the target.
 mod target;
 
-use crate::{path_key::check_path, Result, Row};
+use crate::{path_key::check_path, unpack, Result, Row};
 use rusqlite::{Connection, OptionalExtension};
 use serde::Serialize;
 use std::{
@@ -81,16 +81,17 @@ impl Claim {
 
 /// `ordered` runs from lowest to highest priority and `overrides` maps comparison
 /// keys to variant IDs. Problems with mods or files become blockers. Only a
-/// database failure is an error. Comparing hashes every winner and the file it
-/// would replace, so call it from a worker thread.
+/// database failure or `progress` answering false is an error. Comparing hashes every
+/// winner and the file it would replace, so call it from a worker thread.
 pub fn analyze(
     db: &Connection,
     root: &Path,
     ordered: &[Row],
     overrides: &BTreeMap<String, String>,
     target: Option<&Path>,
+    progress: &mut unpack::Report<'_>,
 ) -> Result<Analysis> {
-    Ok(Winners::read(db, ordered, overrides)?.compare(root, target))
+    Winners::read(db, ordered, overrides)?.compare(root, target, progress)
 }
 
 /// What the catalogue says about every file, before a look at any disk.
@@ -117,16 +118,23 @@ impl Winners {
         })
     }
 
-    pub(crate) fn compare(self, root: &Path, target: Option<&Path>) -> Analysis {
+    pub(crate) fn compare(
+        self,
+        root: &Path,
+        target: Option<&Path>,
+        progress: &mut unpack::Report<'_>,
+    ) -> Result<Analysis> {
         let Self {
             claims,
             labels,
             mut report,
         } = self;
         let mut target = target.map(|dir| Target::open(dir, root, claims.is_empty(), &mut report));
+        let total = claims.len() as u64;
         let files = claims
             .into_iter()
-            .map(|(key, claim)| {
+            .zip(0..)
+            .map(|((key, claim), done)| {
                 let winner = claim.winner();
                 let mut file = PreviewFile {
                     path: winner.path.clone(),
@@ -138,6 +146,7 @@ impl Winners {
                     providers: Vec::new(),
                 };
                 if let Some(target) = &mut target {
+                    unpack::report(progress, "Checking files", done, total)?;
                     // Only a well-formed digest may name a file in the library.
                     let operation = if claim.blocked || !is_digest(&winner.digest) {
                         "blocked"
@@ -148,13 +157,13 @@ impl Winners {
                     file.operation = Some(operation.to_owned());
                 }
                 file.providers = claim.providers;
-                file
+                Ok(file)
             })
-            .collect();
-        Analysis {
+            .collect::<Result<_>>()?;
+        Ok(Analysis {
             files,
             blockers: report.0.into_iter().collect(),
-        }
+        })
     }
 }
 
@@ -325,12 +334,13 @@ fn is_digest(digest: &str) -> bool {
 pub(crate) use target::{forget, real_directory, verified_backup};
 pub(crate) fn observe_paths<'a>(
     root: &Path,
-    paths: impl Iterator<Item = (&'a String, &'a String)>,
-) -> Analysis {
+    paths: impl ExactSizeIterator<Item = (&'a String, &'a String)>,
+    progress: &mut unpack::Report<'_>,
+) -> Result<Analysis> {
     let mut report = Report::default();
-    let files = target::observe_paths(root, paths, &mut report);
-    Analysis {
+    let files = target::observe_paths(root, paths, &mut report, progress)?;
+    Ok(Analysis {
         files,
         blockers: report.0.into_iter().collect(),
-    }
+    })
 }

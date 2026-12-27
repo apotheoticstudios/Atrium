@@ -11,6 +11,7 @@ import {
   TriangleAlert,
 } from 'lucide-react'
 import type { Change, DeploymentPlan, DeploymentProps, Issue, ProfileRef } from '../deployment'
+import type { Progress } from '../types'
 import { failure } from './ConflictPanel'
 import { Modal } from './Library'
 import './priority.css'
@@ -79,6 +80,7 @@ function Paged<T>({
   )
 }
 
+// Shown until the backend reports a stage of its own.
 const progress = {
   refresh: 'Reloading deployment status…',
   choose: 'Waiting for you to choose a folder…',
@@ -92,6 +94,7 @@ const same = (a: ProfileRef | null, b: ProfileRef | null) =>
   a?.id === b?.id && a?.revision === b?.revision
 const version = (p: ProfileRef) => `${p.name} · revision ${p.revision}`
 const count = (n: number, noun: string) => `${n.toLocaleString()} ${noun}${n === 1 ? '' : 's'}`
+const isCancelled = (err: unknown) => (err as { code?: string })?.code === 'CANCELLED'
 // Takes keyboard and screen reader users to the result of what they just did.
 const focus = (el: HTMLElement | null) => el?.focus()
 
@@ -111,11 +114,14 @@ export function Deployment({
   reload,
 }: DeploymentProps) {
   const [task, setTask] = useState<keyof typeof progress>()
+  const [step, setStep] = useState<Progress>()
+  const [cancelling, setCancelling] = useState(false)
   const [plan, setPlan] = useState<DeploymentPlan>()
   const [error, setError] = useState<{ text: string; stale: boolean; kind?: Kind }>()
   const [done, setDone] = useState('')
   const [asking, setAsking] = useState(false)
-  const [choice, setChoice] = useState<Issue>()
+  // One issue, or all that offer the same action.
+  const [choice, setChoice] = useState<Issue[]>()
   const [unknown, setUnknown] = useState(false)
   const pending = useRef(false)
   const origin = useRef<HTMLElement>(null)
@@ -157,16 +163,32 @@ export function Deployment({
     purge: !busy && !unknown && !missing && !recovery && !!deployed,
   }
 
+  useEffect(() => {
+    const subscription = api.progress((next) => {
+      // One that arrives late belongs to a task that has ended.
+      if (!pending.current) return
+      setStep(next)
+      if (!next.cancellable) setCancelling(false)
+    })
+    return () => {
+      void subscription.then((unlisten) => unlisten())
+    }
+  }, [api])
   // A disabled button loses focus. Give it back unless a result took it.
   useEffect(() => {
     if (!busy && document.activeElement === document.body) origin.current?.focus()
   }, [busy])
 
+  function begin(next: keyof typeof progress) {
+    setTask(next)
+    setStep(undefined)
+    setCancelling(false)
+  }
   async function run(next: keyof typeof progress, work: () => Promise<void>, kind?: Kind) {
     if (pending.current) return
     pending.current = true
     origin.current = document.activeElement as HTMLElement
-    setTask(next)
+    begin(next)
     onBusy(true)
     setAsking(false)
     setChoice(undefined)
@@ -181,6 +203,7 @@ export function Deployment({
       try {
         const now = await api.status()
         onState(now)
+        if (isCancelled(err)) return setDone(text)
         if (next === 'recover' && now.recovery) text = 'Recovery is not finished. ' + text
         // When the rollback failed too, files may have changed. Do not claim otherwise.
         if (
@@ -224,15 +247,24 @@ export function Deployment({
       setPlan(undefined)
       onState(next)
     })
-  const resolve = ({ path, action }: Issue) =>
+  const resolve = (issues: Issue[]) =>
     void run(
       'resolve',
       async () => {
-        onState(await api.resolve(plan!.id, path, action!))
-        await load(plan!.kind)
+        const [{ path, action }] = issues
+        onState(await api.resolve(plan!.id, issues.length > 1 ? null : path, action!))
+        begin('preview')
+        await load(plan!.kind).catch((err) => {
+          if (!isCancelled(err)) throw err
+          throw { ...err, message: 'Your choice is saved. Preview again to continue.' }
+        })
       },
       plan!.kind,
     )
+  const cancel = () => {
+    setCancelling(true)
+    api.cancel().catch(() => setCancelling(false))
+  }
   const apply = () =>
     void run(
       'apply',
@@ -270,6 +302,8 @@ export function Deployment({
     .map((name) => operations[name].label + ' ' + counts[name].toLocaleString())
     .join(' · ')
   const writes = changes.length - counts.unchanged
+  const many = !!choice && choice.length > 1
+  const keep = choice?.[0].action === 'keep'
   const applyLabel = writes ? 'Apply ' + count(writes, 'change') : 'Apply'
   // Without file changes there can still be a new profile or a file to take over.
   const settled =
@@ -361,7 +395,15 @@ export function Deployment({
             Recovery restores files it can verify. If a file changed outside Atrium, save a copy of
             your edit elsewhere before restoring its expected contents and retrying.
           </p>
-          <Paged items={recovery.paths} size={50} label="affected paths">
+          <b>
+            {recovery.review ? 'Recovery could not restore ' : 'The deployment was changing '}
+            {count(recovery.paths.length, 'file')}:
+          </b>
+          <Paged
+            items={recovery.paths}
+            size={50}
+            label={recovery.review ? 'files that need attention' : 'affected files'}
+          >
             {(paths) => (
               <ul>
                 {paths.map((path) => (
@@ -377,7 +419,31 @@ export function Deployment({
           </button>
         </section>
       )}
-      <p role="status">{task && progress[task]}</p>
+      <div className={task && 'setting dp-task'}>
+        <p role="status" id="dp-stage">
+          {task &&
+            (step ? step.stage + (step.cancellable ? '…' : '. Keep Atrium open…') : progress[task])}
+        </p>
+        {task && step && (
+          <>
+            {step.total > 0 && (
+              <span className="dp-dim">
+                {step.done.toLocaleString()} of {count(step.total, 'file')}
+              </span>
+            )}
+            {step.cancellable && (
+              <button disabled={cancelling} onClick={cancel}>
+                {cancelling ? 'Cancelling…' : 'Cancel'}
+              </button>
+            )}
+            <progress
+              aria-labelledby="dp-stage"
+              max={step.total || 1}
+              value={step.total ? step.done : undefined}
+            />
+          </>
+        )}
+      </div>
       {done && (
         <p className="dp-done" tabIndex={-1} ref={focus}>
           {done}
@@ -479,21 +545,27 @@ export function Deployment({
       {choice && review && (
         <Modal close={() => setChoice(undefined)}>
           <h2 id="library-title">
-            {choice.action === 'keep' ? 'Stop managing this path?' : 'Manage this path again?'}
+            {keep ? 'Stop managing ' : 'Manage '}
+            {many ? `these ${choice.length.toLocaleString()} paths` : 'this path'}
+            {keep ? '?' : ' again?'}
           </h2>
-          <code>{choice.path}</code>
+          {!many && <code>{choice[0].path}</code>}
           <p>
-            {choice.action === 'keep'
-              ? 'Purge will leave this path alone. Atrium keeps any existing backup.'
-              : choice.actual
-                ? 'The current file becomes the new original. Purge will restore it after you deploy.'
-                : 'This file is missing. Purge will remove the next copy you deploy.'}
+            {many
+              ? keep
+                ? 'Purge will leave these paths alone. Atrium keeps any existing backups.'
+                : 'The current files become the new originals. Purge will restore them after you deploy. Where a file is missing, Purge will remove the next copy you deploy.'
+              : keep
+                ? 'Purge will leave this path alone. Atrium keeps any existing backup.'
+                : choice[0].actual
+                  ? 'The current file becomes the new original. Purge will restore it after you deploy.'
+                  : 'This file is missing. Purge will remove the next copy you deploy.'}
           </p>
           <p>This choice only updates the preview and file ownership.</p>
           <div className="actions">
             <button onClick={() => setChoice(undefined)}>Cancel</button>
             <button className="primary" onClick={() => resolve(choice)}>
-              {choice.action === 'keep' ? 'Keep change' : 'Manage path'}
+              {many ? (keep ? 'Keep all' : 'Manage all') : keep ? 'Keep change' : 'Manage path'}
             </button>
           </div>
         </Modal>
@@ -543,8 +615,11 @@ function Blockers({
 }: {
   issues: Issue[]
   busy: boolean
-  resolve: (issue: Issue) => void
+  resolve: (issues: Issue[]) => void
 }) {
+  const all = (['keep', 'reclaim'] as const)
+    .map((action) => issues.filter((issue) => issue.action === action))
+    .filter((group) => group.length > 1)
   return (
     <section className="cx-blockers" aria-labelledby="dp-blockers">
       <h2 id="dp-blockers">
@@ -555,6 +630,17 @@ function Blockers({
           ? 'Keep an edit and Atrium leaves that file as it is and stops managing it. Or put the file back yourself, then preview again.'
           : 'Resolve these, then preview again.'}
       </p>
+      {all.length > 0 && (
+        <div className="actions">
+          {all.map((group) => (
+            <button key={group[0].action} disabled={busy} onClick={() => resolve(group)}>
+              {group[0].action === 'keep'
+                ? `Keep all ${count(group.length, 'edit')}…`
+                : `Manage all ${group.length.toLocaleString()} again…`}
+            </button>
+          ))}
+        </div>
+      )}
       <Paged items={issues} size={20} label="blockers">
         {(shown) => (
           <ul>
@@ -577,7 +663,7 @@ function Blockers({
                     <button
                       disabled={busy}
                       aria-label={label + ': ' + issue.path}
-                      onClick={() => resolve(issue)}
+                      onClick={() => resolve([issue])}
                     >
                       {label}
                     </button>

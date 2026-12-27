@@ -279,11 +279,14 @@ test('import progress and cancellation apply only to the current archive', async
   expect(query('dialog').textContent).toContain('1 more in queue')
   expect(guard?.(() => {})).toBe(true)
   expect(mayReload()).toBe(false)
-  const progress = { stage: 'Extracting files', done: 4, total: 10 }
+  const progress = { stage: 'Extracting files', done: 4, total: 10, cancellable: true }
   await act(async () => notify({ token: 2, progress }))
   expect(query('dialog [role=status]').textContent).toBe('Preparing')
   await act(async () => notify({ token: 1, progress }))
   expect(query<HTMLProgressElement>('progress').position).toBe(0.4)
+  await act(async () => notify({ token: 1, progress: { ...progress, cancellable: false } }))
+  await expect(click('Cancel import')).rejects.toThrow()
+  await act(async () => notify({ token: 1, progress }))
   await click('Cancel import')
   expect(cancelled).toBe(1)
   expect(query('dialog').textContent).toContain('Pines v2.0.zip')

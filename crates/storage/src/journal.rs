@@ -30,7 +30,11 @@ mod disk;
 #[cfg(test)]
 mod tests;
 
-use crate::{path_key::check_path, Failure, Result};
+use crate::{
+    path_key::check_path,
+    unpack::{announce, report, Report},
+    Failure, Result,
+};
 use disk::{
     checkpoint, copy, create_folder, exists, fault, holds, is_file, is_folder, linked, look,
     no_target, peek, place, real_folder, remove_empty, remove_file, sync_folder, Found,
@@ -80,6 +84,11 @@ const FLUSH: &str = "flush";
 /// An empty file that marks staging whose operation has ended.
 const DONE: &str = "done";
 
+// Stages of `execute` and `rollback` that more than one place reports.
+const COPYING: &str = "Copying files";
+const MOVING: &str = "Moving files into place";
+const CLEARING: &str = "Cleaning up";
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Phase {
@@ -109,12 +118,14 @@ struct Journal {
 /// Applies the steps and returns the folders it created, outermost first. The journal
 /// row stays until the caller deletes it along with recording ownership. After an
 /// error the caller runs `rollback`, which does nothing if no row was written.
+/// `progress` can stop it until the first file moves.
 pub fn execute(
     db: &Connection,
     library: &Path,
     root: &Path,
     id: &str,
     steps: &[Step],
+    progress: &mut Report<'_>,
 ) -> Result<Vec<String>> {
     check_idle(db)?;
     if db.query_row("SELECT EXISTS(SELECT 1 FROM file_journal)", [], |r| {
@@ -144,16 +155,18 @@ pub fn execute(
         version: VERSION,
         phase: Phase::Staging,
         stage,
-        dirs: area.survey(steps)?,
+        dirs: area.survey(steps, progress)?,
         steps: steps.to_vec(),
         reported: BTreeSet::new(),
     };
-    area.keep_originals(steps)?;
+    area.keep_originals(steps, progress)?;
     journal.write(db, id, "INSERT INTO file_journal(id,payload) VALUES(?1,?2)")?;
-    area.fill(&journal)?;
+    area.fill(&journal, progress)?;
+    announce(progress, MOVING, 0, steps.len() as u64);
     journal.advance(db, id, Phase::Moving)?;
-    area.apply(&journal)?;
+    area.apply(&journal, progress)?;
     journal.advance(db, id, Phase::Applied)?;
+    announce(progress, CLEARING, 0, 0);
     clear(&area.stage);
     Ok(journal.dirs)
 }
@@ -164,7 +177,13 @@ pub fn execute(
 ///
 /// Paths the operation never reached are left alone even if they no longer match
 /// `before`. The next preview reports those as external changes.
-pub fn rollback(db: &Connection, library: &Path, root: &Path, id: &str) -> Result<()> {
+pub fn rollback(
+    db: &Connection,
+    library: &Path,
+    root: &Path,
+    id: &str,
+    progress: &mut Report<'_>,
+) -> Result<()> {
     check_idle(db)?;
     let Some(mut journal) = Journal::load(db, id)? else {
         return Ok(());
@@ -175,9 +194,10 @@ pub fn rollback(db: &Connection, library: &Path, root: &Path, id: &str) -> Resul
         journal.advance(db, id, Phase::Moving)?;
     }
     if matches!(journal.phase, Phase::Moving | Phase::Applied) {
-        area.undo_all(db, id, &mut journal)?;
+        area.undo_all(db, id, &mut journal, progress)?;
         journal.advance(db, id, Phase::Undone)?;
     }
+    announce(progress, CLEARING, 0, 0);
     clear(&area.stage);
     Ok(())
 }
@@ -310,10 +330,11 @@ impl Area {
     }
 
     /// Checks what is where before reading any contents. Returns missing folders.
-    fn survey(&self, steps: &[Step]) -> Result<Vec<String>> {
+    fn survey(&self, steps: &[Step], progress: &mut Report<'_>) -> Result<Vec<String>> {
         let mut dirs = Vec::new();
         let mut planned = HashSet::new();
-        for step in steps {
+        for (step, done) in steps.iter().zip(0..) {
+            report(progress, "Checking the folder", done, steps.len() as u64)?;
             // Mods may spell a new folder differently. Windows sees one folder.
             for dir in at(step, self.check(step))? {
                 if path_key(&dir, true).is_some_and(|key| planned.insert(key)) {
@@ -346,11 +367,12 @@ impl Area {
         })
     }
 
-    fn keep_originals(&self, steps: &[Step]) -> Result<()> {
+    fn keep_originals(&self, steps: &[Step], progress: &mut Report<'_>) -> Result<()> {
         let mut verified = HashSet::new();
         // Kept apart from `verified`, since another step may need the same bytes as an original.
         let mut stocked = HashSet::new();
-        for step in steps {
+        for (step, done) in steps.iter().zip(0..) {
+            report(progress, "Backing up files", done, steps.len() as u64)?;
             if let Some(digest) = &step.before {
                 let place = at(step, place(&self.root, &step.path))?;
                 if step.from_mod
@@ -402,12 +424,14 @@ impl Area {
         Ok(true)
     }
 
-    fn fill(&self, journal: &Journal) -> Result<()> {
+    fn fill(&self, journal: &Journal, progress: &mut Report<'_>) -> Result<()> {
+        let total = journal.steps.len() as u64;
         create_folder(&self.stage).map_err(fault)?;
         for index in 0..journal.dirs.len() {
             create_folder(&self.staged(index, DIR)).map_err(fault)?;
         }
         for (index, step) in journal.steps.iter().enumerate() {
+            report(progress, COPYING, index as u64, total)?;
             if let Some(digest) = &step.after {
                 let new = self.staged(index, NEW);
                 if !at(step, copy(&self.source(step, digest), &new, digest))? {
@@ -416,10 +440,12 @@ impl Area {
             }
         }
         hand_over_folder(&self.root).map_err(fault)?;
-        sync_folder(&self.stage).map_err(fault)
+        sync_folder(&self.stage).map_err(fault)?;
+        // Flushing takes a while. This is the last moment to stop.
+        report(progress, COPYING, total, total)
     }
 
-    fn apply(&self, journal: &Journal) -> Result<()> {
+    fn apply(&self, journal: &Journal, progress: &mut Report<'_>) -> Result<()> {
         let mut touched = BTreeSet::new();
         for (index, dir) in journal.dirs.iter().enumerate() {
             let place = place(&self.root, dir)?;
@@ -428,6 +454,7 @@ impl Area {
             touch(&mut touched, &place.path);
         }
         for (index, step) in journal.steps.iter().enumerate() {
+            announce(progress, MOVING, index as u64, journal.steps.len() as u64);
             touch(&mut touched, &at(step, self.swap(index, step))?);
         }
         self.flush_moves(&touched)
@@ -487,7 +514,13 @@ impl Area {
         Ok(false)
     }
 
-    fn undo_all(&self, db: &Connection, id: &str, journal: &mut Journal) -> Result<()> {
+    fn undo_all(
+        &self,
+        db: &Connection,
+        id: &str,
+        journal: &mut Journal,
+        progress: &mut Report<'_>,
+    ) -> Result<()> {
         match peek(&self.stage).map_err(fault)? {
             Some(meta) if is_folder(&meta) => remove_if_present(&self.stage.join(DONE))?,
             Some(_) => return Err(linked()),
@@ -503,7 +536,10 @@ impl Area {
         let mut touched = BTreeSet::new();
         let mut problem = None;
         let mut reported = BTreeSet::new();
-        for index in (0..journal.steps.len()).rev() {
+        let total = journal.steps.len();
+        for index in (0..total).rev() {
+            let done = total - 1 - index;
+            announce(progress, "Restoring files", done as u64, total as u64);
             match self.undo(journal, index, &mut touched) {
                 Ok(()) => (),
                 Err(failure) if matches!(failure.code, "NEEDS_REVIEW" | "DAMAGED_BACKUP") => {

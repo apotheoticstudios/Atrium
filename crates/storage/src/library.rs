@@ -41,7 +41,10 @@ pub struct ImportResult {
 pub struct Progress {
     pub stage: &'static str,
     pub done: u64,
+    /// 0 if unknown.
     pub total: u64,
+    /// Whether answering false still stops the operation and leaves everything as it was.
+    pub cancellable: bool,
 }
 #[derive(Debug, Serialize)]
 pub struct LibraryFile {
@@ -415,7 +418,8 @@ impl Store {
             bytes,
             &mut progress,
         )?;
-        unpack::report(&mut progress, "Saving archive", 1, 1)?;
+        unpack::report(&mut progress, "Saving archive", 0, 1)?;
+        unpack::announce(&mut progress, "Saving archive", 1, 1);
         // The commit flushes the drive, and these with it.
         for folder in ["blobs", "archives"] {
             hand_over_folder(&root.join(folder))?;

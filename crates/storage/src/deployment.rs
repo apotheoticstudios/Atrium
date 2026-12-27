@@ -6,7 +6,9 @@ mod plan;
 use crate::{
     journal, library,
     path_key::{check_path, plain_path},
-    preview, Failure, Result, Store, Target,
+    preview,
+    unpack::Report,
+    Failure, Progress, Result, Store, Target,
 };
 use location::Location;
 pub(crate) use location::GAME_FILES;
@@ -40,8 +42,10 @@ pub struct ProfileRef {
 #[derive(Debug, Serialize)]
 pub struct Recovery {
     pub id: String,
-    /// Every file of the operation, or only the ones that need review once recovery was tried.
     pub paths: Vec<String>,
+    /// Recovery was tried, and `paths` are only the files that it could not restore. Otherwise
+    /// they are every file of the operation.
+    pub review: bool,
 }
 #[derive(Debug, Serialize)]
 pub struct DeploymentState {
@@ -127,10 +131,11 @@ fn state(db: &Connection) -> Result<DeploymentState> {
         .optional()?;
     let recovery = if let Some((id, json)) = pending {
         let mut paths = journal::unresolved(db, &id);
-        if paths.is_empty() {
+        let review = !paths.is_empty();
+        if !review {
             paths = serde_json::from_str(&json).map_err(|_| INVALID)?;
         }
-        Some(Recovery { id, paths })
+        Some(Recovery { id, paths, review })
     } else {
         None
     };
@@ -200,48 +205,62 @@ impl Store {
         Ok(view)
     }
 
-    pub fn preview_deployment(&mut self, target: Option<Target>) -> Result<DeploymentPlan> {
+    /// Answering false to `progress` stops this and `resolve_deployment` at any time, and
+    /// `apply_deployment` until the first file moves. The folder is then as it was before.
+    pub fn preview_deployment(
+        &mut self,
+        target: Option<Target>,
+        mut progress: impl FnMut(Progress) -> bool,
+    ) -> Result<DeploymentPlan> {
         let _guard = library::lock(&self.1)?;
         let tx = self.0.transaction_with_behavior(Immediate)?;
         let id = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
-        let work = prepare(&tx, &self.1, id, target.as_ref())?;
+        let work = prepare(&tx, &self.1, id, target.as_ref(), &mut progress)?;
         tx.execute("INSERT OR REPLACE INTO deployment_plan(singleton,id,profile_id,revision,fingerprint) VALUES(1,?1,?2,?3,?4)",
             params![work.plan.id,target.as_ref().map(|p|&p.id),target.as_ref().map(|p|p.revision),work.fingerprint()?])?;
         tx.commit()?;
         Ok(work.plan)
     }
 
+    /// Settles one path of the previewed plan, or every path that offers this action.
     pub fn resolve_deployment(
         &mut self,
         id: &str,
-        path: &str,
+        path: Option<&str>,
         action: Resolution,
+        mut progress: impl FnMut(Progress) -> bool,
     ) -> Result<DeploymentState> {
         let _guard = library::lock(&self.1)?;
         let tx = self.0.transaction_with_behavior(Immediate)?;
-        let work = Prepared::load(&tx, &self.1, id)?;
-        if !work
+        let work = Prepared::load(&tx, &self.1, id, &mut progress)?;
+        let offered = work
             .plan
             .blockers
             .iter()
-            .any(|b| b.path == path && b.action == Some(action))
-        {
+            .filter(|b| b.action == Some(action));
+        let chosen: Vec<_> = offered
+            .map(|b| b.path.as_str())
+            .filter(|offered| path.is_none_or(|path| path == *offered))
+            .collect();
+        if chosen.is_empty() {
             return Err(STALE);
         }
-        let key = key(path)?;
         let identity = &work.location.identity;
-        let changed = match action {
-            Resolution::Keep => {
-                tx.execute("INSERT INTO releases(identity,path_key,path,original) SELECT ?1,path_key,?2,original FROM managed_files WHERE path_key=?3",params![identity,path,key])?;
-                tx.execute("DELETE FROM managed_files WHERE path_key=?1", [&key])?
+        for path in chosen {
+            let key = key(path)?;
+            let changed = match action {
+                Resolution::Keep => {
+                    tx.execute("INSERT INTO releases(identity,path_key,path,original) SELECT ?1,path_key,?2,original FROM managed_files WHERE path_key=?3",params![identity,path,key])?;
+                    tx.execute("DELETE FROM managed_files WHERE path_key=?1", [&key])?
+                }
+                Resolution::Reclaim => tx.execute(
+                    "DELETE FROM releases WHERE identity=?1 AND path_key=?2",
+                    params![identity, key],
+                )?,
+            };
+            if changed != 1 {
+                return Err(STALE);
             }
-            Resolution::Reclaim => tx.execute(
-                "DELETE FROM releases WHERE identity=?1 AND path_key=?2",
-                params![identity, key],
-            )?,
-        };
-        if changed != 1 {
-            return Err(STALE);
         }
         tx.execute("DELETE FROM deployment_plan", [])?;
         let view = state(&tx)?;
@@ -249,10 +268,14 @@ impl Store {
         Ok(view)
     }
 
-    pub fn apply_deployment(&mut self, id: &str) -> Result<DeploymentState> {
+    pub fn apply_deployment(
+        &mut self,
+        id: &str,
+        mut progress: impl FnMut(Progress) -> bool,
+    ) -> Result<DeploymentState> {
         let _guard = library::lock(&self.1)?;
         let tx = self.0.transaction_with_behavior(Immediate)?;
-        let work = Prepared::load(&tx, &self.1, id)?;
+        let work = Prepared::load(&tx, &self.1, id, &mut progress)?;
         if !work.plan.blockers.is_empty() {
             return Err(Failure::new(
                 "BLOCKED",
@@ -276,20 +299,30 @@ impl Store {
         // ownership still reflects the previous deployment until recovery.
         let result = (|| {
             work.location.verify()?;
-            let created = journal::execute(&self.0, &self.1, &work.location.path, id, &steps)?;
+            let created = journal::execute(
+                &self.0,
+                &self.1,
+                &work.location.path,
+                id,
+                &steps,
+                &mut progress,
+            )?;
             work.location.verify()?;
             self.finish(&work, created)
         })();
         match result {
             Ok(view) => Ok(view),
             Err(error) => {
-                for step in &steps {
-                    let mut file = work.location.path.clone();
-                    file.extend(step.path.split('/'));
-                    preview::forget(&file);
+                // Cancelling says nothing about the files, so the next preview can stay fast.
+                if error.code != "CANCELLED" {
+                    for step in &steps {
+                        let mut file = work.location.path.clone();
+                        file.extend(step.path.split('/'));
+                        preview::forget(&file);
+                    }
                 }
                 // Do not undo a transaction SQLite already marked complete.
-                if self.rollback(id).is_err() {
+                if self.rollback(id, &mut progress).is_err() {
                     return Err(RECOVERY);
                 }
                 Err(error)
@@ -334,12 +367,17 @@ impl Store {
         Ok(view)
     }
 
-    pub fn recover_deployment(&mut self, id: &str) -> Result<DeploymentState> {
+    /// Cannot be stopped, so the answers of `progress` do not matter.
+    pub fn recover_deployment(
+        &mut self,
+        id: &str,
+        mut progress: impl FnMut(Progress) -> bool,
+    ) -> Result<DeploymentState> {
         let _guard = library::lock(&self.1)?;
-        self.rollback(id)
+        self.rollback(id, &mut progress)
     }
 
-    fn rollback(&mut self, id: &str) -> Result<DeploymentState> {
+    fn rollback(&mut self, id: &str, progress: &mut Report<'_>) -> Result<DeploymentState> {
         if !self.0.query_row(
             "SELECT EXISTS(SELECT 1 FROM deployment_operation WHERE id=?1)",
             [id],
@@ -348,7 +386,7 @@ impl Store {
             return Err(STALE);
         }
         let location = Location::load(&self.0)?;
-        journal::rollback(&self.0, &self.1, &location.path, id)?;
+        journal::rollback(&self.0, &self.1, &location.path, id, progress)?;
         location.verify()?;
         let tx = self.0.transaction_with_behavior(Immediate)?;
         clear_operation(&tx, id)?;
@@ -417,7 +455,7 @@ mod restart {
             restore: false,
             from_mod: true,
         };
-        journal::execute(&s.0, &s.1, &data, id, &[step]).unwrap();
+        journal::execute(&s.0, &s.1, &data, id, &[step], &mut |_| true).unwrap();
         drop(s);
         assert_eq!(fs::read(&file).unwrap(), b"OAK");
         fs::write(&file, b"UNEXPECTED").unwrap();
@@ -426,12 +464,23 @@ mod restart {
             reopened.deployment_state().unwrap().recovery.unwrap().id,
             id
         );
-        assert!(reopened.recover_deployment(id).is_err());
+        assert!(reopened.recover_deployment(id, |_| true).is_err());
         assert_eq!(fs::read(&file).unwrap(), b"UNEXPECTED");
+        let left = reopened.deployment_state().unwrap().recovery.unwrap();
+        assert!(left.review && left.paths == ["stone.dds"]);
         drop(reopened);
         fs::write(&file, b"OAK").unwrap();
         let mut repaired = Store::open(&db).unwrap();
-        let state = repaired.recover_deployment(id).unwrap();
+        // Recovery has to finish, whatever the answer.
+        let mut stages = Vec::new();
+        let state = repaired
+            .recover_deployment(id, |progress| {
+                assert!(!progress.cancellable);
+                stages.push(progress.stage);
+                false
+            })
+            .unwrap();
+        assert_eq!(stages, ["Restoring files", "Cleaning up"]);
         assert!(state.recovery.is_none());
         assert_eq!(state.deployed.unwrap().id, "default");
         assert_eq!(fs::read(&file).unwrap(), b"SNOW");
@@ -443,7 +492,7 @@ mod restart {
                 .unwrap(),
             base
         );
-        assert!(repaired.recover_deployment(id).is_err());
+        assert!(repaired.recover_deployment(id, |_| true).is_err());
         assert_eq!(fs::read(&file).unwrap(), b"SNOW");
         // Now that nothing needs it any more, the next start deletes it.
         assert!(blobs.join(&snow).exists());

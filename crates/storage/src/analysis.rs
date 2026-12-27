@@ -61,7 +61,9 @@ impl Store {
         Ok(Report {
             order: resolution.order,
             cycle: resolution.cycle,
-            analysis: winners.map(|winners| winners.compare(&self.1, folder)),
+            analysis: winners
+                .map(|winners| winners.compare(&self.1, folder, &mut |_| true))
+                .transpose()?,
             folder: folder.map(|dir| dir.to_string_lossy().into_owned()),
             revision: request.target.revision,
         })

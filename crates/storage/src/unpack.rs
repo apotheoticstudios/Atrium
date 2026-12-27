@@ -55,14 +55,26 @@ fn limit() -> Failure {
 
 pub(crate) type Report<'a> = dyn FnMut(Progress) -> bool + 'a;
 pub(crate) fn report(f: &mut Report<'_>, stage: &'static str, done: u64, total: u64) -> Result<()> {
-    if f(Progress { stage, done, total }) {
+    let progress = Progress {
+        stage,
+        done,
+        total,
+        cancellable: true,
+    };
+    if f(progress) {
         Ok(())
     } else {
-        Err(Failure::new(
-            "CANCELLED",
-            "Import cancelled. No files were added.",
-        ))
+        Err(Failure::new("CANCELLED", "Cancelled. Nothing was changed."))
     }
+}
+/// For a part that has to finish once it has begun.
+pub(crate) fn announce(f: &mut Report<'_>, stage: &'static str, done: u64, total: u64) {
+    f(Progress {
+        stage,
+        done,
+        total,
+        cancellable: false,
+    });
 }
 
 pub(crate) fn copy_archive(
