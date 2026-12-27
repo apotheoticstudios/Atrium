@@ -2,8 +2,9 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { ConflictExplorer } from '../features/ConflictExplorer'
-import type { Analysis, ExplorerProps, PreviewFile, Provider } from '../preview'
+import type { ExplorerProps, FileQuery, PreviewFile, Provider } from '../preview'
 import type { Variant } from '../types'
+import { resultOf } from './bridge'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -48,7 +49,7 @@ const bark = (more: Partial<PreviewFile> = {}) =>
     ],
     more,
   )
-const demo = (): Analysis => ({ files: [tree(), bark(), stone()], blockers: [] })
+const demo = () => [tree(), bark(), stone()]
 
 let root: Root
 let props: ExplorerProps
@@ -57,15 +58,20 @@ async function show(next: Partial<ExplorerProps> = {}) {
   props = { ...props, ...next }
   await act(async () => root.render(<ConflictExplorer {...props} />))
 }
+const showFiles = (files: PreviewFile[], blockers?: Parameters<typeof resultOf>[0]['blockers']) =>
+  show(resultOf({ files, blockers, variants }))
 beforeEach(() => {
   document.body.innerHTML = '<div id="root"></div>'
   root = createRoot(document.getElementById('root')!)
   calls = []
   props = {
-    analysis: demo(),
+    ...resultOf({ files: demo(), variants }),
     variants,
     comparing: false,
     onOverride: (key, id) => calls.push([key, id]),
+    onError: (e) => {
+      throw e
+    },
   }
 })
 afterEach(async () => {
@@ -146,12 +152,7 @@ test('a chosen winner is a request until props change, then reverts to the mod o
   await click('Use this file from Oak 1.0')
   expect(calls).toEqual([['textures/stone.dds', 'oak']])
   expect(details().textContent).toContain('Snow 1.0 wins.')
-  await show({
-    analysis: {
-      files: [tree(), bark(), stone({ winnerId: 'oak', reason: 'override' })],
-      blockers: [],
-    },
-  })
+  await showFiles([tree(), bark(), stone({ winnerId: 'oak', reason: 'override' })])
   expect(details().textContent).toContain(
     'Oak 1.0 wins. You chose it for this file. The mod order would use Snow 1.0.',
   )
@@ -163,12 +164,7 @@ test('a chosen winner is a request until props change, then reverts to the mod o
 })
 
 test('an override that matches the mod order, or has one provider left, can still be cleared', async () => {
-  await show({
-    analysis: {
-      files: [stone({ reason: 'override' }), tree({ reason: 'override' })],
-      blockers: [],
-    },
-  })
+  await showFiles([stone({ reason: 'override' }), tree({ reason: 'override' })])
   expect(details().textContent).toContain('The mod order gives the same result.')
   await click('Use mod order')
   await open('oak.nif')
@@ -232,7 +228,7 @@ test('comparison shows results, hashes and blockers without claiming anything wa
     { code: 'LINKED_PARENT', path: 'Notes.TXT', message: 'This path is a link.' },
     { code: 'ORDER_CYCLE', path: '', message: 'Oak and Snow must each load last.' },
   ]
-  await show({ analysis: { files, blockers } })
+  await showFiles(files, blockers)
   expect(document.querySelector('.cx-operation')).toBeNull()
   expect(document.querySelector('.cx-result')).toBeNull()
   await show({ comparing: true })
@@ -255,7 +251,7 @@ test('comparison shows results, hashes and blockers without claiming anything wa
   await click('Identical 1')
   expect(document.body.textContent).toContain('No file matches both filters.')
   // The blocked file is filtered out here, so showing it has to widen the view.
-  await click('Show file notes.txt')
+  await click('Show file Notes.TXT')
   expect(current()).toBe('notes.txt')
   expect(document.activeElement).toBe(details())
   expect(details().textContent).toContain('This path is a link.')
@@ -276,7 +272,7 @@ test('long blocker lists stay short until asked', async () => {
     path: 'missing/' + i,
     message: 'Unsafe path',
   }))
-  await show({ analysis: { ...demo(), blockers } })
+  await showFiles(demo(), blockers)
   expect(document.querySelectorAll('.cx-blockers li')).toHaveLength(5)
   await click('Show more (55 left)')
   expect(document.querySelectorAll('.cx-blockers li')).toHaveLength(55)
@@ -285,21 +281,21 @@ test('long blocker lists stay short until asked', async () => {
 test('selection follows its file across refreshes and filters', async () => {
   await show()
   await open('bark.dds')
-  await show({ analysis: { files: [stone(), bark(), tree()], blockers: [] } })
+  await showFiles([stone(), bark(), tree()])
   expect(current()).toBe('bark.dds')
-  await show({ analysis: { files: [stone(), tree()], blockers: [] } })
+  await showFiles([stone(), tree()])
   expect(current()).toBe('STONE.dds')
-  await show({ analysis: demo() })
+  await showFiles(demo())
   expect(current()).toBe('bark.dds')
 
   const chosen = [tree(), bark(), stone({ winnerId: 'oak', reason: 'override' })]
-  await show({ analysis: { files: chosen, blockers: [] } })
+  await showFiles(chosen)
   await click('Your choices 1')
   // Nothing was picked in this filter, so the details still show the earlier file.
   expect(details().textContent).toContain('outside the current filters')
   await open('STONE.dds')
   await click('Use mod order')
-  await show({ analysis: demo() })
+  await showFiles(demo())
   expect(options()).toHaveLength(0)
   expect(details().textContent).toContain(STONE)
   expect(document.activeElement).toBe(details())
@@ -312,10 +308,10 @@ test('acting on the default selection keeps that file open when it leaves the fi
     stone({ winnerId: 'oak', reason: 'override' }),
     bark({ winnerId: 'oak', reason: 'override' }),
   ]
-  await show({ analysis: { files, blockers: [] } })
+  await showFiles(files)
   await click('Your choices 2')
   await click('Use mod order')
-  await show({ analysis: { files: [stone(), files[1]], blockers: [] } })
+  await showFiles([stone(), files[1]])
   expect(names()).toEqual(['bark.dds'])
   expect(details().querySelector('h2')!.textContent).toBe('STONE.dds')
 })
@@ -324,7 +320,7 @@ test('keyboard browsing works through thousands of files while rendering a few',
   const files = Array.from({ length: 5000 }, (_, i) =>
     file(`meshes/${i}.nif`, [from('oak', `meshes/${i}.nif`, 'a')]),
   )
-  await show({ analysis: { files, blockers: [] } })
+  await showFiles(files)
   const list = query('[role=listbox]')
   const active = () => document.getElementById(list.getAttribute('aria-activedescendant')!)
   expect(list.tabIndex).toBe(0)
@@ -350,24 +346,108 @@ test('keyboard browsing works through thousands of files while rendering a few',
   expect(list.getAttribute('aria-activedescendant')).toBeNull()
   expect(details().textContent).toContain('meshes/4999.nif')
   // A refresh that shrinks the list still leaves rows on screen.
-  await show({ analysis: { files: files.slice(0, 30), blockers: [] } })
+  await showFiles(files.slice(0, 30))
   expect(names()).toContain('29.nif')
   await press('Home')
   expect(current()).toBe('0.nif')
 })
 
+// Holds back what the backend says until the test lets one answer through.
+function slowly({ summary, api }: ReturnType<typeof resultOf>) {
+  const asked: FileQuery[] = []
+  const waiting: ((fail?: unknown) => void)[] = []
+  const files: ExplorerProps['api']['files'] = async (id, question) => {
+    asked.push(question)
+    const fail = await new Promise<unknown>((resolve) => waiting.push(resolve))
+    if (fail) throw fail
+    return api.files(id, question)
+  }
+  const answer = (fail?: unknown) => act(async () => waiting.shift()!(fail))
+  return { props: { summary, api: { files } }, asked, waiting, answer }
+}
+const many = (count: number) =>
+  Array.from({ length: count }, (_, i) => {
+    const path = `meshes/${String(i).padStart(4, '0')}.nif`
+    return file(path, [from('oak', path, 'a'), from('snow', path, 'b')])
+  })
+
+test('asks for rows only when they are needed, one question at a time', async () => {
+  const { props, asked, waiting, answer } = slowly(resultOf({ files: many(5000), variants }))
+  await show(props)
+  expect(document.querySelector('.cx-panes')).toBeNull()
+  await answer()
+  for (let i = 0; i < 20; i++) await press('ArrowDown')
+  expect(current()).toBe('0020.nif')
+  expect(asked).toHaveLength(1)
+
+  // Far rows are empty until they arrive. The details keep the last file until then.
+  await press('End')
+  const loading = () => options().filter((o) => o.getAttribute('aria-label') === 'Loading…')
+  expect(loading()).toHaveLength(options().length)
+  expect(query('[aria-selected=true]').getAttribute('aria-posinset')).toBe('5000')
+  expect(details().textContent).toContain('meshes/0020.nif')
+  await answer()
+  expect(loading()).toHaveLength(0)
+  expect(current()).toBe('4999.nif')
+  expect(details().textContent).toContain('meshes/4999.nif')
+  expect(asked).toHaveLength(2)
+
+  // Keys pressed during a question do not start more, and its answer is still used.
+  await press('Home')
+  for (let i = 0; i < 5; i++) await press('ArrowDown')
+  expect(asked).toHaveLength(3)
+  await answer()
+  expect(current()).toBe('0005.nif')
+  expect(details().textContent).toContain('meshes/4999.nif')
+  await answer()
+  expect(details().textContent).toContain('meshes/0005.nif')
+  expect(asked).toHaveLength(4)
+  expect(waiting).toHaveLength(0)
+})
+
+test('rows from before a change stay visible, but nothing can be chosen from them', async () => {
+  await show()
+  await open('STONE.dds')
+  const next = slowly(resultOf({ files: [stone(), tree()], variants }))
+  await show(next.props)
+  expect(names()).toHaveLength(3)
+  await click('Use this file from Oak 1.0')
+  expect(calls).toEqual([])
+  await next.answer()
+  expect(names()).toEqual(['STONE.dds', 'oak.nif'])
+  expect(current()).toBe('STONE.dds')
+  await click('Use this file from Oak 1.0')
+  expect(calls).toEqual([['textures/stone.dds', 'oak']])
+})
+
+test('reports a failed question, unless a newer result has replaced it', async () => {
+  const failed: unknown[] = []
+  const onError = (e: unknown) => failed.push(e)
+  const first = slowly(resultOf({ files: demo(), variants }))
+  await show({ ...first.props, onError })
+  await show(resultOf({ files: [tree()], variants }))
+  await first.answer({ code: 'STALE_PREVIEW' })
+  expect(failed).toEqual([])
+  expect(names()).toEqual(['oak.nif'])
+
+  const second = slowly(resultOf({ files: demo(), variants }))
+  await show(second.props)
+  await second.answer({ code: 'WORKER_ERROR' })
+  expect(failed).toEqual([{ code: 'WORKER_ERROR' }])
+  // It does not repeat a failed question by itself.
+  expect(second.asked).toHaveLength(1)
+  await search('bark')
+  await second.answer()
+  expect(names()).toEqual(['bark.dds'])
+})
+
 test('handles missing versions, top level files and very long paths', async () => {
   const long = 'textures/' + 'deeply-nested-folder/'.repeat(20) + 'stone.dds'
-  await show({
-    variants: [],
-    analysis: {
-      files: [
-        file('readme.txt', [from('removed', 'readme.txt', 'a')]),
-        file(long, [from('oak', long, 'a')]),
-      ],
-      blockers: [],
-    },
-  })
+  await show({ variants: [] })
+  await showFiles([
+    file('readme.txt', [from('removed', 'readme.txt', 'a')]),
+    file(long, [from('oak', long, 'a')]),
+  ])
   expect(options()[0].textContent).toContain('Top level')
   expect(details().textContent).toContain('Unknown mod removed wins.')
   await open('stone.dds')
@@ -375,12 +455,7 @@ test('handles missing versions, top level files and very long paths', async () =
 })
 
 test('an empty profile says what to do next and still reports blockers', async () => {
-  await show({
-    analysis: {
-      files: [],
-      blockers: [{ code: 'NO_TARGET', path: '', message: 'Folder missing.' }],
-    },
-  })
+  await showFiles([], [{ code: 'NO_TARGET', path: '', message: 'Folder missing.' }])
   expect(document.body.textContent).toContain('Enable a mod in this profile’s mod list.')
   expect(query('.cx-blockers').textContent).toContain('Folder missing.')
   expect(document.querySelector('input, [role=listbox]')).toBeNull()

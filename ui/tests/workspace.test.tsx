@@ -1,5 +1,4 @@
-import { execFileSync } from 'node:child_process'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { mkdtempSync, readdirSync, rmSync } from 'node:fs'
 import { act } from 'react'
@@ -11,6 +10,7 @@ import type { PreviewApi } from '../preview'
 import { inferMetadata, bytes } from '../features/format'
 import type { Dispatch, LibraryApi, DropResult } from '../types'
 import { move, pin, sameRows } from '../features/order'
+import { bridge as ask, previewOf } from './bridge'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 // jsdom does not implement modal focus trapping. Use its real form controls.
@@ -25,19 +25,7 @@ let root: Root
 let guard: ((close: () => void) => boolean) | undefined
 let live = false
 const dispatch: Dispatch = async (action) => bridge(action)
-function bridge(action: unknown) {
-  const binary = resolve(
-    'target/debug/examples',
-    process.platform === 'win32' ? 'bridge.exe' : 'bridge',
-  )
-  const out = execFileSync(binary, live ? [dir, 'library'] : [dir], {
-    encoding: 'utf8',
-    input: JSON.stringify(action),
-  })
-  const result = JSON.parse(out)
-  if (result.Err) throw result.Err
-  return result.Ok
-}
+const bridge = (request: unknown) => ask(request, dir, ...(live ? ['library'] : []))
 async function mount(library?: LibraryApi, preview?: PreviewApi, deployment?: DeploymentApi) {
   document.body.innerHTML = '<div id="root"></div>'
   root = createRoot(document.getElementById('root')!)
@@ -394,10 +382,7 @@ test('inspect a real conflict, persist a choice, fix a cycle and compare a saved
   const rows = [oak, snow].map((r) => ({ variantId: r.variantId, enabled: true }))
   const target = { id: 'default', revision: 1 }
   await dispatch({ type: 'save', target, rows })
-  const preview: PreviewApi = {
-    inspect: async (req) => bridge({ preview: req }),
-    compare: async (target) => bridge({ preview: { target }, compare: true }),
-  }
+  const preview = previewOf(dir)
   const reopen = async () => {
     await act(async () => root.unmount())
     await mount(api, preview)
@@ -462,11 +447,9 @@ test('the Mod Organizer previews a change before saving, keeps its place and imp
   // The first save above made revision 2, which is what this fake target holds.
   const idle = { folder: null, missing: false, managed: 0, released: [], recovery: null }
   const deployed = { id: 'default', name: 'Default', revision: 2 }
-  await mount(
-    api,
-    { inspect: async (req) => bridge({ preview: req }), compare: async () => null },
-    { status: async () => ({ ...idle, deployed }) } as Partial<DeploymentApi> as DeploymentApi,
-  )
+  await mount(api, previewOf(dir), {
+    status: async () => ({ ...idle, deployed }),
+  } as Partial<DeploymentApi> as DeploymentApi)
   const conflicts = (name: string) =>
     labelled('Enable ' + name)
       .closest('tr')!
@@ -509,7 +492,7 @@ test('a ZIP dropped on the Mod Organizer without any profile still opens the imp
   await startLibrary()
   await dispatch({ type: 'delete', target: { id: 'default', revision: 1 } })
   await act(async () => root.unmount())
-  await mount(api, { inspect: async () => Promise.reject(), compare: async () => null })
+  await mount(api, previewOf(dir))
   await click('Mod Organizer')
   expect(query('h1').textContent).toBe('Create a profile')
   await act(async () => drop({ Ok: [archive(1)] }))

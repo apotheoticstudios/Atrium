@@ -1,7 +1,10 @@
 // Test-only JSON transport. Reopen the database for every UI action.
-use atrium_storage::{Action, Inspect, Metadata, Resolution, Store, Target};
+use atrium_storage::{
+    preview::{Analysis, FileQuery},
+    Action, Inspect, LastResult, Metadata, Resolution, Store, Target,
+};
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{json, Value};
 use std::{fs::File, io::Write, path::PathBuf};
 use zip::{write::SimpleFileOptions, ZipWriter};
 
@@ -20,6 +23,11 @@ enum Request {
         preview: Inspect,
         #[serde(default)]
         compare: bool,
+        part: Option<Part>,
+    },
+    Part {
+        analysis: Analysis,
+        part: Part,
     },
     Import {
         fixture: u32,
@@ -31,6 +39,23 @@ enum Request {
     Remove {
         remove: String,
     },
+}
+
+/// The desktop keeps a complete result and answers these from it. Here every request brings the
+/// result along or makes it again.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+enum Part {
+    Summary,
+    Files(FileQuery),
+    Related(String),
+}
+fn answer(analysis: &Analysis, part: Part) -> Value {
+    match part {
+        Part::Summary => json!(analysis.summary(1)),
+        Part::Files(query) => json!(analysis.page(&query)),
+        Part::Related(id) => json!(analysis.related(&id)),
+    }
 }
 
 #[derive(Deserialize)]
@@ -57,6 +82,10 @@ enum DeploymentRequest {
 
 fn main() {
     let request: Request = serde_json::from_reader(std::io::stdin()).unwrap();
+    if let Request::Part { analysis, part } = request {
+        println!("{}", json!({ "Ok": answer(&analysis, part) }));
+        return;
+    }
     let dir = PathBuf::from(
         std::env::args_os()
             .nth(1)
@@ -96,13 +125,22 @@ fn main() {
             DeploymentRequest::Forget => json!(store.forget_target()),
         },
         Request::Action(action) => json!(store.execute(action)),
-        Request::Preview { preview, compare } => {
+        Request::Preview {
+            preview,
+            compare,
+            part,
+        } => {
             let folder = dir.join("test-data");
             if compare {
                 std::fs::create_dir_all(&folder).unwrap();
             }
-            json!(store.inspect(preview, compare.then_some(folder.as_path())))
+            let report = store.inspect(preview, compare.then_some(folder.as_path()));
+            match part {
+                None => json!(report.map(|report| LastResult::default().replace(report))),
+                Some(part) => json!(report.map(|r| answer(&r.analysis.unwrap(), part))),
+            }
         }
+        Request::Part { .. } => unreachable!("answered without a library"),
         Request::Files { inspect } => json!(store.list_files(&inspect)),
         Request::Remove { remove } => json!(store.remove_version(&remove)),
         Request::Import { fixture, details } => {

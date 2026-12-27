@@ -15,7 +15,7 @@ import {
 import type { Policy, Profile, Row, Variant } from '../types'
 import type { Draft, PreviewApi, Report } from '../preview'
 import { ConflictExplorer } from './ConflictExplorer'
-import { conflictCounts, withChoice } from './policy'
+import { withChoice } from './policy'
 import { move } from './order'
 import './priority.css'
 
@@ -57,6 +57,7 @@ export function ConflictPanel(props: Props) {
       .then((next) => {
         if (ticket !== serial.current) return
         setReport(next)
+        setError('')
         if (next.cycle.length) setEditing(true)
       })
       .catch((e) => {
@@ -78,7 +79,10 @@ export function ConflictPanel(props: Props) {
     setComparing(true)
     try {
       const next = await api.compare(target)
-      if (next && ticket === serial.current) setReport(next)
+      if (next && ticket === serial.current) {
+        setReport(next)
+        setError('')
+      }
     } catch (e) {
       if (ticket === serial.current) {
         setError(failure(e))
@@ -147,7 +151,8 @@ export function ConflictPanel(props: Props) {
             : 'Compare a test Data folder without changing any files.'}
         </span>
       </div>
-      {error && (
+      {/* Reading an old list can fail while a new one is on its way. */}
+      {error && !locked && (
         <div className="priority-warning" role="alert">
           {error}
           <button onClick={() => setRetry(retry + 1)}>Retry</button>
@@ -189,7 +194,9 @@ export function ConflictPanel(props: Props) {
       {report?.analysis && (
         <div aria-busy={locked}>
           <ConflictExplorer
-            analysis={report.analysis}
+            summary={report.analysis}
+            api={api}
+            onError={(e) => setError(failure(e))}
             manualOrder={policy.rules.length ? rows : undefined}
             variants={variants}
             onOverride={override}
@@ -229,7 +236,7 @@ function PriorityEditor({
   const loop = report?.cycle.map((id) => byId.get(id)?.modId) ?? []
   const position = new Map(rows.map((r, i) => [r.variantId, i]))
   const choices = Object.entries(policy.overrides)
-  const counts = useMemo(() => conflictCounts(report?.analysis?.files ?? []), [report])
+  const counts = useMemo(() => new Map(Object.entries(report?.analysis?.counts ?? {})), [report])
   return (
     <section className="priority-box">
       <div className="priority-intro">

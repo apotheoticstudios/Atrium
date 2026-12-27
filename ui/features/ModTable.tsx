@@ -39,7 +39,7 @@ type Props = {
   // Adds a conflict column and lets rows be selected by mod family.
   conflicts?: {
     counts: Counts
-    related: Relations
+    related?: Relations
     selected: string | undefined
     select: (modId: string) => void
   }
@@ -222,7 +222,7 @@ export function ModTable({
                   : undefined
                 const Icon = category ? glyphs[category] : Mountain
                 const selected = conflicts?.selected === v.modId
-                const relation = conflicts?.related.get(v.id)
+                const relation = conflicts?.related?.get(v.id)
                 const stats = conflicts?.counts.get(v.id)
                 const priority = <td className="number">{String(i + 1).padStart(2, '0')}</td>
                 return (

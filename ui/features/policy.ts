@@ -1,4 +1,4 @@
-import type { PreviewFile } from '../preview'
+import type { Relation, Summary } from '../preview'
 import type { Policy, Row, Variant } from '../types'
 
 export function samePolicy(a: Policy, b: Policy) {
@@ -37,41 +37,5 @@ export function withChoice(policy: Policy, key: string, id: string | null): Poli
   return { ...policy, overrides }
 }
 
-// Count only overlaps with different bytes. Identical providers are still
-// available in the file list, but do not inflate a mod's conflict count.
-export function conflictCounts(files: PreviewFile[]) {
-  const summary = new Map<string, { wins: number; losses: number }>()
-  for (const { providers, winnerId } of files) {
-    if (providers.length < 2 || providers.every((p) => p.digest === providers[0].digest)) continue
-    const winner = providers.find((p) => p.variantId === winnerId)
-    for (const { variantId, digest } of providers) {
-      // A mod whose copy matches the winner loses nothing.
-      if (variantId !== winnerId && digest === winner?.digest) continue
-      const stats = summary.get(variantId) ?? { wins: 0, losses: 0 }
-      if (variantId === winnerId) stats.wins++
-      else stats.losses++
-      summary.set(variantId, stats)
-    }
-  }
-  return summary
-}
-export type Counts = ReturnType<typeof conflictCounts>
-
-// How other mods relate to this one: it overwrites them, they overwrite it, or both.
-// Providers run from lowest to highest priority, and a chosen winner beats them all.
-export type Relations = Map<string, 'overwritten' | 'overwrites' | 'both'>
-export function relatedMods(files: PreviewFile[], id: string): Relations {
-  const related: Relations = new Map()
-  for (const { providers, winnerId } of files) {
-    const at = providers.findIndex((p) => p.variantId === id)
-    if (at < 0) continue
-    providers.forEach((p, i) => {
-      if (p.digest === providers[at].digest) return
-      const beaten = winnerId === id || (p.variantId !== winnerId && i < at)
-      const relation = beaten ? 'overwritten' : 'overwrites'
-      const known = related.get(p.variantId) ?? relation
-      related.set(p.variantId, known === relation ? relation : 'both')
-    })
-  }
-  return related
-}
+export type Counts = Map<string, Summary['counts'][string]>
+export type Relations = Map<string, Relation>

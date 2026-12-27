@@ -6,7 +6,7 @@ pub mod launcher;
 pub mod profile_data;
 pub use deployment::{DeploymentPlan, DeploymentState, Resolution};
 pub mod preview;
-pub use analysis::{Draft, Inspect, Report};
+pub use analysis::{Draft, Inspect, LastResult, Report};
 mod bookmarks;
 mod library;
 mod path_key;

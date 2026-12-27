@@ -120,7 +120,7 @@ Only disposable folders are supported. Use a local filesystem that supports excl
 
 ## Mod Organizer page
 
-The page arranges existing parts in the layout of MO2: ModTable, ConflictExplorer, LibraryPanel and the shared profile draft. It adds no backend command and no dependency. The Run box above the tabs sends the same `launcher` command as the Launcher page. The Plugins tab only lists files. Load order stays in stage 6.
+The page arranges existing parts in the layout of MO2: ModTable, ConflictExplorer, LibraryPanel and the shared profile draft. It adds no dependency. The Run box above the tabs sends the same `launcher` command as the Launcher page. The Plugins tab only lists files. Load order stays in stage 6.
 
 ### Reference notes
 
@@ -128,11 +128,17 @@ The page arranges existing parts in the layout of MO2: ModTable, ConflictExplore
 - MO2 compares each pair of mods by priority. Atrium does the same in its effective order, so priority rules count. A file choice beats every other provider, and identical copies are not a conflict. Atrium also names the relation in text, because colour alone is not accessible.
 - No upstream source code was copied.
 
+### File lists in pages
+
+This page and **Conflicts** never receive the complete file list. The desktop keeps the last result, and `crates/storage/src/preview/pages.rs` answers from it. A check returns a summary: how many files each filter matches, the conflicts that each mod wins and loses, the plugins and archives at the top of Data, and every blocker. `preview_files` then returns up to 200 files around the visible rows or the selected file, after filtering and searching. `related_mods` says which mods the selected one overwrites and which overwrite it. Both only read the kept result. They need neither the library nor the queue, so browsing goes on while a folder is compared.
+
+Every result has a number. A question about an older one fails with `STALE_PREVIEW`, and the page ignores that while a newer check runs. Rows on screen stay until the next ones arrive. A winner cannot be chosen from rows that belong to an older result, because they could name a disabled version.
+
 ### Limits
 
-Each change to the draft requests the whole file list. One request runs at a time and replaced drafts are skipped. In a release build on macOS a request for 2,000 mods with 200 files each takes 0.8 s. Its answer is 188 MB, and the page needs longer than that to read it. Add a summary command to the backend, with file lists in pages, before supporting lists of that size.
+Each change to the draft works out all files again. One check runs at a time and replaced drafts are skipped. In a release build on macOS a check of 2,000 mods with 200 files each takes 0.6 s and returns 0.7 MB, where the complete list was 188 MB. The desktop keeps up to 0.35 GB for a list of that size, and twice that during the next check. The mod table still renders every row, which adds about 0.35 s per change for 2,000 mods.
 
-The desktop rejects a library call while another one runs. `ui/queue.ts` now sends calls in order, apart from those that open a dialog or cancel something. **Compare folder** opens a dialog, so queuing it could hold up Save. The checks on this page wait until a comparison has finished reading files.
+The desktop rejects a library call while another one runs. `ui/queue.ts` sends calls in order, apart from those that open a dialog, cancel something or read the kept result. **Compare folder** opens a dialog, so queuing it could hold up Save. The checks on this page wait until a comparison has finished reading files.
 
 Saves, LOOT, separators and conflicts inside BSA archives are left out until the backend supports them.
 

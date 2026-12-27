@@ -1,4 +1,4 @@
-use atrium_storage::{Action, Failure, Inspect, Metadata, Store, Workspace};
+use atrium_storage::{Action, Failure, Inspect, LastResult, Metadata, Store, Workspace};
 use serde_json::{json, Value};
 use std::{
     fs::{self, File},
@@ -178,6 +178,30 @@ fn cycle_and_invalid_file_choices_cannot_replace_saved_data() {
         );
         assert_eq!(store.execute(Action::Load).unwrap(), snapshot);
     }
+}
+
+#[test]
+fn only_the_last_result_can_be_read_in_parts() {
+    let dir = tempdir().unwrap();
+    let mut store = Store::open(&dir.path().join("local.db")).unwrap();
+    let id = import(&mut store, dir.path(), "Oak", &[("Oak.esp", b"OAK")]);
+    let mut last = LastResult::default();
+    let mut check = |last: &mut LastResult, enabled: bool| {
+        let draft = json!({
+            "rows":[{"variantId":id,"enabled":enabled}],
+            "policy":{"rules":[],"overrides":{}}
+        });
+        let request = json!({"target":{"id":"default","revision":1},"draft":draft});
+        let request = serde_json::from_value(request).unwrap();
+        last.replace(store.inspect(request, None).unwrap())
+    };
+    let first = check(&mut last, true).analysis.unwrap();
+    assert_eq!(first.plugins[0].path, "Oak.esp");
+    assert_eq!(last.get(first.id).unwrap().files.len(), 1);
+    let second = check(&mut last, false).analysis.unwrap();
+    assert!(last.get(second.id).unwrap().files.is_empty());
+    let failure = last.get(first.id).unwrap_err();
+    assert_eq!(failure.code, "STALE_PREVIEW");
 }
 
 #[test]

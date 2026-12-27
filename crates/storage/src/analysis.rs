@@ -1,10 +1,10 @@
 use crate::{
     check,
-    preview::{Analysis, Winners},
+    preview::{Analysis, Summary, Winners},
     priority, read_rows, Failure, Policy, Result, Row, Store, Target,
 };
 use serde::{Deserialize, Serialize};
-use std::path::Path;
+use std::{path::Path, sync::Arc};
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -22,12 +22,42 @@ pub struct Inspect {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Report {
+pub struct Report<A = Analysis> {
     pub order: Vec<Row>,
     pub cycle: Vec<String>,
-    pub analysis: Option<Analysis>,
+    pub analysis: Option<A>,
     pub folder: Option<String>,
     pub revision: i64,
+}
+
+/// The last result, kept because the page reads its file list in parts.
+#[derive(Default)]
+pub struct LastResult {
+    id: u64,
+    analysis: Option<Arc<Analysis>>,
+}
+impl LastResult {
+    /// Returns the part that the page gets right away.
+    pub fn replace(&mut self, report: Report) -> Report<Summary> {
+        self.id += 1;
+        self.analysis = report.analysis.map(Arc::new);
+        Report {
+            order: report.order,
+            cycle: report.cycle,
+            analysis: self.analysis.as_ref().map(|all| all.summary(self.id)),
+            folder: report.folder,
+            revision: report.revision,
+        }
+    }
+
+    /// Fails once a newer result has taken the place of this one.
+    pub fn get(&self, id: u64) -> Result<Arc<Analysis>> {
+        let analysis = self.analysis.clone().filter(|_| id == self.id);
+        analysis.ok_or(Failure::new(
+            "STALE_PREVIEW",
+            "This file list is out of date. Retry to load it again.",
+        ))
+    }
 }
 
 impl Store {

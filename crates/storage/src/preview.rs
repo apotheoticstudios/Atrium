@@ -1,27 +1,33 @@
 //! Works out which enabled mod supplies each file, and optionally what applying
 //! that would change in a Data directory. Nothing here writes to the catalogue,
 //! the library or the target.
+mod pages;
 mod target;
+
+pub use pages::{FilePage, FileQuery, Filter, Found, Listed, Relation, Score, Selected, Summary};
 
 use crate::{path_key::check_path, unpack, Result, Row};
 use rusqlite::{Connection, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, BTreeSet, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::Path,
 };
 use target::Target;
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Analysis {
     pub files: Vec<PreviewFile>,
     pub blockers: Vec<Blocker>,
+    /// Name and version by variant ID.
+    #[serde(default)]
+    pub labels: HashMap<String, String>,
 }
 
 /// `reason` is single, priority or override. `operation` is add, replace,
 /// unchanged or blocked, and None when there was no target to compare.
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PreviewFile {
     pub key: String,
@@ -33,7 +39,7 @@ pub struct PreviewFile {
     pub before_digest: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Provider {
     pub variant_id: String,
@@ -44,7 +50,7 @@ pub struct Provider {
 
 /// `path` is relative to Data. It is the override's key for INVALID_OVERRIDE, and
 /// empty when the problem affects a whole mod, the library or the target directory.
-#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Blocker {
     pub code: String,
@@ -163,11 +169,13 @@ impl Winners {
         Ok(Analysis {
             files,
             blockers: report.0.into_iter().collect(),
+            labels,
         })
     }
 }
 
-type Claims = BTreeMap<String, Claim>;
+/// Sorted by comparison key.
+type Claims = Vec<(String, Claim)>;
 type Labels = HashMap<String, String>;
 
 /// Indexes the manifests of enabled rows. Also returns a readable label for each.
@@ -179,7 +187,7 @@ fn collect(db: &Connection, ordered: &[Row], report: &mut Report) -> Result<(Cla
     let mut manifest = db.prepare(
         "SELECT display_path,digest,bytes FROM variant_files WHERE variant_id=?1 ORDER BY path_key",
     )?;
-    let mut claims = Claims::new();
+    let mut listed = Vec::new();
     let mut labels = Labels::new();
     for row in ordered.iter().filter(|row| row.enabled) {
         let id = &row.variant_id;
@@ -192,7 +200,6 @@ fn collect(db: &Connection, ordered: &[Row], report: &mut Report) -> Result<(Cla
         let (label, expected) = known.unwrap_or_else(|| (id.clone(), None));
 
         let mut found = 0;
-        let mut own = HashMap::new();
         let mut rows = manifest.query([id])?;
         while let Some(r) = rows.next()? {
             found += 1;
@@ -213,29 +220,13 @@ fn collect(db: &Connection, ordered: &[Row], report: &mut Report) -> Result<(Cla
                     format!("The library index entry for this file in {label} is damaged. Remove that version and import its ZIP again."),
                 );
             }
-            let claim = claims.entry(key.clone()).or_insert_with(|| Claim {
-                providers: Vec::new(),
-                winner: 0,
-                reason: "single",
-                blocked: false,
-            });
-            // List a variant once per path, or an override could not name one file.
-            if let Some(first) = own.get(&key) {
-                claim.blocked = true;
-                report.add(
-                    "AMBIGUOUS_PATH",
-                    &path,
-                    format!("{label} contains both “{first}” and “{raw}” for the same Data path."),
-                );
-                continue;
-            }
-            own.insert(key, raw);
-            claim.providers.push(Provider {
+            let provider = Provider {
                 variant_id: id.clone(),
                 path,
                 digest,
                 bytes: r.get(2)?,
-            });
+            };
+            listed.push((key, raw, provider));
         }
         if found == 0 {
             report.add(
@@ -252,19 +243,56 @@ fn collect(db: &Connection, ordered: &[Row], report: &mut Report) -> Result<(Cla
         }
         labels.insert(id.clone(), label);
     }
+
+    // Files with the same key keep the order of their mods, because this sort is stable.
+    listed.sort_by(|a, b| a.0.cmp(&b.0));
+    let mut claims = Claims::new();
+    let mut first = String::new();
+    for (key, raw, provider) in listed {
+        match claims.last_mut() {
+            Some((known, claim)) if *known == key => {
+                let before = claim.providers.last();
+                // List a variant once per path, or an override could not name one file.
+                if before.is_some_and(|before| before.variant_id == provider.variant_id) {
+                    claim.blocked = true;
+                    let label = &labels[&provider.variant_id];
+                    report.add(
+                        "AMBIGUOUS_PATH",
+                        &provider.path,
+                        format!(
+                            "{label} contains both “{first}” and “{raw}” for the same Data path."
+                        ),
+                    );
+                    continue;
+                }
+                claim.providers.push(provider);
+            }
+            _ => {
+                let claim = Claim {
+                    providers: vec![provider],
+                    winner: 0,
+                    reason: "single",
+                    blocked: false,
+                };
+                claims.push((key, claim));
+            }
+        }
+        first = raw;
+    }
     Ok((claims, labels))
 }
 
 /// Picks the last provider unless a valid override names another one.
 fn choose(claims: &mut Claims, overrides: &BTreeMap<String, String>, report: &mut Report) {
-    for claim in claims.values_mut() {
+    for (_, claim) in claims.iter_mut() {
         claim.winner = claim.providers.len() - 1;
         if claim.winner > 0 {
             claim.reason = "priority";
         }
     }
     for (key, id) in overrides {
-        if let Some(claim) = claims.get_mut(key) {
+        if let Ok(at) = claims.binary_search_by(|(known, _)| known.cmp(key)) {
+            let claim = &mut claims[at].1;
             if let Some(i) = claim.providers.iter().position(|p| p.variant_id == *id) {
                 claim.winner = i;
                 claim.reason = "override";
@@ -283,42 +311,50 @@ fn choose(claims: &mut Claims, overrides: &BTreeMap<String, String>, report: &mu
 
 /// One path cannot be both a file and the parent of another file.
 fn find_clashes(claims: &mut Claims, labels: &Labels, report: &mut Report) {
-    let mut clashes = Vec::new();
-    for key in claims.keys() {
-        for (end, _) in key.match_indices('/') {
-            if claims.contains_key(&key[..end]) {
-                clashes.push((key[..end].to_owned(), key.clone()));
+    let mut folders = HashSet::new();
+    for (key, _) in claims.iter() {
+        let mut inner = key.as_str();
+        while let Some((folder, _)) = inner.rsplit_once('/') {
+            // The folders around a known one are known too.
+            if !folders.insert(folder) {
+                break;
             }
+            inner = folder;
         }
     }
-    let mut reported = BTreeSet::new();
-    for (parent, child) in clashes {
-        if reported.insert(parent.clone()) {
-            let (file, inner) = (claims[&parent].winner(), claims[&child].winner());
-            report.add(
-                "FILE_DIRECTORY_CONFLICT",
-                &file.path,
-                format!(
-                    "{} supplies a file here, but {} needs a folder for “{}”. Disable one of them.",
-                    labels[&file.variant_id], labels[&inner.variant_id], inner.path
-                ),
-            );
-        }
-        for key in [&parent, &child] {
-            if let Some(claim) = claims.get_mut(key) {
-                claim.blocked = true;
-            }
+    let clashes: Vec<_> = (0..claims.len())
+        .filter(|&at| folders.contains(claims[at].0.as_str()))
+        .collect();
+    for parent in clashes {
+        let folder = format!("{}/", claims[parent].0);
+        let start = claims.partition_point(|(key, _)| *key < folder);
+        let count = claims[start..].partition_point(|(key, _)| key.starts_with(&folder));
+        let (file, inner) = (claims[parent].1.winner(), claims[start].1.winner());
+        report.add(
+            "FILE_DIRECTORY_CONFLICT",
+            &file.path,
+            format!(
+                "{} supplies a file here, but {} needs a folder for “{}”. Disable one of them.",
+                labels[&file.variant_id], labels[&inner.variant_id], inner.path
+            ),
+        );
+        claims[parent].1.blocked = true;
+        for (_, claim) in &mut claims[start..start + count] {
+            claim.blocked = true;
         }
     }
 }
 
 /// Maps an archive path to its Data-relative spelling and comparison key.
 pub(super) fn data_path(raw: &str) -> Option<(String, String)> {
-    let (path, key) = check_path(raw, false)?;
-    if let (Some((top, path)), Some((_, key))) = (path.split_once('/'), key.split_once('/')) {
-        if top.eq_ignore_ascii_case("data") {
-            return Some((path.to_owned(), key.to_owned()));
-        }
+    let (mut path, mut key) = check_path(raw, false)?;
+    let top = "data/";
+    if path
+        .get(..top.len())
+        .is_some_and(|start| start.eq_ignore_ascii_case(top))
+    {
+        path.drain(..top.len());
+        key.drain(..top.len());
     }
     Some((path, key))
 }
@@ -342,5 +378,6 @@ pub(crate) fn observe_paths<'a>(
     Ok(Analysis {
         files,
         blockers: report.0.into_iter().collect(),
+        labels: Labels::new(),
     })
 }

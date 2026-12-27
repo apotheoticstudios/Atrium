@@ -27,7 +27,8 @@ declare global {
 }
 
 const desktop = window.__TAURI__
-// Commands that open a dialog or cancel something must not wait in this queue.
+// Commands that open a dialog or cancel something must not wait in this queue. Neither do those
+// that only read a kept result.
 function invoke<T>(command: string, args: Record<string, unknown>) {
   return queued(() => desktop!.core.invoke<T>(command, args))
 }
@@ -39,6 +40,8 @@ const preview: PreviewApi | undefined = desktop
   ? {
       inspect: (request) => invoke('inspect_profile', { request }),
       compare: (target) => desktop.core.invoke('compare_folder', { target }),
+      files: (id, query) => desktop.core.invoke('preview_files', { id, query }),
+      related: (id, variantId) => desktop.core.invoke('related_mods', { id, variantId }),
     }
   : undefined
 const launcher: LauncherApi | undefined = desktop

@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { FolderSync, Search, Split } from 'lucide-react'
 import type { Policy, Profile, Row, Variant } from '../types'
-import type { Draft, PreviewApi, PreviewFile, Report } from '../preview'
+import type { Draft, Listed, PreviewApi, Report } from '../preview'
 import { ConflictExplorer } from './ConflictExplorer'
 import { failure } from './ConflictPanel'
 import { ModTable } from './ModTable'
 import { ProfilePicker } from './ProfilePicker'
 import { RunBox, type RunBoxProps } from './RunBox'
-import { conflictCounts, relatedMods, withChoice } from './policy'
+import { withChoice, type Counts, type Relations } from './policy'
 import './priority.css'
 import './Organizer.css'
 
@@ -17,12 +17,10 @@ export type Tab = keyof typeof tabs
 // The game only loads plugins and archives from the top level of Data.
 const lists = {
   plugins: {
-    match: /^[^\\/]+\.es[pml]$/i,
     none: 'No enabled mod contains a plugin.',
     note: 'Listed by name. Atrium does not set plugin load order yet.',
   },
   archives: {
-    match: /^[^\\/]+\.bsa$/i,
     none: 'No enabled mod contains a BSA archive.',
     note: 'Listed by name. Files inside archives are not part of conflict checks yet.',
   },
@@ -86,14 +84,15 @@ export function Organizer({
     setError('')
     setLoading(true)
     // Wait for the running request, then skip this draft if a newer one replaced it.
-    // shortcut: every change resends the whole file list, about 0.4 s and 44 MB for
-    // 100,000 files. Add a summary command to the backend if large libraries feel slow.
     running.current = running.current.then(async () => {
       if (!current) return
       try {
         const target = { id: profile.id, revision: profile.revision }
         const report = await api.inspect({ target, draft })
-        if (current) setChecked({ id: profile.id, report })
+        if (current) {
+          setChecked({ id: profile.id, report })
+          setError('')
+        }
       } catch (e) {
         if (current) {
           setError(failure(e))
@@ -113,19 +112,27 @@ export function Organizer({
   const cycle = report?.cycle ?? []
   const names = useMemo(() => new Map(variants.map((v) => [v.id, v])), [variants])
   const row = rows.find((r) => names.get(r.variantId)?.modId === selected)
-  const { counts, found } = useMemo(() => {
-    const files = analysis?.files ?? []
-    const pick = (match: RegExp) => files.filter((f) => match.test(f.path))
-    return {
-      counts: conflictCounts(files),
-      found: { plugins: pick(lists.plugins.match), archives: pick(lists.archives.match) },
+  const counts = useMemo<Counts>(() => new Map(Object.entries(analysis?.counts ?? {})), [analysis])
+  // These stay until the next ones arrive, but never for another mod or profile.
+  const mod = analysis && row && profile.id + ' ' + row.variantId
+  const [relations, setRelations] = useState<{ mod: string; related: Relations }>()
+  useEffect(() => {
+    if (!mod) return
+    let current = true
+    api.related(analysis.id, row.variantId).then(
+      (found) => {
+        if (current) setRelations({ mod, related: new Map(Object.entries(found)) })
+      },
+      (e) => {
+        if (current) setError(failure(e))
+      },
+    )
+    return () => {
+      current = false
     }
-  }, [analysis])
-  const related = useMemo(
-    () => relatedMods(row ? (analysis?.files ?? []) : [], row?.variantId ?? ''),
-    [analysis, row?.variantId],
-  )
-  const kinds = [...related.values()]
+  }, [api, analysis, mod])
+  const related = mod && relations?.mod === mod ? relations.related : undefined
+  const kinds = [...(related?.values() ?? [])]
   const total = (kind: string) => kinds.filter((k) => k === kind || k === 'both').length
   return (
     <div className={loading ? 'organizer updating' : 'organizer'}>
@@ -152,9 +159,11 @@ export function Organizer({
           {!row || !analysis
             ? 'Select a mod to see what it overwrites and what overwrites it.'
             : names.get(row.variantId)!.name +
-              (row.enabled
-                ? ` · overwrites ${total('overwritten')}, overwritten by ${total('overwrites')}`
-                : ' is disabled, so its files are not used.')}
+              (!row.enabled
+                ? ' is disabled, so its files are not used.'
+                : related
+                  ? ` · overwrites ${total('overwritten')}, overwritten by ${total('overwrites')}`
+                  : '')}
         </p>
         <ModTable
           key={profile.id}
@@ -198,7 +207,8 @@ export function Organizer({
             </button>
           ))}
         </div>
-        {error && (
+        {/* Reading an old list can fail while a new one is on its way. */}
+        {error && !loading && (
           <div className="priority-warning" role="alert">
             {error}
             <button onClick={() => setRetry(retry + 1)}>Retry</button>
@@ -220,7 +230,9 @@ export function Organizer({
             loading && <p role="status">Resolving file priority…</p>
           ) : tab === 'data' ? (
             <ConflictExplorer
-              analysis={analysis}
+              summary={analysis}
+              api={api}
+              onError={(e) => setError(failure(e))}
               manualOrder={policy.rules.length ? rows : undefined}
               variants={variants}
               comparing={false}
@@ -237,7 +249,7 @@ export function Organizer({
             <FileTable
               key={tab}
               label={tabs[tab]}
-              files={found[tab]}
+              files={analysis[tab]}
               names={names}
               {...lists[tab]}
             />
@@ -256,7 +268,7 @@ function FileTable({
   note,
 }: {
   label: string
-  files: PreviewFile[]
+  files: Listed[]
   names: Map<string, Variant>
   none: string
   note: string

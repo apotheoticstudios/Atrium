@@ -8,30 +8,45 @@ const MAX_COMPONENT_UNITS: usize = 255;
 /// display path (`/` separators, original casing) and a comparison key that
 /// may merge more names than Windows does, but is meant never to merge fewer.
 pub(crate) fn check_path(raw: &str, directory: bool) -> Option<(String, String)> {
-    let unified = raw.replace('\\', "/");
-    let path = match unified.strip_suffix('/') {
-        Some(trimmed) if directory => trimmed,
-        _ => unified.as_str(),
-    };
-    if path.encode_utf16().count() > MAX_PATH_UNITS || path.chars().any(is_disguise) {
+    let mut path = raw.replace('\\', "/");
+    if directory && path.ends_with('/') {
+        path.pop();
+    }
+    if is_longer(&path, MAX_PATH_UNITS) || (!path.is_ascii() && path.chars().any(is_disguise)) {
         return None;
     }
 
     // Absolute, UNC and duplicate-separator paths all yield an empty component.
-    let mut keys = Vec::new();
-    for part in path.split('/') {
-        let key = component_key(part);
-        // Check both forms: NFKC can reveal unsafe characters or compose them away.
-        if keys.len() == MAX_COMPONENTS
-            || part.encode_utf16().count() > MAX_COMPONENT_UNITS
+    let mut key = String::with_capacity(path.len());
+    for (depth, part) in path.split('/').enumerate() {
+        if depth == MAX_COMPONENTS
+            || is_longer(part, MAX_COMPONENT_UNITS)
             || !is_safe_component(part)
-            || !is_safe_component(&key)
         {
             return None;
         }
-        keys.push(key);
+        if depth > 0 {
+            key.push('/');
+        }
+        let start = key.len();
+        if part.is_ascii() {
+            // What `component_key` returns. No check depends on the case of plain letters.
+            key.push_str(part);
+            key[start..].make_ascii_lowercase();
+        } else {
+            key.push_str(&component_key(part));
+            // Check both forms: NFKC can reveal unsafe characters or compose them away.
+            if !is_safe_component(&key[start..]) {
+                return None;
+            }
+        }
     }
-    Some((path.to_string(), keys.join("/")))
+    Some((path, key))
+}
+
+/// Windows counts UTF-16 units, which are never more than the bytes of UTF-8.
+fn is_longer(text: &str, units: usize) -> bool {
+    text.len() > units && text.encode_utf16().count() > units
 }
 
 /// The usual spelling of a path that Windows resolved to a form like `\\?\C:\Games`. Only for
@@ -44,6 +59,11 @@ pub(crate) fn plain_path(path: &str) -> String {
         Some(plain) if plain.get(1..3) == Some(r":\") => plain.to_owned(),
         _ => path.to_owned(),
     }
+}
+
+/// Text to look for in keys or names, written the way keys are.
+pub(crate) fn fold(text: &str) -> String {
+    component_key(&text.replace('\\', "/"))
 }
 
 /// Lower, upper, lower approximates case folding, so sigma and sharp s variants match.
@@ -86,30 +106,25 @@ fn is_disguise(c: char) -> bool {
 
 /// Superscript port digits are caught through the NFKC form.
 fn is_device_name(part: &str) -> bool {
-    let stem = part
-        .split('.')
-        .next()
-        .unwrap_or(part)
-        .trim()
-        .to_ascii_lowercase();
-    matches!(
-        stem.as_str(),
-        "con" | "prn" | "aux" | "nul" | "conin$" | "conout$" | "clock$"
-    ) || matches!(
-        stem.as_bytes(),
-        [b'c', b'o', b'm', b'0'..=b'9'] | [b'l', b'p', b't', b'0'..=b'9']
-    )
+    let stem = part.split('.').next().unwrap_or(part).trim().as_bytes();
+    let is = |name: &str, stem: &[u8]| stem.eq_ignore_ascii_case(name.as_bytes());
+    match stem {
+        [port @ .., b'0'..=b'9'] => is("com", port) || is("lpt", port),
+        _ => ["con", "prn", "aux", "nul", "conin$", "conout$", "clock$"]
+            .iter()
+            .any(|name| is(name, stem)),
+    }
 }
 
 /// Matches generated 8.3 names such as `PROGRA~1` or `TEXTUR~1.DDS`.
 fn is_short_alias(part: &str) -> bool {
     let (stem, extension) = part.split_once('.').unwrap_or((part, ""));
-    stem.chars().count() <= 8
+    // First what rules out nearly every name.
+    stem.rsplit_once('~')
+        .is_some_and(|(_, digits)| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+        && stem.chars().count() <= 8
         && extension.chars().count() <= 3
         && !extension.contains('.')
-        && stem.rsplit_once('~').is_some_and(|(_, digits)| {
-            !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit())
-        })
 }
 
 #[cfg(test)]

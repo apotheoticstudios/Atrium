@@ -1,4 +1,3 @@
-import { execFileSync } from 'node:child_process'
 import {
   existsSync,
   mkdirSync,
@@ -11,7 +10,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { join, resolve } from 'node:path'
+import { join } from 'node:path'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test } from 'vitest'
@@ -19,6 +18,7 @@ import { App } from '../App'
 import type { DeploymentApi, DeploymentState, Issue } from '../deployment'
 import type { LauncherApi } from '../launcher'
 import type { Dispatch, Progress, Row } from '../types'
+import { bridge as ask } from './bridge'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 HTMLDialogElement.prototype.showModal = function () {
@@ -31,17 +31,8 @@ let dir: string
 let root: Root | undefined
 let other: string
 let rows: Row[]
-// Real storage and real files. Each call reopens the database, as a restart would.
-function bridge(request: unknown) {
-  const binary = process.platform === 'win32' ? 'bridge.exe' : 'bridge'
-  const out = execFileSync(resolve('target/debug/examples', binary), [dir, 'library'], {
-    encoding: 'utf8',
-    input: JSON.stringify(request),
-  })
-  const result = JSON.parse(out)
-  if (result.Err) throw result.Err
-  return result.Ok
-}
+// Real storage and real files.
+const bridge = (request: unknown) => ask(request, dir, 'library')
 const dispatch: Dispatch = async (action) => bridge(action)
 const send = async (deployment: unknown) => bridge({ deployment })
 const api: DeploymentApi = {

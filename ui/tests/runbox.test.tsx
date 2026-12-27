@@ -4,6 +4,7 @@ import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { App } from '../App'
 import { RunBox } from '../features/RunBox'
 import type { LauncherApi, LaunchState } from '../launcher'
+import type { PreviewApi } from '../preview'
 import type { Workspace } from '../types'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -162,7 +163,7 @@ test('sits above the tabs of the Mod Organizer page and leads to Launcher', asyn
     root.render(
       <App
         dispatch={async () => data}
-        preview={{ inspect: () => new Promise(() => {}), compare: async () => null }}
+        preview={{ inspect: () => new Promise(() => {}) } as Partial<PreviewApi> as PreviewApi}
         launcher={api}
       />,
     ),

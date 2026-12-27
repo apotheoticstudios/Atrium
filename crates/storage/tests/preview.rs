@@ -222,24 +222,43 @@ fn json_matches_the_interface_types() {
     let id = lab.import("Oak", &[("Data/Oak.esp", b"OAK")]);
     let view = lab.run(&on(&[&id]), &[("ghost", "gone")], None).unwrap();
     assert_eq!(
-        serde_json::to_value(&view).unwrap(),
+        serde_json::to_value(view.summary(7)).unwrap(),
         json!({
-            "files": [{
-                "key": "oak.esp",
-                "path": "Oak.esp",
-                "providers": [
-                    {"variantId": id, "path": "Oak.esp", "digest": sha(b"OAK"), "bytes": 3}
-                ],
-                "winnerId": id,
-                "reason": "single",
-                "operation": null,
-                "beforeDigest": null
-            }],
+            "id": 7,
+            "totals": {
+                "all": 1, "conflict": 0, "identical": 0, "single": 1, "chosen": 0,
+                "changes": 0, "add": 0, "replace": 0, "unchanged": 0, "blocked": 0
+            },
+            "counts": {},
+            "plugins": [{"key": "oak.esp", "path": "Oak.esp", "winnerId": id}],
+            "archives": [],
             "blockers": [{
                 "code": "INVALID_OVERRIDE",
                 "path": "ghost",
-                "message": view.blockers[0].message
+                "message": view.blockers[0].message,
+                "file": null
             }]
+        })
+    );
+    let query = json!({
+        "text": "", "filters": ["single"], "selected": {"key": "oak.esp"}, "around": null
+    });
+    let page = view.page(&serde_json::from_value(query).unwrap());
+    let file = json!({
+        "key": "oak.esp",
+        "path": "Oak.esp",
+        "providers": [
+            {"variantId": id, "path": "Oak.esp", "digest": sha(b"OAK"), "bytes": 3}
+        ],
+        "winnerId": id,
+        "reason": "single",
+        "operation": null,
+        "beforeDigest": null
+    });
+    assert_eq!(
+        serde_json::to_value(page).unwrap(),
+        json!({
+            "total": 1, "offset": 0, "files": [file], "selected": {"index": 0, "file": file}
         })
     );
 }
@@ -376,7 +395,13 @@ fn a_path_cannot_be_a_file_and_a_folder() {
     let a = lab.import("Flat", &[("Extras", b"file"), ("safe.txt", b"safe")]);
     let b = lab.import(
         "Deep",
-        &[("extras/one/a.txt", b"1"), ("extras/two.txt", b"2")],
+        &[
+            ("extras/one/a.txt", b"1"),
+            ("extras/two.txt", b"2"),
+            // These sort between the file and the folder of the same name.
+            ("extras.txt", b"3"),
+            ("extras-old/a.txt", b"4"),
+        ],
     );
     let view = lab.compare(&[&a, &b]);
     assert_eq!(blocks(&view), [("FILE_DIRECTORY_CONFLICT", "Extras")]);
@@ -386,7 +411,9 @@ fn a_path_cannot_be_a_file_and_a_folder() {
     for key in ["extras", "extras/one/a.txt", "extras/two.txt"] {
         assert_eq!(operation(&view, key), "blocked", "{key}");
     }
-    assert_eq!(operation(&view, "safe.txt"), "add");
+    for key in ["safe.txt", "extras.txt", "extras-old/a.txt"] {
+        assert_eq!(operation(&view, key), "add", "{key}");
+    }
     assert!(lab.winners(&[&b]).blockers.is_empty());
 
     // Removing the Data root can create the same clash inside one archive.

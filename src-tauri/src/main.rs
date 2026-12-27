@@ -3,14 +3,15 @@
 mod launcher;
 
 use atrium_storage::{
-    Action, DeploymentPlan, DeploymentState, Failure, ImportResult, Inspect, LibraryFile, Metadata,
-    Progress, Report, Resolution, Store, Workspace,
+    preview::{Analysis, FilePage, FileQuery, Relation, Summary},
+    Action, DeploymentPlan, DeploymentState, Failure, ImportResult, Inspect, LastResult,
+    LibraryFile, Metadata, Progress, Report, Resolution, Store, Workspace,
 };
 use rfd::AsyncFileDialog;
 use serde::Serialize;
 use std::{
-    collections::VecDeque,
-    path::PathBuf,
+    collections::{HashMap, VecDeque},
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex, MutexGuard, PoisonError, TryLockError,
@@ -88,24 +89,67 @@ async fn workspace(app: AppHandle, action: Action) -> Result<Workspace, Failure>
         .map_err(worker_error)?
 }
 
+/// Runs a check and keeps its complete result for `preview_files` and `related_mods`. The
+/// library stays locked until then, so the one kept is always the latest.
+fn inspect(
+    app: &AppHandle,
+    mut store: MutexGuard<'_, Store>,
+    request: Inspect,
+    folder: Option<&Path>,
+) -> Result<Report<Summary>, Failure> {
+    let report = store.inspect(request, folder)?;
+    Ok(last_result(app).replace(report))
+}
+fn last_result(app: &AppHandle) -> MutexGuard<'_, LastResult> {
+    let last = app.state::<Mutex<LastResult>>().inner();
+    last.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 #[tauri::command]
-async fn inspect_profile(app: AppHandle, request: Inspect) -> Result<Report, Failure> {
+async fn inspect_profile(app: AppHandle, request: Inspect) -> Result<Report<Summary>, Failure> {
     tauri::async_runtime::spawn_blocking(move || {
         // The page starts these checks by itself, so they wait for a comparison to finish.
         let store = database(&app)?.lock();
-        store
-            .unwrap_or_else(PoisonError::into_inner)
-            .inspect(request, None)
+        let store = store.unwrap_or_else(PoisonError::into_inner);
+        inspect(&app, store, request, None)
+    })
+    .await
+    .map_err(worker_error)?
+}
+
+/// Reads the kept result. This does not need the library, so it also works during a comparison.
+async fn read<T: Send + 'static>(
+    app: AppHandle,
+    id: u64,
+    part: impl FnOnce(&Analysis) -> T + Send + 'static,
+) -> Result<T, Failure> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let analysis = last_result(&app).get(id)?;
+        Ok(part(&analysis))
     })
     .await
     .map_err(worker_error)?
 }
 
 #[tauri::command]
+async fn preview_files(app: AppHandle, id: u64, query: FileQuery) -> Result<FilePage, Failure> {
+    read(app, id, move |analysis| analysis.page(&query)).await
+}
+
+#[tauri::command]
+async fn related_mods(
+    app: AppHandle,
+    id: u64,
+    variant_id: String,
+) -> Result<HashMap<String, Relation>, Failure> {
+    read(app, id, move |analysis| analysis.related(&variant_id)).await
+}
+
+#[tauri::command]
 async fn compare_folder(
     app: AppHandle,
     target: atrium_storage::Target,
-) -> Result<Option<Report>, Failure> {
+) -> Result<Option<Report<Summary>>, Failure> {
     let Some(chosen) = dialog(&app)
         .set_title("Compare a test Data folder (read only)")
         .pick_folder()
@@ -115,15 +159,11 @@ async fn compare_folder(
     };
     let folder = chosen.path().to_owned();
     tauri::async_runtime::spawn_blocking(move || {
-        db(&app)?
-            .inspect(
-                Inspect {
-                    target,
-                    draft: None,
-                },
-                Some(&folder),
-            )
-            .map(Some)
+        let request = Inspect {
+            target,
+            draft: None,
+        };
+        inspect(&app, db(&app)?, request, Some(&folder)).map(Some)
     })
     .await
     .map_err(worker_error)?
@@ -414,6 +454,7 @@ fn shell_open(target: &str, folder: Option<&std::path::Path>) -> std::io::Result
 fn main() {
     tauri::Builder::default()
         .manage(Queue::default())
+        .manage(Mutex::new(LastResult::default()))
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
                 let _ = window.emit("zip-drop", offer(window.app_handle(), paths));
@@ -423,6 +464,8 @@ fn main() {
             workspace,
             launcher::launcher,
             inspect_profile,
+            preview_files,
+            related_mods,
             compare_folder,
             choose_deployment_folder,
             preview_deployment,

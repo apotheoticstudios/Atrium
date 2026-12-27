@@ -8,6 +8,7 @@ import {
   type KeyboardEvent,
   type RefObject,
 } from 'react'
+import { flushSync } from 'react-dom'
 import {
   ArrowRightLeft,
   Ban,
@@ -22,7 +23,15 @@ import {
   TriangleAlert,
   Undo2,
 } from 'lucide-react'
-import type { Blocker, ExplorerProps, PreviewFile } from '../preview'
+import type {
+  Blocker,
+  ExplorerProps,
+  FilePage,
+  FileQuery,
+  Filter,
+  PreviewFile,
+  Summary,
+} from '../preview'
 import type { Variant } from '../types'
 import { bytes } from './format'
 import './ConflictExplorer.css'
@@ -31,6 +40,8 @@ import './ConflictExplorer.css'
 const ROW = 52
 const OVERSCAN = 10
 const RENDERED = 36
+// Load more files once the rendered rows are this close to the end of the loaded ones.
+const SPARE = 40
 
 type Names = Map<string, Variant>
 type Entry = {
@@ -40,16 +51,12 @@ type Entry = {
   folder: string
   winner: string
   status: string
-  text: string
 }
-type Filter = {
-  label: string
-  icon?: typeof File
-  none: string
-  test: (entry: Entry) => boolean
-}
-type View = { query: string; source: Filter; result: Filter }
-type Picked = { key: string; jump?: boolean }
+type Option = { id: Filter; label: string; icon?: typeof File; none: string }
+type View = { query: string; source: Option; result: Option }
+type Picked = { key: string } | { index: number }
+/** What the backend answered, and to which question. */
+type Loaded = FilePage & { summary: Summary; view: View; picked?: Picked }
 
 const kinds = { conflict: Layers2, identical: Equal, single: File }
 const operations = {
@@ -74,45 +81,45 @@ const operations = {
     detail: 'This file cannot change until its blocker is resolved.',
   },
 }
-const planned = (operation: keyof typeof operations): Filter => ({
-  label: operations[operation].label,
-  icon: operations[operation].icon,
+const planned = (id: keyof typeof operations): Option => ({
+  id,
+  label: operations[id].label,
+  icon: operations[id].icon,
   none: 'The comparison found no files with this result.',
-  test: (e) => e.file.operation === operation,
 })
-const sources: Filter[] = [
-  { label: 'All files', none: '', test: () => true },
+const sources: Option[] = [
+  { id: 'all', label: 'All files', none: '' },
   {
+    id: 'conflict',
     label: 'Conflicts',
     icon: kinds.conflict,
     none: 'No two mods supply different content for the same file.',
-    test: (e) => e.kind === 'conflict',
   },
   {
+    id: 'identical',
     label: 'Identical',
     icon: kinds.identical,
     none: 'No mods share a file with identical content.',
-    test: (e) => e.kind === 'identical',
   },
   {
+    id: 'single',
     label: 'Single source',
     icon: kinds.single,
     none: 'Every file comes from more than one mod.',
-    test: (e) => e.kind === 'single',
   },
   {
+    id: 'chosen',
     label: 'Your choices',
     icon: Pin,
     none: 'Every file follows the mod order. Select a conflict to choose its winner yourself.',
-    test: (e) => e.file.reason === 'override',
   },
 ]
-const results: Filter[] = [
-  { label: 'Any result', none: '', test: () => true },
+const results: Option[] = [
+  { id: 'all', label: 'Any result', none: '' },
   {
+    id: 'changes',
     label: 'Changes',
     none: 'The comparison found no files to add or replace.',
-    test: (e) => e.file.operation === 'add' || e.file.operation === 'replace',
   },
   planned('add'),
   planned('replace'),
@@ -120,6 +127,7 @@ const results: Filter[] = [
   planned('blocked'),
 ]
 const everything: View = { query: '', source: sources[0], result: results[0] }
+const viewKey = ({ query, source, result }: View) => [query, source.id, result.id].join('\n')
 
 const fold = (s: string) => s.toLowerCase().replaceAll('\\', '/')
 const title = (names: Names, id: string) => {
@@ -141,7 +149,6 @@ function describe(file: PreviewFile, names: Names): Entry {
     name: path.slice(cut + 1),
     folder: path.slice(0, Math.max(cut, 0)),
     winner: title(names, winnerId),
-    text: fold([path, ...providers.flatMap((p) => [p.path, title(names, p.variantId)])].join('\n')),
   }
   if (providers.length < 2)
     return { ...entry, kind: 'single', status: chosen ? 'Your choice' : 'Only source' }
@@ -189,48 +196,35 @@ function Operation({ value }: { value: PreviewFile['operation'] }) {
 function Filters({
   label,
   options,
-  entries,
+  totals,
   active,
   choose,
 }: {
   label: string
-  options: Filter[]
-  entries: Entry[]
-  active: Filter
-  choose: (filter: Filter) => void
+  options: Option[]
+  totals: Summary['totals']
+  active: Option
+  choose: (option: Option) => void
 }) {
-  const counts = useMemo(
-    () => options.map((option) => entries.filter(option.test).length),
-    [options, entries],
-  )
   return (
     <div className="cx-filters" role="group" aria-label={label}>
-      {options.map((option, i) => (
+      {options.map((option) => (
         <button
-          key={option.label}
-          className={counts[i] ? '' : 'none'}
+          key={option.id}
+          className={totals[option.id] ? '' : 'none'}
           aria-pressed={option === active}
           onClick={() => choose(option)}
         >
           {option.icon && <option.icon />}
-          {option.label} <span>{counts[i].toLocaleString()}</span>
+          {option.label} <span>{totals[option.id].toLocaleString()}</span>
         </button>
       ))}
     </div>
   )
 }
 
-function Blockers({
-  blockers,
-  files,
-  show,
-}: {
-  blockers: Blocker[]
-  files: PreviewFile[]
-  show: (file: PreviewFile) => void
-}) {
+function Blockers({ blockers, show }: { blockers: Blocker[]; show: (key: string) => void }) {
   const [limit, setLimit] = useState(5)
-  const byPath = useMemo(() => new Map(files.map((f) => [fold(f.path), f])), [files])
   return (
     <section className="cx-blockers" aria-labelledby="cx-blockers">
       <h2 id="cx-blockers">
@@ -239,23 +233,20 @@ function Blockers({
       </h2>
       <p>Resolve these before any files can change.</p>
       <ul>
-        {blockers.slice(0, limit).map((blocker, i) => {
-          const file = byPath.get(fold(blocker.path))
-          return (
-            <li key={i}>
-              <div>
-                <b>{blocker.message}</b>
-                {blocker.path && <code>{blocker.path}</code>}
-                <small>{blocker.code}</small>
-              </div>
-              {file && (
-                <button aria-label={'Show file ' + file.path} onClick={() => show(file)}>
-                  Show file
-                </button>
-              )}
-            </li>
-          )
-        })}
+        {blockers.slice(0, limit).map(({ code, path, message, file }, i) => (
+          <li key={i}>
+            <div>
+              <b>{message}</b>
+              {path && <code>{path}</code>}
+              <small>{code}</small>
+            </div>
+            {file !== null && (
+              <button aria-label={'Show file ' + path} onClick={() => show(file)}>
+                Show file
+              </button>
+            )}
+          </li>
+        ))}
       </ul>
       {blockers.length > limit && (
         <button onClick={() => setLimit(limit + 50)}>
@@ -267,45 +258,59 @@ function Blockers({
 }
 
 function FileList({
-  entries,
+  page,
+  start,
+  setFirst,
   index,
   picked,
   pick,
+  names,
   comparing,
 }: {
-  entries: Entry[]
-  index: number
+  page: FilePage
+  /** The first row to render. */
+  start: number
+  setFirst: (row: number) => void
+  /** Undefined until the backend has said where the picked file is, and -1 if it is not here. */
+  index: number | undefined
   picked: Picked | undefined
   pick: (next: Picked) => void
+  names: Names
   comparing: boolean
 }) {
+  const { total, offset, files } = page
   const id = useId()
   const list = useRef<HTMLDivElement>(null)
-  const [first, setFirst] = useState(0)
+  const followed = useRef<Picked | undefined | null>(null)
   // Follow the user's own selection only, so a refresh never moves the list under them.
   useLayoutEffect(() => {
+    if (picked === followed.current || index === undefined) return
+    followed.current = picked
     const el = list.current!
-    if (!picked || index < 0) return
-    const y = index * ROW
-    if (y < el.scrollTop) el.scrollTop = y
-    else if (y + ROW > el.scrollTop + el.clientHeight) el.scrollTop = y + ROW - el.clientHeight
+    if (picked && index >= 0) {
+      const y = index * ROW
+      if (y < el.scrollTop) el.scrollTop = y
+      else if (y + ROW > el.scrollTop + el.clientHeight) el.scrollTop = y + ROW - el.clientHeight
+    }
     setFirst(Math.floor(el.scrollTop / ROW))
-  }, [picked])
-  const start = Math.max(0, Math.min(first, entries.length - 1) - OVERSCAN)
-  const rows = entries.slice(start, start + RENDERED)
+  }, [picked, index])
+  const end = Math.min(start + RENDERED, total)
   function navigate(e: KeyboardEvent) {
     if (e.altKey || e.ctrlKey || e.metaKey) return
+    const from = index ?? -1
     const to = {
-      ArrowUp: index - 1,
-      ArrowDown: index + 1,
-      PageUp: index - 10,
-      PageDown: index + 10,
+      ArrowUp: from - 1,
+      ArrowDown: from + 1,
+      PageUp: from - 10,
+      PageDown: from + 10,
       Home: 0,
-      End: entries.length - 1,
+      End: total - 1,
     }[e.key]
     if (to === undefined) return
     e.preventDefault()
-    pick({ key: entries[Math.max(0, Math.min(to, entries.length - 1))].file.key })
+    const row = Math.max(0, Math.min(to, total - 1))
+    const file = files[row - offset]
+    pick(file ? { key: file.key } : { index: row })
   }
   return (
     <div className="cx-files">
@@ -320,25 +325,35 @@ function FileList({
         role="listbox"
         aria-label="Files"
         tabIndex={0}
-        aria-activedescendant={rows[index - start] ? id + index : undefined}
+        aria-activedescendant={
+          index !== undefined && index >= start && index < end ? id + index : undefined
+        }
         onKeyDown={navigate}
         onScroll={(e) => setFirst(Math.floor(e.currentTarget.scrollTop / ROW))}
       >
-        <div role="presentation" style={{ height: entries.length * ROW, paddingTop: start * ROW }}>
-          {rows.map((entry, i) => {
-            const chosen = entry.file.reason === 'override'
+        <div role="presentation" style={{ height: total * ROW, paddingTop: start * ROW }}>
+          {Array.from({ length: end - start }, (_, i) => {
+            const row = start + i
+            const file = files[row - offset]
+            const option = {
+              id: id + row,
+              className: 'cx-row',
+              role: 'option',
+              'aria-selected': row === index,
+              'aria-posinset': row + 1,
+              'aria-setsize': total,
+            }
+            // Scrolled faster than the files arrive.
+            if (!file) return <div key={row} {...option} aria-label="Loading…" />
+            const entry = describe(file, names)
+            const chosen = file.reason === 'override'
             const Icon = chosen ? Pin : kinds[entry.kind]
             return (
               <div
-                key={entry.file.key}
-                id={id + (start + i)}
-                className="cx-row"
-                role="option"
-                aria-selected={start + i === index}
-                aria-posinset={start + i + 1}
-                aria-setsize={entries.length}
-                title={entry.file.path}
-                onClick={() => pick({ key: entry.file.key })}
+                key={file.key}
+                {...option}
+                title={file.path}
+                onClick={() => pick({ key: file.key })}
               >
                 <span className={'cx-kind ' + (chosen ? 'chosen' : entry.kind)}>
                   <Icon />
@@ -349,7 +364,7 @@ function FileList({
                 <span className="cx-text cx-winner">
                   <span>{entry.winner}</span> <small>{entry.status}</small>
                 </span>{' '}
-                {comparing && <Operation value={entry.file.operation} />}
+                {comparing && <Operation value={file.operation} />}
               </div>
             )
           })}
@@ -511,34 +526,92 @@ function Details({
 }
 
 export function ConflictExplorer({
-  analysis,
+  summary,
+  api,
   variants,
   onOverride,
+  onError,
   comparing,
   manualOrder,
 }: ExplorerProps) {
-  const { files, blockers } = analysis
+  const { blockers, totals } = summary
   const [view, setView] = useState(everything)
   const [picked, pick] = useState<Picked>()
+  const [first, setFirst] = useState(0)
+  const [page, setPage] = useState<Loaded>()
+  const running = useRef<Promise<void>>(Promise.resolve())
+  const last = useRef<PreviewFile>(undefined)
+  const jump = useRef(false)
   const search = useRef<HTMLInputElement>(null)
   const panel = useRef<HTMLElement>(null)
   const names = useMemo(() => new Map(variants.map((v) => [v.id, v])), [variants])
-  const entries = useMemo(() => files.map((file) => describe(file, names)), [files, names])
-  const query = view.query.trim()
-  const result = comparing ? view.result : results[0]
-  const visible = useMemo(
-    () =>
-      entries.filter((e) => view.source.test(e) && result.test(e) && e.text.includes(fold(query))),
-    [entries, view.source, result, query],
+  const wanted = useMemo<View>(
+    () => ({ ...view, query: view.query.trim(), result: comparing ? view.result : results[0] }),
+    [view, comparing],
   )
-  const selected = entries.find((e) => e.file.key === picked?.key) ?? visible[0]
-  const index = visible.indexOf(selected)
-  const bySource = view.source !== sources[0]
+  // The rows on screen stay until the answer for the wanted ones is here.
+  const { total, view: shown } = page ?? { total: 0, view: wanted }
+  const { query, source, result } = shown
+  const at =
+    page && picked && 'key' in picked ? page.files.findIndex((f) => f.key === picked.key) : -1
+  const answered =
+    !!page && viewKey(shown) === viewKey(wanted) && (at >= 0 || page.picked === picked)
+  // The details also stay, until the file that was picked is known.
+  let selected = answered ? undefined : last.current
+  selected ??= at < 0 ? page?.selected?.file : page!.files[at]
+  useEffect(() => {
+    last.current = selected
+  })
+  let index: number | undefined
+  if (picked && 'index' in picked) index = picked.index
+  else if (at >= 0) index = page!.offset + at
+  else if (answered) index = page!.selected?.index ?? -1
+  const start = Math.max(0, Math.min(first, total - 1) - OVERSCAN)
+  const covered =
+    !!page &&
+    Math.max(0, start - SPARE) >= page.offset &&
+    Math.min(start + RENDERED + SPARE, total) <= page.offset + page.files.length
+  const current = page?.summary === summary && answered && covered
+  useEffect(() => {
+    if (current) return
+    let latest = true
+    const question: FileQuery = {
+      text: wanted.query,
+      filters: [wanted.source.id, wanted.result.id],
+      selected: picked ?? null,
+      // A new view or selection says which rows to show. Anything else keeps the place.
+      around: answered ? first : null,
+    }
+    // One request at a time, and none for a question that has been replaced meanwhile.
+    running.current = running.current.then(async () => {
+      if (!latest) return
+      try {
+        const answer = await api.files(summary.id, question)
+        // From now on the selection is this file, wherever a refresh puts it.
+        const file = picked && 'index' in picked && answer.selected?.file
+        const kept = file ? { key: file.key } : picked
+        // Used even if the question has changed since, or a held arrow key would outrun the rows.
+        // The next question in line has to know this answer, so do not wait for React to render.
+        flushSync(() => {
+          pick((now) => (now === picked ? kept : now))
+          setPage({ ...answer, summary, view: wanted, picked: kept })
+        })
+      } catch (e) {
+        if (latest) onError(e)
+      }
+    })
+    return () => {
+      latest = false
+    }
+  }, [api, summary, wanted, picked, page, current])
+  const bySource = source !== sources[0]
   const byResult = result !== results[0]
   const narrowed = !!query || bySource || byResult
   useEffect(() => {
-    if (picked?.jump) panel.current?.focus()
-  }, [picked])
+    if (!jump.current || !answered) return
+    jump.current = false
+    panel.current?.focus()
+  })
   function showAll() {
     setView(everything)
     search.current?.focus()
@@ -548,14 +621,14 @@ export function ConflictExplorer({
       {blockers.length > 0 && (
         <Blockers
           blockers={blockers}
-          files={files}
-          show={(file) => {
+          show={(key) => {
             setView(everything)
-            pick({ key: file.key, jump: true })
+            pick({ key })
+            jump.current = true
           }}
         />
       )}
-      {!files.length ? (
+      {!totals.all ? (
         <div className="empty">
           <Files />
           <h2>No files to show</h2>
@@ -580,8 +653,8 @@ export function ConflictExplorer({
             </label>
             <span className="cx-count" role="status">
               {narrowed
-                ? `${visible.length.toLocaleString()} of ${entries.length.toLocaleString()} files`
-                : `${entries.length.toLocaleString()} ${entries.length === 1 ? 'file' : 'files'}`}
+                ? `${total.toLocaleString()} of ${totals.all.toLocaleString()} files`
+                : `${totals.all.toLocaleString()} ${totals.all === 1 ? 'file' : 'files'}`}
             </span>
             {narrowed && <button onClick={showAll}>Clear</button>}
             {comparing && (
@@ -591,7 +664,7 @@ export function ConflictExplorer({
           <Filters
             label="Filter by source"
             options={sources}
-            entries={entries}
+            totals={totals}
             active={view.source}
             choose={(source) => setView({ ...view, source })}
           />
@@ -599,52 +672,59 @@ export function ConflictExplorer({
             <Filters
               label="Filter by comparison result"
               options={results}
-              entries={entries}
-              active={result}
+              totals={totals}
+              active={view.result}
               choose={(next) => setView({ ...view, result: next })}
             />
           )}
-          <div className="cx-panes">
-            {visible.length ? (
-              <FileList
-                // A new filter starts from the top, or from the selected file if it still matches.
-                key={[query, view.source.label, result.label].join('\n')}
-                entries={visible}
-                index={index}
-                picked={picked}
-                pick={pick}
-                comparing={comparing}
-              />
-            ) : (
-              <div className="empty">
-                <h2>No matching files</h2>
-                <p>
-                  {query
-                    ? `No path or mod name contains “${query}”${bySource || byResult ? ' with these filters' : ''}.`
-                    : bySource && byResult
-                      ? 'No file matches both filters.'
-                      : view.source.none || result.none}
-                </p>
-                <button onClick={showAll}>Show all files</button>
-              </div>
-            )}
-            {selected && (
-              <Details
-                panel={panel}
-                entry={selected}
-                manualOrder={manualOrder}
-                names={names}
-                comparing={comparing}
-                blockers={blockers}
-                choose={(variantId) => {
-                  // Hold this file in place even if the change moves it out of the filter.
-                  pick({ key: selected.file.key })
-                  onOverride(selected.file.key, variantId)
-                }}
-                showAll={index < 0 ? showAll : undefined}
-              />
-            )}
-          </div>
+          {page && (
+            <div className="cx-panes">
+              {total ? (
+                <FileList
+                  // A new filter starts from the top, or from the selected file if it still matches.
+                  key={viewKey(shown)}
+                  page={page}
+                  start={start}
+                  setFirst={setFirst}
+                  index={index}
+                  picked={picked}
+                  pick={pick}
+                  names={names}
+                  comparing={comparing}
+                />
+              ) : (
+                <div className="empty">
+                  <h2>No matching files</h2>
+                  <p>
+                    {query
+                      ? `No path or mod name contains “${query}”${bySource || byResult ? ' with these filters' : ''}.`
+                      : bySource && byResult
+                        ? 'No file matches both filters.'
+                        : source.none || result.none}
+                  </p>
+                  <button onClick={showAll}>Show all files</button>
+                </div>
+              )}
+              {selected && (
+                <Details
+                  panel={panel}
+                  entry={describe(selected, names)}
+                  manualOrder={manualOrder}
+                  names={names}
+                  comparing={comparing}
+                  blockers={blockers}
+                  choose={(variantId) => {
+                    // These rows are older than the result, so they could name a disabled version.
+                    if (page.summary !== summary) return
+                    // Hold this file in place even if the change moves it out of the filter.
+                    pick({ key: selected.key })
+                    onOverride(selected.key, variantId)
+                  }}
+                  showAll={index === -1 ? showAll : undefined}
+                />
+              )}
+            </div>
+          )}
         </>
       )}
     </div>

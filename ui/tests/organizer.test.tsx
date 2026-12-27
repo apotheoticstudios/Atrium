@@ -2,10 +2,10 @@ import { act, useState } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, expect, test } from 'vitest'
 import { Organizer, type Tab } from '../features/Organizer'
-import { conflictCounts } from '../features/policy'
 import { queued } from '../queue'
 import type { Draft, PreviewApi, PreviewFile, Report } from '../preview'
 import type { Policy, Profile, Variant } from '../types'
+import { resultOf } from './bridge'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
 
@@ -57,6 +57,8 @@ const saved: Profile = {
   policy: { rules: [], overrides: {} },
 }
 
+const result = resultOf({ files, variants })
+let reads: typeof result.api
 let root: Root
 let requests: {
   draft: Draft | null
@@ -69,6 +71,8 @@ const api: PreviewApi = {
   inspect: ({ draft }) =>
     new Promise((resolve, reject) => requests.push({ draft, resolve, reject })),
   compare: async () => null,
+  files: (id, query) => reads.files(id, query),
+  related: (id, variantId) => reads.related(id, variantId),
 }
 const profiles = [saved, { ...saved, id: 'other', name: 'Other' }]
 function Page() {
@@ -111,6 +115,7 @@ async function mount() {
   await act(async () => root.render(<Page />))
 }
 beforeEach(async () => {
+  reads = result.api
   requests = []
   policies = []
   wentTo = ''
@@ -123,7 +128,7 @@ async function answer(i: number, more: Partial<Report> = {}) {
   const report = {
     order: saved.rows,
     cycle: [],
-    analysis: { files, blockers: [] },
+    analysis: { ...result.summary, id: i },
     folder: null,
     revision: 1,
     ...more,
@@ -183,12 +188,50 @@ test('selecting a mod marks what it overwrites and what overwrites it', async ()
   expect(note()).toBe('Select a mod to see what it overwrites and what overwrites it.')
 })
 
-test('a copy identical to the winner is neither won nor lost', () => {
-  const counts = conflictCounts([file('a.dds', { Stone: 'a', Snow: 'b', Moss: 'b' })])
-  expect([...counts]).toEqual([
-    ['Stone', { wins: 0, losses: 1 }],
-    ['Moss', { wins: 1, losses: 0 }],
-  ])
+test('the note and marks wait for a newly selected mod and never show another one', async () => {
+  const waiting: (() => void)[] = []
+  reads = {
+    ...result.api,
+    related: async (id, variantId) => {
+      await new Promise<void>((resolve) => waiting.push(resolve))
+      return result.api.related(id, variantId)
+    },
+  }
+  await answer(0)
+  await click('Stone')
+  expect(note()).toBe('Stone')
+  await act(async () => waiting[0]())
+  expect(note()).toBe('Stone · overwrites 1, overwritten by 2')
+  await click('Snow')
+  await click('Moss')
+  expect(marks()).toEqual(['', '', 'selected', ''])
+  await act(async () => waiting[2]())
+  await act(async () => waiting[1]())
+  expect(note()).toBe('Moss · overwrites 2, overwritten by 1')
+  // A change keeps the last answer on screen until the next one is here.
+  await click('Move down Stone')
+  await answer(1)
+  expect(note()).toBe('Moss · overwrites 2, overwritten by 1')
+  expect(waiting).toHaveLength(4)
+})
+
+test('a list that goes out of date during a new check is not an error', async () => {
+  const stale = { code: 'STALE_PREVIEW', message: 'This file list is out of date.' }
+  reads = { ...result.api, related: () => Promise.reject(stale) }
+  await answer(0)
+  await click('Enable Sky')
+  await click('Stone')
+  expect(document.querySelector('[role=alert]')).toBeNull()
+  reads = result.api
+  await answer(1)
+  expect(document.querySelector('[role=alert]')).toBeNull()
+  expect(note()).toBe('Stone · overwrites 1, overwritten by 2')
+  // Without a new check on its way, the page offers to run one.
+  reads = { ...result.api, related: () => Promise.reject(stale) }
+  await click('Snow')
+  expect(query('[role=alert]').textContent).toContain('This file list is out of date.')
+  await click('Retry')
+  expect(requests).toHaveLength(3)
 })
 
 test('plugins and archives list only what the game loads from the top of Data', async () => {
