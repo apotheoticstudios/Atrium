@@ -4,6 +4,7 @@
 mod pages;
 mod target;
 
+pub(crate) use pages::{at_top, PLUGINS};
 pub use pages::{FilePage, FileQuery, Filter, Found, Listed, Relation, Score, Selected, Summary};
 
 use crate::{path_key::check_path, unpack, Result, Row};
@@ -23,6 +24,9 @@ pub struct Analysis {
     /// Name and version by variant ID.
     #[serde(default)]
     pub labels: HashMap<String, String>,
+    /// The enabled mods by variant ID, from the lowest to the highest priority.
+    #[serde(default)]
+    pub order: Vec<String>,
 }
 
 /// `reason` is single, priority or override. `operation` is add, replace,
@@ -104,6 +108,7 @@ pub fn analyze(
 pub(crate) struct Winners {
     claims: Claims,
     labels: Labels,
+    order: Vec<String>,
     report: Report,
 }
 
@@ -117,9 +122,11 @@ impl Winners {
         let (mut claims, labels) = collect(db, ordered, &mut report)?;
         choose(&mut claims, overrides, &mut report);
         find_clashes(&mut claims, &labels, &mut report);
+        let enabled = ordered.iter().filter(|row| row.enabled);
         Ok(Self {
             claims,
             labels,
+            order: enabled.map(|row| row.variant_id.clone()).collect(),
             report,
         })
     }
@@ -133,6 +140,7 @@ impl Winners {
         let Self {
             claims,
             labels,
+            order,
             mut report,
         } = self;
         let mut target = target.map(|dir| Target::open(dir, root, claims.is_empty(), &mut report));
@@ -170,6 +178,7 @@ impl Winners {
             files,
             blockers: report.0.into_iter().collect(),
             labels,
+            order,
         })
     }
 }
@@ -379,5 +388,6 @@ pub(crate) fn observe_paths<'a>(
         files,
         blockers: report.0.into_iter().collect(),
         labels: Labels::new(),
+        order: Vec::new(),
     })
 }

@@ -37,7 +37,7 @@ pub(super) fn regular(path: &Path) -> bool {
     }
     meta.is_file()
 }
-fn small_text(path: &Path) -> Option<String> {
+pub(crate) fn small_text(path: &Path) -> Option<String> {
     if !regular(path) {
         return None;
     }

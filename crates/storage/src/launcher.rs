@@ -6,10 +6,12 @@ mod version;
 use crate::{
     check, library,
     path_key::plain_path,
+    plugins,
     preview::real_directory,
     profile_data::{self, Group, ProfileData},
     Failure, Inspect, Result, Store, Target,
 };
+pub(crate) use install::small_text;
 pub use install::Installation;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -40,7 +42,7 @@ pub struct LaunchState {
     pub platform: &'static str,
     pub data: Option<ProfileData>,
     pub tools: Vec<Tool>,
-    /// Lists no more than 20 of the problems with files.
+    /// Lists no more than 20 of the problems with plugins and files.
     pub checks: Vec<Check>,
     /// How many problems block the launch, listed or not.
     pub blockers: usize,
@@ -163,7 +165,7 @@ fn steam_roots() -> Vec<PathBuf> {
 }
 
 impl Store {
-    fn selected_game(&self) -> Result<Option<Installation>> {
+    pub(crate) fn selected_game(&self) -> Result<Option<Installation>> {
         let row = self
             .0
             .query_row("SELECT path,source FROM game_installation", [], |r| {
@@ -448,6 +450,7 @@ impl Store {
         let mut report = None;
         if checking {
             let selected = target.ok_or(PROFILE)?;
+            let id = selected.id.clone();
             if let Some(g) = game.as_ref().filter(|g| g.valid) {
                 let folder = Path::new(&g.folder).join("Data");
                 let scan = self.inspect(
@@ -472,23 +475,45 @@ impl Store {
                     .iter()
                     .filter(|f| f.operation.as_deref() == Some("replace"))
                     .count();
-                let n = analysis.blockers.len();
+                let mut problems = match self.load_order(&id, &analysis) {
+                    Ok(list) => {
+                        let problems = plugins::problems(&list);
+                        let on = || list.iter().filter(|plugin| plugin.enabled);
+                        if problems.is_empty() && list.iter().any(|plugin| !plugin.fixed) {
+                            let light = on().filter(|plugin| plugin.light).count();
+                            checks.push(Check::new(
+                                "Plugins",
+                                "ok",
+                                format!(
+                                    "{} are on, {light} of them light. Nothing they need is missing.",
+                                    on().count()
+                                ),
+                            ));
+                        }
+                        problems
+                    }
+                    Err(failure) => vec![("Plugins".to_owned(), failure.message.into_owned())],
+                };
+                for b in &analysis.blockers {
+                    let label = if b.path.is_empty() { "Files" } else { &b.path };
+                    problems.push((label.to_owned(), b.message.clone()));
+                }
+                let n = problems.len();
                 blockers += n;
-                for b in analysis.blockers.iter().take(20) {
-                    checks.push(Check::new(
-                        if b.path.is_empty() { "Files" } else { &b.path },
-                        "blocked",
-                        b.message.clone(),
-                    ));
+                for (label, detail) in problems.into_iter().take(20) {
+                    checks.push(Check::new(&label, "blocked", detail));
                 }
                 if n > 20 {
                     checks.push(Check::new(
                         "More issues",
                         "blocked",
-                        format!("{} further issues. Open Conflicts for details.", n - 20),
+                        format!(
+                            "{} further issues. Conflicts lists those with files.",
+                            n - 20
+                        ),
                     ))
                 }
-                if n == 0 {
+                if analysis.blockers.is_empty() {
                     checks.push(Check::new(
                         "File comparison",
                         "ok",

@@ -92,7 +92,7 @@ fn key(s: &str) -> String {
 }
 
 // No archive-controlled component is ever used to name a disk object.
-fn object(root: &Path, digest: &str, archive: bool) -> Result<PathBuf> {
+pub(super) fn object(root: &Path, digest: &str, archive: bool) -> Result<PathBuf> {
     if digest.len() != 64 || !digest.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err(Failure::new(
             "INVALID_HASH",

@@ -10,6 +10,7 @@ pub use analysis::{Draft, Inspect, LastResult, Report};
 mod bookmarks;
 mod library;
 mod path_key;
+pub mod plugins;
 mod priority;
 pub use priority::{Policy, Rule};
 mod unpack;
@@ -207,9 +208,20 @@ impl Store {
         } else {
             TransactionBehavior::Immediate
         };
+        let source = match &action {
+            Action::Create { source, .. } => source.as_ref().map(|source| source.id.clone()),
+            _ => None,
+        };
         let tx = self.0.transaction_with_behavior(mode)?;
         mutate(&tx, action)?;
         let view = snapshot(&tx)?;
+        // A clone also starts with the load order, which is a file of the profile.
+        if let (Some(source), Some(clone)) = (source, &view.selected_id) {
+            let _guard = library::lock(&self.1)?;
+            if let Some(list) = profile_data::plugin_list(&self.1, &source)? {
+                profile_data::save_plugin_list(&self.1, clone, &list)?;
+            }
+        }
         tx.commit()?;
         Ok(view)
     }

@@ -22,7 +22,9 @@
 //!   that Windows could confuse are refused if the group would otherwise take them.
 //!   `summary` reports this for the one group, so the others still work.
 //! - Nothing here deletes a profile's files. They stay on disk after the profile is
-//!   deleted from the catalogue. A cloned profile starts without any.
+//!   deleted from the catalogue. A cloned profile starts with the same plugins.txt and
+//!   no other files.
+//! - The one file that Atrium itself writes here is plugins.txt, the profile's load order.
 //!
 //! Limits:
 //! - The caller holds the library lock for `import` and `export`, and calls from a
@@ -45,7 +47,7 @@ mod tests;
 
 use crate::{
     deployment::GAME_FILES,
-    journal::{hand_over, is_link, move_new},
+    journal::{hand_over, is_link, move_new, retry},
     path_key::{check_path, plain_path},
     preview::real_directory,
     unpack::hex,
@@ -124,6 +126,45 @@ pub fn folder(library: &Path, id: &str, group: Group) -> Result<PathBuf> {
 /// and never changes `source` or a file that the profile already has.
 pub fn import(library: &Path, id: &str, group: Group, source: &Path) -> Result<ProfileData> {
     import_within(library, id, group, source, &LIMITS)
+}
+
+/// The profile's own plugins.txt, if there is one.
+pub(crate) fn plugin_list(library: &Path, id: &str) -> Result<Option<Vec<u8>>> {
+    let dir = folder(library, id, Group::Plugins)?;
+    let mut tree = scan(&dir, Group::Plugins, usize::MAX)?;
+    let Some(file) = tree.files.remove(PLUGINS[0]) else {
+        return Ok(None);
+    };
+    if file.bytes > LIMITS.text {
+        return Err(refuse(&file.path, too_large()));
+    }
+    let mut text = Vec::new();
+    read(&dir.join(&file.path), file.bytes, |chunk| {
+        text.extend_from_slice(chunk);
+        Ok(())
+    })?;
+    Ok(Some(text))
+}
+
+/// Replaces the profile's own plugins.txt in one step. The caller holds the library lock.
+pub(crate) fn save_plugin_list(library: &Path, id: &str, text: &[u8]) -> Result<()> {
+    let vault = Vault::open(library, id)?;
+    let dir = vault.folder(Group::Plugins);
+    let mut tree = scan(&dir, Group::Plugins, usize::MAX)?;
+    // An imported list can be named Plugins.txt, and some drives would keep both.
+    let known = tree.files.remove(PLUGINS[0]).map(|file| file.path);
+    let staging = vault.library.join("staging");
+    ensure(&staging)?;
+    let stage = tempfile::Builder::new()
+        .prefix("profile-")
+        .tempdir_in(staging)?;
+    let staged = stage.path().join(PLUGINS[0]);
+    let mut file = File::create_new(&staged)?;
+    file.write_all(text)?;
+    file.sync_all()?;
+    drop(file);
+    let dest = dir.join(known.as_deref().unwrap_or(PLUGINS[0]));
+    Ok(retry(|| fs::rename(&staged, &dest))?)
 }
 
 /// Copies a group's files into a new folder inside `destination`.

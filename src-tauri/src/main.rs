@@ -3,6 +3,7 @@
 mod launcher;
 
 use atrium_storage::{
+    plugins::{Line, Plugin},
     preview::{Analysis, FilePage, FileQuery, Relation, Summary},
     Action, DeploymentPlan, DeploymentState, Failure, ImportResult, Inspect, LastResult,
     LibraryFile, Metadata, Progress, Report, Resolution, Store, Workspace,
@@ -143,6 +144,23 @@ async fn related_mods(
     variant_id: String,
 ) -> Result<HashMap<String, Relation>, Failure> {
     read(app, id, move |analysis| analysis.related(&variant_id)).await
+}
+
+/// The load order of a saved profile. `id` is the kept result of its last check. Saves `order`
+/// first if there is one, which has to be complete.
+#[tauri::command]
+async fn plugins(
+    app: AppHandle,
+    id: u64,
+    target: atrium_storage::Target,
+    order: Option<Vec<Line>>,
+) -> Result<Vec<Plugin>, Failure> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let analysis = last_result(&app).get(id)?;
+        db(&app)?.plugins(&target, &analysis, order)
+    })
+    .await
+    .map_err(worker_error)?
 }
 
 #[tauri::command]
@@ -466,6 +484,7 @@ fn main() {
             inspect_profile,
             preview_files,
             related_mods,
+            plugins,
             compare_folder,
             choose_deployment_folder,
             preview_deployment,

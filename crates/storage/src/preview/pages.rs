@@ -7,6 +7,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// Files in one answer. The page shows fewer than 40 at once.
 const ROWS: usize = 200;
+pub(crate) const PLUGINS: [&str; 3] = [".esp", ".esm", ".esl"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -52,6 +53,12 @@ impl Filter {
     }
 }
 
+/// The game only loads plugins and archives from the top level of Data.
+pub(crate) fn at_top(key: &str, endings: &[&str]) -> bool {
+    let named = |end: &&str| key.len() > end.len() && key.ends_with(end);
+    endings.iter().any(named) && !key.contains('/')
+}
+
 /// Only overlaps with different bytes count as a conflict.
 fn differs(file: &PreviewFile) -> bool {
     let mut digests = file.providers.iter().map(|p| &p.digest);
@@ -66,7 +73,6 @@ pub struct Summary {
     pub totals: BTreeMap<Filter, usize>,
     /// Conflicts that each mod wins and loses, by variant ID.
     pub counts: HashMap<String, Score>,
-    /// The game only loads plugins and archives from the top level of Data.
     pub plugins: Vec<Listed>,
     pub archives: Vec<Listed>,
     // shortcut: sends every blocker, page them too if thousands at once turn out to be common
@@ -149,13 +155,7 @@ impl Analysis {
             }
         }
         let top = |endings: &[&str]| {
-            let listed = self.files.iter().filter(|file| {
-                let name = file.key.as_bytes();
-                !name.contains(&b'/')
-                    && endings
-                        .iter()
-                        .any(|end| name.len() > end.len() && name.ends_with(end.as_bytes()))
-            });
+            let listed = self.files.iter().filter(|file| at_top(&file.key, endings));
             listed
                 .map(|file| Listed {
                     key: file.key.clone(),
@@ -168,7 +168,7 @@ impl Analysis {
             id,
             totals: Filter::EVERY.into_iter().zip(totals).collect(),
             counts: self.counts(),
-            plugins: top(&[".esp", ".esm", ".esl"]),
+            plugins: top(&PLUGINS),
             archives: top(&[".bsa"]),
             blockers: self.problems(),
         }
@@ -328,6 +328,7 @@ mod tests {
             files,
             blockers: Vec::new(),
             labels: ["Stone", "Snow", "Moss", "Sky"].map(label).into(),
+            order: Vec::new(),
         }
     }
     fn scores(analysis: &Analysis) -> Vec<(String, usize, usize)> {

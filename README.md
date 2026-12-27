@@ -21,11 +21,11 @@ Importing leaves profiles unchanged. Profiles share a single copy of each extrac
 3. Open **Priority rules** to change manual priority or make one mod load before another. Later mods win, unless you chose a specific file. Atrium shows the effective order and highlights loops that prevent saving. Rules follow version changes and pause for disabled mods. Disabling, replacing or removing a version clears choices tied to that version in your draft.
 4. Save and choose **Compare folder**. Pick a disposable folder that represents Skyrim’s Data directory. Atrium checks the contents and shows additions, replacements, unchanged files and blockers. It writes nothing to that folder. Comparing a large library can take time while Atrium checks file contents.
 
-For example, let Oak supply `Data/textures/stone.dds` and Snow supply `Textures/STONE.dds`. The files conflict. With Oak above Snow, Snow wins. Cloning the profile and reversing the order lets Oak win in the clone. These rules cover files only. Plugin record order and installer options are separate work.
+For example, let Oak supply `Data/textures/stone.dds` and Snow supply `Textures/STONE.dds`. The files conflict. With Oak above Snow, Snow wins. Cloning the profile and reversing the order lets Oak win in the clone. These rules cover files only. Plugins have a load order of their own, and installer options are separate work.
 
 ## Try Launcher on a Mac
 
-1. Save your profile. Choose **Launcher → Use demo → Run checks**. Atrium creates an empty Data folder under its own app data directory. Review the file counts, warnings and any blockers in the report. The checks leave game files alone.
+1. Save your profile. Choose **Launcher → Use demo → Run checks**. Atrium creates an empty Data folder under its own app data directory. Review the file counts, warnings and any blockers in the report. If a plugin needs a file that is missing, the report names both. The checks leave game files alone.
 2. Choose **Use demo for deployment → Open Deployment**. This selects the test folder. Preview and confirm changes separately. Purge any existing deployment before switching targets.
 3. For a read-only check of a Windows installation, choose **Change folder** or **Choose folder** and select the folder containing `SkyrimSE.exe` and `Data/Skyrim.esm`. **Detect in Steam** checks the folder that Steam registered on Windows, common Steam folders and libraries listed by Steam. Atrium reads the executable version and checks for `skse64_loader.exe`. It cannot verify SKSE compatibility yet. **Forget** clears the game path and leaves the test deployment and its files intact.
 
@@ -33,7 +33,7 @@ For example, let Oak supply `Data/textures/stone.dds` and Snow supply `Textures/
 
 In **Launcher → Profile folders**, choose **Import** on a row and select a folder containing the files. The **Saves** row accepts `.ess` and `.skse`. The **INI files** row accepts `Skyrim.ini`, `SkyrimPrefs.ini` and `SkyrimCustom.ini`. The **Plugin lists** row accepts `plugins.txt` and `loadorder.txt`. Put these files directly in the chosen folder. Only **Tool output** includes subfolders.
 
-Atrium skips identical files. A name clash with different contents stops the import. Use the folder icon to view your copies. If a row says **Blocked**, open its folder, remove or rename the file it describes and try again. The other rows keep working. **Export** creates a new folder inside the destination. Cloning a profile starts it with empty private folders. Deleting a profile leaves its files under `skyrim-se.library/profiles/<id>`. These are offline copies. Skyrim still uses its own saves and settings.
+Atrium skips identical files. A name clash with different contents stops the import. Use the folder icon to view your copies. If a row says **Blocked**, open its folder, remove or rename the file it describes and try again. The other rows keep working. **Export** creates a new folder inside the destination. Cloning a profile copies its `plugins.txt`, which holds the load order. The other private folders start empty. Deleting a profile leaves its files under `skyrim-se.library/profiles/<id>`. These are offline copies. Skyrim still uses its own saves and settings.
 
 If an import stops, choose the same folder to retry. Keep your source files. Atrium flushes each save, INI and plugin list to disk. It lets the operating system finish writing generated tool output in the background, so a power loss can affect recent copies.
 

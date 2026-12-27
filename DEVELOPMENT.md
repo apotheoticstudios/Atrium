@@ -120,7 +120,7 @@ Only disposable folders are supported. Use a local filesystem that supports excl
 
 ## Mod Organizer page
 
-The page arranges existing parts in the layout of MO2: ModTable, ConflictExplorer, LibraryPanel and the shared profile draft. It adds no dependency. The Run box above the tabs sends the same `launcher` command as the Launcher page. The Plugins tab only lists files. Load order stays in stage 6.
+The page arranges existing parts in the layout of MO2: ModTable, ConflictExplorer, LibraryPanel and the shared profile draft. It adds no dependency. The Run box above the tabs sends the same `launcher` command as the Launcher page. The Plugins tab only lists files. See [Load order](#load-order) for what its page can use later.
 
 ### Reference notes
 
@@ -142,6 +142,38 @@ The desktop rejects a library call while another one runs. `ui/queue.ts` sends c
 
 Saves, LOOT, separators and conflicts inside BSA archives are left out until the backend supports them.
 
+## Load order
+
+`crates/storage/src/plugins.rs` works out which plugins Skyrim would load for a profile, in which order, and what they need. Its page waits for the new design system. The desktop command `plugins` is ready for it. The command takes the number of the last check, the saved profile and, to save, the complete new order. It returns every plugin with its place, masters, missing masters and problem.
+
+`profiles/<id>/plugins/plugins.txt` is the only place that keeps an order. An imported list counts right away, a clone starts with a copy, and the database needs no new table. Atrium writes the file only when an order is saved, through a temporary file that then replaces it. Checks leave the file alone, because an import refuses to replace a list with other contents. The file can therefore be older than the order that Atrium works with, and an export contains the last saved order.
+
+### Rules
+
+- Plugins are the winning files at the top of Data and the files in the selected game folder. Without a real game folder, the five official files count as present.
+- The official files and those listed in `Skyrim.ccc` come first and are always on. The list leaves them out, as the game does.
+- Master files come next, then all others, each in their saved order. A plugin without a place goes last, in the order of the mods. If something that a plugin needs would load after it, it moves right before the plugin.
+- A new plugin from a mod is on. One that is only in the game folder is off. Whatever an enabled plugin needs is always on, so a master is either there or missing, but never just turned off.
+- A plugin that is gone keeps its line, so a mod that is disabled for a while gets its place back.
+- Skyrim loads up to 254 regular and 4,096 light plugins. The launch check blocks if an enabled plugin is over that limit, damaged or missing a master. It names the file.
+- Masters and flags come from the first record of each file. The reader stops at 16 MiB and trusts no length in the file. Nothing in a plugin runs.
+
+### Limits
+
+Atrium does not read or write the list in the live game settings, so none of this changes the game yet. A later step that does must write the order that Atrium works with, not copy the file. `loadorder.txt` is stored but not read. LOOT sorting is open.
+
+Skyrim reads plugins.txt in the Windows-1252 encoding on Western systems, and so does Atrium. If a name does not fit into it, Atrium saves the whole list as UTF-8. That keeps the order in Atrium, but Skyrim may not find those plugins. The names of masters inside a plugin are read the same way, so a master named in another alphabet can show up as missing.
+
+Every call reads the first record of all plugins again. In a release build on macOS that takes up to 0.2 s for 2,000 plugins.
+
+### Reference notes
+
+- [libloadorder](https://github.com/Ortham/libloadorder/tree/bfe51dab94ef53baceecccf2c048fe083404fd00/src), GPL v3: `load_order/asterisk_based.rs`, `load_order/mutable.rs` and `game_settings.rs`. It keeps order and state in plugins.txt, puts the official files and `Skyrim.ccc` first and moves a plugin up if a master file needs it. It refuses to save names outside Windows-1252. Atrium also moves the masters of ordinary plugins, and saves such names in a way that only Atrium is sure to read.
+- [esplugin](https://github.com/Ortham/esplugin/tree/407b3e3a19869f6736f8e2196122e9637ad8ec6a/src), GPL v3: `plugin.rs`, `record.rs` and `subrecord.rs` for the layout of the first record, its flags and long fields. Atrium reads nothing after that record.
+- MO2 at commit [4ba22f0](https://github.com/ModOrganizer2/modorganizer/blob/4ba22f0d8b6f9e08e44008b8395cd774551b4ebe/src/pluginlist.cpp), GPL v3 or later: `pluginlist.cpp`. It shows places as `05` or `FE:01A` and counts a master that is turned off as missing. Atrium turns it on instead.
+- [MO2 Bethesda plugins](https://github.com/ModOrganizer2/modorganizer-game_bethesda/tree/a6a23403134afe08645aa97d6d376aab9d2ba861/src), upstream licence unconfirmed: `creationgameplugins.cpp` and `gameskyrimse.cpp`. It leaves plugins that are not in the list off. Atrium does so only for files that no mod supplies.
+- No upstream source code was copied.
+
 ## Phase 5 on macOS
 
 SQLite migration 5 stores one selected Skyrim SE folder and a local tools list. The launcher reads Steam's folder from the Windows registry, Steam library paths and the install directory for app 489830. A manual selection must contain SkyrimSE.exe and Data/Skyrim.esm. The version reader follows bounded PE32+ resource offsets to the fixed file version without loading code. Skyrim SE 1.5.97 has the placeholder 1.0.0.0 there, so the reader then takes the product version text. A missing or unreadable runtime blocks the check. SKSE presence alone says nothing about compatibility.
@@ -158,7 +190,7 @@ Each group lives under `profiles/<id>` in the library. Matching files are staged
 
 `Store::tool_path` and `Store::game_path` turn a request from the page into a path, and only the desktop starts it. A tool is looked up by its ID. The game is always `SkyrimSE.exe` or `skse64_loader.exe` in the selected folder. Neither can be added as a tool, because tools start without the launch checks. Windows resolves paths to a form like `\\?\C:\Games`, which many programs cannot handle. They get the usual spelling, provided that it leads back to the same file.
 
-The desktop makes the quick checks, asks for confirmation and resolves the program again. For the game it now also compares every file of the saved profile. It starts nothing if the program is no longer the one that was confirmed. Any check with the level `blocked` stops the game. `LaunchState.blockers` has the real number of problems, since the list ends after 20 files.
+The desktop makes the quick checks, asks for confirmation and resolves the program again. For the game it now also compares every file of the saved profile. It starts nothing if the program is no longer the one that was confirmed. Any check with the level `blocked` stops the game. `LaunchState.blockers` has the real number of problems, since the list ends after 20 problems with plugins and files.
 
 On Windows, `ShellExecuteW` starts the program in its own folder. Windows then asks for administrator rights where a tool needs them and warns about downloaded files. The call runs on the thread of the window, which is set up for COM. On a Mac, `open` starts Mac apps.
 
