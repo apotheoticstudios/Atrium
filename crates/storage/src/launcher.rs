@@ -1,5 +1,6 @@
 //! Offline launch preparation. Only a native picker supplies new filesystem
 //! paths. Inspecting a game never starts it or writes into its installation.
+//! The desktop starts programs, with the path that `tool_path` or `game_path` gives it.
 mod install;
 mod version;
 use crate::{
@@ -28,6 +29,7 @@ pub enum LaunchAction {
     Show { group: Group },
     Import { group: Group },
     Export { group: Group },
+    RunGame { skse: bool },
     RunTool { id: String },
     RemoveTool { id: String },
 }
@@ -38,7 +40,10 @@ pub struct LaunchState {
     pub platform: &'static str,
     pub data: Option<ProfileData>,
     pub tools: Vec<Tool>,
+    /// Lists no more than 20 of the problems with files.
     pub checks: Vec<Check>,
+    /// How many problems block the launch, listed or not.
+    pub blockers: usize,
     pub report: Option<String>,
 }
 
@@ -71,6 +76,10 @@ const TOOL: Failure = Failure::new(
     "INVALID_TOOL",
     "Choose an installed Mac application or a Windows executable. Links are not supported.",
 );
+const GAME_TOOL: Failure = Failure::new(
+    "GAME_TOOL",
+    "Skyrim and SKSE are not tools. Choose the game folder here, then start them from the Run box in Mod Organizer.",
+);
 
 fn app_bundle(path: &Path) -> bool {
     path.extension()
@@ -79,24 +88,34 @@ fn app_bundle(path: &Path) -> bool {
         && real_directory(&path.join("Contents"))
         && install::regular(&path.join("Contents/Info.plist"))
 }
+/// The spelling to start a program with, if it leads back to the same file. Windows ignores a dot
+/// or space at the end of a folder's name there, and could find another program.
+fn startable(path: &Path) -> Option<PathBuf> {
+    let plain = PathBuf::from(plain_path(path.to_str()?));
+    (path.is_absolute() && plain.canonicalize().ok()? == path).then_some(plain)
+}
+/// These need the launch checks, which tools do without.
+fn starts_game(path: &Path) -> bool {
+    let name = path.file_name().unwrap_or_default();
+    [install::GAME, install::SKSE]
+        .iter()
+        .any(|game| name.eq_ignore_ascii_case(game))
+}
 fn tool_status(path: &Path) -> &'static str {
-    if !path.is_absolute() || path.canonicalize().ok().as_deref() != Some(path) {
-        return "missing";
-    }
-    if app_bundle(path) {
-        if cfg!(target_os = "macos") {
-            "ready"
-        } else {
-            "unsupported"
-        }
-    } else if path
+    let is_exe = path
         .extension()
-        .is_some_and(|v| v.eq_ignore_ascii_case("exe"))
-        && install::regular(path)
-    {
-        "unsupported"
+        .is_some_and(|v| v.eq_ignore_ascii_case("exe"));
+    let runs_here = if app_bundle(path) {
+        cfg!(target_os = "macos")
+    } else if is_exe && install::regular(path) {
+        cfg!(windows) && !starts_game(path)
     } else {
-        "missing"
+        return "missing";
+    };
+    match startable(path) {
+        None => "missing",
+        Some(_) if runs_here => "ready",
+        Some(_) => "unsupported",
     }
 }
 
@@ -181,6 +200,9 @@ impl Store {
         if !app_bundle(selected) && !install::regular(selected) {
             return Err(TOOL);
         }
+        if starts_game(selected) {
+            return Err(GAME_TOOL);
+        }
         let path = selected.canonicalize().map_err(|_| TOOL)?;
         let name = path.file_stem().and_then(|v| v.to_str()).ok_or(TOOL)?;
         let text = path.to_str().ok_or(TOOL)?;
@@ -204,13 +226,40 @@ impl Store {
             })
             .optional()?
             .ok_or(TOOL)?;
-        if tool_status(Path::new(&path)) != "ready" {
-            return Err(Failure::new(
+        Some(Path::new(&path))
+            .filter(|path| tool_status(path) == "ready")
+            .and_then(startable)
+            .ok_or(Failure::new(
                 "TOOL_UNAVAILABLE",
-                "Only installed Mac applications can be opened on this build.",
-            ));
+                "This tool was moved or deleted, or it does not run on this computer.",
+            ))
+    }
+    /// The program that starts Skyrim, unless a launch check has something against it. Ask with
+    /// `last` right before starting it. That also compares every file of the profile, which can
+    /// take minutes the first time.
+    pub fn game_path(&mut self, target: Option<Target>, skse: bool, last: bool) -> Result<PathBuf> {
+        let state = self.launch_state(target, last)?;
+        if let Some(check) = state.checks.iter().find(|c| c.level == "blocked") {
+            let mut message = format!("Skyrim was not started. {}: {}", check.label, check.detail);
+            if state.blockers > 1 {
+                message += &format!(
+                    " Run the checks in Launcher to see all {} blockers.",
+                    state.blockers
+                );
+            }
+            return Err(Failure {
+                code: "LAUNCH_BLOCKED",
+                message: message.into(),
+            });
         }
-        Ok(path.into())
+        self.selected_game()?
+            .filter(|game| if skse { game.skse } else { game.source != "demo" })
+            .and_then(|game| startable(Path::new(&game.folder)))
+            .map(|folder| folder.join(if skse { install::SKSE } else { install::GAME }))
+            .ok_or(Failure::new(
+                "NO_PROGRAM",
+                "The selected game folder does not have this program. Choose your Skyrim folder in Launcher.",
+            ))
     }
     pub fn show_group(&self, target: &Target, group: Group) -> Result<PathBuf> {
         let _lock = library::lock(&self.1)?;
@@ -291,8 +340,10 @@ impl Store {
                 }
                 tx.commit()?;
             }
-            // The desktop handles these two native operations separately.
-            LaunchAction::Show { .. } | LaunchAction::RunTool { .. } => return Err(NO_PICK),
+            // The desktop handles these native operations separately.
+            LaunchAction::Show { .. }
+            | LaunchAction::RunGame { .. }
+            | LaunchAction::RunTool { .. } => return Err(NO_PICK),
         }
         self.launch_state(target, checking)
     }
@@ -393,6 +444,7 @@ impl Store {
         } else {
             checks.push(Check::new("Profile", "blocked", "Select a saved profile."));
         }
+        let mut blockers = checks.iter().filter(|c| c.level == "blocked").count();
         let mut report = None;
         if checking {
             let selected = target.ok_or(PROFILE)?;
@@ -421,10 +473,10 @@ impl Store {
                     .filter(|f| f.operation.as_deref() == Some("replace"))
                     .count();
                 let n = analysis.blockers.len();
-                let blockers = n + checks.iter().filter(|c| c.level == "blocked").count();
+                blockers += n;
                 for b in analysis.blockers.iter().take(20) {
                     checks.push(Check::new(
-                        if b.path.is_empty() { &b.code } else { &b.path },
+                        if b.path.is_empty() { "Files" } else { &b.path },
                         "blocked",
                         b.message.clone(),
                     ));
@@ -465,7 +517,93 @@ impl Store {
             data,
             tools: self.tools()?,
             checks,
+            blockers,
             report,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    #[test]
+    fn skyrim_only_starts_from_its_own_folder_while_no_check_blocks_it() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path().join("Skyrim Special Edition");
+        fs::create_dir_all(root.join("Data")).unwrap();
+        fs::write(root.join(install::GAME), version::fixture()).unwrap();
+        fs::write(root.join("Data/Skyrim.esm"), "marker").unwrap();
+        let mut store = Store::open(&tmp.path().join("local.db")).unwrap();
+        let target = |revision| {
+            Some(Target {
+                id: "default".into(),
+                revision,
+            })
+        };
+        let refused = |result: Result<PathBuf>| result.unwrap_err().code;
+        assert_eq!(
+            refused(store.game_path(target(1), false, true)),
+            "LAUNCH_BLOCKED"
+        );
+
+        let pick = LaunchAction::Choose {};
+        store.launcher(target(1), pick, Some(&root)).unwrap();
+        let folder = plain_path(root.canonicalize().unwrap().to_str().unwrap());
+        assert_eq!(
+            store.game_path(target(1), false, true).unwrap(),
+            Path::new(&folder).join("SkyrimSE.exe")
+        );
+        assert_eq!(
+            refused(store.game_path(target(1), true, true)),
+            "NO_PROGRAM"
+        );
+        fs::write(root.join(install::SKSE), "loader").unwrap();
+        assert_eq!(
+            store.game_path(target(1), true, true).unwrap(),
+            Path::new(&folder).join("skse64_loader.exe")
+        );
+        assert_eq!(
+            refused(store.game_path(target(9), true, true)),
+            "STALE_PROFILE"
+        );
+        // Nothing would run the checks if either of them were a tool.
+        for name in [install::GAME, install::SKSE] {
+            let add = store.launcher(None, LaunchAction::AddTool {}, Some(&root.join(name)));
+            assert_eq!(add.unwrap_err().code, "GAME_TOOL");
+        }
+
+        // These mods have no file list. Only the last look finds that, since it takes longer.
+        for i in 0..30 {
+            let sql = format!(
+                "INSERT INTO variants(id,mod_id,name,version,category,author)
+                 VALUES('v{i}','m{i}','Mod {i}','1','','');
+                 INSERT INTO profile_mods(profile_id,position,variant_id,enabled)
+                 VALUES('default',{i},'v{i}',1);"
+            );
+            store.0.execute_batch(&sql).unwrap();
+        }
+        assert!(store.game_path(target(1), false, false).is_ok());
+        let failure = store.game_path(target(1), false, true).unwrap_err();
+        assert_eq!(failure.code, "LAUNCH_BLOCKED");
+        assert_eq!(
+            failure.message,
+            "Skyrim was not started. Files: Mod 0 1 has no file list in the library. Import its ZIP or disable it. Run the checks in Launcher to see all 30 blockers."
+        );
+        let state = store.launcher(target(1), LaunchAction::Check {}, None);
+        let state = state.unwrap();
+        let listed = state.checks.iter().filter(|c| c.level == "blocked");
+        assert_eq!((listed.count(), state.blockers), (21, 30));
+
+        fs::write(root.join(install::GAME), "not a program").unwrap();
+        let failure = store.game_path(target(1), false, false).unwrap_err();
+        assert!(failure.message.contains("Runtime"));
+        let demo = LaunchAction::Demo {};
+        store.launcher(target(1), demo, None).unwrap();
+        assert_eq!(
+            refused(store.game_path(target(1), false, false)),
+            "NO_PROGRAM"
+        );
     }
 }

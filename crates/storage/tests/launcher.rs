@@ -234,8 +234,17 @@ fn tool_registration_is_idempotent_never_executes_and_removal_keeps_the_file() {
         .unwrap();
     assert_eq!(state.tools.len(), 1);
     let tool = state.tools.pop().unwrap();
-    assert_eq!(tool.status, "unsupported");
-    assert!(store.tool_path(&tool.id).is_err());
+    let path = store.tool_path(&tool.id);
+    if cfg!(windows) {
+        let path = path.unwrap();
+        assert_eq!(tool.status, "ready");
+        assert_eq!(path.canonicalize().unwrap(), exe.canonicalize().unwrap());
+        assert_eq!(path.to_str().unwrap(), tool.path);
+        assert!(!tool.path.starts_with(r"\\?\"));
+    } else {
+        assert_eq!(tool.status, "unsupported");
+        assert_eq!(path.unwrap_err().code, "TOOL_UNAVAILABLE");
+    }
     assert!(store.tool_path(exe.to_str().unwrap()).is_err());
     let state = store
         .launcher(None, A::RemoveTool { id: tool.id }, None)
@@ -249,10 +258,12 @@ fn no_webview_action_accepts_a_path_or_command_line() {
     for s in [
         r#"{"type":"choose","path":"/tmp"}"#,
         r#"{"type":"runTool","id":"abc","args":["--unsafe"]}"#,
+        r#"{"type":"runGame","skse":true,"path":"/tmp"}"#,
         r#"{"type":"import","group":"../saves"}"#,
     ] {
         assert!(serde_json::from_str::<A>(s).is_err(), "{s}");
     }
+    assert!(serde_json::from_str::<A>(r#"{"type":"runGame","skse":true}"#).is_ok());
 }
 
 #[test]

@@ -1,10 +1,13 @@
 use super::{db, dialog, worker_error};
 use atrium_storage::{
     launcher::{LaunchAction, LaunchState},
-    Failure, Target,
+    Failure, Store, Target,
 };
-use std::{path::Path, process::Command};
-use tauri::AppHandle;
+use std::{
+    path::{Path, PathBuf},
+    process::Command,
+};
+use tauri::{AppHandle, Manager};
 
 fn open_local(path: &Path) -> Result<(), Failure> {
     #[cfg(target_os = "macos")]
@@ -34,6 +37,71 @@ fn open_local(path: &Path) -> Result<(), Failure> {
     Ok(())
 }
 
+/// The program that a request to run something means. `last` is right before it starts, when
+/// Skyrim needs every launch check.
+fn program(
+    store: &mut Store,
+    target: &Option<Target>,
+    action: &LaunchAction,
+    last: bool,
+) -> Result<PathBuf, Failure> {
+    match action {
+        LaunchAction::RunTool { id } => store.tool_path(id),
+        LaunchAction::RunGame { skse } if cfg!(windows) => {
+            store.game_path(target.clone(), *skse, last)
+        }
+        _ => Err(Failure::new("NOT_WINDOWS", "Skyrim only runs on Windows.")),
+    }
+}
+
+/// Asks before a program starts with the permissions of the user.
+async fn confirm(app: &AppHandle, action: &LaunchAction, program: &Path) -> bool {
+    let (title, text) = if matches!(action, LaunchAction::RunGame { .. }) {
+        (
+            "Start Skyrim?",
+            "Atrium does not put your mods into the game folder yet. Skyrim starts with the files that are already there. If you have it from Steam, start Steam first.",
+        )
+    } else {
+        (
+            "Open this application?",
+            "Atrium will start it in its own folder, with your account’s permissions.",
+        )
+    };
+    let dialog = rfd::AsyncMessageDialog::new()
+        .set_title(title)
+        .set_description(format!("{text}\n\n{}", program.display()))
+        .set_buttons(rfd::MessageButtons::OkCancel);
+    let dialog = match app.get_webview_window("main") {
+        Some(window) => dialog.set_parent(&window),
+        None => dialog,
+    };
+    dialog.show().await == rfd::MessageDialogResult::Ok
+}
+
+#[cfg(not(windows))]
+fn start(_: &AppHandle, program: PathBuf) -> Result<(), Failure> {
+    open_local(&program)
+}
+/// Starts a program in its own folder, where most tools look for their files. Windows may ask for
+/// administrator rights first, and only the thread of the window is set up for that.
+#[cfg(windows)]
+fn start(app: &AppHandle, program: PathBuf) -> Result<(), Failure> {
+    let (done, result) = std::sync::mpsc::channel();
+    let asked = app.run_on_main_thread(move || {
+        let _ = done.send(super::shell_open(
+            &program.to_string_lossy(),
+            program.parent(),
+        ));
+    });
+    match asked.ok().and_then(|()| result.recv().ok()) {
+        Some(Ok(())) => Ok(()),
+        _ => Err(Failure::new(
+            "OPEN",
+            "Windows did not start this program. Open it in Explorer to find out why.",
+        )),
+    }
+}
+
 /// No arbitrary filesystem paths or command lines cross the webview boundary.
 #[tauri::command]
 pub async fn launcher(
@@ -61,17 +129,9 @@ pub async fn launcher(
             let dialog = dialog.add_filter("Windows applications", &["exe"]);
             Some(dialog.pick_file().await)
         }
-        LaunchAction::RunTool { id } => {
-            let path = db(&app)?.tool_path(id)?;
-            let answer = rfd::AsyncMessageDialog::new()
-                .set_title("Open this application?")
-                .set_description(format!(
-                    "macOS will open this registered application with your account’s permissions.\n\n{}",
-                    path.display()
-                ))
-                .set_buttons(rfd::MessageButtons::OkCancel)
-                .show().await;
-            if answer != rfd::MessageDialogResult::Ok {
+        LaunchAction::RunTool { .. } | LaunchAction::RunGame { .. } => {
+            let path = program(&mut *db(&app)?, &target, &action, false)?;
+            if !confirm(&app, &action, &path).await {
                 return Ok(None);
             }
             approved = Some(path);
@@ -95,15 +155,15 @@ pub async fn launcher(
                 open_local(&path)?;
                 LaunchAction::Status {}
             }
-            LaunchAction::RunTool { id } => {
-                let current = store.tool_path(&id)?;
+            LaunchAction::RunTool { .. } | LaunchAction::RunGame { .. } => {
+                let current = program(&mut store, &target, &action, true)?;
                 if approved.as_ref() != Some(&current) {
                     return Err(Failure::new(
                         "STALE_TOOL",
-                        "The registered application changed. Try again.",
+                        "This program changed in the meantime. Try again.",
                     ));
                 }
-                open_local(&current)?;
+                start(&app, current)?;
                 LaunchAction::Status {}
             }
             other => other,

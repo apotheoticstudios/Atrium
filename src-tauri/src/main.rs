@@ -339,9 +339,15 @@ fn browse(url: &str) -> std::io::Result<()> {
     });
     Ok(())
 }
-/// Explorer splits an address at its equals signs and then opens Documents.
 #[cfg(windows)]
 fn browse(url: &str) -> std::io::Result<()> {
+    shell_open(url, None)
+}
+/// Has Windows open an address, or start a program in a folder. Explorer splits an address at its
+/// equals signs and then opens Documents. A process that Atrium creates itself cannot ask for
+/// administrator rights, which some tools need.
+#[cfg(windows)]
+fn shell_open(target: &str, folder: Option<&std::path::Path>) -> std::io::Result<()> {
     use std::{ffi::c_void, ptr::null};
     #[link(name = "shell32")]
     extern "system" {
@@ -355,10 +361,20 @@ fn browse(url: &str) -> std::io::Result<()> {
         ) -> *mut c_void;
     }
     const SW_SHOWNORMAL: i32 = 1;
-    let url: Vec<u16> = url.encode_utf16().chain([0]).collect();
-    // SAFETY: the address ends in NUL and outlives the call. Everything else is optional.
-    let code =
-        unsafe { ShellExecuteW(null(), null(), url.as_ptr(), null(), null(), SW_SHOWNORMAL) };
+    let wide = |text: &str| text.encode_utf16().chain([0]).collect::<Vec<u16>>();
+    let target = wide(target);
+    let folder = folder.map(|path| wide(&path.to_string_lossy()));
+    // SAFETY: both texts end in NUL and outlive the call. Everything else is optional.
+    let code = unsafe {
+        ShellExecuteW(
+            null(),
+            null(),
+            target.as_ptr(),
+            null(),
+            folder.as_ref().map_or(null(), |text| text.as_ptr()),
+            SW_SHOWNORMAL,
+        )
+    };
     if code as usize > 32 {
         Ok(())
     } else {

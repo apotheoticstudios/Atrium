@@ -151,7 +151,8 @@ fn rejects_disguised_paths() {
 fn shows_windows_folders_the_way_people_write_them() {
     for (stored, shown) in [
         (r"\\?\C:\Games\Data", r"C:\Games\Data"),
-        (r"\\?\UNC\server\share", r"\\?\UNC\server\share"),
+        (r"\\?\UNC\server\share\Loot.exe", r"\\server\share\Loot.exe"),
+        (r"\\?\Volume{1}\Games", r"\\?\Volume{1}\Games"),
         (r"C:\Games", r"C:\Games"),
         ("/Users/me/Data", "/Users/me/Data"),
     ] {

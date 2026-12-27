@@ -240,6 +240,24 @@ main:has(> .organizer) {
   color: var(--gold);
 }
 
+.mo-run {
+  display: grid;
+  gap: 6px;
+}
+.organizer .mo-run .profile-picker {
+  flex: 1;
+}
+.mo-run .mo-note:empty {
+  display: none;
+}
+.mo-run .mo-note b {
+  color: #ffb275;
+  font-weight: 550;
+}
+.mo-run button[aria-disabled='true'] {
+  cursor: default;
+  opacity: 0.42;
+}
 .mo-deploy {
   padding: 7px 8px 7px 12px;
   border: 1px solid var(--line);
@@ -292,9 +310,9 @@ main:has(> .organizer) {
   top: -4px;
 }
 /* In a short window, shrink the file list so the chosen file's details still show below it. */
-@media (min-width: 1161px) and (max-height: 866px) {
+@media (min-width: 1161px) and (max-height: 949px) {
   .organizer .cx-list {
-    max-height: max(112px, 100vh - 547px);
+    max-height: max(112px, 100vh - 630px);
     overscroll-behavior: auto;
   }
 }

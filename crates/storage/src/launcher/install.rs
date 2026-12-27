@@ -8,6 +8,8 @@ use std::{
 };
 
 const MARKER: &str = "Atrium offline test installation v1\n";
+pub(super) const GAME: &str = "SkyrimSE.exe";
+pub(super) const SKSE: &str = "skse64_loader.exe";
 pub(super) const INVALID: Failure = Failure::new(
     "INVALID_GAME",
     "Choose the Skyrim Special Edition folder containing SkyrimSE.exe and Data/Skyrim.esm. Links and incomplete installations are not supported.",
@@ -57,7 +59,7 @@ fn local(root: &Path) -> bool {
 pub(super) fn inspect(path: &Path, source: &str) -> Installation {
     let root = local(path);
     let data = path.join("Data");
-    let game = path.join("SkyrimSE.exe");
+    let game = path.join(GAME);
     let demo = source == "demo";
     let valid = root
         && real_directory(&data)
@@ -76,7 +78,7 @@ pub(super) fn inspect(path: &Path, source: &str) -> Installation {
     Installation {
         folder: path.to_string_lossy().into_owned(),
         source: source.into(),
-        skse: valid && !demo && regular(&path.join("skse64_loader.exe")),
+        skse: valid && !demo && regular(&path.join(SKSE)),
         runtime,
         valid,
     }

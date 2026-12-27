@@ -45,6 +45,7 @@ const tasks: Record<LaunchAction['type'], { area: Area; text: string }> = {
   export: { area: 'folders', text: 'Exporting to the folder you choose…' },
   addTool: { area: 'tools', text: 'Waiting for you to choose an app…' },
   runTool: { area: 'tools', text: 'Waiting for your confirmation…' },
+  runGame: { area: 'game', text: 'Waiting for your confirmation…' },
   removeTool: { area: 'tools', text: 'Removing the tool from this list…' },
 }
 const sources: Record<Installation['source'], string> = {
@@ -71,17 +72,16 @@ const levels: Record<Check['level'], { label: string; icon: typeof Save }> = {
 const statuses: Record<Tool['status'], string> = {
   ready: 'Ready',
   missing: 'Missing',
-  unsupported: 'Not supported',
+  unsupported: 'Cannot run here',
 }
 const count = (n: number, noun: string) => `${n.toLocaleString()} ${noun}${n === 1 ? '' : 's'}`
 const filesIn = (state: LaunchState | null | undefined, group: Group) =>
   state?.data?.groups.find((g) => g.group === group)
 
-function summary(checks: Check[]) {
-  const blocked = checks.filter((c) => c.level === 'blocked').length
+function summary({ checks, blockers }: LaunchState) {
   const warnings = checks.filter((c) => c.level === 'warning').length
-  if (!blocked && !warnings) return 'No problems found.'
-  return [blocked && count(blocked, 'blocker'), warnings && count(warnings, 'warning')]
+  if (!blockers && !warnings) return 'No problems found.'
+  return [blockers && count(blockers, 'blocker'), warnings && count(warnings, 'warning')]
     .filter(Boolean)
     .join(' · ')
 }
@@ -376,7 +376,7 @@ export function Launcher({ api, selected, dirty, onBusy, goToDeployment }: Launc
             </button>
           </div>
           <p id="ln-hint">{blocked || 'Checks only read files. They never start the game.'}</p>
-          {feedback('checks', checks.length ? summary(checks) : '')}
+          {feedback('checks', checks.length ? summary(state) : '')}
           {checks.length > 0 && (
             <ul>
               {checks.map(({ label, detail, level }, i) => {
@@ -499,9 +499,9 @@ export function Launcher({ api, selected, dirty, onBusy, goToDeployment }: Launc
         </div>
         <p>
           {mac
-            ? 'Add the Mac apps you mod with. You confirm each time before one opens.'
+            ? 'Add the Mac apps you mod with. You confirm each time before one opens. Windows programs only run on Windows.'
             : platform === 'Windows'
-              ? 'Keep a list of the programs you mod with. Atrium can only open tools on a Mac so far.'
+              ? 'Add the programs you mod with, such as LOOT or xEdit. You confirm each time before one starts.'
               : 'Atrium can only add tools on macOS and Windows so far.'}
         </p>
         {feedback('tools')}
@@ -518,15 +518,13 @@ export function Launcher({ api, selected, dirty, onBusy, goToDeployment }: Launc
                 </div>
                 <span className={'ln-chip ' + status}>{statuses[status]}</span>
                 <div className="actions">
-                  {mac && (
-                    <button
-                      aria-label={'Open ' + name}
-                      disabled={!ready || status !== 'ready'}
-                      onClick={() => void run({ type: 'runTool', id }, () => `Opened ${name}.`)}
-                    >
-                      Open
-                    </button>
-                  )}
+                  <button
+                    aria-label={'Open ' + name}
+                    disabled={!ready || status !== 'ready'}
+                    onClick={() => void run({ type: 'runTool', id }, () => `Opened ${name}.`)}
+                  >
+                    Open
+                  </button>
                   <button
                     className="icon remove"
                     aria-label={`Remove ${name} from this list`}
@@ -558,7 +556,10 @@ function Intro({ children }: { children?: ReactNode }) {
     <div className="intro">
       <div>
         <h1>Launcher</h1>
-        <p>Set up Skyrim and check your profile. Atrium cannot start the game yet.</p>
+        <p>
+          Set up Skyrim and check your profile. Then start it, or a tool, from the Run box in Mod
+          Organizer.
+        </p>
       </div>
       {children}
     </div>

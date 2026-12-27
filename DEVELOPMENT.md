@@ -118,7 +118,7 @@ Only disposable folders are supported. Use a local filesystem that supports excl
 
 ## Mod Organizer page
 
-The page arranges existing parts in the layout of MO2: ModTable, ConflictExplorer, LibraryPanel and the shared profile draft. It adds no backend command and no dependency. The Plugins tab only lists files. Load order stays in stage 6.
+The page arranges existing parts in the layout of MO2: ModTable, ConflictExplorer, LibraryPanel and the shared profile draft. It adds no backend command and no dependency. The Run box above the tabs sends the same `launcher` command as the Launcher page. The Plugins tab only lists files. Load order stays in stage 6.
 
 ### Reference notes
 
@@ -132,13 +132,13 @@ Each change to the draft requests the whole file list. One request runs at a tim
 
 The desktop rejects a library call while another one runs. `ui/queue.ts` now sends calls in order, apart from those that open a dialog or cancel an import. **Compare folder** opens a dialog, so queuing it could hold up Save. The checks on this page wait until a comparison has finished reading files.
 
-Launching, saves, LOOT, separators and conflicts inside BSA archives are left out until the backend supports them. Deploy takes the place of Run.
+Saves, LOOT, separators and conflicts inside BSA archives are left out until the backend supports them.
 
 ## Phase 5 on macOS
 
 SQLite migration 5 stores one selected Skyrim SE folder and a local tools list. The launcher reads Steam's folder from the Windows registry, Steam library paths and the install directory for app 489830. A manual selection must contain SkyrimSE.exe and Data/Skyrim.esm. The version reader follows bounded PE32+ resource offsets to the fixed file version without loading code. Skyrim SE 1.5.97 has the placeholder 1.0.0.0 there, so the reader then takes the product version text. A missing or unreadable runtime blocks the check. SKSE presence alone says nothing about compatibility.
 
-A demo has a marker and an empty Data folder. Selecting a demo, binding its Data folder for deployment and applying a preview are three separate actions. The native picker supplies new paths. The interface sends profile revisions, group names and tool IDs. The Mac asks for confirmation before opening a registered application and resolves the ID again afterwards. The app never starts the game during a check.
+A demo has a marker and an empty Data folder. Selecting a demo, binding its Data folder for deployment and applying a preview are three separate actions. The native picker supplies new paths. The interface sends profile revisions, group names and tool IDs. Checks never start the game.
 
 Claude 1 wrote the profile file storage and its unit tests. Claude 2 built the launcher, focus handling and component tests. Codex integrated the screen and storage with the desktop commands, game detection, version reader, tool registry, database migration and deployment engine. Additional tests exercise those parts together with real ZIPs, SQLite and temporary data.
 
@@ -146,14 +146,33 @@ Claude 1 wrote the profile file storage and its unit tests. Claude 2 built the l
 
 Each group lives under `profiles/<id>` in the library. Matching files are staged on the library volume and linked from that temporary copy into the new profile path. The source and other profiles keep independent copies. A stopped import can leave a subset of complete files. Reimporting the same folder skips matching bytes. Saves, INI files and plugin lists get one full flush per transfer. Export stages a fresh child folder and publishes it with an exclusive rename on macOS and Windows. Do not move or edit the participating folders during transfer. The library needs hard link support. A link, special file or unsafe name blocks only its own group, and the launcher shows the reason there. Import limits are 50,000 entries scanned, 32 GiB per group and 16 MiB per INI or plugin list.
 
+### Starting programs
+
+`Store::tool_path` and `Store::game_path` turn a request from the page into a path, and only the desktop starts it. A tool is looked up by its ID. The game is always `SkyrimSE.exe` or `skse64_loader.exe` in the selected folder. Neither can be added as a tool, because tools start without the launch checks. Windows resolves paths to a form like `\\?\C:\Games`, which many programs cannot handle. They get the usual spelling, provided that it leads back to the same file.
+
+The desktop makes the quick checks, asks for confirmation and resolves the program again. For the game it now also compares every file of the saved profile. It starts nothing if the program is no longer the one that was confirmed. Any check with the level `blocked` stops the game. `LaunchState.blockers` has the real number of problems, since the list ends after 20 files.
+
+On Windows, `ShellExecuteW` starts the program in its own folder. Windows then asks for administrator rights where a tool needs them and warns about downloaded files. The call runs on the thread of the window, which is set up for COM. On a Mac, `open` starts Mac apps.
+
 ### References
 
 - [Vortex profile management](https://github.com/Nexus-Mods/Vortex/blob/50655f6e3d8233a090ede6ba645646baf055f96d/src/renderer/src/extensions/profile_management/index.ts), GPL v3, registers files for synchronisation to and from profiles. Atrium currently makes those transfers explicit so a switch cannot replace live settings.
 - [MO2 Skyrim SE support](https://github.com/ModOrganizer2/modorganizer-game_bethesda/blob/a6a23403134afe08645aa97d6d376aab9d2ba861/src/games/skyrimse/gameskyrimse.cpp) and [local saves](https://github.com/ModOrganizer2/modorganizer-game_bethesda/blob/a6a23403134afe08645aa97d6d376aab9d2ba861/src/gamebryo/gamebryolocalsavegames.cpp) informed the Steam ID, plugin list names and separation of save storage from live redirection. Upstream licence unconfirmed for this plugin. No upstream code was copied.
 - [MO2 game version](https://github.com/ModOrganizer2/modorganizer-game_bethesda/blob/a6a23403134afe08645aa97d6d376aab9d2ba861/src/gamebryo/gamegamebryo.cpp#L139-L149), upstream licence unconfirmed, and [SKSE64](https://github.com/ianpatt/skse64/blob/e641c64c52385cf32b8474eabcc3d42d51125d18/skse64_loader_common/IdentifyEXE.cpp), under its own licence. Both read the ProductVersion text as well as the numbers, because some game builds have only a placeholder in the numbers. They ask Windows for it. Atrium reads the file itself, so the same check works on a Mac. No upstream code was copied.
+- MO2 at commit [4ba22f0](https://github.com/ModOrganizer2/modorganizer/blob/4ba22f0d8b6f9e08e44008b8395cd774551b4ebe/src/spawn.cpp), GPL v3 or later: `spawn.cpp`, `processrunner.cpp` and `executableslist.cpp`. MO2 creates the process itself in a chosen folder and handles missing administrator rights as a separate case. It sets `SteamAPPId` and offers to start Steam if the game folder has Steam's library. Atrium leaves administrator rights to Windows. It neither sets that variable nor starts Steam, so its confirmation asks for Steam to be started first.
+- Vortex at commit [50655f6](https://github.com/Nexus-Mods/Vortex/blob/50655f6e3d8233a090ede6ba645646baf055f96d/src/renderer/src/util/StarterInfo.ts), GPL v3: `StarterInfo.ts` starts a tool in its chosen folder, or in the folder of its program. Atrium always uses the folder of the program and has no launch arguments yet. No upstream code was copied from either.
 
 ### Verification boundary
 
 The packaged Mac test app ran launch checks on a private demo, selected it for deployment and previewed the default profile. The automated tests also deploy and purge conflicting ZIPs there, switch between independent save folders and restore an original from an upgraded Phase 4 catalogue. The recovery test stops a deployment at each of its changes to the disk or journal, then each rollback in the same way. On a Mac that makes 49 points and 644 combinations. Windows needs fewer flushes and has fewer of both.
+
+Starting programs has not been tried on Windows. A Mac only type-checked that code with the Windows switches turned on. Try the following on a Windows PC, with no real mods at stake.
+
+1. Run SKSE and Skyrim with Steam open, then once with Steam closed. The confirmation must be in front of the window, and **Cancel** must start nothing.
+2. Change the mod list without saving, or rename `Data/Skyrim.esm`. Skyrim and SKSE must be blocked with a reason. Tools must still start.
+3. Add LOOT or xEdit from a folder with spaces and accents in its name. It must find its own files.
+4. Run a tool that needs administrator rights. Accept once and decline once. Declining must show an error and leave Atrium usable.
+5. Run a tool that was just downloaded, and one on a network drive.
+6. Close Atrium while Skyrim runs. The game must keep running.
 
 The full Phase 5 exit test remains open. On Windows, validate actual installations and editions, launch Skyrim and SKSE, safely route saves, settings, plugin lists and output, and switch two profiles without cross-writing. Keep game deployment disabled until the Windows checks pass.

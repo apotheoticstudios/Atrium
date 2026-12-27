@@ -182,7 +182,7 @@ small {
 .app {
   height: 100vh;
   display: grid;
-  grid-template-columns: clamp(198px, 18vw, 246px) minmax(0, 1fr);
+  grid-template: 100% / clamp(198px, 18vw, 246px) minmax(0, 1fr);
   background: #141619;
 }
 aside {
@@ -249,6 +249,8 @@ nav {
   gap: 5px;
   border-top: 1px solid var(--line);
   flex: 1;
+  /* Lets the buttons shrink a little, so the smallest window does not cut off the save bar. */
+  min-height: 0;
 }
 nav button {
   border: 0;

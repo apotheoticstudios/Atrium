@@ -17,6 +17,7 @@ const empty: LaunchState = {
   },
   tools: [],
   checks: [],
+  blockers: 0,
   report: null,
 }
 const demo: LaunchState = {
@@ -195,16 +196,18 @@ test('only checks a saved profile with a game, and labels every result', async (
     checks: [
       { label: 'Game folder', detail: 'Readable', level: 'ok' },
       { label: 'SKSE', detail: 'Version not verified', level: 'warning' },
-      { label: 'Deployment', detail: 'Nothing deployed', level: 'blocked' },
+      { label: 'More issues', detail: '1,980 further issues', level: 'blocked' },
     ],
+    blockers: 2000,
     report: 'line one\nline two',
   }))
   await press('Run checks')
-  expect(status('checks')).toBe('1 blocker · 1 warning')
+  // The list stops at 20 problems with files, but the count does not.
+  expect(status('checks')).toBe('2,000 blockers · 1 warning')
   expect([...section('checks').querySelectorAll('li')].map((li) => li.textContent)).toEqual([
     ' OKGame folderReadable',
     ' WarningSKSEVersion not verified',
-    ' BlockedDeploymentNothing deployed',
+    ' BlockedMore issues1,980 further issues',
   ])
   expect(section('checks').querySelector('pre')!.textContent).toBe('line one\nline two')
 })
@@ -289,7 +292,7 @@ test('an action that outlives its profile revision is read again, not shown', as
   expect(onBusy.mock.calls).toEqual([[true], [false]])
 })
 
-test('opens only ready Mac apps and removing a tool only updates the list', async () => {
+test('opens only tools that run here and removing one only updates the list', async () => {
   const tool = {
     id: 't',
     name: 'Editor',
@@ -313,10 +316,20 @@ test('opens only ready Mac apps and removing a tool only updates the list', asyn
   expect(status('tools')).toContain('did not delete the app')
   expect(document.activeElement?.id).toBe('ln-tools')
 
-  now = { ...empty, platform: 'Windows', tools: [tool] }
+  const exe = { ...tool, id: 'v', name: 'LOOT', status: 'unsupported' as const }
+  now = { ...empty, tools: [exe] }
+  await render({ selected: { ...first, revision: 9 } })
+  expect(button('Open LOOT')!.disabled).toBe(true)
+  expect(section('tools').textContent).toContain('Windows programs only run on Windows.')
+
+  now = { ...empty, platform: 'Windows', tools: [{ ...exe, status: 'ready' }] }
   await render({ selected: { ...first, revision: 2 } })
   expect(button('Add tool')!.disabled).toBe(false)
-  expect(button('Open Editor')).toBeUndefined()
+  await press('Open LOOT')
+  expect(respond.mock.lastCall).toEqual([
+    { id: 'a', revision: 2 },
+    { type: 'runTool', id: 'v' },
+  ])
   expect(button('Show Saves in Explorer')).toBeDefined()
   now = { ...now, platform: 'Linux' }
   await render({ selected: { ...first, revision: 3 } })

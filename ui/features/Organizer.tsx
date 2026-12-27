@@ -6,6 +6,7 @@ import { ConflictExplorer } from './ConflictExplorer'
 import { failure } from './ConflictPanel'
 import { ModTable } from './ModTable'
 import { ProfilePicker } from './ProfilePicker'
+import { RunBox, type RunBoxProps } from './RunBox'
 import { conflictCounts, relatedMods, withChoice } from './policy'
 import './priority.css'
 import './Organizer.css'
@@ -43,6 +44,7 @@ type Props = {
   draft: Draft | null
   variants: Variant[]
   api: PreviewApi
+  launcher?: RunBoxProps
   deployment?: { status: string; open: () => void }
   downloads: ReactNode
   tab: Tab
@@ -60,6 +62,7 @@ export function Organizer({
   draft,
   variants,
   api,
+  launcher,
   deployment,
   downloads,
   tab,
@@ -178,11 +181,12 @@ export function Organizer({
         />
       </section>
       <section className="mo-pane mo-files" aria-label="Files and downloads">
+        {launcher && <RunBox {...launcher} target={profile} dirty={!!draft} />}
         {deployment && (
           <div className="mo-bar mo-deploy">
             <span className="label">Deployment</span>
             <b>{deployment.status}</b>
-            <button className="primary right" onClick={deployment.open}>
+            <button className="right" onClick={deployment.open}>
               <FolderSync /> Deploy…
             </button>
           </div>

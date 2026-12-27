@@ -28,13 +28,17 @@ export type LaunchState = {
   platform: string
   data: ProfileData | null
   tools: Tool[]
+  /** Lists no more than 20 of the problems with files. */
   checks: Check[]
+  /** How many problems block the launch, listed or not. */
+  blockers: number
   report: string | null
 }
 export type LaunchAction =
   | { type: 'status' | 'choose' | 'detect' | 'demo' | 'bindDemo' | 'forget' | 'check' | 'addTool' }
   | { type: 'show' | 'import' | 'export'; group: Group }
   | { type: 'runTool' | 'removeTool'; id: string }
+  | { type: 'runGame'; skse: boolean }
 export type LauncherApi = (
   target: Target | null,
   action: LaunchAction,

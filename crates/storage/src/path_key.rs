@@ -34,9 +34,12 @@ pub(crate) fn check_path(raw: &str, directory: bool) -> Option<(String, String)>
     Some((path.to_string(), keys.join("/")))
 }
 
-/// The usual spelling of a folder that Windows resolved to a form like `\\?\C:\Games`. Only for
-/// showing, since the long form is what gets stored and compared.
+/// The usual spelling of a path that Windows resolved to a form like `\\?\C:\Games`. Only for
+/// showing it and for starting a program, since the long form is what gets stored and compared.
 pub(crate) fn plain_path(path: &str) -> String {
+    if let Some(share) = path.strip_prefix(r"\\?\UNC\") {
+        return format!(r"\\{share}");
+    }
     match path.strip_prefix(r"\\?\") {
         Some(plain) if plain.get(1..3) == Some(r":\") => plain.to_owned(),
         _ => path.to_owned(),

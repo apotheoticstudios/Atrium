@@ -1,6 +1,6 @@
 # Atrium
 
-Atrium 0.5.0 is an offline desktop mod library for Skyrim Special Edition. Import ZIPs, organise profiles, resolve conflicts and try deployment without installing Skyrim. **Launcher** checks a saved profile against a demo folder or reads a copy of an installation. **Deployment** works with disposable folders only. Game launch, installer choices and Nexus downloads are still in development.
+Atrium 0.5.0 is an offline desktop mod library for Skyrim Special Edition. Import ZIPs, organise profiles, resolve conflicts and try deployment without installing Skyrim. **Launcher** checks a saved profile against a demo folder or reads a copy of an installation. **Deployment** works with disposable folders only. On Windows, the **Run** box starts Skyrim, SKSE and your tools. Nobody has tried that on a Windows PC yet, and your mods do not reach the real game folder. Installer choices and Nexus downloads are still in development.
 
 On macOS, double-click `Start-Atrium.command` after building. It opens the debug app if available, then falls back to the release app. The separate developer launcher `Start-Atrium-Team.command` runs two Claude Code sessions with editing and shell access. It uses your subscriptions and refuses a second run of the same assignment.
 
@@ -27,7 +27,7 @@ For example, let Oak supply `Data/textures/stone.dds` and Snow supply `Textures/
 
 1. Save your profile. Choose **Launcher → Use demo → Run checks**. Atrium creates an empty Data folder under its own app data directory. Review the file counts, warnings and any blockers in the report. The checks leave game files alone.
 2. Choose **Use demo for deployment → Open Deployment**. This selects the test folder. Preview and confirm changes separately. Purge any existing deployment before switching targets.
-3. For a read-only check of a Windows installation, choose **Change folder** or **Choose folder** and select the folder containing `SkyrimSE.exe` and `Data/Skyrim.esm`. **Detect in Steam** checks the folder that Steam registered on Windows, common Steam folders and libraries listed by Steam. Atrium reads the executable version and checks for `skse64_loader.exe`. It cannot verify SKSE compatibility or start Skyrim yet. **Forget** clears the game path and leaves the test deployment and its files intact.
+3. For a read-only check of a Windows installation, choose **Change folder** or **Choose folder** and select the folder containing `SkyrimSE.exe` and `Data/Skyrim.esm`. **Detect in Steam** checks the folder that Steam registered on Windows, common Steam folders and libraries listed by Steam. Atrium reads the executable version and checks for `skse64_loader.exe`. It cannot verify SKSE compatibility yet. **Forget** clears the game path and leaves the test deployment and its files intact.
 
 ### Keep separate files for each profile
 
@@ -37,7 +37,7 @@ Atrium skips identical files. A name clash with different contents stops the imp
 
 If an import stops, choose the same folder to retry. Keep your source files. Atrium flushes each save, INI and plugin list to disk. It lets the operating system finish writing generated tool output in the background, so a power loss can affect recent copies.
 
-**Tools → Add tool** registers a local application. On macOS you can open a registered Mac app after confirming its path. Windows executables can be listed only. Removing a shortcut leaves the original app in place.
+**Tools → Add tool** registers a local application. **Open** starts it in its own folder after you confirm its path. Windows programs only run on Windows and Mac apps only on a Mac. Skyrim and SKSE are not tools, because they need the launch checks. Removing a shortcut leaves the original app in place.
 
 ## Deploy to a test folder
 
@@ -50,7 +50,7 @@ Use a disposable local folder. Keep other apps from modifying it while Atrium wo
 5. The window stays open until a running deployment has finished. If one stops partway anyway, such as in a power cut, reopen Atrium and review **Recovery**. Confirm recovery to undo the interrupted changes. If some files hold unexpected contents, the list then shows only those. In that case, save a copy of your edits elsewhere before restoring the expected files and retrying. Keep your database, library and target folder together until recovery finishes.
 6. If the test folder was moved or replaced, put it back and choose **Reload status**. If it is gone for good, choose **Stop using this folder**. Atrium forgets that deployment and any unfinished recovery, changes no files and keeps the backups. It cannot restore originals in that folder afterwards.
 
-Leave enough free space for backups and staged copies. The library keeps verified backups of your original files after purge. The app does not launch Skyrim or run files from mods.
+Leave enough free space for backups and staged copies. The library keeps verified backups of your original files after purge. The app does not run files from mods.
 
 ## Mod Organizer
 
@@ -61,7 +61,14 @@ Leave enough free space for backups and staged copies. The library keeps verifie
 3. **Plugins** and **Archives** list the plugin and BSA files that win, and the mod each one comes from. **Data** lists every file. Pick one to choose a different winner. **Downloads** is your library. Drop ZIPs anywhere on the page to import them.
 4. Drag the handle at the bottom corner of the mod list to resize the two sides. They stack in a narrow window.
 
-This page does not set plugin load order, look inside BSA archives, sort with LOOT, manage saves or launch the game yet.
+This page does not set plugin load order, look inside BSA archives, sort with LOOT or manage saves yet.
+
+### Run Skyrim and tools
+
+1. In **Launcher**, choose your Skyrim folder and add your tools.
+2. In **Mod Organizer**, choose SKSE, Skyrim or a tool in the box above the tabs. Choose **Run** and confirm. If your copy of Skyrim is from Steam, start Steam first.
+
+Skyrim starts with the files that are already in its folder. Atrium does not put your mods there yet. Skyrim and SKSE only start on Windows, and only while no launch check fails. Save your changes first, because the checks use the saved profile. The last check compares every file, which can take minutes with a big mod list. Tools start without these checks.
 
 ## Formats and storage
 

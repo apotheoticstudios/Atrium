@@ -549,6 +549,13 @@ export function App({
                 draft={dirty ? draft : null}
                 variants={data.variants}
                 api={preview}
+                launcher={
+                  launcher && {
+                    api: launchAction,
+                    onBusy: deploymentBusy,
+                    setUp: () => setPage('launcher'),
+                  }
+                }
                 deployment={
                   deployment && {
                     status: deployedStatus(profile),
