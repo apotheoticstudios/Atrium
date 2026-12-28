@@ -24,9 +24,10 @@ use crate::{
     events::{self, now, Event, Events, FileChange},
     history::{Difference, Moment},
     launcher::steam_roots,
+    library,
     logs::{self, Level, Source},
     path_key::fold,
-    preview::Winners,
+    preview::{self, Winners},
     priority, read_rows, Failure, Result, Store, Target,
 };
 use atrium_run::{End, Outcome, Process};
@@ -237,7 +238,23 @@ impl Store {
     fn look(&self, folders: &[Folder]) -> Result<Vec<FileChange>> {
         let owned = self.owned()?;
         let look = |folder| watch::look(&self.2, folder, &owned);
-        Ok(folders.iter().flat_map(look).collect())
+        let changes: Vec<_> = folders.iter().flat_map(look).collect();
+        // Writing to a deployed file changes the library too.
+        let ours = changes.iter().filter_map(|c| owned.get(&fold(&c.path)));
+        let ours = ours.map(|(digest, _)| digest.clone());
+        let blobs = self.1.join("blobs");
+        let damaged =
+            |digest: &String| preview::digest(&blobs.join(digest)).as_ref() != Some(digest);
+        let damaged: Vec<_> = ours.filter(damaged).collect();
+        if !damaged.is_empty() {
+            let guard = library::lock(&self.1);
+            let healed = guard.and_then(|_guard| self.heal(&damaged, &mut |_| true));
+            // The next deployment or launch tries again.
+            if let Err(failure) = healed {
+                logs::error(format!("Repair: {}", failure.message));
+            }
+        }
+        Ok(changes)
     }
 
     /// Finds what changed while nothing ran that Atrium started, such as an update by Steam or a

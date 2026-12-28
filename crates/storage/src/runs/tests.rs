@@ -254,6 +254,8 @@ fn changes_from_outside_are_told_from_those_of_atrium() {
         ]
     );
     assert_eq!(outside(&lab), None);
+    // The first one was a link into the library, which is whole again.
+    assert_eq!(damaged(&lab.world.store), ["d3d11.dll", "Data/a.txt"]);
 
     // A drive that is not there keeps what was known.
     let game = lab.world.dir.path().join("Local/Skyrim Special Edition");
@@ -262,6 +264,13 @@ fn changes_from_outside_are_told_from_those_of_atrium() {
     assert_eq!(outside(&lab), None);
     fs::rename(&away, &game).unwrap();
     assert_eq!(outside(&lab), None);
+}
+
+/// The deployed files that are not as Atrium left them. Fails if the library has any damage.
+fn damaged(store: &Store) -> Vec<String> {
+    let found = store.verify(|_| true).unwrap().damaged;
+    assert!(found.iter().all(|d| d.place == "game"), "{found:?}");
+    found.into_iter().map(|damage| damage.name).collect()
 }
 
 #[test]

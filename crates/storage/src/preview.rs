@@ -29,6 +29,23 @@ pub struct Analysis {
     pub order: Vec<String>,
 }
 
+impl Analysis {
+    /// Contents of blocked files, which the library may have lost.
+    pub(crate) fn suspects(&self) -> Vec<String> {
+        let blocked = |file: &&PreviewFile| file.operation.as_deref() == Some("blocked");
+        let files = self.files.iter().filter(blocked);
+        let winner = |file: &PreviewFile| {
+            let mut all = file.providers.iter();
+            all.find(|p| p.variant_id == file.winner_id)
+                .map(|p| p.digest.clone())
+        };
+        files
+            .filter_map(winner)
+            .filter(|digest| is_digest(digest))
+            .collect()
+    }
+}
+
 /// `reason` is single, priority or override. `operation` is add, replace,
 /// unchanged or blocked, and None when there was no target to compare.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

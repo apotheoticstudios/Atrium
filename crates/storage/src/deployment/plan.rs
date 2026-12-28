@@ -81,7 +81,7 @@ pub(super) struct Prepared {
     pub location: Location,
     pub files: BTreeMap<String, Owned>,
     repairable: HashSet<String>,
-    /// Contents of blocked files, which the library may have lost.
+    /// What the library may have lost, because it cannot be read or a deployed file changed.
     pub suspects: Vec<String>,
 }
 
@@ -268,6 +268,7 @@ pub(super) fn prepare(
             winners = winners.in_game();
         }
         let analysis = winners.compare(library, Some(&location.path), progress)?;
+        suspects = analysis.suspects();
         plan.blockers
             .extend(analysis.blockers.into_iter().map(Issue::from));
         let mut names = db.prepare("SELECT id,name,version FROM variants")?;
@@ -284,13 +285,7 @@ pub(super) fn prepare(
         for (file, done) in analysis.files.into_iter().zip(0..) {
             unpack::report(progress, BACKUPS, done, total)?;
             let old = previous.remove(&file.key);
-            let winner = file
-                .providers
-                .iter()
-                .find(|p| p.variant_id == file.winner_id)
-                .ok_or(INVALID)?;
             if file.operation.as_deref() == Some("blocked") {
-                suspects.push(winner.digest.clone());
                 continue;
             }
             let path = align(&file.path, &file.key, &mut dirs);
@@ -312,6 +307,11 @@ pub(super) fn prepare(
                 });
                 continue;
             }
+            let winner = file
+                .providers
+                .iter()
+                .find(|p| p.variant_id == file.winner_id)
+                .ok_or(INVALID)?;
             if released.contains(&file.key) {
                 plan.blockers.push(Issue {
                     code:"RELEASED".into(),
@@ -409,6 +409,8 @@ pub(super) fn prepare(
         });
     }
     plan.changes.sort_by(|a, b| a.path.cmp(&b.path));
+    let changed = plan.blockers.iter().filter(|b| b.code == "EXTERNAL_CHANGE");
+    suspects.extend(changed.filter_map(|b| b.expected.clone()));
     location.verify()?;
     Ok(Prepared {
         plan,

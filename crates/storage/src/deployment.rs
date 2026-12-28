@@ -13,6 +13,7 @@ use crate::{
     unpack::Report,
     Failure, Progress, Result, Store, Target,
 };
+pub(crate) use location::on_one_drive;
 use location::Location;
 #[cfg(windows)]
 pub(crate) use location::{change_time, file_number, path_id};

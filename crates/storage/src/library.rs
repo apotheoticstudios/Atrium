@@ -433,6 +433,10 @@ impl Published {
         }
         // Another version may use a damaged object, so a rollback must not take back its repair.
         let damaged = dest.symlink_metadata().is_ok();
+        if damaged {
+            // Windows does not replace a read-only file, which a deployed one can be.
+            retry(|| fs::remove_file(&dest))?;
+        }
         retry(|| fs::rename(src, &dest))?;
         if !damaged {
             self.0.push(dest);
@@ -792,12 +796,17 @@ impl Store {
 
     /// Unpacks the given files again if they are missing or damaged, and an archive has them. A tool
     /// that writes to a deployed file also changes the library, because both are one file. The file
-    /// in the game keeps what the tool wrote. For callers that hold the library lock.
-    pub(super) fn heal(&self, digests: &[String], progress: &mut unpack::Report<'_>) -> Result<()> {
+    /// in the game keeps what the tool wrote. For callers that hold the library lock. Returns
+    /// whether anything was repaired.
+    pub(super) fn heal(
+        &self,
+        digests: &[String],
+        progress: &mut unpack::Report<'_>,
+    ) -> Result<bool> {
         let mut find = self.0.prepare(
             "SELECT a.digest FROM variant_files f JOIN archives a USING(variant_id) WHERE f.digest=?1",
         )?;
-        let mut tried = HashSet::new();
+        let (mut tried, mut healed) = (HashSet::new(), false);
         for digest in digests {
             let blob = object(&self.1, digest, false)?;
             let archives = find.query_map([digest], |r| r.get(0))?;
@@ -812,18 +821,18 @@ impl Store {
                     continue;
                 }
                 let stage = stage(&self.1)?;
-                let healed = unpack::open(&path, progress).and_then(|(files, mut contents)| {
+                let result = unpack::open(&path, progress).and_then(|(files, mut contents)| {
                     self.repair(&archive, &mut contents, files.len(), stage.path(), progress)
                 });
-                match healed {
+                match result {
                     Err(failure) if failure.code == "CANCELLED" => return Err(failure),
                     // The caller still finds the damage, and says what to do.
                     Err(failure) => logs::error(format!("Repair: {}", failure.message)),
-                    Ok(_) => (),
+                    Ok(repaired) => healed |= repaired,
                 }
             }
         }
-        Ok(())
+        Ok(healed)
     }
 
     /// Remembers where the ZIP of a version came from, unless that is known already.

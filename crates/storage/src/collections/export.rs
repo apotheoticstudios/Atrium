@@ -126,7 +126,10 @@ impl Store {
                 let folder = format!("Bundled {} - {}", at + 1, known.name);
                 let folder = folder.replace(['<', '>', ':', '"', '/', '\\', '|', '?', '*'], "_");
                 let folder = folder.trim_end_matches(['.', ' ']);
-                for file in self.list_files(id)? {
+                let list = self.list_files(id)?;
+                let digests: Vec<_> = list.iter().map(|file| file.digest.clone()).collect();
+                self.heal(&digests, progress)?;
+                for file in list {
                     let blob = library::object(&self.1, &file.digest, false)?;
                     let path = outside(&file.path, entry.beside_game());
                     files.push((format!("bundled/{folder}/{path}"), blob));
@@ -353,6 +356,8 @@ impl Store {
         files: HashMap<String, (String, LibraryFile)>,
         progress: &mut unpack::Report<'_>,
     ) -> Result<Entry> {
+        let digests: Vec<_> = files.values().map(|(_, f)| f.digest.clone()).collect();
+        self.heal(&digests, progress)?;
         for (path, file) in files.into_values() {
             let blob = library::object(&self.1, &file.digest, false)?;
             entry.hashes.push(Hashed {

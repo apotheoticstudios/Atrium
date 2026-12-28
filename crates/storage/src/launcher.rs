@@ -444,7 +444,7 @@ impl Store {
             let id = selected.id.clone();
             if let Some(g) = game.as_ref().filter(|g| g.valid) {
                 let folder = Path::new(&g.folder).join("Data");
-                let scan = self.inspect(
+                let scan = self.inspect_locked(
                     Inspect {
                         target: selected,
                         draft: None,

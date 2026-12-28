@@ -170,3 +170,46 @@ fn no_mod_replaces_the_game_and_nothing_else_stands_in_for_it() {
     assert_eq!(recent[0].kind, "forget");
     world.store.execute(Action::Load).unwrap();
 }
+
+#[test]
+fn a_tool_that_changes_a_linked_file_keeps_nothing_from_starting() {
+    let mut world = World::new();
+    world.choose_game(&[("Data/Skyrim.esm", &plugin(1, &[]))]);
+    world.add("Oak", &[("Oak.esp", &plugin(0, &[])), ("a.dds", b"oak")]);
+    world.store.choose_game().unwrap();
+    deploy(&mut world, false).unwrap();
+    let blocked = |world: &mut World| {
+        let target = Some(world.target());
+        let action = crate::launcher::LaunchAction::Check {};
+        let state = world.store.launcher(target, action, None).unwrap();
+        let checks = state.checks.into_iter().filter(|c| c.level == "blocked");
+        checks.map(|c| (c.label, c.detail)).collect::<Vec<_>>()
+    };
+    let before = blocked(&mut world);
+
+    // Windows does not replace a read-only file.
+    let file = root(&world).join("Data/a.dds");
+    fs::write(&file, "edited").unwrap();
+    let mut permissions = file.metadata().unwrap().permissions();
+    permissions.set_readonly(true);
+    fs::set_permissions(&file, permissions).unwrap();
+    let damage = |world: &World| {
+        let found = world.store.verify(|_| true).unwrap().damaged;
+        found.into_iter().map(|d| d.place).collect::<Vec<_>>()
+    };
+    assert_eq!(damage(&world), ["blobs", "game"]);
+    assert_eq!(blocked(&mut world), before);
+    assert_eq!(damage(&world), ["game"]);
+    assert_eq!(fs::read(&file).unwrap(), b"edited");
+
+    // Keeping the edit leaves nothing damaged behind either.
+    let plan = world.store.preview_deployment(None, |_| true).unwrap();
+    world
+        .store
+        .resolve_deployment(&plan.id, None, Resolution::Keep, |_| true)
+        .unwrap();
+    deploy(&mut world, true).unwrap();
+    assert_eq!(fs::read(&file).unwrap(), b"edited");
+    assert!(!root(&world).join("Data/Oak.esp").exists());
+    assert_eq!(damage(&world), [""; 0]);
+}

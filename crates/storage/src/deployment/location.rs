@@ -72,12 +72,10 @@ impl Location {
     }
     /// Files can only be linked within one drive.
     pub fn check_drive(&self, library: &Path) -> Result<()> {
-        let [here, there] = [path_id(&self.path)?, path_id(library)?];
-        // The number of the drive comes first.
-        if here.split(':').next() != there.split(':').next() {
-            return Err(OTHER_DRIVE);
+        match on_one_drive(&self.path, library)? {
+            true => Ok(()),
+            false => Err(OTHER_DRIVE),
         }
-        Ok(())
     }
     pub fn load(db: &Connection) -> Result<Self> {
         let location = db
@@ -110,6 +108,12 @@ impl Location {
         }
         Ok(())
     }
+}
+
+pub(crate) fn on_one_drive(a: &Path, b: &Path) -> Result<bool> {
+    let [a, b] = [path_id(a)?, path_id(b)?];
+    // The number of the drive comes first.
+    Ok(a.split(':').next() == b.split(':').next())
 }
 
 /// Windows lets nobody write to a program while it runs. Virus scanners only block it for a moment.

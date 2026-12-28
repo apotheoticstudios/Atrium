@@ -4,7 +4,7 @@
 //! If that folder is gone, most likely because its drive is, Atrium does not open the catalogue
 //! instead of starting with an empty library.
 use crate::{
-    deployment::free,
+    deployment::{free, on_one_drive},
     journal::retry,
     library::{self, Progress},
     preview::real_directory,
@@ -159,7 +159,8 @@ impl Store {
         }
         let (folders, files) = walk(&self.1)?;
         let total: u64 = files.iter().map(|(_, bytes)| bytes).sum();
-        if free(&to).is_some_and(|free| free < total) {
+        let one_drive = on_one_drive(&self.1, &to)?;
+        if !one_drive && free(&to).is_some_and(|free| free < total) {
             return Err(Failure::new(
                 "NO_SPACE",
                 "This drive does not have enough space for the library.",
@@ -175,8 +176,14 @@ impl Store {
         }
         let mut buffer = vec![0; 1 << 20];
         let mut done = 0;
-        for (path, _) in &files {
+        for (path, bytes) in &files {
             let (from, to) = (self.1.join(path), stage.path().join(path));
+            // This way a deployed file stays a link into the library.
+            if one_drive && fs::hard_link(&from, &to).is_ok() {
+                done += 2 * bytes;
+                report(progress, "Moving the library", done, 2 * total)?;
+                continue;
+            }
             let mut input = File::open(from)?;
             let mut out = File::options()
                 .read(true)
@@ -268,8 +275,21 @@ mod tests {
             .unwrap_err();
         assert_eq!(inside.code, "INVALID_PLACE");
 
+        let data = dir.join("Data");
+        fs::create_dir(&data).unwrap();
+        world.store.choose_target(&data).unwrap();
+        let target = Some(world.target());
+        let plan = world.store.preview_deployment(target, |_| true).unwrap();
+        world.store.apply_deployment(&plan.id, |_| true).unwrap();
+
         world.store.move_library(&first, |_| true).unwrap();
         assert!(!old.exists());
+        // The deployed files are still links.
+        let blob = first
+            .join(NAME)
+            .join("blobs")
+            .join(hex(Sha256::new_with_prefix("one")));
+        assert!(crate::preview::is_linked(&data.join("a.dds"), &blob));
         assert_eq!(world.store.1, first.join(NAME));
         assert_eq!(world.store.verify(|_| true).unwrap().damaged, []);
         world.store.look_after().unwrap();
