@@ -226,7 +226,12 @@ test('mods and profiles of Mod Organizer 2 come into the library', async () => {
   put('mods/Empty/meta.ini', '')
   put('profiles/Main/modlist.txt', '# Made up\n+Oak\n+Ash\n-Empty\n')
   put('profiles/Other/modlist.txt', '-Ash\n')
-  await mount()
+  let closes = true
+  const ask = (async (type: 'backups', more?: Record<string, unknown>) => {
+    if (String(type) === 'bringOver') closes = !app.guard!(() => {})
+    return desk.ask(type, more)
+  }) as Desk['ask']
+  await mount({ desk: { ...desk, ask } })
   await visit('settings')
   await press('Import from another manager')
   await press('Choose folder')
@@ -236,6 +241,8 @@ test('mods and profiles of Mod Organizer 2 come into the library', async () => {
   await press('Import')
   await wait(700)
   expect(text('dialog')).toContain('Imported 2 mods. Some things were left out.')
+  // The window stays open while mods are copied.
+  expect([closes, app.guard!(() => {})]).toEqual([false, false])
   expect(text('dialog li')).toContain('Empty: has no files, and was left out.')
   await press('Done')
   const { profiles, variants, selectedId } = await load()

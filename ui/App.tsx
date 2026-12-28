@@ -173,6 +173,9 @@ export function App(props: AppProps) {
   const [runs, setRuns] = useKept<Record<string, Record<string, number>>>('runs', {})
   const [deployed, setDeployed] = useKept<Deployed | null>('deployed', null)
   const importing = useRef(false)
+  const lock = (on: boolean) => {
+    importing.current = on
+  }
 
   const go = useCallback((next: Page, item?: string) => {
     setPage(next)
@@ -718,14 +721,7 @@ export function App(props: AppProps) {
     move,
   }
   const mover = moving && props.desk && (
-    <MoveLibrary
-      desk={props.desk}
-      save={save}
-      lock={(on) => {
-        importing.current = on
-      }}
-      close={() => setMoving(false)}
-    />
+    <MoveLibrary desk={props.desk} save={save} lock={lock} close={() => setMoving(false)} />
   )
   if (!started && !data.variants.length)
     return (
@@ -993,7 +989,7 @@ export function App(props: AppProps) {
         )}
         {page === 'settings' && (
           <Settings
-            {...{ ...settings, theme, setTheme, save, replace }}
+            {...{ ...settings, theme, setTheme, save, replace, lock }}
             refresh={() => perform({ type: 'load' })}
           />
         )}
@@ -1027,9 +1023,7 @@ export function App(props: AppProps) {
           refresh={() => perform({ type: 'load' })}
           assign={assign}
           tell={setNote}
-          lock={(on) => {
-            importing.current = on
-          }}
+          lock={lock}
           next={() =>
             setQueue(({ offers, at }) =>
               at + 1 < offers.length ? { offers, at: at + 1 } : { offers: [], at: 0 },

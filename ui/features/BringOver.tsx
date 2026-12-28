@@ -16,6 +16,7 @@ export function BringOver({
   save,
   done,
   refresh,
+  lock,
   close,
 }: {
   desk: Desk
@@ -24,6 +25,8 @@ export function BringOver({
   /** Takes the library with the new mods. */
   done: (workspace: Brought['workspace']) => void
   refresh: () => Promise<unknown>
+  /** Keeps the window open. */
+  lock: (on: boolean) => void
   close: () => void
 }) {
   const task = useTask(desk)
@@ -49,6 +52,7 @@ export function BringOver({
   }
   async function go({ profiles }: Found) {
     setError('')
+    lock(true)
     try {
       await save()
       const wanted = profiles.filter((name) => !without.has(name))
@@ -62,6 +66,7 @@ export function BringOver({
       )
       await refresh().catch(() => undefined)
     }
+    lock(false)
   }
   return (
     <Dialog

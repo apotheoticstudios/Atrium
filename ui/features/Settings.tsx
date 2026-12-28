@@ -408,6 +408,7 @@ export function Settings({
   save,
   replace,
   refresh,
+  lock,
   ...props
 }: SetupProps & {
   theme: Theme
@@ -417,6 +418,8 @@ export function Settings({
   /** Takes what the library made of it. */
   replace: (workspace: Brought['workspace']) => void
   refresh: () => Promise<unknown>
+  /** Keeps the window open. */
+  lock: (on: boolean) => void
 }) {
   const { installed, choose, purge, working, desk, move } = props
   const [message, setMessage] = useState<ReactNode>()
@@ -498,7 +501,7 @@ export function Settings({
       {desk && <Detailed desk={desk} />}
       {bringing && (
         <BringOver
-          {...{ desk: desk!, save, refresh }}
+          {...{ desk: desk!, save, refresh, lock }}
           done={replace}
           close={() => setBringing(false)}
         />
