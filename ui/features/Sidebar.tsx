@@ -12,13 +12,14 @@ export const pages = {
   mods: 'Mods',
   plugins: 'Plugins',
   conflicts: 'Conflicts',
+  problems: 'Problems',
   tools: 'Tools',
   logs: 'Logs',
   settings: 'Settings',
 }
 export type Page = keyof typeof pages
 const shared: Page[] = ['library', 'browse', 'collections', 'profiles']
-const own: Page[] = ['mods', 'plugins', 'conflicts', 'tools', 'logs']
+const own: Page[] = ['mods', 'plugins', 'conflicts', 'problems', 'tools', 'logs']
 
 export type Pin = {
   id: string
@@ -73,7 +74,7 @@ export function Sidebar({
           go(key)
         }}
       >
-        <Icon name={key} />
+        <Icon name={key === 'problems' ? 'warning' : key} />
         {!gear && ' ' + pages[key]}
       </a>
     )

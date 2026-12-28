@@ -52,6 +52,8 @@ export type Offer = {
   nexus?: NexusSource
   /** The mod in the library that it is a version of, by its `modId`. */
   as?: string
+  /** The library's own copy, to install it again with other choices. */
+  stored?: boolean
 }
 export type Progress = {
   stage: string
@@ -117,4 +119,6 @@ export type LibraryApi = {
   remove: (id: string) => Promise<void>
   /** Opens a saved link in the browser. */
   open: (id: string) => Promise<void>
+  /** Offers the ZIP that the library kept of a version. */
+  reinstall: (id: string) => Promise<Offer>
 }

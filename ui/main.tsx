@@ -6,6 +6,7 @@ import type { LauncherApi } from './launcher'
 import type { LogsApi } from './logs'
 import type { DeploymentApi } from './deployment'
 import type { NexusApi } from './nexus'
+import type { ProblemsApi, Sources } from './problems'
 import { queued } from './queue'
 import './design.css'
 
@@ -79,6 +80,7 @@ const library: LibraryApi | undefined = desktop
       files: (id) => invoke('library_files', { id }),
       remove: (id) => invoke('remove_version', { id }),
       open: (id) => invoke('open_bookmark', { id }),
+      reinstall: (id) => invoke('reinstall', { id }),
     }
   : undefined
 // The log has files of its own, so it never waits for the library.
@@ -104,6 +106,35 @@ const nexus: NexusApi | undefined = desktop
         desktop.event.listen<Parameters<typeof cb>[0]>('nexus-progress', (e) => cb(e.payload)),
     }
   : undefined
+const ask = <T,>(request: Record<string, unknown>) =>
+  desktop!.core.invoke<T>('request', { request })
+const online = (action: Record<string, unknown>) =>
+  desktop!.core
+    .invoke<{ sources: Sources }>('nexus_downloads', { action })
+    .then(({ sources }) => sources)
+const problems: ProblemsApi | undefined = desktop
+  ? {
+      // These two read every file of the profile, which nothing else may change meanwhile.
+      list: (target) => queued(() => ask({ type: 'problems', target })),
+      explain: (target, variantId) => queued(() => ask({ type: 'explainMod', target, variantId })),
+      silence: (target, key, silent) => ask({ type: 'silence', target, key, silent }),
+      needs: () => ask({ type: 'needs' }),
+      setNeeds: (modId, needs) => ask({ type: 'setNeeds', modId, needs }),
+      sources: () => queued(() => online({ type: 'status' })),
+      // It only starts while the library is free, and does not need it for long.
+      learn: (profileId) =>
+        queued(async () => {}).then(() => online({ type: 'learnNeeds', profileId })),
+      stop: () => online({ type: 'stop' }),
+      progress: (cb) =>
+        desktop.event.listen<{ id: string | null; done: number; total: number }>(
+          'nexus-work',
+          // Downloads have an ID.
+          ({ payload }) => payload.id === null && cb(payload.done, payload.total),
+        ),
+      ended: (cb) =>
+        desktop.event.listen<{ finished: unknown }>('run', (e) => e.payload.finished && cb()),
+    }
+  : undefined
 let guard: ((close: () => void) => boolean) | undefined
 function onCloseGuard(handler: typeof guard) {
   guard = handler
@@ -126,6 +157,7 @@ createRoot(document.getElementById('root')!).render(
     library={library}
     logs={logs}
     nexus={nexus}
+    problems={problems}
     onCloseGuard={onCloseGuard}
   />,
 )

@@ -1,7 +1,8 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '../icons'
 import type { Draft, Plugin, Report } from '../preview'
-import type { LibraryApi, Profile, Row, Variant, Workspace } from '../types'
+import type { ProblemsApi } from '../problems'
+import type { LibraryApi, Profile, Row, Target, Variant, Workspace } from '../types'
 import type { Change } from './changes'
 import type { Conflicts } from './pairs'
 import { Dialog, Menu, menuAt, type MenuAt } from './Dialog'
@@ -72,6 +73,8 @@ export function pluginsByMod(plugins: Plugin[] | undefined) {
 export function Mods({
   changes,
   api,
+  problems,
+  save,
   nexus,
   offer,
   assign,
@@ -79,6 +82,8 @@ export function Mods({
 }: Shown & {
   changes?: Map<string, Change[]>
   api?: LibraryApi
+  problems?: ProblemsApi
+  save: () => Promise<Target>
   nexus: Nexus
   /** Asks for a ZIP to import. */
   offer: () => void
@@ -209,7 +214,7 @@ export function Mods({
           mod={variants.get(detailed)!}
           on={!!rows.find((row) => row.variantId === detailed)?.enabled}
           toggle={() => toggle(detailed)}
-          api={api}
+          {...{ api, problems, nexus, save }}
           close={() => setDetailed(null)}
         />
       )}

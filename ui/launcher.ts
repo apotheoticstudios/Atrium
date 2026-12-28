@@ -22,6 +22,8 @@ export type Tool = {
   name: string
   path: string
   status: 'ready' | 'missing' | 'unsupported'
+  /** Which known tool it is. */
+  kind?: string
 }
 export type LaunchState = {
   game: Installation | null

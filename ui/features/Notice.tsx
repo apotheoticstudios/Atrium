@@ -51,21 +51,39 @@ export function Notice({ note, close }: { note: Note; close: () => void }) {
         <Icon name="cross" />
       </button>
       {listed && (
-        <Dialog title={note.title} close={() => setListed(false)}>
-          <ul className="at-facts at-paths">
-            {note.files!.map((path) => (
-              <li key={path} className="t-path">
-                <span data-hint={path}>{path}</span>
-              </li>
-            ))}
-          </ul>
-          <footer>
-            <button className="at-btn t-strong primary" onClick={() => setListed(false)}>
-              Done
-            </button>
-          </footer>
-        </Dialog>
+        <Names title={note.title} names={note.files!} mono close={() => setListed(false)} />
       )}
     </div>
+  )
+}
+
+/** A dialog with everything that a text is about. */
+export function Names({
+  title,
+  names,
+  mono,
+  close,
+}: {
+  title: string
+  names: string[]
+  /** They are paths. */
+  mono: boolean
+  close: () => void
+}) {
+  return (
+    <Dialog title={title} close={close}>
+      <ul className="at-facts at-paths">
+        {names.map((name, i) => (
+          <li key={i} className={mono ? 't-path' : 't-body'}>
+            <span data-hint={name}>{name}</span>
+          </li>
+        ))}
+      </ul>
+      <footer>
+        <button className="at-btn t-strong primary" onClick={close}>
+          Done
+        </button>
+      </footer>
+    </Dialog>
   )
 }

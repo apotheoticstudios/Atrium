@@ -35,7 +35,8 @@ Changes save themselves. **Undo** or Ctrl+Z takes back the last ones until you c
 1. **Mods** lists the mods of the open profile. Choose **Active** or **Disabled** to switch one. Drag the handle to change the order, or focus it and press Alt with ↑, ↓, Home or End. Right-click a mod for its details, or to remove it from the profile. The **Changes** column shows what is different from the last deploy.
 2. **Conflicts** is red while two mods have the same file with different contents and you have not chosen a winner. Choose the mod that wins in each row. **Use mod order** lets the lower mod win everywhere. **Files** lets another mod win a single file or folder. Until you choose, the lower mod in the list wins. A choice stays when you change the version of a mod, and ends when the mod leaves the profile. A choice for a single file belongs to one version.
 3. **Plugins** shows the load order, the full and light plugin counts, and which plugins miss something. Turning off a plugin also turns off those that need it. To set the order by hand, import a plugin list into the profile.
-4. **Profiles** makes, copies, renames and deletes profiles, and gives each one a picture. A copy has its own mods, order and winners.
+4. **Problems** lists what stops Skyrim, what is probably wrong and what is good to know, with a button that puts it right where there is one. **Hide** takes a problem off the list, and **Hidden** shows it again. **Check requirements** asks Nexus Mods what your mods need. To set that yourself, open the details of a mod and choose **Needs**.
+5. **Profiles** makes, copies, renames and deletes profiles, and gives each one a picture. A copy has its own mods, order and winners.
 
 For example, let Oak supply `Data/textures/stone.dds` and Snow supply `Textures/STONE.dds`. The files conflict. Copy the profile and choose Oak in one and Snow in the other.
 

@@ -145,6 +145,10 @@ Each change to the draft works out all files again. One check runs at a time and
 
 The desktop rejects a library call while another one runs. `ui/queue.ts` sends calls in order, apart from those that open a dialog, cancel something or read the kept result. **Compare folder** opens a dialog, so queuing it could hold up Save. The checks wait until a comparison has finished reading files. **Compare folder** itself has no button in the new design.
 
+### Problems
+
+`ui/features/health.ts` asks for `problems` only while the page is open: after a change of the profile, the test folder or the tools, and after a tool or Skyrim has ended. A check waits its turn in the queue, because it reads every file of the profile. An answer that is out of date is dropped. `wayOf` in `Problems.tsx` turns the `fix` of a problem into its button. **Reinstall** opens the stored archive in the import dialog. **Check requirements** runs `learnNeeds`, and nothing else asks Nexus Mods for them.
+
 LOOT, separators and conflicts inside BSA archives have no page yet. The [backend](#backend) supports them.
 
 ## Nexus Mods
@@ -299,15 +303,15 @@ Everything below is built and tested on a Mac. **Most of it has no page yet, and
 
 `request` takes one tagged request and answers with its result. Each one is described where it is defined, in `crates/storage/src/requests.rs`. Slow ones send `request-progress` and stop with `cancel_request`.
 
-| Purpose            | Requests                                                                                                                                        |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| What happened      | `events`, `event`, `eventFiles`, `fileHistory`, `setNote`, `detailedLog`, `compareProfiles`, `restoreProfile`                                   |
-| Runs               | `openRuns`, `runReport`, `runText`, `textChange`, `setVerdict`, `capture`                                                                       |
-| Finding a problem  | `problems`, `silence`, `explainMod`, `verify`, `checkGameFiles`, `beginSearch`, `searches`, `answerSearch`, `endSearch`, `report`, `saveReport` |
-| Keeping order      | `modDetails`, `contents`, `editMods`, `sections`, `setSections`, `needs`, `setNeeds`, `listText`, `saveList`, `ignoreUpdate`                    |
-| Settings and saves | `iniSettings`, `setIni`, `ownSaves`, `setOwnSaves`, `neededBySave`, `removeSaves`, `copySaves`                                                  |
-| The library        | `libraryFolder`, `moveLibrary`, `backups`, `makeBackup`, `restoreBackup`, `lookAtManager`, `bringOver`                                          |
-| Collections        | `collections`, `collection`, `installCollected`, `setCollected`, `useCollection`, `compareCollections`, `removeCollection`                      |
+| Purpose            | Requests                                                                                                                   |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
+| What happened      | `events`, `event`, `eventFiles`, `fileHistory`, `setNote`, `detailedLog`, `compareProfiles`, `restoreProfile`              |
+| Runs               | `openRuns`, `runReport`, `runText`, `textChange`, `setVerdict`, `capture`                                                  |
+| Finding a problem  | `verify`, `checkGameFiles`, `beginSearch`, `searches`, `answerSearch`, `endSearch`, `report`, `saveReport`                 |
+| Keeping order      | `modDetails`, `contents`, `editMods`, `sections`, `setSections`, `listText`, `saveList`, `ignoreUpdate`                    |
+| Settings and saves | `iniSettings`, `setIni`, `ownSaves`, `setOwnSaves`, `neededBySave`, `removeSaves`, `copySaves`                             |
+| The library        | `libraryFolder`, `moveLibrary`, `backups`, `makeBackup`, `restoreBackup`, `lookAtManager`, `bringOver`                     |
+| Collections        | `collections`, `collection`, `installCollected`, `setCollected`, `useCollection`, `compareCollections`, `removeCollection` |
 
 | Command                                                    | What it does                                                                                                  |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |

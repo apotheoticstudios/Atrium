@@ -5,6 +5,7 @@ import { Browse } from './features/Browse'
 import { Conflicts, type View } from './features/Conflicts'
 import { conflictFiles, conflictsOf, judge, none } from './features/pairs'
 import { useDeploy } from './features/deploy'
+import { useHealth } from './features/health'
 import { Empty } from './features/Empty'
 import { failure } from './features/failure'
 import { newestFirst } from './features/format'
@@ -17,6 +18,7 @@ import { Notice, type Note } from './features/Notice'
 import { sameRows } from './features/order'
 import { Plugins } from './features/Plugins'
 import { policyForRows, samePolicy } from './features/policy'
+import { Problems } from './features/Problems'
 import { Profiles } from './features/Profiles'
 import { FirstStart, Settings, type Theme } from './features/Settings'
 import { Sidebar, type Page } from './features/Sidebar'
@@ -26,6 +28,7 @@ import { Icon } from './icons'
 import { useKept } from './kept'
 import { useNexus } from './features/nexus'
 import type { NexusApi } from './nexus'
+import type { ProblemsApi } from './problems'
 import type { LaunchAction, LauncherApi, LaunchState } from './launcher'
 import type { LogsApi } from './logs'
 import type { Draft, Plugin, PluginLine, PreviewApi, PreviewFile, Report } from './preview'
@@ -39,6 +42,7 @@ export type AppProps = {
   launcher?: LauncherApi
   logs?: LogsApi
   nexus?: NexusApi
+  problems?: ProblemsApi
   onCloseGuard?: (guard: (close: () => void) => boolean) => () => void
 }
 type Step = Draft & { page: Page; view: View }
@@ -208,6 +212,17 @@ export function App(props: AppProps) {
     },
   })
 
+  // The game folder and what is deployed there matter to problems too.
+  const since = useMemo(() => ({ checks, installed }), [checks, installed])
+  const health = useHealth({
+    api: props.problems,
+    profile: saved,
+    open: page === 'problems',
+    since,
+    save,
+    show: setNote,
+  })
+
   // Opening Atrium: the library first, then what the last deploy left behind.
   const { check } = deploy
   const checking = useRef(check)
@@ -311,7 +326,7 @@ export function App(props: AppProps) {
   const undoing = useRef(undo)
   undoing.current = undo
   useEffect(() => {
-    if (page !== 'mods' && page !== 'conflicts') return
+    if (!['mods', 'conflicts', 'problems'].includes(page)) return
     const press = (e: KeyboardEvent) => {
       const typing = (e.target as Element).closest?.('input, select, textarea, dialog')
       const undoes =
@@ -450,6 +465,21 @@ export function App(props: AppProps) {
     await perform(...saves, { type: 'select', id: saved!.id }).catch(notSaved)
   }
 
+  /** Offers the ZIPs that the library kept of these versions. */
+  async function reinstall(ids: string[]) {
+    const offers: Offer[] = []
+    try {
+      for (const id of ids) {
+        const { modId, name, version, author, category } = variants.get(id)!
+        const about = { name, version, author, category }
+        offers.push({ ...(await library!.reinstall(id)), as: modId, about, stored: true })
+      }
+    } catch (err) {
+      setNote({ kind: 'cross', title: 'Can’t reinstall this', text: failure(err).message })
+    }
+    setQueue((queue) => ({ ...queue, offers: [...queue.offers, ...offers] }))
+  }
+
   async function run(tool: string, action: LaunchAction) {
     if (running.includes(tool)) return
     setRunning((all) => [...all, tool])
@@ -484,11 +514,12 @@ export function App(props: AppProps) {
       : plugin
         ? { label: 'Show in Plugins', go: () => go('plugins') }
         : undefined
+    const all = { label: 'Show all', go: () => go('problems') }
     return {
       kind: 'cross' as const,
       title: 'Can’t launch' + (found.blockers > 1 ? `, ${count(found.blockers, 'problem')}` : ''),
       text: named ? `${label}: ${detail}` : detail,
-      actions: way && [way],
+      actions: [...(way ? [way] : []), ...(found.blockers > 1 ? [all] : [])],
     }
   }
 
@@ -556,6 +587,7 @@ export function App(props: AppProps) {
       </>
     )
   const undoable = past.length > 0
+  const pressDeploy = () => (deploy.stopped ? setNote(deploy.stopped) : void deploy.start('deploy'))
   const offered = queue.offers[queue.at]
   const mods = {
     data,
@@ -581,7 +613,7 @@ export function App(props: AppProps) {
           done,
           off,
           changes: changes?.total ?? 0,
-          press: () => (deploy.stopped ? setNote(deploy.stopped) : void deploy.start('deploy')),
+          press: pressDeploy,
           cancel: deploy.cancel,
         }}
         pins={pins}
@@ -608,6 +640,7 @@ export function App(props: AppProps) {
         {browsed.current && (
           <Browse
             hidden={page !== 'browse'}
+            at={page === 'browse' ? at : undefined}
             nexus={nexus}
             variants={data.variants}
             offer={offer}
@@ -636,7 +669,8 @@ export function App(props: AppProps) {
             key={saved.id}
             {...mods}
             changes={changes?.changes}
-            {...{ nexus, offer, assign }}
+            {...{ nexus, offer, assign, save }}
+            problems={props.problems}
             api={library}
           />
         )}
@@ -668,6 +702,28 @@ export function App(props: AppProps) {
             undo={undoable ? undo : undefined}
           />
         )}
+        {page === 'problems' &&
+          (props.problems ? (
+            <Problems
+              key={saved.id}
+              {...mods}
+              health={health}
+              sources={props.problems.sources}
+              tools={tools}
+              running={running}
+              run={(id) => void run(id, { type: 'runTool', id })}
+              deploy={{
+                off: working ? 'Atrium is working on the folder' : off,
+                go: pressDeploy,
+                recover: () => void deploy.check(),
+              }}
+              reinstall={reinstall}
+              undo={undoable ? undo : undefined}
+              tell={setNote}
+            />
+          ) : (
+            <Empty text="Open the desktop app to check for problems." />
+          ))}
         {page === 'tools' && (
           <Tools
             tools={tools}

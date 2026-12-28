@@ -8,6 +8,7 @@ import { App, type AppProps } from '../App'
 import type { DeploymentApi } from '../deployment'
 import type { LauncherApi } from '../launcher'
 import type { Page } from '../features/Sidebar'
+import type { ProblemsApi } from '../problems'
 import type { Dispatch, DropResult, LibraryApi, NexusSource, Offer } from '../types'
 import { bridge as ask, previewOf } from './bridge'
 
@@ -60,6 +61,12 @@ export const library: LibraryApi = {
   files: async (inspect) => bridge({ inspect }),
   remove: async (remove) => bridge({ remove }),
   open: async () => {},
+  reinstall: async (id) => {
+    const { variants } = await load()
+    const { filename, bytes } = variants.find((v) => v.id === id)!.archive!
+    // The bridge names its ZIPs after their number.
+    return { ...offerOf(Number(/\d+/.exec(filename)![0]), filename), bytes }
+  },
 }
 const send = async (deployment: unknown) => bridge({ deployment })
 export const deployment: DeploymentApi = {
@@ -74,6 +81,24 @@ export const deployment: DeploymentApi = {
   cancel: async () => {},
 }
 export const launcher: LauncherApi = async (target, launcher) => bridge({ target, launcher })
+
+const answer = async (request: unknown) => bridge({ request })
+export const problems: ProblemsApi = {
+  list: (target) => answer({ type: 'problems', target }),
+  silence: (target, key, silent) => answer({ type: 'silence', target, key, silent }),
+  explain: (target, variantId) => answer({ type: 'explainMod', target, variantId }),
+  needs: () => answer({ type: 'needs' }),
+  setNeeds: (modId, needs) => answer({ type: 'setNeeds', modId, needs }),
+  // Nexus Mods is not in the bridge.
+  sources: async () =>
+    (await load()).variants.flatMap(({ id, archive }) =>
+      archive?.nexus ? [{ variantId: id, modId: archive.nexus.modId }] : [],
+    ),
+  learn: () => problems.sources(),
+  stop: async () => {},
+  progress: async () => () => {},
+  ended: async () => () => {},
+}
 
 /** Adds a mod to the library, whose pine.txt says `n`, and returns its row. */
 export async function add(name: string, n: number, version = '1.0', nexus?: NexusSource) {
@@ -99,6 +124,7 @@ export async function mount(props: Partial<AppProps> = {}) {
         preview={previewOf(app.dir)}
         deployment={deployment}
         launcher={launcher}
+        problems={problems}
         onCloseGuard={(guard) => {
           app.guard = guard
           return () => {

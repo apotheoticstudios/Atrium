@@ -286,9 +286,14 @@ export function ImportDialog({
           {family.length > 0 && !same && (
             <p className="note t-small">A new version. {family[0].version} stays in the library.</p>
           )}
-          {again && (
+          {again && !offer.stored && (
             <p className="note t-small">
               The library has this file already. Importing it again repairs it.
+            </p>
+          )}
+          {offer.stored && ready && !pages && (
+            <p className="note t-small">
+              This file leaves nothing to choose, so its files go to the same place again.
             </p>
           )}
           {same && !again && (

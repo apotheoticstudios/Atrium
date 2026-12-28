@@ -75,6 +75,10 @@ export function isFile(
   )
   return !!own && own === other
 }
+/** The mod whose page this is the address of. */
+export const pageId = (text: string) =>
+  Number(/nexusmods\.com\/(?:games\/)?skyrimspecialedition\/mods\/(\d+)/i.exec(text)?.[1]) ||
+  undefined
 export function nexusPage(archive: Variant['archive']): string | undefined {
   const id = nexusId(archive)
   return id ? 'https://www.nexusmods.com/skyrimspecialedition/mods/' + id : undefined

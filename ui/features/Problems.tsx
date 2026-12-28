@@ -1,0 +1,442 @@
+import {
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent,
+} from 'react'
+import { Icon, type IconName } from '../icons'
+import type { Tool as Program } from '../launcher'
+import type { Level, Need, Problem, Sources } from '../problems'
+import type { Row, Variant } from '../types'
+import { Menu, type Item as MenuItem, type MenuAt } from './Dialog'
+import { Empty } from './Empty'
+import { failure } from './failure'
+import type { Health } from './health'
+import { useList, type Column } from './List'
+import { Sign, type Shown } from './Mods'
+import { Names, type Note } from './Notice'
+import { hint } from './Hint'
+import { Tool } from './Toolbar'
+import { list as listed } from './words'
+
+const levels: Record<Level, { icon: IconName; name: string; many: string; color: string }> = {
+  blocked: {
+    icon: 'cross',
+    name: 'Stops Skyrim',
+    many: 'Problems that stop Skyrim',
+    color: 'blocked',
+  },
+  warning: { icon: 'warning', name: 'Warning', many: 'Warnings', color: 'warning' },
+  hint: { icon: 'suggested', name: 'Hint', many: 'Hints', color: 'muted' },
+}
+const order = Object.keys(levels) as Level[]
+type Filter = 'all' | 'hidden' | Level
+
+type Item = { id: string; problem: Problem }
+const columns: Column<Item>[] = [
+  { label: '', name: 'Kind' },
+  { label: 'Problem', find: 'Search problems', value: ({ problem }) => problem.title },
+  { label: '', name: 'Actions' },
+]
+const text = ({ problem }: Item) => [problem.title, problem.text, ...problem.files].join('\n')
+/** Tools that make the animations of mods work. */
+const BEHAVIOUR = ['pandora', 'nemesis', 'fnis']
+const OUTDATED = 'OUTDATED_OUTPUT:'
+
+/** What the button of a problem does. */
+type Way = {
+  label: string
+  title?: string
+  /** Why it cannot be used now. */
+  off?: string
+  /** It changes the profile, so a new check follows. */
+  changes?: boolean
+  go: (button: HTMLElement) => void
+}
+
+export function Problems({
+  health,
+  sources,
+  tools,
+  running,
+  run,
+  deploy,
+  reinstall,
+  undo,
+  tell,
+  ...shown
+}: Shown & {
+  health: Health
+  sources: () => Promise<Sources>
+  tools: Program[]
+  /** The tools that are starting. */
+  running: string[]
+  run: (tool: string) => void
+  deploy: { off?: string; go: () => void; recover: () => void }
+  /** Opens the stored ZIPs of these versions. */
+  reinstall: (ids: string[]) => Promise<void>
+  undo: (() => void) | undefined
+  tell: (note: Note) => void
+}) {
+  const { problems, failed, checking, learning } = health
+  const { profile, variants, plugins, go } = shown
+  const latest = useRef(shown)
+  latest.current = shown
+  const table = useRef<HTMLDivElement>(null)
+  const [wanted, setFilter] = useState<Filter>('all')
+  const [menu, setMenu] = useState<{ at: MenuAt; items: MenuItem[] } | null>(null)
+  const [listing, setListing] = useState<{ title: string; names: string[]; mono: boolean }>()
+  /** Rows whose button was pressed, until the next check says whether that helped. */
+  const [waiting, setWaiting] = useState<Set<string>>(new Set())
+  useEffect(() => setWaiting(new Set()), [problems])
+
+  const all = useMemo(() => {
+    const seen = new Map<string, number>()
+    return (problems ?? []).map((problem): Item => {
+      // Several files can have the same thing wrong with them.
+      const own = [problem.key, problem.title, problem.text].join('\n')
+      const n = seen.get(own) ?? 0
+      seen.set(own, n + 1)
+      return { id: own + '\n' + n, problem }
+    })
+  }, [problems])
+  const matches = (filter: Filter) => (item: Item) => {
+    const { silenced, level } = item.problem
+    return filter === 'hidden' ? silenced : !silenced && (filter === 'all' || filter === level)
+  }
+  const number = (filter: Filter) => all.filter(matches(filter)).length
+  // The last one of a filter can be gone.
+  const filter = number(wanted) ? wanted : 'all'
+  const items = useMemo(() => all.filter(matches(filter)), [all, filter])
+  const list = useList('problems', columns, items, text)
+
+  // Only one row is in the way of Tab, and the arrow keys go to the others.
+  const [here, setHere] = useState<string>()
+  const start = list.shown.some((item) => item.id === here) ? here : list.shown[0]?.id
+  const place = useRef<number>(undefined)
+  const rows = () => [...(table.current?.querySelectorAll<HTMLElement>('.at-mod') ?? [])]
+  // The row that had the focus can be gone, and then the next one gets it.
+  useLayoutEffect(() => {
+    if (place.current === undefined || document.activeElement !== document.body) return
+    const left = rows()
+    left[Math.min(place.current, left.length - 1)]?.focus({ preventScroll: true })
+  }, [list.shown])
+  function keys(e: KeyboardEvent<HTMLElement>) {
+    const every = rows()
+    const at = every.indexOf((e.target as Element).closest<HTMLElement>('.at-mod')!)
+    const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: every.length - 1 }[e.key]
+    if (at < 0 || to === undefined) return
+    e.preventDefault()
+    every[to]?.focus()
+  }
+
+  /** Turns on what a mod needs, in the version that the profile has or else in the newest. */
+  function turnOn(modId: string, own: Variant[]) {
+    const { profile, variants, change } = latest.current
+    const fits = own.filter((v) => v.modId === modId).map((v) => v.id)
+    const has = (row: Row) => variants.get(row.variantId)?.modId === modId
+    const on = (row: Row) => ({
+      variantId: fits.includes(row.variantId) ? row.variantId : fits[0],
+      enabled: true,
+    })
+    change({
+      rows: profile.rows.some(has)
+        ? profile.rows.map((row) => (has(row) ? on(row) : row))
+        : [...profile.rows, { variantId: fits[0], enabled: true }],
+    })
+  }
+  async function enable({ modId, nexusMod }: Need, id: string, anchor: HTMLElement) {
+    try {
+      const pages = modId ? [] : ((await sources()) ?? [])
+      const ids = new Set(pages.filter((s) => s.modId === nexusMod).map((s) => s.variantId))
+      const own = latest.current.data.variants.filter((v) => v.modId === modId || ids.has(v.id))
+      const names = new Map(own.map((v) => [v.modId, v.name]))
+      const [first] = names.keys()
+      if (names.size === 1) return turnOn(first, own)
+      if (!names.size) throw { message: 'The library changed. Check again.' }
+      // One page can have several mods, and only the person knows which one is meant.
+      setMenu({
+        at: { anchor },
+        items: [...names].map(([modId, label]) => ({
+          label,
+          go: () => {
+            setWaiting((all) => new Set(all).add(id))
+            turnOn(modId, own)
+          },
+        })),
+      })
+    } catch (err) {
+      tell({ kind: 'cross', title: 'Can’t enable this', text: failure(err).message })
+    }
+    setWaiting((all) => new Set([...all].filter((other) => other !== id)))
+  }
+  function wayOf({ id, problem }: Item): Way | undefined {
+    const { key, title, level, fix, mods, need } = problem
+    if (need) {
+      const { nexusMod } = need
+      if (fix === 'enable')
+        return { label: 'Enable', changes: true, go: (button) => void enable(need, id, button) }
+      if (nexusMod) return { label: 'Show in Browse', go: () => go('browse', String(nexusMod)) }
+      // It left the library, so the mod that needs it has to say something else.
+      return { label: 'Show in Mods', go: () => go('mods', variants.get(mods[0])?.modId) }
+    }
+    if (fix === 'disable') {
+      const off = new Set(mods)
+      return {
+        label: 'Disable',
+        changes: true,
+        title: 'Turns off ' + listed(names(mods), 12),
+        go: () =>
+          shown.change({
+            rows: profile.rows.map((row) =>
+              off.has(row.variantId) ? { ...row, enabled: false } : row,
+            ),
+          }),
+      }
+    }
+    if (fix === 'reinstall')
+      return {
+        label: 'Reinstall',
+        title: 'Install the stored file again with other choices',
+        go: () => void reinstall(mods),
+      }
+    if (fix === 'deploy') return { label: 'Deploy', off: deploy.off, go: deploy.go }
+    if (fix === 'run') {
+      const kinds = key.startsWith(OUTDATED) ? [key.slice(OUTDATED.length)] : BEHAVIOUR
+      const own = tools.filter((tool) => kinds.includes(tool.kind ?? ''))
+      const tool = own.find((tool) => tool.status === 'ready') ?? own[0]
+      if (tool?.status === 'ready' || tool?.status === 'unsupported')
+        return {
+          label: 'Run',
+          title: 'Run ' + tool.name,
+          off:
+            tool.status === 'unsupported'
+              ? tool.name + ' does not run on this PC'
+              : running.includes(tool.id)
+                ? tool.name + ' is starting'
+                : undefined,
+          go: () => run(tool.id),
+        }
+      return {
+        label: 'Open Tools',
+        title: tool ? `Atrium can’t find ${tool.name}` : 'Add the tool there first',
+        go: () => go('tools', tool?.id),
+      }
+    }
+    if (key === 'Recovery') return { label: 'Recover', go: deploy.recover }
+    if (key === 'Game folder') return { label: 'Open Settings', go: () => go('settings') }
+    if (level === 'blocked' && /\.es[mpl]$/i.test(title)) {
+      const own = plugins?.find((plugin) => plugin.name === title)?.variantId
+      return { label: 'Show in Plugins', go: () => go('plugins', own ?? undefined) }
+    }
+  }
+  const names = (ids: string[]) => ids.map((id) => variants.get(id)?.name ?? id)
+
+  function press(e: MouseEvent<HTMLElement>) {
+    const button = (e.target as Element).closest<HTMLElement>('button[data-do]')
+    const id = button?.closest<HTMLElement>('.at-mod')?.dataset.id
+    const item = list.shown.find((item) => item.id === id)
+    if (!button || !item) return
+    const { problem } = item
+    if (button.dataset.do === 'hide') void health.silence(problem, !problem.silenced)
+    else if (button.dataset.do === 'list') {
+      const mono = problem.files.length > 0
+      setListing({ title: problem.title, names: mono ? problem.files : names(problem.mods), mono })
+    } else {
+      const way = wayOf(item)!
+      if (way.changes) setWaiting((all) => new Set(all).add(item.id))
+      way.go(button)
+    }
+  }
+  const closeMenu = useCallback(() => setMenu(null), [])
+
+  if (failed && !checking)
+    return failed.code === 'RULE_CYCLE' ? (
+      <Empty text="The winners you picked go round in a circle.">
+        <button className="at-btn t-strong primary" onClick={() => go('conflicts')}>
+          Open Conflicts
+        </button>
+      </Empty>
+    ) : (
+      <Empty text={failed.message}>
+        <button className="at-btn t-strong primary" onClick={health.again}>
+          Try again
+        </button>
+      </Empty>
+    )
+  if (!problems)
+    return <Empty text="Checking every file of this profile. The first time can take minutes." />
+
+  const percent = learning?.total ? Math.floor((learning.done / learning.total) * 100) : 0
+  return (
+    <>
+      <div className="at-tools at-logbar" role="toolbar" aria-label="Problems">
+        <div>
+          <Tool pressed={filter === 'all'} onClick={() => setFilter('all')}>
+            All<b>{number('all').toLocaleString('en-US')}</b>
+          </Tool>
+          {order
+            .filter((level) => number(level) > 0)
+            .map((level) => (
+              <Tool
+                key={level}
+                title={levels[level].many}
+                label={`${levels[level].many}, ${number(level)}`}
+                pressed={filter === level}
+                onClick={() => setFilter(filter === level ? 'all' : level)}
+              >
+                <span className={levels[level].color}>
+                  <Icon name={levels[level].icon} />
+                </span>
+                <b>{number(level).toLocaleString('en-US')}</b>
+              </Tool>
+            ))}
+          {number('hidden') > 0 && (
+            <Tool
+              pressed={filter === 'hidden'}
+              onClick={() => setFilter(filter === 'hidden' ? 'all' : 'hidden')}
+            >
+              Hidden<b>{number('hidden').toLocaleString('en-US')}</b>
+            </Tool>
+          )}
+        </div>
+        <div>
+          {learning ? (
+            <Tool
+              title={learning.stopping ? 'Atrium waits for the last answer' : 'Press to stop'}
+              disabled={learning.stopping}
+              onClick={health.stop}
+            >
+              Asking Nexus Mods {percent}%
+            </Tool>
+          ) : (
+            <Tool
+              title="Ask Nexus Mods what the mods of this profile need"
+              onClick={() => void health.learn()}
+            >
+              Check requirements
+            </Tool>
+          )}
+          <Tool disabled={checking} onClick={health.again}>
+            {checking ? 'Checking' : 'Check again'}
+          </Tool>
+          <Tool title="Undo the last change (Ctrl+Z)" disabled={!undo} onClick={undo}>
+            Undo
+          </Tool>
+        </div>
+      </div>
+      {!items.length ? (
+        <Empty text="No problems" />
+      ) : (
+        <div
+          ref={table}
+          role="grid"
+          aria-label="Problems"
+          aria-busy={checking}
+          className="at-sheet table at-mods at-problems"
+          onClick={press}
+          onKeyDown={keys}
+          onFocus={(e) => {
+            const row = e.target.closest<HTMLElement>('.at-mod')
+            place.current = row ? rows().indexOf(row) : undefined
+            if (row) setHere(row.dataset.id)
+          }}
+          onBlur={(e) => {
+            if (e.relatedTarget) place.current = undefined
+          }}
+        >
+          {list.head}
+          {list.shown.map((item) => {
+            const way = wayOf(item)
+            const { files, mods } = item.problem
+            return (
+              <Line
+                key={item.id}
+                item={item}
+                label={way?.label}
+                title={way?.off ?? way?.title}
+                off={!!way?.off || waiting.has(item.id)}
+                // The text names the first ones.
+                more={files.length > 3 || (!files.length && mods.length > 5)}
+                start={item.id === start}
+              />
+            )
+          })}
+          {!list.shown.length && <p className="at-none t-small">No problems match.</p>}
+        </div>
+      )}
+      {menu && <Menu at={menu.at} label="Enable" items={menu.items} close={closeMenu} />}
+      {listing && <Names {...listing} close={() => setListing(undefined)} />}
+    </>
+  )
+}
+
+const Line = memo(function Line({
+  item: { id, problem },
+  label,
+  title,
+  off,
+  more,
+  start,
+}: {
+  item: Item
+  /** The button that helps, if there is one. */
+  label: string | undefined
+  title: string | undefined
+  off: boolean
+  /** Whether it is about more than its text names. */
+  more: boolean
+  /** Tab goes to this one. */
+  start: boolean
+}) {
+  const { level, need, silenced } = problem
+  const { icon, name, color } = levels[level]
+  const blocked = level === 'blocked'
+  const tab = start ? 0 : -1
+  return (
+    <div role="row" className="at-mod" data-id={id} tabIndex={tab}>
+      <span role="gridcell">
+        <Sign name={icon} text={name} className={color} />
+      </span>
+      <span role="gridcell" className="words">
+        <b className="t-strong">{problem.title}</b>
+        <span className="t-small muted">
+          {problem.text}
+          {need?.note && ` “${need.note}”`}
+        </span>
+      </span>
+      <span role="gridcell" className="acts">
+        {more && (
+          <button className="at-tool t-small" data-do="list" tabIndex={tab}>
+            Show all
+          </button>
+        )}
+        {label && (
+          <button
+            className="at-use t-small"
+            data-do="fix"
+            tabIndex={tab}
+            disabled={off}
+            {...hint(title)}
+          >
+            {label}
+          </button>
+        )}
+        <button
+          className="at-tool t-small"
+          data-do="hide"
+          tabIndex={tab}
+          disabled={blocked}
+          {...hint(blocked ? 'It stops Skyrim, so it always shows' : undefined)}
+        >
+          {silenced ? 'Show' : 'Hide'}
+        </button>
+      </span>
+    </div>
+  )
+})

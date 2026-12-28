@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Icon } from '../icons'
-import type { LibraryApi, LibraryFile, Variant } from '../types'
+import type { ProblemsApi } from '../problems'
+import type { LibraryApi, LibraryFile, Target, Variant } from '../types'
 import { judge } from './pairs'
 import { Dialog } from './Dialog'
 import { failure } from './failure'
 import { bytes, nexusPage } from './format'
+import { ModNeeds } from './ModNeeds'
 import { State, type Shown } from './Mods'
+import type { Nexus } from './nexus'
 import { note } from './Plugins'
 import { hint } from './Hint'
 import { count, list } from './words'
@@ -17,6 +20,9 @@ export function ModDetails({
   on,
   toggle,
   api,
+  problems,
+  nexus,
+  save,
   close,
   data,
   profile,
@@ -28,9 +34,13 @@ export function ModDetails({
   on: boolean
   toggle: () => void
   api?: LibraryApi
+  problems?: ProblemsApi
+  nexus: Nexus
+  /** Saves what is open and says which profile that is. */
+  save: () => Promise<Target>
   close: () => void
 }) {
-  const [tab, setTab] = useState<'about' | 'plugins' | 'files' | 'conflicts'>('about')
+  const [tab, setTab] = useState<'about' | 'plugins' | 'files' | 'conflicts' | 'needs'>('about')
   const [files, setFiles] = useState<LibraryFile[]>()
   const [error, setError] = useState('')
   useEffect(() => {
@@ -43,6 +53,24 @@ export function ModDetails({
       wanted = false
     }
   }, [api, mod.id])
+  /** Why it does not do all that it could, one reason per line. */
+  const [story, setStory] = useState('Checking')
+  const [needed, setNeeded] = useState(0)
+  const { rows, policy } = profile
+  useEffect(() => {
+    if (!problems) return
+    let wanted = true
+    const tell = (text: string) => wanted && setStory(text)
+    save()
+      .then((target) => problems.explain(target, mod.id))
+      .then(
+        ({ reasons }) => tell(reasons.join('\n') || 'All of its files are in the game.'),
+        (err) => tell(failure(err).message),
+      )
+    return () => {
+      wanted = false
+    }
+  }, [problems, save, mod.id, rows, policy, needed])
   const folders = useMemo(() => {
     const found = new Map<string, { files: number; bytes: number }>()
     for (const { path, bytes } of files ?? []) {
@@ -88,6 +116,7 @@ export function ModDetails({
       number: pairs.length,
       more: { label: 'Show in Conflicts', page: 'conflicts' as const, at: mod.modId },
     },
+    needs: { label: 'Needs', number: undefined, more: undefined },
   }
   const { more, number } = tabs[tab]
   const keys = Object.keys(tabs) as (typeof tab)[]
@@ -130,6 +159,7 @@ export function ModDetails({
       <div className={'body ' + tab} role="tabpanel" aria-label={tabs[tab].label} tabIndex={0}>
         {tab === 'about' && (
           <div className="at-form">
+            {problems && fact('In the game', story)}
             {page && (
               <>
                 <span className="label t-small">Nexus page</span>
@@ -213,6 +243,15 @@ export function ModDetails({
             ))}
             {!pairs.length && nothing('No other mod has the same files.')}
           </ul>
+        )}
+        {tab === 'needs' && (
+          <ModNeeds
+            api={problems}
+            nexus={nexus}
+            mod={mod}
+            variants={data.variants}
+            changed={() => setNeeded(needed + 1)}
+          />
         )}
       </div>
       <footer>

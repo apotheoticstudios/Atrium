@@ -7,7 +7,7 @@ import { BrowseMod, mark, ownFiles } from './BrowseMod'
 import { Dialog } from './Dialog'
 import { Empty } from './Empty'
 import { failure, type Failure } from './failure'
-import { plain, short } from './format'
+import { pageId, plain, short } from './format'
 import type { Nexus } from './nexus'
 import { hint } from './Hint'
 import { count } from './words'
@@ -28,13 +28,13 @@ const VIEWS: [string, Sort, string][] = [
   ['Popular', 'downloads', ''],
   ['New', 'createdAt', ''],
 ]
-const LINK = /nexusmods\.com\/(?:games\/)?skyrimspecialedition\/mods\/(\d+)/i
 const seed = () => Math.floor(Math.random() * 2 ** 31)
 type Found = { mods: NexusMod[]; total: number }
 
 /** Skyrim Special Edition on Nexus Mods. It stays as it is while another page is open. */
 export function Browse({
   hidden,
+  at,
   nexus,
   variants,
   offer,
@@ -44,6 +44,8 @@ export function Browse({
   settings,
 }: {
   hidden: boolean
+  /** The number of the mod that another screen wants to show here. */
+  at: string | undefined
   nexus: Nexus
   variants: Variant[]
   offer: () => void
@@ -66,6 +68,9 @@ export function Browse({
   const [listing, setListing] = useState(false)
   /** The mod that was picked, which a link can do for one that is not in the list. */
   const [picked, setPicked] = useState<{ id: number; linked: boolean }>()
+  useEffect(() => {
+    if (at) setPicked({ id: Number(at), linked: true })
+  }, [at])
   const list = useRef<HTMLDivElement>(null)
   const filterButton = useRef<HTMLButtonElement>(null)
   const own = useMemo(() => ownFiles(variants), [variants])
@@ -155,7 +160,7 @@ export function Browse({
         ? ['Newest first', 'Oldest first']
         : ['Highest first', 'Lowest first']
   function type(next: string) {
-    const id = Number(LINK.exec(next)?.[1])
+    const id = pageId(next)
     setText(id ? '' : next)
     if (id) setPicked({ id, linked: true })
     else setPicked((old) => old && { ...old, linked: false })
