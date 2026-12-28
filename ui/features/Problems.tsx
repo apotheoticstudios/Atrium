@@ -9,7 +9,8 @@ import {
   type KeyboardEvent,
   type MouseEvent,
 } from 'react'
-import { Icon, type IconName } from '../icons'
+import { Arrow, Icon, type IconName } from '../icons'
+import { useKept } from '../kept'
 import type { Tool as Program } from '../launcher'
 import type { Level, Need, Problem, Sources } from '../problems'
 import type { Row, Variant } from '../types'
@@ -37,16 +38,46 @@ const levels: Record<Level, { icon: IconName; name: string; many: string; color:
 const order = Object.keys(levels) as Level[]
 type Filter = 'all' | 'hidden' | Level
 
-type Item = { id: string; problem: Problem }
+const kinds = ['Setup', 'Crashes', 'Requirements', 'Plugins', 'Mods', 'Tools'] as const
+type Kind = (typeof kinds)[number]
+const OUTDATED = 'OUTDATED_OUTPUT:'
+const PLUGIN = /\.es[mpl]$/i
+const kindByKey: Partial<Record<string, Kind>> = {
+  'Game folder': 'Setup',
+  Runtime: 'Setup',
+  SKSE: 'Setup',
+  Profile: 'Setup',
+  Deployment: 'Setup',
+  Recovery: 'Setup',
+  PROGRAM_FILES: 'Setup',
+  ONEDRIVE: 'Setup',
+  NO_CRASH_LOGGER: 'Crashes',
+  skse_missing: 'Requirements',
+  address_library: 'Requirements',
+  plugin_old: 'Plugins',
+  plugin_newer: 'Plugins',
+  Plugins: 'Plugins',
+  NEEDS_BEHAVIOUR: 'Tools',
+}
+/** The heading that a problem is under. Most are about the files of a mod. */
+function kindOf({ key, title, need }: Problem): Kind {
+  if (need) return 'Requirements'
+  if (key.startsWith('LAST_RUN:')) return 'Crashes'
+  if (key.startsWith(OUTDATED)) return 'Tools'
+  return kindByKey[key] ?? (PLUGIN.test(title) ? 'Plugins' : 'Mods')
+}
+
+type Item = { id: string; problem: Problem; kind: Kind }
 const columns: Column<Item>[] = [
   { label: '', name: 'Kind' },
   { label: 'Problem', find: 'Search problems', value: ({ problem }) => problem.title },
   { label: '', name: 'Actions' },
 ]
 const text = ({ problem }: Item) => [problem.title, problem.text, ...problem.files].join('\n')
+/** What the arrow keys go through. */
+const ROW = '.at-mod, .at-kind'
 /** Tools that make the animations of mods work. */
 const BEHAVIOUR = ['pandora', 'nemesis', 'fnis']
-const OUTDATED = 'OUTDATED_OUTPUT:'
 
 /** What the button of a problem does. */
 type Way = {
@@ -102,7 +133,7 @@ export function Problems({
       const own = [problem.key, problem.title, problem.text].join('\n')
       const n = seen.get(own) ?? 0
       seen.set(own, n + 1)
-      return { id: own + '\n' + n, problem }
+      return { id: own + '\n' + n, problem, kind: kindOf(problem) }
     })
   }, [problems])
   const matches = (filter: Filter) => (item: Item) => {
@@ -114,12 +145,33 @@ export function Problems({
   const filter = number(wanted) ? wanted : 'all'
   const items = useMemo(() => all.filter(matches(filter)), [all, filter])
   const list = useList('problems', columns, items, text)
+  const [closed, setClosed] = useKept<Kind[]>('problems.closed', [])
+  // The groups with the worst problems come first.
+  const groups = useMemo(() => {
+    const found = kinds.map((kind) => {
+      const items = list.shown.filter((item) => item.kind === kind)
+      const worst = order.findIndex((level) => items.some((item) => item.problem.level === level))
+      return { kind, items, worst }
+    })
+    return found.filter(({ items }) => items.length).sort((a, b) => a.worst - b.worst)
+  }, [list.shown])
+  // A search shows what it finds.
+  const isOpen = (kind: Kind) => !!list.query || !closed.includes(kind)
 
   // Only one row is in the way of Tab, and the arrow keys go to the others.
   const [here, setHere] = useState<string>()
-  const start = list.shown.some((item) => item.id === here) ? here : list.shown[0]?.id
+  function fold(kind: Kind) {
+    if (list.query) return
+    const rest = closed.filter((other) => other !== kind)
+    setClosed(rest.length < closed.length ? rest : [...closed, kind])
+  }
+  const ids = groups.flatMap(({ kind, items }) => [
+    kind,
+    ...(isOpen(kind) ? items.map((item) => item.id) : []),
+  ])
+  const start = here && ids.includes(here) ? here : ids[0]
   const place = useRef<number>(undefined)
-  const rows = () => [...(table.current?.querySelectorAll<HTMLElement>('.at-mod') ?? [])]
+  const rows = () => [...(table.current?.querySelectorAll<HTMLElement>(ROW) ?? [])]
   // The row that had the focus can be gone, and then the next one gets it.
   useLayoutEffect(() => {
     if (place.current === undefined || document.activeElement !== document.body) return
@@ -128,7 +180,7 @@ export function Problems({
   }, [list.shown])
   function keys(e: KeyboardEvent<HTMLElement>) {
     const every = rows()
-    const at = every.indexOf((e.target as Element).closest<HTMLElement>('.at-mod')!)
+    const at = every.indexOf((e.target as Element).closest<HTMLElement>(ROW)!)
     const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: every.length - 1 }[e.key]
     if (at < 0 || to === undefined) return
     e.preventDefault()
@@ -230,7 +282,7 @@ export function Problems({
     }
     if (key === 'Recovery') return { label: 'Recover', go: deploy.recover }
     if (key === 'Game folder') return { label: 'Open Settings', go: () => go('settings') }
-    if (level === 'blocked' && /\.es[mpl]$/i.test(title)) {
+    if (level === 'blocked' && PLUGIN.test(title)) {
       const own = plugins?.find((plugin) => plugin.name === title)?.variantId
       return { label: 'Show in Plugins', go: () => go('plugins', own ?? undefined) }
     }
@@ -272,6 +324,22 @@ export function Problems({
   if (!problems)
     return <Empty text="Checking every file of this profile. The first time can take minutes." />
 
+  const line = (item: Item) => {
+    const way = wayOf(item)
+    const { files, mods } = item.problem
+    return (
+      <Line
+        key={item.id}
+        item={item}
+        label={way?.label}
+        title={way?.off ?? way?.title}
+        off={!!way?.off || waiting.has(item.id)}
+        // The text names the first ones.
+        more={files.length > 3 || (!files.length && mods.length > 5)}
+        start={item.id === start}
+      />
+    )
+  }
   const percent = learning?.total ? Math.floor((learning.done / learning.total) * 100) : 0
   return (
     <>
@@ -342,7 +410,7 @@ export function Problems({
           onClick={press}
           onKeyDown={keys}
           onFocus={(e) => {
-            const row = e.target.closest<HTMLElement>('.at-mod')
+            const row = e.target.closest<HTMLElement>(ROW)
             place.current = row ? rows().indexOf(row) : undefined
             if (row) setHere(row.dataset.id)
           }}
@@ -351,22 +419,33 @@ export function Problems({
           }}
         >
           {list.head}
-          {list.shown.map((item) => {
-            const way = wayOf(item)
-            const { files, mods } = item.problem
-            return (
-              <Line
-                key={item.id}
-                item={item}
-                label={way?.label}
-                title={way?.off ?? way?.title}
-                off={!!way?.off || waiting.has(item.id)}
-                // The text names the first ones.
-                more={files.length > 3 || (!files.length && mods.length > 5)}
-                start={item.id === start}
-              />
-            )
-          })}
+          {groups.map(({ kind, items, worst }) => (
+            <div key={kind} role="rowgroup" aria-label={kind}>
+              <div role="row" className="kind">
+                <span role="gridcell">
+                  <button
+                    className="at-kind t-small"
+                    data-id={kind}
+                    tabIndex={kind === start ? 0 : -1}
+                    aria-expanded={isOpen(kind)}
+                    onClick={() => fold(kind)}
+                  >
+                    <Arrow />
+                    <b>{kind}</b>
+                    <span className="muted">{items.length.toLocaleString('en-US')}</span>
+                    {!isOpen(kind) && (
+                      <Sign
+                        name={levels[order[worst]].icon}
+                        text={levels[order[worst]].name}
+                        className={levels[order[worst]].color}
+                      />
+                    )}
+                  </button>
+                </span>
+              </div>
+              {isOpen(kind) && items.map(line)}
+            </div>
+          ))}
           {!list.shown.length && <p className="at-none t-small">No problems match.</p>}
         </div>
       )}

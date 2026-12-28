@@ -290,6 +290,55 @@ test('a hidden problem stays hidden until it is shown again', async () => {
   expect(button('Hidden1')).toBeUndefined()
 })
 
+test('problems are in groups that fold, the worst first', async () => {
+  const of = (key: string, more: Partial<Problem> = {}) => problem({ key, title: key, ...more })
+  const list = [
+    of('Old.esp', { level: 'blocked' }),
+    of('textures/a.dds', { level: 'blocked' }),
+    ...['Deployment', 'LAST_RUN:4', 'plugin_old', 'skse_version', 'address_library'].map((key) =>
+      of(key),
+    ),
+    of('OUTDATED_OUTPUT:bodyslide', { level: 'hint' }),
+    of('NO_CRASH_LOGGER', { level: 'hint' }),
+    of('NEEDS:nexus:7', { level: 'hint', need: page(7) }),
+  ]
+  await mount(fake(async () => list))
+  await visit('problems')
+  const heads = () => [...document.querySelectorAll('.at-kind')].map((el) => el.textContent)
+  const groups = ['Plugins2', 'Mods2', 'Setup1', 'Crashes2', 'Requirements2', 'Tools1']
+  expect(heads()).toEqual(groups)
+  const inGroup = (name: string) =>
+    [...labelled(name).querySelectorAll('.words b')].map((el) => el.textContent)
+  expect(inGroup('Plugins')).toEqual(['Old.esp', 'plugin_old'])
+  expect(inGroup('Mods')).toEqual(['textures/a.dds', 'skse_version'])
+  expect(inGroup('Requirements')).toEqual(['address_library', 'NEEDS:nexus:7'])
+
+  await press('Plugins2')
+  expect(inGroup('Plugins')).toEqual([])
+  // A closed one still says that something in it stops Skyrim.
+  expect(labelled('Plugins').querySelector('[role=img]')!.getAttribute('aria-label')).toBe(
+    'Stops Skyrim',
+  )
+  const plugins = button('Plugins2')!
+  await act(async () => plugins.focus())
+  await key(plugins, 'ArrowDown')
+  expect(document.activeElement).toBe(button('Mods2'))
+
+  // It stays closed, but a search looks in it.
+  await mount(fake(async () => list))
+  await visit('problems')
+  expect(inGroup('Plugins')).toEqual([])
+  await type(labelled('Search problems'), 'old')
+  expect(heads()).toEqual(['Plugins2'])
+  expect(inGroup('Plugins')).toEqual(['Old.esp', 'plugin_old'])
+  await type(labelled('Search problems'), '')
+  await press('Plugins2')
+  expect(inGroup('Plugins')).toHaveLength(2)
+
+  await press('Hints, 3')
+  expect(heads()).toEqual(['Crashes1', 'Requirements1', 'Tools1'])
+})
+
 test('about 2,000 problems can be searched, filtered and walked through', async () => {
   await demo()
   const own = []
@@ -305,12 +354,15 @@ test('about 2,000 problems can be searched, filtered and walked through', async 
   await wait(500)
   const all = titles().length
   expect(all).toBeGreaterThanOrEqual(2000)
-  const tabs = () => document.querySelectorAll('.at-problems .at-mod[tabindex="0"]')
+  const tabs = () => document.querySelectorAll('.at-problems :is(.at-mod, .at-kind)[tabindex="0"]')
   expect(tabs()).toHaveLength(1)
   const first = tabs()[0] as HTMLElement
+  expect(first.textContent).toBe('Setup1')
+  expect(button('Requirements2,000')).toBeDefined()
   await act(async () => first.focus())
   await key(first, 'ArrowDown')
-  expect(document.activeElement).toBe(document.querySelectorAll('.at-problems .at-mod')[1])
+  expect(document.activeElement).toBe(document.querySelector('.at-problems .at-mod'))
+  expect(tabs()).toHaveLength(1)
   expect(tabs()[0]).toBe(document.activeElement)
   await key(document.activeElement!, 'End')
   expect(document.activeElement).toBe([...document.querySelectorAll('.at-mod')].at(-1))

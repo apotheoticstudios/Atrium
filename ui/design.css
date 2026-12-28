@@ -4077,7 +4077,56 @@ body {
   padding-top: 7px;
   padding-bottom: 7px;
   border-radius: 0;
+  content-visibility: auto;
   contain-intrinsic-height: auto 52px;
+}
+.at-problems {
+  /* What gets the focus is not under the headings. */
+  scroll-padding-top: 66px;
+}
+.at-problems .kind {
+  position: sticky;
+  top: 33px;
+  z-index: 1;
+  background: var(--sheet);
+}
+.at-kind {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  min-height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: var(--well);
+  color: var(--ink);
+  cursor: pointer;
+}
+.at-kind:hover {
+  background: var(--hover);
+}
+.at-kind:focus-visible {
+  outline-offset: -2px;
+}
+.at-kind > svg {
+  width: 14px;
+  margin-right: 4px;
+  fill: var(--ink-muted);
+}
+.at-kind[aria-expanded='true'] > svg {
+  transform: rotate(90deg);
+}
+.at-kind b {
+  font-weight: 600;
+}
+.at-kind .i {
+  display: block;
+  width: 14px;
+  height: 14px;
+}
+.at-problems [role='rowgroup'] + [role='rowgroup'] {
+  margin-top: 6px;
 }
 .at-problems .at-mod + .at-mod {
   border-top: 1px solid var(--line);
@@ -4094,10 +4143,10 @@ body {
   width: 14px;
   height: 14px;
 }
-.at-problems .at-mod .blocked {
+.at-problems [role='rowgroup'] .blocked {
   color: var(--blocked);
 }
-.at-problems .at-mod .warning {
+.at-problems [role='rowgroup'] .warning {
   color: var(--warning);
 }
 .at-problems .words {

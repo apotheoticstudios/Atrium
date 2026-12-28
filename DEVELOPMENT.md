@@ -147,7 +147,7 @@ The desktop rejects a library call while another one runs. `ui/queue.ts` sends c
 
 ### Problems
 
-`ui/features/health.ts` asks for `problems` only while the page is open: after a change of the profile, the test folder or the tools, and after a tool or Skyrim has ended. A check waits its turn in the queue, because it reads every file of the profile. An answer that is out of date is dropped. `wayOf` in `Problems.tsx` turns the `fix` of a problem into its button. **Reinstall** opens the stored archive in the import dialog. **Check requirements** runs `learnNeeds`, and nothing else asks Nexus Mods for them.
+`ui/features/health.ts` asks for `problems` only while the page is open: after a change of the profile, the test folder or the tools, and after a tool or Skyrim has ended. A check waits its turn in the queue, because it reads every file of the profile. An answer that is out of date is dropped. `wayOf` in `Problems.tsx` turns the `fix` of a problem into its button, and `kindOf` picks its group from the key. A key that it does not know is under Mods, so a new check needs a line there if it belongs elsewhere. **Reinstall** opens the stored archive in the import dialog. **Check requirements** runs `learnNeeds`, and nothing else asks Nexus Mods for them.
 
 LOOT, separators and conflicts inside BSA archives have no page yet. The [backend](#backend) supports them.
 
