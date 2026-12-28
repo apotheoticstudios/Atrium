@@ -1,7 +1,7 @@
 //! Skyrim Special Edition on Nexus Mods: the account, the lists of Browse, and downloads.
 //! The key of the person is only in memory and in the password store of the system. It goes to
 //! Nexus Mods as a header, and never to the page, into a message, an address or a file.
-use super::{browse, logs, offer, reporter, Offer};
+use super::{browse, imports::ARCHIVES, logs, offer, reporter, Offer};
 use atrium_storage::{log::Source, needs::Need, Failure, Progress};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
@@ -53,7 +53,7 @@ const STORE: Failure = Failure::new(
 );
 const NOT_ZIP: Failure = Failure::new(
     "NOT_ZIP",
-    "This file is not a ZIP. Atrium can only import ZIP files.",
+    "Atrium can only import ZIP, 7z, RAR and self-extracting EXE files.",
 );
 const TOO_LARGE: Failure = Failure::new("TOO_LARGE", "Atrium can only import files up to 4 GB.");
 const CUT_OFF: Failure = Failure::new(
@@ -779,16 +779,17 @@ fn pause(after: Option<&str>, reset: Option<&str>, now: u64) -> u64 {
     wait.clamp(1, DAY)
 }
 
-/// A name for the file that is safe on Windows too. Refuses everything that is not a ZIP.
+/// A name for the file that is safe on Windows too. Refuses everything that cannot be a mod.
 fn safe_name(name: &str) -> Result<String, Failure> {
     const LENGTH: usize = 150;
     let name = name.rsplit(['/', '\\']).next().unwrap_or_default();
-    let stem = name.len().checked_sub(4).and_then(|at| {
-        let end = name.get(at..)?;
-        end.eq_ignore_ascii_case(".zip").then(|| &name[..at])
-    });
+    let (stem, end) = name.rsplit_once('.').ok_or(NOT_ZIP)?;
+    let end = end.to_ascii_lowercase();
+    if !ARCHIVES.contains(&&*end) {
+        return Err(NOT_ZIP);
+    }
     let odd = |c: char| c.is_control() || r#"<>:"|?*"#.contains(c);
-    let stem = stem.ok_or(NOT_ZIP)?.replace(odd, "_");
+    let stem = stem.replace(odd, "_");
     // The end has the number of the mod, its version and the date.
     let skip = stem.chars().count().saturating_sub(LENGTH);
     let stem: String = stem.chars().skip(skip).collect();
@@ -804,7 +805,7 @@ fn safe_name(name: &str) -> Result<String, Failure> {
         "" | "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
     ) || numbered("COM")
         || numbered("LPT");
-    Ok(format!("{}{stem}.zip", if reserved { "_" } else { "" }))
+    Ok(format!("{}{stem}.{end}", if reserved { "_" } else { "" }))
 }
 /// Nexus Mods leaves spaces and the like in its addresses.
 fn encoded(address: &str) -> String {
@@ -955,7 +956,7 @@ pub fn nexus_open(app: AppHandle, id: Option<u32>, file: Option<u32>) -> Result<
     let opened = browse(&url).map_err(|_| Failure::new("OPEN", "Could not open the browser."));
     logs::check(&app, Source::Library, None, opened)
 }
-/// Downloads a ZIP and offers it for import, as if it had been chosen in the dialog.
+/// Downloads an archive and offers it for import, as if it had been chosen in the dialog.
 #[tauri::command]
 pub async fn nexus_get(app: AppHandle, id: u32, file: u32) -> Result<Vec<Offer>, Failure> {
     logs::run(app, Source::Library, None, move |app| {

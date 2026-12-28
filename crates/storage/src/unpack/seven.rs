@@ -1,12 +1,15 @@
 //! 7z archives. Many files share one compressed block there, so that whatever comes before a
 //! file in its block has to be unpacked to reach it.
-use super::{bomb, damaged, limit, report, unsafe_file, Listed, Names, Report, Take, Watched};
+use super::{
+    bomb, damaged, limit, rar, report, unsafe_file, Listed, Names, Reader, Report, Take, Watched,
+};
 use crate::{Failure, Result};
 use sevenz_rust2::{Archive, BlockDecoder, EncoderMethod, Error, Password};
 use std::{
     collections::{BTreeSet, HashMap},
     fs::File,
     io::{self, Seek},
+    path::Path,
 };
 
 pub(super) const SIGNATURE: &[u8] = b"7z\xBC\xAF\x27\x1C";
@@ -14,8 +17,8 @@ pub(super) const SIGNATURE: &[u8] = b"7z\xBC\xAF\x27\x1C";
 const LIST_KB: usize = 128 * 1024;
 /// For the dictionary of a block, 1 GB and what the decoder adds. 7-Zip uses 64 MB for Ultra.
 const DECODER_KB: usize = 1025 * 1024;
-/// What 7-Zip uses unless the user picks another method by hand.
-const METHODS: [&[u8]; 12] = [
+/// What Atrium reads itself. 7-Zip only uses the last two if the user picks them by hand.
+const METHODS: [&[u8]; 14] = [
     EncoderMethod::ID_COPY,
     EncoderMethod::ID_LZMA,
     EncoderMethod::ID_LZMA2,
@@ -28,6 +31,17 @@ const METHODS: [&[u8]; 12] = [
     EncoderMethod::ID_BCJ_PPC,
     EncoderMethod::ID_BCJ_IA64,
     EncoderMethod::ID_BCJ_SPARC,
+    EncoderMethod::ID_BZIP2,
+    EncoderMethod::ID_DEFLATE,
+];
+/// What another program has to unpack: PPMd, Deflate64, and Zstandard, Brotli and LZ4 of the
+/// versions of 7-Zip that have them.
+const FOREIGN: [&[u8]; 5] = [
+    &[3, 4, 1],
+    &[4, 1, 9],
+    &[4, 0xF7, 0x11, 1],
+    &[4, 0xF7, 0x11, 2],
+    &[4, 0xF7, 0x11, 4],
 ];
 
 pub(super) struct Seven {
@@ -53,7 +67,7 @@ fn unsupported() -> Failure {
     )
 }
 
-pub(super) fn open(mut file: File, f: &mut Report<'_>) -> Result<(Listed, Seven)> {
+pub(super) fn open(mut file: File, path: &Path, f: &mut Report<'_>) -> Result<(Listed, Reader)> {
     report(f, "Checking files", 0, 0)?;
     file.rewind()?;
     let packed = file.metadata()?.len();
@@ -62,8 +76,10 @@ pub(super) fn open(mut file: File, f: &mut Report<'_>) -> Result<(Listed, Seven)
     if archive.files.len() > super::MAX_ENTRIES {
         return Err(limit());
     }
-    let mut coders = archive.blocks.iter().flat_map(|block| &block.coders);
-    if coders.any(|coder| !METHODS.contains(&coder.encoder_method_id())) {
+    let coders = archive.blocks.iter().flat_map(|block| &block.coders);
+    let mut methods = coders.map(|coder| coder.encoder_method_id());
+    let foreign = methods.clone().any(|method| FOREIGN.contains(&method));
+    if methods.any(|method| !METHODS.contains(&method) && !FOREIGN.contains(&method)) {
         return Err(unsupported());
     }
     let mut names = Names::default();
@@ -92,12 +108,23 @@ pub(super) fn open(mut file: File, f: &mut Report<'_>) -> Result<(Listed, Seven)
     if bomb(names.total, packed) {
         return Err(limit());
     }
+    let listed = names.finish()?;
+    if foreign {
+        let promised = places.iter().map(|&at| {
+            let file = &archive.files[at];
+            // An empty file has no checksum.
+            let known = file.has_crc || file.size == 0;
+            (file.size, known.then_some(file.crc as u32))
+        });
+        let (listed, unpacked) = rar::unpack(path, promised.collect(), f)?;
+        return Ok((listed, Reader::Unpacked(unpacked)));
+    }
     let seven = Seven {
         file,
         archive,
         places,
     };
-    Ok((names.finish()?, seven))
+    Ok((listed, Reader::Seven(Box::new(seven))))
 }
 
 fn block<'a>(

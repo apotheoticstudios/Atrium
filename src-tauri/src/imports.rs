@@ -20,7 +20,8 @@ use std::{
 };
 use tauri::{ipc::Response, AppHandle, Emitter, Manager};
 
-const ARCHIVES: [&str; 3] = ["zip", "7z", "rar"];
+/// The file types of mods on Nexus Mods. An EXE only counts if there is an archive in it.
+pub const ARCHIVES: [&str; 4] = ["zip", "7z", "rar", "exe"];
 
 #[derive(Default)]
 pub struct Offers {
@@ -86,7 +87,7 @@ pub fn offer(app: &AppHandle, paths: &[PathBuf]) -> Result<Vec<Offer>, Failure> 
         if !meta.is_file() || !ARCHIVES.iter().any(|e| extension.eq_ignore_ascii_case(e)) {
             return Err(Failure::new(
                 "NOT_ZIP",
-                "Choose ZIP, 7z or RAR archives. Folders and links do not work here.",
+                "Choose ZIP, 7z, RAR or self-extracting EXE archives. Folders and links do not work here.",
             ));
         }
         let filename = path.file_name().unwrap_or_default().to_string_lossy();
@@ -110,7 +111,7 @@ pub fn offered(app: &AppHandle, token: u64) -> Result<Entry, Failure> {
 pub async fn choose_zips(app: AppHandle) -> Result<Vec<Offer>, Failure> {
     let chosen = dialog(&app)
         .set_title("Import archives")
-        .add_filter("ZIP, 7z and RAR archives", &ARCHIVES)
+        .add_filter("Archives", &ARCHIVES)
         .pick_files()
         .await
         .unwrap_or_default();

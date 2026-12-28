@@ -1,5 +1,6 @@
 //! RAR archives, unpacked by 7-Zip if it is installed, or else by the `tar` that comes with
-//! Windows and macOS, which reads them too.
+//! Windows and macOS, which reads them too. ZIP and 7z archives with a compression that Atrium
+//! cannot read itself go the same way.
 //!
 //! That `tar` says nothing when an archive is cut short or a file does not fit its checksum. So
 //! what came out is compared with the sizes and checksums in the archive.
@@ -18,7 +19,7 @@ use tempfile::TempDir;
 
 const FAILED: Failure = Failure::new(
     "RAR",
-    "Neither 7-Zip nor Windows can open this RAR archive. Install 7-Zip and try again, or extract it with WinRAR and pack the files as a ZIP.",
+    "Neither 7-Zip nor Windows can open this archive. Install 7-Zip and try again, or extract it with another program and pack the files as a ZIP.",
 );
 
 const PARTS: Failure = Failure::new(
@@ -114,7 +115,7 @@ fn run(mut program: Command, dir: &Path, bytes: u64, f: &mut Report<'_>) -> Resu
         Ok(child) => Running(child),
         Err(error) => {
             logs::error(format!(
-                "RAR: {}: {error}",
+                "Unpacking: {}: {error}",
                 program.get_program().to_string_lossy()
             ));
             return Ok(false);
@@ -124,7 +125,7 @@ fn run(mut program: Command, dir: &Path, bytes: u64, f: &mut Report<'_>) -> Resu
         if let Some(status) = child.0.try_wait()? {
             return Ok(status.success());
         }
-        report(f, "Unpacking RAR archive", 0, bytes)?;
+        report(f, "Unpacking archive", 0, bytes)?;
         // A small archive can claim to hold more than any drive has.
         if tick % 20 == 19 {
             match list(dir) {
@@ -250,14 +251,24 @@ fn crc(path: &Path) -> Result<u32> {
 }
 
 pub(super) fn open(archive: &Path, f: &mut Report<'_>) -> Result<(Listed, Unpacked)> {
+    unpack(archive, promised(archive)?, f)
+}
+
+/// Unpacks an archive whose files have to come out with these sizes and checksums.
+pub(super) fn unpack(
+    archive: &Path,
+    mut promised: Vec<(u64, Option<u32>)>,
+    f: &mut Report<'_>,
+) -> Result<(Listed, Unpacked)> {
     let bytes = archive.metadata()?.len();
-    let mut promised = promised(archive)?;
     for program in programs(archive) {
         let dir = tempfile::Builder::new().prefix("atrium-rar-").tempdir()?;
         if !run(program, dir.path(), bytes, f)? {
             continue;
         }
-        let (found, folders) = list(dir.path())?;
+        let (mut found, folders) = list(dir.path())?;
+        // Drives list them in any order.
+        found.sort_unstable();
         // Names can come out in another encoding, so they are not compared.
         let exact = promised.iter().all(|(_, crc)| crc.is_some());
         let mut came = Vec::new();
@@ -271,7 +282,7 @@ pub(super) fn open(archive: &Path, f: &mut Report<'_>) -> Result<(Listed, Unpack
         promised.sort_unstable();
         came.sort_unstable();
         if promised != came {
-            logs::error("RAR: the files do not fit the sizes and checksums in the archive");
+            logs::error("Unpacking: the files do not fit the sizes and checksums in the archive");
             return Err(damaged());
         }
         let mut names = Names::default();

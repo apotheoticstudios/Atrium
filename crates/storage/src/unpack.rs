@@ -45,7 +45,7 @@ pub(crate) fn hex(hash: impl Digest) -> String {
 }
 
 pub(crate) fn damaged() -> Failure {
-    Failure::new("BAD_ZIP", "The archive is damaged or unsupported. Download it again. A ZIP has to be unencrypted, with Store or Deflate compression.")
+    Failure::new("BAD_ZIP", "The archive is damaged or has a password. Download it again, or extract it and pack the files as a ZIP.")
 }
 fn unsafe_file(name: &str) -> Failure {
     // Escaped and cut short, since such a name can hold anything.
@@ -59,18 +59,65 @@ pub(crate) fn limit() -> Failure {
     )
 }
 
+/// Where the archive in this file starts. That is 0, except in a program that unpacks itself. Those
+/// are a small program with an archive behind it. Atrium takes the archive and never runs them.
+// shortcut: a ZIP in a program counts as none, since its positions can mean either file. Read them
+// if somebody finds such a mod, there was none among 7,000 files of Nexus Mods.
+fn embedded(file: &mut File) -> Result<u64> {
+    const NOTHING: Failure = Failure::new(
+        "PROGRAM",
+        "This is a program without an archive that Atrium can read. Atrium never runs a download. If it is a tool, add it under Tools.",
+    );
+    let start = |file: &mut File, at: u64, most: u64| -> Result<Vec<u8>> {
+        let mut found = Vec::new();
+        file.seek(SeekFrom::Start(at))?;
+        file.take(most).read_to_end(&mut found)?;
+        Ok(found)
+    };
+    let number = |bytes: &[u8], at: usize| {
+        let bytes = bytes.get(at..at + 4).ok_or(NOTHING)?;
+        Ok::<_, Failure>(u32::from_le_bytes(bytes.try_into().unwrap()))
+    };
+    let head = start(file, 0, 4096)?;
+    if !head.starts_with(b"MZ") {
+        file.rewind()?;
+        return Ok(0);
+    }
+    // The program ends where the last of its sections does.
+    let at = number(&head, 0x3C)? as usize;
+    let sections = number(&head, at.saturating_add(4))? >> 16;
+    let table = at.saturating_add(24 + (number(&head, at.saturating_add(20))? & 0xFFFF) as usize);
+    let mut end = 0;
+    for section in 0..sections as usize {
+        let section = table.saturating_add(section * 40);
+        let place = number(&head, section.saturating_add(20))?;
+        let size = number(&head, section.saturating_add(16))?;
+        end = end.max(u64::from(place) + u64::from(size));
+    }
+    // 7-Zip puts a few settings in between.
+    let after = start(file, end, 1 << 20)?;
+    let archive = |at: &usize| {
+        let after = &after[*at..];
+        after.starts_with(seven::SIGNATURE) || after.starts_with(RAR)
+    };
+    let at = (0..after.len()).find(archive).ok_or(NOTHING)?;
+    Ok(file.seek(SeekFrom::Start(end + at as u64))?)
+}
+
+const RAR: &[u8] = b"Rar!\x1A\x07";
+
 /// The extension that belongs to the contents, whatever the file is called.
 fn kind(start: &[u8]) -> Result<&'static str> {
     if start.starts_with(seven::SIGNATURE) {
         Ok("7z")
     } else if start.starts_with(b"PK") {
         Ok("zip")
-    } else if start.starts_with(b"Rar!\x1A\x07") {
+    } else if start.starts_with(RAR) {
         Ok("rar")
     } else {
         Err(Failure::new(
             "NOT_ZIP",
-            "This is not a ZIP, 7z or RAR archive, or it is damaged. Choose another file or download it again.",
+            "This is not a ZIP, 7z, RAR or self-extracting EXE archive, or it is damaged. Choose another file or download it again.",
         ))
     }
 }
@@ -106,7 +153,8 @@ pub(crate) struct Copied {
     pub extension: &'static str,
 }
 
-/// Reads an archive once, into `dest` if there is one.
+/// Reads an archive once, into `dest` if there is one. Of a program that unpacks itself, only the
+/// archive counts.
 pub(crate) fn copy_archive(
     source: &Path,
     dest: Option<&Path>,
@@ -125,21 +173,22 @@ pub(crate) fn copy_archive(
     if !info.is_file() {
         return Err(Failure::new(
             "NOT_ZIP",
-            "Choose a ZIP, 7z or RAR archive on this computer. Folders and links are unsupported.",
+            "Choose a ZIP, 7z, RAR or self-extracting EXE archive on this computer. Folders and links are unsupported.",
         ));
     }
     let size = info.len();
     if size > MAX_ARCHIVE {
         return Err(limit());
     }
-    if size < 22 {
-        return Err(damaged());
-    }
     let stage = match dest {
         Some(_) => "Copying archive",
         None => "Checking archive",
     };
     let mut reader = File::open(source)?;
+    let size = size.saturating_sub(embedded(&mut reader)?);
+    if size < 22 {
+        return Err(damaged());
+    }
     let mut extension = "";
     let mut out = dest.map(File::create_new).transpose()?;
     let mut hash = Sha256::new();
@@ -273,7 +322,8 @@ enum Reader {
     /// Where each file is in the ZIP.
     Zip(Box<ZipArchive<BufReader<File>>>, Vec<usize>),
     Seven(Box<seven::Seven>),
-    Rar(rar::Unpacked),
+    /// By another program.
+    Unpacked(rar::Unpacked),
 }
 /// Gets the number of a file and its data.
 type Take<'a> = dyn FnMut(usize, &mut dyn Read) -> Result<()> + 'a;
@@ -302,21 +352,23 @@ impl Read for Watched<'_, '_> {
 /// Checks an archive and lists its files. Nothing is unpacked yet.
 pub(crate) fn open(path: &Path, f: &mut Report<'_>) -> Result<(Vec<Member>, Contents)> {
     let mut file = File::open(path)?;
+    let mut copy;
+    let mut path = path;
+    if embedded(&mut file)? > 0 {
+        copy = tempfile::NamedTempFile::new()?;
+        io::copy(&mut file, &mut copy)?;
+        file = copy.reopen()?;
+        path = copy.path();
+    }
     let mut start = Vec::new();
     (&mut file).take(8).read_to_end(&mut start)?;
     let ((files, folders), reader) = match kind(&start)? {
-        "7z" => {
-            let (listed, seven) = seven::open(file, f)?;
-            (listed, Reader::Seven(Box::new(seven)))
-        }
+        "7z" => seven::open(file, path, f)?,
         "rar" => {
             let (listed, unpacked) = rar::open(path, f)?;
-            (listed, Reader::Rar(unpacked))
+            (listed, Reader::Unpacked(unpacked))
         }
-        _ => {
-            let (listed, zip, places) = open_zip(BufReader::new(file), f)?;
-            (listed, Reader::Zip(Box::new(zip), places))
-        }
+        _ => open_zip(BufReader::new(file), path, f)?,
     };
     let contents = Contents {
         sizes: files.iter().map(|file| file.bytes).collect(),
@@ -346,7 +398,7 @@ impl Contents {
                 Reader::Zip(zip, places) => {
                     Box::new(zip.by_index(places[i]).map_err(|_| damaged())?)
                 }
-                Reader::Rar(unpacked) => Box::new(unpacked.open(i)?),
+                Reader::Unpacked(unpacked) => Box::new(unpacked.open(i)?),
                 Reader::Seven(_) => unreachable!("read above"),
             };
             let mut input = Watched {
@@ -537,8 +589,11 @@ fn directory(input: &mut BufReader<File>) -> Result<(usize, u64)> {
 }
 
 type Listed = (Vec<Member>, HashSet<String>);
-type Zip = ZipArchive<BufReader<File>>;
-fn open_zip(mut reader: BufReader<File>, f: &mut Report<'_>) -> Result<(Listed, Zip, Vec<usize>)> {
+fn open_zip(
+    mut reader: BufReader<File>,
+    path: &Path,
+    f: &mut Report<'_>,
+) -> Result<(Listed, Reader)> {
     let (count, offset) = directory(&mut reader)?;
     let mut zip = ZipArchive::new(reader).map_err(|_| damaged())?;
     if zip.len() != count || zip.central_directory_start() != offset || zip.offset() != 0 {
@@ -547,19 +602,20 @@ fn open_zip(mut reader: BufReader<File>, f: &mut Report<'_>) -> Result<(Listed, 
     let mut names = Names::default();
     let mut ranges = Vec::new();
     let mut places = Vec::new();
+    let mut promised = Vec::new();
+    let mut foreign = false;
     for i in 0..count {
         if i % 64 == 0 {
             report(f, "Checking files", i as u64, count as u64)?
         }
         let file = zip.by_index_raw(i).map_err(|_| damaged())?;
-        if file.encrypted()
-            || !matches!(
-                file.compression(),
-                CompressionMethod::Stored | CompressionMethod::Deflated
-            )
-        {
+        if file.encrypted() {
             return Err(damaged());
         }
+        foreign |= !matches!(
+            file.compression(),
+            CompressionMethod::Stored | CompressionMethod::Deflated | CompressionMethod::Bzip2
+        );
         // Finder writes UTF-8 without saying so, which would garble every accent.
         let name = std::str::from_utf8(file.name_raw()).unwrap_or(file.name());
         let folder = file.is_dir();
@@ -585,11 +641,17 @@ fn open_zip(mut reader: BufReader<File>, f: &mut Report<'_>) -> Result<(Listed, 
         names.add(&[name, file.name()], folder, file.size())?;
         if !folder {
             places.push(i);
+            promised.push((file.size(), Some(file.crc32())));
         }
     }
     ranges.sort_unstable();
     if ranges.windows(2).any(|r| r[0].1 > r[1].0) {
         return Err(damaged());
     }
-    Ok((names.finish()?, zip, places))
+    let listed = names.finish()?;
+    if foreign {
+        let (listed, unpacked) = rar::unpack(path, promised, f)?;
+        return Ok((listed, Reader::Unpacked(unpacked)));
+    }
+    Ok((listed, Reader::Zip(Box::new(zip), places)))
 }

@@ -340,7 +340,7 @@ Records stay for 180 days and checksums for 90. The record takes at most 400 MB.
 
 ### Archives and installers
 
-`unpack.rs` reads ZIP, 7z and RAR. Atrium has no RAR code of its own, because the licence of UnRAR does not fit. It has the `tar` of the system unpack a RAR into a private folder, and compares every size and checksum with the headers that it reads itself. An encrypted or split archive is refused.
+`unpack.rs` reads ZIP, 7z, RAR, and self-extracting EXE files with a 7z or RAR in them. Of 7,433 files from 1,342 random mods for Skyrim SE on Nexus Mods, 61% were 7z, 20% ZIP, 16% RAR and one an EXE. The rest were recent uploads, which get their ending from another field. For an EXE, Atrium finds the end of the program in its header, takes the archive behind it and keeps only that. Atrium has no RAR code of its own, because the licence of UnRAR does not fit. It has the `tar` of the system unpack a RAR into a private folder, and compares every size and checksum with the headers that it reads itself. A ZIP or 7z with PPMd, LZMA, Deflate64 or Zstandard goes the same way if Atrium cannot read it itself. An encrypted or split archive is refused, and so is a program without an archive, such as an installer.
 
 `installer.rs` replaces `fomod.rs`. `installer/wizard.rs` gives the pages the same answers as before. An archive without a usable installer now gets its files placed by their folders, so a wrapper folder disappears and files for the folder of `SkyrimSE.exe` go into `Root`. Several folders like `00 Core` become packages to choose from. The library remembers the choices.
 

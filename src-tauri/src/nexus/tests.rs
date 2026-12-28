@@ -336,8 +336,8 @@ fn nothing_is_left_of_a_download_that_fails() {
 }
 
 #[test]
-fn only_zips_from_safe_addresses_and_for_premium() {
-    let server = site("Oak.7z", "\"10\"", ok("0123456789"));
+fn only_archives_from_safe_addresses_and_for_premium() {
+    let server = site("Oak.pdf", "\"10\"", ok("0123456789"));
     assert_eq!(server.get(|_| true).unwrap_err().code, "NOT_ZIP");
     assert_eq!(server.seen.lock().unwrap().len(), 1);
 
@@ -395,10 +395,13 @@ fn names_are_safe_on_windows() {
     assert_eq!(name("Community.zip"), "Community.zip");
     assert_eq!(name(".. .zip"), "_.zip");
     assert_eq!(name(".zip"), "_.zip");
+    assert_eq!(name("Oak.RAR"), "Oak.rar");
+    assert_eq!(name("Oak-3-1-0.7z"), "Oak-3-1-0.7z");
+    assert_eq!(name("con.exe"), "_con.exe");
     let long = name(&format!("{}-3-1-0-1600000000.zip", "é".repeat(300)));
     assert_eq!(long.chars().count(), 154);
     assert!(long.ends_with("-3-1-0-1600000000.zip"));
-    for bad in ["", "zip", "Oak.rar", "Oak.zip/", "Oak.zip.exe", "é"] {
+    for bad in ["", "zip", "Oak.bsa", "Oak.zip/", "Oak.zip.scr", "é"] {
         assert_eq!(safe_name(bad).unwrap_err().code, "NOT_ZIP", "{bad}");
     }
 }

@@ -106,7 +106,7 @@ fn mod_id(text: &str) -> Option<u32> {
 /// even with numbers in them, since a wrong page is worse than none.
 pub fn from_name(filename: &str) -> Option<Origin> {
     let (stem, extension) = filename.rsplit_once('.')?;
-    if !["zip", "7z", "rar"]
+    if !["zip", "7z", "rar", "exe"]
         .iter()
         .any(|known| extension.eq_ignore_ascii_case(known))
     {

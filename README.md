@@ -6,7 +6,7 @@ On macOS, double-click `Start-Atrium.command` after building. It opens the debug
 
 ## Import mods
 
-1. Open **Library** and choose **Import**, or drop up to 32 ZIP, 7z or RAR archives onto the app. Atrium suggests a name and version from the file name, including the ones Nexus Mods uses. **Add to** puts the mod into a profile right away. You can skip a ZIP, cancel, or drop more while the window is open.
+1. Open **Library** and choose **Import**, or drop up to 32 ZIP, 7z, RAR or self-extracting EXE archives onto the app. Atrium suggests a name and version from the file name, including the ones Nexus Mods uses. **Add to** puts the mod into a profile right away. You can skip a ZIP, cancel, or drop more while the window is open.
 2. If a mod comes with a FOMOD installer, Atrium shows its pages and marks the options that go with the mods in your profile. Only the files you choose are imported. Atrium never runs a script from a mod. For an archive with one of the older script installers, Atrium goes by the names of the folders, and some files can end up in the wrong place.
 3. Give two different ZIPs the same mod name and different version numbers to group them. A new version takes the place of the old one in the profile, and the old one stays in the library. Importing the same ZIP twice returns the existing version. It also repairs library files of that version that are missing or damaged.
 4. Select a mod to add it to profiles or to change its version there. **Delete** works once no profile uses it, also not as a disabled mod. It deletes Atrium’s ZIP copy and any files unique to it. Your original ZIP stays in place. **Clean up** does the same for old versions and unused mods. A mod from Nexus Mods has its picture at the top.
@@ -24,7 +24,7 @@ To download inside Atrium you need a Premium account:
 2. Paste it into the field and choose **Sign in**. Atrium checks the key with Nexus Mods and keeps it in the Windows Credential Manager, or in the Keychain on a Mac. **Sign out** deletes it.
 3. Choose **Install** on a mod. Atrium downloads its main file and opens the import with name, version, author and category filled in. **Files** has the others.
 
-With a free account, or without one, **Install** opens the files of the mod in your browser. Choose **Manual download** there, then import the file. Atrium itself only downloads ZIP files. Get a 7z or RAR in your browser, then import it. It does not answer **Mod Manager Download** on the website yet.
+With a free account, or without one, **Install** opens the files of the mod in your browser. Choose **Manual download** there, then import the file. It does not answer **Mod Manager Download** on the website yet.
 
 A personal key is only for you and for testing. Do not share it.
 
@@ -72,7 +72,7 @@ Skyrim starts with the files that are already in its folder. Atrium does not put
 
 ## Formats and storage
 
-Use unencrypted ZIP, 7z or RAR archives in one part. ZIPs need Store or Deflate compression. RAR needs the `tar` that Windows 10, Windows 11 and macOS come with. Atrium rejects ZIP64 archives, links, dangerous or conflicting paths and excessive expansion. It supports up to 50,000 entries, a 32 MiB central directory, archives and individual files under 4 GiB, and 8 GiB total extracted data. Files over 16 MiB must expand by at most 1,000 times. **This version updates your library, and older versions of Atrium cannot open it afterwards.** Atrium first copies its catalogue to `skyrim-se.backups`, and keeps a copy of each of the last seven days with changes. Those copies hold no mods.
+Use unencrypted ZIP, 7z or RAR archives in one part. An EXE works if it is a self-extracting 7z or RAR archive. Atrium takes the files out and never runs it. RAR and a few rare kinds of compression need 7-Zip, or the `tar` that Windows 10, Windows 11 and macOS come with. Atrium rejects ZIP64 archives, links, dangerous or conflicting paths and excessive expansion. It supports up to 50,000 entries, a 32 MiB central directory, archives and individual files under 4 GiB, and 8 GiB total extracted data. Files over 16 MiB must expand by at most 1,000 times. **This version updates your library, and older versions of Atrium cannot open it afterwards.** Atrium first copies its catalogue to `skyrim-se.backups`, and keeps a copy of each of the last seven days with changes. Those copies hold no mods.
 
 Leave space for both the archive and its extracted contents during import. Atrium never runs files from an archive.
 

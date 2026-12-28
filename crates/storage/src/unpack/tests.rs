@@ -110,6 +110,8 @@ fn a_solid_7z_archive_gives_up_only_the_wanted_files() {
             EncoderMethod::LZMA2.into(),
         ],
         vec![EncoderMethod::COPY.into()],
+        vec![EncoderMethod::BZIP2.into()],
+        vec![EncoderMethod::DEFLATE.into()],
     ] {
         let archive = solid(&entries, methods);
         let all = lab.all(&archive).unwrap();
@@ -352,4 +354,82 @@ fn the_contents_decide_what_an_archive_is() {
     assert_eq!(failure.code, "NOT_ZIP");
     let folder = copy_archive(dir.path(), None, &mut |_| true).err().unwrap();
     assert_eq!(folder.code, "NOT_ZIP");
+}
+
+/// A program with one section, which has the start of a 7z archive in it like the real ones.
+fn program(behind: &[u8]) -> Vec<u8> {
+    let mut all = vec![0; 0x200];
+    all[..2].copy_from_slice(b"MZ");
+    all[0x3C] = 0x80;
+    all[0x80..0x84].copy_from_slice(b"PE\0\0");
+    all[0x86] = 1;
+    all[0x94] = 0x10;
+    all[0xB8..0xC0].copy_from_slice(&[0, 1, 0, 0, 0, 2, 0, 0]);
+    all.resize(0x300, 0);
+    all[0x210..0x216].copy_from_slice(seven::SIGNATURE);
+    all.extend(behind);
+    all
+}
+
+#[test]
+fn a_program_that_unpacks_itself_gives_its_archive() {
+    let lab = Lab::new();
+    let files: [Entry; 2] = [("Oak.esp", b"plugin"), ("textures/oak.dds", b"wood")];
+    let archive = solid(&files, vec![EncoderMethod::LZMA2.into()]);
+    let settings = b";!@Install@!UTF-8!\nTitle=\"Oak\"\n;!@InstallEnd@!";
+    let whole = program(&[&settings[..], &archive].concat());
+    let expected = files.map(|(name, body)| (name.into(), body.into()));
+    assert_eq!(lab.all(&whole).unwrap(), expected);
+
+    // The library gets the archive without the program, whichever of the two was there first.
+    let copy = |bytes: &[u8]| {
+        let path = lab.0.path().join("Oak.exe");
+        let out = lab.0.path().join("copy");
+        let _ = fs::remove_file(&out);
+        fs::write(&path, bytes).unwrap();
+        let copied = copy_archive(&path, Some(&out), &mut |_| true)?;
+        Ok::<_, Failure>((copied.digest, copied.extension, fs::read(out).unwrap()))
+    };
+    let kept = copy(&whole).unwrap();
+    assert_eq!((kept.1, &kept.2), ("7z", &archive));
+    assert_eq!(copy(&archive).unwrap().0, kept.0);
+
+    for other in [program(b""), program(&[b'x'; 100]), whole[..0x90].to_vec()] {
+        assert_eq!(lab.code(&other), "PROGRAM");
+        assert_eq!(copy(&other).unwrap_err().code, "PROGRAM");
+    }
+    for at in 0..0x200 {
+        for byte in [0, 1, 0x7F, 0x80, 0xFF] {
+            let mut changed = whole.clone();
+            changed[at] = byte;
+            // The archive is found or not, but nothing else can come out.
+            assert!(lab.all(&changed).map_or(true, |found| found == expected));
+        }
+    }
+}
+
+#[test]
+fn rare_compressions_open_too() {
+    let lab = Lab::new();
+    let expected = [
+        ("Oak.esp".to_owned(), b"plugin".to_vec()),
+        ("empty.txt".to_owned(), Vec::new()),
+        ("textures/oak.dds".to_owned(), b"wood wood wood".to_vec()),
+    ];
+    let ppmd = include_bytes!("ppmd.7z");
+    for archive in [
+        &ppmd[..],
+        include_bytes!("lzma.zip"),
+        include_bytes!("bzip2.zip"),
+    ] {
+        let mut all = lab.all(archive).unwrap();
+        all.sort_unstable();
+        assert_eq!(all, expected);
+    }
+    // Another program unpacks this one, and what it does with damage must not get through.
+    let (_, contents) = lab.open(ppmd).unwrap();
+    assert!(matches!(contents.reader, Reader::Unpacked(_)));
+    let mut damaged = ppmd.to_vec();
+    damaged[40] ^= 1;
+    assert!(["BAD_ZIP", "RAR"].contains(&lab.code(&damaged)));
 }
