@@ -385,7 +385,7 @@ The project's owner approved these on 28 December 2026.
 - Collections: INI tweaks are not applied, and an export has no patches. No real collection and no real Vortex has been tried with them.
 - `crates/online` was only tested with a server on the same computer. It only trusts public certificates, so a network that adds its own gets in the way.
 - `learnNeeds` reads the requirements on the pages of Nexus Mods. Those are hints, since authors also list what only some people need. What the user sets is a warning. Neither stops Skyrim.
-- Not planned: links instead of copies as the default, merging mods, automatic deployment, uploading reports and running scripts of mods.
+- Not planned: merging mods, automatic deployment, uploading reports and running scripts of mods.
 
 ### Reference notes
 
