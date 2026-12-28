@@ -1,5 +1,5 @@
 import type { Collection, Comparison, Member, Used } from './collections'
-import type { Difference, Event, Restored } from './history'
+import type { Difference, Event, FileChanges, Past, Restored } from './history'
 import type { Progress } from './types'
 
 /** A copy of the catalogue, which has no mods in it. */
@@ -58,6 +58,9 @@ export type Answers = {
 
   /** The newest ones first. */
   events: Event[]
+  eventFiles: FileChanges
+  /** Everything that happened to one file, the newest first. */
+  fileHistory: Past[]
   setNote: Event
   /** What has to change to get from one moment to the other. */
   compareProfiles: Difference

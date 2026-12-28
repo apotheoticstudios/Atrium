@@ -1,6 +1,6 @@
 # Atrium
 
-Atrium 0.5.0 is a desktop mod library for Skyrim Special Edition. Import archives, find mods on Nexus Mods, organise profiles, resolve conflicts and try deployment without installing Skyrim. Everything but Nexus Mods works offline. **Deploy** works with disposable folders only, so your mods do not reach the real game folder yet. On Windows, Atrium starts Skyrim, SKSE and your tools. Nobody has tried that on a Windows PC yet. Nexus Mods is a test version that uses your personal API key. The history of every file is built but has no page yet. A button that cannot do its work yet is greyed out and says why when you point at it.
+Atrium 0.5.0 is a desktop mod library for Skyrim Special Edition. Import archives, find mods on Nexus Mods, organise profiles, resolve conflicts and try deployment without installing Skyrim. Everything but Nexus Mods works offline. **Deploy** works with disposable folders only, so your mods do not reach the real game folder yet. On Windows, Atrium starts Skyrim, SKSE and your tools. Nobody has tried that on a Windows PC yet. Nexus Mods is a test version that uses your personal API key. A button that cannot do its work yet is greyed out and says why when you point at it.
 
 On macOS, double-click `Start-Atrium.command` after building. It opens the debug app if available, then falls back to the release app. The separate developer launcher `Start-Atrium-Team.command` runs two Claude Code sessions with editing and shell access. It uses your subscriptions and refuses a second run of the same assignment.
 
@@ -84,6 +84,8 @@ Leave enough free space for backups and the files that are copied. The library k
 3. In **Tools**, choose **Add tool** to register a program. Pin up to three of them to have them above **Launch**. **Edit** changes the name and the command line. Known tools come with the one they need, and Atrium fills in the folders for `{game}`, `{data}`, `{plugins}` and `{output}`. Removing a tool leaves the program itself in place.
 
 Skyrim starts with the files that are already in its folder. Atrium does not put your mods there yet. Skyrim and SKSE only start on Windows, and only while no check fails. The checks compare every file, which can take minutes with a big mod list. Tools start without these checks. Windows programs only run on Windows and Mac apps only on a Mac.
+
+**History** lists what Atrium, Skyrim and your tools did. Open an entry to give it a note, to see its files, and to see everything that ever happened to one of them. An entry of a profile also shows what changed, and **Restore** brings the whole profile back to that moment. Entries without a note go after 180 days.
 
 **Logs** shows what Atrium did and what went wrong, mixed with the logs of LOOT, SKSE, Papyrus and crashes. **Details** has every step of Atrium with its error codes. **Save report** puts together what somebody who helps you needs to know. It leaves out names, folders and keys, and you see all of it before it is saved. Atrium sends it nowhere.
 

@@ -183,6 +183,10 @@ The page does not offer the `mark` of a section, but it keeps what is there.
 
 **Archives** in **Conflicts** reads the BSA archives with `inspect_archives` when it opens, and again after a change of the profile. The load order decides about these files, so nobody can pick a winner there. With `files`, a fixture of the test bridge holds the files that a test gives it.
 
+### History
+
+`ui/features/HistoryPage.tsx` reads `events` in parts of 200, with the filters and the search in the query, and reads the newest part again when the workspace changes. `eventWords` in `ui/features/history.ts` has the words for every kind of event. A kind that it does not know shows its subject. "What it changed" compares the state after the event before with the state after this one, so the oldest recorded state has nothing to compare with and shows the message of the library.
+
 ## Nexus Mods
 
 This is a test version for a personal API key. Signing in through the browser comes later. Nexus Mods first has to register Atrium for that.
@@ -342,7 +346,7 @@ Everything below is built and tested on a Mac. **Most of it has no page yet.** T
 
 | Purpose            | Requests                                                                                       |
 | ------------------ | ---------------------------------------------------------------------------------------------- |
-| What happened      | `event`, `eventFiles`, `fileHistory`, `detailedLog`                                            |
+| What happened      | `event`, `detailedLog`                                                                         |
 | Runs               | `openRuns`, `runReport`, `runText`, `textChange`, `setVerdict`, `capture`                      |
 | Finding a problem  | `verify`, `checkGameFiles`, `beginSearch`, `searches`, `answerSearch`, `endSearch`             |
 | Keeping order      | `contents`, `ignoreUpdate`                                                                     |

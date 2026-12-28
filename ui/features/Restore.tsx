@@ -147,13 +147,8 @@ export function Restore({
       })
       load(workspace)
       close()
-      if (missing.length)
-        tell({
-          kind: 'warning',
-          title: 'Restored without ' + list(missing, 2),
-          text: 'The library no longer has everything that this profile had then. Import it again, then restore once more.',
-          files: missing.length > 2 ? missing : undefined,
-        })
+      const note = restored(missing)
+      if (note) tell(note)
     } catch (err) {
       fail(err)
       setBusy(false)
@@ -211,6 +206,17 @@ export function Restore({
     </Dialog>
   )
 }
+
+/** What to tell about versions that the library no longer has. */
+export const restored = (missing: string[]): Note | undefined =>
+  missing.length
+    ? {
+        kind: 'warning',
+        title: 'Restored without ' + list(missing, 2),
+        text: 'The library no longer has everything that this profile had then. Import it again, then restore once more.',
+        files: missing.length > 2 ? missing : undefined,
+      }
+    : undefined
 
 export function Differences({
   lines,

@@ -13,13 +13,14 @@ export const pages = {
   plugins: 'Plugins',
   conflicts: 'Conflicts',
   problems: 'Problems',
+  history: 'History',
   tools: 'Tools',
   logs: 'Logs',
   settings: 'Settings',
 }
 export type Page = keyof typeof pages
 const shared: Page[] = ['library', 'browse', 'collections', 'profiles']
-const own: Page[] = ['mods', 'plugins', 'conflicts', 'problems', 'tools', 'logs']
+const own: Page[] = ['mods', 'plugins', 'conflicts', 'problems', 'history', 'tools', 'logs']
 
 export type Pin = {
   id: string

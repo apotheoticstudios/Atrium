@@ -1,5 +1,5 @@
 import type { Difference, Event } from '../history'
-import { count } from './words'
+import { count, fileName } from './words'
 
 /** What the numbers in the record of a profile say. */
 const numbers: [string, (n: number) => string][] = [
@@ -33,6 +33,91 @@ export function profileWords({ details }: Event) {
   const first = action === 'renamed' ? `Renamed from ${String(details.from)}` : actions[action]
   const all = numbers.flatMap(([key, say]) => (details[key] ? say(Number(details[key])) : []))
   return [...(first ? [first] : []), ...all].join(', ') || 'Changed'
+}
+
+const number = (value: unknown) => Number(value) || 0
+/** What the person sees of an event: what it was once done, what it was before that, and more. */
+const words: Record<string, (event: Event) => [done: string, doing: string, more?: string]> = {
+  profile: (event) => {
+    const { subject, details } = event
+    const [first = '', ...rest] = profileWords(event).split(', ')
+    const whole = ['Created', 'Deleted', 'Restored'].includes(first)
+    if (whole) return [`${first} ${subject}`, '', rest.join(', ')]
+    const more = first === 'Changed' ? undefined : [first, ...rest].join(', ')
+    return [details.action === 'renamed' ? `Renamed ${subject}` : `Changed ${subject}`, '', more]
+  },
+  import: ({ subject, details }) => [
+    `Imported ${subject}${details.known ? ' again' : ''}`,
+    `Importing ${subject}`,
+    details.repaired ? 'Repaired its files' : undefined,
+  ],
+  remove: ({ subject }) => [`Deleted ${subject}`, `Deleting ${subject}`],
+  bring: ({ details }) => [
+    'Brought over the mods of another manager',
+    'Bringing over the mods of another manager',
+    details.mods ? count(number(details.mods), 'mod') : undefined,
+  ],
+  capture: ({ subject }) => [`Made ${subject} from new files`, `Making ${subject} from new files`],
+  deploy: ({ subject }) => [`Deployed ${subject}`, `Deploying ${subject}`],
+  purge: ({ subject }) => [`Purged ${subject}`, `Purging ${subject}`],
+  recover: ({ subject }) => [
+    `Undid a deploy${subject && ' of ' + subject}`,
+    `Undoing a deploy${subject && ' of ' + subject}`,
+  ],
+  target: ({ subject }) => ['Chose a deploy folder', '', subject],
+  forget: ({ subject }) => ['Let go of the deploy folder', '', subject],
+  resolve: ({ details }) => {
+    const files = count(number(details.count), 'file')
+    const own = (details.paths as string[] | undefined)?.map(fileName).join(', ')
+    return [
+      details.action === 'keep' ? `Kept ${files} as they were changed` : `Took back ${files}`,
+      '',
+      own,
+    ]
+  },
+  library: () => ['Moved the library', 'Moving the library'],
+  check: ({ details }) => [
+    'Checked every file',
+    'Checking every file',
+    details.damaged ? count(number(details.damaged), 'damaged file') : 'Nothing damaged',
+  ],
+  settings: ({ profileId }) =>
+    profileId
+      ? ['Gave Skyrim the settings of the profile', 'Giving Skyrim the settings of the profile']
+      : ['Gave Skyrim its own settings back', 'Giving Skyrim its own settings back'],
+  search: ({ details }) => [
+    { begun: 'Began a search for a broken mod', ended: 'Ended the search for a broken mod' }[
+      String(details.action)
+    ] ?? 'Went on with the search for a broken mod',
+    '',
+    count(number(details.suspects), 'suspect'),
+  ],
+  game: ({ subject }) => [`Ran ${subject}`, `Starting ${subject}`],
+  tool: ({ subject }) => [`Ran ${subject}`, `Starting ${subject}`],
+  outside: () => ['Files changed outside of Atrium', ''],
+}
+const outcomes = {
+  failed: 'Failed',
+  cancelled: 'Cancelled',
+  undone: 'Undone',
+  stopped: 'Cut short',
+}
+/** Which sign an event gets, if any. */
+export const signOf = ({ outcome }: Event) =>
+  outcome === 'failed' ? 'cross' : outcome === 'stopped' ? 'warning' : undefined
+/** The message of a failure without its code. */
+export const why = (event: Event) => event.failure?.replace(/^[A-Z_0-9]+: /, '')
+
+/** What an event was, how it ended if that is not as planned, and what else to know. */
+export function eventWords(event: Event) {
+  const { kind, subject, outcome } = event
+  const [done, doing, more] = words[kind]?.(event) ?? [subject || kind, '']
+  if (!outcome) return { title: doing || done, state: 'Running', more: undefined }
+  if (outcome === 'done') return { title: done, state: undefined, more }
+  // Nobody saw the end of a run, but it did run.
+  const ran = outcome === 'stopped' && (kind === 'game' || kind === 'tool')
+  const state = ran ? undefined : outcomes[outcome]
+  return { title: ran ? done : doing || done, state, more: why(event) }
 }
 
 /** How two moments of a profile differ, with the names behind each line. */

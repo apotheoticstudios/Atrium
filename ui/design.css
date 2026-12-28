@@ -4435,7 +4435,7 @@ body {
 /* Every page still fits beside the smallest window. */
 @media (max-height: 660px) {
   .at-court a:not(.gear) {
-    min-height: 31px;
+    min-height: 28px;
   }
 }
 
@@ -4978,4 +4978,150 @@ body {
 }
 .at-packed > .more {
   margin: 4px 0 8px 30px;
+}
+
+/* What happened. */
+.at-history section > h3 {
+  position: sticky;
+  top: 32px;
+  z-index: 1;
+  margin: 0;
+  padding: 8px 10px 4px;
+  background: var(--sheet);
+  color: var(--ink-muted);
+  font-weight: 600;
+}
+.at-app .at-history :is(.at-mod, .at-mod-head) {
+  grid-template-columns: 44px 14px minmax(0, 1fr) 72px;
+}
+.at-app .at-history .at-mod-head > :last-child,
+.at-history .at-mod > :last-child {
+  text-align: right;
+}
+.at-history .at-mod {
+  cursor: pointer;
+  content-visibility: auto;
+  contain-intrinsic-height: auto 32px;
+}
+.at-history .at-mod > .sign {
+  display: flex;
+}
+.at-history .at-mod .i {
+  width: 14px;
+  height: 14px;
+}
+.at-history .at-mod > .what {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-width: 0;
+}
+.at-history .what > button {
+  flex: none;
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.at-history .what > span {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.at-history .what > [role='img'] {
+  flex: none;
+  display: flex;
+  color: var(--ink-muted);
+}
+.at-history .cross {
+  color: var(--blocked);
+}
+.at-history .warning {
+  color: var(--warning);
+}
+.at-history > .at-tool {
+  margin: 6px;
+}
+.at-dialog.at-event {
+  width: 680px;
+}
+.at-event > .body {
+  height: min(360px, 100vh - 230px);
+}
+.at-event .at-differ {
+  max-height: none;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  overflow: visible;
+}
+.at-event .bar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+}
+.at-event .bar > .t-path {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.at-event .bar > .at-find {
+  flex: 1;
+}
+.at-event .files > .at-facts > li,
+.at-event .files > .past > li {
+  grid-template-columns: 64px minmax(0, 1fr) fit-content(34%) 64px;
+}
+.at-event .files > .past > li {
+  grid-template-columns: 104px 64px minmax(0, 1fr) fit-content(34%);
+}
+.at-event .files button.link {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+/* The name of the file stays when the path is too long. */
+.at-event .files > .at-facts button.t-path {
+  display: flex;
+}
+.at-event .files button.t-path > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.at-event .files button.t-path > :last-child {
+  flex: none;
+  max-width: 100%;
+}
+.at-event .files button.link:hover {
+  text-decoration: underline;
+}
+.at-event .files > .at-facts > li > :last-child {
+  text-align: right;
+}
+.at-event .files > .past > li > :last-child {
+  text-align: left;
+}
+.at-event .state {
+  color: var(--ink-muted);
+}
+.at-event .state.cross {
+  color: var(--blocked);
+}
+.at-event .state.warning {
+  color: var(--warning);
+}
+.at-event .at-eventnote {
+  display: grid;
+  gap: var(--space-2);
+  justify-items: start;
 }

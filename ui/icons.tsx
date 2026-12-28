@@ -99,6 +99,19 @@ const shapes = {
       <rect x="13.8" y="17" width="3.4" height="3.4" rx="0.8" />
     </>
   ),
+  history: (
+    <>
+      <path
+        d="M5.2 7.4a8 8 0 1 1-1 6.4"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.6"
+        strokeLinecap="round"
+      />
+      <path d="M2.6 3.6v5.6a1 1 0 0 0 1 1h5.6z" />
+      <path d="M10.8 7.6h2.4v4l3 2.2-1.4 2-4-3z" />
+    </>
+  ),
   library: (
     <g transform="translate(-.35 -.12)">
       <rect x="3" y="3.5" width="4.4" height="17" rx="0.8" />

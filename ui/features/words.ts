@@ -19,6 +19,15 @@ const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' })
 const time = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' })
 /** "3 Dec, 14:05" */
 export const moment = (at: number) => `${day.format(at)}, ${time.format(at)}`
+/** "14:05" */
+export const hour = (at: number) => time.format(at)
+/** "8 s", "12 min", "1 h 20 min" */
+export function lasted(milliseconds: number) {
+  const minutes = Math.round(milliseconds / 60_000)
+  if (milliseconds < 60_000) return `${Math.floor(milliseconds / 1000)} s`
+  if (minutes < 60) return `${minutes} min`
+  return `${Math.floor(minutes / 60)} h` + (minutes % 60 ? ` ${minutes % 60} min` : '')
+}
 /** "14:05" today, "3 Dec" before that */
 export const when = (at: number) =>
   new Date(at).toDateString() === new Date().toDateString() ? time.format(at) : day.format(at)

@@ -14,6 +14,7 @@ import { Empty } from './features/Empty'
 import { failure, type Failure } from './features/failure'
 import { newestFirst } from './features/format'
 import { Hints } from './features/Hint'
+import { History } from './features/HistoryPage'
 import { ImportDialog } from './features/ImportDialog'
 import { EditMods } from './features/ModEdit'
 import { Library, type Shelf } from './features/Library'
@@ -854,6 +855,22 @@ export function App(props: AppProps) {
             preview={preview}
           />
         )}
+        {page === 'history' &&
+          (props.desk ? (
+            <History
+              key={saved.id + at}
+              desk={props.desk}
+              profile={saved}
+              profiles={data.profiles}
+              at={at}
+              news={state.data}
+              save={save}
+              load={replace}
+              tell={setNote}
+            />
+          ) : (
+            <Empty text="Open the desktop app to see the history." />
+          ))}
         {page === 'problems' &&
           (props.problems ? (
             <Problems
