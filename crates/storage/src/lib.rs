@@ -163,7 +163,7 @@ impl From<rusqlite::Error> for Failure {
             ),
             Some(DatabaseCorrupt | NotADatabase) => Self::new(
                 "DAMAGED_DATABASE",
-                "The catalogue file is damaged. Quit Atrium, then restore the file from a backup.",
+                "The catalogue of your mods and profiles is damaged. Restore a backup of it.",
             ),
             Some(DiskFull) => DISK_FULL,
             _ => Self::new(
@@ -192,74 +192,35 @@ impl Store {
         db.busy_timeout(Duration::from_secs(3))?;
         // Commits have to survive power loss. FULL does not sync the folder after a commit, and
         // a Mac needs its own flush. Windows can still lose the latest one, see `Journal::write`.
-        // Foreign keys stay off until all tables are up to date, because replacing one that others
-        // refer to would delete their rows. SQLite cannot turn them off during a transaction.
-        db.execute_batch(
-            "PRAGMA foreign_keys=OFF; PRAGMA synchronous=EXTRA; PRAGMA fullfsync=ON;",
-        )?;
-        let version = |db: &Connection| db.query_row("PRAGMA user_version", [], |r| r.get(0));
-        let schema: i64 = version(&db)?;
+        db.execute_batch("PRAGMA synchronous=EXTRA; PRAGMA fullfsync=ON;")?;
+        let schema = schema(&db)?;
         if (1..VERSION).contains(&schema) {
             // The update itself does not need it, so a full drive is no reason to stop here.
             let _ = backups::make(&db, path, Some(schema));
         }
-        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let schema: i64 = version(&tx)?;
-        match schema {
-            0 => {
-                tx.execute_batch(include_str!("schema.sql"))?;
-                if sample {
-                    tx.execute_batch(include_str!("sample.sql"))?;
-                } else {
-                    tx.execute_batch("INSERT INTO profiles(id,name) VALUES('default','Default'); UPDATE settings SET selected_id='default';")?;
+        update(&mut db, sample)?;
+        let record = backups::record(path);
+        if schema == 0 && record.exists() {
+            // The catalogue is gone, but not what its deployment put into the folder.
+            match backups::adopt(&mut db, &record) {
+                // It is made again below, for the profiles of the new catalogue.
+                Ok(()) => drop(fs::remove_file(&record)),
+                Err(failure) => {
+                    logs::error(format!("Record of what is deployed: {}", failure.message))
                 }
-                tx.execute_batch(include_str!("library.sql"))?;
-            }
-            1 => tx.execute_batch(include_str!("library.sql"))?,
-            2..=VERSION => (),
-            _ => {
-                return Err(Failure::new(
-                    "NEWER_DATABASE",
-                    "Open this workspace with a newer version of Atrium.",
-                ))
             }
         }
-        if schema < 3 {
-            tx.execute_batch(include_str!("priority.sql"))?;
-        }
-        if schema < 4 {
-            tx.execute_batch(include_str!("deployment.sql"))?;
-        }
-        if schema < 5 {
-            tx.execute_batch(include_str!("launcher.sql"))?;
-        }
-        if schema < 6 {
-            tx.execute_batch(include_str!("installer.sql"))?;
-        }
-        if schema < 7 {
-            tx.execute_batch(include_str!("nexus.sql"))?;
-        }
-        if schema < 8 {
-            tx.execute_batch(include_str!("choices.sql"))?;
-            tx.execute_batch(include_str!("game.sql"))?;
-            tx.execute_batch(include_str!("tools.sql"))?;
-            tx.execute_batch(include_str!("sources.sql"))?;
-            nexus::catch_up(&tx)?;
-            tx.execute_batch(include_str!("collections.sql"))?;
-            tx.execute_batch(include_str!("organize.sql"))?;
-            tx.execute_batch("PRAGMA user_version=8;")?;
-        }
-        if schema < 9 {
-            tx.execute_batch(include_str!("needs.sql"))?;
-        }
-        tx.commit()?;
         db.execute_batch("PRAGMA foreign_keys=ON;")?;
         let root = place::of(path)?;
         library::sweep(&db, &root);
         let events = Events::open(&path.with_extension("events.sqlite3"));
         events.settle(|operation| deployment::ended(&db, operation));
         history::catch_up(&db, &root, &events)?;
-        Ok(Self(db, root, events))
+        let store = Self(db, root, events);
+        if !record.exists() {
+            store.note_outside();
+        }
+        Ok(store)
     }
 
     /// Another connection to a catalogue that is open already, with its record of events. What
@@ -310,6 +271,67 @@ impl Store {
         }
         Ok(view)
     }
+}
+
+fn schema(db: &Connection) -> rusqlite::Result<i64> {
+    db.query_row("PRAGMA user_version", [], |r| r.get(0))
+}
+/// Makes or changes the tables to those of this version, and leaves foreign keys off.
+fn update(db: &mut Connection, sample: bool) -> Result<()> {
+    // They stay off until all tables are up to date, because replacing one that others refer to
+    // would delete their rows. SQLite cannot turn them off during a transaction.
+    db.execute_batch("PRAGMA foreign_keys=OFF;")?;
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let schema = schema(&tx)?;
+    match schema {
+        0 => {
+            tx.execute_batch(include_str!("schema.sql"))?;
+            if sample {
+                tx.execute_batch(include_str!("sample.sql"))?;
+            } else {
+                tx.execute_batch("INSERT INTO profiles(id,name) VALUES('default','Default'); UPDATE settings SET selected_id='default';")?;
+            }
+            tx.execute_batch(include_str!("library.sql"))?;
+        }
+        1 => tx.execute_batch(include_str!("library.sql"))?,
+        2..=VERSION => (),
+        _ => {
+            return Err(Failure::new(
+                "NEWER_DATABASE",
+                "Open this workspace with a newer version of Atrium.",
+            ))
+        }
+    }
+    if schema < 3 {
+        tx.execute_batch(include_str!("priority.sql"))?;
+    }
+    if schema < 4 {
+        tx.execute_batch(include_str!("deployment.sql"))?;
+    }
+    if schema < 5 {
+        tx.execute_batch(include_str!("launcher.sql"))?;
+    }
+    if schema < 6 {
+        tx.execute_batch(include_str!("installer.sql"))?;
+    }
+    if schema < 7 {
+        tx.execute_batch(include_str!("nexus.sql"))?;
+    }
+    if schema < 8 {
+        tx.execute_batch(include_str!("choices.sql"))?;
+        tx.execute_batch(include_str!("game.sql"))?;
+        tx.execute_batch(include_str!("tools.sql"))?;
+        tx.execute_batch(include_str!("sources.sql"))?;
+        nexus::catch_up(&tx)?;
+        tx.execute_batch(include_str!("collections.sql"))?;
+        tx.execute_batch(include_str!("organize.sql"))?;
+        tx.execute_batch("PRAGMA user_version=8;")?;
+    }
+    if schema < 9 {
+        tx.execute_batch(include_str!("needs.sql"))?;
+    }
+    tx.commit()?;
+    Ok(())
 }
 
 fn snapshot(db: &Connection) -> Result<Workspace> {

@@ -199,7 +199,7 @@ Both are windows of the active profile on Profiles. `Saves.tsx` asks the command
 
 ### Settings of the library
 
-`Backups.tsx` has the list of copies for Settings and for the screen of a library that does not open. A restored catalogue does not know what was deployed after it, so the window says to purge first. `BringOver.tsx` imports from Mod Organizer 2 and Vortex. Another import after a stop skips the mods that are there already. The library cannot say whether the detailed log is on, so `Settings.tsx` remembers it until Atrium closes.
+`Backups.tsx` has the list of copies for Settings and for the screen of a library that does not open. If it does not have the deployed profile, files are in the folder without one (`hasFiles`), and **Purge** has to work anyway. `BringOver.tsx` imports from Mod Organizer 2 and Vortex. Another import after a stop skips the mods that are there already. The library cannot say whether the detailed log is on, so `Settings.tsx` remembers it until Atrium closes.
 
 ## Nexus Mods
 
@@ -371,6 +371,8 @@ Events are `run`, `collected`, `nexus-downloads` and `nexus-work`, next to the o
 ### Database
 
 Migration 7 adds the Nexus Mods file of an archive. Migration 8 adds everything here and moves that file into `nexus_files`, which also keeps the last look for an update. Migration 9 adds what mods need. **An older Atrium cannot open the library afterwards.** Atrium copies the catalogue to `skyrim-se.backups` first, keeps a copy of each of the last seven days with changes, and can put one back. A copy holds no mods.
+
+A folder does not go back in time with the catalogue. So the tables about files outside the library (`OUTSIDE` in `backups.rs`) always come from the present catalogue when a backup comes back: what is deployed, the originals, a deployment that did not end, and the settings of Skyrim from before. They are also in `skyrim-se.deployed` next to it, for a catalogue that is damaged or gone. Atrium writes that file before a deployment moves its first file and before it first replaces a settings file, and again afterwards. **A new table of this kind belongs in that list, and a new command that replaces files has to call `backups::note` first. A migration that changes one of these tables has to bring an older record up to date too.** If neither can be read, the backup decides. The replaced files are then still in `backups` of the library, but nothing says where they belong.
 
 ### Record of events
 

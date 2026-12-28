@@ -1,5 +1,10 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
-import type { DeploymentApi, DeploymentPlan, DeploymentState } from '../deployment'
+import {
+  hasFiles,
+  type DeploymentApi,
+  type DeploymentPlan,
+  type DeploymentState,
+} from '../deployment'
 import type { Progress, Target } from '../types'
 import { failure } from './failure'
 import type { Note } from './Notice'
@@ -192,7 +197,7 @@ export function useDeploy({
       onState(now)
       show(null)
       setStopped(null)
-      if (now.missing && (now.deployed || now.recovery)) stop(missing(now))
+      if (now.missing && (hasFiles(now) || now.recovery)) stop(missing(now))
       else if (now.recovery?.review)
         stop(unfinished(now, 'Some files could not be put back. Close the programs that use them.'))
       else if (now.recovery) await recover(now)

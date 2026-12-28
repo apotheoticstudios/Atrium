@@ -36,6 +36,7 @@ mod disk;
 mod tests;
 
 use crate::{
+    backups,
     logs::{self, Level, Source},
     path_key::check_path,
     preview,
@@ -176,6 +177,8 @@ pub fn execute(
     let new = area.fill(&journal, progress)?;
     announce(progress, MOVING, 0, steps.len() as u64);
     journal.advance(db, id, Phase::Moving)?;
+    // From here on, a damaged catalogue must not be the only one that knows the originals.
+    backups::note(db)?;
     area.apply(&journal, [&old, &new], progress)?;
     journal.advance(db, id, Phase::Applied)?;
     announce(progress, CLEARING, 0, 0);

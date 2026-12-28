@@ -249,3 +249,70 @@ fn a_purge_gives_the_settings_back() {
         .unwrap()
         .contains("own=1"));
 }
+
+/// Skyrim's own settings are nowhere else than in the catalogue while a profile is in the game.
+#[test]
+fn a_damaged_catalogue_does_not_take_the_settings_from_before_along() {
+    let mut lab = Lab::new();
+    lab.world.add("Oak", &[("Oak.esp", &plugin(0, &[]))]);
+    lab.write("SkyrimPrefs.ini", "[A]\nmine=1\n");
+    lab.write("Plugins.txt", "*Old.esp\r\n");
+    let change = IniChange {
+        file: "SkyrimPrefs.ini".into(),
+        section: "A".into(),
+        key: "own".into(),
+        value: Some("1".into()),
+    };
+    let target = lab.world.target();
+    let action = crate::Action::Create {
+        name: "Other".into(),
+        source: Some(target.clone()),
+    };
+    let id = lab.world.store.execute(action).unwrap().selected_id;
+    let other = Target {
+        id: id.unwrap(),
+        revision: 1,
+    };
+    let theirs = IniChange {
+        file: "SkyrimPrefs.ini".into(),
+        section: "A".into(),
+        key: "theirs".into(),
+        value: Some("1".into()),
+    };
+    lab.world.store.set_ini(&other, &[theirs]).unwrap();
+    lab.world.store.set_ini(&target, &[change]).unwrap();
+    assert!(lab.world.store.look_after().unwrap());
+    lab.world.store.choose_game().unwrap();
+    let deploy = |lab: &mut Lab, target| {
+        let plan = lab.world.store.preview_deployment(target, |_| true);
+        let id = plan.unwrap().id;
+        lab.world.store.apply_deployment(&id, |_| true).unwrap()
+    };
+    let restart = |lab: &mut Lab| {
+        let catalogue = lab.world.store.catalogue();
+        let other = lab.world.dir.path().join("other.sqlite3");
+        lab.world.store = Store::open(&other).unwrap();
+        fs::write(&catalogue, "x".repeat(50_000)).unwrap();
+        let name = &crate::backups::list(&catalogue)[0].name;
+        crate::backups::restore_next_time(&catalogue, name).unwrap();
+        lab.world.store = Store::open(&catalogue).unwrap();
+        lab.world.store.settle_settings().unwrap();
+    };
+    deploy(&mut lab, Some(target));
+    lab.hand_over();
+    assert!(lab.read("SkyrimPrefs.ini").unwrap().contains("own=1"));
+    // What another profile brought is no change of the game, so the first one does not get it.
+    lab.world.store.hand_over(&other, &lab.places).unwrap();
+    restart(&mut lab);
+    assert!(lab.read("SkyrimPrefs.ini").unwrap().contains("theirs=1"));
+    let mine = fs::read_to_string(lab.mine("ini/SkyrimPrefs.ini")).unwrap();
+    assert!(mine.contains("own=1") && !mine.contains("theirs"), "{mine}");
+    assert!(deploy(&mut lab, None).deployed.is_none());
+    assert_eq!(lab.read("SkyrimPrefs.ini").unwrap(), "[A]\nmine=1\n");
+    assert_eq!(lab.read("Plugins.txt").unwrap(), "*Old.esp\r\n");
+
+    // Nothing is handed over any more, so what the user changes now stays.
+    lab.write("SkyrimPrefs.ini", "[A]\nmine=2\n");
+    restart(&mut lab);
+    assert_eq!(lab.read("SkyrimPrefs.ini").unwrap(), "[A]\nmine=2\n");
+}

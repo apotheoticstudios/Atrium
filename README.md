@@ -50,7 +50,7 @@ A personal key is only for you and for testing. Do not share it.
 
 ### Backups
 
-Atrium copies its catalogue once a day: mods, profiles and choices, but not the files of mods. **Settings** > **Back up** does it now, and **Restore** brings one back. Atrium restarts for that. If you deployed after that backup, choose **Purge** first.
+Atrium copies its catalogue once a day: mods, profiles and choices, but not the files of mods. **Settings** > **Back up** does it now, and **Restore** brings one back. Atrium restarts for that. What you deployed stays in the folder, and **Purge** still puts back what was there before.
 
 ## Arrange a profile
 

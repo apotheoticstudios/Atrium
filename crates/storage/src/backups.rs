@@ -1,11 +1,15 @@
 //! Copies of the catalogue, for the day when it gets damaged or an older Atrium has to open it.
 //! Archives and files of mods are not in it, so a copy is small.
+//!
+//! What a deployment put into the folder, and what was there before, stays true whatever copy comes
+//! back. So that part always comes from the present catalogue. In case that one is damaged, it is
+//! also in a small file next to it, with the extension `deployed`.
 use crate::{
     events, journal,
     logs::{self, Level, Source},
     Failure, Result, Store,
 };
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
 use std::{
     fs::{self, File},
@@ -133,6 +137,7 @@ fn restore(catalogue: &Path, name: &str) -> Result<()> {
     check(&copy)?;
     let staged = catalogue.with_extension("restored");
     fs::copy(&copy, &staged)?;
+    keep_outside(&staged, catalogue)?;
     File::options().write(true).open(&staged)?.sync_all()?;
     let journal = |path: &Path| PathBuf::from(format!("{}-journal", path.display()));
     let replaced = catalogue.with_extension("replaced");
@@ -147,6 +152,8 @@ fn restore(catalogue: &Path, name: &str) -> Result<()> {
             _ => (),
         }
     }
+    // The next start makes a new one, because the copy may have a different profile.
+    let _ = fs::remove_file(record(catalogue));
     logs::write(
         Level::Info,
         Source::Atrium,
@@ -155,7 +162,107 @@ fn restore(catalogue: &Path, name: &str) -> Result<()> {
     Ok(())
 }
 
+/// The tables about files outside the library.
+const OUTSIDE: [&str; 7] = [
+    "deployment",
+    "managed_files",
+    "created_dirs",
+    "releases",
+    "deployment_operation",
+    "file_journal",
+    "handed_over",
+];
+/// Where a copy of these tables is.
+pub(crate) fn record(catalogue: &Path) -> PathBuf {
+    catalogue.with_extension("deployed")
+}
+/// Copies these tables next to the catalogue, which has to happen before the first file there is
+/// replaced. It does not work in a transaction.
+pub(crate) fn note(db: &Connection) -> Result<()> {
+    // Some tests have a catalogue in memory.
+    let Some(catalogue) = db.path().filter(|path| !path.is_empty()).map(Path::new) else {
+        return Ok(());
+    };
+    let partial = catalogue.with_extension("deployed-partial");
+    match fs::remove_file(&partial) {
+        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
+        _ => (),
+    }
+    db.execute("ATTACH ?1 AS noted", [partial.to_string_lossy()])?;
+    let copies = OUTSIDE
+        .map(|table| format!("CREATE TABLE noted.{table} AS SELECT * FROM main.{table};"))
+        .concat();
+    // Nobody reads it before it is complete, so it needs no file to undo changes.
+    let copied = db.execute_batch(&format!(
+        "PRAGMA noted.journal_mode=MEMORY; BEGIN; {copies} COMMIT;"
+    ));
+    if !db.is_autocommit() {
+        db.execute_batch("ROLLBACK")?;
+    }
+    db.execute_batch("DETACH noted")?;
+    copied?;
+    journal::retry(|| fs::rename(&partial, record(catalogue)))?;
+    Ok(())
+}
+
+/// Gives a copy that is about to come back these tables as they are now.
+fn keep_outside(copy: &Path, catalogue: &Path) -> Result<()> {
+    let mut db = Connection::open(copy)?;
+    // After an interruption this starts again with a new copy.
+    db.execute_batch("PRAGMA journal_mode=MEMORY;")?;
+    // An older copy may not have all of them yet.
+    crate::update(&mut db, false)?;
+    let sources = [catalogue.to_owned(), record(catalogue)];
+    match sources.iter().find(|file| check(file).is_ok()) {
+        Some(source) => adopt(&mut db, source),
+        None => {
+            // The catalogue broke before a version of Atrium that keeps the record opened it.
+            logs::error("Nobody knows what is deployed now, so the backup decides");
+            Ok(())
+        }
+    }
+}
+/// Replaces these tables with those of another file. Foreign keys have to be off.
+pub(crate) fn adopt(db: &mut Connection, source: &Path) -> Result<()> {
+    db.execute("ATTACH ?1 AS present", [source.to_string_lossy()])?;
+    let copied = (|| {
+        let tx = db.transaction()?;
+        let sql = "SELECT operation FROM deployment";
+        let known: Option<Option<String>> = tx.query_row(sql, [], |r| r.get(0)).optional()?;
+        for table in OUTSIDE {
+            tx.execute_batch(&format!(
+                "DELETE FROM {table}; INSERT INTO {table} SELECT * FROM present.{table};"
+            ))?;
+        }
+        // The deployed profile can be newer than this catalogue. Its revision only means the same
+        // mods if this catalogue already knew that deployment.
+        tx.execute(
+            "UPDATE deployment SET revision=0 WHERE profile_id IS NOT NULL
+             AND (operation IS NULL OR operation IS NOT ?1)",
+            [known.flatten()],
+        )?;
+        tx.execute_batch(
+            "UPDATE deployment SET profile_id=NULL,revision=NULL
+              WHERE profile_id NOT IN (SELECT id FROM profiles);
+             UPDATE deployment_operation SET profile_id=NULL
+              WHERE profile_id NOT IN (SELECT id FROM profiles);
+             DELETE FROM deployment_plan;",
+        )?;
+        tx.commit()
+    })();
+    db.execute_batch("DETACH present")?;
+    Ok(copied?)
+}
+
 impl Store {
+    /// For when the files are in place already. A failure is no reason to stop then, because the
+    /// record from before can still undo what happened since.
+    pub(crate) fn note_outside(&self) {
+        if let Err(failure) = note(&self.0) {
+            logs::error(format!("Record of what is deployed: {}", failure.message));
+        }
+    }
+
     /// What Atrium does once a day, for a worker: copies the catalogue and tidies the record of
     /// events. Returns whether it was time for that.
     pub fn look_after(&self) -> Result<bool> {
@@ -221,6 +328,41 @@ mod tests {
         fs::write(copy, "y".repeat(50_000)).unwrap();
         assert!(restore(&path, &copies[0].name).is_err());
         assert_eq!(names(&path), ["Default", "Saved"]);
+    }
+
+    #[test]
+    fn a_copy_from_before_an_update_keeps_what_is_deployed_now() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.sqlite3");
+        let store = Store::open(&path).unwrap();
+        let sql = "INSERT INTO managed_files VALUES('a.dds','a.dds','1','2');
+            INSERT INTO handed_over VALUES('Skyrim.ini','default','Skyrim.ini','new','old');";
+        store.0.execute_batch(sql).unwrap();
+        drop(store);
+        // The third version had no deployments yet.
+        fs::create_dir(folder(&path)).unwrap();
+        let old = Connection::open(folder(&path).join("old-v3.sqlite3")).unwrap();
+        for sql in [
+            include_str!("schema.sql"),
+            include_str!("sample.sql"),
+            include_str!("library.sql"),
+            include_str!("priority.sql"),
+        ] {
+            old.execute_batch(sql).unwrap();
+        }
+        drop(old);
+        restore_next_time(&path, "old-v3.sqlite3").unwrap();
+        let store = Store::open(&path).unwrap();
+        let sql = "SELECT (SELECT COUNT(*) FROM profiles),m.original,h.original
+            FROM managed_files m,handed_over h";
+        let found = store.0.query_row(sql, [], |r| {
+            Ok((
+                r.get::<_, i64>(0)?,
+                r.get::<_, String>(1)?,
+                r.get::<_, String>(2)?,
+            ))
+        });
+        assert_eq!(found.unwrap(), (2, "2".into(), "old".into()));
     }
 
     #[test]

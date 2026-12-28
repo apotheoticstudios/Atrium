@@ -1,4 +1,4 @@
-use atrium_storage::{Action, Metadata, Resolution, Row, Store, Target};
+use atrium_storage::{backups, Action, Metadata, Resolution, Row, Store, Target};
 use rusqlite::Connection;
 use sha2::{Digest, Sha256};
 use std::{
@@ -1042,5 +1042,163 @@ fn renaming_a_deployed_profile_does_not_make_the_deployment_outdated() {
         assert_eq!(view.profiles[0].revision, saved);
         let deployed = f.store.deployment_state().unwrap().deployed.unwrap();
         assert_eq!(deployed.revision, 3);
+    }
+}
+
+/// How the catalogue is when a backup of it comes back.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Present {
+    Fine,
+    Damaged,
+    /// Atrium started with a new one before the backup came back.
+    Gone,
+}
+const ALL: [Present; 3] = [Present::Fine, Present::Damaged, Present::Gone];
+impl Fixture {
+    /// Restores the only backup, like Settings and the screen of a library that does not open.
+    fn restore(&mut self, present: Present) {
+        // Nothing has the catalogue open while it is damaged or replaced.
+        self.store = Store::open(&self._dir.path().join("other.db")).unwrap();
+        if present == Present::Damaged {
+            fs::write(&self.db, "x".repeat(50_000)).unwrap();
+            let failure = Store::open(&self.db).err().unwrap();
+            assert_eq!(failure.code, "DAMAGED_DATABASE");
+        }
+        if present == Present::Gone {
+            fs::remove_file(&self.db).unwrap();
+            drop(Store::open(&self.db).unwrap());
+        }
+        let copies = backups::list(&self.db);
+        assert_eq!(copies.len(), 1);
+        backups::restore_next_time(&self.db, &copies[0].name).unwrap();
+        self.reopen();
+    }
+    fn purge(&mut self) -> atrium_storage::DeploymentState {
+        let plan = self.store.preview_deployment(None, |_| true).unwrap();
+        assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
+        self.store.apply_deployment(&plan.id, |_| true).unwrap()
+    }
+}
+
+#[test]
+fn an_older_backup_still_knows_what_is_in_the_folder() {
+    for present in ALL {
+        let mut f = Fixture::new();
+        let before = contents(&f.data);
+        assert!(f.store.look_after().unwrap());
+        f.deploy_a();
+        assert_ne!(contents(&f.data), before);
+
+        f.restore(present);
+        let state = f.store.deployment_state().unwrap();
+        let deployed = state.deployed.unwrap();
+        assert_eq!((deployed.id.as_str(), state.managed), (f.a.as_str(), 2));
+        // The profile may have been different then, although it has the same number.
+        assert_ne!(deployed.revision, 2, "{present:?}");
+        // The record next to the catalogue must not say otherwise if that one breaks later.
+        let record = Connection::open(f.db.with_extension("deployed")).unwrap();
+        let sql = "SELECT revision FROM deployment";
+        let noted: i64 = record.query_row(sql, [], |r| r.get(0)).unwrap();
+        assert_eq!(noted, deployed.revision, "{present:?}");
+        drop(record);
+        // The original is still the original after another deployment.
+        f.deploy_a();
+        let deployed = f.store.deployment_state().unwrap().deployed.unwrap();
+        assert_eq!(deployed.revision, 2);
+        f.purge();
+        assert_eq!(contents(&f.data), before, "{present:?}");
+    }
+}
+
+#[test]
+fn a_backup_from_after_the_deployment_changes_nothing_about_it() {
+    for present in ALL {
+        let mut f = Fixture::new();
+        let before = contents(&f.data);
+        f.deploy_a();
+        assert!(f.store.look_after().unwrap());
+        f.restore(present);
+        let state = f.store.deployment_state().unwrap();
+        // The new catalogue did not know the profile, so Atrium offers to deploy it again.
+        let revision = if present == Present::Gone { 0 } else { 2 };
+        let deployed = state.deployed.unwrap();
+        assert_eq!((deployed.revision, state.managed), (revision, 2));
+        f.purge();
+        assert_eq!(contents(&f.data), before, "{present:?}");
+    }
+}
+
+#[test]
+fn a_backup_does_not_bring_back_a_deployment_that_was_purged() {
+    for present in ALL {
+        let mut f = Fixture::new();
+        f.deploy_a();
+        assert!(f.store.look_after().unwrap());
+        f.purge();
+        fs::write(f.texture(), "NEW ORIGINAL").unwrap();
+        let before = contents(&f.data);
+        f.restore(present);
+        let state = f.store.deployment_state().unwrap();
+        assert!(state.deployed.is_none() && state.managed == 0);
+        f.deploy_a();
+        f.purge();
+        assert_eq!(contents(&f.data), before, "{present:?}");
+    }
+}
+
+#[test]
+fn files_of_a_profile_that_the_backup_does_not_have_can_be_purged() {
+    for present in ALL {
+        let mut f = Fixture::new();
+        let before = contents(&f.data);
+        assert!(f.store.look_after().unwrap());
+        let action = Action::Create {
+            name: "Later".into(),
+            source: Some(profile(&f.a)),
+        };
+        let id = f.store.execute(action).unwrap().selected_id.unwrap();
+        let target = Target { id, revision: 1 };
+        let plan = f.store.preview_deployment(Some(target), |_| true).unwrap();
+        f.store.apply_deployment(&plan.id, |_| true).unwrap();
+
+        f.restore(present);
+        let state = f.store.deployment_state().unwrap();
+        assert!(state.deployed.is_none() && state.managed == 2);
+        let data = f.data.clone();
+        let refused = f.store.choose_target(&data).unwrap_err();
+        assert_eq!(refused.code, "TARGET_IN_USE");
+        f.purge();
+        assert_eq!(contents(&f.data), before, "{present:?}");
+    }
+}
+
+/// The drive fails in the middle of a deployment, which is when a catalogue most likely breaks.
+#[test]
+fn a_deployment_that_never_ended_can_be_undone_after_a_backup_came_back() {
+    // The first file is moved and the second is not, or all are and only their record is missing.
+    for moment in [("Moving files into place", 1), ("Cleaning up", 0)] {
+        for present in ALL {
+            let mut f = Fixture::new();
+            let before = contents(&f.data);
+            assert!(f.store.look_after().unwrap());
+            let plan = f
+                .store
+                .preview_deployment(Some(profile(&f.a)), |_| true)
+                .unwrap();
+            let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                f.store.apply_deployment(&plan.id, |progress| {
+                    assert_ne!((progress.stage, progress.done), moment, "Atrium ends here");
+                    true
+                })
+            }));
+            assert!(died.is_err());
+            assert_ne!(contents(&f.data), before);
+
+            f.restore(present);
+            let recovery = f.store.deployment_state().unwrap().recovery.unwrap();
+            let state = f.store.recover_deployment(&recovery.id, |_| true).unwrap();
+            assert!(state.deployed.is_none() && state.managed == 0);
+            assert_eq!(contents(&f.data), before, "{moment:?} {present:?}");
+        }
     }
 }

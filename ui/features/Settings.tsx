@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import type { DeploymentState } from '../deployment'
+import { hasFiles, type DeploymentState } from '../deployment'
 import { Logo } from '../icons'
 import type { LaunchAction, LaunchState } from '../launcher'
 import type { Backup, Brought, Desk } from '../requests'
@@ -164,15 +164,7 @@ function Place({ desk, move, working }: { desk: Desk; move: () => void; working:
     </Line>
   )
 }
-function Backups({
-  desk,
-  deployed,
-  save,
-}: {
-  desk: Desk
-  deployed: boolean
-  save: () => Promise<unknown>
-}) {
+function Backups({ desk, save }: { desk: Desk; save: () => Promise<unknown> }) {
   const [backups, setBackups] = useState<Backup[]>()
   const [message, setMessage] = useState('')
   const [busy, setBusy] = useState(false)
@@ -222,7 +214,6 @@ function Backups({
         <Dialog title="Backups" className="at-prof at-backups" close={() => setOpen(false)}>
           <Copies
             backups={backups!}
-            deployed={deployed}
             restore={async (name) => {
               await save()
               await desk.ask('restoreBackup', { name })
@@ -424,7 +415,7 @@ export function Settings({
   const { installed, choose, purge, working, desk, move } = props
   const [message, setMessage] = useState<ReactNode>()
   const [bringing, setBringing] = useState(false)
-  const deployed = !!installed?.deployed
+  const deployed = hasFiles(installed)
   useEffect(() => {
     if (!deployed) setMessage(undefined)
   }, [deployed])
@@ -445,7 +436,7 @@ export function Settings({
     <section className="at-sheet at-set" aria-label="Settings">
       <Game {...props} />
       {desk && <Place {...{ desk, move, working }} />}
-      {desk && <Backups {...{ desk, deployed, save }} />}
+      {desk && <Backups {...{ desk, save }} />}
       <Line
         label="Deploy to"
         path={installed?.folder ?? undefined}

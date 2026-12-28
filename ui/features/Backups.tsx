@@ -8,12 +8,9 @@ import { moment } from './words'
 /** Copies of the catalogue. Atrium restarts with the one that the person restores. */
 export function Copies({
   backups,
-  deployed,
   restore,
 }: {
   backups: Backup[]
-  /** Mods are in the folder now. */
-  deployed?: boolean
   restore: (name: string) => Promise<unknown>
 }) {
   const [chosen, setChosen] = useState<Backup>()
@@ -64,9 +61,8 @@ export function Copies({
           close={() => setChosen(undefined)}
         >
           Atrium restarts with your mods and profiles as they were on {moment(chosen.time)}. What
-          changed after that is lost. The present catalogue stays next to it.
-          {deployed &&
-            ' If you deployed after this backup, purge first. Otherwise those files stay in the folder.'}
+          changed after that is lost. The present catalogue stays next to it. Deployed files stay in
+          the folder until you deploy again or purge.
         </Confirm>
       )}
     </>

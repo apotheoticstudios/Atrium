@@ -28,7 +28,7 @@ use std::path::{Path, PathBuf};
 
 const INVALID: Failure = Failure::new(
     "DEPLOYMENT_DATA",
-    "The deployment record is damaged. Restore a known good catalogue.",
+    "The deployment record is damaged. The files that it replaced are still in the backups folder of the library.",
 );
 const STALE: Failure = Failure::new(
     "STALE_PLAN",
@@ -476,6 +476,7 @@ impl Store {
         clear_operation(&tx, &work.plan.id)?;
         let view = state(&tx)?;
         tx.commit()?;
+        self.note_outside();
         if !obsolete.is_empty() && work.location.verify().is_ok() {
             journal::cleanup(&work.location.path, &obsolete);
         }
@@ -522,6 +523,7 @@ impl Store {
         clear_operation(&tx, id)?;
         let view = state(&tx)?;
         tx.commit()?;
+        self.note_outside();
         Ok(view)
     }
 }

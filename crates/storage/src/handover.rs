@@ -16,7 +16,7 @@
 mod tests;
 
 use crate::{
-    check,
+    backups, check,
     events::{FileChange, Happened},
     ini,
     ini::IniSetting,
@@ -308,6 +308,10 @@ impl Store {
                 written: text.clone(),
                 original,
             })?;
+            if old.is_none_or(|old| old.profile != target.id || old.written != text) {
+                // Only the catalogue knows whose file this is and what was there, and it can break.
+                backups::note(&self.0)?;
+            }
             if now.as_ref() != Some(&text) {
                 write(&path, &text)?;
                 changes.push(change(name, now.as_deref(), Some(&text)));
@@ -393,7 +397,9 @@ impl Store {
             );
         }
         handed.written = now;
-        self.record(&handed)
+        self.record(&handed)?;
+        self.note_outside();
+        Ok(())
     }
     fn take_saves(&self, mut handed: Handed) -> Result<()> {
         let known: Vec<String> = serde_json::from_slice(&handed.written).unwrap_or_default();
@@ -515,6 +521,7 @@ impl Store {
         }
         let sql = "DELETE FROM handed_over WHERE path=?1";
         self.0.execute(sql, [handed.path.to_string_lossy()])?;
+        self.note_outside();
         Ok((now != original).then(|| change(&handed.name, now, original)))
     }
 }

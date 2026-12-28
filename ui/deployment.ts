@@ -18,6 +18,9 @@ export type DeploymentState = {
   released: string[]
   recovery: Recovery | null
 }
+/** Whether mods are in the folder. Their profile can be gone, if a backup does not have it. */
+export const hasFiles = (state: DeploymentState | undefined) =>
+  !!state && (!!state.deployed || state.managed > 0)
 export type Change = {
   path: string
   operation: 'add' | 'replace' | 'remove' | 'restore' | 'unchanged'

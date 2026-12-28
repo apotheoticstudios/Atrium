@@ -92,8 +92,9 @@ impl World {
     }
 
     fn with(dir: TempDir, db: Connection) -> Self {
-        db.execute_batch("CREATE TABLE file_journal(id TEXT PRIMARY KEY, payload TEXT NOT NULL)")
-            .unwrap();
+        let table =
+            "CREATE TABLE IF NOT EXISTS file_journal(id TEXT PRIMARY KEY, payload TEXT NOT NULL)";
+        db.execute_batch(table).unwrap();
         let world = Self { dir, db };
         for folder in ["library/blobs", "library/backups", "Data/empty"] {
             fs::create_dir_all(world.dir.path().join(folder)).unwrap();
@@ -1021,22 +1022,36 @@ fn a_process_that_stops_anywhere_is_recovered_by_the_next_one() {
         assert!(matches!(status.code(), Some(0 | 86)), "{status}");
         status.success()
     };
-    for at in 0.. {
-        let dir = tempfile::tempdir().unwrap();
-        let db = Connection::open(dir.path().join("atrium.db")).unwrap();
-        let world = World::with(dir, db);
-        let original = world.tree();
-        let finished = run(&world, at);
-        if world.journal().is_some() {
-            run(&world, at / 2);
-        }
-        world.rollback().unwrap();
-        assert_eq!(world.tree(), original, "{at}");
-        world.commit();
-        world.execute(&plan()).unwrap();
-        world.assert_originals_kept();
-        if finished {
-            break;
+    let catalogue = |mut db: Connection| {
+        crate::update(&mut db, false).unwrap();
+        db
+    };
+    for damaged in [false, true] {
+        for at in 0.. {
+            let dir = tempfile::tempdir().unwrap();
+            let db = catalogue(Connection::open(dir.path().join("atrium.db")).unwrap());
+            let mut world = World::with(dir, db);
+            let original = world.tree();
+            let finished = run(&world, at);
+            if world.journal().is_some() {
+                run(&world, at / 2);
+            }
+            if damaged {
+                // Only the record next to the catalogue is left.
+                world.db = catalogue(Connection::open_in_memory().unwrap());
+                let record = world.dir.path().join("atrium.deployed");
+                if record.exists() {
+                    crate::backups::adopt(&mut world.db, &record).unwrap();
+                }
+            }
+            world.rollback().unwrap();
+            assert_eq!(world.tree(), original, "{at} {damaged}");
+            world.commit();
+            world.execute(&plan()).unwrap();
+            world.assert_originals_kept();
+            if finished {
+                break;
+            }
         }
     }
 }

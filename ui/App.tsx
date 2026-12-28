@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { CollectionsApi } from './collections'
-import type { DeploymentApi, DeploymentState } from './deployment'
+import { hasFiles, type DeploymentApi, type DeploymentState } from './deployment'
 import { changesOf, type Deployed } from './features/changes'
 import { Browse } from './features/Browse'
 import { useCollections } from './features/collect'
@@ -674,11 +674,11 @@ export function App(props: AppProps) {
     current && deployed?.id === saved.id ? changesOf(profile.rows, variants, deployed) : undefined
   const done = !!current && !draft && installed?.deployed?.revision === saved.revision
   const purge = () => void deploy.start('purge')
-  const nothing = installed?.deployed ? undefined : 'Nothing is deployed'
+  const nothing = hasFiles(installed) ? undefined : 'Nothing is deployed'
   const tools = sortTools(launch?.tools ?? [], pins.includes(PURGE))
   const off = !deployment
     ? 'Open the desktop app to deploy.'
-    : !profile.rows.length && !installed?.deployed
+    : !profile.rows.length && !hasFiles(installed)
       ? 'This profile has no mods.'
       : undefined
   const beside = tools

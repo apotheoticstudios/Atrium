@@ -1,4 +1,4 @@
-import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { act } from 'react'
 import { expect, test } from 'vitest'
@@ -209,9 +209,34 @@ test('Settings makes backups and restores one', async () => {
   const [{ name, time }] = await desk.ask('backups')
   await press('Restore ' + moment(time))
   expect(text('dialog:last-of-type')).toContain('What changed after that is lost.')
+  expect(text('dialog:last-of-type')).toContain('Deployed files stay in the folder')
   await press('Restore')
   await wait(100)
   expect(asked).toEqual({ name })
+})
+
+test('a purge still works if the backup does not have the deployed profile', async () => {
+  await twoMods()
+  const file = join(app.dir, 'test-data', 'pine.txt')
+  writeFileSync(file, 'BASE')
+  await desk.ask('makeBackup')
+  const source = { id: 'default', revision: 2 }
+  const { selectedId } = await dispatch({ type: 'create', name: 'Later', source })
+  await deployment.choose()
+  const { id } = await deployment.preview({ id: selectedId!, revision: 1 })
+  await deployment.apply(id)
+  const [{ name }] = await desk.ask('backups')
+  await desk.ask('restoreBackup', { name })
+  // The bridge starts again with every command.
+  await mount()
+  expect((await load()).profiles.map((profile) => profile.name)).toEqual(['Default'])
+  expect(readFileSync(file, 'utf8')).toBe('2')
+  await visit('settings')
+  await press('Change the deploy folder')
+  expect(text('.at-set')).toContain('Mods are still in this folder.')
+  await press('Purge mods')
+  expect(readFileSync(file, 'utf8')).toBe('BASE')
+  expect(button('Purge mods')!.disabled).toBe(true)
 })
 
 test('mods and profiles of Mod Organizer 2 come into the library', async () => {
