@@ -19,6 +19,7 @@ import {
   press,
   query,
   text,
+  type,
   visit,
   wait,
 } from './app'
@@ -151,6 +152,34 @@ test('a copy that is deployed stays until its profile is deployed again', async 
   expect(document.querySelector('.at-search')).toBeNull()
   expect((await load()).profiles).toHaveLength(1)
   expect(await on()).toEqual(['Snow', 'Lake', 'Pine'])
+})
+
+test('a search can stay with what is new since Skyrim last went well', async () => {
+  await launcher(null, { type: 'demo' })
+  const old = [await add('Oak', 1), await add('Snow', 2), await add('Lake', 3)]
+  await dispatch({
+    type: 'save',
+    target: { id: 'default', revision: 1 },
+    rows: [old[0], old[1], { ...old[2], enabled: false }],
+  })
+  const { id, revision } = (await load()).profiles[0]
+  const run = { game: true, subject: 'Skyrim', program: 'library.demo/SkyrimSE.exe' }
+  bridge({ run: { ...run, files: [], code: 0 }, target: { id, revision } })
+  // Lake is on now, Snow is another version, and Pine is new.
+  const rows = [old[0], await add('Snow', 4, '2.0'), old[2], await add('Pine', 5)]
+  await dispatch({ type: 'save', target: { id, revision }, rows })
+  await mount()
+  await visit('problems')
+  await wait(300)
+  await press('Find a broken mod')
+  await wait(200)
+  const among = field('Among') as unknown as HTMLSelectElement
+  expect(among.options[1].textContent).toBe('New since the last good run, 3 mods')
+  await type(among, 'few')
+  await press('Begin')
+  await wait(300)
+  await press('Show mods')
+  expect(text('.at-paths')).toBe('Snow 2.0Lake 1.0Pine 1.0')
 })
 
 test('a check of every file names what is damaged and who needs it', async () => {
