@@ -21,6 +21,8 @@ pub mod health;
 pub mod ini;
 pub mod installer;
 mod library;
+pub mod lists;
+pub mod needs;
 pub mod nexus;
 pub mod organize;
 mod path_key;
@@ -43,7 +45,7 @@ use events::Events;
 use rows::{read_rows, replace_rows};
 use rusqlite::{params, Connection, OpenFlags, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use std::{borrow::Cow, fmt::Display, path::Path, time::Duration};
+use std::{borrow::Cow, fmt::Display, fs, path::Path, time::Duration};
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -173,7 +175,7 @@ impl From<rusqlite::Error> for Failure {
 }
 type Result<T> = std::result::Result<T, Failure>;
 /// The version of the catalogue.
-const VERSION: i64 = 8;
+const VERSION: i64 = 9;
 /// The catalogue, the folder of the library and the record of events.
 pub struct Store(Connection, std::path::PathBuf, Events);
 
@@ -247,6 +249,9 @@ impl Store {
             tx.execute_batch(include_str!("organize.sql"))?;
             tx.execute_batch("PRAGMA user_version=8;")?;
         }
+        if schema < 9 {
+            tx.execute_batch(include_str!("needs.sql"))?;
+        }
         tx.commit()?;
         db.execute_batch("PRAGMA foreign_keys=ON;")?;
         let root = place::of(path)?;
@@ -292,6 +297,11 @@ impl Store {
             let _guard = library::lock(&self.1)?;
             if let Some(list) = profile_data::plugin_list(&self.1, &source)? {
                 profile_data::save_plugin_list(&self.1, clone, &list)?;
+            }
+            // And with its own rules for LOOT, if it has any.
+            let own = view::loot_rules(&self.1, &source)?;
+            if own.is_file() {
+                fs::copy(own, view::loot_rules(&self.1, clone)?)?;
             }
         }
         tx.commit()?;

@@ -93,6 +93,17 @@ impl Store {
         library::directory(&folder)?;
         Ok(folder)
     }
+    /// Where the rules for LOOT are that a profile has for itself. If there is no such file, it
+    /// uses those that all other profiles share.
+    pub fn loot_rules(&self, profile: &str) -> Result<PathBuf> {
+        loot_rules(&self.1, profile)
+    }
+}
+
+pub(crate) fn loot_rules(library: &Path, profile: &str) -> Result<PathBuf> {
+    let folder = library.join("loot");
+    library::directory(&folder)?;
+    Ok(folder.join(format!("userlist-{profile}.yaml")))
 }
 
 impl View {

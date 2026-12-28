@@ -9,7 +9,9 @@ use crate::{
     events::EventQuery,
     handover::IniChange,
     history::Moment,
+    lists::Format,
     logs,
+    needs::Need,
     organize::{ModEdit, Section},
     path_key::plain_path,
     report::{self, Part},
@@ -19,7 +21,7 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{io::Write, path::Path};
 
 #[derive(Debug, Deserialize)]
 #[serde(
@@ -132,6 +134,23 @@ pub enum Request {
     EditMods {
         edit: ModEdit,
     },
+    /// What each mod needs from others, as the user and its page on Nexus Mods say.
+    Needs,
+    /// Replaces what the user says about one mod.
+    SetNeeds {
+        mod_id: String,
+        needs: Vec<Need>,
+    },
+    /// The mod list as text, to copy it.
+    ListText {
+        target: Target,
+        format: Format,
+    },
+    /// The same in a new file. Answers true once it is there.
+    SaveList {
+        target: Target,
+        format: Format,
+    },
     Sections {
         profile_id: String,
     },
@@ -221,7 +240,8 @@ pub enum Request {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Pick {
     Folder(&'static str),
-    NewZip(&'static str),
+    /// The name that it starts with. Its ending is the only one to choose.
+    NewFile(&'static str),
 }
 impl Request {
     pub fn pick(&self) -> Option<Pick> {
@@ -230,7 +250,8 @@ impl Request {
             Self::LookAtManager => Some(Pick::Folder(
                 "Select the folder of a Mod Organizer 2 instance, or the staging folder of Vortex",
             )),
-            Self::SaveReport { .. } => Some(Pick::NewZip("Atrium report.zip")),
+            Self::SaveReport { .. } => Some(Pick::NewFile("Atrium report.zip")),
+            Self::SaveList { format, .. } => Some(Pick::NewFile(format.file())),
             _ => None,
         }
     }
@@ -339,6 +360,19 @@ impl Store {
             Request::ModDetails => json!(self.mod_details()?),
             Request::Contents => json!(self.contents()?),
             Request::EditMods { edit } => json!(self.edit_mods(&edit)?),
+            Request::Needs => json!(self.needs()?),
+            Request::SetNeeds { mod_id, needs } => json!(self.set_needs(&mod_id, &needs)?),
+            Request::ListText { target, format } => json!(self.mod_list_as(&target, format)?),
+            Request::SaveList { target, format } => {
+                let list = self.mod_list_as(&target, format)?;
+                let path = picked()?;
+                // The dialog asked already if there is a file with this name.
+                let folder = path.parent().unwrap_or(path);
+                let mut file = tempfile::NamedTempFile::new_in(folder)?;
+                file.write_all(list.as_bytes())?;
+                file.persist(path).map_err(|error| error.error)?;
+                json!(true)
+            }
             Request::Sections { profile_id } => json!(self.sections(&profile_id)?),
             Request::SetSections { target, sections } => {
                 json!(self.set_sections(&target, &sections)?)
@@ -429,6 +463,8 @@ mod tests {
             json!({ "type": "report", "target": target, "run": null }),
             json!({ "type": "modDetails" }),
             json!({ "type": "contents" }),
+            json!({ "type": "needs" }),
+            json!({ "type": "listText", "target": target, "format": "markdown" }),
             json!({ "type": "sections", "profileId": target["id"] }),
             json!({ "type": "iniSettings", "target": target }),
             json!({ "type": "ownSaves", "profileId": target["id"] }),
@@ -438,6 +474,19 @@ mod tests {
         ] {
             ask(store, request.clone()).unwrap_or_else(|failure| panic!("{request}: {failure:?}"));
         }
+        // A list replaces the file that the user chose in the dialog.
+        let path = world.dir.path().join("list.csv");
+        std::fs::write(&path, "old").unwrap();
+        let request = json!({ "type": "saveList", "target": target, "format": "csv" });
+        let request: Request = serde_json::from_value(request).unwrap();
+        assert_eq!(request.pick(), Some(Pick::NewFile("Mod list.csv")));
+        let context = Context {
+            picked: Some(&path),
+            ..Context::default()
+        };
+        let saved = store.answer(request, &context, |_| true).unwrap();
+        assert_eq!(saved, true);
+        assert!(std::fs::read_to_string(&path).unwrap().contains("Oak"));
         let missing = ask(store, json!({ "type": "moveLibrary" })).unwrap_err();
         assert_eq!(missing.code, "NO_PICK");
         let unknown = json!({ "type": "bringOver", "profiles": [], "folder": "C:\\" });

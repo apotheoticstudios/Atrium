@@ -353,7 +353,7 @@ fn upgrading_a_phase_four_database_keeps_the_deployed_profile_and_originals() {
     rusqlite::Connection::open(&db)
         .unwrap()
         .execute_batch(
-            "DROP TABLE local_tools; DROP TABLE game_installation; DROP TABLE nexus_files;
+            "DROP TABLE needs; DROP TABLE local_tools; DROP TABLE game_installation; DROP TABLE nexus_files;
              DROP TABLE profile_collections; DROP TABLE collection_mods;
              DROP TABLE collections; DROP TABLE archive_md5;
              DROP TABLE handed_over; DROP TABLE own_saves; DROP TABLE mod_details;

@@ -378,6 +378,13 @@ impl Downloads {
         result
     }
 
+    /// Deletes all downloads that are complete or failed. The library keeps what it imported.
+    pub fn clear(&self) -> Result<()> {
+        let over = |entry: &Download| matches!(entry.state, State::Finished | State::Failed);
+        let over: Vec<_> = self.list().into_iter().filter(over).collect();
+        over.iter().try_for_each(|entry| self.remove(&entry.id))
+    }
+
     /// Deletes the folder of a removed download, unless its thread still has to do that.
     fn clean(&self, id: &str) -> Result<()> {
         let mut entries = self.entries();

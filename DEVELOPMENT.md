@@ -304,27 +304,27 @@ Everything below is built and tested on a Mac. **Most of it has no page yet, and
 | What happened      | `events`, `event`, `eventFiles`, `fileHistory`, `setNote`, `detailedLog`, `compareProfiles`, `restoreProfile`                                   |
 | Runs               | `openRuns`, `runReport`, `runText`, `textChange`, `setVerdict`, `capture`                                                                       |
 | Finding a problem  | `problems`, `silence`, `explainMod`, `verify`, `checkGameFiles`, `beginSearch`, `searches`, `answerSearch`, `endSearch`, `report`, `saveReport` |
-| Keeping order      | `modDetails`, `contents`, `editMods`, `sections`, `setSections`, `ignoreUpdate`                                                                 |
+| Keeping order      | `modDetails`, `contents`, `editMods`, `sections`, `setSections`, `needs`, `setNeeds`, `listText`, `saveList`, `ignoreUpdate`                    |
 | Settings and saves | `iniSettings`, `setIni`, `ownSaves`, `setOwnSaves`, `neededBySave`, `removeSaves`, `copySaves`                                                  |
 | The library        | `libraryFolder`, `moveLibrary`, `backups`, `makeBackup`, `restoreBackup`, `lookAtManager`, `bringOver`                                          |
 | Collections        | `collections`, `collection`, `installCollected`, `setCollected`, `useCollection`, `compareCollections`, `removeCollection`                      |
 
-| Command                                                    | What it does                                                                                  |
-| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `loot`, `update_masterlist`                                | Sorts a saved profile and saves the user's own rules, and gets the newest list                |
-| `saves`, `inspect_archives`                                | The saves of a profile with missing plugins, and conflicts inside BSA archives                |
-| `read_logs`                                                | The newest lines of all logs: Atrium, LOOT, Skyrim, SKSE and tools                            |
-| `inspect_package`, `reinstall`                             | Everything about an archive, and installing a stored one again with other choices             |
-| `nexus_downloads`                                          | The download queue, `nxm:` links, updates, finding the page of a file, endorsing and tracking |
-| `add_collection`, `install_collected`, `export_collection` | Collections of Nexus Mods                                                                     |
-| `release_run`                                              | Stops waiting for a program that Atrium still follows                                         |
-| `rescue_backups`, `rescue`, `find_library`                 | For a library that does not open                                                              |
+| Command                                                    | What it does                                                                                                  |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| `loot`, `update_masterlist`                                | Sorts a saved profile and saves the user's own rules, also for one profile alone, and gets the newest list    |
+| `saves`, `inspect_archives`                                | The saves of a profile with missing plugins, and conflicts inside BSA archives                                |
+| `read_logs`                                                | The newest lines of all logs: Atrium, LOOT, Skyrim, SKSE and tools                                            |
+| `inspect_package`, `reinstall`                             | Everything about an archive, and installing a stored one again with other choices                             |
+| `nexus_downloads`                                          | The download queue, `nxm:` links, updates, what mods need, finding the page of a file, endorsing and tracking |
+| `add_collection`, `install_collected`, `export_collection` | Collections of Nexus Mods                                                                                     |
+| `release_run`                                              | Stops waiting for a program that Atrium still follows                                                         |
+| `rescue_backups`, `rescue`, `find_library`                 | For a library that does not open                                                                              |
 
 Events are `run`, `collected`, `nexus-downloads` and `nexus-work`, next to the ones that the pages use already.
 
 ### Database
 
-Migration 7 adds the Nexus Mods file of an archive. Migration 8 adds everything here and moves that file into `nexus_files`, which also keeps the last look for an update. **An older Atrium cannot open the library afterwards.** Atrium copies the catalogue to `skyrim-se.backups` first, keeps a copy of each of the last seven days with changes, and can put one back. A copy holds no mods.
+Migration 7 adds the Nexus Mods file of an archive. Migration 8 adds everything here and moves that file into `nexus_files`, which also keeps the last look for an update. Migration 9 adds what mods need. **An older Atrium cannot open the library afterwards.** Atrium copies the catalogue to `skyrim-se.backups` first, keeps a copy of each of the last seven days with changes, and can put one back. A copy holds no mods.
 
 ### Record of events
 
@@ -376,7 +376,7 @@ The project's owner approved these on 28 December 2026.
 
 - Collections: INI tweaks are not applied, and an export has no patches. No real collection and no real Vortex has been tried with them.
 - `crates/online` was only tested with a server on the same computer. It only trusts public certificates, so a network that adds its own gets in the way.
-- Open: requirements between mods, installing all downloads at once, LOOT rules for a single profile, and exports of the mod list.
+- `learnNeeds` reads the requirements on the pages of Nexus Mods. Those are hints, since authors also list what only some people need. What the user sets is a warning. Neither stops Skyrim.
 - Not planned: links instead of copies as the default, merging mods, automatic deployment, uploading reports and running scripts of mods.
 
 ### Reference notes

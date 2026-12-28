@@ -511,6 +511,47 @@ fn own_rules_and_groups_are_kept_and_can_be_taken_back() {
 }
 
 #[test]
+fn a_profile_can_have_rules_of_its_own() {
+    let mut s = Setup::new();
+    let mods = ["A.esp", "B.esp"].map(|name| (name, esp(&[])));
+    let mods = mods.each_ref().map(|(name, bytes)| (*name, &bytes[..]));
+    s.add("Mod", &mods);
+    s.list("");
+    let report = s.change(rule("A.esp", None, &["B.esp"])).unwrap();
+    assert!(!report.own_rules);
+    let shared = s.library("loot/userlist.yaml");
+    let before = fs::read(&shared).unwrap();
+
+    // Its own ones start as a copy, and the others stay as they are.
+    let report = s.change(Some(Change::Own { on: true })).unwrap();
+    assert!(report.own_rules);
+    assert_eq!(sorted(&report), ["B.esp", "A.esp"]);
+    let report = s.change(rule("A.esp", None, &[])).unwrap();
+    assert_eq!(sorted(&report), ["A.esp", "B.esp"]);
+    assert_eq!(fs::read(&shared).unwrap(), before);
+    let analysis = s.check();
+    let exported = rules(&s.store, &s.target(), &analysis).unwrap();
+    assert!(exported.plugins.is_empty());
+    s.change(rule("B.esp", None, &["A.esp"])).unwrap();
+
+    // A clone has them too, and a reset does not bring the shared ones back.
+    let source = Some(s.target());
+    let name = "Copy".to_owned();
+    let view = s.store.execute(Action::Create { name, source }).unwrap();
+    let clone = s.store.loot_rules(&view.selected_id.unwrap()).unwrap();
+    assert!(fs::read_to_string(clone).unwrap().contains("B.esp"));
+    let report = s.change(Some(Change::Reset {})).unwrap();
+    assert!(report.own_rules && about(&report, "A.esp").rule.is_none());
+
+    let report = s.change(Some(Change::Own { on: false })).unwrap();
+    assert!(!report.own_rules);
+    assert_eq!(sorted(&report), ["B.esp", "A.esp"]);
+    assert_eq!(fs::read(&shared).unwrap(), before);
+    let report = s.change(Some(Change::Own { on: false })).unwrap();
+    assert_eq!(sorted(&report), ["B.esp", "A.esp"]);
+}
+
+#[test]
 fn rules_of_a_collection_join_those_of_the_user_and_go_with_it() {
     let mut s = Setup::new();
     let mods = ["A.esp", "B.esp", "C.esp"].map(|name| (name, esp(&[])));
@@ -907,6 +948,7 @@ fn json_matches_what_the_page_sends_and_gets() {
         "messages",
         "order",
         "ownGroups",
+        "ownRules",
         "plugins",
         "problem",
         "updated",

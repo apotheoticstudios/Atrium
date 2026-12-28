@@ -9,6 +9,7 @@ use crate::{
     installer::is_known,
     launcher::{kind_of, small_text, steam_roots},
     library::{self, object, stored, Progress},
+    needs::Need,
     path_key::fold,
     plugins,
     preview::{at_top, forget, Analysis, Provider, Winners, PLUGINS},
@@ -43,6 +44,9 @@ pub struct Problem {
     pub mods: Vec<String>,
     /// What would help: enable, disable, reinstall, deploy, run, or nothing that Atrium can do.
     pub fix: Option<&'static str>,
+    /// What is missing, if it is about something that mods need.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub need: Option<Need>,
     pub silenced: bool,
 }
 
@@ -149,6 +153,7 @@ impl Store {
                 });
             }
         }
+        all.extend(self.unmet_needs(&target.id)?);
         all.extend(self.last_run(&target.id)?);
         if let Some(game) = self.selected_game()? {
             all.extend(folder_problems(&game.folder, places));
@@ -406,6 +411,10 @@ impl Store {
                 enabled: plugin.enabled,
                 missing: plugin.missing,
             });
+        }
+        let lacks = self.lacked_by(&target.id, id)?;
+        if !lacks.is_empty() {
+            reasons.push(format!("It needs {}.", lacks.join(", ")));
         }
         if !story.deployed {
             reasons.push(match &deployment.deployed {

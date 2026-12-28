@@ -260,6 +260,25 @@ fn a_mod_that_is_gone_is_no_other_problem() {
 }
 
 #[test]
+fn needs_are_only_those_for_this_game() {
+    let body = r#"{"data":{"mods":{"nodes":[
+        {"modId":5,"modRequirements":{"nexusRequirements":{"nodes":[
+            {"modId":"7","gameId":"1704","modName":"Oak","notes":"for trees"},
+            {"modId":"8","gameId":"110","modName":"Old","notes":null},
+            {"modId":"0","gameId":"0","modName":"Runtime","notes":""}]}}},
+        {"modId":6,"modRequirements":null}]}}}"#;
+    let server = serve(move |_, _| ok(body));
+    let found = server.client.needs(&[5, 6]).unwrap();
+    let oak = Need {
+        mod_id: None,
+        nexus_mod: Some(7),
+        name: "Oak".into(),
+        note: "for trees".into(),
+    };
+    assert_eq!(found, [(5, vec![oak]), (6, vec![])]);
+}
+
+#[test]
 fn a_download_arrives_whole_under_a_safe_name() {
     let server = site("../Oak-3-1-0-1600000000.zip", "\"10\"", ok("0123456789"));
     let mut last = 0;
@@ -417,4 +436,12 @@ fn nexus_mods_still_answers() {
     let sum = |facets: &Facets| facets.categories.values().sum::<u32>();
     assert!(sum(&client.facets(false).unwrap()) < sum(&all));
     assert_eq!(client.details(99_999_999).err().unwrap().code, "NEXUS_GONE");
+    // As many as Atrium asks for at once, and one that is not there.
+    let ids: Vec<_> = (0..NEEDS_AT_ONCE as u32 - 2).map(|n| n + 17_230).collect();
+    let needs = client.needs(&[&ids[..], &[12604, 99_999_999]].concat());
+    let needs: HashMap<_, _> = needs.unwrap().into_iter().collect();
+    assert!(needs[&12604]
+        .iter()
+        .any(|need| need.nexus_mod == Some(30379)));
+    assert!(!needs.contains_key(&99_999_999));
 }

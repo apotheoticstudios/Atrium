@@ -81,14 +81,16 @@ fn the_history_of_a_file_names_every_mod_that_it_came_from() {
         .iter()
         .map(|e| (&*e.kind, &*e.subject, e.files))
         .collect();
+    // Windows adds a prefix here that Atrium does not show.
     let folder = fs::canonicalize(&data).unwrap();
+    let folder = folder.to_str().unwrap().trim_start_matches(r"\\?\");
     assert_eq!(
         kinds,
         [
             ("profile", "Default", 0),
             ("import", "Oak 1", 0),
             ("import", "Snow 1", 0),
-            ("target", folder.to_str().unwrap(), 0),
+            ("target", folder, 0),
             ("profile", "Default", 0),
             ("deploy", "Default", 2),
             ("profile", "Default", 0),

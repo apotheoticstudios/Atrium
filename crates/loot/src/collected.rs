@@ -1,5 +1,5 @@
 //! The rules that the collections of a profile bring.
-use super::{load, made, open, own, rule, Message, Result};
+use super::{load, made, open, own, rule, rules_file, Message, Result};
 use atrium_storage::{
     collections::{PluginRule, PluginRules},
     preview::Analysis,
@@ -223,7 +223,8 @@ pub fn rules(store: &Store, target: &Target, analysis: &Analysis) -> Result<Plug
     let game = open(&folder, local.path())?;
     let db = game.database();
     let mut db = db.write().unwrap_or_else(PoisonError::into_inner);
-    load(&mut db, &folder, local.path())?;
+    let userlist = rules_file(store, &target.id)?;
+    load(&mut db, &folder, local.path(), &userlist)?;
     let plugins = store.plugins(target, analysis, None)?;
     let on = plugins.iter().filter(|plugin| !plugin.mod_off);
     let names = on.map(|plugin| plugin.name.as_str());

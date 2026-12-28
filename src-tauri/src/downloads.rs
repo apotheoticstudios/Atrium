@@ -1,6 +1,11 @@
 //! Downloads, links, updates and collections from Nexus Mods. `nexus` has the account and Browse.
 //! Requests run on worker threads and never while the library is locked.
-use super::{beside, browse, database, db, imports::offer, work};
+use super::{
+    beside, browse, database, db,
+    imports::offer,
+    nexus::{needs, NEEDS_AT_ONCE},
+    work,
+};
 use atrium_online::{
     check_updates, handles_links, md5, parse_link, set_handles_links, Account, Api, Download,
     Downloads, Event, Files, Limits, Link, ModPage, Ready,
@@ -55,7 +60,11 @@ pub enum NexusAction {
     CheckUpdates {
         profile_id: Option<String>,
     },
-    /// Ends `Identify` or `CheckUpdates`, which keeps what it found so far.
+    /// Reads on the pages of these mods what they need. The request `needs` has it afterwards.
+    LearnNeeds {
+        profile_id: Option<String>,
+    },
+    /// Ends `Identify`, `CheckUpdates` or `LearnNeeds`, which keeps what it found so far.
     Stop,
     Files {
         mod_id: u32,
@@ -83,6 +92,10 @@ pub enum NexusAction {
     Remove {
         id: String,
     },
+    /// Offers all complete downloads for import.
+    ImportAll,
+    /// Deletes all downloads that are complete or failed.
+    Clear,
     HandleLinks {
         on: bool,
     },
@@ -343,6 +356,23 @@ impl Nexus {
         failure.map_or(Ok(()), Err)
     }
 
+    fn learn_needs(&self, app: &AppHandle, profile: Option<&str>) -> Result<(), Failure> {
+        let _task = self.begin()?;
+        let sources = db(app)?.nexus_sources(profile)?;
+        let mut pages: Vec<_> = sources.iter().map(|source| source.mod_id).collect();
+        pages.sort_unstable();
+        pages.dedup();
+        for (some, at) in pages.chunks(NEEDS_AT_ONCE).zip(0..) {
+            if self.stop.load(Ordering::Relaxed) {
+                break;
+            }
+            progress(app, None, at * NEEDS_AT_ONCE as u64, pages.len() as u64);
+            let found = needs(app, some)?;
+            library(app)?.save_page_needs(&found)?;
+        }
+        Ok(())
+    }
+
     fn identify(&self, app: &AppHandle, variant: &str) -> Result<(), Failure> {
         let _task = self.begin()?;
         let (archive, known) = {
@@ -416,6 +446,7 @@ fn act(app: &AppHandle, action: NexusAction) -> Result<NexusState, Failure> {
         NexusAction::CheckUpdates { profile_id } => {
             nexus.check_updates(app, profile_id.as_deref())?
         }
+        NexusAction::LearnNeeds { profile_id } => nexus.learn_needs(app, profile_id.as_deref())?,
         NexusAction::Stop => nexus.stop.store(true, Ordering::Relaxed),
         NexusAction::Files { mod_id } => {
             page = Some(Page {
@@ -444,6 +475,14 @@ fn act(app: &AppHandle, action: NexusAction) -> Result<NexusState, Failure> {
         NexusAction::Pause { id } => nexus.downloads.pause(&id)?,
         NexusAction::Resume { id } => nexus.downloads.resume(&id)?,
         NexusAction::Remove { id } => nexus.downloads.remove(&id)?,
+        NexusAction::ImportAll => {
+            for download in nexus.downloads.list() {
+                if let Ok(ready) = nexus.downloads.ready(&download.id) {
+                    announce(app, ready);
+                }
+            }
+        }
+        NexusAction::Clear => nexus.downloads.clear()?,
         NexusAction::HandleLinks { on } => set_handles_links(on)?,
         NexusAction::Endorse {
             mod_id,

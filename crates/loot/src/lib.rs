@@ -66,6 +66,9 @@ pub enum Change {
     Groups { groups: Vec<Group> },
     /// Drops all rules and groups of the user, but leaves them in a file next to the new one.
     Reset {},
+    /// Gives a profile rules and groups of its own, which start as a copy of the shared ones, or
+    /// goes back to those. Its own then stay in a file next to them.
+    Own { on: bool },
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -88,6 +91,8 @@ pub struct Report {
     /// All groups, and those of them that the user made or added to.
     pub groups: Vec<Group>,
     pub own_groups: Vec<Group>,
+    /// Whether the rules of the user are for this profile alone.
+    pub own_rules: bool,
     /// The groups that collections made or added to.
     pub collected_groups: Vec<Collected>,
     /// When the masterlist was last updated, in milliseconds since 1970.
@@ -125,6 +130,7 @@ pub struct Loot {
     view: View,
     game: Game,
     updated: u64,
+    own_rules: bool,
     joined: Joined,
 }
 
@@ -138,14 +144,22 @@ impl Loot {
         change: Option<Change>,
     ) -> Result<Self> {
         let folder = store.loot_folder()?;
-        let userlist = folder.join(USERLIST);
         let view = store.view(target, analysis)?;
-        // This has to work without reading the file, in case it is damaged.
-        if let Some(Change::Reset {}) = change {
-            match fs::rename(&userlist, folder.join("userlist.old.yaml")) {
+        let own = store.loot_rules(&target.id)?;
+        let mut own_rules = own.try_exists()?;
+        let mut userlist = rules_file(store, &target.id)?;
+        // These have to work without reading the file, in case it is damaged.
+        if matches!(change, Some(Change::Reset {}))
+            || (own_rules && matches!(change, Some(Change::Own { on: false })))
+        {
+            match fs::rename(&userlist, userlist.with_extension("old.yaml")) {
                 Err(error) if error.kind() == ErrorKind::NotFound => (),
                 result => result?,
             }
+        }
+        if let Some(Change::Own { on: false }) = change {
+            own_rules = false;
+            userlist = folder.join(USERLIST);
         }
         let game = open(&view.game, &view.local)?;
         let collected = store.collected_rules(&target.id)?;
@@ -153,7 +167,7 @@ impl Loot {
         {
             let db = game.database();
             let mut db = db.write().unwrap_or_else(PoisonError::into_inner);
-            updated = load(&mut db, &folder, &view.local)?;
+            updated = load(&mut db, &folder, &view.local, &userlist)?;
             match change {
                 Some(Change::Rule {
                     plugin,
@@ -170,7 +184,13 @@ impl Loot {
                     set_groups(&mut db, groups)?;
                     save_rules(&db, &userlist)?;
                 }
-                Some(Change::Reset {}) | None => (),
+                // Without this file, the profile would have the shared rules again.
+                Some(Change::Reset {}) if own_rules => save_rules(&db, &userlist)?,
+                Some(Change::Own { on: true }) if !own_rules => {
+                    save_rules(&db, &own)?;
+                    own_rules = true;
+                }
+                Some(Change::Reset {} | Change::Own { .. }) | None => (),
             }
             let plugins = view.plugins.iter().map(|(plugin, _)| plugin.name.as_str());
             joined = Joined::new(&mut db, plugins, collected);
@@ -180,6 +200,7 @@ impl Loot {
             view,
             game,
             updated,
+            own_rules,
             joined,
         })
     }
@@ -248,6 +269,7 @@ impl Loot {
                 .collect(),
             groups: groups.iter().map(group).collect(),
             own_groups: made(&joined.own_groups),
+            own_rules: self.own_rules,
             collected_groups: joined.groups.clone(),
             updated: self.updated,
         })
@@ -283,9 +305,19 @@ fn saved(folder: &Path) -> Option<(PathBuf, u64)> {
     (at > BUNDLED_AT).then_some((path, at))
 }
 
+/// The user's rules that count for a profile.
+fn rules_file(store: &Store, profile: &str) -> Result<PathBuf> {
+    let own = store.loot_rules(profile)?;
+    Ok(if own.try_exists()? {
+        own
+    } else {
+        store.loot_folder()?.join(USERLIST)
+    })
+}
+
 /// Loads the masterlist and the rules of the user. Returns when the first was last updated. The
 /// temporary folder `local` may get a copy of the one that Atrium comes with.
-fn load(db: &mut Database, folder: &Path, local: &Path) -> Result<u64> {
+fn load(db: &mut Database, folder: &Path, local: &Path, userlist: &Path) -> Result<u64> {
     let (masterlist, updated) = match saved(folder) {
         Some(newer) => newer,
         None => {
@@ -303,9 +335,8 @@ fn load(db: &mut Database, folder: &Path, local: &Path) -> Result<u64> {
             hint,
         )
     })?;
-    let userlist = folder.join(USERLIST);
     if userlist.try_exists()? {
-        db.load_userlist(&userlist).map_err(|error| {
+        db.load_userlist(userlist).map_err(|error| {
             let hint = "Fix that file, or reset your rules.";
             failed("USERLIST", "LOOT cannot read your own rules.", &error, hint)
         })?;

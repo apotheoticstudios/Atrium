@@ -2,7 +2,7 @@
 //! The key of the person is only in memory and in the password store of the system. It goes to
 //! Nexus Mods as a header, and never to the page, into a message, an address or a file.
 use super::{browse, logs, offer, reporter, Offer};
-use atrium_storage::{log::Source, Failure, Progress};
+use atrium_storage::{log::Source, needs::Need, Failure, Progress};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -24,6 +24,8 @@ const GAME: u32 = 1704;
 /// The library takes no larger ZIP.
 const LARGEST: u64 = 4 * 1024 * 1024 * 1024 - 1;
 const PAGE: u32 = 20;
+/// Nexus Mods refuses questions about the needs of more mods at a time.
+pub const NEEDS_AT_ONCE: usize = 15;
 
 const OFFLINE: Failure = Failure::new("OFFLINE", "Can’t reach Nexus Mods.");
 const BAD_KEY: Failure = Failure::new(
@@ -596,6 +598,61 @@ impl Client {
         })
     }
 
+    /// What the pages of up to `NEEDS_AT_ONCE` mods list as needed. Pages that are gone are left
+    /// out, and so is what is not for Skyrim SE.
+    fn needs(&self, ids: &[u32]) -> Result<Vec<(u32, Vec<Need>)>, Failure> {
+        #[derive(Deserialize)]
+        struct Data {
+            mods: Nodes<Page>,
+        }
+        #[derive(Deserialize)]
+        struct Nodes<T> {
+            nodes: Vec<T>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Page {
+            mod_id: u32,
+            mod_requirements: Option<Listed>,
+        }
+        #[derive(Deserialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Listed {
+            nexus_requirements: Option<Nodes<Requirement>>,
+        }
+        #[derive(Serialize)]
+        struct Variables {
+            filter: Filter,
+        }
+        let mut filter = Filter::new("OR");
+        for id in ids {
+            let mut one = game();
+            one.text("modId", "EQUALS", &id.to_string());
+            filter.filter.push(one);
+        }
+        let text = format!(
+            "query($filter:ModsFilter){{mods(filter:$filter,count:{NEEDS_AT_ONCE}){{nodes\
+             {{modId modRequirements{{nexusRequirements(count:100)\
+             {{nodes{{modId gameId modName notes}}}}}}}}}}}}"
+        );
+        let data: Data = self.ask(text, Variables { filter })?;
+        let need = |listed: Requirement| {
+            let id = listed.mod_id.parse().ok().filter(|id| *id > 0)?;
+            (listed.game_id == GAME.to_string()).then(|| Need {
+                mod_id: None,
+                nexus_mod: Some(id),
+                name: listed.mod_name.unwrap_or_else(|| format!("Mod {id}")),
+                note: listed.notes.unwrap_or_default(),
+            })
+        };
+        let pages = data.mods.nodes.into_iter().map(|page| {
+            let listed = page.mod_requirements.and_then(|r| r.nexus_requirements);
+            let listed = listed.map_or(Vec::new(), |listed| listed.nodes);
+            (page.mod_id, listed.into_iter().filter_map(need).collect())
+        });
+        Ok(pages.collect())
+    }
+
     /// Downloads a file into `folder`, where it only gets its name once it is complete. One that
     /// is there already is not downloaded again.
     fn download(
@@ -803,6 +860,9 @@ impl Nexus {
 }
 fn state(app: &AppHandle) -> &Nexus {
     app.state::<Nexus>().inner()
+}
+pub fn needs(app: &AppHandle, ids: &[u32]) -> Result<Vec<(u32, Vec<Need>)>, Failure> {
+    state(app).client.needs(ids)
 }
 fn folder(app: &AppHandle) -> Result<PathBuf, Failure> {
     let local = app.path().app_local_data_dir();

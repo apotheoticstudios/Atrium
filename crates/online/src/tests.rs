@@ -679,6 +679,26 @@ fn removing_a_running_download_deletes_its_folder() {
 }
 
 #[test]
+fn clearing_leaves_what_is_not_over() {
+    let (_server, api) = shop(PLAIN, &["cdn"], |_, request| {
+        file(request, &contents(SIZE), "a")
+    });
+    let setup = Setup::new(api);
+    setup.downloads.add(7, 8, None).unwrap();
+    setup.ready();
+    let waits = setup.dir.path().join("1-2");
+    fs::create_dir(&waits).unwrap();
+    let details = r#"{"modId":1,"fileId":2,"filename":"a.zip"}"#;
+    fs::write(waits.join("details.json"), details).unwrap();
+    let (downloads, _events) = Setup::open(setup.dir.path(), &setup.api);
+    assert_eq!(downloads.list().len(), 2);
+    downloads.clear().unwrap();
+    let left: Vec<_> = downloads.list().into_iter().map(|one| one.id).collect();
+    assert_eq!(left, ["1-2"]);
+    assert!(waits.is_dir());
+}
+
+#[test]
 fn a_dead_server_gives_way_to_the_next_one() {
     let (server, api) = shop(PLAIN, &["dead", "alive"], |path, request| match path {
         "/dead" => reply(503, "", ""),

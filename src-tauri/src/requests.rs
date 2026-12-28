@@ -33,9 +33,13 @@ pub fn cancel_request() {
 pub async fn request(app: AppHandle, request: Request) -> Result<Value, Failure> {
     let picked = match request.pick() {
         Some(Pick::Folder(title)) => dialog(&app).set_title(title).pick_folder().await,
-        Some(Pick::NewZip(name)) => {
+        Some(Pick::NewFile(name)) => {
+            let end = name.rsplit('.').next().unwrap_or_default();
             let dialog = dialog(&app).set_file_name(name);
-            dialog.add_filter("ZIP", &["zip"]).save_file().await
+            dialog
+                .add_filter(end.to_uppercase(), &[end])
+                .save_file()
+                .await
         }
         None => None,
     };
