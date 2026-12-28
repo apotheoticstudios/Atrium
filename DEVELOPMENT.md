@@ -69,9 +69,9 @@ Claude 1 supplied schema.sql, rows.rs and the row-level tests. Claude 2 supplied
 
 The app opens an empty local catalogue with a Default profile. The native picker and window drop handler issue tokens for local ZIPs. The webview supplies a token and mod metadata. Import runs on a worker thread and reports progress for the matching token. Importing never changes a profile or runs an installer.
 
-The importer copies and hashes the ZIP in private staging, checks the directory and member limits, then streams files into objects named by SHA-256. The manifest preserves archive paths for inspection. Treat them as archive-relative until an installer determines the game-relative paths. For this phase, one ZIP digest identifies one variant. Extend that mapping for installer choices in Phase 6.
+The importer copies and hashes the ZIP in private staging, checks the directory and member limits, then streams files into objects named by SHA-256. The manifest preserves archive paths for inspection. Treat them as archive-relative until an installer determines the game-relative paths. A ZIP that is imported as it is has one variant, named after its digest. [Installer choices](#installer-choices) add others from the same ZIP.
 
-A writer lock serialises library changes. SQLite records versions, file references and bookmarks. Ordinary failures and cancellation roll back new objects and leave shared files intact. A forced process exit leaves a staging folder behind. Imports and removals first list the objects they add or delete in that folder. The next start takes the writer lock, deletes the listed objects that no version uses, then deletes the folder. It leaves unlisted objects alone, because a catalogue restored from a backup may not know them yet. Importing a known ZIP again checks its objects and replaces the missing or damaged ones. Every object reaches the drive before the commit that lists it.
+A writer lock serialises library changes. An operation waits up to two seconds for it before it fails with `LIBRARY_BUSY`, because on a Mac a program that is just being started shares the lock for a moment. SQLite records versions, file references and bookmarks. Ordinary failures and cancellation roll back new objects and leave shared files intact. A forced process exit leaves a staging folder behind. Imports and removals first list the objects they add or delete in that folder. The next start takes the writer lock, deletes the listed objects that no version uses, then deletes the folder. It leaves unlisted objects alone, because a catalogue restored from a backup may not know them yet. Importing a known ZIP again checks its objects and replaces the missing or damaged ones. Every object reaches the drive before the commit that lists it.
 
 The desktop opens the library on the first command. If that fails, the window shows the reason and a **Retry** button.
 
@@ -172,6 +172,51 @@ Every call reads the first record of all plugins again. In a release build on ma
 - [esplugin](https://github.com/Ortham/esplugin/tree/407b3e3a19869f6736f8e2196122e9637ad8ec6a/src), GPL v3: `plugin.rs`, `record.rs` and `subrecord.rs` for the layout of the first record, its flags and long fields. Atrium reads nothing after that record.
 - MO2 at commit [4ba22f0](https://github.com/ModOrganizer2/modorganizer/blob/4ba22f0d8b6f9e08e44008b8395cd774551b4ebe/src/pluginlist.cpp), GPL v3 or later: `pluginlist.cpp`. It shows places as `05` or `FE:01A` and counts a master that is turned off as missing. Atrium turns it on instead.
 - [MO2 Bethesda plugins](https://github.com/ModOrganizer2/modorganizer-game_bethesda/tree/a6a23403134afe08645aa97d6d376aab9d2ba861/src), upstream licence unconfirmed: `creationgameplugins.cpp` and `gameskyrimse.cpp`. It leaves plugins that are not in the list off. Atrium does so only for files that no mod supplies.
+- No upstream source code was copied.
+
+## Installer choices
+
+Many Skyrim mods bring a FOMOD installer along. Its file `fomod/ModuleConfig.xml` lists pages of options and says which files each option copies to where. `crates/storage/src/fomod.rs` reads that one file and follows the rules itself. It never runs anything from a mod. Older installers can be a script (`fomod/script.cs`). Atrium refuses those with `SCRIPTED_INSTALLER`, and such a ZIP can only be imported as it is.
+
+The wizard waits for the new design system. These desktop commands are ready for it.
+
+| Command | Takes | Returns |
+|---|---|---|
+| `open_installer` | Token of a ZIP, saved profile | The pages with everything the mod suggests, or null if the ZIP has no installer |
+| `installer_pages` | Token, choices | The pages after these choices |
+| `installer_image` | Token, key of an image from the pages | The bytes of the image. Show them as a `data:` URL, because the content security policy blocks `blob:` |
+| `import_zip` | Token, name and version, choices | The new version. Without choices it imports the whole ZIP as it is |
+
+A choice is a page, a group and all options of the group that are on. The page sends every group that the person changed and nothing else. `ready` says whether an import would accept the choices. `unmet` names what the mod asks for and the profile does not have. `missing` lists sources that the ZIP does not have. An installer stays open until its ZIP is imported or a running import is cancelled. That of a skipped ZIP stays in memory until Atrium closes.
+
+### Rules
+
+- After every choice, all pages are worked out again from the start. A choice counts for whatever comes after it, also on its own page. Options on a page that is not shown are off.
+- A group that nobody touched has the recommended options on. If it needs an option and none is recommended, it starts with the first usable one. A choice that something else has ruled out since then no longer counts.
+- Steps, groups and options are sorted by name, unless the list says something else.
+- Of two files for the same place, the one with the higher priority counts, then the later one in the document. `alwaysInstall` copies a file even if its option is off. `installIfUsable` does the same unless the option cannot be used.
+- Conditions ask the saved profile. A plugin is on, off or missing in its load order. Any other file is there if a mod or the game folder has it. If Atrium does not know the version of Skyrim, conditions on it hold. Versions of SKSE and of mod managers always count as met.
+- What the mod as a whole asks for is only a warning, since a version in the library does not belong to one profile.
+- Destinations get the same checks as names in a ZIP. A `Data` folder at the start is left out.
+- The import reads the installer again from its own copy of the ZIP. If anything differs from what the pages showed, it fails with `CHANGED_ZIP`.
+
+### Several versions of one ZIP
+
+Migration 6 lifts the limit of one version for each ZIP. SQLite cannot remove that limit from a table, so the migration copies the table. The library opens with foreign keys turned off for that and turns them on afterwards. Otherwise dropping the old table would delete every file list.
+
+The ID of such a version comes from the digest of the ZIP and the list of its files with their sources. The same files are therefore the same version, whichever choices led to them. Versions share the ZIP and equal files, and removing one keeps what another uses.
+
+### Limits
+
+Atrium does not store the choices. The library cannot show them later, and an update of the mod starts with the suggestions again. It does not read `info.xml`. If a ZIP has several installers at the same depth, it counts as having none. 7z archives need a new dependency.
+
+The installer file can have 8 MiB and 64 levels, in UTF-8, UTF-16 or Windows-1252. An installer can copy up to 200,000 files, of which 50,000 and 8 GiB may remain. Images can have 16 MiB and must be PNG, JPEG, GIF or BMP. In a release build on macOS, an installer with 500 options and 49,500 files opens in 0.25 s, and a choice takes up to 0.06 s.
+
+### Reference notes
+
+- [MO2 FOMOD installer](https://github.com/ModOrganizer2/modorganizer-installer_fomod/tree/7c3995682134a63b5040b7865b88a3749b056d68/src), GPL v3 or later: `fomodinstallerdialog.cpp`, `installerfomod.cpp` and `xmlreader.cpp`. It sorts all files by priority and then by their place in the document. Atrium does the same. MO2 lets options depend on earlier pages only, ignores `alwaysInstall` and `installIfUsable`, and stops if the mod asks for something that is missing.
+- [Vortex FOMOD installer](https://github.com/Nexus-Mods/fomod-installer/tree/af3c8355b2e22f1c7c4272c8eb3cb928ccb5f8c1), GPL v3: `XmlScriptInstaller.cs`, `XmlScriptExecutor.cs`, its parsers and conditions, and the schema `XmlScript5.0.xsd`. Options react to choices on their own page, and files can come along without their option. Atrium does both. Vortex compares priorities separately for required files, options and conditional files.
+- 180 public `ModuleConfig.xml` files on GitHub, read in memory to see what real installers use. One was not valid XML. A second version of the rules in Python agreed with Atrium on the other 179, with made-up files, profiles and choices: 13,437 sets of pages and 2,079 imports.
 - No upstream source code was copied.
 
 ## Phase 5 on macOS

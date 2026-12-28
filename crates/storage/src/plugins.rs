@@ -12,7 +12,7 @@
 //! - The list also keeps plugins that are gone, so that a mod that is disabled for a while gets
 //!   its place back. Skyrim skips such lines.
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;
 
 use crate::{
     check,
@@ -413,7 +413,7 @@ fn parse(text: &[u8]) -> Vec<Line> {
 
 /// Skyrim writes Windows-1252. Some tools save UTF-8, which accents in Windows-1252 hardly ever
 /// look like by accident.
-fn decode(bytes: &[u8]) -> String {
+pub(crate) fn decode(bytes: &[u8]) -> String {
     match std::str::from_utf8(bytes) {
         Ok(text) => text.trim_start_matches('\u{FEFF}').to_owned(),
         Err(_) => bytes

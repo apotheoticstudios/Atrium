@@ -3,6 +3,7 @@
 mod launcher;
 
 use atrium_storage::{
+    fomod::{self, Choice, Installer, Wizard},
     plugins::{Line, Plugin},
     preview::{Analysis, FilePage, FileQuery, Relation, Summary},
     Action, DeploymentPlan, DeploymentState, Failure, ImportResult, Inspect, LastResult,
@@ -19,7 +20,7 @@ use std::{
     },
     time::Instant,
 };
-use tauri::{AppHandle, DragDropEvent, Emitter, Manager, RunEvent, WindowEvent};
+use tauri::{ipc::Response, AppHandle, DragDropEvent, Emitter, Manager, RunEvent, WindowEvent};
 
 type Database = Mutex<Store>;
 /// Opens the library on first use, so that a failure reaches the page, which offers a retry.
@@ -279,7 +280,16 @@ async fn deployment(app: AppHandle, request: DeploymentAction) -> Result<Deploym
 #[derive(Default)]
 struct Offers {
     next: u64,
-    entries: VecDeque<(u64, PathBuf, Arc<AtomicBool>)>,
+    entries: VecDeque<Entry>,
+}
+#[derive(Clone)]
+struct Entry {
+    token: u64,
+    path: PathBuf,
+    cancel: Arc<AtomicBool>,
+    /// Set once the page has opened it.
+    // shortcut: a skipped ZIP keeps it until Atrium closes, drop it on skip if large ones add up.
+    installer: Option<Arc<Installer>>,
 }
 #[derive(Clone, Serialize)]
 struct Offer {
@@ -327,11 +337,22 @@ fn offer(app: &AppHandle, paths: &[PathBuf]) -> Result<Vec<Offer>, Failure> {
             filename,
             bytes: meta.len(),
         });
-        queue
-            .entries
-            .push_back((token, path.clone(), Arc::new(AtomicBool::new(false))));
+        queue.entries.push_back(Entry {
+            token,
+            path: path.clone(),
+            cancel: Arc::default(),
+            installer: None,
+        });
     }
     Ok(result)
+}
+fn offered(app: &AppHandle, token: u64) -> Result<Entry, Failure> {
+    let queue = app.state::<Queue>().inner().lock().unwrap();
+    let entry = queue.entries.iter().find(|entry| entry.token == token);
+    entry.cloned().ok_or_else(expired)
+}
+fn expired() -> Failure {
+    Failure::new("EXPIRED", "Choose the archive again.")
 }
 #[tauri::command]
 async fn choose_zips(app: AppHandle) -> Result<Vec<Offer>, Failure> {
@@ -350,8 +371,9 @@ async fn choose_zips(app: AppHandle) -> Result<Vec<Offer>, Failure> {
 
 #[tauri::command]
 fn cancel_import(queue: tauri::State<'_, Queue>, token: u64) {
-    if let Some((_, _, cancel)) = queue.lock().unwrap().entries.iter().find(|e| e.0 == token) {
-        cancel.store(true, Ordering::Relaxed)
+    let queue = queue.lock().unwrap();
+    if let Some(entry) = queue.entries.iter().find(|entry| entry.token == token) {
+        entry.cancel.store(true, Ordering::Relaxed)
     }
 }
 fn worker_error(_: impl std::fmt::Display) -> Failure {
@@ -360,34 +382,80 @@ fn worker_error(_: impl std::fmt::Display) -> Failure {
         "The operation stopped unexpectedly. Reload the library and try again.",
     )
 }
+/// Opens the installer of a ZIP and returns its pages, or nothing if it has none. The installer
+/// can ask what the saved profile `target` contains.
+#[tauri::command]
+async fn open_installer(
+    app: AppHandle,
+    token: u64,
+    target: Option<atrium_storage::Target>,
+) -> Result<Option<Wizard>, Failure> {
+    let path = offered(&app, token)?.path;
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(installer) = db(&app)?.installer(&path, target.as_ref())? else {
+            return Ok(None);
+        };
+        let wizard = installer.wizard(&[])?;
+        let mut queue = app.state::<Queue>().inner().lock().unwrap();
+        let mut entries = queue.entries.iter_mut();
+        let entry = entries.find(|entry| entry.token == token);
+        entry.ok_or_else(expired)?.installer = Some(Arc::new(installer));
+        Ok(Some(wizard))
+    })
+    .await
+    .map_err(worker_error)?
+}
+
+/// The pages of an open installer after these choices.
+#[tauri::command]
+async fn installer_pages(
+    app: AppHandle,
+    token: u64,
+    choices: Vec<Choice>,
+) -> Result<Wizard, Failure> {
+    let installer = offered(&app, token)?.installer.ok_or_else(expired)?;
+    tauri::async_runtime::spawn_blocking(move || installer.wizard(&choices))
+        .await
+        .map_err(worker_error)?
+}
+
+/// The bytes of an image, by the key that the pages have for it.
+#[tauri::command]
+async fn installer_image(app: AppHandle, token: u64, image: String) -> Result<Response, Failure> {
+    let path = offered(&app, token)?.path;
+    tauri::async_runtime::spawn_blocking(move || fomod::image(&path, &image).map(Response::new))
+        .await
+        .map_err(worker_error)?
+}
+
+/// Imports everything in a ZIP or, with choices, what its open installer copies for them.
 #[tauri::command]
 async fn import_zip(
     app: AppHandle,
     token: u64,
     details: Metadata,
+    choices: Option<Vec<Choice>>,
 ) -> Result<ImportResult, Failure> {
-    let (_, path, cancel) = app
-        .state::<Queue>()
-        .inner()
-        .lock()
-        .unwrap()
-        .entries
-        .iter()
-        .find(|e| e.0 == token)
-        .cloned()
-        .ok_or_else(|| Failure::new("EXPIRED", "Choose the archive again."))?;
+    let Entry {
+        path,
+        cancel,
+        installer,
+        ..
+    } = offered(&app, token)?;
     tauri::async_runtime::spawn_blocking(move || {
         let progress = reporter(&cancel, |progress| {
             let _ = app.emit("import-progress", Update { token, progress });
         });
-        let result = db(&app)?.import_zip(&path, details, progress);
+        let result = match choices {
+            None => db(&app)?.import_zip(&path, details, progress),
+            Some(choices) => {
+                let installer = installer.ok_or_else(expired)?;
+                db(&app)?.import_chosen(&path, details, &installer, &choices, progress)
+            }
+        };
         if result.is_ok() || cancel.load(Ordering::Relaxed) {
-            app.state::<Queue>()
-                .inner()
-                .lock()
-                .unwrap()
-                .entries
-                .retain(|e| e.0 != token);
+            let mut queue = app.state::<Queue>().inner().lock().unwrap();
+            queue.entries.retain(|entry| entry.token != token);
         }
         result
     })
@@ -491,6 +559,9 @@ fn main() {
             deployment,
             cancel_deployment,
             choose_zips,
+            open_installer,
+            installer_pages,
+            installer_image,
             import_zip,
             cancel_import,
             library_files,

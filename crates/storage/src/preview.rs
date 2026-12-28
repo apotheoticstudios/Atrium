@@ -16,7 +16,7 @@ use std::{
 };
 use target::Target;
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Analysis {
     pub files: Vec<PreviewFile>,

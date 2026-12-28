@@ -149,7 +149,7 @@ fn product_version(resource: &[u8]) -> Option<String> {
 }
 
 #[cfg(test)]
-pub(super) fn fixture() -> Vec<u8> {
+pub(crate) fn fixture() -> Vec<u8> {
     let mut v = vec![0; 1024];
     let put = |v: &mut Vec<u8>, pos: usize, value: u32| {
         v[pos..pos + 4].copy_from_slice(&value.to_le_bytes())

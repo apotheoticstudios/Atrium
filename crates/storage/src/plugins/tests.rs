@@ -4,7 +4,7 @@ use crate::{launcher::LaunchAction, profile_data::Group, Action, Metadata, Row};
 use serde_json::json;
 use std::{io::Write, path::PathBuf};
 use tempfile::{tempdir, TempDir};
-use zip::{write::SimpleFileOptions, ZipWriter};
+use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
 
 const MASTER: u32 = 0x1;
 const LIGHT: u32 = 0x200;
@@ -24,7 +24,7 @@ fn record(flags: u32, fields: &[Vec<u8>]) -> Vec<u8> {
     bytes
 }
 
-fn plugin(flags: u32, masters: &[&str]) -> Vec<u8> {
+pub(crate) fn plugin(flags: u32, masters: &[&str]) -> Vec<u8> {
     let mut fields = vec![field("HEDR", &[0; 12]), field("CNAM", b"Nobody\0")];
     for master in masters {
         fields.push(field("MAST", &encode(&format!("{master}\0"))));
@@ -38,14 +38,14 @@ fn masters(bytes: &[u8]) -> Vec<String> {
     masters.into_iter().map(|(name, _)| name).collect()
 }
 
-fn on(name: &str) -> Line {
+pub(crate) fn on(name: &str) -> Line {
     let name = name.to_owned();
     Line {
         name,
         enabled: true,
     }
 }
-fn off(name: &str) -> Line {
+pub(crate) fn off(name: &str) -> Line {
     Line {
         enabled: false,
         ..on(name)
@@ -300,14 +300,14 @@ fn lines_of_plugins_that_are_gone_stay_behind_their_neighbours() {
 }
 
 /// A library with one profile and, if asked for, a made-up copy of the game.
-struct World {
-    dir: TempDir,
-    store: Store,
-    rows: Vec<Row>,
+pub(crate) struct World {
+    pub dir: TempDir,
+    pub store: Store,
+    pub rows: Vec<Row>,
     target: Target,
 }
 impl World {
-    fn new() -> Self {
+    pub fn new() -> Self {
         let dir = tempdir().unwrap();
         Self {
             store: Store::open(&dir.path().join("local.db")).unwrap(),
@@ -323,27 +323,41 @@ impl World {
         let list = format!("local.library/profiles/{id}/plugins/plugins.txt");
         self.dir.path().join(list)
     }
-    fn target(&self) -> Target {
+    pub fn target(&self) -> Target {
         Target {
             id: self.target.id.clone(),
             revision: self.target.revision,
         }
     }
-    /// Imports a mod and puts it above the others. Returns its ID.
-    fn add(&mut self, name: &str, files: &[(&str, &[u8])]) -> String {
+    /// Writes a ZIP. A name with a slash at its end makes a folder.
+    pub fn zip(&self, name: &str, files: &[(&str, &[u8])]) -> PathBuf {
         let path = self.dir.path().join(format!("{name}.zip"));
         let mut zip = ZipWriter::new(File::create(&path).unwrap());
         for (path, bytes) in files {
-            zip.start_file(*path, SimpleFileOptions::default()).unwrap();
+            let options =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            if path.ends_with('/') {
+                zip.add_directory(*path, options).unwrap();
+                continue;
+            }
+            zip.start_file(*path, options).unwrap();
             zip.write_all(bytes).unwrap();
         }
         zip.finish().unwrap();
-        let details = Metadata {
+        path
+    }
+    pub fn details(name: &str, version: &str) -> Metadata {
+        Metadata {
             name: name.into(),
-            version: "1".into(),
+            version: version.into(),
             author: String::new(),
             category: String::new(),
-        };
+        }
+    }
+    /// Imports a mod and puts it above the others. Returns its ID.
+    pub fn add(&mut self, name: &str, files: &[(&str, &[u8])]) -> String {
+        let path = self.zip(name, files);
+        let details = Self::details(name, "1");
         let added = self.store.import_zip(&path, details, |_| true).unwrap();
         self.rows.push(Row {
             variant_id: added.variant_id.clone(),
@@ -352,7 +366,7 @@ impl World {
         self.save();
         added.variant_id
     }
-    fn save(&mut self) {
+    pub fn save(&mut self) {
         let action = Action::Save {
             target: self.target(),
             rows: self.rows.clone(),
@@ -361,7 +375,7 @@ impl World {
         self.store.execute(action).unwrap();
         self.target.revision += 1;
     }
-    fn choose_game(&mut self, files: &[(&str, &[u8])]) {
+    pub fn choose_game(&mut self, files: &[(&str, &[u8])]) {
         let root = self.dir.path().join("Skyrim Special Edition");
         fs::create_dir_all(root.join("Data")).unwrap();
         fs::write(root.join("SkyrimSE.exe"), "made up").unwrap();
@@ -371,7 +385,7 @@ impl World {
         let action = LaunchAction::Choose {};
         self.store.launcher(None, action, Some(&root)).unwrap();
     }
-    fn plugins(&mut self, order: Option<Vec<Line>>) -> Result<Vec<Plugin>> {
+    pub fn plugins(&mut self, order: Option<Vec<Line>>) -> Result<Vec<Plugin>> {
         let request = crate::Inspect {
             target: self.target(),
             draft: None,

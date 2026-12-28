@@ -449,18 +449,35 @@ fn a_restart_finishes_a_removal_that_could_not_delete_its_files() {
 fn extreme_expansion_is_blocked_before_extraction() {
     let (dir, mut store) = setup();
     let file = make(dir.path(), &[("texture.dds", b"small")]);
-    let mut bytes = fs::read(&file).unwrap();
-    let central = bytes.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
-    bytes[central + 24..central + 28].copy_from_slice(&(20u32 << 20).to_le_bytes());
-    fs::write(&file, bytes).unwrap();
-    let error = store
-        .import_zip(&file, details("1"), |p| {
-            assert_ne!(p.stage, "Extracting files");
-            true
-        })
-        .unwrap_err();
-    assert_eq!(error.code, "ZIP_LIMIT");
-    clean(&dir, &mut store);
+    let mut refuse = |claimed: u32| {
+        let mut bytes = fs::read(&file).unwrap();
+        let lists = bytes
+            .windows(4)
+            .enumerate()
+            .filter(|(_, w)| w == b"PK\x01\x02");
+        for at in lists.map(|(at, _)| at).collect::<Vec<_>>() {
+            bytes[at + 24..at + 28].copy_from_slice(&claimed.to_le_bytes());
+        }
+        fs::write(&file, bytes).unwrap();
+        let error = store
+            .import_zip(&file, details("1"), |p| {
+                assert_ne!(p.stage, "Extracting files");
+                true
+            })
+            .unwrap_err();
+        assert_eq!(error.code, "ZIP_LIMIT");
+        clean(&dir, &mut store);
+    };
+    refuse(20 << 20);
+    // Each of these stays below the limits, but not all of them together.
+    let mut zip = ZipWriter::new(File::create(&file).unwrap());
+    let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+    for name in ["a", "b", "c"] {
+        zip.start_file(name, stored).unwrap();
+        zip.write_all(&vec![0; 3_300_000]).unwrap();
+    }
+    zip.finish().unwrap();
+    refuse(3 << 30);
 }
 #[test]
 fn reject_corruption_oversize_and_duplicate_names() {
@@ -531,4 +548,54 @@ fn bookmarks_persist_without_fetching_and_reject_credentials() {
         .unwrap()
         .bookmarks
         .is_empty());
+}
+
+#[test]
+fn a_library_from_before_installer_choices_keeps_everything() {
+    let (dir, mut store) = setup();
+    let path = dir.path().join("local.db");
+    let mut add = |version: &str, files: &[(&str, &[u8])]| {
+        let zip = make(dir.path(), files);
+        let added = store.import_zip(&zip, details(version), |_| true);
+        added.unwrap().variant_id
+    };
+    let first = add("1", &[("a.esp", b"both"), ("b.esp", b"first")]);
+    let second = add("2", &[("a.esp", b"both"), ("c.esp", b"second")]);
+    let rows = json!([{"variantId": first, "enabled": true}]);
+    let save = json!({"type": "save", "target": {"id": "default", "revision": 1}, "rows": rows});
+    store
+        .execute(serde_json::from_value(save).unwrap())
+        .unwrap();
+    let contents = |store: &mut Store| {
+        let state = store.execute(Action::Load).unwrap();
+        let files = [&first, &second].map(|id| store.list_files(id).unwrap());
+        serde_json::to_value((state, files)).unwrap()
+    };
+    let before = contents(&mut store);
+    drop(store);
+
+    // Back to the table that allows only one version for each ZIP.
+    let (old, _) = include_str!("../src/library.sql").split_once(';').unwrap();
+    let old = old.replace("TABLE archives", "TABLE old");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(&format!(
+        "PRAGMA foreign_keys=OFF; {old}; INSERT INTO old SELECT * FROM archives;
+         DROP TABLE archives; ALTER TABLE old RENAME TO archives; PRAGMA user_version=5;"
+    ))
+    .unwrap();
+    let again = "INSERT INTO archives SELECT 'new',digest,filename,bytes,expanded_bytes,file_count
+                 FROM archives LIMIT 1";
+    assert!(db.execute(again, []).is_err());
+
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(contents(&mut store), before);
+    let number = |sql: &str| db.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+    assert_eq!(number("PRAGMA user_version"), 6);
+    let mut broken = db.prepare("PRAGMA foreign_key_check").unwrap();
+    assert!(!broken.exists([]).unwrap());
+    // The file list still belongs to its version and goes with it.
+    store.remove_version(&second).unwrap();
+    assert_eq!(number("SELECT count(*) FROM variant_files"), 2);
+    assert_eq!(number("SELECT count(*) FROM archives"), 1);
+    assert_eq!(count(&dir, "blobs"), 2);
 }

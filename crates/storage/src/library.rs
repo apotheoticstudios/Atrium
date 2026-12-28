@@ -1,4 +1,5 @@
 use crate::{
+    fomod::{Choice, Installer},
     journal::{hand_over_folder, retry},
     unpack, Failure, Result, Store,
 };
@@ -6,6 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
+    collections::HashSet,
     fs::{self, File, TryLockError},
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
@@ -141,16 +143,6 @@ pub(super) fn lock(root: &Path) -> Result<File> {
         directory(&root.join(name))?
     }
     Ok(guard)
-}
-
-fn existing(db: &Connection, digest: &str) -> Result<Option<String>> {
-    Ok(db
-        .query_row(
-            "SELECT variant_id FROM archives WHERE digest=?1",
-            [digest],
-            |r| r.get(0),
-        )
-        .optional()?)
 }
 
 // Before it changes the library, an import lists the file names of the objects it adds in
@@ -315,10 +307,33 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
+    /// Imports everything in a ZIP, as it is.
     pub fn import_zip(
         &mut self,
         source: &Path,
         details: Metadata,
+        progress: impl FnMut(Progress) -> bool,
+    ) -> Result<ImportResult> {
+        self.import(source, details, None, progress)
+    }
+
+    /// Imports only what the installer of a ZIP copies for these choices, to where it copies it.
+    pub fn import_chosen(
+        &mut self,
+        source: &Path,
+        details: Metadata,
+        installer: &Installer,
+        choices: &[Choice],
+        progress: impl FnMut(Progress) -> bool,
+    ) -> Result<ImportResult> {
+        self.import(source, details, Some((installer, choices)), progress)
+    }
+
+    fn import(
+        &mut self,
+        source: &Path,
+        details: Metadata,
+        chosen: Option<(&Installer, &[Choice])>,
         mut progress: impl FnMut(Progress) -> bool,
     ) -> Result<ImportResult> {
         let mut details = details.validate()?;
@@ -334,15 +349,28 @@ impl Store {
             .tempdir_in(root.join("staging"))?;
         let zip = stage.path().join("source.zip");
         let (digest, bytes) = unpack::copy_archive(source, &zip, &mut progress)?;
-        if let Some(variant_id) = existing(&self.0, &digest)? {
-            let repaired = self.repair(&variant_id, stage.path(), &digest, bytes, &mut progress)?;
+        let plan = chosen
+            .map(|(installer, choices)| installer.pick(&zip, choices))
+            .transpose()?;
+        let id = match &plan {
+            None => format!("zip-{digest}"),
+            Some(plan) => plan.id(&digest),
+        };
+        let wanted = |key: &str| plan.as_ref().is_none_or(|plan| plan.needs(key));
+        let known = "SELECT EXISTS(SELECT 1 FROM archives WHERE variant_id=?1)";
+        if self.0.query_row(known, [&id], |r| r.get(0))? {
+            let repaired = self.repair(&id, stage.path(), &digest, bytes, wanted, &mut progress)?;
             return Ok(ImportResult {
-                variant_id,
+                variant_id: id,
                 already_imported: true,
                 repaired,
             });
         }
-        let members = unpack::extract(stage.path(), &mut progress)?;
+        let mut members =
+            unpack::open(&zip, &mut progress)?.extract(stage.path(), wanted, &mut progress)?;
+        if let Some(plan) = &plan {
+            members = plan.place(&members);
+        }
         let expanded: u64 = members.iter().map(|m| m.bytes).sum();
         let tx = self
             .0
@@ -358,7 +386,7 @@ impl Store {
                     if key(&r.get::<_, String>(2)?) == key(&details.version) {
                         return Err(Failure::new(
                             "VERSION_EXISTS",
-                            "That name and version already refer to another ZIP. Choose a different version.",
+                            "That name and version belong to another ZIP, or to other choices from this one. Choose a different version.",
                         ));
                     }
                     details.name = name;
@@ -366,7 +394,6 @@ impl Store {
                 }
             }
         }
-        let id = format!("zip-{digest}");
         let family = match family {
             Some(id) => id,
             None => tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?,
@@ -396,7 +423,7 @@ impl Store {
                 "INSERT INTO variant_files(variant_id,path_key,display_path,digest,bytes)
                  VALUES(?1,?2,?3,?4,?5)",
             )?;
-            let mut seen = std::collections::HashSet::new();
+            let mut seen = HashSet::new();
             for (i, m) in members.iter().enumerate() {
                 unpack::report(
                     &mut progress,
@@ -438,14 +465,15 @@ impl Store {
         })
     }
 
-    /// Checks every object of a known ZIP, and replaces them from its staged copy if one is
-    /// missing or damaged.
+    /// Checks every object of a known version, and replaces them from the staged copy of its ZIP
+    /// if one is missing or damaged.
     fn repair(
         &self,
         id: &str,
         stage: &Path,
         digest: &str,
         bytes: u64,
+        wanted: impl Fn(&str) -> bool,
         progress: &mut unpack::Report<'_>,
     ) -> Result<bool> {
         let files = self.list_files(id)?;
@@ -463,14 +491,15 @@ impl Store {
             checked += f.bytes;
         }
         let mut published = Published::default();
+        let staged = stage.join("source.zip");
         if damaged {
-            for m in unpack::extract(stage, progress)? {
+            for m in unpack::open(&staged, progress)?.extract(stage, wanted, progress)? {
                 let blob = object(&self.1, &m.digest, false)?;
                 published.put(&stage.join(&m.digest), blob, &m.digest, m.bytes, progress)?;
             }
         }
         let zip = object(&self.1, digest, true)?;
-        damaged |= published.put(&stage.join("source.zip"), zip, digest, bytes, progress)?;
+        damaged |= published.put(&staged, zip, digest, bytes, progress)?;
         published.0.clear();
         Ok(damaged)
     }

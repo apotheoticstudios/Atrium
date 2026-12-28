@@ -1,6 +1,7 @@
 //! One offline catalogue per game. Only tests opt into the Phase 1 fixtures.
 mod analysis;
 mod deployment;
+pub mod fomod;
 mod journal;
 pub mod launcher;
 pub mod profile_data;
@@ -164,7 +165,11 @@ impl Store {
         db.busy_timeout(Duration::from_secs(3))?;
         // Commits have to survive power loss. FULL does not sync the folder after a commit, and
         // a Mac needs its own flush. Windows can still lose the latest one, see `Journal::write`.
-        db.execute_batch("PRAGMA foreign_keys=ON; PRAGMA synchronous=EXTRA; PRAGMA fullfsync=ON;")?;
+        // Foreign keys stay off until all tables are up to date, because replacing one that others
+        // refer to would delete their rows. SQLite cannot turn them off during a transaction.
+        db.execute_batch(
+            "PRAGMA foreign_keys=OFF; PRAGMA synchronous=EXTRA; PRAGMA fullfsync=ON;",
+        )?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
         let schema = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?;
         match schema {
@@ -178,7 +183,7 @@ impl Store {
                 tx.execute_batch(include_str!("library.sql"))?;
             }
             1 => tx.execute_batch(include_str!("library.sql"))?,
-            2..=5 => (),
+            2..=6 => (),
             _ => {
                 return Err(Failure::new(
                     "NEWER_DATABASE",
@@ -195,7 +200,11 @@ impl Store {
         if schema < 5 {
             tx.execute_batch(include_str!("launcher.sql"))?;
         }
+        if schema < 6 {
+            tx.execute_batch(include_str!("installer.sql"))?;
+        }
         tx.commit()?;
+        db.execute_batch("PRAGMA foreign_keys=ON;")?;
         let root = path.with_extension("library");
         library::sweep(&db, &root);
         Ok(Self(db, root))
