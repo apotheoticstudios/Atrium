@@ -108,7 +108,7 @@ impl Store {
             collection_config: json!({"recommendNewProfile": true, "excludePluginRules": false}),
             ..Manifest::default()
         };
-        let (mut files, mut total) = (Vec::new(), 0);
+        let mut files = Vec::new();
         let [mut unknown, mut brought] = [const { Vec::new() }; 2];
         let mut families = HashMap::new();
         let mut places = HashMap::new();
@@ -127,7 +127,6 @@ impl Store {
                 let folder = folder.replace(['<', '>', ':', '"', '/', '\\', '|', '?', '*'], "_");
                 let folder = folder.trim_end_matches(['.', ' ']);
                 for file in self.list_files(id)? {
-                    total += file.bytes;
                     let blob = library::object(&self.1, &file.digest, false)?;
                     let path = outside(&file.path, entry.beside_game());
                     files.push((format!("bundled/{folder}/{path}"), blob));
@@ -148,10 +147,10 @@ impl Store {
             manifest.mods.push(entry);
         }
 
-        if total > unpack::MAX_ARCHIVE || files.len() >= unpack::MAX_ENTRIES {
+        if files.len() >= unpack::MAX_ENTRIES {
             return Err(Failure::new(
                 "COLLECTION_LIMIT",
-                "The files of these mods are too many or too large for a collection. Leave some out, and say where to get those mods instead.",
+                "These mods have too many files for a collection. Leave some out, and say where to get those mods instead.",
             ));
         }
 

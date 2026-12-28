@@ -150,7 +150,7 @@ impl Failure {
 }
 pub(crate) const DISK_FULL: Failure = Failure::new(
     "DISK_FULL",
-    "The drive is full. Free some space, then try again.",
+    "The drive does not have enough space. Free some, then try again.",
 );
 impl From<rusqlite::Error> for Failure {
     fn from(err: rusqlite::Error) -> Self {

@@ -6,10 +6,11 @@ mod seven;
 mod tests;
 
 use crate::{
+    deployment::free,
     journal::{hand_over, retry},
     library::Progress,
     path_key::check_path,
-    Failure, Result,
+    Failure, Result, DISK_FULL,
 };
 use md5::Md5;
 use sha2::{Digest, Sha256};
@@ -21,11 +22,9 @@ use std::{
 };
 use zip::{CompressionMethod, ZipArchive};
 
-const GIB: u64 = 1 << 30;
-pub(crate) const MAX_ARCHIVE: u64 = 4 * GIB - 1;
-pub(crate) const MAX_EXPANDED: u64 = 8 * GIB;
-pub(crate) const MAX_ENTRIES: usize = 50_000;
-const MAX_DIRECTORY: u64 = 32 * 1024 * 1024;
+/// Protects the memory. Nothing limits the size of a mod but the space on the drive and `bomb`.
+pub(crate) const MAX_ENTRIES: usize = 500_000;
+const MAX_DIRECTORY: u64 = 256 << 20;
 const CHUNK: usize = 128 * 1024;
 
 /// A file in an archive. Its number is its place in the list.
@@ -55,7 +54,7 @@ fn unsafe_file(name: &str) -> Failure {
 pub(crate) fn limit() -> Failure {
     Failure::new(
         "ZIP_LIMIT",
-        "This archive exceeds the file count, size or expansion limits. Nothing was installed.",
+        "This archive has too many files, or claims to hold far more than it can. Nothing was installed.",
     )
 }
 
@@ -153,6 +152,14 @@ pub(crate) struct Copied {
     pub extension: &'static str,
 }
 
+/// Fails before a long copy instead of after it, if the drive lacks the space.
+fn room(folder: &Path, bytes: u64) -> Result<()> {
+    match free(folder) {
+        Some(free) if free < bytes => Err(DISK_FULL),
+        _ => Ok(()),
+    }
+}
+
 /// Reads an archive once, into `dest` if there is one. Of a program that unpacks itself, only the
 /// archive counts.
 pub(crate) fn copy_archive(
@@ -177,9 +184,6 @@ pub(crate) fn copy_archive(
         ));
     }
     let size = info.len();
-    if size > MAX_ARCHIVE {
-        return Err(limit());
-    }
     let stage = match dest {
         Some(_) => "Copying archive",
         None => "Checking archive",
@@ -190,6 +194,9 @@ pub(crate) fn copy_archive(
         return Err(damaged());
     }
     let mut extension = "";
+    if let Some(folder) = dest.and_then(Path::parent) {
+        room(folder, size)?;
+    }
     let mut out = dest.map(File::create_new).transpose()?;
     let mut hash = Sha256::new();
     let mut buf = vec![0; CHUNK];
@@ -278,9 +285,6 @@ impl Names {
         }
         if !folder {
             self.total = self.total.checked_add(bytes).ok_or_else(limit)?;
-            if self.total > MAX_EXPANDED || bytes > MAX_ARCHIVE {
-                return Err(limit());
-            }
             self.files.push(Member { key, path, bytes });
         } else {
             self.folders.insert(key);
@@ -355,6 +359,7 @@ pub(crate) fn open(path: &Path, f: &mut Report<'_>) -> Result<(Vec<Member>, Cont
     let mut copy;
     let mut path = path;
     if embedded(&mut file)? > 0 {
+        room(&std::env::temp_dir(), file.metadata()?.len())?;
         copy = tempfile::NamedTempFile::new()?;
         io::copy(&mut file, &mut copy)?;
         file = copy.reopen()?;
@@ -423,6 +428,7 @@ impl Contents {
         f: &mut Report<'_>,
     ) -> Result<HashMap<usize, String>> {
         let sizes = self.sizes.clone();
+        room(dir, wanted.iter().map(|&i| sizes[i]).sum())?;
         let mut digests = HashMap::with_capacity(wanted.len());
         let mut buf = vec![0; CHUNK];
         let mut take = |i: usize, input: &mut dyn Read| {
@@ -556,36 +562,74 @@ fn directory(input: &mut BufReader<File>) -> Result<(usize, u64)> {
     if e.len() < 22 {
         return Err(damaged());
     }
-    let short = |i: usize| u16::from_le_bytes([e[i], e[i + 1]]) as usize;
-    let long = |i: usize| u32::from_le_bytes([e[i], e[i + 1], e[i + 2], e[i + 3]]) as u64;
-    let count = short(10);
-    let offset = long(16);
-    let span = long(12);
-    if count > MAX_ENTRIES || span > MAX_DIRECTORY {
+    let short = |i: usize| u64::from(u16::from_le_bytes([e[i], e[i + 1]]));
+    let long = |i: usize| u64::from(u32::from_le_bytes([e[i], e[i + 1], e[i + 2], e[i + 3]]));
+    let (mut count, mut span, mut offset) = (short(10), long(12), long(16));
+    // Where the directory ends.
+    let mut end = start + pos as u64;
+    if let Some((at, large)) = zip64(input, end)? {
+        // The old record has to say the same, or that a number is too large for it.
+        let fits = [(count, 0xFFFF), (span, 0xFFFF_FFFF), (offset, 0xFFFF_FFFF)];
+        let mut fits = fits.into_iter().zip(large);
+        if !fits.all(|((old, most), new)| old == new || old == most) {
+            return Err(damaged());
+        }
+        ([count, span, offset], end) = (large, at);
+    }
+    if count > MAX_ENTRIES as u64 || span > MAX_DIRECTORY {
         return Err(limit());
     }
     if count == 0
         || short(4) != 0
         || short(6) != 0
-        || short(8) != count
-        || e.len() != 22 + short(20)
-        || offset + span != start + pos as u64
-        || span < 46 * count as u64
+        || short(8) != short(10)
+        || e.len() as u64 != 22 + short(20)
+        || offset.checked_add(span) != Some(end)
+        || span < 46 * count
     {
         return Err(damaged());
     }
-    // A ZIP64 locator can override the checked entry count.
-    let end = start + pos as u64;
-    if end >= 20 {
-        input.seek(SeekFrom::Start(end - 20))?;
-        let mut mark = [0; 4];
-        input.read_exact(&mut mark)?;
-        if mark == *b"PK\x06\x07" {
-            return Err(damaged());
-        }
-    }
     input.rewind()?;
-    Ok((count, offset))
+    Ok((count as usize, offset))
+}
+
+/// The record for large archives, if there is one in front of the old record at `end`. Returns
+/// where it is, and the number of entries, the size of the directory and its place.
+fn zip64(input: &mut BufReader<File>, end: u64) -> Result<Option<(u64, [u64; 3])>> {
+    let Some(at) = end.checked_sub(20) else {
+        return Ok(None);
+    };
+    let mut locator = [0; 20];
+    input.seek(SeekFrom::Start(at))?;
+    input.read_exact(&mut locator)?;
+    if !locator.starts_with(b"PK\x06\x07") {
+        return Ok(None);
+    }
+    let number =
+        |bytes: &[u8], at: usize| u64::from_le_bytes(bytes[at..at + 8].try_into().unwrap());
+    // Both only fit together without anything in between.
+    let place = number(&locator, 8);
+    if place.checked_add(56) != Some(at) {
+        return Err(damaged());
+    }
+    let mut record = [0; 56];
+    input.seek(SeekFrom::Start(place))?;
+    input.read_exact(&mut record)?;
+    let count = number(&record, 32);
+    // The disks are numbered from 0, and there is only one.
+    if !record.starts_with(b"PK\x06\x06")
+        || number(&record, 4) != 44
+        || number(&record, 16) != 0
+        || number(&record, 24) != count
+        || locator[4..8] != [0; 4]
+        || locator[16..] != [1, 0, 0, 0]
+    {
+        return Err(damaged());
+    }
+    Ok(Some((
+        place,
+        [count, number(&record, 40), number(&record, 48)],
+    )))
 }
 
 type Listed = (Vec<Member>, HashSet<String>);

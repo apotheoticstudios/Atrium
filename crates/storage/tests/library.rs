@@ -1,9 +1,10 @@
 use atrium_storage::{Action, Metadata, NexusFile, Progress, Store};
 use serde_json::json;
+use sevenz_rust2::{ArchiveEntry, ArchiveWriter, EncoderMethod};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File},
-    io::Write,
+    io::{Read, Write},
     path::{Path, PathBuf},
 };
 use tempfile::{tempdir, TempDir};
@@ -449,35 +450,18 @@ fn a_restart_finishes_a_removal_that_could_not_delete_its_files() {
 fn extreme_expansion_is_blocked_before_extraction() {
     let (dir, mut store) = setup();
     let file = make(dir.path(), &[("texture.dds", b"small")]);
-    let mut refuse = |claimed: u32| {
-        let mut bytes = fs::read(&file).unwrap();
-        let lists = bytes
-            .windows(4)
-            .enumerate()
-            .filter(|(_, w)| w == b"PK\x01\x02");
-        for at in lists.map(|(at, _)| at).collect::<Vec<_>>() {
-            bytes[at + 24..at + 28].copy_from_slice(&claimed.to_le_bytes());
-        }
-        fs::write(&file, bytes).unwrap();
-        let error = store
-            .import_zip(&file, details("1"), |p| {
-                assert_ne!(p.stage, "Extracting files");
-                true
-            })
-            .unwrap_err();
-        assert_eq!(error.code, "ZIP_LIMIT");
-        clean(&dir, &mut store);
-    };
-    refuse(20 << 20);
-    // Each of these stays below the limits, but not all of them together.
-    let mut zip = ZipWriter::new(File::create(&file).unwrap());
-    let stored = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-    for name in ["a", "b", "c"] {
-        zip.start_file(name, stored).unwrap();
-        zip.write_all(&vec![0; 3_300_000]).unwrap();
-    }
-    zip.finish().unwrap();
-    refuse(3 << 30);
+    let mut bytes = fs::read(&file).unwrap();
+    let at = bytes.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+    bytes[at + 24..at + 28].copy_from_slice(&(20u32 << 20).to_le_bytes());
+    fs::write(&file, bytes).unwrap();
+    let error = store
+        .import_zip(&file, details("1"), |p| {
+            assert_ne!(p.stage, "Extracting files");
+            true
+        })
+        .unwrap_err();
+    assert_eq!(error.code, "ZIP_LIMIT");
+    clean(&dir, &mut store);
 }
 #[test]
 fn reject_corruption_oversize_and_duplicate_names() {
@@ -666,4 +650,62 @@ fn versions_know_their_file_on_nexus_mods() {
     let other = NexusFile { mod_id: 5, ..file };
     store.set_nexus_file(&id, other).unwrap();
     assert_eq!(archive(&mut store).nexus, Some(file));
+}
+
+/// `cargo test -p atrium-storage --release -- --ignored`
+#[test]
+#[ignore = "needs 14 GB"]
+fn mods_with_more_than_four_gigabytes_arrive_whole() {
+    let large = || std::io::repeat(7).take(4300 << 20);
+    let digests = ["zip", "7z"].map(|kind| {
+        let (dir, mut store) = setup();
+        let path = dir.path().join("Large");
+        if kind == "zip" {
+            let mut zip = ZipWriter::new(File::create(&path).unwrap());
+            let options =
+                SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+            zip.start_file("Large.bsa", options.large_file(true))
+                .unwrap();
+            std::io::copy(&mut large(), &mut zip).unwrap();
+            zip.start_file("Behind.esp", options).unwrap();
+            zip.write_all(b"plugin").unwrap();
+            zip.finish().unwrap();
+        } else {
+            let mut seven = ArchiveWriter::create(&path).unwrap();
+            seven.set_content_methods(vec![EncoderMethod::COPY.into()]);
+            let entry = ArchiveEntry::new_file;
+            seven
+                .push_archive_entry(entry("Large.bsa"), Some(large()))
+                .unwrap();
+            seven
+                .push_archive_entry(entry("Behind.esp"), Some(&b"plugin"[..]))
+                .unwrap();
+            seven.finish().unwrap();
+        }
+        let done = store.import_zip(&path, details("1"), |_| true).unwrap();
+        let files = store.list_files(&done.variant_id).unwrap();
+        let sizes: Vec<_> = files.iter().map(|f| (&*f.path, f.bytes)).collect();
+        assert_eq!(sizes, [("Behind.esp", 6), ("Large.bsa", 4300 << 20)]);
+        assert_eq!(store.verify(|_| true).unwrap().damaged, []);
+        files[1].digest.clone()
+    });
+    assert_eq!(digests[0], digests[1]);
+}
+
+/// Runs with the test above.
+#[test]
+#[ignore = "writes 70,000 files"]
+fn a_mod_with_very_many_files_arrives_whole() {
+    let (dir, mut store) = setup();
+    let path = dir.path().join("Many.zip");
+    let mut zip = ZipWriter::new(File::create(&path).unwrap());
+    for i in 0..70_000 {
+        let name = format!("sound/{}/{i}.fuz", i % 100);
+        zip.start_file(name, SimpleFileOptions::default()).unwrap();
+        zip.write_all(i.to_string().as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+    let done = store.import_zip(&path, details("1"), |_| true).unwrap();
+    assert_eq!(store.list_files(&done.variant_id).unwrap().len(), 70_000);
+    assert_eq!(store.verify(|_| true).unwrap().damaged, []);
 }

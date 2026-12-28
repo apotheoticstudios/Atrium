@@ -21,8 +21,6 @@ use ureq::{http::Response, Agent, Body};
 const DOMAIN: &str = "skyrimspecialedition";
 /// The number of that game, which some questions need in place of its name.
 const GAME: u32 = 1704;
-/// The library takes no larger ZIP.
-const LARGEST: u64 = 4 * 1024 * 1024 * 1024 - 1;
 const PAGE: u32 = 20;
 /// Nexus Mods refuses questions about the needs of more mods at a time.
 pub const NEEDS_AT_ONCE: usize = 15;
@@ -55,7 +53,6 @@ const NOT_ZIP: Failure = Failure::new(
     "NOT_ZIP",
     "Atrium can only import ZIP, 7z, RAR and self-extracting EXE files.",
 );
-const TOO_LARGE: Failure = Failure::new("TOO_LARGE", "Atrium can only import files up to 4 GB.");
 const CUT_OFF: Failure = Failure::new(
     "INCOMPLETE",
     "The download stopped before the file was complete. Try again.",
@@ -678,9 +675,6 @@ impl Client {
         let file = files.find(|file| file.file_id == file_id).ok_or(GONE)?;
         let name = safe_name(&file.filename(id))?;
         let size = file.size_in_bytes.and_then(|size| size.parse().ok());
-        if size.is_some_and(|size| size > LARGEST) {
-            return Err(TOO_LARGE);
-        }
 
         fs::create_dir_all(folder)?;
         // Atrium was closed during these.
@@ -737,11 +731,9 @@ impl Client {
             return Err(TROUBLE);
         }
         let expected = size.or(sent);
-        let limit = expected.unwrap_or(LARGEST);
-        if limit > LARGEST {
-            return Err(TOO_LARGE);
-        }
         let mut file = File::create(part)?;
+        // Windows reserves the space at once, so a full drive shows now.
+        file.set_len(expected.unwrap_or(0))?;
         let mut body = response.body_mut().as_reader();
         let mut buffer = vec![0; 128 * 1024];
         let mut done = 0;
@@ -751,7 +743,7 @@ impl Client {
                 break;
             }
             done += n as u64;
-            if done > limit {
+            if expected.is_some_and(|expected| done > expected) {
                 return Err(TROUBLE);
             }
             file.write_all(&buffer[..n])?;

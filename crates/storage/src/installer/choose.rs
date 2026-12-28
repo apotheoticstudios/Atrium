@@ -13,7 +13,7 @@ use super::{
 };
 use crate::{
     path_key::check_path,
-    unpack::{limit, MAX_ENTRIES, MAX_EXPANDED},
+    unpack::{limit, MAX_ENTRIES},
     Failure, Result,
 };
 use serde::Serialize;
@@ -385,7 +385,7 @@ pub(super) fn copies(
 
 /// More copies than any real installer makes. A small one can name a large folder any number of
 /// times.
-pub(super) const MOST_COPIES: usize = 4 * MAX_ENTRIES;
+pub(super) const MOST_COPIES: usize = 2 * MAX_ENTRIES;
 
 /// Finds the files of each item. What comes later replaces what is there.
 fn place(picked: &[&Item], files: &Files, plan: &mut Plan) -> Result<()> {
@@ -409,12 +409,7 @@ fn place(picked: &[&Item], files: &Files, plan: &mut Plan) -> Result<()> {
         plan.note(false, message);
         plan.missing.push(name.to_owned());
     }
-    let bytes: u64 = plan
-        .files
-        .values()
-        .map(|(_, at)| files.list[*at].bytes)
-        .sum();
-    if plan.files.len() > MAX_ENTRIES || bytes > MAX_EXPANDED {
+    if plan.files.len() > MAX_ENTRIES {
         return Err(limit());
     }
     if refused {

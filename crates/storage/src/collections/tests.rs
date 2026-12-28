@@ -1510,9 +1510,6 @@ fn an_export_comes_back_the_same() {
     let named: Vec<_> = notes.iter().map(|note| note.names.join(" ")).collect();
     assert_eq!(named, ["Paged Lost", "Own Base (changes) Mine"]);
     assert_eq!(code(export(&world, "My trees")), "NAME_TAKEN");
-    let large = "UPDATE variant_files SET bytes=1<<32 WHERE variant_id=?1";
-    world.store.0.execute(large, [&own[2]]).unwrap();
-    assert_eq!(code(export(&world, "My trees")), "COLLECTION_LIMIT");
     assert_eq!(world.count("staging"), 0);
 
     let mut other = World::new();

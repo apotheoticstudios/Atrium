@@ -316,7 +316,6 @@ fn nothing_is_left_of_a_download_that_fails() {
         ("null", open, "INCOMPLETE"),
         ("\"11\"", ok("0123456789"), "NEXUS"),
         ("\"10\"", http(410, "", "0123456789"), "NEXUS"),
-        ("\"4294967296\"", ok("0123456789"), "TOO_LARGE"),
     ] {
         let server = site("Oak.zip", size, file);
         let failure = server.get(|_| true).unwrap_err();

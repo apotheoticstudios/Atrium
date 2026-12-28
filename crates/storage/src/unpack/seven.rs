@@ -13,8 +13,8 @@ use std::{
 };
 
 pub(super) const SIGNATURE: &[u8] = b"7z\xBC\xAF\x27\x1C";
-/// For the list of files. 50,000 long names take a fraction of this.
-const LIST_KB: usize = 128 * 1024;
+/// For the list of files. 500,000 names take a fraction of this.
+const LIST_KB: usize = 512 * 1024;
 /// For the dictionary of a block, 1 GB and what the decoder adds. 7-Zip uses 64 MB for Ultra.
 const DECODER_KB: usize = 1025 * 1024;
 /// What Atrium reads itself. 7-Zip only uses the last two if the user picks them by hand.

@@ -506,9 +506,9 @@ fn too_much_to_look_through_gives_no_advice() {
         let zip = world.zip("Pines", &files);
         advice(&world, &zip, Some("default")).swap_remove(0)
     };
-    assert_eq!(start(99), "x Moss patch +[Moss] -[]");
+    assert_eq!(start(499), "x Moss patch +[Moss] -[]");
     // Its name still counts.
-    assert_eq!(start(100), "- Moss patch +[Moss] -[]");
+    assert_eq!(start(500), "- Moss patch +[Moss] -[]");
 
     // A plugin can also have a very long first record.
     let start = |bytes: u32| {

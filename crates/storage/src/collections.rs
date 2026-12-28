@@ -735,7 +735,6 @@ impl Store {
         let wanted = found.iter().map(|(_, _, patch, _)| *patch).collect();
         let patches = contents.extract(&wanted, stage, progress)?;
         let mut changed = Vec::new();
-        let mut total = 0;
         for (at, (file, (path, old), patch, crc)) in found.iter().enumerate() {
             unpack::report(progress, "Changing files", at as u64, found.len() as u64)?;
             let old = fs::read(library::object(&self.1, &old.digest, false)?)?;
@@ -748,10 +747,6 @@ impl Store {
                 damaged.push((*file).clone());
                 continue;
             };
-            total += new.len() as u64;
-            if total > unpack::MAX_ARCHIVE {
-                return Err(unpack::limit());
-            }
             let place = stage.join(format!("changed-{at}"));
             fs::write(&place, new)?;
             changed.push((path.clone(), place));

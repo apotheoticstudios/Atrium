@@ -250,9 +250,9 @@ The ID of such a version comes from the digest of the ZIP and the list of its fi
 
 No page shows the stored choices yet, so an update of the mod starts with the suggestions again. If an archive has several installers at the same depth, it counts as having none.
 
-Suggestions do not say when the mod as a whole needs something that is missing. The launch check names such a plugin after the import. They do not read descriptions, compare versions of mods or know which options exclude each other in a group that allows several. An installer that copies more than 200,000 files over all its options, or has more than 16 MiB of plugin headers, gets suggestions from names and conditions only.
+Suggestions do not say when the mod as a whole needs something that is missing. The launch check names such a plugin after the import. They do not read descriptions, compare versions of mods or know which options exclude each other in a group that allows several. An installer that copies more than 1,000,000 files over all its options, or has more than 16 MiB of plugin headers, gets suggestions from names and conditions only.
 
-The installer file can have 8 MiB and 64 levels, in UTF-8, UTF-16 or Windows-1252. An installer can copy up to 200,000 files, of which 50,000 and 8 GiB may remain. Images can have 16 MiB and must be PNG, JPEG, GIF or BMP. In a release build on macOS, an installer with 500 options and 49,500 files opens in 0.25 s, and a choice takes up to 0.06 s. Suggestions for 500 options with a plugin each and a profile with 400 mods add about 0.03 s to opening.
+The installer file can have 8 MiB and 64 levels, in UTF-8, UTF-16 or Windows-1252. An installer can copy up to 1,000,000 files, of which 500,000 may remain. Images can have 16 MiB and must be PNG, JPEG, GIF or BMP. In a release build on macOS, an installer with 500 options and 49,500 files opens in 0.25 s, and a choice takes up to 0.06 s. Suggestions for 500 options with a plugin each and a profile with 400 mods add about 0.03 s to opening.
 
 ### Reference notes
 
@@ -341,6 +341,8 @@ Records stay for 180 days and checksums for 90. The record takes at most 400 MB.
 ### Archives and installers
 
 `unpack.rs` reads ZIP, 7z, RAR, and self-extracting EXE files with a 7z or RAR in them. Of 7,433 files from 1,342 random mods for Skyrim SE on Nexus Mods, 61% were 7z, 20% ZIP, 16% RAR and one an EXE. The rest were recent uploads, which get their ending from another field. For an EXE, Atrium finds the end of the program in its header, takes the archive behind it and keeps only that. Atrium has no RAR code of its own, because the licence of UnRAR does not fit. It has the `tar` of the system unpack a RAR into a private folder, and compares every size and checksum with the headers that it reads itself. A ZIP or 7z with PPMd, LZMA, Deflate64 or Zstandard goes the same way if Atrium cannot read it itself. An encrypted or split archive is refused, and so is a program without an archive, such as an installer.
+
+No archive or file is too large, as long as the drive has space: Nexus Mods has announced a limit of 5 GB, but lists files of 11.6 GB. An archive can have up to 500,000 files. ZIP64 works if its two end records agree. About 1% of the sample had 4 GB or more. `cargo test -p atrium-storage --release -- --ignored` imports a ZIP and a 7z of 4.5 GB and mods with very many files. It needs 14 GB of space.
 
 `installer.rs` replaces `fomod.rs`. `installer/wizard.rs` gives the pages the same answers as before. An archive without a usable installer now gets its files placed by their folders, so a wrapper folder disappears and files for the folder of `SkyrimSE.exe` go into `Root`. Several folders like `00 Core` become packages to choose from. The library remembers the choices.
 

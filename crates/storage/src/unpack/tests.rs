@@ -244,8 +244,6 @@ fn a_7z_archive_cannot_expand_or_allocate_without_bounds() {
         list.splice(at + 1..at + 2, [0xE1, 0, 0, 0x40]);
     };
     assert_eq!(lab.code(&with_list(&small, bomb)), "ZIP_LIMIT");
-    let many = (0..MAX_ENTRIES + 1).map(|i| (entry(&i.to_string()), None));
-    assert_eq!(lab.code(&single(many.collect())), "ZIP_LIMIT");
     assert_eq!(lab.code(&single(Vec::new())), "BAD_ZIP");
 
     // The property of LZMA2 is the size of its dictionary, and 40 means 4 GB.
@@ -398,7 +396,8 @@ fn a_program_that_unpacks_itself_gives_its_archive() {
         assert_eq!(lab.code(&other), "PROGRAM");
         assert_eq!(copy(&other).unwrap_err().code, "PROGRAM");
     }
-    for at in 0..0x200 {
+    // Everything in the header that Atrium reads.
+    for at in (0..2).chain(0x3C..0x40).chain(0x80..0xC0) {
         for byte in [0, 1, 0x7F, 0x80, 0xFF] {
             let mut changed = whole.clone();
             changed[at] = byte;
@@ -432,4 +431,67 @@ fn rare_compressions_open_too() {
     let mut damaged = ppmd.to_vec();
     damaged[40] ^= 1;
     assert!(["BAD_ZIP", "RAR"].contains(&lab.code(&damaged)));
+}
+
+#[test]
+fn a_zip_with_records_for_large_archives_opens() {
+    let lab = Lab::new();
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, body) in [("a", b"one"), ("b", b"two")] {
+        let options = zip::write::SimpleFileOptions::default().large_file(true);
+        zip.start_file(name, options).unwrap();
+        zip.write_all(body).unwrap();
+    }
+    let plain = zip.finish().unwrap().into_inner();
+    let end = plain.len() - 22;
+    let number = |at: usize| u32::from_le_bytes(plain[at..at + 4].try_into().unwrap());
+    let (span, offset) = (number(end + 12), number(end + 16));
+    // Like a program that always writes the new record, and only points to it in the old one.
+    let mut large = plain[..end].to_vec();
+    large.extend(b"PK\x06\x06");
+    large.extend(44u64.to_le_bytes());
+    large.extend([45, 0, 45, 0]);
+    large.extend([0; 8]);
+    for number in [2, 2, span.into(), offset.into(), end as u64] {
+        // The last one already belongs to the locator.
+        if number == end as u64 {
+            large.extend(b"PK\x06\x07\0\0\0\0");
+        }
+        large.extend(number.to_le_bytes());
+    }
+    large.extend([1, 0, 0, 0]);
+    let old = large.len();
+    large.extend(&plain[end..]);
+    large[old + 8..old + 20].fill(0xFF);
+    let expected = lab.all(&plain).unwrap();
+    assert_eq!(lab.all(&large).unwrap(), expected);
+
+    for at in end..large.len() {
+        for byte in [0, 1, 0x7F, 0xFF] {
+            let mut changed = large.clone();
+            changed[at] = byte;
+            assert!(lab.all(&changed).map_or(true, |found| found == expected));
+        }
+    }
+    let mut many = large.clone();
+    for at in [24, 32] {
+        many[end + at..end + at + 8].copy_from_slice(&(MAX_ENTRIES as u64 + 1).to_le_bytes());
+    }
+    assert_eq!(lab.code(&many), "ZIP_LIMIT");
+    // The two records must not mean different files.
+    large[old + 8..old + 12].copy_from_slice(&[1, 0, 1, 0]);
+    assert_eq!(lab.code(&large), "BAD_ZIP");
+}
+
+/// `cargo test -p atrium-storage --release -- --ignored`
+#[test]
+#[ignore = "slow without optimisation"]
+fn a_7z_archive_can_have_very_many_files() {
+    let lab = Lab::new();
+    let many = |count: usize| {
+        let files = (0..count).map(|i| (entry(&format!("sound/voice/a mod/{i}.fuz")), None));
+        single(files.collect())
+    };
+    assert_eq!(lab.open(&many(MAX_ENTRIES)).unwrap().0.len(), MAX_ENTRIES);
+    assert_eq!(lab.code(&many(MAX_ENTRIES + 1)), "ZIP_LIMIT");
 }

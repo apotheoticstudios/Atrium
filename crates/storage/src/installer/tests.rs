@@ -8,7 +8,7 @@ use super::{
 use crate::{
     launcher::fixture,
     plugins::tests::{off, on, plugin, World},
-    unpack::{Member, MAX_EXPANDED},
+    unpack::Member,
 };
 
 /// A slash at the end makes a folder.
@@ -890,19 +890,11 @@ fn trouble_in_an_installer_is_reported() {
         &many,
         &format!(
             "<config><requiredInstallFiles>{}</requiredInstallFiles></config>",
-            "<folder source=\"many\" destination=\"\"/>".repeat(200)
+            "<folder source=\"many\" destination=\"\"/>".repeat(201)
         ),
     );
     let result = evaluate(&lab.config, &lab.files, &lab.facts, &[]);
     assert_eq!(result.err().unwrap().code, "ZIP_LIMIT");
-
-    let twice = "<file source=\"a\" destination=\"d\"/>";
-    let mut large = Lab::new(&["a", "b/c"], &xml(twice));
-    let run = |lab: &Lab| evaluate(&lab.config, &lab.files, &lab.facts, &[]).err();
-    large.files.list[0].bytes = MAX_EXPANDED / 2;
-    assert!(run(&large).is_none());
-    large.files.list[0].bytes += 1;
-    assert_eq!(run(&large).unwrap().code, "ZIP_LIMIT");
 }
 
 #[test]

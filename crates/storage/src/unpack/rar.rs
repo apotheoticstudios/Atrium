@@ -6,7 +6,7 @@
 //! what came out is compared with the sizes and checksums in the archive.
 //!
 //! shortcut: an import unpacks them twice, once to look inside. Keep the folder if that annoys.
-use super::{damaged, limit, report, Listed, Names, Report, MAX_ENTRIES, MAX_EXPANDED};
+use super::{bomb, damaged, limit, report, room, Listed, Names, Report, MAX_ENTRIES};
 use crate::{journal::is_link, logs, Failure, Result};
 use std::{
     fs::{self, File},
@@ -75,8 +75,8 @@ impl Drop for Running {
     }
 }
 
-/// Lists what is in the folder now, and refuses more than an archive may hold.
-fn list(root: &Path) -> Result<(Vec<(PathBuf, u64)>, Vec<PathBuf>)> {
+/// Lists what is in the folder now, and refuses more than `most` bytes.
+fn list(root: &Path, most: u64) -> Result<(Vec<(PathBuf, u64)>, Vec<PathBuf>)> {
     let (mut files, mut folders) = (Vec::new(), vec![PathBuf::new()]);
     let (mut at, mut total) = (0, 0u64);
     while let Some(folder) = folders.get(at).cloned() {
@@ -93,7 +93,7 @@ fn list(root: &Path) -> Result<(Vec<(PathBuf, u64)>, Vec<PathBuf>)> {
             } else {
                 return Err(super::unsafe_file(&path.to_string_lossy()));
             }
-            if total > MAX_EXPANDED || files.len() + folders.len() > MAX_ENTRIES {
+            if total > most || files.len() + folders.len() > MAX_ENTRIES {
                 return Err(limit());
             }
         }
@@ -101,7 +101,13 @@ fn list(root: &Path) -> Result<(Vec<(PathBuf, u64)>, Vec<PathBuf>)> {
     Ok((files, folders))
 }
 
-fn run(mut program: Command, dir: &Path, bytes: u64, f: &mut Report<'_>) -> Result<bool> {
+/// Stops the program if it writes more than `most` bytes.
+fn run(
+    mut program: Command,
+    dir: &Path,
+    (bytes, most): (u64, u64),
+    f: &mut Report<'_>,
+) -> Result<bool> {
     program
         .current_dir(dir)
         .stdout(Stdio::null())
@@ -128,7 +134,7 @@ fn run(mut program: Command, dir: &Path, bytes: u64, f: &mut Report<'_>) -> Resu
         report(f, "Unpacking archive", 0, bytes)?;
         // A small archive can claim to hold more than any drive has.
         if tick % 20 == 19 {
-            match list(dir) {
+            match list(dir, most) {
                 // Files come and go while they are written.
                 Err(failure) if failure.code != "IO" => return Err(failure),
                 _ => (),
@@ -261,12 +267,18 @@ pub(super) fn unpack(
     f: &mut Report<'_>,
 ) -> Result<(Listed, Unpacked)> {
     let bytes = archive.metadata()?.len();
+    let sizes = promised.iter().map(|(size, _)| *size);
+    let most = sizes.fold(0, u64::saturating_add);
+    if bomb(most, bytes) {
+        return Err(limit());
+    }
+    room(&std::env::temp_dir(), most)?;
     for program in programs(archive) {
         let dir = tempfile::Builder::new().prefix("atrium-rar-").tempdir()?;
-        if !run(program, dir.path(), bytes, f)? {
+        if !run(program, dir.path(), (bytes, most), f)? {
             continue;
         }
-        let (mut found, folders) = list(dir.path())?;
+        let (mut found, folders) = list(dir.path(), most)?;
         // Drives list them in any order.
         found.sort_unstable();
         // Names can come out in another encoding, so they are not compared.
