@@ -197,6 +197,10 @@ The page does not offer the `mark` of a section, but it keeps what is there.
 
 Both are windows of the active profile on Profiles. `Saves.tsx` asks the command `saves`, which needs the ID of the last check, so it reads again after each check. "Turn on" enables the first mod that `neededBySave` names for each plugin. A plugin that is off although its mod is on is left to Plugins. `IniSettings.tsx` collects the changes to all three files and sends them at once. `setIni` starts a missing file empty, and Skyrim then no longer uses the shared one. The page therefore only adds settings to a new `SkyrimCustom.ini`, and offers to import the others.
 
+### Settings of the library
+
+`Backups.tsx` has the list of copies for Settings and for the screen of a library that does not open. A restored catalogue does not know what was deployed after it, so the window says to purge first. `BringOver.tsx` imports from Mod Organizer 2 and Vortex. Another import after a stop skips the mods that are there already. The library cannot say whether the detailed log is on, so `Settings.tsx` remembers it until Atrium closes.
+
 ## Nexus Mods
 
 This is a test version for a personal API key. Signing in through the browser comes later. Nexus Mods first has to register Atrium for that.
@@ -339,7 +343,7 @@ Choosing folders, adding or removing tools, removing versions, exports and bookm
 
 ## Backend
 
-Everything below is built and tested on a Mac. **Most of it has no page yet.** The tests also pass on Windows, but nobody has tried the app itself there. The commands that the pages used before keep their names and shapes.
+Everything below is built and tested on a Mac. What still has no page is listed below. The tests also pass on Windows, but nobody has tried the app itself there. The commands that the pages used before keep their names and shapes.
 
 | Crate            | What it does                                                                                               |
 | ---------------- | ---------------------------------------------------------------------------------------------------------- |
@@ -354,11 +358,9 @@ Everything below is built and tested on a Mac. **Most of it has no page yet.** T
 
 `request` takes one tagged request and answers with its result. Each one is described where it is defined, in `crates/storage/src/requests.rs`. Slow ones send `request-progress` and stop with `cancel_request`.
 
-| Purpose       | Requests                                                               |
-| ------------- | ---------------------------------------------------------------------- |
-| What happened | `detailedLog`                                                          |
-| Keeping order | `contents`, `ignoreUpdate`                                             |
-| The library   | `backups`, `makeBackup`, `restoreBackup`, `lookAtManager`, `bringOver` |
+| Purpose       | Requests                   |
+| ------------- | -------------------------- |
+| Keeping order | `contents`, `ignoreUpdate` |
 
 | Command           | What it does                                                       |
 | ----------------- | ------------------------------------------------------------------ |

@@ -1,7 +1,8 @@
-import { existsSync, mkdirSync } from 'node:fs'
-import { join } from 'node:path'
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
 import { act } from 'react'
 import { expect, test } from 'vitest'
+import { moment } from '../features/words'
 import type { LauncherApi } from '../launcher'
 import type { Backup, Desk } from '../requests'
 import type { Dispatch, Progress } from '../types'
@@ -16,6 +17,7 @@ import {
   load,
   mount,
   press,
+  query,
   text,
   twoMods,
   visit,
@@ -182,4 +184,81 @@ test('a damaged catalogue offers its backups, and a busy one only waits', async 
   ready()
   await press('Try again')
   expect(document.querySelector('.at-off')).toBeNull()
+})
+
+test('Settings makes backups and restores one', async () => {
+  let asked: unknown
+  const ask = (async (type: 'backups', more?: Record<string, unknown>) => {
+    if (String(type) !== 'restoreBackup') return desk.ask(type, more)
+    asked = more
+    return null
+  }) as Desk['ask']
+  await mount({ desk: { ...desk, ask } })
+  await visit('settings')
+  await wait(100)
+  const row = () =>
+    [...document.querySelectorAll('.at-set .row')].find((row) =>
+      row.textContent!.startsWith('Backups'),
+    )!.textContent
+  expect(row()).toContain('There are none yet')
+  expect(button('Restore a backup')!.disabled).toBe(true)
+  await press('Back up')
+  await wait(300)
+  expect(row()).toContain('Mods, profiles and choices of ')
+  await press('Restore a backup')
+  const [{ name, time }] = await desk.ask('backups')
+  await press('Restore ' + moment(time))
+  expect(text('dialog:last-of-type')).toContain('What changed after that is lost.')
+  await press('Restore')
+  await wait(100)
+  expect(asked).toEqual({ name })
+})
+
+test('mods and profiles of Mod Organizer 2 come into the library', async () => {
+  const put = (path: string, text: string) => {
+    const file = join(app.dir, 'picked', path)
+    mkdirSync(dirname(file), { recursive: true })
+    writeFileSync(file, text)
+  }
+  put('ModOrganizer.ini', '[General]\ngameName=@ByteArray(Skyrim Special Edition)\n')
+  put('mods/Oak/textures/a.dds', 'oak')
+  put('mods/Ash/textures/a.dds', 'ash')
+  put('mods/Empty/meta.ini', '')
+  put('profiles/Main/modlist.txt', '# Made up\n+Oak\n+Ash\n-Empty\n')
+  put('profiles/Other/modlist.txt', '-Ash\n')
+  await mount()
+  await visit('settings')
+  await press('Import from another manager')
+  await press('Choose folder')
+  await wait(200)
+  expect(text('dialog')).toContain('Atrium copies 3 mods')
+  await press('Other')
+  await press('Import')
+  await wait(700)
+  expect(text('dialog')).toContain('Imported 2 mods. Some things were left out.')
+  expect(text('dialog li')).toContain('Empty: has no files, and was left out.')
+  await press('Done')
+  const { profiles, variants, selectedId } = await load()
+  expect(variants.map(({ name }) => name).sort()).toEqual(['Ash', 'Oak'])
+  expect(profiles.map(({ name }) => name)).toEqual(['Default', 'Main'])
+  expect(profiles[1].id).toBe(selectedId)
+  expect(text('.at-court')).toContain('Main')
+})
+
+test('the detailed log stays on while Atrium is open', async () => {
+  const asked: unknown[] = []
+  const ask = (async (type: 'backups', more?: Record<string, unknown>) => {
+    if (String(type) === 'detailedLog') asked.push(more)
+    return desk.ask(type, more)
+  }) as Desk['ask']
+  await mount({ desk: { ...desk, ask } })
+  await visit('settings')
+  const on = () => query('[aria-label="Detailed log"] [aria-checked=true]').textContent
+  expect(on()).toBe('Off')
+  await act(async () => query('[aria-label="Detailed log"] [value=on]').click())
+  await wait(50)
+  await visit('mods')
+  await visit('settings')
+  expect(on()).toBe('On')
+  expect(asked).toEqual([{ on: true }])
 })

@@ -2,10 +2,14 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import type { DeploymentState } from '../deployment'
 import { Logo } from '../icons'
 import type { LaunchAction, LaunchState } from '../launcher'
-import type { Desk } from '../requests'
+import type { Backup, Brought, Desk } from '../requests'
+import { Copies } from './Backups'
+import { BringOver } from './BringOver'
+import { Dialog } from './Dialog'
 import { failure } from './failure'
 import { hint } from './Hint'
 import type { Nexus as NexusState } from './nexus'
+import { moment } from './words'
 
 export type Theme = 'dark' | 'light'
 export type SetupProps = {
@@ -160,6 +164,103 @@ function Place({ desk, move, working }: { desk: Desk; move: () => void; working:
     </Line>
   )
 }
+function Backups({
+  desk,
+  deployed,
+  save,
+}: {
+  desk: Desk
+  deployed: boolean
+  save: () => Promise<unknown>
+}) {
+  const [backups, setBackups] = useState<Backup[]>()
+  const [message, setMessage] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [open, setOpen] = useState(false)
+  const load = () => desk.ask('backups').then(setBackups)
+  const fail = (err: unknown) => setMessage(failure(err).message)
+  useEffect(() => void load().catch(fail), [desk])
+  async function make() {
+    setBusy(true)
+    setMessage('')
+    try {
+      await save()
+      await desk.ask('makeBackup')
+      await load()
+    } catch (err) {
+      fail(err)
+    }
+    setBusy(false)
+  }
+  const last = backups?.[0]
+  return (
+    <Line
+      label="Backups"
+      about={
+        backups &&
+        (last ? 'Mods, profiles and choices of ' + moment(last.time) : 'There are none yet')
+      }
+      message={message}
+    >
+      <button
+        className="at-tool t-small"
+        {...hint('Copies the catalogue, but not the files of mods. Atrium does it once a day')}
+        disabled={busy}
+        onClick={() => void make()}
+      >
+        Back up
+      </button>
+      <button
+        className="at-tool t-small"
+        aria-label="Restore a backup"
+        disabled={busy || !last}
+        onClick={() => setOpen(true)}
+      >
+        Restore
+      </button>
+      {open && (
+        <Dialog title="Backups" className="at-prof at-backups" close={() => setOpen(false)}>
+          <Copies
+            backups={backups!}
+            deployed={deployed}
+            restore={async (name) => {
+              await save()
+              await desk.ask('restoreBackup', { name })
+            }}
+          />
+          <footer>
+            <button className="at-btn t-strong quiet cancel" onClick={() => setOpen(false)}>
+              Close
+            </button>
+          </footer>
+        </Dialog>
+      )}
+    </Line>
+  )
+}
+// The library does not say whether it is on, but it is off after every start.
+let detailed = false
+function Detailed({ desk }: { desk: Desk }) {
+  const [on, setOn] = useState(detailed)
+  return (
+    <Pair
+      label="Detailed log"
+      about="Details in Logs then has every step, until Atrium closes"
+      options={{ on: 'On', off: 'Off' }}
+      value={on ? 'on' : 'off'}
+      set={(value) => {
+        const next = value === 'on'
+        void desk.ask('detailedLog', { on: next }).then(
+          () => {
+            detailed = next
+            setOn(next)
+          },
+          () => undefined,
+        )
+      }}
+    />
+  )
+}
 const Downloads = () => <Line label="Downloads" about="Atrium cannot watch a folder yet" />
 function Nexus({ nexus }: { nexus: NexusState }) {
   const { api, account, problem } = nexus
@@ -290,10 +391,13 @@ export function Two<T extends string>({
     </div>
   )
 }
-const Pair = <T extends string>(props: Parameters<typeof Two<T>>[0]) => (
+const Pair = <T extends string>({
+  about,
+  ...props
+}: Parameters<typeof Two<T>>[0] & { about?: string }) => (
   <div className="row">
     <span className="k t-small muted">{props.label}</span>
-    <div />
+    <div className="v">{about && <span className="t-small muted">{about}</span>}</div>
     <Two {...props} />
   </div>
 )
@@ -301,10 +405,22 @@ const Pair = <T extends string>(props: Parameters<typeof Two<T>>[0]) => (
 export function Settings({
   theme,
   setTheme,
+  save,
+  replace,
+  refresh,
   ...props
-}: SetupProps & { theme: Theme; setTheme: (theme: Theme) => void }) {
+}: SetupProps & {
+  theme: Theme
+  setTheme: (theme: Theme) => void
+  /** Saves the open profile. */
+  save: () => Promise<unknown>
+  /** Takes what the library made of it. */
+  replace: (workspace: Brought['workspace']) => void
+  refresh: () => Promise<unknown>
+}) {
   const { installed, choose, purge, working, desk, move } = props
   const [message, setMessage] = useState<ReactNode>()
+  const [bringing, setBringing] = useState(false)
   const deployed = !!installed?.deployed
   useEffect(() => {
     if (!deployed) setMessage(undefined)
@@ -326,6 +442,7 @@ export function Settings({
     <section className="at-sheet at-set" aria-label="Settings">
       <Game {...props} />
       {desk && <Place {...{ desk, move, working }} />}
+      {desk && <Backups {...{ desk, deployed, save }} />}
       <Line
         label="Deploy to"
         path={installed?.folder ?? undefined}
@@ -348,6 +465,18 @@ export function Settings({
         )}
       </Line>
       <Downloads />
+      {desk && (
+        <Line label="Import" about="Mods and profiles of Mod Organizer 2 or Vortex">
+          <button
+            className="at-tool t-small"
+            aria-label="Import from another manager"
+            disabled={working}
+            onClick={() => setBringing(true)}
+          >
+            Import
+          </button>
+        </Line>
+      )}
       <Nexus nexus={props.nexus} />
       {props.nexus.links === null ? (
         <Line label="Nexus links" about="Atrium can only open them on Windows" />
@@ -366,6 +495,14 @@ export function Settings({
         set={(value) => props.nexus.setAdult(value === 'show')}
       />
       <Pair label="Theme" options={{ dark: 'Dark', light: 'Light' }} value={theme} set={setTheme} />
+      {desk && <Detailed desk={desk} />}
+      {bringing && (
+        <BringOver
+          {...{ desk: desk!, save, refresh }}
+          done={replace}
+          close={() => setBringing(false)}
+        />
+      )}
     </section>
   )
 }

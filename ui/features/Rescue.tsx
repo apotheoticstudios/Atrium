@@ -1,10 +1,9 @@
 import { useEffect, useState } from 'react'
 import type { Backup, Desk } from '../requests'
+import { Copies } from './Backups'
 import { Confirm } from './Dialog'
 import { failure, type Failure } from './failure'
-import { bytes } from './format'
 import { useTask } from './task'
-import { moment } from './words'
 
 /** Moves the library to a folder that the user chooses. */
 export function MoveLibrary({
@@ -68,7 +67,6 @@ export function Rescue({
   open: () => void
 }) {
   const [backups, setBackups] = useState<Backup[]>([])
-  const [chosen, setChosen] = useState<Backup>()
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
   const missing = failed.code === 'LIBRARY_MISSING'
@@ -87,17 +85,6 @@ export function Rescue({
     }
     setBusy(false)
   }
-  async function restore({ name }: Backup) {
-    setBusy(true)
-    setError('')
-    try {
-      // Atrium restarts, so this window has nothing else to do.
-      await desk!.restore(name)
-    } catch (err) {
-      setError(failure(err).message)
-      setBusy(false)
-    }
-  }
   return (
     <div className="at-off" role="alert">
       <p className="t-body">{failed.message}</p>
@@ -115,45 +102,12 @@ export function Rescue({
           Try again
         </button>
       </div>
-      {error && !chosen && <p className="at-fail2 t-small">{error}</p>}
+      {error && <p className="at-fail2 t-small">{error}</p>}
       {backups.length > 0 && (
         <section className="at-sheet at-copies" aria-label="Backups">
           <h2 className="t-small muted">Backups</h2>
-          <ul>
-            {backups.map((backup) => (
-              <li key={backup.name}>
-                <span className="t-strong">{moment(backup.time)}</span>
-                <span className="t-small muted">
-                  {bytes(backup.bytes)}
-                  {backup.update && ', from before an update'}
-                </span>
-                <button
-                  className="at-use t-small"
-                  aria-label={'Restore ' + moment(backup.time)}
-                  onClick={() => {
-                    setError('')
-                    setChosen(backup)
-                  }}
-                >
-                  Restore
-                </button>
-              </li>
-            ))}
-          </ul>
+          <Copies backups={backups} restore={desk!.restore} />
         </section>
-      )}
-      {chosen && (
-        <Confirm
-          title="Restore this backup?"
-          action="Restore"
-          busy={busy}
-          error={error}
-          go={() => void restore(chosen)}
-          close={() => setChosen(undefined)}
-        >
-          Atrium restarts with your mods and profiles as they were on {moment(chosen.time)}. What
-          changed after that is lost. The file that does not open stays next to it.
-        </Confirm>
       )}
     </div>
   )

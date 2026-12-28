@@ -4142,19 +4142,19 @@ ol {
   scrollbar-width: thin;
   scrollbar-color: var(--line-strong) transparent;
 }
-.at-copies .muted {
+:is(.at-copies, .at-backups) .muted {
   color: var(--ink-muted);
 }
 .at-copies h2 {
   margin: 0 0 4px;
   font-weight: 600;
 }
-.at-copies ul {
+:is(.at-copies, .at-backups) ul {
   margin: 0;
   padding: 0;
   list-style: none;
 }
-.at-copies li {
+:is(.at-copies, .at-backups) li {
   display: grid;
   grid-template-columns: 110px minmax(0, 1fr) auto;
   align-items: center;
@@ -5447,4 +5447,42 @@ body {
   width: auto;
   height: 28px;
   padding: 0 12px;
+}
+
+.at-app > main > .at-set {
+  grid-row: 1/-1;
+  max-height: 100%;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.at-backups ul {
+  max-height: min(400px, 100vh - 200px);
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+.at-backups li:first-child {
+  border-top: 0;
+}
+.at-bring .list {
+  max-height: min(340px, 100vh - 290px);
+  margin-top: var(--space-2);
+  padding: 0 8px;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+.at-bring .pickrow {
+  grid-template-columns: 20px minmax(0, 1fr);
+}
+.at-bring .pickrow > :last-child {
+  text-align: left;
+}
+.at-bring .at-facts {
+  margin-top: 0;
+}
+.at-bring .at-facts > li {
+  display: block;
+  min-height: 0;
+  padding: 7px 0;
+  overflow-wrap: anywhere;
 }

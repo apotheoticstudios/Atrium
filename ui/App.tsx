@@ -991,7 +991,12 @@ export function App(props: AppProps) {
             act={act}
           />
         )}
-        {page === 'settings' && <Settings {...settings} theme={theme} setTheme={setTheme} />}
+        {page === 'settings' && (
+          <Settings
+            {...{ ...settings, theme, setTheme, save, replace }}
+            refresh={() => perform({ type: 'load' })}
+          />
+        )}
       </main>
       <Hints />
       {mover}

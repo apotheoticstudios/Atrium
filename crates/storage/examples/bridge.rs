@@ -246,7 +246,8 @@ fn main() {
         }
         Request::Run { run: fake, target } => run(&store, &dir, &places, fake, target.as_ref()),
         Request::Ask { request } => {
-            let picked = request.pick().map(|_| dir.join("picked"));
+            let bring = matches!(request, requests::Request::BringOver { .. });
+            let picked = (bring || request.pick().is_some()).then(|| dir.join("picked"));
             let context = requests::Context {
                 places,
                 picked: picked.as_deref(),

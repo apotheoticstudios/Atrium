@@ -165,6 +165,9 @@ const alone = new Set<keyof Answers>([
   'neededBySave',
   'removeSaves',
   'copySaves',
+  'makeBackup',
+  'restoreBackup',
+  'bringOver',
 ])
 const desk: Desk | undefined = desktop
   ? {

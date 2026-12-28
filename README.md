@@ -44,6 +44,14 @@ A personal key is only for you and for testing. Do not share it.
 - A newer revision shows what it changes before you update. Your own changes to the profile stay.
 - **Export** saves the open profile as a collection for others. Only include files that you may share.
 
+### Mod Organizer 2 and Vortex
+
+**Settings** > **Import** copies the mods of a Mod Organizer 2 instance with the profiles that you choose, or the mods of Vortex with what it deployed last. Choose the folder of the instance, or the staging folder of Vortex. The mods take their space twice, and nothing changes in the other manager.
+
+### Backups
+
+Atrium copies its catalogue once a day: mods, profiles and choices, but not the files of mods. **Settings** > **Back up** does it now, and **Restore** brings one back. Atrium restarts for that. If you deployed after that backup, choose **Purge** first.
+
 ## Arrange a profile
 
 Changes save themselves. **Undo** or Ctrl+Z takes back the last ones until you close Atrium or switch profiles.

@@ -26,6 +26,11 @@ export type Backup = {
   update: boolean
 }
 
+/** What another mod manager has in its folder. */
+export type Found = { manager: 'mo2' | 'vortex'; mods: number; bytes: number; profiles: string[] }
+/** What came over, and in words what did not. */
+export type Brought = { workspace: Workspace; mods: number; notes: string[] }
+
 /** A part of a report, which becomes a file with this name. */
 export type Part = { name: string; text: string }
 
@@ -93,6 +98,16 @@ export type Answers = {
 
   /** Reads every file again. */
   verify: Verified
+  backups: Backup[]
+  makeBackup: null
+  /** Atrium restarts after this. */
+  restoreBackup: null
+  /** Asks for the folder of another manager. Null if the user closes that dialog. */
+  lookAtManager: Found | null
+  /** Copies the mods from the folder that `lookAtManager` looked at. */
+  bringOver: Brought
+  /** Every step goes to the log of Atrium until it closes. */
+  detailedLog: null
   checkGameFiles: GameFiles
   /** These two change the copy of the profile, and the first one also opens it. */
   beginSearch: Search
