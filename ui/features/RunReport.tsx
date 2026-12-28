@@ -181,7 +181,7 @@ export function RunReport({
 }
 
 /** The first ones, and the others when asked. */
-function Long<T>({ items, row }: { items: T[]; row: (item: T, i: number) => ReactNode }) {
+export function Long<T>({ items, row }: { items: T[]; row: (item: T, i: number) => ReactNode }) {
   const [all, setAll] = useState(false)
   if (!items.length) return null
   return (

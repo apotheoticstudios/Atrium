@@ -9,6 +9,8 @@ export type Recovery = {
 }
 export type DeploymentState = {
   folder: string | null
+  /** The folder is the one of Skyrim itself. */
+  game: boolean
   /** The chosen folder is not where it was, or something else took its place. */
   missing: boolean
   deployed: ProfileRef | null

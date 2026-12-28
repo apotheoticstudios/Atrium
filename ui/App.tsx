@@ -16,6 +16,8 @@ import { newestFirst } from './features/format'
 import { Hints } from './features/Hint'
 import { History } from './features/HistoryPage'
 import { useRuns } from './features/runs'
+import { SearchPanel, useSearches } from './features/FindMod'
+import type { Search } from './history'
 import { ImportDialog } from './features/ImportDialog'
 import { EditMods } from './features/ModEdit'
 import { Library, type Shelf } from './features/Library'
@@ -246,6 +248,17 @@ export function App(props: AppProps) {
     },
   })
 
+  // The library keeps a copy that is still deployed, so its search ends with the next deploy.
+  useEffect(() => {
+    if (!ending || !installed || installed.deployed?.id === ending) return
+    setEnding(undefined)
+    const search = searches.find(({ trial }) => trial === ending)
+    if (!search) return
+    endSearch(search).catch((err) =>
+      setNote({ kind: 'cross', title: 'Can’t end the search', text: failure(err).message }),
+    )
+  }, [installed])
+
   // The game folder and what is deployed there matter to problems too.
   const since = useMemo(() => ({ checks, installed }), [checks, installed])
   const health = useHealth({
@@ -272,10 +285,23 @@ export function App(props: AppProps) {
     save,
   })
 
-  const live = useRuns(props.desk, setNote, (event) => {
-    setNote(null)
-    go('history', String(event.id))
-  })
+  const searches = useSearches(props.desk, state.data)
+  /** The copy whose search ends once something else is deployed. */
+  const [ending, setEnding] = useState<string>()
+  const live = useRuns(
+    props.desk,
+    setNote,
+    (event) => {
+      setNote(null)
+      go('history', String(event.id))
+    },
+    (event) => {
+      // The search on that page asks how it went.
+      const tried = searches.some(({ trial }) => trial === event.profileId)
+      if (tried && event.kind === 'game') go('problems')
+      return tried && event.kind === 'game'
+    },
+  )
   /** Another one as soon as something may have been recorded. */
   const news = useMemo(() => ({}), [state.data, live, installed])
   /** The tools that start or run, and Skyrim as `game`. */
@@ -722,6 +748,20 @@ export function App(props: AppProps) {
     setTurns([])
     state.load(workspace)
   }
+  async function endSearch({ profile: id, trial }: Search, off?: string) {
+    const stays = installed?.deployed?.id === trial
+    await save()
+    if (stays) await perform({ type: 'select', id })
+    else replace(await props.desk!.ask('endSearch', { trial }))
+    if (off) {
+      const own = pick(now.current.data!)!
+      const rows = own.rows.map((row) => (row.variantId === off ? { ...row, enabled: false } : row))
+      await perform({ type: 'save', target: target(own), rows, policy: own.policy })
+      const { name } = variants.get(off)!
+      setNote({ kind: 'check', title: 'Turned off ' + name, text: `It is off in ${own.name}.` })
+    }
+    if (stays) setEnding(trial)
+  }
   const undoable = past.length > 0
   const pressDeploy = () => (deploy.stopped ? setNote(deploy.stopped) : void deploy.start('deploy'))
   const offered = queue.offers[queue.at]
@@ -890,6 +930,24 @@ export function App(props: AppProps) {
             <Empty text="Open the desktop app to see the history." />
           ))}
         {page === 'problems' &&
+          searches.map((search) => (
+            <SearchPanel
+              key={search.trial}
+              desk={props.desk!}
+              search={search}
+              profile={saved}
+              profiles={data.profiles}
+              variants={variants}
+              refresh={() => perform({ type: 'load' })}
+              ending={ending === search.trial}
+              open={(id) => {
+                setEnding(undefined)
+                return perform({ type: 'select', id })
+              }}
+              end={endSearch}
+            />
+          ))}
+        {page === 'problems' &&
           (props.problems ? (
             <Problems
               key={saved.id}
@@ -907,6 +965,11 @@ export function App(props: AppProps) {
               reinstall={reinstall}
               undo={undoable ? undo : undefined}
               tell={setNote}
+              desk={props.desk}
+              reaches={!!installed?.game}
+              searching={searches.length > 0}
+              save={save}
+              refresh={() => perform({ type: 'load' })}
             />
           ) : (
             <Empty text="Open the desktop app to check for problems." />

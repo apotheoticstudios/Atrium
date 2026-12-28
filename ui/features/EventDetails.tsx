@@ -11,6 +11,7 @@ import { differences, eventWords, isBad, isRun, signOf, verdicts } from './histo
 import { MakeMod } from './MakeMod'
 import type { Note } from './Notice'
 import { Differences, restored } from './Restore'
+import { SaveReport } from './Report'
 import { Changed, Release, RunReport } from './RunReport'
 import { Tool } from './Toolbar'
 import { count, fileName, lasted, moment } from './words'
@@ -51,6 +52,7 @@ export function EventDetails({
   const [event, setEvent] = useState(first)
   const [tab, setTab] = useState<'about' | 'report' | 'changes' | 'files'>(firstTab(first))
   const [making, setMaking] = useState(false)
+  const [reporting, setReporting] = useState(false)
   const show = (event: Event) => {
     setEvent(event)
     setTab(firstTab(event))
@@ -208,6 +210,15 @@ export function EventDetails({
         {running && (
           <Release desk={desk} id={event.id} name={event.subject} className="at-btn t-strong" />
         )}
+        {tab === 'report' && (
+          <button
+            className="at-btn t-strong"
+            {...hint('For somebody who helps you. You see all of it first.')}
+            onClick={() => setReporting(true)}
+          >
+            Save report
+          </button>
+        )}
         {tab === 'files' && writes && (
           <button
             className="at-btn t-strong"
@@ -231,6 +242,9 @@ export function EventDetails({
           Done
         </button>
       </footer>
+      {reporting && (
+        <SaveReport {...{ desk, save }} run={event.id} close={() => setReporting(false)} />
+      )}
       {making && (
         <MakeMod
           {...{ desk, event, refresh, tell }}

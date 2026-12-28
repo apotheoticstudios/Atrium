@@ -168,7 +168,7 @@ test('a deploy shows how far it is, and stops only while that still works', asyn
 test('an interrupted deploy is undone at the next start, or says what is in the way', async () => {
   const idle: DeploymentState = {
     ...{ folder: '/test', missing: false, deployed: null },
-    ...{ managed: 0, released: [], recovery: null },
+    ...{ managed: 0, game: false, released: [], recovery: null },
   }
   const recovery = { id: 'op', paths: ['a.txt'], review: false }
   let now: DeploymentState = { ...idle, recovery }

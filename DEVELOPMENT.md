@@ -189,6 +189,10 @@ The page does not offer the `mark` of a section, but it keeps what is there.
 
 `useRuns` in `ui/features/runs.ts` holds the programs that run and reads them again with each event `run`. It shows a note when one ends badly. `openRuns` has no number of the tool, so Tools finds it by its name. `RunReport.tsx` is a tab in the window of an event. `MakeMod.tsx` guesses which folder stands for `Data` from the names in it, and takes all of its files. In tests, `run` of the bridge writes files and ends with a code, as if a program had run.
 
+### Finding a broken mod
+
+`FindMod.tsx` has the window that starts a search and the panel above Problems that asks after each start. The library keeps the search, so the panel is there again after a restart, and from another profile it offers to go on in the copy. While Skyrim runs from that copy, `useRuns` hands the end of the run to the search instead of showing a note. "New since the last good run" compares the states of the profile through `compareProfiles`, which names mods, so the page finds the versions by name. `CheckFiles.tsx` has `verify` and `checkGameFiles`.
+
 ## Nexus Mods
 
 This is a test version for a personal API key. Signing in through the browser comes later. Nexus Mods first has to register Atrium for that.
@@ -349,7 +353,6 @@ Everything below is built and tested on a Mac. **Most of it has no page yet.** T
 | Purpose            | Requests                                                                                       |
 | ------------------ | ---------------------------------------------------------------------------------------------- |
 | What happened      | `detailedLog`                                                                                  |
-| Finding a problem  | `verify`, `checkGameFiles`, `beginSearch`, `searches`, `answerSearch`, `endSearch`             |
 | Keeping order      | `contents`, `ignoreUpdate`                                                                     |
 | Settings and saves | `iniSettings`, `setIni`, `ownSaves`, `setOwnSaves`, `neededBySave`, `removeSaves`, `copySaves` |
 | The library        | `backups`, `makeBackup`, `restoreBackup`, `lookAtManager`, `bringOver`                         |

@@ -9,10 +9,12 @@ export function useRuns(
   desk: Desk | undefined,
   show: (note: Note) => void,
   open: (event: Event) => void,
+  /** Answers true if it takes care of a run that ended. */
+  took: (event: Event) => boolean,
 ) {
   const [runs, setRuns] = useState<OpenRun[]>([])
-  const latest = useRef({ show, open })
-  latest.current = { show, open }
+  const latest = useRef({ show, open, took })
+  latest.current = { show, open, took }
   useEffect(() => {
     if (!desk) return
     let wanted = true
@@ -22,7 +24,7 @@ export function useRuns(
         () => undefined,
       )
     async function ended(event: Event) {
-      if (!isBad(event)) return
+      if (latest.current.took(event) || !isBad(event)) return
       const report = await desk!.ask('runReport', { id: event.id }).catch(() => undefined)
       if (!wanted) return
       const { title, state } = eventWords(event)

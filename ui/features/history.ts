@@ -105,7 +105,8 @@ export const verdicts: Record<Verdict, string> = {
   unclear: 'Unclear',
 }
 /** How a run went. What the person says counts more. */
-const verdictOf = ({ details }: Event) => (details.said ?? details.verdict) as Verdict | undefined
+export const verdictOf = ({ details }: Event) =>
+  (details.said ?? details.verdict) as Verdict | undefined
 export const isBad = (event: Event) =>
   isRun(event) && !['good', 'unclear', undefined].includes(verdictOf(event))
 const outcomes = {

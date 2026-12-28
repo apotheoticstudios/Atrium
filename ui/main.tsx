@@ -156,6 +156,10 @@ const alone = new Set<keyof Answers>([
   'useCollection',
   'removeCollection',
   'capture',
+  'verify',
+  'beginSearch',
+  'answerSearch',
+  'endSearch',
 ])
 const desk: Desk | undefined = desktop
   ? {

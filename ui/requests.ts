@@ -3,13 +3,16 @@ import type {
   Difference,
   Event,
   FileChanges,
+  GameFiles,
   OpenRun,
   Past,
   Restored,
   RunReport,
+  Search,
   TextChange,
+  Verified,
 } from './history'
-import type { Progress } from './types'
+import type { Progress, Workspace } from './types'
 
 /** A copy of the catalogue, which has no mods in it. */
 export type Backup = {
@@ -85,6 +88,17 @@ export type Answers = {
   setVerdict: Event
   /** Makes a mod from files that a program wrote. */
   capture: { variantId: string }
+
+  /** Reads every file again. */
+  verify: Verified
+  checkGameFiles: GameFiles
+  /** These two change the copy of the profile, and the first one also opens it. */
+  beginSearch: Search
+  answerSearch: Search
+  /** Those that are not over. */
+  searches: Search[]
+  /** Deletes the copy and opens the profile again. */
+  endSearch: Workspace
 
   /** The newest one first. */
   collections: Collection[]

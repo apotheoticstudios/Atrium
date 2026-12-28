@@ -5083,14 +5083,18 @@ body {
   grid-template-columns: 104px 64px minmax(0, 1fr) fit-content(34%);
 }
 /* The name of the file stays when the path is too long. */
-.at-event .files > .at-facts button.t-path {
+.at-event .files > .at-facts button.t-path,
+.at-checked .cut {
   display: flex;
 }
-.at-event .files button.t-path > span {
+.at-event .files button.t-path > span,
+.at-checked .cut > span {
   overflow: hidden;
   text-overflow: ellipsis;
+  white-space: pre;
 }
-.at-event .files button.t-path > :last-child {
+.at-event .files button.t-path > :last-child,
+.at-checked .cut > :last-child {
   flex: none;
   max-width: 100%;
 }
@@ -5197,4 +5201,52 @@ body {
 }
 .at-event .files > .at-facts.set > li > :last-child {
   text-align: left;
+}
+
+/* The search for a broken mod, and what a check of all files found. */
+.at-app > main:has(> .at-search) {
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+.at-search {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  padding: 12px 14px;
+}
+.at-search > div:first-child {
+  flex: 1;
+  min-width: 0;
+}
+.at-search p {
+  margin: 2px 0 0;
+}
+.at-search .row {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+}
+.at-dialog.at-checked {
+  width: 560px;
+}
+.at-checked .list {
+  max-height: min(380px, 100vh - 230px);
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+.at-checked section {
+  margin-top: var(--space-4);
+}
+.at-checked h3,
+.at-checked section > p {
+  margin: 0 0 2px;
+}
+.at-checked .at-facts > li {
+  grid-template-columns: minmax(0, 1fr) fit-content(45%);
+}
+.at-checked .at-facts > li.wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+.at-prof .warning {
+  color: var(--warning);
 }

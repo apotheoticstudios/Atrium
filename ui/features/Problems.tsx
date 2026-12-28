@@ -13,16 +13,19 @@ import { Arrow, Icon, type IconName } from '../icons'
 import { useKept } from '../kept'
 import type { Tool as Program } from '../launcher'
 import type { Level, Need, Problem, Sources } from '../problems'
-import type { Row, Variant } from '../types'
+import type { Desk } from '../requests'
+import type { Row, Target, Variant } from '../types'
+import { CheckEvery, CheckGame } from './CheckFiles'
 import { Menu, type Item as MenuItem, type MenuAt } from './Dialog'
 import { Empty } from './Empty'
 import { failure } from './failure'
+import { FindMod } from './FindMod'
 import type { Health } from './health'
 import { useList, type Column } from './List'
 import { Sign, type Shown } from './Mods'
 import { Names, type Note } from './Notice'
 import { hint } from './Hint'
-import { Tool } from './Toolbar'
+import { below, More, Tool } from './Toolbar'
 import { list as listed } from './words'
 
 const levels: Record<Level, { icon: IconName; name: string; many: string; color: string }> = {
@@ -100,6 +103,11 @@ export function Problems({
   reinstall,
   undo,
   tell,
+  desk,
+  reaches,
+  searching,
+  save,
+  refresh,
   ...shown
 }: Shown & {
   health: Health
@@ -113,6 +121,13 @@ export function Problems({
   reinstall: (ids: string[]) => Promise<void>
   undo: (() => void) | undefined
   tell: (note: Note) => void
+  desk: Desk | undefined
+  /** Whether a deploy goes to Skyrim itself. */
+  reaches: boolean
+  /** A search for a broken mod is not over yet. */
+  searching: boolean
+  save: () => Promise<Target>
+  refresh: () => Promise<unknown>
 }) {
   const { problems, failed, checking, learning } = health
   const { profile, variants, plugins, go } = shown
@@ -120,7 +135,8 @@ export function Problems({
   latest.current = shown
   const table = useRef<HTMLDivElement>(null)
   const [wanted, setFilter] = useState<Filter>('all')
-  const [menu, setMenu] = useState<{ at: MenuAt; items: MenuItem[] } | null>(null)
+  const [menu, setMenu] = useState<{ at: MenuAt; label: string; items: MenuItem[] } | null>(null)
+  const [dialog, setDialog] = useState<'find' | 'every' | 'game'>()
   const [listing, setListing] = useState<{ title: string; names: string[]; mono: boolean }>()
   /** Rows whose button was pressed, until the next check says whether that helped. */
   const [waiting, setWaiting] = useState<Set<string>>(new Set())
@@ -214,6 +230,7 @@ export function Problems({
       // One page can have several mods, and only the person knows which one is meant.
       setMenu({
         at: { anchor },
+        label: 'Enable',
         items: [...names].map(([modId, label]) => ({
           label,
           go: () => {
@@ -374,6 +391,38 @@ export function Problems({
           )}
         </div>
         <div>
+          <Tool
+            className="late"
+            title="Turns off half of the mods until one is left"
+            off={
+              searching
+                ? 'End the other search first'
+                : profile.rows.filter((row) => row.enabled).length < 2
+                  ? 'This needs two mods that are on'
+                  : undefined
+            }
+            disabled={!desk}
+            onClick={() => setDialog('find')}
+          >
+            Find a broken mod
+          </Tool>
+          <Tool
+            className="late"
+            disabled={!desk}
+            onClick={(e) =>
+              setMenu({
+                at: below(e),
+                label: 'Check files',
+                items: [
+                  { label: 'Library and last deploy', go: () => setDialog('every') },
+                  { label: 'Folder of Skyrim', go: () => setDialog('game') },
+                ],
+              })
+            }
+          >
+            Check files
+          </Tool>
+          <More />
           {learning ? (
             <Tool
               title={learning.stopping ? 'Atrium waits for the last answer' : 'Press to stop'}
@@ -449,8 +498,17 @@ export function Problems({
           {!list.shown.length && <p className="at-none t-small">No problems match.</p>}
         </div>
       )}
-      {menu && <Menu at={menu.at} label="Enable" items={menu.items} close={closeMenu} />}
+      {menu && <Menu at={menu.at} label={menu.label} items={menu.items} close={closeMenu} />}
       {listing && <Names {...listing} close={() => setListing(undefined)} />}
+      {dialog === 'find' && (
+        <FindMod
+          desk={desk!}
+          {...{ profile, variants, reaches, save, refresh }}
+          close={() => setDialog(undefined)}
+        />
+      )}
+      {dialog === 'every' && <CheckEvery desk={desk!} close={() => setDialog(undefined)} />}
+      {dialog === 'game' && <CheckGame desk={desk!} close={() => setDialog(undefined)} />}
     </>
   )
 }

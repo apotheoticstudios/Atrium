@@ -84,6 +84,32 @@ export type TextChange = {
   /** Only those that are gone or new, with their number in the text that has them. */
   lines: { before: number | null; after: number | null; text: string }[]
 }
+/** A search for the mod that causes a problem. */
+export type Search = {
+  /** The profile that has the problem. */
+  profile: string
+  /** The copy of it to deploy and start. */
+  trial: string
+  /** Versions of mods. */
+  suspects: string[]
+  /** Those that are on in this trial. */
+  on: string[]
+  trials: number
+  /** How many more starts it takes at least. */
+  left: number
+  done: boolean
+}
+/** A file that is not what it was. */
+export type Damage = {
+  place: 'blobs' | 'archives' | 'backups' | 'game'
+  name: string
+  missing: boolean
+  /** The versions of mods that need it. */
+  mods: string[]
+}
+export type Verified = { files: number; bytes: number; damaged: Damage[] }
+/** What Steam's list says about the folder of Skyrim. */
+export type GameFiles = { missing: string[]; changed: string[]; same: number }
 export type EventQuery = {
   /** Every kind if there is none. */
   kinds?: string[]
