@@ -1,0 +1,174 @@
+import type { PreviewApi, PreviewFile, Provider } from '../preview'
+import type { Policy, Row, Rule, Variant } from '../types'
+
+/** A file that several mods bring in different versions. */
+export type Shared = {
+  key: string
+  path: string
+  /** Every mod that has it, in mod order. */
+  mods: (Provider & { mod: Variant })[]
+}
+/** Two mods with different versions of the same files. The first one is earlier in the mod order. */
+export type Pair = { id: string; mods: [Variant, Variant]; files: Shared[]; kinds: string }
+export type Conflicts = { files: Shared[]; pairs: Pair[]; byFile: Map<string, Pair[]> }
+
+export const none: Conflicts = { files: [], pairs: [], byFile: new Map() }
+
+// shortcut: asks for all conflicts in parts of 200, have the backend work out the pairs once
+// profiles with a hundred thousand of them get slow
+export async function conflictFiles(
+  api: Pick<PreviewApi, 'files'>,
+  id: number,
+  wanted: () => boolean,
+): Promise<PreviewFile[]> {
+  const all: PreviewFile[] = []
+  let total = 1
+  while (all.length < total && wanted()) {
+    const query = { text: '', filters: ['conflict' as const], selected: null }
+    const page = await api.files(id, { ...query, around: all.length + 100 })
+    const fresh = page.files.slice(all.length - page.offset)
+    if (!fresh.length) break
+    all.push(...fresh)
+    total = page.total
+  }
+  return all
+}
+
+const kinds: Record<string, string> = {
+  textures: 'Textures',
+  meshes: 'Meshes',
+  interface: 'Interface',
+  scripts: 'Scripts',
+  sound: 'Sounds',
+}
+/** What a file is, from the first folder of its path. */
+export function kindOf(path: string) {
+  const [top, ...rest] = path.toLowerCase().split('/')
+  if (rest.length) return kinds[top] ?? 'Other'
+  return /\.es[mpl]$/.test(top) ? 'Plugins' : top.endsWith('.bsa') ? 'Archives' : 'Other'
+}
+export const allKinds = [...Object.values(kinds), 'Plugins', 'Archives', 'Other']
+
+export function conflictsOf(files: PreviewFile[], rows: Row[], variants: Variant[]): Conflicts {
+  const mods = new Map(variants.map((v) => [v.id, v]))
+  const place = new Map(
+    rows.flatMap((row, i) => (row.enabled ? [[row.variantId, i] as const] : [])),
+  )
+  const pairs = new Map<string, Pair>()
+  const byFile = new Map<string, Pair[]>()
+  const shared: Shared[] = []
+  for (const file of files) {
+    const having = file.providers
+      .filter((p) => mods.has(p.variantId) && place.has(p.variantId))
+      .map((p) => ({ ...p, mod: mods.get(p.variantId)! }))
+      .sort((a, b) => place.get(a.variantId)! - place.get(b.variantId)!)
+    const item = { key: file.key, path: file.path, mods: having }
+    const own: Pair[] = []
+    having.forEach((a, i) => {
+      for (const b of having.slice(i + 1)) {
+        // Two mods with the same version of a file do not disagree about it.
+        if (a.digest === b.digest) continue
+        const id = a.mod.modId + ' ' + b.mod.modId
+        let pair = pairs.get(id)
+        if (!pair) pairs.set(id, (pair = { id, mods: [a.mod, b.mod], files: [], kinds: '' }))
+        pair.files.push(item)
+        own.push(pair)
+      }
+    })
+    if (!own.length) continue
+    shared.push(item)
+    byFile.set(file.key, own)
+  }
+  for (const pair of pairs.values()) {
+    const found = new Set(pair.files.map((file) => kindOf(file.path)))
+    pair.kinds = allKinds.filter((kind) => found.has(kind)).join(', ')
+  }
+  return { files: shared, pairs: [...pairs.values()], byFile }
+}
+
+/** Who wins, after what the person decided. */
+export function judge(policy: Policy) {
+  const rules = new Set(policy.rules.map((rule) => rule.before + ' ' + rule.after))
+  const beats = (winner: string, loser: string) => rules.has(loser + ' ' + winner)
+  return {
+    /** 0 or 1 for the winner of a pair, or -1 while nobody chose. */
+    winner: ({ mods: [a, b] }: Pair) =>
+      beats(a.modId, b.modId) ? 0 : beats(b.modId, a.modId) ? 1 : -1,
+    /** The mod whose copy of a file counts, unless a pair of it is still open. */
+    file(file: Shared): { mod?: Variant; picked: boolean } {
+      const picked = Object.hasOwn(policy.overrides, file.key) && policy.overrides[file.key]
+      const own = picked && file.mods.find((m) => m.variantId === picked)
+      if (own) return { mod: own.mod, picked: true }
+      const natural = file.mods.find((m) =>
+        file.mods.every((o) => o.digest === m.digest || beats(m.mod.modId, o.mod.modId)),
+      )
+      return { mod: natural?.mod, picked: false }
+    },
+  }
+}
+
+/** The mods that lead from one to another through the rules, or null if none do. */
+export function chain(rules: Rule[], from: string, to: string): string[] | null {
+  const after = new Map<string, string[]>()
+  for (const rule of rules) {
+    const next = after.get(rule.before)
+    if (next) next.push(rule.after)
+    else after.set(rule.before, [rule.after])
+  }
+  const came = new Map<string, string | null>([[from, null]])
+  const waiting = [from]
+  for (const at of waiting) {
+    if (at === to) {
+      const path = []
+      for (let step: string | null = at; step !== null; step = came.get(step)!) path.unshift(step)
+      return path
+    }
+    for (const next of after.get(at) ?? []) {
+      if (came.has(next)) continue
+      came.set(next, at)
+      waiting.push(next)
+    }
+  }
+  return null
+}
+
+/** Mods that would each have to win over the next. */
+export class Loop extends Error {
+  constructor(readonly mods: string[]) {
+    super('Loop')
+  }
+}
+
+/** Makes one mod of a pair win all files that both have, or nobody for -1. */
+export function decide(policy: Policy, pair: Pair, winner: number, active: Set<string>): Policy {
+  const ids = pair.mods.map((mod) => mod.modId)
+  const rules = policy.rules.filter(
+    (rule) => !(ids.includes(rule.before) && ids.includes(rule.after)),
+  )
+  if (winner >= 0) {
+    const [before, after] = winner ? ids : [ids[1], ids[0]]
+    // Mods that are off are not in the list, so nobody could change them here.
+    const live = rules.filter((rule) => active.has(rule.before) && active.has(rule.after))
+    const loop = chain(live, after, before)
+    if (loop) throw new Loop(loop.reverse())
+    rules.push({ before, after })
+  }
+  // With a third mod in it, a choice against this winner goes and any other one stays.
+  const loser = winner >= 0 ? pair.mods[1 - winner].id : undefined
+  const overrides = { ...policy.overrides }
+  for (const file of pair.files) {
+    if (file.mods.length < 3 || overrides[file.key] === loser) delete overrides[file.key]
+  }
+  return { rules, overrides }
+}
+
+/** Gives files to a mod by hand. Choosing the mod that wins them anyway takes the choice back. */
+export function pick(policy: Policy, files: Shared[], winner: Variant | null): Policy {
+  const overrides = { ...policy.overrides }
+  for (const file of files) delete overrides[file.key]
+  const rest = judge({ rules: policy.rules, overrides })
+  for (const file of files) {
+    if (winner && rest.file(file).mod?.id !== winner.id) overrides[file.key] = winner.id
+  }
+  return { ...policy, overrides }
+}

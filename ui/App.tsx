@@ -1,735 +1,662 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
-import {
-  Boxes,
-  FolderSync,
-  Split,
-  Check,
-  ChevronRight,
-  Columns2,
-  Copy,
-  Database,
-  HardDrive,
-  Layers3,
-  Library,
-  Rocket,
-  ListOrdered,
-  Pencil,
-  Plus,
-  Settings2,
-  Trash2,
-} from 'lucide-react'
-import { ProfilePicker } from './features/ProfilePicker'
-import { ProfileDialog, type Prompt } from './features/ProfileDialog'
-import { ModTable } from './features/ModTable'
-import { sameRows } from './features/order'
-import { Launcher } from './features/Launcher'
-import type { LauncherApi } from './launcher'
-import { Deployment } from './features/Deployment'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { DeploymentApi, DeploymentState } from './deployment'
-import { ConflictPanel } from './features/ConflictPanel'
-import { Organizer, type Tab } from './features/Organizer'
+import { changesOf, type Deployed } from './features/changes'
+import { Browse } from './features/Browse'
+import { Conflicts, type View } from './features/Conflicts'
+import { conflictFiles, conflictsOf, judge, none } from './features/pairs'
+import { useDeploy } from './features/deploy'
+import { Empty } from './features/Empty'
+import { failure } from './features/failure'
+import { ImportDialog } from './features/ImportDialog'
+import { Library } from './features/Library'
+import { Logs } from './features/Logs'
+import { Mods } from './features/Mods'
+import { Notice, type Note } from './features/Notice'
+import { sameRows } from './features/order'
+import { Plugins } from './features/Plugins'
 import { policyForRows, samePolicy } from './features/policy'
-import type { Draft, PreviewApi } from './preview'
-import { LibraryPanel } from './features/Library'
-import type {
-  Action,
-  Dispatch,
-  Policy,
-  Profile,
-  Row,
-  Workspace,
-  LibraryApi,
-  Offer,
-  Variant,
-} from './types'
+import { Profiles } from './features/Profiles'
+import { FirstStart, Settings, type Theme } from './features/Settings'
+import { Sidebar, type Page } from './features/Sidebar'
+import { Mark, PURGE, sortTools, Tools } from './features/Tools'
+import { count } from './features/words'
+import { Icon } from './icons'
+import { useKept } from './kept'
+import type { LaunchAction, LauncherApi, LaunchState } from './launcher'
+import type { LogsApi } from './logs'
+import type { Draft, Plugin, PluginLine, PreviewApi, PreviewFile, Report } from './preview'
+import type { Action, Dispatch, LibraryApi, Offer, Profile, Row, Target, Workspace } from './types'
 
-const pages = {
-  mods: 'Mod list',
-  organizer: 'Mod Organizer',
-  library: 'Library',
-  conflicts: 'Conflicts',
-  deployment: 'Deployment',
-  launcher: 'Launcher',
-  profiles: 'Profiles',
-  settings: 'Settings',
-}
-type Page = keyof typeof pages
-const icons = {
-  mods: ListOrdered,
-  organizer: Columns2,
-  library: Library,
-  conflicts: Split,
-  deployment: FolderSync,
-  launcher: Rocket,
-  profiles: Layers3,
-  settings: Settings2,
-}
-const target = ({ id, revision }: Profile) => ({ id, revision })
-const enabled = (rows: Row[]) => rows.filter((row) => row.enabled).length
-
-export function App({
-  dispatch,
-  library,
-  preview,
-  deployment,
-  launcher,
-  onCloseGuard,
-}: {
+export type AppProps = {
   dispatch: Dispatch
   library?: LibraryApi
   preview?: PreviewApi
   deployment?: DeploymentApi
   launcher?: LauncherApi
+  logs?: LogsApi
   onCloseGuard?: (guard: (close: () => void) => boolean) => () => void
-}) {
+}
+type Step = Draft & { page: Page; view: View }
+/** Unsaved changes, and the profile that they belong to. */
+type Own = Draft & { id: string }
+
+const target = ({ id, revision }: Profile) => ({ id, revision })
+const pick = (data: Workspace) => data.profiles.find((p) => p.id === data.selectedId)
+
+/** The open profile with the changes that are still on their way to the library. */
+function useProfile(dispatch: Dispatch, onError: (err: unknown) => void) {
   const [data, setData] = useState<Workspace>()
-  const [draft, setDraft] = useState<Draft | null>(null)
-  const [page, setPage] = useState<Page>('mods')
-  const [tab, setTab] = useState<Tab>('plugins')
-  const [prompt, setPrompt] = useState<Prompt>()
-  const [error, setError] = useState<string>()
-  const [message, setMessage] = useState('')
-  const [busy, setBusy] = useState(false)
-  const [installed, setInstalled] = useState<DeploymentState>()
-  const [deploying, setDeploying] = useState(false)
-  const pending = useRef(false)
-  const deploymentBusy = useCallback((value: boolean) => {
-    pending.current = value
-    setDeploying(value)
+  const [draft, setDraft] = useState<Own | null>(null)
+  const now = useRef<{ data?: Workspace; draft: Own | null }>({ draft: null })
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const saving = useRef<Promise<void>>(undefined)
+
+  const load = useCallback((next: Workspace) => {
+    // The library writes these words where nobody filled anything in.
+    const variants = next.variants.map((v) => ({
+      ...v,
+      author: v.author === 'Unknown' ? '' : v.author,
+      category: v.category === 'Other' ? '' : v.category,
+    }))
+    now.current.data = { ...next, variants }
+    setData(now.current.data)
   }, [])
-  const launchAction = useCallback<LauncherApi>(
-    async (target, action) => {
-      try {
-        const next = await launcher!(target, action)
-        if (next && action.type === 'bindDemo' && deployment)
-          setInstalled(await deployment.status())
-        return next
-      } catch (err) {
-        // Let the user reload the whole workspace through the existing draft guard.
-        const failure = err as { code?: string; message?: string }
-        if (failure?.code === 'STALE_PROFILE') setError(failure.message ?? 'Reload your profile.')
-        throw err
+  const put = useCallback((next: Own | null) => {
+    now.current.draft = next
+    setDraft(next)
+  }, [])
+  /** Saves everything up to this moment and returns the saved profile. */
+  const save = useCallback(async () => {
+    clearTimeout(timer.current)
+    saving.current ??= (async () => {
+      while (now.current.draft) {
+        const { id, rows, policy } = now.current.draft
+        const { draft } = now.current
+        const { profiles, selectedId } = now.current.data!
+        const profile = profiles.find((p) => p.id === id)
+        if (profile) {
+          let next = await dispatch({ type: 'save', target: target(profile), rows, policy })
+          // Saving a profile also opens it, and by now another one can be open.
+          if (selectedId !== id) next = await dispatch({ type: 'select', id: selectedId! })
+          load(next)
+        }
+        // More can have changed while this was on its way.
+        if (now.current.draft === draft) put(null)
       }
+    })().finally(() => {
+      saving.current = undefined
+    })
+    await saving.current
+    return target(pick(now.current.data!)!)
+  }, [dispatch, load, put])
+  const edit = useCallback(
+    (next: Draft) => {
+      put({ ...next, id: now.current.data!.selectedId! })
+      clearTimeout(timer.current)
+      timer.current = setTimeout(() => void save().catch(onError), 250)
     },
-    [launcher, deployment],
+    [put, save, onError],
   )
+  /** Several actions in a row show up as one. */
+  const perform = useCallback(
+    async (...actions: Action[]) => {
+      if (now.current.draft) await save()
+      let next = now.current.data!
+      for (const action of actions) next = await dispatch(action)
+      load(next)
+      return next
+    },
+    [dispatch, load, save],
+  )
+  const reload = useCallback(async () => {
+    clearTimeout(timer.current)
+    put(null)
+    let next = await dispatch({ type: 'load' })
+    // Everything else needs a profile. An older version could delete the last one.
+    if (!next.profiles.length) next = await dispatch({ type: 'create', name: 'Default' })
+    load(next)
+    return next
+  }, [dispatch, load, put])
+  return { data, draft, now, edit, save, perform, reload }
+}
+
+export function App(props: AppProps) {
+  const { dispatch, library, preview, deployment, launcher, logs, onCloseGuard } = props
+  const [page, setPage] = useState<Page>('mods')
+  const [at, setAt] = useState<string>()
+  const [view, setView] = useState<View>('mods')
+  const [note, setNote] = useState<Note | null>(null)
+  const [past, setPast] = useState<Step[]>([])
+  const [queue, setQueue] = useState<{ offers: Offer[]; at: number }>({ offers: [], at: 0 })
+  const [report, setReport] = useState<Report & { id: string }>()
+  const [files, setFiles] = useState<PreviewFile[]>([])
+  const [plugins, setPlugins] = useState<Plugin[]>()
+  const [installed, setInstalled] = useState<DeploymentState>()
+  const [launch, setLaunch] = useState<LaunchState>()
+  const [running, setRunning] = useState<string[]>([])
+  const [checks, setChecks] = useState(0)
+  const again = useCallback(() => setChecks((n) => n + 1), [])
+  /** Load orders before each change on Plugins. */
+  const [turns, setTurns] = useState<PluginLine[][]>([])
+  const [started, setStarted] = useKept('started', false)
+  const [theme, setTheme] = useKept<Theme>('theme', 'dark')
+  const [pinned, setPinned] = useKept('pins', [PURGE])
+  const [order, setOrder] = useKept<string[]>('tools', [])
+  const [runs, setRuns] = useKept<Record<string, Record<string, number>>>('runs', {})
+  const [deployed, setDeployed] = useKept<Deployed | null>('deployed', null)
   const importing = useRef(false)
-  const [queue, setQueue] = useState<Offer[]>([])
-  const importOpen = useRef(false)
+
+  const go = useCallback((next: Page, item?: string) => {
+    setPage(next)
+    setAt(item)
+  }, [])
+  const reloading = useRef<() => void>(() => {})
+  const notSaved = useCallback((err: unknown) => {
+    const actions = [{ label: 'Reload', go: () => reloading.current() }]
+    setNote({ kind: 'cross', title: 'Not saved', text: failure(err).message, actions })
+  }, [])
+  const state = useProfile(dispatch, notSaved)
+  const { data, draft, now, save, perform, reload } = state
+  const [failed, setFailed] = useState('')
+  const open = useCallback(async () => {
+    setNote(null)
+    setFailed('')
+    setPast([])
+    try {
+      return await reload()
+    } catch (err) {
+      setFailed(failure(err).message)
+    }
+  }, [reload])
+  reloading.current = () => void open()
+
+  const saved = data && pick(data)
+  const profile = useMemo(
+    () => saved && (draft?.id === saved.id ? { ...saved, ...draft } : saved),
+    [saved, draft],
+  )
+  const variants = useMemo(() => new Map(data?.variants.map((v) => [v.id, v])), [data?.variants])
+  const conflicts = useMemo(
+    () => (data && profile ? conflictsOf(files, profile.rows, data.variants) : none),
+    [files, profile?.rows, data?.variants],
+  )
+  const unresolved = useMemo(() => {
+    const { winner } = judge(profile?.policy ?? { rules: [], overrides: {} })
+    return conflicts.pairs.filter((pair) => winner(pair) < 0).length
+  }, [conflicts, profile?.policy])
+
+  const sent = useRef<Row[]>([])
+  const deploy = useDeploy({
+    api: deployment,
+    state: installed,
+    onState: setInstalled,
+    save: async () => {
+      const own = await save()
+      sent.current = pick(now.current.data!)!.rows
+      return own
+    },
+    show: setNote,
+    onDone: ({ deployed: own }) => {
+      const mods = new Map(now.current.data!.variants.map((v) => [v.id, v.modId]))
+      const rows = sent.current.map((r) => ({ ...r, modId: mods.get(r.variantId)! }))
+      setDeployed(own && { id: own.id, rows })
+    },
+  })
+
+  // Opening Atrium: the library first, then what the last deploy left behind.
+  const { check } = deploy
+  const checking = useRef(check)
+  checking.current = check
   useEffect(() => {
-    importOpen.current = queue.length > 0
-  }, [queue])
+    void open().then((first) => {
+      if (!first) return
+      if (!pick(first)?.rows.length) setPage('library')
+      if (deployment) void checking.current()
+    })
+  }, [open, deployment])
+
+  useLayoutEffect(() => {
+    document.documentElement.dataset.theme = theme
+  }, [theme])
+
+  // Works out files and load order again after every save.
+  const id = saved?.id
+  const revision = saved?.revision
+  useEffect(() => {
+    if (!preview || !id || revision === undefined) return
+    let wanted = true
+    const own = { id, revision }
+    void (async () => {
+      const next = await preview.inspect({ target: own, draft: null })
+      if (!wanted) return
+      setReport({ ...next, id })
+      if (!next.analysis) {
+        setFiles([])
+        setPlugins(undefined)
+        return
+      }
+      const analysis = next.analysis.id
+      const [list, shared] = await Promise.all([
+        preview.plugins(analysis, own, null),
+        conflictFiles(preview, analysis, () => wanted),
+      ])
+      if (!wanted) return
+      setPlugins(list)
+      setFiles(shared)
+    })().catch((err) => {
+      if (!wanted) return
+      const actions = [{ label: 'Try again', go: again }]
+      const text = failure(err).message
+      setNote({ kind: 'cross', title: 'Can’t check the mods', text, actions })
+    })
+    return () => {
+      wanted = false
+    }
+  }, [preview, id, revision, checks, again])
+  // Nothing of another profile may show up in this one.
+  useEffect(() => {
+    setFiles([])
+    setPlugins(undefined)
+    setReport(undefined)
+    setPast([])
+    setTurns([])
+  }, [id])
+
+  /** Works on the open profile unless there is another. */
+  const act = useCallback(
+    async (action: LaunchAction, other?: Target) => {
+      const next = await launcher!(other ?? (await save()), action)
+      if (next && !other) setLaunch(next)
+      return next
+    },
+    [launcher, save],
+  )
+  useEffect(() => {
+    if (!launcher || !id) return
+    act({ type: 'status' }).catch(() => {
+      // The screens that need it say what is missing.
+    })
+  }, [launcher, id, act])
+
+  /** The open profile with every change so far, also those that React did not draw yet. */
+  function latest() {
+    const own = pick(now.current.data!)!
+    const { draft } = now.current
+    return draft?.id === own.id ? { ...own, ...draft } : own
+  }
+  function change(next: Partial<Draft>) {
+    const old = latest()
+    const rows = next.rows ?? old.rows
+    const policy = policyForRows(next.policy ?? old.policy, rows, now.current.data!.variants)
+    if (sameRows(rows, old.rows) && samePolicy(policy, old.policy)) return
+    setPast((past) => [...past.slice(-99), { rows: old.rows, policy: old.policy, page, view }])
+    state.edit({ rows, policy })
+    deploy.forgive()
+  }
+  function undo() {
+    // A version can have left the library since then.
+    const steps = past.filter((step) => step.rows.every((row) => variants.has(row.variantId)))
+    const step = steps.pop()
+    setPast(steps)
+    if (!step) return
+    state.edit({ rows: step.rows, policy: step.policy })
+    setView(step.view)
+    go(step.page)
+  }
+  const undoing = useRef(undo)
+  undoing.current = undo
+  useEffect(() => {
+    if (page !== 'mods' && page !== 'conflicts') return
+    const press = (e: KeyboardEvent) => {
+      const typing = (e.target as Element).closest?.('input, select, textarea, dialog')
+      const undoes =
+        (e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'z'
+      if (!undoes || typing) return
+      e.preventDefault()
+      undoing.current()
+    }
+    document.addEventListener('keydown', press)
+    return () => document.removeEventListener('keydown', press)
+  }, [page])
+
+  // ZIP files that are dropped on the window.
+  const dropping = useRef(false)
+  dropping.current = queue.offers.length > 0
+  const receive = useCallback(
+    (offers: Offer[]) => {
+      if (!offers.length) return
+      setStarted(true)
+      setPage('library')
+      setQueue((queue) => ({ ...queue, offers: [...queue.offers, ...offers] }))
+    },
+    [setStarted],
+  )
   useEffect(() => {
     if (!library) return
     const sub = library.drop((result) => {
-      const busy = pending.current || importing.current || document.querySelector('dialog[open]')
-      // An open import takes more ZIPs. Anything else has to finish first.
-      if (busy && !importOpen.current) return
-      if ('Err' in result) {
-        setError(result.Err.message)
-        return
-      }
-      if (!result.Ok.length) return
-      setError(undefined)
-      setTab('downloads')
-      setPage((now) => (now === 'organizer' ? now : 'library'))
-      setQueue((queue) => [...queue, ...result.Ok])
+      // An open import takes more of them. Any other window has to close first.
+      if (document.querySelector('dialog[open]') && !dropping.current) return
+      if ('Ok' in result) receive(result.Ok)
+      else setNote({ kind: 'cross', title: 'Can’t import this', text: result.Err.message })
     })
-    return () => {
-      void sub.then((stop) => stop())
-    }
-  }, [library])
-  const content = useRef<HTMLElement>(null)
-  const profile = data?.profiles.find((p) => p.id === data.selectedId)
-  const rows = draft?.rows ?? profile?.rows ?? []
-  const policy = draft?.policy ?? profile?.policy ?? { rules: [], overrides: {} }
-  const dirty = !!profile && (!sameRows(rows, profile.rows) || !samePolicy(policy, profile.policy))
-  function changeRows(next: Row[], notice: string) {
-    const filtered = policyForRows(policy, next, data!.variants)
-    setDraft({ rows: next, policy: filtered })
-    setError(undefined)
-    setMessage(
-      samePolicy(filtered, policy) ? notice : notice + ' · Removed affected rules or file choices',
-    )
-  }
-  function changePolicy(next: Policy, notice: string) {
-    setError(undefined)
-    setDraft({ rows, policy: next })
-    setMessage(notice)
-  }
-  const perform = useCallback(
-    async (action: Action, notice = '', go?: Page) => {
-      if (pending.current) return
-      pending.current = true
-      setBusy(true)
-      setError(undefined)
-      try {
-        const result = await dispatch(action)
-        setData(result)
-        setDraft(null)
-        setMessage(notice)
-        setPrompt(undefined)
-        if (go) setPage(go)
-        if (deployment) {
-          const snapshot = await deployment.status()
-          setInstalled(snapshot)
-          if (action.type === 'load' && snapshot.recovery) setPage('deployment')
-        }
-      } catch (err) {
-        setError(
-          (err as { message?: string })?.message ??
-            'Could not connect to Atrium. Open the desktop app and try again.',
-        )
-      } finally {
-        setBusy(false)
-        pending.current = false
-      }
-    },
-    [dispatch, deployment],
-  )
-  useEffect(() => {
-    void perform({ type: 'load' })
-  }, [perform])
-  useEffect(() => {
-    content.current?.scrollTo?.(0, 0)
-  }, [page, data?.selectedId])
-  useEffect(() => {
-    if (!message) return
-    const timer = setTimeout(() => setMessage(''), 2800)
-    return () => clearTimeout(timer)
-  }, [message])
+    return () => void sub.then((stop) => stop())
+  }, [library, receive])
+  const offer = () =>
+    void library!
+      .choose()
+      .then(receive, (err) =>
+        setNote({ kind: 'cross', title: 'Can’t import this', text: failure(err).message }),
+      )
+
+  // Nothing may be lost when the window closes.
+  const working = !!deploy.run
   useEffect(
     () =>
       onCloseGuard?.((close) => {
-        if (pending.current || importing.current) return true
-        if (!dirty) return false
-        setPrompt({ kind: 'discard', proceed: close })
+        if (importing.current) return true
+        if (working) {
+          const text = 'Wait until it is done, or press its button to cancel. Then close Atrium.'
+          setNote({ kind: 'warning', title: 'Atrium is still working', text })
+          return true
+        }
+        if (!now.current.draft) return false
+        void save().then(close, notSaved)
         return true
       }),
-    [dirty, onCloseGuard],
+    [onCloseGuard, working, now, save, notSaved],
   )
-  // Windows reloads the page on F5 and from the right-click menu, which would lose all of this.
+  // Windows reloads the page on F5 and from the right-click menu.
   useEffect(() => {
     const ask = (event: BeforeUnloadEvent) => {
-      if (dirty || pending.current || importing.current) event.preventDefault()
+      if (now.current.draft || working || importing.current) event.preventDefault()
     }
     window.addEventListener('beforeunload', ask)
     return () => window.removeEventListener('beforeunload', ask)
-  }, [dirty])
-  function protect(proceed: () => void) {
-    if (dirty) setPrompt({ kind: 'discard', proceed })
-    else proceed()
-  }
-  // Changing profile keeps the Mod Organizer open.
-  const home = page === 'organizer' ? page : 'mods'
-  const choose = (id: string) => protect(() => void perform({ type: 'select', id }, '', home))
-  const open = (dialog: Prompt) =>
-    protect(() => {
-      setError(undefined)
-      setPrompt(dialog)
-    })
-  function submit(name: string) {
-    if (!prompt) return
-    switch (prompt.kind) {
-      case 'discard':
-        setPrompt(undefined)
-        setDraft(null)
-        setError(undefined)
-        setMessage('')
-        prompt.proceed()
-        break
-      case 'create':
-        void perform({ type: 'create', name }, 'Profile created', home)
-        break
-      case 'clone':
-        void perform(
-          { type: 'create', name, source: target(prompt.profile) },
-          'Profile cloned',
-          home,
-        )
-        break
-      case 'rename':
-        void perform({ type: 'rename', name, target: target(prompt.profile) }, 'Profile renamed')
-        break
-      case 'delete':
-        void perform({ type: 'delete', target: target(prompt.profile) }, 'Profile deleted')
-        break
-    }
-  }
-  const reload = () => protect(() => void perform({ type: 'load' }))
-  if (!data)
+  }, [now, working])
+
+  if (!data || !saved || !profile)
     return (
-      <div className="empty">
-        {error ? (
-          <>
-            <p role="alert">{error}</p>
-            <button onClick={reload}>Retry</button>
-          </>
-        ) : (
-          'Opening Atrium…'
-        )}
-      </div>
-    )
-  function modList(catalogue: boolean, inspect?: (item: Variant) => void) {
-    return (
-      <ModTable
-        key={JSON.stringify([page, profile?.id])}
-        variants={data!.variants}
-        library={catalogue}
-        inspect={inspect}
-        rows={rows}
-        hasProfile={!!profile}
-        change={changeRows}
-        openLibrary={() => setPage('library')}
-      />
-    )
-  }
-  const libraryView = library ? (
-    <LibraryPanel
-      api={library}
-      dispatch={dispatch}
-      data={data}
-      dirty={dirty}
-      update={(next) => {
-        if (!dirty) {
-          setDraft(null)
-          setData(next)
-          return
-        }
-        // Keep the revision the user edited. A second instance may have
-        // removed a version referenced only by this unsaved draft.
-        const available = new Set(next.variants.map((v) => v.id))
-        if (rows.some((r) => !available.has(r.variantId))) {
-          setError(
-            'A version in your draft was removed elsewhere. Reload to see the latest library.',
-          )
-          return
-        }
-        setData({ ...data, variants: next.variants, bookmarks: next.bookmarks })
-      }}
-      queue={queue}
-      setQueue={setQueue}
-      lock={(value) => {
-        importing.current = value
-      }}
-    >
-      {(inspect) => modList(true, inspect)}
-    </LibraryPanel>
-  ) : (
-    modList(true)
-  )
-  function deployedStatus(p: Profile) {
-    if (installed?.missing) return 'Test folder missing'
-    if (installed?.recovery) return 'Recovery required'
-    if (installed?.deployed?.id !== p.id) return 'Not deployed'
-    return installed.deployed.revision === p.revision && !dirty
-      ? 'Deployed'
-      : 'Earlier version deployed'
-  }
-  const count = new Set(data.variants.map((v) => v.modId)).size
-  const create = (
-    <button className="primary" onClick={() => open({ kind: 'create' })}>
-      <Plus /> New profile
-    </button>
-  )
-  const actions = (p: Profile) => (
-    <div className="actions">
-      <button
-        className="icon"
-        aria-label={'Rename ' + p.name}
-        title="Rename profile"
-        onClick={() => open({ kind: 'rename', profile: p })}
-      >
-        <Pencil />
-      </button>
-      <button
-        className="icon"
-        aria-label={'Clone ' + p.name}
-        title="Clone profile"
-        onClick={() => open({ kind: 'clone', profile: p })}
-      >
-        <Copy />
-      </button>
-      <button
-        className="icon remove"
-        aria-label={'Delete ' + p.name}
-        disabled={installed?.deployed?.id === p.id || !!installed?.recovery}
-        title={
-          installed?.recovery
-            ? 'Finish recovery first'
-            : installed?.deployed?.id === p.id
-              ? 'Purge or switch deployments first'
-              : 'Delete profile'
-        }
-        onClick={() => open({ kind: 'delete', profile: p })}
-      >
-        <Trash2 />
-      </button>
-    </div>
-  )
-  return (
-    <div className={'app' + (data.compact ? ' compact' : '')} aria-busy={busy || deploying}>
-      <aside inert={busy || deploying}>
-        <div className="brand">
-          <img src="/atrium.svg" alt="" />
-          ATRIUM
-        </div>
-        <div className="profile-chooser">
-          <span className="label">Profile</span>
-          <button
-            className="icon"
-            aria-label="New profile"
-            title="New profile"
-            onClick={() => open({ kind: 'create' })}
-          >
-            <Plus />
-          </button>
-          <ProfilePicker
-            profiles={data.profiles}
-            selectedId={data.selectedId}
-            onSelect={choose}
-            disabled={busy}
-          />
-        </div>
-        <nav aria-label="Workspace">
-          {(Object.keys(pages) as Page[]).map((k) => {
-            if ((k === 'conflicts' || k === 'organizer') && !preview) return null
-            if (k === 'deployment' && !deployment) return null
-            if (k === 'launcher' && !launcher) return null
-            const Icon = icons[k]
-            return (
-              <button
-                key={k}
-                aria-current={k === page ? 'page' : undefined}
-                onClick={() => setPage(k)}
-              >
-                <Icon />
-                {pages[k]}
-                {k === 'deployment' && installed?.recovery && (
-                  <span aria-label="Needs recovery">!</span>
-                )}
-                {k === 'mods' && <span>{rows.length}</span>}
+      <div className="at-first" aria-busy={!failed}>
+        {failed && (
+          <div className="at-off" role="alert">
+            <p className="t-body">{failed}</p>
+            <div className="row">
+              <button className="at-btn t-strong primary" onClick={() => void open()}>
+                Try again
               </button>
-            )
-          })}
-        </nav>
-        <div className="local">
-          <Database /> Local workspace
-        </div>
-      </aside>
-      <div className="workspace" inert={busy}>
-        <header>
-          <Boxes /> <strong>Skyrim Special Edition</strong>
-          <ChevronRight />
-          {pages[page]}
-          {installed?.deployed || installed?.recovery ? (
-            <button
-              className="sample deployment-link"
-              disabled={deploying}
-              onClick={() => setPage('deployment')}
-            >
-              <FolderSync />
-              <span>
-                {installed.missing
-                  ? 'Test folder missing'
-                  : installed.recovery
-                    ? 'Recovery required'
-                    : 'Deployed · ' + installed.deployed?.name}
-              </span>
-            </button>
-          ) : (
-            <span className="sample">
-              <HardDrive /> Local library
-            </span>
-          )}
-        </header>
-        {error && !prompt && (
-          <div className="alert" role="alert">
-            {error}
-            <button onClick={reload}>Reload</button>
+            </div>
           </div>
         )}
-        <main ref={content}>
-          {page === 'mods' &&
-            (profile ? (
-              <section className="hero">
-                <div className="label">
-                  <span className="dash" />
-                  Selected profile
-                </div>
-                <div className="hero-heading">
-                  <h1 title={profile.name}>{profile.name}</h1>
-                  <button
-                    className="icon"
-                    aria-label={'Rename ' + profile.name}
-                    title="Rename profile"
-                    onClick={() => open({ kind: 'rename', profile })}
-                  >
-                    <Pencil />
-                  </button>
-                </div>
-                <div className="meta">
-                  <span>
-                    <i />
-                    {enabled(rows)} enabled
-                  </span>
-                  <span>{rows.length - enabled(rows)} disabled</span>
-                  <span>{deployedStatus(profile)}</span>
-                </div>
-              </section>
-            ) : (
-              <section className="empty">
-                <h1>Create a profile</h1>
-                <p>Group mods and choose their versions for a playthrough.</p>
-                {create}
-              </section>
-            ))}
-          {page === 'library' && (
-            <div className="intro">
-              <div>
-                <h1>Library</h1>
-                <p>
-                  {count} {count === 1 ? 'mod' : 'mods'} · {data.variants.length}{' '}
-                  {data.variants.length === 1 ? 'version' : 'versions'}
-                  {profile ? ' · Adding to ' + profile.name : ' · Create a profile to add mods'}
-                </p>
-              </div>
-              {profile ? (
-                <button onClick={() => setPage('mods')}>
-                  <ListOrdered /> View mod list
-                </button>
-              ) : (
-                create
-              )}
-            </div>
-          )}
-          {page === 'mods' && profile && (
-            <>
-              {preview && rows.length > 0 && (
-                <div className="conflict-shortcut">
-                  <span>
-                    Manual priority · Later mods win unless a rule or file choice overrides them.
-                  </span>
-                  <button onClick={() => setPage('conflicts')}>
-                    <Split />
-                    Review conflicts
-                  </button>
-                </div>
-              )}
-              {modList(false)}
-            </>
-          )}
-          {page === 'conflicts' &&
-            preview &&
-            (profile ? (
-              <ConflictPanel
-                key={profile.id}
-                profile={profile}
-                draft={dirty ? draft : null}
-                variants={data.variants}
-                api={preview}
-                goToMods={() => setPage('mods')}
-                goToLibrary={() => setPage('library')}
-                changeRows={changeRows}
-                changePolicy={changePolicy}
-              />
-            ) : (
-              <section className="empty">
-                <h1>Create a profile to review conflicts</h1>
-                {create}
-              </section>
-            ))}
-          {page === 'library' && libraryView}
-          {page === 'organizer' &&
-            preview &&
-            (profile ? (
-              <Organizer
-                profile={profile}
-                profiles={data.profiles}
-                draft={dirty ? draft : null}
-                variants={data.variants}
-                api={preview}
-                launcher={
-                  launcher && {
-                    api: launchAction,
-                    onBusy: deploymentBusy,
-                    setUp: () => setPage('launcher'),
-                  }
-                }
-                deployment={
-                  deployment && {
-                    status: deployedStatus(profile),
-                    open: () => setPage('deployment'),
-                  }
-                }
-                downloads={libraryView}
-                tab={tab}
-                setTab={setTab}
-                choose={choose}
-                reload={reload}
-                goToConflicts={() => setPage('conflicts')}
-                changeRows={changeRows}
-                changePolicy={changePolicy}
-              />
-            ) : (
-              <>
-                <section className="empty">
-                  <h1>Create a profile</h1>
-                  {create}
-                </section>
-                {libraryView}
-              </>
-            ))}
-          {page === 'launcher' && launcher && (
-            <Launcher
-              api={launchAction}
-              selected={profile ? { ...target(profile), name: profile.name } : null}
-              dirty={dirty}
-              onBusy={deploymentBusy}
-              goToDeployment={() => setPage('deployment')}
-            />
-          )}
-          {page === 'deployment' && deployment && installed && (
-            <Deployment
-              api={deployment}
-              state={installed}
-              selected={
-                profile ? { id: profile.id, revision: profile.revision, name: profile.name } : null
-              }
-              dirty={dirty}
-              onState={setInstalled}
-              onBusy={deploymentBusy}
-              reload={reload}
-            />
-          )}
-          {page === 'profiles' && (
-            <>
-              <div className="intro">
-                <div>
-                  <h1>Profiles</h1>
-                  <p>Each profile keeps its own mod order and versions.</p>
-                </div>
-                {create}
-              </div>
-              {!data.profiles.length && <div className="empty">No profiles yet.</div>}
-              <div className="profiles">
-                {data.profiles.map((p) => (
-                  <section className="card" key={p.id}>
-                    <div className="landscape">
-                      {p.id === data.selectedId && (
-                        <span>
-                          <Check /> Selected
-                        </span>
-                      )}
-                    </div>
-                    <div className="card-copy">
-                      <h2>{p.name}</h2>
-                      {installed?.deployed?.id === p.id && (
-                        <p className="deployment-revision">
-                          Deployed · revision {installed.deployed.revision}
-                        </p>
-                      )}
-                      <p>
-                        {p.rows.length} mods · {enabled(p.rows)} enabled
-                      </p>
-                      <div className="card-bottom">
-                        <button
-                          onClick={() =>
-                            p.id === data.selectedId ? setPage('mods') : choose(p.id)
-                          }
-                        >
-                          {p.id === data.selectedId ? 'Mod list' : 'Select'}
-                        </button>
-                        {actions(p)}
-                      </div>
-                    </div>
-                  </section>
-                ))}
-              </div>
-            </>
-          )}
-          {page === 'settings' && (
-            <>
-              <div className="intro">
-                <h1>Settings</h1>
-              </div>
-              <section className="setting">
-                <label>
-                  <span>
-                    Compact rows<small>Show more mods at once by hiding author names.</small>
-                  </span>
-                  <input
-                    type="checkbox"
-                    checked={data.compact}
-                    disabled={dirty}
-                    onChange={() =>
-                      void perform({ type: 'compact', value: !data.compact }, 'Preference saved')
-                    }
-                  />
-                </label>
-                {dirty && <p>Save or discard your mod changes before changing preferences.</p>}
-              </section>
-              <section className="setting">
-                <h2>Local storage</h2>
-                <p>
-                  Atrium stores your ZIPs, extracted files, bookmarks and profiles on this device.
-                  Profiles share the same files. Importing a ZIP does not change Skyrim or run
-                  installers.
-                </p>
-                <p>Atrium 0.5.0 · Apotheotic Studios</p>
-              </section>
-            </>
-          )}
-        </main>
-        <footer inert={deploying}>
-          <span role="status" className="status">
-            {message ||
-              (dirty
-                ? 'Unsaved changes'
-                : page === 'mods' && rows.length > 1
-                  ? 'Review conflicts to see effective file priority.'
-                  : '')}
-          </span>
-          {dirty && profile ? (
-            <div className="actions">
-              <button
-                onClick={() => {
-                  setDraft(null)
-                  setError(undefined)
-                  setMessage('Changes discarded')
-                }}
-              >
-                Discard
-              </button>
-              <button
-                className="primary"
-                onClick={() =>
-                  void perform(
-                    { type: 'save', target: target(profile), rows, policy },
-                    'Changes saved',
-                  )
-                }
-              >
-                <Check /> Save changes
-              </button>
-            </div>
-          ) : (
-            <span className="saved">
-              <Check /> Saved locally
-            </span>
-          )}
-        </footer>
       </div>
-      {prompt && (
-        <ProfileDialog
-          prompt={prompt}
-          busy={busy}
-          error={error}
-          cancel={() => {
-            setPrompt(undefined)
-            setError(undefined)
+    )
+
+  /** Gives mods to profiles in their newest version or in the one named. Null takes them out. */
+  async function assign(profileIds: string[], modIds: string[], version?: string | null) {
+    const { profiles, variants } = now.current.data!
+    const family = new Map(variants.map((v) => [v.id, v.modId]))
+    const turn = (rows: Row[]) =>
+      modIds.reduce((rows, modId) => {
+        const own = (row: Row) => family.get(row.variantId) === modId
+        if (version === null) return rows.filter((row) => !own(row))
+        // The library lists the newest version first.
+        const variantId = version ?? variants.find((v) => v.modId === modId)!.id
+        if (!rows.some(own)) return [...rows, { variantId, enabled: true }]
+        return rows.map((row) => (own(row) ? { ...row, variantId } : row))
+      }, rows)
+    if (profileIds.includes(saved!.id)) {
+      change({ rows: turn(latest().rows) })
+    }
+    const others = profiles.filter((p) => p.id !== saved!.id && profileIds.includes(p.id))
+    if (!others.length) return
+    const saves = others.map((p): Action => {
+      const rows = turn(p.rows)
+      return {
+        type: 'save',
+        target: target(p),
+        rows,
+        policy: policyForRows(p.policy, rows, variants),
+      }
+    })
+    // Saving a profile also opens it, so this one is opened again.
+    await perform(...saves, { type: 'select', id: saved!.id }).catch(notSaved)
+  }
+
+  async function run(tool: string, action: LaunchAction) {
+    if (running.includes(tool)) return
+    setRunning((all) => [...all, tool])
+    setNote(null)
+    try {
+      if (tool === 'game') {
+        const found = await act({ type: 'check' })
+        const problems = found!.checks.filter((c) => c.level === 'blocked')
+        if (problems.length) {
+          const own = ['Recovery', 'Deployment']
+          if (own.includes(problems[0].label)) await deploy.check()
+          else setNote(cannotLaunch(found!, problems[0]))
+          return
+        }
+      }
+      if (await act(action)) {
+        setRuns({ ...runs, [profile!.id]: { ...runs[profile!.id], [tool]: Date.now() } })
+      }
+    } catch (err) {
+      const { message } = failure(err)
+      const title = tool === 'game' ? 'Can’t launch' : 'Can’t run this tool'
+      setNote({ kind: 'cross', title, text: message })
+    } finally {
+      setRunning((all) => all.filter((t) => t !== tool))
+    }
+  }
+  function cannotLaunch(found: LaunchState, { label, detail }: { label: string; detail: string }) {
+    const plugin = /\.es[mpl]$/i.test(label)
+    const named = plugin || label.includes('/')
+    const way = !found.game?.valid
+      ? { label: 'Open Settings', go: () => go('settings') }
+      : plugin
+        ? { label: 'Show in Plugins', go: () => go('plugins') }
+        : undefined
+    return {
+      kind: 'cross' as const,
+      title: 'Can’t launch' + (found.blockers > 1 ? `, ${count(found.blockers, 'problem')}` : ''),
+      text: named ? `${label}: ${detail}` : detail,
+      actions: way && [way],
+    }
+  }
+
+  const current = installed?.deployed?.id === saved.id
+  const changes =
+    current && deployed?.id === saved.id ? changesOf(profile.rows, variants, deployed) : undefined
+  const done = !!current && !draft && installed?.deployed?.revision === saved.revision
+  const purge = () => void deploy.start('purge')
+  const nothing = installed?.deployed ? undefined : 'Nothing is deployed'
+  const tools = sortTools(launch?.tools ?? [], order, pinned)
+  const off = !deployment
+    ? 'Open the desktop app to deploy.'
+    : !profile.rows.length && !installed?.deployed
+      ? 'This profile has no mods.'
+      : undefined
+  const pins = tools
+    .filter((tool) => pinned.includes(tool.id))
+    .map((tool) =>
+      tool.id === PURGE
+        ? {
+            ...tool,
+            mark: <Icon name="purge" />,
+            busy: deploy.run?.kind === 'purge',
+            go: purge,
+            off: nothing,
+          }
+        : {
+            ...tool,
+            mark: <Mark tool={tool} />,
+            busy: running.includes(tool.id),
+            go: () =>
+              tool.status === 'missing'
+                ? go('tools', tool.id)
+                : void run(tool.id, { type: 'runTool', id: tool.id }),
+          },
+    )
+  const game = launch?.game
+  const settings = {
+    launch,
+    installed,
+    act,
+    purge,
+    working,
+    choose:
+      deployment &&
+      (async () => {
+        const next = await deployment.choose()
+        if (next) setInstalled(next)
+        deploy.forgive()
+      }),
+    onGame: again,
+  }
+  if (!started && !data.variants.length)
+    return (
+      <FirstStart
+        {...settings}
+        start={() => {
+          setStarted(true)
+          go('library')
+        }}
+      />
+    )
+  const undoable = past.length > 0
+  const offered = queue.offers[queue.at]
+  const mods = {
+    data,
+    profile,
+    variants,
+    conflicts,
+    plugins,
+    report: report?.id === saved.id ? report : undefined,
+    at,
+    go,
+    change,
+  }
+  return (
+    <div className="at-app">
+      <Sidebar
+        page={page}
+        go={go}
+        profile={profile.name}
+        unresolved={unresolved}
+        deploy={{
+          run: deploy.run,
+          stopped: !!deploy.stopped,
+          done,
+          off,
+          changes: changes?.total ?? 0,
+          press: () => (deploy.stopped ? setNote(deploy.stopped) : void deploy.start('deploy')),
+          cancel: deploy.cancel,
+        }}
+        pins={pins}
+        launch={{
+          busy: running.includes('game'),
+          title: game?.skse ? 'Start Skyrim with SKSE' : 'Start Skyrim',
+          go: () => void run('game', { type: 'runGame', skse: !!game?.skse }),
+        }}
+      />
+      <main>
+        {page === 'library' && library && (
+          <Library
+            {...mods}
+            api={library}
+            offer={offer}
+            assign={assign}
+            onGone={(ids) => {
+              setPast((all) => all.filter((s) => !s.rows.some((r) => ids.includes(r.variantId))))
+            }}
+            perform={perform}
+          />
+        )}
+        {page === 'browse' && (
+          <Browse links={data.bookmarks} open={library?.open} perform={perform} go={go} />
+        )}
+        {page === 'collections' && <Empty text="Atrium cannot install collections yet." />}
+        {page === 'logs' && logs && <Logs api={logs} />}
+        {page === 'profiles' && (
+          <Profiles
+            {...mods}
+            unresolved={unresolved}
+            launch={launch}
+            installed={installed}
+            changes={done ? 0 : changes?.total}
+            perform={perform}
+            act={act}
+            onPlugins={again}
+          />
+        )}
+        {page === 'mods' && (
+          <Mods key={saved.id} {...mods} changes={changes?.changes} api={library} />
+        )}
+        {page === 'plugins' && (
+          <Plugins
+            key={saved.id}
+            {...mods}
+            save={(lines) => {
+              const own = report?.analysis?.id
+              if (own === undefined) return
+              void save()
+                .then((target) => preview!.plugins(own, target, lines))
+                .then(setPlugins, (err) => {
+                  setNote({ kind: 'cross', title: 'Not saved', text: failure(err).message })
+                  again()
+                })
+            }}
+            refresh={again}
+            past={turns}
+            setPast={setTurns}
+          />
+        )}
+        {page === 'conflicts' && (
+          <Conflicts
+            key={saved.id}
+            {...mods}
+            view={view}
+            setView={setView}
+            undo={undoable ? undo : undefined}
+          />
+        )}
+        {page === 'tools' && (
+          <Tools
+            tools={tools}
+            at={at}
+            pinned={pinned}
+            pin={setPinned}
+            sort={setOrder}
+            running={running}
+            runs={runs[saved.id] ?? {}}
+            run={(id) => void run(id, { type: 'runTool', id })}
+            purge={{ go: purge, off: nothing, busy: working }}
+            act={act}
+          />
+        )}
+        {page === 'settings' && <Settings {...settings} theme={theme} setTheme={setTheme} />}
+      </main>
+      {note && <Notice note={note} close={() => setNote(null)} />}
+      {library && offered && (
+        <ImportDialog
+          key={offered.token}
+          offer={offered}
+          part={queue.offers.length > 1 ? `${queue.at + 1} of ${queue.offers.length}` : ''}
+          api={library}
+          data={data}
+          profile={profile}
+          save={save}
+          refresh={() => perform({ type: 'load' })}
+          assign={assign}
+          tell={setNote}
+          lock={(on) => {
+            importing.current = on
           }}
-          submit={submit}
+          next={() =>
+            setQueue(({ offers, at }) =>
+              at + 1 < offers.length ? { offers, at: at + 1 } : { offers: [], at: 0 },
+            )
+          }
+          close={() => setQueue({ offers: [], at: 0 })}
         />
       )}
     </div>

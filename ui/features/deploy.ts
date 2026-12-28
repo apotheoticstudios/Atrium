@@ -1,0 +1,221 @@
+import { useCallback, useEffect, useRef, useState } from 'react'
+import type { DeploymentApi, DeploymentPlan, DeploymentState } from '../deployment'
+import type { Progress, Target } from '../types'
+import { failure } from './failure'
+import type { Note } from './Notice'
+import { count, fileName, list } from './words'
+
+type Kind = 'deploy' | 'purge'
+export type Run = {
+  kind: Kind | 'recover'
+  percent: number
+  cancellable: boolean
+  cancelling: boolean
+}
+
+// Where each stage begins and how much of the whole it is, so that the button only ever fills.
+const stages: Record<string, [number, number]> = {
+  'Checking files': [0, 12],
+  'Checking deployed files': [12, 4],
+  'Checking backups': [16, 4],
+  'Checking the folder': [20, 5],
+  'Backing up files': [25, 10],
+  'Copying files': [35, 40],
+  'Moving files into place': [75, 23],
+  'Cleaning up': [98, 1],
+}
+function percent({ stage, done, total }: Progress) {
+  const [from, size] = stages[stage] ?? [0, 0]
+  return Math.floor(from + (total ? (done / total) * size : 0))
+}
+
+/** Deploys and purges in one press. What gets in the way becomes a notice. */
+export function useDeploy({
+  api,
+  state,
+  onState,
+  save,
+  onDone,
+  show,
+}: {
+  api: DeploymentApi | undefined
+  state: DeploymentState | undefined
+  onState: (state: DeploymentState) => void
+  /** Saves what is open and says which profile that is. */
+  save: () => Promise<Target>
+  onDone: (state: DeploymentState) => void
+  show: (note: Note | null) => void
+}) {
+  const [run, setRun] = useState<Run | null>(null)
+  const [stopped, setStopped] = useState<Note | null>(null)
+  const running = useRef(false)
+
+  useEffect(() => {
+    if (!api) return
+    const sub = api.progress((update) =>
+      setRun(
+        (now) =>
+          now && {
+            ...now,
+            percent: Math.max(now.percent, percent(update)),
+            cancellable: update.cancellable,
+          },
+      ),
+    )
+    return () => void sub.then((stop) => stop())
+  }, [api])
+
+  const stop = (note: Note) => {
+    setStopped(note)
+    show(note)
+  }
+  async function work(kind: Run['kind'], task: () => Promise<void>) {
+    if (running.current) return
+    running.current = true
+    setRun({ kind, percent: 0, cancellable: false, cancelling: false })
+    setStopped(null)
+    show(null)
+    try {
+      await task()
+    } catch (err) {
+      const { code, message } = failure(err)
+      const now = await api!.status().catch(() => undefined)
+      if (now) onState(now)
+      if (code === 'CANCELLED') return
+      const again = {
+        label: 'Try again',
+        go: () => void (kind === 'recover' ? recover(now!) : start(kind)),
+      }
+      if (now?.missing) stop(missing(now))
+      else if (now?.recovery) stop(unfinished(now, message))
+      else if (code === 'NO_TARGET')
+        stop({
+          kind: 'cross',
+          title: 'Can’t deploy',
+          text: 'Atrium cannot deploy to Skyrim itself yet. Choose an empty folder to try it out.',
+          actions: [{ label: 'Choose folder…', go: () => void choose() }],
+        })
+      else stop({ kind: 'cross', title: `Can’t ${kind}`, text: message, actions: [again] })
+    } finally {
+      running.current = false
+      setRun(null)
+    }
+  }
+
+  /** `settled` has the changed files that the person already decided about. */
+  const start = (kind: Kind, settled?: Set<string>) =>
+    work(kind, async () => {
+      const target = kind === 'deploy' ? await save() : null
+      let plan = await api!.preview(target)
+      // Kept files are then managed again, since a mod of this profile has them too.
+      while (plan.blockers.length && plan.blockers.every((b) => b.action && settled?.has(b.path))) {
+        const action = plan.blockers.some((b) => b.action === 'keep') ? 'keep' : 'reclaim'
+        onState(await api!.resolve(plan.id, null, action))
+        plan = await api!.preview(target)
+      }
+      if (plan.blockers.length) return stop(blocked(kind, plan))
+      const next = await api!.apply(plan.id)
+      onState(next)
+      onDone(next)
+    })
+
+  function blocked(kind: Kind, { blockers }: DeploymentPlan): Note {
+    const problems = blockers.filter((b) => !b.action)
+    if (problems.length) {
+      const [{ path, message }] = problems
+      const more = problems.length > 1 ? ` ${count(problems.length - 1, 'more problem')}.` : ''
+      return {
+        kind: 'cross',
+        title: `Can’t ${kind}`,
+        text: (path ? path + ': ' : '') + message + more,
+        actions: [{ label: 'Try again', go: () => void start(kind) }],
+      }
+    }
+    const paths = blockers.map((b) => b.path)
+    const what =
+      kind === 'deploy'
+        ? 'Atrium can put the files of your mods back. It keeps the changed ones and returns them when you purge.'
+        : 'Purge can leave them as they are.'
+    const go = () => void start(kind, new Set(paths))
+    return {
+      kind: 'cross',
+      title: count(paths.length, 'file') + ' changed outside Atrium',
+      text: `${list(paths.map(fileName))}, since the last deploy. ${what}`,
+      actions: [{ label: kind === 'deploy' ? 'Replace them' : 'Keep the changes', go }],
+      files: paths.length > 3 ? paths : undefined,
+    }
+  }
+
+  const missing = ({ folder }: DeploymentState): Note => ({
+    kind: 'cross',
+    title: 'The deploy folder is gone',
+    text: `Put ${folder} back, then try again. If you stop using it, Atrium forgets what it deployed there.`,
+    actions: [
+      { label: 'Try again', go: () => void check() },
+      {
+        label: 'Stop using it',
+        go: () => void work('purge', async () => onState(await api!.forget())),
+      },
+    ],
+  })
+  const unfinished = (now: DeploymentState, message: string): Note => ({
+    kind: 'cross',
+    title: 'The last deploy is not undone yet',
+    text: message,
+    actions: [{ label: 'Try again', go: () => void recover(now) }],
+    files: now.recovery!.review ? now.recovery!.paths : undefined,
+  })
+
+  /** A deploy that Atrium did not finish is undone before anything else. */
+  const recover = (from: DeploymentState) =>
+    work('recover', async () => {
+      const next = await api!.recover(from.recovery!.id)
+      onState(next)
+      show({
+        kind: 'check',
+        title: 'The last deploy was interrupted',
+        text: 'Atrium put the folder back to how it was before.',
+      })
+    })
+  /** Looks at the folder and puts right what it can. */
+  async function check() {
+    try {
+      const now = await api!.status()
+      onState(now)
+      show(null)
+      setStopped(null)
+      if (now.missing && (now.deployed || now.recovery)) stop(missing(now))
+      else if (now.recovery?.review)
+        stop(unfinished(now, 'Some files could not be put back. Close the programs that use them.'))
+      else if (now.recovery) await recover(now)
+    } catch (err) {
+      stop({ kind: 'cross', title: 'Can’t check the folder', text: failure(err).message })
+    }
+  }
+  async function choose() {
+    try {
+      const next = await api!.choose()
+      if (!next) return
+      onState(next)
+      await start('deploy')
+    } catch (err) {
+      const actions = [{ label: 'Choose another…', go: () => void choose() }]
+      stop({ kind: 'cross', title: 'Can’t use this folder', text: failure(err).message, actions })
+    }
+  }
+
+  return {
+    run,
+    stopped,
+    folder: state?.folder,
+    start,
+    check,
+    /** A change to the profile may have solved it. */
+    forgive: useCallback(() => setStopped(null), []),
+    cancel: () => {
+      setRun((now) => now && { ...now, cancelling: true })
+      void api!.cancel()
+    },
+  }
+}
+export type Deploy = ReturnType<typeof useDeploy>

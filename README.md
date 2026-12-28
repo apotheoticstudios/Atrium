@@ -1,76 +1,59 @@
 # Atrium
 
-Atrium 0.5.0 is an offline desktop mod library for Skyrim Special Edition. Import ZIPs, organise profiles, resolve conflicts and try deployment without installing Skyrim. **Launcher** checks a saved profile against a demo folder or reads a copy of an installation. **Deployment** works with disposable folders only. On Windows, the **Run** box starts Skyrim, SKSE and your tools. Nobody has tried that on a Windows PC yet, and your mods do not reach the real game folder. Installer choices and Nexus downloads are still in development.
+Atrium 0.5.0 is an offline desktop mod library for Skyrim Special Edition. Import ZIPs, organise profiles, resolve conflicts and try deployment without installing Skyrim. **Deploy** works with disposable folders only, so your mods do not reach the real game folder yet. On Windows, Atrium starts Skyrim, SKSE and your tools. Nobody has tried that on a Windows PC yet. Browsing Nexus Mods, collections and sorting with LOOT are still in development. A button that cannot do its work yet is greyed out and says why when you point at it.
 
 On macOS, double-click `Start-Atrium.command` after building. It opens the debug app if available, then falls back to the release app. The separate developer launcher `Start-Atrium-Team.command` runs two Claude Code sessions with editing and shell access. It uses your subscriptions and refuses a second run of the same assignment.
 
-## Try the local library
+## Import mods
 
-1. Open **Library** and choose **Import ZIP**, or drop up to 32 ZIPs onto the app. Atrium suggests a name and version from the file name, including the ones Nexus Mods uses. Review them before importing. You can skip an archive, cancel the queue or drop more ZIPs while it is open.
-2. Give two different ZIPs the same mod name and different version numbers to group them. Importing the same ZIP twice returns the existing version. It also repairs library files of that version that are missing or damaged.
-3. Click a mod name to search its files and check its size, SHA-256 and saved profiles. **Inspect version** lets you browse other versions without changing a profile.
-4. Select a version in the table, choose **Add**, then **Save changes**. In **Profiles**, clone your profile. In **Mod list**, choose a different version in the clone. Drag the handle to change priority, or focus it and press Alt with ↑, ↓, Home or End. Save, then reopen the app to check both selections.
-5. Use **Library → Bookmarks → Save link** to keep a mod page or download URL. Atrium stores the full address locally. Use permanent links without secrets. **Open** sends that link to your browser.
+1. Open **Library** and choose **Import…**, or drop up to 32 ZIPs onto the app. Atrium suggests a name and version from the file name, including the ones Nexus Mods uses. **Add to** puts the mod into a profile right away. You can skip a ZIP, cancel, or drop more while the window is open.
+2. If a mod comes with a FOMOD installer, Atrium shows its pages and marks the options that go with the mods in your profile. Only the files you choose are imported. Atrium never runs a script from a mod. A ZIP with one of the older script installers can only be imported whole, and some of its files can end up in the wrong place.
+3. Give two different ZIPs the same mod name and different version numbers to group them. A new version takes the place of the old one in the profile, and the old one stays in the library. Importing the same ZIP twice returns the existing version. It also repairs library files of that version that are missing or damaged.
+4. Select a mod to add it to profiles or to change its version there. **Delete…** works once no profile uses it, also not as a disabled mod. It deletes Atrium’s ZIP copy and any files unique to it. Your original ZIP stays in place. **Clean up…** does the same for old versions and unused mods.
 
-Some mods come with an installer that asks which files you want. Their ZIPs have a `fomod` folder. The pages to choose from are still in development. They will suggest options that go with the mods in your profile. For now, Atrium imports every file of such a ZIP as it is, and some of them can end up in the wrong place. It never runs an installer.
+Profiles share a single copy of each extracted file.
 
-Importing leaves profiles unchanged. Profiles share a single copy of each extracted file. To remove a version, first remove it from every profile and save. Disabled rows still use their versions. **Remove version** deletes Atrium’s ZIP copy and any files unique to it. Your original ZIP stays in place.
+## Arrange a profile
 
-## Review conflicts
+Changes save themselves. **Undo** or Ctrl+Z takes back the last ones until you close Atrium or switch profiles.
 
-1. Add two mods that supply the same file. Open **Conflicts** and choose the **Conflicts** filter to see paths with different contents. **Identical** lists duplicate copies separately.
-2. Select a file to see all providers and why one wins. Use **Use this file** to pick another provider or **Use mod order** to clear your choice.
-3. Open **Priority rules** to change manual priority or make one mod load before another. Later mods win, unless you chose a specific file. Atrium shows the effective order and highlights loops that prevent saving. Rules follow version changes and pause for disabled mods. Disabling, replacing or removing a version clears choices tied to that version in your draft.
-4. Save and choose **Compare folder**. Pick a disposable folder that represents Skyrim’s Data directory. Atrium checks the contents and shows additions, replacements, unchanged files and blockers. It writes nothing to that folder. Comparing a large library can take time while Atrium checks file contents.
+1. **Mods** lists the mods of the open profile. Choose **Active** or **Disabled** to switch one. Drag the handle to change the order, or focus it and press Alt with ↑, ↓, Home or End. Right-click a mod for its details, or to remove it from the profile. The **Changes** column shows what is different from the last deploy.
+2. **Conflicts** is red while two mods have the same file with different contents and you have not chosen a winner. Choose the mod that wins in each row. **Use mod order** lets the lower mod win everywhere. **Files** lets another mod win a single file or folder. Until you choose, the lower mod in the list wins. A choice stays when you change the version of a mod, and ends when the mod leaves the profile. A choice for a single file belongs to one version.
+3. **Plugins** shows the load order, the full and light plugin counts, and which plugins miss something. Turning off a plugin also turns off those that need it. To set the order by hand, import a plugin list into the profile.
+4. **Profiles** makes, copies, renames and deletes profiles, and gives each one a picture. A copy has its own mods, order and winners.
 
-For example, let Oak supply `Data/textures/stone.dds` and Snow supply `Textures/STONE.dds`. The files conflict. With Oak above Snow, Snow wins. Cloning the profile and reversing the order lets Oak win in the clone. These rules cover files only. Plugins have a load order of their own, and installer options are separate work.
-
-## Try Launcher on a Mac
-
-1. Save your profile. Choose **Launcher → Use demo → Run checks**. Atrium creates an empty Data folder under its own app data directory. Review the file counts, warnings and any blockers in the report. If a plugin needs a file that is missing, the report names both. The checks leave game files alone.
-2. Choose **Use demo for deployment → Open Deployment**. This selects the test folder. Preview and confirm changes separately. Purge any existing deployment before switching targets.
-3. For a read-only check of a Windows installation, choose **Change folder** or **Choose folder** and select the folder containing `SkyrimSE.exe` and `Data/Skyrim.esm`. **Detect in Steam** checks the folder that Steam registered on Windows, common Steam folders and libraries listed by Steam. Atrium reads the executable version and checks for `skse64_loader.exe`. It cannot verify SKSE compatibility yet. **Forget** clears the game path and leaves the test deployment and its files intact.
+For example, let Oak supply `Data/textures/stone.dds` and Snow supply `Textures/STONE.dds`. The files conflict. Copy the profile and choose Oak in one and Snow in the other.
 
 ### Keep separate files for each profile
 
-In **Launcher → Profile folders**, choose **Import** on a row and select a folder containing the files. The **Saves** row accepts `.ess` and `.skse`. The **INI files** row accepts `Skyrim.ini`, `SkyrimPrefs.ini` and `SkyrimCustom.ini`. The **Plugin lists** row accepts `plugins.txt` and `loadorder.txt`. Put these files directly in the chosen folder. Only **Tool output** includes subfolders.
+Choose **Edit** on a profile, then **Import…** on a row and a folder containing the files. **Saves** accepts `.ess` and `.skse`. **INI files** accepts `Skyrim.ini`, `SkyrimPrefs.ini` and `SkyrimCustom.ini`. **Plugin lists** accepts `plugins.txt` and `loadorder.txt`. Put these files directly in the chosen folder. Only **Tool output** includes subfolders.
 
-Atrium skips identical files. A name clash with different contents stops the import. Use the folder icon to view your copies. If a row says **Blocked**, open its folder, remove or rename the file it describes and try again. The other rows keep working. **Export** creates a new folder inside the destination. Cloning a profile copies its `plugins.txt`, which holds the load order. The other private folders start empty. Deleting a profile leaves its files under `skyrim-se.library/profiles/<id>`. These are offline copies. Skyrim still uses its own saves and settings.
+Atrium skips identical files. A name clash with different contents stops the import. **Show** opens the folder with your copies. If a row has a problem, open its folder, remove or rename the file it describes and try again. **Export…** creates a new folder inside the destination. Copying a profile copies its `plugins.txt`, which holds the load order. The other private folders start empty. Deleting a profile leaves its files under `skyrim-se.library/profiles/<id>`. These are offline copies. Skyrim still uses its own saves and settings.
 
 If an import stops, choose the same folder to retry. Keep your source files. Atrium flushes each save, INI and plugin list to disk. It lets the operating system finish writing generated tool output in the background, so a power loss can affect recent copies.
-
-**Tools → Add tool** registers a local application. **Open** starts it in its own folder after you confirm its path. Windows programs only run on Windows and Mac apps only on a Mac. Skyrim and SKSE are not tools, because they need the launch checks. Removing a shortcut leaves the original app in place.
 
 ## Deploy to a test folder
 
 Use a disposable local folder. Keep other apps from modifying it while Atrium works. Backups restore file contents only. They do not preserve timestamps, permissions, attributes such as read-only and hidden, or Windows alternate data streams. On Windows, use a folder on an NTFS drive.
 
-1. Save your profile, open **Deployment** and choose a test folder that represents the contents of Data. Keep it separate from the Atrium library and your game.
-2. Choose **Preview deploy**. Check additions, replacements, removals and restores. Search by path or mod name, filter the list or turn on **Full hashes**. Confirm **Apply** to write files. A big mod list takes a while. The page shows how far it is. **Cancel** stops a preview at any time, and a deployment until its files start to move. The folder is then exactly as it was.
-3. Select another saved profile. **Preview switch** shows what will change. Atrium keeps the first original across switches. **Preview purge** restores those originals and removes managed additions. Files Atrium never managed stay in place.
-4. If another program edits or deletes a managed file, Atrium blocks the operation. Keep that change to stop managing the path. If there are several, **Keep all** settles them with one confirmation. An operation that removes a file needs no decision if that path is already how Atrium found it. To use that path again, review **Manage again**, or **Manage all**, and confirm. The next deployment takes the file then present as its new original.
-5. The window stays open until a running deployment has finished. If one stops partway anyway, such as in a power cut, reopen Atrium and review **Recovery**. Confirm recovery to undo the interrupted changes. If some files hold unexpected contents, the list then shows only those. In that case, save a copy of your edits elsewhere before restoring the expected files and retrying. Keep your database, library and target folder together until recovery finishes.
-6. If the test folder was moved or replaced, put it back and choose **Reload status**. If it is gone for good, choose **Stop using this folder**. Atrium forgets that deployment and any unfinished recovery, changes no files and keeps the backups. It cannot restore originals in that folder afterwards.
+1. In **Settings**, choose a folder next to **Deploy to** that represents the contents of Data, or choose **Use demo** to let Atrium make an empty one. Keep it separate from the Atrium library and your game. Purge before you change it.
+2. Choose **Deploy**. It is greyed out when nothing has changed. A big mod list takes a while, and the button shows how far it is. Press it again to cancel, which works until files start to move. The folder is then exactly as it was.
+3. Switch to another profile and deploy to replace the first one. Atrium keeps the first original of every file across switches. The first small button above **Launch** purges. That restores those originals and removes what Atrium added. Files Atrium never managed stay in place.
+4. If another program edited or deleted a deployed file, Atrium stops before it changes anything. After **Deploy**, choose **Replace them** to put your mods back. Atrium keeps your edited files as the new originals, and a purge brings them back. After a purge, choose **Keep the changes** to leave them where they are.
+5. The window stays open until a running deployment has finished. If one stops partway anyway, such as in a power cut, Atrium undoes it at the next start. If that fails, it says which files are in the way. Save a copy of your edits to them elsewhere, then choose **Try again**. Keep your database, library and target folder together until then.
+6. If the test folder was moved or replaced, put it back and choose **Try again**. If it is gone for good, choose **Stop using it**. Atrium forgets that deployment, changes no files and keeps the backups. It cannot restore originals in that folder afterwards.
 
-Leave enough free space for backups and staged copies. The library keeps verified backups of your original files after purge. The app does not run files from mods.
+Leave enough free space for backups and staged copies. The library keeps verified backups of your original files after purge.
 
-## Mod Organizer
+## Run Skyrim and tools
 
-**Mod Organizer** puts your profile, mod list, files and library on one page, laid out like Mod Organizer 2.
+1. In **Settings**, choose your Skyrim folder, which contains `SkyrimSE.exe` and `Data/Skyrim.esm`. **Auto-find** looks in the folder that Steam registered on Windows, common Steam folders and the libraries listed by Steam.
+2. Choose **Launch** and confirm. Atrium uses SKSE if it is there. It cannot verify that SKSE fits your version of Skyrim yet. If your copy of Skyrim is from Steam, start Steam first.
+3. In **Tools**, choose **Add tool…** to register a program. Pin up to three of them to have them above **Launch**. Removing a tool leaves the program itself in place.
 
-1. The left side holds the profile, the mod list and its search box. Turn mods on, reorder them and change versions as you would in **Mod list**. Both pages share the same unsaved changes. The **Conflicts** column counts the files each mod wins and loses. It updates before you save.
-2. Select a mod to see its conflicts. It overwrites the green mods, and the red mods overwrite it.
-3. **Plugins** and **Archives** list the plugin and BSA files that win, and the mod each one comes from. **Data** lists every file. Pick one to choose a different winner. **Downloads** is your library. Drop ZIPs anywhere on the page to import them.
-4. Drag the handle at the bottom corner of the mod list to resize the two sides. They stack in a narrow window.
+Skyrim starts with the files that are already in its folder. Atrium does not put your mods there yet. Skyrim and SKSE only start on Windows, and only while no check fails. The checks compare every file, which can take minutes with a big mod list. Tools start without these checks. Windows programs only run on Windows and Mac apps only on a Mac.
 
-This page does not set plugin load order, look inside BSA archives, sort with LOOT or manage saves yet.
-
-### Run Skyrim and tools
-
-1. In **Launcher**, choose your Skyrim folder and add your tools.
-2. In **Mod Organizer**, choose SKSE, Skyrim or a tool in the box above the tabs. Choose **Run** and confirm. If your copy of Skyrim is from Steam, start Steam first.
-
-Skyrim starts with the files that are already in its folder. Atrium does not put your mods there yet. Skyrim and SKSE only start on Windows, and only while no launch check fails. Save your changes first, because the checks use the saved profile. The last check compares every file, which can take minutes with a big mod list. Tools start without these checks.
+**Logs** shows what Atrium did and what went wrong.
 
 ## Formats and storage
 

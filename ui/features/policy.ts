@@ -1,4 +1,3 @@
-import type { Relation, Summary } from '../preview'
 import type { Policy, Row, Variant } from '../types'
 
 export function samePolicy(a: Policy, b: Policy) {
@@ -28,14 +27,3 @@ export function policyForRows(policy: Policy, rows: Row[], variants: Variant[]):
     ),
   }
 }
-
-// A null choice returns the file to the mod order.
-export function withChoice(policy: Policy, key: string, id: string | null): Policy {
-  const overrides = { ...policy.overrides }
-  if (id === null) delete overrides[key]
-  else overrides[key] = id
-  return { ...policy, overrides }
-}
-
-export type Counts = Map<string, Summary['counts'][string]>
-export type Relations = Map<string, Relation>

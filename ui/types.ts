@@ -38,6 +38,7 @@ export type Action =
 export type Dispatch = (action: Action) => Promise<Workspace>
 
 export type Bookmark = { id: string; title: string; url: string }
+export type Metadata = Pick<Variant, 'name' | 'version' | 'author' | 'category'>
 export type Offer = { token: number; filename: string; bytes: number }
 export type Progress = {
   stage: string
@@ -49,16 +50,57 @@ export type Progress = {
 }
 export type LibraryFile = { path: string; bytes: number; digest: string }
 export type DropResult = { Ok: Offer[] } | { Err: { message: string } }
+/** An option that is on, by its page and group. */
+export type Choice = { step: number; group: number; options: number[] }
+export type InstallerOption = {
+  name: string
+  description: string
+  /** The key to ask for its picture with. */
+  image: string | null
+  kind: 'required' | 'recommended' | 'optional' | 'couldBeUsable' | 'notUsable'
+  on: boolean
+  /** The installer decides about it. */
+  locked: boolean
+  /** Mods of the profile that it goes with, and files that it needs and the profile lacks. */
+  fits: string[]
+  lacks: string[]
+}
+export type InstallerGroup = {
+  name: string
+  kind: 'atLeastOne' | 'atMostOne' | 'exactlyOne' | 'all' | 'any'
+  complete: boolean
+  options: InstallerOption[]
+}
+export type Wizard = {
+  name: string
+  image: string | null
+  /** What the mod asks for and the profile does not have. */
+  unmet: string | null
+  pages: { step: number; name: string; groups: InstallerGroup[] }[]
+  /** Whether an import would accept the choices. */
+  ready: boolean
+  files: number
+  bytes: number
+  /** Files that the installer names but the ZIP does not have. */
+  missing: string[]
+}
 export type LibraryApi = {
   choose: () => Promise<Offer[]>
   drop: (cb: (payload: DropResult) => void) => Promise<() => void>
   progress: (cb: (update: { token: number; progress: Progress }) => void) => Promise<() => void>
   importZip: (
     token: number,
-    details: import('./features/ImportFields').Metadata,
+    details: Metadata,
+    /** What to take from an open installer. Without it, everything is imported. */
+    choices: Choice[] | null,
   ) => Promise<{ variantId: string; alreadyImported: boolean; repaired: boolean }>
+  /** The pages of the installer of a ZIP, or null if it has none. It can ask about the profile. */
+  installer: (token: number, target: Target | null) => Promise<Wizard | null>
+  pages: (token: number, choices: Choice[]) => Promise<Wizard>
+  image: (token: number, image: string) => Promise<ArrayBuffer>
   cancel: (token: number) => Promise<void>
   files: (id: string) => Promise<LibraryFile[]>
   remove: (id: string) => Promise<void>
+  /** Opens a saved link in the browser. */
   open: (id: string) => Promise<void>
 }

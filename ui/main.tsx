@@ -3,9 +3,10 @@ import { App } from './App'
 import type { Dispatch, LibraryApi } from './types'
 import type { PreviewApi } from './preview'
 import type { LauncherApi } from './launcher'
+import type { LogsApi } from './logs'
 import type { DeploymentApi } from './deployment'
 import { queued } from './queue'
-import './style.css'
+import './design.css'
 
 // Use the bridge bundled by the desktop runtime. No remote page or shell APIs.
 type DesktopWindow = {
@@ -39,9 +40,8 @@ const dispatch: Dispatch = async (action) => {
 const preview: PreviewApi | undefined = desktop
   ? {
       inspect: (request) => invoke('inspect_profile', { request }),
-      compare: (target) => desktop.core.invoke('compare_folder', { target }),
       files: (id, query) => desktop.core.invoke('preview_files', { id, query }),
-      related: (id, variantId) => desktop.core.invoke('related_mods', { id, variantId }),
+      plugins: (id, target, order) => invoke('plugins', { id, target, order }),
     }
   : undefined
 const launcher: LauncherApi | undefined = desktop
@@ -69,12 +69,19 @@ const library: LibraryApi | undefined = desktop
         desktop.event.listen<Parameters<typeof cb>[0]>('zip-drop', (e) => cb(e.payload)),
       progress: (cb) =>
         desktop.event.listen<Parameters<typeof cb>[0]>('import-progress', (e) => cb(e.payload)),
-      importZip: (token, details) => invoke('import_zip', { token, details }),
+      importZip: (token, details, choices) => invoke('import_zip', { token, details, choices }),
+      installer: (token, target) => invoke('open_installer', { token, target }),
+      pages: (token, choices) => desktop.core.invoke('installer_pages', { token, choices }),
+      image: (token, image) => desktop.core.invoke('installer_image', { token, image }),
       cancel: (token) => desktop.core.invoke('cancel_import', { token }),
       files: (id) => invoke('library_files', { id }),
       remove: (id) => invoke('remove_version', { id }),
       open: (id) => invoke('open_bookmark', { id }),
     }
+  : undefined
+// The log has files of its own, so it never waits for the library.
+const logs: LogsApi | undefined = desktop
+  ? (query) => desktop.core.invoke('logs', { query })
   : undefined
 let guard: ((close: () => void) => boolean) | undefined
 function onCloseGuard(handler: typeof guard) {
@@ -96,6 +103,7 @@ createRoot(document.getElementById('root')!).render(
     launcher={launcher}
     preview={preview}
     library={library}
+    logs={logs}
     onCloseGuard={onCloseGuard}
   />,
 )

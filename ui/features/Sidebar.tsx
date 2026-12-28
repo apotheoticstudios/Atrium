@@ -1,0 +1,173 @@
+import type { CSSProperties, ReactNode } from 'react'
+import { Icon, Logo, type IconName } from '../icons'
+import type { Run } from './deploy'
+import { count } from './words'
+
+export const pages = {
+  library: 'Library',
+  browse: 'Browse',
+  collections: 'Collections',
+  profiles: 'Profiles',
+  mods: 'Mods',
+  plugins: 'Plugins',
+  conflicts: 'Conflicts',
+  tools: 'Tools',
+  logs: 'Logs',
+  settings: 'Settings',
+}
+export type Page = keyof typeof pages
+const shared: Page[] = ['library', 'browse', 'collections', 'profiles']
+const own: Page[] = ['mods', 'plugins', 'conflicts', 'tools', 'logs']
+
+export type Pin = {
+  id: string
+  name: string
+  mark: ReactNode
+  busy: boolean
+  go: () => void
+  off?: string
+}
+
+export function Sidebar({
+  page,
+  go,
+  profile,
+  unresolved,
+  deploy,
+  pins,
+  launch,
+}: {
+  page: Page
+  go: (page: Page) => void
+  profile: string | undefined
+  unresolved: number
+  deploy: {
+    run: Run | null
+    stopped: boolean
+    /** The folder matches the profile. */
+    done: boolean
+    /** Why there is nothing to deploy. */
+    off?: string
+    changes: number
+    press: () => void
+    cancel: () => void
+  }
+  pins: Pin[]
+  launch: { busy: boolean; title: string; go: () => void }
+}) {
+  const link = (key: Page) => {
+    const alert = key === 'conflicts' && unresolved > 0
+    const left = alert ? unresolved.toLocaleString('en-US') + ' to resolve' : undefined
+    const gear = key === 'settings'
+    return (
+      <a
+        key={key}
+        href={'#' + key}
+        className={gear ? 'gear' : 't-strong' + (alert ? ' alert' : '')}
+        aria-current={key === page ? 'page' : undefined}
+        aria-label={gear ? 'Settings' : left && 'Conflicts, ' + left}
+        title={gear ? 'Settings' : left}
+        onClick={(e) => {
+          e.preventDefault()
+          go(key)
+        }}
+      >
+        <Icon name={key} />
+        {!gear && ' ' + pages[key]}
+      </a>
+    )
+  }
+  return (
+    <nav className="at-court" aria-label="Main">
+      <div className="top">
+        <b className="t-title at-lockup">
+          <Logo size={22} />
+          <span>Atrium</span>
+        </b>
+        {link('settings')}
+      </div>
+      {shared.map(link)}
+      <hr />
+      {profile !== undefined && (
+        <p className="at-who t-small" title={profile}>
+          <span className="sr">Active profile: </span>
+          {profile}
+        </p>
+      )}
+      {own.map(link)}
+      <DeployButton {...deploy} />
+      <div className="at-pins" role="group" aria-label="Tools">
+        {pins.map((pin) => (
+          <button
+            key={pin.id}
+            title={pin.off ?? pin.name}
+            aria-label={pin.id === 'purge' ? pin.name : 'Run ' + pin.name}
+            aria-busy={pin.busy}
+            disabled={!!pin.off}
+            onClick={pin.go}
+          >
+            {pin.mark}
+          </button>
+        ))}
+      </div>
+      <button
+        className="at-launch t-strong"
+        disabled={launch.busy}
+        title={launch.title}
+        onClick={launch.go}
+      >
+        <Icon name="run" />
+        <span>Launch</span>
+      </button>
+    </nav>
+  )
+}
+
+const doing = { deploy: 'Deploying', purge: 'Purging', recover: 'Undoing' }
+
+function DeployButton({
+  run,
+  stopped,
+  done,
+  off,
+  changes,
+  press,
+  cancel,
+}: Parameters<typeof Sidebar>[0]['deploy']) {
+  const button = (
+    icon: IconName,
+    label: string,
+    title: string,
+    { state = '', disabled = false, go = press, style = {} as CSSProperties } = {},
+  ) => (
+    <button
+      className={`at-deploy ${state} t-strong`}
+      title={title}
+      disabled={disabled}
+      style={style}
+      onClick={go}
+    >
+      <Icon name={icon} />
+      <span>{label}</span>
+    </button>
+  )
+  if (run) {
+    const canStop = run.cancellable && !run.cancelling
+    return button(
+      run.kind === 'purge' ? 'purge' : 'deployment',
+      run.cancelling ? 'Cancelling' : `${doing[run.kind]} ${run.percent}%`,
+      canStop ? 'Press to cancel' : 'Atrium has to finish this step',
+      {
+        state: 'busy',
+        disabled: !canStop,
+        go: cancel,
+        style: { '--at': run.percent + '%' } as CSSProperties,
+      },
+    )
+  }
+  if (stopped) return button('cross', 'Can’t deploy', 'Show why', { state: 'stop' })
+  if (done)
+    return button('check', 'Deployed', 'The folder matches this profile', { disabled: true })
+  if (off) return button('deployment', 'Deploy', off, { disabled: true })
+  return button('deployment', 'Deploy', changes ? 'Deploy ' + count(changes, 'change') : '')
+}

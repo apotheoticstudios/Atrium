@@ -43,10 +43,3 @@ export type LauncherApi = (
   target: Target | null,
   action: LaunchAction,
 ) => Promise<LaunchState | null>
-export type LauncherProps = {
-  api: LauncherApi
-  selected: (Target & { name: string }) | null
-  dirty: boolean
-  onBusy: (busy: boolean) => void
-  goToDeployment: () => void
-}

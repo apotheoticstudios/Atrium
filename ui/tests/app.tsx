@@ -1,0 +1,190 @@
+import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach } from 'vitest'
+import { App, type AppProps } from '../App'
+import type { DeploymentApi } from '../deployment'
+import type { LauncherApi } from '../launcher'
+import type { Page } from '../features/Sidebar'
+import type { Dispatch, DropResult, LibraryApi, Offer } from '../types'
+import { bridge as ask, previewOf } from './bridge'
+
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+// What jsdom does not have.
+HTMLDialogElement.prototype.showModal = function () {
+  this.open = true
+}
+HTMLDialogElement.prototype.close = function () {
+  this.open = false
+}
+// Newer versions of Node have an empty one of their own, which hides the one of jsdom.
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  value: (globalThis as unknown as { jsdom: { window: Window } }).jsdom.window.localStorage,
+})
+globalThis.CSS ??= { escape: (text: string) => text.replace(/["\\]/g, '\\$&') } as typeof CSS
+
+/** The whole app on a real library in a temporary folder. */
+export const app = {
+  dir: '',
+  guard: undefined as ((close: () => void) => boolean) | undefined,
+  drop: (_: DropResult) => {},
+}
+let root: Root | undefined
+export const bridge = (request: unknown) => ask(request, app.dir, 'library')
+export const dispatch: Dispatch = async (action) => bridge(action)
+export const load = () => dispatch({ type: 'load' })
+export const profile = async (id = 'default') =>
+  (await load()).profiles.find((p) => p.id === id || p.name === id)!
+
+/** A ZIP that the bridge makes: it has only pine.txt, with this number in it. */
+export const offerOf = (token: number, filename = `Pines v${token}.0.zip`): Offer => ({
+  token,
+  filename,
+  bytes: 100,
+})
+export const library: LibraryApi = {
+  choose: async () => [offerOf(1)],
+  drop: async (listener) => {
+    app.drop = listener
+    return () => {}
+  },
+  progress: async () => () => {},
+  importZip: async (fixture, details) => bridge({ fixture, details }),
+  installer: async () => null,
+  pages: async () => Promise.reject(Error('no installer')),
+  image: async () => Promise.reject(Error('no installer')),
+  cancel: async () => {},
+  files: async (inspect) => bridge({ inspect }),
+  remove: async (remove) => bridge({ remove }),
+  open: async () => {},
+}
+const send = async (deployment: unknown) => bridge({ deployment })
+export const deployment: DeploymentApi = {
+  status: () => send({ type: 'status' }),
+  choose: () => send({ type: 'choose' }),
+  preview: (target) => send({ type: 'preview', target }),
+  apply: (id) => send({ type: 'apply', id }),
+  resolve: (id, path, action) => send({ type: 'resolve', id, path, action }),
+  recover: (id) => send({ type: 'recover', id }),
+  forget: () => send({ type: 'forget' }),
+  progress: async () => () => {},
+  cancel: async () => {},
+}
+export const launcher: LauncherApi = async (target, launcher) => bridge({ target, launcher })
+
+/** Adds a mod to the library, whose pine.txt says `n`, and returns its row. */
+export async function add(name: string, n: number, version = '1.0') {
+  const details = { name, version, category: '', author: '' }
+  return { variantId: (await library.importZip(n, details, null)).variantId, enabled: true }
+}
+/** Oak and Snow both have pine.txt. Snow is lower, so it wins for now. */
+export async function twoMods() {
+  const rows = [await add('Oak', 1), await add('Snow', 2)]
+  await dispatch({ type: 'save', target: { id: 'default', revision: 1 }, rows })
+  return rows
+}
+
+export async function mount(props: Partial<AppProps> = {}) {
+  await act(async () => root?.unmount())
+  document.body.innerHTML = '<div id="root"></div>'
+  root = createRoot(document.getElementById('root')!)
+  await act(async () =>
+    root!.render(
+      <App
+        dispatch={dispatch}
+        library={library}
+        preview={previewOf(app.dir)}
+        deployment={deployment}
+        launcher={launcher}
+        onCloseGuard={(guard) => {
+          app.guard = guard
+          return () => {
+            app.guard = undefined
+          }
+        }}
+        {...props}
+      />,
+    ),
+  )
+  await wait()
+}
+beforeEach(() => {
+  localStorage.clear()
+  localStorage.setItem('atrium.started', 'true')
+  // Windows may give a shortened path here, such as C:\Users\RUNNER~1. Atrium shows the full one.
+  app.dir = realpathSync.native(mkdtempSync(join(tmpdir(), 'atrium-ui-')))
+  mkdirSync(join(app.dir, 'test-data'))
+})
+afterEach(async () => {
+  await act(async () => root?.unmount())
+  root = undefined
+  rmSync(app.dir, { recursive: true, force: true })
+})
+
+/** Lets promises, frames and the like finish. */
+export const wait = (ms = 30) =>
+  act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, ms))
+  })
+/** Changes save themselves a moment after the last one. */
+export const saved = () => wait(400)
+export const text = (css: string) => document.querySelector(css)?.textContent ?? ''
+export function query<T extends HTMLElement = HTMLElement>(css: string): T {
+  const found = document.querySelector<T>(css)
+  if (!found) throw Error('Missing ' + css + ' in ' + document.body.textContent)
+  return found
+}
+export const labelled = <T extends HTMLElement = HTMLElement>(label: string) =>
+  query<T>(`[aria-label="${label}"]`)
+/** Whatever can be pressed under this name. The last one is in front, as in a dialog. */
+export const button = (label: string) =>
+  [...document.querySelectorAll<HTMLButtonElement>('button')]
+    .reverse()
+    .find((b) => (b.getAttribute('aria-label') ?? b.textContent?.trim()) === label)
+export async function press(label: string) {
+  const found = button(label)
+  if (!found || found.disabled) throw Error('Missing or disabled button ' + label)
+  await act(async () => found.click())
+  await wait()
+}
+/** Opens a page from the sidebar. */
+export const link = (page: Page) => query(`nav a[href="#${page}"]`)
+export async function visit(page: Page) {
+  await act(async () => link(page).click())
+  await wait()
+}
+export async function type(el: HTMLElement, value: string) {
+  const isSelect = el instanceof HTMLSelectElement
+  const { set } = Object.getOwnPropertyDescriptor(
+    (isSelect ? HTMLSelectElement : HTMLInputElement).prototype,
+    'value',
+  )!
+  await act(async () => {
+    set!.call(el, value)
+    el.dispatchEvent(new Event(isSelect ? 'change' : 'input', { bubbles: true }))
+  })
+}
+/** The field with this label. */
+export const field = (label: string) => {
+  const own = [...document.querySelectorAll('label')].find((l) => l.textContent!.trim() === label)
+  return document.getElementById(own!.htmlFor) as HTMLInputElement
+}
+export async function key(el: Element, key: string, more: KeyboardEventInit = {}) {
+  await act(async () => {
+    el.dispatchEvent(
+      new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, ...more }),
+    )
+  })
+  await wait()
+}
+export async function rightClick(el: Element) {
+  await act(async () => {
+    el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
+  })
+}
+/** The text of a column, from top to bottom. */
+export const column = (css: string) =>
+  [...document.querySelectorAll('main .at-mod ' + css)].map((el) => el.textContent)

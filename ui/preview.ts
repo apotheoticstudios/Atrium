@@ -1,4 +1,4 @@
-import type { Variant, Row, Policy, Target } from './types'
+import type { Row, Policy, Target } from './types'
 
 export type Provider = {
   variantId: string
@@ -56,19 +56,6 @@ export type FilePage = {
   /** The selected file, even if it does not match. Without one, the first match. */
   selected: { index: number | null; file: PreviewFile } | null
 }
-/** The other mod is overwritten by the selected one, overwrites it, or both. */
-export type Relation = 'overwritten' | 'overwrites' | 'both'
-
-export type ExplorerProps = {
-  summary: Summary
-  api: Pick<PreviewApi, 'files'>
-  manualOrder?: Row[]
-  variants: Variant[]
-  onOverride: (key: string, variantId: string | null) => void
-  onError: (error: unknown) => void
-  comparing: boolean
-}
-
 export type Draft = { rows: Row[]; policy: Policy }
 export type Report = {
   order: Row[]
@@ -77,9 +64,27 @@ export type Report = {
   folder: string | null
   revision: number
 }
+export type PluginLine = Pick<Plugin, 'name' | 'enabled'>
+export type Plugin = {
+  name: string
+  enabled: boolean
+  /** The number that Skyrim loads it under, such as 05 or FE:01A. */
+  index: string | null
+  master: boolean
+  light: boolean
+  /** Skyrim always loads it, in a place of its own. */
+  fixed: boolean
+  masters: string[]
+  /** Those of the masters that Skyrim would not find. */
+  missing: string[]
+  /** The mod that it comes from, unless it is only in the game folder. */
+  variantId: string | null
+  /** Why Skyrim cannot load it. */
+  problem: string | null
+}
 export type PreviewApi = {
   inspect: (request: { target: Target; draft: Draft | null }) => Promise<Report>
-  compare: (target: Target) => Promise<Report | null>
   files: (id: Summary['id'], query: FileQuery) => Promise<FilePage>
-  related: (id: Summary['id'], variantId: string) => Promise<Record<string, Relation>>
+  /** The load order of a saved profile. Saves `order` first if there is one. */
+  plugins: (id: Summary['id'], target: Target, order: PluginLine[] | null) => Promise<Plugin[]>
 }

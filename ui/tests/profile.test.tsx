@@ -1,0 +1,281 @@
+import { act } from 'react'
+import { expect, test, vi } from 'vitest'
+import type { Plugin, PluginLine } from '../preview'
+import {
+  add,
+  app,
+  button,
+  column,
+  dispatch,
+  field,
+  key,
+  labelled,
+  link,
+  load,
+  mount,
+  press,
+  profile,
+  query,
+  rightClick,
+  saved,
+  text,
+  twoMods,
+  type,
+  visit,
+  wait,
+} from './app'
+import { previewOf } from './bridge'
+
+const mods = () => column('> .name')
+const order = async (id?: string) => {
+  const { variants } = await load()
+  return (await profile(id)).rows.map(
+    (r) => variants.find((v) => v.id === r.variantId)!.name + (r.enabled ? '' : ' off'),
+  )
+}
+/** False if the page asks before a reload, which would lose what is not saved. */
+const mayReload = () => window.dispatchEvent(new Event('beforeunload', { cancelable: true }))
+
+test('changes save themselves, survive a restart and can be undone', async () => {
+  const rows = [...(await twoMods()), await add('Fir', 3)]
+  await dispatch({ type: 'save', target: { id: 'default', revision: 2 }, rows })
+  await mount()
+  expect(mods()).toEqual(['Oak', 'Snow', 'Fir'])
+  await press('Oak')
+  await key(labelled('Move Oak'), 'ArrowDown', { altKey: true })
+  expect(mods()).toEqual(['Snow', 'Oak', 'Fir'])
+  expect(text('main [role=status]')).toBe('Oak moved to position 2 of 3')
+  await key(labelled('Move Oak'), 'End', { altKey: true })
+  // Nothing is lost if the window closes right away.
+  expect(mayReload()).toBe(false)
+  const close = vi.fn()
+  await act(async () => expect(app.guard!(close)).toBe(true))
+  await wait()
+  expect(close).toHaveBeenCalledOnce()
+  expect(await order()).toEqual(['Snow', 'Fir', 'Oak off'])
+  expect(app.guard!(close)).toBe(false)
+  expect(mayReload()).toBe(true)
+
+  await key(document.body, 'z', { ctrlKey: true })
+  await key(document.body, 'z', { ctrlKey: true })
+  await saved()
+  expect(await order()).toEqual(['Oak off', 'Snow', 'Fir'])
+  await rightClick(labelled('Snow'))
+  await press('Remove from profile')
+  await saved()
+  await mount()
+  expect(mods()).toEqual(['Oak', 'Fir'])
+  expect(labelled('Oak').getAttribute('aria-checked')).toBe('false')
+})
+
+test('a search or another order hides the handles and changes nothing', async () => {
+  await twoMods()
+  await mount()
+  await press('Name')
+  await press('Name')
+  expect(mods()).toEqual(['Snow', 'Oak'])
+  await key(labelled('Move Oak'), 'Home', { altKey: true })
+  expect(query('.at-modlist').className).toContain('resorted')
+  await type(labelled('Search mods'), 'sno')
+  expect(mods()).toEqual(['Snow'])
+  await type(labelled('Search mods'), 'zzz')
+  expect(text('.at-none')).toBe('No mods match.')
+  await saved()
+  expect(await order()).toEqual(['Oak', 'Snow'])
+})
+
+test('a profile that changed elsewhere is not overwritten', async () => {
+  await twoMods()
+  await mount()
+  await dispatch({ type: 'rename', target: { id: 'default', revision: 2 }, name: 'Renamed' })
+  await press('Oak')
+  await saved()
+  expect(text('.at-note')).toContain('Not saved')
+  expect(await order()).toEqual(['Oak', 'Snow'])
+  await press('Reload')
+  expect(text('.at-who')).toContain('Renamed')
+  await press('Oak')
+  await saved()
+  expect(await order()).toEqual(['Oak off', 'Snow'])
+})
+
+test('a change that is still on its way never lands in the profile that opens next', async () => {
+  await twoMods()
+  const { selectedId: other } = await dispatch({ type: 'create', name: 'Other' })
+  await dispatch({ type: 'select', id: 'default' })
+  let release: (() => void) | undefined
+  await mount({
+    dispatch: async (action) => {
+      if (action.type === 'select' && action.id === other && !release)
+        await new Promise<void>((resolve) => (release = resolve))
+      return dispatch(action)
+    },
+  })
+  await visit('profiles')
+  await press('Switch to Other')
+  // Atrium still shows the old profile here.
+  await visit('mods')
+  await act(async () => {
+    labelled('Oak').click()
+    release!()
+  })
+  await saved()
+  expect(await order()).toEqual(['Oak off', 'Snow'])
+  expect(await order(other!)).toEqual([])
+  expect(text('.at-who')).toContain('Other')
+  expect((await load()).selectedId).toBe(other)
+})
+
+test('details tell what a mod has and does', async () => {
+  await twoMods()
+  await mount()
+  await rightClick(labelled('Oak'))
+  await press('Details')
+  const dialog = () => text('dialog')
+  expect(dialog()).toContain('Pines v1.0.zip')
+  expect(dialog()).toContain('Default')
+  await press('Files1')
+  expect(dialog()).toContain('1 file')
+  await press('Conflicts1')
+  expect(dialog()).toContain('UnresolvedSnow1 file')
+  await press('Show in Conflicts')
+  expect(document.querySelector('dialog')).toBeNull()
+  expect(labelled<HTMLInputElement>('Search mods').value).toBe('Oak')
+})
+
+test('a pair has no winner until someone picks one, and Undo takes it back', async () => {
+  await twoMods()
+  await mount()
+  await visit('conflicts')
+  expect(column('.set')).toEqual(['Unresolved'])
+  await press('Oak')
+  await saved()
+  const { variants } = await load()
+  const [oak, snow] = ['Oak', 'Snow'].map((name) => variants.find((v) => v.name === name)!)
+  expect((await profile()).policy.rules).toEqual([{ before: snow.modId, after: oak.modId }])
+  expect(column('.set')).toEqual(['Resolved'])
+  // The sidebar is not red any more.
+  expect(link('conflicts').className).not.toContain('alert')
+
+  // One file can go to the other mod.
+  await press('1')
+  await press('Oak')
+  await press('Snow1 B')
+  await saved()
+  expect((await profile()).policy.overrides).toEqual({ 'pine.txt': snow.id })
+  await press('Undo')
+  await saved()
+  expect((await profile()).policy.overrides).toEqual({})
+  await press('Mods')
+  await press('Undo')
+  await saved()
+  expect((await profile()).policy.rules).toEqual([])
+
+  await press('Use mod order')
+  await saved()
+  expect((await profile()).policy.rules).toEqual([{ before: oak.modId, after: snow.modId }])
+  await press('Start over…')
+  await press('Clear all winners')
+  await saved()
+  expect((await profile()).policy.rules).toEqual([])
+})
+
+test('a mod that leaves takes its winners along', async () => {
+  await twoMods()
+  await mount()
+  await visit('conflicts')
+  await press('Oak')
+  await visit('mods')
+  await rightClick(labelled('Oak'))
+  await press('Remove from profile')
+  await saved()
+  expect((await profile()).policy.rules).toEqual([])
+  await visit('conflicts')
+  expect(text('main')).toContain('No conflicts')
+})
+
+test('plugins show what is missing, and turning one off takes along what needs it', async () => {
+  const [{ variantId }] = await twoMods()
+  const plugin = (name: string, more: Partial<Plugin> = {}): Plugin => ({
+    ...{ name, enabled: true, index: null, master: false, light: false, fixed: false },
+    ...{ masters: [], missing: [], variantId, problem: null },
+    ...more,
+  })
+  let list = [
+    plugin('Skyrim.esm', { fixed: true, variantId: null }),
+    plugin('Base.esp', { masters: ['Skyrim.esm'] }),
+    plugin('Patch.esp', { masters: ['Base.esp'] }),
+    plugin('Lost.esp', { missing: ['Gone.esm'] }),
+  ]
+  const sent: (PluginLine[] | null)[] = []
+  await mount({
+    preview: {
+      ...previewOf(app.dir),
+      plugins: async (_, __, order) => {
+        sent.push(order)
+        const on = new Map(order?.map((line) => [line.name, line.enabled]))
+        list = list.map((p) => ({ ...p, enabled: on.get(p.name) ?? p.enabled }))
+        return list
+      },
+    },
+  })
+  await visit('plugins')
+  const states = () => column('.at-state')
+  expect(labelled<HTMLButtonElement>('Skyrim.esm').disabled).toBe(true)
+  expect(labelled('Active full plugins').getAttribute('aria-valuenow')).toBe('4')
+  await press('Errors, 1')
+  expect(column('> .name')).toEqual(['Lost.esp'])
+  expect(query('.at-mod .cross').title).toContain('Needs Gone.esm.')
+  await press('All4')
+  await press('Base.esp')
+  expect(states()).toEqual(['Active', 'Disabled', 'Disabled', 'Active'])
+  expect(sent.at(-1)).toEqual([
+    { name: 'Base.esp', enabled: false },
+    { name: 'Patch.esp', enabled: false },
+    { name: 'Lost.esp', enabled: true },
+  ])
+  await press('Patch.esp')
+  expect(states()).toEqual(['Active', 'Active', 'Active', 'Active'])
+  await press('Undo')
+  await press('Undo')
+  expect(states()).toEqual(['Active', 'Active', 'Active', 'Active'])
+  // Sorting with LOOT is not there yet, and the button says so.
+  expect(button('Sort')!.disabled).toBe(true)
+  expect(button('Sort')!.title).toContain('LOOT')
+})
+
+test('profiles can be made, copied, renamed and deleted', async () => {
+  await twoMods()
+  await mount()
+  await visit('profiles')
+  await rightClick(query('.at-card'))
+  expect(button('Delete…')!.disabled).toBe(true)
+  await key(query('[role=menu]'), 'Escape')
+
+  await press('New profile')
+  await type(field('Name'), 'default')
+  expect(text('dialog [role=alert]')).toBe('Another profile has this name.')
+  expect(button('Create')!.disabled).toBe(true)
+  await type(field('Name'), 'Alpine')
+  await type(field('Copy mods from'), 'default')
+  await press('Create')
+  expect(text('.at-who')).toContain('Alpine')
+  expect(await order('Alpine')).toEqual(['Oak', 'Snow'])
+
+  // A change to the copy leaves the first one alone.
+  await visit('mods')
+  await press('Oak')
+  await visit('profiles')
+  await press('Edit Alpine')
+  await type(field('Name'), 'Summit')
+  await press('Save')
+  expect(await order('Summit')).toEqual(['Oak off', 'Snow'])
+  expect(await order()).toEqual(['Oak', 'Snow'])
+
+  await press('Switch to Default')
+  expect(text('.at-who')).toContain('Default')
+  await press('Edit Summit')
+  await press('Delete…')
+  await press('Delete')
+  expect((await load()).profiles.map((p) => p.name)).toEqual(['Default'])
+})

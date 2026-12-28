@@ -16,9 +16,3 @@ export function sameRows(a: Row[], b: Row[]): boolean {
     )
   )
 }
-
-export function pin(rows: Row[], previousId: string, nextId: string): Row[] {
-  const has = (id: string) => rows.some((row) => row.variantId === id)
-  if (!has(previousId) || has(nextId)) return rows
-  return rows.map((row) => (row.variantId === previousId ? { ...row, variantId: nextId } : row))
-}

@@ -91,7 +91,7 @@ The profile editor keeps manual order, priority rules and individual file choice
 
 [Vortex sorting](https://github.com/Nexus-Mods/Vortex/blob/50655f6e3d8233a090ede6ba645646baf055f96d/src/renderer/src/extensions/mod_management/util/sort.ts#L79-L124), GPL v3, translates before and after rules into graph edges, sorts them and reports cycles. Atrium implements a stable topological sort that uses manual row order for ties. Disabled rows keep their positions. A cycle returns a closed path for the UI and blocks saving. Rules attach to mod families. A file choice pins a specific version and overrides priority.
 
-The preview resolves enabled manifests relative to Data and groups equivalent paths. Only the native picker supplies a comparison folder. The backend hashes winning files and existing target files on a worker thread, each only once while it stays unchanged, and reports blockers. The comparison is a read-only snapshot. Phase 4 must recheck the target identity, profile revision, source objects and destination paths before any write. `ui/features/Deployment.tsx` covers deploy, switch, purge, outside edits and recovery for a disposable folder.
+The preview resolves enabled manifests relative to Data and groups equivalent paths. Only the native picker supplies a comparison folder. The backend hashes winning files and existing target files on a worker thread, each only once while it stays unchanged, and reports blockers. The comparison is a read-only snapshot. Phase 4 must recheck the target identity, profile revision, source objects and destination paths before any write. `ui/features/deploy.ts` covers deploy, switch, purge, outside edits and recovery for a disposable folder.
 
 ### Division of work and checks
 
@@ -117,9 +117,15 @@ Claude 1 supplied the file journal, disk operations and crash tests. Claude 2 su
 
 Only disposable folders are supported. Use a local filesystem that supports exclusive renames, which means NTFS on Windows. Keep the folder and its parents stable while deploying. File identity checks do not protect against another program continuously swapping directories. Backups preserve file contents, consume disk space and remain available after purge. Crash tests simulate process interruption, not hardware failure.
 
-## Mod Organizer page
+## Front end
 
-The page arranges existing parts in the layout of MO2: ModTable, ConflictExplorer, LibraryPanel and the shared profile draft. It adds no dependency. The Run box above the tabs sends the same `launcher` command as the Launcher page. The Plugins tab only lists files. See [Load order](#load-order) for what its page can use later.
+`ui/App.tsx` holds the open profile, saves its changes and works out files and load order again after every save. Each page is one file in `ui/features`, and `ui/design.css` has all styles. `ui/icons.tsx` has the icons, so `lucide-react` is no longer used. The front end added no dependency. Its fonts, Radio Canada and Red Hat Mono, are in `public/fonts` with their licences (SIL Open Font License 1.1), so the app never loads them from the internet.
+
+- Changes save themselves after 250 ms, and before anything that needs the saved profile. They keep the ID of their profile, so a change that is still on its way never lands in the one that opens next.
+- `ui/features/pairs.ts` turns the files that differ into pairs of mods. A pair has a winner once a rule between the two says so. The winning file until then is still that of the lower mod.
+- `ui/features/deploy.ts` plans and applies in one press. What gets in the way becomes a notice with at most two buttons.
+- `ui/kept.ts` keeps what belongs to this PC in `localStorage`: the theme, column widths, pinned tools, last runs, pictures of profiles and the rows of the last deploy, which the **Changes** column compares with.
+- A control whose command does not exist yet is disabled and says why. No page shows sample data.
 
 ### Reference notes
 
@@ -129,21 +135,21 @@ The page arranges existing parts in the layout of MO2: ModTable, ConflictExplore
 
 ### File lists in pages
 
-This page and **Conflicts** never receive the complete file list. The desktop keeps the last result, and `crates/storage/src/preview/pages.rs` answers from it. A check returns a summary: how many files each filter matches, the conflicts that each mod wins and loses, the plugins and archives at the top of Data, and every blocker. `preview_files` then returns up to 200 files around the visible rows or the selected file, after filtering and searching. `related_mods` says which mods the selected one overwrites and which overwrite it. Both only read the kept result. They need neither the library nor the queue, so browsing goes on while a folder is compared.
+The pages never receive the complete file list. The desktop keeps the last result, and `crates/storage/src/preview/pages.rs` answers from it. A check returns a summary: how many files each filter matches, the conflicts that each mod wins and loses, the plugins and archives at the top of Data, and every blocker. `preview_files` then returns up to 200 files around the visible rows or the selected file, after filtering and searching. `related_mods` says which mods the selected one overwrites and which overwrite it. Both only read the kept result. They need neither the library nor the queue, so browsing goes on while a folder is compared.
 
 Every result has a number. A question about an older one fails with `STALE_PREVIEW`, and the page ignores that while a newer check runs. Rows on screen stay until the next ones arrive. A winner cannot be chosen from rows that belong to an older result, because they could name a disabled version.
 
 ### Limits
 
-Each change to the draft works out all files again. One check runs at a time and replaced drafts are skipped. In a release build on macOS a check of 2,000 mods with 200 files each takes 0.6 s and returns 0.7 MB, where the complete list was 188 MB. The desktop keeps up to 0.35 GB for a list of that size, and twice that during the next check. The mod table still renders every row, which adds about 0.35 s per change for 2,000 mods.
+Each change to the draft works out all files again. One check runs at a time and replaced drafts are skipped. In a release build on macOS a check of 2,000 mods with 200 files each takes 0.6 s and returns 0.7 MB, where the complete list was 188 MB. The desktop keeps up to 0.35 GB for a list of that size, and twice that during the next check. The lists still render every row, but the browser skips those out of view.
 
-The desktop rejects a library call while another one runs. `ui/queue.ts` sends calls in order, apart from those that open a dialog, cancel something or read the kept result. **Compare folder** opens a dialog, so queuing it could hold up Save. The checks on this page wait until a comparison has finished reading files.
+The desktop rejects a library call while another one runs. `ui/queue.ts` sends calls in order, apart from those that open a dialog, cancel something or read the kept result. **Compare folder** opens a dialog, so queuing it could hold up Save. The checks wait until a comparison has finished reading files. **Compare folder** itself has no button in the new design.
 
-Saves, LOOT, separators and conflicts inside BSA archives are left out until the backend supports them.
+LOOT, separators and conflicts inside BSA archives are left out until the backend supports them.
 
 ## Load order
 
-`crates/storage/src/plugins.rs` works out which plugins Skyrim would load for a profile, in which order, and what they need. Its page waits for the new design system. The desktop command `plugins` is ready for it. The command takes the number of the last check, the saved profile and, to save, the complete new order. It returns every plugin with its place, masters, missing masters and problem.
+`crates/storage/src/plugins.rs` works out which plugins Skyrim would load for a profile, in which order, and what they need. The Plugins page asks the desktop command `plugins`. It takes the number of the last check, the saved profile and, to save, the complete new order. It returns every plugin with its place, masters, missing masters and problem.
 
 `profiles/<id>/plugins/plugins.txt` is the only place that keeps an order. An imported list counts right away, a clone starts with a copy, and the database needs no new table. Atrium writes the file only when an order is saved, through a temporary file that then replaces it. Checks leave the file alone, because an import refuses to replace a list with other contents. The file can therefore be older than the order that Atrium works with, and an export contains the last saved order.
 
@@ -177,7 +183,7 @@ Every call reads the first record of all plugins again. In a release build on ma
 
 Many Skyrim mods bring a FOMOD installer along. Its file `fomod/ModuleConfig.xml` lists pages of options and says which files each option copies to where. `crates/storage/src/fomod.rs` reads that one file and follows the rules itself. It never runs anything from a mod. Older installers can be a script (`fomod/script.cs`). Atrium refuses those with `SCRIPTED_INSTALLER`, and such a ZIP can only be imported as it is.
 
-The wizard waits for the new design system. These desktop commands are ready for it.
+The import window shows the pages with these desktop commands.
 
 | Command           | Takes                                 | Returns                                                                                                |
 | ----------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------ |
@@ -240,7 +246,7 @@ The installer file can have 8 MiB and 64 levels, in UTF-8, UTF-16 or Windows-125
 
 ## Log
 
-`crates/storage/src/log.rs` keeps what Atrium did, and `src-tauri/src/logs.rs` writes it down as the commands finish: the start, imports, changes to profiles, deployments, purges, recoveries, started programs and every failure that a command returns. The Logs page waits for the new design system. The desktop command `logs` is ready for it.
+`crates/storage/src/log.rs` keeps what Atrium did, and `src-tauri/src/logs.rs` writes it down as the commands finish: the start, imports, changes to profiles, deployments, purges, recoveries, started programs and every failure that a command returns. The Logs page asks the desktop command `logs`, every two seconds while it is open.
 
 `logs` takes `level`, `source`, `text` and `before`, all optional. It returns up to 200 entries, newest first, and `next`. Send that as `before` with the same filters to get the page after it. It is null on the last one. `text` looks in the message and in the name of the profile, regardless of case.
 

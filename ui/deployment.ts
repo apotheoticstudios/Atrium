@@ -53,12 +53,3 @@ export type DeploymentApi = {
   /** Stops the task that is running, if it still can. That task then fails with CANCELLED. */
   cancel: () => Promise<void>
 }
-export type DeploymentProps = {
-  api: DeploymentApi
-  state: DeploymentState
-  selected: ProfileRef | null
-  dirty: boolean
-  onState: (state: DeploymentState) => void
-  onBusy: (busy: boolean) => void
-  reload?: () => void
-}
