@@ -818,7 +818,6 @@ ol {
 }
 .at-card[data-open] > .at-photo {
   flex: 0 0 clamp(366px, 46%, 520px);
-  align-self: start;
 }
 .at-card[data-open] > .at-photo > span {
   font-size: 128px;
@@ -5249,4 +5248,203 @@ body {
 }
 .at-prof .warning {
   color: var(--warning);
+}
+
+/* The saves of a profile, and its INI settings. */
+.at-card .more dd > button {
+  max-width: 100%;
+  padding: 0;
+  overflow: hidden;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-decoration: underline;
+  text-decoration-color: var(--line-strong);
+  text-overflow: ellipsis;
+  text-underline-offset: 4px;
+  cursor: pointer;
+}
+.at-card .more dd > button:hover {
+  text-decoration-color: currentcolor;
+}
+.at-dialog.at-saves,
+.at-dialog.at-ini {
+  width: 780px;
+}
+.at-saves .pickrow {
+  grid-template-columns: 20px minmax(0, 1fr);
+}
+.at-saves .pickrow > :last-child {
+  text-align: left;
+}
+.at-saves > p,
+.at-ini > p {
+  margin: 2px 0 0;
+}
+.at-ini > p {
+  margin-top: var(--space-2);
+}
+.at-saves .warning,
+.at-ini .warning {
+  color: var(--warning);
+}
+.at-saves .bar,
+.at-ini .bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 28px;
+  margin: var(--space-2) 0;
+}
+.at-saves .bar > :first-child {
+  flex: 1;
+}
+.at-saves .at-mods {
+  max-height: min(400px, 100vh - 290px);
+  padding: 0 6px 6px;
+  overflow: hidden auto;
+  background: var(--well);
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+/* What the marked save needs takes its room from the list. */
+.at-saves:has(.needs) .at-mods {
+  max-height: min(270px, 100vh - 420px);
+}
+.at-saves .at-mod-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--well);
+}
+.at-saves .at-mod-head input {
+  background: var(--sheet);
+}
+.at-saves :is(.at-mod, .at-mod-head) {
+  grid-template-columns: minmax(180px, 1fr) minmax(0, 170px) 66px 104px 92px;
+}
+.at-saves .at-mod {
+  cursor: default;
+  user-select: none;
+}
+.at-saves .at-mod > * {
+  overflow: hidden;
+  text-align: left;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.at-saves .at-mod-head > * {
+  text-align: left;
+}
+.at-saves .at-mod[aria-selected='true'] {
+  background: color-mix(in srgb, var(--ink) 11%, var(--sheet));
+}
+.at-saves .at-mod:focus-visible {
+  outline-offset: -2px;
+}
+.at-saves .none,
+.at-ini .none {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: var(--space-3);
+  min-height: 160px;
+  color: var(--ink-muted);
+  text-align: center;
+}
+.at-saves .needs {
+  margin-top: var(--space-3);
+}
+.at-saves .needs > div {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+}
+.at-saves .needs b {
+  flex: 1;
+}
+.at-saves .needs .at-use {
+  width: auto;
+  padding: 0 10px;
+}
+.at-saves .needs ul {
+  max-height: 97px;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+.at-saves .needs li {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.at-saves .needs li > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.at-ini .bar > .at-find {
+  position: relative;
+  flex: 1;
+  margin-left: var(--space-2);
+}
+.at-ini .bar input,
+.at-ini form.add input,
+.at-ini li input {
+  background: var(--well);
+}
+.at-ini #at-ini {
+  height: min(420px, 100vh - 230px);
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.at-ini:has(.add) #at-ini {
+  height: min(380px, 100vh - 270px);
+}
+.at-ini #at-ini section {
+  content-visibility: auto;
+  contain-intrinsic-height: auto 200px;
+}
+.at-ini h3 {
+  margin: var(--space-3) 0 2px;
+  color: var(--ink-muted);
+}
+.at-ini li {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) 64px;
+  padding: 2px 0;
+}
+.at-ini li > label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.at-ini li[data-changed] > label {
+  font-weight: 700;
+}
+.at-ini li > .at-tool {
+  justify-self: end;
+}
+.at-ini li:not(:hover, :focus-within, [data-changed]) > .at-tool {
+  opacity: 0;
+}
+.at-ini :is(li, .add) input {
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  color: var(--ink);
+}
+.at-ini .add {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr auto;
+  gap: var(--space-2);
+  align-items: center;
+  margin-bottom: var(--space-2);
+}
+.at-ini .add .at-use {
+  width: auto;
+  height: 28px;
+  padding: 0 12px;
 }

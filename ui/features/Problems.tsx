@@ -14,7 +14,8 @@ import { useKept } from '../kept'
 import type { Tool as Program } from '../launcher'
 import type { Level, Need, Problem, Sources } from '../problems'
 import type { Desk } from '../requests'
-import type { Row, Target, Variant } from '../types'
+import type { Target, Variant } from '../types'
+import { turnedOn } from './changes'
 import { CheckEvery, CheckGame } from './CheckFiles'
 import { Menu, type Item as MenuItem, type MenuAt } from './Dialog'
 import { Empty } from './Empty'
@@ -207,16 +208,7 @@ export function Problems({
   function turnOn(modId: string, own: Variant[]) {
     const { profile, variants, change } = latest.current
     const fits = own.filter((v) => v.modId === modId).map((v) => v.id)
-    const has = (row: Row) => variants.get(row.variantId)?.modId === modId
-    const on = (row: Row) => ({
-      variantId: fits.includes(row.variantId) ? row.variantId : fits[0],
-      enabled: true,
-    })
-    change({
-      rows: profile.rows.some(has)
-        ? profile.rows.map((row) => (has(row) ? on(row) : row))
-        : [...profile.rows, { variantId: fits[0], enabled: true }],
-    })
+    change({ rows: turnedOn(profile.rows, fits, variants) })
   }
   async function enable({ modId, nexusMod }: Need, id: string, anchor: HTMLElement) {
     try {

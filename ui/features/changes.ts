@@ -26,6 +26,20 @@ export function moved(before: string[], after: string[]): Set<string> {
   return gone
 }
 
+/** The rows with one of `fits` on, which are versions of one mod. The one that is there stays if it fits. */
+export function turnedOn(rows: Row[], fits: string[], variants: Map<string, Variant>): Row[] {
+  const modId = variants.get(fits[0])?.modId
+  const own = fits.filter((id) => variants.get(id)?.modId === modId)
+  const has = (row: Row) => variants.get(row.variantId)?.modId === modId
+  const on = (row: Row) => ({
+    variantId: own.includes(row.variantId) ? row.variantId : own[0],
+    enabled: true,
+  })
+  return rows.some(has)
+    ? rows.map((row) => (has(row) ? on(row) : row))
+    : [...rows, { variantId: own[0], enabled: true }]
+}
+
 /** What is different since the last deploy, by mod. */
 export function changesOf(rows: Row[], variants: Map<string, Variant>, deployed: Deployed) {
   const before = new Map(deployed.rows.map((row) => [row.modId, row]))

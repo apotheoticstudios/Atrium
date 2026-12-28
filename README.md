@@ -62,6 +62,8 @@ Choose **Edit** on a profile, then **Import** on a row and a folder containing t
 
 Atrium skips identical files. A name clash with different contents stops the import. **Show** opens the folder with your copies. If a row has a problem, open its folder, remove or rename the file it describes and try again. **Export** creates a new folder inside the destination. Copying a profile copies its `plugins.txt`, which holds the load order. The other private folders start empty. Deleting a profile leaves its files under `skyrim-se.library/profiles/<id>`. These are offline copies. Skyrim still uses its own saves and settings.
 
+On the active profile, **Saves** lists its saved games with the plugins that each one misses now, and **Turn on** enables the mods that have them. You can copy saves to another profile or remove them. **INI files** opens the settings of all three files to search, change and add them.
+
 If an import stops, choose the same folder to retry. Keep your source files. Atrium flushes each save, INI and plugin list to disk. It lets the operating system finish writing generated tool output in the background, so a power loss can affect recent copies.
 
 ## Deploy to a test folder

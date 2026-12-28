@@ -12,7 +12,9 @@ import type {
   TextChange,
   Verified,
 } from './history'
-import type { Progress, Workspace } from './types'
+import type { IniChange, IniFile, IniSetting, Needed, Save } from './saves'
+import type { Summary } from './preview'
+import type { Progress, Target, Workspace } from './types'
 
 /** A copy of the catalogue, which has no mods in it. */
 export type Backup = {
@@ -97,6 +99,17 @@ export type Answers = {
   answerSearch: Search
   /** Those that are not over. */
   searches: Search[]
+  /** All files that the profile has, with their settings. */
+  iniSettings: [IniFile, IniSetting[]][]
+  setIni: null
+  /** Whether Skyrim only gets the saves of this profile. */
+  ownSaves: boolean
+  setOwnSaves: null
+  neededBySave: Needed[]
+  /** They go to the folder `removed`. */
+  removeSaves: null
+  copySaves: null
+
   /** Deletes the copy and opens the profile again. */
   endSearch: Workspace
 
@@ -126,6 +139,8 @@ export type Desk = {
   runs: (cb: (finished: Event | null) => void) => Promise<() => void>
   /** Stops waiting for a program, which goes on by itself. */
   release: (id: number) => Promise<void>
+  /** The saves of a profile, newest first. `id` is its last check. */
+  saves: (id: Summary['id'], target: Target) => Promise<Save[]>
   /** For a library that does not open. */
   backups: () => Promise<Backup[]>
   /** Atrium restarts after this. */

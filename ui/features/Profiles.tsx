@@ -7,6 +7,8 @@ import type { Desk } from '../requests'
 import type { Action, Profile, Target, Workspace } from '../types'
 import { Confirm, Dialog, Menu, menuAt, type MenuAt } from './Dialog'
 import { ExportList } from './ExportList'
+import { IniSettings } from './IniSettings'
+import { Saves } from './Saves'
 import { failure } from './failure'
 import { bytes } from './format'
 import type { Shown } from './Mods'
@@ -23,7 +25,7 @@ const NAME = 64
 type Perform = (...actions: Action[]) => Promise<Workspace>
 type Act = (action: LaunchAction, profile?: Target) => Promise<LaunchState | null>
 type Asked =
-  | { kind: 'edit' | 'delete' | 'export'; profile: Profile }
+  | { kind: 'edit' | 'delete' | 'export' | 'ini' | 'saves'; profile: Profile }
   | { kind: 'new'; profile: Profile | undefined }
 
 export function Profiles({
@@ -40,6 +42,7 @@ export function Profiles({
   desk,
   save,
   tell,
+  ...shown
 }: Shown & {
   unresolved: number
   launch: LaunchState | undefined
@@ -79,15 +82,23 @@ export function Profiles({
     perform({ type: 'select', id }).catch((err) => setError(failure(err).message))
   }
   const others = data.profiles.filter((p) => p.id !== profile.id)
+  const targetOf = ({ id }: Profile) => (id === profile.id ? save() : latest(perform, id))
   const on = profile.rows.filter((row) => row.enabled).length
   const off = profile.rows.length - on
   const active = (plugins ?? []).filter((plugin) => plugin.enabled)
   const light = active.filter((plugin) => plugin.light).length
   const saves = launch?.data?.groups.find((g) => g.group === 'saves')
-  const facts: [string, string, boolean?][] = [
+  const ini = launch?.data?.groups.find((g) => g.group === 'ini')
+  const facts: [string, string, warn?: boolean, opens?: 'saves' | 'ini'][] = [
     ['Mods', `${on} active` + (off ? `, ${off} disabled` : '')],
     ['Plugins', plugins ? `${active.length - light} full, ${light} light` : ''],
-    ['Saves', saves?.files ? `${count(saves.files, 'file')}, ${bytes(saves.bytes)}` : 'None'],
+    [
+      'Saves',
+      saves?.files ? `${count(saves.files, 'file')}, ${bytes(saves.bytes)}` : 'None',
+      false,
+      'saves',
+    ],
+    ['INI files', ini?.files ? count(ini.files, 'file') : 'None', false, 'ini'],
     ['Conflicts', unresolved ? unresolved + ' unresolved' : 'None', unresolved > 0],
     [
       'Deployed',
@@ -136,7 +147,7 @@ export function Profiles({
                 </div>
                 {isOpen ? (
                   <dl className="more">
-                    {facts.map(([label, value, warn]) => [
+                    {facts.map(([label, value, warn, opens]) => [
                       <dt key={label} className="t-small">
                         {label}
                       </dt>,
@@ -145,7 +156,17 @@ export function Profiles({
                         className={'t-body' + (warn ? ' warning' : '')}
                         data-hint={value}
                       >
-                        {value}
+                        {opens && desk ? (
+                          <button
+                            className="t-body"
+                            aria-label={`${label}: ${value}`}
+                            onClick={() => setAsked({ kind: opens, profile: p })}
+                          >
+                            {value}
+                          </button>
+                        ) : (
+                          value
+                        )}
                       </dd>,
                     ])}
                   </dl>
@@ -227,6 +248,17 @@ export function Profiles({
               disabled: !desk,
               go: () => setAsked({ kind: 'export', profile: menu.profile }),
             },
+            {
+              label: 'Saves',
+              disabled: !desk || menu.profile.id !== profile.id,
+              title: menu.profile.id === profile.id ? undefined : 'Switch to this profile first',
+              go: () => setAsked({ kind: 'saves', profile: menu.profile }),
+            },
+            {
+              label: 'INI settings',
+              disabled: !desk,
+              go: () => setAsked({ kind: 'ini', profile: menu.profile }),
+            },
             null,
             {
               label: 'Delete',
@@ -262,11 +294,37 @@ export function Profiles({
         <ExportList
           desk={desk}
           profile={asked.profile}
-          save={() =>
-            asked.profile.id === profile.id ? save() : latest(perform, asked.profile.id)
+          save={() => targetOf(asked.profile)}
+          tell={tell}
+          close={() => setAsked(null)}
+        />
+      )}
+      {asked?.kind === 'ini' && desk && (
+        <IniSettings
+          desk={desk}
+          profile={asked.profile}
+          reaches={!!installed?.game}
+          save={() => targetOf(asked.profile)}
+          importFiles={async () =>
+            act(
+              { type: 'import', group: 'ini' },
+              asked.profile.id === profile.id ? undefined : await targetOf(asked.profile),
+            )
           }
           tell={tell}
           close={() => setAsked(null)}
+        />
+      )}
+      {asked?.kind === 'saves' && desk && (
+        <Saves
+          {...{ ...shown, data, profile, plugins, desk, save }}
+          reaches={!!installed?.game}
+          importSaves={() => act({ type: 'import', group: 'saves' })}
+          close={() => {
+            setAsked(null)
+            // The card has their number.
+            void act({ type: 'status' }).catch(() => undefined)
+          }}
         />
       )}
       {asked?.kind === 'delete' && (

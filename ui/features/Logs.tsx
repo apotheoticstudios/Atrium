@@ -205,10 +205,13 @@ function Found({ in: message, text }: { in: string; text: string }) {
 export function Logs({
   api,
   desk,
+  reaches,
   save,
 }: {
   api: LogsApi
   desk?: Desk
+  /** Whether a deploy goes to Skyrim itself. */
+  reaches?: boolean
   /** Saves the profile, which the report is about. */
   save: () => Promise<Target>
 }) {
@@ -233,6 +236,31 @@ export function Logs({
   // How far the view is from the last line, and which one that is.
   const place = useRef({ left: 0, last: 0 })
   const fail = useCallback((err: unknown) => setError(failure(err).message), [])
+  /** Whether the profile has this log on. It is missing if the profile has no Skyrim.ini. */
+  const [papyrus, setPapyrus] = useState<{ on?: boolean }>()
+  useEffect(() => {
+    if (view !== 'Papyrus' || !desk) return
+    let wanted = true
+    save()
+      .then((target) => desk.ask('iniSettings', { target }))
+      .then((files) => {
+        const own = files.find(([name]) => name === 'Skyrim.ini')?.[1]
+        const on = own?.some(
+          ({ section, key, value }) =>
+            (section + key).toLowerCase() === 'papyrusbenablelogging' && value?.trim() === '1',
+        )
+        if (wanted) setPapyrus({ on })
+      }, fail)
+    return () => {
+      wanted = false
+    }
+  }, [view, desk])
+  async function turnOn() {
+    const setting = { section: 'Papyrus', key: 'bEnableLogging', value: '1' }
+    const changes = [{ file: 'Skyrim.ini', ...setting }]
+    await desk!.ask('setIni', { target: await save(), changes })
+    setPapyrus({ on: true })
+  }
 
   // The desktop tells of every line. It stops after a failure, because every failure adds a line
   // itself.
@@ -495,10 +523,28 @@ export function Logs({
                 {error ||
                   (level || text
                     ? 'No lines match.'
-                    : isFile(view)
-                      ? files[view].none
-                      : 'Nothing happened here yet.')}
+                    : view === 'Papyrus' && papyrus?.on
+                      ? reaches
+                        ? 'It is on. Skyrim writes this log from its next start.'
+                        : 'It is on in this profile, but Atrium does not give its INI files to Skyrim yet.'
+                      : isFile(view)
+                        ? files[view].none
+                        : 'Nothing happened here yet.')}
               </span>
+              {view === 'Papyrus' && papyrus && !papyrus.on && !error && !level && !text && (
+                <button
+                  className="at-btn t-strong"
+                  disabled={papyrus.on === undefined}
+                  {...hint(
+                    papyrus.on === undefined
+                      ? 'This profile has no Skyrim.ini. Import it under Profiles first.'
+                      : undefined,
+                  )}
+                  onClick={() => void turnOn().catch(fail)}
+                >
+                  Turn on
+                </button>
+              )}
               {error ? (
                 <button className="at-btn t-strong" onClick={() => setError('')}>
                   Try again

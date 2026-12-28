@@ -193,6 +193,10 @@ The page does not offer the `mark` of a section, but it keeps what is there.
 
 `FindMod.tsx` has the window that starts a search and the panel above Problems that asks after each start. The library keeps the search, so the panel is there again after a restart, and from another profile it offers to go on in the copy. While Skyrim runs from that copy, `useRuns` hands the end of the run to the search instead of showing a note. "New since the last good run" compares the states of the profile through `compareProfiles`, which names mods, so the page finds the versions by name. `CheckFiles.tsx` has `verify` and `checkGameFiles`.
 
+### Saves and INI settings
+
+Both are windows of the active profile on Profiles. `Saves.tsx` asks the command `saves`, which needs the ID of the last check, so it reads again after each check. "Turn on" enables the first mod that `neededBySave` names for each plugin. A plugin that is off although its mod is on is left to Plugins. `IniSettings.tsx` collects the changes to all three files and sends them at once. `setIni` starts a missing file empty, and Skyrim then no longer uses the shared one. The page therefore only adds settings to a new `SkyrimCustom.ini`, and offers to import the others.
+
 ## Nexus Mods
 
 This is a test version for a personal API key. Signing in through the browser comes later. Nexus Mods first has to register Atrium for that.
@@ -350,16 +354,14 @@ Everything below is built and tested on a Mac. **Most of it has no page yet.** T
 
 `request` takes one tagged request and answers with its result. Each one is described where it is defined, in `crates/storage/src/requests.rs`. Slow ones send `request-progress` and stop with `cancel_request`.
 
-| Purpose            | Requests                                                                                       |
-| ------------------ | ---------------------------------------------------------------------------------------------- |
-| What happened      | `detailedLog`                                                                                  |
-| Keeping order      | `contents`, `ignoreUpdate`                                                                     |
-| Settings and saves | `iniSettings`, `setIni`, `ownSaves`, `setOwnSaves`, `neededBySave`, `removeSaves`, `copySaves` |
-| The library        | `backups`, `makeBackup`, `restoreBackup`, `lookAtManager`, `bringOver`                         |
+| Purpose       | Requests                                                               |
+| ------------- | ---------------------------------------------------------------------- |
+| What happened | `detailedLog`                                                          |
+| Keeping order | `contents`, `ignoreUpdate`                                             |
+| The library   | `backups`, `makeBackup`, `restoreBackup`, `lookAtManager`, `bringOver` |
 
 | Command           | What it does                                                       |
 | ----------------- | ------------------------------------------------------------------ |
-| `saves`           | The saves of a profile with missing plugins                        |
 | `inspect_package` | Everything about an archive that was picked, before it is imported |
 
 Events are `run`, `collected`, `nexus-downloads` and `nexus-work`, next to the ones that the pages use already.

@@ -160,6 +160,11 @@ const alone = new Set<keyof Answers>([
   'beginSearch',
   'answerSearch',
   'endSearch',
+  'iniSettings',
+  'setIni',
+  'neededBySave',
+  'removeSaves',
+  'copySaves',
 ])
 const desk: Desk | undefined = desktop
   ? {
@@ -175,6 +180,7 @@ const desk: Desk | undefined = desktop
           cb(e.payload.finished),
         ),
       release: (id) => desktop.core.invoke('release_run', { id }),
+      saves: (id, target) => invoke('saves', { id, target }),
       backups: () => desktop.core.invoke('rescue_backups'),
       restore: (name) => desktop.core.invoke('rescue', { name }),
       find: () => desktop.core.invoke('find_library'),

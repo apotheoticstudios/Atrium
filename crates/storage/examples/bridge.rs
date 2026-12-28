@@ -66,6 +66,9 @@ enum Request {
     Files {
         inspect: String,
     },
+    Saves {
+        saves: Target,
+    },
     Remove {
         remove: String,
     },
@@ -233,6 +236,14 @@ fn main() {
             DeploymentRequest::Forget => json!(store.forget_target()),
         },
         Request::Action(action) => json!(store.execute(action)),
+        Request::Saves { saves: target } => {
+            let request = Inspect {
+                target: target.clone(),
+                draft: None,
+            };
+            let report = store.inspect(request, None).unwrap();
+            json!(store.saves(&target, &report.analysis.unwrap()))
+        }
         Request::Run { run: fake, target } => run(&store, &dir, &places, fake, target.as_ref()),
         Request::Ask { request } => {
             let picked = request.pick().map(|_| dir.join("picked"));
