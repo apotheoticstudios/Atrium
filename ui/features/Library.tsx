@@ -63,7 +63,7 @@ const columns: Column<Family>[] = [
   { label: 'Version', grow: true, value: (mod) => mod.versions[0].version },
   {
     label: 'Size',
-    tip: 'Sort by size. All versions together, with their ZIP files',
+    tip: 'Sort by size. All versions together, with the files they came in',
     grow: true,
     value: (mod) => space(mod.versions),
   },

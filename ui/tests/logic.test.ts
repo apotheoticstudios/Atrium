@@ -13,6 +13,7 @@ import { list } from '../features/words'
 import type { Plugin, PreviewFile } from '../preview'
 import { queued } from '../queue'
 import { lineUp } from '../features/Versions'
+import { unfit } from '../features/nexus'
 import type { NexusSource, Policy, Profile, Variant } from '../types'
 
 const variant = (name: string, version = '1'): Variant =>
@@ -37,6 +38,8 @@ const archive = (filename: string, nexus: NexusSource | null = null) => ({
 test('names, versions and pages from the names of files', () => {
   expect(inferMetadata('Pines v2.1.0.ZIP')).toEqual({ name: 'Pines', version: '2.1.0' })
   expect(inferMetadata('Oak-1.2.zip')).toEqual({ name: 'Oak', version: '1.2' })
+  expect(inferMetadata('Oak-1.2.7z')).toEqual({ name: 'Oak', version: '1.2' })
+  expect(inferMetadata('Oak-1.2.exe')).toEqual({ name: 'Oak', version: '1.2' })
   expect(inferMetadata('Pack 2025.zip')).toEqual({ name: 'Pack 2025', version: undefined })
   expect(inferMetadata('Oak 1.2 (1).zip')).toEqual({ name: 'Oak', version: '1.2' })
   expect(inferMetadata('Pack (2).zip').name).toBe('Pack (2)')
@@ -287,6 +290,17 @@ test('filters become a question for Nexus Mods and chips', () => {
   const chips = active(filters, true)
   expect(chips.map(([label]) => label)).toContain('Not Swearing')
   expect(chips.find(([label]) => label === 'Not Swearing')![1]).toEqual({ tags: { Armour: true } })
+})
+
+test('only files that the library can read can be installed', () => {
+  const off = (filename: string) => unfit({ ...file, filename })
+  const file = {
+    ...{ fileId: 1, groupId: 1, category: 'MAIN', date: 1, name: 'Oak', version: '1' },
+    ...{ primary: 1, description: null, sizeInBytes: '1' },
+  }
+  for (const end of ['zip', '7z', 'RAR', 'exe']) expect(off('Oak-7-1.' + end)).toBeUndefined()
+  expect(off('Oak-7-1.pdf')).toBe('Atrium cannot import pdf files.')
+  expect(off('Oak')).toBe('Atrium does not know what kind of file this is.')
 })
 
 test('other versions of a mod go by the groups of Nexus Mods, not by the highest number', () => {

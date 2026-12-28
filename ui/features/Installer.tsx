@@ -154,7 +154,7 @@ export function Installer({
       const { code, message } = failure(err)
       setError(
         code === 'CHANGED_ZIP' || code === 'EXPIRED'
-          ? 'This ZIP changed after you opened it. Choose it again.'
+          ? 'This file changed after you opened it. Choose it again.'
           : message,
       )
     } finally {
@@ -260,7 +260,7 @@ export function Installer({
             </div>
           )}
           {!page && wizard.missing.length > 0 && (
-            <Said name="warning">The ZIP does not have {listed(wizard.missing, 8)}.</Said>
+            <Said name="warning">The mod does not have {listed(wizard.missing, 8)}.</Said>
           )}
         </div>
         {page && (

@@ -40,7 +40,7 @@ export function fitting({
 function parts(filename: string) {
   const stem = filename
     .trim()
-    .replace(/\.(zip|7z|rar)$/i, '')
+    .replace(/\.(zip|7z|rar|exe)$/i, '')
     .trim()
   // Browsers number a repeated download, as in "Oak 1.2 (1)".
   const download = stem.replace(/ ?\(\d+\)$/, '')
@@ -61,10 +61,10 @@ export function nexusFile(filename: string) {
   const { nexus, download } = parts(filename)
   return nexus && { id: Number(nexus[2]), file: download, version: nexus[3].replaceAll('-', '.') }
 }
-/** The mod on Nexus Mods that a ZIP is from. */
+/** The mod on Nexus Mods that an archive is from. */
 export const nexusId = (archive: Variant['archive']) =>
   archive?.nexus?.modId ?? (archive ? nexusFile(archive.filename)?.id : undefined)
-/** Whether a ZIP in the library is this file of its mod. */
+/** Whether an archive in the library is this file of its mod. */
 export function isFile(
   archive: Variant['archive'],
   file: { fileId: number; filename: string },

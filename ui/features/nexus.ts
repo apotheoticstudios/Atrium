@@ -35,10 +35,11 @@ export type NexusCache = ReturnType<typeof remember>
 /** Why Atrium cannot import a file. */
 export function unfit(file: NexusFile) {
   const own = file.filename.match(/\.(\w{1,5})$/)?.[1].toLowerCase()
-  if (own === 'zip') return undefined
+  // The same ones as `ARCHIVES` in the backend.
+  if (own && ['zip', '7z', 'rar', 'exe'].includes(own)) return undefined
   return own
-    ? `This is a ${own} file. Atrium can only import ZIP files.`
-    : 'Atrium does not know what kind of file this is, and can only import ZIP files.'
+    ? `Atrium cannot import ${own} files.`
+    : 'Atrium does not know what kind of file this is.'
 }
 
 /** The file that Install takes, if it is clear which. */

@@ -356,12 +356,12 @@ test('without Premium, Install leads to the page with the files', async () => {
   expect(text('dialog h2')).toBe('Import mod')
 })
 
-test('a file that is no ZIP says so before the download', async () => {
-  const filename = 'Pines-1-2-0-1600000000.7z'
+test('a file that cannot be imported says so before the download', async () => {
+  const filename = 'Pines-1-2-0-1600000000.pdf'
   const own = nexus({ details: async (id) => details(id, { files: [file(10, { filename })] }) })
   await browse(own)
   expect(button('Install')!.disabled).toBe(true)
-  expect(text('.now')).toBe('This is a 7z file. Atrium can only import ZIP files.')
+  expect(text('.now')).toBe('Atrium cannot import pdf files.')
 })
 
 test('an older version in the library is marked, and saved links are still there', async () => {

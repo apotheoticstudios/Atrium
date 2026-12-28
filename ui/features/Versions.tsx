@@ -251,7 +251,7 @@ export function Download({ nexus, id, offer }: { nexus: Nexus; id: number; offer
     <div className="now" role="status">
       <span className="t-small">
         Only Premium accounts can download inside Atrium. Download the file on the page that opened,
-        then import the ZIP.
+        then import it.
       </span>
       <div className="row">
         <button className="at-use t-small" onClick={offer}>
