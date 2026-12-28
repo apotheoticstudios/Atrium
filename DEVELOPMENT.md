@@ -163,11 +163,17 @@ The desktop rejects a library call while another one runs. `ui/queue.ts` sends c
 
 **Back up** gives the newest record of a profile a note, and records with a note are never tidied away. **Restore** lists the last 1,000 records and compares one with now before it brings it back, with mods, rules and load order.
 
+### Collections
+
+`useCollections` in `ui/features/collect.ts` belongs to the app and not to the page, so installing goes on while other pages are open. It installs one mod after the other, in the order of their phases. A download that arrives installs itself in the backend, which can keep the library busy, so both wait for each other. What a profile has of a collection is worked out in the page from the installed versions, by the family of the mod. The backend does not say which mods the person took out and which were installed after the last use, so both are under **Changed**.
+
+The request `collection` of the test bridge makes a collection from a `collection.json`. Its bundled mods need no download.
+
 Separators and conflicts inside BSA archives have no page yet. The [backend](#backend) supports them.
 
 ## Nexus Mods
 
-This is a test version for a personal API key. Signing in through the browser and collections come later. Nexus Mods first has to register Atrium for the sign-in.
+This is a test version for a personal API key. Signing in through the browser comes later. Nexus Mods first has to register Atrium for that.
 
 `src-tauri/src/nexus.rs` makes the requests for Browse and the account, and `crates/online` those for downloads, updates, endorsing and tracking. Pictures are the only others. The page only sends numbers and filters, never an address. The lists, details and files come from the [v2 GraphQL API](https://graphql.nexusmods.com/), which needs no key, so none is sent. That API is unfinished and any field can be missing. The account and the download links come from the v1 API with the key in a header. Every request names Atrium and its version, as the [acceptable use policy](https://help.nexusmods.com/article/114-api-acceptable-use-policy) asks. After HTTP 429, Atrium asks nothing until the time in the headers.
 
@@ -322,24 +328,22 @@ Everything below is built and tested on a Mac. **Most of it has no page yet.** T
 
 `request` takes one tagged request and answers with its result. Each one is described where it is defined, in `crates/storage/src/requests.rs`. Slow ones send `request-progress` and stop with `cancel_request`.
 
-| Purpose            | Requests                                                                                                                   |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| What happened      | `event`, `eventFiles`, `fileHistory`, `detailedLog`                                                                        |
-| Runs               | `openRuns`, `runReport`, `runText`, `textChange`, `setVerdict`, `capture`                                                  |
-| Finding a problem  | `verify`, `checkGameFiles`, `beginSearch`, `searches`, `answerSearch`, `endSearch`, `report`, `saveReport`                 |
-| Keeping order      | `modDetails`, `contents`, `editMods`, `sections`, `setSections`, `listText`, `saveList`, `ignoreUpdate`                    |
-| Settings and saves | `iniSettings`, `setIni`, `ownSaves`, `setOwnSaves`, `neededBySave`, `removeSaves`, `copySaves`                             |
-| The library        | `backups`, `makeBackup`, `restoreBackup`, `lookAtManager`, `bringOver`                                                     |
-| Collections        | `collections`, `collection`, `installCollected`, `setCollected`, `useCollection`, `compareCollections`, `removeCollection` |
+| Purpose            | Requests                                                                                                   |
+| ------------------ | ---------------------------------------------------------------------------------------------------------- |
+| What happened      | `event`, `eventFiles`, `fileHistory`, `detailedLog`                                                        |
+| Runs               | `openRuns`, `runReport`, `runText`, `textChange`, `setVerdict`, `capture`                                  |
+| Finding a problem  | `verify`, `checkGameFiles`, `beginSearch`, `searches`, `answerSearch`, `endSearch`, `report`, `saveReport` |
+| Keeping order      | `modDetails`, `contents`, `editMods`, `sections`, `setSections`, `listText`, `saveList`, `ignoreUpdate`    |
+| Settings and saves | `iniSettings`, `setIni`, `ownSaves`, `setOwnSaves`, `neededBySave`, `removeSaves`, `copySaves`             |
+| The library        | `backups`, `makeBackup`, `restoreBackup`, `lookAtManager`, `bringOver`                                     |
 
-| Command                                                    | What it does                                                                                                  |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `saves`, `inspect_archives`                                | The saves of a profile with missing plugins, and conflicts inside BSA archives                                |
-| `read_logs`                                                | The newest lines of all logs: Atrium, LOOT, Skyrim, SKSE and tools                                            |
-| `inspect_package`, `reinstall`                             | Everything about an archive, and installing a stored one again with other choices                             |
-| `nexus_downloads`                                          | The download queue, `nxm:` links, updates, what mods need, finding the page of a file, endorsing and tracking |
-| `add_collection`, `install_collected`, `export_collection` | Collections of Nexus Mods                                                                                     |
-| `release_run`                                              | Stops waiting for a program that Atrium still follows                                                         |
+| Command                        | What it does                                                                                                  |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------- |
+| `saves`, `inspect_archives`    | The saves of a profile with missing plugins, and conflicts inside BSA archives                                |
+| `read_logs`                    | The newest lines of all logs: Atrium, LOOT, Skyrim, SKSE and tools                                            |
+| `inspect_package`, `reinstall` | Everything about an archive, and installing a stored one again with other choices                             |
+| `nexus_downloads`              | The download queue, `nxm:` links, updates, what mods need, finding the page of a file, endorsing and tracking |
+| `release_run`                  | Stops waiting for a program that Atrium still follows                                                         |
 
 Events are `run`, `collected`, `nexus-downloads` and `nexus-work`, next to the ones that the pages use already.
 

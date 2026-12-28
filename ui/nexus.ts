@@ -129,6 +129,8 @@ export type NexusAction =
   /** Only after a press of the user, as `track`. */
   | { type: 'endorse'; modId: number; version: string; on: boolean }
   | { type: 'track'; modId: number; on: boolean }
+  /** Asks for the newest revision of a collection. */
+  | { type: 'collection'; slug: string }
 export type Loads = {
   downloads: Load[]
   /** Why the last link from the website did not start a download. */
@@ -139,7 +141,7 @@ export type NexusState = Loads & {
   handlesLinks: boolean | null
   /** Null while the library is busy. */
   sources: Source[] | null
-  /** The IDs of the mods, after `tracked`. */
+  /** The IDs of the mods after `tracked`, and the newest revision after `collection`. */
   answer: unknown
 }
 

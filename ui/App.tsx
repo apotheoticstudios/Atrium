@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import type { CollectionsApi } from './collections'
 import type { DeploymentApi, DeploymentState } from './deployment'
 import { changesOf, type Deployed } from './features/changes'
 import { Browse } from './features/Browse'
+import { useCollections } from './features/collect'
+import { Collections } from './features/Collections'
 import { Conflicts, type View } from './features/Conflicts'
 import { conflictFiles, conflictsOf, judge, none } from './features/pairs'
 import { useDeploy } from './features/deploy'
@@ -49,6 +52,7 @@ export type AppProps = {
   nexus?: NexusApi
   problems?: ProblemsApi
   desk?: Desk
+  collections?: CollectionsApi
   onCloseGuard?: (guard: (close: () => void) => boolean) => () => void
 }
 type Step = Draft & { page: Page; view: View }
@@ -262,6 +266,17 @@ export function App(props: AppProps) {
     save,
   })
 
+  const collections = useCollections({
+    desk: props.desk,
+    api: props.collections,
+    library,
+    nexus,
+    open: page === 'collections',
+    data: state.data,
+    refresh: () => perform({ type: 'load' }),
+    show: setNote,
+  })
+
   // Opening Atrium: the library first, then what the last deploy left behind.
   const { check } = deploy
   const checking = useRef(check)
@@ -419,6 +434,8 @@ export function App(props: AppProps) {
     const sub = props.nexus.collected(() => void perform({ type: 'load' }).catch(notSaved))
     return () => void sub.then((stop) => stop())
   }, [props.nexus, perform, notSaved])
+  const collecting = useRef<typeof collections.add>(undefined)
+  collecting.current = page === 'collections' && collections.ready ? collections.add : undefined
   const browsed = useRef(false)
   browsed.current ||= page === 'browse'
   useEffect(() => {
@@ -426,9 +443,18 @@ export function App(props: AppProps) {
     const sub = library.drop((result) => {
       // An open import takes more of them. Any other window has to close first.
       if (document.querySelector('dialog[open]:not(.at-versions)') && !dropping.current) return
-      if ('Ok' in result)
-        receive(result.Ok.map((offer) => knowing.current(offer, now.current.data?.variants ?? [])))
-      else setNote({ kind: 'cross', title: 'Can’t import this', text: result.Err.message })
+      if ('Ok' in result) {
+        const offers = result.Ok.map((offer) =>
+          knowing.current(offer, now.current.data?.variants ?? []),
+        )
+        // Downloads that belong to a collection never come here.
+        if (collecting.current && !offers.some((offer) => offer.nexus))
+          void collecting.current(offers).then(({ mods, error }) => {
+            if (mods.length) receive(mods)
+            else if (error) setNote({ kind: 'cross', title: 'Can’t add this', text: error })
+          })
+        else receive(offers)
+      } else setNote({ kind: 'cross', title: 'Can’t import this', text: result.Err.message })
     })
     return () => void sub.then((stop) => stop())
   }, [library, receive, now])
@@ -441,12 +467,13 @@ export function App(props: AppProps) {
 
   // Nothing may be lost when the window closes.
   const working = !!deploy.run
+  const busy = working || !!collections.work
   useEffect(
     () =>
       onCloseGuard?.((close) => {
         if (importing.current) return true
-        if (working) {
-          const text = 'Wait until it is done, or press its button to cancel. Then close Atrium.'
+        if (busy) {
+          const text = 'Wait until it is done, or cancel it. Then close Atrium.'
           setNote({ kind: 'warning', title: 'Atrium is still working', text })
           return true
         }
@@ -454,16 +481,16 @@ export function App(props: AppProps) {
         void save().then(close, notSaved)
         return true
       }),
-    [onCloseGuard, working, now, save, notSaved],
+    [onCloseGuard, busy, now, save, notSaved],
   )
   // Windows reloads the page on F5 and from the right-click menu.
   useEffect(() => {
     const ask = (event: BeforeUnloadEvent) => {
-      if (now.current.draft || working || importing.current) event.preventDefault()
+      if (now.current.draft || busy || importing.current) event.preventDefault()
     }
     window.addEventListener('beforeunload', ask)
     return () => window.removeEventListener('beforeunload', ask)
-  }, [now, working])
+  }, [now, busy])
 
   if (!data || !saved || !profile)
     return (
@@ -472,19 +499,9 @@ export function App(props: AppProps) {
       </div>
     )
 
-  /** Gives mods to profiles in their newest version or in the one named. Null takes them out. */
-  async function assign(profileIds: string[], modIds: string[], version?: string | null) {
+  /** Changes the mods of these profiles. */
+  async function editRows(profileIds: string[], turn: (rows: Row[]) => Row[]) {
     const { profiles, variants } = now.current.data!
-    const family = new Map(variants.map((v) => [v.id, v.modId]))
-    const turn = (rows: Row[]) =>
-      modIds.reduce((rows, modId) => {
-        const own = (row: Row) => family.get(row.variantId) === modId
-        if (version === null) return rows.filter((row) => !own(row))
-        // The newest version comes first.
-        const variantId = version ?? variants.find((v) => v.modId === modId)!.id
-        if (!rows.some(own)) return [...rows, { variantId, enabled: true }]
-        return rows.map((row) => (own(row) ? { ...row, variantId } : row))
-      }, rows)
     if (profileIds.includes(saved!.id)) {
       change({ rows: turn(latest().rows) })
     }
@@ -501,6 +518,22 @@ export function App(props: AppProps) {
     })
     // Saving a profile also opens it, so this one is opened again.
     await perform(...saves, { type: 'select', id: saved!.id }).catch(notSaved)
+  }
+
+  /** Gives mods to profiles in their newest version or in the one named. Null takes them out. */
+  function assign(profileIds: string[], modIds: string[], version?: string | null) {
+    const { variants } = now.current.data!
+    const family = new Map(variants.map((v) => [v.id, v.modId]))
+    return editRows(profileIds, (rows) =>
+      modIds.reduce((rows, modId) => {
+        const own = (row: Row) => family.get(row.variantId) === modId
+        if (version === null) return rows.filter((row) => !own(row))
+        // The newest version comes first.
+        const variantId = version ?? variants.find((v) => v.modId === modId)!.id
+        if (!rows.some(own)) return [...rows, { variantId, enabled: true }]
+        return rows.map((row) => (own(row) ? { ...row, variantId } : row))
+      }, rows),
+    )
   }
 
   /** Offers the ZIPs that the library kept of these versions. */
@@ -636,6 +669,13 @@ export function App(props: AppProps) {
         <Hints />
       </>
     )
+  /** Takes what the library made of a profile. */
+  function replace(workspace: Workspace) {
+    // Undo would take back something else now.
+    setPast([])
+    setTurns([])
+    state.load(workspace)
+  }
   const undoable = past.length > 0
   const pressDeploy = () => (deploy.stopped ? setNote(deploy.stopped) : void deploy.start('deploy'))
   const offered = queue.offers[queue.at]
@@ -700,7 +740,26 @@ export function App(props: AppProps) {
             settings={() => go('settings')}
           />
         )}
-        {page === 'collections' && <Empty text="Atrium cannot install collections yet." />}
+        {page === 'collections' &&
+          (library && props.desk && props.collections ? (
+            <Collections
+              {...mods}
+              shelf={collections}
+              desk={props.desk}
+              api={props.collections}
+              library={library}
+              nexus={nexus}
+              runtime={game?.runtime}
+              edit={editRows}
+              save={save}
+              reload={() => perform({ type: 'load' })}
+              load={replace}
+              receive={receive}
+              tell={setNote}
+            />
+          ) : (
+            <Empty text="Open the desktop app to use collections." />
+          ))}
         {page === 'logs' && logs && <Logs api={logs} />}
         {page === 'profiles' && (
           <Profiles
@@ -744,12 +803,7 @@ export function App(props: AppProps) {
             {...{ loot, nexus }}
             desk={props.desk}
             saveProfile={save}
-            load={(workspace) => {
-              // Undo would take back something else now.
-              setPast([])
-              setTurns([])
-              state.load(workspace)
-            }}
+            load={replace}
             tell={setNote}
           />
         )}

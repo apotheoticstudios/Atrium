@@ -7,7 +7,11 @@ use atrium_storage::{
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{fs::File, io::Write, path::PathBuf};
+use std::{
+    fs::File,
+    io::Write,
+    path::{Path, PathBuf},
+};
 use zip::{write::SimpleFileOptions, ZipWriter};
 
 #[derive(Deserialize)]
@@ -38,6 +42,17 @@ enum Request {
         fixture: u32,
         details: Metadata,
         nexus: Option<NexusFile>,
+    },
+    /// Adds a collection with this collection.json. Its bundled mods have only pine.txt.
+    Collect {
+        collection: Value,
+        page: Option<(String, u32)>,
+    },
+    /// Installs one of its mods from the ZIP with this number.
+    InstallCollected {
+        collected: String,
+        position: usize,
+        fixture: u32,
     },
     Files {
         inspect: String,
@@ -84,6 +99,23 @@ enum DeploymentRequest {
         id: String,
     },
     Forget,
+}
+
+/// A ZIP that has only pine.txt, with this number in it.
+fn pines(dir: &Path, fixture: u32) -> PathBuf {
+    let path = dir.join(format!("Pines v{fixture}.0.zip"));
+    if !path.exists() {
+        zip(&path, &[("Data/pine.txt".into(), fixture.to_string())]);
+    }
+    path
+}
+fn zip(path: &Path, files: &[(String, String)]) {
+    let mut zip = ZipWriter::new(File::create(path).unwrap());
+    for (name, text) in files {
+        zip.start_file(name, SimpleFileOptions::default()).unwrap();
+        write!(zip, "{text}").unwrap();
+    }
+    zip.finish().unwrap();
 }
 
 fn main() {
@@ -160,6 +192,26 @@ fn main() {
             }
         }
         Request::Part { .. } => unreachable!("answered without a library"),
+        Request::Collect { collection, page } => {
+            let mut files = vec![("collection.json".to_owned(), collection.to_string())];
+            for entry in collection["mods"].as_array().unwrap() {
+                if let Some(folder) = entry["source"]["fileExpression"].as_str() {
+                    files.push((format!("bundled/{folder}/pine.txt"), folder.to_owned()));
+                }
+            }
+            let path = dir.join("Collection.zip");
+            zip(&path, &files);
+            let page = page.as_ref().map(|(slug, revision)| (&**slug, *revision));
+            json!(store.add_collection(&path, page, |_| true))
+        }
+        Request::InstallCollected {
+            collected,
+            position,
+            fixture,
+        } => {
+            let path = pines(&dir, fixture);
+            json!(store.install_collected(&collected, position, Some(&path), |_| true))
+        }
         Request::Files { inspect } => json!(store.list_files(&inspect)),
         Request::Remove { remove } => json!(store.remove_version(&remove)),
         Request::Import {
@@ -167,15 +219,7 @@ fn main() {
             details,
             nexus,
         } => {
-            let path = dir.join(format!("Pines v{fixture}.0.zip"));
-            if !path.exists() {
-                let mut zip = ZipWriter::new(File::create_new(&path).unwrap());
-                zip.start_file("Data/pine.txt", SimpleFileOptions::default())
-                    .unwrap();
-                write!(zip, "{fixture}").unwrap();
-                zip.finish().unwrap();
-            }
-            let result = store.import_zip(&path, details, |_| true);
+            let result = store.import_zip(&pines(&dir, fixture), details, |_| true);
             if let (Ok(done), Some(file)) = (&result, nexus) {
                 store.set_nexus_file(&done.variant_id, file).unwrap();
             }

@@ -173,7 +173,7 @@ export function Download({ nexus, id, offer }: { nexus: Nexus; id: number; offer
     </>
   )
 }
-function Running({ nexus, load }: { nexus: Nexus; load: Load }) {
+export function Running({ nexus, load }: { nexus: Nexus; load: Load }) {
   const { text, at } = useFar(nexus, load)
   const failed = load.state === 'failed'
   const name = nexus.name(load)

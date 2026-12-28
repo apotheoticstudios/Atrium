@@ -1,3 +1,4 @@
+import type { Collection, Comparison, Member, Used } from './collections'
 import type { Difference, Event, Restored } from './history'
 import type { Progress } from './types'
 
@@ -23,6 +24,18 @@ export type Answers = {
   /** What has to change to get from one moment to the other. */
   compareProfiles: Difference
   restoreProfile: Restored
+
+  /** The newest one first. */
+  collections: Collection[]
+  collection: Member[]
+  /** Installs a mod of a collection whose archive is there already. */
+  installCollected: { variantId: string; notes: string[] }
+  /** Lets a version in the library stand for a mod of a collection. */
+  setCollected: null
+  useCollection: Used
+  compareCollections: Comparison
+  /** Its mods stay in the library and in the profiles. */
+  removeCollection: null
 }
 export type Ask = <K extends keyof Answers>(
   type: K,

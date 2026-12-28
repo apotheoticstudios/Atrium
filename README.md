@@ -1,6 +1,6 @@
 # Atrium
 
-Atrium 0.5.0 is a desktop mod library for Skyrim Special Edition. Import archives, find mods on Nexus Mods, organise profiles, resolve conflicts and try deployment without installing Skyrim. Everything but Nexus Mods works offline. **Deploy** works with disposable folders only, so your mods do not reach the real game folder yet. On Windows, Atrium starts Skyrim, SKSE and your tools. Nobody has tried that on a Windows PC yet. Nexus Mods is a test version that uses your personal API key. Collections and the history of every file are built but have no page yet. A button that cannot do its work yet is greyed out and says why when you point at it.
+Atrium 0.5.0 is a desktop mod library for Skyrim Special Edition. Import archives, find mods on Nexus Mods, organise profiles, resolve conflicts and try deployment without installing Skyrim. Everything but Nexus Mods works offline. **Deploy** works with disposable folders only, so your mods do not reach the real game folder yet. On Windows, Atrium starts Skyrim, SKSE and your tools. Nobody has tried that on a Windows PC yet. Nexus Mods is a test version that uses your personal API key. The history of every file is built but has no page yet. A button that cannot do its work yet is greyed out and says why when you point at it.
 
 On macOS, double-click `Start-Atrium.command` after building. It opens the debug app if available, then falls back to the release app. The separate developer launcher `Start-Atrium-Team.command` runs two Claude Code sessions with editing and shell access. It uses your subscriptions and refuses a second run of the same assignment.
 
@@ -34,6 +34,15 @@ With a free account, or without one, **Install** opens the files of the mod in y
 - **Endorse** and **Track** do that on Nexus Mods with your account.
 
 A personal key is only for you and for testing. Do not share it.
+
+### Collections
+
+- **Collections** > **Add collection** takes the address of a collection on Nexus Mods, or its file. You can also drop the file there.
+- **Get** downloads a missing mod, and **Get all** all of them. With a free account, **Get all** opens their pages one after another, which needs **Nexus links** set to **Atrium**. For a mod from another website, download the file yourself and choose it.
+- **Install all** installs what is there, with the choices of the collection. If a mod does not work, the reason stands below it and the others go on.
+- **Use in a profile** puts the collection into a new profile or one that you have. **Custom** marks a collection that you changed there. Open it to see what is different and to undo that.
+- A newer revision shows what it changes before you update. Your own changes to the profile stay.
+- **Export** saves the open profile as a collection for others. Only include files that you may share.
 
 ## Arrange a profile
 

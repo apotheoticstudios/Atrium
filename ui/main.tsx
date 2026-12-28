@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
+import type { CollectionsApi } from './collections'
 import type { Dispatch, LibraryApi } from './types'
 import type { PreviewApi } from './preview'
 import type { LauncherApi } from './launcher'
@@ -117,6 +118,7 @@ function online(action: NexusAction): Promise<NexusState> {
     case 'endorse':
     case 'track':
     case 'tracked':
+    case 'collection':
       return send()
     default:
       return ahead(send)
@@ -143,7 +145,14 @@ const nexus: NexusApi | undefined = desktop
 const ask = <T,>(request: Record<string, unknown>) =>
   desktop!.core.invoke<T>('request', { request })
 /** While these change the library, nothing else may look into it. */
-const alone = new Set<keyof Answers>(['moveLibrary', 'restoreProfile'])
+const alone = new Set<keyof Answers>([
+  'moveLibrary',
+  'restoreProfile',
+  'installCollected',
+  'setCollected',
+  'useCollection',
+  'removeCollection',
+])
 const desk: Desk | undefined = desktop
   ? {
       ask: (type, more) => {
@@ -156,6 +165,17 @@ const desk: Desk | undefined = desktop
       backups: () => desktop.core.invoke('rescue_backups'),
       restore: (name) => desktop.core.invoke('rescue', { name }),
       find: () => desktop.core.invoke('find_library'),
+    }
+  : undefined
+const collections: CollectionsApi | undefined = desktop
+  ? {
+      add: (token) => invoke('add_collection', { token }),
+      install: (id, position, token) => invoke('install_collected', { id, position, token }),
+      // It starts while the library is free, but the library does not wait for the dialog.
+      save: (target, about) =>
+        queued(async () => {}).then(() =>
+          desktop.core.invoke('export_collection', { target, about }),
+        ),
     }
   : undefined
 const problems: ProblemsApi | undefined = desktop
@@ -201,6 +221,7 @@ createRoot(document.getElementById('root')!).render(
     nexus={nexus}
     problems={problems}
     desk={desk}
+    collections={collections}
     onCloseGuard={onCloseGuard}
   />,
 )

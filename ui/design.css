@@ -2654,6 +2654,14 @@ ol {
   .at-libinfo > .in:first-child h2 {
     padding-right: 28px;
   }
+  .at-coll .at-libinfo > .in:first-child h2 {
+    position: sticky;
+    z-index: 1;
+    top: -14px;
+    margin-top: -14px;
+    padding-top: 14px;
+    background: var(--sheet);
+  }
 }
 @container (max-width:800px) {
   .at-card[data-open] > div:last-child {
@@ -4565,7 +4573,7 @@ body {
   scrollbar-width: thin;
   scrollbar-color: var(--line-strong) transparent;
 }
-.at-differ > li {
+.at-dialog .at-differ > li {
   grid-template-columns: 128px minmax(0, 1fr);
   min-height: 28px;
 }
@@ -4575,4 +4583,214 @@ body {
 .at-restore > .at-fail2 {
   margin: var(--space-2) 0 0;
   color: var(--blocked);
+}
+
+.at-lib.at-coll > .cols {
+  grid-template-columns: minmax(0, 1fr) 316px;
+}
+.at-lib.at-coll > .cols:not(:has(> .at-libinfo)) {
+  grid-template-columns: minmax(0, 1fr);
+}
+.at-coll .left {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
+}
+.at-coll .at-none {
+  top: 40px;
+  left: 0;
+}
+.at-coll .left > .head {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+.at-coll .left > .head > .at-tool {
+  min-height: 28px;
+  margin: 0;
+}
+.at-coll .now {
+  display: grid;
+  flex: none;
+  gap: 8px;
+}
+.at-shelf {
+  flex: 1;
+  min-height: 0;
+  margin: 0 -4px;
+  padding: 2px 4px 4px;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.at-shelf section + section {
+  margin-top: 18px;
+}
+.at-app .at-shelf h2 {
+  margin: 0 0 8px;
+  overflow-wrap: anywhere;
+}
+.at-shelf .row {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 12px;
+}
+.at-shelf .card {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px 8px;
+  padding: 10px 12px;
+  border: 0;
+  border-radius: var(--radius-md);
+  color: var(--ink);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 60px;
+}
+.at-shelf .card > :is(.name, .au) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.at-shelf .card > .name:not(:has(+ .tag)) {
+  grid-column: 1/-1;
+}
+.at-shelf .card > .tag {
+  color: var(--warning);
+}
+.at-shelf .muted {
+  color: var(--ink-muted);
+}
+.at-shelf .card:hover {
+  background: var(--hover);
+}
+.at-shelf .card[aria-pressed='true'] {
+  outline: 2px solid var(--action);
+}
+.at-shelf .card:focus-visible {
+  outline: 2px solid var(--ink);
+  outline-offset: 2px;
+}
+.at-coll .about {
+  display: -webkit-box;
+  margin-top: 8px !important;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 4;
+  white-space: pre-line;
+}
+.at-coll .in > .at-tool.bare {
+  margin: 4px 0 0 -8px;
+}
+.at-coll .in > .warn {
+  margin-top: 8px !important;
+}
+.at-coll .in .p {
+  grid-template-columns: minmax(0, 1fr) fit-content(34%) auto;
+}
+.at-coll .in .p.on {
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-height: 26px;
+  content-visibility: auto;
+  contain-intrinsic-size: auto 26px;
+}
+.at-coll .in .m {
+  content-visibility: auto;
+  contain-intrinsic-size: auto 30px;
+}
+.at-coll .in .p.on > .muted {
+  padding-right: 0;
+}
+.at-coll .in .p.news {
+  grid-template-columns: minmax(0, 1fr) auto;
+  margin-top: 8px;
+}
+.at-coll .in .p .at-use {
+  width: auto;
+  min-width: 64px;
+  max-width: 110px;
+  padding: 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.at-coll .in .m > p {
+  overflow-wrap: anywhere;
+}
+.at-coll .in .m > .bad {
+  color: var(--blocked);
+}
+.at-coll .in .m > .say {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.at-coll .ft {
+  gap: 8px;
+}
+.at-coll .ft > .now {
+  width: 100%;
+}
+.at-colin .to {
+  display: flex;
+  gap: 8px;
+  min-width: 0;
+}
+.at-colin .to > :is(select, input) {
+  flex: 1;
+  min-width: 0;
+}
+.at-colin .to > button {
+  flex: none;
+  width: 112px;
+  min-height: 32px;
+}
+.at-form textarea {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 56px;
+  max-height: 160px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--well);
+  color: var(--ink);
+  font-family: var(--font-sans);
+  resize: vertical;
+}
+.at-form > label:has(+ textarea) {
+  align-self: start;
+  padding-top: 8px;
+}
+.at-share .list {
+  max-height: min(180px, 100vh - 460px);
+  margin-top: 14px;
+}
+.at-dialog.at-share {
+  width: 520px;
+}
+.at-share .pickrow {
+  grid-template-columns: 20px minmax(0, 1fr) auto;
+}
+.at-read .list {
+  max-height: min(440px, 100vh - 200px);
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.at-read p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-line;
+}
+.at-read h3 {
+  margin: 14px 0 4px;
+}
+.at-says section > p + .muted {
+  margin-top: 6px;
 }
