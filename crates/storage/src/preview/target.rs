@@ -4,12 +4,14 @@
 //! it must check every path again.
 use super::{PreviewFile, Provider, Report};
 use crate::{
+    events::{from_hex, today, Events},
     path_key::check_path,
     unpack::{self, hex},
 };
+use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap},
     fs::{self, File, Metadata},
     io::{self, ErrorKind, Read},
     path::{Path, PathBuf},
@@ -282,27 +284,165 @@ fn inspect(path: &Path, folder: bool) -> Result<Metadata, Fault> {
 /// The numbers of a drive and a file, its size and when anything about it last changed. Writing
 /// to a file or replacing it changes that time, even if a program then sets the file's date back.
 type Stamp = (u64, u128, u64, Duration);
-/// What each file held when this run of Atrium last read it. A large mod list takes minutes to
-/// read, so files that have not changed since are read only once. The journal does not use this
-/// and checks the bytes of everything it moves.
-/// shortcut: forgotten on quit, so the first preview after a start reads everything, keep it in
-/// the catalogue if that takes too long.
-static KNOWN: Mutex<BTreeMap<Stamp, String>> = Mutex::new(BTreeMap::new());
+/// What each file held when Atrium last read it. A large mod list takes minutes to read, so
+/// files that have not changed since are read only once. The journal does not use this and
+/// checks the bytes of everything it moves.
+static KNOWN: Mutex<Known> = Mutex::new(Known {
+    files: BTreeMap::new(),
+    new: BTreeSet::new(),
+    loaded: false,
+});
+struct Known {
+    /// The digest, and the day on which it was last of use.
+    files: BTreeMap<Stamp, ([u8; 32], i64)>,
+    /// What the record does not know yet.
+    new: BTreeSet<Stamp>,
+    loaded: bool,
+}
+/// Days after which the record hears again that a digest is still of use.
+const STILL_USED: i64 = 30;
 
-fn known() -> MutexGuard<'static, BTreeMap<Stamp, String>> {
+fn known() -> MutexGuard<'static, Known> {
     KNOWN.lock().unwrap_or_else(PoisonError::into_inner)
 }
-
-/// Has a file read again next time. Programs can hide a change, for example by writing through
-/// a memory map, and then every preview would repeat the mistake.
-pub(crate) fn forget(file: &Path) {
-    if let Some(stamp) = File::open(file).ok().and_then(|file| stamp(&file)) {
-        known().remove(&stamp);
+impl Known {
+    fn get(&mut self, stamp: &Stamp) -> Option<String> {
+        let (digest, seen) = self.files.get_mut(stamp)?;
+        if *seen + STILL_USED < today() {
+            *seen = today();
+            self.new.insert(*stamp);
+        }
+        Some(digest.iter().map(|byte| format!("{byte:02x}")).collect())
     }
+    fn insert(&mut self, stamp: Stamp, digest: &str) {
+        let bytes = from_hex(digest).and_then(|bytes| bytes.try_into().ok());
+        if let Some(bytes) = bytes {
+            self.files.insert(stamp, (bytes, today()));
+            self.new.insert(stamp);
+        }
+    }
+}
+
+/// Brings back what earlier runs of Atrium knew.
+pub(crate) fn recall(events: &Events) {
+    let mut known = known();
+    if std::mem::replace(&mut known.loaded, true) {
+        return;
+    }
+    events.write(|db| load(db, &mut known));
+}
+fn load(db: &Connection, known: &mut Known) -> rusqlite::Result<()> {
+    let mut find = db.prepare("SELECT drive,number,bytes,changed,digest,seen FROM known_files")?;
+    let mut rows = find.query([])?;
+    while let Some(r) = rows.next()? {
+        let stamp = (
+            r.get::<_, i64>(0)? as u64,
+            u128::from_be_bytes(r.get(1)?),
+            r.get(2)?,
+            Duration::from_nanos(r.get(3)?),
+        );
+        known.files.entry(stamp).or_insert((r.get(4)?, r.get(5)?));
+    }
+    Ok(())
+}
+
+/// Keeps for later runs of Atrium what this one learned.
+pub(crate) fn remember(events: &Events) {
+    let new: Vec<_> = {
+        let mut known = known();
+        let new = std::mem::take(&mut known.new).into_iter();
+        new.filter_map(|stamp| Some((stamp, *known.files.get(&stamp)?)))
+            .collect()
+    };
+    if new.is_empty() {
+        return;
+    }
+    events.write(|db| {
+        let tx = db.transaction()?;
+        {
+            let sql = "INSERT OR REPLACE INTO known_files VALUES(?1,?2,?3,?4,?5,?6)";
+            let mut save = tx.prepare(sql)?;
+            for ((drive, number, bytes, changed), (digest, seen)) in new {
+                save.execute(params![
+                    drive as i64,
+                    number.to_be_bytes(),
+                    bytes,
+                    changed.as_nanos() as i64,
+                    digest,
+                    seen
+                ])?;
+            }
+        }
+        tx.commit()
+    });
+}
+
+/// What this file holds, or None if nobody can tell now.
+pub(crate) fn digest(path: &Path) -> Option<String> {
+    fingerprint(path, &mut vec![0; 256 << 10]).ok()
+}
+/// What a file held that has changed or gone since. `changed` is in steps of 100 nanoseconds since
+/// 1601, as Windows counts.
+pub(crate) fn recalled(drive: u64, number: u128, bytes: u64, changed: i64) -> Option<String> {
+    const FROM_1601_TO_1970: u64 = 11_644_473_600 * 10_000_000;
+    let ticks = u64::try_from(changed)
+        .ok()?
+        .checked_sub(FROM_1601_TO_1970)?;
+    let time = |ticks: u64| {
+        let rest = (ticks % 10_000_000) as u32 * 100;
+        (
+            drive,
+            number,
+            bytes,
+            Duration::new(ticks / 10_000_000, rest),
+        )
+    };
+    let known = known();
+    let (_, (digest, _)) = known.files.range(time(ticks)..time(ticks + 1)).next()?;
+    Some(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+/// Notes what the journal has just put in place and read back.
+pub(crate) fn learn(file: &Path, digest: &str) {
+    if let Some(stamp) = File::open(file).ok().and_then(|file| stamp_now(&file)) {
+        known().insert(stamp, digest);
+    }
+}
+
+/// Has files read again next time. Programs can hide a change, for example by writing through
+/// a memory map, and then every preview would repeat the mistake.
+pub(crate) fn forget(events: &Events, files: impl Iterator<Item = PathBuf>) {
+    let stamps = files.filter_map(|file| stamp_now(&File::open(file).ok()?));
+    let stamps: Vec<_> = stamps.collect();
+    let mut known = known();
+    for stamp in &stamps {
+        known.files.remove(stamp);
+        known.new.remove(stamp);
+    }
+    drop(known);
+    events.write(|db| {
+        let tx = db.transaction()?;
+        {
+            let sql = "DELETE FROM known_files WHERE drive=?1 AND number=?2";
+            let mut delete = tx.prepare(sql)?;
+            for (drive, number, ..) in stamps {
+                delete.execute(params![drive as i64, number.to_be_bytes()])?;
+            }
+        }
+        tx.commit()
+    });
 }
 
 /// None for a file that has to be read every time.
 fn stamp(file: &File) -> Option<Stamp> {
+    let stamp = stamp_now(file)?;
+    // A second change within one tick of the clock would go unnoticed.
+    let age = SystemTime::now()
+        .duration_since(UNIX_EPOCH + stamp.3)
+        .ok()?;
+    (age > Duration::from_secs(2)).then_some(stamp)
+}
+fn stamp_now(file: &File) -> Option<Stamp> {
     let meta = file.metadata().ok()?;
     #[cfg(unix)]
     let ((drive, number), changed) = {
@@ -318,11 +458,7 @@ fn stamp(file: &File) -> Option<Stamp> {
         let numbers = crate::deployment::file_number(file)?;
         (numbers, changed.checked_sub(FROM_1601_TO_1970)?)
     };
-    // A second change within one tick of the clock would go unnoticed.
-    let age = SystemTime::now()
-        .duration_since(UNIX_EPOCH + changed)
-        .ok()?;
-    (age > Duration::from_secs(2)).then_some((drive, number, meta.len(), changed))
+    Some((drive, number, meta.len(), changed))
 }
 
 /// Streams a regular file through SHA-256.
@@ -343,7 +479,7 @@ fn fingerprint(path: &Path, buffer: &mut [u8]) -> Result<String, Fault> {
         return Err(Fault::Changed);
     }
     let before = stamp(&file);
-    if let Some(digest) = before.and_then(|stamp| known().get(&stamp).cloned()) {
+    if let Some(digest) = before.and_then(|stamp| known().get(&stamp)) {
         return Ok(digest);
     }
     let mut hash = Sha256::new();
@@ -366,7 +502,7 @@ fn fingerprint(path: &Path, buffer: &mut [u8]) -> Result<String, Fault> {
     }
     let digest = hex(hash);
     if let Some(stamp) = before.filter(|_| before == stamp(&file)) {
-        known().insert(stamp, digest.clone());
+        known().insert(stamp, &digest);
     }
     Ok(digest)
 }
@@ -528,7 +664,7 @@ mod tests {
         store.0.execute_batch(&sql).unwrap();
         std::thread::sleep(Duration::from_millis(2100));
         // As if the edit had not changed the time of the last change.
-        known().insert(stamp(&File::open(&file).unwrap()).unwrap(), snow);
+        known().insert(stamp(&File::open(&file).unwrap()).unwrap(), &snow);
 
         let plan = store.preview_deployment(None, |_| true).unwrap();
         assert!(plan.blockers.is_empty());
@@ -537,6 +673,52 @@ mod tests {
         assert_eq!(fs::read_to_string(&file).unwrap(), "EDIT");
         let plan = store.preview_deployment(None, |_| true).unwrap();
         assert_eq!(plan.blockers.len(), 1);
+    }
+
+    #[test]
+    fn the_next_run_knows_what_this_one_read() {
+        let dir = tempfile::tempdir().unwrap();
+        let events = Events::open(&dir.path().join("events"));
+        let [file, placed] = ["stone.dds", "placed.dds"].map(|name| dir.path().join(name));
+        fs::write(&file, "SNOW").unwrap();
+        std::thread::sleep(Duration::from_millis(2100));
+        let snow = fingerprint(&file, &mut [0; 64]).ok().unwrap();
+        fs::write(&placed, "OAK").unwrap();
+        let oak = hex(Sha256::new_with_prefix("OAK"));
+        learn(&placed, &oak);
+        let stamps = [&file, &placed].map(|file| stamp_now(&File::open(file).unwrap()).unwrap());
+        // Another test can have saved them in the meantime, in its own library.
+        known().new.extend(stamps);
+        remember(&events);
+        let next_run = || {
+            let mut known = Known {
+                files: BTreeMap::new(),
+                new: BTreeSet::new(),
+                loaded: true,
+            };
+            load(&events.db(), &mut known).unwrap();
+            stamps.map(|stamp| known.get(&stamp))
+        };
+        assert_eq!(next_run(), [Some(snow), Some(oak.clone())]);
+        forget(&events, [file.clone()].into_iter());
+        assert_eq!(next_run(), [None, Some(oak)]);
+        assert_eq!(fingerprint(&file, &mut []).ok(), None);
+
+        // A digest that is still used stays, and any other goes at some point.
+        let sql = "UPDATE known_files SET seen=seen-?1 WHERE number=?2";
+        let number = stamps[1].1.to_be_bytes();
+        events.db().execute(sql, params![40, number]).unwrap();
+        let mut known = Known {
+            files: BTreeMap::new(),
+            new: BTreeSet::new(),
+            loaded: true,
+        };
+        load(&events.db(), &mut known).unwrap();
+        assert!(known.get(&stamps[1]).is_some() && known.new.contains(&stamps[1]));
+        assert_eq!(known.files[&stamps[1]].1, today());
+        events.db().execute(sql, params![60, number]).unwrap();
+        events.tidy();
+        assert_eq!(next_run(), [None, None]);
     }
 
     #[test]

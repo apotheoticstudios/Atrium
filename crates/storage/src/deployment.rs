@@ -4,20 +4,25 @@ mod location;
 mod plan;
 
 use crate::{
-    journal, library,
+    events::{FileChange, Happened},
+    journal,
+    launcher::is_game,
+    library, logs,
     path_key::{check_path, plain_path},
     preview,
     unpack::Report,
     Failure, Progress, Result, Store, Target,
 };
 use location::Location;
-pub(crate) use location::GAME_FILES;
 #[cfg(windows)]
 pub(crate) use location::{change_time, file_number, path_id};
+pub(crate) use location::{is_reserved, GAME_FILES};
+pub(crate) use plan::free;
 pub use plan::DeploymentPlan;
 use plan::{prepare, Prepared};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior::Immediate};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 use std::path::{Path, PathBuf};
 
 const INVALID: Failure = Failure::new(
@@ -50,6 +55,8 @@ pub struct Recovery {
 #[derive(Debug, Serialize)]
 pub struct DeploymentState {
     pub folder: Option<String>,
+    /// The folder is the one of Skyrim itself. Any other one stands in for Data.
+    pub game: bool,
     /// The chosen folder is not where it was, or something else took its place.
     pub missing: bool,
     pub deployed: Option<ProfileRef>,
@@ -101,9 +108,18 @@ pub(super) fn protect(db: &Connection, id: &str, delete: bool) -> Result<()> {
     Ok(())
 }
 
+/// Whether the files of a deployment are in place. None if it still waits for recovery.
+pub(super) fn ended(db: &Connection, operation: &str) -> Option<bool> {
+    let sql = "SELECT EXISTS(SELECT 1 FROM deployment WHERE operation=?1)
+        WHERE NOT EXISTS(SELECT 1 FROM deployment_operation WHERE id=?1)";
+    db.query_row(sql, [operation], |r| r.get(0)).ok()
+}
+
 fn state(db: &Connection) -> Result<DeploymentState> {
-    let folder: Option<String> = db
-        .query_row("SELECT folder FROM deployment", [], |r| r.get(0))
+    let target = db
+        .query_row("SELECT folder,game FROM deployment", [], |r| {
+            Ok((r.get::<_, String>(0)?, r.get(1)?))
+        })
         .optional()?;
     let deployed = db
         .query_row(
@@ -140,8 +156,9 @@ fn state(db: &Connection) -> Result<DeploymentState> {
         None
     };
     Ok(DeploymentState {
-        missing: folder.is_some() && Location::load(db).is_err(),
-        folder: folder.as_deref().map(plain_path),
+        missing: target.is_some() && Location::load(db).is_err(),
+        game: target.as_ref().is_some_and(|(_, game)| *game),
+        folder: target.map(|(folder, _)| plain_path(&folder)),
         deployed,
         managed,
         released,
@@ -149,7 +166,30 @@ fn state(db: &Connection) -> Result<DeploymentState> {
     })
 }
 
+/// A file in the Data folder of the game.
+pub(crate) enum InData {
+    /// It belongs to the game, or something else than Atrium put it there.
+    Own,
+    /// A deployment put it there, in the place of the file that this is a copy of.
+    Placed(Option<PathBuf>),
+}
+
 impl Store {
+    /// `key` is a key in Data.
+    pub(crate) fn in_data(&self, key: &str) -> Result<InData> {
+        let sql = "SELECT original FROM managed_files
+            WHERE path_key='data/'||?1 AND EXISTS(SELECT 1 FROM deployment WHERE game)";
+        let mut query = self.0.prepare_cached(sql)?;
+        let placed = query.query_row([key], |r| r.get::<_, Option<String>>(0));
+        Ok(match placed.optional()? {
+            None => InData::Own,
+            Some(original) => {
+                let backups = self.1.join("backups");
+                InData::Placed(original.map(|digest| backups.join(digest)))
+            }
+        })
+    }
+
     pub fn deployment_state(&mut self) -> Result<DeploymentState> {
         let tx = self.0.transaction()?;
         let view = state(&tx)?;
@@ -157,8 +197,32 @@ impl Store {
         Ok(view)
     }
 
+    /// Makes a folder that stands in for Data the target.
     pub fn choose_target(&mut self, folder: &Path) -> Result<DeploymentState> {
+        self.bind(folder, false)
+    }
+
+    /// Makes the selected Skyrim the target. Whoever tests this on Windows has to build Atrium with
+    /// the feature `game-folder`.
+    pub fn choose_game(&mut self) -> Result<DeploymentState> {
+        if !cfg!(any(test, feature = "game-folder")) {
+            return Err(Failure::new(
+                "GAME_DISABLED",
+                "This version of Atrium does not change Skyrim itself yet. Choose a separate test folder.",
+            ));
+        }
+        let game = self.selected_game()?;
+        let game = game.filter(|game| game.valid && game.source != "demo");
+        let game = game.ok_or(Failure::new(
+            "NO_GAME",
+            "Choose your Skyrim folder in Launcher first.",
+        ))?;
+        self.bind(Path::new(&game.folder), true)
+    }
+
+    fn bind(&mut self, folder: &Path, game: bool) -> Result<DeploymentState> {
         let _guard = library::lock(&self.1)?;
+        let catalogue = self.catalogue();
         let tx = self.0.transaction_with_behavior(Immediate)?;
         idle(&tx)?;
         let current = state(&tx)?;
@@ -168,22 +232,24 @@ impl Store {
                 "Purge the current deployment before changing the target folder.",
             ));
         }
-        let location = Location::bind(folder, &self.1)?;
+        let location = Location::bind(folder, &self.1, &catalogue, game)?;
         tx.execute(
-            "INSERT OR REPLACE INTO deployment(singleton,folder,identity) VALUES(1,?1,?2)",
-            params![location.path.to_str(), location.identity],
+            "INSERT OR REPLACE INTO deployment(singleton,folder,identity,game) VALUES(1,?1,?2,?3)",
+            params![location.path.to_str(), location.identity, location.game],
         )?;
         tx.execute("DELETE FROM deployment_plan", [])?;
         tx.execute("DELETE FROM created_dirs", [])?;
         let view = state(&tx)?;
         tx.commit()?;
+        let folder = view.folder.as_deref().unwrap_or_default();
+        self.2.add("target", folder, None, json!({ "game": game }));
         Ok(view)
     }
 
     /// Ends the deployment when its folder is gone, since nothing there can be purged or
     /// recovered. No file is touched and the backups stay in the library.
     pub fn forget_target(&mut self) -> Result<DeploymentState> {
-        let _guard = library::lock(&self.1)?;
+        let guard = library::lock(&self.1)?;
         let tx = self.0.transaction_with_behavior(Immediate)?;
         match Location::load(&tx) {
             Err(failure) if failure.code == location::MOVED.code => (),
@@ -191,10 +257,11 @@ impl Store {
             Ok(_) => {
                 return Err(Failure::new(
                     "TARGET_FOUND",
-                    "The test folder is there. Recover or purge its deployment instead.",
+                    "The target folder is there. Recover or purge its deployment instead.",
                 ))
             }
         }
+        let old = state(&tx)?;
         tx.execute_batch(
             "DELETE FROM file_journal; DELETE FROM deployment_operation;
              DELETE FROM deployment_plan; DELETE FROM managed_files;
@@ -202,6 +269,11 @@ impl Store {
         )?;
         let view = state(&tx)?;
         tx.commit()?;
+        let details = json!({ "managed": old.managed, "deployed": old.deployed });
+        let folder = old.folder.unwrap_or_default();
+        self.2.add("forget", &folder, None, details);
+        drop(guard);
+        self.leave_game();
         Ok(view)
     }
 
@@ -215,7 +287,11 @@ impl Store {
         let _guard = library::lock(&self.1)?;
         let tx = self.0.transaction_with_behavior(Immediate)?;
         let id = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
-        let work = prepare(&tx, &self.1, id, target.as_ref(), &mut progress)?;
+        preview::recall(&self.2);
+        let work = prepare(&tx, &self.1, id, target.as_ref(), &mut progress);
+        // Even if this was stopped, it need not read the same files again.
+        preview::remember(&self.2);
+        let work = work?;
         tx.execute("INSERT OR REPLACE INTO deployment_plan(singleton,id,profile_id,revision,fingerprint) VALUES(1,?1,?2,?3,?4)",
             params![work.plan.id,target.as_ref().map(|p|&p.id),target.as_ref().map(|p|p.revision),work.fingerprint()?])?;
         tx.commit()?;
@@ -238,7 +314,7 @@ impl Store {
             .blockers
             .iter()
             .filter(|b| b.action == Some(action));
-        let chosen: Vec<_> = offered
+        let mut chosen: Vec<_> = offered
             .map(|b| b.path.as_str())
             .filter(|offered| path.is_none_or(|path| path == *offered))
             .collect();
@@ -246,7 +322,7 @@ impl Store {
             return Err(STALE);
         }
         let identity = &work.location.identity;
-        for path in chosen {
+        for path in &chosen {
             let key = key(path)?;
             let changed = match action {
                 Resolution::Keep => {
@@ -265,6 +341,11 @@ impl Store {
         tx.execute("DELETE FROM deployment_plan", [])?;
         let view = state(&tx)?;
         tx.commit()?;
+        let count = chosen.len();
+        chosen.truncate(100);
+        let details = json!({ "action": action, "count": count, "paths": chosen });
+        let folder = view.folder.as_deref().unwrap_or_default();
+        self.2.add("resolve", folder, None, details);
         Ok(view)
     }
 
@@ -273,8 +354,9 @@ impl Store {
         id: &str,
         mut progress: impl FnMut(Progress) -> bool,
     ) -> Result<DeploymentState> {
-        let _guard = library::lock(&self.1)?;
+        let guard = library::lock(&self.1)?;
         let tx = self.0.transaction_with_behavior(Immediate)?;
+        preview::recall(&self.2);
         let work = Prepared::load(&tx, &self.1, id, &mut progress)?;
         if !work.plan.blockers.is_empty() {
             return Err(Failure::new(
@@ -282,6 +364,7 @@ impl Store {
                 "Resolve all blockers and preview again.",
             ));
         }
+        work.location.check_idle()?;
         let steps = work.steps()?;
         let paths: Vec<_> = steps.iter().map(|s| &s.path).collect();
         tx.execute(
@@ -293,7 +376,19 @@ impl Store {
             ],
         )?;
         tx.execute("DELETE FROM deployment_plan", [])?;
-        tx.commit()?;
+        let profile = work.plan.next.as_ref().or(work.plan.current.as_ref());
+        let name = profile.map_or("", |profile| &profile.name);
+        let target = profile.map(|profile| Target {
+            id: profile.id.clone(),
+            revision: profile.revision,
+        });
+        let mut event = self.2.begin(work.plan.kind, name, target.as_ref());
+        event.detail("folder", json!(work.plan.folder));
+        let changes = work.plan.changes.iter().filter(|c| c.before != c.after);
+        event.files(Some(id), changes.map(FileChange::from));
+        if let Err(error) = tx.commit() {
+            return event.end(Err(error.into()));
+        }
 
         // The operation is durable before the first write. After process death
         // ownership still reflects the previous deployment until recovery.
@@ -310,22 +405,32 @@ impl Store {
             work.location.verify()?;
             self.finish(&work, created)
         })();
+        preview::remember(&self.2);
         match result {
-            Ok(view) => Ok(view),
+            Ok(view) => {
+                let view = event.end(Ok(view));
+                drop(guard);
+                if work.plan.next.is_none() {
+                    self.leave_game();
+                }
+                view
+            }
             Err(error) => {
                 // Cancelling says nothing about the files, so the next preview can stay fast.
                 if error.code != "CANCELLED" {
-                    for step in &steps {
+                    let files = steps.iter().map(|step| {
                         let mut file = work.location.path.clone();
                         file.extend(step.path.split('/'));
-                        preview::forget(&file);
-                    }
+                        file
+                    });
+                    preview::forget(&self.2, files);
                 }
                 // Do not undo a transaction SQLite already marked complete.
                 if self.rollback(id, &mut progress).is_err() {
-                    return Err(RECOVERY);
+                    logs::error(format!("Deployment: {}: {}", error.code, error.message));
+                    return event.end(Err(RECOVERY));
                 }
-                Err(error)
+                event.end(Err(error))
             }
         }
     }
@@ -334,8 +439,8 @@ impl Store {
         let tx = self.0.transaction_with_behavior(Immediate)?;
         let next = work.plan.next.as_ref();
         tx.execute(
-            "UPDATE deployment SET profile_id=?1,revision=?2",
-            params![next.map(|p| &p.id), next.map(|p| p.revision)],
+            "UPDATE deployment SET profile_id=?1,revision=?2,operation=?3",
+            params![next.map(|p| &p.id), next.map(|p| p.revision), work.plan.id],
         )?;
         tx.execute("DELETE FROM managed_files", [])?;
         {
@@ -374,7 +479,15 @@ impl Store {
         mut progress: impl FnMut(Progress) -> bool,
     ) -> Result<DeploymentState> {
         let _guard = library::lock(&self.1)?;
-        self.rollback(id, &mut progress)
+        let sql = "SELECT name FROM profiles
+            WHERE id=(SELECT profile_id FROM deployment_operation WHERE id=?1)";
+        let name: Option<String> = self.0.query_row(sql, [id], |r| r.get(0)).optional()?;
+        let event = self.2.begin("recover", &name.unwrap_or_default(), None);
+        let result = self.rollback(id, &mut progress);
+        if result.is_ok() {
+            self.2.undone(id);
+        }
+        event.end(result)
     }
 
     fn rollback(&mut self, id: &str, progress: &mut Report<'_>) -> Result<DeploymentState> {
@@ -386,6 +499,7 @@ impl Store {
             return Err(STALE);
         }
         let location = Location::load(&self.0)?;
+        location.check_idle()?;
         journal::rollback(&self.0, &self.1, &location.path, id, progress)?;
         location.verify()?;
         let tx = self.0.transaction_with_behavior(Immediate)?;
@@ -393,6 +507,25 @@ impl Store {
         let view = state(&tx)?;
         tx.commit()?;
         Ok(view)
+    }
+}
+
+impl From<&plan::Change> for FileChange {
+    fn from(change: &plan::Change) -> Self {
+        Self {
+            path: change.path.clone(),
+            kind: match (&change.before, &change.after) {
+                (None, _) => Happened::Added,
+                (_, None) => Happened::Removed,
+                _ => Happened::Changed,
+            },
+            before: change.before.clone(),
+            after: change.after.clone(),
+            bytes: None,
+            written: None,
+            source: change.source.clone(),
+            from: None,
+        }
     }
 }
 
@@ -404,6 +537,8 @@ fn clear_operation(db: &Connection, id: &str) -> Result<()> {
     Ok(())
 }
 
+#[cfg(test)]
+mod game_tests;
 #[cfg(test)]
 mod restart {
     use super::*;
@@ -510,11 +645,22 @@ mod restart {
         conn.execute_batch(include_str!("sample.sql")).unwrap();
         conn.execute_batch(include_str!("library.sql")).unwrap();
         conn.execute_batch(include_str!("priority.sql")).unwrap();
+        let mods = |db: &Connection| -> Vec<(String, String, String, bool)> {
+            let sql = "SELECT p.name,v.name||v.version,position,enabled FROM profiles p
+                JOIN profile_mods ON profile_id=p.id JOIN variants v ON v.id=variant_id";
+            let mut find = db.prepare(sql).unwrap();
+            let rows = find.query_map([], |r| {
+                let place: i64 = r.get(2)?;
+                Ok((r.get(0)?, r.get(1)?, place.to_string(), r.get(3)?))
+            });
+            rows.unwrap().collect::<rusqlite::Result<_>>().unwrap()
+        };
+        let before = mods(&conn);
+        assert!(!before.is_empty());
         drop(conn);
-        let mut fresh = Store::open_sample(&tmp.path().join("fresh.db")).unwrap();
-        let before = fresh.execute(Action::Load).unwrap();
         let mut store = Store::open(&db).unwrap();
-        assert_eq!(store.execute(Action::Load).unwrap(), before);
+        assert_eq!(mods(&store.0), before);
+        assert_eq!(store.execute(Action::Load).unwrap().profiles.len(), 2);
         assert!(store.deployment_state().unwrap().folder.is_none());
     }
 }

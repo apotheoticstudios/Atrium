@@ -1,0 +1,53 @@
+CRASH TIME: 2026-12-27 15:10:00
+Skyrim SSE v1.6.1170
+CrashLoggerSSE v1-29-5-0 Dec 27 2026 04:30:00
+
+Unhandled exception "C++ Exception" at 0x7FFC1234F19C KERNELBASE.dll+002F19C	nop dword ptr [rax+rax*1], eax
+Exception Flags: 0x00000081 (Noncontinuable)
+
+C++ EXCEPTION:
+	Type: nlohmann::json_abi_v3_11_2::detail::parse_error
+	Info: [json.exception.parse_error.101] parse error at line 3, column 1:
+expected '}' in file 'Data/SKSE/Plugins/SomeMod.json'
+	Throw Location: SomeMod.dll+0012345
+	Module: MSVCP140.dll
+Nested Exception (depth 1):
+Unhandled exception "C++ Exception" at 0x7FF6F03FD88A Inner.dll+032D88A	mov rax, [rcx]
+Exception Flags: 0x00000081 (Noncontinuable)
+
+C++ EXCEPTION:
+	Type: std::runtime_error
+	Info: inner
+	Throw Location: Inner.dll+032D88A
+	Module: Inner.dll
+
+POSSIBLE RELEVANT OBJECTS:
+	None found
+
+CALL STACK ([P]robable / [S]tack scan):
+	[ 0][P] 0x7FFC1234F19C         KERNELBASE.dll+002F19C
+	[ 1][P] 0x7FFB44446480       VCRUNTIME140.dll+0006480
+	[ 2][P] 0x7FFB11112222            SomeMod.dll+0012345
+
+MISSING MASTERS (FATAL: data load aborted before any plugin was loaded):
+	Patch.esp -> Middle.esp -> Gone.esm: NOT FOUND
+	Town.esp -> Lost.esm: NOT FOUND
+	Fix: install the missing file(s), or disable the plugin(s) that depend on them:
+		missing: Gone.esm
+		missing: Lost.esm
+		disable: Patch.esp (enabled in Plugins.txt)
+		disable: Town.esp (enabled in Plugins.txt)
+		intermediate: Middle.esp (pulled in as a master)
+	Not fatal alone (direct master absent, game skips the plugin):
+		Skipped.esp
+
+REGISTERS:
+	RAX 0x0                (size_t) [0]
+STACK:
+	[RSP+0   ] 0x0                (size_t) [0]
+MODULES:
+	SomeMod.dll 0x7FFB110FFEDD
+SKSE PLUGINS:
+	SomeMod.dll v1.2.0
+PLUGINS:
+	Light: 0	Regular: 0	Total: 0

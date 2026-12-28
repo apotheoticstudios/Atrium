@@ -145,7 +145,7 @@ Each change to the draft works out all files again. One check runs at a time and
 
 The desktop rejects a library call while another one runs. `ui/queue.ts` sends calls in order, apart from those that open a dialog, cancel something or read the kept result. **Compare folder** opens a dialog, so queuing it could hold up Save. The checks wait until a comparison has finished reading files. **Compare folder** itself has no button in the new design.
 
-LOOT, separators and conflicts inside BSA archives are left out until the backend supports them.
+LOOT, separators and conflicts inside BSA archives have no page yet. The [backend](#backend) supports them.
 
 ## Nexus Mods
 
@@ -199,7 +199,7 @@ Every call reads the first record of all plugins again. In a release build on ma
 
 ## Installer choices
 
-Many Skyrim mods bring a FOMOD installer along. Its file `fomod/ModuleConfig.xml` lists pages of options and says which files each option copies to where. `crates/storage/src/fomod.rs` reads that one file and follows the rules itself. It never runs anything from a mod. Older installers can be a script (`fomod/script.cs`). Atrium refuses those with `SCRIPTED_INSTALLER`, and such a ZIP can only be imported as it is.
+Many Skyrim mods bring a FOMOD installer along. Its file `fomod/ModuleConfig.xml` lists pages of options and says which files each option copies to where. `crates/storage/src/installer.rs` reads that one file and follows the rules itself. It never runs anything from a mod. Older installers can be a script (`fomod/script.cs`). The pages hear about those with `SCRIPTED_INSTALLER`, and Atrium then places the files by their folders.
 
 The import window shows the pages with these desktop commands.
 
@@ -208,7 +208,7 @@ The import window shows the pages with these desktop commands.
 | `open_installer`  | Token of a ZIP, saved profile         | The pages with everything that the mod and the profile suggest, or null if the ZIP has no installer    |
 | `installer_pages` | Token, choices                        | The pages after these choices                                                                          |
 | `installer_image` | Token, key of an image from the pages | The bytes of the image. Show them as a `data:` URL, because the content security policy blocks `blob:` |
-| `import_zip`      | Token, name and version, choices      | The new version. Without choices it imports the whole ZIP as it is                                     |
+| `import_zip`      | Token, name and version, choices      | The new version. Without choices it takes what the installer suggests                                  |
 
 A choice is a page, a group and all options of the group that are on. The page sends every group that the person changed and nothing else. `ready` says whether an import would accept the choices. `unmet` names what the mod asks for and the profile does not have. `missing` lists sources that the ZIP does not have. An installer stays open until its ZIP is imported or a running import is cancelled. That of a skipped ZIP stays in memory until Atrium closes.
 
@@ -225,7 +225,7 @@ A choice is a page, a group and all options of the group that are on. The page s
 
 ### Suggestions
 
-`crates/storage/src/fomod/suggest.rs` compares the options with the mods that are on in the saved profile. Each option gets two lists for the page. `fits` has the names of mods that it goes with, which is the reason to suggest it. `lacks` has files that it goes with and that are not on in the profile. Without a profile, both are empty.
+`crates/storage/src/installer/suggest.rs` compares the options with the mods that are on in the saved profile. Each option gets two lists for the page. `fits` has the names of mods that it goes with, which is the reason to suggest it. `lacks` has files that it goes with and that are not on in the profile. Without a profile, both are empty.
 
 | Sign                                                                        | What Atrium does with it                                                                                                                         |
 | --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -248,7 +248,7 @@ The ID of such a version comes from the digest of the ZIP and the list of its fi
 
 ### Limits
 
-Atrium does not store the choices. The library cannot show them later, and an update of the mod starts with the suggestions again. It does not read `info.xml`. If a ZIP has several installers at the same depth, it counts as having none. 7z archives need a new dependency.
+No page shows the stored choices yet, so an update of the mod starts with the suggestions again. If an archive has several installers at the same depth, it counts as having none.
 
 Suggestions do not say when the mod as a whole needs something that is missing. The launch check names such a plugin after the import. They do not read descriptions, compare versions of mods or know which options exclude each other in a group that allows several. An installer that copies more than 200,000 files over all its options, or has more than 16 MiB of plugin headers, gets suggestions from names and conditions only.
 
@@ -282,6 +282,131 @@ The entries are lines of JSON in `atrium.log`, in the folder that the system has
 
 Choosing folders, adding or removing tools, removing versions, exports and bookmarks only appear if they fail. Two Atrium windows share the log. If both fill it at the same moment, the older file can be lost. The log has not been tried on Windows.
 
+## Backend
+
+Everything below is built and tested on a Mac. **Most of it has no page yet, and none of it has run on Windows.** The commands that the pages used before keep their names and shapes.
+
+| Crate            | What it does                                                                                               |
+| ---------------- | ---------------------------------------------------------------------------------------------------------- |
+| `crates/storage` | The library, profiles, deployment, installers, the record of events, and `requests.rs` for the page        |
+| `crates/loot`    | LOOT's sorting and advice through `libloot`. LOOT only reads, and its order counts once `plugins` saves it |
+| `crates/online`  | Nexus Mods downloads, links, updates and collections, and the newest list for LOOT                         |
+| `crates/run`     | Starts a program, follows it until the game or tool has really ended, and says how it ended                |
+| `crates/scan`    | Lists the game folder, compares two lists, and reads what Steam says about its files                       |
+| `crates/traces`  | Reads logs of Skyrim, SKSE, crash loggers, Windows and tools. It opens no files itself                     |
+
+### Commands without a page
+
+`request` takes one tagged request and answers with its result. Each one is described where it is defined, in `crates/storage/src/requests.rs`. Slow ones send `request-progress` and stop with `cancel_request`.
+
+| Purpose            | Requests                                                                                                                                        |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| What happened      | `events`, `event`, `eventFiles`, `fileHistory`, `setNote`, `detailedLog`, `compareProfiles`, `restoreProfile`                                   |
+| Runs               | `openRuns`, `runReport`, `runText`, `textChange`, `setVerdict`, `capture`                                                                       |
+| Finding a problem  | `problems`, `silence`, `explainMod`, `verify`, `checkGameFiles`, `beginSearch`, `searches`, `answerSearch`, `endSearch`, `report`, `saveReport` |
+| Keeping order      | `modDetails`, `contents`, `editMods`, `sections`, `setSections`, `ignoreUpdate`                                                                 |
+| Settings and saves | `iniSettings`, `setIni`, `ownSaves`, `setOwnSaves`, `neededBySave`, `removeSaves`, `copySaves`                                                  |
+| The library        | `libraryFolder`, `moveLibrary`, `backups`, `makeBackup`, `restoreBackup`, `lookAtManager`, `bringOver`                                          |
+| Collections        | `collections`, `collection`, `installCollected`, `setCollected`, `useCollection`, `compareCollections`, `removeCollection`                      |
+
+| Command                                                    | What it does                                                                                  |
+| ---------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `loot`, `update_masterlist`                                | Sorts a saved profile and saves the user's own rules, and gets the newest list                |
+| `saves`, `inspect_archives`                                | The saves of a profile with missing plugins, and conflicts inside BSA archives                |
+| `read_logs`                                                | The newest lines of all logs: Atrium, LOOT, Skyrim, SKSE and tools                            |
+| `inspect_package`, `reinstall`                             | Everything about an archive, and installing a stored one again with other choices             |
+| `nexus_downloads`                                          | The download queue, `nxm:` links, updates, finding the page of a file, endorsing and tracking |
+| `add_collection`, `install_collected`, `export_collection` | Collections of Nexus Mods                                                                     |
+| `release_run`                                              | Stops waiting for a program that Atrium still follows                                         |
+| `rescue_backups`, `rescue`, `find_library`                 | For a library that does not open                                                              |
+
+Events are `run`, `collected`, `nexus-downloads` and `nexus-work`, next to the ones that the pages use already.
+
+### Database
+
+Migration 7 adds the Nexus Mods file of an archive. Migration 8 adds everything here and moves that file into `nexus_files`, which also keeps the last look for an update. **An older Atrium cannot open the library afterwards.** Atrium copies the catalogue to `skyrim-se.backups` first, keeps a copy of each of the last seven days with changes, and can put one back. A copy holds no mods.
+
+### Record of events
+
+`skyrim-se.events.sqlite3` is a database of its own, so a damaged record never affects a mod. An event is written before its work starts, so one without an end was cut short. It keeps:
+
+- every file that a deployment, a purge, Skyrim or a tool added, changed or removed, with its size, checksum and mod, and what happened to that file before;
+- every saved state of a profile, so that two moments can be compared and an older one restored;
+- every run of Skyrim or a tool: how it ended, crash logs with the likely cause, changed settings and what changed since the last good run.
+
+Records stay for 180 days and checksums for 90. The record takes at most 400 MB.
+
+`log.rs` and `logs.rs` are two logs on purpose. `log.rs` has sentences for the Logs page. `logs.rs` has every failure with its code and how long the work took, in `atrium.log` next to the library, up to 8 MB before it starts a new file. Lines with a number such as `#12` belong to that event. `detailedLog` adds every step until Atrium quits. A report for somebody who helps leaves out names, folders, keys and saves. The user sees each part before it is saved, and Atrium sends it nowhere.
+
+### Archives and installers
+
+`unpack.rs` reads ZIP, 7z and RAR. Atrium has no RAR code of its own, because the licence of UnRAR does not fit. It has the `tar` of the system unpack a RAR into a private folder, and compares every size and checksum with the headers that it reads itself. An encrypted or split archive is refused.
+
+`installer.rs` replaces `fomod.rs`. `installer/wizard.rs` gives the pages the same answers as before. An archive without a usable installer now gets its files placed by their folders, so a wrapper folder disappears and files for the folder of `SkyrimSE.exe` go into `Root`. Several folders like `00 Core` become packages to choose from. The library remembers the choices.
+
+### Starting programs
+
+`crates/run` creates the process on Windows. Skyrim gets `SteamAppId`, so that Steam does not start its launcher instead. A tool that needs administrator rights goes through the question of Windows. Atrium never ends a program, and the game goes on when Atrium quits. Arguments of a tool are one text with `{game}`, `{data}`, `{plugins}` and `{output}`. Shells cannot be tools.
+
+### Real game folder
+
+Deploying into Skyrim's own folder is built and switched off. Without the feature `game-folder`, `chooseGame` fails with `GAME_DISABLED`, and no profile hands its settings to the game. Turn it on only for tests with a copy of Skyrim that nobody needs:
+
+```sh
+npm run tauri -- build --debug --no-bundle --features game-folder
+```
+
+A deployment then also places plugins, INI files and, if the profile has its own, saves. What was there before comes back after a purge. Settings are compared one by one and load orders by plugin, so changes that the game made go into the profile.
+
+### Packages
+
+The project's owner approved these on 28 December 2026.
+
+| Package                        | Why                                                     | Licence           |
+| ------------------------------ | ------------------------------------------------------- | ----------------- |
+| `libloot` 0.29.8               | LOOT's own sorting and conditions                       | GPL-3.0-or-later  |
+| `sevenz-rust2` 0.30.0          | 7z archives                                             | Apache-2.0        |
+| `bzip2` 0.6.1                  | The patches in collections                              | MIT or Apache-2.0 |
+| `md-5` 0.11.0                  | Nexus Mods and collections name files by MD5            | MIT or Apache-2.0 |
+| `tauri-plugin-single-instance` | A link from the website reaches the window that is open | MIT or Apache-2.0 |
+
+`libloot` brings `esplugin` and `libloadorder`, both GPL-3.0. Atrium as a whole is therefore under GPL-3.0.
+
+### Limits
+
+- Collections: INI tweaks are not applied, and an export has no patches. No real collection and no real Vortex has been tried with them.
+- `crates/online` was only tested with a server on the same computer. It only trusts public certificates, so a network that adds its own gets in the way.
+- Open: requirements between mods, installing all downloads at once, LOOT rules for a single profile, and exports of the mod list.
+- Not planned: links instead of copies as the default, merging mods, automatic deployment, uploading reports and running scripts of mods.
+
+### Reference notes
+
+Read for behaviour and file formats. No upstream source code was copied. `crates/loot` includes the list of [loot/skyrimse](https://github.com/loot/skyrimse), which is in the public domain (CC0).
+
+| Project and commit                                                                                                                                           | Licence          | What Atrium took from it                                                                                                        |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| [libloot](https://github.com/loot/libloot) d0cda3f, [skyrimse](https://github.com/loot/skyrimse) 70a7ab1                                                     | GPL-3.0, CC0     | Used as they are, for sorting and advice                                                                                        |
+| [LOOT](https://github.com/loot/loot) 9c1a2b4, node-loot                                                                                                      | GPL-3.0          | How to keep the user's rules apart from the list. node-loot is not needed next to libloot                                       |
+| [Vortex](https://github.com/Nexus-Mods/Vortex) 2a983ac, vortex-api 6b9040d                                                                                   | GPL-3.0          | The format of collections, `vortex.deployment.json`, the questions about outside changes. Atrium loads no JavaScript extensions |
+| [node-nexus-api](https://github.com/Nexus-Mods/node-nexus-api) f3f9728, api-docs.nexusmods.com                                                               | GPL-3.0          | Paths, limits and links of the API                                                                                              |
+| [NexusMods.App](https://github.com/Nexus-Mods/NexusMods.App) 48284f3                                                                                         | GPL-3.0          | Undoing by recorded states                                                                                                      |
+| [Nexus Mod Manager](https://github.com/Nexus-Mods/Nexus-Mod-Manager) 74d1e7f                                                                                 | GPL-2.0          | Cleaning up after a stopped install                                                                                             |
+| [fomod-installer](https://github.com/Nexus-Mods/fomod-installer) af3c835, MO2's installers                                                                   | GPL-3.0          | Rules of FOMOD and BAIN installers                                                                                              |
+| [MO2](https://github.com/ModOrganizer2/modorganizer) 4ba22f0, tool_inibakery 355cac9, [Root Builder](https://github.com/Kezyma/ModOrganizer-Plugins) 0e1eb14 | GPL-3.0-or-later | Import of an instance, settings per profile, files beside `SkyrimSE.exe`. MO2's virtual file system is left out                 |
+| [node-turbowalk](https://github.com/Nexus-Mods/node-turbowalk) c8d9be0, node-wholocks 28da3bc                                                                | GPL-3.0          | Listing folders quickly and naming the program that holds a file                                                                |
+| [node-gamebryo-savegames](https://github.com/Nexus-Mods/node-gamebryo-savegames) 9149445                                                                     | GPL-3.0          | The start of a save                                                                                                             |
+| [Wrye Bash](https://github.com/wrye-bash/wrye-bash) 6b34d6b                                                                                                  | GPL-3.0          | BAIN packages and checks of plugins. Its Bashed Patch is left out                                                               |
+| [xEdit](https://github.com/TES5Edit/TES5Edit) ae5fe20                                                                                                        | MPL-2.0          | Record headers, and the lines of its logs                                                                                       |
+| [SKSE64](https://github.com/ianpatt/skse64) 8418fe7, [skyrim_decomp](https://github.com/Mudcrab-Team/skyrim_decomp) c68cf1b                                  | own terms, CC0   | What an SKSE plugin says about the versions of Skyrim that it fits                                                              |
+| [Engine Fixes](https://github.com/aers/EngineFixesSkyrim64) b289e3d, [JContainers](https://github.com/SilverIce/JContainers) 98ca313                         | MIT              | Files that each needs beside the game, and their logs                                                                           |
+| [Pandora](https://github.com/Monitor221hz/Pandora-Behaviour-Engine-Plus) 1f26bbc, [PGPatcher](https://github.com/hakasapl/PGPatcher) bde69bc                 | GPL-3.0          | When their output is out of date, and their logs                                                                                |
+| [Tamriel](https://github.com/sjoygsh/Tamriel) 20d9d8e, [skyrim-ai-assistant-toolkit](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit) bb29790  | MIT              | Which mistakes in a setup are worth a check                                                                                     |
+| [Reloaded-II](https://github.com/Reloaded-Project/Reloaded-II) b681668                                                                                       | GPL-3.0          | Following a started program                                                                                                     |
+| [SteamKit](https://github.com/SteamRE/SteamKit) 3fd5b41                                                                                                      | LGPL-2.1         | The format of Steam's list of files                                                                                             |
+| [Crash Logger](https://github.com/alandtse/CrashLoggerSSE) 170c98c                                                                                           | MIT              | The format of crash logs                                                                                                        |
+
+Looked at and not used: nifskope and PyNifly (3D models), FFmpeg (video and sound), SSE-Auto-Translator (translations), Wabbajack (whole mod lists), SteamDepotDownloaderGUI (needs the user's Steam account), skyrimmt (Skyrim on a Mac) and sse-mod-skyrim-search-se (a mod for inside the game).
+
 ## Phase 5 on macOS
 
 SQLite migration 5 stores one selected Skyrim SE folder and a local tools list. The launcher reads Steam's folder from the Windows registry, Steam library paths and the install directory for app 489830. A manual selection must contain SkyrimSE.exe and Data/Skyrim.esm. The version reader follows bounded PE32+ resource offsets to the fixed file version without loading code. Skyrim SE 1.5.97 has the placeholder 1.0.0.0 there, so the reader then takes the product version text. A missing or unreadable runtime blocks the check. SKSE presence alone says nothing about compatibility.
@@ -300,15 +425,15 @@ Each group lives under `profiles/<id>` in the library. Matching files are staged
 
 The desktop makes the quick checks, asks for confirmation and resolves the program again. For the game it now also compares every file of the saved profile. It starts nothing if the program is no longer the one that was confirmed. Any check with the level `blocked` stops the game. `LaunchState.blockers` has the real number of problems, since the list ends after 20 problems with plugins and files.
 
-On Windows, `ShellExecuteW` starts the program in its own folder. Windows then asks for administrator rights where a tool needs them and warns about downloaded files. The call runs on the thread of the window, which is set up for COM. On a Mac, `open` starts Mac apps.
+On Windows, `crates/run` [starts the program](#starting-programs) in its own folder. The confirmation says so if the program was downloaded. On a Mac, `open` starts Mac apps.
 
 ### References
 
 - [Vortex profile management](https://github.com/Nexus-Mods/Vortex/blob/50655f6e3d8233a090ede6ba645646baf055f96d/src/renderer/src/extensions/profile_management/index.ts), GPL v3, registers files for synchronisation to and from profiles. Atrium currently makes those transfers explicit so a switch cannot replace live settings.
 - [MO2 Skyrim SE support](https://github.com/ModOrganizer2/modorganizer-game_bethesda/blob/a6a23403134afe08645aa97d6d376aab9d2ba861/src/games/skyrimse/gameskyrimse.cpp) and [local saves](https://github.com/ModOrganizer2/modorganizer-game_bethesda/blob/a6a23403134afe08645aa97d6d376aab9d2ba861/src/gamebryo/gamebryolocalsavegames.cpp) informed the Steam ID, plugin list names and separation of save storage from live redirection. Upstream licence unconfirmed for this plugin. No upstream code was copied.
 - [MO2 game version](https://github.com/ModOrganizer2/modorganizer-game_bethesda/blob/a6a23403134afe08645aa97d6d376aab9d2ba861/src/gamebryo/gamegamebryo.cpp#L139-L149), upstream licence unconfirmed, and [SKSE64](https://github.com/ianpatt/skse64/blob/e641c64c52385cf32b8474eabcc3d42d51125d18/skse64_loader_common/IdentifyEXE.cpp), under its own licence. Both read the ProductVersion text as well as the numbers, because some game builds have only a placeholder in the numbers. They ask Windows for it. Atrium reads the file itself, so the same check works on a Mac. No upstream code was copied.
-- MO2 at commit [4ba22f0](https://github.com/ModOrganizer2/modorganizer/blob/4ba22f0d8b6f9e08e44008b8395cd774551b4ebe/src/spawn.cpp), GPL v3 or later: `spawn.cpp`, `processrunner.cpp` and `executableslist.cpp`. MO2 creates the process itself in a chosen folder and handles missing administrator rights as a separate case. It sets `SteamAPPId` and offers to start Steam if the game folder has Steam's library. Atrium leaves administrator rights to Windows. It neither sets that variable nor starts Steam, so its confirmation asks for Steam to be started first.
-- Vortex at commit [50655f6](https://github.com/Nexus-Mods/Vortex/blob/50655f6e3d8233a090ede6ba645646baf055f96d/src/renderer/src/util/StarterInfo.ts), GPL v3: `StarterInfo.ts` starts a tool in its chosen folder, or in the folder of its program. Atrium always uses the folder of the program and has no launch arguments yet. No upstream code was copied from either.
+- MO2 at commit [4ba22f0](https://github.com/ModOrganizer2/modorganizer/blob/4ba22f0d8b6f9e08e44008b8395cd774551b4ebe/src/spawn.cpp), GPL v3 or later: `spawn.cpp`, `processrunner.cpp` and `executableslist.cpp`. MO2 creates the process itself in a chosen folder and handles missing administrator rights as a separate case. It sets `SteamAPPId` and offers to start Steam if the game folder has Steam's library. Atrium leaves administrator rights to Windows. It sets that variable for Skyrim but does not start Steam, so its confirmation asks for Steam to be started first.
+- Vortex at commit [50655f6](https://github.com/Nexus-Mods/Vortex/blob/50655f6e3d8233a090ede6ba645646baf055f96d/src/renderer/src/util/StarterInfo.ts), GPL v3: `StarterInfo.ts` starts a tool in its chosen folder, or in the folder of its program. Atrium always uses the folder of the program. No upstream code was copied from either.
 
 ### Verification boundary
 

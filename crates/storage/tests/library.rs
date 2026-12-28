@@ -54,8 +54,8 @@ fn duplicate_zip_versions_and_profile_ownership() {
         dir.path(),
         &[
             ("Data/leaf.dds", b"green"),
-            ("bark.dds", b"brown"),
-            ("bark2.dds", b"brown"),
+            ("Data/bark.dds", b"brown"),
+            ("Data/bark2.dds", b"brown"),
         ],
     );
     let first = store.import_zip(&file, details("1"), |_| true).unwrap();
@@ -67,7 +67,7 @@ fn duplicate_zip_versions_and_profile_ownership() {
     assert_eq!(count(&dir, "archives"), 1);
     let files = store.list_files(&first.variant_id).unwrap();
     assert_eq!(files.len(), 3);
-    assert_eq!(files[2].path, "Data/leaf.dds");
+    assert_eq!(files[2].path, "leaf.dds");
     assert_eq!(
         fs::read(
             dir.path()
@@ -79,7 +79,7 @@ fn duplicate_zip_versions_and_profile_ownership() {
     );
     let file = make(
         dir.path(),
-        &[("Data/leaf.dds", b"red"), ("bark.dds", b"brown")],
+        &[("Data/leaf.dds", b"red"), ("Data/bark.dds", b"brown")],
     );
     assert_eq!(
         store
@@ -551,58 +551,103 @@ fn bookmarks_persist_without_fetching_and_reject_credentials() {
 }
 
 #[test]
-fn a_library_from_before_installer_choices_keeps_everything() {
-    let (dir, mut store) = setup();
+fn an_older_library_keeps_its_mods_files_and_tools() {
+    let versions = [
+        include_str!("../src/schema.sql"),
+        include_str!("../src/library.sql"),
+        include_str!("../src/priority.sql"),
+        include_str!("../src/deployment.sql"),
+        include_str!("../src/launcher.sql"),
+        include_str!("../src/installer.sql"),
+        include_str!("../src/nexus.sql"),
+    ];
+    for version in [5, 6, 7] {
+        upgrade(&versions[..version]);
+    }
+}
+fn upgrade(versions: &[&str]) {
+    let dir = tempdir().unwrap();
     let path = dir.path().join("local.db");
-    let mut add = |version: &str, files: &[(&str, &[u8])]| {
-        let zip = make(dir.path(), files);
-        let added = store.import_zip(&zip, details(version), |_| true);
-        added.unwrap().variant_id
-    };
-    let first = add("1", &[("a.esp", b"both"), ("b.esp", b"first")]);
-    let second = add("2", &[("a.esp", b"both"), ("c.esp", b"second")]);
-    let rows = json!([{"variantId": first, "enabled": true}]);
-    let save = json!({"type": "save", "target": {"id": "default", "revision": 1}, "rows": rows});
-    store
-        .execute(serde_json::from_value(save).unwrap())
-        .unwrap();
-    let contents = |store: &mut Store| {
-        let state = store.execute(Action::Load).unwrap();
-        let files = [&first, &second].map(|id| store.list_files(id).unwrap());
-        serde_json::to_value((state, files)).unwrap()
-    };
-    let before = contents(&mut store);
-    drop(store);
-
-    // Back to the table that allows only one version for each ZIP.
-    let (old, _) = include_str!("../src/library.sql").split_once(';').unwrap();
-    let old = old.replace("TABLE archives", "TABLE old");
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch(&format!(
-        "PRAGMA foreign_keys=OFF; {old}; INSERT INTO old
-         SELECT variant_id,digest,filename,bytes,expanded_bytes,file_count FROM archives;
-         DROP TABLE archives; ALTER TABLE old RENAME TO archives; PRAGMA user_version=5;"
+    let old = rusqlite::Connection::open(&path).unwrap();
+    for sql in versions {
+        old.execute_batch(sql).unwrap();
+    }
+    let digest = |c: char| c.to_string().repeat(64);
+    old.execute_batch(&format!(
+        "INSERT INTO variants VALUES('v','pine','Pines','1','Trees','');
+         INSERT INTO archives(variant_id,digest,filename,bytes,expanded_bytes,file_count)
+         VALUES('v','{a}','Pines.zip',9,5,2);
+         INSERT INTO variant_files VALUES('v','a.dds','A.dds','{b}',2),('v','b.dds','b.dds','{c}',3);
+         INSERT INTO profiles(id,name) VALUES('p','Mine');
+         INSERT INTO profile_mods VALUES('p',0,'v',1);
+         INSERT INTO file_winners VALUES('p','a.dds','v');
+         INSERT INTO local_tools VALUES('t','xEdit','/tools/xEdit.exe');",
+        a = digest('a'),
+        b = digest('b'),
+        c = digest('c')
     ))
     .unwrap();
-    let again = "INSERT INTO archives SELECT 'new',digest,filename,bytes,expanded_bytes,file_count
-                 FROM archives LIMIT 1";
-    assert!(db.execute(again, []).is_err());
+    let with_nexus = versions.len() == 7;
+    if with_nexus {
+        old.execute_batch("UPDATE archives SET nexus_mod=12604,nexus_file=9;")
+            .unwrap();
+    }
+    drop(old);
 
     let mut store = Store::open(&path).unwrap();
-    assert_eq!(contents(&mut store), before);
-    let number = |sql: &str| db.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
-    assert_eq!(number("PRAGMA user_version"), 7);
-    let mut broken = db.prepare("PRAGMA foreign_key_check").unwrap();
+    let workspace = store.execute(Action::Load).unwrap();
+    let archive = workspace.variants[0].archive.as_ref().unwrap();
+    assert_eq!(
+        (archive.filename.as_str(), archive.bytes, archive.file_count),
+        ("Pines.zip", 9, 2)
+    );
+    let nexus = NexusFile {
+        mod_id: 12604,
+        file_id: 9,
+    };
+    assert_eq!(archive.nexus, with_nexus.then_some(nexus));
+    assert_eq!(workspace.profiles[0].rows.len(), 1);
+    assert_eq!(workspace.profiles[0].policy.overrides["a.dds"], "v");
+    let files = store.list_files("v").unwrap();
+    let paths: Vec<_> = files.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(paths, ["A.dds", "b.dds"]);
+    drop(store);
+
+    let new = rusqlite::Connection::open(&path).unwrap();
+    let number = |sql: &str| new.query_row(sql, [], |row| row.get::<_, i64>(0));
+    assert_eq!(number("PRAGMA user_version").unwrap(), 8);
+    let mut broken = new.prepare("PRAGMA foreign_key_check").unwrap();
     assert!(!broken.exists([]).unwrap());
-    // The file list still belongs to its version and goes with it.
-    store.remove_version(&second).unwrap();
-    assert_eq!(number("SELECT count(*) FROM variant_files"), 2);
-    assert_eq!(number("SELECT count(*) FROM archives"), 1);
-    assert_eq!(count(&dir, "blobs"), 2);
+    // One archive can be there with several versions now.
+    let again = "INSERT INTO archives(variant_id,digest,filename,bytes,expanded_bytes,file_count)
+                 SELECT 'v2',digest,filename,bytes,expanded_bytes,file_count FROM archives";
+    new.execute_batch(&format!(
+        "INSERT INTO variants VALUES('v2','pine','Pines','2','Trees',''); {again}"
+    ))
+    .unwrap();
+    new.execute_batch("PRAGMA foreign_keys=ON; DELETE FROM profiles; DELETE FROM variants;")
+        .unwrap();
+    let left: i64 = new
+        .query_row(
+            "SELECT (SELECT count(*) FROM archives)+(SELECT count(*) FROM variant_files)",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        left, 0,
+        "files still belong to their archive, and archives to their mod"
+    );
+    let tool: String = new
+        .query_row("SELECT name||arguments||pinned FROM local_tools", [], |r| {
+            r.get(0)
+        })
+        .unwrap();
+    assert_eq!(tool, "xEdit0");
 }
 
 #[test]
-fn versions_know_their_file_on_nexus_mods_and_older_libraries_open() {
+fn versions_know_their_file_on_nexus_mods() {
     let (dir, mut store) = setup();
     let zip = make(dir.path(), &[("a.esp", b"one")]);
     let id = store.import_zip(&zip, details("1"), |_| true).unwrap();
@@ -612,21 +657,6 @@ fn versions_know_their_file_on_nexus_mods_and_older_libraries_open() {
         state.variants.remove(0).archive.unwrap()
     };
     assert_eq!(archive(&mut store).nexus, None);
-    let files = store.list_files(&id).unwrap().len();
-    drop(store);
-
-    // Back to a library that has no place for it.
-    let path = dir.path().join("local.db");
-    let db = rusqlite::Connection::open(&path).unwrap();
-    db.execute_batch(
-        "ALTER TABLE archives DROP COLUMN nexus_mod; ALTER TABLE archives DROP COLUMN nexus_file;
-         PRAGMA user_version=6;",
-    )
-    .unwrap();
-    let mut store = Store::open(&path).unwrap();
-    assert_eq!(archive(&mut store).filename, "input.zip");
-    assert_eq!(store.list_files(&id).unwrap().len(), files);
-
     let file = NexusFile {
         mod_id: 12604,
         file_id: 7,
@@ -635,7 +665,5 @@ fn versions_know_their_file_on_nexus_mods_and_older_libraries_open() {
     // The same ZIP can be on several pages. The first one stays.
     let other = NexusFile { mod_id: 5, ..file };
     store.set_nexus_file(&id, other).unwrap();
-    drop(store);
-    let mut store = Store::open(&path).unwrap();
     assert_eq!(archive(&mut store).nexus, Some(file));
 }

@@ -1,0 +1,324 @@
+//! Archives that the user chose, dropped or downloaded, until they are in the library.
+//!
+//! The page names them by a token and never passes a path on, so that it can only import what the
+//! user picked in the dialog of the system or dropped on the window.
+use super::{db, dialog, downloads, logs, nexus, reporter};
+use atrium_storage::{
+    installer::{Choice, Inspection, Package},
+    log::Source,
+    Failure, ImportResult, Metadata, NexusFile, Progress, Target,
+};
+use serde::Serialize;
+use serde_json::Value;
+use std::{
+    collections::VecDeque,
+    path::PathBuf,
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard, PoisonError,
+    },
+};
+use tauri::{ipc::Response, AppHandle, Emitter, Manager};
+
+const ARCHIVES: [&str; 3] = ["zip", "7z", "rar"];
+
+#[derive(Default)]
+pub struct Offers {
+    next: u64,
+    entries: VecDeque<Entry>,
+}
+pub type Queue = Mutex<Offers>;
+#[derive(Clone)]
+pub struct Entry {
+    token: u64,
+    pub path: PathBuf,
+    cancel: Arc<AtomicBool>,
+    /// Set once somebody looked into it.
+    // shortcut: a skipped archive keeps its list of files until Atrium closes, drop it on skip if
+    // large ones add up.
+    package: Option<Arc<Package>>,
+    /// The profile that the open installer asks about.
+    profile: Option<String>,
+}
+#[derive(Clone, Serialize)]
+pub struct Offer {
+    token: u64,
+    pub filename: String,
+    bytes: u64,
+    /// What the archive or its download says about itself, for the form.
+    pub details: Option<downloads::Suggestion>,
+}
+#[derive(Clone, Serialize)]
+struct Update {
+    token: u64,
+    progress: Progress,
+}
+
+impl Offers {
+    fn add(&mut self, path: PathBuf, package: Option<Package>) -> u64 {
+        self.next += 1;
+        self.entries.push_back(Entry {
+            token: self.next,
+            path,
+            cancel: Arc::default(),
+            package: package.map(Arc::new),
+            profile: None,
+        });
+        self.next
+    }
+}
+fn queue(app: &AppHandle) -> MutexGuard<'_, Offers> {
+    let queue = app.state::<Queue>().inner().lock();
+    queue.unwrap_or_else(PoisonError::into_inner)
+}
+
+pub fn offer(app: &AppHandle, paths: &[PathBuf]) -> Result<Vec<Offer>, Failure> {
+    if paths.len() > 32 {
+        return Err(Failure::new(
+            "TOO_MANY",
+            "Choose up to 32 archives at a time.",
+        ));
+    }
+    let mut result = Vec::new();
+    for path in paths {
+        let meta = path.symlink_metadata()?;
+        let extension = path.extension().unwrap_or_default();
+        if !meta.is_file() || !ARCHIVES.iter().any(|e| extension.eq_ignore_ascii_case(e)) {
+            return Err(Failure::new(
+                "NOT_ZIP",
+                "Choose ZIP, 7z or RAR archives. Folders and links do not work here.",
+            ));
+        }
+        let filename = path.file_name().unwrap_or_default().to_string_lossy();
+        result.push(Offer {
+            token: queue(app).add(path.clone(), None),
+            filename: filename.into_owned(),
+            bytes: meta.len(),
+            details: downloads::suggestion(path),
+        });
+    }
+    Ok(result)
+}
+pub fn offered(app: &AppHandle, token: u64) -> Result<Entry, Failure> {
+    let queue = queue(app);
+    let entry = queue.entries.iter().find(|entry| entry.token == token);
+    let entry = entry.cloned();
+    entry.ok_or_else(|| Failure::new("EXPIRED", "Choose the archive again."))
+}
+
+#[tauri::command]
+pub async fn choose_zips(app: AppHandle) -> Result<Vec<Offer>, Failure> {
+    let chosen = dialog(&app)
+        .set_title("Import archives")
+        .add_filter("ZIP, 7z and RAR archives", &ARCHIVES)
+        .pick_files()
+        .await
+        .unwrap_or_default();
+    let paths: Vec<_> = chosen.iter().map(|f| f.path().to_owned()).collect();
+    logs::check(&app, Source::Library, None, offer(&app, &paths))
+}
+
+/// Offers the library's own copy of an archive, to install it again with other choices.
+#[tauri::command]
+pub async fn reinstall(app: AppHandle, id: String) -> Result<Offer, Failure> {
+    logs::named(
+        app,
+        "Opening a stored archive",
+        Source::Library,
+        None,
+        move |app| {
+            let package = db(app)?.stored_package(&id, |_| true)?;
+            Ok(Offer {
+                filename: package.filename.clone(),
+                bytes: package.bytes(),
+                token: queue(app).add(package.path.clone(), Some(package)),
+                details: None,
+            })
+        },
+    )
+    .await
+}
+
+#[tauri::command]
+pub fn cancel_import(app: AppHandle, token: u64) {
+    if let Some(entry) = queue(&app).entries.iter().find(|e| e.token == token) {
+        entry.cancel.store(true, Ordering::Relaxed)
+    }
+}
+
+impl Entry {
+    /// Tells the page how far the work on this archive is.
+    pub fn progress<'a>(&'a self, app: &'a AppHandle) -> impl FnMut(Progress) -> bool + 'a {
+        let token = self.token;
+        reporter(&self.cancel, move |progress| {
+            let _ = app.emit("import-progress", Update { token, progress });
+        })
+    }
+    /// Only the first question about an archive reads all of it.
+    fn open(&self, app: &AppHandle) -> Result<Arc<Package>, Failure> {
+        if let Some(package) = &self.package {
+            return Ok(package.clone());
+        }
+        let opened = Package::open(&self.path, self.progress(app)).map(Arc::new);
+        if opened.is_err() {
+            self.finish(app, &opened);
+        }
+        let package = opened?;
+        self.update(app, |kept| kept.package = Some(package.clone()));
+        Ok(package)
+    }
+    fn update(&self, app: &AppHandle, change: impl FnOnce(&mut Entry)) {
+        let mut queue = queue(app);
+        let kept = queue.entries.iter_mut().find(|e| e.token == self.token);
+        if let Some(kept) = kept {
+            change(kept);
+        }
+    }
+    /// Forgets an archive that is done with, or that the user gave up on.
+    pub fn finish<T>(&self, app: &AppHandle, result: &Result<T, Failure>) {
+        if result.is_ok() || self.cancel.load(Ordering::Relaxed) {
+            queue(app).entries.retain(|entry| entry.token != self.token);
+        }
+    }
+}
+
+/// What is in an archive, and what these choices in its installer install. The installer can ask
+/// what the saved profile contains.
+#[tauri::command]
+pub async fn inspect_package(
+    app: AppHandle,
+    token: u64,
+    profile: Option<String>,
+    choices: Vec<Choice>,
+) -> Result<Inspection, Failure> {
+    let about = profile.clone();
+    logs::named(
+        app,
+        "Looking into an archive",
+        Source::Library,
+        about,
+        move |app| {
+            let package = offered(app, token)?.open(app)?;
+            db(app)?.inspect_package(&package, profile.as_deref(), &choices)
+        },
+    )
+    .await
+}
+
+/// The first pages of the installer of an archive, or nothing if it has none. It can ask what the
+/// saved profile `target` contains, here and in the import.
+#[tauri::command]
+pub async fn open_installer(
+    app: AppHandle,
+    token: u64,
+    target: Option<Target>,
+) -> Result<Option<Value>, Failure> {
+    let profile = target.map(|target| target.id);
+    let about = profile.clone();
+    logs::named(
+        app,
+        "Opening an installer",
+        Source::Library,
+        about,
+        move |app| {
+            let entry = offered(app, token)?;
+            let package = entry.open(app)?;
+            entry.update(app, |kept| kept.profile = profile.clone());
+            db(app)?.wizard(&package, profile.as_deref(), &[])
+        },
+    )
+    .await
+}
+
+/// The pages of an open installer after these choices.
+#[tauri::command]
+pub async fn installer_pages(
+    app: AppHandle,
+    token: u64,
+    choices: Vec<Choice>,
+) -> Result<Option<Value>, Failure> {
+    logs::named(
+        app,
+        "Following an installer",
+        Source::Library,
+        None,
+        move |app| {
+            let entry = offered(app, token)?;
+            let package = entry.package.as_ref().ok_or_else(expired)?;
+            db(app)?.wizard(package, entry.profile.as_deref(), &choices)
+        },
+    )
+    .await
+}
+
+/// The bytes of a picture, by the path that its installer has for it.
+#[tauri::command]
+pub async fn installer_image(
+    app: AppHandle,
+    token: u64,
+    image: String,
+) -> Result<Response, Failure> {
+    logs::named(
+        app,
+        "Reading a picture",
+        Source::Library,
+        None,
+        move |app| {
+            let package = offered(app, token)?.package.ok_or_else(expired)?;
+            Ok(Response::new(package.image(&image, |_| true)?.bytes))
+        },
+    )
+    .await
+}
+fn expired() -> Failure {
+    Failure::new("EXPIRED", "Open the installer of this archive again.")
+}
+
+/// Imports an archive with these choices, or with what its installer suggests.
+#[tauri::command]
+pub async fn import_zip(
+    app: AppHandle,
+    token: u64,
+    details: Metadata,
+    profile: Option<String>,
+    choices: Option<Vec<Choice>>,
+    nexus: Option<NexusFile>,
+) -> Result<ImportResult, Failure> {
+    let entry = logs::check(&app, Source::Library, None, offered(&app, token))?;
+    let title = format!("{} {}", details.name.trim(), details.version.trim());
+    let path = entry.path.clone();
+    logs::importing(&app, &path);
+    let handle = app.clone();
+    // The sentence about an import says more than its failure alone, so `named` is not for this.
+    let result = super::work("Importing an archive", move || {
+        let progress = entry.progress(&handle);
+        let mut store = db(&handle)?;
+        let result = match &entry.package {
+            Some(package) => store.import_package(
+                package,
+                details,
+                choices.as_deref().unwrap_or_default(),
+                profile.as_deref().or(entry.profile.as_deref()),
+                progress,
+            ),
+            None if choices.is_some() => Err(expired()),
+            None => store.import_zip(&entry.path, details, progress),
+        };
+        if let (Ok(done), Some(file)) = (&result, nexus) {
+            // The import is done. Without this, the file name still says which mod it is.
+            if let Err(failure) = store.set_nexus_file(&done.variant_id, file) {
+                atrium_storage::logs::error(format!("Nexus file: {}", failure.code));
+            }
+        }
+        drop(store);
+        if result.is_ok() {
+            downloads::imported(&handle, &entry.path);
+            nexus::imported(&handle, &entry.path);
+        }
+        entry.finish(&handle, &result);
+        result
+    })
+    .await;
+    logs::import(&app, &path, &title, &result);
+    result
+}

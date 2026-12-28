@@ -40,7 +40,7 @@ export function fitting({
 function parts(filename: string) {
   const stem = filename
     .trim()
-    .replace(/\.zip$/i, '')
+    .replace(/\.(zip|7z|rar)$/i, '')
     .trim()
   // Browsers number a repeated download, as in "Oak 1.2 (1)".
   const download = stem.replace(/ ?\(\d+\)$/, '')

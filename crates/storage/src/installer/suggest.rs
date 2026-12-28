@@ -8,22 +8,27 @@
 //!
 //! Whatever most options have in common, or the name of the installer says, is about the mod as a
 //! whole. It says nothing about a single option.
+#[cfg(test)]
+mod tests;
+
 use super::{
+    choose::{copies, Facts, Kind, State, MOST_COPIES},
     config::{Condition, Item},
-    Installer, OptionKind, MOST_COPIES,
+    Package,
 };
 use crate::{
     path_key::fold,
     plugins,
-    preview::{at_top, data_path, PLUGINS},
-    unpack::{self, Zip},
+    preview::{at_top, PLUGINS},
+    unpack::{Contents, Report},
+    Result,
 };
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     io::Read,
 };
 
-/// What Atrium reads of all plugins in a ZIP together. Each needs only its first record.
+/// What Atrium reads of all plugins in an archive together. Each needs only its first record.
 const LARGEST_HEADERS: u64 = 16 << 20;
 /// A mod whose name has nothing but these could be any.
 const COMMON: [&str; 58] = [
@@ -55,7 +60,7 @@ pub(super) struct Advice {
     pub fit: Fit,
 }
 
-/// A plugin of the profile, or a file that the installer asks about.
+/// A file of the profile or the game that an option can go with.
 pub(super) struct Has {
     pub on: bool,
     /// The mod that it comes from. None if it says nothing about the options.
@@ -63,23 +68,56 @@ pub(super) struct Has {
 }
 /// By key.
 pub(super) type Profile = HashMap<String, Has>;
+/// The files that a plugin needs, as name and key.
+pub(super) type Masters = Vec<(String, String)>;
 /// The name of each plugin by its key.
 type Needs = BTreeMap<String, String>;
 
-impl Installer {
-    pub(super) fn advise(&mut self, zip: &mut Zip, profile: &Profile, mods: &Names<'_>) {
-        let mut needs = self.needs(zip).into_iter();
+/// What the plugins of an archive need, for each by its number. Nothing if that is too much to read.
+pub(super) fn read_masters(
+    wanted: &BTreeSet<usize>,
+    contents: &mut Contents,
+    progress: &mut Report<'_>,
+) -> Result<HashMap<usize, Masters>> {
+    let mut left = LARGEST_HEADERS;
+    let look = |input: &mut dyn Read| {
+        let mut input = input.take(left);
+        let masters = plugins::masters(&mut input);
+        left = input.limit();
+        masters.unwrap_or_default()
+    };
+    let found = contents.starts(wanted, look, progress)?;
+    // Half of the answer could suggest the wrong option.
+    Ok(if left == 0 { HashMap::new() } else { found })
+}
+
+impl Package {
+    /// The files of other mods that the plugins of this one need, as key and name.
+    pub(super) fn needed(&self) -> BTreeMap<&str, &str> {
+        let own = self.own_plugins();
+        let all = self.masters.values().flatten();
+        let all = all.map(|(name, key)| (key.as_str(), name.as_str()));
+        all.filter(|(key, _)| !own.contains(key)).collect()
+    }
+    fn own_plugins(&self) -> HashSet<&str> {
+        let names = self.files.list.iter();
+        let names = names.map(|file| file.key.rsplit('/').next().unwrap_or_default());
+        names.filter(|name| at_top(name, &PLUGINS)).collect()
+    }
+
+    /// What the profile says about each option, in the order of the installer.
+    pub(super) fn advice(&self, facts: &Facts, profile: &Profile, mods: &Names<'_>) -> Vec<Advice> {
+        let mut needs = self.needs().into_iter();
         let mut advice = Vec::new();
         for group in self.config.steps.iter().flat_map(|step| &step.groups) {
             let mut named: Vec<_> = group.options.iter().map(|o| mods.option(&o.name)).collect();
             // If one of them has to be chosen, the name of a mod that all have does not help.
-            if let (true, [first, others @ ..]) = (group.kind.is_single(), &named[..]) {
+            if let (true, [first, others @ ..]) = (group.rule.is_single(), &named[..]) {
                 let mut common = first.clone();
                 common.retain(|name| others.iter().all(|other| other.contains(name)));
                 if !others.is_empty() {
-                    named
-                        .iter_mut()
-                        .for_each(|names| *names = &*names - &common);
+                    let without = |names: &mut BTreeSet<_>| *names = &*names - &common;
+                    named.iter_mut().for_each(without);
                 }
             }
             for (option, named) in group.options.iter().zip(named) {
@@ -87,21 +125,16 @@ impl Installer {
                 let mut lacks = BTreeSet::new();
                 let from = |key: &str| profile.get(key).and_then(|has| has.from.clone());
 
-                let usual = option.kinds.last().map(|(_, kind)| *kind);
-                let better = option.kinds.iter().filter(|(_, kind)| {
-                    let usual = usual.filter(|usual| *usual > OptionKind::Recommended);
-                    usual.is_some_and(|usual| *kind < usual)
-                });
-                let asked: Vec<_> = better.map(|(condition, _)| self.asked(condition)).collect();
+                let better = option.kinds.iter();
+                let better = better
+                    .filter(|(_, kind)| option.kind > Kind::Recommended && *kind < option.kind);
+                let asked: Vec<_> = better.map(|(when, _)| asked(when, facts)).collect();
                 if asked.iter().any(Asked::holds) {
-                    let on = asked
-                        .iter()
-                        .filter(|asked| asked.holds())
-                        .flat_map(|a| &a.on);
-                    fits.extend(on.filter_map(|name| from(&data_path(name)?.1)));
+                    let on = asked.iter().filter(|asked| asked.holds());
+                    fits.extend(on.flat_map(|a| &a.on).filter_map(|(key, _)| from(key)));
                 } else {
                     let off = asked.iter().flat_map(|asked| &asked.off);
-                    lacks.extend(off.map(|name| (*name).to_owned()));
+                    lacks.extend(off.map(|(_, name)| (*name).to_owned()));
                 }
 
                 let mut made = BTreeSet::new();
@@ -123,62 +156,37 @@ impl Installer {
                 advice.push(Advice { fits, lacks, fit });
             }
         }
-        let groups = self.config.steps.iter_mut().flat_map(|s| &mut s.groups);
-        let options = groups.flat_map(|group| &mut group.options);
-        for (option, advice) in options.zip(advice) {
-            option.advice = advice;
-        }
+        advice
     }
 
     /// The plugins of other mods that each option needs, for all options in order.
-    fn needs(&self, zip: &mut Zip) -> Vec<Needs> {
-        let file_name = |key: &str| key.rsplit('/').next().unwrap_or_default().to_owned();
-        let own = self.entries.iter().map(|entry| file_name(&entry.key));
-        let own: HashSet<_> = own.filter(|name| at_top(name, &PLUGINS)).collect();
+    fn needs(&self) -> Vec<Needs> {
+        let own = self.own_plugins();
         // Many installers only set a flag and copy the files at the end.
         let mut by_flag: HashMap<_, Vec<&Item>> = HashMap::new();
-        for (condition, items) in &self.config.extra {
+        for (condition, items) in &self.config.conditional {
             if let [flag] = condition.flags()[..] {
                 by_flag.entry(flag).or_default().extend(items);
             }
         }
 
-        let mut known: HashMap<usize, Vec<(String, String)>> = HashMap::new();
-        let mut bytes = LARGEST_HEADERS;
-        let mut copies = 0;
+        let mut copied = 0;
         // None if there is no plugin.
         let mut read = |items: &mut dyn Iterator<Item = &Item>| {
             let mut needs = None;
             for item in items {
-                let mut count = || {
-                    copies += 1;
-                    (copies <= MOST_COPIES).then_some(()).ok_or(unpack::limit())
-                };
-                let looked = count().and_then(|()| {
-                    self.copies(item, &mut |at, path| {
-                        count()?;
-                        let is_plugin = |(_, key): (_, String)| at_top(&key, &PLUGINS);
-                        if !data_path(path).is_some_and(is_plugin) {
-                            return Ok(());
-                        }
-                        let masters = known.entry(at).or_insert_with(|| {
-                            let Ok(file) = zip.start(&self.entries[at]) else {
-                                return Vec::new();
-                            };
-                            let mut file = file.take(bytes);
-                            let masters = plugins::masters(&mut file);
-                            bytes = file.limit();
-                            masters.unwrap_or_default()
-                        });
-                        let others = masters.iter().filter(|(_, key)| !own.contains(key));
-                        let others = others.map(|(name, key)| (key.clone(), name.clone()));
-                        needs.get_or_insert_with(Needs::new).extend(others);
-                        Ok(())
-                    })
-                });
-                if looked.is_err() {
+                if copied > MOST_COPIES {
                     break;
                 }
+                copied += 1 + copies(item, &self.files, |path, at| {
+                    if !path.is_some_and(|(_, key)| at_top(&key, &PLUGINS)) {
+                        return;
+                    }
+                    let masters = self.masters.get(&at).into_iter().flatten();
+                    let others = masters.filter(|(_, key)| !own.contains(key.as_str()));
+                    let others = others.map(|(name, key)| (key.clone(), name.clone()));
+                    needs.get_or_insert_with(Needs::new).extend(others);
+                });
             }
             needs
         };
@@ -191,8 +199,8 @@ impl Installer {
             read(&mut option.files.iter().chain(flags.flatten().copied()))
         });
         let options: Vec<_> = options.collect();
-        // Too much to look through. Half of the answer could suggest the wrong option.
-        if copies > MOST_COPIES || bytes == 0 {
+        // Half of the answer could suggest the wrong option.
+        if copied > MOST_COPIES {
             return Vec::new();
         }
         let mut count: HashMap<String, usize> = HashMap::new();
@@ -211,36 +219,39 @@ impl Installer {
         });
         options.collect()
     }
-
-    fn asked<'a>(&self, condition: &'a Condition) -> Asked<'a> {
-        let mut parts: Vec<_> = match condition {
-            Condition::File(name, Some(true)) => {
-                let on = self.files.get(name) == Some(&true);
-                let (on, off) = [name.as_str()].into_iter().partition(|_| on);
-                return Asked { on, off };
-            }
-            Condition::All(parts) | Condition::Any(parts) => {
-                parts.iter().map(|part| self.asked(part)).collect()
-            }
-            _ => Vec::new(),
-        };
-        if matches!(condition, Condition::Any(_)) && parts.iter().any(Asked::holds) {
-            parts.retain(Asked::holds);
-        }
-        let mut asked = Asked::default();
-        for part in parts {
-            asked.on.extend(part.on);
-            asked.off.extend(part.off);
-        }
-        asked
-    }
 }
 
-/// The files that a condition wants to be on: the ones that are, and the ones that are not.
+fn asked<'a>(condition: &'a Condition, facts: &Facts) -> Asked<'a> {
+    let mut parts: Vec<_> = match condition {
+        Condition::File(name, key, State::Active) => {
+            let on = facts.files.get(key) == Some(&State::Active);
+            let (on, off) = [(key.as_str(), name.as_str())]
+                .into_iter()
+                .partition(|_| on);
+            return Asked { on, off };
+        }
+        Condition::All(parts) | Condition::Any(parts) => {
+            parts.iter().map(|part| asked(part, facts)).collect()
+        }
+        _ => Vec::new(),
+    };
+    if matches!(condition, Condition::Any(_)) && parts.iter().any(Asked::holds) {
+        parts.retain(Asked::holds);
+    }
+    let mut asked = Asked::default();
+    for part in parts {
+        asked.on.extend(part.on);
+        asked.off.extend(part.off);
+    }
+    asked
+}
+
+/// The files that a condition wants to be on: the ones that are, and the ones that are not. Each as
+/// key and name.
 #[derive(Default)]
 struct Asked<'a> {
-    on: Vec<&'a str>,
-    off: Vec<&'a str>,
+    on: Vec<(&'a str, &'a str)>,
+    off: Vec<(&'a str, &'a str)>,
 }
 impl Asked<'_> {
     fn holds(&self) -> bool {

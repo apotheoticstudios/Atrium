@@ -1,0 +1,508 @@
+//! Does this setup fit the installed Skyrim? Looks at the files that the game would find with the
+//! mods of a profile in its folder, and reads no more than the start of each. Runs none of them.
+//!
+//! SKSE and the game can start with everything that is found here, so these are warnings. Only a
+//! start through an SKSE for another version is refused, in `Store::game_path`.
+#[cfg(test)]
+mod tests;
+
+use super::{install::Installation, small_text, version::Image, Check, Found};
+use crate::{
+    deployment::InData,
+    library,
+    path_key::fold,
+    plugins::Plugin,
+    preview::{at_top, Analysis, PreviewFile},
+    profile_data::{self, Group},
+    Store,
+};
+use std::{
+    collections::HashSet,
+    fs::{self, File},
+    io::{Read, Seek},
+    path::{Path, PathBuf},
+};
+
+/// Major, minor and build, such as 1.6.1170.
+type Version = (u16, u16, u16);
+
+/// The first game version whose SKSE reads data from its plugins instead of asking their code.
+const DATA_SINCE: Version = (1, 6, 318);
+/// The structures of the game changed here, and plugins have to say that they know.
+const NEW_STRUCTURES: Version = (1, 6, 629);
+/// The first that reads plugins with version 1.71 in their header.
+const LONG_LIGHT: Version = (1, 6, 1130);
+/// The Address Library has another format since then.
+const NEW_LIBRARY: Version = (1, 7, 99);
+/// SKSE takes DLLs from this time for ones that only know the old format, unless they say
+/// otherwise. Outside of it, the field holds no time.
+const OLD_LIBRARY_BUILDS: std::ops::Range<u32> = 520_128_000..1_748_217_600;
+/// A build of the game for GOG or Epic has another number in these bits. Which one this is does
+/// not matter here.
+const STORE_BITS: u32 = 0xF;
+
+/// Lets older versions of the game read plugins with version 1.71 in their header.
+const LONG_LIGHT_HELPER: &str = "backportedeslsupport.dll";
+
+fn version(game: &Installation) -> Option<Version> {
+    let mut parts = game.runtime.as_ref()?.split('.').map(str::parse);
+    let mut next = || parts.next()?.ok();
+    Some((next()?, next()?, next()?))
+}
+
+/// Why the SKSE in the game folder cannot start this Skyrim. Its loader works with a single
+/// version of the game and needs the DLL for it.
+pub(super) fn skse_problem(game: &Installation) -> Option<String> {
+    let Some((major, minor, build)) = version(game) else {
+        return Some(
+            "The version of Skyrim is unknown, so Atrium cannot tell whether it fits.".into(),
+        );
+    };
+    let folder = Path::new(&game.folder);
+    let needed = format!("skse64_{major}_{minor}_{build}.dll");
+    if folder.join(&needed).is_file() {
+        return None;
+    }
+    Some(format!("The one in the game folder is incomplete or for another version. Get SKSE for Skyrim {major}.{minor}.{build} from skse.silverlock.org, which has the file {needed}."))
+}
+
+/// What a warning says about a list of files.
+fn warning(code: &'static str, label: &str, files: Vec<String>, text: [&str; 2]) -> Option<Check> {
+    let names = match &files[..] {
+        [] => return None,
+        [one] => one.clone(),
+        [one, two] => format!("{one} and {two}"),
+        [one, two, three] => format!("{one}, {two} and {three}"),
+        [one, two, rest @ ..] => format!("{one}, {two} and {} more", rest.len()),
+    };
+    let [what, advice] = text;
+    Some(Check {
+        found: Some(Found {
+            code,
+            count: files.len(),
+            files: files.into_iter().take(100).collect(),
+        }),
+        ..Check::new(label, "warning", format!("{what}: {names}. {advice}"))
+    })
+}
+
+/// Where the library keeps the file that the winning mod supplies.
+fn blob(library: &Path, file: &PreviewFile) -> Option<PathBuf> {
+    let mut providers = file.providers.iter();
+    let winner = providers.find(|p| p.variant_id == file.winner_id)?;
+    library::object(library, &winner.digest, false).ok()
+}
+
+struct Candidate {
+    name: String,
+    path: PathBuf,
+    from_mod: bool,
+}
+
+impl Store {
+    /// The files directly in a folder of Data that end like this. Those of mods replace those of
+    /// the game.
+    fn files_in(
+        &self,
+        analysis: &Analysis,
+        data: &Path,
+        folder: &str,
+        endings: &[&str],
+    ) -> Vec<Candidate> {
+        let mut found = Vec::new();
+        let mut keys = HashSet::new();
+        let prefix = match folder {
+            "" => String::new(),
+            _ => fold(folder) + "/",
+        };
+        for file in &analysis.files {
+            let Some(name) = file.key.strip_prefix(&prefix) else {
+                continue;
+            };
+            if !at_top(name, endings) {
+                continue;
+            }
+            keys.insert(name.to_owned());
+            found.extend(blob(&self.1, file).map(|path| Candidate {
+                name: file.path[file.path.rfind('/').map_or(0, |at| at + 1)..].to_owned(),
+                path,
+                from_mod: true,
+            }));
+        }
+        for entry in fs::read_dir(data.join(folder))
+            .into_iter()
+            .flatten()
+            .flatten()
+        {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let key = fold(&name);
+            let path = entry.path();
+            if !at_top(&key, endings) || keys.contains(&key) {
+                continue;
+            }
+            // The next deployment takes away what the last one put here.
+            let path = match self.in_data(&format!("{prefix}{key}")) {
+                Ok(InData::Placed(None)) => continue,
+                Ok(InData::Placed(Some(original))) => original,
+                Ok(InData::Own) | Err(_) => path,
+            };
+            // This follows links, as the game does. Other mod managers can use them.
+            if path.is_file() {
+                found.push(Candidate {
+                    name,
+                    path,
+                    from_mod: false,
+                });
+            }
+        }
+        found.sort_by_cached_key(|file| fold(&file.name));
+        found
+    }
+
+    /// For callers that hold the library lock.
+    pub(super) fn compat_checks(
+        &self,
+        id: &str,
+        game: &Installation,
+        plugins: &[Plugin],
+        analysis: &Analysis,
+    ) -> Vec<Check> {
+        let data = Path::new(&game.folder).join("Data");
+        let on: Vec<_> = plugins.iter().filter(|plugin| plugin.enabled).collect();
+        let mut checks = Vec::new();
+        if let Some(version) = version(game) {
+            let files = self.files_in(analysis, &data, "SKSE/Plugins", &[".dll", ".bin"]);
+            let has = |name| files.iter().any(|file| fold(&file.name) == name);
+            if version < LONG_LIGHT && !has(LONG_LIGHT_HELPER) {
+                checks.extend(newer_plugins(version, &on));
+            }
+            checks.extend(skse_plugins(version, game.skse, files));
+        }
+        let old = on
+            .iter()
+            .filter(|p| !p.fixed && (1..44).contains(&p.form_version));
+        checks.extend(warning(
+            "plugin_old",
+            "Old plugins",
+            old.map(|plugin| plugin.name.clone()).collect(),
+            [
+                "These were saved for the old Skyrim, so that parts of them can be missing or crash the game",
+                "Get the version for Special Edition, or open and save the plugin in its Creation Kit.",
+            ],
+        ));
+        let archives = self.files_in(analysis, &data, "", &[".bsa"]);
+        checks.extend(self.archives(id, &on, archives));
+        checks.extend(meshes(&self.1, analysis));
+        checks
+    }
+
+    fn archives(&self, id: &str, on: &[&Plugin], archives: Vec<Candidate>) -> Vec<Check> {
+        let stems: HashSet<String> = on
+            .iter()
+            .filter_map(|plugin| Some(fold(plugin.name.rsplit_once('.')?.0)))
+            .collect();
+        let (mut unreadable, mut unused) = (Vec::new(), Vec::new());
+        for archive in archives {
+            let key = fold(&archive.name);
+            let stem = key.strip_suffix(".bsa").unwrap_or(&key);
+            let owner = stem.strip_suffix(" - textures").unwrap_or(stem);
+            if stems.contains(stem) || stems.contains(owner) {
+                if File::open(&archive.path).is_ok_and(|file| !is_readable_archive(file)) {
+                    unreadable.push(archive.name);
+                }
+            // Skyrim.ini lists the archives of the game, which some mods replace.
+            } else if archive.from_mod && !stem.starts_with("skyrim - ") {
+                unused.push(archive.name);
+            }
+        }
+        if !unused.is_empty() {
+            let folder = profile_data::folder(&self.1, id, Group::Ini);
+            let files = ["Skyrim.ini", "SkyrimPrefs.ini", "SkyrimCustom.ini"];
+            let texts = files.iter().filter_map(|name| {
+                let path = folder.as_ref().ok()?.join(name);
+                small_text(&path)
+            });
+            let listed = fold(&texts.collect::<String>());
+            unused.retain(|name| !listed.contains(&fold(name)));
+        }
+        let unreadable = warning(
+            "archive_format",
+            "Archives",
+            unreadable,
+            [
+                "Skyrim Special Edition cannot read these archives, which are damaged or from the old Skyrim",
+                "Get the version of the mod for Special Edition.",
+            ],
+        );
+        let unused = warning(
+            "archive_unused",
+            "Archives",
+            unused,
+            [
+                "Skyrim ignores these archives, because it only loads one along with a plugin of the same name",
+                "Turn that plugin on, or disable the mod if you do not need it.",
+            ],
+        );
+        unreadable.into_iter().chain(unused).collect()
+    }
+}
+
+// shortcut: opens every mesh, 4 s for 100,000 of them. Remember the answer for each digest if that
+// is too slow. More threads did not help.
+fn meshes(library: &Path, analysis: &Analysis) -> Option<Check> {
+    let mut files: Vec<_> = analysis.files.iter().collect();
+    files.retain(|file| {
+        let is_mesh = file.key.starts_with("meshes/") && file.key.ends_with(".nif");
+        let open = || File::open(blob(library, file)?).ok();
+        is_mesh && open().and_then(has_strips).unwrap_or(false)
+    });
+    warning(
+        "mesh_strips",
+        "Meshes",
+        files.iter().map(|file| file.path.clone()).collect(),
+        [
+            "Skyrim Special Edition does not support the triangle strips in these old meshes, and can crash when it shows them",
+            "Convert them with Cathedral Assets Optimizer, or get the version of the mod for Special Edition.",
+        ],
+    )
+}
+
+fn newer_plugins(version: Version, on: &[&Plugin]) -> Option<Check> {
+    let (major, minor, build) = version;
+    let newer = on
+        .iter()
+        .filter(|p| (1.705..1.715).contains(&p.header_version));
+    warning(
+        "plugin_newer",
+        "Newer plugins",
+        newer.map(|plugin| plugin.name.clone()).collect(),
+        [
+            &format!(
+                "Skyrim {major}.{minor}.{build} cannot read plugins that need 1.6.1130 or newer"
+            ),
+            "Get versions of them for your game, or install Backported Extended ESL Support.",
+        ],
+    )
+}
+
+fn skse_plugins(version: Version, installed: bool, files: Vec<Candidate>) -> Vec<Check> {
+    let (major, minor, build) = version;
+    let prefix = if version < DATA_SINCE {
+        "version"
+    } else {
+        "versionlib"
+    };
+    let library = format!("{prefix}-{major}-{minor}-{build}-0.bin");
+    let has_library = files.iter().any(|file| fold(&file.name) == library);
+    let (mut old, mut damaged, mut refused) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut unaided, mut idle) = (Vec::new(), Vec::new());
+    for dll in files {
+        if !fold(&dll.name).ends_with(".dll") {
+            continue;
+        }
+        // Whatever keeps this file from opening is not a matter of versions.
+        let Ok(mut file) = File::open(&dll.path) else {
+            continue;
+        };
+        match examine(&mut file) {
+            Dll::Damaged => damaged.push(dll.name),
+            Dll::Old => old.push(dll.name),
+            Dll::Helper => (),
+            Dll::Plugin { .. } if !installed => idle.push(dll.name),
+            Dll::Plugin { query, built, data } => {
+                match verdict(version, has_library, query, built, data.as_ref()) {
+                    Verdict::Loads => (),
+                    Verdict::NeedsLibrary => unaided.push(dll.name),
+                    Verdict::Refused => refused.push(dll.name),
+                }
+            }
+        }
+    }
+    let game = format!("Skyrim {major}.{minor}.{build}");
+    let update = "Get the version of the mod for your game, or disable it.";
+    let checks = [
+        warning(
+            "skse_missing",
+            "SKSE plugins",
+            idle,
+            [
+                "These do nothing without SKSE, which is not in the game folder",
+                &format!("Get SKSE for {game} from skse.silverlock.org."),
+            ],
+        ),
+        warning(
+            "address_library",
+            "Address Library",
+            unaided,
+            [
+                &format!(
+                    "The file {library} for {game} is missing, and these do not work without it"
+                ),
+                "Install Address Library for SKSE Plugins from Nexus Mods.",
+            ],
+        ),
+        warning(
+            "skse_version",
+            "SKSE plugins",
+            refused,
+            [&format!("SKSE does not load these on {game}"), update],
+        ),
+        warning(
+            "skse_32_bit",
+            "SKSE plugins",
+            old,
+            [
+                "SKSE does not load these 32-bit files, which are for the old Skyrim",
+                update,
+            ],
+        ),
+        warning(
+            "skse_damaged",
+            "SKSE plugins",
+            damaged,
+            [
+                "SKSE cannot load these files, because they are damaged",
+                "Download and import the mod again.",
+            ],
+        ),
+    ];
+    checks.into_iter().flatten().collect()
+}
+
+/// What SKSE can see of a DLL before it runs its code.
+enum Dll {
+    Damaged,
+    /// Made for 32-bit programs, as the old Skyrim was.
+    Old,
+    /// Not for SKSE, but maybe for another DLL. SKSE leaves it alone.
+    Helper,
+    Plugin {
+        /// Whether it can be asked by the SKSE for Skyrim 1.5.97 and older.
+        query: bool,
+        built: u32,
+        /// What newer ones read. Without it they do not load the plugin.
+        data: Option<PluginData>,
+    },
+}
+/// The export SKSEPlugin_Version.
+type PluginData = [u8; 0x350];
+
+fn examine(file: &mut (impl Read + Seek)) -> Dll {
+    let Some(image) = Image::open(file) else {
+        return Dll::Damaged;
+    };
+    if !image.is_64_bit {
+        return Dll::Old;
+    }
+    let names: [&[u8]; 3] = [
+        b"SKSEPlugin_Version\0",
+        b"SKSEPlugin_Query\0",
+        b"SKSEPlugin_Load\0",
+    ];
+    let [data, query, load] = image.exports(file, names).unwrap_or_default();
+    if data.is_none() && (query.is_none() || load.is_none()) {
+        return Dll::Helper;
+    }
+    Dll::Plugin {
+        query: query.is_some() && load.is_some(),
+        built: image.built,
+        data: data.and_then(|at| image.read(file, at)),
+    }
+}
+
+#[derive(Debug, PartialEq)]
+enum Verdict {
+    Loads,
+    NeedsLibrary,
+    Refused,
+}
+
+/// Follows the rules of the SKSE for this version of the game, in its order.
+fn verdict(
+    game: Version,
+    has_library: bool,
+    query: bool,
+    built: u32,
+    data: Option<&PluginData>,
+) -> Verdict {
+    let number = |at: usize| {
+        let bytes = data.and_then(|data| data[at..].first_chunk());
+        bytes.map_or(0, |bytes| u32::from_le_bytes(*bytes))
+    };
+    // How the plugin gets along with other versions: 1 through the Address Library, 2 by itself,
+    // and 4 if it knows the new structures. The other field adds 1 for a plugin that uses no
+    // structures and 2 for the new format of the Address Library.
+    let (ways, more) = (number(0x308), number(0x304));
+    let lacks_library = ways & 1 != 0 && !has_library;
+    if game < DATA_SINCE {
+        // Only its own code knows whether it works with this version. The first SKSE for 1.6
+        // loads no plugins at all.
+        return match (query, lacks_library) {
+            _ if game >= (1, 6, 0) => Verdict::Loads,
+            (false, _) => Verdict::Refused,
+            (true, true) => Verdict::NeedsLibrary,
+            (true, false) => Verdict::Loads,
+        };
+    }
+    let known = if game < NEW_STRUCTURES { 3 } else { 7 };
+    let named = data.is_some_and(|data| data[8] != 0);
+    if number(0) == 0 || !named || ways & !known != 0 {
+        return Verdict::Refused;
+    }
+    if lacks_library {
+        return Verdict::NeedsLibrary;
+    }
+    let old_library = ways & 1 != 0
+        && more & 2 == 0
+        && game >= NEW_LIBRARY
+        && OLD_LIBRARY_BUILDS.contains(&built);
+    if ways & 3 != 0 && !old_library {
+        let knows_structures = game < NEW_STRUCTURES || ways & 4 != 0 || more & 1 != 0;
+        return if knows_structures {
+            Verdict::Loads
+        } else {
+            Verdict::Refused
+        };
+    }
+    let (major, minor, build) = game;
+    let this = u32::from(major) << 24 | u32::from(minor) << 16 | u32::from(build) << 4;
+    let mut listed = (0x30C..0x34C)
+        .step_by(4)
+        .map(number)
+        .take_while(|&v| v != 0);
+    match listed.any(|version| version & !STORE_BITS == this) {
+        true => Verdict::Loads,
+        false => Verdict::Refused,
+    }
+}
+
+/// Skyrim SE has its own version of the format. The old Skyrim has 104.
+fn is_readable_archive(mut file: impl Read) -> bool {
+    let mut start = [0; 8];
+    file.read_exact(&mut start).is_ok() && start == *b"BSA\0\x69\0\0\0"
+}
+
+/// Whether the list of block types at the start of a mesh has strips. None if this is no mesh or
+/// the list is longer than usual.
+// shortcut: strips can also be inside a skin, read whole meshes to find those once this is not enough
+fn has_strips(file: impl Read) -> Option<bool> {
+    let mut start = Vec::with_capacity(4096);
+    file.take(4096).read_to_end(&mut start).ok()?;
+    let line = b"Gamebryo File Format, Version 20.2.0.7\n";
+    // Version, byte order, version for Bethesda, number of blocks and version of the format.
+    let mut rest = start.strip_prefix(line)?.get(17..)?;
+    for _author_and_scripts in 0..3 {
+        let (&length, tail) = rest.split_first()?;
+        rest = tail.get(usize::from(length)..)?;
+    }
+    let (count, mut rest) = rest.split_first_chunk()?;
+    for _ in 0..u16::from_le_bytes(*count) {
+        let (length, tail) = rest.split_first_chunk()?;
+        let (name, tail) = tail.split_at_checked(u32::from_le_bytes(*length) as usize)?;
+        if name == b"NiTriStrips" {
+            return Some(true);
+        }
+        rest = tail;
+    }
+    Some(false)
+}

@@ -1,27 +1,47 @@
 //! One offline catalogue per game. Only tests opt into the Phase 1 fixtures.
 mod analysis;
+mod archives;
+pub mod backups;
+pub mod collections;
 mod deployment;
-pub mod fomod;
+pub mod events;
+pub mod history;
 mod journal;
 pub mod launcher;
 pub mod log;
+pub mod logs;
 pub mod profile_data;
 pub use deployment::{DeploymentPlan, DeploymentState, Resolution};
 pub mod preview;
 pub use analysis::{Draft, Inspect, LastResult, Report};
 mod bookmarks;
+pub mod bring;
+pub mod handover;
+pub mod health;
+pub mod ini;
+pub mod installer;
 mod library;
+pub mod nexus;
+pub mod organize;
 mod path_key;
+pub mod place;
 pub mod plugins;
 mod priority;
 pub use priority::{Policy, Rule};
 mod unpack;
+pub mod view;
 pub use bookmarks::Bookmark;
 pub use library::{Archive, ImportResult, LibraryFile, Metadata, NexusFile, Progress};
+pub mod report;
+pub mod requests;
 mod rows;
+pub mod runs;
+pub mod saves;
+pub mod search;
 
+use events::Events;
 use rows::{read_rows, replace_rows};
-use rusqlite::{params, Connection, Transaction, TransactionBehavior};
+use rusqlite::{params, Connection, OpenFlags, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::{borrow::Cow, fmt::Display, path::Path, time::Duration};
 
@@ -133,7 +153,7 @@ pub(crate) const DISK_FULL: Failure = Failure::new(
 impl From<rusqlite::Error> for Failure {
     fn from(err: rusqlite::Error) -> Self {
         use rusqlite::ErrorCode::*;
-        eprintln!("Atrium database error: {err}");
+        logs::error(format!("Database: {err}"));
         match err.sqlite_error_code() {
             Some(DatabaseBusy | DatabaseLocked) => Self::new(
                 "DATABASE_LOCKED",
@@ -152,7 +172,10 @@ impl From<rusqlite::Error> for Failure {
     }
 }
 type Result<T> = std::result::Result<T, Failure>;
-pub struct Store(Connection, std::path::PathBuf);
+/// The version of the catalogue.
+const VERSION: i64 = 8;
+/// The catalogue, the folder of the library and the record of events.
+pub struct Store(Connection, std::path::PathBuf, Events);
 
 impl Store {
     pub fn open(path: &Path) -> Result<Self> {
@@ -162,6 +185,7 @@ impl Store {
         Self::init(path, true)
     }
     fn init(path: &Path, sample: bool) -> Result<Self> {
+        backups::settle(path);
         let mut db = Connection::open(path)?;
         db.busy_timeout(Duration::from_secs(3))?;
         // Commits have to survive power loss. FULL does not sync the folder after a commit, and
@@ -171,8 +195,14 @@ impl Store {
         db.execute_batch(
             "PRAGMA foreign_keys=OFF; PRAGMA synchronous=EXTRA; PRAGMA fullfsync=ON;",
         )?;
+        let version = |db: &Connection| db.query_row("PRAGMA user_version", [], |r| r.get(0));
+        let schema: i64 = version(&db)?;
+        if (1..VERSION).contains(&schema) {
+            // The update itself does not need it, so a full drive is no reason to stop here.
+            let _ = backups::make(&db, path, Some(schema));
+        }
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let schema = tx.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))?;
+        let schema: i64 = version(&tx)?;
         match schema {
             0 => {
                 tx.execute_batch(include_str!("schema.sql"))?;
@@ -184,7 +214,7 @@ impl Store {
                 tx.execute_batch(include_str!("library.sql"))?;
             }
             1 => tx.execute_batch(include_str!("library.sql"))?,
-            2..=7 => (),
+            2..=VERSION => (),
             _ => {
                 return Err(Failure::new(
                     "NEWER_DATABASE",
@@ -207,11 +237,39 @@ impl Store {
         if schema < 7 {
             tx.execute_batch(include_str!("nexus.sql"))?;
         }
+        if schema < 8 {
+            tx.execute_batch(include_str!("choices.sql"))?;
+            tx.execute_batch(include_str!("game.sql"))?;
+            tx.execute_batch(include_str!("tools.sql"))?;
+            tx.execute_batch(include_str!("sources.sql"))?;
+            nexus::catch_up(&tx)?;
+            tx.execute_batch(include_str!("collections.sql"))?;
+            tx.execute_batch(include_str!("organize.sql"))?;
+            tx.execute_batch("PRAGMA user_version=8;")?;
+        }
         tx.commit()?;
         db.execute_batch("PRAGMA foreign_keys=ON;")?;
-        let root = path.with_extension("library");
+        let root = place::of(path)?;
         library::sweep(&db, &root);
-        Ok(Self(db, root))
+        let events = Events::open(&path.with_extension("events.sqlite3"));
+        events.settle(|operation| deployment::ended(&db, operation));
+        history::catch_up(&db, &root, &events)?;
+        Ok(Self(db, root, events))
+    }
+
+    /// Another connection to a catalogue that is open already, with its record of events. What
+    /// takes long uses one of its own, so that everything else goes on in the meantime.
+    pub fn beside(catalogue: &Path, events: &Events) -> Result<Self> {
+        let flags = OpenFlags::default() - OpenFlags::SQLITE_OPEN_CREATE;
+        let db = Connection::open_with_flags(catalogue, flags)?;
+        db.busy_timeout(Duration::from_secs(3))?;
+        db.execute_batch("PRAGMA synchronous=EXTRA; PRAGMA fullfsync=ON; PRAGMA foreign_keys=ON;")?;
+        Ok(Self(db, place::of(catalogue)?, events.clone()))
+    }
+
+    /// The record of what happened. It can be used while the library is busy.
+    pub fn events(&self) -> Events {
+        self.2.clone()
     }
 
     // Return the same snapshot that the command committed, without an intervening writer.
@@ -226,6 +284,7 @@ impl Store {
             _ => None,
         };
         let tx = self.0.transaction_with_behavior(mode)?;
+        let note = history::Note::before(&tx, &action)?;
         mutate(&tx, action)?;
         let view = snapshot(&tx)?;
         // A clone also starts with the load order, which is a file of the profile.
@@ -236,6 +295,9 @@ impl Store {
             }
         }
         tx.commit()?;
+        if let Some(note) = note {
+            self.note(note, &view);
+        }
         Ok(view)
     }
 }
@@ -247,7 +309,7 @@ fn snapshot(db: &Connection) -> Result<Workspace> {
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     let mut variants_query = db.prepare(
-        "SELECT v.id,v.mod_id,v.name,v.version,v.category,v.author,a.filename,a.bytes,a.expanded_bytes,a.file_count,a.digest,a.nexus_mod,a.nexus_file FROM variants v LEFT JOIN archives a ON a.variant_id=v.id ORDER BY v.name COLLATE NOCASE,v.rowid DESC",
+        "SELECT v.id,v.mod_id,v.name,v.version,v.category,v.author,a.filename,a.bytes,a.expanded_bytes,a.file_count,a.digest,a.choices,a.added,n.mod_id,n.file_id FROM variants v LEFT JOIN archives a ON a.variant_id=v.id LEFT JOIN nexus_files n ON n.variant_id=v.id ORDER BY v.name COLLATE NOCASE,v.rowid DESC",
     )?;
     let variants = variants_query
         .query_map([], |r| {
@@ -265,7 +327,9 @@ fn snapshot(db: &Connection) -> Result<Workspace> {
                         expanded_bytes: r.get(8)?,
                         file_count: r.get(9)?,
                         digest: r.get(10)?,
-                        nexus: match (r.get(11)?, r.get(12)?) {
+                        choices: installer::saved_choices(r.get(11)?),
+                        added: r.get(12)?,
+                        nexus: match (r.get(13)?, r.get(14)?) {
                             (Some(mod_id), Some(file_id)) => Some(NexusFile { mod_id, file_id }),
                             _ => None,
                         },
@@ -366,6 +430,10 @@ fn mutate(tx: &Transaction<'_>, action: Action) -> Result<()> {
                 check(tx, &source)?;
                 replace_rows(tx, &id, &read_rows(tx, &source.id)?)?;
                 priority::replace(tx, &id, &priority::read(tx, &source.id)?)?;
+                organize::replace(tx, &id, &organize::read(tx, &source.id)?)?;
+                let same = "INSERT INTO profile_collections SELECT ?1,collection_id,setup
+                            FROM profile_collections WHERE profile_id=?2";
+                tx.execute(same, [&id, &source.id])?;
             }
             select(tx, &id)?;
         }
@@ -393,10 +461,7 @@ fn mutate(tx: &Transaction<'_>, action: Action) -> Result<()> {
             policy,
         } => {
             check(tx, &target)?;
-            let policy = match policy {
-                Some(value) => value,
-                None => priority::read(tx, &target.id)?,
-            };
+            let policy = priority::complete(tx, &target.id, policy)?;
             if !priority::resolve(tx, &rows, &policy.rules)?
                 .cycle
                 .is_empty()
@@ -407,6 +472,7 @@ fn mutate(tx: &Transaction<'_>, action: Action) -> Result<()> {
                 ));
             }
             priority::validate_overrides(tx, &rows, &policy)?;
+            organize::follow(tx, &target.id, &rows)?;
             replace_rows(tx, &target.id, &rows)?;
             priority::replace(tx, &target.id, &policy)?;
             tx.execute(

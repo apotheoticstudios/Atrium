@@ -24,7 +24,7 @@ pub struct Installation {
     pub valid: bool,
 }
 
-pub(super) fn regular(path: &Path) -> bool {
+pub(crate) fn regular(path: &Path) -> bool {
     let Ok(meta) = path.symlink_metadata() else {
         return false;
     };
@@ -50,6 +50,12 @@ pub(crate) fn small_text(path: &Path) -> Option<String> {
     (output.len() <= 1024 * 1024).then_some(output)
 }
 
+/// Whether a folder has what every installation of Skyrim SE has.
+pub(crate) fn is_game(root: &Path) -> bool {
+    let data = root.join("Data");
+    real_directory(&data) && regular(&root.join(GAME)) && regular(&data.join("Skyrim.esm"))
+}
+
 fn local(root: &Path) -> bool {
     root.is_absolute()
         && real_directory(root)
@@ -61,12 +67,11 @@ pub(super) fn inspect(path: &Path, source: &str) -> Installation {
     let data = path.join("Data");
     let game = path.join(GAME);
     let demo = source == "demo";
+    let marked = || small_text(&path.join(".atrium-demo")).as_deref() == Some(MARKER);
     let valid = root
-        && real_directory(&data)
-        && if demo {
-            small_text(&path.join(".atrium-demo")).as_deref() == Some(MARKER)
-        } else {
-            regular(&game) && regular(&data.join("Skyrim.esm"))
+        && match demo {
+            true => real_directory(&data) && marked(),
+            false => is_game(path),
         };
     let runtime = if valid && !demo {
         File::open(game)
@@ -101,8 +106,8 @@ pub(super) fn manual(folder: &Path, source: &str) -> Result<Installation> {
 
 /// A private test fixture next to the catalogue. It contains no game assets
 /// or binaries, and can be bound to the existing disposable deployment UI.
-pub(super) fn demo(library: &Path) -> Result<Installation> {
-    let root = library.with_extension("demo");
+pub(super) fn demo(catalogue: &Path) -> Result<Installation> {
+    let root = catalogue.with_extension("demo");
     if !root.try_exists()? {
         fs::create_dir(&root)?;
         fs::create_dir(root.join("Data"))?;
@@ -146,7 +151,19 @@ fn candidate(library: &Path) -> Option<Installation> {
     manual(&common.join(name), "steam").ok()
 }
 
-pub(super) fn detect(roots: Vec<PathBuf>) -> Result<Installation> {
+/// The folders that Epic's launcher lists, from its folder of manifests.
+pub(super) fn epic(manifests: &Path) -> Vec<PathBuf> {
+    let files = fs::read_dir(manifests).into_iter().flatten().flatten();
+    let folder = |entry: fs::DirEntry| {
+        let text = small_text(&entry.path())?;
+        let item: serde_json::Value = serde_json::from_str(&text).ok()?;
+        Some(PathBuf::from(item.get("InstallLocation")?.as_str()?))
+    };
+    files.take(1000).filter_map(folder).collect()
+}
+
+/// Looks in Steam's libraries, and then in the folders that other stores name.
+pub(super) fn detect(roots: Vec<PathBuf>, others: Vec<(PathBuf, &str)>) -> Result<Installation> {
     for root in roots {
         if let Some(game) = candidate(&root) {
             return Ok(game);
@@ -166,9 +183,13 @@ pub(super) fn detect(roots: Vec<PathBuf>) -> Result<Installation> {
             }
         }
     }
+    let mut others = others.into_iter();
+    if let Some(game) = others.find_map(|(folder, source)| manual(&folder, source).ok()) {
+        return Ok(game);
+    }
     Err(Failure::new(
         "GAME_NOT_FOUND",
-        "Skyrim SE was not found in local Steam libraries. Choose the game folder or use the demo.",
+        "Skyrim SE was not found in the libraries of Steam, GOG or Epic. Choose the game folder or use the demo.",
     ))
 }
 
@@ -197,12 +218,21 @@ mod tests {
         )
         .unwrap();
         fs::write(game.join("SkyrimSE.exe"), version::fixture()).unwrap();
-        assert!(detect(vec![steam.clone()]).is_err());
+        assert!(detect(vec![steam.clone()], vec![]).is_err());
         fs::write(game.join("Data/Skyrim.esm"), "temporary marker").unwrap();
         fs::write(game.join("skse64_loader.exe"), "temporary marker").unwrap();
-        let picked = detect(vec![steam]).unwrap();
+        let picked = detect(vec![steam], vec![]).unwrap();
         assert_eq!(picked.runtime.as_deref(), Some("1.6.1170.0"));
         assert!(picked.skse && picked.valid);
         assert_eq!(fs::read_dir(game.join("Data")).unwrap().count(), 1);
+
+        let manifests = tmp.path().join("Manifests");
+        fs::create_dir(&manifests).unwrap();
+        fs::write(manifests.join("broken.item"), "{").unwrap();
+        let item = serde_json::json!({ "InstallLocation": game, "AppName": "made up" });
+        fs::write(manifests.join("a.item"), item.to_string()).unwrap();
+        let others = epic(&manifests).into_iter().map(|folder| (folder, "epic"));
+        let picked = detect(vec![], others.collect()).unwrap();
+        assert_eq!((picked.source.as_str(), picked.valid), ("epic", true));
     }
 }

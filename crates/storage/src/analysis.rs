@@ -1,6 +1,6 @@
 use crate::{
     check,
-    preview::{Analysis, Summary, Winners},
+    preview::{self, Analysis, Summary, Winners},
     priority, read_rows, Failure, Policy, Result, Row, Store, Target,
 };
 use serde::{Deserialize, Serialize};
@@ -35,12 +35,14 @@ pub struct Report<A = Analysis> {
 pub struct LastResult {
     id: u64,
     analysis: Option<Arc<Analysis>>,
+    archives: Option<Arc<Analysis>>,
 }
 impl LastResult {
     /// Returns the part that the page gets right away.
     pub fn replace(&mut self, report: Report) -> Report<Summary> {
         self.id += 1;
         self.analysis = report.analysis.map(Arc::new);
+        self.archives = None;
         Report {
             order: report.order,
             cycle: report.cycle,
@@ -50,10 +52,22 @@ impl LastResult {
         }
     }
 
+    /// Keeps what `Store::archive_files` made of a result, next to it.
+    pub fn add_archives(&mut self, id: u64, archives: Analysis) -> Result<Summary> {
+        self.get(id, false)?;
+        let summary = archives.summary(id);
+        self.archives = Some(Arc::new(archives));
+        Ok(summary)
+    }
+
     /// Fails once a newer result has taken the place of this one.
-    pub fn get(&self, id: u64) -> Result<Arc<Analysis>> {
-        let analysis = self.analysis.clone().filter(|_| id == self.id);
-        analysis.ok_or(Failure::new(
+    pub fn get(&self, id: u64, archives: bool) -> Result<Arc<Analysis>> {
+        let kept = if archives {
+            &self.archives
+        } else {
+            &self.analysis
+        };
+        kept.clone().filter(|_| id == self.id).ok_or(Failure::new(
             "STALE_PREVIEW",
             "This file list is out of date. Retry to load it again.",
         ))
@@ -73,7 +87,10 @@ impl Store {
                     "Save your changes before comparing a folder.",
                 ))
             }
-            Some(draft) => draft,
+            Some(draft) => Draft {
+                policy: priority::complete(&tx, &request.target.id, Some(draft.policy))?,
+                ..draft
+            },
             None => Draft {
                 rows: read_rows(&tx, &request.target.id)?,
                 policy: priority::read(&tx, &request.target.id)?,
@@ -81,19 +98,22 @@ impl Store {
         };
         let resolution = priority::resolve(&tx, &rows, &policy.rules)?;
         let winners = if resolution.cycle.is_empty() {
-            Some(Winners::read(&tx, &resolution.order, &policy.overrides)?)
+            Some(Winners::read(&tx, &resolution.order, &policy)?)
         } else {
             None
         };
         // Comparing can take minutes. Another window could not finish a deployment while this
         // one was still reading the catalogue.
         tx.commit()?;
+        if folder.is_some() {
+            preview::recall(&self.2);
+        }
+        let analysis = winners.map(|winners| winners.compare(&self.1, folder, &mut |_| true));
+        preview::remember(&self.2);
         Ok(Report {
             order: resolution.order,
             cycle: resolution.cycle,
-            analysis: winners
-                .map(|winners| winners.compare(&self.1, folder, &mut |_| true))
-                .transpose()?,
+            analysis: analysis.transpose()?,
             folder: folder.map(|dir| dir.to_string_lossy().into_owned()),
             revision: request.target.revision,
         })

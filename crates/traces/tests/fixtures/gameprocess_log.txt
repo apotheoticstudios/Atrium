@@ -1,0 +1,15 @@
+[2026-12-26 10:00:00] AppID 489830 no longer tracking PID 7, exit code 0
+[2026-12-27 15:04:01] AppID 489830 adding PID 1000 as a tracked process ""C:\Games\Skyrim Special Edition\skse64_loader.exe""
+[2026-12-27 15:04:05] AppID 489830 adding PID 1234 as a tracked process ""C:\Games\Skyrim Special Edition\SkyrimSE.exe" -forcesteamloader"
+[2026-12-27 15:04:06] AppID 489830 no longer tracking PID 1000, exit code 0
+[2026-12-27 15:04:07] AppID 12345 adding PID 1300 as a tracked process ""C:\Other\SkyrimSE.exe""
+[2026-12-27 15:04:08] AppID 489830 adding PID 1301 as a tracked process
+[2026-12-27 16:04:05] AppID 489830 no longer tracking PID 1234, exit code -1073741819
+[2026-12-27 17:00:00] AppID 489830 adding PID 1234 as a tracked process ""C:\Tools\tool.exe" "C:\Games\SkyrimSE.exe""
+[2026-12-27 17:00:01] AppID 489830 no longer tracking PID 1234, exit code 5
+[2026-12-27 17:00:02] AppID 489830 adding PID 2001 as a tracked process "C:\Program Files (x86)\Steam\steamerrorreporter64.exe -pid=1234"
+[2026-12-27 18:00:00] AppID 489830 adding PID 1234 as a tracked process "C:\Games\Skyrim Special Edition\skyrimse.exe"
+[2026-12-27 18:30:00] AppID 489830 no longer tracking PID 1234, exit code 1
+[2026-12-27 19:00:00] AppID 489830 adding PID 1500 as a tracked process ""C:\Games\Skyrim Special Edition\SkyrimSE.exe""
+[2026-12-28 09:00:00] AppID 489830 adding PID 1500 as a tracked process
+[2026-12-28 09:00:01] AppID 489830 no longer tracking PID 1500, exit code 0

@@ -1,0 +1,700 @@
+//! Downloads into a private folder of the library, with one folder for each file. A file has the
+//! name `part` until it is complete, so nothing half done can be imported.
+use crate::{
+    api::{Api, Revision, LINK_EXPIRED},
+    http::{self, OFFLINE, UNEXPECTED},
+    links::Pass,
+    Failure, Result,
+};
+use atrium_storage::nexus::{finish_download, safe_name};
+use md5::{Digest, Md5};
+use serde::{Deserialize, Serialize};
+use std::{
+    fs::{self, File},
+    io::{self, Read, Write},
+    path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex, MutexGuard, PoisonError,
+    },
+    thread,
+    time::{Duration, Instant},
+};
+use url::Url;
+
+const AT_ONCE: usize = 2;
+const TRIES: u32 = 3;
+const PAUSE: Duration = Duration::from_millis(if cfg!(test) { 5 } else { 1000 });
+const TICK: Duration = Duration::from_millis(100);
+const PART: &str = "part";
+const DETAILS: &str = "details.json";
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum State {
+    Waiting,
+    Running,
+    /// Also after a restart of Atrium, until the user goes on.
+    Paused,
+    Failed,
+    Finished,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Download {
+    pub id: String,
+    pub state: State,
+    /// The bytes that are here, and all bytes as soon as that is known.
+    pub done: u64,
+    pub total: Option<u64>,
+    pub error: Option<Failure>,
+    #[serde(flatten)]
+    pub details: Details,
+}
+
+/// Kept beside the part, so that a download can go on after a restart. The pass and the address
+/// of the server work like a key, so they stay out of it.
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Details {
+    pub mod_id: u32,
+    pub file_id: u32,
+    pub filename: String,
+    pub name: String,
+    pub version: String,
+    pub author: String,
+    /// Instead of a file of a mod, this is the archive of a collection.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub collection: Option<Revision>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    listed: Option<Listed>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    partial: Option<Partial>,
+}
+/// What Nexus Mods says about the contents.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct Listed {
+    bytes: Option<u64>,
+    md5: Option<String>,
+}
+/// What the server said about the file that `part` is the beginning of.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+struct Partial {
+    total: u64,
+    validator: Option<String>,
+}
+
+/// A complete download that can be imported.
+#[derive(Clone, Debug)]
+pub struct Ready {
+    pub path: PathBuf,
+    pub details: Details,
+}
+
+pub enum Event {
+    /// The list looks different.
+    Changed,
+    Progress {
+        id: String,
+        done: u64,
+        total: u64,
+    },
+    Ready(Ready),
+}
+
+struct Entry {
+    details: Details,
+    state: State,
+    done: u64,
+    error: Option<Failure>,
+    pass: Option<Pass>,
+    stop: Arc<AtomicBool>,
+    /// A thread works on the folder. After a pause this can take a moment to end.
+    busy: bool,
+    removed: bool,
+}
+
+pub struct Downloads {
+    folder: PathBuf,
+    api: Arc<Api>,
+    entries: Mutex<Vec<Entry>>,
+    tell: Box<dyn Fn(Event) + Send + Sync>,
+}
+
+impl Details {
+    fn id(&self) -> String {
+        match &self.collection {
+            Some(Revision { slug, revision }) => {
+                format!("collection-{}-{revision}", slug.to_ascii_lowercase())
+            }
+            None => format!("{}-{}", self.mod_id, self.file_id),
+        }
+    }
+}
+impl Entry {
+    fn new(details: Details) -> Self {
+        Self {
+            details,
+            state: State::Waiting,
+            done: 0,
+            error: None,
+            pass: None,
+            stop: Arc::default(),
+            busy: false,
+            removed: false,
+        }
+    }
+    fn total(&self) -> Option<u64> {
+        let Details {
+            partial, listed, ..
+        } = &self.details;
+        let partial = partial.as_ref().map(|partial| partial.total);
+        partial.or_else(|| listed.as_ref()?.bytes)
+    }
+}
+
+fn length(path: &Path) -> u64 {
+    path.symlink_metadata().map_or(0, |meta| meta.len())
+}
+fn stopped() -> Failure {
+    Failure::new("CANCELLED", "Cancelled. Nothing was changed.")
+}
+fn missing() -> Failure {
+    Failure::new(
+        "MISSING_DOWNLOAD",
+        "This download is gone. Start it again from its page.",
+    )
+}
+
+/// Reads one folder of an earlier start. Ignores anything that Atrium did not put there.
+fn restore(folder: &Path) -> Option<Entry> {
+    let mut text = Vec::new();
+    let file = File::open(folder.join(DETAILS)).ok()?;
+    file.take(64 * 1024).read_to_end(&mut text).ok()?;
+    let details: Details = serde_json::from_slice(&text).ok()?;
+    let name = &details.filename;
+    let named = name.is_empty() || is_usable(name);
+    if !named || folder.file_name()?.to_str()? != details.id() {
+        return None;
+    }
+    let complete = folder.join(name);
+    let finished = !name.is_empty() && complete.is_file();
+    let done = length(&if finished {
+        complete
+    } else {
+        folder.join(PART)
+    });
+    Some(Entry {
+        state: if finished {
+            State::Finished
+        } else {
+            State::Paused
+        },
+        done,
+        ..Entry::new(details)
+    })
+}
+
+/// Whether a file from the internet can keep its name beside the files of Atrium.
+fn is_usable(name: &str) -> bool {
+    name.len() <= 240
+        && safe_name(name).as_deref() == Some(name)
+        && ![PART, DETAILS]
+            .iter()
+            .any(|own| own.eq_ignore_ascii_case(name))
+}
+
+/// The import has the same limits for these fields.
+fn short(text: &str, limit: usize) -> String {
+    let text: String = text.chars().filter(|c| !c.is_control()).collect();
+    let text: String = text.trim().chars().take(limit).collect();
+    text.trim().to_owned()
+}
+
+/// Computes the MD5 of a file, which is how Nexus Mods finds one.
+pub fn md5(path: &Path, stop: &AtomicBool) -> Result<String> {
+    let mut file = File::open(path)?;
+    let mut hash = Md5::new();
+    let mut buffer = vec![0; 256 * 1024];
+    loop {
+        if stop.load(Ordering::Relaxed) {
+            return Err(stopped());
+        }
+        let n = file.read(&mut buffer)?;
+        if n == 0 {
+            break;
+        }
+        hash.update(&buffer[..n]);
+    }
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+}
+
+/// Reads the start and the total of `bytes 100-199/200`.
+fn content_range(text: &str) -> Option<(u64, u64)> {
+    let (range, total) = text.strip_prefix("bytes ")?.split_once('/')?;
+    let (start, _) = range.split_once('-')?;
+    Some((start.parse().ok()?, total.parse().ok()?))
+}
+
+impl Downloads {
+    /// `tell` gets called from other threads.
+    pub fn open(
+        folder: PathBuf,
+        api: Arc<Api>,
+        tell: impl Fn(Event) + Send + Sync + 'static,
+    ) -> Result<Arc<Self>> {
+        let mut folders: Vec<_> = fs::read_dir(&folder)?
+            .flatten()
+            .map(|entry| entry.path())
+            .collect();
+        folders.sort();
+        let entries = folders.iter().filter_map(|folder| restore(folder));
+        Ok(Arc::new(Self {
+            entries: Mutex::new(entries.collect()),
+            folder,
+            api,
+            tell: Box::new(tell),
+        }))
+    }
+
+    fn entries(&self) -> MutexGuard<'_, Vec<Entry>> {
+        self.entries.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    /// Changes one download, if it is still there.
+    fn with<T>(&self, id: &str, change: impl FnOnce(&mut Entry) -> T) -> Result<T> {
+        self.entries()
+            .iter_mut()
+            .find(|entry| !entry.removed && entry.details.id() == id)
+            .map(change)
+            .ok_or_else(missing)
+    }
+    fn changed(&self) {
+        (self.tell)(Event::Changed)
+    }
+
+    pub fn list(&self) -> Vec<Download> {
+        self.entries()
+            .iter()
+            .filter(|entry| !entry.removed)
+            .map(|entry| Download {
+                id: entry.details.id(),
+                state: entry.state,
+                done: entry.done,
+                total: entry.total(),
+                error: entry.error.clone(),
+                details: entry.details.clone(),
+            })
+            .collect()
+    }
+
+    /// Downloads a file, or goes on with it. One that is complete already is offered again.
+    pub fn add(self: &Arc<Self>, mod_id: u32, file_id: u32, pass: Option<Pass>) -> Result<()> {
+        let details = Details {
+            mod_id,
+            file_id,
+            ..Details::default()
+        };
+        self.begin(details, pass)
+    }
+
+    /// The same for the archive of a collection. Without a number, this first asks Nexus Mods for
+    /// the newest revision.
+    pub fn add_collection(self: &Arc<Self>, slug: &str, revision: Option<u32>) -> Result<()> {
+        let collection = match revision {
+            Some(revision) => Revision {
+                slug: slug.to_owned(),
+                revision,
+            },
+            None => self.api.collection(slug, None)?.revision,
+        };
+        let details = Details {
+            collection: Some(collection),
+            ..Details::default()
+        };
+        self.begin(details, None)
+    }
+
+    fn begin(self: &Arc<Self>, details: Details, pass: Option<Pass>) -> Result<()> {
+        let id = details.id();
+        {
+            let mut entries = self.entries();
+            match entries.iter_mut().find(|e| e.details.id() == id) {
+                Some(entry) if entry.removed => {
+                    return Err(Failure::new(
+                        "STILL_STOPPING",
+                        "This download is still being removed. Try again in a moment.",
+                    ))
+                }
+                Some(entry) => entry.pass = pass.or(entry.pass.take()),
+                None => {
+                    fs::create_dir_all(self.folder.join(&id))?;
+                    self.write(&details)?;
+                    entries.push(Entry {
+                        pass,
+                        ..Entry::new(details)
+                    });
+                }
+            }
+        }
+        match self.ready(&id) {
+            Ok(ready) => (self.tell)(Event::Ready(ready)),
+            Err(_) => self.resume(&id)?,
+        }
+        Ok(())
+    }
+
+    pub fn resume(self: &Arc<Self>, id: &str) -> Result<()> {
+        self.with(id, |entry| {
+            if entry.state != State::Running {
+                entry.state = State::Waiting;
+                entry.error = None;
+            }
+        })?;
+        self.changed();
+        self.start();
+        Ok(())
+    }
+
+    pub fn pause(&self, id: &str) -> Result<()> {
+        self.with(id, |entry| {
+            if matches!(entry.state, State::Waiting | State::Running) {
+                entry.state = State::Paused;
+                entry.stop.store(true, Ordering::Relaxed);
+            }
+        })?;
+        self.changed();
+        Ok(())
+    }
+
+    /// Deletes a download with its file.
+    pub fn remove(&self, id: &str) -> Result<()> {
+        self.with(id, |entry| {
+            entry.removed = true;
+            entry.stop.store(true, Ordering::Relaxed);
+        })?;
+        let result = self.clean(id);
+        self.changed();
+        result
+    }
+
+    /// Deletes the folder of a removed download, unless its thread still has to do that.
+    fn clean(&self, id: &str) -> Result<()> {
+        let mut entries = self.entries();
+        let at = entries
+            .iter()
+            .position(|entry| entry.removed && !entry.busy && entry.details.id() == id);
+        let Some(at) = at else { return Ok(()) };
+        // The list keeps showing one that could not be deleted.
+        entries[at].removed = false;
+        match fs::remove_dir_all(self.folder.join(id)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => {
+                entries[at].state = State::Paused;
+                Err(error.into())
+            }
+            _ => {
+                entries.remove(at);
+                Ok(())
+            }
+        }
+    }
+
+    /// A complete download, to be offered for import.
+    pub fn ready(&self, id: &str) -> Result<Ready> {
+        let details = self.with(id, |entry| {
+            (entry.state == State::Finished).then(|| entry.details.clone())
+        })?;
+        let details = details.ok_or_else(missing)?;
+        let path = self.folder.join(id).join(&details.filename);
+        if !path.is_file() {
+            return Err(missing());
+        }
+        Ok(Ready { path, details })
+    }
+
+    /// Deletes the download that an import came from, since the library has its own copy.
+    pub fn imported(&self, path: &Path) {
+        let folder = path.parent().filter(|at| at.parent() == Some(&self.folder));
+        if let Some(id) = folder.and_then(|folder| folder.file_name()?.to_str()) {
+            let _ = self.remove(id);
+        }
+    }
+
+    /// Starts as many waiting downloads as may run at once.
+    fn start(self: &Arc<Self>) {
+        let mut entries = self.entries();
+        while entries.iter().filter(|entry| entry.busy).count() < AT_ONCE {
+            let waiting = |entry: &&mut Entry| entry.state == State::Waiting && !entry.busy;
+            let Some(entry) = entries.iter_mut().find(waiting) else {
+                return;
+            };
+            entry.busy = true;
+            entry.state = State::Running;
+            entry.stop = Arc::default();
+            let (this, id, stop) = (self.clone(), entry.details.id(), entry.stop.clone());
+            thread::spawn(move || {
+                let result = this.run(&id, &stop);
+                this.finish(&id, result);
+            });
+        }
+    }
+
+    fn finish(self: &Arc<Self>, id: &str, result: Result<()>) {
+        let finished = result.is_ok();
+        {
+            let mut entries = self.entries();
+            let Some(entry) = entries.iter_mut().find(|e| e.details.id() == id) else {
+                return;
+            };
+            entry.busy = false;
+            match result {
+                Ok(()) => entry.state = State::Finished,
+                // Otherwise the user paused it, and maybe went on already.
+                Err(failure) if entry.state == State::Running => {
+                    entry.state = State::Failed;
+                    entry.error = Some(failure);
+                }
+                Err(_) => (),
+            }
+        }
+        let _ = self.clean(id);
+        self.start();
+        self.changed();
+        if let Some(ready) = finished.then(|| self.ready(id).ok()).flatten() {
+            (self.tell)(Event::Ready(ready));
+        }
+    }
+
+    /// Saves the details in one step, since a half written file would lose the download.
+    fn write(&self, details: &Details) -> Result<()> {
+        let folder = self.folder.join(details.id());
+        let mut file = tempfile::NamedTempFile::new_in(&folder)?;
+        file.write_all(&serde_json::to_vec(details).map_err(io::Error::other)?)?;
+        file.persist(folder.join(DETAILS)).map_err(|e| e.error)?;
+        Ok(())
+    }
+    fn save(&self, details: &Details) -> Result<()> {
+        self.write(details)?;
+        self.with(&details.id(), |entry| entry.details = details.clone())
+    }
+
+    fn run(&self, id: &str, stop: &AtomicBool) -> Result<()> {
+        let (mut details, pass) =
+            self.with(id, |entry| (entry.details.clone(), entry.pass.clone()))?;
+        if details.filename.is_empty() {
+            self.describe(&mut details)?;
+            self.save(&details)?;
+            self.changed();
+        }
+        let (mod_id, file_id) = (details.mod_id, details.file_id);
+        let collection = details.collection.clone();
+        let ask = || match &collection {
+            Some(collection) => self.api.collection_mirrors(collection),
+            None => self.api.mirrors(mod_id, file_id, pass.as_ref()),
+        };
+        let mut mirrors = ask()?;
+        let folder = self.folder.join(id);
+        let part = folder.join(PART);
+        let mut best = length(&part);
+        let (mut tries, mut server) = (0, 0);
+        while let Err(failure) =
+            self.receive(&part, &mirrors[server % mirrors.len()], &mut details, stop)
+        {
+            let expired = failure.code == LINK_EXPIRED.code;
+            let passing = ["OFFLINE", "UNEXPECTED_ANSWER"].contains(&failure.code);
+            let now = length(&part);
+            if now > best {
+                (best, tries) = (now, 0);
+            } else {
+                // Not sooner, since another server can have the file with another date, and then
+                // everything starts over.
+                (tries, server) = (tries + 1, server + 1);
+            }
+            if !(passing || expired) || tries == TRIES {
+                return Err(failure);
+            }
+            // The servers stop accepting their addresses after a few hours.
+            if expired {
+                mirrors = ask()?;
+            }
+            let until = Instant::now() + PAUSE * 2u32.pow(tries);
+            while Instant::now() < until {
+                if stop.load(Ordering::Relaxed) {
+                    return Err(stopped());
+                }
+                thread::sleep(PAUSE.min(TICK));
+            }
+        }
+        self.verify(&part, &details, stop)?;
+        if collection.is_none() {
+            // The import reads this file, which is the way Mod Organizer keeps the same facts.
+            fs::write(
+                folder.join(format!("{}.meta", details.filename)),
+                format!(
+                    "[General]\ngameName=SkyrimSE\nrepository=Nexus\nmodID={mod_id}\nfileID={file_id}\n"
+                ),
+            )?;
+        }
+        finish_download(&part, &folder.join(&details.filename))
+    }
+
+    /// Asks Nexus Mods what the file is.
+    fn describe(&self, details: &mut Details) -> Result<()> {
+        if let Some(of) = &details.collection {
+            let page = self.api.collection(&of.slug, Some(of.revision))?;
+            details.name = short(&page.name, 64);
+            details.version = page.revision.revision.to_string();
+            details.filename = format!("{}.7z", details.id());
+            details.collection = Some(page.revision);
+            return Ok(());
+        }
+        let file = self.api.file(details.mod_id, details.file_id)?;
+        let page = self.api.mod_page(details.mod_id)?;
+        let or = |first: &str, second: &str| {
+            if first.trim().is_empty() {
+                second.to_owned()
+            } else {
+                first.to_owned()
+            }
+        };
+        // Main files are often called things like "Main file", and others are not the mod.
+        let name = if file.category_id == 1 {
+            or(&page.name, &file.name)
+        } else {
+            or(&file.name, &page.name)
+        };
+        details.name = short(&name, 64);
+        details.version = short(&or(&file.version, &page.version), 40);
+        details.author = short(&page.author, 80);
+        details.filename = if is_usable(&file.file_name) {
+            file.file_name
+        } else {
+            let extension = file.file_name.rsplit_once('.').map_or("", |(_, e)| e);
+            let plain = (1..=8).contains(&extension.len())
+                && extension.bytes().all(|b| b.is_ascii_alphanumeric());
+            format!("{}.{}", details.id(), if plain { extension } else { "bin" })
+        };
+        details.listed = Some(Listed {
+            bytes: file.size_in_bytes.filter(|&bytes| bytes > 0),
+            md5: file.md5.filter(|md5| !md5.is_empty()),
+        });
+        Ok(())
+    }
+
+    /// Fetches what is missing of the file.
+    fn receive(
+        &self,
+        part: &Path,
+        server: &Url,
+        details: &mut Details,
+        stop: &AtomicBool,
+    ) -> Result<()> {
+        let mut done = length(part);
+        let known = details.partial.clone().filter(|known| done <= known.total);
+        if known.as_ref().is_some_and(|known| known.total == done) {
+            return Ok(());
+        }
+        // The server only sends the rest if it still has the same file.
+        let known = known.and_then(|known| Some((known.total, known.validator?)));
+        let range = format!("bytes={done}-");
+        let headers = match &known {
+            Some((_, validator)) if done > 0 => {
+                vec![("range", range.as_str()), ("if-range", validator)]
+            }
+            _ => vec![],
+        };
+        let answer = http::follow(server, &headers, None)?;
+        let header = |name| answer.headers().get(name)?.to_str().ok();
+        let (total, mut file) = match (answer.status().as_u16(), &known) {
+            (206, Some((total, _))) if !headers.is_empty() => {
+                if header("content-range").and_then(content_range) != Some((done, *total)) {
+                    return Err(self.start_over(part));
+                }
+                (*total, File::options().append(true).open(part)?)
+            }
+            (200, _) => {
+                let listed = details.listed.as_ref().and_then(|listed| listed.bytes);
+                let total = header("content-length").and_then(|length| length.parse().ok());
+                let total = total.or(listed).ok_or(UNEXPECTED)?;
+                if listed.is_some_and(|listed| listed != total) {
+                    return Err(damaged());
+                }
+                // A weak tag does not promise that every byte is the same.
+                let tag = header("etag").filter(|tag| tag.starts_with('"'));
+                let validator = tag.or(header("last-modified"));
+                let file = File::create(part)?;
+                done = 0;
+                details.partial = Some(Partial {
+                    total,
+                    validator: validator.filter(|v| v.len() <= 256).map(str::to_owned),
+                });
+                self.save(details)?;
+                (total, file)
+            }
+            (416, _) => return Err(self.start_over(part)),
+            (403 | 404 | 410, _) => return Err(LINK_EXPIRED),
+            _ => return Err(UNEXPECTED),
+        };
+        // Windows reserves the space at once, so this fails early instead of after hours.
+        let missing = total.saturating_sub(done);
+        tempfile::tempfile_in(&self.folder)?.set_len(missing)?;
+
+        let id = details.id();
+        let mut body = answer.into_body().into_reader();
+        let mut buffer = vec![0; 128 * 1024];
+        let mut told = None::<Instant>;
+        let end = loop {
+            if stop.load(Ordering::Relaxed) {
+                break Err(stopped());
+            }
+            if told.is_none_or(|told| told.elapsed() >= TICK) {
+                told = Some(Instant::now());
+                self.with(&id, |entry| entry.done = done)?;
+                let id = id.clone();
+                (self.tell)(Event::Progress { id, done, total });
+            }
+            match body.read(&mut buffer) {
+                Ok(0) if done == total => break Ok(()),
+                Ok(0) | Err(_) => break Err(OFFLINE),
+                Ok(n) if n as u64 > total - done => return Err(self.start_over(part)),
+                Ok(n) => {
+                    file.write_all(&buffer[..n])?;
+                    done += n as u64;
+                }
+            }
+        };
+        // shortcut: a power cut can leave the end of a part damaged, which only the MD5 or the
+        // import notices. Sync now and then, and note how far, if that turns out to happen.
+        file.sync_all()?;
+        self.with(&id, |entry| entry.done = done)?;
+        end
+    }
+
+    /// The server has another file now, or none that fits. The next try begins at the start.
+    fn start_over(&self, part: &Path) -> Failure {
+        match File::create(part) {
+            Err(error) => error.into(),
+            Ok(_) => UNEXPECTED,
+        }
+    }
+
+    fn verify(&self, part: &Path, details: &Details, stop: &AtomicBool) -> Result<()> {
+        let expected = details.listed.as_ref().and_then(|l| l.md5.as_deref());
+        let Some(expected) = expected else {
+            return Ok(());
+        };
+        if !md5(part, stop)?.eq_ignore_ascii_case(expected) {
+            File::create(part)?;
+            self.with(&details.id(), |entry| entry.done = 0)?;
+            return Err(damaged());
+        }
+        Ok(())
+    }
+}
+
+fn damaged() -> Failure {
+    Failure::new(
+        "DAMAGED_DOWNLOAD",
+        "The file that arrived is not the one that Nexus Mods lists. Start the download again.",
+    )
+}

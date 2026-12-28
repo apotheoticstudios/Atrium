@@ -4,7 +4,10 @@ use crate::{
     unpack::{self, hex},
 };
 use sha2::{Digest, Sha256};
-use std::io::{self, BufWriter, Write};
+use std::{
+    fs,
+    io::{self, BufWriter, Write},
+};
 
 // Large profiles can list hundreds of thousands of paths. Hash the serialised
 // plan incrementally instead of keeping a second copy of it in memory.
@@ -222,14 +225,11 @@ pub(super) fn prepare(
                 "Resolve the priority loop before deploying.",
             ));
         }
-        let analysis = preview::analyze(
-            db,
-            library,
-            &order.order,
-            &policy.overrides,
-            Some(&location.path),
-            progress,
-        )?;
+        let mut winners = preview::Winners::read(db, &order.order, &policy)?;
+        if location.game {
+            winners = winners.in_game();
+        }
+        let analysis = winners.compare(library, Some(&location.path), progress)?;
         plan.blockers
             .extend(analysis.blockers.into_iter().map(Issue::from));
         let mut names = db.prepare("SELECT id,name,version FROM variants")?;
@@ -242,6 +242,7 @@ pub(super) fn prepare(
             })?
             .collect::<rusqlite::Result<HashMap<_, _>>>()?;
         let total = analysis.files.len() as u64;
+        let mut need = Need::default();
         for (file, done) in analysis.files.into_iter().zip(0..) {
             unpack::report(progress, BACKUPS, done, total)?;
             let old = previous.remove(&file.key);
@@ -249,13 +250,12 @@ pub(super) fn prepare(
                 continue;
             }
             let path = align(&file.path, &file.key, &mut dirs);
-            // A mod must not turn the disposable target into a directory the
-            // game-installation guard would refuse to reopen during recovery.
-            if location::GAME_FILES.iter().any(|name| {
-                path.split('/')
-                    .next()
-                    .is_some_and(|part| part.eq_ignore_ascii_case(name))
-            }) {
+            // A mod must not replace the game. It must not turn the disposable target into a
+            // directory the game-installation guard would refuse to reopen during recovery either.
+            let beside = file.key.strip_prefix(preview::ROOT);
+            let beside = beside.filter(|_| !location.game).unwrap_or(&file.key);
+            let top = beside.split('/').next().unwrap_or_default();
+            if is_reserved(top) {
                 plan.blockers.push(Issue {
                     code: "GAME_EXECUTABLE".into(),
                     path,
@@ -281,6 +281,10 @@ pub(super) fn prepare(
                     actual:file.before_digest.clone(),
                     action:Some(Resolution::Reclaim),
                     message:"You kept this external change. Manage the path again to use its current contents as the new original.".into()});
+            }
+            if file.before_digest.as_ref() != Some(&winner.digest) {
+                let there = fs::metadata(location.path.join(&path)).map_or(0, |meta| meta.len());
+                need.add(winner.bytes, there, old.is_none());
             }
             let original = match old {
                 Some(old) => {
@@ -319,6 +323,8 @@ pub(super) fn prepare(
                 },
             );
         }
+        plan.blockers
+            .extend(need.check(free(&location.path), free(library)));
     }
     // Switching away from a mod restores the first displaced original, never
     // the previous mod's bytes. Rollback uses a separate per-step before hash.
@@ -369,6 +375,83 @@ pub(super) fn prepare(
         location,
         files,
     })
+}
+
+/// How much space a deployment takes until it is done.
+#[derive(Default)]
+struct Need {
+    game: u64,
+    library: u64,
+    /// One file at a time is there twice.
+    largest: u64,
+}
+impl Need {
+    fn add(&mut self, new: u64, old: u64, first: bool) {
+        self.game += new.saturating_sub(old);
+        self.largest = self.largest.max(new);
+        if first {
+            self.library += old;
+        }
+    }
+    /// The free space is None if nobody knows it.
+    fn check(&self, game: Option<u64>, library: Option<u64>) -> Option<Issue> {
+        let mut need = [self.game + self.largest, self.library];
+        // Two drives never have exactly the same space.
+        if game == library {
+            need = [need[0] + need[1]; 2];
+        }
+        let lacks = |(need, free): (u64, Option<u64>)| need.checked_sub(free?).filter(|n| *n > 0);
+        let [game, library] = [(need[0], game), (need[1], library)].map(lacks);
+        let (bytes, place) = match (game, library) {
+            (Some(bytes), _) => (bytes, "the drive with the target folder"),
+            (None, bytes) => (bytes?, "the drive with the library of Atrium"),
+        };
+        // The plan is made again before it runs, and has to be the same then.
+        let size = bytes.div_ceil(1 << 30);
+        Some(Issue {
+            code: "NO_SPACE".into(),
+            path: String::new(),
+            expected: None,
+            actual: None,
+            action: None,
+            message: format!(
+                "This needs {size} GB more on {place}. Make some space and preview again."
+            ),
+        })
+    }
+}
+#[cfg(windows)]
+pub(crate) fn free(folder: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let path: Vec<_> = folder.as_os_str().encode_wide().chain([0]).collect();
+    let (mut free, none) = (0, std::ptr::null_mut());
+    let done = unsafe { GetDiskFreeSpaceExW(path.as_ptr(), &mut free, none, none) };
+    (done != 0).then_some(free)
+}
+/// Only Windows matters here. Elsewhere a full drive ends the deployment, which then rolls back.
+#[cfg(not(windows))]
+pub(crate) fn free(_: &Path) -> Option<u64> {
+    None
+}
+
+#[cfg(test)]
+#[test]
+fn a_deployment_needs_space() {
+    let mut need = Need::default();
+    need.add(50 << 30, 0, true);
+    need.add(10 << 30, 30 << 30, true);
+    need.add(20 << 30, 5 << 30, false);
+    let lacks = |game: u64, library: u64| {
+        let issue = need.check(Some(game << 30), Some(library << 30))?;
+        issue.message.split(' ').nth(2).map(str::to_owned)
+    };
+    // 65 for the files, 50 for the copy of the largest, and 30 for the backups.
+    assert_eq!(lacks(115, 30), None);
+    assert_eq!(lacks(100, 30).as_deref(), Some("15"));
+    assert_eq!(lacks(115, 20).as_deref(), Some("10"));
+    assert_eq!(lacks(120, 120).as_deref(), Some("25"));
+    assert!(need.check(None, None).is_none());
 }
 
 fn check_old(

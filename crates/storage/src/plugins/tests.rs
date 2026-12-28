@@ -284,7 +284,7 @@ fn plugins_beyond_the_limits_of_skyrim_have_no_number() {
 fn lines_of_plugins_that_are_gone_stay_behind_their_neighbours() {
     let old = ["First.esp", "A.esp", "X.esp", "Y.esp", "B.esp", "Z.esp"].map(on);
     let new = ["b.esp", "C.esp", "a.esp"].map(off);
-    let all = with_rest(new.into(), old.into());
+    let all = with_rest(new.into(), old.into(), Line::key);
     let names: Vec<_> = all.iter().map(|line| line.name.as_str()).collect();
     let expected = [
         "First.esp",
@@ -375,22 +375,32 @@ impl World {
         self.store.execute(action).unwrap();
         self.target.revision += 1;
     }
+    /// For a revision that something else saved.
+    pub fn saved(&mut self) {
+        self.target.revision += 1;
+    }
     pub fn choose_game(&mut self, files: &[(&str, &[u8])]) {
         let root = self.dir.path().join("Skyrim Special Edition");
         fs::create_dir_all(root.join("Data")).unwrap();
         fs::write(root.join("SkyrimSE.exe"), "made up").unwrap();
         for (path, bytes) in files {
-            fs::write(root.join(path), bytes).unwrap();
+            let path = root.join(path);
+            fs::create_dir_all(path.parent().unwrap()).unwrap();
+            fs::write(path, bytes).unwrap();
         }
         let action = LaunchAction::Choose {};
         self.store.launcher(None, action, Some(&root)).unwrap();
     }
-    pub fn plugins(&mut self, order: Option<Vec<Line>>) -> Result<Vec<Plugin>> {
+    pub fn analysis(&mut self) -> Analysis {
         let request = crate::Inspect {
             target: self.target(),
             draft: None,
         };
-        let analysis = self.store.inspect(request, None)?.analysis.unwrap();
+        let report = self.store.inspect(request, None).unwrap();
+        report.analysis.unwrap()
+    }
+    pub fn plugins(&mut self, order: Option<Vec<Line>>) -> Result<Vec<Plugin>> {
+        let analysis = self.analysis();
         self.store.plugins(&self.target(), &analysis, order)
     }
     fn order(&mut self) -> Vec<String> {

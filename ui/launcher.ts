@@ -12,7 +12,7 @@ export type ProfileData = { folder: string; groups: GroupInfo[] }
 export type Installation = {
   folder: string
   runtime: string | null
-  source: 'steam' | 'manual' | 'demo'
+  source: 'steam' | 'gog' | 'epic' | 'manual' | 'demo'
   skse: boolean
   valid: boolean
 }

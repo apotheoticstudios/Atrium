@@ -1,0 +1,35 @@
+========================================
+THREAD DUMP (Automatic Freeze Detection)
+========================================
+TIME: 2026-12-27 15:04:05
+Skyrim SSE v1.6.1170
+CrashLoggerSSE v1-29-5-0 Dec 27 2026 04:30:00
+
+FREEZE DUMP (automatic): the main thread (id 1234) has not run a queued task for 46 s
+Game window in foreground: yes
+Loading: save load in progress, loading menu open
+Process CPU while stalled: 120 ms over 8 s
+Main thread CPU while stalled: 20 ms over 8 s (waiting: likely on a lock, another thread or the GPU)
+Threshold applied: 45 s
+
+Total Threads: 3
+
+===== THREAD 1 (ID: 1111) =====
+REGISTERS:
+	RAX 0x0                (size_t) [0]
+CALL STACK ([P]robable / [S]tack scan):
+	[ 0][P] 0x7FFC20000000              ntdll.dll+00A0BC4
+	[ 1][P] 0x7FFB33334444          Innocent.dll+0001111
+
+===== THREAD 2 (ID: 1234) [MAIN THREAD] =====
+REGISTERS:
+	RAX 0x0                (size_t) [0]
+CALL STACK ([P]robable / [S]tack scan):
+	[ 0][P] 0x7FFC20000000              ntdll.dll+00A0BC4
+	[ 1][P] 0x7FFC1234F19C         KERNELBASE.dll+002F19C
+	[ 2][S] 0x7FFB22223333          Leftover.dll+000ABCD
+	[ 3][P] 0x7FFB11112222           SomeMod.dll+0012345
+	[ 4][P] 0x7FF6F03FD88A       SkyrimSE.exe+032D88A -> 21488+0x3A
+
+===== THREAD 3 (ID: 1300) [CURRENT THREAD] =====
+	Failed to open thread (Error: 5)

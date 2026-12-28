@@ -1,17 +1,21 @@
 use crate::{
-    fomod::{Choice, Installer},
+    installer::{Choice, Package},
     journal::{hand_over_folder, retry},
-    unpack, Failure, Result, Store,
+    logs, nexus, organize,
+    preview::data_path,
+    unpack::{self, Contents},
+    Failure, Result, Store,
 };
-use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
+use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::HashSet,
+    collections::{BTreeSet, HashMap, HashSet},
     fs::{self, File, TryLockError},
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
 };
+use tempfile::TempDir;
 use unicode_normalization::UnicodeNormalization;
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -22,6 +26,10 @@ pub struct Archive {
     pub expanded_bytes: u64,
     pub file_count: usize,
     pub digest: String,
+    /// What was chosen in its installer. None if it has none.
+    pub choices: Option<Vec<Choice>>,
+    /// When it came into the library, in milliseconds since 1970, if anybody noted it.
+    pub added: Option<i64>,
     pub nexus: Option<NexusFile>,
 }
 /// A file on Nexus Mods, by the numbers that it has there.
@@ -44,8 +52,10 @@ pub struct Metadata {
 pub struct ImportResult {
     pub variant_id: String,
     pub already_imported: bool,
-    /// The library had lost or damaged files of this ZIP and has them again.
+    /// The library had lost or damaged files of this archive and has them again.
     pub repaired: bool,
+    /// What to tell the user about how the files were chosen.
+    pub notes: Vec<String>,
 }
 #[derive(Clone, Serialize)]
 pub struct Progress {
@@ -64,7 +74,7 @@ pub struct LibraryFile {
 }
 impl From<std::io::Error> for Failure {
     fn from(error: std::io::Error) -> Self {
-        eprintln!("Atrium library: {error}");
+        logs::error(format!("Files: {error}"));
         if error.kind() == ErrorKind::StorageFull {
             return crate::DISK_FULL;
         }
@@ -75,8 +85,9 @@ impl From<std::io::Error> for Failure {
     }
 }
 
+const LONGEST_VERSION: usize = 40;
 impl Metadata {
-    fn validate(self) -> Result<Self> {
+    pub(super) fn validate(self) -> Result<Self> {
         let field = |s: String, n: usize, default: &str| -> Result<String> {
             let trimmed = s.trim();
             let value = if trimmed.is_empty() { default } else { trimmed };
@@ -91,13 +102,14 @@ impl Metadata {
         };
         Ok(Self {
             name: field(self.name, 64, "")?,
-            version: field(self.version, 40, "")?,
+            version: field(self.version, LONGEST_VERSION, "")?,
             author: field(self.author, 80, "Unknown")?,
             category: field(self.category, 40, "Other")?,
         })
     }
 }
-fn key(s: &str) -> String {
+/// Names with the same key are the same mod.
+pub(super) fn key(s: &str) -> String {
     s.nfkc().flat_map(char::to_lowercase).collect()
 }
 
@@ -115,7 +127,14 @@ pub(super) fn object(root: &Path, digest: &str, archive: bool) -> Result<PathBuf
         root.join("blobs").join(digest)
     })
 }
-fn directory(dir: &Path) -> Result<()> {
+pub(super) const EXTENSIONS: [&str; 3] = ["zip", "7z", "rar"];
+/// The library's copy of an archive, and its extension.
+pub(super) fn stored(root: &Path, digest: &str) -> Result<Option<(PathBuf, &'static str)>> {
+    let path = object(root, digest, true)?;
+    let mut copies = EXTENSIONS.map(|e| (path.with_extension(e), e)).into_iter();
+    Ok(copies.find(|(path, _)| path.is_file()))
+}
+pub(super) fn directory(dir: &Path) -> Result<()> {
     fs::create_dir_all(dir)?;
     if !crate::preview::real_directory(dir) {
         return Err(Failure::new(
@@ -153,6 +172,12 @@ pub(super) fn lock(root: &Path) -> Result<File> {
     Ok(guard)
 }
 
+/// A private folder for an import, which goes away when it is dropped.
+pub(super) fn stage(root: &Path) -> Result<TempDir> {
+    let mut stage = tempfile::Builder::new();
+    Ok(stage.prefix("import-").tempdir_in(root.join("staging"))?)
+}
+
 // Before it changes the library, an import lists the file names of the objects it adds in
 // its staging folder, and a removal lists the ones it deletes.
 const OBJECTS: &str = "objects";
@@ -166,7 +191,7 @@ fn record(stage: &Path, names: &[String]) -> Result<()> {
 pub(super) fn sweep(db: &Connection, root: &Path) {
     let log = |result: Result<()>| {
         if let Err(failure) = result {
-            eprintln!("Atrium library cleanup: {}", failure.code);
+            logs::error(format!("Library cleanup: {}", failure.message));
         }
     };
     let stages: Vec<_> = fs::read_dir(root.join("staging"))
@@ -175,7 +200,7 @@ pub(super) fn sweep(db: &Connection, root: &Path) {
         .flatten()
         .filter(|entry| {
             let name = entry.file_name();
-            ["import-", "profile-", "remove-"]
+            ["import-", "profile-", "remove-", "loot-"]
                 .iter()
                 .any(|prefix| name.to_string_lossy().starts_with(prefix))
         })
@@ -197,20 +222,47 @@ pub(super) fn sweep(db: &Connection, root: &Path) {
     }
 }
 
+/// Lists objects that nothing uses any more once the caller commits.
+pub(super) fn give_up(root: &Path, names: &[String]) -> Result<PathBuf> {
+    let stage = tempfile::Builder::new()
+        .prefix("remove-")
+        .tempdir_in(root.join("staging"))?
+        .keep();
+    record(&stage, names)?;
+    Ok(stage)
+}
+/// Deletes them after that. No source ZIP or other user's file is ever a removal target. What was
+/// removed is gone whatever happens here, and the next start finishes with a file that is locked now.
+pub(super) fn clear(db: &Connection, root: &Path, stage: &Path) {
+    if let Err(failure) = discard(db, root, stage) {
+        logs::error(format!("Library cleanup: {}", failure.message));
+    }
+}
+
 fn discard(db: &Connection, root: &Path, stage: &Path) -> Result<()> {
-    let mut archives = db.prepare("SELECT 1 FROM archives WHERE digest=?1")?;
+    // The archives of mods and of collections are in the same folder.
+    let mut archives = db.prepare(
+        "SELECT 1 FROM archives WHERE digest=?1 UNION ALL SELECT 1 FROM collections WHERE id=?1",
+    )?;
     let mut files = db.prepare("SELECT 1 FROM variant_files WHERE digest=?1")?;
     let listed = fs::read_to_string(stage.join(OBJECTS)).unwrap_or_default();
     let mut locked = None;
     for name in listed.lines() {
-        let (digest, archive) = match name.strip_suffix(".zip") {
-            Some(digest) => (digest, true),
-            None => (name, false),
+        let (digest, extension) = match name.split_once('.') {
+            Some((digest, extension)) => (digest, Some(extension)),
+            None => (name, None),
         };
+        let archive = extension.is_some();
         // Being stopped can also cut the list short in the middle of a name.
-        let Ok(path) = object(root, digest, archive) else {
+        let Ok(mut path) = object(root, digest, archive) else {
             continue;
         };
+        if let Some(extension) = extension {
+            if !EXTENSIONS.contains(&extension) {
+                continue;
+            }
+            path.set_extension(extension);
+        }
         let used = if archive { &mut archives } else { &mut files };
         if used.exists([digest])? {
             continue;
@@ -258,9 +310,108 @@ fn intact(
     }
 }
 
+/// A version that the library does not have yet. Its files are in a staging folder, by digest.
+pub(super) struct NewVersion {
+    pub id: String,
+    pub details: Metadata,
+    /// Of the archive.
+    pub digest: String,
+    pub filename: String,
+    pub bytes: u64,
+    pub choices: Option<String>,
+    pub files: Vec<NewFile>,
+}
+pub(super) struct NewFile {
+    pub key: String,
+    pub path: String,
+    pub digest: String,
+    pub bytes: u64,
+}
+impl NewVersion {
+    /// Adds the version and moves its files into the library, with a copy of the archive if there
+    /// is one. Once the caller has committed, it has to keep what this returns.
+    pub fn add(
+        mut self,
+        tx: &Transaction<'_>,
+        root: &Path,
+        stage: &Path,
+        archive: Option<(PathBuf, PathBuf)>,
+        progress: &mut unpack::Report<'_>,
+    ) -> Result<(String, Published)> {
+        let (id, details) = (self.id, &mut self.details);
+        let family = family(tx, details, &self.digest)?;
+        tx.execute(
+            "INSERT INTO variants(id,mod_id,name,version,category,author) VALUES(?1,?2,?3,?4,?5,?6)",
+            params![id,family,details.name,details.version,details.category,details.author],
+        )?;
+        let expanded: u64 = self.files.iter().map(|file| file.bytes).sum();
+        tx.execute(
+            "INSERT INTO archives(variant_id,digest,filename,bytes,expanded_bytes,file_count,choices,added)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
+            params![
+                id,
+                self.digest,
+                self.filename,
+                self.bytes,
+                expanded,
+                self.files.len(),
+                self.choices,
+                crate::events::now()
+            ],
+        )?;
+        let mut added = Vec::new();
+        for digest in self
+            .files
+            .iter()
+            .map(|f| &f.digest)
+            .collect::<BTreeSet<_>>()
+        {
+            if !object(root, digest, false)?.try_exists()? {
+                added.push(digest.clone());
+            }
+        }
+        if let Some((_, dest)) = &archive {
+            if !dest.try_exists()? {
+                added.extend(dest.file_name().map(|n| n.to_string_lossy().into_owned()));
+            }
+        }
+        record(stage, &added)?;
+        let mut published = Published::default();
+        let mut insert = tx.prepare(
+            "INSERT INTO variant_files(variant_id,path_key,display_path,digest,bytes)
+             VALUES(?1,?2,?3,?4,?5)",
+        )?;
+        let mut seen = HashSet::new();
+        let total = self.files.len() as u64;
+        for (file, i) in self.files.iter().zip(0..) {
+            unpack::report(progress, "Indexing files", i, total)?;
+            if seen.insert(&file.digest) {
+                let dest = object(root, &file.digest, false)?;
+                let staged = stage.join(&file.digest);
+                published.put(&staged, dest, &file.digest, file.bytes, progress)?;
+            }
+            insert.execute(params![id, file.key, file.path, file.digest, file.bytes])?;
+        }
+        if let Some((staged, dest)) = archive {
+            published.put(&staged, dest, &self.digest, self.bytes, progress)?;
+        }
+        unpack::report(progress, "Saving archive", 0, 1)?;
+        unpack::announce(progress, "Saving archive", 1, 1);
+        // The commit flushes the drive, and these with it.
+        for folder in ["blobs", "archives"] {
+            hand_over_folder(&root.join(folder))?;
+        }
+        Ok((id, published))
+    }
+}
+
+/// Files that go away again unless they are kept.
 #[derive(Default)]
-struct Published(Vec<PathBuf>);
+pub(super) struct Published(Vec<PathBuf>);
 impl Published {
+    pub fn keep(mut self) {
+        self.0.clear();
+    }
     /// Moves a verified staged file into the library unless a good copy is there already.
     /// Returns whether the library needed it.
     fn put(
@@ -293,9 +444,91 @@ impl Drop for Published {
     fn drop(&mut self) {
         for path in &self.0 {
             if let Err(e) = retry(|| fs::remove_file(path)) {
-                eprintln!("Import rollback: {e}")
+                logs::error(format!("Import rollback: {e}"))
             }
         }
+    }
+}
+
+/// Moves the staged archive of a collection into the library, and commits what the caller says
+/// about it.
+pub(super) fn keep_archive(
+    tx: Transaction<'_>,
+    root: &Path,
+    stage: &Path,
+    archive: &unpack::Copied,
+    progress: &mut unpack::Report<'_>,
+) -> Result<()> {
+    let name = format!("{}.{}", archive.digest, archive.extension);
+    let folder = root.join("archives");
+    let dest = folder.join(&name);
+    if !dest.try_exists()? {
+        record(stage, &[name])?;
+    }
+    let staged = stage.join("archive");
+    let mut published = Published::default();
+    published.put(&staged, dest, &archive.digest, archive.bytes, progress)?;
+    hand_over_folder(&folder)?;
+    tx.commit()?;
+    published.0.clear();
+    Ok(())
+}
+
+/// The mod that a new version belongs to, if there is one with that name. Another installation of
+/// the same archive gets a version of its own if the user keeps the old one.
+/// The version, or one with a number behind it if the mod has it already.
+pub(crate) fn free_version(db: &Connection, name: &str, version: &str) -> Result<String> {
+    let sql = "SELECT 1 FROM variants WHERE name=?1 COLLATE NOCASE AND version=?2 COLLATE NOCASE";
+    let mut taken = db.prepare(sql)?;
+    let (mut free, mut n) = (version.to_owned(), 1);
+    while taken.exists([name, &free])? {
+        n += 1;
+        free = format!("{version} ({n})");
+    }
+    Ok(free)
+}
+
+pub(super) fn family(db: &Connection, details: &mut Metadata, digest: &str) -> Result<String> {
+    let name_key = key(&details.name);
+    let mut family = None;
+    let mut versions = HashMap::new();
+    let mut stmt = db.prepare(
+        "SELECT v.mod_id,v.name,v.version,a.digest FROM variants v
+         LEFT JOIN archives a ON a.variant_id=v.id",
+    )?;
+    let mut rows = stmt.query([])?;
+    while let Some(r) = rows.next()? {
+        let name: String = r.get(1)?;
+        if key(&name) == name_key {
+            versions.insert(key(&r.get::<_, String>(2)?), r.get::<_, Option<String>>(3)?);
+            details.name = name;
+            family = Some(r.get(0)?);
+        }
+    }
+    if family.is_none() {
+        if let Some(name) = organize::renamed(db, &details.name)? {
+            details.name = name;
+            return self::family(db, details, digest);
+        }
+    }
+    if let Some(other) = versions.get(&key(&details.version)) {
+        if other.as_deref() != Some(digest) {
+            return Err(Failure::new(
+                "VERSION_EXISTS",
+                "That name and version already refer to another archive. Choose a different version.",
+            ));
+        }
+        let free = (2..).map(|n| {
+            let end = format!(" ({n})");
+            let start = details.version.chars().take(LONGEST_VERSION - end.len());
+            start.collect::<String>() + &end
+        });
+        let mut free = free.filter(|version| !versions.contains_key(&key(version)));
+        details.version = free.next().unwrap_or_default();
+    }
+    match family {
+        Some(id) => Ok(id),
+        None => Ok(db.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?),
     }
 }
 
@@ -315,213 +548,262 @@ impl Store {
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Imports everything in a ZIP, as it is.
+    /// Imports an archive with what its installer suggests.
     pub fn import_zip(
         &mut self,
         source: &Path,
         details: Metadata,
-        progress: impl FnMut(Progress) -> bool,
-    ) -> Result<ImportResult> {
-        self.import(source, details, None, progress)
-    }
-
-    /// Imports only what the installer of a ZIP copies for these choices, to where it copies it.
-    pub fn import_chosen(
-        &mut self,
-        source: &Path,
-        details: Metadata,
-        installer: &Installer,
-        choices: &[Choice],
-        progress: impl FnMut(Progress) -> bool,
-    ) -> Result<ImportResult> {
-        self.import(source, details, Some((installer, choices)), progress)
-    }
-
-    fn import(
-        &mut self,
-        source: &Path,
-        details: Metadata,
-        chosen: Option<(&Installer, &[Choice])>,
         mut progress: impl FnMut(Progress) -> bool,
     ) -> Result<ImportResult> {
-        let mut details = details.validate()?;
-        let filename = source
-            .file_name()
-            .ok_or_else(|| Failure::new("NOT_ZIP", "Select a ZIP file."))?
-            .to_string_lossy()
-            .into_owned();
+        let _guard = lock(&self.1)?;
+        self.record_import(source, None, details, None, None, &mut progress)
+    }
+
+    /// Imports an archive that was looked into, with these choices in its installer. One that is
+    /// in the library already becomes another version of the mod, unless it has the same files.
+    pub fn import_package(
+        &mut self,
+        package: &Package,
+        details: Metadata,
+        choices: &[Choice],
+        profile: Option<&str>,
+        mut progress: impl FnMut(Progress) -> bool,
+    ) -> Result<ImportResult> {
+        let _guard = lock(&self.1)?;
+        let choices = Some(choices);
+        self.record_import(
+            &package.path,
+            Some(package),
+            details,
+            choices,
+            profile,
+            &mut progress,
+        )
+    }
+
+    fn record_import(
+        &mut self,
+        source: &Path,
+        package: Option<&Package>,
+        details: Metadata,
+        choices: Option<&[Choice]>,
+        profile: Option<&str>,
+        progress: &mut unpack::Report<'_>,
+    ) -> Result<ImportResult> {
+        let label = format!("{} {}", details.name.trim(), details.version.trim());
+        let mut event = self.2.begin("import", &label, None);
+        let file = package.map(|package| package.filename.clone().into());
+        event.detail(
+            "archive",
+            file.or(source.file_name().map(|n| n.to_string_lossy())),
+        );
+        let result = self.install(source, package, details, choices, profile, progress);
+        if let Ok(done) = &result {
+            event.detail("variantId", done.variant_id.as_str());
+            event.detail("known", done.already_imported);
+            event.detail("repaired", done.repaired);
+        }
+        event.end(result)
+    }
+
+    /// For callers that hold the library lock.
+    pub(super) fn install(
+        &mut self,
+        source: &Path,
+        package: Option<&Package>,
+        details: Metadata,
+        choices: Option<&[Choice]>,
+        profile: Option<&str>,
+        progress: &mut unpack::Report<'_>,
+    ) -> Result<ImportResult> {
+        let details = details.validate()?;
         let root = &self.1;
-        let _guard = lock(root)?;
-        let stage = tempfile::Builder::new()
-            .prefix("import-")
-            .tempdir_in(root.join("staging"))?;
-        let zip = stage.path().join("source.zip");
-        let (digest, bytes) = unpack::copy_archive(source, &zip, &mut progress)?;
-        let plan = chosen
-            .map(|(installer, choices)| installer.pick(&zip, choices))
-            .transpose()?;
-        let id = match &plan {
-            None => format!("zip-{digest}"),
-            Some(plan) => plan.id(&digest),
+        let stage = stage(root)?;
+        let staged = stage.path().join("archive");
+        let stored = package.is_some_and(|package| package.stored);
+        let opened;
+        let (package, mut contents) = if let (true, Some(package)) = (stored, package) {
+            (package, unpack::open(source, progress)?.1)
+        } else {
+            let copy = unpack::copy_archive(source, Some(&staged), progress)?;
+            let (files, mut contents) = unpack::open(&staged, progress)?;
+            let package = match package {
+                Some(package) if package.archive.digest != copy.digest => {
+                    return Err(Failure::new(
+                        "ARCHIVE_CHANGED",
+                        "This archive changed since you opened it. Open it again.",
+                    ))
+                }
+                Some(package) => package,
+                None => {
+                    opened = Package::read(source, copy, files, &mut contents, progress)?;
+                    &opened
+                }
+            };
+            (package, contents)
         };
-        let wanted = |key: &str| plan.as_ref().is_none_or(|plan| plan.needs(key));
-        let known = "SELECT EXISTS(SELECT 1 FROM archives WHERE variant_id=?1)";
-        if self.0.query_row(known, [&id], |r| r.get(0))? {
-            let repaired = self.repair(&id, stage.path(), &digest, bytes, wanted, &mut progress)?;
-            return Ok(ImportResult {
-                variant_id: id,
-                already_imported: true,
-                repaired,
+        let archive = &package.archive;
+        let digest = &archive.digest;
+        let plan = self.plan(package, profile, choices.unwrap_or_default())?;
+        let asks = package.kind != "plain";
+
+        // One archive can be here several times, each with other files.
+        let mut hash = Sha256::new();
+        for (key, (_, at)) in &plan.files {
+            hash.update(format!("{key}\n{}\n", package.files.list[*at].key));
+        }
+        let mut id = format!("zip-{digest}");
+        let special = format!("{id}-{}", &unpack::hex(hash)[..16]);
+        // Atrium used to import archives just as they are packed.
+        let old = self.list_files(&id)?.into_iter();
+        let old: HashSet<_> = old.filter_map(|f| Some(data_path(&f.path)?.1)).collect();
+        if asks || !(old.is_empty() || plan.files.keys().all(|key| old.contains(key))) {
+            id = special.clone();
+        }
+        let query = "SELECT id FROM variants WHERE id IN (?1,?2)";
+        let mut known: Option<String> = self
+            .0
+            .query_row(query, [&id, &special], |r| r.get(0))
+            .optional()?;
+        // What an installer suggests changes with the profile. Nobody asked for another version.
+        if known.is_none() && asks && choices.is_none() {
+            known = self
+                .0
+                .query_row(
+                    "SELECT variant_id FROM archives WHERE digest=?1 AND choices IS NOT NULL",
+                    [digest],
+                    |r| r.get(0),
+                )
+                .optional()?;
+        }
+        // Only now, since a known archive has to repair the library whatever its installer wants.
+        let blocking = plan.problems.iter().find(|problem| problem.blocking);
+        if let (None, Some(problem)) = (&known, blocking) {
+            return Err(Failure {
+                code: "INSTALLER",
+                message: problem.message.clone().into(),
             });
         }
-        let mut members =
-            unpack::open(&zip, &mut progress)?.extract(stage.path(), wanted, &mut progress)?;
-        if let Some(plan) = &plan {
-            members = plan.place(&members);
+        let notes = plan.problems.into_iter().map(|p| p.message).collect();
+        let archived = object(root, digest, true)?.with_extension(archive.extension);
+        // The library's own copy has another name.
+        let named = source.with_file_name(&package.filename);
+        if let Some(variant_id) = known {
+            nexus::remember(&self.0, &variant_id, &named, None)?;
+            let count = package.files.list.len();
+            let mut repaired = self.repair(digest, &mut contents, count, stage.path(), progress)?;
+            drop(contents);
+            if !stored {
+                let mut published = Published::default();
+                repaired |= published.put(&staged, archived, digest, archive.bytes, progress)?;
+                published.0.clear();
+            }
+            return Ok(ImportResult {
+                variant_id,
+                already_imported: true,
+                repaired,
+                notes,
+            });
         }
-        let expanded: u64 = members.iter().map(|m| m.bytes).sum();
+
+        let wanted: BTreeSet<_> = plan.files.values().map(|(_, at)| *at).collect();
+        let digests = contents.extract(&wanted, stage.path(), progress)?;
+        drop(contents);
+        let bytes = |at: &usize| package.files.list[*at].bytes;
+        let choices = asks.then(|| serde_json::json!(plan.choices).to_string());
+        let files = plan.files.into_iter();
+        let new = NewVersion {
+            id,
+            details,
+            digest: digest.clone(),
+            filename: package.filename.clone(),
+            bytes: archive.bytes,
+            choices,
+            files: files
+                .map(|(key, (path, at))| NewFile {
+                    key,
+                    path,
+                    digest: digests[&at].clone(),
+                    bytes: bytes(&at),
+                })
+                .collect(),
+        };
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let name_key = key(&details.name);
-        let mut family = None;
-        {
-            let mut stmt = tx.prepare("SELECT mod_id,name,version FROM variants")?;
-            let mut rows = stmt.query([])?;
-            while let Some(r) = rows.next()? {
-                let name: String = r.get(1)?;
-                if key(&name) == name_key {
-                    if key(&r.get::<_, String>(2)?) == key(&details.version) {
-                        return Err(Failure::new(
-                            "VERSION_EXISTS",
-                            "That name and version belong to another ZIP, or to other choices from this one. Choose a different version.",
-                        ));
-                    }
-                    details.name = name;
-                    family = Some(r.get::<_, String>(0)?);
-                }
-            }
-        }
-        let family = match family {
-            Some(id) => id,
-            None => tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?,
-        };
-        tx.execute(
-            "INSERT INTO variants(id,mod_id,name,version,category,author) VALUES(?1,?2,?3,?4,?5,?6)",
-            params![id,family,details.name,details.version,details.category,details.author],
-        )?;
-        tx.execute(
-            "INSERT INTO archives(variant_id,digest,filename,bytes,expanded_bytes,file_count)
-             VALUES(?1,?2,?3,?4,?5,?6)",
-            params![id, digest, filename, bytes, expanded, members.len()],
-        )?;
-        let mut added = Vec::new();
-        for m in &members {
-            if !object(root, &m.digest, false)?.try_exists()? {
-                added.push(m.digest.clone());
-            }
-        }
-        if !object(root, &digest, true)?.try_exists()? {
-            added.push(format!("{digest}.zip"));
-        }
-        record(stage.path(), &added)?;
-        let mut published = Published::default();
-        {
-            let mut insert = tx.prepare(
-                "INSERT INTO variant_files(variant_id,path_key,display_path,digest,bytes)
-                 VALUES(?1,?2,?3,?4,?5)",
-            )?;
-            let mut seen = HashSet::new();
-            for (i, m) in members.iter().enumerate() {
-                unpack::report(
-                    &mut progress,
-                    "Indexing files",
-                    i as u64,
-                    members.len() as u64,
-                )?;
-                if seen.insert(&m.digest) {
-                    published.put(
-                        &stage.path().join(&m.digest),
-                        object(root, &m.digest, false)?,
-                        &m.digest,
-                        m.bytes,
-                        &mut progress,
-                    )?;
-                }
-                insert.execute(params![id, m.key, m.path, m.digest, m.bytes])?;
-            }
-        }
-        published.put(
-            &zip,
-            object(root, &digest, true)?,
-            &digest,
-            bytes,
-            &mut progress,
-        )?;
-        unpack::report(&mut progress, "Saving archive", 0, 1)?;
-        unpack::announce(&mut progress, "Saving archive", 1, 1);
-        // The commit flushes the drive, and these with it.
-        for folder in ["blobs", "archives"] {
-            hand_over_folder(&root.join(folder))?;
-        }
+        let website = package.info.website.as_deref();
+        let copy = (!stored).then_some((staged, archived));
+        let (id, published) = new.add(&tx, root, stage.path(), copy, progress)?;
+        nexus::remember(&tx, &id, &named, website)?;
         tx.commit()?;
-        published.0.clear();
+        published.keep();
         Ok(ImportResult {
             variant_id: id,
             already_imported: false,
             repaired: false,
+            notes,
         })
     }
 
-    /// Checks every object of a known version, and replaces them from the staged copy of its ZIP
-    /// if one is missing or damaged.
+    /// Checks every file that the library has from an archive, and unpacks them again if one is
+    /// missing or damaged.
     fn repair(
         &self,
-        id: &str,
+        archive: &str,
+        contents: &mut Contents,
+        count: usize,
         stage: &Path,
-        digest: &str,
-        bytes: u64,
-        wanted: impl Fn(&str) -> bool,
         progress: &mut unpack::Report<'_>,
     ) -> Result<bool> {
-        let files = self.list_files(id)?;
-        let total = files.iter().map(|f| f.bytes).sum();
+        let mut query = self.0.prepare(
+            "SELECT DISTINCT f.digest,f.bytes FROM archives a
+             JOIN variant_files f ON f.variant_id=a.variant_id WHERE a.digest=?1",
+        )?;
+        let files = query.query_map([archive], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let files: HashMap<String, u64> = files.collect::<rusqlite::Result<_>>()?;
+        let total = files.values().sum();
         let mut checked = 0;
         let mut damaged = false;
-        for f in &files {
-            let blob = object(&self.1, &f.digest, false)?;
-            damaged = !intact(&blob, &f.digest, f.bytes, |done| {
-                unpack::report(progress, "Checking library files", checked + done, total)
-            })?;
+        for (digest, &bytes) in &files {
+            let blob = object(&self.1, digest, false)?;
+            let mut each =
+                |done| unpack::report(progress, "Checking library files", checked + done, total);
+            // A missing file has nothing to check, and asks nobody whether to go on.
+            each(0)?;
+            damaged = !intact(&blob, digest, bytes, each)?;
             if damaged {
                 break;
             }
-            checked += f.bytes;
+            checked += bytes;
         }
-        let mut published = Published::default();
-        let staged = stage.join("source.zip");
         if damaged {
-            for m in unpack::open(&staged, progress)?.extract(stage, wanted, progress)? {
-                let blob = object(&self.1, &m.digest, false)?;
-                published.put(&stage.join(&m.digest), blob, &m.digest, m.bytes, progress)?;
+            let mut published = Published::default();
+            let digests = contents.extract(&(0..count).collect(), stage, progress)?;
+            for digest in digests.into_values().collect::<HashSet<_>>() {
+                if let Some(&bytes) = files.get(&digest) {
+                    let blob = object(&self.1, &digest, false)?;
+                    published.put(&stage.join(&digest), blob, &digest, bytes, progress)?;
+                }
             }
+            published.0.clear();
         }
-        let zip = object(&self.1, digest, true)?;
-        damaged |= published.put(&staged, zip, digest, bytes, progress)?;
-        published.0.clear();
         Ok(damaged)
     }
 
     /// Remembers where the ZIP of a version came from, unless that is known already.
     pub fn set_nexus_file(&mut self, id: &str, file: NexusFile) -> Result<()> {
-        self.0.execute(
-            "UPDATE archives SET nexus_mod=?2,nexus_file=?3 WHERE variant_id=?1 AND nexus_mod IS NULL",
-            params![id, file.mod_id, file.file_id],
-        )?;
-        Ok(())
+        nexus::link(&self.0, id, file.mod_id, Some(file.file_id))
     }
 
     pub fn remove_version(&mut self, id: &str) -> Result<()> {
+        let sql = "SELECT name||' '||version FROM variants WHERE id=?1";
+        let label: Option<String> = self.0.query_row(sql, [id], |r| r.get(0)).optional()?;
+        let mut event = self.2.begin("remove", label.as_deref().unwrap_or(id), None);
+        event.detail("variantId", id);
+        let result = self.delete_version(id);
+        event.end(result)
+    }
+    fn delete_version(&mut self, id: &str) -> Result<()> {
         let _guard = lock(&self.1)?;
         let tx = self
             .0
@@ -548,7 +830,7 @@ impl Store {
             .ok_or_else(|| {
                 Failure::new("MISSING_VERSION", "This version is no longer available.")
             })?;
-        let mut names = vec![format!("{digest}.zip")];
+        let mut names = EXTENSIONS.map(|e| format!("{digest}.{e}")).to_vec();
         {
             let mut q = tx.prepare(
                 "SELECT f.digest FROM
@@ -563,17 +845,9 @@ impl Store {
             }
         }
         tx.execute("DELETE FROM variants WHERE id=?1", [id])?;
-        let stage = tempfile::Builder::new()
-            .prefix("remove-")
-            .tempdir_in(self.1.join("staging"))?
-            .keep();
-        record(&stage, &names)?;
+        let stage = give_up(&self.1, &names)?;
         tx.commit()?;
-        // No source ZIP or other user's file is ever a removal target. The version is gone
-        // whatever happens here, and the next start finishes with a file that is locked now.
-        if let Err(failure) = discard(&self.0, &self.1, &stage) {
-            eprintln!("Atrium library cleanup: {}", failure.code);
-        }
+        clear(&self.0, &self.1, &stage);
         Ok(())
     }
 }

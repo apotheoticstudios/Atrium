@@ -1,6 +1,6 @@
 //! Keep the user's manual order independent of constraints. Removing a rule
 //! restores the previous tie order. Disabled rows retain their original slots.
-use crate::{Failure, Result, Row};
+use crate::{path_key::fold, Failure, Result, Row};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -17,7 +17,12 @@ pub struct Rule {
 pub struct Policy {
     pub rules: Vec<Rule>,
     pub overrides: BTreeMap<String, String>,
+    /// The files that the profile does not take from a mod, by the ID of the mod and the key of
+    /// the path. None leaves them as they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hidden: Option<Hidden>,
 }
+pub type Hidden = BTreeMap<String, BTreeSet<String>>;
 
 pub(super) fn read(db: &Connection, id: &str) -> rusqlite::Result<Policy> {
     let mut stmt =
@@ -36,7 +41,28 @@ pub(super) fn read(db: &Connection, id: &str) -> rusqlite::Result<Policy> {
     let overrides = stmt
         .query_map([id], |r| Ok((r.get(0)?, r.get(1)?)))?
         .collect::<rusqlite::Result<_>>()?;
-    Ok(Policy { rules, overrides })
+    let sql = "SELECT mod_id,path_key FROM hidden_files WHERE profile_id=?1";
+    let mut hidden = Hidden::new();
+    let mut stmt = db.prepare(sql)?;
+    let mut rows = stmt.query([id])?;
+    while let Some(row) = rows.next()? {
+        hidden.entry(row.get(0)?).or_default().insert(row.get(1)?);
+    }
+    Ok(Policy {
+        rules,
+        overrides,
+        hidden: (!hidden.is_empty()).then_some(hidden),
+    })
+}
+
+/// What a policy means that a client sent. It can leave out what it does not know.
+pub(super) fn complete(db: &Connection, id: &str, policy: Option<Policy>) -> Result<Policy> {
+    let saved = read(db, id)?;
+    let Some(mut policy) = policy else {
+        return Ok(saved);
+    };
+    policy.hidden = policy.hidden.or(saved.hidden);
+    Ok(policy)
 }
 
 pub(super) fn replace(tx: &Transaction<'_>, id: &str, policy: &Policy) -> Result<()> {
@@ -52,6 +78,17 @@ pub(super) fn replace(tx: &Transaction<'_>, id: &str, policy: &Policy) -> Result
     for (key, variant) in &policy.overrides {
         insert.execute(params![id, key, variant])?;
     }
+    if let Some(hidden) = &policy.hidden {
+        tx.execute("DELETE FROM hidden_files WHERE profile_id=?1", [id])?;
+        let sql =
+            "INSERT OR IGNORE INTO hidden_files(profile_id,mod_id,path_key) VALUES (?1,?2,?3)";
+        let mut insert = tx.prepare(sql)?;
+        for (family, keys) in hidden {
+            for key in keys {
+                insert.execute(params![id, family, fold(key)])?;
+            }
+        }
+    }
     Ok(())
 }
 
@@ -61,14 +98,19 @@ pub(super) fn validate_overrides(db: &Connection, rows: &[Row], policy: &Policy)
         .filter(|r| r.enabled)
         .map(|r| r.variant_id.as_str())
         .collect();
-    // A root file and a file under Data can map to the same path. Check
-    // both index entries, then apply exactly the preview's prefix rule.
+    // Files in different folders of an archive can map to the same path. Check
+    // all of them, then apply exactly the preview's prefix rule.
     let mut lookup = db.prepare(
         "SELECT display_path FROM variant_files
-         WHERE variant_id=?1 AND path_key IN (?2,'data/'||?2)",
+         WHERE variant_id=?1 AND path_key IN (?2,'data/'||?2,'root/data/'||?2)",
     )?;
+    let mut family = db.prepare("SELECT mod_id FROM variants WHERE id=?1")?;
     for (key, id) in &policy.overrides {
         let mut found = 0;
+        let family: Option<String> = family.query_row([id], |r| r.get(0)).optional()?;
+        let hidden = policy.hidden.as_ref().zip(family);
+        let hidden = hidden.and_then(|(hidden, family)| hidden.get(&family));
+        let hidden = hidden.is_some_and(|keys| keys.contains(key));
         let mut paths = lookup.query(params![id, key])?;
         while let Some(row) = paths.next()? {
             let display: String = row.get(0)?;
@@ -77,7 +119,7 @@ pub(super) fn validate_overrides(db: &Connection, rows: &[Row], policy: &Policy)
                 found += 1;
             }
         }
-        if !enabled.contains(id.as_str()) || found != 1 {
+        if !enabled.contains(id.as_str()) || found != 1 || hidden {
             return Err(Failure::new(
                 "INVALID_OVERRIDE",
                 "Choose an enabled mod that supplies this file, or clear the file choice.",

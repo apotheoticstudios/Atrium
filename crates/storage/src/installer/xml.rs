@@ -27,11 +27,19 @@ impl<'a> Node<'a> {
         self.text.trim()
     }
 
+    /// The name as it should be. The first versions of the installer format misspell their own.
+    pub fn tag(&self) -> Cow<'a, str> {
+        match self.name.contains("dancy") || self.name.contains("dancies") {
+            true => self.name.replace("danc", "denc").into(),
+            false => self.name.into(),
+        }
+    }
+
     /// Every node at a path of names below this one, such as `patterns/pattern`.
     pub fn all(&self, path: &str) -> Vec<&Self> {
         path.split('/').fold(vec![self], |nodes, name| {
             let children = nodes.into_iter().flat_map(|node| &node.children);
-            children.filter(|child| child.name == name).collect()
+            children.filter(|child| child.tag() == name).collect()
         })
     }
 

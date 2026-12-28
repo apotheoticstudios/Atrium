@@ -1,0 +1,438 @@
+use super::*;
+use crate::{
+    events::Happened,
+    plugins::tests::{plugin, World},
+    Row,
+};
+use atrium_run::Source as From;
+use std::{fs, time::Duration};
+
+const CRASH: &str = "Skyrim SSE v1.6.1170
+CrashLoggerSSE v1-15-0-0 Dec 24 2024 00:53:02
+
+Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x7FFB25F41B2C oakroots.dll+0001B2C\tmov rax, [rcx]
+
+PROBABLE CALL STACK:
+\t[0] 0x7FFB25F41B2C      oakroots.dll+0001B2C
+\t[1] 0x7FF6A8B0D88A SkyrimSE.exe+032D88A -> 21488+0x3A\tmov rbx, rax
+";
+
+struct Lab {
+    world: World,
+    places: Places,
+}
+impl Lab {
+    fn new() -> Self {
+        let mut world = World::new();
+        world.choose_game(&[("Data/Skyrim.esm", &plugin(1, &[])), ("d3d11.dll", b"old")]);
+        let dir = world.dir.path();
+        let places = Places {
+            documents: Some(dir.join("Documents")),
+            local: Some(dir.join("Local")),
+        };
+        let lab = Self { world, places };
+        lab.write(
+            "Documents/My Games/Skyrim Special Edition/Skyrim.ini",
+            "[Display]\niSize H=1080\n",
+        );
+        lab.write("Local/Skyrim Special Edition/plugins.txt", "*Oak.esp\n");
+        lab
+    }
+    /// Writes a file in the PC of the player.
+    fn write(&self, path: &str, text: &str) {
+        let path = self.world.dir.path().join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, text).unwrap();
+    }
+    fn begin(&self) -> Running {
+        let program = self
+            .world
+            .dir
+            .path()
+            .join("Skyrim Special Edition/SkyrimSE.exe");
+        let target = self.world.target();
+        let store = &self.world.store;
+        store
+            .begin_run(true, "Skyrim", &program, Some(&target), &self.places)
+            .unwrap()
+    }
+    fn process(code: Option<u32>, seconds: u64) -> Process {
+        let now = SystemTime::now();
+        Process {
+            pid: 7,
+            path: "SkyrimSE.exe".into(),
+            started: now - Duration::from_secs(seconds),
+            ended: code.map(|_| now),
+            code,
+            real: true,
+            source: From::Run,
+        }
+    }
+    /// A run of an hour that ends like this.
+    fn finish(&self, mut running: Running, code: u32) -> Event {
+        let process = Self::process(Some(code), 3600);
+        let started = Process {
+            ended: None,
+            code: None,
+            ..process.clone()
+        };
+        let events = self.world.store.events();
+        running.saw(&events, &atrium_run::Event::Started(started));
+        let outcome = Outcome {
+            end: End::Ended(process.clone()),
+            at: SystemTime::now(),
+            processes: vec![process],
+            complete: true,
+        };
+        self.world
+            .store
+            .finish_run(running, Some(&outcome))
+            .unwrap()
+    }
+    fn files(&self, event: &Event) -> Vec<(String, Happened)> {
+        let files = self
+            .world
+            .store
+            .events()
+            .files(event.id, "", 0, 100)
+            .unwrap()
+            .files;
+        files
+            .into_iter()
+            .map(|file| (file.path, file.kind))
+            .collect()
+    }
+}
+
+#[test]
+fn a_run_says_what_changed_and_what_crashed() {
+    let mut lab = Lab::new();
+    lab.world
+        .add("Roots", &[("SKSE/Plugins/OakRoots.dll", b"dll")]);
+    let good = lab.begin();
+    let good = lab.finish(good, 0);
+    assert_eq!(good.details["verdict"], "good");
+    assert_eq!(good.files, 0);
+
+    lab.world.add("Birch", &[("Birch.esp", &plugin(0, &[]))]);
+    let run = lab.begin();
+    let docs = "Documents/My Games/Skyrim Special Edition";
+    lab.write(
+        &format!("{docs}/Skyrim.ini"),
+        "[Display]\niSize H=1440\nbNew=1\n",
+    );
+    lab.write(&format!("{docs}/SKSE/crash-2026-12-28.log"), CRASH);
+    lab.write(
+        &format!("{docs}/SKSE/oak.log"),
+        "[error] Oak has no roots\n[info] fine\n",
+    );
+    lab.write("Skyrim Special Edition/Data/New.txt", "new");
+    let run = lab.finish(run, 0xC000_0005);
+    assert_eq!(run.details["verdict"], "crashed");
+    assert_eq!(run.outcome.as_deref(), Some("done"));
+    assert_eq!(
+        lab.files(&run),
+        [
+            ("Data/New.txt", Happened::Added),
+            ("Documents/SKSE/crash-2026-12-28.log", Happened::Added),
+            ("Documents/SKSE/oak.log", Happened::Added),
+            ("Documents/Skyrim.ini", Happened::Changed),
+        ]
+        .map(|(path, kind)| (path.to_owned(), kind))
+    );
+
+    let store = &lab.world.store;
+    let change = store.text_change(run.id, "Documents/Skyrim.ini").unwrap();
+    let settings: Vec<_> = change
+        .settings
+        .iter()
+        .map(|s| (s.key.as_str(), s.before.as_deref(), s.after.as_deref()))
+        .collect();
+    let expected = [
+        ("bNew", None, Some("1")),
+        ("iSize H", Some("1080"), Some("1440")),
+    ];
+    assert_eq!(settings, expected);
+    assert_eq!(change.lines.len(), 3);
+
+    let report = store.run_report(run.id).unwrap();
+    let first = &report.causes[0];
+    assert_eq!(first.text, "Skyrim crashed inside oakroots.dll.");
+    assert_eq!(
+        (first.source.as_deref(), first.certainty),
+        (Some("Roots 1"), Certainty::Strong)
+    );
+    assert!(!first.changed);
+    // Nothing that is new was near the crash, so what is new comes as a hint.
+    let hint = report.causes.iter().find(|cause| cause.changed).unwrap();
+    assert_eq!(hint.text, "Birch 1 is new since Skyrim last went well.");
+    assert_eq!(hint.certainty, Certainty::Hint);
+    assert_eq!(report.last_good.unwrap().id, good.id);
+    assert_eq!(report.since.unwrap().mods.added, ["Birch 1"]);
+    let kinds: Vec<_> = report.findings.iter().map(|f| f.kind.as_str()).collect();
+    assert_eq!(kinds, ["crash", "log"]);
+    let file = &report.findings[0].file;
+    assert_eq!(store.run_text(run.id, file).unwrap(), CRASH);
+
+    // The same crash again, which the user says is fine.
+    let again = lab.begin();
+    lab.write(&format!("{docs}/SKSE/crash-2026-12-29.log"), CRASH);
+    let again = lab.finish(again, 0xC000_0005);
+    let same = store.run_report(again.id).unwrap().same;
+    assert_eq!(
+        same.iter().map(|event| event.id).collect::<Vec<_>>(),
+        [run.id]
+    );
+    store.set_verdict(again.id, Some(Verdict::Good)).unwrap();
+    let next = lab.begin();
+    let next = lab.finish(next, 1);
+    assert_eq!(
+        store.run_report(next.id).unwrap().last_good.unwrap().id,
+        again.id
+    );
+    store.set_verdict(again.id, None).unwrap();
+    assert_eq!(
+        store.run_report(next.id).unwrap().last_good.unwrap().id,
+        good.id
+    );
+    assert_eq!(
+        store.set_verdict(run.id - 1, None).unwrap_err().code,
+        "NO_RUN"
+    );
+}
+
+#[test]
+fn changes_from_outside_are_told_from_those_of_atrium() {
+    let mut lab = Lab::new();
+    let outside = |lab: &Lab| lab.world.store.look_outside(&lab.places).unwrap();
+    // The first look has nothing to compare with.
+    assert_eq!(outside(&lab), None);
+    lab.world
+        .add("Reshade", &[("d3d11.dll", b"new"), ("Data/a.txt", b"a")]);
+    lab.world.store.choose_game().unwrap();
+    let deploy = |lab: &mut Lab, target| {
+        let plan = lab
+            .world
+            .store
+            .preview_deployment(target, |_| true)
+            .unwrap();
+        lab.world
+            .store
+            .apply_deployment(&plan.id, |_| true)
+            .unwrap();
+    };
+    let target = lab.world.target();
+    deploy(&mut lab, Some(target));
+    assert_eq!(outside(&lab), None);
+
+    lab.write("Skyrim Special Edition/d3d11.dll", "somebody else's");
+    fs::remove_file(
+        lab.world
+            .dir
+            .path()
+            .join("Skyrim Special Edition/Data/a.txt"),
+    )
+    .unwrap();
+    let event = outside(&lab).unwrap();
+    assert_eq!(event.kind, "outside");
+    let files = lab
+        .world
+        .store
+        .events()
+        .files(event.id, "", 0, 10)
+        .unwrap()
+        .files;
+    let files: Vec<_> = files
+        .iter()
+        .map(|file| (file.path.as_str(), file.kind, file.source.as_deref()))
+        .collect();
+    assert_eq!(
+        files,
+        [
+            ("d3d11.dll", Happened::Changed, Some("Reshade 1")),
+            ("Data/a.txt", Happened::Removed, Some("Reshade 1"))
+        ]
+    );
+    assert_eq!(outside(&lab), None);
+
+    // A drive that is not there keeps what was known.
+    let game = lab.world.dir.path().join("Local/Skyrim Special Edition");
+    let away = lab.world.dir.path().join("away");
+    fs::rename(&game, &away).unwrap();
+    assert_eq!(outside(&lab), None);
+    fs::rename(&away, &game).unwrap();
+    assert_eq!(outside(&lab), None);
+}
+
+#[test]
+fn a_run_can_be_finished_after_a_restart() {
+    let lab = Lab::new();
+    let mut run = lab.begin();
+    let events = lab.world.store.events();
+    run.saw(&events, &atrium_run::Event::Started(Lab::process(None, 60)));
+    lab.write("Skyrim Special Edition/Data/New.txt", "new");
+
+    let store = Store::open(&lab.world.dir.path().join("local.db")).unwrap();
+    // Whatever changed belongs to the run that is still open.
+    assert_eq!(store.look_outside(&lab.places).unwrap(), None);
+    let mut open = store.open_runs().unwrap();
+    assert_eq!(open.len(), 1);
+    assert_eq!(open[0].processes, run.processes);
+    let event = store.finish_run(open.remove(0), None).unwrap();
+    assert_eq!(
+        (event.outcome.as_deref(), event.ended),
+        (Some("stopped"), None)
+    );
+    assert_eq!(event.details["verdict"], "unclear");
+    assert_eq!(event.files, 1);
+    assert!(store.open_runs().unwrap().is_empty());
+
+    let run = lab.begin();
+    let declined = Failure::new("DECLINED", "You said no.");
+    store.cancel_run(&run, &declined);
+    assert_eq!(
+        events.get(run.id).unwrap().outcome.as_deref(),
+        Some("cancelled")
+    );
+    assert!(store.open_runs().unwrap().is_empty());
+}
+
+#[test]
+fn what_a_tool_wrote_becomes_a_mod() {
+    let mut lab = Lab::new();
+    lab.world.add(
+        "Oak",
+        &[("Oak.esp", &plugin(0, &[])), ("scripts/oak.pex", b"1")],
+    );
+    lab.world.store.choose_game().unwrap();
+    let deploy = |lab: &mut Lab, target| {
+        let plan = lab
+            .world
+            .store
+            .preview_deployment(target, |_| true)
+            .unwrap();
+        let blocked: Vec<_> = plan.blockers.iter().map(|b| (&b.code, &b.path)).collect();
+        assert!(blocked.is_empty(), "{blocked:?}");
+        lab.world
+            .store
+            .apply_deployment(&plan.id, |_| true)
+            .unwrap();
+    };
+    let target = lab.world.target();
+    deploy(&mut lab, Some(target));
+
+    let tool = lab.world.dir.path().join("Tools/Forge.exe");
+    lab.write("Tools/Forge.exe", "tool");
+    let run = |lab: &mut Lab, text: &str| {
+        let target = lab.world.target();
+        let run = lab
+            .world
+            .store
+            .begin_run(false, "Forge", &tool, Some(&target), &lab.places);
+        lab.write("Skyrim Special Edition/Data/meshes/new.nif", text);
+        lab.write("Skyrim Special Edition/Data/scripts/oak.pex", text);
+        lab.write("Skyrim Special Edition/Data/Skyrim.esm", text);
+        lab.write("Skyrim Special Edition/forge.log", text);
+        lab.write("Skyrim Special Edition/enb.ini", text);
+        lab.write("Tools/Out/textures/a.dds", text);
+        lab.finish(run.unwrap(), 0)
+    };
+    let event = run(&mut lab, "one");
+    assert_eq!(event.details["verdict"], "good");
+    assert_eq!(event.files, 6);
+    let mut capture = Capture {
+        event: event.id,
+        name: "Output of Forge".into(),
+        from: None,
+        files: Some(vec![
+            "data/meshes/new.nif".into(),
+            "Data/scripts/oak.pex".into(),
+            "Data/Skyrim.esm".into(),
+            "forge.log".into(),
+            "enb.ini".into(),
+        ]),
+    };
+    let target = lab.world.target();
+    let made = lab
+        .world
+        .store
+        .capture(&capture, Some(&target), &lab.places, |_| true)
+        .unwrap();
+    lab.world.saved();
+    let files = lab.world.store.list_files(&made.variant_id).unwrap();
+    let paths: Vec<_> = files.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(
+        paths,
+        [
+            "meshes/new.nif",
+            "Root/enb.ini",
+            "scripts/oak.pex",
+            "Skyrim.esm"
+        ]
+    );
+
+    // It is on in the profile, and turning it off takes away what the tool wrote. A file that was
+    // there before stays.
+    let game = lab.world.dir.path().join("Skyrim Special Edition");
+    let read = |path: &str| fs::read_to_string(game.join(path)).ok();
+    let target = lab.world.target();
+    deploy(&mut lab, Some(target));
+    assert_eq!(read("Data/scripts/oak.pex").as_deref(), Some("one"));
+    let mut rows = lab.world.rows.clone();
+    rows.push(Row {
+        variant_id: made.variant_id.clone(),
+        enabled: false,
+    });
+    lab.world.rows = rows;
+    lab.world.save();
+    let target = lab.world.target();
+    deploy(&mut lab, Some(target));
+    assert_eq!(read("Data/meshes/new.nif"), None);
+    assert_eq!(read("enb.ini"), None);
+    assert_eq!(read("Data/scripts/oak.pex").as_deref(), Some("1"));
+    assert_eq!(read("Data/Skyrim.esm").as_deref(), Some("one"));
+
+    // A folder of the tool can stand for Data, and the next output replaces the last one.
+    capture.from = Some("Tool/out".into());
+    capture.files = None;
+    let target = lab.world.target();
+    let second = lab
+        .world
+        .store
+        .capture(&capture, Some(&target), &lab.places, |_| true);
+    let second = second.unwrap();
+    let view = lab.world.store.execute(crate::Action::Load).unwrap();
+    let versions = view.variants.iter().filter(|v| v.name == "Output of Forge");
+    let versions: Vec<_> = versions.map(|v| v.version.as_str()).collect();
+    assert_eq!(versions, [&format!("{} (2)", versions[1]), versions[1]]);
+    let rows = &view.profiles[0].rows;
+    let rows: Vec<_> = rows.iter().map(|r| (&r.variant_id, r.enabled)).collect();
+    assert_eq!(rows[1..], [(&second.variant_id, true)]);
+    let files = lab.world.store.list_files(&second.variant_id).unwrap();
+    assert_eq!(files[0].path, "textures/a.dds");
+    capture.files = Some(vec!["gone".into()]);
+    let none = lab
+        .world
+        .store
+        .capture(&capture, None, &lab.places, |_| true);
+    assert_eq!(none.unwrap_err().code, "NOTHING_TO_CAPTURE");
+}
+
+#[test]
+fn a_tool_in_the_folder_of_the_game_is_not_looked_at_twice() {
+    let lab = Lab::new();
+    let game = lab.world.store.selected_game().unwrap().unwrap().folder;
+    // On a Mac, the folder for temporary files has two spellings, like every folder on Windows.
+    let long = Path::new(&game).canonicalize().unwrap();
+    let short = PathBuf::from(long.to_str().unwrap().replacen("/private/", "/", 1));
+    for folder in [long, short] {
+        let tools = folder.join("Data/Tools");
+        std::fs::create_dir_all(&tools).unwrap();
+        let program = tools.join("xEdit.exe");
+        let store = &lab.world.store;
+        let run = store
+            .begin_run(false, "xEdit", &program, None, &lab.places)
+            .unwrap();
+        assert!(run.folders.iter().all(|folder| folder.name != "Tool"));
+    }
+}

@@ -836,6 +836,7 @@ pub async fn nexus_sign_in(app: AppHandle, key: String) -> Result<Account, Failu
         let account = nexus.client.account(&key)?;
         entry()?.set_password(&key.0).map_err(|_| STORE)?;
         *lock(&nexus.key) = Some(Some(key));
+        super::downloads::key_changed(app);
         logs::done(app, Source::Atrium, None, "Signed in to Nexus Mods.");
         Ok(account)
     })
@@ -854,6 +855,7 @@ pub async fn nexus_sign_out(app: AppHandle) -> Result<(), Failure> {
             }
         }
         *lock(&state(app).key) = Some(None);
+        super::downloads::key_changed(app);
         logs::done(app, Source::Atrium, None, "Signed out of Nexus Mods.");
         Ok(())
     })

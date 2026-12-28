@@ -1,4 +1,6 @@
-use atrium_storage::{Action, Failure, Inspect, LastResult, Metadata, Store, Workspace};
+use atrium_storage::{
+    preview::Analysis, Action, Failure, Inspect, LastResult, Metadata, Store, Workspace,
+};
 use serde_json::{json, Value};
 use std::{
     fs::{self, File},
@@ -197,11 +199,29 @@ fn only_the_last_result_can_be_read_in_parts() {
     };
     let first = check(&mut last, true).analysis.unwrap();
     assert_eq!(first.plugins[0].path, "Oak.esp");
-    assert_eq!(last.get(first.id).unwrap().files.len(), 1);
+    let analysis = last.get(first.id, false).unwrap();
+    assert_eq!(analysis.files.len(), 1);
+    // The check of the archives belongs to the same result, and goes with it.
+    let archives = || Analysis {
+        files: Vec::new(),
+        ..(*analysis).clone()
+    };
+    let missing = last.get(first.id, true).unwrap_err();
+    assert_eq!(missing.code, "STALE_PREVIEW");
+    assert_eq!(
+        last.add_archives(first.id, archives()).unwrap().id,
+        first.id
+    );
+    assert!(last.get(first.id, true).unwrap().files.is_empty());
     let second = check(&mut last, false).analysis.unwrap();
-    assert!(last.get(second.id).unwrap().files.is_empty());
-    let failure = last.get(first.id).unwrap_err();
-    assert_eq!(failure.code, "STALE_PREVIEW");
+    assert!(last.get(second.id, false).unwrap().files.is_empty());
+    for failure in [
+        last.get(first.id, false).unwrap_err(),
+        last.get(second.id, true).unwrap_err(),
+        last.add_archives(first.id, archives()).unwrap_err(),
+    ] {
+        assert_eq!(failure.code, "STALE_PREVIEW");
+    }
 }
 
 #[test]
@@ -241,12 +261,23 @@ fn file_choices_use_the_exact_same_data_prefix_and_alias_checks_as_preview() {
         dir.path(),
         "Ambiguous",
         &[
-            ("x", b"left"),
-            ("DATA/X", b"right"),
-            ("Data/Data/foo", b"one"),
-            ("Ｄａｔａ/bar", b"two"),
+            ("1", b"left"),
+            ("2", b"right"),
+            ("3", b"one"),
+            ("4", b"two"),
         ],
     );
+    // Earlier versions kept every path as it was packed.
+    let db = rusqlite::Connection::open(dir.path().join("local.db")).unwrap();
+    for (name, key, path) in [
+        ("1", "x", "x"),
+        ("2", "data/x", "DATA/X"),
+        ("3", "data/data/foo", "Data/Data/foo"),
+        ("4", "data/bar", "Ｄａｔａ/bar"),
+    ] {
+        let sql = "UPDATE variant_files SET path_key=?1,display_path=?2 WHERE path_key=?3";
+        assert_eq!(db.execute(sql, [key, path, name]).unwrap(), 1);
+    }
     let save = |revision: i64, key: &str| {
         json!({
             "type":"save",

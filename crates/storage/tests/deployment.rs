@@ -799,7 +799,15 @@ fn a_mod_cannot_create_a_target_that_locks_out_recovery() {
         &mut f.store,
         f.data.parent().unwrap(),
         "Launcher",
-        &[("Data/SKYRIMSE.EXE", "fake")],
+        &[
+            ("fake.txt", "fake"),
+            (
+                "fomod/ModuleConfig.xml",
+                r#"<config><moduleName>Launcher</moduleName><requiredInstallFiles>
+                <file source="fake.txt" destination="SKYRIMSE.EXE"/>
+                </requiredInstallFiles></config>"#,
+            ),
+        ],
     );
     f.store
         .execute(Action::Save {

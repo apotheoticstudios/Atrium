@@ -1,5 +1,5 @@
 //! Records what the commands do and every failure they return. `atrium_storage::log` keeps it.
-use super::{worker_error, DeploymentAction};
+use super::DeploymentAction;
 use atrium_storage::{
     launcher::LaunchAction,
     log::{Level, Log, LogPage, LogQuery, Source},
@@ -89,9 +89,18 @@ pub async fn run<T: Send + 'static>(
     profile: Option<String>,
     work: impl FnOnce(&AppHandle) -> Result<T, Failure> + Send + 'static,
 ) -> Result<T, Failure> {
+    named(app, "A request", source, profile, work).await
+}
+/// The same for work with a name, which the technical log also has.
+pub async fn named<T: Send + 'static>(
+    app: AppHandle,
+    what: &'static str,
+    source: Source,
+    profile: Option<String>,
+    work: impl FnOnce(&AppHandle) -> Result<T, Failure> + Send + 'static,
+) -> Result<T, Failure> {
     let handle = app.clone();
-    let result = tauri::async_runtime::spawn_blocking(move || work(&handle)).await;
-    let result = result.unwrap_or_else(|error| Err(worker_error(error)));
+    let result = super::work(what, move || work(&handle)).await;
     check(&app, source, profile.as_deref(), result)
 }
 
@@ -186,13 +195,14 @@ pub fn plan(request: &DeploymentAction) -> Option<String> {
         DeploymentAction::Apply { id }
         | DeploymentAction::Resolve { id, .. }
         | DeploymentAction::Recover { id } => Some(id.clone()),
-        DeploymentAction::Status | DeploymentAction::Forget => None,
+        DeploymentAction::Status | DeploymentAction::ChooseGame | DeploymentAction::Forget => None,
     }
 }
 fn outcome(request: &DeploymentAction, state: &DeploymentState) -> Option<String> {
     let folder = state.folder.as_deref().unwrap_or("the test folder");
     Some(match request {
         DeploymentAction::Status => return None,
+        DeploymentAction::ChooseGame => format!("Atrium deploys to {folder} from now on."),
         DeploymentAction::Apply { .. } => match &state.deployed {
             Some(profile) => format!("Deployed the profile {} to {folder}.", profile.name),
             None => format!("Purged the mods from {folder}."),
@@ -365,6 +375,7 @@ mod tests {
         let mut state = DeploymentState {
             folder: Some("/tmp/Data".into()),
             missing: false,
+            game: false,
             deployed: None,
             managed: 0,
             released: Vec::new(),
@@ -390,6 +401,7 @@ mod tests {
                 variant_id: "v".into(),
                 already_imported,
                 repaired,
+                notes: Vec::new(),
             };
             imported("sky.zip", "SkyUI 5.2", &Ok(result))
         };

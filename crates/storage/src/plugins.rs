@@ -18,6 +18,8 @@ pub(crate) mod tests;
 
 use crate::{
     check,
+    deployment::InData,
+    history,
     launcher::small_text,
     library,
     path_key::{check_path, fold},
@@ -25,6 +27,7 @@ use crate::{
     profile_data, rows, Failure, Result, Store, Target,
 };
 use serde::{Deserialize, Serialize};
+use serde_json::Map;
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     fs::{self, File},
@@ -33,7 +36,7 @@ use std::{
 };
 
 /// Skyrim SE loads these first, then the ones that Skyrim.ccc lists.
-const OFFICIAL: [&str; 5] = [
+pub(crate) const OFFICIAL: [&str; 5] = [
     "Skyrim.esm",
     "Update.esm",
     "Dawnguard.esm",
@@ -55,11 +58,24 @@ const WINDOWS_1252: [char; 32] = [
 ];
 
 /// A line of plugins.txt.
-#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Line {
     pub name: String,
     pub enabled: bool,
+}
+impl Line {
+    pub(crate) fn key(&self) -> String {
+        fold(&self.name)
+    }
+}
+impl From<&Plugin> for Line {
+    fn from(plugin: &Plugin) -> Self {
+        Self {
+            name: plugin.name.clone(),
+            enabled: plugin.enabled,
+        }
+    }
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -81,6 +97,12 @@ pub struct Plugin {
     pub variant_id: Option<String>,
     /// Why Skyrim cannot load it.
     pub problem: Option<&'static str>,
+    /// 44 if it was made for Skyrim SE, less if for the old Skyrim.
+    #[serde(skip)]
+    pub form_version: u16,
+    /// 1.7 for most, 1.71 if it needs Skyrim 1.6.1130.
+    #[serde(skip)]
+    pub header_version: f32,
     /// Its mod is disabled in the profile, so Skyrim would not find it.
     pub mod_off: bool,
 }
@@ -89,6 +111,8 @@ pub struct Plugin {
 #[derive(Debug, Default, PartialEq)]
 struct Header {
     flags: u32,
+    form_version: u16,
+    version: f32,
     /// Name and comparison key of each.
     masters: Vec<(String, String)>,
 }
@@ -124,8 +148,9 @@ struct Files {
 }
 
 impl Store {
-    /// The load order of a profile, with the plugins of its disabled mods. `analysis` is the result of a check of that profile, because
-    /// it knows which mod supplies which file. Saves `order` first if there is one.
+    /// The load order of a profile, with the plugins of its disabled mods. `analysis` is the result
+    /// of a check of that profile, because it knows which mod supplies which file. Saves `order`
+    /// first if there is one.
     pub fn plugins(
         &self,
         target: &Target,
@@ -154,15 +179,18 @@ impl Store {
         // the page has them.
         let off = shown.iter().filter(|plugin| plugin.mod_off);
         let off: HashSet<_> = off.map(|plugin| fold(&plugin.name)).collect();
-        order.retain(|line| !off.contains(&fold(&line.name)));
-        let mut wanted = with_rest(order, lines(&shown, saved));
-        wanted.retain(|line| !files.first.contains(&fold(&line.name)));
+        order.retain(|line| !off.contains(&line.key()));
+        let mut wanted = with_rest(order, lines(&shown, saved), Line::key);
+        wanted.retain(|line| !files.first.contains(&line.key()));
         let plugins = self.with_disabled_mods(&target.id, analysis, &files, &wanted)?;
-        let text: String = lines(&plugins, wanted)
-            .iter()
-            .map(|line| format!("{}{}\r\n", if line.enabled { "*" } else { "" }, line.name))
-            .collect();
-        profile_data::save_plugin_list(&self.1, &target.id, &encode(&text))?;
+        profile_data::save_plugin_list(&self.1, &target.id, &write(&lines(&plugins, wanted)))?;
+        let name: String =
+            self.0
+                .query_row("SELECT name FROM profiles WHERE id=?1", [&target.id], |r| {
+                    r.get(0)
+                })?;
+        let profile = (target, name.as_str());
+        history::remember(&self.0, &self.1, &self.2, profile, "sorted", Map::new());
         Ok(plugins)
     }
 
@@ -252,7 +280,7 @@ impl Store {
         ))
     }
 
-    fn saved_lines(&self, id: &str) -> Result<Vec<Line>> {
+    pub(crate) fn saved_lines(&self, id: &str) -> Result<Vec<Line>> {
         let text = profile_data::plugin_list(&self.1, id)?;
         Ok(parse(&text.unwrap_or_default()))
     }
@@ -273,14 +301,17 @@ impl Store {
         match self.selected_game()? {
             Some(game) if game.valid && game.source != "demo" => {
                 let root = Path::new(&game.folder);
-                let listed = small_text(&root.join("Skyrim.ccc")).unwrap_or_default();
-                first.extend(listed.lines().filter_map(|name| key(name.trim())));
-                // shortcut: takes every plugin in Data for one that stays there. Leave out the
-                // files that a deployment manages once deployments can reach the game folder.
+                first = always_on(root).iter().map(|name| fold(name)).collect();
                 for entry in fs::read_dir(root.join("Data"))? {
                     let (name, path) = entry.map(|entry| (entry.file_name(), entry.path()))?;
                     let name = name.to_string_lossy();
                     let Some(key) = key(&name) else { continue };
+                    // The next deployment takes away what the last one put here.
+                    let path = match self.in_data(&key)? {
+                        InData::Own => path,
+                        InData::Placed(Some(original)) => original,
+                        InData::Placed(None) => continue,
+                    };
                     // This follows links, as the game does. Other mod managers can use them.
                     if path.is_file() {
                         let header = File::open(path).ok().and_then(header);
@@ -322,6 +353,18 @@ impl Store {
     }
 }
 
+/// The plugins that Skyrim loads first and always, whether or not they are there.
+pub(crate) fn always_on(game: &Path) -> Vec<String> {
+    let listed = small_text(&game.join("Skyrim.ccc")).unwrap_or_default();
+    let listed = listed.lines().map(str::trim);
+    let listed = listed.filter(|name| key(name).is_some());
+    OFFICIAL
+        .into_iter()
+        .chain(listed)
+        .map(String::from)
+        .collect()
+}
+
 /// What keeps Skyrim from loading this list: the name of a file, and what is wrong with it.
 pub(crate) fn problems(plugins: &[Plugin]) -> Vec<(String, String)> {
     let on = || plugins.iter().filter(|plugin| plugin.enabled);
@@ -358,7 +401,7 @@ fn lines(plugins: &[Plugin], old: Vec<Line>) -> Vec<Line> {
         },
     });
     let own = own.collect();
-    with_rest(own, old)
+    with_rest(own, old, Line::key)
 }
 
 fn arrange(files: &Files, lines: &[Line]) -> Vec<Plugin> {
@@ -440,6 +483,8 @@ fn arrange_all(first: &[String], mut all: Vec<&Found>, lines: &[Line]) -> Vec<Pl
                 Some(_) => (on[at] && index.is_none()).then_some(OVER_LIMIT),
             },
             index,
+            form_version: p.header.as_ref().map_or(0, |h| h.form_version),
+            header_version: p.header.as_ref().map_or(0.0, |h| h.version),
             mod_off: false,
         }
     });
@@ -473,26 +518,31 @@ fn masters_first(needs: &[Vec<usize>]) -> Vec<usize> {
     order
 }
 
-/// Adds the lines that only `old` has, each behind the one that it used to follow.
-fn with_rest(new: Vec<Line>, old: Vec<Line>) -> Vec<Line> {
-    let known: HashSet<_> = new.iter().map(|line| fold(&line.name)).collect();
-    let mut behind: HashMap<String, Vec<Line>> = HashMap::new();
+/// Adds what only `old` has, each behind the one that it used to follow.
+pub(crate) fn with_rest<T>(new: Vec<T>, old: Vec<T>, key: impl Fn(&T) -> String) -> Vec<T> {
+    let known: HashSet<_> = new.iter().map(&key).collect();
+    let mut behind: HashMap<String, Vec<T>> = HashMap::new();
     let mut previous = String::new();
-    for line in old {
-        let key = fold(&line.name);
+    for one in old {
+        let key = key(&one);
         if known.contains(&key) {
             previous = key;
         } else {
-            behind.entry(previous.clone()).or_default().push(line);
+            behind.entry(previous.clone()).or_default().push(one);
         }
     }
     let mut all = behind.remove("").unwrap_or_default();
-    for line in new {
-        let followers = behind.remove(&fold(&line.name));
-        all.push(line);
+    for one in new {
+        let followers = behind.remove(&key(&one));
+        all.push(one);
         all.extend(followers.into_iter().flatten());
     }
     all
+}
+
+/// Whether Skyrim would take a file with this name for a plugin.
+pub fn is_plugin(name: &str) -> bool {
+    key(name).is_some()
 }
 
 /// The comparison key of a file name that Skyrim would take for a plugin.
@@ -503,7 +553,7 @@ fn key(name: &str) -> Option<String> {
 
 /// Skips comments and anything else that does not end like a plugin. Names can start with a space
 /// or a #. The first of several equal names counts.
-fn parse(text: &[u8]) -> Vec<Line> {
+pub(crate) fn parse(text: &[u8]) -> Vec<Line> {
     let mut seen = HashSet::new();
     let text = decode(text);
     let lines = text.lines().map(str::trim_end).filter_map(|line| {
@@ -514,6 +564,12 @@ fn parse(text: &[u8]) -> Vec<Line> {
         })
     });
     lines.collect()
+}
+
+/// The content of plugins.txt.
+pub(crate) fn write(lines: &[Line]) -> Vec<u8> {
+    let line = |line: &Line| format!("{}{}\r\n", if line.enabled { "*" } else { "" }, line.name);
+    encode(&lines.iter().map(line).collect::<String>())
 }
 
 /// Skyrim writes Windows-1252. Some tools save UTF-8, which accents in Windows-1252 hardly ever
@@ -533,7 +589,7 @@ pub(crate) fn decode(bytes: &[u8]) -> String {
 
 /// Falls back to UTF-8 for names that Windows-1252 does not have or that `decode` would misread.
 /// Atrium then still keeps the order, but Skyrim may not find the plugins with such names.
-fn encode(text: &str) -> Vec<u8> {
+pub(crate) fn encode(text: &str) -> Vec<u8> {
     let bytes = text.chars().map(|c| match u8::try_from(c) {
         Ok(byte @ (0..=0x7F | 0xA0..=0xFF)) => Some(byte),
         _ => WINDOWS_1252
@@ -565,6 +621,7 @@ fn header(mut file: impl Read) -> Option<Header> {
     if fields.len() != length as usize {
         return None;
     }
+    let mut version = 0.0;
     let mut masters = Vec::new();
     let mut rest = &fields[..];
     let mut longer = None;
@@ -575,6 +632,7 @@ fn header(mut file: impl Read) -> Option<Header> {
         match &head[..4] {
             // The length of the next field, which does not fit into its own two bytes.
             b"XXXX" => longer = Some(u32::from_le_bytes(value.try_into().ok()?) as usize),
+            b"HEDR" => version = value.first_chunk().map_or(0.0, |v| f32::from_le_bytes(*v)),
             b"MAST" => {
                 let name = decode(value.split(|&byte| byte == 0).next()?);
                 let key = key(&name)?;
@@ -587,6 +645,8 @@ fn header(mut file: impl Read) -> Option<Header> {
     // Skyrim numbers the masters of a plugin with one byte.
     (masters.len() <= 255).then_some(Header {
         flags: long(8)?,
+        form_version: u16::from_le_bytes([start[20], start[21]]),
+        version,
         masters,
     })
 }

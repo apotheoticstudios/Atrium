@@ -1,21 +1,25 @@
 //! Offline launch preparation. Only a native picker supplies new filesystem
 //! paths. Inspecting a game never starts it or writes into its installation.
-//! The desktop starts programs, with the path that `tool_path` or `game_path` gives it.
+//! The desktop starts programs, with what `tool_start` or `game_path` gives it.
+mod compat;
 mod install;
+mod tools;
 mod version;
 use crate::{
     check, library,
     path_key::plain_path,
     plugins,
-    preview::real_directory,
     profile_data::{self, Group, ProfileData},
     Failure, Inspect, Result, Store, Target,
 };
-pub(crate) use install::small_text;
 pub use install::Installation;
+pub(crate) use install::{is_game, regular as is_regular, small_text};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+pub(crate) use tools::kind_of;
+use tools::startable;
+pub use tools::{Tool, ToolStart};
 #[cfg(test)]
 pub(crate) use version::fixture;
 
@@ -30,12 +34,40 @@ pub enum LaunchAction {
     Forget {},
     Check {},
     AddTool {},
-    Show { group: Group },
-    Import { group: Group },
-    Export { group: Group },
-    RunGame { skse: bool },
-    RunTool { id: String },
-    RemoveTool { id: String },
+    Show {
+        group: Group,
+    },
+    Import {
+        group: Group,
+    },
+    Export {
+        group: Group,
+    },
+    RunGame {
+        skse: bool,
+    },
+    RunTool {
+        id: String,
+    },
+    RemoveTool {
+        id: String,
+    },
+    RenameTool {
+        id: String,
+        name: String,
+    },
+    SetArguments {
+        id: String,
+        arguments: String,
+    },
+    PinTool {
+        id: String,
+        pinned: bool,
+    },
+    /// Names every tool once.
+    OrderTools {
+        ids: Vec<String>,
+    },
 }
 
 #[derive(Debug, Serialize)]
@@ -52,17 +84,20 @@ pub struct LaunchState {
 }
 
 #[derive(Debug, Serialize)]
-pub struct Tool {
-    pub id: String,
-    pub name: String,
-    pub path: String,
-    pub status: &'static str,
-}
-#[derive(Debug, Serialize)]
 pub struct Check {
     pub label: String,
     pub detail: String,
     pub level: &'static str,
+    /// The files that a check has something against.
+    pub found: Option<Found>,
+}
+#[derive(Debug, Serialize)]
+pub struct Found {
+    /// Which check it was, such as "archive_unused".
+    pub code: &'static str,
+    /// No more than 100 of the names.
+    pub files: Vec<String>,
+    pub count: usize,
 }
 impl Check {
     fn new(label: &str, level: &'static str, detail: impl Into<String>) -> Self {
@@ -70,6 +105,7 @@ impl Check {
             label: label.into(),
             level,
             detail: detail.into(),
+            found: None,
         }
     }
 }
@@ -80,65 +116,24 @@ const TOOL: Failure = Failure::new(
     "INVALID_TOOL",
     "Choose an installed Mac application or a Windows executable. Links are not supported.",
 );
-const GAME_TOOL: Failure = Failure::new(
-    "GAME_TOOL",
-    "Skyrim and SKSE are not tools. Choose the game folder here, then start them from the Run box in Mod Organizer.",
-);
 
-fn app_bundle(path: &Path) -> bool {
-    path.extension()
-        .is_some_and(|v| v.eq_ignore_ascii_case("app"))
-        && real_directory(path)
-        && real_directory(&path.join("Contents"))
-        && install::regular(&path.join("Contents/Info.plist"))
-}
-/// The spelling to start a program with, if it leads back to the same file. Windows ignores a dot
-/// or space at the end of a folder's name there, and could find another program.
-fn startable(path: &Path) -> Option<PathBuf> {
-    let plain = PathBuf::from(plain_path(path.to_str()?));
-    (path.is_absolute() && plain.canonicalize().ok()? == path).then_some(plain)
-}
-/// These need the launch checks, which tools do without.
-fn starts_game(path: &Path) -> bool {
-    let name = path.file_name().unwrap_or_default();
-    [install::GAME, install::SKSE]
-        .iter()
-        .any(|game| name.eq_ignore_ascii_case(game))
-}
-fn tool_status(path: &Path) -> &'static str {
-    let is_exe = path
-        .extension()
-        .is_some_and(|v| v.eq_ignore_ascii_case("exe"));
-    let runs_here = if app_bundle(path) {
-        cfg!(target_os = "macos")
-    } else if is_exe && install::regular(path) {
-        cfg!(windows) && !starts_game(path)
-    } else {
-        return "missing";
-    };
-    match startable(path) {
-        None => "missing",
-        Some(_) if runs_here => "ready",
-        Some(_) => "unsupported",
-    }
-}
-
-/// Where Steam says it is, since people install it in any folder.
+/// A text in the registry, such as where a program is.
 #[cfg(windows)]
-fn registered_steam() -> Option<PathBuf> {
+pub(crate) fn registered(
+    root: windows_sys::Win32::System::Registry::HKEY,
+    key: windows_sys::core::PCWSTR,
+    name: windows_sys::core::PCWSTR,
+) -> Option<PathBuf> {
     use std::os::windows::ffi::OsStringExt;
-    use windows_sys::{
-        w,
-        Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_SZ},
-    };
+    use windows_sys::Win32::System::Registry::{RegGetValueW, RRF_RT_REG_SZ};
     let mut text = [0u16; 1024];
     let mut size = std::mem::size_of_val(&text) as u32;
     // SAFETY: both names end in NUL, and `size` is the size of `text`.
     let code = unsafe {
         RegGetValueW(
-            HKEY_CURRENT_USER,
-            w!("Software\\Valve\\Steam"),
-            w!("SteamPath"),
+            root,
+            key,
+            name,
             RRF_RT_REG_SZ,
             std::ptr::null_mut(),
             text.as_mut_ptr().cast(),
@@ -149,10 +144,38 @@ fn registered_steam() -> Option<PathBuf> {
     (code == 0 && end > 0).then(|| std::ffi::OsString::from_wide(&text[..end]).into())
 }
 
-fn steam_roots() -> Vec<PathBuf> {
+/// Where GOG and Epic say that they installed Skyrim or anything else.
+fn other_stores() -> Vec<(PathBuf, &'static str)> {
+    let mut folders = Vec::new();
+    #[cfg(windows)]
+    {
+        use windows_sys::{w, Win32::System::Registry::HKEY_LOCAL_MACHINE};
+        // The numbers that Vortex, Wrye Bash and MO2 look for.
+        let keys = [
+            w!("SOFTWARE\\WOW6432Node\\GOG.com\\Games\\1711230643"),
+            w!("SOFTWARE\\WOW6432Node\\GOG.com\\Games\\1801825368"),
+            w!("SOFTWARE\\WOW6432Node\\GOG.com\\Games\\1162721350"),
+        ];
+        for key in keys {
+            folders.extend(registered(HKEY_LOCAL_MACHINE, key, w!("path")).map(|p| (p, "gog")));
+        }
+    }
+    if let Some(data) = std::env::var_os("ProgramData") {
+        let manifests = PathBuf::from(data).join("Epic/EpicGamesLauncher/Data/Manifests");
+        folders.extend(install::epic(&manifests).into_iter().map(|p| (p, "epic")));
+    }
+    folders
+}
+
+pub(crate) fn steam_roots() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     #[cfg(windows)]
-    dirs.extend(registered_steam());
+    {
+        use windows_sys::{w, Win32::System::Registry::HKEY_CURRENT_USER};
+        // People install Steam in any folder.
+        let (key, name) = (w!("Software\\Valve\\Steam"), w!("SteamPath"));
+        dirs.extend(registered(HKEY_CURRENT_USER, key, name));
+    }
     if let Some(home) = std::env::var_os("HOME") {
         let home = PathBuf::from(home);
         dirs.push(home.join("Library/Application Support/Steam"));
@@ -183,66 +206,11 @@ impl Store {
         )?;
         Ok(())
     }
-    fn tools(&self) -> Result<Vec<Tool>> {
-        let mut query = self
-            .0
-            .prepare("SELECT id,name,path FROM local_tools ORDER BY name COLLATE NOCASE,id")?;
-        let tools = query
-            .query_map([], |r| {
-                let path: String = r.get(2)?;
-                Ok(Tool {
-                    id: r.get(0)?,
-                    name: r.get(1)?,
-                    status: tool_status(Path::new(&path)),
-                    path: plain_path(&path),
-                })
-            })?
-            .collect::<rusqlite::Result<_>>()?;
-        Ok(tools)
-    }
-    fn add_tool(&self, selected: &Path) -> Result<()> {
-        if !app_bundle(selected) && !install::regular(selected) {
-            return Err(TOOL);
-        }
-        if starts_game(selected) {
-            return Err(GAME_TOOL);
-        }
-        let path = selected.canonicalize().map_err(|_| TOOL)?;
-        let name = path.file_stem().and_then(|v| v.to_str()).ok_or(TOOL)?;
-        let text = path.to_str().ok_or(TOOL)?;
-        if text.chars().any(char::is_control) || tool_status(&path) == "missing" {
-            return Err(TOOL);
-        }
-        self.0.execute(
-            "INSERT INTO local_tools(id,name,path) VALUES(lower(hex(randomblob(16))),?1,?2)
-             ON CONFLICT(path) DO NOTHING",
-            params![name, text],
-        )?;
-        Ok(())
-    }
-
-    /// Re-resolve the opaque ID again after native user confirmation.
-    pub fn tool_path(&self, id: &str) -> Result<PathBuf> {
-        let path = self
-            .0
-            .query_row("SELECT path FROM local_tools WHERE id=?1", [id], |r| {
-                r.get::<_, String>(0)
-            })
-            .optional()?
-            .ok_or(TOOL)?;
-        Some(Path::new(&path))
-            .filter(|path| tool_status(path) == "ready")
-            .and_then(startable)
-            .ok_or(Failure::new(
-                "TOOL_UNAVAILABLE",
-                "This tool was moved or deleted, or it does not run on this computer.",
-            ))
-    }
     /// The program that starts Skyrim, unless a launch check has something against it. Ask with
     /// `last` right before starting it. That also compares every file of the profile, which can
     /// take minutes the first time.
     pub fn game_path(&mut self, target: Option<Target>, skse: bool, last: bool) -> Result<PathBuf> {
-        let state = self.launch_state(target, last)?;
+        let state = self.launch_state(target, last, false)?;
         if let Some(check) = state.checks.iter().find(|c| c.level == "blocked") {
             let mut message = format!("Skyrim was not started. {}: {}", check.label, check.detail);
             if state.blockers > 1 {
@@ -256,8 +224,15 @@ impl Store {
                 message: message.into(),
             });
         }
-        self.selected_game()?
-            .filter(|game| if skse { game.skse } else { game.source != "demo" })
+        let game = self.selected_game()?;
+        let wrong = game.as_ref().filter(|game| skse && game.skse);
+        if let Some(problem) = wrong.and_then(compat::skse_problem) {
+            return Err(Failure {
+                code: "LAUNCH_BLOCKED",
+                message: format!("Skyrim was not started. SKSE: {problem}").into(),
+            });
+        }
+        game.filter(|game| if skse { game.skse } else { game.source != "demo" })
             .and_then(|game| startable(Path::new(&game.folder)))
             .map(|folder| folder.join(if skse { install::SKSE } else { install::GAME }))
             .ok_or(Failure::new(
@@ -291,14 +266,14 @@ impl Store {
             LaunchAction::Choose {} => self.remember_game(install::manual(choice()?, "manual")?)?,
             LaunchAction::Demo {} => {
                 let _lock = library::lock(&self.1)?;
-                self.remember_game(install::demo(&self.1)?)?;
+                self.remember_game(install::demo(&self.catalogue())?)?;
             }
             LaunchAction::BindDemo {} => {
                 let game = self
                     .selected_game()?
                     .filter(|g| g.valid && g.source == "demo")
                     .ok_or(install::INVALID)?;
-                let root = self.1.with_extension("demo").canonicalize()?;
+                let root = self.catalogue().with_extension("demo").canonicalize()?;
                 if root != Path::new(&game.folder) {
                     return Err(install::INVALID);
                 }
@@ -307,12 +282,15 @@ impl Store {
             LaunchAction::Forget {} => {
                 self.0.execute("DELETE FROM game_installation", [])?;
             }
-            LaunchAction::Detect {} => self.remember_game(install::detect(steam_roots())?)?,
-            LaunchAction::AddTool {} => self.add_tool(choice()?)?,
-            LaunchAction::RemoveTool { id } => {
-                self.0
-                    .execute("DELETE FROM local_tools WHERE id=?1", [id])?;
+            LaunchAction::Detect {} => {
+                self.remember_game(install::detect(steam_roots(), other_stores())?)?
             }
+            LaunchAction::AddTool {} => self.add_tool(choice()?)?,
+            LaunchAction::RemoveTool { id } => self.remove_tool(&id)?,
+            LaunchAction::RenameTool { id, name } => self.rename_tool(&id, &name)?,
+            LaunchAction::SetArguments { id, arguments } => self.set_arguments(&id, &arguments)?,
+            LaunchAction::PinTool { id, pinned } => self.pin_tool(&id, pinned)?,
+            LaunchAction::OrderTools { ids } => self.order_tools(&ids)?,
             LaunchAction::Import { group } | LaunchAction::Export { group } => {
                 let _lock = library::lock(&self.1)?;
                 let tx = self
@@ -349,10 +327,16 @@ impl Store {
             | LaunchAction::RunGame { .. }
             | LaunchAction::RunTool { .. } => return Err(NO_PICK),
         }
-        self.launch_state(target, checking)
+        self.launch_state(target, checking, checking)
     }
 
-    fn launch_state(&mut self, target: Option<Target>, checking: bool) -> Result<LaunchState> {
+    /// `checking` compares every file. `warnings` also looks for what does not stop a start.
+    fn launch_state(
+        &mut self,
+        target: Option<Target>,
+        checking: bool,
+        warnings: bool,
+    ) -> Result<LaunchState> {
         let _guard = library::lock(&self.1)?;
         let game = self.selected_game()?;
         let deployed = self.deployment_state()?;
@@ -401,14 +385,10 @@ impl Store {
                         "Could not read a supported 64-bit executable version.",
                     ),
                 });
-                checks.push(if g.skse {
-                    Check::new(
-                        "SKSE",
-                        "ok",
-                        "Loader present. Compatibility has not been checked.",
-                    )
-                } else {
-                    Check::new("SKSE", "warning", "Optional loader not found.")
+                checks.push(match compat::skse_problem(g) {
+                    _ if !g.skse => Check::new("SKSE", "warning", "Optional loader not found."),
+                    Some(problem) => Check::new("SKSE", "warning", problem),
+                    None => Check::new("SKSE", "ok", "Installed for this version of Skyrim."),
                 });
             }
         }
@@ -424,15 +404,24 @@ impl Store {
                 Some(_) if deployed.missing => Check::new(
                     "Deployment",
                     "blocked",
-                    "The test folder moved or was replaced. Open Deployment to fix this.",
+                    "The target folder moved or was replaced. Open Deployment to fix this.",
                 ),
                 Some(current) if current.id == t.id && current.revision == t.revision => {
                     Check::new(
                         "Deployment",
                         "ok",
-                        "This saved revision is deployed to a test folder.",
+                        match deployed.game {
+                            true => "This saved revision is deployed to Skyrim.",
+                            false => "This saved revision is deployed to a test folder.",
+                        },
                     )
                 }
+                // Skyrim would start with the files of something else.
+                _ if deployed.game => Check::new(
+                    "Deployment",
+                    "blocked",
+                    "Skyrim does not have the files of this saved revision. Deploy it first.",
+                ),
                 Some(_) => Check::new(
                     "Deployment",
                     "warning",
@@ -491,6 +480,9 @@ impl Store {
                                     on().count()
                                 ),
                             ));
+                        }
+                        if warnings {
+                            checks.extend(self.compat_checks(&id, g, &list, &analysis));
                         }
                         problems
                     }
@@ -587,6 +579,7 @@ mod tests {
             "NO_PROGRAM"
         );
         fs::write(root.join(install::SKSE), "loader").unwrap();
+        fs::write(root.join("skse64_1_6_1170.dll"), "code").unwrap();
         assert_eq!(
             store.game_path(target(1), true, true).unwrap(),
             Path::new(&folder).join("skse64_loader.exe")

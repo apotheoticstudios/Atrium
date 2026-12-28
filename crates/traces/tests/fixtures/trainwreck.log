@@ -1,0 +1,32 @@
+SkyrimSE v1.6.1170
+trainwreck v1.4.0
+
+Unhandled exception "EXCEPTION_ACCESS_VIOLATION" at 0x7FF6F03FD88A SkyrimSE.exe+032D88A	mov rax, [rcx]
+
+SYSTEM SPECS:
+    OS: Microsoft Windows 11 Pro v10.0.22631
+    RAM: 10.63 GiB/15.78 GiB
+    PAGE FILE: 16.51 GiB/23.03 GiB
+
+PROBABLE CALL STACK:
+    [ 0] 0x7FF6F03FD88A SkyrimSE.exe+032D88A -> 21488+0x3A	mov rax, [rcx]
+    [ 1] 0x7FFB11112222 SomeMod.dll+0012345
+
+REGISTERS:
+    RAX 0x0                (size_t) [0]
+
+STACK:
+    [RSP+0  ] 0x0                (size_t) [0]
+
+MODULES:
+    SkyrimSE.exe
+        Address: 0x7FF6F00D0000
+        SHA: 0123456789
+        Version: v1.6.1170.0
+    SomeMod.dll
+        Address: 0x7FFB110FFEDD
+        SHA: 0123456789
+        Version: v1.2.3.0
+SCRIPT EXTENDER PLUGINS:
+    SomeMod.dll      v1.2
+    Other.dll

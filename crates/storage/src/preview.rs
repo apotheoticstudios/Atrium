@@ -7,7 +7,7 @@ mod target;
 pub(crate) use pages::{at_top, PLUGINS};
 pub use pages::{FilePage, FileQuery, Filter, Found, Listed, Relation, Score, Selected, Summary};
 
-use crate::{path_key::check_path, unpack, Result, Row};
+use crate::{path_key::check_path, priority::Hidden, unpack, Policy, Result, Row};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -52,8 +52,9 @@ pub struct Provider {
     pub bytes: u64,
 }
 
-/// `path` is relative to Data. It is the override's key for INVALID_OVERRIDE, and
-/// empty when the problem affects a whole mod, the library or the target directory.
+/// `path` is relative to Data, or to the target if that has the problem. It is the override's key
+/// for INVALID_OVERRIDE, and empty when the problem affects a whole mod, the library or the target
+/// directory.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Blocker {
@@ -101,7 +102,11 @@ pub fn analyze(
     target: Option<&Path>,
     progress: &mut unpack::Report<'_>,
 ) -> Result<Analysis> {
-    Winners::read(db, ordered, overrides)?.compare(root, target, progress)
+    let policy = Policy {
+        overrides: overrides.clone(),
+        ..Policy::default()
+    };
+    Winners::read(db, ordered, &policy)?.compare(root, target, progress)
 }
 
 /// What the catalogue says about every file, before a look at any disk.
@@ -113,14 +118,10 @@ pub(crate) struct Winners {
 }
 
 impl Winners {
-    pub(crate) fn read(
-        db: &Connection,
-        ordered: &[Row],
-        overrides: &BTreeMap<String, String>,
-    ) -> Result<Self> {
+    pub(crate) fn read(db: &Connection, ordered: &[Row], policy: &Policy) -> Result<Self> {
         let mut report = Report::default();
-        let (mut claims, labels) = collect(db, ordered, &mut report)?;
-        choose(&mut claims, overrides, &mut report);
+        let (mut claims, labels) = collect(db, ordered, policy.hidden.as_ref(), &mut report)?;
+        choose(&mut claims, &policy.overrides, &mut report);
         find_clashes(&mut claims, &labels, &mut report);
         let enabled = ordered.iter().filter(|row| row.enabled);
         Ok(Self {
@@ -129,6 +130,38 @@ impl Winners {
             order: enabled.map(|row| row.variant_id.clone()).collect(),
             report,
         })
+    }
+
+    /// The file that wins each path, by its key in Data.
+    pub(crate) fn files(&self) -> impl Iterator<Item = (&str, &Provider)> {
+        self.claims
+            .iter()
+            .map(|(key, claim)| (key.as_str(), claim.winner()))
+    }
+
+    /// The mod that each file comes from, by the key of its path.
+    pub(crate) fn owners(self) -> HashMap<String, String> {
+        let label = |id: &String| self.labels.get(id).unwrap_or(id).clone();
+        let files = self.claims.iter();
+        files
+            .map(|(key, claim)| (key.clone(), label(&claim.winner().variant_id)))
+            .collect()
+    }
+
+    /// Turns paths in Data into paths in the folder of the game.
+    pub(crate) fn in_game(mut self) -> Self {
+        let place = |path: &str, data: &str| match path.get(..ROOT.len()) {
+            Some(top) if top.eq_ignore_ascii_case(ROOT) => path[ROOT.len()..].to_owned(),
+            _ => format!("{data}/{path}"),
+        };
+        for (key, claim) in &mut self.claims {
+            *key = place(key, "data");
+            for provider in &mut claim.providers {
+                provider.path = place(&provider.path, "Data");
+            }
+        }
+        self.claims.sort_by(|a, b| a.0.cmp(&b.0));
+        self
     }
 
     pub(crate) fn compare(
@@ -188,9 +221,14 @@ type Claims = Vec<(String, Claim)>;
 type Labels = HashMap<String, String>;
 
 /// Indexes the manifests of enabled rows. Also returns a readable label for each.
-fn collect(db: &Connection, ordered: &[Row], report: &mut Report) -> Result<(Claims, Labels)> {
+fn collect(
+    db: &Connection,
+    ordered: &[Row],
+    hidden: Option<&Hidden>,
+    report: &mut Report,
+) -> Result<(Claims, Labels)> {
     let mut variant = db.prepare(
-        "SELECT v.name,v.version,a.file_count FROM variants v
+        "SELECT v.name,v.version,a.file_count,v.mod_id FROM variants v
          LEFT JOIN archives a ON a.variant_id=v.id WHERE v.id=?1",
     )?;
     let mut manifest = db.prepare(
@@ -203,10 +241,11 @@ fn collect(db: &Connection, ordered: &[Row], report: &mut Report) -> Result<(Cla
         let known = variant
             .query_row([id], |r| {
                 let label = format!("{} {}", r.get::<_, String>(0)?, r.get::<_, String>(1)?);
-                Ok((label, r.get::<_, Option<i64>>(2)?))
+                Ok((label, r.get::<_, Option<i64>>(2)?, r.get::<_, String>(3)?))
             })
             .optional()?;
-        let (label, expected) = known.unwrap_or_else(|| (id.clone(), None));
+        let (label, expected, family) = known.unwrap_or_else(|| (id.clone(), None, String::new()));
+        let hidden = hidden.and_then(|hidden| hidden.get(&family));
 
         let mut found = 0;
         let mut rows = manifest.query([id])?;
@@ -221,6 +260,9 @@ fn collect(db: &Connection, ordered: &[Row], report: &mut Report) -> Result<(Cla
                 );
                 continue;
             };
+            if hidden.is_some_and(|keys| keys.contains(&key)) {
+                continue;
+            }
             let digest: String = r.get(1)?;
             if !is_digest(&digest) {
                 report.add(
@@ -354,14 +396,18 @@ fn find_clashes(claims: &mut Claims, labels: &Labels, report: &mut Report) {
     }
 }
 
+/// How the keys of files begin that belong beside SkyrimSE.exe. Mods for Root Builder have the same
+/// folder.
+pub(crate) const ROOT: &str = "root/";
+
 /// Maps an archive path to its Data-relative spelling and comparison key.
 pub(super) fn data_path(raw: &str) -> Option<(String, String)> {
     let (mut path, mut key) = check_path(raw, false)?;
-    let top = "data/";
-    if path
-        .get(..top.len())
-        .is_some_and(|start| start.eq_ignore_ascii_case(top))
-    {
+    let around = ["root/data/", "data/"].into_iter().find(|top| {
+        path.get(..top.len())
+            .is_some_and(|start| start.eq_ignore_ascii_case(top))
+    });
+    if let Some(top) = around {
         path.drain(..top.len());
         key.drain(..top.len());
     }
@@ -376,7 +422,9 @@ fn is_digest(digest: &str) -> bool {
             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-pub(crate) use target::{forget, real_directory, verified_backup};
+pub(crate) use target::{
+    digest, forget, learn, real_directory, recall, recalled, remember, verified_backup,
+};
 pub(crate) fn observe_paths<'a>(
     root: &Path,
     paths: impl ExactSizeIterator<Item = (&'a String, &'a String)>,

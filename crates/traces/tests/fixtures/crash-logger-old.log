@@ -1,0 +1,55 @@
+Skyrim SSE v1.6.640
+CrashLoggerSSE v1-11-1-0 Nov 18 2023 13:56:33
+
+Unhandled exception "EXCEPTION_ACCESS_VIOLATION" at 0x7FF920E5302E SomeMod.dll+003302E	cmp dword ptr [rdx+rax*1], 0x00
+
+SYSTEM SPECS:
+	OS: Microsoft Windows 11 Pro v10.0.22631
+	PHYSICAL MEMORY: 23.06 GB/63.15 GB
+
+PROBABLE CALL STACK:
+	[ 0] 0x7FF920E5302E                SomeMod.dll+003302E
+	[ 1] 0x7FF658CC8015               SkyrimSE.exe+1378015 -> 104651+0x205	test al, al
+
+REGISTERS:
+	RAX 0x0                (size_t) [0]
+	RCX 0x2695C2B2530      (void*)
+	R13 0x264057B7100      (LoadedAreaBound*)
+
+STACK:
+	[RSP+18  ] 0x2629CFEA810      (void*)
+	[RSP+260 ] 0x26405393040      (PlayerCharacter*)
+		Flags: 0x00000408 
+		Name: "Prisoner"
+		FormID: 0x00000014
+		FormType: ActorCharacter (62)
+		Object Reference: 
+		File: "Patches.esp"
+		Modified by: Skyrim.esm -> Patches.esp
+		ParentCell: ---
+			File: "Cells.esp"
+			Modified by: Skyrim.esm -> Cells.esp
+			FormID: 0x0000B493
+	[RSP+2B0 ] 0x26439E84700      (TESObjectCELL*)
+		File: "Skyrim.esm"
+		Modified by: Skyrim.esm -> Cells.esp
+		EditorID: "RiversideExterior02"
+		FormID: 0x0000B493
+		FormType: Cell (60)
+	[RSP+2B8 ] 0x26439E84701      (char*) "[None].SomeNative.Rebuild() - "<native>" Line ?
+[SomeQuest (02041472)].somescript.Rebuild() - "SomeScript.psc" Line 110"
+	[RSP+2C0 ] 0x26439E84702      (BSScript::Object*)
+
+MODULES:
+	SkyrimSE.exe    0x7FF657950000
+	SomeMod.dll     0x7FF920E20000
+
+SKSE PLUGINS:
+	SomeMod.dll v1.9.5.4
+
+PLUGINS:
+	Light: 1	Regular: 3	Total: 4
+	[ 0]     Skyrim.esm
+	[ 1]     Cells.esp
+	[ 2]     Patches.esp
+	[FE:000] Tiny.esl

@@ -1,0 +1,96 @@
+Minidump written to: C:\Users\Jane\Documents\My Games\Skyrim Special Edition\SKSE\crash-2026-12-27-15-04-05.dmp
+CRASH TIME: 2026-12-27 15:04:05
+Skyrim SSE v1.6.1170
+CrashLoggerSSE v1-29-5-0 Dec 27 2026 04:30:00
+
+Unhandled exception "EXCEPTION_ACCESS_VIOLATION" at 0x7FF6F03FD88A SkyrimSE.exe+032D88A	mov rax, [rcx] | TESObjectREFR::GetFoo(int)
+Exception Flags: 0x00000000 (Continuable)
+Access Violation: Tried to read memory at 0x000000000010
+ACCESS VIOLATION ANALYSIS:
+	Base Register: RCX = 0x0
+
+POSSIBLE RELEVANT OBJECTS:
+	RCX: (TESObjectREFR*) "Old Chest (locked)" [0xFE012ABC] (Some Mod (SE).esl) of "Chest"
+	RSP+1A8: (BSFadeNode*) "chest01" [0x00012345] (meshes\clutter\chest01.nif)
+	RSP+1C0: (TESQuest*) "SomeQuest" [0x02000D62] {Stage=10, Active=true}
+	RSP+1D0: (TESObjectREFR*) [0xFF0012AB]
+	RSP+1F0: (SkyrimScript::Internal::CodeTasklet*) [alias Hero on quest SomeQuest (02000D62)].SomeScript.OnInit() - "SomeScript.psc" Line 12
+	RSP+200: (NiCamera*)
+	RSP+208: (BSScript::NF_util::NativeFunctionBase*) Actor.StartCombat() {State=Busy}
+	RSP+210: (BSScript::ObjectTypeInfo*) SomeScript
+	... and 12 more (truncated)
+
+MODEL LOADING (this thread):
+	loading now (resource ids on the stack, innermost first):
+		[RSP+0x1A8] meshes\clutter\chest01.nif
+	crashed inside Demand (newest first):
+		    1.234 ms ago  meshes\clutter\chest02.nif  (in progress)
+		   12.000 ms ago  meshes\clutter\barrel[a].nif
+
+PROCESS INFO:
+	Working Directory: C:\Games\Skyrim Special Edition
+	Command Line: "C:\Games\Skyrim Special Edition\SkyrimSE.exe"
+	Elevated: No
+
+THREAD CONTEXT (HEURISTIC):
+	Likely Role: Job/Task
+
+SYSTEM SPECS:
+	OS: Microsoft Windows 11 Pro v10.0.26100
+	PHYSICAL MEMORY: 14.75 GB/15.90 GB
+	COMMITTED MEMORY: 37.10 GB/38.00 GB (RAM + page file)
+	VIRTUAL MEMORY: 17.10 GB/131072.00 GB
+	GPU MEMORY: 2.95/3.37 GB
+
+CALL STACK ([P]robable / [S]tack scan):
+	[ 0][P] 0x7FF6F03FD88A       SkyrimSE.exe+032D88A -> 21488+0x3A	mov rax, [rcx] | TESObjectREFR::GetFoo(int)
+	[ 1][P] 0x7FFB11112222           SomeMod.dll+0012345	call rax | ns::Fn(int)/file.cpp:12
+	[ 2][P] 0x7FF6F0400000       SkyrimSE.exe+0330000	call rbx | TESForm::Load -> 21600+0x1F0
+	[ 3][P] 0x7FFC10000000          KERNEL32.DLL+0017374
+	[ 4][P] 0x7FF6F0410000       SkyrimSE.exe+0340000
+	[ 5][S] 0x000001112222  <no module: likely a hook trampoline>
+	[ 6][S] 0x7FFB22223333     libthing++-6.dll+000ABCD	ret
+	[ 7][?] 0x7FFB22223334              Other.dll+0000010
+
+MAIN THREAD (the crashed thread ran no game or plugin code; this one may show what the game was doing):
+CALL STACK ([P]robable / [S]tack scan):
+	[ 0][P] 0x7FFC20000000              ntdll.dll+00A0BC4
+	[ 1][P] 0x7FFB33334444          Innocent.dll+0001111
+
+GAME STATE:
+	Main loop: active
+	Open menus: HUD Menu, Loading Menu (game paused)
+	Player: exterior cell "Riverside" [0000BC7D] in Tamriel, position (1, 2, 3), 3D loaded
+REGISTERS:
+	RAX 0x7FF6F03FD850     (void* -> SkyrimSE.exe+032D850	mov eax, 1)
+	RCX 0x0                (size_t) [0]
+STACK:
+	[RSP+0   ] 0x0                (size_t) [0] x5, through RSP+28
+	[RSP+1A8 ] 0x23266B46438      (TESNPC*)
+		File: "Skyrim.esm"
+		Modified by: Skyrim.esm -> Some Mod (SE).esl
+		Name: "Guard"
+		FormID: 0x000400B6
+		FormType: NPC (43)
+		Texture[Diffuse]: [MISSING] textures\some mod\chest.dds
+		Texture[Normal]: "[MISSING] textures\some mod\chest_n.dds"
+		Texture[Glow]: "textures\some mod\chest_g.dds"
+	[RSP+1B0 ] 0x23266B46439      (TESNPC*)
+		Texture[Diffuse]: [MISSING] textures\some mod\chest.dds
+MODULES:
+	SkyrimSE.exe        0x7FF6F00D0000
+	SomeMod.dll         0x7FFB110FFEDD
+	KERNEL32.DLL        0x7FFC0FFE8C8C
+SKSE PLUGINS:
+	EngineFixes.dll v7.0.19 md5:0123456789abcdef0123456789abcdef
+	Old Style.dll v1, 2, 3, 0 md5:<hash failed>
+	SomeMod.dll v1.2.0 md5:0123456789abcdef0123456789abcdee
+	Unversioned.dll
+PLUGINS:
+	Light: 2	Regular: 4	Total: 6
+	[ 0]     Skyrim.esm
+	[ 1]     Update.esm
+	[ 2]     Other Mod.esp
+	[0A]     Late Mod.esp
+	[FE:  0] First.esl
+	[FE:012] Some Mod (SE).esl

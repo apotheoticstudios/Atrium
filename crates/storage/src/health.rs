@@ -1,0 +1,709 @@
+//! What is wrong with a profile, why a mod does not seem to do anything, and whether every file is
+//! still what it was.
+#[cfg(test)]
+mod tests;
+
+use crate::{
+    check,
+    events::EventQuery,
+    installer::is_known,
+    launcher::{kind_of, small_text, steam_roots},
+    library::{self, object, stored, Progress},
+    path_key::fold,
+    plugins,
+    preview::{at_top, forget, Analysis, Provider, Winners, PLUGINS},
+    priority, read_rows,
+    runs::{Certainty, Places},
+    unpack::{self, hex},
+    Failure, Inspect, Result, Store, Target,
+};
+use rusqlite::params;
+use serde::Serialize;
+use sha2::{Digest, Sha256};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    fs::File,
+    io::{ErrorKind, Read},
+    path::{Path, PathBuf},
+};
+
+/// Names in one problem.
+const MOST: usize = 100;
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Problem {
+    /// The same problem has the same key every time.
+    pub key: String,
+    /// blocked, warning or hint. Skyrim does not start with the first.
+    pub level: &'static str,
+    pub title: String,
+    pub text: String,
+    pub files: Vec<String>,
+    /// The versions of mods that it is about.
+    pub mods: Vec<String>,
+    /// What would help: enable, disable, reinstall, deploy, run, or nothing that Atrium can do.
+    pub fix: Option<&'static str>,
+    pub silenced: bool,
+}
+
+/// What a mod does in a profile.
+#[derive(Debug, Default, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ModStory {
+    /// In words, the most important first. Empty if everything of it is in the game.
+    pub reasons: Vec<String>,
+    pub enabled: bool,
+    pub deployed: bool,
+    pub files: usize,
+    /// Those that Skyrim gets from this mod.
+    pub wins: usize,
+    /// Those that another mod replaces with the same contents.
+    pub same: usize,
+    pub hidden: usize,
+    /// Who replaces the others, and how many.
+    pub lost: Vec<(String, usize)>,
+    pub plugins: Vec<StoryPlugin>,
+}
+#[derive(Debug, Serialize)]
+pub struct StoryPlugin {
+    pub name: String,
+    pub enabled: bool,
+    pub missing: Vec<String>,
+}
+
+/// How the files of Skyrim differ from what Steam installed.
+#[derive(Debug, Default, PartialEq, Serialize)]
+pub struct GameFiles {
+    pub missing: Vec<String>,
+    /// They have another size.
+    pub changed: Vec<String>,
+    /// How many are as large as they should be.
+    pub same: usize,
+}
+
+/// A file that is not what it was.
+#[derive(Debug, PartialEq, Serialize)]
+pub struct Damage {
+    /// blobs for the files of mods, archives, backups, or game for what a deployment put there.
+    pub place: &'static str,
+    pub name: String,
+    pub missing: bool,
+    /// The versions of mods that need it.
+    pub mods: Vec<String>,
+}
+#[derive(Debug, Default, Serialize)]
+pub struct Verified {
+    pub files: u64,
+    pub bytes: u64,
+    pub damaged: Vec<Damage>,
+}
+
+impl Store {
+    /// Everything that may go wrong with this profile, the most important first.
+    pub fn problems(&mut self, target: &Target, places: &Places) -> Result<Vec<Problem>> {
+        let state = self.launcher(
+            Some(target.clone()),
+            crate::launcher::LaunchAction::Check {},
+            None,
+        )?;
+        let mut all: Vec<Problem> = Vec::new();
+        for check in state.checks.into_iter().filter(|check| check.level != "ok") {
+            let found = check.found;
+            let code = found
+                .as_ref()
+                .map_or(check.label.as_str(), |found| found.code);
+            all.push(Problem {
+                key: code.to_owned(),
+                level: check.level,
+                fix: (check.label == "Deployment").then_some("deploy"),
+                title: check.label.clone(),
+                text: check.detail,
+                files: found.map(|found| found.files).unwrap_or_default(),
+                ..Problem::default()
+            });
+        }
+        let request = Inspect {
+            target: target.clone(),
+            draft: None,
+        };
+        if let Some(analysis) = self.inspect(request, None)?.analysis {
+            all.extend(idle_mods(&analysis));
+            all.extend(self.odd_mods(&analysis)?);
+            all.extend(self.outdated(&target.id, &analysis)?);
+            let has = |name: &str| analysis.files.iter().any(|file| file.key == name);
+            let loggers = ["crashlogger.dll", "crashloggersse.dll", "trainwreck.dll"];
+            let logger = loggers
+                .iter()
+                .any(|name| has(&format!("skse/plugins/{name}")));
+            let skse = analysis
+                .files
+                .iter()
+                .any(|file| file.key.starts_with("skse/plugins/") && file.key.ends_with(".dll"));
+            if skse && !logger {
+                all.push(Problem {
+                    key: "NO_CRASH_LOGGER".into(),
+                    level: "hint",
+                    title: "No crash logger".into(),
+                    text: "Without Crash Logger SSE or Trainwreck, nothing says where Skyrim crashed, and Atrium can only guess the cause.".into(),
+                    ..Problem::default()
+                });
+            }
+        }
+        all.extend(self.last_run(&target.id)?);
+        if let Some(game) = self.selected_game()? {
+            all.extend(folder_problems(&game.folder, places));
+        }
+
+        let sql = "SELECT key FROM silenced WHERE profile_id=?1";
+        let mut find = self.0.prepare(sql)?;
+        let silenced = find.query_map([&target.id], |r| r.get::<_, String>(0))?;
+        let silenced = silenced.collect::<rusqlite::Result<HashSet<_>>>()?;
+        for problem in &mut all {
+            problem.silenced = problem.level != "blocked" && silenced.contains(&problem.key);
+        }
+        let place = |level| {
+            ["blocked", "warning", "hint"]
+                .iter()
+                .position(|l| *l == level)
+        };
+        all.sort_by_key(|problem| (problem.silenced, place(problem.level)));
+        Ok(all)
+    }
+
+    /// Hides a problem of a profile, or shows it again. One that stops Skyrim always shows.
+    pub fn silence(&self, target: &Target, key: &str, silent: bool) -> Result<()> {
+        check(&self.0, target)?;
+        let sql = match silent {
+            true => "INSERT OR IGNORE INTO silenced VALUES(?1,?2)",
+            false => "DELETE FROM silenced WHERE profile_id=?1 AND key=?2",
+        };
+        self.0.execute(sql, params![target.id, key])?;
+        Ok(())
+    }
+
+    /// Mods without anything that Skyrim or its tools read, most often one folder too deep.
+    fn odd_mods(&self, analysis: &Analysis) -> Result<Option<Problem>> {
+        let mut odd: BTreeSet<&String> = analysis.order.iter().collect();
+        for file in &analysis.files {
+            if is_known(&file.key) {
+                for provider in &file.providers {
+                    odd.remove(&provider.variant_id);
+                }
+            }
+        }
+        let seen = analysis.files.iter().flat_map(|file| &file.providers);
+        let seen: HashSet<_> = seen.map(|p| &p.variant_id).collect();
+        odd.retain(|id| seen.contains(*id));
+        let text = "Nothing in these mods has a name or a folder that Skyrim reads. Install them again and choose the folder that belongs into Data.";
+        Ok(
+            about_mods("WRONG_FOLDER", "Nothing for Skyrim", text, odd, analysis).map(|problem| {
+                Problem {
+                    level: "warning",
+                    fix: Some("reinstall"),
+                    ..problem
+                }
+            }),
+        )
+    }
+
+    /// Tools that ran before something changed that their output depends on.
+    fn outdated(&self, profile: &str, analysis: &Analysis) -> Result<Vec<Problem>> {
+        let lines = self.saved_lines(profile)?;
+        let lines: Vec<_> = lines
+            .iter()
+            .filter(|line| line.enabled)
+            .map(|line| line.key())
+            .collect();
+        let files = || analysis.files.iter().map(|f| (f.key.as_str(), winner(f)));
+        let mut last: BTreeMap<String, (String, Option<String>)> = BTreeMap::new();
+        {
+            let sql = "SELECT json_extract(details,'$.tool'),subject,json_extract(details,'$.inputs')
+                FROM events WHERE kind='tool' AND profile_id=?1 AND json_extract(details,'$.tool') IS NOT NULL
+                AND COALESCE(json_extract(details,'$.said'),json_extract(details,'$.verdict'))='good'
+                ORDER BY id";
+            let db = self.2.db();
+            let mut find = db.prepare(sql)?;
+            let mut rows = find.query([profile])?;
+            while let Some(row) = rows.next()? {
+                last.insert(row.get(0)?, (row.get(1)?, row.get(2)?));
+            }
+        }
+        let mut all = Vec::new();
+        for (kind, (name, then)) in &last {
+            let now = inputs(kind, files(), &lines);
+            if now.is_some() && then.is_some() && now != *then {
+                all.push(Problem {
+                    key: format!("OUTDATED_OUTPUT:{kind}"),
+                    level: "warning",
+                    title: format!("{name} should run again"),
+                    text: format!("Mods changed that {name} works with, so what it made may not fit any more."),
+                    fix: Some("run"),
+                    ..Problem::default()
+                });
+            }
+        }
+        let behaviour = ["pandora", "nemesis", "fnis"];
+        let animations = files().any(|(key, _)| {
+            key.starts_with("nemesis_engine/mod/")
+                || key.starts_with("pandora_engine/mod/")
+                || (key.contains("/fnis_") && key.ends_with("_list.txt"))
+        });
+        // A mod can also bring what such a tool made elsewhere.
+        let made = files().any(|(key, _)| key.ends_with("/behaviors/0_master.hkx"));
+        if animations && !made && !behaviour.iter().any(|kind| last.contains_key(*kind)) {
+            all.push(Problem {
+                key: "NEEDS_BEHAVIOUR".into(),
+                level: "warning",
+                title: "Animations need a tool".into(),
+                text: "Mods add animations that only work after Pandora, Nemesis or FNIS ran. Without that, characters can stand with their arms stretched out.".into(),
+                fix: Some("run"),
+                ..Problem::default()
+            });
+        }
+        Ok(all)
+    }
+
+    /// The last start of Skyrim, if it did not end well.
+    fn last_run(&self, profile: &str) -> Result<Option<Problem>> {
+        let query = EventQuery {
+            kinds: vec!["game".into()],
+            profile_id: Some(profile.into()),
+            limit: 1,
+            ..EventQuery::default()
+        };
+        let Some(run) = self.2.list(&query)?.pop() else {
+            return Ok(None);
+        };
+        let detail = |name: &str| run.details.get(name).and_then(|v| v.as_str());
+        let verdict = detail("said").or(detail("verdict"));
+        let what = match verdict {
+            Some("crashed") => "Skyrim crashed last time",
+            Some("hung") => "Skyrim stopped responding last time",
+            Some("notStarted") => "Skyrim did not start last time",
+            _ => return Ok(None),
+        };
+        let causes = self.run_report(run.id)?.causes;
+        let cause = causes
+            .iter()
+            .find(|cause| !cause.old && cause.certainty != Certainty::Hint);
+        let cause = cause.or(causes.first());
+        Ok(Some(Problem {
+            key: format!("LAST_RUN:{}", run.id),
+            level: "warning",
+            title: what.into(),
+            text: cause.map_or_else(
+                || "No log or report says why.".into(),
+                |cause| cause.text.clone(),
+            ),
+            files: cause
+                .and_then(|cause| cause.file.clone())
+                .into_iter()
+                .collect(),
+            ..Problem::default()
+        }))
+    }
+
+    /// Why a mod does what it does, for somebody who sees nothing of it in the game.
+    pub fn explain_mod(&mut self, target: &Target, id: &str) -> Result<ModStory> {
+        let request = Inspect {
+            target: target.clone(),
+            draft: None,
+        };
+        let report = self.inspect(request, None)?;
+        let row = report.order.iter().find(|row| row.variant_id == id);
+        let row = row.ok_or(Failure::new(
+            "MISSING_MOD",
+            "This profile does not have this mod.",
+        ))?;
+        let deployment = self.deployment_state()?;
+        let current = deployment.deployed.as_ref().filter(|p| p.id == target.id);
+        let mut story = ModStory {
+            enabled: row.enabled,
+            deployed: current.is_some_and(|p| p.revision == target.revision),
+            ..ModStory::default()
+        };
+        let sql = "SELECT COUNT(*) FROM variant_files WHERE variant_id=?1";
+        story.files = self.0.query_row(sql, [id], |r| r.get(0))?;
+        let reasons = &mut story.reasons;
+        if !row.enabled {
+            reasons.push("It is off in this profile.".into());
+        }
+        let Some(analysis) = report.analysis.filter(|_| row.enabled) else {
+            if row.enabled {
+                reasons.push(
+                    "The rules of this profile form a loop, so nothing can be deployed.".into(),
+                );
+            }
+            return Ok(story);
+        };
+
+        let mut lost: HashMap<&String, usize> = HashMap::new();
+        let mut listed = 0;
+        let mut names = HashSet::new();
+        for file in &analysis.files {
+            let Some(own) = file.providers.iter().find(|p| p.variant_id == id) else {
+                continue;
+            };
+            listed += 1;
+            if file.winner_id == id {
+                story.wins += 1;
+            } else if winner(file).digest == own.digest {
+                story.same += 1;
+            } else {
+                *lost.entry(&file.winner_id).or_default() += 1;
+            }
+            if at_top(&file.key, &PLUGINS) {
+                names.insert(file.key.clone());
+            }
+        }
+        story.hidden = story.files.saturating_sub(listed);
+        let label = |id: &String| analysis.labels.get(id).unwrap_or(id).clone();
+        story.lost = lost
+            .into_iter()
+            .map(|(id, count)| (label(id), count))
+            .collect();
+        story.lost.sort_by(|a, b| (b.1, &a.0).cmp(&(a.1, &b.0)));
+        if story.files == 0 {
+            reasons.push("The library has no files of it. Install it again.".into());
+        } else if story.hidden == story.files {
+            reasons.push("This profile leaves out all of its files.".into());
+        } else if story.wins == 0 && !story.lost.is_empty() {
+            let who: Vec<_> = story
+                .lost
+                .iter()
+                .take(3)
+                .map(|(name, _)| name.as_str())
+                .collect();
+            reasons.push(format!(
+                "Other mods replace all of its files: {}.",
+                who.join(", ")
+            ));
+        } else if let Some((name, count)) = story.lost.first() {
+            let all: usize = story.lost.iter().map(|(_, count)| count).sum();
+            reasons.push(format!(
+                "Other mods replace {all} of its {} files, {name} most of them ({count}).",
+                story.files
+            ));
+        }
+        let plugins = {
+            let _guard = library::lock(&self.1)?;
+            self.load_order(&target.id, &analysis)?
+        };
+        for plugin in plugins
+            .into_iter()
+            .filter(|p| names.contains(&fold(&p.name)))
+        {
+            if !plugin.enabled {
+                reasons.push(format!("Its plugin {} is off.", plugin.name));
+            } else if let Some(master) = plugin.missing.first() {
+                reasons.push(format!(
+                    "Its plugin {} needs {master}, which is missing.",
+                    plugin.name
+                ));
+            }
+            story.plugins.push(StoryPlugin {
+                name: plugin.name,
+                enabled: plugin.enabled,
+                missing: plugin.missing,
+            });
+        }
+        if !story.deployed {
+            reasons.push(match &deployment.deployed {
+                Some(other) if other.id != target.id => {
+                    format!(
+                        "The profile {} is in the game now. Deploy this one.",
+                        other.name
+                    )
+                }
+                Some(_) => "The profile changed after its last deployment. Deploy it again.".into(),
+                None => "Nothing is deployed, so Skyrim does not see any mod.".into(),
+            });
+        }
+        Ok(story)
+    }
+
+    /// Compares Skyrim's own files with the list that Steam keeps. What Atrium replaced on purpose
+    /// does not count.
+    /// shortcut: a change that keeps the size stays unseen. Steam's list has a SHA-1 for that,
+    /// which needs another package.
+    pub fn check_game_files(&self) -> Result<GameFiles> {
+        const OTHER: Failure = Failure::new(
+            "NOT_FROM_STEAM",
+            "Only Steam keeps a list of the original files. For GOG and Epic, repair the game in their own launcher.",
+        );
+        let game = self.selected_game()?.filter(|game| game.valid);
+        let game = game.ok_or(Failure::new("NO_GAME", "Choose your Skyrim folder first."))?;
+        let folder = Path::new(&game.folder);
+        // steamapps/common/Skyrim Special Edition
+        let apps = folder.parent().and_then(Path::parent).ok_or(OTHER)?;
+        let acf = small_text(&apps.join("appmanifest_489830.acf")).ok_or(OTHER)?;
+        let mut caches: Vec<_> = steam_roots()
+            .iter()
+            .map(|root| root.join("depotcache"))
+            .collect();
+        caches.push(apps.join("depotcache"));
+        caches.extend(apps.parent().map(|library| library.join("depotcache")));
+        let own = |failure: atrium_scan::Failure| Failure {
+            code: failure.code,
+            message: failure.message,
+        };
+        let originals = atrium_scan::originals(&acf, &caches).map_err(own)?;
+        let list = atrium_scan::list(folder, |_| false, |_| true).map_err(own)?;
+        let compared = atrium_scan::compare(&originals, &list);
+        let mut find = self.0.prepare(
+            "SELECT 1 FROM managed_files m JOIN deployment d WHERE d.game=1 AND m.path_key=?1",
+        )?;
+        let mut foreign = |path: &str| -> Result<bool> { Ok(!find.exists([fold(path)])?) };
+        let mut files = GameFiles {
+            same: compared.same_size.len(),
+            ..GameFiles::default()
+        };
+        for original in compared.missing {
+            if foreign(&original.path)? {
+                files.missing.push(original.path.clone());
+            }
+        }
+        for found in compared.other_size {
+            if foreign(&found.path)? {
+                files.changed.push(found.path);
+            }
+        }
+        Ok(files)
+    }
+
+    /// Reads every file of the library and of the deployment again, without trusting what Atrium
+    /// remembers about them. This can take many minutes.
+    /// shortcut: one file at a time. Several at once would help on an SSD.
+    pub fn verify(&self, progress: impl FnMut(Progress) -> bool) -> Result<Verified> {
+        let event = self.2.begin("check", "Every file", None);
+        let result = self.read_all(progress);
+        let mut event = event;
+        if let Ok(found) = &result {
+            event.detail("files", found.files);
+            event.detail("damaged", found.damaged.len());
+        }
+        event.end(result)
+    }
+    fn read_all(&self, mut progress: impl FnMut(Progress) -> bool) -> Result<Verified> {
+        let _guard = library::lock(&self.1)?;
+        let mut jobs: Vec<(&'static str, String, Option<PathBuf>, String, u64)> = Vec::new();
+        let mut list = |place, sql: &str| -> Result<()> {
+            let mut find = self.0.prepare(sql)?;
+            let mut rows = find.query([])?;
+            while let Some(row) = rows.next()? {
+                let digest: String = row.get(0)?;
+                let path = match place {
+                    "archives" => stored(&self.1, &digest)?.map(|(path, _)| path),
+                    "backups" => Some(self.1.join("backups").join(&digest)),
+                    _ => Some(object(&self.1, &digest, false)?),
+                };
+                jobs.push((place, row.get(1)?, path, digest, row.get(2)?));
+            }
+            Ok(())
+        };
+        list(
+            "blobs",
+            "SELECT digest,MIN(display_path),MAX(bytes) FROM variant_files GROUP BY digest",
+        )?;
+        // What a tool made or another manager had never had an archive.
+        list(
+            "archives",
+            "SELECT digest,filename,bytes FROM archives WHERE variant_id NOT LIKE 'made-%' AND variant_id NOT LIKE 'folder-%'",
+        )?;
+        list(
+            "backups",
+            "SELECT DISTINCT original,path,0 FROM managed_files WHERE original IS NOT NULL",
+        )?;
+        let folder = self.0.query_row("SELECT folder FROM deployment", [], |r| {
+            r.get::<_, String>(0)
+        });
+        if let Ok(folder) = folder {
+            let mut find = self.0.prepare("SELECT path,digest FROM managed_files")?;
+            let mut rows = find.query([])?;
+            while let Some(row) = rows.next()? {
+                let path: String = row.get(0)?;
+                let file = Path::new(&folder).join(&path);
+                let bytes = file.metadata().map_or(0, |meta| meta.len());
+                jobs.push(("game", path, Some(file), row.get(1)?, bytes));
+            }
+        }
+
+        let total = jobs.iter().map(|job| job.4).sum();
+        let mut found = Verified::default();
+        let mut buffer = vec![0; 1 << 20];
+        let mut users = self.0.prepare(
+            "SELECT DISTINCT v.name||' '||v.version FROM variants v
+             LEFT JOIN archives a ON a.variant_id=v.id LEFT JOIN variant_files f ON f.variant_id=v.id
+             WHERE a.digest=?1 OR f.digest=?1 ORDER BY 1",
+        )?;
+        let mut bad = Vec::new();
+        for (place, name, path, digest, _) in jobs {
+            let mut hash = Sha256::new();
+            let mut there = false;
+            if let Some(mut file) = path.as_ref().and_then(|path| File::open(path).ok()) {
+                there = true;
+                loop {
+                    unpack::report(&mut progress, "Reading every file", found.bytes, total)?;
+                    match file.read(&mut buffer) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            hash.update(&buffer[..n]);
+                            found.bytes += n as u64;
+                        }
+                        Err(error) if error.kind() == ErrorKind::Interrupted => (),
+                        // A drive that cannot read it any more has lost it.
+                        Err(_) => {
+                            hash.update(b"unreadable");
+                            break;
+                        }
+                    }
+                }
+            }
+            found.files += 1;
+            if there && hex(hash) == digest {
+                continue;
+            }
+            bad.extend(path);
+            let mods = users.query_map([&digest], |r| r.get(0))?;
+            found.damaged.push(Damage {
+                place,
+                name,
+                missing: !there,
+                mods: mods.collect::<rusqlite::Result<_>>()?,
+            });
+        }
+        forget(&self.2, bad.into_iter());
+        Ok(found)
+    }
+}
+
+fn winner(file: &crate::preview::PreviewFile) -> &Provider {
+    let mut all = file.providers.iter();
+    all.find(|p| p.variant_id == file.winner_id)
+        .unwrap_or(&file.providers[0])
+}
+
+fn about_mods<'a>(
+    key: &str,
+    title: &str,
+    text: &str,
+    ids: impl IntoIterator<Item = &'a String>,
+    analysis: &Analysis,
+) -> Option<Problem> {
+    let mods: Vec<_> = ids.into_iter().take(MOST).cloned().collect();
+    let label = |id: &String| analysis.labels.get(id).unwrap_or(id).clone();
+    let names: Vec<_> = mods.iter().take(5).map(label).collect();
+    let more = match mods.len().saturating_sub(names.len()) {
+        0 => String::new(),
+        more => format!(" and {more} more"),
+    };
+    (!mods.is_empty()).then(|| Problem {
+        key: key.into(),
+        level: "hint",
+        title: title.into(),
+        text: format!("{}{more}: {text}", names.join(", ")),
+        mods: mods.clone(),
+        ..Problem::default()
+    })
+}
+
+/// Mods that are on although Skyrim gets no file from them.
+fn idle_mods(analysis: &Analysis) -> Option<Problem> {
+    let used: HashSet<_> = analysis.files.iter().map(|file| &file.winner_id).collect();
+    let idle = analysis.order.iter().filter(|id| !used.contains(id));
+    let text = "Other mods replace all of their files, or this profile leaves them out. Turn them off if that is what you want.";
+    let problem = about_mods("IDLE_MODS", "Mods without effect", text, idle, analysis);
+    problem.map(|problem| Problem {
+        fix: Some("disable"),
+        ..problem
+    })
+}
+
+fn folder_problems(game: &str, places: &Places) -> Vec<Problem> {
+    let mut all = Vec::new();
+    let parts = |path: &str| fold(&path.replace('\\', "/"));
+    if parts(game)
+        .split('/')
+        .any(|part| part.starts_with("program files"))
+    {
+        all.push(Problem {
+            key: "PROGRAM_FILES".into(),
+            level: "hint",
+            title: "Skyrim is in Program Files".into(),
+            text: "Windows protects this folder, so that tools and mods can fail to write there. Move Skyrim to another Steam library if that happens.".into(),
+            ..Problem::default()
+        });
+    }
+    let documents = places
+        .documents
+        .as_ref()
+        .map(|path| parts(&path.to_string_lossy()));
+    if documents.is_some_and(|path| path.split('/').any(|part| part.starts_with("onedrive"))) {
+        all.push(Problem {
+            key: "ONEDRIVE".into(),
+            level: "warning",
+            title: "OneDrive keeps your saves".into(),
+            text: "Skyrim writes its saves and settings to a folder that OneDrive synchronises. It can lock or replace them while you play. Turn off the backup of Documents in OneDrive.".into(),
+            ..Problem::default()
+        });
+    }
+    all
+}
+
+/// A digest of everything that a kind of tool works with. None if its output does not depend on
+/// mods, or if there is nothing for it. What tools themselves made does not count.
+pub(crate) fn inputs<'a>(
+    kind: &str,
+    files: impl Iterator<Item = (&'a str, &'a Provider)>,
+    plugins: &[String],
+) -> Option<String> {
+    let animations = |key: &str| {
+        key.starts_with("meshes/actors/")
+            || key.starts_with("nemesis_engine/")
+            || key.starts_with("pandora_engine/")
+    };
+    let takes: &dyn Fn(&str) -> bool = match kind {
+        "pandora" | "nemesis" | "fnis" => &animations,
+        "bodyslide" => &|key| key.starts_with("calientetools/bodyslide/slider"),
+        "dyndolod" | "texgen" | "xlodgen" | "synthesis" | "wryebash" => {
+            &|key| at_top(key, &PLUGINS)
+        }
+        "pgpatcher" => &|key| key.starts_with("meshes/") || key.starts_with("textures/"),
+        _ => return None,
+    };
+    let mut hash = Sha256::new();
+    let mut any = false;
+    for (key, provider) in files {
+        if takes(key) && !provider.variant_id.starts_with("made-") {
+            hash.update(format!("{key}\n{}\n", provider.digest));
+            any = true;
+        }
+    }
+    if takes("a.esp") {
+        hash.update(plugins.join("\n"));
+    }
+    any.then(|| hex(hash))
+}
+
+impl Store {
+    /// Which known tool a program is, and what it is about to work with.
+    pub(crate) fn tool_inputs(
+        &self,
+        program: &Path,
+        profile: &str,
+    ) -> Result<(Option<&'static str>, Option<String>)> {
+        let Some(kind) = kind_of(program) else {
+            return Ok((None, None));
+        };
+        let policy = priority::read(&self.0, profile)?;
+        let order = priority::resolve(&self.0, &read_rows(&self.0, profile)?, &policy.rules)?;
+        let winners = Winners::read(&self.0, &order.order, &policy)?;
+        let lines = self.saved_lines(profile)?;
+        let lines: Vec<_> = lines
+            .iter()
+            .filter(|line| line.enabled)
+            .map(plugins::Line::key)
+            .collect();
+        Ok((Some(kind), inputs(kind, winners.files(), &lines)))
+    }
+}

@@ -1,0 +1,19 @@
+================================================================================
+THREAD DUMP (Manual Trigger)
+================================================================================
+TIME: 2026-12-27 16:00:00
+Skyrim SSE v1.6.1170
+CrashLoggerSSE v1-17-0-0 Feb 27 2025 04:30:00
+
+Total Threads: 2
+
+===== THREAD 1 (ID: 4321) =====
+	REGISTERS:
+	RAX 0x0                (size_t) [0]
+	CALLSTACK:
+	[ 0] 0x7FF6F03FD88A       SkyrimSE.exe+032D88A -> 21488+0x3A
+	[ 1] 0x7FFC20000000              ntdll.dll+00A0BC4
+
+===== THREAD 2 (ID: 4400) =====
+	CALLSTACK:
+	[ 0] 0x7FFB33334444          Innocent.dll+0001111

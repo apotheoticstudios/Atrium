@@ -1,0 +1,15 @@
+[package]
+name = "atrium-scan"
+version = "0.5.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[dev-dependencies]
+tempfile = "3"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Storage_FileSystem",
+] }

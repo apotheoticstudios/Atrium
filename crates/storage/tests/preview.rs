@@ -65,6 +65,20 @@ impl Lab {
             .unwrap()
             .variant_id
     }
+    /// Earlier versions kept every path as it was packed, and their mods have to keep working.
+    fn import_as_packed(&mut self, name: &str, entries: &[(&str, &[u8])]) -> String {
+        let plain: Vec<_> = (0..entries.len()).map(|at| format!("file{at}")).collect();
+        let files = plain.iter().zip(entries);
+        let files: Vec<_> = files.map(|(plain, file)| (&**plain, file.1)).collect();
+        let id = self.import(name, &files);
+        for (plain, (path, _)) in plain.iter().zip(entries) {
+            self.tamper(
+                "UPDATE variant_files SET path_key=?1,display_path=?2 WHERE variant_id=?3 AND path_key=?4",
+                params![path.to_lowercase(), path, id, plain],
+            );
+        }
+        id
+    }
     fn oak_and_snow(&mut self) -> (String, String) {
         self.put(STONE, b"BASE");
         self.put("notes.txt", b"private");
@@ -279,7 +293,7 @@ fn winners_never_touch_the_filesystem() {
 #[test]
 fn one_data_root_is_removed_in_any_case() {
     let mut lab = Lab::new();
-    let id = lab.import(
+    let id = lab.import_as_packed(
         "Roots",
         &[
             ("dATA/Textures/A.dds", b"a"),
@@ -312,7 +326,7 @@ fn one_data_root_is_removed_in_any_case() {
 #[test]
 fn both_spellings_of_the_data_root_in_one_mod_are_ambiguous() {
     let mut lab = Lab::new();
-    let id = lab.import(
+    let id = lab.import_as_packed(
         "Twice",
         &[
             ("Data/Leaf.dds", b"one"),
@@ -417,7 +431,7 @@ fn a_path_cannot_be_a_file_and_a_folder() {
     assert!(lab.winners(&[&b]).blockers.is_empty());
 
     // Removing the Data root can create the same clash inside one archive.
-    let own = lab.import("Own", &[("Data/x", b"file"), ("x/y", b"child")]);
+    let own = lab.import_as_packed("Own", &[("Data/x", b"file"), ("x/y", b"child")]);
     let view = lab.winners(&[&own]);
     assert_eq!(blocks(&view), [("FILE_DIRECTORY_CONFLICT", "x")]);
 }

@@ -1,12 +1,10 @@
-use super::{db, dialog, logs, worker_error};
+use super::{db, dialog, logs, runs, work};
+use atrium_run::Start;
 use atrium_storage::{
     launcher::{LaunchAction, LaunchState},
     Failure, Store, Target,
 };
-use std::{
-    path::{Path, PathBuf},
-    process::Command,
-};
+use std::{path::Path, process::Command};
 use tauri::{AppHandle, Manager};
 
 fn open_local(path: &Path) -> Result<(), Failure> {
@@ -37,39 +35,78 @@ fn open_local(path: &Path) -> Result<(), Failure> {
     Ok(())
 }
 
-/// The program that a request to run something means. `last` is right before it starts, when
-/// Skyrim needs every launch check.
+/// What a request to run something means, with the name that the user knows. `last` is right
+/// before it starts, when Skyrim needs every launch check.
 fn program(
     store: &mut Store,
     target: &Option<Target>,
     action: &LaunchAction,
     last: bool,
-) -> Result<PathBuf, Failure> {
+) -> Result<(Start, String), Failure> {
     match action {
-        LaunchAction::RunTool { id } => store.tool_path(id),
+        LaunchAction::RunTool { id } => {
+            let tool = store.tool_start(target.as_ref(), id)?;
+            let start = Start {
+                real: tool.by_steam.then(|| tool.program.clone()),
+                program: tool.program,
+                arguments: tool.arguments,
+                folder: tool.folder,
+                ..Start::default()
+            };
+            Ok((start, tool.name))
+        }
         LaunchAction::RunGame { skse } if cfg!(windows) => {
-            store.game_path(target.clone(), *skse, last)
+            let program = store.game_path(target.clone(), *skse, last)?;
+            let start = Start {
+                folder: program.parent().unwrap_or(&program).to_owned(),
+                // Without it, Steam ends the game and opens Skyrim's launcher instead.
+                environment: vec![("SteamAppId".into(), "489830".into())],
+                real: Some(program.with_file_name("SkyrimSE.exe")),
+                program,
+                ..Start::default()
+            };
+            Ok((start, "Skyrim".into()))
         }
         _ => Err(Failure::new("NOT_WINDOWS", "Skyrim only runs on Windows.")),
     }
 }
 
-/// Asks before a program starts with the permissions of the user.
-async fn confirm(app: &AppHandle, action: &LaunchAction, program: &Path) -> bool {
-    let (title, text) = if matches!(action, LaunchAction::RunGame { .. }) {
-        (
+/// Windows marks what a browser saved. It only warns about that when Explorer starts a program.
+fn is_downloaded(program: &Path) -> bool {
+    let mark = format!("{}:Zone.Identifier", program.display());
+    let text = std::fs::read_to_string(mark).unwrap_or_default();
+    cfg!(windows)
+        && text
+            .lines()
+            .any(|line| matches!(line.trim(), "ZoneId=3" | "ZoneId=4"))
+}
+
+/// Asks before a program starts with the permissions of the user. `ready` tells that Skyrim has
+/// the files of a profile.
+async fn confirm(app: &AppHandle, game: bool, ready: bool, start: &Start) -> bool {
+    let (title, text) = match (game, ready) {
+        (true, true) => (
+            "Start Skyrim?",
+            "Skyrim starts with the mods that are deployed. If you have it from Steam, start Steam first.",
+        ),
+        (true, false) => (
             "Start Skyrim?",
             "Atrium does not put your mods into the game folder yet. Skyrim starts with the files that are already there. If you have it from Steam, start Steam first.",
-        )
-    } else {
-        (
+        ),
+        (false, _) => (
             "Open this application?",
             "Atrium will start it in its own folder, with your account’s permissions.",
-        )
+        ),
     };
+    let warning = if is_downloaded(&start.program) {
+        "\n\nThis program was downloaded from the internet. Only open it if you trust where it is from."
+    } else {
+        ""
+    };
+    let command = format!("\"{}\" {}", start.program.display(), start.arguments);
     let dialog = rfd::AsyncMessageDialog::new()
         .set_title(title)
-        .set_description(format!("{text}\n\n{}", program.display()))
+        .set_description(format!("{text}{warning}\n\n{}", command.trim_end()))
         .set_buttons(rfd::MessageButtons::OkCancel);
     let dialog = match app.get_webview_window("main") {
         Some(window) => dialog.set_parent(&window),
@@ -78,28 +115,12 @@ async fn confirm(app: &AppHandle, action: &LaunchAction, program: &Path) -> bool
     dialog.show().await == rfd::MessageDialogResult::Ok
 }
 
-#[cfg(not(windows))]
-fn start(_: &AppHandle, program: PathBuf) -> Result<(), Failure> {
-    open_local(&program)
-}
-/// Starts a program in its own folder, where most tools look for their files. Windows may ask for
-/// administrator rights first, and only the thread of the window is set up for that.
-#[cfg(windows)]
-fn start(app: &AppHandle, program: PathBuf) -> Result<(), Failure> {
-    let (done, result) = std::sync::mpsc::channel();
-    let asked = app.run_on_main_thread(move || {
-        let _ = done.send(super::shell_open(
-            &program.to_string_lossy(),
-            program.parent(),
-        ));
-    });
-    match asked.ok().and_then(|()| result.recv().ok()) {
-        Some(Ok(())) => Ok(()),
-        _ => Err(Failure::new(
-            "OPEN",
-            "Windows did not start this program. Open it in Explorer to find out why.",
-        )),
-    }
+/// The window in front of which Windows asks for administrator rights.
+fn window(app: &AppHandle) -> Option<isize> {
+    #[cfg(windows)]
+    return Some(app.get_webview_window("main")?.hwnd().ok()?.0 as isize);
+    #[cfg(not(windows))]
+    app.get_webview_window("main").and(None)
 }
 
 /// No arbitrary filesystem paths or command lines cross the webview boundary.
@@ -141,11 +162,16 @@ async fn launch(
             Some(dialog.pick_file().await)
         }
         LaunchAction::RunTool { .. } | LaunchAction::RunGame { .. } => {
-            let path = program(&mut *db(&app)?, &target, &action, false)?;
-            if !confirm(&app, &action, &path).await {
+            let (start, ready) = {
+                let mut store = db(&app)?;
+                let (start, _) = program(&mut store, &target, &action, false)?;
+                (start, store.deployment_state()?.game)
+            };
+            let game = matches!(action, LaunchAction::RunGame { .. });
+            if !confirm(&app, game, ready, &start).await {
                 return Ok(None);
             }
-            approved = Some(path);
+            approved = Some(start);
             None
         }
         _ => None,
@@ -155,7 +181,7 @@ async fn launch(
         Some(None) => return Ok(None),
         None => None,
     };
-    tauri::async_runtime::spawn_blocking(move || {
+    work("Preparing a launch", move || {
         let mut store = db(&app)?;
         let action = match action {
             LaunchAction::Show { group } => {
@@ -167,15 +193,20 @@ async fn launch(
                 LaunchAction::Status {}
             }
             LaunchAction::RunTool { .. } | LaunchAction::RunGame { .. } => {
-                let current = program(&mut store, &target, &action, true)?;
+                let (mut current, name) = program(&mut store, &target, &action, true)?;
                 if approved.as_ref() != Some(&current) {
                     return Err(Failure::new(
                         "STALE_TOOL",
                         "This program changed in the meantime. Try again.",
                     ));
                 }
-                start(&app, current.clone())?;
-                logs::started(&app, target.as_ref(), &action, &current);
+                current.window = window(&app);
+                let game = matches!(action, LaunchAction::RunGame { .. });
+                // The question about administrator rights can stay open for minutes.
+                drop(store);
+                runs::run(&app, &current, &name, game, target.as_ref())?;
+                logs::started(&app, target.as_ref(), &action, &current.program);
+                store = db(&app)?;
                 LaunchAction::Status {}
             }
             other => other,
@@ -193,5 +224,4 @@ async fn launch(
         Ok(Some(state))
     })
     .await
-    .map_err(worker_error)?
 }

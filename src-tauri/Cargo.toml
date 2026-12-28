@@ -2,15 +2,25 @@
 name = "atrium"
 version = "0.5.0"
 edition = "2021"
+license = "GPL-3.0-only"
 publish = false
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 
+[features]
+# Lets Atrium change Skyrim's own folder. See "Real game folder" in DEVELOPMENT.md.
+game-folder = ["atrium-storage/game-folder"]
+
 [dependencies]
 tauri = { version = "2", features = [] }
+atrium-loot = { path = "../crates/loot" }
+atrium-online = { path = "../crates/online" }
+atrium-run = { path = "../crates/run" }
 atrium-storage = { path = "../crates/storage" }
 rfd = "0.15"
 serde.workspace = true
+serde_json.workspace = true
+tauri-plugin-single-instance = "2"
 ureq = { version = "3.6.1", features = ["json"] }
 keyring = "4.2.0"

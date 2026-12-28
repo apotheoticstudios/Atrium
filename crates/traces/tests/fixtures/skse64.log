@@ -1,0 +1,30 @@
+SKSE64 runtime: initialize (version = 2.2.6 01064920 01DB000000000000, os = 6.2 (9200))
+imagebase = 00007FF6F00D0000
+reloc mgr imagebase = 00007FF6F00D0000
+config path = C:\Games\Skyrim Special Edition\Data\SKSE\skse.ini
+plugin directory = C:\Games\Skyrim Special Edition\Data\SKSE\Plugins\
+scanning plugin directory C:\Games\Skyrim Special Edition\Data\SKSE\Plugins\
+checking plugin Broken.dll
+plugin Broken.dll (00000000  00000000) couldn't load plugin 126 (handle 0)
+checking plugin EngineFixes.dll
+checking plugin helper.dll
+plugin helper.dll (00000000  00000000) no version data 0 (handle 0)
+checking plugin Late.dll
+checking plugin Old.dll
+plugin Old.dll (00000001 Old (beta) 01000000) disabled, only compatible with versions earlier than 1.6.629 0 (handle 0)
+checking plugin SomeMod.dll
+loading plugin "EngineFixes"
+plugin EngineFixes.dll (00000001 EngineFixes 07000000) loaded correctly (handle 1)
+loading plugin "Late"
+plugin Late.dll (00000001 Late 01000000) loaded correctly (handle 2)
+loading plugin "Some Mod"
+registering plugin listener for SKSE at 3 of 5
+plugin SomeMod.dll (00000001 Some Mod 01000000) loaded correctly (handle 3)
+dispatch message (0) to plugin listeners
+sending message type 0 to plugin 1
+sending message type 0 to plugin 2
+plugin Late.dll (00000001 Late 01000000) crashed during postload 0 (handle 2)
+sending message type 0 to plugin 3
+dispatched message.
+init complete
+sending message type 8 to plugin 1

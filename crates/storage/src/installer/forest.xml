@@ -1,0 +1,117 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Made for the tests -->
+<config xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:noNamespaceSchemaLocation="http://example.org/ModConfig5.0.xsd">
+  <moduleName position="Left" colour="FFFFFF">Forest</moduleName>
+  <moduleImage path="fomod\Main.png" showImage="true"/>
+  <moduleDependencies operator="And">
+    <gameDependency version="1.5"/>
+  </moduleDependencies>
+  <requiredInstallFiles>
+    <folder source="00 Core" destination="" priority="0"/>
+    <file source="Extra/Readme.txt" destination="Docs\"/>
+  </requiredInstallFiles>
+  <installSteps order="Explicit">
+    <installStep name="Textures">
+      <optionalFileGroups order="Explicit">
+        <group name="Size" type="SelectExactlyOne">
+          <plugins order="Explicit">
+            <plugin name="2K">
+              <description>Small <!-- for old cards -->textures</description>
+              <image path="FOMOD/Main.PNG"/>
+              <files><folder source="2K" destination="Data" priority="1"/></files>
+              <conditionFlags><flag name="size">2k</flag></conditionFlags>
+              <typeDescriptor><type name="Optional"/></typeDescriptor>
+            </plugin>
+            <plugin name="4K">
+              <description><![CDATA[Large <b>textures</b>]]></description>
+              <image path="fomod\gone.png"/>
+              <conditionFlags><flag name="size">4k</flag></conditionFlags>
+              <files><folder source="4K" destination="Data\" priority="1"/></files>
+              <typeDescriptor><type name="Recommended"/></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+        <group name="Extras" type="SelectAny">
+          <plugins>
+            <plugin name="Snow">
+              <description/>
+              <files>
+                <file source="Extra\Snow.esp" destination="Snow.esp"/>
+                <file source="Extra\Shared.ini" destination="Shared.ini" alwaysInstall="true"/>
+              </files>
+              <typeDescriptor><type name="Optional"/></typeDescriptor>
+            </plugin>
+            <plugin name="Autumn">
+              <description/>
+              <files><file source="Extra\Autumn.esp" destination="" installIfUsable="false"/></files>
+              <typeDescriptor><type name="CouldBeUsable"/></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+    <installStep name="Large textures">
+      <visible operator="Or">
+        <flagDependency flag="size" value="4k"/>
+        <flagDependency flag="size" value="8k"/>
+      </visible>
+      <optionalFileGroups order="Explicit">
+        <group name="Parallax" type="SelectAtMostOne">
+          <plugins order="Explicit">
+            <plugin name="Parallax">
+              <description>Needs ENB</description>
+              <files><file source="Extra\Parallax.ini" destination="Parallax.ini"/></files>
+              <typeDescriptor><type name="Optional"/></typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+    <installStep name="Patches">
+      <optionalFileGroups>
+        <group name="Patches" type="SelectAny">
+          <plugins order="Explicit">
+            <plugin name="Pine">
+              <description>For Pine.esp</description>
+              <files><file source="Patches\Pine Patch.esp" destination="Pine Patch.esp"/></files>
+              <typeDescriptor>
+                <dependencyType>
+                  <defaultType name="NotUsable"/>
+                  <patterns>
+                    <pattern>
+                      <dependencies operator="And">
+                        <fileDependency file="Pine.esp" state="Active"/>
+                      </dependencies>
+                      <type name="Recommended"/>
+                    </pattern>
+                    <pattern>
+                      <dependencies operator="Or">
+                        <fileDependency file="Pine.esp" state="Inactive"/>
+                        <dependencies operator="And">
+                          <fileDependency file="SKSE\Plugins\Pine.dll" state="Active"/>
+                          <gameDependency version="1.6"/>
+                        </dependencies>
+                      </dependencies>
+                      <type name="CouldBeUsable"/>
+                    </pattern>
+                  </patterns>
+                </dependencyType>
+              </typeDescriptor>
+            </plugin>
+          </plugins>
+        </group>
+      </optionalFileGroups>
+    </installStep>
+  </installSteps>
+  <conditionalFileInstalls>
+    <patterns>
+      <pattern>
+        <dependencies operator="And">
+          <flagDependency flag="size" value="4k"/>
+          <fileDependency file="Pine.esp" state="Active"/>
+        </dependencies>
+        <files><folder source="Patches\4K" destination="textures" priority="2"/></files>
+      </pattern>
+    </patterns>
+  </conditionalFileInstalls>
+</config>

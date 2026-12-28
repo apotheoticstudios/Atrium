@@ -1,5 +1,5 @@
-//! Read the version from a PE32+ version resource without loading the
-//! executable. Binary offsets are untrusted. Read only bounded header ranges.
+//! Reads the version and the exports of a Windows program without loading it.
+//! Binary offsets are untrusted. Read only bounded header ranges.
 use std::io::{Read, Seek, SeekFrom};
 
 fn word(data: &[u8], at: usize) -> Option<u16> {
@@ -34,42 +34,115 @@ impl Section {
     }
 }
 
+/// Where the parts of a program or DLL are.
+pub(super) struct Image {
+    /// False for a 32-bit file, of which nothing else is known.
+    pub is_64_bit: bool,
+    /// Seconds since 1970, though newer compilers write a hash here.
+    pub built: u32,
+    /// Address and length.
+    exports: (u32, u32),
+    resources: (u32, u32),
+    sections: Vec<Section>,
+}
+impl Image {
+    /// None if Windows could not load the file.
+    pub(super) fn open(file: &mut (impl Read + Seek)) -> Option<Self> {
+        let dos = bytes::<64>(file, 0)?;
+        if &dos[..2] != b"MZ" {
+            return None;
+        }
+        let pe = u64::from(dword(&dos, 60)?);
+        let header = bytes::<160>(file, pe)?;
+        if &header[..4] != b"PE\0\0" {
+            return None;
+        }
+        let mut image = Self {
+            is_64_bit: word(&header, 4)? == 0x8664,
+            built: dword(&header, 8)?,
+            exports: (dword(&header, 136)?, dword(&header, 140)?),
+            resources: (dword(&header, 152)?, dword(&header, 156)?),
+            sections: Vec::new(),
+        };
+        if !image.is_64_bit {
+            return Some(image);
+        }
+        let count = word(&header, 6)?;
+        let optional = word(&header, 20)?;
+        if word(&header, 24)? != 0x20b
+            || !(1..=96).contains(&count)
+            || optional < 136
+            || dword(&header, 132)? < 3
+        {
+            return None;
+        }
+        let file_size = file.seek(SeekFrom::End(0)).ok()?;
+        for i in 0..count {
+            let section = bytes::<40>(file, pe + 24 + u64::from(optional) + 40 * u64::from(i))?;
+            let region = Section {
+                address: dword(&section, 12)?,
+                size: dword(&section, 16)?,
+                offset: dword(&section, 20)?,
+            };
+            if u64::from(region.offset) + u64::from(region.size) > file_size {
+                return None;
+            }
+            image.sections.push(region);
+        }
+        Some(image)
+    }
+    fn resolve(&self, address: u32, length: u32) -> Option<u64> {
+        let mut sections = self.sections.iter();
+        sections.find_map(|section| section.translate(address, length))
+    }
+    /// The addresses of the first exports with these names, which have to end in a zero.
+    pub(super) fn exports<const N: usize>(
+        &self,
+        file: &mut (impl Read + Seek),
+        names: [&[u8]; N],
+    ) -> Option<[Option<u32>; N]> {
+        let (start, length) = self.exports;
+        // Linkers put the whole table into this range. Libraries with thousands of names stay
+        // well below this limit.
+        if !(40..=8 << 20).contains(&length) {
+            return None;
+        }
+        let mut table = vec![0; length as usize];
+        file.seek(SeekFrom::Start(self.resolve(start, length)?))
+            .ok()?;
+        file.read_exact(&mut table).ok()?;
+        let place = |address: u32| Some(address.checked_sub(start)? as usize);
+        let field = |at| place(dword(&table, at)?);
+        let (functions, named, ordinals) = (field(28)?, field(32)?, field(36)?);
+        let mut found = [None; N];
+        for i in 0..dword(&table, 24)? as usize {
+            let name = table.get(place(dword(&table, named + 4 * i)?)?..)?;
+            let Some(at) = names.iter().position(|wanted| name.starts_with(wanted)) else {
+                continue;
+            };
+            if found[at].is_none() {
+                let ordinal = word(&table, ordinals + 2 * i)?;
+                found[at] = dword(&table, functions + 4 * usize::from(ordinal));
+            }
+        }
+        Some(found)
+    }
+    pub(super) fn read<const N: usize>(
+        &self,
+        file: &mut (impl Read + Seek),
+        address: u32,
+    ) -> Option<[u8; N]> {
+        bytes(file, self.resolve(address, N as u32)?)
+    }
+}
+
 pub(super) fn runtime(file: &mut (impl Read + Seek)) -> Option<String> {
-    let dos = bytes::<64>(file, 0)?;
-    if &dos[..2] != b"MZ" {
-        return None;
-    }
-    let pe = u64::from(dword(&dos, 60)?);
-    let header = bytes::<160>(file, pe)?;
-    if &header[..4] != b"PE\0\0" || word(&header, 4)? != 0x8664 || word(&header, 24)? != 0x20b {
-        return None;
-    }
-    let count = word(&header, 6)?;
-    let optional = word(&header, 20)?;
-    if !(1..=96).contains(&count) || optional < 136 || dword(&header, 132)? < 3 {
-        return None;
-    }
-    let rva = dword(&header, 152)?;
-    let length = dword(&header, 156)?;
+    let image = Image::open(file).filter(|image| image.is_64_bit)?;
+    let (rva, length) = image.resources;
     if rva == 0 || length < 16 {
         return None;
     }
-    let file_size = file.seek(SeekFrom::End(0)).ok()?;
-    let mut sections = Vec::new();
-    for i in 0..count {
-        let section = bytes::<40>(file, pe + 24 + u64::from(optional) + 40 * u64::from(i))?;
-        let region = Section {
-            address: dword(&section, 12)?,
-            size: dword(&section, 16)?,
-            offset: dword(&section, 20)?,
-        };
-        if u64::from(region.offset) + u64::from(region.size) > file_size {
-            return None;
-        }
-        sections.push(region);
-    }
-    let resolve = |addr, size| sections.iter().find_map(|s| s.translate(addr, size));
-    let base = resolve(rva, length)?;
+    let base = image.resolve(rva, length)?;
     let resource = |offset: u32, n: u32| {
         (offset.checked_add(n)? <= length).then_some(base + u64::from(offset))
     };
@@ -101,7 +174,7 @@ pub(super) fn runtime(file: &mut (impl Read + Seek)) -> Option<String> {
         return None;
     }
     let mut value = vec![0; size.min(64 * 1024) as usize];
-    file.seek(SeekFrom::Start(resolve(dword(&entry, 0)?, size)?))
+    file.seek(SeekFrom::Start(image.resolve(dword(&entry, 0)?, size)?))
         .ok()?;
     file.read_exact(&mut value).ok()?;
     if !(92..=size).contains(&u32::from(word(&value, 0)?))

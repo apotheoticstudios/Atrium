@@ -31,7 +31,9 @@ mod disk;
 mod tests;
 
 use crate::{
+    logs::{self, Level, Source},
     path_key::check_path,
+    preview,
     unpack::{announce, report, Report},
     Failure, Result,
 };
@@ -149,7 +151,7 @@ pub fn execute(
     let stage = format!("{STAGE}{token}");
     let area = Area::open(library, root, &stage)?;
     if let Err(error) = clear_finished(&area.root) {
-        eprintln!("Atrium staging: {error}");
+        logs::error(format!("Staging: {error}"));
     }
     let mut journal = Journal {
         version: VERSION,
@@ -228,7 +230,7 @@ pub fn cleanup(root: &Path, dirs: &[String]) {
     dirs.sort_by_key(|dir| std::cmp::Reverse(dir.len()));
     for dir in dirs {
         if let Err(failure) = remove_owned(&root, dir) {
-            eprintln!("Atrium cleanup: {dir}: {}", failure.code);
+            logs::error(format!("Cleanup: {dir}: {}", failure.code));
         }
     }
 }
@@ -488,6 +490,7 @@ impl Area {
             if !holds(&target.path, after)? {
                 return Err(changed());
             }
+            preview::learn(&target.path, after);
         }
         Ok(target.path)
     }
@@ -544,7 +547,7 @@ impl Area {
                 Ok(()) => (),
                 Err(failure) if matches!(failure.code, "NEEDS_REVIEW" | "DAMAGED_BACKUP") => {
                     let path = &journal.steps[index].path;
-                    eprintln!("Atrium recovery: {path}: {}", failure.code);
+                    logs::error(format!("Recovery: {path}: {}", failure.code));
                     reported.insert(index);
                     problem.get_or_insert(failure);
                 }
@@ -681,7 +684,8 @@ impl Area {
                     return Err(review());
                 }
                 sync_folder(&self.backups).map_err(fault)?;
-                eprintln!("Atrium recovery: kept an unexpected file as backup {digest}");
+                let kept = format!("Recovery: kept an unexpected file as backup {digest}");
+                logs::write(Level::Warning, Source::Atrium, kept);
             }
             Found::Other => return Err(review()),
         }
@@ -700,7 +704,7 @@ impl Area {
 /// because a full drive has no room for it before.
 fn clear(stage: &Path) {
     if let Err(error) = try_clear(stage) {
-        eprintln!("Atrium staging: {}: {error}", stage.display());
+        logs::error(format!("Staging: {}: {error}", stage.display()));
         // There may be one already.
         let _ = checkpoint("mark").and_then(|()| File::create_new(stage.join(DONE)));
     }

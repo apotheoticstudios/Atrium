@@ -236,18 +236,18 @@ fn tool_registration_is_idempotent_never_executes_and_removal_keeps_the_file() {
         .unwrap();
     assert_eq!(state.tools.len(), 1);
     let tool = state.tools.pop().unwrap();
-    let path = store.tool_path(&tool.id);
+    let start = store.tool_start(None, &tool.id);
     if cfg!(windows) {
-        let path = path.unwrap();
+        let path = start.unwrap().program;
         assert_eq!(tool.status, "ready");
         assert_eq!(path.canonicalize().unwrap(), exe.canonicalize().unwrap());
         assert_eq!(path.to_str().unwrap(), tool.path);
         assert!(!tool.path.starts_with(r"\\?\"));
     } else {
         assert_eq!(tool.status, "unsupported");
-        assert_eq!(path.unwrap_err().code, "TOOL_UNAVAILABLE");
+        assert_eq!(start.unwrap_err().code, "TOOL_UNAVAILABLE");
     }
-    assert!(store.tool_path(exe.to_str().unwrap()).is_err());
+    assert!(store.tool_start(None, exe.to_str().unwrap()).is_err());
     let state = store
         .launcher(None, A::RemoveTool { id: tool.id }, None)
         .unwrap();
@@ -259,13 +259,30 @@ fn tool_registration_is_idempotent_never_executes_and_removal_keeps_the_file() {
 fn no_webview_action_accepts_a_path_or_command_line() {
     for s in [
         r#"{"type":"choose","path":"/tmp"}"#,
+        r#"{"type":"addTool","path":"/tmp"}"#,
+        r#"{"type":"addTool","arguments":"--unsafe"}"#,
         r#"{"type":"runTool","id":"abc","args":["--unsafe"]}"#,
+        r#"{"type":"runTool","id":"abc","arguments":"--unsafe"}"#,
+        r#"{"type":"renameTool","id":"abc","name":"LOOT","path":"/tmp"}"#,
+        r#"{"type":"setArguments","id":"abc","arguments":"","path":"/tmp"}"#,
+        r#"{"type":"setArguments","path":"/tmp","arguments":""}"#,
+        r#"{"type":"runGame","skse":true,"arguments":"--unsafe"}"#,
         r#"{"type":"runGame","skse":true,"path":"/tmp"}"#,
         r#"{"type":"import","group":"../saves"}"#,
     ] {
         assert!(serde_json::from_str::<A>(s).is_err(), "{s}");
     }
-    assert!(serde_json::from_str::<A>(r#"{"type":"runGame","skse":true}"#).is_ok());
+    // The arguments of a registered tool are the one exception. Saving them starts nothing, and
+    // the question before a start shows them.
+    for s in [
+        r#"{"type":"runGame","skse":true}"#,
+        r#"{"type":"setArguments","id":"abc","arguments":"-SSE"}"#,
+        r#"{"type":"renameTool","id":"abc","name":"LOOT"}"#,
+        r#"{"type":"pinTool","id":"abc","pinned":true}"#,
+        r#"{"type":"orderTools","ids":["abc"]}"#,
+    ] {
+        assert!(serde_json::from_str::<A>(s).is_ok(), "{s}");
+    }
 }
 
 #[test]
@@ -298,13 +315,13 @@ fn a_saved_mac_tool_must_still_point_to_an_actual_bundle_before_opening() {
         .remove(0);
     assert_eq!(tool.status, "ready");
     assert_eq!(
-        store.tool_path(&tool.id).unwrap(),
+        store.tool_start(None, &tool.id).unwrap().program,
         app.canonicalize().unwrap()
     );
     let other = temp.path().join("Moved.app");
     fs::rename(&app, &other).unwrap();
     symlink(&other, &app).unwrap();
-    assert!(store.tool_path(&tool.id).is_err());
+    assert!(store.tool_start(None, &tool.id).is_err());
     assert_eq!(
         store.launcher(None, A::Status {}, None).unwrap().tools[0].status,
         "missing"
@@ -336,7 +353,14 @@ fn upgrading_a_phase_four_database_keeps_the_deployed_profile_and_originals() {
     rusqlite::Connection::open(&db)
         .unwrap()
         .execute_batch(
-            "DROP TABLE local_tools; DROP TABLE game_installation; PRAGMA user_version=4;",
+            "DROP TABLE local_tools; DROP TABLE game_installation; DROP TABLE nexus_files;
+             DROP TABLE profile_collections; DROP TABLE collection_mods;
+             DROP TABLE collections; DROP TABLE archive_md5;
+             DROP TABLE handed_over; DROP TABLE own_saves; DROP TABLE mod_details;
+             DROP TABLE former_names; DROP TABLE sections; DROP TABLE hidden_files; DROP TABLE silenced; DROP TABLE searches;
+             ALTER TABLE archives DROP COLUMN added;
+             DROP INDEX files_by_path; ALTER TABLE deployment DROP COLUMN operation; ALTER TABLE deployment DROP COLUMN game;
+             PRAGMA user_version=4;",
         )
         .unwrap();
     let mut upgraded = Store::open(&db).unwrap();

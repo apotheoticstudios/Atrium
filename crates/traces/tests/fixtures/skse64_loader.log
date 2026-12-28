@@ -1,0 +1,13 @@
+skse64 loader 02020060 01DB000000000000 6.2 (9200)
+procPath = C:\Games\Skyrim Special Edition\\SkyrimSE.exe
+launching: SkyrimSE.exe (C:\Games\Skyrim Special Edition\\SkyrimSE.exe)
+version = 0001000604920000
+product name = TESV: Skyrim
+steam exe
+dll = C:\Games\Skyrim Special Edition\\skse64_1_6_1170.dll
+steam not running, launching it
+main thread id = 1234
+hookBase = 00007FF6F00D0000
+hook thread complete
+launching
+early termination 0

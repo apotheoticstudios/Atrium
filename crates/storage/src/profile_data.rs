@@ -48,6 +48,7 @@ mod tests;
 use crate::{
     deployment::GAME_FILES,
     journal::{hand_over, is_link, move_new, retry},
+    logs,
     path_key::{check_path, plain_path},
     preview::real_directory,
     unpack::hex,
@@ -68,7 +69,7 @@ use unicode_normalization::UnicodeNormalization;
 const CHUNK: usize = 128 * 1024;
 const GROUPS: [Group; 4] = [Group::Saves, Group::Ini, Group::Plugins, Group::Output];
 const SAVES: [&str; 2] = ["ess", "skse"];
-const INI: [&str; 3] = ["Skyrim.ini", "SkyrimPrefs.ini", "SkyrimCustom.ini"];
+pub(crate) const INI: [&str; 3] = ["Skyrim.ini", "SkyrimPrefs.ini", "SkyrimCustom.ini"];
 const PLUGINS: [&str; 2] = ["plugins.txt", "loadorder.txt"];
 /// How every Finder alias begins. The system reports one as a regular file.
 const FINDER_ALIAS: &[u8] = b"book\0\0\0\0mark\0\0\0\0";
@@ -305,7 +306,7 @@ impl Group {
     }
 
     /// Whether a file with this name belongs to the group.
-    fn takes(self, name: &str) -> bool {
+    pub(crate) fn takes(self, name: &str) -> bool {
         let is_one_of =
             |known: &[&str], text: &str| known.iter().any(|k| k.eq_ignore_ascii_case(text));
         !is_clutter(name)
@@ -617,14 +618,14 @@ impl Drop for Added {
             );
             if ours {
                 if let Err(error) = fs::remove_file(dest) {
-                    eprintln!("Atrium profile data: {}: {error}", dest.display());
+                    logs::error(format!("Profile data: {}: {error}", dest.display()));
                 }
             }
         }
         for folder in self.folders.iter().rev() {
             // This only removes empty folders.
             if let Err(error) = fs::remove_dir(folder) {
-                eprintln!("Atrium profile data: {}: {error}", folder.display());
+                logs::error(format!("Profile data: {}: {error}", folder.display()));
             }
         }
     }

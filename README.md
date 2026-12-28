@@ -1,13 +1,13 @@
 # Atrium
 
-Atrium 0.5.0 is a desktop mod library for Skyrim Special Edition. Import ZIPs, find mods on Nexus Mods, organise profiles, resolve conflicts and try deployment without installing Skyrim. Everything but Nexus Mods works offline. **Deploy** works with disposable folders only, so your mods do not reach the real game folder yet. On Windows, Atrium starts Skyrim, SKSE and your tools. Nobody has tried that on a Windows PC yet. Nexus Mods is a test version that uses your personal API key. Collections and sorting with LOOT are still in development. A button that cannot do its work yet is greyed out and says why when you point at it.
+Atrium 0.5.0 is a desktop mod library for Skyrim Special Edition. Import archives, find mods on Nexus Mods, organise profiles, resolve conflicts and try deployment without installing Skyrim. Everything but Nexus Mods works offline. **Deploy** works with disposable folders only, so your mods do not reach the real game folder yet. On Windows, Atrium starts Skyrim, SKSE and your tools. Nobody has tried that on a Windows PC yet. Nexus Mods is a test version that uses your personal API key. Collections, sorting with LOOT and the history of every file are built but have no page yet. A button that cannot do its work yet is greyed out and says why when you point at it.
 
 On macOS, double-click `Start-Atrium.command` after building. It opens the debug app if available, then falls back to the release app. The separate developer launcher `Start-Atrium-Team.command` runs two Claude Code sessions with editing and shell access. It uses your subscriptions and refuses a second run of the same assignment.
 
 ## Import mods
 
-1. Open **Library** and choose **Import**, or drop up to 32 ZIPs onto the app. Atrium suggests a name and version from the file name, including the ones Nexus Mods uses. **Add to** puts the mod into a profile right away. You can skip a ZIP, cancel, or drop more while the window is open.
-2. If a mod comes with a FOMOD installer, Atrium shows its pages and marks the options that go with the mods in your profile. Only the files you choose are imported. Atrium never runs a script from a mod. A ZIP with one of the older script installers can only be imported whole, and some of its files can end up in the wrong place.
+1. Open **Library** and choose **Import**, or drop up to 32 ZIP, 7z or RAR archives onto the app. Atrium suggests a name and version from the file name, including the ones Nexus Mods uses. **Add to** puts the mod into a profile right away. You can skip a ZIP, cancel, or drop more while the window is open.
+2. If a mod comes with a FOMOD installer, Atrium shows its pages and marks the options that go with the mods in your profile. Only the files you choose are imported. Atrium never runs a script from a mod. For an archive with one of the older script installers, Atrium goes by the names of the folders, and some files can end up in the wrong place.
 3. Give two different ZIPs the same mod name and different version numbers to group them. A new version takes the place of the old one in the profile, and the old one stays in the library. Importing the same ZIP twice returns the existing version. It also repairs library files of that version that are missing or damaged.
 4. Select a mod to add it to profiles or to change its version there. **Delete** works once no profile uses it, also not as a disabled mod. It deletes Atrium’s ZIP copy and any files unique to it. Your original ZIP stays in place. **Clean up** does the same for old versions and unused mods. A mod from Nexus Mods has its picture at the top.
 5. **Versions** lists the versions in your library and the ones on Nexus Mods. **Use** switches the open profile to a version, and **Install** gets one that you do not have. In **Mods**, right-click a mod and choose **Versions** for the same list. The mod keeps its place, whether it is active, and its rules. Files that you chose by hand in **Conflicts** stay with the old version.
@@ -24,7 +24,7 @@ To download inside Atrium you need a Premium account:
 2. Paste it into the field and choose **Sign in**. Atrium checks the key with Nexus Mods and keeps it in the Windows Credential Manager, or in the Keychain on a Mac. **Sign out** deletes it.
 3. Choose **Install** on a mod. Atrium downloads its main file and opens the import with name, version, author and category filled in. **Files** has the others.
 
-With a free account, or without one, **Install** opens the files of the mod in your browser. Choose **Manual download** there, then import the ZIP. Atrium can only import ZIP files, so it does not download 7z or RAR. It does not answer **Mod Manager Download** on the website yet.
+With a free account, or without one, **Install** opens the files of the mod in your browser. Choose **Manual download** there, then import the file. Atrium itself only downloads ZIP files. Get a 7z or RAR in your browser, then import it. It does not answer **Mod Manager Download** on the website yet.
 
 A personal key is only for you and for testing. Do not share it.
 
@@ -63,7 +63,7 @@ Leave enough free space for backups and staged copies. The library keeps verifie
 ## Run Skyrim and tools
 
 1. In **Settings**, choose your Skyrim folder, which contains `SkyrimSE.exe` and `Data/Skyrim.esm`. **Auto-find** looks in the folder that Steam registered on Windows, common Steam folders and the libraries listed by Steam.
-2. Choose **Launch** and confirm. Atrium uses SKSE if it is there. It cannot verify that SKSE fits your version of Skyrim yet. If your copy of Skyrim is from Steam, start Steam first.
+2. Choose **Launch** and confirm. Atrium uses SKSE if it is there. It does not start an SKSE that is made for another version of Skyrim. If your copy of Skyrim is from Steam, start Steam first.
 3. In **Tools**, choose **Add tool** to register a program. Pin up to three of them to have them above **Launch**. Removing a tool leaves the program itself in place.
 
 Skyrim starts with the files that are already in its folder. Atrium does not put your mods there yet. Skyrim and SKSE only start on Windows, and only while no check fails. The checks compare every file, which can take minutes with a big mod list. Tools start without these checks. Windows programs only run on Windows and Mac apps only on a Mac.
@@ -72,7 +72,9 @@ Skyrim starts with the files that are already in its folder. Atrium does not put
 
 ## Formats and storage
 
-Use standard, unencrypted ZIPs with Store or Deflate compression. Atrium rejects ZIP64 archives, links, dangerous or conflicting paths and excessive expansion. It supports up to 50,000 entries, a 32 MiB central directory, archives and individual files under 4 GiB, and 8 GiB total extracted data. Files over 16 MiB must expand by at most 1,000 times. Leave space for both the archive and its extracted contents during import. Atrium never runs files from an archive.
+Use unencrypted ZIP, 7z or RAR archives in one part. ZIPs need Store or Deflate compression. RAR needs the `tar` that Windows 10, Windows 11 and macOS come with. Atrium rejects ZIP64 archives, links, dangerous or conflicting paths and excessive expansion. It supports up to 50,000 entries, a 32 MiB central directory, archives and individual files under 4 GiB, and 8 GiB total extracted data. Files over 16 MiB must expand by at most 1,000 times. **This version updates your library, and older versions of Atrium cannot open it afterwards.** Atrium first copies its catalogue to `skyrim-se.backups`, and keeps a copy of each of the last seven days with changes. Those copies hold no mods.
+
+Leave space for both the archive and its extracted contents during import. Atrium never runs files from an archive.
 
 A new library starts with an empty **Default** profile. Atrium keeps the SQLite catalogue in `skyrim-se.sqlite3` and the files in `skyrim-se.library`. Both are in `%LOCALAPPDATA%\studio.apotheotic.atrium` on Windows and `~/Library/Application Support/studio.apotheotic.atrium` on a Mac. A library that is already in `%APPDATA%\studio.apotheotic.atrium` stays there. Purge any test deployment before moving your workspace. Quit the app and back up both together. A download waits in `nexus-downloads` in the same place until it is imported. You can delete that folder while Atrium is closed. Include the adjacent `skyrim-se.demo` folder if you want to keep your test data. The Phase 1 sample database `sample-skyrim-se.sqlite3` stays separate.
 
@@ -98,3 +100,7 @@ npm run tauri -- build --debug --no-bundle --ci
 ```
 
 On macOS replace `--no-bundle` with `--bundles app` to create a local app. The Rust example named bridge is a test transport. UI tests run actions against separate temporary SQLite databases with a fresh process for each command. The application only uses Tauri IPC.
+
+## Licence
+
+Atrium is under the [GNU General Public License, version 3](LICENSE), because it uses [libloot](https://github.com/loot/libloot) for LOOT's sorting. If you hand out a copy, it has to stay under that licence and come with its source code. The list of LOOT is in the public domain (CC0). The fonts in `public/fonts` have their own licence beside them.

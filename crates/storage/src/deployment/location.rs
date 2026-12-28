@@ -8,44 +8,68 @@ pub(crate) const GAME_FILES: [&str; 4] = [
     "SkyrimSELauncher.exe",
 ];
 
+/// They start the game or show a store that it was paid for.
+const STORE_FILES: [&str; 3] = [
+    "steam_api64.dll",
+    "Galaxy64.dll",
+    "EOSSDK-Win64-Shipping.dll",
+];
+/// Whether no mod may have a file with this name in the folder of the game.
+pub(crate) fn is_reserved(name: &str) -> bool {
+    let mut names = GAME_FILES.iter().chain(&STORE_FILES);
+    names.any(|known| known.eq_ignore_ascii_case(name))
+}
+
 const INVALID: Failure = Failure::new(
     "INVALID_TARGET",
     "Choose a local disposable folder outside Skyrim and the Atrium library. Links and drive roots are not supported.",
 );
+const INVALID_GAME: Failure = Failure::new(
+    "INVALID_TARGET",
+    "Atrium cannot deploy to this Skyrim. It has to be a complete game in a folder of its own on a local drive, apart from the Atrium library and without links.",
+);
 pub(super) const MOVED: Failure = Failure::new(
     "TARGET_CHANGED",
-    "The test folder moved or was replaced. Put it back, or stop using it in Deployment.",
+    "The target folder moved or was replaced. Put it back, or stop using it in Deployment.",
 );
 
 #[derive(Debug)]
 pub(super) struct Location {
     pub path: PathBuf,
     pub identity: String,
+    /// The folder of Skyrim itself. Any other one stands in for Data.
+    pub game: bool,
 }
 
 impl Location {
-    pub fn bind(chosen: &Path, library: &Path) -> Result<Self> {
+    pub fn bind(chosen: &Path, library: &Path, catalogue: &Path, game: bool) -> Result<Self> {
+        let refused = || if game { INVALID_GAME } else { INVALID };
         // Resolve system aliases such as /var on macOS once. Never follow a
         // link at the selected leaf. Recheck the canonical chain on every use.
         let selected: PathBuf = chosen.components().collect();
         if !selected.is_absolute() || !preview::real_directory(&selected) {
-            return Err(INVALID);
+            return Err(refused());
         }
-        let path = fs::canonicalize(selected).map_err(|_| INVALID)?;
-        let identity = identify(&path)?;
+        let path = fs::canonicalize(selected).map_err(|_| refused())?;
+        let identity = identify(&path, game).ok_or_else(refused)?;
         let local = fs::canonicalize(library)?;
-        let db = local.with_extension("sqlite3");
+        let db = fs::canonicalize(catalogue)?;
         if overlaps(&local, &path) || db.starts_with(&path) || path.to_str().is_none() {
-            return Err(INVALID);
+            return Err(refused());
         }
-        Ok(Self { path, identity })
+        Ok(Self {
+            path,
+            identity,
+            game,
+        })
     }
     pub fn load(db: &Connection) -> Result<Self> {
         let location = db
-            .query_row("SELECT folder,identity FROM deployment", [], |r| {
+            .query_row("SELECT folder,identity,game FROM deployment", [], |r| {
                 Ok(Self {
                     path: PathBuf::from(r.get::<_, String>(0)?),
                     identity: r.get(1)?,
+                    game: r.get(2)?,
                 })
             })
             .optional()?
@@ -54,11 +78,31 @@ impl Location {
         Ok(location)
     }
     pub fn verify(&self) -> Result<()> {
-        match identify(&self.path) {
-            Ok(found) if is_same_folder(&found, &self.identity) => Ok(()),
+        match identify(&self.path, self.game) {
+            Some(found) if is_same_folder(&found, &self.identity) => Ok(()),
             _ => Err(MOVED),
         }
     }
+    /// Skyrim keeps some files open and reads others only once, so it must not run while they
+    /// change.
+    pub fn check_idle(&self) -> Result<()> {
+        if self.game && is_running(&self.path.join(GAME_FILES[0])) {
+            return Err(Failure::new(
+                "GAME_RUNNING",
+                "Skyrim is running. Close it, then try again.",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Windows lets nobody write to a program while it runs. Virus scanners only block it for a moment.
+fn is_running(program: &Path) -> bool {
+    const ERROR_SHARING_VIOLATION: i32 = 32;
+    let open = || fs::File::options().write(true).open(program);
+    cfg!(windows)
+        && journal::retry(open)
+            .is_err_and(|error| error.raw_os_error() == Some(ERROR_SHARING_VIOLATION))
 }
 
 /// A Mac renumbers a drive when it is connected again, and copying files into a folder can move
@@ -83,7 +127,7 @@ fn overlaps(a: &Path, b: &Path) -> bool {
     a.starts_with(&b) || b.starts_with(&a)
 }
 
-fn identify(path: &Path) -> Result<String> {
+fn identify(path: &Path, game: bool) -> Option<String> {
     if !path.is_absolute()
         || path.parent().is_none()
         || !path
@@ -94,17 +138,23 @@ fn identify(path: &Path) -> Result<String> {
             .all(preview::real_directory)
         || fs::canonicalize(path).ok().as_deref() != Some(path)
     {
-        return Err(INVALID);
+        return None;
     }
     #[cfg(windows)]
     if !matches!(path.components().next(),Some(std::path::Component::Prefix(prefix)) if matches!(prefix.kind(),std::path::Prefix::VerbatimDisk(_)|std::path::Prefix::Disk(_)))
     {
-        return Err(INVALID);
+        return None;
     }
-    for dir in path.ancestors().take(2) {
-        for exe in GAME_FILES {
-            if dir.join(exe).try_exists().unwrap_or(true) {
-                return Err(INVALID);
+    if game {
+        if !is_game(path) {
+            return None;
+        }
+    } else {
+        for dir in path.ancestors().take(2) {
+            for exe in GAME_FILES {
+                if dir.join(exe).try_exists().unwrap_or(true) {
+                    return None;
+                }
             }
         }
     }
@@ -114,10 +164,10 @@ fn identify(path: &Path) -> Result<String> {
             .as_deref()
             == Some(path)
         {
-            return Err(INVALID);
+            return None;
         }
     }
-    path_id(path)
+    path_id(path).ok()
 }
 
 #[cfg(unix)]

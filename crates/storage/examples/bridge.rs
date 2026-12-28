@@ -1,6 +1,8 @@
 // Test-only JSON transport. Reopen the database for every UI action.
 use atrium_storage::{
     preview::{Analysis, FileQuery},
+    requests,
+    runs::Places,
     Action, Inspect, LastResult, Metadata, NexusFile, Resolution, Store, Target,
 };
 use serde::Deserialize;
@@ -12,6 +14,9 @@ use zip::{write::SimpleFileOptions, ZipWriter};
 #[serde(untagged)]
 enum Request {
     Action(Action),
+    Ask {
+        request: requests::Request,
+    },
     Launcher {
         launcher: atrium_storage::launcher::LaunchAction,
         target: Option<Target>,
@@ -126,6 +131,19 @@ fn main() {
             DeploymentRequest::Forget => json!(store.forget_target()),
         },
         Request::Action(action) => json!(store.execute(action)),
+        Request::Ask { request } => {
+            let picked = request.pick().map(|_| dir.join("picked"));
+            let places = Places {
+                documents: Some(dir.join("Documents")),
+                local: Some(dir.join("AppData")),
+            };
+            let context = requests::Context {
+                places,
+                picked: picked.as_deref(),
+                secrets: &[],
+            };
+            json!(store.answer(request, &context, |_| true))
+        }
         Request::Preview {
             preview,
             compare,

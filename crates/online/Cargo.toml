@@ -1,0 +1,22 @@
+[package]
+name = "atrium-online"
+version = "0.5.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[dependencies]
+atrium-storage = { path = "../storage" }
+keyring = "4.2.0"
+md-5 = "0.11"
+serde.workspace = true
+serde_json.workspace = true
+tempfile = "3"
+ureq = "3.6.1"
+url = "2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_System_Registry",
+] }

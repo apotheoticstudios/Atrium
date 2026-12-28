@@ -1,0 +1,355 @@
+use super::*;
+use sevenz_rust2::{
+    encoder_options::Lzma2Options, ArchiveEntry, ArchiveWriter, EncoderConfiguration,
+    EncoderMethod, SourceReader,
+};
+use std::{collections::BTreeMap, io::Cursor};
+use tempfile::{tempdir, TempDir};
+
+type Entry<'a> = (&'a str, &'a [u8]);
+
+fn entry(name: &str) -> ArchiveEntry {
+    ArchiveEntry::new_file(name)
+}
+/// Every file in one block, which is what 7-Zip does.
+fn solid(entries: &[Entry], methods: Vec<EncoderConfiguration>) -> Vec<u8> {
+    let mut writer = ArchiveWriter::new(Cursor::new(Vec::new())).unwrap();
+    writer.set_content_methods(methods);
+    let names = entries.iter().map(|(name, _)| entry(name)).collect();
+    let bodies = entries.iter().map(|(_, body)| SourceReader::new(*body));
+    writer
+        .push_archive_entries(names, bodies.collect())
+        .unwrap();
+    writer.finish().unwrap().into_inner()
+}
+fn single(entries: Vec<(ArchiveEntry, Option<&[u8]>)>) -> Vec<u8> {
+    let mut writer = ArchiveWriter::new(Cursor::new(Vec::new())).unwrap();
+    for (entry, body) in entries {
+        writer.push_archive_entry(entry, body).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+struct Lab(TempDir);
+impl Lab {
+    fn new() -> Self {
+        Self(tempdir().unwrap())
+    }
+    fn open(&self, bytes: &[u8]) -> Result<(Vec<Member>, Contents)> {
+        let path = self.0.path().join("archive");
+        fs::write(&path, bytes).unwrap();
+        open(&path, &mut |_| true)
+    }
+    /// Unpacks everything and returns names with contents.
+    fn all(&self, bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
+        let (files, mut contents) = self.open(bytes)?;
+        let out = tempdir().unwrap();
+        let wanted = (0..files.len()).collect();
+        let digests = contents.extract(&wanted, out.path(), &mut |_| true)?;
+        assert_eq!(digests.len(), files.len());
+        let read = |at| fs::read(out.path().join(&digests[&at])).unwrap();
+        let files = files.into_iter().enumerate();
+        Ok(files.map(|(at, file)| (file.path, read(at))).collect())
+    }
+    /// Reads everything without writing it, for tests that do this thousands of times.
+    fn read(&self, bytes: &[u8]) -> Result<Vec<Vec<u8>>> {
+        let (files, mut contents) = self.open(bytes)?;
+        let wanted = (0..files.len()).collect();
+        let found = contents.load(&wanted, &mut |_| true)?;
+        Ok(found
+            .into_iter()
+            .collect::<BTreeMap<_, _>>()
+            .into_values()
+            .collect())
+    }
+    fn code(&self, bytes: &[u8]) -> &'static str {
+        self.all(bytes).unwrap_err().code
+    }
+}
+
+/// How long the list of files is. It is the end of an archive.
+fn size(archive: &[u8]) -> usize {
+    u64::from_le_bytes(archive[20..28].try_into().unwrap()) as usize
+}
+/// Puts another list of files into an archive, with checksums that fit again.
+fn with_list(archive: &[u8], change: impl Fn(&mut Vec<u8>)) -> Vec<u8> {
+    let start = archive.len() - size(archive);
+    let mut list = archive[start..].to_vec();
+    change(&mut list);
+    let mut bytes = archive[..start].to_vec();
+    bytes[20..28].copy_from_slice(&(list.len() as u64).to_le_bytes());
+    bytes[28..32].copy_from_slice(&crc(&list).to_le_bytes());
+    let sum = crc(&bytes[12..32]);
+    bytes[8..12].copy_from_slice(&sum.to_le_bytes());
+    bytes.extend(list);
+    bytes
+}
+fn crc(bytes: &[u8]) -> u32 {
+    !bytes.iter().fold(u32::MAX, |sum, byte| {
+        (0..8).fold(sum ^ *byte as u32, |sum, _| {
+            (sum >> 1) ^ (0xEDB8_8320 & (sum & 1).wrapping_neg())
+        })
+    })
+}
+
+#[test]
+fn a_solid_7z_archive_gives_up_only_the_wanted_files() {
+    let lab = Lab::new();
+    let long = vec![b'x'; 300_000];
+    let entries: [Entry; 4] = [
+        ("Data/a.txt", b"one"),
+        ("Data/Größe.dds", &long),
+        ("Data/b.txt", b"two"),
+        ("Data/last.bin", &long),
+    ];
+    for methods in [
+        vec![Lzma2Options::from_level(5).into()],
+        vec![EncoderMethod::LZMA.into()],
+        vec![
+            EncoderMethod::BCJ_X86_FILTER.into(),
+            EncoderMethod::LZMA2.into(),
+        ],
+        vec![EncoderMethod::COPY.into()],
+    ] {
+        let archive = solid(&entries, methods);
+        let all = lab.all(&archive).unwrap();
+        let expected: Vec<_> = entries
+            .map(|(name, body)| (name.into(), body.into()))
+            .into();
+        assert_eq!(all, expected);
+
+        let (_, mut contents) = lab.open(&archive).unwrap();
+        let out = tempdir().unwrap();
+        let mut most = 0;
+        let mut progress = |p: Progress| {
+            most = most.max(p.done);
+            assert!(p.done <= p.total);
+            true
+        };
+        let found = contents.extract(&BTreeSet::from([2]), out.path(), &mut progress);
+        let digest = &found.unwrap()[&2];
+        assert_eq!(fs::read(out.path().join(digest)).unwrap(), b"two");
+        assert_eq!(fs::read_dir(out.path()).unwrap().count(), 1);
+        assert_eq!(most, 300_006, "nothing behind the wanted file is unpacked");
+        let small = contents.load(&BTreeSet::from([0, 2]), &mut |_| true);
+        assert_eq!(small.unwrap()[&0], b"one");
+
+        // A long way to a file can be stopped.
+        let mut stop = |p: Progress| p.done < 200_000;
+        let stopped = contents.extract(&BTreeSet::from([2]), out.path(), &mut stop);
+        assert_eq!(stopped.unwrap_err().code, "CANCELLED");
+    }
+}
+
+#[test]
+fn empty_files_and_folders_in_a_7z_archive_are_fine() {
+    let archive = single(vec![
+        (ArchiveEntry::new_directory("textures"), None),
+        (entry("textures/empty.txt"), None),
+        (entry("textures/a.dds"), Some(b"a")),
+        (entry("b.dds"), Some(b"b")),
+    ]);
+    let found = Lab::new().all(&archive).unwrap();
+    let found: Vec<_> = found
+        .iter()
+        .map(|(name, body)| (&**name, &**body))
+        .collect();
+    let expected: [Entry; 3] = [
+        ("textures/empty.txt", b""),
+        ("textures/a.dds", b"a"),
+        ("b.dds", b"b"),
+    ];
+    assert_eq!(found, expected);
+}
+
+/// 7-Zip packs programs this way without being asked, and SKSE plugins are programs.
+#[test]
+fn four_streams_for_one_program_are_joined() {
+    // Without a jump in the program, one stream has it all, and the last is only a start.
+    let program = b"MZ a very small plugin";
+    let mut list = vec![1, 4, 6, 0, 4, 9, program.len() as u8, 0, 0, 5, 0];
+    list.extend([7, 0x0B, 1, 0, 1, 0x14, 3, 3, 1, 0x1B, 4, 1, 0, 1, 2, 3]);
+    list.extend([0x0C, program.len() as u8, 0, 8, 0, 0]);
+    let name: Vec<_> = "Oak.dll\0"
+        .encode_utf16()
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    list.extend([5, 1, 0x11, name.len() as u8 + 1, 0]);
+    list.extend(name);
+    list.extend([0, 0]);
+    let mut archive = seven::SIGNATURE.to_vec();
+    archive.resize(32, 0);
+    archive[7] = 4;
+    archive.extend(program);
+    archive.extend([0; 5]);
+    archive[12] = program.len() as u8 + 5;
+    let archive = with_list(&archive, |empty| *empty = list.clone());
+    let found = Lab::new().all(&archive).unwrap();
+    assert_eq!(found, [("Oak.dll".into(), program.to_vec())]);
+}
+
+#[test]
+fn unsafe_names_and_links_in_a_7z_archive_are_refused() {
+    let lab = Lab::new();
+    for name in [
+        "../a",
+        "/a",
+        "C:\\a",
+        "a/../b",
+        "a//b",
+        "NUL",
+        "a\u{202E}b",
+        "",
+    ] {
+        let archive = single(vec![(entry(name), Some(b"x"))]);
+        assert_eq!(lab.code(&archive), "UNSAFE_ENTRY", "{name}");
+    }
+    for names in [["a", "A"], ["a/b", "a"], ["a", "a/b"]] {
+        let archive = single(names.map(|name| (entry(name), Some(b"x" as &[u8]))).into());
+        assert_eq!(lab.code(&archive), "UNSAFE_ENTRY", "{names:?}");
+    }
+    let marked = |attributes: u32| {
+        let mut link = entry("link");
+        link.has_windows_attributes = true;
+        link.windows_attributes = attributes;
+        single(vec![(link, Some(b"target"))])
+    };
+    assert_eq!(
+        lab.code(&marked(0x420)),
+        "UNSAFE_ENTRY",
+        "a link on Windows"
+    );
+    assert_eq!(
+        lab.code(&marked(0xA1FF_8000)),
+        "UNSAFE_ENTRY",
+        "a link on Unix"
+    );
+    assert_eq!(lab.code(&marked(0x21FF_8000)), "UNSAFE_ENTRY", "a device");
+    assert!(lab.all(&marked(0x81A4_8020)).is_ok());
+    let mut gone = entry("gone");
+    gone.is_anti_item = true;
+    let archive = single(vec![(gone, None), (entry("a"), Some(b"a"))]);
+    assert_eq!(lab.code(&archive), "UNSAFE_ENTRY");
+}
+
+#[test]
+fn a_7z_archive_cannot_expand_or_allocate_without_bounds() {
+    let lab = Lab::new();
+    let small = solid(&[("a", b"a")], vec![EncoderMethod::LZMA2.into()]);
+    // The size of the block, one byte so far, becomes 20 MB.
+    let bomb = |list: &mut Vec<u8>| {
+        let at = list.windows(2).position(|w| w == [0x0C, 1]).unwrap();
+        list.splice(at + 1..at + 2, [0xE1, 0, 0, 0x40]);
+    };
+    assert_eq!(lab.code(&with_list(&small, bomb)), "ZIP_LIMIT");
+    let many = (0..MAX_ENTRIES + 1).map(|i| (entry(&i.to_string()), None));
+    assert_eq!(lab.code(&single(many.collect())), "ZIP_LIMIT");
+    assert_eq!(lab.code(&single(Vec::new())), "BAD_ZIP");
+
+    // The property of LZMA2 is the size of its dictionary, and 40 means 4 GB.
+    let dictionary = |list: &mut Vec<u8>| {
+        let at = list.windows(3).position(|w| w == [0x21, 0x21, 1]).unwrap();
+        list[at + 3] = 40;
+    };
+    let small = with_list(&small, dictionary);
+    assert!(lab.all(&small).is_ok(), "one byte needs no 4 GB");
+    // The same for a file that claims to have 2.5 GB, in an archive that is large enough for it.
+    let mut large = with_list(&small, |list| {
+        let at = list.windows(2).position(|w| w == [0x0C, 1]).unwrap();
+        list.splice(at + 1..at + 2, [0xF0, 0, 0xF9, 0x02, 0x95]);
+    });
+    let list = large.split_off(large.len() - size(&large));
+    let offset = large.len() as u64 - 32 + (3 << 20);
+    large[12..20].copy_from_slice(&offset.to_le_bytes());
+    let sum = crc(&large[12..32]);
+    large[8..12].copy_from_slice(&sum.to_le_bytes());
+    large.resize(large.len() + (3 << 20), 0);
+    large.extend(list);
+    assert!(lab.open(&large).is_ok());
+    assert_eq!(lab.code(&large), "UNSUPPORTED_7Z");
+    // Any other method, here the one for passwords.
+    let locked = |list: &mut Vec<u8>| {
+        let at = list.windows(3).position(|w| w == [0x21, 0x21, 1]).unwrap();
+        list.splice(at..at + 4, [0x24, 0x06, 0xF1, 0x07, 0x01, 1, 0]);
+    };
+    assert_eq!(lab.code(&with_list(&small, locked)), "UNSUPPORTED_7Z");
+}
+
+#[test]
+fn no_change_to_an_archive_makes_it_panic() {
+    let bodies: [Entry; 3] = [("a", b"one"), ("b", b"two two two"), ("c", b"")];
+    let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, body) in bodies {
+        let options = zip::write::SimpleFileOptions::default();
+        zip.start_file(name, options).unwrap();
+        zip.write_all(body).unwrap();
+    }
+    let zip = zip.finish().unwrap().into_inner();
+    let seven = solid(
+        &bodies[..2],
+        vec![
+            EncoderMethod::BCJ_X86_FILTER.into(),
+            EncoderMethod::LZMA2.into(),
+        ],
+    );
+    let blocks = single(bodies.map(|(name, body)| (entry(name), Some(body))).into());
+    // A longer list of files gets packed like a file.
+    let names: Vec<_> = (0..12).map(|i| format!("textures/tree {i}.dds")).collect();
+    let names: Vec<Entry> = names.iter().map(|name| (&**name, b"x" as &[u8])).collect();
+    let packed = solid(&names, vec![EncoderMethod::LZMA2.into()]);
+    let first = |sample: &[u8]| sample[sample.len() - size(sample)];
+    assert_eq!(
+        [&seven, &blocks, &packed].map(|s| first(s)),
+        [0x01, 0x01, 0x17]
+    );
+    std::thread::scope(|scope| {
+        for sample in [&zip, &seven, &packed] {
+            scope.spawn(move || {
+                let lab = Lab::new();
+                let good = lab.read(sample).unwrap();
+                for end in 0..sample.len() {
+                    assert!(lab.read(&sample[..end]).is_err());
+                    let mut changed = sample.clone();
+                    for byte in [0, 0xFF, sample[end] ^ 1, sample[end] ^ 0x80] {
+                        changed[end] = byte;
+                        // Whatever still opens has the right contents.
+                        assert!(lab.read(&changed).map_or(true, |found| found == good));
+                    }
+                }
+            });
+        }
+        // The checksum over the list hides all that. An attacker would just correct it.
+        for sample in [&seven, &blocks, &packed] {
+            scope.spawn(move || {
+                let lab = Lab::new();
+                assert!(lab.read(&with_list(sample, |_| ())).is_ok());
+                for at in 0..size(sample) {
+                    let _ = lab.read(&with_list(sample, |list| list.truncate(at)));
+                    for byte in [0, 1, 0x7F, 0x80, 0xFF, 0x40] {
+                        let _ = lab.read(&with_list(sample, |list| list[at] ^= byte));
+                        let _ = lab.read(&with_list(sample, |list| list[at] = byte));
+                        let _ = lab.read(&with_list(sample, |list| list.insert(at, byte)));
+                    }
+                }
+            });
+        }
+    });
+}
+
+#[test]
+fn the_contents_decide_what_an_archive_is() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("Oak.zip");
+    let copy = |bytes: &[u8]| {
+        fs::write(&path, bytes).unwrap();
+        copy_archive(&path, None, &mut |_| true)
+    };
+    let seven = solid(&[("a", b"a")], vec![EncoderMethod::LZMA2.into()]);
+    assert_eq!(copy(&seven).unwrap().extension, "7z");
+    let rar = b"Rar!\x1A\x07\x01\0 and what follows it";
+    assert_eq!(copy(rar).unwrap().extension, "rar");
+    let failure = copy(&[b'x'; 100]).err().unwrap();
+    assert_eq!(failure.code, "NOT_ZIP");
+    let folder = copy_archive(dir.path(), None, &mut |_| true).err().unwrap();
+    assert_eq!(folder.code, "NOT_ZIP");
+}

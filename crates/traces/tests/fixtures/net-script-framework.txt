@@ -1,0 +1,56 @@
+Unhandled native exception occurred at 0x7FF6AD6DDDDA (SkyrimSE.exe+D6DDDA) on thread 1234!
+
+FrameworkName: NetScriptFramework
+FrameworkVersion: 15
+FrameworkArchitecture: x64
+GameLibrary: SkyrimSE
+GameLibraryVersion: 18
+ApplicationName: SkyrimSE.exe
+ApplicationVersion: 1.5.97.0
+VersionInfo: Successful
+Time: 07 Dec 2026 15:04:05.013
+
+Possible relevant objects (4)
+{
+  [   4]    TESNPC(Name: `Pony`, FormId: 00068D5B, File: `Some Mod.esp <- Skyrim.esm`)
+  [  12]    BSFadeNode(Name: `horse`, Owner: `TESObjectREFR(FormId: FE012ABC, File: `Some.esl`)`)
+  [  40]    TESObjectREFR(FormId: D8841320, File: `Far.esp`, BaseForm: TESObjectCONT(Name: `Chest`, FormId: 01000001, File: `Update.esm`))
+  [ 404]    BSFadeNode(Name: null)
+}
+
+Probable callstack
+{
+  [0]   0x7FF6AD6DDDDA     (SkyrimSE.exe+D6DDDA)     unk_D6DD70+6A
+  [1]   0x7FFB11112222     (SomeMod.dll+12345)       <SomeMod.dll>+12345
+  [2]   0x000001112222
+}
+
+Registers
+{
+  AX:   0x0
+}
+
+Stack
+{
+  [0]   0x0                (null)
+}
+
+Modules
+{
+  SkyrimSE.exe:   0x7FF6AC970000
+  SomeMod.dll:    0x7FFB110FFEDD
+}
+
+Plugins (2)
+{
+  Framework.Fixes
+  Framework.Keys
+}
+
+Game plugins (4)
+{
+  [00]     Skyrim.esm
+  [01]     Update.esm
+  [D8]     Far.esp
+  [FE 012] Some.esl
+}

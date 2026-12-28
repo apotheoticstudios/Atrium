@@ -1,7 +1,7 @@
 //! Filesystem primitives for the journal. Every change to a disk goes through one
 //! of these, so links are refused in one place and tests can interrupt each step.
 //! Paths are absolute. On Windows they are also verbatim, which allows long names.
-use crate::{unpack::hex, Failure, Result};
+use crate::{logs, unpack::hex, Failure, Result};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, Metadata},
@@ -462,7 +462,7 @@ fn same_file(_: &Metadata, _: &Metadata) -> bool {
 
 /// Explains a failure that the user has to clear before trying again.
 pub(super) fn fault(error: io::Error) -> Failure {
-    eprintln!("Atrium deployment: {error}");
+    logs::error(format!("Deployment: {error}"));
     if is_busy(&error) || error.kind() == ErrorKind::PermissionDenied {
         Failure::new(
             "TARGET_LOCKED",

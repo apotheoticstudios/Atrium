@@ -1,0 +1,471 @@
+//! What the page can ask of the library besides the commands that have a function of their own.
+//! The desktop and the test bridge both answer from here.
+//!
+//! No request has a path in it that leads out of the library. A folder or file that the user
+//! picked in a dialog of the system comes in the `Context`.
+use crate::{
+    backups,
+    collections::Place,
+    events::EventQuery,
+    handover::IniChange,
+    history::Moment,
+    logs,
+    organize::{ModEdit, Section},
+    path_key::plain_path,
+    report::{self, Part},
+    runs::{Capture, Places, Seen, Verdict},
+    search::Answer,
+    Failure, Inspect, Progress, Result, Store, Target,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::path::Path;
+
+#[derive(Debug, Deserialize)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
+pub enum Request {
+    // What happened.
+    Events {
+        query: EventQuery,
+    },
+    Event {
+        id: i64,
+    },
+    /// The files that an event changed.
+    EventFiles {
+        id: i64,
+        #[serde(default)]
+        search: String,
+        #[serde(default)]
+        offset: usize,
+        limit: usize,
+    },
+    /// Everything that ever happened to a file.
+    FileHistory {
+        path: String,
+    },
+    SetNote {
+        id: i64,
+        text: String,
+    },
+    /// Whether Atrium's own log has every step in it. That lasts until Atrium quits.
+    DetailedLog {
+        on: bool,
+    },
+    CompareProfiles {
+        from: Moment,
+        to: Moment,
+    },
+    RestoreProfile {
+        target: Target,
+        moment: Moment,
+    },
+
+    // Runs of Skyrim and of tools.
+    OpenRuns,
+    RunReport {
+        id: i64,
+    },
+    RunText {
+        id: i64,
+        file: String,
+    },
+    TextChange {
+        id: i64,
+        path: String,
+    },
+    SetVerdict {
+        id: i64,
+        verdict: Option<Verdict>,
+    },
+    /// Turns files that a tool wrote into a mod.
+    Capture {
+        capture: Capture,
+        target: Option<Target>,
+    },
+
+    // Finding out what is wrong.
+    Problems {
+        target: Target,
+    },
+    Silence {
+        target: Target,
+        key: String,
+        silent: bool,
+    },
+    ExplainMod {
+        target: Target,
+        variant_id: String,
+    },
+    Verify,
+    CheckGameFiles,
+    BeginSearch {
+        target: Target,
+        suspects: Option<Vec<String>>,
+    },
+    Searches,
+    AnswerSearch {
+        trial: String,
+        answer: Answer,
+    },
+    EndSearch {
+        trial: String,
+    },
+    /// Without a run, the report is about the last start of Skyrim.
+    Report {
+        target: Target,
+        run: Option<i64>,
+    },
+    /// Takes the parts that the user saw and did not remove.
+    SaveReport {
+        parts: Vec<Part>,
+    },
+
+    // Keeping order.
+    ModDetails,
+    Contents,
+    EditMods {
+        edit: ModEdit,
+    },
+    Sections {
+        profile_id: String,
+    },
+    SetSections {
+        target: Target,
+        sections: Vec<Section>,
+    },
+
+    // Settings and saves of a profile.
+    IniSettings {
+        target: Target,
+    },
+    SetIni {
+        target: Target,
+        changes: Vec<IniChange>,
+    },
+    OwnSaves {
+        profile_id: String,
+    },
+    SetOwnSaves {
+        target: Target,
+        own: bool,
+    },
+    NeededBySave {
+        target: Target,
+        file: String,
+    },
+    RemoveSaves {
+        target: Target,
+        files: Vec<String>,
+    },
+    CopySaves {
+        from: Target,
+        files: Vec<String>,
+        to: Target,
+    },
+
+    // The library itself.
+    LibraryFolder,
+    /// Atrium has to start again afterwards.
+    MoveLibrary,
+    Backups,
+    MakeBackup,
+    /// The next start of Atrium puts it in place.
+    RestoreBackup {
+        name: String,
+    },
+    LookAtManager,
+    /// Uses the folder that `LookAtManager` looked at.
+    BringOver {
+        profiles: Vec<String>,
+    },
+
+    Collections,
+    Collection {
+        id: String,
+    },
+    /// Installs a mod of a collection whose archive is there already.
+    InstallCollected {
+        id: String,
+        position: usize,
+    },
+    SetCollected {
+        id: String,
+        position: usize,
+        version: Option<String>,
+    },
+    UseCollection {
+        id: String,
+        place: Place,
+    },
+    CompareCollections {
+        old: String,
+        new: String,
+    },
+    RemoveCollection {
+        id: String,
+    },
+
+    IgnoreUpdate {
+        variant_id: String,
+        ignore: bool,
+    },
+}
+
+/// What the dialog before a request asks for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Pick {
+    Folder(&'static str),
+    NewZip(&'static str),
+}
+impl Request {
+    pub fn pick(&self) -> Option<Pick> {
+        match self {
+            Self::MoveLibrary => Some(Pick::Folder("Move the library into this folder")),
+            Self::LookAtManager => Some(Pick::Folder(
+                "Select the folder of a Mod Organizer 2 instance, or the staging folder of Vortex",
+            )),
+            Self::SaveReport { .. } => Some(Pick::NewZip("Atrium report.zip")),
+            _ => None,
+        }
+    }
+    /// It reports its progress, and only one of these goes on at a time.
+    pub fn is_long(&self) -> bool {
+        matches!(
+            self,
+            Self::Verify
+                | Self::Capture { .. }
+                | Self::MoveLibrary
+                | Self::BringOver { .. }
+                | Self::InstallCollected { .. }
+        )
+    }
+}
+
+#[derive(Default)]
+pub struct Context<'a> {
+    pub places: Places,
+    pub picked: Option<&'a Path>,
+    /// Texts that must never be in a report.
+    pub secrets: &'a [&'a str],
+}
+
+#[derive(Serialize)]
+struct OpenRun {
+    id: i64,
+    game: bool,
+    subject: String,
+    hung: bool,
+    processes: Vec<Seen>,
+}
+
+impl Store {
+    pub fn answer(
+        &mut self,
+        request: Request,
+        context: &Context,
+        progress: impl FnMut(Progress) -> bool,
+    ) -> Result<Value> {
+        let places = &context.places;
+        let picked = || {
+            let none = Failure::new("NO_PICK", "Choose a folder or file first.");
+            context.picked.ok_or(none)
+        };
+        Ok(match request {
+            Request::Events { query } => json!(self.2.list(&query)?),
+            Request::Event { id } => json!(self.2.get(id)?),
+            Request::EventFiles {
+                id,
+                search,
+                offset,
+                limit,
+            } => json!(self.2.files(id, &search, offset, limit)?),
+            Request::FileHistory { path } => json!(self.2.file_history(&path)?),
+            Request::SetNote { id, text } => json!(self.2.set_note(id, &text)?),
+            Request::DetailedLog { on } => {
+                logs::set_detailed(on);
+                Value::Null
+            }
+            Request::CompareProfiles { from, to } => json!(self.compare_profiles(&from, &to)?),
+            Request::RestoreProfile { target, moment } => {
+                json!(self.restore_profile(target, &moment)?)
+            }
+
+            Request::OpenRuns => {
+                let runs = self.open_runs()?.into_iter().map(|run| OpenRun {
+                    id: run.id,
+                    game: run.game,
+                    subject: run.subject,
+                    hung: run.hung,
+                    processes: run.processes,
+                });
+                json!(runs.collect::<Vec<_>>())
+            }
+            Request::RunReport { id } => json!(self.run_report(id)?),
+            Request::RunText { id, file } => json!(self.run_text(id, &file)?),
+            Request::TextChange { id, path } => json!(self.text_change(id, &path)?),
+            Request::SetVerdict { id, verdict } => json!(self.set_verdict(id, verdict)?),
+            Request::Capture { capture, target } => {
+                json!(self.capture(&capture, target.as_ref(), places, progress)?)
+            }
+
+            Request::Problems { target } => json!(self.problems(&target, places)?),
+            Request::Silence {
+                target,
+                key,
+                silent,
+            } => json!(self.silence(&target, &key, silent)?),
+            Request::ExplainMod { target, variant_id } => {
+                json!(self.explain_mod(&target, &variant_id)?)
+            }
+            Request::Verify => json!(self.verify(progress)?),
+            Request::CheckGameFiles => json!(self.check_game_files()?),
+            Request::BeginSearch { target, suspects } => {
+                json!(self.begin_search(&target, suspects)?)
+            }
+            Request::Searches => json!(self.searches()?),
+            Request::AnswerSearch { trial, answer } => json!(self.answer_search(&trial, answer)?),
+            Request::EndSearch { trial } => json!(self.end_search(&trial)?),
+            Request::Report { target, run } => {
+                json!(self.report(&target, places, run, context.secrets)?)
+            }
+            Request::SaveReport { parts } => json!(report::save(&parts, picked()?)?),
+
+            Request::ModDetails => json!(self.mod_details()?),
+            Request::Contents => json!(self.contents()?),
+            Request::EditMods { edit } => json!(self.edit_mods(&edit)?),
+            Request::Sections { profile_id } => json!(self.sections(&profile_id)?),
+            Request::SetSections { target, sections } => {
+                json!(self.set_sections(&target, &sections)?)
+            }
+
+            Request::IniSettings { target } => json!(self.ini_settings(&target)?),
+            Request::SetIni { target, changes } => json!(self.set_ini(&target, &changes)?),
+            Request::OwnSaves { profile_id } => json!(self.has_own_saves(&profile_id)?),
+            Request::SetOwnSaves { target, own } => json!(self.set_own_saves(&target, own)?),
+            Request::NeededBySave { target, file } => {
+                let request = Inspect {
+                    target: target.clone(),
+                    draft: None,
+                };
+                let analysis = self.inspect(request, None)?.analysis.unwrap_or_default();
+                json!(self.needed_by_save(&target, &analysis, &file)?)
+            }
+            Request::RemoveSaves { target, files } => json!(self.remove_saves(&target, &files)?),
+            Request::CopySaves { from, files, to } => json!(self.copy_saves(&from, &files, &to)?),
+
+            Request::LibraryFolder => json!(plain_path(&self.library_folder().to_string_lossy())),
+            Request::MoveLibrary => json!(self.move_library(picked()?, progress)?),
+            Request::Backups => json!(backups::list(&self.catalogue())),
+            Request::MakeBackup => json!(backups::make(&self.0, &self.catalogue(), None)?),
+            Request::RestoreBackup { name } => {
+                json!(backups::restore_next_time(&self.catalogue(), &name)?)
+            }
+            Request::LookAtManager => json!(self.look_at_manager(picked()?)?),
+            Request::BringOver { profiles } => {
+                json!(self.bring_over(picked()?, &profiles, progress)?)
+            }
+
+            Request::Collections => json!(self.collections()?),
+            Request::Collection { id } => json!(self.collection(&id)?),
+            Request::InstallCollected { id, position } => {
+                json!(self.install_collected(&id, position, None, progress)?)
+            }
+            Request::SetCollected {
+                id,
+                position,
+                version,
+            } => json!(self.set_collected(&id, position, version.as_deref())?),
+            Request::UseCollection { id, place } => json!(self.use_collection(&id, place)?),
+            Request::CompareCollections { old, new } => {
+                json!(self.compare_collections(&old, &new)?)
+            }
+            Request::RemoveCollection { id } => json!(self.remove_collection(&id)?),
+
+            Request::IgnoreUpdate { variant_id, ignore } => {
+                json!(self.ignore_update(&variant_id, ignore)?)
+            }
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::plugins::tests::World;
+
+    fn ask(store: &mut Store, request: Value) -> Result<Value> {
+        let request = serde_json::from_value(request).unwrap();
+        store.answer(request, &Context::default(), |_| true)
+    }
+
+    #[test]
+    fn the_page_asks_in_json() {
+        let mut world = World::new();
+        let oak = world.add("Oak", &[("textures/a.dds", b"1")]);
+        world.choose_game(&[("Data/Skyrim.esm", b"made up")]);
+        let target = json!({ "id": world.target().id, "revision": world.target().revision });
+        let store = &mut world.store;
+        let events = ask(store, json!({ "type": "events", "query": { "limit": 5 } })).unwrap();
+        let imported = events.as_array().unwrap().iter();
+        let imported = imported.clone().find(|event| event["kind"] == "import");
+        let id = &imported.unwrap()["id"];
+        let request = json!({ "type": "setNote", "id": id, "text": "Mine" });
+        assert_eq!(ask(store, request).unwrap()["note"], "Mine");
+        let request = json!({ "type": "eventFiles", "id": id, "limit": 5 });
+        assert!(ask(store, request).unwrap()["files"].is_array());
+        // Every one of these answers for a library that has little in it.
+        for request in [
+            json!({ "type": "openRuns" }),
+            json!({ "type": "problems", "target": target }),
+            json!({ "type": "explainMod", "target": target, "variantId": oak }),
+            json!({ "type": "verify" }),
+            json!({ "type": "searches" }),
+            json!({ "type": "report", "target": target, "run": null }),
+            json!({ "type": "modDetails" }),
+            json!({ "type": "contents" }),
+            json!({ "type": "sections", "profileId": target["id"] }),
+            json!({ "type": "iniSettings", "target": target }),
+            json!({ "type": "ownSaves", "profileId": target["id"] }),
+            json!({ "type": "libraryFolder" }),
+            json!({ "type": "makeBackup" }),
+            json!({ "type": "collections" }),
+        ] {
+            ask(store, request.clone()).unwrap_or_else(|failure| panic!("{request}: {failure:?}"));
+        }
+        let missing = ask(store, json!({ "type": "moveLibrary" })).unwrap_err();
+        assert_eq!(missing.code, "NO_PICK");
+        let unknown = json!({ "type": "bringOver", "profiles": [], "folder": "C:\\" });
+        assert!(serde_json::from_value::<Request>(unknown).is_err());
+    }
+
+    #[test]
+    fn a_backup_comes_back_with_the_next_start() {
+        let mut world = World::new();
+        world.add("Oak", &[("a.dds", b"1")]);
+        ask(&mut world.store, json!({ "type": "makeBackup" })).unwrap();
+        world.add("Ash", &[("b.dds", b"1")]);
+        let backups = ask(&mut world.store, json!({ "type": "backups" })).unwrap();
+        let name = &backups[0]["name"];
+        let wrong = json!({ "type": "restoreBackup", "name": "../x" });
+        assert_eq!(ask(&mut world.store, wrong).unwrap_err().code, "NO_BACKUP");
+        let request = json!({ "type": "restoreBackup", "name": name });
+        ask(&mut world.store, request).unwrap();
+        let catalogue = world.store.catalogue();
+        drop(world.store);
+        for _ in 0..2 {
+            let mut store = Store::open(&catalogue).unwrap();
+            let view = store.execute(crate::Action::Load).unwrap();
+            let names: Vec<_> = view.variants.iter().map(|v| v.name.as_str()).collect();
+            assert_eq!(names, ["Oak"]);
+            store
+                .execute(crate::Action::Compact { value: true })
+                .unwrap();
+        }
+    }
+}
