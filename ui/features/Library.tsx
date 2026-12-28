@@ -228,20 +228,22 @@ export function Library({
     <div className={'at-lib' + (open && own.length ? ' open' : '')}>
       <div className="cols">
         <nav className="at-librail" aria-label="Library">
-          <button className="at-tool t-small primary import" onClick={offer}>
-            Import
-          </button>
-          <label className="find">
-            <Icon name="search" />
-            <input
-              className="t-small"
-              type="search"
-              placeholder="Search"
-              aria-label="Search the library"
-              spellCheck={false}
-              onChange={(e) => list.setQuery(e.currentTarget.value)}
-            />
-          </label>
+          <div className="head">
+            <label className="find">
+              <Icon name="search" />
+              <input
+                className="t-small"
+                type="search"
+                placeholder="Search"
+                aria-label="Search the library"
+                spellCheck={false}
+                onChange={(e) => list.setQuery(e.currentTarget.value)}
+              />
+            </label>
+            <button className="at-tool t-small primary import" onClick={offer}>
+              Import
+            </button>
+          </div>
           <div className="scroll">
             <div className="views">
               <button className="ln" disabled {...hint('Atrium cannot watch a folder yet')}>
@@ -254,12 +256,9 @@ export function Library({
               })}
             </div>
             {mods.length > 0 && (
-              <>
-                <h3 className="t-small">Category</h3>
-                <div className="cats">
-                  {categories.map(([name, n]) => line(`c:${name}`, name, n))}
-                </div>
-              </>
+              <div className="cats" role="group" aria-label="Category">
+                {categories.map(([name, n]) => line(`c:${name}`, name, n))}
+              </div>
             )}
           </div>
           {mods.length > 0 && (
@@ -273,12 +272,13 @@ export function Library({
               </div>
               <span className="total t-small">{bytes(total)}</span>
               {free.length > 0 && (
-                <>
-                  <span className="free t-small muted">{bytes(wasted)} not used</span>
-                  <button className="at-btn t-strong tidy" onClick={() => setTidying(true)}>
-                    Clean up
-                  </button>
-                </>
+                <button
+                  className="at-btn t-strong"
+                  {...hint(`No profile uses ${bytes(wasted)} of it`)}
+                  onClick={() => setTidying(true)}
+                >
+                  Clean up
+                </button>
               )}
             </div>
           )}
@@ -343,11 +343,10 @@ export function Library({
               </span>
               <span
                 role="gridcell"
-                className="more t-small muted"
+                className="t-small muted"
                 data-hint={mod.versions.map((v) => v.version).join('\n')}
               >
-                <span>{mod.versions[0].version}</span>
-                {mod.versions.length > 1 && <i>+{mod.versions.length - 1}</i>}
+                {mod.versions[0].version}
               </span>
               <span role="gridcell" className="t-small muted">
                 {bytes(space(mod.versions))}
@@ -356,7 +355,7 @@ export function Library({
           ))}
           {!list.shown.length && (
             <p className="at-none t-small">
-              {mods.length ? 'No mods match.' : 'Import a ZIP file, or drop it here.'}
+              {mods.length ? 'No mods match.' : 'Drop mod files here.'}
             </p>
           )}
         </div>
@@ -375,11 +374,11 @@ export function Library({
               <Picture src={picture} />
               <div className="in">
                 <h2 className="t-title">{only?.name ?? count(own.length, 'mod')}</h2>
-                <p className="t-small muted">
-                  {only
-                    ? [only.author, only.category].filter(Boolean).join(', ')
-                    : bytes(space(own.flatMap((mod) => mod.versions)))}
-                </p>
+                {only && (
+                  <p className="t-small muted">
+                    {[only.author, only.category].filter(Boolean).join(', ')}
+                  </p>
+                )}
                 <h3 className="t-small">Profiles</h3>
                 {profiles.map(({ id, name }) => {
                   const having = own.filter((mod) => mod.used.has(id)).length
@@ -413,10 +412,8 @@ export function Library({
                           {version.version}
                         </button>
                       ) : (
-                        <span className="t-small muted" data-hint={version?.version}>
-                          {only
-                            ? version?.version
-                            : having > 0 && !full && `${having} of ${own.length}`}
+                        <span className="t-small muted">
+                          {having > 0 && !full && `${having} of ${own.length}`}
                         </span>
                       )}
                       <button
@@ -519,22 +516,24 @@ function Here({
   const version = mod.used.get(profile.id)
   if (!version) return null
   const names = (plugins ?? []).filter((p) => p.variantId === version.id).map((p) => p.name)
-  const pairs = conflicts.pairs.filter((pair) => pair.mods.includes(version))
   const { winner } = judge(profile.policy)
-  const left = pairs.filter((pair) => winner(pair) < 0).length
-  if (!names.length && !pairs.length) return null
+  const left = conflicts.pairs.filter(
+    (pair) => pair.mods.includes(version) && winner(pair) < 0,
+  ).length
+  if (!names.length && !left) return null
   return (
     <>
-      <h3 className="t-small">In {profile.name}</h3>
+      <h3 className="t-small" data-hint={'In ' + profile.name}>
+        {names.length ? 'Plugins' : 'Conflicts'}
+      </h3>
       {names.map((name) => (
         <p key={name} className="t-body">
           {name}
         </p>
       ))}
-      {pairs.length > 0 && (
-        <p className={'t-body' + (left ? ' warn' : '')}>
-          {count(pairs.length, 'conflict')}
-          {left > 0 && `, ${left} unresolved`}
+      {left > 0 && (
+        <p className="t-body warn">
+          {names.length ? count(left, 'unresolved conflict') : `${left} unresolved`}
         </p>
       )}
     </>

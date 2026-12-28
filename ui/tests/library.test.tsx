@@ -37,7 +37,7 @@ test('the first start leads to an empty library, and a ZIP into the open profile
   await mount()
   expect(text('main')).toBe('')
   await press('Start')
-  expect(text('.at-none')).toBe('Import a ZIP file, or drop it here.')
+  expect(text('.at-none')).toBe('Drop mod files here.')
   await press('Import')
   expect(field('Name').value).toBe('Pines')
   expect(field('Version').value).toBe('1.0')
@@ -65,6 +65,8 @@ test('several ZIPs come one after another, and a new version replaces the old on
   const newest = variants.find((v) => v.version === '2.0')!
   expect((await profile()).rows).toEqual([{ variantId: newest.id, enabled: true }])
 
+  expect(document.querySelectorAll('.at-libinfo .v')).toHaveLength(2)
+
   // Only the version that no profile has can go.
   expect(button('Delete version 2.0')!.disabled).toBe(true)
   await press('Delete version 1.0')
@@ -73,6 +75,8 @@ test('several ZIPs come one after another, and a new version replaces the old on
   await press('Delete version 1.0')
   await press('Delete')
   expect(await versions()).toEqual(['Pines 2.0'])
+  // A single version is in the list already, so the panel has no list of versions.
+  expect(document.querySelector('.at-libinfo .v')).toBeNull()
 })
 
 test('importing a ZIP again repairs files that the library lost', async () => {

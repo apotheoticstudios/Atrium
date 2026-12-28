@@ -89,6 +89,8 @@ export function Versions({
   useEffect(() => setOlder(false), [mod.id])
   const { versions, used } = mod
   const several = versions.length > 1
+  // The Library says these things next to the list already.
+  const library = !!remove
   const id = idOf(versions)
   const { details, error, again } = about
   const files = details && lineUp(versions, details.files)
@@ -96,23 +98,21 @@ export function Versions({
   const chosen = used.get(profile.id)
   return (
     <>
-      <h3 className="t-small">{several ? 'Versions' : 'Version'}</h3>
-      {versions.map((v) => {
+      {(several || !library) && <h3 className="t-small">{several ? 'Versions' : 'Version'}</h3>}
+      {(several || !library ? versions : []).map((v) => {
         const names = profiles.filter((p) => used.get(p.id) === v).map((p) => p.name)
         // The open profile has its own mark.
         const others = names.filter((name) => name !== profile.name)
-        const size = v.archive ? v.archive.bytes + v.archive.expandedBytes : 0
         return (
           <div key={v.id} className={'v' + (remove && several ? ' del' : '')}>
             <div className="w">
               <span className="t-strong">{v.version}</span>
-              {several && others.length > 0 && (
+              {several && !library && others.length > 0 && (
                 <span className="t-small muted" data-hint={others.join('\n')}>
                   {list(others, 6)}
                 </span>
               )}
             </div>
-            <span className="t-small muted">{bytes(size)}</span>
             {several &&
               (v === chosen ? (
                 <span className="have t-small muted">
@@ -182,9 +182,9 @@ export function Versions({
                 <div key={file.fileId} className="v">
                   <div className="w">
                     <span className="t-strong">{version}</span>
-                    {(files.unsure || off) && (
-                      <span className="t-small muted" data-hint={off ?? name}>
-                        {off ?? name}
+                    {files.unsure && (
+                      <span className="t-small muted" data-hint={name}>
+                        {name}
                       </span>
                     )}
                   </div>
