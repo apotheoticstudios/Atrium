@@ -1,5 +1,13 @@
 name: Atrium desktop
-on: [push, pull_request]
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+    inputs:
+      game-folder:
+        description: Also build a version that changes Skyrim's own folder. Only for tests with a spare copy of Skyrim.
+        type: boolean
+        default: false
 permissions:
   contents: read
 jobs:
@@ -24,3 +32,20 @@ jobs:
       - run: cargo clippy --workspace --all-targets --locked
       - run: npm test
       - run: npm run tauri -- build --debug --no-bundle --ci
+      - uses: actions/upload-artifact@v7
+        if: matrix.os == 'windows-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        with:
+          name: atrium-windows
+          path: target/debug/atrium.exe
+          if-no-files-found: error
+          retention-days: 5
+      # Never part of a push. It replaces the exe of the build above.
+      - run: npm run tauri -- build --debug --no-bundle --ci --features game-folder
+        if: matrix.os == 'windows-latest' && github.event_name == 'workflow_dispatch' && inputs.game-folder
+      - uses: actions/upload-artifact@v7
+        if: matrix.os == 'windows-latest' && github.event_name == 'workflow_dispatch' && inputs.game-folder
+        with:
+          name: atrium-only-for-tests-with-a-spare-copy-of-skyrim
+          path: target/debug/atrium.exe
+          if-no-files-found: error
+          retention-days: 5

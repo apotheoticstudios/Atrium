@@ -404,6 +404,8 @@ Deploying into Skyrim's own folder is built and switched off. Without the featur
 npm run tauri -- build --debug --no-bundle --features game-folder
 ```
 
+On GitHub, **Actions** > **Atrium desktop** > **Run workflow** builds it for Windows if you tick the box there. Its download is `atrium-only-for-tests-with-a-spare-copy-of-skyrim`. A push never builds it. No page chooses Skyrim as the target yet, so call `chooseGame` in the console of the window: `__TAURI__.core.invoke('deployment', { request: { type: 'chooseGame' } })`.
+
 A deployment then also places plugins, INI files and, if the profile has its own, saves. What was there before comes back after a purge. Settings are compared one by one and load orders by plugin, so changes that the game made go into the profile.
 
 ### Packages

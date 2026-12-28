@@ -130,6 +130,8 @@ npm test
 npm run tauri -- build --debug --no-bundle --ci
 ```
 
+GitHub keeps the Windows build of every push to `main` for five days. Open the run under **Actions** and download `atrium-windows`.
+
 On macOS replace `--no-bundle` with `--bundles app` to create a local app. The Rust example named bridge is a test transport. UI tests run actions against separate temporary SQLite databases with a fresh process for each command. The application only uses Tauri IPC.
 
 ## Licence
