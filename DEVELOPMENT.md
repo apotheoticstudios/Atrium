@@ -354,9 +354,10 @@ Everything below is built and tested on a Mac. **Most of it has no page yet.** T
 | Settings and saves | `iniSettings`, `setIni`, `ownSaves`, `setOwnSaves`, `neededBySave`, `removeSaves`, `copySaves` |
 | The library        | `backups`, `makeBackup`, `restoreBackup`, `lookAtManager`, `bringOver`                         |
 
-| Command                        | What it does                                                                                                  |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| `saves`                        | The saves of a profile with missing plugins                                                                   |
+| Command           | What it does                                                       |
+| ----------------- | ------------------------------------------------------------------ |
+| `saves`           | The saves of a profile with missing plugins                        |
+| `inspect_package` | Everything about an archive that was picked, before it is imported |
 
 Events are `run`, `collected`, `nexus-downloads` and `nexus-work`, next to the ones that the pages use already.
 
