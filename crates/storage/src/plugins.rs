@@ -11,6 +11,8 @@
 //!   is on. One that is only in the game folder is off, as it is for the game.
 //! - The list also keeps plugins that are gone, so that a mod that is disabled for a while gets
 //!   its place back. Skyrim skips such lines.
+//! - The page also shows the plugins of disabled mods, where they would be. Skyrim does not find
+//!   them, so nothing else here counts them or takes them for something that a plugin needs.
 #[cfg(test)]
 pub(crate) mod tests;
 
@@ -19,8 +21,8 @@ use crate::{
     launcher::small_text,
     library,
     path_key::{check_path, fold},
-    preview::{at_top, Analysis, PLUGINS},
-    profile_data, Failure, Result, Store, Target,
+    preview::{at_top, data_path, Analysis, PLUGINS},
+    profile_data, rows, Failure, Result, Store, Target,
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -79,6 +81,8 @@ pub struct Plugin {
     pub variant_id: Option<String>,
     /// Why Skyrim cannot load it.
     pub problem: Option<&'static str>,
+    /// Its mod is disabled in the profile, so Skyrim would not find it.
+    pub mod_off: bool,
 }
 
 /// What the first record of a plugin says.
@@ -120,7 +124,7 @@ struct Files {
 }
 
 impl Store {
-    /// The load order of a profile. `analysis` is the result of a check of that profile, because
+    /// The load order of a profile, with the plugins of its disabled mods. `analysis` is the result of a check of that profile, because
     /// it knows which mod supplies which file. Saves `order` first if there is one.
     pub fn plugins(
         &self,
@@ -130,8 +134,11 @@ impl Store {
     ) -> Result<Vec<Plugin>> {
         let _guard = library::lock(&self.1)?;
         check(&self.0, target)?;
-        let Some(order) = order else {
-            return self.load_order(&target.id, analysis);
+        let files = self.plugin_files(analysis)?;
+        let saved = self.saved_lines(&target.id)?;
+        let shown = self.with_disabled_mods(&target.id, analysis, &files, &saved)?;
+        let Some(mut order) = order else {
+            return Ok(shown);
         };
         let mut seen = HashSet::new();
         if !order
@@ -143,16 +150,15 @@ impl Store {
                 "This load order lists something twice or something that is not a plugin. Load the list again.",
             ));
         }
-        let files = self.plugin_files(analysis)?;
-        let mut wanted = with_rest(order, self.saved_lines(&target.id)?);
+        // Skyrim would not find the plugins of disabled mods. They stay as they were, wherever
+        // the page has them.
+        let off = shown.iter().filter(|plugin| plugin.mod_off);
+        let off: HashSet<_> = off.map(|plugin| fold(&plugin.name)).collect();
+        order.retain(|line| !off.contains(&fold(&line.name)));
+        let mut wanted = with_rest(order, lines(&shown, saved));
         wanted.retain(|line| !files.first.contains(&fold(&line.name)));
-        let plugins = arrange(&files, &wanted);
-        let present = plugins.iter().filter(|plugin| !plugin.fixed);
-        let present = present.map(|plugin| Line {
-            name: plugin.name.clone(),
-            enabled: plugin.enabled,
-        });
-        let text: String = with_rest(present.collect(), wanted)
+        let plugins = self.with_disabled_mods(&target.id, analysis, &files, &wanted)?;
+        let text: String = lines(&plugins, wanted)
             .iter()
             .map(|line| format!("{}{}\r\n", if line.enabled { "*" } else { "" }, line.name))
             .collect();
@@ -160,7 +166,85 @@ impl Store {
         Ok(plugins)
     }
 
-    /// For callers that hold the library lock.
+    /// The load order with the plugins of disabled mods, each where it would be if all mods were on.
+    fn with_disabled_mods(
+        &self,
+        id: &str,
+        analysis: &Analysis,
+        files: &Files,
+        lines: &[Line],
+    ) -> Result<Vec<Plugin>> {
+        let plugins = arrange(files, lines);
+        let rows = rows::read_rows(&self.0, id)?;
+        if rows.iter().all(|row| row.enabled) {
+            return Ok(plugins);
+        }
+        // Priority rules only move enabled mods, so the others are still in their own places.
+        let mut enabled = analysis.order.iter();
+        let mut ranks = HashMap::new();
+        let mut off = BTreeMap::new();
+        let mut list = self.0.prepare(
+            "SELECT display_path,digest FROM variant_files WHERE variant_id=?1 ORDER BY path_key",
+        )?;
+        for (row, rank) in rows.iter().zip(0..) {
+            if row.enabled {
+                ranks.extend(enabled.next().map(|id| (id.clone(), rank)));
+                continue;
+            }
+            ranks.insert(row.variant_id.clone(), rank);
+            let mut found = list.query([&row.variant_id])?;
+            while let Some(file) = found.next()? {
+                let Some((name, key)) = data_path(&file.get::<_, String>(0)?) else {
+                    continue;
+                };
+                if !at_top(&key, &PLUGINS) {
+                    continue;
+                }
+                let blob = library::object(&self.1, &file.get::<_, String>(1)?, false).ok();
+                let plugin = Found {
+                    key: key.clone(),
+                    name,
+                    variant_id: Some(row.variant_id.clone()),
+                    header: blob.and_then(|path| File::open(path).ok()).and_then(header),
+                };
+                // The lowest mod would win.
+                off.insert(key, plugin);
+            }
+        }
+        for plugin in &files.found {
+            off.remove(&plugin.key);
+        }
+        let mut found: Vec<_> = files.found.iter().chain(off.values()).collect();
+        let rank = |p: &&Found| p.variant_id.as_ref().and_then(|id| ranks.get(id).copied());
+        found.sort_by_key(rank);
+
+        let mut behind: HashMap<Option<String>, Vec<Plugin>> = HashMap::new();
+        let mut previous = None;
+        for plugin in arrange_all(&files.first, found, lines) {
+            let key = fold(&plugin.name);
+            if !off.contains_key(&key) {
+                previous = Some(key);
+                continue;
+            }
+            behind.entry(previous.clone()).or_default().push(Plugin {
+                enabled: false,
+                index: None,
+                missing: Vec::new(),
+                problem: None,
+                mod_off: true,
+                ..plugin
+            });
+        }
+        let mut all = behind.remove(&None).unwrap_or_default();
+        for plugin in plugins {
+            let followers = behind.remove(&Some(fold(&plugin.name)));
+            all.push(plugin);
+            all.extend(followers.into_iter().flatten());
+        }
+        Ok(all)
+    }
+
+    /// Only what Skyrim would find. For callers that hold the library lock.
     pub(crate) fn load_order(&self, id: &str, analysis: &Analysis) -> Result<Vec<Plugin>> {
         Ok(arrange(
             &self.plugin_files(analysis)?,
@@ -261,10 +345,30 @@ pub(crate) fn problems(plugins: &[Plugin]) -> Vec<(String, String)> {
     missing.chain(others).collect()
 }
 
+/// The lines of a load order for plugins.txt, with those that only `old` has. A disabled mod gets
+/// its plugins back as they were, and new ones are on.
+fn lines(plugins: &[Plugin], old: Vec<Line>) -> Vec<Line> {
+    let states: HashMap<_, _> = old.iter().map(|l| (fold(&l.name), l.enabled)).collect();
+    let own = plugins.iter().filter(|plugin| !plugin.fixed);
+    let own = own.map(|plugin| Line {
+        name: plugin.name.clone(),
+        enabled: match plugin.mod_off {
+            true => states.get(&fold(&plugin.name)).copied().unwrap_or(true),
+            false => plugin.enabled,
+        },
+    });
+    let own = own.collect();
+    with_rest(own, old)
+}
+
 fn arrange(files: &Files, lines: &[Line]) -> Vec<Plugin> {
+    arrange_all(&files.first, files.found.iter().collect(), lines)
+}
+/// `first` has the keys of the plugins that Skyrim always loads, and `all` is in the order of the
+/// mods.
+fn arrange_all(first: &[String], mut all: Vec<&Found>, lines: &[Line]) -> Vec<Plugin> {
     let saved: HashMap<_, _> = lines.iter().map(|l| fold(&l.name)).zip(0..).collect();
-    let first = |p: &Found| files.first.iter().position(|key| *key == p.key);
-    let mut all: Vec<_> = files.found.iter().collect();
+    let first = |p: &Found| first.iter().position(|key| *key == p.key);
     // This keeps the order of plugins that have no place yet, because it is stable.
     all.sort_by_cached_key(|p| match first(p) {
         Some(at) => (0, at),
@@ -336,6 +440,7 @@ fn arrange(files: &Files, lines: &[Line]) -> Vec<Plugin> {
                 Some(_) => (on[at] && index.is_none()).then_some(OVER_LIMIT),
             },
             index,
+            mod_off: false,
         }
     });
     plugins.collect()

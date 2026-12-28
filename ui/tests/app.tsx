@@ -8,7 +8,7 @@ import { App, type AppProps } from '../App'
 import type { DeploymentApi } from '../deployment'
 import type { LauncherApi } from '../launcher'
 import type { Page } from '../features/Sidebar'
-import type { Dispatch, DropResult, LibraryApi, Offer } from '../types'
+import type { Dispatch, DropResult, LibraryApi, NexusSource, Offer } from '../types'
 import { bridge as ask, previewOf } from './bridge'
 
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
@@ -52,7 +52,7 @@ export const library: LibraryApi = {
     return () => {}
   },
   progress: async () => () => {},
-  importZip: async (fixture, details) => bridge({ fixture, details }),
+  importZip: async (fixture, details, _, nexus) => bridge({ fixture, details, nexus }),
   installer: async () => null,
   pages: async () => Promise.reject(Error('no installer')),
   image: async () => Promise.reject(Error('no installer')),
@@ -76,9 +76,9 @@ export const deployment: DeploymentApi = {
 export const launcher: LauncherApi = async (target, launcher) => bridge({ target, launcher })
 
 /** Adds a mod to the library, whose pine.txt says `n`, and returns its row. */
-export async function add(name: string, n: number, version = '1.0') {
+export async function add(name: string, n: number, version = '1.0', nexus?: NexusSource) {
   const details = { name, version, category: '', author: '' }
-  return { variantId: (await library.importZip(n, details, null)).variantId, enabled: true }
+  return { variantId: (await library.importZip(n, details, null, nexus)).variantId, enabled: true }
 }
 /** Oak and Snow both have pine.txt. Snow is lower, so it wins for now. */
 export async function twoMods() {

@@ -168,7 +168,7 @@ pub(super) fn detect(roots: Vec<PathBuf>) -> Result<Installation> {
     }
     Err(Failure::new(
         "GAME_NOT_FOUND",
-        "Skyrim SE was not found in local Steam libraries. Select the game folder manually or create a demo.",
+        "Skyrim SE was not found in local Steam libraries. Choose the game folder or use the demo.",
     ))
 }
 

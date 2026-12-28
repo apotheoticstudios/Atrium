@@ -8,6 +8,7 @@ import { Confirm, Dialog, Menu, menuAt, type MenuAt } from './Dialog'
 import { failure } from './failure'
 import { bytes } from './format'
 import type { Shown } from './Mods'
+import { hint } from './Hint'
 import { count } from './words'
 
 /** A picture, and which part of it shows when it does not fit the frame. */
@@ -46,6 +47,15 @@ export function Profiles({
   const [asked, setAsked] = useState<Asked | null>(null)
   const [menu, setMenu] = useState<{ at: MenuAt; profile: Profile } | null>(null)
   const [error, setError] = useState('')
+  const cards = useRef<HTMLUListElement>(null)
+  // The button that opened another profile is gone then.
+  const was = useRef(profile.id)
+  useEffect(() => {
+    if (was.current === profile.id || asked) return
+    was.current = profile.id
+    if (document.activeElement === document.body)
+      cards.current!.querySelector<HTMLElement>('[data-open] .edit')!.focus()
+  }, [profile.id, asked])
   const deployed = installed?.deployed
   const stays = (id: string) =>
     deployed?.id === id
@@ -83,7 +93,7 @@ export function Profiles({
   ]
   return (
     <>
-      <ul className="at-cards" aria-label="Profiles">
+      <ul ref={cards} className="at-cards" aria-label="Profiles">
         {[profile, ...others].map((p) => {
           const isOpen = p === profile
           return (
@@ -103,11 +113,11 @@ export function Profiles({
               <Frame photo={photoOf(p.id)} name={p.name} />
               <div>
                 <div className="title">
-                  <span className="name t-title" title={p.name}>
+                  <span className="name t-title" data-hint={p.name}>
                     {p.name}
                   </span>
                   {deployed?.id === p.id && (
-                    <span className="live" role="img" aria-label="Deployed" title="Deployed">
+                    <span className="live" role="img" aria-label="Deployed" data-hint="Deployed">
                       <Icon name="deployment" />
                     </span>
                   )}
@@ -122,7 +132,7 @@ export function Profiles({
                       <dd
                         key={label + '.'}
                         className={'t-body' + (warn ? ' warning' : '')}
-                        title={value}
+                        data-hint={value}
                       >
                         {value}
                       </dd>,
@@ -155,7 +165,7 @@ export function Profiles({
                       className="at-btn t-strong dup"
                       onClick={() => setAsked({ kind: 'new', profile: p })}
                     >
-                      Duplicate…
+                      Duplicate
                     </button>
                   )}
                 </div>
@@ -191,10 +201,10 @@ export function Profiles({
               go: () => open(menu.profile.id),
             },
             { label: 'Edit', go: () => setAsked({ kind: 'edit', profile: menu.profile }) },
-            { label: 'Duplicate…', go: () => setAsked({ kind: 'new', profile: menu.profile }) },
+            { label: 'Duplicate', go: () => setAsked({ kind: 'new', profile: menu.profile }) },
             null,
             {
-              label: 'Delete…',
+              label: 'Delete',
               disabled: !!stays(menu.profile.id),
               title: stays(menu.profile.id),
               go: () => setAsked({ kind: 'delete', profile: menu.profile }),
@@ -318,7 +328,7 @@ function PhotoField({
           className={'at-photo' + (photo ? ' moves' : '')}
           role="group"
           tabIndex={photo ? 0 : -1}
-          title={photo ? 'Drag to choose what shows' : undefined}
+          {...hint(photo ? 'Drag to choose what shows' : undefined)}
           aria-label={photo ? 'Image. The arrow keys choose what shows' : 'No image'}
           onPointerDown={(e) => {
             if (!photo || e.button !== 0) return
@@ -356,7 +366,7 @@ function PhotoField({
             className="at-tool t-small pick"
             onClick={() => file.current!.click()}
           >
-            Choose…
+            Choose
           </button>
           <button
             type="button"
@@ -501,8 +511,8 @@ function Edit({
               <button
                 type="button"
                 className="at-tool t-small"
-                aria-label={text.replace('…', '') + ' ' + label}
-                title={title}
+                aria-label={text + ' ' + label}
+                {...hint(title)}
                 // A bad file may be gone by the time that this is pressed.
                 disabled={busy || (type === 'export' && !n && !problem)}
                 onClick={() => void files({ type, group })}
@@ -513,13 +523,13 @@ function Edit({
             return (
               <li key={group}>
                 <b className="t-strong">{label}</b>
-                <span className="t-small muted" title={problem ?? undefined}>
+                <span className="t-small muted" data-hint={problem ?? undefined}>
                   {problem ? 'Not readable' : n ? count(n, 'file') : 'None'}
                 </span>
                 <span className="t-num muted">{n > 0 && bytes(size)}</span>
                 <span className="acts">
-                  {button('Import…', 'import', 'Add copies of files from a folder')}
-                  {button('Export…', 'export', 'Copy these files to a folder')}
+                  {button('Import', 'import', 'Add copies of files from a folder')}
+                  {button('Export', 'export', 'Copy these files to a folder')}
                   {button('Show', 'show', 'Open the folder')}
                 </span>
               </li>
@@ -536,10 +546,10 @@ function Edit({
             type="button"
             className="at-btn t-strong quiet del"
             disabled={!!stays}
-            title={stays}
+            {...hint(stays)}
             onClick={remove}
           >
-            Delete…
+            Delete
           </button>
           <button type="button" className="at-btn t-strong cancel" onClick={close}>
             Cancel

@@ -1,6 +1,8 @@
 import { expect, test } from 'vitest'
 import { changesOf, moved } from '../features/changes'
-import { bytes, inferMetadata, nexusPage } from '../features/format'
+import { byVersion, bytes, inferMetadata, newestFirst } from '../features/format'
+import { nexusFile, nexusPage, older, plain, short } from '../features/format'
+import { active, ask, blank } from '../features/BrowseFilters'
 import { families } from '../features/Library'
 import { move } from '../features/order'
 import { chain, conflictsOf, decide, judge, kindOf, Loop, pick } from '../features/pairs'
@@ -10,7 +12,8 @@ import { PURGE, sortTools } from '../features/Tools'
 import { list } from '../features/words'
 import type { Plugin, PreviewFile } from '../preview'
 import { queued } from '../queue'
-import type { Policy, Profile, Variant } from '../types'
+import { lineUp } from '../features/Versions'
+import type { NexusSource, Policy, Profile, Variant } from '../types'
 
 const variant = (name: string, version = '1'): Variant =>
   ({ id: name + version, modId: name, name, version, author: '', category: '' }) as Variant
@@ -27,20 +30,36 @@ const file = (path: string, owners: Record<string, string>) =>
     })),
   }) as unknown as PreviewFile
 const nothing: Policy = { rules: [], overrides: {} }
+const archive = (filename: string, nexus: NexusSource | null = null) => ({
+  ...{ filename, nexus, bytes: 1, expandedBytes: 1, fileCount: 1, digest: '' },
+})
 
 test('names, versions and pages from the names of files', () => {
   expect(inferMetadata('Pines v2.1.0.ZIP')).toEqual({ name: 'Pines', version: '2.1.0' })
   expect(inferMetadata('Oak-1.2.zip')).toEqual({ name: 'Oak', version: '1.2' })
-  expect(inferMetadata('Pack 2025.zip').name).toBe('Pack 2025')
+  expect(inferMetadata('Pack 2025.zip')).toEqual({ name: 'Pack 2025', version: undefined })
   expect(inferMetadata('Oak 1.2 (1).zip')).toEqual({ name: 'Oak', version: '1.2' })
   expect(inferMetadata('Pack (2).zip').name).toBe('Pack (2)')
   // Nexus Mods adds a mod ID, the version and the upload time.
   const nexus = 'Static-3-Mesh Fix-12345-v1-2-0b-1600000000 (1).zip'
   expect(inferMetadata(nexus)).toEqual({ name: 'Static-3-Mesh Fix', version: '1.2.0b' })
-  expect(nexusPage(nexus)).toBe('https://www.nexusmods.com/skyrimspecialedition/mods/12345')
-  expect(nexusPage('Oak-1.2.zip')).toBeUndefined()
+  expect(nexusPage(archive(nexus))).toBe(
+    'https://www.nexusmods.com/skyrimspecialedition/mods/12345',
+  )
+  expect(nexusPage(archive('Oak-1.2.zip'))).toBeUndefined()
   expect(inferMetadata('Pines-6289-3-1650000000.zip')).toEqual({ name: 'Pines', version: '3' })
   expect([...inferMetadata('🌲'.repeat(80) + '.zip').name]).toHaveLength(64)
+})
+
+test('versions go by their numbers, newest first', () => {
+  const sorted = ['1.0-beta', '1.0-rc1', '1.0', '1.0a', '1.0b', '1.0.1', 'v1.9', '1.10', '2']
+  for (const [i, a] of sorted.entries())
+    for (const [j, b] of sorted.entries())
+      expect(Math.sign(byVersion(a, b)), a + ' and ' + b).toBe(Math.sign(i - j))
+  expect(byVersion('1', 'v1.0.0')).toBe(0)
+  const mods = [variant('Oak', '1.9'), variant('Fir'), variant('Oak', '1.10'), variant('Oak', '1')]
+  const order = newestFirst(mods).map((v) => v.name + ' ' + v.version)
+  expect(order).toEqual(['Oak 1.10', 'Oak 1.9', 'Oak 1', 'Fir 1'])
 })
 
 test('sizes and lists read well at every length', () => {
@@ -185,4 +204,118 @@ test('library calls run one at a time and continue after a failure', async () =>
   const results = await Promise.allSettled([call('first', true), call('second')])
   expect(log).toEqual(['first starts', 'first ends', 'second starts', 'second ends'])
   expect(results.map((r) => r.status)).toEqual(['rejected', 'fulfilled'])
+})
+
+test('versions are only older when that is certain', () => {
+  expect(older('1.2', 'v1.10.0')).toBe(true)
+  for (const [a, b] of [
+    ['1.0', '1.0.0'],
+    ['2.0', '1.9.9'],
+    ['1.0', '1.1-beta'],
+    ['final', '2.0'],
+    ['1.0', ''],
+  ])
+    expect(older(a, b)).toBe(false)
+  expect(nexusFile('Oak-3-v1-2-1600000000 (1).zip')).toEqual({
+    id: 3,
+    file: 'Oak-3-v1-2-1600000000',
+    version: '1.2',
+  })
+})
+
+test('large counts are short', () => {
+  expect([0, 999, 1000, 9_960, 61_234, 999_499, 999_500, 2_400_000].map(short)).toEqual([
+    '0',
+    '999',
+    '1k',
+    '10k',
+    '61k',
+    '999k',
+    '1M',
+    '2.4M',
+  ])
+})
+
+test('a description becomes plain paragraphs', () => {
+  const text =
+    '[center][img]https://x.y/a.png[/img][/center][size=3][b]Oak &amp; pine[/b]\n<br />Second line\n<br />\n<br />' +
+    '[list]\n<br />[*]One\n<br />[*][url=https://evil.test]Two[/url]\n<br />[/list]\n<br />' +
+    '&lt;script&gt;alert(1)&lt;/script&gt; <script>x</script><img src=x onerror=y> [Optional] &#8226; &#0;&bogus;'
+  expect(plain(text)).toEqual([
+    'Oak & pine\nSecond line',
+    '• One\n• Two',
+    '<script>alert(1)</script> x [Optional] • &bogus;',
+  ])
+  expect(plain('')).toEqual([])
+})
+
+test('filters become a question for Nexus Mods and chips', () => {
+  const more = { text: 'oak', sort: 'name' as const, up: true, seed: 1 }
+  const query = ask(blank, more, [5], true)
+  expect(query).toMatchObject({
+    ...more,
+    adult: null,
+    since: null,
+    withoutMods: [],
+    withoutTags: [],
+  })
+  expect(active(blank, true)).toEqual([])
+  // Settings hide them, whatever the filter says.
+  expect(ask({ ...blank, adult: 'only' }, more, [], false).adult).toBe(false)
+  expect(active({ ...blank, adult: 'only' }, false)).toEqual([])
+  const filters = {
+    ...blank,
+    dates: 'x',
+    days: ['2026-01-02', '2026-01-03'] as [string, string],
+    tags: { Armour: true, Swearing: false },
+    original: true,
+    adult: 'only' as const,
+    size: ['2', '-4'] as [string, string],
+    downloads: ['', '9999999999'] as [string, string],
+    missing: true,
+  }
+  const own = ask(filters, more, [5], true)
+  expect(own).toMatchObject({
+    tags: ['Armour'],
+    withoutTags: ['Swearing', 'Translation'],
+    adult: true,
+    size: [2048, null],
+    downloads: [null, 2 ** 31 - 1],
+    withoutMods: [5],
+  })
+  expect(own.until! - own.since!).toBe(2 * 24 * 60 * 60 - 1)
+  const chips = active(filters, true)
+  expect(chips.map(([label]) => label)).toContain('Not Swearing')
+  expect(chips.find(([label]) => label === 'Not Swearing')![1]).toEqual({ tags: { Armour: true } })
+})
+
+test('other versions of a mod go by the groups of Nexus Mods, not by the highest number', () => {
+  const file = (fileId: number, groupId: number | null, category: string, date = fileId) => ({
+    ...{ fileId, groupId, category, date, name: 'Oak', version: '' + fileId, primary: 0 },
+    ...{ description: null, sizeInBytes: '1', filename: `Oak-7-${fileId}-1600000000.zip` },
+  })
+  const own = (fileId: number, linked = true) => ({
+    ...variant('Oak', '' + fileId),
+    archive: archive(
+      linked ? 'renamed.zip' : `oak-7-${fileId}-1600000000 (1).ZIP`,
+      linked ? { modId: 7, fileId } : null,
+    ),
+  })
+  const files = [
+    ...[file(1, 1, 'OLD_VERSION'), file(2, 1, 'ARCHIVED'), file(3, 1, 'OLD_VERSION')],
+    ...[file(4, 1, 'MAIN'), file(9, 2, 'MAIN'), file(5, 2, 'OPTIONAL')],
+  ]
+  const ids = (versions: Variant[], all = files) => {
+    const { now, old, unsure } = lineUp(versions, all)
+    return [now.map((f) => f.fileId), old.map((f) => f.fileId), unsure]
+  }
+  // An older import only has its file name.
+  for (const linked of [true, false]) {
+    expect(ids([own(3, linked)])).toEqual([[4], [1], false])
+    expect(ids([own(4, linked), own(1, linked)])).toEqual([[], [3], false])
+  }
+  // Nexus Mods does not have it any more, or its group has nothing current.
+  expect(ids([own(8)])).toEqual([[9, 4], [], true])
+  expect(ids([own(1)], files.slice(0, 3).concat(file(9, 2, 'MAIN')))).toEqual([[9], [3], true])
+  expect(ids([own(1)], [file(1, null, 'MAIN')])).toEqual([[], [], false])
 })

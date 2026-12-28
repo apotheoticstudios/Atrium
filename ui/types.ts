@@ -15,8 +15,12 @@ export type Variant = {
     expandedBytes: number
     fileCount: number
     digest: string
+    /** Older imports only say it in their file name. */
+    nexus: NexusSource | null
   } | null
 }
+/** A file on Nexus Mods, by the numbers that it has there. */
+export type NexusSource = { modId: number; fileId: number }
 export type Workspace = {
   profiles: Profile[]
   selectedId: string | null
@@ -39,7 +43,16 @@ export type Dispatch = (action: Action) => Promise<Workspace>
 
 export type Bookmark = { id: string; title: string; url: string }
 export type Metadata = Pick<Variant, 'name' | 'version' | 'author' | 'category'>
-export type Offer = { token: number; filename: string; bytes: number }
+export type Offer = {
+  token: number
+  filename: string
+  bytes: number
+  /** What Nexus Mods says about it, if it was downloaded from there. */
+  about?: Partial<Metadata>
+  nexus?: NexusSource
+  /** The mod in the library that it is a version of, by its `modId`. */
+  as?: string
+}
 export type Progress = {
   stage: string
   done: number
@@ -93,6 +106,7 @@ export type LibraryApi = {
     details: Metadata,
     /** What to take from an open installer. Without it, everything is imported. */
     choices: Choice[] | null,
+    nexus?: NexusSource,
   ) => Promise<{ variantId: string; alreadyImported: boolean; repaired: boolean }>
   /** The pages of the installer of a ZIP, or null if it has none. It can ask about the profile. */
   installer: (token: number, target: Target | null) => Promise<Wizard | null>

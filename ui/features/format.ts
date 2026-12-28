@@ -1,3 +1,5 @@
+import type { Metadata, Variant } from '../types'
+
 const UNITS = ['B', 'KB', 'MB', 'GB', 'TB']
 
 /** Counts in steps of 1,024, as Windows does. */
@@ -18,6 +20,22 @@ const TRAILING_VERSION = /^(.*[^\s_-])[\s_-]+(?:v|(?=\d+\.\d))(\d+(?:\.\d+)*)$/i
 const NEXUS = /^(.+?)-(\d+)-v?(\d[\w.]*(?:-[\w.]+)*)-\d{10}$/i
 // The library counts code points and refuses longer values.
 const clamp = (text: string, length: number) => [...text].slice(0, length).join('').trim()
+/** What Nexus Mods knows about a mod, within the limits of the library. */
+export function fitting({
+  name,
+  version,
+  author,
+  category,
+}: Partial<Record<keyof Metadata, string | null>>) {
+  const fit = (text: string | null | undefined, length: number) =>
+    clamp((text ?? '').replace(/\p{Cc}/gu, ' '), length) || undefined
+  return {
+    name: fit(name, 64),
+    version: fit(version, 40),
+    author: fit(author, 80),
+    category: fit(category, 40),
+  }
+}
 
 function parts(filename: string) {
   const stem = filename
@@ -29,16 +47,114 @@ function parts(filename: string) {
   return { stem, download, nexus: NEXUS.exec(download) }
 }
 
-export function inferMetadata(filename: string): { name: string; version: string } {
+/** What the name of a file says. Many have no version in them. */
+export function inferMetadata(filename: string): { name: string; version?: string } {
   const { stem, download, nexus } = parts(filename)
-  const [, name = stem, version = '1.0'] = nexus
+  const [, name = stem, version] = nexus
     ? [nexus[0], nexus[1], nexus[3]]
     : (TRAILING_VERSION.exec(download) ?? [])
-  return { name: clamp(name, 64), version: clamp(version.replaceAll('-', '.'), 40) }
+  return { name: clamp(name, 64), version: version && clamp(version.replaceAll('-', '.'), 40) }
 }
 
-/** The page of a mod, from the number in the name of a file that Nexus Mods sent. */
-export function nexusPage(filename: string): string | undefined {
-  const id = parts(filename).nexus?.[2]
-  return id && 'https://www.nexusmods.com/skyrimspecialedition/mods/' + id
+/** What the name of a file that Nexus Mods sent says about it. */
+export function nexusFile(filename: string) {
+  const { nexus, download } = parts(filename)
+  return nexus && { id: Number(nexus[2]), file: download, version: nexus[3].replaceAll('-', '.') }
+}
+/** The mod on Nexus Mods that a ZIP is from. */
+export const nexusId = (archive: Variant['archive']) =>
+  archive?.nexus?.modId ?? (archive ? nexusFile(archive.filename)?.id : undefined)
+/** Whether a ZIP in the library is this file of its mod. */
+export function isFile(
+  archive: Variant['archive'],
+  file: { fileId: number; filename: string },
+): boolean {
+  if (archive?.nexus) return archive.nexus.fileId === file.fileId
+  const [own, other] = [archive?.filename ?? '', file.filename].map((name) =>
+    nexusFile(name)?.file.toLowerCase(),
+  )
+  return !!own && own === other
+}
+export function nexusPage(archive: Variant['archive']): string | undefined {
+  const id = nexusId(archive)
+  return id ? 'https://www.nexusmods.com/skyrimspecialedition/mods/' + id : undefined
+}
+
+const VERSION = /^v?(\d+(?:\.\d+)*)$/i
+/** Whether version `a` is older than `b`. Only sure of plain numbers, so anything else is not. */
+export function older(a: string, b: string): boolean {
+  const [x, y] = [a, b].map((v) => VERSION.exec(v.trim())?.[1].split('.').map(Number))
+  if (!x || !y) return false
+  const at = Array.from({ length: Math.max(x.length, y.length) }, (_, i) => i).find(
+    (i) => (x[i] ?? 0) !== (y[i] ?? 0),
+  )
+  return at !== undefined && (x[at] ?? 0) < (y[at] ?? 0)
+}
+
+/** Words after a version that mean that it is not finished. Other ones, as in 1.2a, come later. */
+const UNFINISHED = /^(?:alpha|beta|dev|pre|preview|rc|test|wip)$/
+/** Below zero if version `a` is older than `b`. */
+export function byVersion(a: string, b: string): number {
+  const [x, y] = [a, b].map(
+    (v) =>
+      v
+        .toLowerCase()
+        .replace(/^\s*v(?=\d)/, '')
+        .match(/\d+|[a-z]+/g) ?? [],
+  )
+  // Unfinished, then nothing or 0, then other words, then numbers.
+  const rank = (part = '0') => (UNFINISHED.test(part) ? -1 : !/^\d/.test(part) ? 0.5 : Number(part))
+  for (let i = 0; i < Math.max(x.length, y.length); i++) {
+    const words = !!x[i] && !!y[i] && !/^\d/.test(x[i])
+    const order = rank(x[i]) - rank(y[i]) || (words ? x[i].localeCompare(y[i]) : 0)
+    if (order) return order
+  }
+  return 0
+}
+/** Puts the newest version of each mod first. Equal ones stay in the order of the library. */
+export function newestFirst<T extends { modId: string; version: string }>(variants: T[]): T[] {
+  const own = new Map<string, T[]>()
+  for (const v of variants) {
+    const list = own.get(v.modId)
+    if (list) list.push(v)
+    else own.set(v.modId, [v])
+  }
+  return [...own.values()].flatMap((list) => list.sort((a, b) => byVersion(b.version, a.version)))
+}
+
+/** 61k, 2.4M */
+export function short(n: number): string {
+  const [size, unit] = n >= 999_500 ? [n / 1e6, 'M'] : n >= 1000 ? [n / 1000, 'k'] : [n, '']
+  return Number(size.toFixed(unit && size < 9.95 ? 1 : 0)) + unit
+}
+
+const ENTITIES: Record<string, string> = {
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  nbsp: ' ',
+}
+/** The paragraphs of a description, which has forum codes and HTML in it. */
+export function plain(text: string): string[] {
+  return text
+    .replace(/\s*<br\s*\/?>[^\S\n]*/gi, '\n')
+    .replace(/<\/(p|div|li|h\d)>/gi, '\n')
+    .replace(/<[^<>]*>/g, '')
+    .replace(/\[(img|youtube|video)\b[^\]]*\][^[]*\[\/\1\]/gi, '')
+    .replace(/\s*\[\*\]\s*/g, '\n• ')
+    .replace(
+      /\[(?:\/(?:[a-z]+|\*)|(?:b|i|u|s|left|right|center|line|list|url|size|color|font|quote|code|spoiler|heading|email|indent|sub|sup)(?:=[^\]]*)?)\]/gi,
+      '',
+    )
+    .replace(/&(?:#(\d{1,7})|#x([\da-f]{1,6})|([a-z]+));/gi, (all, dec, hex, name) => {
+      if (name) return ENTITIES[name.toLowerCase()] ?? all
+      const code = parseInt(dec ?? hex, dec ? 10 : 16)
+      return code && code <= 0x10ffff ? String.fromCodePoint(code) : ''
+    })
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/g, '')
+    .split(/\n\s*\n/)
+    .map((part) => part.trim().replace(/[^\S\n]*\n\s*/g, '\n'))
+    .filter((part) => part && part !== '•')
 }

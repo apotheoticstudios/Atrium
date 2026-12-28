@@ -21,4 +21,8 @@ export type LogQuery = {
 }
 /** Newest first. `next` is null on the last page. */
 export type LogPage = { entries: LogEntry[]; next: number | null }
-export type LogsApi = (query: LogQuery) => Promise<LogPage>
+export type LogsApi = {
+  page: (query: LogQuery) => Promise<LogPage>
+  /** Calls back with the ID of every new line. */
+  added: (cb: (id: number) => void) => Promise<() => void>
+}

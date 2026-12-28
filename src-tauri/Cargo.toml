@@ -12,3 +12,5 @@ tauri = { version = "2", features = [] }
 atrium-storage = { path = "../crates/storage" }
 rfd = "0.15"
 serde.workspace = true
+ureq = { version = "3.6.1", features = ["json"] }
+keyring = "4.2.0"

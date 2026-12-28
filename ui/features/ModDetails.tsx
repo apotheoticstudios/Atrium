@@ -7,6 +7,7 @@ import { failure } from './failure'
 import { bytes, nexusPage } from './format'
 import { State, type Shown } from './Mods'
 import { note } from './Plugins'
+import { hint } from './Hint'
 import { count, list } from './words'
 
 const inData = (path: string) => path.replace(/^data\//i, '')
@@ -63,7 +64,7 @@ export function ModDetails({
     })
     .sort((a, b) => a.result - b.result || b.pair.files.length - a.pair.files.length)
   const users = data.profiles.filter((p) => p.rows.some((row) => row.variantId === mod.id))
-  const page = mod.archive && nexusPage(mod.archive.filename)
+  const page = nexusPage(mod.archive)
 
   const fact = (label: string, value: ReactNode, mono = false) =>
     value && (
@@ -73,7 +74,7 @@ export function ModDetails({
       </>
     )
   const nothing = (text: string) => <li className="t-small muted">{text}</li>
-  const waiting = error || (files ? '' : 'Reading…')
+  const waiting = error || (files ? '' : 'Reading')
   const tabs = {
     about: { label: 'Overview', number: undefined, more: undefined },
     plugins: {
@@ -172,7 +173,7 @@ export function ModDetails({
                   <span className="t-num muted">{active && plugin.index}</span>
                   <b className="t-strong">{name}</b>
                   {problem ? (
-                    <span className={'note t-small cross'} title={problem}>
+                    <span className={'note t-small cross'} data-hint={problem}>
                       <Icon name="cross" />
                       <b>{problem}</b>
                     </span>
@@ -189,7 +190,7 @@ export function ModDetails({
           <ul className="at-facts">
             {folders.map(([name, folder]) => (
               <li key={name}>
-                <b className="t-path" title={name}>
+                <b className="t-path" data-hint={name}>
                   {name}
                 </b>
                 <span className="t-small muted">{count(folder.files, 'file')}</span>
@@ -247,7 +248,7 @@ export function Copy({
   return (
     <button
       className={className}
-      title={text}
+      {...hint(text)}
       onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}
     >
       {copied ? 'Copied' : label}

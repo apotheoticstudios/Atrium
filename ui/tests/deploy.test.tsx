@@ -50,13 +50,13 @@ test('one press deploys, another profile takes over, and a purge puts everything
   // Without a folder, the first press asks for one and then goes on by itself.
   expect(text('.at-note')).toContain('Can’t deploy')
   expect(read()).toBe('BASE')
-  await press('Choose folder…')
+  await press('Choose folder')
   expect(read()).toBe('2')
   expect(deploy()).toBe('Deployed')
   expect(document.querySelector('.at-note')).toBeNull()
 
   await visit('profiles')
-  await press('Duplicate…')
+  await press('Duplicate')
   await press('Create')
   await visit('conflicts')
   await press('Oak')
@@ -78,8 +78,8 @@ test('the button counts what changed since the last deploy', async () => {
   await press('Deploy')
   await press('Oak')
   await saved()
-  expect(button('Deploy')!.title).toBe('Deploy 1 change')
-  expect(query('main .at-mod [aria-label=Disabled]').title).toBe('Disabled')
+  expect(button('Deploy')!.dataset.hint).toBe('Deploy 1 change')
+  expect(query('main .at-mod [aria-label=Disabled]').dataset.hint).toBe('Disabled')
   await press('Deploy')
   expect(deploy()).toBe('Deployed')
   await visit('profiles')
@@ -211,12 +211,17 @@ test('a missing folder can be put back or given up', async () => {
 })
 
 test('Settings sets up the demo, and its folder is only changed after a purge', async () => {
-  await mount()
+  // Windows has no demo button, because it can find the real game.
+  const mac: LauncherApi = async (target, action) => {
+    const state = await launcher(target, action)
+    return state && { ...state, platform: 'macOS' }
+  }
+  await mount({ launcher: mac })
   const demo = join(app.dir, 'library.demo', 'Data', 'pine.txt')
   await visit('settings')
   await press('Use demo')
   expect(text('.at-set')).toContain('Demo folder')
-  await mount()
+  await mount({ launcher: mac })
   await press('Deploy')
   expect(readFileSync(demo, 'utf8')).toBe('2')
   await visit('settings')
@@ -330,5 +335,5 @@ test('a version that another mod replaces in the library keeps the deploy honest
   await press('Version in Default: 1.0')
   await press('2.0')
   await saved()
-  expect(button('Deploy')!.title).toBe('Deploy 1 change')
+  expect(button('Deploy')!.dataset.hint).toBe('Deploy 1 change')
 })

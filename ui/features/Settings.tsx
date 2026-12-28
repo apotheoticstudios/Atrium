@@ -3,6 +3,8 @@ import type { DeploymentState } from '../deployment'
 import { Logo } from '../icons'
 import type { LaunchAction, LaunchState } from '../launcher'
 import { failure } from './failure'
+import { hint } from './Hint'
+import type { Nexus as NexusState } from './nexus'
 
 export type Theme = 'dark' | 'light'
 export type SetupProps = {
@@ -16,18 +18,21 @@ export type SetupProps = {
   working: boolean
   /** Another game can have other plugins. */
   onGame: () => void
+  nexus: NexusState
 }
 
 function Line({
   label,
   path,
   about,
+  field,
   message,
   children,
 }: {
   label: string
   path?: string
   about?: string
+  field?: ReactNode
   message?: ReactNode
   children?: ReactNode
 }) {
@@ -36,11 +41,12 @@ function Line({
       <span className="k t-small muted">{label}</span>
       <div className="v">
         {path && (
-          <span className="t-path" title={path}>
+          <span className="t-path" data-hint={path}>
             {path}
           </span>
         )}
         {about && <span className="t-small muted">{about}</span>}
+        {field}
       </div>
       <div className="acts">{children}</div>
       {message && (
@@ -91,7 +97,7 @@ function Game({ launch, act, onGame, find }: SetupProps & { find?: boolean }) {
       {launch && launch.platform !== 'Windows' && (
         <button
           className="at-tool t-small"
-          title="Use a made-up game folder to try Atrium out"
+          {...hint('Use a made-up game folder to try Atrium out')}
           disabled={busy}
           onClick={() => void change('demo', 'bindDemo')}
         >
@@ -100,7 +106,7 @@ function Game({ launch, act, onGame, find }: SetupProps & { find?: boolean }) {
       )}
       <button
         className="at-tool t-small"
-        title="Look in the Steam libraries"
+        {...hint('Look in the Steam libraries')}
         disabled={busy}
         onClick={() => void change('detect')}
       >
@@ -112,13 +118,142 @@ function Game({ launch, act, onGame, find }: SetupProps & { find?: boolean }) {
         disabled={busy}
         onClick={() => void change('choose')}
       >
-        Change…
+        Change
       </button>
     </Line>
   )
 }
 const Downloads = () => <Line label="Downloads" about="Atrium cannot watch a folder yet" />
-const Nexus = () => <Line label="Nexus Mods" about="Atrium cannot sign in yet" />
+function Nexus({ nexus }: { nexus: NexusState }) {
+  const { api, account, problem } = nexus
+  const [key, setKey] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  async function attempt(task: () => Promise<unknown>) {
+    setBusy(true)
+    setMessage('')
+    try {
+      await task()
+      setKey('')
+    } catch (err) {
+      setMessage(failure(err).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  if (!api) return <Line label="Nexus Mods" about="Open the desktop app to sign in" />
+  // A key is there in all other cases, also when Nexus Mods cannot say whose it is.
+  if (account !== null)
+    return (
+      <Line
+        label="Nexus Mods"
+        about={account && `${account.name}, ${account.premium ? 'Premium' : 'Free'}`}
+        message={message || (!account && problem)}
+      >
+        {!account && problem && (
+          <button
+            className="at-tool t-small"
+            disabled={busy}
+            onClick={() => void attempt(nexus.check)}
+          >
+            Try again
+          </button>
+        )}
+        {(account || problem) && (
+          <button
+            className="at-tool t-small"
+            {...hint('Deletes your key from this computer')}
+            disabled={busy}
+            onClick={() => void attempt(nexus.signOut)}
+          >
+            Sign out
+          </button>
+        )}
+      </Line>
+    )
+  const signIn = () => void attempt(() => nexus.signIn(key))
+  return (
+    <Line
+      label="Nexus Mods"
+      message={message}
+      field={
+        <input
+          className="t-small"
+          type="password"
+          placeholder="Personal API key"
+          aria-label="Personal API key"
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={1000}
+          disabled={busy}
+          value={key}
+          onChange={(e) => setKey(e.currentTarget.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && key.trim()) signIn()
+          }}
+        />
+      }
+    >
+      <button
+        className="at-tool t-small"
+        {...hint('Opens your account page on Nexus Mods. The personal key is at the bottom')}
+        onClick={() => void api.open(null).catch((err) => setMessage(failure(err).message))}
+      >
+        Get a key
+      </button>
+      <button className="at-tool t-small" disabled={busy || !key.trim()} onClick={signIn}>
+        Sign in
+      </button>
+    </Line>
+  )
+}
+
+/** Two choices, of which one is on. */
+function Pair<T extends string>({
+  label,
+  options,
+  value,
+  set,
+}: {
+  label: string
+  options: Record<T, string>
+  value: T
+  set: (value: T) => void
+}) {
+  const all = Object.keys(options) as T[]
+  return (
+    <div className="row">
+      <span className="k t-small muted">{label}</span>
+      <div />
+      <div
+        className="pair"
+        role="radiogroup"
+        aria-label={label}
+        onKeyDown={(e: KeyboardEvent<HTMLElement>) => {
+          if (!e.key.startsWith('Arrow')) return
+          e.preventDefault()
+          const other = all.find((name) => name !== value)!
+          set(other)
+          e.currentTarget.querySelector<HTMLElement>(`[value=${other}]`)!.focus()
+        }}
+      >
+        {all.map((name) => (
+          <button
+            key={name}
+            className="t-small"
+            role="radio"
+            value={name}
+            aria-checked={value === name}
+            tabIndex={value === name ? 0 : -1}
+            onClick={() => set(name)}
+          >
+            {options[name]}
+          </button>
+        ))}
+      </div>
+    </div>
+  )
+}
 
 export function Settings({
   theme,
@@ -144,10 +279,6 @@ export function Settings({
     setMessage(undefined)
     choose!().catch((err) => setMessage(failure(err).message))
   }
-  const themes: [Theme, string][] = [
-    ['dark', 'Dark'],
-    ['light', 'Light'],
-  ]
   return (
     <section className="at-sheet at-set" aria-label="Settings">
       <Game {...props} />
@@ -168,43 +299,20 @@ export function Settings({
             disabled={working}
             onClick={change}
           >
-            {installed?.folder ? 'Change…' : 'Choose…'}
+            {installed?.folder ? 'Change' : 'Choose'}
           </button>
         )}
       </Line>
       <Downloads />
-      <Nexus />
+      <Nexus nexus={props.nexus} />
       <Line label="Nexus links" about="Atrium cannot open Nexus links yet" />
-      <div className="row">
-        <span className="k t-small muted">Theme</span>
-        <div />
-        <div
-          className="pair"
-          role="radiogroup"
-          aria-label="Theme"
-          onKeyDown={(e: KeyboardEvent<HTMLElement>) => {
-            if (!e.key.startsWith('Arrow')) return
-            e.preventDefault()
-            const other = theme === 'dark' ? 'light' : 'dark'
-            setTheme(other)
-            e.currentTarget.querySelector<HTMLElement>(`[value=${other}]`)!.focus()
-          }}
-        >
-          {themes.map(([value, label]) => (
-            <button
-              key={value}
-              className="t-small"
-              role="radio"
-              value={value}
-              aria-checked={theme === value}
-              tabIndex={theme === value ? 0 : -1}
-              onClick={() => setTheme(value)}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-      </div>
+      <Pair
+        label="Adult mods"
+        options={{ show: 'Show', hide: 'Hide' }}
+        value={props.nexus.adult ? 'show' : 'hide'}
+        set={(value) => props.nexus.setAdult(value === 'show')}
+      />
+      <Pair label="Theme" options={{ dark: 'Dark', light: 'Light' }} value={theme} set={setTheme} />
     </section>
   )
 }
@@ -220,7 +328,7 @@ export function FirstStart({ start, ...props }: SetupProps & { start: () => void
       <section className="at-sheet at-set first" aria-label="Set up">
         <Game {...props} find />
         <Downloads />
-        <Nexus />
+        <Nexus nexus={props.nexus} />
       </section>
       <button className="at-btn t-strong primary start" onClick={start}>
         Start

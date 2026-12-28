@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { hint } from './Hint'
 import { Menu, type Item, type MenuAt } from './Dialog'
 
 /** A small flat button in the row above a list. */
@@ -26,7 +27,7 @@ export function Tool({
   return (
     <button
       className={'at-tool t-small ' + className}
-      title={off ?? title}
+      {...hint(off ?? title)}
       disabled={disabled || !!off}
       aria-pressed={pressed}
       aria-label={label}
@@ -52,14 +53,14 @@ export function More() {
           const hidden = beside.filter((b) => b !== anchor && !b.getClientRects().length)
           const items = hidden.map((b) => ({
             label: b.textContent!,
-            title: b.title,
+            title: b.dataset.hint,
             disabled: b.disabled,
             go: () => b.click(),
           }))
           setMenu(menu ? null : { at: { anchor }, items })
         }}
       >
-        More…
+        More
       </button>
       {menu && <Menu at={menu.at} label="More" items={menu.items} close={() => setMenu(null)} />}
     </>

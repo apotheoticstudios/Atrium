@@ -7,6 +7,7 @@ import {
   type PointerEvent,
 } from 'react'
 import { Icon } from '../icons'
+import { hint } from './Hint'
 import { useKept } from '../kept'
 
 export type Column<T> = {
@@ -20,8 +21,8 @@ export type Column<T> = {
   find?: string
   /** The list is in this order until another column is pressed. */
   home?: boolean
-  /** Can be made wider at its left edge. */
-  grow?: boolean
+  /** Can be made wider at its left edge; a number is the least it needs. */
+  grow?: boolean | number
 }
 
 const collator = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
@@ -88,19 +89,26 @@ export function useList<T>(
   /** Moves width between the column at `at` and the one before it. */
   function resize(bar: HTMLElement, at: number, from: number[], by: number) {
     const table = bar.closest<HTMLElement>('.at-mods')!
-    const least = (i: number) => (columns[i].grow ? 44 : 140)
-    const [before, own] = from
+    const least = (i: number) => (columns[i].grow ? narrowest(i) : 140)
+    const [before, own, ...after] = from
     const moved = Math.max(least(at - 1) - before, Math.min(own - least(at), by))
     const next: Record<number, number> = { [at + 1]: own - moved }
     // The column of the names takes whatever is left.
     if (columns[at - 1].grow) next[at] = before + moved
+    // One that shares the rest with the names would take a part of it.
+    else
+      after.forEach((width, i) => {
+        if (width && columns[at + 1 + i].grow) next[at + 2 + i] = width
+      })
     for (const [i, width] of Object.entries(next)) table.style.setProperty('--w' + i, width + 'px')
     bar.setAttribute('aria-valuenow', String(Math.round(own - moved)))
     return next
   }
+  const narrowest = (i: number) => Math.max(44, Number(columns[i].grow))
   const sizes = (bar: HTMLElement) => {
     const cell = bar.parentElement!
-    return [(cell.previousElementSibling as HTMLElement).offsetWidth, cell.offsetWidth]
+    const cells = [...cell.parentElement!.children] as HTMLElement[]
+    return cells.slice(cells.indexOf(cell) - 1).map((cell) => cell.offsetWidth)
   }
   function divider(at: number, label: string) {
     return (
@@ -109,8 +117,8 @@ export function useList<T>(
         role="separator"
         aria-orientation="vertical"
         aria-label={'Resize ' + label}
-        aria-valuemin={44}
-        aria-valuenow={widths[at + 1] ?? 44}
+        aria-valuemin={narrowest(at)}
+        aria-valuenow={widths[at + 1] ?? narrowest(at)}
         tabIndex={0}
         onFocus={(e) =>
           e.currentTarget.setAttribute('aria-valuenow', String(sizes(e.currentTarget)[1]))
@@ -154,7 +162,7 @@ export function useList<T>(
         const button = (column.value || column.home) && (
           <button
             className="at-sort"
-            title={column.tip ?? 'Sort by ' + label.toLowerCase()}
+            {...hint(column.tip ?? 'Sort by ' + label.toLowerCase())}
             onClick={() => press(i)}
           >
             <b>{label}</b>

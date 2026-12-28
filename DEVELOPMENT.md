@@ -147,6 +147,24 @@ The desktop rejects a library call while another one runs. `ui/queue.ts` sends c
 
 LOOT, separators and conflicts inside BSA archives are left out until the backend supports them.
 
+## Nexus Mods
+
+This is a test version for a personal API key. Signing in through the browser, `nxm:` links, collections and a download queue come later. Nexus Mods first has to register Atrium for the sign-in.
+
+`src-tauri/src/nexus.rs` makes every request but those for pictures. The page only sends numbers and filters, never an address. The lists, details and files come from the [v2 GraphQL API](https://graphql.nexusmods.com/), which needs no key, so none is sent. That API is unfinished and any field can be missing. The account and the download links come from the v1 API with the key in a header. Every request names Atrium and its version, as the [acceptable use policy](https://help.nexusmods.com/article/114-api-acceptable-use-policy) asks. After HTTP 429, Atrium asks nothing until the time in the headers.
+
+- The key goes from the page to the desktop once. `keyring` 4.2.0 stores it in the Windows Credential Manager or the macOS Keychain. It has no `Debug`, and messages about failures are fixed texts, because those of the HTTP client can contain addresses. Requests with the key follow no redirect.
+- `ureq` 3.6.1 with rustls makes the requests. These two are the only new direct packages.
+- A download goes to `nexus-downloads` as a `.part` file and gets its name once its size is right. Nexus Mods gives no checksum with the file list, so only the size is checked. The ZIP then goes through `offer`, as one from the file dialog does, and is deleted after the import.
+- Pictures load in the page. The CSP allows `staticdelivery.nexusmods.com` and `images.nexusmods.com` for that and nothing else. Descriptions are turned into plain text by `plain` in `ui/features/format.ts`. The API has only one picture per mod.
+- Newer files have no name in the API, only a place on the server and a kind. `ModFile::filename` gives them one in the style of the older files, such as `SkyUI-12604-6-11-1778020881.zip`.
+- Database migration 7 (`nexus.sql`) adds the numbers of the mod and the file on Nexus Mods to an archive. A download stores them with the import. Older imports have none, so `nexusId` and `isFile` in `ui/features/format.ts` read them from the name of the ZIP. An older Atrium cannot open a library after this migration.
+- **In library** and **Update** in Browse come from these numbers and the version. **Update** only shows for plain version numbers.
+- `Versions.tsx` is the list of versions in Library and Mods. `lineUp` picks the files on Nexus Mods that replace the ones in the library: those with the same `groupId`. If no current file has it, the page shows the main files and says that it does not know. Atrium asks when a mod is opened, never for a whole list, and `remember` in `ui/features/nexus.ts` keeps an answer for ten minutes.
+- Adult mods are shown by default. The switch in Settings is kept in the page, like the theme. It is sent with every list, and it also hides the pictures in the Library.
+
+`src-tauri/src/nexus/tests.rs` runs against a small local server. `cargo test -p atrium -- --ignored` asks the real Nexus Mods, without a key, whether it still has the fields. Nobody has tried a real key or Windows yet.
+
 ## Load order
 
 `crates/storage/src/plugins.rs` works out which plugins Skyrim would load for a profile, in which order, and what they need. The Plugins page asks the desktop command `plugins`. It takes the number of the last check, the saved profile and, to save, the complete new order. It returns every plugin with its place, masters, missing masters and problem.

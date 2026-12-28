@@ -1,7 +1,7 @@
 // Test-only JSON transport. Reopen the database for every UI action.
 use atrium_storage::{
     preview::{Analysis, FileQuery},
-    Action, Inspect, LastResult, Metadata, Resolution, Store, Target,
+    Action, Inspect, LastResult, Metadata, NexusFile, Resolution, Store, Target,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
@@ -32,6 +32,7 @@ enum Request {
     Import {
         fixture: u32,
         details: Metadata,
+        nexus: Option<NexusFile>,
     },
     Files {
         inspect: String,
@@ -143,7 +144,11 @@ fn main() {
         Request::Part { .. } => unreachable!("answered without a library"),
         Request::Files { inspect } => json!(store.list_files(&inspect)),
         Request::Remove { remove } => json!(store.remove_version(&remove)),
-        Request::Import { fixture, details } => {
+        Request::Import {
+            fixture,
+            details,
+            nexus,
+        } => {
             let path = dir.join(format!("Pines v{fixture}.0.zip"));
             if !path.exists() {
                 let mut zip = ZipWriter::new(File::create_new(&path).unwrap());
@@ -152,7 +157,11 @@ fn main() {
                 write!(zip, "{fixture}").unwrap();
                 zip.finish().unwrap();
             }
-            json!(store.import_zip(&path, details, |_| true))
+            let result = store.import_zip(&path, details, |_| true);
+            if let (Ok(done), Some(file)) = (&result, nexus) {
+                store.set_nexus_file(&done.variant_id, file).unwrap();
+            }
+            json!(result)
         }
     };
     println!("{result}");

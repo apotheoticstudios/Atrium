@@ -174,7 +174,7 @@ test('a pair has no winner until someone picks one, and Undo takes it back', asy
   await press('Use mod order')
   await saved()
   expect((await profile()).policy.rules).toEqual([{ before: oak.modId, after: snow.modId }])
-  await press('Start over…')
+  await press('Start over')
   await press('Clear all winners')
   await saved()
   expect((await profile()).policy.rules).toEqual([])
@@ -198,7 +198,7 @@ test('plugins show what is missing, and turning one off takes along what needs i
   const [{ variantId }] = await twoMods()
   const plugin = (name: string, more: Partial<Plugin> = {}): Plugin => ({
     ...{ name, enabled: true, index: null, master: false, light: false, fixed: false },
-    ...{ masters: [], missing: [], variantId, problem: null },
+    ...{ masters: [], missing: [], variantId, problem: null, modOff: false },
     ...more,
   })
   let list = [
@@ -225,7 +225,7 @@ test('plugins show what is missing, and turning one off takes along what needs i
   expect(labelled('Active full plugins').getAttribute('aria-valuenow')).toBe('4')
   await press('Errors, 1')
   expect(column('> .name')).toEqual(['Lost.esp'])
-  expect(query('.at-mod .cross').title).toContain('Needs Gone.esm.')
+  expect(query('.at-mod .cross').dataset.hint).toContain('Needs Gone.esm.')
   await press('All4')
   await press('Base.esp')
   expect(states()).toEqual(['Active', 'Disabled', 'Disabled', 'Active'])
@@ -241,7 +241,44 @@ test('plugins show what is missing, and turning one off takes along what needs i
   expect(states()).toEqual(['Active', 'Active', 'Active', 'Active'])
   // Sorting with LOOT is not there yet, and the button says so.
   expect(button('Sort')!.disabled).toBe(true)
-  expect(button('Sort')!.title).toContain('LOOT')
+  expect(button('Sort')!.dataset.hint).toContain('LOOT')
+})
+
+test('plugins of a disabled mod show as disabled and cannot be turned on', async () => {
+  const [{ variantId }] = await twoMods()
+  const plugin = (name: string, more: Partial<Plugin> = {}): Plugin => ({
+    ...{ name, enabled: true, index: '00', master: false, light: false, fixed: false },
+    ...{ masters: [], missing: [], variantId, problem: null, modOff: false },
+    ...more,
+  })
+  const off = { enabled: false, index: null, modOff: true }
+  const list = [plugin('Off.esm', off), plugin('Base.esp'), plugin('More.esp', off)]
+  const sent: (PluginLine[] | null)[] = []
+  await mount({
+    preview: {
+      ...previewOf(app.dir),
+      plugins: async (_, __, order) => {
+        sent.push(order)
+        return list
+      },
+    },
+  })
+  await visit('plugins')
+  expect(column('> .name')).toEqual(['Off.esm', 'Base.esp', 'More.esp'])
+  expect(column('.at-state')).toEqual(['Disabled', 'Active', 'Disabled'])
+  const state = labelled<HTMLButtonElement>('Off.esm')
+  expect(state.disabled).toBe(true)
+  expect(labelled('Active full plugins').getAttribute('aria-valuenow')).toBe('1')
+  // The hint shows after a moment, for a disabled button too.
+  const rest = Object.assign(new Event('animationstart', { bubbles: true }), {
+    animationName: 'at-hint',
+  })
+  await act(async () => state.dispatchEvent(rest))
+  expect(text('.at-hint')).toBe('Enable Oak in Mods to use this plugin')
+  await key(document.body, 'Escape')
+  expect(document.querySelector('.at-hint')).toBeNull()
+  await press('Base.esp')
+  expect(sent.at(-1)).toEqual([{ name: 'Base.esp', enabled: false }])
 })
 
 test('profiles can be made, copied, renamed and deleted', async () => {
@@ -249,7 +286,7 @@ test('profiles can be made, copied, renamed and deleted', async () => {
   await mount()
   await visit('profiles')
   await rightClick(query('.at-card'))
-  expect(button('Delete…')!.disabled).toBe(true)
+  expect(button('Delete')!.disabled).toBe(true)
   await key(query('[role=menu]'), 'Escape')
 
   await press('New profile')
@@ -275,7 +312,27 @@ test('profiles can be made, copied, renamed and deleted', async () => {
   await press('Switch to Default')
   expect(text('.at-who')).toContain('Default')
   await press('Edit Summit')
-  await press('Delete…')
+  await press('Delete')
   await press('Delete')
   expect((await load()).profiles.map((p) => p.name)).toEqual(['Default'])
+})
+
+test('the keyboard keeps its place when the view or the profile changes', async () => {
+  await twoMods()
+  await dispatch({ type: 'create', name: 'Other', source: { id: 'default', revision: 2 } })
+  await dispatch({ type: 'select', id: 'default' })
+  await mount()
+  await visit('conflicts')
+  const tab = () => query('[role=tablist] [aria-selected=true]')
+  expect(tab().textContent).toBe('Mods')
+  await act(async () => tab().focus())
+  for (const now of ['Files', 'Mods']) {
+    await key(document.activeElement!, 'ArrowRight')
+    expect(tab().textContent).toBe(now)
+    expect(document.activeElement).toBe(tab())
+  }
+  await visit('profiles')
+  await act(async () => button('Switch to Other')!.focus())
+  await press('Switch to Other')
+  expect(document.activeElement).toBe(button('Edit Other'))
 })

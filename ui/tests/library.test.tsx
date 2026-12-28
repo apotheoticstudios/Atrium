@@ -38,7 +38,7 @@ test('the first start leads to an empty library, and a ZIP into the open profile
   expect(text('main')).toBe('')
   await press('Start')
   expect(text('.at-none')).toBe('Import a ZIP file, or drop it here.')
-  await press('Import…')
+  await press('Import')
   expect(field('Name').value).toBe('Pines')
   expect(field('Version').value).toBe('1.0')
   await press('Import')
@@ -205,11 +205,35 @@ test('mods go in and out of any profile, and only unused ones can be deleted', a
   expect((await profile('Other')).rows).toHaveLength(1)
   // The open profile stays the same one.
   expect((await load()).selectedId).toBe('default')
-  expect(button('Delete…')!.disabled).toBe(true)
+  expect(button('Delete')!.disabled).toBe(true)
   await press('Other')
   await key(query('main .at-mod[data-id]'), 'Delete')
   await press('Delete')
   expect(await versions()).toEqual(['Oak 1.0', 'Snow 1.0'])
   await type(document.querySelector('[aria-label="Search the library"]')!, 'zzz')
   expect(text('.at-none')).toBe('No mods match.')
+})
+
+test('a column keeps the width it was given, and a double click takes it back', async () => {
+  await twoMods()
+  // jsdom lays nothing out.
+  const width = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'offsetWidth')!
+  Object.defineProperty(HTMLElement.prototype, 'offsetWidth', { configurable: true, value: 200 })
+  try {
+    const own = () => query('.at-library').style.getPropertyValue('--w2')
+    const bar = () => query('.at-library [aria-label="Resize Version"]')
+    await mount()
+    await visit('library')
+    await key(bar(), 'ArrowLeft')
+    expect(own()).toBe('208px')
+    // The names give the room, not the column on the other side.
+    expect(query('.at-library').style.getPropertyValue('--w3')).toBe('200px')
+    await mount()
+    await visit('library')
+    expect(own()).toBe('208px')
+    await act(async () => bar().dispatchEvent(new MouseEvent('dblclick', { bubbles: true })))
+    expect(own()).toBe('')
+  } finally {
+    Object.defineProperty(HTMLElement.prototype, 'offsetWidth', width)
+  }
 })

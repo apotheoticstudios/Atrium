@@ -93,7 +93,7 @@ export function useDeploy({
           kind: 'cross',
           title: 'Can’t deploy',
           text: 'Atrium cannot deploy to Skyrim itself yet. Choose an empty folder to try it out.',
-          actions: [{ label: 'Choose folder…', go: () => void choose() }],
+          actions: [{ label: 'Choose folder', go: () => void choose() }],
         })
       else stop({ kind: 'cross', title: `Can’t ${kind}`, text: message, actions: [again] })
     } finally {
@@ -199,7 +199,7 @@ export function useDeploy({
       onState(next)
       await start('deploy')
     } catch (err) {
-      const actions = [{ label: 'Choose another…', go: () => void choose() }]
+      const actions = [{ label: 'Choose another', go: () => void choose() }]
       stop({ kind: 'cross', title: 'Can’t use this folder', text: failure(err).message, actions })
     }
   }

@@ -510,8 +510,9 @@ mod restart {
         conn.execute_batch(include_str!("sample.sql")).unwrap();
         conn.execute_batch(include_str!("library.sql")).unwrap();
         conn.execute_batch(include_str!("priority.sql")).unwrap();
-        let before = crate::snapshot(&conn).unwrap();
         drop(conn);
+        let mut fresh = Store::open_sample(&tmp.path().join("fresh.db")).unwrap();
+        let before = fresh.execute(Action::Load).unwrap();
         let mut store = Store::open(&db).unwrap();
         assert_eq!(store.execute(Action::Load).unwrap(), before);
         assert!(store.deployment_state().unwrap().folder.is_none());

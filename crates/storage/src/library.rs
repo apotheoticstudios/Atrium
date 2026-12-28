@@ -22,6 +22,14 @@ pub struct Archive {
     pub expanded_bytes: u64,
     pub file_count: usize,
     pub digest: String,
+    pub nexus: Option<NexusFile>,
+}
+/// A file on Nexus Mods, by the numbers that it has there.
+#[derive(Clone, Copy, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NexusFile {
+    pub mod_id: u32,
+    pub file_id: u32,
 }
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -502,6 +510,15 @@ impl Store {
         damaged |= published.put(&staged, zip, digest, bytes, progress)?;
         published.0.clear();
         Ok(damaged)
+    }
+
+    /// Remembers where the ZIP of a version came from, unless that is known already.
+    pub fn set_nexus_file(&mut self, id: &str, file: NexusFile) -> Result<()> {
+        self.0.execute(
+            "UPDATE archives SET nexus_mod=?2,nexus_file=?3 WHERE variant_id=?1 AND nexus_mod IS NULL",
+            params![id, file.mod_id, file.file_id],
+        )?;
+        Ok(())
     }
 
     pub fn remove_version(&mut self, id: &str) -> Result<()> {

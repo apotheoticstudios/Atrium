@@ -9,7 +9,7 @@ let asked: LogQuery[] = []
 const write = (source: Source, message: string, level: Level = 'info', time = Date.now()) =>
   log.unshift({ id: log.length + 1, time, level, source, message, profile: 'Winter' })
 /** Answers as the desktop does, but with three lines on a page. */
-const api: LogsApi = async (query) => {
+const page: LogsApi['page'] = async (query) => {
   asked.push(query)
   const { level, source, text = '', before } = query
   const all = log.filter(
@@ -20,6 +20,14 @@ const api: LogsApi = async (query) => {
       (!before || e.id < before),
   )
   return { entries: all.slice(0, 3), next: all.length > 3 ? all[2].id : null }
+}
+let tell = (_: number) => {}
+const api: LogsApi = {
+  page,
+  added: async (cb) => {
+    tell = cb
+    return () => (tell = () => {})
+  },
 }
 const lines = () =>
   [...document.querySelectorAll('.at-line > :last-child')].map((el) => el.textContent)
@@ -71,7 +79,7 @@ test('the log shows every source, filters and finds lines, and goes back page by
     [...document.querySelectorAll<HTMLElement>('.at-lograil .ln')].find(
       (el) => el.firstElementChild!.textContent === name,
     )!
-  expect(source('Library').querySelector('b')!.title).toBe('Error today')
+  expect(source('Library').querySelector('b')!.dataset.hint).toBe('Error today')
   expect(source('Tools').className).toContain('quiet')
   await act(async () => source('Library').click())
   await wait()
@@ -95,9 +103,12 @@ test('the log shows every source, filters and finds lines, and goes back page by
 test('new lines appear by themselves, and a failure stops the asking', async () => {
   write('Atrium', 'Atrium started.')
   let broken = false
-  const logs: LogsApi = async (query) => {
-    if (broken) throw { code: 'IO', message: 'The log cannot be read.' }
-    return api(query)
+  const logs: LogsApi = {
+    ...api,
+    page: async (query) => {
+      if (broken) throw { code: 'IO', message: 'The log cannot be read.' }
+      return page(query)
+    },
   }
   await mount({ logs })
   vi.useFakeTimers()
@@ -106,14 +117,23 @@ test('new lines appear by themselves, and a failure stops the asking', async () 
     await act(async () => query('nav a[href="#logs"]').click())
     await pass(10)
     expect(lines()).toEqual(['Atrium started.Winter'])
-    write('Deploy', 'Purged.')
-    await pass(2100)
-    expect(lines()).toEqual(['Atrium started.Winter', 'Purged.Winter'])
+    // Many lines at once are read only once.
+    asked = []
+    for (const message of ['Checked.', 'Moved.', 'Purged.']) {
+      write('Deploy', message)
+      tell(log[0].id)
+    }
+    await pass(60)
+    expect(lines().slice(-2)).toEqual(['Moved.Winter', 'Purged.Winter'])
+    expect(asked).toHaveLength(6)
     broken = true
-    await pass(2100)
+    write('Atrium', 'The log cannot be read.', 'error')
+    tell(log[0].id)
+    await pass(60)
     expect(text('.at-nolines')).toContain('The log cannot be read.')
     asked = []
     broken = false
+    tell(99)
     await pass(9000)
     expect(asked).toEqual([])
     await act(async () => button('Try again')!.click())

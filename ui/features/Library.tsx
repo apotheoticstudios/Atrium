@@ -9,7 +9,9 @@ import { Copy } from './ModDetails'
 import type { Shown } from './Mods'
 import { judge } from './pairs'
 import { useSelect } from './select'
-import { Tool } from './Toolbar'
+import type { Nexus } from './nexus'
+import { idOf, useDetails, Versions } from './Versions'
+import { hint } from './Hint'
 import { count, list as listed } from './words'
 
 /** All versions of one mod, the newest first. */
@@ -99,6 +101,7 @@ export function Library({
   assign,
   perform,
   onGone,
+  nexus,
   data,
   profile,
   conflicts,
@@ -110,6 +113,7 @@ export function Library({
   perform: (...actions: Action[]) => Promise<Workspace>
   /** Versions that are not in the library any more. */
   onGone: (ids: string[]) => void
+  nexus: Nexus
 }) {
   const table = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLElement>(null)
@@ -189,7 +193,7 @@ export function Library({
     <button
       key={key}
       className="ln"
-      title={title}
+      {...hint(title)}
       aria-current={key === view}
       onClick={() => {
         setView(key)
@@ -214,12 +218,18 @@ export function Library({
   }
   const only = own.length === 1 ? own[0] : undefined
   const page = only && pageOf(only)
+  const about = useDetails(nexus.api, only && idOf(only.versions))
+  const seen = about.details?.mod
+  const picture =
+    seen && (nexus.adult || !seen.adultContent)
+      ? (seen.thumbnailLargeUrl ?? seen.pictureUrl)
+      : undefined
   return (
     <div className={'at-lib' + (open && own.length ? ' open' : '')}>
       <div className="cols">
         <nav className="at-librail" aria-label="Library">
           <button className="at-tool t-small primary import" onClick={offer}>
-            Import…
+            Import
           </button>
           <label className="find">
             <Icon name="search" />
@@ -234,7 +244,7 @@ export function Library({
           </label>
           <div className="scroll">
             <div className="views">
-              <button className="ln" disabled title="Atrium cannot watch a folder yet">
+              <button className="ln" disabled {...hint('Atrium cannot watch a folder yet')}>
                 <span>Downloads</span>
               </button>
               {(Object.keys(views) as (keyof typeof views)[]).map((key) => {
@@ -266,7 +276,7 @@ export function Library({
                 <>
                   <span className="free t-small muted">{bytes(wasted)} not used</span>
                   <button className="at-btn t-strong tidy" onClick={() => setTidying(true)}>
-                    Clean up…
+                    Clean up
                   </button>
                 </>
               )}
@@ -313,7 +323,7 @@ export function Library({
                   title: profile.name,
                   go: () => toggle(profile.id, about),
                 },
-                { label: 'Delete…', disabled: !!used, title: used, go: () => askDelete(about) },
+                { label: 'Delete', disabled: !!used, title: used, go: () => askDelete(about) },
               ],
             })
           }}
@@ -328,13 +338,13 @@ export function Library({
               tabIndex={mod.id === start ? 0 : -1}
               data-id={mod.id}
             >
-              <span role="gridcell" className="name t-strong" title={mod.name}>
+              <span role="gridcell" className="name t-strong" data-hint={mod.name}>
                 {mod.name}
               </span>
               <span
                 role="gridcell"
                 className="more t-small muted"
-                title={mod.versions.map((v) => v.version).join('\n')}
+                data-hint={mod.versions.map((v) => v.version).join('\n')}
               >
                 <span>{mod.versions[0].version}</span>
                 {mod.versions.length > 1 && <i>+{mod.versions.length - 1}</i>}
@@ -362,6 +372,7 @@ export function Library({
         >
           {own.length > 0 && (
             <>
+              <Picture src={picture} />
               <div className="in">
                 <h2 className="t-title">{only?.name ?? count(own.length, 'mod')}</h2>
                 <p className="t-small muted">
@@ -376,7 +387,7 @@ export function Library({
                   const version = only?.used.get(id)
                   return (
                     <div key={id} className="p">
-                      <span className="t-body" title={name}>
+                      <span className="t-body" data-hint={name}>
                         {name}
                       </span>
                       {only && version && only.versions.length > 1 ? (
@@ -384,7 +395,7 @@ export function Library({
                           className={
                             'at-tool t-small ver' + (version === only.versions[0] ? '' : ' warning')
                           }
-                          title={'Change the version in ' + name}
+                          {...hint('Change the version in ' + name)}
                           aria-label={`Version in ${name}: ${version.version}`}
                           aria-haspopup="menu"
                           onClick={(e) =>
@@ -402,7 +413,7 @@ export function Library({
                           {version.version}
                         </button>
                       ) : (
-                        <span className="t-small muted">
+                        <span className="t-small muted" data-hint={version?.version}>
                           {only
                             ? version?.version
                             : having > 0 && !full && `${having} of ${own.length}`}
@@ -413,7 +424,7 @@ export function Library({
                         role="switch"
                         aria-checked={full}
                         aria-label={name}
-                        title={(full ? 'Remove from ' : 'Add to ') + name}
+                        {...hint((full ? 'Remove from ' : 'Add to ') + name)}
                         onClick={() => toggle(id, own)}
                       >
                         {full ? 'Added' : 'Add'}
@@ -423,40 +434,14 @@ export function Library({
                 })}
                 {only && (
                   <>
-                    <h3 className="t-small">{only.versions.length > 1 ? 'Versions' : 'Version'}</h3>
-                    {only.versions.map((v) => {
-                      const having = profiles.filter((p) => only.used.get(p.id) === v)
-                      return (
-                        <div key={v.id} className="v">
-                          <span className="t-strong" title={v.archive?.filename}>
-                            {v.version}
-                          </span>
-                          <span className="t-small muted">{bytes(space([v]))}</span>
-                          {only.versions.length > 1 && (
-                            <Tool
-                              label={'Delete version ' + v.version}
-                              off={
-                                having.length
-                                  ? 'Used in ' +
-                                    listed(
-                                      having.map((p) => p.name),
-                                      6,
-                                    )
-                                  : undefined
-                              }
-                              onClick={() =>
-                                setDeleting({
-                                  title: `Delete ${only.name} ${v.version}?`,
-                                  versions: [v],
-                                })
-                              }
-                            >
-                              Delete…
-                            </Tool>
-                          )}
-                        </div>
-                      )
-                    })}
+                    <Versions
+                      mod={only}
+                      {...{ profile, profiles, about, nexus, offer }}
+                      use={(v) => void assign([profile.id], [only.id], v.id)}
+                      remove={(v) =>
+                        setDeleting({ title: `Delete ${only.name} ${v.version}?`, versions: [v] })
+                      }
+                    />
                     <Here mod={only} {...{ profile, plugins, conflicts }} />
                   </>
                 )}
@@ -466,16 +451,16 @@ export function Library({
                 <button
                   className="at-btn t-strong quiet del"
                   disabled={!!usedBy(own)}
-                  title={usedBy(own)}
+                  {...hint(usedBy(own))}
                   onClick={() => askDelete(own)}
                 >
-                  Delete…
+                  Delete
                 </button>
               </div>
               <button
                 className="close"
                 aria-label="Close"
-                title="Close"
+                data-hint="Close"
                 onClick={() => {
                   setOpen(false)
                   if (start) focus(start)
@@ -500,8 +485,29 @@ export function Library({
   )
 }
 
-const pageOf = (mod: Family) =>
-  mod.versions.map((v) => v.archive && nexusPage(v.archive.filename)).find((page) => page)
+const pageOf = (mod: Family) => mod.versions.map((v) => nexusPage(v.archive)).find((page) => page)
+
+/** Pictures that arrived before, which need no time to open. */
+const shown = new Set<string>()
+/** Takes no place until it is there, also when it never comes. */
+function Picture({ src }: { src: string | null | undefined }) {
+  const [, arrived] = useState('')
+  if (!src) return null
+  return (
+    <div className={'pic' + (shown.has(src) ? ' on' : '')}>
+      <img
+        key={src}
+        src={src}
+        alt=""
+        referrerPolicy="no-referrer"
+        onLoad={() => {
+          shown.add(src)
+          arrived(src)
+        }}
+      />
+    </div>
+  )
+}
 
 /** What the mod does in the open profile. */
 function Here({

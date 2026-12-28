@@ -89,8 +89,9 @@ impl Log {
         self.path.with_extension("old.log")
     }
 
-    /// Does nothing if the log cannot be written. What it is about has to go on.
-    pub fn write(&self, level: Level, source: Source, profile: Option<&str>, message: &str) {
+    /// Does nothing if the log cannot be written. What it is about has to go on. Returns the ID of
+    /// the entry.
+    pub fn write(&self, level: Level, source: Source, profile: Option<&str>, message: &str) -> u64 {
         let message = shorten(message, &self.home);
         let mut last = self.last.lock().unwrap_or_else(PoisonError::into_inner);
         let now = SystemTime::now().duration_since(UNIX_EPOCH);
@@ -105,6 +106,7 @@ impl Log {
             message: message.chars().take(LENGTH).collect(),
             profile: profile.map(str::to_owned),
         });
+        *last
     }
     fn append(&self, entry: &Entry) -> io::Result<()> {
         // The break comes first, so that an entry cut off by a crash does not spoil this one.

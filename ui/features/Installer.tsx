@@ -4,6 +4,7 @@ import type { Choice, InstallerGroup, InstallerOption, LibraryApi, Wizard } from
 import { Dialog } from './Dialog'
 import { failure } from './failure'
 import { bytes } from './format'
+import { hint } from './Hint'
 import { count, list as listed } from './words'
 
 const hints: Partial<Record<InstallerGroup['kind'], string>> = {
@@ -67,7 +68,8 @@ function Picture({ load, image, alt }: { load: Load; image: string; alt: string 
       wanted = false
     }
   }, [load, image])
-  return <img src={src} alt={src ? alt : ''} />
+  // Some mods name pictures that no browser can show, such as DDS files.
+  return <img src={src} alt={src ? alt : ''} onError={() => setSrc(undefined)} />
 }
 
 /** The pages of a FOMOD installer. The backend decides everything again after every choice. */
@@ -193,7 +195,7 @@ export function Installer({
                   key={p?.step ?? 'end'}
                   className="ln"
                   aria-current={i === at ? 'step' : undefined}
-                  title={open ? 'Needs a choice' : undefined}
+                  {...hint(open ? 'Needs a choice' : undefined)}
                   onClick={() => turn(i)}
                 >
                   <span>{p ? p.name || `Page ${i + 1}` : 'Summary'}</span>
@@ -266,7 +268,7 @@ export function Installer({
             {shown?.option.image && (
               <button
                 className="pic"
-                title={big ? 'Make smaller' : 'Make larger'}
+                {...hint(big ? 'Make smaller' : 'Make larger')}
                 onClick={() => setBig(!big)}
               >
                 <Picture load={load} image={shown.option.image} alt={shown.option.name} />
@@ -302,7 +304,7 @@ export function Installer({
         <button
           className="at-btn t-strong primary next"
           disabled={end && (busy || !!stop)}
-          title={end ? stop : undefined}
+          {...hint(end ? stop : undefined)}
           onClick={() => (end ? go() : turn(at + 1))}
         >
           {end ? 'Import' : 'Next'}
@@ -373,7 +375,7 @@ function Group({
                     className={'sign ' + name}
                     role="img"
                     aria-label={text}
-                    title={text}
+                    data-hint={text}
                   >
                     <Icon name={name} />
                   </span>

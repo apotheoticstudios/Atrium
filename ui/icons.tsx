@@ -63,6 +63,24 @@ const shapes = {
       <path d="M3.7 13v7.3h16.6V13" fill="none" stroke="currentColor" strokeWidth="3" />
     </>
   ),
+  downloads: (
+    <>
+      <rect x="10" y="3" width="4" height="8" rx="1" />
+      <path
+        d="M6.4 10.4h11.2L12 16z"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinejoin="round"
+      />
+      <rect x="3.5" y="17.8" width="17" height="3.2" rx="1" />
+    </>
+  ),
+  endorse: (
+    <>
+      <rect x="2.5" y="10.5" width="4.5" height="10.5" rx="1" />
+      <path d="M8.6 11.2 12.2 3.4a1 1 0 0 1 .9-.6c1.6 0 2.7 1.3 2.4 2.9L14.9 9h4.4a2.2 2.2 0 0 1 2.1 2.8l-2 7.5A2.3 2.3 0 0 1 17.2 21H9.6a1 1 0 0 1-1-1z" />
+    </>
+  ),
   fnis: (
     <>
       <rect x="13.4" y="2.6" width="4.6" height="4.6" rx="1.5" />

@@ -11,7 +11,7 @@ use std::{
     path::Path,
     sync::{Mutex, MutexGuard, PoisonError},
 };
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 struct Logs {
     log: Log,
@@ -49,7 +49,9 @@ fn name(app: &AppHandle, id: Option<&str>) -> Option<String> {
 }
 fn write(app: &AppHandle, level: Level, source: Source, profile: Option<&str>, message: &str) {
     if let Some(logs) = app.try_state::<Logs>() {
-        logs.log.write(level, source, profile, message);
+        let id = logs.log.write(level, source, profile, message);
+        // Open pages show the line at once.
+        let _ = app.emit("log", id);
     }
 }
 /// Records something that worked. `profile` is a name here, and an ID wherever something can fail.
@@ -60,7 +62,8 @@ pub fn done(app: &AppHandle, source: Source, profile: Option<&str>, message: &st
 /// For these, trying again is enough, or the person stopped it. Nothing is wrong.
 fn level(failure: &Failure) -> Level {
     match failure.code {
-        "CANCELLED" | "BUSY" | "LIBRARY_BUSY" | "EXPIRED" => Level::Warning,
+        "CANCELLED" | "BUSY" | "LIBRARY_BUSY" | "EXPIRED" | "OFFLINE" | "NEXUS_LIMIT"
+        | "NEXUS_FREE" => Level::Warning,
         code if code.starts_with("STALE_") => Level::Warning,
         _ => Level::Error,
     }
@@ -207,6 +210,25 @@ fn outcome(request: &DeploymentAction, state: &DeploymentState) -> Option<String
         DeploymentAction::Forget => "Ended the deployment to a folder that is gone.".into(),
     })
 }
+/// Says that a deployment task begins, because it can take minutes.
+pub fn deploying(app: &AppHandle, request: &DeploymentAction) {
+    let message = match request {
+        DeploymentAction::Apply { .. } => "Started to change the deployment folder.",
+        DeploymentAction::Recover { .. } => "Started to recover an interrupted deployment.",
+        _ => return,
+    };
+    let profile = name(app, plan(request).as_deref());
+    done(app, Source::Deploy, profile.as_deref(), message);
+}
+/// Says that the files for a deployment, or without a profile for a purge, are being checked.
+pub fn planning(app: &AppHandle, profile: Option<&str>) {
+    let profile = name(app, profile);
+    let message = match &profile {
+        Some(name) => format!("Started to check the files to deploy the profile {name}."),
+        None => "Started to check the deployed files.".into(),
+    };
+    done(app, Source::Deploy, profile.as_deref(), &message);
+}
 pub fn deployment(app: &AppHandle, request: &DeploymentAction, state: &DeploymentState) {
     if let Some(message) = outcome(request, state) {
         let deployed = state.deployed.as_ref().map(|profile| profile.name.clone());
@@ -231,6 +253,11 @@ fn imported(zip: &str, title: &str, result: &Result<ImportResult, Failure>) -> (
         }
         Ok(_) => (Level::Info, format!("Imported {title} from {zip}.")),
     }
+}
+pub fn importing(app: &AppHandle, zip: &Path) {
+    let zip = zip.file_name().unwrap_or_default().to_string_lossy();
+    let message = format!("Started to import {zip}.");
+    done(app, Source::Library, None, &message);
 }
 pub fn import(app: &AppHandle, zip: &Path, title: &str, result: &Result<ImportResult, Failure>) {
     let zip = zip.file_name().unwrap_or_default().to_string_lossy();

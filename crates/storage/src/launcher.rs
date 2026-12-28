@@ -375,7 +375,7 @@ impl Store {
             None => checks.push(Check::new(
                 "Game folder",
                 "blocked",
-                "Choose a game folder or create a demo.",
+                "Choose a game folder or use the demo.",
             )),
             Some(g) if !g.valid => checks.push(Check::new(
                 "Game folder",

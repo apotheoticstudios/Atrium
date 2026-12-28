@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '../icons'
 import {
   sources,
@@ -10,6 +10,7 @@ import {
 } from '../logs'
 import { failure } from './failure'
 import { More, Tool } from './Toolbar'
+import { hint } from './Hint'
 import { count, when } from './words'
 
 const about: Record<Source, string> = {
@@ -62,9 +63,19 @@ const below = (el: HTMLElement) => el.scrollHeight - el.clientHeight - el.scroll
 
 /** Marks what was searched for. */
 function Found({ in: message, text }: { in: string; text: string }) {
-  if (!text) return message
+  // A path that is too long for a line breaks after a slash.
+  const whole = (part: string) =>
+    part.split(/(?<=[\\/])(?=\S)/).map((piece, i) => (
+      <Fragment key={i}>
+        {i > 0 && <wbr />}
+        {piece}
+      </Fragment>
+    ))
+  if (!text) return whole(message)
   const parts = message.split(new RegExp(`(${text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')})`, 'iu'))
-  return parts.map((part, i) => (i % 2 ? <mark key={i}>{part}</mark> : part))
+  return parts.map((part, i) => (
+    <Fragment key={i}>{i % 2 ? <mark>{part}</mark> : whole(part)}</Fragment>
+  ))
 }
 
 /** What Atrium did, like a terminal: the newest line is at the bottom. */
@@ -85,29 +96,42 @@ export function Logs({ api }: { api: LogsApi }) {
   const place = useRef({ left: 0, above: false })
   const fail = useCallback((err: unknown) => setError(failure(err).message), [])
 
-  // shortcut: asks every two seconds, have the desktop send an event if that ever shows.
-  // It stops after a failure, because every failure adds a line itself.
+  // The desktop tells of every line. It stops after a failure, because every failure adds a line
+  // itself.
   useEffect(() => {
     if (error) return
-    let timer: ReturnType<typeof setTimeout>
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let last = 0
     let wanted = true
-    const ask = async () => {
-      const { entries } = await api({})
-      if (!wanted) return
-      setNewest(entries[0]?.id ?? 0)
-      timer = setTimeout(() => void ask().catch(fail), 2000)
+    const show = () => {
+      timer = undefined
+      setNewest(last)
     }
-    void ask().catch(fail)
+    const sub = api.added((id) => {
+      last = Math.max(last, id)
+      // Many lines at once show up together.
+      if (wanted) timer ??= setTimeout(show, 50)
+    })
+    void sub
+      .then(() => api.page({}))
+      .then(({ entries }) => {
+        last = Math.max(last, entries[0]?.id ?? 0)
+        if (wanted) show()
+      })
+      .catch(fail)
     return () => {
       wanted = false
       clearTimeout(timer)
+      void sub.then((stop) => stop())
     }
   }, [api, error, fail])
 
   useEffect(() => {
     if (!newest) return
     let wanted = true
-    void Promise.all(sources.map(async (s) => [s, (await api({ source: s })).entries] as const))
+    void Promise.all(
+      sources.map(async (s) => [s, (await api.page({ source: s })).entries] as const),
+    )
       .then((all) => wanted && setRail(Object.fromEntries(all)))
       .catch(fail)
     return () => {
@@ -118,7 +142,8 @@ export function Logs({ api }: { api: LogsApi }) {
   useEffect(() => {
     if (newest === undefined) return
     let wanted = true
-    void api({ source, level, text })
+    void api
+      .page({ source, level, text })
       .then((next) => {
         if (!wanted) return
         setPage((old) => ({ ...(old?.key === key ? joined(next, old) : next), key }))
@@ -130,7 +155,7 @@ export function Logs({ api }: { api: LogsApi }) {
   }, [api, newest, key, source, level, text, fail])
 
   async function earlier() {
-    const { entries, next } = await api({ source, level, text, before: page!.next! })
+    const { entries, next } = await api.page({ source, level, text, before: page!.next! })
     setPage((old) => {
       // Another view, or a second click.
       if (old?.key !== key || old.next !== page!.next) return old
@@ -185,13 +210,13 @@ export function Logs({ api }: { api: LogsApi }) {
               <button
                 key={name}
                 className={'ln' + (now.length ? '' : ' quiet')}
-                title={about[name]}
+                {...hint(about[name])}
                 aria-current={source === name}
                 onClick={() => setSource(name)}
               >
                 <span>{name}</span>
                 {worst && (
-                  <b className={signs[worst].color} title={signs[worst].name + ' today'}>
+                  <b className={signs[worst].color} data-hint={signs[worst].name + ' today'}>
                     <Icon name={signs[worst].icon} />
                     <span className="sr">{signs[worst].name} today</span>
                   </b>
@@ -227,7 +252,7 @@ export function Logs({ api }: { api: LogsApi }) {
               {copied ? 'Copied' : 'Copy'}
             </Tool>
             <Tool className="late" off="Atrium cannot save the log to a file yet">
-              Save as…
+              Save as
             </Tool>
             <Tool className="late" off="Atrium cannot open the folder of the log yet">
               Open folder
@@ -284,7 +309,7 @@ export function Logs({ api }: { api: LogsApi }) {
                       <span>{line.source}</span>
                       <span>
                         {sign && (
-                          <b title={sign.name}>
+                          <b data-hint={sign.name}>
                             <Icon name={sign.icon} />
                             <span className="sr">{sign.name}</span>
                           </b>

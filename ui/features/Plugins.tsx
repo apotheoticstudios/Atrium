@@ -6,6 +6,7 @@ import { useList, type Column } from './List'
 import { Sign, State, type Shown } from './Mods'
 import { useSelect } from './select'
 import { More, Tool } from './Toolbar'
+import { hint } from './Hint'
 import { list as listed } from './words'
 
 const LOOT = 'Atrium cannot sort with LOOT yet'
@@ -29,7 +30,7 @@ export function turned(plugins: Plugin[], names: Set<string>, on: boolean): Set<
   const waiting = [...names]
   for (const name of waiting) {
     const plugin = byName.get(name)
-    if (!plugin || plugin.fixed || all.has(name)) continue
+    if (!plugin || plugin.fixed || plugin.modOff || all.has(name)) continue
     all.add(name)
     if (on) waiting.push(...plugin.masters)
     else waiting.push(...plugins.filter((p) => p.masters.includes(name)).map((p) => p.name))
@@ -112,7 +113,7 @@ export function Plugins({
   }, [plugins])
 
   const lines = (plugins ?? [])
-    .filter((p) => !p.fixed)
+    .filter((p) => !p.fixed && !p.modOff)
     .map(({ name, enabled }) => ({ name, enabled }))
   function turn(names: Set<string>, on: boolean) {
     const all = turned(plugins!, names, on)
@@ -149,7 +150,7 @@ export function Plugins({
     )
 
   const own = items.filter(({ plugin }) => chosen.has(plugin.name))
-  const free = own.filter(({ plugin }) => !plugin.fixed)
+  const free = own.filter(({ plugin }) => !plugin.fixed && !plugin.modOff)
   function onClick(e: MouseEvent<HTMLElement>) {
     const target = e.target as Element
     const name = target.closest<HTMLElement>('[data-id]')?.dataset.id
@@ -256,10 +257,10 @@ export function Plugins({
             <hr />
             <Tool off={LOOT}>Lock position</Tool>
             <Tool className="late2" off={LOOT}>
-              Set group…
+              Set group
             </Tool>
             <Tool className="late2" off={LOOT}>
-              Add rule…
+              Add rule
             </Tool>
             <Tool
               className="late"
@@ -309,7 +310,7 @@ export function Plugins({
               aria-valuemin={0}
               aria-valuemax={most}
               aria-valuenow={n}
-              title={`${n} of ${most} ${kind} plugins active`}
+              {...hint(`${n} of ${most} ${kind} plugins active`)}
             >
               <span>{name}</span>
               <i>
@@ -336,13 +337,14 @@ export function Plugins({
       >
         {list.head}
         {list.shown.map(({ plugin, i, mod, problem }) => {
-          const { name, enabled, fixed } = plugin
-          const also = fixed
-            ? []
-            : [...turned(plugins!, new Set([name]), !enabled)].filter(
-                (other) =>
-                  other !== name && plugins!.find((p) => p.name === other)!.enabled === enabled,
-              )
+          const { name, enabled, fixed, modOff } = plugin
+          const also =
+            fixed || modOff
+              ? []
+              : [...turned(plugins!, new Set([name]), !enabled)].filter(
+                  (other) =>
+                    other !== name && plugins!.find((p) => p.name === other)!.enabled === enabled,
+                )
           return (
             <div
               key={name}
@@ -356,13 +358,15 @@ export function Plugins({
                 <State
                   name={name}
                   on={enabled}
-                  disabled={fixed}
+                  disabled={fixed || modOff}
                   title={
                     fixed
                       ? 'Part of the game, always active'
-                      : also.length
-                        ? `Also turns ${enabled ? 'off' : 'on'} ${also.join(', ')}`
-                        : undefined
+                      : modOff
+                        ? `Enable ${mod} in Mods to use this plugin`
+                        : also.length
+                          ? `Also turns ${enabled ? 'off' : 'on'} ${also.join(', ')}`
+                          : undefined
                   }
                 />
               </span>
@@ -372,13 +376,13 @@ export function Plugins({
               <span role="gridcell" className="t-num muted">
                 {plugin.index}
               </span>
-              <span role="gridcell" className="name t-strong" title={name}>
+              <span role="gridcell" className="name t-strong" data-hint={name}>
                 {name}
               </span>
               <span role="gridcell" className="status t-small">
                 {problem && <Sign name="cross" className="cross" text={problem} />}
               </span>
-              <span role="gridcell" className="t-small muted" title={mod}>
+              <span role="gridcell" className="t-small muted" data-hint={mod}>
                 {mod}
               </span>
             </div>

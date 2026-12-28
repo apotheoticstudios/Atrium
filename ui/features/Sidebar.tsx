@@ -1,6 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react'
 import { Icon, Logo, type IconName } from '../icons'
 import type { Run } from './deploy'
+import { hint } from './Hint'
 import { count } from './words'
 
 export const pages = {
@@ -66,7 +67,7 @@ export function Sidebar({
         className={gear ? 'gear' : 't-strong' + (alert ? ' alert' : '')}
         aria-current={key === page ? 'page' : undefined}
         aria-label={gear ? 'Settings' : left && 'Conflicts, ' + left}
-        title={gear ? 'Settings' : left}
+        {...hint(gear ? 'Settings' : left)}
         onClick={(e) => {
           e.preventDefault()
           go(key)
@@ -89,7 +90,7 @@ export function Sidebar({
       {shared.map(link)}
       <hr />
       {profile !== undefined && (
-        <p className="at-who t-small" title={profile}>
+        <p className="at-who t-small" data-hint={profile}>
           <span className="sr">Active profile: </span>
           {profile}
         </p>
@@ -100,7 +101,7 @@ export function Sidebar({
         {pins.map((pin) => (
           <button
             key={pin.id}
-            title={pin.off ?? pin.name}
+            {...hint(pin.off ?? pin.name)}
             aria-label={pin.id === 'purge' ? pin.name : 'Run ' + pin.name}
             aria-busy={pin.busy}
             disabled={!!pin.off}
@@ -113,7 +114,7 @@ export function Sidebar({
       <button
         className="at-launch t-strong"
         disabled={launch.busy}
-        title={launch.title}
+        {...hint(launch.title)}
         onClick={launch.go}
       >
         <Icon name="run" />
@@ -142,7 +143,7 @@ function DeployButton({
   ) => (
     <button
       className={`at-deploy ${state} t-strong`}
-      title={title}
+      {...hint(title)}
       disabled={disabled}
       style={style}
       onClick={go}

@@ -47,7 +47,7 @@ export function Notice({ note, close }: { note: Note; close: () => void }) {
           </div>
         )}
       </div>
-      <button className="at-tool x" aria-label="Close" title="Close" onClick={close}>
+      <button className="at-tool x" aria-label="Close" data-hint="Close" onClick={close}>
         <Icon name="cross" />
       </button>
       {listed && (
@@ -55,7 +55,7 @@ export function Notice({ note, close }: { note: Note; close: () => void }) {
           <ul className="at-facts at-paths">
             {note.files!.map((path) => (
               <li key={path} className="t-path">
-                <span title={path}>{path}</span>
+                <span data-hint={path}>{path}</span>
               </li>
             ))}
           </ul>

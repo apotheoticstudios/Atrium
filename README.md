@@ -1,17 +1,32 @@
 # Atrium
 
-Atrium 0.5.0 is an offline desktop mod library for Skyrim Special Edition. Import ZIPs, organise profiles, resolve conflicts and try deployment without installing Skyrim. **Deploy** works with disposable folders only, so your mods do not reach the real game folder yet. On Windows, Atrium starts Skyrim, SKSE and your tools. Nobody has tried that on a Windows PC yet. Browsing Nexus Mods, collections and sorting with LOOT are still in development. A button that cannot do its work yet is greyed out and says why when you point at it.
+Atrium 0.5.0 is a desktop mod library for Skyrim Special Edition. Import ZIPs, find mods on Nexus Mods, organise profiles, resolve conflicts and try deployment without installing Skyrim. Everything but Nexus Mods works offline. **Deploy** works with disposable folders only, so your mods do not reach the real game folder yet. On Windows, Atrium starts Skyrim, SKSE and your tools. Nobody has tried that on a Windows PC yet. Nexus Mods is a test version that uses your personal API key. Collections and sorting with LOOT are still in development. A button that cannot do its work yet is greyed out and says why when you point at it.
 
 On macOS, double-click `Start-Atrium.command` after building. It opens the debug app if available, then falls back to the release app. The separate developer launcher `Start-Atrium-Team.command` runs two Claude Code sessions with editing and shell access. It uses your subscriptions and refuses a second run of the same assignment.
 
 ## Import mods
 
-1. Open **Library** and choose **Import…**, or drop up to 32 ZIPs onto the app. Atrium suggests a name and version from the file name, including the ones Nexus Mods uses. **Add to** puts the mod into a profile right away. You can skip a ZIP, cancel, or drop more while the window is open.
+1. Open **Library** and choose **Import**, or drop up to 32 ZIPs onto the app. Atrium suggests a name and version from the file name, including the ones Nexus Mods uses. **Add to** puts the mod into a profile right away. You can skip a ZIP, cancel, or drop more while the window is open.
 2. If a mod comes with a FOMOD installer, Atrium shows its pages and marks the options that go with the mods in your profile. Only the files you choose are imported. Atrium never runs a script from a mod. A ZIP with one of the older script installers can only be imported whole, and some of its files can end up in the wrong place.
 3. Give two different ZIPs the same mod name and different version numbers to group them. A new version takes the place of the old one in the profile, and the old one stays in the library. Importing the same ZIP twice returns the existing version. It also repairs library files of that version that are missing or damaged.
-4. Select a mod to add it to profiles or to change its version there. **Delete…** works once no profile uses it, also not as a disabled mod. It deletes Atrium’s ZIP copy and any files unique to it. Your original ZIP stays in place. **Clean up…** does the same for old versions and unused mods.
+4. Select a mod to add it to profiles or to change its version there. **Delete** works once no profile uses it, also not as a disabled mod. It deletes Atrium’s ZIP copy and any files unique to it. Your original ZIP stays in place. **Clean up** does the same for old versions and unused mods. A mod from Nexus Mods has its picture at the top.
+5. **Versions** lists the versions in your library and the ones on Nexus Mods. **Use** switches the open profile to a version, and **Install** gets one that you do not have. In **Mods**, right-click a mod and choose **Versions** for the same list. The mod keeps its place, whether it is active, and its rules. Files that you chose by hand in **Conflicts** stay with the old version.
 
 Profiles share a single copy of each extracted file.
+
+## Browse Nexus Mods
+
+**Browse** shows the mods for Skyrim Special Edition. Looking around needs no account. Search, choose an order or open **Filters**, or paste the link of a mod into the search field. Adult mods are shown. **Settings** has a switch that hides them. Atrium does not use your account to look around, so the content settings of your account only count on the website. Links that you saved in an earlier version are under **Saved links**.
+
+To download inside Atrium you need a Premium account:
+
+1. In **Settings**, choose **Get a key** next to **Nexus Mods**. Your browser opens your account page. Copy the personal API key from there.
+2. Paste it into the field and choose **Sign in**. Atrium checks the key with Nexus Mods and keeps it in the Windows Credential Manager, or in the Keychain on a Mac. **Sign out** deletes it.
+3. Choose **Install** on a mod. Atrium downloads its main file and opens the import with name, version, author and category filled in. **Files** has the others.
+
+With a free account, or without one, **Install** opens the files of the mod in your browser. Choose **Manual download** there, then import the ZIP. Atrium can only import ZIP files, so it does not download 7z or RAR. It does not answer **Mod Manager Download** on the website yet.
+
+A personal key is only for you and for testing. Do not share it.
 
 ## Arrange a profile
 
@@ -26,9 +41,9 @@ For example, let Oak supply `Data/textures/stone.dds` and Snow supply `Textures/
 
 ### Keep separate files for each profile
 
-Choose **Edit** on a profile, then **Import…** on a row and a folder containing the files. **Saves** accepts `.ess` and `.skse`. **INI files** accepts `Skyrim.ini`, `SkyrimPrefs.ini` and `SkyrimCustom.ini`. **Plugin lists** accepts `plugins.txt` and `loadorder.txt`. Put these files directly in the chosen folder. Only **Tool output** includes subfolders.
+Choose **Edit** on a profile, then **Import** on a row and a folder containing the files. **Saves** accepts `.ess` and `.skse`. **INI files** accepts `Skyrim.ini`, `SkyrimPrefs.ini` and `SkyrimCustom.ini`. **Plugin lists** accepts `plugins.txt` and `loadorder.txt`. Put these files directly in the chosen folder. Only **Tool output** includes subfolders.
 
-Atrium skips identical files. A name clash with different contents stops the import. **Show** opens the folder with your copies. If a row has a problem, open its folder, remove or rename the file it describes and try again. **Export…** creates a new folder inside the destination. Copying a profile copies its `plugins.txt`, which holds the load order. The other private folders start empty. Deleting a profile leaves its files under `skyrim-se.library/profiles/<id>`. These are offline copies. Skyrim still uses its own saves and settings.
+Atrium skips identical files. A name clash with different contents stops the import. **Show** opens the folder with your copies. If a row has a problem, open its folder, remove or rename the file it describes and try again. **Export** creates a new folder inside the destination. Copying a profile copies its `plugins.txt`, which holds the load order. The other private folders start empty. Deleting a profile leaves its files under `skyrim-se.library/profiles/<id>`. These are offline copies. Skyrim still uses its own saves and settings.
 
 If an import stops, choose the same folder to retry. Keep your source files. Atrium flushes each save, INI and plugin list to disk. It lets the operating system finish writing generated tool output in the background, so a power loss can affect recent copies.
 
@@ -36,7 +51,7 @@ If an import stops, choose the same folder to retry. Keep your source files. Atr
 
 Use a disposable local folder. Keep other apps from modifying it while Atrium works. Backups restore file contents only. They do not preserve timestamps, permissions, attributes such as read-only and hidden, or Windows alternate data streams. On Windows, use a folder on an NTFS drive.
 
-1. In **Settings**, choose a folder next to **Deploy to** that represents the contents of Data, or choose **Use demo** to let Atrium make an empty one. Keep it separate from the Atrium library and your game. Purge before you change it.
+1. In **Settings**, choose a folder next to **Deploy to** that represents the contents of Data, or, on a Mac, choose **Use demo** to let Atrium make an empty one. Keep it separate from the Atrium library and your game. Purge before you change it.
 2. Choose **Deploy**. It is greyed out when nothing has changed. A big mod list takes a while, and the button shows how far it is. Press it again to cancel, which works until files start to move. The folder is then exactly as it was.
 3. Switch to another profile and deploy to replace the first one. Atrium keeps the first original of every file across switches. The first small button above **Launch** purges. That restores those originals and removes what Atrium added. Files Atrium never managed stay in place.
 4. If another program edited or deleted a deployed file, Atrium stops before it changes anything. After **Deploy**, choose **Replace them** to put your mods back. Atrium keeps your edited files as the new originals, and a purge brings them back. After a purge, choose **Keep the changes** to leave them where they are.
@@ -49,7 +64,7 @@ Leave enough free space for backups and staged copies. The library keeps verifie
 
 1. In **Settings**, choose your Skyrim folder, which contains `SkyrimSE.exe` and `Data/Skyrim.esm`. **Auto-find** looks in the folder that Steam registered on Windows, common Steam folders and the libraries listed by Steam.
 2. Choose **Launch** and confirm. Atrium uses SKSE if it is there. It cannot verify that SKSE fits your version of Skyrim yet. If your copy of Skyrim is from Steam, start Steam first.
-3. In **Tools**, choose **Add tool…** to register a program. Pin up to three of them to have them above **Launch**. Removing a tool leaves the program itself in place.
+3. In **Tools**, choose **Add tool** to register a program. Pin up to three of them to have them above **Launch**. Removing a tool leaves the program itself in place.
 
 Skyrim starts with the files that are already in its folder. Atrium does not put your mods there yet. Skyrim and SKSE only start on Windows, and only while no check fails. The checks compare every file, which can take minutes with a big mod list. Tools start without these checks. Windows programs only run on Windows and Mac apps only on a Mac.
 
@@ -59,7 +74,7 @@ Skyrim starts with the files that are already in its folder. Atrium does not put
 
 Use standard, unencrypted ZIPs with Store or Deflate compression. Atrium rejects ZIP64 archives, links, dangerous or conflicting paths and excessive expansion. It supports up to 50,000 entries, a 32 MiB central directory, archives and individual files under 4 GiB, and 8 GiB total extracted data. Files over 16 MiB must expand by at most 1,000 times. Leave space for both the archive and its extracted contents during import. Atrium never runs files from an archive.
 
-A new library starts with an empty **Default** profile. Atrium keeps the SQLite catalogue in `skyrim-se.sqlite3` and the files in `skyrim-se.library`. Both are in `%LOCALAPPDATA%\studio.apotheotic.atrium` on Windows and `~/Library/Application Support/studio.apotheotic.atrium` on a Mac. A library that is already in `%APPDATA%\studio.apotheotic.atrium` stays there. Purge any test deployment before moving your workspace. Quit the app and back up both together. Include the adjacent `skyrim-se.demo` folder if you want to keep your test data. The Phase 1 sample database `sample-skyrim-se.sqlite3` stays separate.
+A new library starts with an empty **Default** profile. Atrium keeps the SQLite catalogue in `skyrim-se.sqlite3` and the files in `skyrim-se.library`. Both are in `%LOCALAPPDATA%\studio.apotheotic.atrium` on Windows and `~/Library/Application Support/studio.apotheotic.atrium` on a Mac. A library that is already in `%APPDATA%\studio.apotheotic.atrium` stays there. Purge any test deployment before moving your workspace. Quit the app and back up both together. A download waits in `nexus-downloads` in the same place until it is imported. You can delete that folder while Atrium is closed. Include the adjacent `skyrim-se.demo` folder if you want to keep your test data. The Phase 1 sample database `sample-skyrim-se.sqlite3` stays separate.
 
 ## Development
 

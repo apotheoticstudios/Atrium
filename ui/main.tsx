@@ -5,6 +5,7 @@ import type { PreviewApi } from './preview'
 import type { LauncherApi } from './launcher'
 import type { LogsApi } from './logs'
 import type { DeploymentApi } from './deployment'
+import type { NexusApi } from './nexus'
 import { queued } from './queue'
 import './design.css'
 
@@ -69,7 +70,8 @@ const library: LibraryApi | undefined = desktop
         desktop.event.listen<Parameters<typeof cb>[0]>('zip-drop', (e) => cb(e.payload)),
       progress: (cb) =>
         desktop.event.listen<Parameters<typeof cb>[0]>('import-progress', (e) => cb(e.payload)),
-      importZip: (token, details, choices) => invoke('import_zip', { token, details, choices }),
+      importZip: (token, details, choices, nexus) =>
+        invoke('import_zip', { token, details, choices, nexus }),
       installer: (token, target) => invoke('open_installer', { token, target }),
       pages: (token, choices) => desktop.core.invoke('installer_pages', { token, choices }),
       image: (token, image) => desktop.core.invoke('installer_image', { token, image }),
@@ -81,7 +83,26 @@ const library: LibraryApi | undefined = desktop
   : undefined
 // The log has files of its own, so it never waits for the library.
 const logs: LogsApi | undefined = desktop
-  ? (query) => desktop.core.invoke('logs', { query })
+  ? {
+      page: (query) => desktop.core.invoke('logs', { query }),
+      added: (cb) => desktop.event.listen<number>('log', (e) => cb(e.payload)),
+    }
+  : undefined
+// Nexus Mods never waits for the library either.
+const nexus: NexusApi | undefined = desktop
+  ? {
+      account: () => desktop.core.invoke('nexus_account'),
+      signIn: (key) => desktop.core.invoke('nexus_sign_in', { key }),
+      signOut: () => desktop.core.invoke('nexus_sign_out'),
+      mods: (query) => desktop.core.invoke('nexus_mods', { query }),
+      facets: (adult) => desktop.core.invoke('nexus_facets', { adult }),
+      details: (id) => desktop.core.invoke('nexus_details', { id }),
+      open: (id, file) => desktop.core.invoke('nexus_open', { id, file }),
+      get: (id, file) => desktop.core.invoke('nexus_get', { id, file }),
+      cancel: () => desktop.core.invoke('nexus_cancel'),
+      progress: (cb) =>
+        desktop.event.listen<Parameters<typeof cb>[0]>('nexus-progress', (e) => cb(e.payload)),
+    }
   : undefined
 let guard: ((close: () => void) => boolean) | undefined
 function onCloseGuard(handler: typeof guard) {
@@ -104,6 +125,7 @@ createRoot(document.getElementById('root')!).render(
     preview={preview}
     library={library}
     logs={logs}
+    nexus={nexus}
     onCloseGuard={onCloseGuard}
   />,
 )

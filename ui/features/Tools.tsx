@@ -6,6 +6,7 @@ import { useDrag, land } from './drag'
 import { useList, type Column } from './List'
 import { move } from './order'
 import { Tool } from './Toolbar'
+import { hint } from './Hint'
 import { fileName, when } from './words'
 
 export const PURGE = 'purge'
@@ -135,7 +136,7 @@ export function Tools({
       <div className="at-tools at-logbar" role="toolbar" aria-label="Tools">
         <div>
           <Tool className="primary" onClick={() => attempt({ type: 'addTool' })}>
-            Add tool…
+            Add tool
           </Tool>
           {error && (
             <p className="at-fail t-small" role="alert">
@@ -184,7 +185,7 @@ export function Tools({
                   <button
                     className="at-grip"
                     aria-label={'Move ' + tool.name}
-                    title="Drag, or press Alt with ↑ or ↓"
+                    {...hint('Drag, or press Alt with ↑ or ↓')}
                     {...grip}
                   >
                     <Icon name="grip" />
@@ -197,13 +198,13 @@ export function Tools({
                   aria-label={'Pin ' + tool.name}
                   aria-pressed={on}
                   disabled={full && !on}
-                  title={
+                  {...hint(
                     on
                       ? 'Unpin'
                       : full
                         ? 'Four tools are pinned. Unpin one first.'
-                        : 'Show above Launch'
-                  }
+                        : 'Show above Launch',
+                  )}
                   onClick={() => pin(on ? pins.filter((id) => id !== tool.id) : [...pins, tool.id])}
                 >
                   <Icon name="pin" />
@@ -214,17 +215,17 @@ export function Tools({
                   <Mark tool={tool} />
                 </span>
               </span>
-              <span role="cell" className="name t-strong" title={tool.path || undefined}>
+              <span role="cell" className="name t-strong" data-hint={tool.path || undefined}>
                 {tool.name}
               </span>
               <span role="cell" className="status t-small">
                 {status && (
-                  <span className={busy ? '' : state.className} title={busy ? '' : state.title}>
+                  <span className={busy ? '' : state.className} data-hint={busy ? '' : state.title}>
                     {status}
                   </span>
                 )}
               </span>
-              <span role="cell" className="t-small muted" title={uses(tool)}>
+              <span role="cell" className="t-small muted" data-hint={uses(tool)}>
                 {uses(tool)}
               </span>
               <span role="cell" className="last t-small muted">

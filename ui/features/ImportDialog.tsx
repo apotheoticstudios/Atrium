@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type FormEvent } from 'react'
+import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from 'react'
 import type {
   Choice,
   LibraryApi,
@@ -10,23 +10,29 @@ import type {
   Wizard,
   Workspace,
 } from '../types'
+import type { NexusApi } from '../nexus'
+import { categories } from './categories'
 import { Dialog } from './Dialog'
 import { failure, type Failure } from './failure'
-import { inferMetadata } from './format'
+import { inferMetadata, isFile, nexusFile, nexusId } from './format'
 import { Installer } from './Installer'
 import type { Assign } from './Library'
+import { aboutFile } from './nexus'
 import type { Note } from './Notice'
 
 /** Compares names as the library does. */
 const key = (text: string) => text.trim().normalize('NFKC').toLowerCase()
 /** Without its installer, a mod can still be imported whole. */
 const whole = ['SCRIPTED_INSTALLER', 'BAD_INSTALLER']
+/** An import does not wait longer than this for what Nexus Mods knows. */
+const PATIENCE = 4000
 
 /** Imports one ZIP file, with the pages of its installer if it has one. */
 export function ImportDialog({
   offer,
   part,
   api,
+  nexus,
   data,
   profile,
   save,
@@ -41,6 +47,7 @@ export function ImportDialog({
   /** Which one of several files this is, such as "1 of 2". */
   part: string
   api: LibraryApi
+  nexus?: NexusApi
   data: Workspace
   profile: Profile
   save: () => Promise<Target>
@@ -53,8 +60,18 @@ export function ImportDialog({
   close: () => void
 }) {
   const id = useId()
-  const [fields, setFields] = useState<Partial<Metadata>>(() => inferMetadata(offer.filename))
-  const [to, setTo] = useState(profile.id)
+  /** What was typed here. */
+  const [fields, setFields] = useState<Partial<Metadata>>({})
+  const [about, setAbout] = useState(offer.about)
+  const [source, setSource] = useState(offer.nexus)
+  const [group, setGroup] = useState<string>()
+  const [asking, setAsking] = useState(false)
+  // An update of a mod that this profile does not have is not meant for it.
+  const [to, setTo] = useState(() => {
+    const mods = new Map(data.variants.map((v) => [v.id, v.modId]))
+    const here = profile.rows.some((row) => mods.get(row.variantId) === offer.as)
+    return offer.as && !here ? '' : profile.id
+  })
   /** The pages of the installer, null without one, and undefined while Atrium looks for it. */
   const [plan, setPlan] = useState<Wizard | Failure | null>()
   const [tries, setTries] = useState(0)
@@ -71,6 +88,43 @@ export function ImportDialog({
     })
     return () => void sub.then((stop) => stop())
   }, [api, offer.token])
+
+  const library = useRef(data.variants)
+  library.current = data.variants
+  // A ZIP from the website has the number of its mod in its name.
+  useEffect(() => {
+    const from = nexusFile(offer.filename)
+    if (offer.about || !from || !nexus) return
+    let wanted = true
+    const stop = () => wanted && setAsking(false)
+    const timer = setTimeout(stop, PATIENCE)
+    setAsking(true)
+    nexus.details(from.id).then(
+      (details) => {
+        const name = from.file.toLowerCase()
+        const same = details.files.find(
+          (file) => nexusFile(file.filename)?.file.toLowerCase() === name,
+        )
+        if (wanted) {
+          setAbout(aboutFile(details, same))
+          if (same) setSource({ modId: from.id, fileId: same.fileId })
+          // Nexus Mods knows which file it is a version of, whatever that was called then.
+          const files = details.files.filter((f) => f.groupId && f.groupId === same?.groupId)
+          const kin = library.current.find(
+            (v) => nexusId(v.archive) === from.id && files.some((f) => isFile(v.archive, f)),
+          )
+          setGroup(kin?.modId)
+        }
+        stop()
+      },
+      // Without a connection, the name of the file has to do.
+      stop,
+    )
+    return () => {
+      wanted = false
+      clearTimeout(timer)
+    }
+  }, [nexus, offer])
 
   // The profile decides what the installer suggests, so another one starts it again.
   const others = useRef(data.profiles)
@@ -93,18 +147,35 @@ export function ImportDialog({
     }
   }, [api, offer.token, to, own, save, tries])
 
-  const { name = '', version = '' } = fields
+  const inferred = useMemo(() => inferMetadata(offer.filename), [offer.filename])
+  // An update goes to the mod that the library has already, whatever that is called there.
+  const known = useMemo(() => {
+    const id = nexusFile(offer.filename)?.id
+    const own = offer.as ?? group
+    const same = data.variants.find(({ modId, archive }) => {
+      if (own) return modId === own
+      if (!id || !archive || nexusId(archive) !== id) return false
+      return key(inferMetadata(archive.filename).name) === key(inferred.name)
+    })
+    return same?.name
+  }, [data.variants, offer, group, inferred])
+  // Only what nobody knows can be typed in.
+  const fixed = about?.version ?? inferred.version
+  const version = fixed ?? fields.version ?? '1.0'
+  const name = fields.name ?? known ?? about?.name ?? inferred.name
   const family = data.variants.filter((v) => key(v.name) === key(name))
   const same = family.find((v) => key(v.version) === key(version))
   // Importing the same file again repairs what the library lost of it.
   const again = same?.archive?.filename === offer.filename && same.archive.bytes === offer.bytes
-  const { author = family[0]?.author ?? '', category = family[0]?.category ?? '' } = fields
+  const maker = about?.author || family[0]?.author
+  const author = maker || fields.author || ''
+  const category = fields.category ?? (family[0]?.category || about?.category || '')
   const wizard = plan && 'pages' in plan ? plan : undefined
   const refused = plan && 'message' in plan ? plan : undefined
   const script = refused && whole.includes(refused.code ?? '')
   const pages = !!wizard?.pages.length
   const ready = plan !== undefined && (!refused || script)
-  const allowed = ready && !!name.trim() && !!version.trim() && (!same || again)
+  const allowed = ready && !asking && !!name.trim() && !!version.trim() && (!same || again)
 
   async function run(choices: Choice[] | null) {
     if (running.current) return
@@ -115,7 +186,7 @@ export function ImportDialog({
     setProgress({ stage: 'Preparing', done: 0, total: 0, cancellable: true })
     try {
       const details = { name, version, author, category }
-      const done = await api.importZip(offer.token, details, choices)
+      const done = await api.importZip(offer.token, details, choices, source)
       const { variants } = await refresh()
       const mod = variants.find((v) => v.id === done.variantId)
       if (to && mod) await assign([to], [mod.modId], mod.id)
@@ -169,7 +240,7 @@ export function ImportDialog({
     name: keyof Metadata,
     value: string,
     maxLength: number,
-    more: { placeholder?: string; list?: string } = {},
+    more: { placeholder?: string; disabled?: boolean } = {},
   ) => (
     <>
       <label className="t-small" htmlFor={id + name}>
@@ -181,14 +252,15 @@ export function ImportDialog({
         maxLength={maxLength}
         autoComplete="off"
         spellCheck={false}
-        disabled={!!progress}
         value={value}
         onChange={(e) => setFields({ ...fields, [name]: e.currentTarget.value })}
         {...more}
+        disabled={!!progress || more.disabled}
       />
     </>
   )
-  const known = [...new Set(data.variants.map((v) => v.category).filter(Boolean))].sort()
+  // The library can have others from before there was a list.
+  const unlisted = category && !categories.includes(category) ? [category] : []
   return (
     <Dialog
       title="Import mod"
@@ -210,7 +282,7 @@ export function ImportDialog({
             </p>
           )}
           {field('Name', 'name', name, 64)}
-          {field('Version', 'version', version, 40)}
+          {field('Version', 'version', version, 40, { disabled: !!fixed })}
           {family.length > 0 && !same && (
             <p className="note t-small">A new version. {family[0].version} stays in the library.</p>
           )}
@@ -221,19 +293,27 @@ export function ImportDialog({
           )}
           {same && !again && (
             <p className="at-fail2 t-small" role="alert">
-              The library already has this version.
+              The library already has this version. Give this file another name to keep both.
             </p>
           )}
-          {field('Author', 'author', author, 80, { placeholder: 'Optional' })}
-          {field('Category', 'category', category, 40, {
-            placeholder: 'Optional',
-            list: id + 'known',
-          })}
-          <datalist id={id + 'known'}>
-            {known.map((category) => (
-              <option key={category} value={category} />
+          {field('Author', 'author', author, 80, { placeholder: 'Optional', disabled: !!maker })}
+          <label className="t-small" htmlFor={id + 'category'}>
+            Category
+          </label>
+          <select
+            className="t-body"
+            id={id + 'category'}
+            disabled={!!progress}
+            value={category}
+            onChange={(e) => setFields({ ...fields, category: e.currentTarget.value })}
+          >
+            <option value="">No category</option>
+            {[...unlisted, ...categories].map((name) => (
+              <option key={name} value={name}>
+                {name}
+              </option>
             ))}
-          </datalist>
+          </select>
           <label className="t-small" htmlFor={id + 'to'}>
             Add to
           </label>

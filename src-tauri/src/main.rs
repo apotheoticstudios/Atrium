@@ -2,6 +2,7 @@
 
 mod launcher;
 mod logs;
+mod nexus;
 
 use atrium_storage::{
     fomod::{self, Choice, Installer, Wizard},
@@ -9,7 +10,7 @@ use atrium_storage::{
     plugins::{Line, Plugin},
     preview::{Analysis, FilePage, FileQuery, Relation, Summary},
     Action, DeploymentPlan, DeploymentState, Failure, ImportResult, Inspect, LastResult,
-    LibraryFile, Metadata, Progress, Report, Resolution, Store, Workspace,
+    LibraryFile, Metadata, NexusFile, Progress, Report, Resolution, Store, Workspace,
 };
 use rfd::AsyncFileDialog;
 use serde::Serialize;
@@ -217,7 +218,8 @@ async fn preview_deployment(
     target: Option<atrium_storage::Target>,
 ) -> Result<DeploymentPlan, Failure> {
     let profile = target.as_ref().map(|target| target.id.clone());
-    logs::run(app, Source::Deploy, profile, move |app| {
+    logs::run(app, Source::Deploy, profile.clone(), move |app| {
+        logs::planning(app, profile.as_deref());
         let plan = db(app)?.preview_deployment(target, deployment_progress(app))?;
         logs::planned(app, &plan);
         Ok(plan)
@@ -268,6 +270,7 @@ async fn deployment(app: AppHandle, request: DeploymentAction) -> Result<Deploym
     logs::run(app, Source::Deploy, logs::plan(&request), move |app| {
         let mut store = db(app)?;
         let _deploying = DEPLOYING.lock();
+        logs::deploying(app, &request);
         let state = match &request {
             DeploymentAction::Status => store.deployment_state(),
             DeploymentAction::Apply { id } => store.apply_deployment(id, deployment_progress(app)),
@@ -285,8 +288,8 @@ async fn deployment(app: AppHandle, request: DeploymentAction) -> Result<Deploym
     .await
 }
 
-// The WebView can only import the paths chosen in the native dialog or
-// delivered by a real file drop. Do not accept arbitrary paths over IPC.
+// The WebView can only import the paths chosen in the native dialog, delivered by a real file
+// drop or downloaded by `nexus`. Do not accept arbitrary paths over IPC.
 #[derive(Default)]
 struct Offers {
     next: u64,
@@ -447,6 +450,7 @@ async fn import_zip(
     token: u64,
     details: Metadata,
     choices: Option<Vec<Choice>>,
+    nexus: Option<NexusFile>,
 ) -> Result<ImportResult, Failure> {
     let Entry {
         path,
@@ -456,17 +460,26 @@ async fn import_zip(
     } = logs::check(&app, Source::Library, None, offered(&app, token))?;
     let title = format!("{} {}", details.name.trim(), details.version.trim());
     let (handle, zip) = (app.clone(), path.clone());
+    logs::importing(&handle, &zip);
     let result = tauri::async_runtime::spawn_blocking(move || {
         let progress = reporter(&cancel, |progress| {
             let _ = app.emit("import-progress", Update { token, progress });
         });
+        let mut store = db(&app)?;
         let result = match choices {
-            None => db(&app)?.import_zip(&path, details, progress),
+            None => store.import_zip(&path, details, progress),
             Some(choices) => {
                 let installer = installer.ok_or_else(expired)?;
-                db(&app)?.import_chosen(&path, details, &installer, &choices, progress)
+                store.import_chosen(&path, details, &installer, &choices, progress)
             }
         };
+        if let (Ok(done), Some(file)) = (&result, nexus) {
+            // The import is done. Without this, the file name still says which mod it is.
+            if let Err(failure) = store.set_nexus_file(&done.variant_id, file) {
+                eprintln!("Atrium library: {}", failure.code);
+            }
+        }
+        drop(store);
         if result.is_ok() || cancel.load(Ordering::Relaxed) {
             let mut queue = app.state::<Queue>().inner().lock().unwrap();
             queue.entries.retain(|entry| entry.token != token);
@@ -476,6 +489,9 @@ async fn import_zip(
     .await
     .unwrap_or_else(|error| Err(worker_error(error)));
     logs::import(&handle, &zip, &title, &result);
+    if result.is_ok() {
+        nexus::imported(&handle, &zip);
+    }
     result
 }
 #[tauri::command]
@@ -561,6 +577,7 @@ fn shell_open(target: &str, folder: Option<&std::path::Path>) -> std::io::Result
 fn main() {
     let app = tauri::Builder::default()
         .manage(Queue::default())
+        .manage(nexus::Nexus::default())
         .manage(Mutex::new(LastResult::default()))
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
@@ -590,7 +607,16 @@ fn main() {
             cancel_import,
             library_files,
             remove_version,
-            open_bookmark
+            open_bookmark,
+            nexus::nexus_account,
+            nexus::nexus_sign_in,
+            nexus::nexus_sign_out,
+            nexus::nexus_mods,
+            nexus::nexus_facets,
+            nexus::nexus_details,
+            nexus::nexus_open,
+            nexus::nexus_get,
+            nexus::nexus_cancel
         ])
         .build(tauri::generate_context!())
         .expect("Unable to start Atrium");

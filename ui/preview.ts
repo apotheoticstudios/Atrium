@@ -81,6 +81,8 @@ export type Plugin = {
   variantId: string | null
   /** Why Skyrim cannot load it. */
   problem: string | null
+  /** Its mod is disabled, so it only shows where it would be. */
+  modOff: boolean
 }
 export type PreviewApi = {
   inspect: (request: { target: Target; draft: Draft | null }) => Promise<Report>

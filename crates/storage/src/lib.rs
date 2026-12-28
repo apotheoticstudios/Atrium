@@ -17,7 +17,7 @@ mod priority;
 pub use priority::{Policy, Rule};
 mod unpack;
 pub use bookmarks::Bookmark;
-pub use library::{Archive, ImportResult, LibraryFile, Metadata, Progress};
+pub use library::{Archive, ImportResult, LibraryFile, Metadata, NexusFile, Progress};
 mod rows;
 
 use rows::{read_rows, replace_rows};
@@ -184,7 +184,7 @@ impl Store {
                 tx.execute_batch(include_str!("library.sql"))?;
             }
             1 => tx.execute_batch(include_str!("library.sql"))?,
-            2..=6 => (),
+            2..=7 => (),
             _ => {
                 return Err(Failure::new(
                     "NEWER_DATABASE",
@@ -203,6 +203,9 @@ impl Store {
         }
         if schema < 6 {
             tx.execute_batch(include_str!("installer.sql"))?;
+        }
+        if schema < 7 {
+            tx.execute_batch(include_str!("nexus.sql"))?;
         }
         tx.commit()?;
         db.execute_batch("PRAGMA foreign_keys=ON;")?;
@@ -244,7 +247,7 @@ fn snapshot(db: &Connection) -> Result<Workspace> {
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     let mut variants_query = db.prepare(
-        "SELECT v.id,v.mod_id,v.name,v.version,v.category,v.author,a.filename,a.bytes,a.expanded_bytes,a.file_count,a.digest FROM variants v LEFT JOIN archives a ON a.variant_id=v.id ORDER BY v.name COLLATE NOCASE,v.rowid DESC",
+        "SELECT v.id,v.mod_id,v.name,v.version,v.category,v.author,a.filename,a.bytes,a.expanded_bytes,a.file_count,a.digest,a.nexus_mod,a.nexus_file FROM variants v LEFT JOIN archives a ON a.variant_id=v.id ORDER BY v.name COLLATE NOCASE,v.rowid DESC",
     )?;
     let variants = variants_query
         .query_map([], |r| {
@@ -262,6 +265,10 @@ fn snapshot(db: &Connection) -> Result<Workspace> {
                         expanded_bytes: r.get(8)?,
                         file_count: r.get(9)?,
                         digest: r.get(10)?,
+                        nexus: match (r.get(11)?, r.get(12)?) {
+                            (Some(mod_id), Some(file_id)) => Some(NexusFile { mod_id, file_id }),
+                            _ => None,
+                        },
                     }),
                     None => None,
                 },

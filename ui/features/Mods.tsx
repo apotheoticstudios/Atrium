@@ -4,14 +4,19 @@ import type { Draft, Plugin, Report } from '../preview'
 import type { LibraryApi, Profile, Row, Variant, Workspace } from '../types'
 import type { Change } from './changes'
 import type { Conflicts } from './pairs'
-import { Menu, menuAt, type MenuAt } from './Dialog'
+import { Dialog, Menu, menuAt, type MenuAt } from './Dialog'
 import { land, useDrag, type Grip } from './drag'
 import { Empty } from './Empty'
 import { bytes } from './format'
+import { families, type Assign } from './Library'
 import { useList, type Column } from './List'
 import { ModDetails } from './ModDetails'
 import { move } from './order'
+import { hint } from './Hint'
+import type { Nexus } from './nexus'
 import type { Page } from './Sidebar'
+import { idOf, useDetails, Versions } from './Versions'
+import { count } from './words'
 
 /** What every screen about the open profile gets. */
 export type Shown = {
@@ -67,13 +72,25 @@ export function pluginsByMod(plugins: Plugin[] | undefined) {
 export function Mods({
   changes,
   api,
+  nexus,
+  offer,
+  assign,
   ...shown
-}: Shown & { changes?: Map<string, Change[]>; api?: LibraryApi }) {
+}: Shown & {
+  changes?: Map<string, Change[]>
+  api?: LibraryApi
+  nexus: Nexus
+  /** Asks for a ZIP to import. */
+  offer: () => void
+  assign: Assign
+}) {
   const { profile, variants, plugins, at, go, change } = shown
   const { rows } = profile
   const table = useRef<HTMLDivElement>(null)
   const [menu, setMenu] = useState<{ at: MenuAt; id: string } | null>(null)
   const [detailed, setDetailed] = useState<string | null>(null)
+  /** The mod whose versions are open. */
+  const [choosing, setChoosing] = useState<string | null>(null)
   const [said, setSaid] = useState('')
   const items = useMemo(() => {
     const own = pluginsByMod(plugins)
@@ -168,6 +185,7 @@ export function Mods({
           close={() => setMenu(null)}
           items={[
             { label: 'Details', go: () => setDetailed(menu.id) },
+            { label: 'Versions', go: () => setChoosing(chosen.mod.modId) },
             null,
             { label: chosen.row.enabled ? 'Disable' : 'Enable', go: () => toggle(menu.id) },
             {
@@ -176,6 +194,13 @@ export function Mods({
               go: () => change({ rows: rows.filter((row) => row.variantId !== menu.id) }),
             },
           ]}
+        />
+      )}
+      {choosing && (
+        <ModVersions
+          id={choosing}
+          {...{ data: shown.data, profile, nexus, offer, assign }}
+          close={() => setChoosing(null)}
         />
       )}
       {detailed && variants.has(detailed) && (
@@ -189,6 +214,54 @@ export function Mods({
         />
       )}
     </>
+  )
+}
+
+/** Which version of a mod this profile has. */
+function ModVersions({
+  id,
+  data,
+  profile,
+  nexus,
+  offer,
+  assign,
+  close,
+}: Pick<Shown, 'data' | 'profile'> & {
+  id: string
+  nexus: Nexus
+  offer: () => void
+  assign: Assign
+  close: () => void
+}) {
+  const profiles = data.profiles.map((p) => (p.id === profile.id ? profile : p))
+  const mod = families(data.variants, profiles).find((mod) => mod.id === id)
+  const about = useDetails(nexus.api, mod && idOf(mod.versions))
+  if (!mod) return null
+  const own = mod.used.get(profile.id)
+  const files = Object.values(profile.policy.overrides).filter((winner) => winner === own?.id)
+  return (
+    <Dialog title={mod.name} className="at-prof at-versions" close={close}>
+      <div className="list">
+        <Versions
+          {...{ mod, profile, profiles, about, nexus, offer }}
+          use={(v) => void assign([profile.id], [mod.id], v.id)}
+        />
+        {!idOf(mod.versions) && mod.versions.length < 2 && (
+          <p className="t-small muted">No other version is known.</p>
+        )}
+        {files.length > 0 && (
+          <p className="t-small muted">
+            Another version loses {count(files.length, 'file')} that it wins by your choice in
+            Conflicts.
+          </p>
+        )}
+      </div>
+      <footer>
+        <button className="at-btn t-strong primary done" onClick={close}>
+          Done
+        </button>
+      </footer>
+    </Dialog>
   )
 }
 
@@ -222,7 +295,7 @@ const ModRow = memo(function ModRow({
         <button
           className="at-grip"
           aria-label={'Move ' + mod.name}
-          title="Drag, or press Alt with ↑ or ↓"
+          {...hint('Drag, or press Alt with ↑ or ↓')}
           {...grip}
         >
           <Icon name="grip" />
@@ -234,10 +307,10 @@ const ModRow = memo(function ModRow({
       <span role="cell" className="t-num muted">
         {i + 1}
       </span>
-      <span role="cell" className="name t-strong" title={mod.name}>
+      <span role="cell" className="name t-strong" data-hint={mod.name}>
         {mod.name}
       </span>
-      <span role="cell" className="plug t-small muted" title={plugins}>
+      <span role="cell" className="plug t-small muted" data-hint={plugins}>
         {names.length > 0 && <span>{names[0]}</span>}
         {names.length > 1 && <i>+{names.length - 1}</i>}
       </span>
@@ -247,16 +320,16 @@ const ModRow = memo(function ModRow({
             <Sign key={change} name={change} text={words[change]} />
           ))}
       </span>
-      <span role="cell" className="t-small muted" title={mod.category}>
+      <span role="cell" className="t-small muted" data-hint={mod.category}>
         {mod.category}
       </span>
-      <span role="cell" className="t-small muted" title={mod.author}>
+      <span role="cell" className="t-small muted" data-hint={mod.author}>
         {mod.author}
       </span>
-      <span role="cell" className="t-small muted" title={mod.version}>
+      <span role="cell" className="t-small muted" data-hint={mod.version}>
         {mod.version}
       </span>
-      <span role="cell" className="t-small muted" title={size}>
+      <span role="cell" className="t-small muted" data-hint={size}>
         {size}
       </span>
     </div>
@@ -283,7 +356,7 @@ export function State({
       role="switch"
       aria-checked={on}
       aria-label={name}
-      title={title}
+      {...hint(title)}
       disabled={disabled}
       onClick={onClick}
     >
@@ -303,7 +376,7 @@ export function Sign({
   className?: string
 }) {
   return (
-    <span role="img" className={className} aria-label={text} title={text}>
+    <span role="img" className={className} aria-label={text} data-hint={text}>
       <Icon name={name} />
     </span>
   )

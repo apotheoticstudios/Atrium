@@ -6,6 +6,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
+import { hint } from './Hint'
 import { createPortal } from 'react-dom'
 
 export function Dialog({
@@ -36,6 +37,8 @@ export function Dialog({
   useLayoutEffect(() => {
     const d = dialog.current!
     d.showModal()
+    // The cursor is at the end of a text, but it reads from its start.
+    if (document.activeElement instanceof HTMLInputElement) document.activeElement.scrollLeft = 0
     return () => d.close()
   }, [])
   return (
@@ -202,7 +205,7 @@ export function Menu({
             role={item.checked === undefined ? 'menuitem' : 'menuitemradio'}
             aria-checked={item.checked}
             disabled={item.disabled}
-            title={item.title}
+            {...hint(item.title)}
             onClick={() => {
               close()
               at.anchor.focus()

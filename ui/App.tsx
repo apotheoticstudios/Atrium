@@ -7,6 +7,8 @@ import { conflictFiles, conflictsOf, judge, none } from './features/pairs'
 import { useDeploy } from './features/deploy'
 import { Empty } from './features/Empty'
 import { failure } from './features/failure'
+import { newestFirst } from './features/format'
+import { Hints } from './features/Hint'
 import { ImportDialog } from './features/ImportDialog'
 import { Library } from './features/Library'
 import { Logs } from './features/Logs'
@@ -22,6 +24,8 @@ import { Mark, PURGE, sortTools, Tools } from './features/Tools'
 import { count } from './features/words'
 import { Icon } from './icons'
 import { useKept } from './kept'
+import { useNexus } from './features/nexus'
+import type { NexusApi } from './nexus'
 import type { LaunchAction, LauncherApi, LaunchState } from './launcher'
 import type { LogsApi } from './logs'
 import type { Draft, Plugin, PluginLine, PreviewApi, PreviewFile, Report } from './preview'
@@ -34,6 +38,7 @@ export type AppProps = {
   deployment?: DeploymentApi
   launcher?: LauncherApi
   logs?: LogsApi
+  nexus?: NexusApi
   onCloseGuard?: (guard: (close: () => void) => boolean) => () => void
 }
 type Step = Draft & { page: Page; view: View }
@@ -53,7 +58,7 @@ function useProfile(dispatch: Dispatch, onError: (err: unknown) => void) {
 
   const load = useCallback((next: Workspace) => {
     // The library writes these words where nobody filled anything in.
-    const variants = next.variants.map((v) => ({
+    const variants = newestFirst(next.variants).map((v) => ({
       ...v,
       author: v.author === 'Unknown' ? '' : v.author,
       category: v.category === 'Other' ? '' : v.category,
@@ -319,6 +324,25 @@ export function App(props: AppProps) {
     return () => document.removeEventListener('keydown', press)
   }, [page])
 
+  // A button that is off while it works loses the focus, and gets it back afterwards.
+  useEffect(() => {
+    let last: Element | null = null
+    const forget = () => (last = null)
+    const keep = (e: FocusEvent) => (last = e.target as Element)
+    const watch = new MutationObserver(() => {
+      if (document.activeElement === document.body && last?.matches(':enabled'))
+        (last as HTMLElement).focus()
+    })
+    watch.observe(document.body, { subtree: true, attributeFilter: ['disabled'] })
+    document.addEventListener('pointerdown', forget, true)
+    document.addEventListener('focusin', keep)
+    return () => {
+      watch.disconnect()
+      document.removeEventListener('pointerdown', forget, true)
+      document.removeEventListener('focusin', keep)
+    }
+  }, [])
+
   // ZIP files that are dropped on the window.
   const dropping = useRef(false)
   dropping.current = queue.offers.length > 0
@@ -326,16 +350,21 @@ export function App(props: AppProps) {
     (offers: Offer[]) => {
       if (!offers.length) return
       setStarted(true)
-      setPage('library')
+      // One for the versions of a mod does not need another page.
+      if (!offers.some((offer) => offer.nexus) && !document.querySelector('.at-versions'))
+        setPage((page) => (page === 'browse' ? page : 'library'))
       setQueue((queue) => ({ ...queue, offers: [...queue.offers, ...offers] }))
     },
     [setStarted],
   )
+  const nexus = useNexus(props.nexus, receive)
+  const browsed = useRef(false)
+  browsed.current ||= page === 'browse'
   useEffect(() => {
     if (!library) return
     const sub = library.drop((result) => {
       // An open import takes more of them. Any other window has to close first.
-      if (document.querySelector('dialog[open]') && !dropping.current) return
+      if (document.querySelector('dialog[open]:not(.at-versions)') && !dropping.current) return
       if ('Ok' in result) receive(result.Ok)
       else setNote({ kind: 'cross', title: 'Can’t import this', text: result.Err.message })
     })
@@ -398,7 +427,7 @@ export function App(props: AppProps) {
       modIds.reduce((rows, modId) => {
         const own = (row: Row) => family.get(row.variantId) === modId
         if (version === null) return rows.filter((row) => !own(row))
-        // The library lists the newest version first.
+        // The newest version comes first.
         const variantId = version ?? variants.find((v) => v.modId === modId)!.id
         if (!rows.some(own)) return [...rows, { variantId, enabled: true }]
         return rows.map((row) => (own(row) ? { ...row, variantId } : row))
@@ -511,16 +540,20 @@ export function App(props: AppProps) {
         deploy.forgive()
       }),
     onGame: again,
+    nexus,
   }
   if (!started && !data.variants.length)
     return (
-      <FirstStart
-        {...settings}
-        start={() => {
-          setStarted(true)
-          go('library')
-        }}
-      />
+      <>
+        <FirstStart
+          {...settings}
+          start={() => {
+            setStarted(true)
+            go('library')
+          }}
+        />
+        <Hints />
+      </>
     )
   const undoable = past.length > 0
   const offered = queue.offers[queue.at]
@@ -569,10 +602,20 @@ export function App(props: AppProps) {
               setPast((all) => all.filter((s) => !s.rows.some((r) => ids.includes(r.variantId))))
             }}
             perform={perform}
+            nexus={nexus}
           />
         )}
-        {page === 'browse' && (
-          <Browse links={data.bookmarks} open={library?.open} perform={perform} go={go} />
+        {browsed.current && (
+          <Browse
+            hidden={page !== 'browse'}
+            nexus={nexus}
+            variants={data.variants}
+            offer={offer}
+            links={data.bookmarks}
+            openLink={library?.open}
+            perform={perform}
+            settings={() => go('settings')}
+          />
         )}
         {page === 'collections' && <Empty text="Atrium cannot install collections yet." />}
         {page === 'logs' && logs && <Logs api={logs} />}
@@ -589,7 +632,13 @@ export function App(props: AppProps) {
           />
         )}
         {page === 'mods' && (
-          <Mods key={saved.id} {...mods} changes={changes?.changes} api={library} />
+          <Mods
+            key={saved.id}
+            {...mods}
+            changes={changes?.changes}
+            {...{ nexus, offer, assign }}
+            api={library}
+          />
         )}
         {page === 'plugins' && (
           <Plugins
@@ -635,6 +684,7 @@ export function App(props: AppProps) {
         )}
         {page === 'settings' && <Settings {...settings} theme={theme} setTheme={setTheme} />}
       </main>
+      <Hints />
       {note && <Notice note={note} close={() => setNote(null)} />}
       {library && offered && (
         <ImportDialog
@@ -642,6 +692,7 @@ export function App(props: AppProps) {
           offer={offered}
           part={queue.offers.length > 1 ? `${queue.at + 1} of ${queue.offers.length}` : ''}
           api={library}
+          nexus={nexus.api}
           data={data}
           profile={profile}
           save={save}

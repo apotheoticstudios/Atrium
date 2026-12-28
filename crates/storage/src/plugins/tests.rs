@@ -440,16 +440,110 @@ fn an_order_lasts_through_changes_to_the_mods_and_a_restart() {
     assert_eq!(fs::read_to_string(world.list("default")).unwrap(), text);
     assert_eq!(world.plugins(None).unwrap(), saved);
 
-    // While the mod is off, its plugins are not there. Then they are back in their places.
+    // While the mod is off, Skyrim does not find its plugins. Then they are back as they were.
     world.rows[1].enabled = false;
     world.save();
-    assert_eq!(world.order(), ["05 Shared.esp", "06 Low.esp"]);
+    assert_eq!(world.order(), ["05 Shared.esp", "- High.esp", "06 Low.esp"]);
     let order = vec![on("Low.esp"), on("Shared.esp")];
     world.plugins(Some(order)).unwrap();
     world.rows[1].enabled = true;
     world.save();
     world.store = Store::open(&world.dir.path().join("local.db")).unwrap();
     assert_eq!(world.order(), ["05 Low.esp", "06 shared.ESP", "- High.esp"]);
+}
+
+#[test]
+fn plugins_of_a_disabled_mod_are_only_shown() {
+    let mut world = World::new();
+    world.choose_game(&[("Data/Skyrim.esm", b"made up")]);
+    let master = plugin(MASTER, &["Skyrim.esm"]);
+    let base = plugin(0, &["Skyrim.esm"]);
+    let needs = plugin(0, &["Base.esm"]);
+    world.add("First", &[("First.esp", &base)]);
+    let off_id = world.add(
+        "Middle",
+        &[
+            ("Base.esm", &master),
+            ("Data/Middle.esp", &base),
+            ("Bad.esp", b"made up"),
+            ("sub/Deep.esp", &base),
+        ],
+    );
+    world.add("Last", &[("Last.esp", &needs)]);
+    let all_on = [
+        "01 Base.esm",
+        "02 First.esp",
+        "03 Bad.esp",
+        "04 Middle.esp",
+        "05 Last.esp",
+    ];
+    assert_eq!(world.order(), all_on);
+
+    world.rows[1].enabled = false;
+    world.save();
+    let shown_off = [
+        "- Base.esm",
+        "01 First.esp",
+        "- Bad.esp",
+        "- Middle.esp",
+        "02 Last.esp",
+    ];
+    assert_eq!(world.order(), shown_off);
+    let plugins = world.plugins(None).unwrap();
+    let own: Vec<_> = plugins.iter().filter(|p| p.mod_off).collect();
+    assert_eq!(own.len(), 3);
+    for plugin in own {
+        assert_eq!(plugin.variant_id.as_ref(), Some(&off_id));
+        assert!(plugin.problem.is_none() && plugin.missing.is_empty());
+    }
+    // It does not count as there for the plugin that needs it, nor as broken for the launch.
+    let last = plugins.iter().find(|p| p.name == "Last.esp").unwrap();
+    assert_eq!(last.missing, ["Base.esm"]);
+    let blocked: Vec<_> = world.checks();
+    let blocked = blocked.iter().filter(|(_, level, _)| *level == "blocked");
+    let blocked: Vec<_> = blocked.map(|(label, ..)| label.as_str()).collect();
+    assert!(blocked.contains(&"Base.esm") && !blocked.contains(&"Bad.esp"));
+
+    // Saving another change neither turns them off for good nor moves them.
+    world
+        .plugins(Some(vec![off("First.esp"), on("Last.esp")]))
+        .unwrap();
+    let mut expected = shown_off;
+    (expected[1], expected[4]) = ("- First.esp", "01 Last.esp");
+    assert_eq!(world.order(), expected);
+    // Even a page that sends them cannot turn them off.
+    let lines = world.plugins(None).unwrap();
+    let lines = lines.iter().map(|p| Line {
+        name: p.name.clone(),
+        enabled: p.enabled,
+    });
+    world.plugins(Some(lines.collect())).unwrap();
+    world.rows[1].enabled = true;
+    world.save();
+    assert_eq!(
+        world.order(),
+        [
+            "01 Base.esm",
+            "- First.esp",
+            "02 Bad.esp",
+            "03 Middle.esp",
+            "04 Last.esp"
+        ]
+    );
+
+    // An enabled mod with the same file is the one that counts, and a removed mod is gone.
+    world.rows[1].enabled = false;
+    world.add("Other", &[("middle.esp", &base)]);
+    let plugins = world.plugins(None).unwrap();
+    let same: Vec<_> = plugins
+        .iter()
+        .filter(|p| p.name.eq_ignore_ascii_case("middle.esp"))
+        .collect();
+    assert!(same.len() == 1 && !same[0].mod_off && same[0].enabled);
+    world.rows.remove(1);
+    world.save();
+    let plugins = world.plugins(None).unwrap();
+    assert!(!plugins.iter().any(|p| p.mod_off || p.name == "Base.esm"));
 }
 
 #[test]
@@ -638,7 +732,8 @@ fn the_page_gets_these_names() {
         "masters": ["Skyrim.esm"],
         "missing": ["Skyrim.esm"],
         "variantId": "mod",
-        "problem": null
+        "problem": null,
+        "modOff": false
     }]);
     assert_eq!(
         serde_json::to_value(arrange(&files, &[])).unwrap(),

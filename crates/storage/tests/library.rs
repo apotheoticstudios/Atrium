@@ -1,4 +1,4 @@
-use atrium_storage::{Action, Metadata, Progress, Store};
+use atrium_storage::{Action, Metadata, NexusFile, Progress, Store};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
@@ -579,7 +579,8 @@ fn a_library_from_before_installer_choices_keeps_everything() {
     let old = old.replace("TABLE archives", "TABLE old");
     let db = rusqlite::Connection::open(&path).unwrap();
     db.execute_batch(&format!(
-        "PRAGMA foreign_keys=OFF; {old}; INSERT INTO old SELECT * FROM archives;
+        "PRAGMA foreign_keys=OFF; {old}; INSERT INTO old
+         SELECT variant_id,digest,filename,bytes,expanded_bytes,file_count FROM archives;
          DROP TABLE archives; ALTER TABLE old RENAME TO archives; PRAGMA user_version=5;"
     ))
     .unwrap();
@@ -590,7 +591,7 @@ fn a_library_from_before_installer_choices_keeps_everything() {
     let mut store = Store::open(&path).unwrap();
     assert_eq!(contents(&mut store), before);
     let number = |sql: &str| db.query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
-    assert_eq!(number("PRAGMA user_version"), 6);
+    assert_eq!(number("PRAGMA user_version"), 7);
     let mut broken = db.prepare("PRAGMA foreign_key_check").unwrap();
     assert!(!broken.exists([]).unwrap());
     // The file list still belongs to its version and goes with it.
@@ -598,4 +599,43 @@ fn a_library_from_before_installer_choices_keeps_everything() {
     assert_eq!(number("SELECT count(*) FROM variant_files"), 2);
     assert_eq!(number("SELECT count(*) FROM archives"), 1);
     assert_eq!(count(&dir, "blobs"), 2);
+}
+
+#[test]
+fn versions_know_their_file_on_nexus_mods_and_older_libraries_open() {
+    let (dir, mut store) = setup();
+    let zip = make(dir.path(), &[("a.esp", b"one")]);
+    let id = store.import_zip(&zip, details("1"), |_| true).unwrap();
+    let id = id.variant_id;
+    let archive = |store: &mut Store| {
+        let mut state = store.execute(Action::Load).unwrap();
+        state.variants.remove(0).archive.unwrap()
+    };
+    assert_eq!(archive(&mut store).nexus, None);
+    let files = store.list_files(&id).unwrap().len();
+    drop(store);
+
+    // Back to a library that has no place for it.
+    let path = dir.path().join("local.db");
+    let db = rusqlite::Connection::open(&path).unwrap();
+    db.execute_batch(
+        "ALTER TABLE archives DROP COLUMN nexus_mod; ALTER TABLE archives DROP COLUMN nexus_file;
+         PRAGMA user_version=6;",
+    )
+    .unwrap();
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(archive(&mut store).filename, "input.zip");
+    assert_eq!(store.list_files(&id).unwrap().len(), files);
+
+    let file = NexusFile {
+        mod_id: 12604,
+        file_id: 7,
+    };
+    store.set_nexus_file(&id, file).unwrap();
+    // The same ZIP can be on several pages. The first one stays.
+    let other = NexusFile { mod_id: 5, ..file };
+    store.set_nexus_file(&id, other).unwrap();
+    drop(store);
+    let mut store = Store::open(&path).unwrap();
+    assert_eq!(archive(&mut store).nexus, Some(file));
 }

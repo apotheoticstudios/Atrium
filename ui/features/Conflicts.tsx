@@ -17,6 +17,7 @@ import {
   type Shared,
 } from './pairs'
 import { Tool } from './Toolbar'
+import { hint } from './Hint'
 import { count, list as listed } from './words'
 
 export type View = 'mods' | 'files'
@@ -42,6 +43,7 @@ export function Conflicts({
   const [goal, setGoal] = useState<{ pair: string } | null>(null)
   const [error, setError] = useState('')
   const [asking, setAsking] = useState(false)
+  const turned = useRef(false)
   const names = useMemo(
     () => new Map([...variants.values()].map((mod) => [mod.modId, mod.name])),
     [variants],
@@ -95,6 +97,10 @@ export function Conflicts({
       }, policy),
     )
   }
+  function turn(to: typeof view) {
+    turned.current = to !== view
+    setView(to)
+  }
   const tabs = (
     <div
       className="at-switch t-small"
@@ -102,9 +108,7 @@ export function Conflicts({
       aria-label="Show conflicts by"
       onKeyDown={(e: KeyboardEvent<HTMLElement>) => {
         if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
-        const other = view === 'mods' ? 'files' : 'mods'
-        setView(other)
-        e.currentTarget.querySelector<HTMLElement>(`[data-v=${other}]`)!.focus()
+        turn(view === 'mods' ? 'files' : 'mods')
       }}
     >
       {(['mods', 'files'] as const).map((key) => (
@@ -113,8 +117,13 @@ export function Conflicts({
           role="tab"
           aria-selected={key === view}
           tabIndex={key === view ? 0 : -1}
-          data-v={key}
-          onClick={() => setView(key)}
+          // Each list draws the tabs again.
+          ref={(el) => {
+            if (!el || !turned.current || key !== view) return
+            turned.current = false
+            el.focus()
+          }}
+          onClick={() => turn(key)}
         >
           {key === 'mods' ? 'Mods' : 'Files'}
         </button>
@@ -163,7 +172,7 @@ export function Conflicts({
                 disabled={!policy.rules.length && !Object.keys(policy.overrides).length}
                 onClick={() => setAsking(true)}
               >
-                Start over…
+                Start over
               </Tool>
               <hr />
               {filters}
@@ -224,7 +233,7 @@ const pairColumns: Column<PairItem>[] = [
   { label: 'Status', value: ({ winner }) => (winner < 0 ? 'Unresolved' : 'Resolved') },
   { label: 'Name', find: 'Search mods', value: ({ pair }) => pair.mods[0].name },
   { label: 'Conflicts with', grow: true, value: ({ pair }) => pair.mods[1].name },
-  { label: 'Files', grow: true, value: ({ pair }) => pair.files.length },
+  { label: 'Files', grow: 70, value: ({ pair }) => pair.files.length },
   { label: 'Type', grow: true, value: ({ pair }) => pair.kinds },
   { label: '', name: 'Clear' },
 ]
@@ -326,7 +335,7 @@ function Pairs({
                 <button
                   className="at-side t-body"
                   aria-pressed={winner === i}
-                  title={`Let ${mod.name} win`}
+                  {...hint(`Let ${mod.name} win`)}
                   onClick={() => winner !== i && decide(pair, i)}
                 >
                   <span className={i ? '' : 'name'}>{mod.name}</span>
@@ -336,20 +345,20 @@ function Pairs({
             <span role="cell">
               <button
                 className="at-link files t-num"
-                title="Show these files"
+                {...hint('Show these files')}
                 onClick={() => files(pair)}
               >
                 {pair.files.length.toLocaleString('en-US')}
                 <Arrow />
               </button>
             </span>
-            <span role="cell" className="t-small muted" title={pair.kinds}>
+            <span role="cell" className="t-small muted" data-hint={pair.kinds}>
               {pair.kinds}
             </span>
             <span role="cell">
               <button
                 className="clear"
-                title="Clear winner"
+                {...hint('Clear winner')}
                 aria-label={`Clear the winner of ${pair.mods[0].name} and ${pair.mods[1].name}`}
                 onClick={(e) => {
                   e.currentTarget
@@ -509,7 +518,7 @@ function Files({
       {items.some(wants.picked) && (
         <button
           className="clear"
-          title="Undo override"
+          data-hint="Undo override"
           aria-label="Undo override"
           onClick={(e) => {
             e.stopPropagation()
@@ -534,19 +543,19 @@ function Files({
           aria-expanded={
             menu?.items[0].file === items[0].file && menu.items.length === items.length
           }
-          title={title}
+          {...hint(title)}
           onClick={(e) => {
             e.stopPropagation()
             choose(e.currentTarget, items)
           }}
         >
-          <span>{label}</span>
+          <span data-hint={label}>{label}</span>
           <Arrow />
         </button>
       ) : (
         <button
           className="at-link go t-small"
-          title="Pick a winner between the mods first"
+          {...hint('Pick a winner between the mods first')}
           onClick={(e) => {
             e.stopPropagation()
             visit(items[0].file)
@@ -583,7 +592,7 @@ function Files({
         onClick={() => setOpen(flip(open, key))}
       >
         <Status text={tally(items)} />
-        <span role="cell" className={'path' + (flat ? '' : ' t-small')} title={items[0].dir}>
+        <span role="cell" className={'path' + (flat ? '' : ' t-small')} data-hint={items[0].dir}>
           {opener('Files in ' + (flat ?? items[0].dir), isOpen)}
           <span>{flat ?? name}</span>
           <span className="t-small">{items.length.toLocaleString('en-US')}</span>
@@ -593,7 +602,7 @@ function Files({
           label,
           most.length > 1 ? most.map(([mod, n]) => `${mod}: ${n}`).join('\n') : undefined,
         )}
-        <span role="cell" className="v t-small muted" title={rest}>
+        <span role="cell" className="v t-small muted" data-hint={rest}>
           {rest}
         </span>
         {giveUp(items)}
@@ -610,11 +619,11 @@ function Files({
           }
         >
           <Status text={item.state} />
-          <span role="cell" className="name t-small" title={item.file.path}>
+          <span role="cell" className="name t-small" data-hint={item.file.path}>
             {item.name}
           </span>
           {winner([item], item.winner?.mod.name ?? '')}
-          <span role="cell" className="v t-small muted" title={item.also}>
+          <span role="cell" className="v t-small muted" data-hint={item.also}>
             {item.also}
           </span>
           <span role="cell" className="z t-num muted">
