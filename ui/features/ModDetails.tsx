@@ -29,6 +29,8 @@ export function ModDetails({
   conflicts,
   plugins,
   go,
+  notes,
+  editMods,
 }: Shown & {
   mod: Variant
   on: boolean
@@ -169,6 +171,8 @@ export function ModDetails({
                 </div>
               </>
             )}
+            {fact('Mark', notes[mod.modId]?.mark)}
+            {fact('Note', notes[mod.modId]?.note)}
             {fact('Version', mod.version)}
             {fact('Author', mod.author)}
             {fact('Category', mod.category)}
@@ -255,6 +259,11 @@ export function ModDetails({
         )}
       </div>
       <footer>
+        {tab === 'about' && editMods && (
+          <button className="at-btn t-strong quiet" onClick={() => editMods([mod.modId])}>
+            Edit
+          </button>
+        )}
         {more && !!number && (
           <button
             className="at-btn t-strong quiet go"
@@ -277,17 +286,20 @@ export function ModDetails({
 export function Copy({
   text,
   label = 'Copy',
+  title = text,
   className = 'at-tool t-small',
 }: {
   text: string
   label?: string
+  title?: string
   className?: string
 }) {
   const [copied, setCopied] = useState(false)
   return (
     <button
+      type="button"
       className={className}
-      {...hint(text)}
+      {...hint(title)}
       onClick={() => void navigator.clipboard.writeText(text).then(() => setCopied(true))}
     >
       {copied ? 'Copied' : label}

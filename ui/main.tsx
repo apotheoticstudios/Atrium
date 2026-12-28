@@ -45,7 +45,8 @@ const dispatch: Dispatch = async (action) => {
 const preview: PreviewApi | undefined = desktop
   ? {
       inspect: (request) => invoke('inspect_profile', { request }),
-      files: (id, query) => desktop.core.invoke('preview_files', { id, query }),
+      files: (id, query, archives) => desktop.core.invoke('preview_files', { id, query, archives }),
+      archives: (id, target) => invoke('inspect_archives', { id, target }),
       plugins: (id, target, order) => invoke('plugins', { id, target, order }),
     }
   : undefined

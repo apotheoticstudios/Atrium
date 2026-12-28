@@ -5,6 +5,7 @@ import { Empty } from './Empty'
 import { bytes } from './format'
 import { useList, type Column } from './List'
 import type { Shown } from './Mods'
+import type { PreviewApi } from '../preview'
 import {
   allKinds,
   decide,
@@ -18,9 +19,11 @@ import {
 } from './pairs'
 import { Tool } from './Toolbar'
 import { hint } from './Hint'
+import { Packed } from './Packed'
 import { count, list as listed } from './words'
 
-export type View = 'mods' | 'files'
+const views = { mods: 'Mods', files: 'Files', archives: 'Archives' }
+export type View = keyof typeof views
 type Judge = ReturnType<typeof judge>
 /** Opening more rows than this at once would freeze the window. */
 const MOST = 5000
@@ -36,7 +39,14 @@ export function Conflicts({
   plugins,
   report,
   change,
-}: Shown & { view: View; setView: (view: View) => void; undo?: () => void }) {
+  go,
+  preview,
+}: Shown & {
+  view: View
+  setView: (view: View) => void
+  undo?: () => void
+  preview: PreviewApi | undefined
+}) {
   const { policy, rows } = profile
   const judged = useMemo(() => judge(policy), [policy])
   const [only, setOnly] = useState<string | null>(null)
@@ -69,7 +79,9 @@ export function Conflicts({
       </Empty>
     )
   }
-  if (!conflicts.pairs.length) return plugins ? <Empty text="No conflicts" /> : <Empty text="" />
+  const archives = preview && !!report?.analysis?.archives.length
+  if (!conflicts.pairs.length && !archives)
+    return plugins ? <Empty text="No conflicts" /> : <Empty text="" />
 
   /** Everything in one press is one step back. */
   function settle(next: () => typeof policy) {
@@ -101,6 +113,7 @@ export function Conflicts({
     turned.current = to !== view
     setView(to)
   }
+  const keys = Object.keys(views) as View[]
   const tabs = (
     <div
       className="at-switch t-small"
@@ -108,10 +121,11 @@ export function Conflicts({
       aria-label="Show conflicts by"
       onKeyDown={(e: KeyboardEvent<HTMLElement>) => {
         if (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight') return
-        turn(view === 'mods' ? 'files' : 'mods')
+        const at = keys.indexOf(view) + (e.key === 'ArrowLeft' ? -1 : 1)
+        turn(keys[(at + keys.length) % keys.length])
       }}
     >
-      {(['mods', 'files'] as const).map((key) => (
+      {keys.map((key) => (
         <button
           key={key}
           role="tab"
@@ -125,7 +139,7 @@ export function Conflicts({
           }}
           onClick={() => turn(key)}
         >
-          {key === 'mods' ? 'Mods' : 'Files'}
+          {views[key]}
         </button>
       ))}
     </div>
@@ -205,6 +219,14 @@ export function Conflicts({
           setView('mods')
         }}
       />
+      {preview && (
+        <Packed
+          shown={view === 'archives'}
+          bar={(tools) => bar('Files in archives', tools)}
+          api={preview}
+          {...{ profile, report, variants, go }}
+        />
+      )}
       {asking && (
         <Confirm
           title="Start over"
@@ -375,7 +397,11 @@ function Pairs({
         ))}
         {!list.shown.length && (
           <p className="at-none t-small">
-            {list.query ? 'No mods match.' : 'Every pair has a winner.'}
+            {list.query
+              ? 'No mods match.'
+              : pairs.length
+                ? 'Every pair has a winner.'
+                : 'No conflicts.'}
           </p>
         )}
       </div>

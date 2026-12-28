@@ -110,10 +110,13 @@ export function Library({
   updates,
   shelf,
   setShelf,
+  reinstall,
   data,
   profile,
   conflicts,
   plugins,
+  notes,
+  editMods,
 }: Shown & {
   api: LibraryApi
   offer: () => void
@@ -126,6 +129,8 @@ export function Library({
   updates: Map<string, Newer>
   shelf: Shelf
   setShelf: (shelf: Shelf) => void
+  /** Opens the stored files of these versions again. */
+  reinstall: (ids: string[]) => Promise<void>
 }) {
   const table = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLElement>(null)
@@ -366,6 +371,9 @@ export function Library({
             const full = about.every((mod) => mod.used.has(profile.id))
             const used = usedBy(about)
             const newer = about.filter((mod) => updates.has(mod.id))
+            const stored = about
+              .map((mod) => mod.used.get(profile.id) ?? mod.versions[0])
+              .filter((v) => v.archive)
             const many = newer.length > 1 && !nexus.account?.premium
             setMenu({
               at: menuAt(e, row, row),
@@ -386,6 +394,15 @@ export function Library({
                       : undefined,
                   disabled: !newer.length || many,
                   go: () => newer.forEach((mod) => void nexus.get(update(mod, updates))),
+                },
+                ...(editMods ? [{ label: 'Edit', go: () => editMods(ids(about)) }] : []),
+                {
+                  label: 'Reinstall',
+                  title: stored.length
+                    ? 'Opens its installer again'
+                    : 'The library has no archive of it',
+                  disabled: !stored.length,
+                  go: () => void reinstall(stored.map((v) => v.id)),
                 },
                 null,
                 {
@@ -456,6 +473,12 @@ export function Library({
                   <p className="t-small muted">
                     {[only.author, only.category].filter(Boolean).join(', ')}
                   </p>
+                )}
+                {only && notes[only.id]?.mark && (
+                  <i className="at-tag t-small">{notes[only.id].mark}</i>
+                )}
+                {only && notes[only.id]?.note && (
+                  <p className="noted t-body">{notes[only.id].note}</p>
                 )}
                 {only && page && (
                   <Thanks
@@ -530,6 +553,11 @@ export function Library({
               </div>
               <div className="ft">
                 {page && <Copy text={page} label="Copy Nexus link" className="at-btn t-strong" />}
+                {editMods && (
+                  <button className="at-btn t-strong" onClick={() => editMods(ids(own))}>
+                    Edit
+                  </button>
+                )}
                 <button
                   className="at-btn t-strong quiet del"
                   disabled={!!usedBy(own)}

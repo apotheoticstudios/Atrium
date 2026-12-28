@@ -140,6 +140,12 @@ const shapes = {
       />
     </>
   ),
+  note: (
+    <path
+      fillRule="evenodd"
+      d="M5.5 3h13A1.5 1.5 0 0 1 20 4.5v11L14.5 21h-9A1.5 1.5 0 0 1 4 19.5v-15A1.5 1.5 0 0 1 5.5 3zM7.5 7v2.2h9V7zm0 4.4v2.2h6v-2.2z"
+    />
+  ),
   off: (
     <>
       <rect

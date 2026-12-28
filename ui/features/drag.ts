@@ -13,12 +13,18 @@ const index = (el: Element) => Number(el.closest<HTMLElement>('[data-i]')!.datas
 export function useDrag(
   table: RefObject<HTMLElement | null>,
   size: number,
-  move: (from: number, to: number) => void,
+  /** Can say where the row is now, if that is not `to`. */
+  move: (from: number, to: number, byKey: boolean) => number | void,
+  /** For rows that cannot go everywhere. A gap is the place in front of the row with its number. */
+  own?: {
+    land: (from: number, gap: number) => number | null
+    step: (from: number, key: string) => number | null
+  },
 ) {
   /** The row that the dragged one would land in front of. */
   const [landing, setLanding] = useState<number | null>(null)
-  const latest = useRef({ size, move })
-  latest.current = { size, move }
+  const latest = useRef({ size, move, own })
+  latest.current = { size, move, own }
   const from = useRef<number | null>(null)
   // These stay the same, so that a row does not have to draw again.
   const grip = useMemo(() => {
@@ -29,6 +35,7 @@ export function useDrag(
       if (!row || !table.current?.contains(row)) return null
       const box = row.getBoundingClientRect()
       const to = index(row) + Number(e.clientY > box.top + box.height / 2)
+      if (latest.current.own) return latest.current.own.land(from.current!, to)
       // Right before or behind itself is where it is already.
       return to === from.current || to === from.current! + 1 ? null : to
     }
@@ -55,7 +62,7 @@ export function useDrag(
         if (start === null) return
         const to = over(e)
         stop()
-        if (to !== null) latest.current.move(start, to > start ? to - 1 : to)
+        if (to !== null) latest.current.move(start, to > start ? to - 1 : to, false)
       },
       onLostPointerCapture: stop,
       onPointerCancel: stop,
@@ -63,13 +70,18 @@ export function useDrag(
         if (e.key === 'Escape') return stop()
         const at = index(e.currentTarget)
         const last = latest.current.size - 1
-        const to = { ArrowUp: at - 1, ArrowDown: at + 1, Home: 0, End: last }[e.key]
+        let to = { ArrowUp: at - 1, ArrowDown: at + 1, Home: 0, End: last }[e.key]
         if (!e.altKey || to === undefined) return
         e.preventDefault()
+        if (latest.current.own) {
+          const gap = latest.current.own.step(at, e.key)
+          if (gap === null) return
+          to = gap > at ? gap - 1 : gap
+        }
         if (to < 0 || to > last || to === at) return
-        latest.current.move(at, to)
+        const place = latest.current.move(at, to, true) ?? to
         requestAnimationFrame(() => {
-          const row = table.current?.querySelector(`.at-mod[data-i="${to}"]`)
+          const row = table.current?.querySelector(`.at-mod[data-i="${place}"]`)
           row?.querySelector<HTMLElement>('.at-grip')?.focus()
           row?.scrollIntoView?.({ block: 'nearest' })
         })

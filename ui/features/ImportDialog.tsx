@@ -143,7 +143,12 @@ export function ImportDialog({
     void (async () => {
       const other = others.current.find((p) => p.id === to)
       const target = own ? await save() : other ? { id: to, revision: other.revision } : null
-      return api.installer(offer.token, target)
+      const plan = await api.installer(offer.token, target)
+      if (!plan?.pages.length || !offer.choices?.length) return plan
+      // It suggests its own again if the old ones do not fit.
+      const old = await api.pages(offer.token, offer.choices).catch(() => null)
+      if (old && wanted) setChoices(offer.choices)
+      return old ?? plan
     })().then(
       (plan) => wanted && setPlan(plan),
       (err) => wanted && setPlan(failure(err)),
@@ -151,7 +156,7 @@ export function ImportDialog({
     return () => {
       wanted = false
     }
-  }, [api, offer.token, to, own, save, tries])
+  }, [api, offer, to, own, save, tries])
 
   const inferred = useMemo(() => inferMetadata(offer.filename), [offer.filename])
   // An update goes to the mod that the library has already, whatever that is called there.

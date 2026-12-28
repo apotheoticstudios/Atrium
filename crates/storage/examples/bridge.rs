@@ -42,6 +42,9 @@ enum Request {
         fixture: u32,
         details: Metadata,
         nexus: Option<NexusFile>,
+        /// What the ZIP has in place of pine.txt.
+        #[serde(default)]
+        files: Vec<(String, Vec<u8>)>,
     },
     /// Adds a collection with this collection.json. Its bundled mods have only pine.txt.
     Collect {
@@ -70,12 +73,16 @@ enum Part {
     Summary,
     Files(FileQuery),
     Related(String),
+    /// The same for the files in archives.
+    Archives(Option<FileQuery>),
 }
 fn answer(analysis: &Analysis, part: Part) -> Value {
     match part {
         Part::Summary => json!(analysis.summary(1)),
         Part::Files(query) => json!(analysis.page(&query)),
         Part::Related(id) => json!(analysis.related(&id)),
+        Part::Archives(None) => json!(analysis.summary(1)),
+        Part::Archives(Some(query)) => json!(analysis.page(&query)),
     }
 }
 
@@ -105,15 +112,18 @@ enum DeploymentRequest {
 fn pines(dir: &Path, fixture: u32) -> PathBuf {
     let path = dir.join(format!("Pines v{fixture}.0.zip"));
     if !path.exists() {
-        zip(&path, &[("Data/pine.txt".into(), fixture.to_string())]);
+        zip(
+            &path,
+            &[("Data/pine.txt".into(), fixture.to_string().into())],
+        );
     }
     path
 }
-fn zip(path: &Path, files: &[(String, String)]) {
+fn zip(path: &Path, files: &[(String, Vec<u8>)]) {
     let mut zip = ZipWriter::new(File::create(path).unwrap());
-    for (name, text) in files {
+    for (name, content) in files {
         zip.start_file(name, SimpleFileOptions::default()).unwrap();
-        write!(zip, "{text}").unwrap();
+        zip.write_all(content).unwrap();
     }
     zip.finish().unwrap();
 }
@@ -188,18 +198,24 @@ fn main() {
             if compare {
                 std::fs::create_dir_all(&folder).unwrap();
             }
+            let target = preview.target.clone();
             let report = store.inspect(preview, compare.then_some(folder.as_path()));
             match part {
+                Some(part @ Part::Archives(_)) => {
+                    let analysis = report.unwrap().analysis.unwrap();
+                    let found = store.archive_files(&target, &analysis);
+                    json!(found.map(|found| answer(&found, part)))
+                }
                 None => json!(report.map(|report| LastResult::default().replace(report))),
                 Some(part) => json!(report.map(|r| answer(&r.analysis.unwrap(), part))),
             }
         }
         Request::Part { .. } => unreachable!("answered without a library"),
         Request::Collect { collection, page } => {
-            let mut files = vec![("collection.json".to_owned(), collection.to_string())];
+            let mut files = vec![("collection.json".to_owned(), collection.to_string().into())];
             for entry in collection["mods"].as_array().unwrap() {
                 if let Some(folder) = entry["source"]["fileExpression"].as_str() {
-                    files.push((format!("bundled/{folder}/pine.txt"), folder.to_owned()));
+                    files.push((format!("bundled/{folder}/pine.txt"), folder.into()));
                 }
             }
             let path = dir.join("Collection.zip");
@@ -221,8 +237,17 @@ fn main() {
             fixture,
             details,
             nexus,
+            files,
         } => {
-            let result = store.import_zip(&pines(&dir, fixture), details, |_| true);
+            let path = match files.as_slice() {
+                [] => pines(&dir, fixture),
+                files => {
+                    let path = dir.join(format!("Pack v{fixture}.0.zip"));
+                    zip(&path, files);
+                    path
+                }
+            };
+            let result = store.import_zip(&path, details, |_| true);
             if let (Ok(done), Some(file)) = (&result, nexus) {
                 store.set_nexus_file(&done.variant_id, file).unwrap();
             }

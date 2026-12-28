@@ -323,7 +323,7 @@ test('the keyboard keeps its place when the view or the profile changes', async 
   const tab = () => query('[role=tablist] [aria-selected=true]')
   expect(tab().textContent).toBe('Mods')
   await act(async () => tab().focus())
-  for (const now of ['Files', 'Mods']) {
+  for (const now of ['Files', 'Archives', 'Mods']) {
     await key(document.activeElement!, 'ArrowRight')
     expect(tab().textContent).toBe(now)
     expect(document.activeElement).toBe(tab())

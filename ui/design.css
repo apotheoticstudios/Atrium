@@ -4862,3 +4862,120 @@ body {
 .at-tooledit .at-pick > output {
   padding: 4px 0;
 }
+.at-modlist .name:has(> .at-tag, > [role='img']) {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.at-modlist .name > span:first-child:not([role]) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.at-modlist .name > [role='img'] {
+  flex: none;
+  display: flex;
+  color: var(--ink-muted);
+}
+.at-modlist .name .i {
+  width: 12px;
+  height: 12px;
+}
+.at-tag {
+  flex: none;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+  color: var(--ink-muted);
+  font-style: normal;
+  font-weight: 500;
+  line-height: 17px;
+}
+.at-app .at-modlist > .sec {
+  grid-template-columns: 14px minmax(0, 1fr);
+  min-height: 30px;
+  cursor: default;
+}
+.at-modlist > .sec > .path {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+  min-width: 0;
+}
+.at-modlist > .sec b {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.at-libinfo .noted {
+  max-height: 120px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.at-details .at-form > .t-body {
+  white-space: pre-wrap;
+}
+.at-dialog.at-export {
+  width: 720px;
+}
+.at-export .at-formats {
+  display: flex;
+  gap: 2px;
+  margin-bottom: var(--space-2);
+}
+.at-export pre {
+  box-sizing: border-box;
+  height: min(420px, 100vh - 230px);
+  margin: 0;
+  padding: 10px 12px;
+  overflow: auto;
+  border-radius: var(--radius-md);
+  background: var(--well);
+  scrollbar-width: thin;
+}
+.at-libinfo .ft {
+  gap: 6px;
+}
+.at-libinfo .in > .at-tag {
+  align-self: flex-start;
+  margin: 2px 0;
+}
+.at-packed :is(.at-mod, .at-mod-head) {
+  grid-template-columns: minmax(160px, 1fr) var(--w2, minmax(120px, 0.8fr)) var(--w3, 70px) var(
+      --w4,
+      120px
+    );
+}
+.at-packed > .dir {
+  cursor: default;
+}
+.at-packed .path {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 4px;
+  min-width: 0;
+}
+.at-packed .path > .t-strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.at-packed > .f > :first-child {
+  padding-left: 22px;
+}
+.at-app .at-packed > .f {
+  grid-template-columns: minmax(0, 1fr) fit-content(40%);
+}
+.at-packed .at-none .at-btn {
+  margin-top: var(--space-2);
+}
+.at-packed > .f > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.at-packed > .more {
+  margin: 4px 0 8px 30px;
+}

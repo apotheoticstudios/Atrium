@@ -1,7 +1,8 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
-import { Icon } from '../icons'
+import { Arrow, Icon } from '../icons'
 import type { Draft, Plugin, Report } from '../preview'
 import type { ProblemsApi } from '../problems'
+import type { Section } from '../requests'
 import type { LibraryApi, Profile, Row, Target, Variant, Workspace } from '../types'
 import type { Change } from './changes'
 import type { Conflicts } from './pairs'
@@ -12,9 +13,11 @@ import { bytes } from './format'
 import { families, Next, type Assign } from './Library'
 import { useList, type Column } from './List'
 import { ModDetails } from './ModDetails'
-import { move } from './order'
+import type { Notes } from './notes'
 import { hint } from './Hint'
 import type { Newer, Nexus } from './nexus'
+import { NameSection } from './NameSection'
+import { endOf, landing, layout, moveLine, split, step, type Line } from './sections'
 import type { Page } from './Sidebar'
 import { idOf, useDetails, Versions } from './Versions'
 import { count } from './words'
@@ -33,10 +36,21 @@ export type Shown = {
   at: string | undefined
   go: (page: Page, at?: string) => void
   /** Changes the profile, as one step for Undo. */
-  change: (next: Partial<Draft>) => void
+  change: (next: Partial<Draft> & { sections?: Section[] }) => void
+  notes: Notes
+  /** Asks for the names, notes and so on of these mods. Missing without the desktop app. */
+  editMods: ((modIds: string[]) => void) | undefined
 }
 
-type Item = { row: Row; mod: Variant; i: number; plugins: string; changes: string }
+type Item = {
+  row: Row
+  mod: Variant
+  i: number
+  plugins: string
+  changes: string
+  mark: string
+  note: string
+}
 const words: Record<Change, string> = {
   add: 'Added',
   moved: 'Moved',
@@ -56,7 +70,7 @@ const columns: Column<Item>[] = [
   { label: 'Version', grow: true, value: ({ mod }) => mod.version },
   { label: 'Size', grow: true, value: ({ mod }) => mod.archive?.bytes },
 ]
-const text = ({ mod, plugins }: Item) => mod.name + ' ' + plugins
+const text = ({ mod, plugins, mark, note }: Item) => [mod.name, plugins, mark, note].join(' ')
 
 /** The names of the plugins that each version has in the load order. */
 export function pluginsByMod(plugins: Plugin[] | undefined) {
@@ -79,6 +93,9 @@ export function Mods({
   updates,
   offer,
   assign,
+  reinstall,
+  sections,
+  arrange,
   ...shown
 }: Shown & {
   changes?: Map<string, Change[]>
@@ -91,8 +108,14 @@ export function Mods({
   /** Asks for a ZIP to import. */
   offer: () => void
   assign: Assign
+  /** Opens the stored files of these versions again. */
+  reinstall: (ids: string[]) => Promise<void>
+  /** The headings of the list, once they are known. */
+  sections: Section[] | undefined
+  /** Keeps other headings without a step for Undo. */
+  arrange: (sections: Section[]) => void
 }) {
-  const { profile, variants, plugins, at, go, change } = shown
+  const { profile, variants, plugins, at, go, change, notes, editMods } = shown
   const { rows } = profile
   const table = useRef<HTMLDivElement>(null)
   const [menu, setMenu] = useState<{ at: MenuAt; id: string } | null>(null)
@@ -100,6 +123,9 @@ export function Mods({
   /** The mod whose versions are open. */
   const [choosing, setChoosing] = useState<string | null>(null)
   const [said, setSaid] = useState('')
+  /** The heading with this menu, and the line that gets a new one or whose name changes. */
+  const [asked, setAsked] = useState<{ at: MenuAt; line: number } | null>(null)
+  const [naming, setNaming] = useState<number | null>(null)
   const items = useMemo(() => {
     const own = pluginsByMod(plugins)
     return rows.map((row, i): Item => {
@@ -110,22 +136,68 @@ export function Mods({
         i,
         plugins: (own.get(mod.id) ?? []).map((p) => p.name).join('\n'),
         changes: (changes?.get(mod.modId) ?? []).join(' '),
+        mark: notes[mod.modId]?.mark ?? '',
+        note: notes[mod.modId]?.note ?? '',
       }
     })
-  }, [rows, variants, plugins, changes])
+  }, [rows, variants, plugins, changes, notes])
   const list = useList('mods', columns, items, text)
-  const { landing, grip } = useDrag(table, rows.length, (from, to) => {
-    change({ rows: move(rows, from, to) })
-    const { name } = variants.get(rows[from].variantId)!
-    setSaid(`${name} moved to position ${to + 1} of ${rows.length}`)
-  })
-  // Another screen asked for one of the mods.
+  const free = list.sorted || !!list.query
+  const family = (row: Row) => variants.get(row.variantId)!.modId
+  /** The list with its headings. Its numbers are the ones that rows carry. */
+  const lines = useMemo(() => layout(rows, sections ?? [], family), [rows, variants, sections])
+  const headed = !free && !!sections?.length
+  const put = (next: Line[]) => {
+    const { rows, sections: own } = split(next, family)
+    change(sections?.length || own.length ? { rows, sections: own } : { rows })
+  }
+  const drag = useDrag(
+    table,
+    lines.length,
+    (from, to, byKey) => {
+      const { section, row } = lines[from]
+      const next = moveLine(lines, from, to >= from ? to + 1 : to)
+      const { at } = next
+      const above = section
+        ? undefined
+        : next.lines
+            .slice(0, at)
+            .filter((l) => l.section)
+            .at(-1)
+      // Whoever moves it with the keys wants to see where it is.
+      if (byKey && above?.section?.closed)
+        next.lines[next.lines.indexOf(above)] = { section: { ...above.section, closed: false } }
+      put(next.lines)
+      const place = next.lines.slice(0, at + 1).filter((line) => line.row).length
+      const name = section?.name ?? variants.get(row!.variantId)!.name
+      setSaid(
+        section
+          ? `${name} moved behind ${count(place, 'mod')}`
+          : `${name} moved to position ${place} of ${rows.length}` +
+              (above?.section ? ', in ' + above.section.name : ''),
+      )
+      return at
+    },
+    {
+      land: (from, gap) => landing(lines, from, gap),
+      step: (from, key) => step(lines, from, key),
+    },
+  )
+  const { grip } = drag
+  // Another screen asked for one of the mods, which can be in a closed section.
+  const ready = !!sections
   useEffect(() => {
-    const row = at && table.current?.querySelector(`[data-mod="${CSS.escape(at)}"]`)
-    if (!row) return
-    row.scrollIntoView?.({ block: 'center' })
-    row.querySelector<HTMLElement>('.at-state')?.focus()
-  }, [at])
+    if (!at) return
+    const line = lines.findIndex(({ row }) => row && family(row) === at)
+    const above = lines.slice(0, Math.max(0, line)).filter(({ section }) => section)
+    const own = above.at(-1)?.section
+    if (own?.closed) flip([own], false)
+    requestAnimationFrame(() => {
+      const row = table.current?.querySelector(`[data-mod="${CSS.escape(at)}"]`)
+      row?.scrollIntoView?.({ block: 'center' })
+      row?.querySelector<HTMLElement>('.at-state')?.focus()
+    })
+  }, [at, ready])
 
   if (!rows.length)
     return (
@@ -140,8 +212,78 @@ export function Mods({
       rows: rows.map((row) => (row.variantId === id ? { ...row, enabled: !row.enabled } : row)),
     })
   const rowOf = (target: EventTarget) => (target as Element).closest<HTMLElement>('.at-mod[data-i]')
+  const lineOf = (row: HTMLElement) => lines[Number(row.dataset.i)]
   const chosen = menu && items.find(({ mod }) => mod.id === menu.id)
-  const free = list.sorted || !!list.query
+  const places = new Map(lines.map(({ row }, i) => [row?.variantId, i]))
+  function flip(which: Section[], closed: boolean) {
+    const own = lines.flatMap(({ section }) => (section ? [section] : []))
+    const next = split(lines, family).sections
+    arrange(next.map((s, i) => (which.includes(own[i]) ? { ...s, closed } : s)))
+  }
+  const heading = asked && lines[asked.line]?.section
+  const all = lines.flatMap(({ section }) => (section ? [section] : []))
+  /** Closed sections hide lines, and nothing can land in front of one of those. */
+  let last = lines.length - 1
+  if (headed) while (last > 0 && lines[last].row && above(last)?.closed) last--
+  function above(at: number) {
+    while (at >= 0 && lines[at].row) at--
+    return lines[at]?.section
+  }
+  const look = (line: number) =>
+    land(drag.landing === lines.length ? last + 1 : drag.landing, line, last + 1)
+  const mod = ({ row, mod, i, plugins, changes, mark, note }: Item, line: number) => (
+    <ModRow
+      key={mod.modId}
+      mod={mod}
+      on={row.enabled}
+      i={i}
+      line={line}
+      {...{ plugins, changes, mark, note, grip }}
+      newer={updates.get(mod.modId)?.version}
+      look={(menu?.id === mod.id ? ' hover' : '') + look(line)}
+    />
+  )
+  function inSections() {
+    let closed = false
+    let i = 0
+    return lines.map(({ section }, line) => {
+      if (!section) {
+        const item = items[i++]
+        return closed ? null : mod(item, line)
+      }
+      closed = section.closed
+      return (
+        <div
+          key={'section ' + line}
+          role="row"
+          className={'at-mod sec' + (asked?.line === line ? ' hover' : '') + look(line)}
+          data-i={line}
+        >
+          <span role="cell" className="grip">
+            <button
+              className="at-grip"
+              aria-label={'Move section ' + section.name}
+              {...hint('Drag, or press Alt with ↑ or ↓. Its mods come along')}
+              {...grip}
+            >
+              <Icon name="grip" />
+            </button>
+          </span>
+          <span role="cell" className="path">
+            <button className="at-open" aria-label={section.name} aria-expanded={!closed}>
+              <Arrow />
+            </button>
+            <b className="t-strong" data-hint={section.name}>
+              {section.name}
+            </b>
+            <span className="t-small muted">
+              {(endOf(lines, line) - line - 1).toLocaleString('en-US')}
+            </span>
+          </span>
+        </div>
+      )
+    })
+  }
   return (
     <>
       <div
@@ -151,36 +293,30 @@ export function Mods({
         className={'at-sheet table at-mods at-modlist' + (free ? ' resorted' : '')}
         style={list.style}
         onClick={(e) => {
-          const row = (e.target as Element).closest('.at-state') && rowOf(e.target)
-          if (row) toggle(rows[Number(row.dataset.i)].variantId)
+          const row = rowOf(e.target)
+          const { section, row: own } = row ? lineOf(row) : {}
+          if (section && !(e.target as Element).closest('.at-grip'))
+            flip([section], !section.closed)
+          if (own && (e.target as Element).closest('.at-state')) toggle(own.variantId)
         }}
         onDoubleClick={(e) => {
           if ((e.target as Element).closest('button')) return
-          const row = rowOf(e.target)
-          if (row) setDetailed(rows[Number(row.dataset.i)].variantId)
+          const own = rowOf(e.target) && lineOf(rowOf(e.target)!).row
+          if (own) setDetailed(own.variantId)
         }}
         onContextMenu={(e) => {
           const row = rowOf(e.target)
           if (!row) return
           e.preventDefault()
-          const focus = row.querySelector<HTMLElement>('.at-state')!
-          setMenu({ at: menuAt(e, row, focus), id: rows[Number(row.dataset.i)].variantId })
+          const own = lineOf(row).row
+          const focus = row.querySelector<HTMLElement>(own ? '.at-state' : '.at-open')!
+          const at = menuAt(e, row, focus)
+          if (own) setMenu({ at, id: own.variantId })
+          else setAsked({ at, line: Number(row.dataset.i) })
         }}
       >
         {list.head}
-        {list.shown.map(({ row, mod, i, plugins, changes }) => (
-          <ModRow
-            key={mod.modId}
-            mod={mod}
-            on={row.enabled}
-            i={i}
-            plugins={plugins}
-            changes={changes}
-            newer={updates.get(mod.modId)?.version}
-            look={(menu?.id === mod.id ? ' hover' : '') + land(landing, i, rows.length)}
-            grip={grip}
-          />
-        ))}
+        {headed ? inSections() : list.shown.map((item) => mod(item, places.get(item.mod.id)!))}
         {!list.shown.length && <p className="at-none t-small">No mods match.</p>}
       </div>
       <span className="sr" role="status">
@@ -195,14 +331,63 @@ export function Mods({
           items={[
             { label: 'Details', go: () => setDetailed(menu.id) },
             { label: 'Versions', go: () => setChoosing(chosen.mod.modId) },
+            ...(editMods ? [{ label: 'Edit', go: () => editMods([chosen.mod.modId]) }] : []),
+            {
+              label: 'Reinstall',
+              title: chosen.mod.archive
+                ? 'Opens its installer again'
+                : 'The library has no archive of it',
+              disabled: !api || !chosen.mod.archive,
+              go: () => void reinstall([menu.id]),
+            },
+            null,
+            {
+              label: 'New section above',
+              title: free ? 'Only in the mod order, without a search' : undefined,
+              disabled: !sections || free,
+              go: () => setNaming(places.get(menu.id)!),
+            },
             null,
             { label: chosen.row.enabled ? 'Disable' : 'Enable', go: () => toggle(menu.id) },
             {
               label: 'Remove from profile',
               title: 'It stays in the library',
-              go: () => change({ rows: rows.filter((row) => row.variantId !== menu.id) }),
+              go: () => put(lines.filter(({ row }) => row?.variantId !== menu.id)),
             },
           ]}
+        />
+      )}
+      {asked && heading && (
+        <Menu
+          at={asked.at}
+          id="at-sectionmenu"
+          label={heading.name}
+          close={() => setAsked(null)}
+          items={[
+            { label: 'Rename', go: () => setNaming(asked.line) },
+            { label: 'Open all', disabled: !all.some((s) => s.closed), go: () => flip(all, false) },
+            { label: 'Close all', disabled: all.every((s) => s.closed), go: () => flip(all, true) },
+            null,
+            {
+              label: 'Remove section',
+              title: 'Its mods stay in the profile',
+              go: () => put(lines.filter((_, i) => i !== asked.line)),
+            },
+          ]}
+        />
+      )}
+      {naming !== null && (
+        <NameSection
+          old={lines[naming]?.section?.name}
+          go={(name) => {
+            const next = [...lines]
+            const old = next[naming].section
+            if (old) next[naming] = { section: { ...old, name } }
+            else
+              next.splice(naming, 0, { section: { name, mark: '', closed: false, before: null } })
+            put(next)
+          }}
+          close={() => setNaming(null)}
         />
       )}
       {choosing && (
@@ -278,8 +463,11 @@ const ModRow = memo(function ModRow({
   mod,
   on,
   i,
+  line,
   plugins,
   changes,
+  mark,
+  note,
   newer,
   look,
   grip,
@@ -287,8 +475,12 @@ const ModRow = memo(function ModRow({
   mod: Variant
   on: boolean
   i: number
+  /** Its place among all lines, headings too. */
+  line: number
   plugins: string
   changes: string
+  mark: string
+  note: string
   newer: string | undefined
   look: string
   grip: Grip
@@ -299,7 +491,7 @@ const ModRow = memo(function ModRow({
     <div
       role="row"
       className={'at-mod' + (on ? '' : ' off') + look}
-      data-i={i}
+      data-i={line}
       data-mod={mod.modId}
     >
       <span role="cell" className="grip">
@@ -319,7 +511,9 @@ const ModRow = memo(function ModRow({
         {i + 1}
       </span>
       <span role="cell" className="name t-strong" data-hint={mod.name}>
-        {mod.name}
+        {mark || note ? <span>{mod.name}</span> : mod.name}
+        {mark && <i className="at-tag t-small">{mark}</i>}
+        {note && <Sign name="note" text={note.length > 400 ? note.slice(0, 400) + '…' : note} />}
       </span>
       <span role="cell" className="plug t-small muted" data-hint={plugins}>
         {names.length > 0 && <span>{names[0]}</span>}

@@ -86,7 +86,10 @@ export type Plugin = {
 }
 export type PreviewApi = {
   inspect: (request: { target: Target; draft: Draft | null }) => Promise<Report>
-  files: (id: Summary['id'], query: FileQuery) => Promise<FilePage>
+  /** With `archives`, it answers about the files that `archives` found. */
+  files: (id: Summary['id'], query: FileQuery, archives?: boolean) => Promise<FilePage>
+  /** Reads the BSA archives of a saved profile. A provider then has the name of its archive. */
+  archives: (id: Summary['id'], target: Target) => Promise<Summary>
   /** The load order of a saved profile. Saves `order` first if there is one. */
   plugins: (id: Summary['id'], target: Target, order: PluginLine[] | null) => Promise<Plugin[]>
 }

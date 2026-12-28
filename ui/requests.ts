@@ -15,6 +15,27 @@ export type Backup = {
 /** A part of a report, which becomes a file with this name. */
 export type Part = { name: string; text: string }
 
+/** What the person writes about a mod, for all of its versions. */
+export type ModDetails = { note: string; mark: string }
+/** What is missing stays as it is. */
+export type ModEdit = {
+  modIds: string[]
+  /** Only for a single mod. */
+  name?: string
+  author?: string
+  category?: string
+  mark?: string
+  note?: string
+}
+/** A heading in the mod list of a profile. */
+export type Section = {
+  name: string
+  mark: string
+  closed: boolean
+  /** The `modId` of the first mod behind it, or null if there is none. */
+  before: string | null
+}
+
 /** What the command `request` answers. Each one is described in `crates/storage/src/requests.rs`. */
 export type Answers = {
   libraryFolder: string
@@ -25,6 +46,15 @@ export type Answers = {
   report: Part[]
   /** Null, whether it was saved or the person closed the dialog of the system. */
   saveReport: null
+
+  /** By `modId`, without the mods that have neither. */
+  modDetails: Record<string, ModDetails>
+  editMods: null
+  sections: Section[]
+  setSections: null
+  listText: string
+  /** True once the file is there, or null if the person closed the dialog of the system. */
+  saveList: true | null
 
   /** The newest ones first. */
   events: Event[]

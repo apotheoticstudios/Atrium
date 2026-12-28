@@ -3,11 +3,14 @@ import type { DeploymentState } from '../deployment'
 import { Icon } from '../icons'
 import { forget, keep, read } from '../kept'
 import type { Group, LaunchAction, LaunchState } from '../launcher'
+import type { Desk } from '../requests'
 import type { Action, Profile, Target, Workspace } from '../types'
 import { Confirm, Dialog, Menu, menuAt, type MenuAt } from './Dialog'
+import { ExportList } from './ExportList'
 import { failure } from './failure'
 import { bytes } from './format'
 import type { Shown } from './Mods'
+import type { Note } from './Notice'
 import { hint } from './Hint'
 import { count } from './words'
 
@@ -20,7 +23,8 @@ const NAME = 64
 type Perform = (...actions: Action[]) => Promise<Workspace>
 type Act = (action: LaunchAction, profile?: Target) => Promise<LaunchState | null>
 type Asked =
-  { kind: 'edit' | 'delete'; profile: Profile } | { kind: 'new'; profile: Profile | undefined }
+  | { kind: 'edit' | 'delete' | 'export'; profile: Profile }
+  | { kind: 'new'; profile: Profile | undefined }
 
 export function Profiles({
   data,
@@ -33,6 +37,9 @@ export function Profiles({
   perform,
   act,
   onPlugins,
+  desk,
+  save,
+  tell,
 }: Shown & {
   unresolved: number
   launch: LaunchState | undefined
@@ -43,6 +50,10 @@ export function Profiles({
   act: Act
   /** The plugin lists of the open profile are different now. */
   onPlugins: () => void
+  desk: Desk | undefined
+  /** Saves the open profile. */
+  save: () => Promise<Target>
+  tell: (note: Note) => void
 }) {
   const [asked, setAsked] = useState<Asked | null>(null)
   const [menu, setMenu] = useState<{ at: MenuAt; profile: Profile } | null>(null)
@@ -168,6 +179,15 @@ export function Profiles({
                       Duplicate
                     </button>
                   )}
+                  {isOpen && desk && (
+                    <button
+                      className="at-btn t-strong dup"
+                      {...hint('The mod list as text or as a file')}
+                      onClick={() => setAsked({ kind: 'export', profile: p })}
+                    >
+                      Export
+                    </button>
+                  )}
                 </div>
                 {isOpen && error && (
                   <p className="at-fail t-small" role="alert">
@@ -202,6 +222,11 @@ export function Profiles({
             },
             { label: 'Edit', go: () => setAsked({ kind: 'edit', profile: menu.profile }) },
             { label: 'Duplicate', go: () => setAsked({ kind: 'new', profile: menu.profile }) },
+            {
+              label: 'Export mod list',
+              disabled: !desk,
+              go: () => setAsked({ kind: 'export', profile: menu.profile }),
+            },
             null,
             {
               label: 'Delete',
@@ -230,6 +255,17 @@ export function Profiles({
           source={asked.profile}
           profiles={data.profiles}
           perform={perform}
+          close={() => setAsked(null)}
+        />
+      )}
+      {asked?.kind === 'export' && desk && (
+        <ExportList
+          desk={desk}
+          profile={asked.profile}
+          save={() =>
+            asked.profile.id === profile.id ? save() : latest(perform, asked.profile.id)
+          }
+          tell={tell}
           close={() => setAsked(null)}
         />
       )}

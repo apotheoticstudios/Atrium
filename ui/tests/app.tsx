@@ -195,10 +195,8 @@ export async function visit(page: Page) {
 }
 export async function type(el: HTMLElement, value: string) {
   const isSelect = el instanceof HTMLSelectElement
-  const { set } = Object.getOwnPropertyDescriptor(
-    (isSelect ? HTMLSelectElement : HTMLInputElement).prototype,
-    'value',
-  )!
+  // The one of the element itself, not the one that React puts in front of it.
+  const { set } = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), 'value')!
   await act(async () => {
     set!.call(el, value)
     el.dispatchEvent(new Event(isSelect ? 'change' : 'input', { bubbles: true }))

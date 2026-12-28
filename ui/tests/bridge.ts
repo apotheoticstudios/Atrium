@@ -23,7 +23,8 @@ export function previewOf(dir: string): PreviewApi {
       checked = request
       return ask() as Report
     },
-    files: async (_, query) => ask({ files: query }),
+    files: async (_, query, archives) => ask(archives ? { archives: query } : { files: query }),
+    archives: async () => ask({ archives: null }),
     // The bridge has no plugins, and the mods in these tests have none either.
     plugins: async () => [],
   }

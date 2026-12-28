@@ -15,9 +15,11 @@ import { failure, type Failure } from './features/failure'
 import { newestFirst } from './features/format'
 import { Hints } from './features/Hint'
 import { ImportDialog } from './features/ImportDialog'
+import { EditMods } from './features/ModEdit'
 import { Library, type Shelf } from './features/Library'
 import { Logs } from './features/Logs'
 import { Mods } from './features/Mods'
+import { useNotes } from './features/notes'
 import { Notice, type Note } from './features/Notice'
 import { sameRows } from './features/order'
 import { Plugins } from './features/Plugins'
@@ -25,6 +27,7 @@ import { policyForRows, samePolicy } from './features/policy'
 import { Problems } from './features/Problems'
 import { Profiles } from './features/Profiles'
 import { MoveLibrary, Rescue } from './features/Rescue'
+import { useSections } from './features/sections'
 import { FirstStart, Settings, type Theme } from './features/Settings'
 import { Sidebar, type Page } from './features/Sidebar'
 import { Mark, PURGE, sortTools, Tools } from './features/Tools'
@@ -34,7 +37,7 @@ import { useKept } from './kept'
 import { updatesOf, useNexus, withPages } from './features/nexus'
 import type { NexusApi } from './nexus'
 import type { ProblemsApi } from './problems'
-import type { Desk } from './requests'
+import type { Desk, Section } from './requests'
 import type { LaunchAction, LauncherApi, LaunchState } from './launcher'
 import type { LogsApi } from './logs'
 import type { LootApi } from './loot'
@@ -55,7 +58,7 @@ export type AppProps = {
   collections?: CollectionsApi
   onCloseGuard?: (guard: (close: () => void) => boolean) => () => void
 }
-type Step = Draft & { page: Page; view: View }
+type Step = Draft & { sections?: Section[]; page: Page; view: View }
 /** Unsaved changes, and the profile that they belong to. */
 type Own = Draft & { id: string }
 
@@ -266,6 +269,10 @@ export function App(props: AppProps) {
     save,
   })
 
+  const headings = useSections({ desk: props.desk, profile: saved, save, show: setNote })
+  const { notes, edit } = useNotes(props.desk, variants.size)
+  const [editing, setEditing] = useState<string[] | null>(null)
+
   const collections = useCollections({
     desk: props.desk,
     api: props.collections,
@@ -374,14 +381,19 @@ export function App(props: AppProps) {
     const { draft } = now.current
     return draft?.id === own.id ? { ...own, ...draft } : own
   }
-  function change(next: Partial<Draft>) {
+  function change({ sections, ...next }: Partial<Draft> & { sections?: Section[] }) {
     const old = latest()
     const rows = next.rows ?? old.rows
     const policy = policyForRows(next.policy ?? old.policy, rows, now.current.data!.variants)
-    if (sameRows(rows, old.rows) && samePolicy(policy, old.policy)) return
-    setPast((past) => [...past.slice(-99), { rows: old.rows, policy: old.policy, page, view }])
-    state.edit({ rows, policy })
-    deploy.forgive()
+    const same = sameRows(rows, old.rows) && samePolicy(policy, old.policy)
+    if (same && !sections) return
+    const step = { rows: old.rows, policy: old.policy, sections: headings.latest(), page, view }
+    setPast((past) => [...past.slice(-99), step])
+    if (!same) {
+      state.edit({ rows, policy })
+      deploy.forgive()
+    }
+    if (sections) void headings.write(sections)
   }
   function undo() {
     // A version can have left the library since then.
@@ -390,6 +402,7 @@ export function App(props: AppProps) {
     setPast(steps)
     if (!step) return
     state.edit({ rows: step.rows, policy: step.policy })
+    if (step.sections && step.sections !== headings.latest()) void headings.write(step.sections)
     setView(step.view)
     go(step.page)
   }
@@ -557,9 +570,10 @@ export function App(props: AppProps) {
     const offers: Offer[] = []
     try {
       for (const id of ids) {
-        const { modId, name, version, author, category } = variants.get(id)!
+        const { modId, name, version, author, category, archive } = variants.get(id)!
         const about = { name, version, author, category }
-        offers.push({ ...(await library!.reinstall(id)), as: modId, about, stored: true })
+        const own = { as: modId, about, stored: true, choices: archive?.choices }
+        offers.push({ ...(await library!.reinstall(id)), ...own })
       }
     } catch (err) {
       setNote({ kind: 'cross', title: 'Can’t reinstall this', text: failure(err).message })
@@ -705,6 +719,8 @@ export function App(props: AppProps) {
     at,
     go,
     change,
+    notes,
+    editMods: props.desk && setEditing,
   }
   return (
     <div className="at-app">
@@ -740,7 +756,7 @@ export function App(props: AppProps) {
               setPast((all) => all.filter((s) => !s.rows.some((r) => ids.includes(r.variantId))))
             }}
             perform={perform}
-            {...{ nexus, updates, shelf, setShelf }}
+            {...{ nexus, updates, shelf, setShelf, reinstall }}
           />
         )}
         {browsed.current && (
@@ -787,6 +803,9 @@ export function App(props: AppProps) {
             perform={perform}
             act={act}
             onPlugins={again}
+            desk={props.desk}
+            save={save}
+            tell={setNote}
           />
         )}
         {page === 'mods' && (
@@ -794,9 +813,11 @@ export function App(props: AppProps) {
             key={saved.id}
             {...mods}
             changes={changes?.changes}
-            {...{ nexus, updates, offer, assign, save }}
+            {...{ nexus, updates, offer, assign, save, reinstall }}
             problems={props.problems}
             api={library}
+            sections={headings.sections}
+            arrange={(sections) => void headings.write(sections)}
           />
         )}
         {page === 'plugins' && (
@@ -830,6 +851,7 @@ export function App(props: AppProps) {
             view={view}
             setView={setView}
             undo={undoable ? undo : undefined}
+            preview={preview}
           />
         )}
         {page === 'problems' &&
@@ -871,6 +893,19 @@ export function App(props: AppProps) {
       </main>
       <Hints />
       {mover}
+      {editing && (
+        <EditMods
+          mods={editing.map((id) => data.variants.find((v) => v.modId === id)!)}
+          notes={notes}
+          edit={async (change) => {
+            await edit(change)
+            const { name, author, category } = change
+            if ([name, author, category].some((v) => v !== undefined))
+              await perform({ type: 'load' })
+          }}
+          close={() => setEditing(null)}
+        />
+      )}
       {note && <Notice note={note} close={() => setNote(null)} />}
       {library && offered && (
         <ImportDialog

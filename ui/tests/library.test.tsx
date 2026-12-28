@@ -181,6 +181,66 @@ test('the pages of an installer decide what is imported', async () => {
   expect(await versions()).toEqual(['Pines 1.0'])
 })
 
+test('installing a mod again starts with what was chosen the last time', async () => {
+  await twoMods()
+  const old = [{ step: 0, group: 0, options: [1] }]
+  const wizard = (choices: Choice[]): Wizard => {
+    const on = choices[0]?.options ?? [0]
+    const options = ['Small', 'Large'].map((name, i) => ({
+      ...{ name, description: '', image: null, kind: 'optional' as const },
+      ...{ on: on.includes(i), locked: false, fits: [], lacks: [] },
+    }))
+    const group = { name: 'Size', kind: 'exactlyOne' as const, complete: true, options }
+    return {
+      ...{ name: 'Oak', image: null, unmet: null, missing: [], bytes: 5, ready: true, files: 1 },
+      pages: [{ step: 0, name: 'Textures', groups: [group] }],
+    }
+  }
+  const sent: unknown[] = []
+  let fits = true
+  await mount({
+    // The bridge has no archives with an installer.
+    dispatch: async (action) => {
+      const all = await dispatch(action)
+      all.variants.forEach((v) => (v.archive = { ...v.archive!, choices: old }))
+      return all
+    },
+    library: {
+      ...library,
+      installer: async () => wizard([]),
+      pages: async (_, choices) => {
+        if (!fits) throw { code: 'BAD_CHOICE', message: 'These choices do not fit.' }
+        return wizard(choices)
+      },
+      importZip: async (token, details, choices) => {
+        sent.push(choices)
+        return library.importZip(token, details, choices)
+      },
+    },
+  })
+  const on = () =>
+    [...document.querySelectorAll<HTMLInputElement>('dialog input')].map((el) => el.checked)
+  const again = async () => {
+    await act(async () =>
+      query('.at-modlist .at-mod').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true })),
+    )
+    await press('Reinstall')
+    await wait(100)
+    await press('Next')
+  }
+  await visit('mods')
+  await again()
+  expect(on()).toEqual([false, true])
+  await press('Import')
+  await saved()
+  expect(sent).toEqual([old])
+  expect((await profile()).rows).toHaveLength(2)
+
+  fits = false
+  await again()
+  expect(on()).toEqual([true, false])
+})
+
 test('a script is never run, and says so before the files are imported whole', async () => {
   await mount({
     library: {

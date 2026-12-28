@@ -15,6 +15,8 @@ export type Variant = {
     expandedBytes: number
     fileCount: number
     digest: string
+    /** What was chosen in its installer, if it has one. */
+    choices?: Choice[] | null
     /** Older imports only say it in their file name. Without a file, only the page is known. */
     nexus: { modId: number; fileId: number | null } | null
   } | null
@@ -56,6 +58,8 @@ export type Offer = {
   as?: string
   /** The library's own copy, to install it again with other choices. */
   stored?: boolean
+  /** What was chosen in its installer the last time. */
+  choices?: Choice[] | null
 }
 export type Progress = {
   stage: string

@@ -175,7 +175,13 @@ The page mixes the lines of `logs` with those of `read_logs` by time. `logs` tel
 
 `ui/features/Report.tsx` shows all parts of a report and sends back those that the person keeps. `saveReport` answers `null` whether the file was saved or the dialog closed, so the window stays open.
 
-Separators and conflicts inside BSA archives have no page yet. The [backend](#backend) supports them.
+### Notes, sections and archives
+
+`useNotes` keeps the notes and marks of all mods, and `useSections` the headings of the open profile. `ui/features/sections.ts` puts both headings and mods in one list of lines, moves them there, and splits it again for saving. The profile saves its rows first and then `setSections` writes the headings, since that needs the newest revision. Undo brings back both. Opening and closing a section is no step for Undo. Headings only show in the mod order without a search.
+
+The page does not offer the `mark` of a section, but it keeps what is there.
+
+**Archives** in **Conflicts** reads the BSA archives with `inspect_archives` when it opens, and again after a change of the profile. The load order decides about these files, so nobody can pick a winner there. With `files`, a fixture of the test bridge holds the files that a test gives it.
 
 ## Nexus Mods
 
@@ -334,18 +340,18 @@ Everything below is built and tested on a Mac. **Most of it has no page yet.** T
 
 `request` takes one tagged request and answers with its result. Each one is described where it is defined, in `crates/storage/src/requests.rs`. Slow ones send `request-progress` and stop with `cancel_request`.
 
-| Purpose            | Requests                                                                                                |
-| ------------------ | ------------------------------------------------------------------------------------------------------- |
-| What happened      | `event`, `eventFiles`, `fileHistory`, `detailedLog`                                                     |
-| Runs               | `openRuns`, `runReport`, `runText`, `textChange`, `setVerdict`, `capture`                               |
-| Finding a problem  | `verify`, `checkGameFiles`, `beginSearch`, `searches`, `answerSearch`, `endSearch`                      |
-| Keeping order      | `modDetails`, `contents`, `editMods`, `sections`, `setSections`, `listText`, `saveList`, `ignoreUpdate` |
-| Settings and saves | `iniSettings`, `setIni`, `ownSaves`, `setOwnSaves`, `neededBySave`, `removeSaves`, `copySaves`          |
-| The library        | `backups`, `makeBackup`, `restoreBackup`, `lookAtManager`, `bringOver`                                  |
+| Purpose            | Requests                                                                                       |
+| ------------------ | ---------------------------------------------------------------------------------------------- |
+| What happened      | `event`, `eventFiles`, `fileHistory`, `detailedLog`                                            |
+| Runs               | `openRuns`, `runReport`, `runText`, `textChange`, `setVerdict`, `capture`                      |
+| Finding a problem  | `verify`, `checkGameFiles`, `beginSearch`, `searches`, `answerSearch`, `endSearch`             |
+| Keeping order      | `contents`, `ignoreUpdate`                                                                     |
+| Settings and saves | `iniSettings`, `setIni`, `ownSaves`, `setOwnSaves`, `neededBySave`, `removeSaves`, `copySaves` |
+| The library        | `backups`, `makeBackup`, `restoreBackup`, `lookAtManager`, `bringOver`                         |
 
 | Command                        | What it does                                                                                                  |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------- |
-| `saves`, `inspect_archives`    | The saves of a profile with missing plugins, and conflicts inside BSA archives                                |
+| `saves`                        | The saves of a profile with missing plugins                                                                   |
 | `inspect_package`, `reinstall` | Everything about an archive, and installing a stored one again with other choices                             |
 | `nexus_downloads`              | The download queue, `nxm:` links, updates, what mods need, finding the page of a file, endorsing and tracking |
 | `release_run`                  | Stops waiting for a program that Atrium still follows                                                         |

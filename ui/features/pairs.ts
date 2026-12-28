@@ -20,12 +20,14 @@ export async function conflictFiles(
   api: Pick<PreviewApi, 'files'>,
   id: number,
   wanted: () => boolean,
+  /** The ones in archives. */
+  archives = false,
 ): Promise<PreviewFile[]> {
   const all: PreviewFile[] = []
   let total = 1
   while (all.length < total && wanted()) {
     const query = { text: '', filters: ['conflict' as const], selected: null }
-    const page = await api.files(id, { ...query, around: all.length + 100 })
+    const page = await api.files(id, { ...query, around: all.length + 100 }, archives)
     const fresh = page.files.slice(all.length - page.offset)
     if (!fresh.length) break
     all.push(...fresh)
