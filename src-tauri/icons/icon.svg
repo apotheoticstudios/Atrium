@@ -1,0 +1,8 @@
+<!-- The logo of ui/icons.tsx in the colours of the sidebar. `npx tauri icon src-tauri/icons/icon.svg -o <folder>` makes the other files here. -->
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+  <rect width="64" height="64" rx="12" fill="#0c0d0d" />
+  <g transform="translate(3.2 3.2) scale(1.2)" fill="#e9e9ea">
+    <path d="M20 4H32Q44 4 44 16V41Q44 44 41 44H36.5Q33.5 44 33.5 41V18Q33.5 14.5 30 14.5H25Q22.6 14.5 21.7 16.8L12.2 42Q11.4 44 9.3 44H5.8Q2.7 44 3.8 41.1L16 8Q17.4 4 20 4Z" />
+    <rect x="21" y="26" width="9.2" height="9.2" rx="2.6" />
+  </g>
+</svg>

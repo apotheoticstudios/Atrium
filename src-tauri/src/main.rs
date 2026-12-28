@@ -32,7 +32,10 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use tauri::{AppHandle, DragDropEvent, Emitter, Manager, RunEvent, WindowEvent};
+use tauri::{
+    App, AppHandle, DragDropEvent, Emitter, LogicalSize, Manager, PhysicalSize, RunEvent,
+    WindowEvent,
+};
 
 type Database = Mutex<Store>;
 const CATALOGUE: &str = "skyrim-se.sqlite3";
@@ -602,6 +605,46 @@ fn shell_open(target: &str) -> std::io::Result<()> {
         Err(std::io::ErrorKind::Other.into())
     }
 }
+/// The contents of a window that fits into the free part of a screen, or None if it does already.
+fn fitting(
+    free: PhysicalSize<u32>,
+    window: PhysicalSize<u32>,
+    contents: PhysicalSize<u32>,
+) -> Option<PhysicalSize<u32>> {
+    let fit =
+        |free, window: u32, contents: u32| contents.saturating_sub(window.saturating_sub(free));
+    let size = PhysicalSize::new(
+        fit(free.width, window.width, contents.width),
+        fit(free.height, window.height, contents.height),
+    );
+    (size != contents).then_some(size)
+}
+/// `preventOverflow` in tauri.conf.json keeps the first window off the taskbar, but it does not go
+/// below the smallest size there. A small or strongly scaled screen can have less room than that.
+fn fit(app: &App) -> tauri::Result<()> {
+    let Some(window) = app.get_webview_window("main") else {
+        return Ok(());
+    };
+    let Some(screen) = window.current_monitor()? else {
+        return Ok(());
+    };
+    let free = screen.work_area().size;
+    let Some(size) = fitting(free, window.outer_size()?, window.inner_size()?) else {
+        return Ok(());
+    };
+    let config = &app.config().app.windows[0];
+    let least = LogicalSize::new(
+        config.min_width.unwrap_or_default(),
+        config.min_height.unwrap_or_default(),
+    )
+    .to_physical::<u32>(screen.scale_factor());
+    window.set_min_size(Some(PhysicalSize::new(
+        least.width.min(size.width),
+        least.height.min(size.height),
+    )))?;
+    window.set_size(size)?;
+    window.center()
+}
 fn main() {
     let report = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |panic| {
@@ -616,6 +659,9 @@ fn main() {
         .setup(|app| {
             if let Ok(folder) = data_folder(app.handle()) {
                 technical::start(&folder);
+            }
+            if let Err(error) = fit(app) {
+                technical::error(format!("Size of the window: {error}"));
             }
             downloads::open_from(app.handle(), &std::env::args().collect::<Vec<_>>());
             Ok(())
@@ -707,6 +753,27 @@ mod tests {
         assert_eq!(acquire(&store).unwrap_err().code, "BUSY");
         drop(running);
         assert!(acquire(&store).is_ok());
+    }
+
+    #[test]
+    fn a_window_only_shrinks_by_what_sticks_out() {
+        let size = PhysicalSize::new;
+        // A frame of 16 by 39 pixels, and a taskbar of 48.
+        let (contents, window) = (size(1280, 820), size(1296, 859));
+        assert_eq!(fitting(size(1920, 1032), window, contents), None);
+        assert_eq!(fitting(window, window, contents), None);
+        assert_eq!(
+            fitting(size(1366, 720), window, contents),
+            Some(size(1280, 681))
+        );
+        assert_eq!(
+            fitting(size(1024, 720), window, contents),
+            Some(size(1008, 681))
+        );
+        // 880 by 620 at 175 % on a screen with 1080 lines.
+        let fitted = fitting(size(1920, 996), size(1568, 1153), size(1540, 1085));
+        assert_eq!(fitted, Some(size(1540, 928)));
+        assert_eq!(fitting(size(10, 10), window, contents), Some(size(0, 0)));
     }
 
     #[test]
