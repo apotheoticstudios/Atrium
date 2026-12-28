@@ -37,6 +37,7 @@ export function useDeploy({
   save,
   onDone,
   show,
+  move,
 }: {
   api: DeploymentApi | undefined
   state: DeploymentState | undefined
@@ -45,6 +46,8 @@ export function useDeploy({
   save: () => Promise<Target>
   onDone: (state: DeploymentState) => void
   show: (note: Note | null) => void
+  /** Offers to move the library. */
+  move: () => void
 }) {
   const [run, setRun] = useState<Run | null>(null)
   const [stopped, setStopped] = useState<Note | null>(null)
@@ -65,6 +68,8 @@ export function useDeploy({
     return () => void sub.then((stop) => stop())
   }, [api])
 
+  /** Files can only be linked within one drive. */
+  const moving = { label: 'Move library', go: move }
   const stop = (note: Note) => {
     setStopped(note)
     show(note)
@@ -95,7 +100,10 @@ export function useDeploy({
           text: 'Atrium cannot deploy to Skyrim itself yet. Choose an empty folder to try it out.',
           actions: [{ label: 'Choose folder', go: () => void choose() }],
         })
-      else stop({ kind: 'cross', title: `Can’t ${kind}`, text: message, actions: [again] })
+      else {
+        const actions = code === 'OTHER_DRIVE' ? [moving, again] : [again]
+        stop({ kind: 'cross', title: `Can’t ${kind}`, text: message, actions })
+      }
     } finally {
       running.current = false
       setRun(null)
@@ -199,8 +207,10 @@ export function useDeploy({
       onState(next)
       await start('deploy')
     } catch (err) {
-      const actions = [{ label: 'Choose another', go: () => void choose() }]
-      stop({ kind: 'cross', title: 'Can’t use this folder', text: failure(err).message, actions })
+      const { code, message } = failure(err)
+      const other = { label: 'Choose another', go: () => void choose() }
+      const actions = code === 'OTHER_DRIVE' ? [moving, other] : [other]
+      stop({ kind: 'cross', title: 'Can’t use this folder', text: message, actions })
     }
   }
 

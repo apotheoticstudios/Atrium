@@ -7,7 +7,7 @@ import { conflictFiles, conflictsOf, judge, none } from './features/pairs'
 import { useDeploy } from './features/deploy'
 import { useHealth } from './features/health'
 import { Empty } from './features/Empty'
-import { failure } from './features/failure'
+import { failure, type Failure } from './features/failure'
 import { newestFirst } from './features/format'
 import { Hints } from './features/Hint'
 import { ImportDialog } from './features/ImportDialog'
@@ -20,6 +20,7 @@ import { Plugins } from './features/Plugins'
 import { policyForRows, samePolicy } from './features/policy'
 import { Problems } from './features/Problems'
 import { Profiles } from './features/Profiles'
+import { MoveLibrary, Rescue } from './features/Rescue'
 import { FirstStart, Settings, type Theme } from './features/Settings'
 import { Sidebar, type Page } from './features/Sidebar'
 import { Mark, PURGE, sortTools, Tools } from './features/Tools'
@@ -29,6 +30,7 @@ import { useKept } from './kept'
 import { updatesOf, useNexus, withPages } from './features/nexus'
 import type { NexusApi } from './nexus'
 import type { ProblemsApi } from './problems'
+import type { Desk } from './requests'
 import type { LaunchAction, LauncherApi, LaunchState } from './launcher'
 import type { LogsApi } from './logs'
 import type { Draft, Plugin, PluginLine, PreviewApi, PreviewFile, Report } from './preview'
@@ -43,6 +45,7 @@ export type AppProps = {
   logs?: LogsApi
   nexus?: NexusApi
   problems?: ProblemsApi
+  desk?: Desk
   onCloseGuard?: (guard: (close: () => void) => boolean) => () => void
 }
 type Step = Draft & { page: Page; view: View }
@@ -181,15 +184,17 @@ export function App(props: AppProps) {
     () => updatesOf(data?.variants ?? [], nexus.sources),
     [data?.variants, nexus.sources],
   )
-  const [failed, setFailed] = useState('')
+  const [failed, setFailed] = useState<Failure>()
+  const [moving, setMoving] = useState(false)
+  const move = () => setMoving(true)
   const open = useCallback(async () => {
     setNote(null)
-    setFailed('')
+    setFailed(undefined)
     setPast([])
     try {
       return await reload()
     } catch (err) {
-      setFailed(failure(err).message)
+      setFailed(failure(err))
     }
   }, [reload])
   reloading.current = () => void open()
@@ -220,6 +225,7 @@ export function App(props: AppProps) {
       return own
     },
     show: setNote,
+    move,
     onDone: ({ deployed: own }) => {
       const mods = new Map(now.current.data!.variants.map((v) => [v.id, v.modId]))
       const rows = sent.current.map((r) => ({ ...r, modId: mods.get(r.variantId)! }))
@@ -242,13 +248,13 @@ export function App(props: AppProps) {
   const { check } = deploy
   const checking = useRef(check)
   checking.current = check
-  useEffect(() => {
-    void open().then((first) => {
-      if (!first) return
-      if (!pick(first)?.rows.length) setPage('library')
-      if (deployment) void checking.current()
-    })
+  const begin = useCallback(async () => {
+    const first = await open()
+    if (!first) return
+    if (!pick(first)?.rows.length) setPage('library')
+    if (deployment) void checking.current()
   }, [open, deployment])
+  useEffect(() => void begin(), [begin])
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme
@@ -444,16 +450,7 @@ export function App(props: AppProps) {
   if (!data || !saved || !profile)
     return (
       <div className="at-first" aria-busy={!failed}>
-        {failed && (
-          <div className="at-off" role="alert">
-            <p className="t-body">{failed}</p>
-            <div className="row">
-              <button className="at-btn t-strong primary" onClick={() => void open()}>
-                Try again
-              </button>
-            </div>
-          </div>
-        )}
+        {failed && <Rescue failed={failed} desk={props.desk} open={() => void begin()} />}
       </div>
     )
 
@@ -595,7 +592,19 @@ export function App(props: AppProps) {
       }),
     onGame: again,
     nexus,
+    desk: props.desk,
+    move,
   }
+  const mover = moving && props.desk && (
+    <MoveLibrary
+      desk={props.desk}
+      save={save}
+      lock={(on) => {
+        importing.current = on
+      }}
+      close={() => setMoving(false)}
+    />
+  )
   if (!started && !data.variants.length)
     return (
       <>
@@ -606,6 +615,7 @@ export function App(props: AppProps) {
             go('library')
           }}
         />
+        {mover}
         <Hints />
       </>
     )
@@ -764,6 +774,7 @@ export function App(props: AppProps) {
         {page === 'settings' && <Settings {...settings} theme={theme} setTheme={setTheme} />}
       </main>
       <Hints />
+      {mover}
       {note && <Notice note={note} close={() => setNote(null)} />}
       {library && offered && (
         <ImportDialog

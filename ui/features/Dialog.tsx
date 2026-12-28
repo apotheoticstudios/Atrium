@@ -6,8 +6,10 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
-import { hint } from './Hint'
 import { createPortal } from 'react-dom'
+import type { Progress } from '../types'
+import { hint } from './Hint'
+import type { Task } from './task'
 
 export function Dialog({
   title,
@@ -72,6 +74,7 @@ export function Confirm({
   action,
   busy = false,
   error,
+  task,
   go,
   close,
   children,
@@ -80,29 +83,48 @@ export function Confirm({
   action: string
   busy?: boolean
   error?: string
+  /** Shows how far this is, and Cancel then stops it. */
+  task?: Task
   go: () => void
   close: () => void
   children: ReactNode
 }) {
+  const progress = task?.progress
   return (
-    <Dialog title={title} className="at-prof gone" close={close} locked={busy}>
-      <p className="t-body">{children}</p>
+    <Dialog title={title} className="at-prof gone" close={close} locked={busy || !!progress}>
+      {progress ? <Bar {...progress} /> : <p className="t-body">{children}</p>}
       {error && (
         <p className="at-fail2 t-small" role="alert">
           {error}
         </p>
       )}
       <footer>
-        <button className="at-btn t-strong quiet cancel" disabled={busy} onClick={close}>
+        <button
+          className="at-btn t-strong quiet cancel"
+          disabled={busy || (progress && (task!.stopping || !progress.cancellable))}
+          onClick={progress ? task!.stop : close}
+        >
           Cancel
         </button>
-        <button className="at-btn t-strong primary" disabled={busy} onClick={go}>
-          {action}
-        </button>
+        {!progress && (
+          <button className="at-btn t-strong primary" disabled={busy} onClick={go}>
+            {action}
+          </button>
+        )}
       </footer>
     </Dialog>
   )
 }
+
+/** How far something is that takes long. */
+export const Bar = ({ stage, done, total }: Progress) => (
+  <div className="at-work" role="status">
+    <span className="t-small">{stage}</span>
+    <div className="at-track">
+      <i style={{ width: total ? (done / total) * 100 + '%' : 0 }} />
+    </div>
+  </div>
+)
 
 export type Item = {
   label: string

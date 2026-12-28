@@ -9,6 +9,7 @@ import type { DeploymentApi } from '../deployment'
 import type { LauncherApi } from '../launcher'
 import type { Page } from '../features/Sidebar'
 import type { ProblemsApi } from '../problems'
+import type { Desk } from '../requests'
 import type { Dispatch, DropResult, LibraryApi, NexusSource, Offer } from '../types'
 import { bridge as ask, previewOf } from './bridge'
 
@@ -83,6 +84,15 @@ export const deployment: DeploymentApi = {
 export const launcher: LauncherApi = async (target, launcher) => bridge({ target, launcher })
 
 const answer = async (request: unknown) => bridge({ request })
+/** The bridge answers every dialog of the system with the folder or file `picked`. */
+export const desk: Desk = {
+  ask: async (type, more) => bridge({ request: { type, ...more } }),
+  progress: async () => () => {},
+  cancel: async () => {},
+  backups: async () => [],
+  restore: async () => {},
+  find: async () => false,
+}
 export const problems: ProblemsApi = {
   list: (target) => answer({ type: 'problems', target }),
   silence: (target, key, silent) => answer({ type: 'silence', target, key, silent }),
@@ -125,6 +135,7 @@ export async function mount(props: Partial<AppProps> = {}) {
         deployment={deployment}
         launcher={launcher}
         problems={problems}
+        desk={desk}
         onCloseGuard={(guard) => {
           app.guard = guard
           return () => {

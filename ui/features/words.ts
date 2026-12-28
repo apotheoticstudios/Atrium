@@ -17,6 +17,8 @@ export const fileName = (path: string) => path.split(/[\\/]/).at(-1)!
 
 const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' })
 const time = new Intl.DateTimeFormat('en-GB', { hour: '2-digit', minute: '2-digit' })
+/** "3 Dec, 14:05" */
+export const moment = (at: number) => `${day.format(at)}, ${time.format(at)}`
 /** "14:05" today, "3 Dec" before that */
 export const when = (at: number) =>
   new Date(at).toDateString() === new Date().toDateString() ? time.format(at) : day.format(at)

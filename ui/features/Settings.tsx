@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 
 import type { DeploymentState } from '../deployment'
 import { Logo } from '../icons'
 import type { LaunchAction, LaunchState } from '../launcher'
+import type { Desk } from '../requests'
 import { failure } from './failure'
 import { hint } from './Hint'
 import type { Nexus as NexusState } from './nexus'
@@ -19,6 +20,23 @@ export type SetupProps = {
   /** Another game can have other plugins. */
   onGame: () => void
   nexus: NexusState
+  desk: Desk | undefined
+  /** Offers to move the library. */
+  move: () => void
+}
+
+/** Why something did not work, with the way on if the library is on another drive. */
+function trouble(err: unknown, move: () => void) {
+  const { code, message } = failure(err)
+  if (code !== 'OTHER_DRIVE') return message
+  return (
+    <>
+      <span>{message}</span>
+      <button className="at-use t-small" onClick={move}>
+        Move library
+      </button>
+    </>
+  )
 }
 
 function Line({
@@ -58,19 +76,19 @@ function Line({
   )
 }
 
-function Game({ launch, act, onGame, find }: SetupProps & { find?: boolean }) {
+function Game({ launch, act, onGame, move, find }: SetupProps & { find?: boolean }) {
   const [busy, setBusy] = useState(false)
-  const [message, setMessage] = useState('')
+  const [message, setMessage] = useState<ReactNode>()
   const game = launch?.game
   async function change(...actions: LaunchAction['type'][]) {
     setBusy(true)
-    setMessage('')
+    setMessage(undefined)
     try {
       let done: LaunchState | null = null
       for (const type of actions) done = await act({ type } as LaunchAction)
       if (done) onGame()
     } catch (err) {
-      setMessage(failure(err).message)
+      setMessage(trouble(err, move))
     } finally {
       setBusy(false)
     }
@@ -119,6 +137,25 @@ function Game({ launch, act, onGame, find }: SetupProps & { find?: boolean }) {
         onClick={() => void change('choose')}
       >
         Change
+      </button>
+    </Line>
+  )
+}
+function Place({ desk, move, working }: { desk: Desk; move: () => void; working: boolean }) {
+  const [folder, setFolder] = useState<string>()
+  const [message, setMessage] = useState('')
+  useEffect(() => {
+    desk.ask('libraryFolder').then(setFolder, (err) => setMessage(failure(err).message))
+  }, [desk])
+  return (
+    <Line label="Library" path={folder} message={message}>
+      <button
+        className="at-tool t-small"
+        aria-label="Move the library"
+        disabled={working}
+        onClick={move}
+      >
+        Move
       </button>
     </Line>
   )
@@ -260,7 +297,7 @@ export function Settings({
   setTheme,
   ...props
 }: SetupProps & { theme: Theme; setTheme: (theme: Theme) => void }) {
-  const { installed, choose, purge, working } = props
+  const { installed, choose, purge, working, desk, move } = props
   const [message, setMessage] = useState<ReactNode>()
   const deployed = !!installed?.deployed
   useEffect(() => {
@@ -277,18 +314,19 @@ export function Settings({
         </>,
       )
     setMessage(undefined)
-    choose!().catch((err) => setMessage(failure(err).message))
+    choose!().catch((err) => setMessage(trouble(err, move)))
   }
   return (
     <section className="at-sheet at-set" aria-label="Settings">
       <Game {...props} />
+      {desk && <Place {...{ desk, move, working }} />}
       <Line
         label="Deploy to"
         path={installed?.folder ?? undefined}
         about={
           installed?.folder
-            ? 'A test folder. Atrium cannot deploy to Skyrim itself yet'
-            : 'Choose an empty test folder. Atrium cannot deploy to Skyrim itself yet'
+            ? 'A test folder on the drive of the library. Atrium cannot deploy to Skyrim itself yet'
+            : 'Choose an empty test folder on the drive of the library. Atrium cannot deploy to Skyrim itself yet'
         }
         message={message}
       >

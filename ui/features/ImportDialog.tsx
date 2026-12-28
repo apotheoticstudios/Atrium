@@ -12,7 +12,7 @@ import type {
 } from '../types'
 import type { NexusApi } from '../nexus'
 import { categories } from './categories'
-import { Dialog } from './Dialog'
+import { Bar, Dialog } from './Dialog'
 import { failure, type Failure } from './failure'
 import { fitting, inferMetadata, isFile, nexusFile, nexusId } from './format'
 import { Installer } from './Installer'
@@ -348,18 +348,7 @@ export function ImportDialog({
             </p>
           )}
         </div>
-        {progress && (
-          <div className="work" role="status">
-            <span className="t-small">{progress.stage}</span>
-            <div className="at-track">
-              <i
-                style={{
-                  width: progress.total ? (progress.done / progress.total) * 100 + '%' : 0,
-                }}
-              />
-            </div>
-          </div>
-        )}
+        {progress && <Bar {...progress} />}
         <footer>
           <button
             type="button"

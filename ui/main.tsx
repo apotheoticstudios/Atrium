@@ -8,6 +8,7 @@ import type { DeploymentApi } from './deployment'
 import type { NexusAction, NexusApi, NexusState } from './nexus'
 import type { ProblemsApi } from './problems'
 import { ahead, queued } from './queue'
+import type { Desk } from './requests'
 import './design.css'
 
 // Use the bridge bundled by the desktop runtime. No remote page or shell APIs.
@@ -132,6 +133,21 @@ const nexus: NexusApi | undefined = desktop
   : undefined
 const ask = <T,>(request: Record<string, unknown>) =>
   desktop!.core.invoke<T>('request', { request })
+const desk: Desk | undefined = desktop
+  ? {
+      ask: (type, more) => {
+        const send = () => ask<never>({ type, ...more })
+        // Nothing else may look into the library while it moves.
+        return type === 'moveLibrary' ? queued(send) : send()
+      },
+      progress: (cb) =>
+        desktop.event.listen<Parameters<typeof cb>[0]>('request-progress', (e) => cb(e.payload)),
+      cancel: () => desktop.core.invoke('cancel_request'),
+      backups: () => desktop.core.invoke('rescue_backups'),
+      restore: (name) => desktop.core.invoke('rescue', { name }),
+      find: () => desktop.core.invoke('find_library'),
+    }
+  : undefined
 const problems: ProblemsApi | undefined = desktop
   ? {
       // These two read every file of the profile, which nothing else may change meanwhile.
@@ -173,6 +189,7 @@ createRoot(document.getElementById('root')!).render(
     logs={logs}
     nexus={nexus}
     problems={problems}
+    desk={desk}
     onCloseGuard={onCloseGuard}
   />,
 )

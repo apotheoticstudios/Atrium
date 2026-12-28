@@ -1,0 +1,35 @@
+import type { Progress } from './types'
+
+/** A copy of the catalogue, which has no mods in it. */
+export type Backup = {
+  name: string
+  /** In milliseconds since 1970, as all times. */
+  time: number
+  bytes: number
+  /** Made before an update changed the catalogue, so older versions of Atrium can open it. */
+  update: boolean
+}
+
+/** What the command `request` answers. Each one is described in `crates/storage/src/requests.rs`. */
+export type Answers = {
+  libraryFolder: string
+  /** The same if the user closes the dialog of the system. */
+  moveLibrary: null
+}
+export type Ask = <K extends keyof Answers>(
+  type: K,
+  more?: Record<string, unknown>,
+) => Promise<Answers[K]>
+
+export type Desk = {
+  ask: Ask
+  /** How far the one request is that takes long. */
+  progress: (cb: (progress: Progress) => void) => Promise<() => void>
+  cancel: () => Promise<void>
+  /** For a library that does not open. */
+  backups: () => Promise<Backup[]>
+  /** Atrium restarts after this. */
+  restore: (name: string) => Promise<void>
+  /** Asks for its folder, and answers false if the user closes that dialog. */
+  find: () => Promise<boolean>
+}

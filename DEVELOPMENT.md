@@ -147,6 +147,12 @@ Each change to the draft works out all files again. One check runs at a time and
 
 The desktop rejects a library call while another one runs. `ui/queue.ts` sends calls in order, apart from those that open a dialog, cancel something or read the kept result. **Compare folder** opens a dialog, so queuing it could hold up Save. The checks wait until a comparison has finished reading files. **Compare folder** itself has no button in the new design.
 
+### Requests
+
+`Desk` in `ui/requests.ts` is the command `request` with the types of its answers, and the commands for a library that does not open. A new request needs a line in `Answers`. `useTask` in `ui/features/task.ts` follows the one that takes long, and `Confirm` shows its progress if it gets that `task`.
+
+`ui/features/Rescue.tsx` moves the library and stands in for the app while the library does not open. `moveLibrary` answers `null` both after a move and if the user closed the dialog, so the page compares `libraryFolder` before and after.
+
 ### Problems
 
 `ui/features/health.ts` asks for `problems` only while the page is open: after a change of the profile, the test folder or the tools, and after a tool or Skyrim has ended. A check waits its turn in the queue, because it reads every file of the profile. An answer that is out of date is dropped. `wayOf` in `Problems.tsx` turns the `fix` of a problem into its button, and `kindOf` picks its group from the key. A key that it does not know is under Mods, so a new check needs a line there if it belongs elsewhere. **Reinstall** opens the stored archive in the import dialog. **Check requirements** runs `learnNeeds`, and nothing else asks Nexus Mods for them.
@@ -317,7 +323,7 @@ Everything below is built and tested on a Mac. **Most of it has no page yet.** T
 | Finding a problem  | `verify`, `checkGameFiles`, `beginSearch`, `searches`, `answerSearch`, `endSearch`, `report`, `saveReport`                 |
 | Keeping order      | `modDetails`, `contents`, `editMods`, `sections`, `setSections`, `listText`, `saveList`, `ignoreUpdate`                    |
 | Settings and saves | `iniSettings`, `setIni`, `ownSaves`, `setOwnSaves`, `neededBySave`, `removeSaves`, `copySaves`                             |
-| The library        | `libraryFolder`, `moveLibrary`, `backups`, `makeBackup`, `restoreBackup`, `lookAtManager`, `bringOver`                     |
+| The library        | `backups`, `makeBackup`, `restoreBackup`, `lookAtManager`, `bringOver`                                                     |
 | Collections        | `collections`, `collection`, `installCollected`, `setCollected`, `useCollection`, `compareCollections`, `removeCollection` |
 
 | Command                                                    | What it does                                                                                                  |
@@ -329,7 +335,6 @@ Everything below is built and tested on a Mac. **Most of it has no page yet.** T
 | `nexus_downloads`                                          | The download queue, `nxm:` links, updates, what mods need, finding the page of a file, endorsing and tracking |
 | `add_collection`, `install_collected`, `export_collection` | Collections of Nexus Mods                                                                                     |
 | `release_run`                                              | Stops waiting for a program that Atrium still follows                                                         |
-| `rescue_backups`, `rescue`, `find_library`                 | For a library that does not open                                                                              |
 
 Events are `run`, `collected`, `nexus-downloads` and `nexus-work`, next to the ones that the pages use already.
 
