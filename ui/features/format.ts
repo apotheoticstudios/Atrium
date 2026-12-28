@@ -69,7 +69,7 @@ export function isFile(
   archive: Variant['archive'],
   file: { fileId: number; filename: string },
 ): boolean {
-  if (archive?.nexus) return archive.nexus.fileId === file.fileId
+  if (archive?.nexus?.fileId) return archive.nexus.fileId === file.fileId
   const [own, other] = [archive?.filename ?? '', file.filename].map((name) =>
     nexusFile(name)?.file.toLowerCase(),
   )
@@ -79,9 +79,11 @@ export function isFile(
 export const pageId = (text: string) =>
   Number(/nexusmods\.com\/(?:games\/)?skyrimspecialedition\/mods\/(\d+)/i.exec(text)?.[1]) ||
   undefined
+export const nexusPageOf = (id: number) =>
+  'https://www.nexusmods.com/skyrimspecialedition/mods/' + id
 export function nexusPage(archive: Variant['archive']): string | undefined {
   const id = nexusId(archive)
-  return id ? 'https://www.nexusmods.com/skyrimspecialedition/mods/' + id : undefined
+  return id ? nexusPageOf(id) : undefined
 }
 
 const VERSION = /^v?(\d+(?:\.\d+)*)$/i

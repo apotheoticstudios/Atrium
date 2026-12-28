@@ -15,8 +15,8 @@ export type Variant = {
     expandedBytes: number
     fileCount: number
     digest: string
-    /** Older imports only say it in their file name. */
-    nexus: NexusSource | null
+    /** Older imports only say it in their file name. Without a file, only the page is known. */
+    nexus: { modId: number; fileId: number | null } | null
   } | null
 }
 /** A file on Nexus Mods, by the numbers that it has there. */
@@ -47,6 +47,8 @@ export type Offer = {
   token: number
   filename: string
   bytes: number
+  /** What a download says about itself. */
+  details?: Partial<Metadata> | null
   /** What Nexus Mods says about it, if it was downloaded from there. */
   about?: Partial<Metadata>
   nexus?: NexusSource

@@ -9,10 +9,13 @@ import { Copy } from './ModDetails'
 import type { Shown } from './Mods'
 import { judge } from './pairs'
 import { useSelect } from './select'
-import type { Nexus } from './nexus'
+import { Downloads } from './Downloads'
+import { SIGN_IN, type Newer, type Nexus, type Wanted } from './nexus'
+import { Thanks } from './Thanks'
+import { Tool } from './Toolbar'
 import { idOf, useDetails, Versions } from './Versions'
 import { hint } from './Hint'
-import { count, list as listed } from './words'
+import { count, list as listed, when } from './words'
 
 /** All versions of one mod, the newest first. */
 export type Family = {
@@ -70,7 +73,9 @@ const columns: Column<Family>[] = [
 ]
 const text = (mod: Family) => `${mod.name} ${mod.author} ${mod.category}`
 
-type View = 'all' | 'free' | 'old' | `c:${string}`
+type View = 'all' | 'updates' | 'free' | 'old' | `c:${string}`
+/** What Library shows. */
+export type Shelf = View | 'downloads'
 const views: Record<
   'all' | 'free' | 'old',
   { label: string; title?: string; has: (mod: Family) => boolean }
@@ -102,6 +107,9 @@ export function Library({
   perform,
   onGone,
   nexus,
+  updates,
+  shelf,
+  setShelf,
   data,
   profile,
   conflicts,
@@ -114,10 +122,13 @@ export function Library({
   /** Versions that are not in the library any more. */
   onGone: (ids: string[]) => void
   nexus: Nexus
+  /** What Nexus Mods has newer, by the `modId` of the mod. */
+  updates: Map<string, Newer>
+  shelf: Shelf
+  setShelf: (shelf: Shelf) => void
 }) {
   const table = useRef<HTMLDivElement>(null)
   const panel = useRef<HTMLElement>(null)
-  const [wanted, setView] = useState<View>('all')
   const [open, setOpen] = useState(false)
   const [menu, setMenu] = useState<{ at: MenuAt; label: string; items: (Item | null)[] } | null>(
     null,
@@ -139,10 +150,15 @@ export function Library({
     )
   }, [mods])
   const matches = (view: View) => (mod: Family) =>
-    view.startsWith('c:') ? category(mod) === view.slice(2) : views[view as 'all'].has(mod)
+    view === 'updates'
+      ? updates.has(mod.id)
+      : view.startsWith('c:')
+        ? category(mod) === view.slice(2)
+        : views[view as 'all'].has(mod)
+  const loading = shelf === 'downloads'
   // The last mod of a filter can be gone.
-  const view = mods.some(matches(wanted)) ? wanted : 'all'
-  const items = useMemo(() => mods.filter(matches(view)), [mods, view])
+  const view = loading || (shelf !== 'updates' && !mods.some(matches(shelf))) ? 'all' : shelf
+  const items = useMemo(() => mods.filter(matches(view)), [mods, view, updates])
   const list = useList('library', columns, items, text)
   const visible = list.shown.map((mod) => mod.id)
   const { chosen, pick, focus, onKeyDown, start } = useSelect(table, visible, true)
@@ -189,20 +205,23 @@ export function Library({
     void (missing.length ? assign([id], ids(missing)) : assign([id], ids(mods), null))
   }
 
-  const line = (key: View, label: string, n: number, title?: string) => (
+  const { loads, checking, sources } = nexus
+  const ready = loads?.filter((load) => load.state === 'finished').length ?? 0
+  const looked = Math.max(0, ...(sources ?? []).map((source) => source.checked ?? 0))
+  const line = (key: Shelf, label: string, n: number | string, title?: string, fresh = false) => (
     <button
       key={key}
       className="ln"
       {...hint(title)}
-      aria-current={key === view}
+      aria-current={key === (loading ? shelf : view)}
       onClick={() => {
-        setView(key)
+        setShelf(key)
         setOpen(false)
         table.current?.scrollTo?.(0, 0)
       }}
     >
       <span>{label}</span>
-      <i>{n.toLocaleString('en-US')}</i>
+      <i className={fresh ? 'new' : ''}>{n.toLocaleString('en-US')}</i>
     </button>
   )
   function keys(e: KeyboardEvent<HTMLElement>) {
@@ -246,13 +265,50 @@ export function Library({
           </div>
           <div className="scroll">
             <div className="views">
-              <button className="ln" disabled {...hint('Atrium cannot watch a folder yet')}>
-                <span>Downloads</span>
-              </button>
+              {nexus.api &&
+                line(
+                  'downloads',
+                  'Downloads',
+                  ready || loads?.length || '',
+                  ready ? count(ready, 'file') + ' to import' : undefined,
+                  ready > 0,
+                )}
+              {line('all', views.all.label, mods.length)}
+              {nexus.api && mods.length > 0 && (
+                <div className="upd">
+                  {line(
+                    'updates',
+                    'Updates',
+                    checking
+                      ? checking.total
+                        ? `${checking.done} of ${checking.total}`
+                        : 'Checking'
+                      : updates.size || '',
+                    'Mods with a newer version on Nexus Mods',
+                    !checking && updates.size > 0,
+                  )}
+                  {checking ? (
+                    <Tool disabled={checking.stopping} onClick={nexus.stop}>
+                      Stop
+                    </Tool>
+                  ) : (
+                    <Tool
+                      label="Check for updates"
+                      title={
+                        'Check for updates' + (looked ? `. Last time: ${when(looked * 1000)}` : '')
+                      }
+                      off={nexus.account === null ? SIGN_IN : undefined}
+                      onClick={() => void nexus.checkUpdates()}
+                    >
+                      Check
+                    </Tool>
+                  )}
+                </div>
+              )}
               {(Object.keys(views) as (keyof typeof views)[]).map((key) => {
                 const { label, title, has } = views[key]
                 const n = mods.filter(has).length
-                return (n > 0 || key === 'all') && line(key, label, n, title)
+                return n > 0 && key !== 'all' && line(key, label, n, title)
               })}
             </div>
             {mods.length > 0 && (
@@ -283,8 +339,10 @@ export function Library({
             </div>
           )}
         </nav>
+        {loading && <Downloads nexus={nexus} variants={data.variants} />}
         <div
           ref={table}
+          hidden={loading}
           role="grid"
           aria-label="Library"
           aria-multiselectable
@@ -307,6 +365,8 @@ export function Library({
             const page = about.length === 1 ? pageOf(about[0]) : undefined
             const full = about.every((mod) => mod.used.has(profile.id))
             const used = usedBy(about)
+            const newer = about.filter((mod) => updates.has(mod.id))
+            const many = newer.length > 1 && !nexus.account?.premium
             setMenu({
               at: menuAt(e, row, row),
               label: about.length === 1 ? about[0].name : count(about.length, 'mod'),
@@ -316,6 +376,16 @@ export function Library({
                   title: page ?? 'No page is known.',
                   disabled: !page,
                   go: () => void navigator.clipboard.writeText(page!),
+                },
+                {
+                  label: 'Update',
+                  title: !newer.length
+                    ? 'Nothing newer is known'
+                    : many
+                      ? 'Only Premium accounts can download several at once'
+                      : undefined,
+                  disabled: !newer.length || many,
+                  go: () => newer.forEach((mod) => void nexus.get(update(mod, updates))),
                 },
                 null,
                 {
@@ -347,6 +417,7 @@ export function Library({
                 data-hint={mod.versions.map((v) => v.version).join('\n')}
               >
                 {mod.versions[0].version}
+                <Next version={updates.get(mod.id)?.version} />
               </span>
               <span role="gridcell" className="t-small muted">
                 {bytes(space(mod.versions))}
@@ -355,12 +426,19 @@ export function Library({
           ))}
           {!list.shown.length && (
             <p className="at-none t-small">
-              {mods.length ? 'No mods match.' : 'Drop mod files here.'}
+              {!mods.length
+                ? 'Drop mod files here.'
+                : view === 'updates' && !list.query
+                  ? looked
+                    ? 'Nothing newer is known.'
+                    : 'Atrium has not checked for updates yet.'
+                  : 'No mods match.'}
             </p>
           )}
         </div>
         <section
           ref={panel}
+          hidden={loading}
           className={'at-sheet at-libinfo' + (own.length ? '' : ' none')}
           aria-label={only?.name ?? (own.length ? count(own.length, 'mod') : 'Selected mod')}
           onKeyDown={(e) => {
@@ -378,6 +456,13 @@ export function Library({
                   <p className="t-small muted">
                     {[only.author, only.category].filter(Boolean).join(', ')}
                   </p>
+                )}
+                {only && page && (
+                  <Thanks
+                    nexus={nexus}
+                    id={idOf(only.versions)!}
+                    version={only.versions[0].version}
+                  />
                 )}
                 <h3 className="t-small">Profiles</h3>
                 {profiles.map(({ id, name }) => {
@@ -482,6 +567,18 @@ export function Library({
   )
 }
 
+const update = ({ id, name, versions }: Family, updates: Map<string, Newer>): Wanted => {
+  const { page, fileId, version } = updates.get(id)!
+  const { author, category } = versions[0]
+  return { id: page, file: fileId, about: { name, version, author, category }, as: id }
+}
+/** The version that Nexus Mods has, beside the one that is here. */
+export const Next = ({ version }: { version: string | undefined }) =>
+  version ? (
+    <b className="next" data-hint={'Nexus Mods has ' + version}>
+      → {version}
+    </b>
+  ) : null
 const pageOf = (mod: Family) => mod.versions.map((v) => nexusPage(v.archive)).find((page) => page)
 
 /** Pictures that arrived before, which need no time to open. */

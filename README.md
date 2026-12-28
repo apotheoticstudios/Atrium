@@ -22,9 +22,16 @@ To download inside Atrium you need a Premium account:
 
 1. In **Settings**, choose **Get a key** next to **Nexus Mods**. Your browser opens your account page. Copy the personal API key from there.
 2. Paste it into the field and choose **Sign in**. Atrium checks the key with Nexus Mods and keeps it in the Windows Credential Manager, or in the Keychain on a Mac. **Sign out** deletes it.
-3. Choose **Install** on a mod. Atrium downloads its main file and opens the import with name, version, author and category filled in. **Files** has the others.
+3. Choose **Install** on a mod. Atrium downloads its main file in the background, two files at a time, and opens the import with name, version, author and category filled in. **Files** has the others.
 
-With a free account, or without one, **Install** opens the files of the mod in your browser. Choose **Manual download** there, then import the file. It does not answer **Mod Manager Download** on the website yet.
+With a free account, or without one, **Install** opens the files of the mod in your browser. Choose **Manual download** there, then import the file. On Windows you can set **Nexus links** to **Atrium** in **Settings**. **Mod manager download** on the website then starts the download in Atrium, also with a free account that you are signed in with. Set it back to **Other**, and the links open in the program that had them before.
+
+### Downloads and updates
+
+- **Library** > **Downloads** has every download until it is imported. Pause, resume or cancel each one, or try again after an error. A download goes on where it stopped, also after a restart. **Import all** opens the import for all that are complete, and **Clear** deletes the complete and failed ones. You can paste a link of **Mod manager download** at the top.
+- **Check** next to **Updates** asks Nexus Mods about every mod in the library whose page is known. **Library** and **Mods** then show the newer version beside yours. Right-click a mod in **Library** and choose **Update** to download it. With Premium this works for several at once.
+- If Atrium does not know the page of a mod, open it in **Library**. **Find** looks for the exact file on Nexus Mods, or paste the link to its page. **Page** changes a wrong one.
+- **Endorse** and **Track** do that on Nexus Mods with your account.
 
 A personal key is only for you and for testing. Do not share it.
 

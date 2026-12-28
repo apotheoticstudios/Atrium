@@ -11,7 +11,7 @@ import { failure } from './features/failure'
 import { newestFirst } from './features/format'
 import { Hints } from './features/Hint'
 import { ImportDialog } from './features/ImportDialog'
-import { Library } from './features/Library'
+import { Library, type Shelf } from './features/Library'
 import { Logs } from './features/Logs'
 import { Mods } from './features/Mods'
 import { Notice, type Note } from './features/Notice'
@@ -26,7 +26,7 @@ import { Mark, PURGE, sortTools, Tools } from './features/Tools'
 import { count } from './features/words'
 import { Icon } from './icons'
 import { useKept } from './kept'
-import { useNexus } from './features/nexus'
+import { updatesOf, useNexus, withPages } from './features/nexus'
 import type { NexusApi } from './nexus'
 import type { ProblemsApi } from './problems'
 import type { LaunchAction, LauncherApi, LaunchState } from './launcher'
@@ -134,6 +134,7 @@ export function App(props: AppProps) {
   const [page, setPage] = useState<Page>('mods')
   const [at, setAt] = useState<string>()
   const [view, setView] = useState<View>('mods')
+  const [shelf, setShelf] = useState<Shelf>('all')
   const [note, setNote] = useState<Note | null>(null)
   const [past, setPast] = useState<Step[]>([])
   const [queue, setQueue] = useState<{ offers: Offer[]; at: number }>({ offers: [], at: 0 })
@@ -165,7 +166,21 @@ export function App(props: AppProps) {
     setNote({ kind: 'cross', title: 'Not saved', text: failure(err).message, actions })
   }, [])
   const state = useProfile(dispatch, notSaved)
-  const { data, draft, now, save, perform, reload } = state
+  const { draft, now, save, perform, reload } = state
+  const showDownloads = () => {
+    go('library')
+    setShelf('downloads')
+  }
+  // It asks for the pages of all versions, which would keep the library waiting.
+  const nexus = useNexus(state.data ? props.nexus : undefined, setNote, showDownloads)
+  const data = useMemo(
+    () => state.data && { ...state.data, variants: withPages(state.data.variants, nexus.sources) },
+    [state.data, nexus.sources],
+  )
+  const updates = useMemo(
+    () => updatesOf(data?.variants ?? [], nexus.sources),
+    [data?.variants, nexus.sources],
+  )
   const [failed, setFailed] = useState('')
   const open = useCallback(async () => {
     setNote(null)
@@ -372,7 +387,14 @@ export function App(props: AppProps) {
     },
     [setStarted],
   )
-  const nexus = useNexus(props.nexus, receive)
+  const knowing = useRef(nexus.know)
+  knowing.current = nexus.know
+  // A collection took a download that it waited for.
+  useEffect(() => {
+    if (!props.nexus) return
+    const sub = props.nexus.collected(() => void perform({ type: 'load' }).catch(notSaved))
+    return () => void sub.then((stop) => stop())
+  }, [props.nexus, perform, notSaved])
   const browsed = useRef(false)
   browsed.current ||= page === 'browse'
   useEffect(() => {
@@ -380,11 +402,12 @@ export function App(props: AppProps) {
     const sub = library.drop((result) => {
       // An open import takes more of them. Any other window has to close first.
       if (document.querySelector('dialog[open]:not(.at-versions)') && !dropping.current) return
-      if ('Ok' in result) receive(result.Ok)
+      if ('Ok' in result)
+        receive(result.Ok.map((offer) => knowing.current(offer, now.current.data?.variants ?? [])))
       else setNote({ kind: 'cross', title: 'Can’t import this', text: result.Err.message })
     })
     return () => void sub.then((stop) => stop())
-  }, [library, receive])
+  }, [library, receive, now])
   const offer = () =>
     void library!
       .choose()
@@ -634,7 +657,7 @@ export function App(props: AppProps) {
               setPast((all) => all.filter((s) => !s.rows.some((r) => ids.includes(r.variantId))))
             }}
             perform={perform}
-            nexus={nexus}
+            {...{ nexus, updates, shelf, setShelf }}
           />
         )}
         {browsed.current && (
@@ -669,7 +692,7 @@ export function App(props: AppProps) {
             key={saved.id}
             {...mods}
             changes={changes?.changes}
-            {...{ nexus, offer, assign, save }}
+            {...{ nexus, updates, offer, assign, save }}
             problems={props.problems}
             api={library}
           />

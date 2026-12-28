@@ -1,4 +1,4 @@
-import type { Offer, Progress } from './types'
+import type { Failure } from './features/failure'
 
 export type Account = { name: string; premium: boolean }
 export type Range = [number | null, number | null]
@@ -83,6 +83,66 @@ export type NexusDetails = {
 /** How many mods each of them has. */
 export type Facets = Record<'categories' | 'tags' | 'languages', Record<string, number>>
 
+/** A file that Atrium downloads, or a collection. */
+export type Load = {
+  id: string
+  state: 'waiting' | 'running' | 'paused' | 'failed' | 'finished'
+  done: number
+  total: number | null
+  error: Failure | null
+  modId: number
+  fileId: number
+  /** These are empty until Nexus Mods has said what the file is. */
+  filename: string
+  name: string
+  version: string
+  author: string
+  collection?: { slug: string; revision: number }
+}
+/** What the last look for an update found. */
+export type Outcome =
+  | { type: 'newer'; fileId: number; name: string; version: string; uploaded: number }
+  | { type: 'current' | 'withdrawn' | 'unknown' }
+/** A version in the library whose page on Nexus Mods is known. */
+export type Source = {
+  variantId: string
+  modId: number
+  fileId: number | null
+  /** Seconds since 1970. */
+  checked: number | null
+  outcome: Outcome | null
+}
+export type NexusAction =
+  | { type: 'status' | 'stop' | 'importAll' | 'clear' | 'tracked' }
+  | { type: 'setSource'; variantId: string; address: string }
+  /** Looks for the page that has this exact file. */
+  | { type: 'identify'; variantId: string }
+  /** Null means the whole library. */
+  | { type: 'checkUpdates' | 'learnNeeds'; profileId: string | null }
+  /** Offers a file that is here already for import again. */
+  | { type: 'download'; modId: number; fileId: number }
+  /** The page where a free account starts a download. */
+  | { type: 'openPage'; modId: number; fileId: number }
+  | { type: 'openLink'; link: string }
+  | { type: 'pause' | 'resume' | 'remove'; id: string }
+  | { type: 'handleLinks'; on: boolean }
+  /** Only after a press of the user, as `track`. */
+  | { type: 'endorse'; modId: number; version: string; on: boolean }
+  | { type: 'track'; modId: number; on: boolean }
+export type Loads = {
+  downloads: Load[]
+  /** Why the last link from the website did not start a download. */
+  problem: Failure | null
+}
+export type NexusState = Loads & {
+  /** Null where links of the website cannot open in Atrium. */
+  handlesLinks: boolean | null
+  /** Null while the library is busy. */
+  sources: Source[] | null
+  /** The IDs of the mods, after `tracked`. */
+  answer: unknown
+}
+
 /** The desktop makes all requests. The key goes there once and never comes back. */
 export type NexusApi = {
   /** Null if nobody is signed in. */
@@ -94,7 +154,13 @@ export type NexusApi = {
   details: (id: number) => Promise<NexusDetails>
   /** Opens a mod, one of its files, or without an ID the page with the key, in the browser. */
   open: (id: number | null, file?: number) => Promise<void>
-  get: (id: number, file: number) => Promise<Offer[]>
-  cancel: () => Promise<void>
-  progress: (cb: (progress: Progress) => void) => Promise<() => void>
+  act: (action: NexusAction) => Promise<NexusState>
+  /** Tells whenever a download changes, apart from how far it is. */
+  loads: (cb: (loads: Loads) => void) => Promise<() => void>
+  /** How far the download with this ID is, or without one the look for updates or needs. */
+  work: (
+    cb: (work: { id: string | null; done: number; total: number }) => void,
+  ) => Promise<() => void>
+  /** Tells when a download went straight to a collection that waited for it. */
+  collected: (cb: () => void) => Promise<() => void>
 }

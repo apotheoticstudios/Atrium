@@ -5,9 +5,9 @@ import type { PreviewApi } from './preview'
 import type { LauncherApi } from './launcher'
 import type { LogsApi } from './logs'
 import type { DeploymentApi } from './deployment'
-import type { NexusApi } from './nexus'
-import type { ProblemsApi, Sources } from './problems'
-import { queued } from './queue'
+import type { NexusAction, NexusApi, NexusState } from './nexus'
+import type { ProblemsApi } from './problems'
+import { ahead, queued } from './queue'
 import './design.css'
 
 // Use the bridge bundled by the desktop runtime. No remote page or shell APIs.
@@ -90,7 +90,29 @@ const logs: LogsApi | undefined = desktop
       added: (cb) => desktop.event.listen<number>('log', (e) => cb(e.payload)),
     }
   : undefined
-// Nexus Mods never waits for the library either.
+/** Each answer has the pages of the library's versions, which takes the library for a moment. */
+function online(action: NexusAction): Promise<NexusState> {
+  const send = () => desktop!.core.invoke<NexusState>('nexus_downloads', { action })
+  switch (action.type) {
+    case 'status':
+    case 'setSource':
+      return queued(send)
+    // They only start while the library is free, and do not need it for long.
+    case 'identify':
+    case 'checkUpdates':
+    case 'learnNeeds':
+      return queued(async () => {}).then(send)
+    // Nothing may wait for an answer from the internet.
+    case 'openLink':
+    case 'endorse':
+    case 'track':
+    case 'tracked':
+      return send()
+    default:
+      return ahead(send)
+  }
+}
+// Browsing never waits for the library.
 const nexus: NexusApi | undefined = desktop
   ? {
       account: () => desktop.core.invoke('nexus_account'),
@@ -100,18 +122,16 @@ const nexus: NexusApi | undefined = desktop
       facets: (adult) => desktop.core.invoke('nexus_facets', { adult }),
       details: (id) => desktop.core.invoke('nexus_details', { id }),
       open: (id, file) => desktop.core.invoke('nexus_open', { id, file }),
-      get: (id, file) => desktop.core.invoke('nexus_get', { id, file }),
-      cancel: () => desktop.core.invoke('nexus_cancel'),
-      progress: (cb) =>
-        desktop.event.listen<Parameters<typeof cb>[0]>('nexus-progress', (e) => cb(e.payload)),
+      act: online,
+      loads: (cb) =>
+        desktop.event.listen<Parameters<typeof cb>[0]>('nexus-downloads', (e) => cb(e.payload)),
+      work: (cb) =>
+        desktop.event.listen<Parameters<typeof cb>[0]>('nexus-work', (e) => cb(e.payload)),
+      collected: (cb) => desktop.event.listen('collected', cb),
     }
   : undefined
 const ask = <T,>(request: Record<string, unknown>) =>
   desktop!.core.invoke<T>('request', { request })
-const online = (action: Record<string, unknown>) =>
-  desktop!.core
-    .invoke<{ sources: Sources }>('nexus_downloads', { action })
-    .then(({ sources }) => sources)
 const problems: ProblemsApi | undefined = desktop
   ? {
       // These two read every file of the profile, which nothing else may change meanwhile.
@@ -120,17 +140,12 @@ const problems: ProblemsApi | undefined = desktop
       silence: (target, key, silent) => ask({ type: 'silence', target, key, silent }),
       needs: () => ask({ type: 'needs' }),
       setNeeds: (modId, needs) => ask({ type: 'setNeeds', modId, needs }),
-      sources: () => queued(() => online({ type: 'status' })),
-      // It only starts while the library is free, and does not need it for long.
-      learn: (profileId) =>
-        queued(async () => {}).then(() => online({ type: 'learnNeeds', profileId })),
+      sources: async () => (await online({ type: 'status' })).sources,
+      learn: async (profileId) => (await online({ type: 'learnNeeds', profileId })).sources,
       stop: () => online({ type: 'stop' }),
       progress: (cb) =>
-        desktop.event.listen<{ id: string | null; done: number; total: number }>(
-          'nexus-work',
-          // Downloads have an ID.
-          ({ payload }) => payload.id === null && cb(payload.done, payload.total),
-        ),
+        // Downloads have an ID.
+        nexus!.work(({ id, done, total }) => id === null && cb(done, total)),
       ended: (cb) =>
         desktop.event.listen<{ finished: unknown }>('run', (e) => e.payload.finished && cb()),
     }

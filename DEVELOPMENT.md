@@ -155,9 +155,9 @@ LOOT, separators and conflicts inside BSA archives have no page yet. The [backen
 
 ## Nexus Mods
 
-This is a test version for a personal API key. Signing in through the browser, `nxm:` links, collections and a download queue come later. Nexus Mods first has to register Atrium for the sign-in.
+This is a test version for a personal API key. Signing in through the browser and collections come later. Nexus Mods first has to register Atrium for the sign-in.
 
-`src-tauri/src/nexus.rs` makes every request but those for pictures. The page only sends numbers and filters, never an address. The lists, details and files come from the [v2 GraphQL API](https://graphql.nexusmods.com/), which needs no key, so none is sent. That API is unfinished and any field can be missing. The account and the download links come from the v1 API with the key in a header. Every request names Atrium and its version, as the [acceptable use policy](https://help.nexusmods.com/article/114-api-acceptable-use-policy) asks. After HTTP 429, Atrium asks nothing until the time in the headers.
+`src-tauri/src/nexus.rs` makes the requests for Browse and the account, and `crates/online` those for downloads, updates, endorsing and tracking. Pictures are the only others. The page only sends numbers and filters, never an address. The lists, details and files come from the [v2 GraphQL API](https://graphql.nexusmods.com/), which needs no key, so none is sent. That API is unfinished and any field can be missing. The account and the download links come from the v1 API with the key in a header. Every request names Atrium and its version, as the [acceptable use policy](https://help.nexusmods.com/article/114-api-acceptable-use-policy) asks. After HTTP 429, Atrium asks nothing until the time in the headers.
 
 - The key goes from the page to the desktop once. `keyring` 4.2.0 stores it in the Windows Credential Manager or the macOS Keychain. It has no `Debug`, and messages about failures are fixed texts, because those of the HTTP client can contain addresses. Requests with the key follow no redirect.
 - `ureq` 3.6.1 with rustls makes the requests. These two are the only new direct packages.
@@ -166,6 +166,11 @@ This is a test version for a personal API key. Signing in through the browser, `
 - Newer files have no name in the API, only a place on the server and a kind. `ModFile::filename` gives them one in the style of the older files, such as `SkyUI-12604-6-11-1778020881.zip`.
 - Database migration 7 (`nexus.sql`) adds the numbers of the mod and the file on Nexus Mods to an archive. A download stores them with the import. Older imports have none, so `nexusId` and `isFile` in `ui/features/format.ts` read them from the name of the ZIP. An older Atrium cannot open a library after this migration.
 - **In library** and **Update** in Browse come from these numbers and the version. **Update** only shows for plain version numbers.
+- `useNexus` in `ui/features/nexus.ts` holds the downloads for all pages. The list only comes with the event `nexus-downloads`, since an answer can be older than the last event. `nexus-work` says how far a download is, and only the row that shows it listens. A download that goes on after a pause stays `waiting` in the list until something else about it changes, so progress counts as running.
+- A complete download arrives as a `zip-drop`. `know` finds it by its file name and adds its page, its file and the mod that it updates.
+- `online` in `ui/main.tsx` decides which calls wait for the library. Pausing and the like start at once and only hold up the calls after them, because each answer reads the pages of all versions.
+- `updatesOf` picks the mods with something newer from the last check. Only the newest version of a mod counts, and not if the library has the newer file already.
+- `nexus_get`, `nexus_cancel` and `nexus-progress` are from before the queue. No page uses them.
 - `Versions.tsx` is the list of versions in Library and Mods. `lineUp` picks the files on Nexus Mods that replace the ones in the library: those with the same `groupId`. If no current file has it, the page shows the main files and says that it does not know. Atrium asks when a mod is opened, never for a whole list, and `remember` in `ui/features/nexus.ts` keeps an answer for ten minutes.
 - Adult mods are shown by default. The switch in Settings is kept in the page, like the theme. It is sent with every list, and it also hides the pictures in the Library.
 

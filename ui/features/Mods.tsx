@@ -9,12 +9,12 @@ import { Dialog, Menu, menuAt, type MenuAt } from './Dialog'
 import { land, useDrag, type Grip } from './drag'
 import { Empty } from './Empty'
 import { bytes } from './format'
-import { families, type Assign } from './Library'
+import { families, Next, type Assign } from './Library'
 import { useList, type Column } from './List'
 import { ModDetails } from './ModDetails'
 import { move } from './order'
 import { hint } from './Hint'
-import type { Nexus } from './nexus'
+import type { Newer, Nexus } from './nexus'
 import type { Page } from './Sidebar'
 import { idOf, useDetails, Versions } from './Versions'
 import { count } from './words'
@@ -76,6 +76,7 @@ export function Mods({
   problems,
   save,
   nexus,
+  updates,
   offer,
   assign,
   ...shown
@@ -85,6 +86,8 @@ export function Mods({
   problems?: ProblemsApi
   save: () => Promise<Target>
   nexus: Nexus
+  /** What Nexus Mods has newer, by the `modId` of the mod. */
+  updates: Map<string, Newer>
   /** Asks for a ZIP to import. */
   offer: () => void
   assign: Assign
@@ -173,6 +176,7 @@ export function Mods({
             i={i}
             plugins={plugins}
             changes={changes}
+            newer={updates.get(mod.modId)?.version}
             look={(menu?.id === mod.id ? ' hover' : '') + land(landing, i, rows.length)}
             grip={grip}
           />
@@ -251,7 +255,7 @@ function ModVersions({
           {...{ mod, profile, profiles, about, nexus, offer }}
           use={(v) => void assign([profile.id], [mod.id], v.id)}
         />
-        {!idOf(mod.versions) && mod.versions.length < 2 && (
+        {!nexus.api && !idOf(mod.versions) && mod.versions.length < 2 && (
           <p className="t-small muted">No other version is known.</p>
         )}
         {files.length > 0 && (
@@ -276,6 +280,7 @@ const ModRow = memo(function ModRow({
   i,
   plugins,
   changes,
+  newer,
   look,
   grip,
 }: {
@@ -284,6 +289,7 @@ const ModRow = memo(function ModRow({
   i: number
   plugins: string
   changes: string
+  newer: string | undefined
   look: string
   grip: Grip
 }) {
@@ -333,6 +339,7 @@ const ModRow = memo(function ModRow({
       </span>
       <span role="cell" className="t-small muted" data-hint={mod.version}>
         {mod.version}
+        <Next version={newer} />
       </span>
       <span role="cell" className="t-small muted" data-hint={size}>
         {size}

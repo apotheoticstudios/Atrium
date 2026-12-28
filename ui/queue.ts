@@ -6,3 +6,10 @@ export function queued<T>(call: () => Promise<T>): Promise<T> {
   last = next.catch(() => {})
   return next
 }
+
+/** For short calls that cannot wait for the library. Only the calls after them wait. */
+export function ahead<T>(call: () => Promise<T>): Promise<T> {
+  const own = call()
+  last = Promise.allSettled([last, own])
+  return own
+}

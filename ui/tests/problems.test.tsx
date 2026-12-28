@@ -1,7 +1,6 @@
 import { act } from 'react'
 import { expect, test } from 'vitest'
 import type { LaunchState } from '../launcher'
-import type { NexusApi } from '../nexus'
 import type { Need, Problem, ProblemsApi } from '../problems'
 import type { Workspace } from '../types'
 import {
@@ -29,6 +28,7 @@ import {
   visit,
   wait,
 } from './app'
+import { details, mod, nexus } from './site'
 
 const titles = () => column('.words b')
 const row = (title: string) => {
@@ -177,19 +177,16 @@ test('a page with several mods asks which one is meant', async () => {
 
 test('what is not in the library opens in Browse', async () => {
   const asked: number[] = []
-  const nexus = {
-    account: async () => null,
-    mods: async () => ({ total: 0, mods: [] }),
-    progress: async () => () => {},
-    details: async (id: number) => {
+  const { api } = nexus({
+    details: async (id) => {
       asked.push(id)
-      return { mod: { modId: id, name: 'Firs' }, description: '', needs: [], files: [] }
+      return details(id, { mod: mod(id, { name: 'Firs' }) })
     },
-  } as unknown as NexusApi
+  })
   await demo()
   await twoMods()
   await problems.setNeeds(modOf(await load(), 'Oak').modId, [page(77, 'Firs')])
-  await mount({ nexus })
+  await mount({ nexus: api })
   await visit('problems')
   await pressIn('Firs is missing', 'Show in Browse')
   await wait(300)
@@ -464,12 +461,8 @@ test('Check requirements asks Nexus Mods, shows how far it is and can be stopped
 test('details say why a mod does nothing, and what it needs can be changed there', async () => {
   await demo()
   await twoMods()
-  const nexus = {
-    account: async () => null,
-    progress: async () => () => {},
-    details: async (id: number) => ({ mod: { modId: id, name: 'Firs' }, files: [] }),
-  } as unknown as NexusApi
-  await mount({ nexus })
+  const site = nexus({ details: async (id) => details(id, { mod: mod(id, { name: 'Firs' }) }) })
+  await mount({ nexus: site.api })
   await rightClick(labelled('Oak'))
   await press('Details')
   expect(text('dialog .body')).toContain('Other mods replace all of its files: Snow 1.0.')

@@ -1,80 +1,13 @@
 import { act } from 'react'
 import { expect, test } from 'vitest'
-import type { NexusApi, NexusDetails, NexusFile, NexusMod, NexusQuery } from '../nexus'
 import type { AppProps } from '../App'
-import type { Dispatch, Progress } from '../types'
-import { add, app, button, column, dispatch, field, key, labelled, library, load } from './app'
+import type { Dispatch } from '../types'
+import { add, app, button, column, dispatch, field, key, labelled, library } from './app'
+import { load as workspace } from './app'
 import { mount, offerOf, press, profile, query, rightClick, saved, text, type } from './app'
 import { visit, wait } from './app'
+import { details, file, mod, nexus } from './site'
 
-const mod = (modId: number, more: Partial<NexusMod> = {}): NexusMod => ({
-  modId,
-  name: 'Mod ' + modId,
-  summary: null,
-  author: 'Sam',
-  version: '2.0',
-  createdAt: '2026-12-01T10:00:00Z',
-  updatedAt: '2026-12-02T10:00:00Z',
-  downloads: 61_000,
-  endorsements: 5,
-  fileSize: 2048,
-  pictureUrl: 'https://staticdelivery.nexusmods.com/a.png',
-  thumbnailLargeUrl: null,
-  modCategory: { name: 'Armour' },
-  tags: null,
-  adultContent: false,
-  ...more,
-})
-const file = (fileId: number, more: Partial<NexusFile> = {}): NexusFile => ({
-  fileId,
-  groupId: 1,
-  name: 'Pines',
-  version: '2.0',
-  category: 'MAIN',
-  primary: 1,
-  description: null,
-  date: 1_600_000_000,
-  sizeInBytes: '2048',
-  filename: 'Pines-1-2-0-1600000000.zip',
-  ...more,
-})
-const details = (id: number, more: Partial<NexusDetails> = {}): NexusDetails => ({
-  mod: mod(id),
-  description: '',
-  needs: [],
-  files: [file(10)],
-  ...more,
-})
-/** Nexus Mods with 30 mods and a Premium account. */
-function nexus(more: Partial<NexusApi> = {}) {
-  const asked: NexusQuery[] = []
-  const done: string[] = []
-  let report = (_: Progress) => {}
-  const api: NexusApi = {
-    account: async () => ({ name: 'Sam', premium: true }),
-    signIn: async () => ({ name: 'Sam', premium: false }),
-    signOut: async () => void done.push('signOut'),
-    mods: async (query) => {
-      asked.push(query)
-      const ids = Array.from({ length: 30 }, (_, i) => i + 1)
-      return { total: 30, mods: ids.slice(query.offset, query.offset + 20).map((id) => mod(id)) }
-    },
-    facets: async () => ({ categories: { Armour: 3 }, tags: { Magic: 2 }, languages: {} }),
-    details: async (id) => details(id),
-    open: async (id, file) => void done.push(`open ${id} ${file}`),
-    get: async (id, file) => {
-      done.push(`get ${id} ${file}`)
-      return [offerOf(1, 'Pines-1-2-0-1600000000.zip')]
-    },
-    cancel: async () => void done.push('cancel'),
-    progress: async (cb) => {
-      report = cb
-      return () => {}
-    },
-    ...more,
-  }
-  return { api, asked, done, report: (progress: Progress) => act(async () => report(progress)) }
-}
 const hits = () => [...document.querySelectorAll('.hit .name')].map((el) => el.textContent)
 /** Searches wait for a pause in the typing, and details for one on the arrow keys. */
 const settle = () => wait(420)
@@ -249,30 +182,26 @@ test('a description is only ever text', async () => {
 })
 
 test('Install downloads with Premium and opens the import, and the mod is then in the library', async () => {
-  let finish = () => {}
   const own = nexus()
-  const { get } = own.api
-  own.api.get = async (id, file) => {
-    await new Promise<void>((resolve) => (finish = resolve))
-    return get(id, file)
-  }
   await browse(own, { dispatch: named('Pines-1-2-0-1600000000.zip') })
   await press('Install')
-  await own.report({ stage: 'Downloading', done: 1024, total: 2048, cancellable: true })
-  expect(text('.at-page .now')).toBe('Pines, 1 KB of 2 KB')
+  expect(text('.at-page .now')).toBe('Mod 1, waiting')
+  await own.report('1-10', 1024, 2048)
+  expect(text('.at-page .now')).toBe('Mod 1, 1 KB of 2 KB')
+  expect(query('.at-page [role=progressbar]').getAttribute('aria-valuenow')).toBe('50')
   await press('Files')
-  expect(button('Install Pines')!.disabled).toBe(true)
-  await act(async () => finish())
-  await wait()
+  expect(button('Cancel Pines')).toBeDefined()
+  await own.finish('1-10')
   expect(text('dialog h2')).toBe('Import mod')
+  expect(field('Name').value).toBe('Mod 1')
   expect(field('Version').value).toBe('2.0')
   await press('Import')
   await wait(100)
-  expect((await load()).variants).toHaveLength(1)
+  expect((await workspace()).variants).toHaveLength(1)
   expect(document.querySelector('dialog')).toBeNull()
   expect(text('.at-page .get')).toBe('In library')
   expect(text('.hit .tag')).toBe('In library')
-  expect(own.done).toEqual(['get 1 10'])
+  expect(own.done).toEqual(['tracked', 'download 1 10'])
 })
 
 test('an import from Nexus Mods is filled in, and what is known cannot be changed', async () => {
@@ -298,7 +227,7 @@ test('an import from Nexus Mods is filled in, and what is known cannot be change
   await type(field('Category'), 'Weapons')
   await press('Import')
   await wait(100)
-  const [mod] = (await load()).variants
+  const [mod] = (await workspace()).variants
   expect([mod.version, mod.author, mod.category]).toEqual(['3.1', 'Kim', 'Weapons'])
 })
 
@@ -314,27 +243,42 @@ test('an import works without a connection, and keeps a category from before the
   expect(field('Author').value).toBe('Kim')
   await press('Import')
   await wait(100)
-  const { variants } = await load()
+  const { variants } = await workspace()
   expect(variants.map((v) => v.category)).toEqual(['My trees', 'My trees'])
 })
 
 test('a download can be cancelled, and tried again after it failed', async () => {
-  let fail = (_: unknown) => {}
-  const own = nexus({
-    get: () => new Promise((_, reject) => (fail = reject)),
-  })
+  const own = nexus()
   await browse(own)
   await press('Install')
   await press('Cancel')
-  expect(button('Cancel')!.disabled).toBe(true)
-  await act(async () => fail({ code: 'CANCELLED', message: 'The download was cancelled.' }))
   expect(document.querySelector('.now')).toBeNull()
   await press('Install')
-  await act(async () => fail({ code: 'INCOMPLETE', message: 'The download stopped.' }))
+  const error = { code: 'OFFLINE', message: 'The download stopped.' }
+  await own.set('1-10', { state: 'failed', error })
   expect(text('.now')).toContain('The download stopped.')
+  await wait(60)
+  // It is in front already.
+  expect(document.querySelector('.at-note')).toBeNull()
   await press('Try again')
-  expect(text('.now')).toBe('Pines')
-  expect(own.done).toEqual(['cancel'])
+  expect(text('.now')).toBe('Mod 1, waiting')
+  expect(own.done.slice(1)).toEqual([
+    'download 1 10',
+    'remove 1-10',
+    'download 1 10',
+    'resume 1-10',
+  ])
+
+  // A refusal of the desktop shows up in the same place.
+  const refuses = nexus()
+  const { act: works } = refuses.api
+  refuses.api.act = async (action) => {
+    if (action.type !== 'download') return works(action)
+    throw { code: 'STILL_STOPPING', message: 'Not yet.' }
+  }
+  await browse(refuses)
+  await press('Install')
+  expect(text('.now')).toBe('Not yet.')
 })
 
 test('without Premium, Install leads to the page with the files', async () => {
@@ -342,18 +286,29 @@ test('without Premium, Install leads to the page with the files', async () => {
     const own = nexus({ account: async () => account })
     await browse(own)
     await press('Install')
-    expect(own.done).toEqual(['open 1 10'])
+    expect(own.done.at(-1)).toBe('open 1 10')
     expect(text('.now')).toContain('Download the file on the page that opened')
+    expect(button('Open links in Atrium')).toBeUndefined()
+    await press('Import')
+    expect(text('dialog h2')).toBe('Import mod')
   }
-  // Nexus Mods has the last word.
-  const own = nexus({
-    get: async () => Promise.reject({ code: 'NEXUS_FREE', message: 'No.' }),
-  })
+})
+
+test('on Windows, a free account can let the website start downloads in Atrium', async () => {
+  const own = nexus({ account: async () => ({ name: 'Sam', premium: false }) })
+  own.known.links = false
   await browse(own)
   await press('Install')
-  expect(own.done).toEqual(['open 1 10'])
-  await press('Import')
-  expect(text('dialog h2')).toBe('Import mod')
+  expect(own.done.at(-1)).toBe('open 1 10')
+  await press('Open links in Atrium')
+  expect(own.done.at(-1)).toBe('handleLinks true')
+  expect(text('.now')).toContain('The file then arrives here')
+  await press('Install')
+  expect(own.done.at(-1)).toBe('openPage 1 10')
+  await visit('settings')
+  expect(query('[aria-label="Nexus links"] [aria-checked=true]').textContent).toBe('Atrium')
+  await act(async () => query('[aria-label="Nexus links"] [value=off]').click())
+  expect(own.done.at(-1)).toBe('handleLinks false')
 })
 
 test('a file that cannot be imported says so before the download', async () => {
@@ -379,7 +334,7 @@ test('an older version in the library is marked, and saved links are still there
   await press('Oak page')
   expect(opened).toHaveLength(1)
   await press('Remove Oak page')
-  expect((await load()).bookmarks).toEqual([])
+  expect((await workspace()).bookmarks).toEqual([])
   expect(button('Saved links')).toBeUndefined()
 })
 
@@ -391,7 +346,7 @@ test('Versions in Mods changes this profile only, and a new one takes the same p
   const rows = [{ ...old, enabled: false }, snow]
   const rules = [{ before: snow.variantId, after: old.variantId }]
   await dispatch({ type: 'save', target: { id: 'default', revision: 1 }, rows })
-  const { variants } = await load()
+  const { variants } = await workspace()
   const mods = rules.map((r) => ({
     before: variants.find((v) => v.id === r.before)!.modId,
     after: variants.find((v) => v.id === r.after)!.modId,
@@ -407,10 +362,8 @@ test('Versions in Mods changes this profile only, and a new one takes the same p
     file(7, { version: '0.9', category: 'OLD_VERSION' }),
     file(6, { version: '9.0', groupId: 2, name: 'Oak patch' }),
   ]
-  const own = nexus({
-    details: async (id) => details(id, { files }),
-    get: async () => [offerOf(4, 'Oak-1-2-0-1600000000.zip')],
-  })
+  const own = nexus({ details: async (id) => details(id, { files }) })
+  own.known.zip = 4
   await mount({ nexus: own.api })
   await visit('mods')
   await rightClick(query('main .at-mod[data-mod]'))
@@ -430,7 +383,7 @@ test('Versions in Mods changes this profile only, and a new one takes the same p
   expect((await now()).policy).toEqual(policy)
 
   await press('Install version 2.0')
-  await wait()
+  await own.finish('1-10', { filename: 'Oak-1-2-0-1600000000.zip' })
   expect(field('Name').value).toBe('Oak')
   expect(field('Version').value).toBe('2.0')
   expect(field('Add to').value).toBe('default')
@@ -440,7 +393,7 @@ test('Versions in Mods changes this profile only, and a new one takes the same p
   expect(text('.at-versions h2')).toBe('Oak')
   expect(listed().slice(0, 3)).toEqual(['2.0', '1.1', '1.0'])
   expect(text('.at-versions')).toContain('Nothing newer')
-  const latest = (await load()).variants.find((v) => v.version === '2.0')!
+  const latest = (await workspace()).variants.find((v) => v.version === '2.0')!
   expect(latest.archive!.nexus).toEqual(from(10))
   expect((await now()).rows).toEqual([{ variantId: latest.id, enabled: false }, snow])
   expect((await now()).policy).toEqual(policy)
@@ -451,15 +404,14 @@ test('Versions in Mods changes this profile only, and a new one takes the same p
 test('a new version from Library is not for a profile without the mod', async () => {
   await add('Oak', 1, '1.0', { modId: 1, fileId: 8 })
   const files = [file(10), file(8, { version: '1.0', category: 'OLD_VERSION' })]
-  const own = nexus({
-    details: async (id) => details(id, { files }),
-    get: async () => [offerOf(4, 'Pines-1-2-0-1600000000.zip')],
-  })
+  const own = nexus({ details: async (id) => details(id, { files }) })
+  own.known.zip = 4
   await mount({ nexus: own.api })
   await visit('library')
   await act(async () => query('main .at-mod[data-id]').click())
   await wait(250)
   await press('Install version 2.0')
+  await own.finish('1-10')
   expect(field('Name').value).toBe('Oak')
   expect(field('Add to').value).toBe('')
   await press('Import')
@@ -473,7 +425,7 @@ test('a new version from Library is not for a profile without the mod', async ()
   expect(button('Delete version 1.0')!.disabled).toBe(true)
   await press('Delete version 2.0')
   await press('Delete')
-  expect((await load()).variants.map((v) => v.version)).toEqual(['1.0'])
+  expect((await workspace()).variants.map((v) => v.version)).toEqual(['1.0'])
 })
 
 test('Library shows the picture of a mod once it is there, and Settings hide adult content', async () => {

@@ -3,11 +3,13 @@ import { Icon } from '../icons'
 import type { NexusFile, NexusMod } from '../nexus'
 import type { Variant } from '../types'
 import { date } from './BrowseFilters'
+import { Download, Get } from './Downloads'
 import { failure } from './failure'
 import { bytes, isFile, nexusId, older, plain, short } from './format'
 import { hint } from './Hint'
-import { aboutFile, mainOf, unfit, type Nexus, type NexusCache } from './nexus'
-import { Download, useDetails } from './Versions'
+import { aboutFile, mainOf, unfit, type Nexus, type NexusCache, type Wanted } from './nexus'
+import { Thanks } from './Thanks'
+import { useDetails } from './Versions'
 
 /** Versions in the library that came from Nexus Mods, by the number of their mod there. */
 export type Own = Map<number, Variant[]>
@@ -70,15 +72,12 @@ export function BrowseMod({
   const text = useMemo(() => plain(ready?.description ?? ''), [ready])
   const files = ready?.files ?? []
   const main = mainOf(files)
-  const { job } = nexus
   const got = (file: NexusFile) => !!own.get(id)?.some((v) => isFile(v.archive, file))
-  const get = (file: NexusFile) =>
-    void nexus.get({
-      id,
-      file: file.fileId,
-      name: file.name ?? file.filename,
-      about: aboutFile(ready!, file),
-    })
+  const wanted = (file: NexusFile): Wanted => ({
+    id,
+    file: file.fileId,
+    about: aboutFile(ready!, file),
+  })
   const site = () => void api.open(id).catch((err) => setProblem(failure(err).message))
   const have = (
     <span className="have t-small muted">
@@ -86,8 +85,7 @@ export function BrowseMod({
       In library
     </span>
   )
-  const busy = 'Atrium downloads one file at a time'
-  const update = mod && mark(mod, own) === 'Update'
+  const label = mod && mark(mod, own) === 'Update' ? 'Update' : 'Install'
   const facts: [string, string | undefined][] = mod
     ? [
         ['Endorsements', short(mod.endorsements ?? 0)],
@@ -139,35 +137,33 @@ export function BrowseMod({
           Nexus page
         </button>
         <div className="get">
-          {job ? (
-            <button
-              className="at-btn t-strong"
-              disabled={job.cancelling}
-              onClick={() => nexus.cancel()}
-            >
-              Cancel
-            </button>
-          ) : main && got(main) ? (
+          {main && got(main) ? (
             have
+          ) : main ? (
+            <Get
+              nexus={nexus}
+              wanted={wanted(main)}
+              label={label}
+              off={unfit(main)}
+              className="at-btn t-strong primary"
+            />
           ) : (
             <button
               className="at-btn t-strong primary"
-              disabled={!files.length || (main && !!unfit(main))}
-              {...hint(main && unfit(main))}
-              onClick={() => (main ? get(main) : setTab('Files'))}
+              disabled={!files.length}
+              onClick={() => setTab('Files')}
             >
-              {update ? 'Update' : 'Install'}
+              {label}
             </button>
           )}
         </div>
       </div>
-      {main && unfit(main) && !job ? (
+      {main && unfit(main) && (
         <div className="now">
           <span className="t-small">{unfit(main)}</span>
         </div>
-      ) : (
-        <Download nexus={nexus} id={id} offer={offer} />
       )}
+      <Download nexus={nexus} id={id} offer={offer} />
       <div className="body" role="tabpanel" aria-label={tab} tabIndex={0} ref={body}>
         {error && (
           <div className="need" role="alert">
@@ -206,15 +202,7 @@ export function BrowseMod({
                     {got(file) ? (
                       have
                     ) : (
-                      <button
-                        className="at-use t-small"
-                        aria-label={'Install ' + name}
-                        disabled={!!off || !!job}
-                        {...hint(off ?? (job && busy))}
-                        onClick={() => get(file)}
-                      >
-                        Install
-                      </button>
+                      <Get nexus={nexus} wanted={wanted(file)} said={name} off={off} />
                     )}
                   </div>
                 )
@@ -246,6 +234,7 @@ export function BrowseMod({
                 .filter(Boolean)
                 .join(', ')}
             </p>
+            <Thanks nexus={nexus} id={id} version={own.get(id)?.[0].version ?? mod.version ?? ''} />
             <dl className="stats">
               {facts.map(
                 ([label, value]) =>

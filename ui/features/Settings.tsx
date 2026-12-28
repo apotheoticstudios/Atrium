@@ -305,7 +305,16 @@ export function Settings({
       </Line>
       <Downloads />
       <Nexus nexus={props.nexus} />
-      <Line label="Nexus links" about="Atrium cannot open Nexus links yet" />
+      {props.nexus.links === null ? (
+        <Line label="Nexus links" about="Atrium can only open them on Windows" />
+      ) : (
+        <Pair
+          label="Nexus links"
+          options={{ on: 'Atrium', off: 'Other' }}
+          value={props.nexus.links ? 'on' : 'off'}
+          set={(value) => void props.nexus.act({ type: 'handleLinks', on: value === 'on' })}
+        />
+      )}
       <Pair
         label="Adult mods"
         options={{ show: 'Show', hide: 'Hide' }}
