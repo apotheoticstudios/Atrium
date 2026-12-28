@@ -1,5 +1,6 @@
 use atrium_storage::{Action, Metadata, Resolution, Row, Store, Target};
 use rusqlite::Connection;
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     fs::{self, File},
@@ -287,6 +288,98 @@ fn an_edited_file_is_one_problem_even_if_its_original_was_never_replaced() {
     let p = f.store.preview_deployment(None, |_| true).unwrap();
     let codes: Vec<_> = p.blockers.iter().map(|b| &*b.code).collect();
     assert_eq!(codes, ["EXTERNAL_CHANGE"]);
+}
+
+/// Every file of the library, by its contents. A damaged one has no name that fits.
+fn blobs(f: &Fixture) -> BTreeMap<String, bool> {
+    let folder = f.db.with_extension("library").join("blobs");
+    let files = fs::read_dir(folder).unwrap().map(|file| file.unwrap());
+    let read = files.map(|file| {
+        let text = fs::read_to_string(file.path()).unwrap();
+        let digest = Sha256::digest(&text);
+        let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+        (text, file.file_name() == digest.as_str())
+    });
+    read.collect()
+}
+
+#[test]
+fn a_tool_that_writes_to_a_linked_file_does_not_damage_the_mod() {
+    let mut f = Fixture::new();
+    f.deploy_a();
+    fs::write(f.tree(), "EDIT").unwrap();
+    // It is the same file as the one in the library.
+    assert_eq!(blobs(&f).get("EDIT"), Some(&false));
+    let p = f
+        .store
+        .preview_deployment(Some(profile(&f.a)), |_| true)
+        .unwrap();
+    let codes: Vec<_> = p.blockers.iter().map(|b| &*b.code).collect();
+    assert_eq!(codes, ["EXTERNAL_CHANGE"]);
+    assert_eq!(blobs(&f).get("TREE"), Some(&true));
+    assert!(!blobs(&f).contains_key("EDIT"));
+    assert_eq!(fs::read(f.tree()).unwrap(), b"EDIT");
+
+    // The edit is safe while the mod's own file takes its place, and comes back after that.
+    for action in [Resolution::Keep, Resolution::Reclaim] {
+        let p = f
+            .store
+            .preview_deployment(Some(profile(&f.a)), |_| true)
+            .unwrap();
+        f.store
+            .resolve_deployment(&p.id, None, action, |_| true)
+            .unwrap();
+    }
+    f.deploy_a();
+    assert_eq!(fs::read(f.tree()).unwrap(), b"TREE");
+    let p = f.store.preview_deployment(None, |_| true).unwrap();
+    f.store.apply_deployment(&p.id, |_| true).unwrap();
+    assert_eq!(fs::read(f.tree()).unwrap(), b"EDIT");
+    assert!(blobs(&f).values().all(|good| *good));
+}
+
+#[test]
+fn settings_and_files_without_an_archive_are_copied() {
+    let mut f = Fixture::new();
+    let ini = f.data.join("SKSE/Plugins/snow.INI");
+    let settings = archive(
+        &mut f.store,
+        f.data.parent().unwrap(),
+        "Settings",
+        &[("SKSE/Plugins/snow.INI", "depth=1")],
+    );
+    let state = f.store.execute(Action::Load).unwrap();
+    let profile_a = state.profiles.into_iter().find(|p| p.id == f.a).unwrap();
+    f.store
+        .execute(Action::Save {
+            target: profile(&f.a),
+            rows: profile_a.rows.into_iter().chain([settings]).collect(),
+            policy: None,
+        })
+        .unwrap();
+    let apply = |f: &mut Fixture, deployed: bool| {
+        let target = deployed.then(|| Target {
+            id: f.a.clone(),
+            revision: 3,
+        });
+        let p = f.store.preview_deployment(target, |_| true).unwrap();
+        assert!(p.blockers.is_empty(), "{:?}", p.blockers);
+        f.store.apply_deployment(&p.id, |_| true).unwrap();
+    };
+    apply(&mut f, true);
+    fs::write(&ini, "depth=2").unwrap();
+    assert!(blobs(&f).values().all(|good| *good));
+    fs::write(&ini, "depth=1").unwrap();
+    apply(&mut f, false);
+
+    // As if the mods had come from another manager.
+    let archives = f.db.with_extension("library").join("archives");
+    for file in fs::read_dir(archives).unwrap() {
+        fs::remove_file(file.unwrap().path()).unwrap();
+    }
+    apply(&mut f, true);
+    fs::write(f.tree(), "EDIT").unwrap();
+    assert!(blobs(&f).values().all(|good| *good));
 }
 
 #[test]

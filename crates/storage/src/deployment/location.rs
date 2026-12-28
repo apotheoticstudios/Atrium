@@ -33,6 +33,11 @@ pub(super) const MOVED: Failure = Failure::new(
     "The target folder moved or was replaced. Put it back, or stop using it in Deployment.",
 );
 
+const OTHER_DRIVE: Failure = Failure::new(
+    "OTHER_DRIVE",
+    "The library of Atrium and this folder are on different drives. Atrium links mods instead of copying them, which only works on one drive. Move the library to the drive of this folder, then try again.",
+);
+
 #[derive(Debug)]
 pub(super) struct Location {
     pub path: PathBuf,
@@ -57,11 +62,22 @@ impl Location {
         if overlaps(&local, &path) || db.starts_with(&path) || path.to_str().is_none() {
             return Err(refused());
         }
-        Ok(Self {
+        let location = Self {
             path,
             identity,
             game,
-        })
+        };
+        location.check_drive(library)?;
+        Ok(location)
+    }
+    /// Files can only be linked within one drive.
+    pub fn check_drive(&self, library: &Path) -> Result<()> {
+        let [here, there] = [path_id(&self.path)?, path_id(library)?];
+        // The number of the drive comes first.
+        if here.split(':').next() != there.split(':').next() {
+            return Err(OTHER_DRIVE);
+        }
+        Ok(())
     }
     pub fn load(db: &Connection) -> Result<Self> {
         let location = db
@@ -241,4 +257,19 @@ unsafe fn query<T>(handle: &fs::File, class: i32) -> Option<T> {
         return None;
     }
     Some(info.assume_init())
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn the_library_has_to_be_on_the_drive_of_the_target() {
+    let library = tempfile::tempdir().unwrap();
+    let on = |path: &Path| Location {
+        path: path.into(),
+        identity: String::new(),
+        game: false,
+    };
+    on(library.path()).check_drive(library.path()).unwrap();
+    // Devices are on a drive of their own.
+    let failure = on(Path::new("/dev")).check_drive(library.path());
+    assert_eq!(failure.unwrap_err().code, "OTHER_DRIVE");
 }

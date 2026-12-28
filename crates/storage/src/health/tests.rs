@@ -162,6 +162,8 @@ fn every_file_is_read_again() {
     let expected = [
         damage("blobs", "a.dds", false),
         damage("blobs", "b.dds", true),
+        // It is a link to the one in the library.
+        damage("game", "a.dds", false),
         damage("game", "b.dds", false),
     ];
     assert_eq!(found, expected);

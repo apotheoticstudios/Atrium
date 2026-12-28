@@ -1,14 +1,15 @@
 //! Filesystem primitives for the journal. Every change to a disk goes through one
 //! of these, so links are refused in one place and tests can interrupt each step.
 //! Paths are absolute. On Windows they are also verbatim, which allows long names.
-use crate::{logs, unpack::hex, Failure, Result};
+use crate::{logs, preview, unpack::hex, Failure, Result};
 use sha2::{Digest, Sha256};
 use std::{
     fs::{self, File, Metadata},
     io::{self, ErrorKind, Read, Write},
     path::{Path, PathBuf},
+    sync::Once,
     thread,
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 const CHUNK: usize = 128 * 1024;
@@ -155,6 +156,33 @@ pub(super) fn copy(source: &Path, dest: &Path, digest: &str) -> Result<bool> {
         Ok(found)
     };
     Ok(write().map_err(fault)?.as_deref() == Some(digest))
+}
+
+/// Gives a stored file a second name, which takes no space. Returns false like `copy`.
+pub(super) fn link(source: &Path, dest: &Path, digest: &str) -> Result<bool> {
+    if preview::digest(source).as_deref() != Some(digest) {
+        return Ok(false);
+    }
+    let linked = retry(|| {
+        checkpoint("create")?;
+        fs::hard_link(source, dest)
+    });
+    match linked {
+        Ok(()) => Ok(true),
+        // Not every kind of drive has them.
+        Err(error) => {
+            static LOGGED: Once = Once::new();
+            LOGGED.call_once(|| logs::error(format!("Deployment: copies files: {error}")));
+            copy(source, dest, digest)
+        }
+    }
+}
+
+/// The size of a file and when it was last written to. Another name for it changes neither.
+pub(super) type Written = (u64, SystemTime);
+pub(super) fn written(path: &Path) -> Option<Written> {
+    let meta = path.symlink_metadata().ok().filter(is_file)?;
+    Some((meta.len(), meta.modified().ok()?))
 }
 
 /// Opens a regular file, or returns None for anything else.

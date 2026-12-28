@@ -52,14 +52,14 @@ If an import stops, choose the same folder to retry. Keep your source files. Atr
 
 Use a disposable local folder. Keep other apps from modifying it while Atrium works. Backups restore file contents only. They do not preserve timestamps, permissions, attributes such as read-only and hidden, or Windows alternate data streams. On Windows, use a folder on an NTFS drive.
 
-1. In **Settings**, choose a folder next to **Deploy to** that represents the contents of Data, or, on a Mac, choose **Use demo** to let Atrium make an empty one. Keep it separate from the Atrium library and your game. Purge before you change it.
-2. Choose **Deploy**. It is greyed out when nothing has changed. A big mod list takes a while, and the button shows how far it is. Press it again to cancel, which works until files start to move. The folder is then exactly as it was.
+1. In **Settings**, choose a folder next to **Deploy to** that represents the contents of Data, or, on a Mac, choose **Use demo** to let Atrium make an empty one. Keep it separate from the Atrium library and your game, but on the same drive as the library. Purge before you change it.
+2. Choose **Deploy**. Atrium links the files of your mods into the folder, so they take no extra space there. Settings such as INI files are real copies, and so are files that have no archive in the library: those from Mod Organizer 2, Vortex or a tool. The button is greyed out when nothing has changed. A big mod list takes a while, and the button shows how far it is. Press it again to cancel, which works until files start to move. The folder is then exactly as it was.
 3. Switch to another profile and deploy to replace the first one. Atrium keeps the first original of every file across switches. The first small button above **Launch** purges. That restores those originals and removes what Atrium added. Files Atrium never managed stay in place.
-4. If another program edited or deleted a deployed file, Atrium stops before it changes anything. After **Deploy**, choose **Replace them** to put your mods back. Atrium keeps your edited files as the new originals, and a purge brings them back. After a purge, choose **Keep the changes** to leave them where they are.
+4. If another program edited or deleted a deployed file, Atrium stops before it changes anything. After **Deploy**, choose **Replace them** to put your mods back. Atrium keeps your edited files as the new originals, and a purge brings them back. An edit to a linked file changes the library too, so Atrium unpacks that file from the mod's archive again. After a purge, choose **Keep the changes** to leave them where they are.
 5. The window stays open until a running deployment has finished. If one stops partway anyway, such as in a power cut, Atrium undoes it at the next start. If that fails, it says which files are in the way. Save a copy of your edits to them elsewhere, then choose **Try again**. Keep your database, library and target folder together until then.
 6. If the test folder was moved or replaced, put it back and choose **Try again**. If it is gone for good, choose **Stop using it**. Atrium forgets that deployment, changes no files and keeps the backups. It cannot restore originals in that folder afterwards.
 
-Leave enough free space for backups and staged copies. The library keeps verified backups of your original files after purge.
+Leave enough free space for backups and the files that are copied. The library keeps verified backups of your original files after purge.
 
 ## Run Skyrim and tools
 

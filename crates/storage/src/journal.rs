@@ -4,7 +4,7 @@
 //! 1. Compare every path with its expected contents, and make sure the library has a
 //!    verified copy of each file that will be replaced or removed. Originals go to
 //!    `library/backups`. A mod's file only does if its copy in `library/blobs` is damaged.
-//! 2. Save the plan in `file_journal`, then copy the new files into a staging folder
+//! 2. Save the plan in `file_journal`, then link or copy the new files into a staging folder
 //!    inside Data. That keeps them on the same volume.
 //! 3. For each step, move the old file into staging, check its bytes, then move the
 //!    new file into place. A move is a single rename that never replaces anything.
@@ -16,6 +16,10 @@
 //! takes away bytes that the plan put there. Unknown contents stay where they are
 //! and are reported as NEEDS_REVIEW.
 //!
+//! A linked file in Data is the file in `library/blobs` under a second name. It is not read
+//! again while its size and date stay the same, since nothing is lost if its name goes. Programs
+//! that write to it change the library too, which `Store::heal` repairs.
+//!
 //! Limits:
 //! - The caller holds the game lock and vouches for the root. Other programs do not
 //!   take that lock, so files are checked again after each move.
@@ -26,6 +30,7 @@
 //! - Backups hold contents only. A file restored from one gets new timestamps and
 //!   permissions, and loses alternate data streams.
 //! - Until `execute` returns, the drive holds both the old and the new files.
+//! - `rollback` copies a mod's file if staging does not have it any more.
 mod disk;
 #[cfg(test)]
 mod tests;
@@ -38,14 +43,15 @@ use crate::{
     Failure, Result,
 };
 use disk::{
-    checkpoint, copy, create_folder, exists, fault, holds, is_file, is_folder, linked, look,
-    no_target, peek, place, real_folder, remove_empty, remove_file, sync_folder, Found,
+    checkpoint, copy, create_folder, exists, fault, holds, is_file, is_folder, link, linked, look,
+    no_target, peek, place, real_folder, remove_empty, remove_file, sync_folder, written, Found,
+    Written,
 };
 pub(crate) use disk::{hand_over, hand_over_folder, is_link, move_new, retry};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::{BTreeSet, HashSet},
+    collections::{BTreeSet, HashMap, HashSet},
     fs::{self, File},
     io::{self, ErrorKind},
     path::{Path, PathBuf},
@@ -64,6 +70,10 @@ pub struct Step {
     /// has a good copy.
     #[serde(default)]
     pub from_mod: bool,
+    /// `after` is linked instead of copied. No two files may link the same contents, or writing to
+    /// one would change the other.
+    #[serde(default)]
+    pub link: bool,
 }
 
 const VERSION: u32 = 1;
@@ -161,15 +171,24 @@ pub fn execute(
         steps: steps.to_vec(),
         reported: BTreeSet::new(),
     };
-    area.keep_originals(steps, progress)?;
+    let old = area.keep_originals(steps, progress)?;
     journal.write(db, id, "INSERT INTO file_journal(id,payload) VALUES(?1,?2)")?;
-    area.fill(&journal, progress)?;
+    let new = area.fill(&journal, progress)?;
     announce(progress, MOVING, 0, steps.len() as u64);
     journal.advance(db, id, Phase::Moving)?;
-    area.apply(&journal, progress)?;
+    area.apply(&journal, [&old, &new], progress)?;
     journal.advance(db, id, Phase::Applied)?;
     announce(progress, CLEARING, 0, 0);
     clear(&area.stage);
+    // Losing a name counts as a change. Without this, the next preview would read them all again.
+    for (index, before) in old {
+        if let Some(digest) = &steps[index].before {
+            let blob = area.blobs.join(digest);
+            if written(&blob) == Some(before) {
+                preview::learn(&blob, digest);
+            }
+        }
+    }
     Ok(journal.dirs)
 }
 
@@ -202,6 +221,13 @@ pub fn rollback(
     announce(progress, CLEARING, 0, 0);
     clear(&area.stage);
     Ok(())
+}
+
+/// The files of mods that `rollback` may need from the library.
+pub fn needed(db: &Connection, id: &str) -> Result<Vec<String>> {
+    let steps = Journal::load(db, id)?.map_or_else(Vec::new, |journal| journal.steps);
+    let steps = steps.into_iter().filter(|step| step.from_mod);
+    Ok(steps.filter_map(|step| step.before).collect())
 }
 
 /// The files that the last `rollback` could not undo. Empty if it was not tried yet, or if
@@ -280,6 +306,8 @@ impl Journal {
         Ok(())
     }
 }
+
+type Links = HashMap<usize, Written>;
 
 /// The folders one operation works in.
 struct Area {
@@ -369,14 +397,28 @@ impl Area {
         })
     }
 
-    fn keep_originals(&self, steps: &[Step], progress: &mut Report<'_>) -> Result<()> {
+    /// Returns the files that are links into the library, by step.
+    fn keep_originals(&self, steps: &[Step], progress: &mut Report<'_>) -> Result<Links> {
+        let mut links = Links::new();
         let mut verified = HashSet::new();
         // Kept apart from `verified`, since another step may need the same bytes as an original.
         let mut stocked = HashSet::new();
-        for (step, done) in steps.iter().zip(0..) {
-            report(progress, "Backing up files", done, steps.len() as u64)?;
+        for (index, step) in steps.iter().enumerate() {
+            report(
+                progress,
+                "Backing up files",
+                index as u64,
+                steps.len() as u64,
+            )?;
             if let Some(digest) = &step.before {
                 let place = at(step, place(&self.root, &step.path))?;
+                if step.from_mod && preview::is_linked(&self.blobs.join(digest), &place.path) {
+                    let found = written(&place.path);
+                    if preview::digest(&place.path).as_ref() == Some(digest) {
+                        links.extend(found.map(|found| (index, found)));
+                        continue;
+                    }
+                }
                 if step.from_mod
                     && !stocked.contains(digest)
                     && matches!(holds(&self.blobs.join(digest), digest), Ok(true))
@@ -401,7 +443,7 @@ impl Area {
                 }
             }
         }
-        Ok(())
+        Ok(links)
     }
 
     /// Makes sure that backups hold a file's contents. Returns false if the file does
@@ -426,7 +468,9 @@ impl Area {
         Ok(true)
     }
 
-    fn fill(&self, journal: &Journal, progress: &mut Report<'_>) -> Result<()> {
+    /// Returns the new files that are links into the library, by step.
+    fn fill(&self, journal: &Journal, progress: &mut Report<'_>) -> Result<Links> {
+        let mut links = Links::new();
         let total = journal.steps.len() as u64;
         create_folder(&self.stage).map_err(fault)?;
         for index in 0..journal.dirs.len() {
@@ -436,18 +480,28 @@ impl Area {
             report(progress, COPYING, index as u64, total)?;
             if let Some(digest) = &step.after {
                 let new = self.staged(index, NEW);
-                if !at(step, copy(&self.source(step, digest), &new, digest))? {
+                let source = self.source(step, digest);
+                let found = written(&source).filter(|_| step.link);
+                let bring = if step.link { link } else { copy };
+                if !at(step, bring(&source, &new, digest))? {
                     return at(step, Err(damaged_source(step)));
                 }
+                links.extend(found.map(|found| (index, found)));
             }
         }
         hand_over_folder(&self.root).map_err(fault)?;
         sync_folder(&self.stage).map_err(fault)?;
         // Flushing takes a while. This is the last moment to stop.
-        report(progress, COPYING, total, total)
+        report(progress, COPYING, total, total)?;
+        Ok(links)
     }
 
-    fn apply(&self, journal: &Journal, progress: &mut Report<'_>) -> Result<()> {
+    fn apply(
+        &self,
+        journal: &Journal,
+        links: [&Links; 2],
+        progress: &mut Report<'_>,
+    ) -> Result<()> {
         let mut touched = BTreeSet::new();
         for (index, dir) in journal.dirs.iter().enumerate() {
             let place = place(&self.root, dir)?;
@@ -457,13 +511,18 @@ impl Area {
         }
         for (index, step) in journal.steps.iter().enumerate() {
             announce(progress, MOVING, index as u64, journal.steps.len() as u64);
-            touch(&mut touched, &at(step, self.swap(index, step))?);
+            let links = links.map(|links| links.get(&index).copied());
+            touch(&mut touched, &at(step, self.swap(index, step, links))?);
         }
         self.flush_moves(&touched)
     }
 
-    /// Takes the old file away and puts the new one in its place, checking both.
-    fn swap(&self, index: usize, step: &Step) -> Result<PathBuf> {
+    /// Takes the old file away and puts the new one in its place, checking both. `links` says how
+    /// they were if they are links.
+    fn swap(&self, index: usize, step: &Step, links: [Option<Written>; 2]) -> Result<PathBuf> {
+        let is_same = |path: &Path, digest: &str, link: Option<Written>| -> Result<bool> {
+            Ok(link.is_some() && written(path) == link || holds(path, digest)?)
+        };
         let move_file =
             |from: &Path, to: &Path| move_new(from, to).map_err(|error| conflict(error, changed));
         let mut target = place(&self.root, &step.path)?;
@@ -477,7 +536,7 @@ impl Area {
             // Checking after the move leaves no gap in which an edit could be lost.
             let old = self.staged(index, OLD);
             move_file(&target.path, &old)?;
-            let unchanged = holds(&old, before)?;
+            let unchanged = is_same(&old, before, links[0])?;
             // Reading a large file takes a while, so look at the parents again.
             target = place(&self.root, &step.path)?;
             if !unchanged {
@@ -487,7 +546,7 @@ impl Area {
         }
         if let Some(after) = &step.after {
             move_file(&self.staged(index, NEW), &target.path)?;
-            if !holds(&target.path, after)? {
+            if !is_same(&target.path, after, links[1])? {
                 return Err(changed());
             }
             preview::learn(&target.path, after);

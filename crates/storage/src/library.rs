@@ -790,6 +790,42 @@ impl Store {
         Ok(damaged)
     }
 
+    /// Unpacks the given files again if they are missing or damaged, and an archive has them. A tool
+    /// that writes to a deployed file also changes the library, because both are one file. The file
+    /// in the game keeps what the tool wrote. For callers that hold the library lock.
+    pub(super) fn heal(&self, digests: &[String], progress: &mut unpack::Report<'_>) -> Result<()> {
+        let mut find = self.0.prepare(
+            "SELECT a.digest FROM variant_files f JOIN archives a USING(variant_id) WHERE f.digest=?1",
+        )?;
+        let mut tried = HashSet::new();
+        for digest in digests {
+            let blob = object(&self.1, digest, false)?;
+            let archives = find.query_map([digest], |r| r.get(0))?;
+            for archive in archives.collect::<rusqlite::Result<BTreeSet<String>>>()? {
+                if crate::preview::digest(&blob).as_ref() == Some(digest) {
+                    break;
+                }
+                let Some((path, _)) = stored(&self.1, &archive)? else {
+                    continue;
+                };
+                if !tried.insert(archive.clone()) {
+                    continue;
+                }
+                let stage = stage(&self.1)?;
+                let healed = unpack::open(&path, progress).and_then(|(files, mut contents)| {
+                    self.repair(&archive, &mut contents, files.len(), stage.path(), progress)
+                });
+                match healed {
+                    Err(failure) if failure.code == "CANCELLED" => return Err(failure),
+                    // The caller still finds the damage, and says what to do.
+                    Err(failure) => logs::error(format!("Repair: {}", failure.message)),
+                    Ok(_) => (),
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Remembers where the ZIP of a version came from, unless that is known already.
     pub fn set_nexus_file(&mut self, id: &str, file: NexusFile) -> Result<()> {
         nexus::link(&self.0, id, file.mod_id, Some(file.file_id))

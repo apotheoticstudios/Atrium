@@ -22,7 +22,7 @@ impl Write for PlanHasher {
         Ok(())
     }
 }
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const BACKUPS: &str = "Checking backups";
 
@@ -80,10 +80,15 @@ pub(super) struct Prepared {
     pub plan: DeploymentPlan,
     pub location: Location,
     pub files: BTreeMap<String, Owned>,
+    repairable: HashSet<String>,
+    /// Contents of blocked files, which the library may have lost.
+    pub suspects: Vec<String>,
 }
 
 impl Prepared {
     pub fn steps(&self) -> Result<Vec<journal::Step>> {
+        let same = self.plan.changes.iter().filter(|c| c.before == c.after);
+        let mut linked: HashSet<_> = same.filter_map(|c| c.after.as_ref()).collect();
         self.plan
             .changes
             .iter()
@@ -97,6 +102,11 @@ impl Prepared {
                     restore: c.operation == "restore",
                     // Files that no mod supplies any more were managed and never hold an original.
                     from_mod: next.is_none_or(|file| file.original != c.before),
+                    link: c.operation != "restore"
+                        && !is_settings(&c.path)
+                        && c.after
+                            .as_ref()
+                            .is_some_and(|new| self.repairable.contains(new) && linked.insert(new)),
                 })
             })
             .collect()
@@ -176,6 +186,31 @@ fn align(path: &str, key: &str, dirs: &mut HashMap<String, String>) -> String {
     parts.join("/")
 }
 
+/// Contents that a deployment may link. A program that writes to a linked file changes the library
+/// too, which then needs the archive to repair it. The rest is copied: what a tool made, and mods
+/// from another manager.
+fn repairable(db: &Connection, library: &Path) -> Result<HashSet<String>> {
+    let mut versions = db.prepare("SELECT variant_id,digest FROM archives")?;
+    let mut files = db.prepare("SELECT digest FROM variant_files WHERE variant_id=?1")?;
+    let mut found = HashSet::new();
+    let mut rows = versions.query([])?;
+    while let Some(r) = rows.next()? {
+        if crate::library::stored(library, &r.get::<_, String>(1)?)?.is_some() {
+            for digest in files.query_map([r.get::<_, String>(0)?], |r| r.get(0))? {
+                found.insert(digest?);
+            }
+        }
+    }
+    Ok(found)
+}
+/// Skyrim, SKSE plugins and ENB write to their settings all the time, and copies of these are small.
+fn is_settings(path: &str) -> bool {
+    let end = path.rsplit('.').next().unwrap_or_default();
+    ["ini", "json", "toml", "txt", "xml", "yaml"]
+        .iter()
+        .any(|settings| end.eq_ignore_ascii_case(settings))
+}
+
 pub(super) fn prepare(
     db: &Connection,
     library: &Path,
@@ -216,7 +251,10 @@ pub(super) fn prepare(
     let mut files = BTreeMap::new();
     let mut dirs = HashMap::new();
     let mut verified = HashMap::new();
+    let (mut repairable, mut suspects) = (HashSet::new(), Vec::new());
     if let Some(target) = target {
+        location.check_drive(library)?;
+        repairable = self::repairable(db, library)?;
         let policy = priority::read(db, &target.id)?;
         let order = priority::resolve(db, &read_rows(db, &target.id)?, &policy.rules)?;
         if !order.cycle.is_empty() {
@@ -246,7 +284,13 @@ pub(super) fn prepare(
         for (file, done) in analysis.files.into_iter().zip(0..) {
             unpack::report(progress, BACKUPS, done, total)?;
             let old = previous.remove(&file.key);
+            let winner = file
+                .providers
+                .iter()
+                .find(|p| p.variant_id == file.winner_id)
+                .ok_or(INVALID)?;
             if file.operation.as_deref() == Some("blocked") {
+                suspects.push(winner.digest.clone());
                 continue;
             }
             let path = align(&file.path, &file.key, &mut dirs);
@@ -268,11 +312,6 @@ pub(super) fn prepare(
                 });
                 continue;
             }
-            let winner = file
-                .providers
-                .iter()
-                .find(|p| p.variant_id == file.winner_id)
-                .ok_or(INVALID)?;
             if released.contains(&file.key) {
                 plan.blockers.push(Issue {
                     code:"RELEASED".into(),
@@ -284,7 +323,8 @@ pub(super) fn prepare(
             }
             if file.before_digest.as_ref() != Some(&winner.digest) {
                 let there = fs::metadata(location.path.join(&path)).map_or(0, |meta| meta.len());
-                need.add(winner.bytes, there, old.is_none());
+                let linked = repairable.contains(&winner.digest) && !is_settings(&path);
+                need.add(if linked { 0 } else { winner.bytes }, there, old.is_none());
             }
             let original = match old {
                 Some(old) => {
@@ -374,6 +414,8 @@ pub(super) fn prepare(
         plan,
         location,
         files,
+        repairable,
+        suspects,
     })
 }
 

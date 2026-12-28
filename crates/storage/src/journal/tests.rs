@@ -8,9 +8,11 @@ use std::{
     cell::Cell,
     collections::BTreeMap,
     env,
+    io::Write,
     panic::{catch_unwind, resume_unwind, AssertUnwindSafe},
     process::Command,
     rc::Rc,
+    time::UNIX_EPOCH,
 };
 use tempfile::TempDir;
 
@@ -36,9 +38,15 @@ struct World {
 /// that go away again are a mod's.
 fn plan() -> Vec<Step> {
     vec![
-        step(STONE, Some("BASE"), Some("SNOW")),
+        Step {
+            link: true,
+            ..step(STONE, Some("BASE"), Some("SNOW"))
+        },
         mod_step(OAK, "TREE", None),
-        step("sound/fx/wind.wav", None, Some("WIND")),
+        Step {
+            link: true,
+            ..step("sound/fx/wind.wav", None, Some("WIND"))
+        },
         step("sound/again.wav", None, Some("WIND")),
         Step {
             restore: true,
@@ -61,6 +69,7 @@ fn step(path: &str, before: Option<&str>, after: Option<&str>) -> Step {
         after: after.map(sha),
         restore: false,
         from_mod: false,
+        link: false,
     }
 }
 
@@ -96,6 +105,11 @@ impl World {
             world.store("blobs", text);
         }
         world.store("backups", "MENU");
+        for (path, text) in [(OAK, "TREE"), (MENU, "MOD MENU")] {
+            let path = world.data().join(path);
+            fs::remove_file(&path).unwrap();
+            fs::hard_link(world.blob(text), path).unwrap();
+        }
         world
     }
 
@@ -105,8 +119,14 @@ impl World {
     fn data(&self) -> PathBuf {
         self.dir.path().join("Data")
     }
+    fn blob(&self, text: &str) -> PathBuf {
+        self.library().join("blobs").join(sha(text))
+    }
+    /// The clock of Windows is too slow to tell this from an edit right after it.
     fn store(&self, folder: &str, text: &str) {
-        fs::write(self.library().join(folder).join(sha(text)), text).unwrap();
+        let mut file = File::create(self.library().join(folder).join(sha(text))).unwrap();
+        file.write_all(text.as_bytes()).unwrap();
+        file.set_modified(UNIX_EPOCH).unwrap();
     }
     fn put(&self, path: &str, text: &str) {
         let path = self.data().join(path);
@@ -121,8 +141,8 @@ impl World {
     }
     /// Contents that the library can give back.
     fn kept(&self, text: &str) -> Option<String> {
-        let blob = self.library().join("blobs").join(sha(text));
-        self.backup(text).or_else(|| fs::read_to_string(blob).ok())
+        self.backup(text)
+            .or_else(|| fs::read_to_string(self.blob(text)).ok())
     }
 
     fn execute(&self, steps: &[Step]) -> Result<Vec<String>> {
@@ -366,6 +386,14 @@ fn settle(world: &World, path: &str) -> bool {
     for _ in 0..4 {
         let done = match world.rollback() {
             Ok(()) => true,
+            // The edit went to the library too, which `Store::heal` repairs.
+            Err(failure) if failure.code == "DAMAGED_BACKUP" => {
+                for text in ["TREE", "MOD MENU"] {
+                    fs::remove_file(world.blob(text)).unwrap();
+                    world.store("blobs", text);
+                }
+                false
+            }
             Err(failure) => {
                 assert_eq!(failure.code, "NEEDS_REVIEW");
                 false
@@ -653,9 +681,11 @@ fn damaged_backups_are_replaced_or_reported() {
 #[test]
 fn a_mod_file_gets_a_backup_if_the_library_cannot_give_it_back() {
     let world = World::new();
-    let blobs = world.library().join("blobs");
-    fs::write(blobs.join(sha("TREE")), "BAD!").unwrap();
-    fs::remove_file(blobs.join(sha("MOD MENU"))).unwrap();
+    // Deleting it first keeps the damage away from the linked file in Data.
+    for text in ["TREE", "MOD MENU"] {
+        fs::remove_file(world.blob(text)).unwrap();
+    }
+    fs::write(world.blob("TREE"), "BAD!").unwrap();
     world.execute(&plan()).unwrap();
     for text in ["TREE", "MOD MENU"] {
         assert_eq!(world.backup(text).as_deref(), Some(text));
@@ -907,6 +937,33 @@ fn cleanup_removes_only_empty_folders() {
     assert_eq!(world.tree(), expected);
     assert!(world.dir.path().join("outside").exists());
     cleanup(&world.data().join("none"), &["a".to_owned()]);
+}
+
+#[test]
+fn only_one_file_is_linked_to_each_of_the_library() {
+    let world = World::new();
+    let is_link = |path, text| preview::is_linked(&world.data().join(path), &world.blob(text));
+    assert!(is_link(OAK, "TREE") && !is_link(STONE, "SNOW"));
+    world.execute(&plan()).unwrap();
+    assert!(is_link(STONE, "SNOW") && is_link("sound/fx/wind.wav", "WIND"));
+    assert!(!is_link("sound/again.wav", "WIND") && !is_link("none", "WIND"));
+    // The library keeps its file when the one in Data goes.
+    assert_eq!(world.kept("TREE").as_deref(), Some("TREE"));
+
+    // As on a drive without links.
+    let new = world.data().join("copy.dds");
+    let mut left = 1;
+    PROBE.set(Some(Box::new(move |_| match left {
+        0 => Ok(()),
+        _ => {
+            left -= 1;
+            Err(ErrorKind::Unsupported.into())
+        }
+    })));
+    let copied = link(&world.blob("SNOW"), &new, &sha("SNOW"));
+    PROBE.set(None);
+    assert!(copied.unwrap() && !is_link("copy.dds", "SNOW"));
+    assert_eq!(world.read("copy.dds").as_deref(), Some("SNOW"));
 }
 
 #[test]

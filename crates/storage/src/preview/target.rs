@@ -433,6 +433,15 @@ pub(crate) fn forget(events: &Events, files: impl Iterator<Item = PathBuf>) {
     });
 }
 
+/// Whether both are names of one file.
+pub(crate) fn is_linked(a: &Path, b: &Path) -> bool {
+    let number = |path: &Path| {
+        let (drive, number, ..) = stamp_now(&File::open(path).ok()?)?;
+        Some((drive, number))
+    };
+    number(a).is_some_and(|a| Some(a) == number(b))
+}
+
 /// None for a file that has to be read every time.
 fn stamp(file: &File) -> Option<Stamp> {
     let stamp = stamp_now(file)?;

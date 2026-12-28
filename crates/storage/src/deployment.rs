@@ -285,13 +285,22 @@ impl Store {
         mut progress: impl FnMut(Progress) -> bool,
     ) -> Result<DeploymentPlan> {
         let _guard = library::lock(&self.1)?;
-        let tx = self.0.transaction_with_behavior(Immediate)?;
-        let id = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
         preview::recall(&self.2);
-        let work = prepare(&tx, &self.1, id, target.as_ref(), &mut progress);
-        // Even if this was stopped, it need not read the same files again.
-        preview::remember(&self.2);
-        let work = work?;
+        let mut healed = false;
+        let (tx, work) = loop {
+            let tx = self.0.transaction_with_behavior(Immediate)?;
+            let id = tx.query_row("SELECT lower(hex(randomblob(16)))", [], |r| r.get(0))?;
+            let work = prepare(&tx, &self.1, id, target.as_ref(), &mut progress);
+            // Even if this was stopped, it need not read the same files again.
+            preview::remember(&self.2);
+            let work = work?;
+            if healed || work.suspects.is_empty() {
+                break (tx, work);
+            }
+            drop(tx);
+            self.heal(&work.suspects, &mut progress)?;
+            healed = true;
+        };
         tx.execute("INSERT OR REPLACE INTO deployment_plan(singleton,id,profile_id,revision,fingerprint) VALUES(1,?1,?2,?3,?4)",
             params![work.plan.id,target.as_ref().map(|p|&p.id),target.as_ref().map(|p|p.revision),work.fingerprint()?])?;
         tx.commit()?;
@@ -500,7 +509,13 @@ impl Store {
         }
         let location = Location::load(&self.0)?;
         location.check_idle()?;
-        journal::rollback(&self.0, &self.1, &location.path, id, progress)?;
+        let mut undo = || journal::rollback(&self.0, &self.1, &location.path, id, progress);
+        let mut undone = undo();
+        if undone.as_ref().is_err_and(|f| f.code == "DAMAGED_BACKUP") {
+            self.heal(&journal::needed(&self.0, id)?, &mut |_| true)?;
+            undone = undo();
+        }
+        undone?;
         location.verify()?;
         let tx = self.0.transaction_with_behavior(Immediate)?;
         clear_operation(&tx, id)?;
@@ -589,6 +604,7 @@ mod restart {
             after: Some(oak),
             restore: false,
             from_mod: true,
+            link: true,
         };
         journal::execute(&s.0, &s.1, &data, id, &[step], &mut |_| true).unwrap();
         drop(s);
@@ -634,6 +650,46 @@ mod restart {
         drop(repaired);
         Store::open(&db).unwrap();
         assert!(!blobs.join(&snow).exists());
+    }
+
+    /// Undoing a purge needs the file of the mod, which a tool changed through its link.
+    #[test]
+    fn recovery_repairs_the_library_from_the_archive() {
+        let tmp = tempfile::tempdir().unwrap();
+        let data = tmp.path().join("Data");
+        fs::create_dir(&data).unwrap();
+        let zip = tmp.path().join("Oak.zip");
+        let mut writer = zip::ZipWriter::new(fs::File::create(&zip).unwrap());
+        let options = zip::write::SimpleFileOptions::default();
+        writer.start_file("meshes/oak.nif", options).unwrap();
+        std::io::Write::write_all(&mut writer, b"TREE").unwrap();
+        writer.finish().unwrap();
+        let mut s = Store::open(&tmp.path().join("test.db")).unwrap();
+        let details = crate::Metadata {
+            name: "Oak".into(),
+            version: "1".into(),
+            category: String::new(),
+            author: String::new(),
+        };
+        s.import_zip(&zip, details, |_| true).unwrap();
+        s.choose_target(&data).unwrap();
+        fs::write(data.join("oak.nif"), b"TREE").unwrap();
+        let id = "a123456789abcdef0123456789abcdef";
+        let sql = "INSERT INTO deployment_operation VALUES(1,?1,NULL,'[\"oak.nif\"]')";
+        s.0.execute(sql, [id]).unwrap();
+        let step = journal::Step {
+            path: "oak.nif".into(),
+            before: Some(digest(b"TREE")),
+            after: None,
+            restore: false,
+            from_mod: true,
+            link: false,
+        };
+        journal::execute(&s.0, &s.1, &data, id, &[step], &mut |_| true).unwrap();
+        assert!(!data.join("oak.nif").exists());
+        fs::write(s.1.join("blobs").join(digest(b"TREE")), b"EDIT").unwrap();
+        s.recover_deployment(id, |_| false).unwrap();
+        assert_eq!(fs::read(data.join("oak.nif")).unwrap(), b"TREE");
     }
 
     #[test]
