@@ -12,11 +12,19 @@ export type Backup = {
   update: boolean
 }
 
+/** A part of a report, which becomes a file with this name. */
+export type Part = { name: string; text: string }
+
 /** What the command `request` answers. Each one is described in `crates/storage/src/requests.rs`. */
 export type Answers = {
   libraryFolder: string
   /** The same if the user closes the dialog of the system. */
   moveLibrary: null
+
+  /** What somebody who helps needs to know, without anything private. */
+  report: Part[]
+  /** Null, whether it was saved or the person closed the dialog of the system. */
+  saveReport: null
 
   /** The newest ones first. */
   events: Event[]

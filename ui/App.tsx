@@ -760,7 +760,7 @@ export function App(props: AppProps) {
           ) : (
             <Empty text="Open the desktop app to use collections." />
           ))}
-        {page === 'logs' && logs && <Logs api={logs} />}
+        {page === 'logs' && logs && <Logs api={logs} desk={props.desk} save={save} />}
         {page === 'profiles' && (
           <Profiles
             {...mods}

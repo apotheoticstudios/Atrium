@@ -1,8 +1,26 @@
+import { readFileSync } from 'node:fs'
+import { join } from 'node:path'
 import { act } from 'react'
 import { beforeEach, expect, test, vi } from 'vitest'
 import { daysOf, joined } from '../features/Logs'
-import type { Level, LogEntry, LogQuery, LogsApi, Source } from '../logs'
-import { button, labelled, mount, press, query, text, type, visit, wait } from './app'
+import type { FileEntry, FileQuery, FileSource, Level } from '../logs'
+import type { LogEntry, LogQuery, LogsApi, Source } from '../logs'
+import {
+  add,
+  app,
+  bridge,
+  button,
+  desk,
+  dispatch,
+  labelled,
+  mount,
+  press,
+  query,
+  text,
+  type,
+  visit,
+  wait,
+} from './app'
 
 let log: LogEntry[] = []
 let asked: LogQuery[] = []
@@ -22,8 +40,31 @@ const page: LogsApi['page'] = async (query) => {
   return { entries: all.slice(0, 3), next: all.length > 3 ? all[2].id : null }
 }
 let tell = (_: number) => {}
+/** The lines of files, oldest first. The cursor counts them. */
+let written: FileEntry[] = []
+let looked: FileQuery[] = []
+const files: LogsApi['files'] = async (query, after) => {
+  looked.push(query)
+  const { sources, levels, search = '', limit } = query
+  const all = written
+    .slice(after?.all?.[0] ?? 0)
+    .filter(
+      (e) =>
+        sources.includes(e.source) &&
+        (!levels?.length || levels.includes(e.level as Level)) &&
+        e.message.toLowerCase().includes(search.toLowerCase()),
+    )
+  return { entries: all.slice(-limit), cursor: { all: [written.length, 0] } }
+}
+const put = (source: FileSource, message: string, more: Partial<FileEntry> = {}) =>
+  written.push({
+    ...{ time: Date.now(), exact: true, level: 'info', source, file: source + '.log' },
+    ...{ event: null, message },
+    ...more,
+  })
 const api: LogsApi = {
   page,
+  files,
   added: async (cb) => {
     tell = cb
     return () => (tell = () => {})
@@ -34,6 +75,8 @@ const lines = () =>
 beforeEach(() => {
   log = []
   asked = []
+  written = []
+  looked = []
 })
 
 test('days go from old to new, and a repeated line only counts up', () => {
@@ -143,4 +186,121 @@ test('new lines appear by themselves, and a failure stops the asking', async () 
   } finally {
     vi.useRealTimers()
   }
+})
+
+const at = (minutes: number) => Date.now() - minutes * 60_000
+const view = async (name: string) => {
+  await act(async () =>
+    [...document.querySelectorAll<HTMLElement>('.at-lograil .ln')]
+      .find((el) => el.firstElementChild!.textContent === name)!
+      .click(),
+  )
+  await wait()
+}
+
+test('the lines of all logs are mixed by time, and each log can be read alone', async () => {
+  write('Tools', 'Started Skyrim.', 'info', at(3))
+  write('Tools', 'Skyrim has ended.', 'error', at(1))
+  put('skse', 'plugin loaded', { time: at(2), file: 'EngineFixes.log' })
+  put('skse', '  with no time of its own', { time: at(2), file: 'EngineFixes.log', exact: false })
+  put('crash', 'Unhandled exception', { time: at(1.5), level: 'error' })
+  put('atrium', 'End: failed GAME', { time: at(1), level: 'error' })
+  await mount({ logs: api })
+  await visit('logs')
+  // What Atrium says in its technical log is there already, in better words.
+  const shown = [
+    'Started Skyrim.Winter',
+    'plugin loaded',
+    '  with no time of its own',
+    'Unhandled exception',
+    'Skyrim has ended.Winter',
+  ]
+  expect(lines()).toEqual(shown)
+  const rows = [...document.querySelectorAll('.at-line')].map((el) => [
+    el.children[0].textContent !== '',
+    el.children[1].textContent,
+  ])
+  expect(rows[1]).toEqual([true, 'EngineFixes'])
+  expect(rows[2]).toEqual([false, 'EngineFixes'])
+  expect(text('.at-lograil h3')).toBe('Game')
+
+  await view('Details')
+  expect(lines()).toEqual(['End: failed GAME'])
+  await view('Crash logs')
+  expect(lines()).toEqual(['Unhandled exception'])
+  await view('Papyrus')
+  expect(text('.at-nolines')).toContain('bEnableLogging')
+  await view('SKSE')
+  await type(labelled('Search the log'), 'LOADED')
+  await wait()
+  expect(lines()).toEqual(['plugin loaded'])
+  expect(text('.at-line mark')).toBe('loaded')
+  await press('Warnings')
+  expect(lines()).toEqual([])
+  expect(text('.at-nolines')).toContain('No lines match.')
+})
+
+test('files are followed while the page is open, and earlier lines come on demand', async () => {
+  for (let i = 0; i < 1200; i++) put('skse', 'line ' + i, { time: at(60) + i })
+  write('Tools', 'Started Skyrim.', 'info', at(61))
+  write('Tools', 'Skyrim has ended.', 'info', at(1))
+  await mount({ logs: api })
+  vi.useFakeTimers()
+  try {
+    const pass = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms))
+    await act(async () => query('nav a[href="#logs"]').click())
+    await pass(100)
+    // The start of Skyrim is older than the first line here, so it waits for those between.
+    expect(lines()).toHaveLength(1001)
+    expect(lines()[0]).toBe('line 200')
+    await act(async () => button('Show earlier')!.click())
+    await pass(100)
+    expect(lines()).toHaveLength(1202)
+    expect(lines()[0]).toBe('Started Skyrim.Winter')
+    expect(button('Show earlier')).toBeUndefined()
+    put('skse', 'one more')
+    await pass(2100)
+    expect(lines().at(-1)).toBe('one more')
+    expect(lines()).toHaveLength(1203)
+    // Nothing reads files once the page is closed.
+    await act(async () => query('nav a[href="#mods"]').click())
+    await pass(100)
+    looked = []
+    await pass(5000)
+    expect(looked).toEqual([])
+  } finally {
+    vi.useRealTimers()
+  }
+})
+
+test('a report shows every part, and only has what the person leaves in', async () => {
+  const rows = [await add('Oak', 1), await add('Snow', 2)]
+  await dispatch({ type: 'save', target: { id: 'default', revision: 1 }, rows })
+  let refused = true
+  const ask = (async (type: string, more: object) => {
+    if (type === 'saveReport' && refused) throw { code: 'IO', message: 'The disk is full.' }
+    return bridge({ request: { type, ...more } })
+  }) as typeof desk.ask
+  await mount({ logs: api, desk: { ...desk, ask } })
+  await visit('logs')
+  await press('Save report')
+  await wait(200)
+  const heads = () => [...document.querySelectorAll('.texts h3')].map((el) => el.textContent)
+  expect(heads().slice(0, 2)).toEqual(['Summary', 'Mods'])
+  expect(text('.texts')).toContain('on  Oak 1.0')
+  await press('Mods')
+  expect(heads()).not.toContain('Mods')
+  expect(text('.texts')).not.toContain('on  Oak 1.0')
+  await press('Save as')
+  await wait(100)
+  expect(text('dialog [role=alert]')).toBe('The disk is full.')
+  refused = false
+  await press('Save as')
+  await wait(100)
+  const zip = readFileSync(join(app.dir, 'picked'), 'latin1')
+  expect(zip).toContain('summary.txt')
+  expect(zip).not.toContain('mods.txt')
+  // Atrium cannot tell whether the dialog of the system was closed, so the window stays.
+  await press('Done')
+  expect(document.querySelector('dialog')).toBeNull()
 })

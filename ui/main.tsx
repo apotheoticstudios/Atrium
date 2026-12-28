@@ -98,6 +98,7 @@ const loot: LootApi | undefined = desktop
 const logs: LogsApi | undefined = desktop
   ? {
       page: (query) => desktop.core.invoke('logs', { query }),
+      files: (query, after) => desktop.core.invoke('read_logs', { query: { ...query, after } }),
       added: (cb) => desktop.event.listen<number>('log', (e) => cb(e.payload)),
     }
   : undefined
@@ -146,6 +147,7 @@ const ask = <T,>(request: Record<string, unknown>) =>
   desktop!.core.invoke<T>('request', { request })
 /** While these change the library, nothing else may look into it. */
 const alone = new Set<keyof Answers>([
+  'report',
   'moveLibrary',
   'restoreProfile',
   'installCollected',

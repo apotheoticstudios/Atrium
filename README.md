@@ -85,7 +85,7 @@ Leave enough free space for backups and the files that are copied. The library k
 
 Skyrim starts with the files that are already in its folder. Atrium does not put your mods there yet. Skyrim and SKSE only start on Windows, and only while no check fails. The checks compare every file, which can take minutes with a big mod list. Tools start without these checks. Windows programs only run on Windows and Mac apps only on a Mac.
 
-**Logs** shows what Atrium did and what went wrong.
+**Logs** shows what Atrium did and what went wrong, mixed with the logs of LOOT, SKSE, Papyrus and crashes. **Details** has every step of Atrium with its error codes. **Save report** puts together what somebody who helps you needs to know. It leaves out names, folders and keys, and you see all of it before it is saved. Atrium sends it nowhere.
 
 ## Formats and storage
 

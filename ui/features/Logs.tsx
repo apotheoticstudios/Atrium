@@ -1,7 +1,22 @@
-import { Fragment, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react'
 import { Icon } from '../icons'
+import type { Desk } from '../requests'
+import type { Target } from '../types'
 import {
   sources,
+  type Cursor,
+  type FileEntry,
+  type FileQuery,
+  type FileSource,
   type Level,
   type LogEntry,
   type LogPage,
@@ -11,6 +26,7 @@ import {
 import { failure } from './failure'
 import { More, Tool } from './Toolbar'
 import { hint } from './Hint'
+import { SaveReport } from './Report'
 import { count, when } from './words'
 
 const about: Record<Source, string> = {
@@ -20,6 +36,41 @@ const about: Record<Source, string> = {
   Deploy: 'Deploying and purging',
   Tools: 'Starting Skyrim and tools',
 }
+/** The logs that others write, and the technical one of Atrium. */
+const files = {
+  LOOT: { from: ['loot'], about: 'Sorting plugins', none: 'LOOT has not sorted yet.' },
+  Details: {
+    from: ['atrium', 'tools'],
+    about: 'Every step of Atrium, with the codes of its failures',
+    none: 'Nothing happened here yet.',
+  },
+  SKSE: {
+    from: ['skse'],
+    about: 'SKSE and its plugins',
+    none: 'SKSE writes its logs when Skyrim starts.',
+  },
+  Papyrus: {
+    from: ['papyrus'],
+    about: 'The scripts of Skyrim and of mods',
+    none: 'Skyrim only writes this log if bEnableLogging is 1 under [Papyrus] in Skyrim.ini.',
+  },
+  'Crash logs': {
+    from: ['crash'],
+    about: 'What Skyrim did when it crashed',
+    none: 'No crash logs. The mod Crash Logger writes them.',
+  },
+} satisfies Record<string, { from: FileSource[]; about: string; none: string }>
+type View = Source | keyof typeof files
+const others = Object.keys(files) as (keyof typeof files)[]
+const isFile = (view: View | undefined): view is keyof typeof files => !!view && view in files
+/** Everything but the technical log, because that repeats what the lines of Atrium say. */
+const mixed = others.flatMap((name) => (name === 'Details' ? [] : files[name].from))
+/** Lines of one answer, and how many **Show earlier** can get. */
+const FEW = 1000
+const MOST = 5000
+const LOOK = 2000
+const rails = others.map((name): FileQuery => ({ sources: files[name].from, limit: 200 }))
+
 const signs = {
   warning: { icon: 'warning', name: 'Warning', color: 'warning' },
   error: { icon: 'cross', name: 'Error', color: 'blocked' },
@@ -29,9 +80,11 @@ const clock = new Intl.DateTimeFormat('en-GB', { timeStyle: 'medium' })
 const date = new Intl.DateTimeFormat('en-GB', { dateStyle: 'long' })
 const dayOf = (time: number) => new Date(time).toDateString()
 
-export type Line = LogEntry & { times: number }
+/** A line of any log. Those of files have the name of theirs, and some have no time. */
+export type Entry = Omit<LogEntry, 'source'> & { source: string; file?: string; exact?: boolean }
+export type Line = Entry & { times: number }
 /** Days with their lines, oldest first. A line that repeats the one before it only counts up. */
-export function daysOf(entries: LogEntry[]) {
+export function daysOf(entries: Entry[]) {
   const days: { day: string; lines: Line[] }[] = []
   for (const entry of [...entries].reverse()) {
     const day = dayOf(entry.time)
@@ -42,6 +95,7 @@ export function daysOf(entries: LogEntry[]) {
       last &&
       last.message === entry.message &&
       last.source === entry.source &&
+      last.file === entry.file &&
       last.profile === entry.profile
     if (again) lines[lines.length - 1] = { ...entry, times: last.times + 1 }
     else lines.push({ ...entry, times: 1 })
@@ -55,8 +109,77 @@ export function joined(page: LogPage, old: LogPage): LogPage {
   return { entries: [...page.entries.slice(0, at), ...old.entries], next: old.next }
 }
 /** The profile, unless the message names it already. */
-const profileOf = ({ profile, message }: LogEntry) =>
+const profileOf = ({ profile, message }: Entry) =>
   profile && !message.includes(profile) ? profile : ''
+
+let serial = 0
+const nameOf = ({ source, file }: FileEntry) =>
+  source === 'skse' ? file.replace(/\.log$/i, '') : { ...NAMES, skse: '' }[source]
+const NAMES = {
+  ...{ atrium: 'Atrium', loot: 'LOOT', tools: 'Tools' },
+  ...{ papyrus: 'Papyrus', crash: 'Crash' },
+}
+const lineOf = (entry: FileEntry): Entry => ({
+  id: --serial,
+  time: entry.time,
+  level: entry.level === 'debug' ? 'info' : entry.level,
+  source: nameOf(entry),
+  message: entry.message,
+  profile: null,
+  file: entry.file,
+  exact: entry.exact,
+})
+/**
+ * Mixes the lines of Atrium with those of files, newest first. Where one of the two has earlier
+ * lines that are not here yet, nothing before that shows up, because it would look complete.
+ */
+export function mix(
+  page: Pick<LogPage, 'next'> & { entries: Entry[] },
+  own: Entry[],
+  more: boolean,
+) {
+  const from = Math.max(
+    page.next ? page.entries.at(-1)!.time : -Infinity,
+    more ? own[0].time : -Infinity,
+  )
+  return [...page.entries]
+    .reverse()
+    .concat(own)
+    .filter(({ time }) => time >= from)
+    .sort((a, b) => a.time - b.time)
+    .reverse()
+}
+/** Reads the newest lines of files, and what they get from then on. They tell of no change. */
+function useFollowed(api: LogsApi, queries: FileQuery[], off: boolean, fail: (e: unknown) => void) {
+  const [now, setNow] = useState<{ key: string; all: Entry[][] }>()
+  const key = JSON.stringify(queries)
+  useEffect(() => {
+    if (off) return
+    const queries = JSON.parse(key) as FileQuery[]
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let wanted = true
+    let all: Entry[][] | undefined
+    let cursors: Cursor[] = []
+    const look = async () => {
+      const answers = await Promise.all(queries.map((query, i) => api.files(query, cursors[i])))
+      if (!wanted) return
+      cursors = answers.map(({ cursor }) => cursor)
+      if (!all || answers.some(({ entries }) => entries.length)) {
+        all = answers.map(({ entries }, i) =>
+          [...(all?.[i] ?? []), ...entries.map(lineOf)].slice(-queries[i].limit),
+        )
+        setNow({ key, all })
+      }
+      timer = setTimeout(() => void look().catch(fail), LOOK)
+    }
+    void look().catch((err) => wanted && fail(err))
+    return () => {
+      wanted = false
+      clearTimeout(timer)
+    }
+  }, [api, key, off, fail])
+  return now
+}
 
 /** How far the view is from the last line. */
 const below = (el: HTMLElement) => el.scrollHeight - el.clientHeight - el.scrollTop
@@ -79,21 +202,36 @@ function Found({ in: message, text }: { in: string; text: string }) {
 }
 
 /** What Atrium did, like a terminal: the newest line is at the bottom. */
-export function Logs({ api }: { api: LogsApi }) {
-  const [source, setSource] = useState<Source>()
+export function Logs({
+  api,
+  desk,
+  save,
+}: {
+  api: LogsApi
+  desk?: Desk
+  /** Saves the profile, which the report is about. */
+  save: () => Promise<Target>
+}) {
+  const [view, setView] = useState<View>()
   const [level, setLevel] = useState<Exclude<Level, 'info'>>()
   const [search, setSearch] = useState('')
   const text = search.trim()
-  const key = [source, level, text].join('\n')
+  const key = [view, level, text].join('\n')
+  const source = isFile(view) ? undefined : view
+  const onlyFile = isFile(view)
+  const [reporting, setReporting] = useState(false)
+  /** How many lines of files, for the view with this key. */
+  const [most, setMost] = useState({ key: '', limit: FEW })
+  const limit = most.key === key ? most.limit : FEW
   const [page, setPage] = useState<LogPage & { key: string }>()
-  const [rail, setRail] = useState<Partial<Record<Source, LogEntry[]>>>({})
+  const [rail, setRail] = useState<Partial<Record<View, Entry[]>>>({})
   const [newest, setNewest] = useState<number>()
   const [error, setError] = useState('')
   const [end, setEnd] = useState(true)
   const [copied, setCopied] = useState(false)
   const box = useRef<HTMLDivElement>(null)
-  // How far the view is from the last line, and whether earlier lines were just added above it.
-  const place = useRef({ left: 0, above: false })
+  // How far the view is from the last line, and which one that is.
+  const place = useRef({ left: 0, last: 0 })
   const fail = useCallback((err: unknown) => setError(failure(err).message), [])
 
   // The desktop tells of every line. It stops after a failure, because every failure adds a line
@@ -139,8 +277,18 @@ export function Logs({ api }: { api: LogsApi }) {
     }
   }, [api, newest, fail])
 
+  const fromFiles = isFile(view) ? files[view].from : view ? [] : mixed
+  const inFiles = useFollowed(
+    api,
+    [{ sources: fromFiles, levels: level && [level], search: text, limit }],
+    !!error || !fromFiles.length,
+    fail,
+  )
+  const inRail = useFollowed(api, rails, !!error, fail)
+
   useEffect(() => {
     if (newest === undefined) return
+    if (onlyFile) return setPage({ entries: [], next: null, key })
     let wanted = true
     void api
       .page({ source, level, text })
@@ -152,33 +300,60 @@ export function Logs({ api }: { api: LogsApi }) {
     return () => {
       wanted = false
     }
-  }, [api, newest, key, source, level, text, fail])
+  }, [api, newest, key, source, onlyFile, level, text, fail])
 
+  /** Of this view. While more of it is on its way, what is here stays. */
+  const own = useMemo(() => {
+    const [query] = inFiles ? (JSON.parse(inFiles.key) as FileQuery[]) : []
+    const same =
+      fromFiles.length &&
+      query?.sources.join() === fromFiles.join() &&
+      query.levels?.[0] === level &&
+      query.search === text
+    return same
+      ? { lines: inFiles!.all[0], more: inFiles!.all[0].length >= query.limit }
+      : undefined
+  }, [inFiles, fromFiles.join(), level, text])
+  const waiting = page?.key !== key || (fromFiles.length > 0 && !own)
+  const canMore = !!own?.more && limit < MOST
   async function earlier() {
-    const { entries, next } = await api.page({ source, level, text, before: page!.next! })
-    setPage((old) => {
+    if (canMore) setMost({ key, limit: MOST })
+    if (!page?.next) return
+    const { entries, next } = await api.page({ source, level, text, before: page.next })
+    setPage((old) =>
       // Another view, or a second click.
-      if (old?.key !== key || old.next !== page!.next) return old
-      place.current = { left: below(box.current!), above: true }
-      return { key, entries: [...old.entries, ...entries], next }
-    })
+      old?.key !== key || old.next !== page.next
+        ? old
+        : { key, entries: [...old.entries, ...entries], next },
+    )
   }
 
+  // The lines of the last view stay until the new ones are there.
+  const kept = useRef<Entry[]>([])
+  const lines = useMemo(
+    () => (waiting ? kept.current : mix(page!, own?.lines ?? [], canMore)),
+    [waiting, page, own, canMore],
+  )
+  kept.current = lines
+  const days = useMemo(() => daysOf(lines), [lines])
+
   // Stays on the newest line, unless the reader has scrolled up.
-  const shown = page?.key
+  const shown = waiting ? undefined : key
   useLayoutEffect(() => {
+    if (!shown) return
     place.current.left = 0
     setEnd(true)
   }, [shown])
   useLayoutEffect(() => {
     const el = box.current
     if (!el) return
-    const { left, above } = place.current
-    if (left < 8 || above) el.scrollTop = el.scrollHeight - el.clientHeight - left
-    place.current = { left: below(el), above: false }
-  }, [page])
+    const { left, last } = place.current
+    const id = lines[0]?.id ?? 0
+    // With the same last line, others were added above.
+    if (left < 8 || id === last) el.scrollTop = el.scrollHeight - el.clientHeight - left
+    place.current = { left: below(el), last: id }
+  }, [days, shown])
 
-  const days = useMemo(() => daysOf(page?.entries ?? []), [page])
   const today = dayOf(Date.now())
   const copy = () => {
     const lines = days.flatMap(({ lines }) =>
@@ -197,32 +372,36 @@ export function Logs({ api }: { api: LogsApi }) {
     <div className="at-logs">
       <nav className="at-librail at-lograil" aria-label="Log sources">
         <div className="scroll">
-          <button className="ln" aria-current={!source} onClick={() => setSource(undefined)}>
+          <button className="ln" aria-current={!view} onClick={() => setView(undefined)}>
             <span>All</span>
           </button>
-          {sources.map((name) => {
-            const all = rail[name] ?? []
+          {[...sources, ...others].map((name) => {
+            const at = isFile(name) ? others.indexOf(name) : -1
+            const all = (at < 0 ? rail[name] : inRail?.all[at]) ?? []
             const now = all.filter((entry) => dayOf(entry.time) === today)
             const worst = (['error', 'warning'] as const).find((l) =>
               now.some((e) => e.level === l),
             )
+            const last = Math.max(...all.map((entry) => entry.time))
             return (
-              <button
-                key={name}
-                className={'ln' + (now.length ? '' : ' quiet')}
-                {...hint(about[name])}
-                aria-current={source === name}
-                onClick={() => setSource(name)}
-              >
-                <span>{name}</span>
-                {worst && (
-                  <b className={signs[worst].color} data-hint={signs[worst].name + ' today'}>
-                    <Icon name={signs[worst].icon} />
-                    <span className="sr">{signs[worst].name} today</span>
-                  </b>
-                )}
-                {all.length > 0 && <i>{when(all[0].time)}</i>}
-              </button>
+              <Fragment key={name}>
+                {name === 'SKSE' && <h3 className="t-small">Game</h3>}
+                <button
+                  className={'ln' + (now.length ? '' : ' quiet')}
+                  {...hint(isFile(name) ? files[name].about : about[name])}
+                  aria-current={view === name}
+                  onClick={() => setView(name)}
+                >
+                  <span>{name}</span>
+                  {worst && (
+                    <b className={signs[worst].color} data-hint={signs[worst].name + ' today'}>
+                      <Icon name={signs[worst].icon} />
+                      <span className="sr">{signs[worst].name} today</span>
+                    </b>
+                  )}
+                  {all.length > 0 && <i>{when(last)}</i>}
+                </button>
+              </Fragment>
             )
           })}
         </div>
@@ -251,8 +430,13 @@ export function Logs({ api }: { api: LogsApi }) {
             <Tool title="Copy the lines shown" disabled={!days.length} onClick={copy}>
               {copied ? 'Copied' : 'Copy'}
             </Tool>
-            <Tool className="late" off="Atrium cannot save the log to a file yet">
-              Save as
+            <Tool
+              className="late"
+              title="For somebody who helps you"
+              off={desk ? undefined : 'Open the desktop app to save a report'}
+              onClick={() => setReporting(true)}
+            >
+              Save report
             </Tool>
             <Tool className="late" off="Atrium cannot open the folder of the log yet">
               Open folder
@@ -291,7 +475,7 @@ export function Logs({ api }: { api: LogsApi }) {
               setEnd(place.current.left < 8)
             }}
           >
-            {page?.next && (
+            {!waiting && (page!.next || canMore) && (
               <button className="at-tool t-small" onClick={() => void earlier().catch(fail)}>
                 Show earlier
               </button>
@@ -299,41 +483,21 @@ export function Logs({ api }: { api: LogsApi }) {
             {days.map(({ day, lines }) => (
               <section key={day}>
                 <h3 className="t-path">{day === today ? 'Today' : date.format(lines[0].time)}</h3>
-                {lines.map((line) => {
-                  const sign = line.level === 'info' ? undefined : signs[line.level]
-                  return (
-                    <div key={line.id} className={'at-line t-path ' + line.level}>
-                      <time dateTime={new Date(line.time).toISOString()}>
-                        {clock.format(line.time)}
-                      </time>
-                      <span>{line.source}</span>
-                      <span>
-                        {sign && (
-                          <b data-hint={sign.name}>
-                            <Icon name={sign.icon} />
-                            <span className="sr">{sign.name}</span>
-                          </b>
-                        )}
-                      </span>
-                      <span>
-                        <Found in={line.message} text={text} />
-                        {profileOf(line) && (
-                          <i>
-                            <Found in={profileOf(line)} text={text} />
-                          </i>
-                        )}
-                        {line.times > 1 && <i>{count(line.times, 'time')}</i>}
-                      </span>
-                    </div>
-                  )
-                })}
+                {lines.map((line) => (
+                  <Row key={line.id} line={line} times={line.times} text={text} />
+                ))}
               </section>
             ))}
           </div>
-          {(error || (page && !days.length)) && (
+          {(error || (!waiting && !days.length)) && (
             <div className="at-nolines t-body">
               <span role={error ? 'alert' : undefined}>
-                {error || (level || text ? 'No lines match.' : 'Nothing happened here yet.')}
+                {error ||
+                  (level || text
+                    ? 'No lines match.'
+                    : isFile(view)
+                      ? files[view].none
+                      : 'Nothing happened here yet.')}
               </span>
               {error ? (
                 <button className="at-btn t-strong" onClick={() => setError('')}>
@@ -367,6 +531,40 @@ export function Logs({ api }: { api: LogsApi }) {
           )}
         </section>
       </div>
+      {reporting && <SaveReport desk={desk!} save={save} close={() => setReporting(false)} />}
     </div>
   )
 }
+
+/** Files can have thousands of them, so only new ones are drawn. */
+const Row = memo(
+  function Row({ line, times, text }: { line: Line; times: number; text: string }) {
+    const sign = line.level === 'info' ? undefined : signs[line.level]
+    return (
+      <div className={'at-line t-path ' + line.level}>
+        <time dateTime={new Date(line.time).toISOString()}>
+          {line.exact !== false && clock.format(line.time)}
+        </time>
+        <span data-hint={line.source}>{line.source}</span>
+        <span>
+          {sign && (
+            <b data-hint={sign.name}>
+              <Icon name={sign.icon} />
+              <span className="sr">{sign.name}</span>
+            </b>
+          )}
+        </span>
+        <span>
+          <Found in={line.message} text={text} />
+          {profileOf(line) && (
+            <i>
+              <Found in={profileOf(line)} text={text} />
+            </i>
+          )}
+          {times > 1 && <i>{count(times, 'time')}</i>}
+        </span>
+      </div>
+    )
+  },
+  (old, now) => old.line.id === now.line.id && old.times === now.times && old.text === now.text,
+)

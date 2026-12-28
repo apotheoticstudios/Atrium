@@ -169,6 +169,12 @@ The desktop rejects a library call while another one runs. `ui/queue.ts` sends c
 
 The request `collection` of the test bridge makes a collection from a `collection.json`. Its bundled mods need no download.
 
+### Logs
+
+The page mixes the lines of `logs` with those of `read_logs` by time. `logs` tells of every new line. Files do not, so `useFollowed` asks for what is new in them every two seconds while the page is open. If one of the two has earlier lines that are not loaded, nothing before that shows up. **All** leaves the technical log out, because it repeats what the sentences of `logs` say. It is under **Details**.
+
+`ui/features/Report.tsx` shows all parts of a report and sends back those that the person keeps. `saveReport` answers `null` whether the file was saved or the dialog closed, so the window stays open.
+
 Separators and conflicts inside BSA archives have no page yet. The [backend](#backend) supports them.
 
 ## Nexus Mods
@@ -293,7 +299,7 @@ The installer file can have 8 MiB and 64 levels, in UTF-8, UTF-16 or Windows-125
 
 ## Log
 
-`crates/storage/src/log.rs` keeps what Atrium did, and `src-tauri/src/logs.rs` writes it down as the commands finish: the start, imports, changes to profiles, deployments, purges, recoveries, started programs and every failure that a command returns. The Logs page asks the desktop command `logs`, every two seconds while it is open.
+`crates/storage/src/log.rs` keeps what Atrium did, and `src-tauri/src/logs.rs` writes it down as the commands finish: the start, imports, changes to profiles, deployments, purges, recoveries, started programs and every failure that a command returns. The Logs page asks the desktop command `logs` whenever the event `log` tells of a new line.
 
 `logs` takes `level`, `source`, `text` and `before`, all optional. It returns up to 200 entries, newest first, and `next`. Send that as `before` with the same filters to get the page after it. It is null on the last one. `text` looks in the message and in the name of the profile, regardless of case.
 
@@ -328,19 +334,18 @@ Everything below is built and tested on a Mac. **Most of it has no page yet.** T
 
 `request` takes one tagged request and answers with its result. Each one is described where it is defined, in `crates/storage/src/requests.rs`. Slow ones send `request-progress` and stop with `cancel_request`.
 
-| Purpose            | Requests                                                                                                   |
-| ------------------ | ---------------------------------------------------------------------------------------------------------- |
-| What happened      | `event`, `eventFiles`, `fileHistory`, `detailedLog`                                                        |
-| Runs               | `openRuns`, `runReport`, `runText`, `textChange`, `setVerdict`, `capture`                                  |
-| Finding a problem  | `verify`, `checkGameFiles`, `beginSearch`, `searches`, `answerSearch`, `endSearch`, `report`, `saveReport` |
-| Keeping order      | `modDetails`, `contents`, `editMods`, `sections`, `setSections`, `listText`, `saveList`, `ignoreUpdate`    |
-| Settings and saves | `iniSettings`, `setIni`, `ownSaves`, `setOwnSaves`, `neededBySave`, `removeSaves`, `copySaves`             |
-| The library        | `backups`, `makeBackup`, `restoreBackup`, `lookAtManager`, `bringOver`                                     |
+| Purpose            | Requests                                                                                                |
+| ------------------ | ------------------------------------------------------------------------------------------------------- |
+| What happened      | `event`, `eventFiles`, `fileHistory`, `detailedLog`                                                     |
+| Runs               | `openRuns`, `runReport`, `runText`, `textChange`, `setVerdict`, `capture`                               |
+| Finding a problem  | `verify`, `checkGameFiles`, `beginSearch`, `searches`, `answerSearch`, `endSearch`                      |
+| Keeping order      | `modDetails`, `contents`, `editMods`, `sections`, `setSections`, `listText`, `saveList`, `ignoreUpdate` |
+| Settings and saves | `iniSettings`, `setIni`, `ownSaves`, `setOwnSaves`, `neededBySave`, `removeSaves`, `copySaves`          |
+| The library        | `backups`, `makeBackup`, `restoreBackup`, `lookAtManager`, `bringOver`                                  |
 
 | Command                        | What it does                                                                                                  |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------- |
 | `saves`, `inspect_archives`    | The saves of a profile with missing plugins, and conflicts inside BSA archives                                |
-| `read_logs`                    | The newest lines of all logs: Atrium, LOOT, Skyrim, SKSE and tools                                            |
 | `inspect_package`, `reinstall` | Everything about an archive, and installing a stored one again with other choices                             |
 | `nexus_downloads`              | The download queue, `nxm:` links, updates, what mods need, finding the page of a file, endorsing and tracking |
 | `release_run`                  | Stops waiting for a program that Atrium still follows                                                         |
