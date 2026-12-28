@@ -142,7 +142,10 @@ mod tests {
     #[test]
     fn a_list_fits_a_spreadsheet_a_forum_and_a_program() {
         let mut world = World::new();
-        let oak = world.add("=Oak \"1\"", &[("a.dds", b"1")]);
+        let oak = world.add("Oak", &[("a.dds", b"1")]);
+        // Windows allows no such name for the archive.
+        let rename = "UPDATE variants SET name='=Oak \"1\"' WHERE id=?1";
+        world.store.0.execute(rename, [&oak]).unwrap();
         world.add("Ash_[SE]", &[("b.dds", b"1")]);
         world.rows[1].enabled = false;
         world.save();
