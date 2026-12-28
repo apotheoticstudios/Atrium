@@ -126,7 +126,7 @@ Only disposable folders are supported. Use a local filesystem that supports excl
 - Changes save themselves after 250 ms, and before anything that needs the saved profile. They keep the ID of their profile, so a change that is still on its way never lands in the one that opens next.
 - `ui/features/pairs.ts` turns the files that differ into pairs of mods. A pair has a winner once a rule between the two says so. The winning file until then is still that of the lower mod.
 - `ui/features/deploy.ts` plans and applies in one press. What gets in the way becomes a notice with at most two buttons.
-- `ui/kept.ts` keeps what belongs to this PC in `localStorage`: the theme, column widths, pinned tools, last runs, pictures of profiles and the rows of the last deploy, which the **Changes** column compares with.
+- `ui/kept.ts` keeps what belongs to this PC in `localStorage`: the theme, column widths, whether Purge is pinned, last runs, pictures of profiles and the rows of the last deploy, which the **Changes** column compares with.
 - A control whose command does not exist yet is disabled and says why. No page shows sample data.
 
 ### Reference notes

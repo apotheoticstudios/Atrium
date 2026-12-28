@@ -24,6 +24,11 @@ export type Tool = {
   status: 'ready' | 'missing' | 'unsupported'
   /** Which known tool it is. */
   kind?: string
+  /** One text, as in a shortcut of Windows. */
+  arguments: string
+  /** What a known tool needs there. */
+  suggested: string
+  pinned: boolean
 }
 export type LaunchState = {
   game: Installation | null
@@ -40,6 +45,10 @@ export type LaunchAction =
   | { type: 'status' | 'choose' | 'detect' | 'demo' | 'bindDemo' | 'forget' | 'check' | 'addTool' }
   | { type: 'show' | 'import' | 'export'; group: Group }
   | { type: 'runTool' | 'removeTool'; id: string }
+  | { type: 'renameTool'; id: string; name: string }
+  | { type: 'setArguments'; id: string; arguments: string }
+  | { type: 'pinTool'; id: string; pinned: boolean }
+  | { type: 'orderTools'; ids: string[] }
   | { type: 'runGame'; skse: boolean }
 export type LauncherApi = (
   target: Target | null,

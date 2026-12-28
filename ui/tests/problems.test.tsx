@@ -220,7 +220,10 @@ test('Reinstall opens the stored files and says when they leave no choice', asyn
 })
 
 test('Run starts the tool, and the page checks again once it has ended', async () => {
-  const tool = { id: 'p', name: 'Pandora', path: 'C:\\P.exe', kind: 'pandora' }
+  const tool = {
+    ...{ id: 'p', name: 'Pandora', path: 'C:\\P.exe', kind: 'pandora' },
+    ...{ arguments: '', suggested: '', pinned: false },
+  }
   const state = (status: 'ready' | 'missing' | 'unsupported'): LaunchState => ({
     ...{ platform: 'Windows', checks: [], blockers: 0, report: null, data: null, game: null },
     tools: [{ ...tool, status }],

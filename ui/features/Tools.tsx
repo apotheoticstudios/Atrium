@@ -6,12 +6,16 @@ import { useDrag, land } from './drag'
 import { useList, type Column } from './List'
 import { move } from './order'
 import { Tool } from './Toolbar'
+import { ToolEdit } from './ToolEdit'
 import { hint } from './Hint'
 import { fileName, when } from './words'
 
 export const PURGE = 'purge'
 const MOST = 4
-const purge: Program = { id: PURGE, name: 'Purge mods', path: '', status: 'ready' }
+const purge = {
+  ...{ id: PURGE, name: 'Purge mods', path: '', status: 'ready' as const },
+  ...{ arguments: '', suggested: '' },
+}
 
 /** Common tools, by the name of their program. */
 const known: { file: RegExp; icon?: IconName; use: string }[] = [
@@ -37,19 +41,14 @@ export function Mark({ tool }: { tool: Program }) {
   return icon ? <Icon name={icon} /> : <>{[...tool.name.trim()][0]?.toUpperCase()}</>
 }
 
-const first = (tools: Program[], pinned: string[]) => [
+const first = (tools: Program[]) => [
   ...tools.filter((tool) => tool.id === PURGE),
-  ...tools.filter((tool) => tool.id !== PURGE && pinned.includes(tool.id)),
-  ...tools.filter((tool) => tool.id !== PURGE && !pinned.includes(tool.id)),
+  ...tools.filter((tool) => tool.id !== PURGE && tool.pinned),
+  ...tools.filter((tool) => tool.id !== PURGE && !tool.pinned),
 ]
-/** Purge comes first, then the pinned ones. New ones come last. */
-export function sortTools(tools: Program[], order: string[], pinned: string[]) {
-  const place = (tool: Program) => {
-    const at = order.indexOf(tool.id)
-    return at < 0 ? order.length : at
-  }
-  return first([purge, ...[...tools].sort((a, b) => place(a) - place(b))], pinned)
-}
+/** Purge comes first, then the pinned ones. */
+export const sortTools = (tools: Program[], pinned: boolean) =>
+  first([{ ...purge, pinned }, ...tools])
 
 type Item = { tool: Program; status: string; last: number | undefined }
 const states = {
@@ -72,8 +71,7 @@ const text = ({ tool }: Item) => tool.name + ' ' + uses(tool)
 export function Tools({
   tools,
   at,
-  pinned,
-  pin,
+  pinPurge,
   sort,
   running,
   runs,
@@ -84,9 +82,8 @@ export function Tools({
   tools: Program[]
   /** The tool that the sidebar wants to show here. */
   at: string | undefined
-  pinned: string[]
-  pin: (ids: string[]) => void
-  sort: (ids: string[]) => void
+  pinPurge: (on: boolean) => void
+  sort: (ids: string[]) => Promise<unknown>
   running: string[]
   /** When each tool ran last in this profile. */
   runs: Record<string, number>
@@ -96,6 +93,7 @@ export function Tools({
 }) {
   const table = useRef<HTMLDivElement>(null)
   const [error, setError] = useState('')
+  const [edited, setEdited] = useState<string | null>(null)
   const items = useMemo(
     () =>
       tools.map((tool): Item => {
@@ -108,10 +106,7 @@ export function Tools({
   const list = useList('tools', columns, items, text)
   const byId = new Map(list.shown.map((item) => [item.tool.id, item]))
   // Sorting keeps the pinned ones on top.
-  const shown = first(
-    list.shown.map(({ tool }) => tool),
-    pinned,
-  ).map((tool) => byId.get(tool.id)!)
+  const shown = first(list.shown.map(({ tool }) => tool)).map((tool) => byId.get(tool.id)!)
   const { landing, grip } = useDrag(table, tools.length, (from, to) => {
     // Purge stays the first.
     const order = move(
@@ -119,23 +114,35 @@ export function Tools({
       from,
       Math.max(1, to),
     )
-    sort(order.map(({ variantId }) => variantId))
+    const ids = order.map(({ variantId }) => variantId).filter((id) => id !== PURGE)
+    void attempt(() => sort(ids))
   })
-  const pins = pinned.filter((id) => tools.some((tool) => tool.id === id))
-  const full = pins.length >= MOST
+  const pins = tools.filter((tool) => tool.pinned).length
+  const full = pins >= MOST
+  const open = tools.find((tool) => tool.id === edited)
   useEffect(() => {
     const row = at && table.current?.querySelector(`[data-id="${CSS.escape(at)}"]`)
     if (row) row.querySelector<HTMLElement>('.acts button:not(:disabled)')?.focus()
   }, [at])
-  const attempt = (action: LaunchAction) => {
+  async function attempt(work: () => Promise<unknown>) {
     setError('')
-    act(action).catch((err) => setError(failure(err).message))
+    try {
+      await work()
+    } catch (err) {
+      setError(failure(err).message)
+    }
+  }
+  const adder = () => table.current?.previousElementSibling?.querySelector('button')
+  async function add() {
+    const next = await act({ type: 'addTool' })
+    // A program can be in the list once.
+    if (next && next.tools.length < tools.length) setError('This program is in the list already.')
   }
   return (
     <>
       <div className="at-tools at-logbar" role="toolbar" aria-label="Tools">
         <div>
-          <Tool className="primary" onClick={() => attempt({ type: 'addTool' })}>
+          <Tool className="primary" onClick={() => void attempt(add)}>
             Add tool
           </Tool>
           {error && (
@@ -147,7 +154,7 @@ export function Tools({
         </div>
         <div>
           <span className="at-pinned t-small">
-            Pinned <b>{pins.length}</b>/{MOST}
+            Pinned <b>{pins}</b>/{MOST}
           </span>
         </div>
       </div>
@@ -163,10 +170,10 @@ export function Tools({
         {list.head}
         {shown.map(({ tool, status, last }, i) => {
           const own = tool.id === PURGE
-          const on = pinned.includes(tool.id)
+          const on = tool.pinned
           const state = states[tool.status]
           const busy = own ? purge.busy : running.includes(tool.id)
-          const before = i > 0 && pinned.includes(shown[i - 1].tool.id)
+          const before = i > 0 && shown[i - 1].tool.pinned
           return (
             <div
               key={tool.id}
@@ -205,7 +212,11 @@ export function Tools({
                         ? 'Four tools are pinned. Unpin one first.'
                         : 'Show above Launch',
                   )}
-                  onClick={() => pin(on ? pins.filter((id) => id !== tool.id) : [...pins, tool.id])}
+                  onClick={() =>
+                    own
+                      ? pinPurge(!on)
+                      : void attempt(() => act({ type: 'pinTool', id: tool.id, pinned: !on }))
+                  }
                 >
                   <Icon name="pin" />
                 </button>
@@ -249,12 +260,11 @@ export function Tools({
                       </Tool>
                     )}
                     <Tool
-                      label={'Remove ' + tool.name}
-                      title="Take it off the list. The program stays on this PC."
+                      label={'Edit ' + tool.name}
                       disabled={busy}
-                      onClick={() => attempt({ type: 'removeTool', id: tool.id })}
+                      onClick={() => setEdited(tool.id)}
                     >
-                      Remove
+                      Edit
                     </Tool>
                   </>
                 )}
@@ -264,6 +274,19 @@ export function Tools({
         })}
         {!shown.length && <p className="at-none t-small">No tools match.</p>}
       </div>
+      {open && (
+        <ToolEdit
+          key={open.id}
+          tool={open}
+          act={act}
+          remove={async () => {
+            await act({ type: 'removeTool', id: open.id })
+            // Its own button is gone.
+            requestAnimationFrame(() => adder()?.focus())
+          }}
+          close={() => setEdited(null)}
+        />
+      )}
     </>
   )
 }

@@ -26,6 +26,7 @@ export function Tool({
 }) {
   return (
     <button
+      type="button"
       className={'at-tool t-small ' + className}
       {...hint(off ?? title)}
       disabled={disabled || !!off}

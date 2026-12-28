@@ -81,7 +81,7 @@ Leave enough free space for backups and the files that are copied. The library k
 
 1. In **Settings**, choose your Skyrim folder, which contains `SkyrimSE.exe` and `Data/Skyrim.esm`. **Auto-find** looks in the folder that Steam registered on Windows, common Steam folders and the libraries listed by Steam.
 2. Choose **Launch** and confirm. Atrium uses SKSE if it is there. It does not start an SKSE that is made for another version of Skyrim. If your copy of Skyrim is from Steam, start Steam first.
-3. In **Tools**, choose **Add tool** to register a program. Pin up to three of them to have them above **Launch**. Removing a tool leaves the program itself in place.
+3. In **Tools**, choose **Add tool** to register a program. Pin up to three of them to have them above **Launch**. **Edit** changes the name and the command line. Known tools come with the one they need, and Atrium fills in the folders for `{game}`, `{data}`, `{plugins}` and `{output}`. Removing a tool leaves the program itself in place.
 
 Skyrim starts with the files that are already in its folder. Atrium does not put your mods there yet. Skyrim and SKSE only start on Windows, and only while no check fails. The checks compare every file, which can take minutes with a big mod list. Tools start without these checks. Windows programs only run on Windows and Mac apps only on a Mac.
 

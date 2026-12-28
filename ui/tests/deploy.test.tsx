@@ -10,7 +10,7 @@ import { join } from 'node:path'
 import { act } from 'react'
 import { beforeEach, expect, test } from 'vitest'
 import type { DeploymentApi, DeploymentState } from '../deployment'
-import type { LauncherApi, LaunchState } from '../launcher'
+import type { LaunchAction, LauncherApi, LaunchState } from '../launcher'
 import type { Progress } from '../types'
 import {
   add,
@@ -19,6 +19,8 @@ import {
   deployment as api,
   dispatch,
   field,
+  key,
+  labelled,
   launcher,
   link,
   mount,
@@ -261,12 +263,13 @@ test('saves go in and out of one profile and stay out of the others', async () =
   expect((await profile('Second')).rows).toEqual([])
 })
 
+const plain = { arguments: '', suggested: '', pinned: false }
 const ready: LaunchState = {
   ...{ platform: 'Windows', checks: [], blockers: 0, report: null, data: null },
   game: { folder: 'C:\\Skyrim', runtime: '1.6.1170', source: 'steam', skse: true, valid: true },
   tools: [
-    { id: 'x', name: 'SSEEdit', path: 'C:\\SSEEdit.exe', status: 'ready' },
-    { id: 'n', name: 'Nemesis', path: 'C:\\Nemesis.exe', status: 'missing' },
+    { id: 'x', name: 'SSEEdit', path: 'C:\\SSEEdit.exe', status: 'ready', ...plain },
+    { id: 'n', name: 'Nemesis', path: 'C:\\Nemesis.exe', status: 'missing', ...plain },
   ],
 }
 
@@ -298,31 +301,88 @@ test('Launch checks first, and starts Skyrim only when nothing is in the way', a
   expect(document.querySelector('.at-note')).toBeNull()
 })
 
-test('tools run, stay in the order of the person and can be pinned next to Launch', async () => {
-  let now = ready
-  const sent: unknown[] = []
-  const fake: LauncherApi = async (_, action) => {
-    if (action.type !== 'status') sent.push(action)
-    if (action.type === 'removeTool')
-      now = { ...now, tools: now.tools.filter((tool) => tool.id !== action.id) }
-    // The person said no in the question of Windows.
-    return action.type === 'runTool' && action.id === 'n' ? null : now
+test('tools run, and the person can name, order and pin them', async () => {
+  const sent: LaunchAction[] = []
+  /** The dialog of Windows gives back this program. */
+  const program = (name: string) => {
+    const path = join(app.dir, name + '.exe')
+    writeFileSync(path, '')
+    writeFileSync(join(app.dir, 'tool'), path)
   }
-  await mount({ launcher: fake })
+  let refused = ''
+  const real: LauncherApi = async (target, action) => {
+    if (action.type !== 'status') sent.push(action)
+    if (action.type === refused) throw { code: 'STALE_TOOLS', message: 'The list has changed.' }
+    // Nothing starts in a test.
+    if (action.type === 'runTool') action = { type: 'status' }
+    const state = await launcher(target, action)
+    const tools = state!.tools.map((tool) => ({ ...tool, status: 'ready' as const }))
+    return { ...state!, tools }
+  }
+  const names = () =>
+    [...document.querySelectorAll('.at-toollist .name:not(.at-mod-head *)')].map(
+      (el) => el.textContent,
+    )
+  await mount({ launcher: real })
   await visit('tools')
-  expect(button('Run Nemesis')).toBeUndefined()
-  expect(text('main')).toContain('Editing plugins')
-  await press('Pin SSEEdit')
-  await press('Run SSEEdit')
-  expect(sent).toEqual([{ type: 'runTool', id: 'x' }])
-  expect(text('[data-id=x] .last')).toMatch(/\d\d:\d\d/)
-  await mount({ launcher: fake })
-  // It is still pinned after a restart.
-  expect(query('.at-pins [aria-label="Run SSEEdit"]')).toBeDefined()
+  for (const name of ['SSEEdit', 'Nemesis Unlimited Behavior Engine', 'Mine']) {
+    program(name)
+    await press('Add tool')
+    await wait(100)
+  }
+  expect(names()).toEqual(['Purge mods', 'SSEEdit', 'Nemesis', 'Mine'])
+  await press('Add tool')
+  await wait(100)
+  expect(text('[role=alert]')).toBe('This program is in the list already.')
+
+  await press('Edit Mine')
+  expect(button('Use suggested')).toBeUndefined()
+  expect(button('Auto-find')!.disabled).toBe(true)
+  await type(field('Name'), ' My tool ')
+  await type(field('Command line'), '-a\u0007')
+  await press('Save')
+  await wait(100)
+  expect(text('dialog [role=alert]')).toContain('one line')
+  await type(field('Command line'), '-a "{data}"')
+  await press('Save')
+  await wait(100)
+  expect(document.querySelector('dialog')).toBeNull()
+  // The name was saved the first time.
+  expect(sent.filter(({ type }) => type === 'renameTool')).toHaveLength(1)
+  await press('Edit SSEEdit')
+  expect(field('Command line').value).toContain('-SSE')
+  await type(field('Command line'), '')
+  await press('Use suggested')
+  expect(field('Command line').value).toContain('-SSE')
+  await press('Cancel')
+
+  await press('Pin My tool')
+  await wait(100)
+  expect(names()).toEqual(['Purge mods', 'My tool', 'SSEEdit', 'Nemesis'])
+  expect(text('.at-pinned')).toBe('Pinned 2/4')
+  await key(labelled('Move Nemesis'), 'ArrowUp', { altKey: true })
+  expect(names()).toEqual(['Purge mods', 'My tool', 'Nemesis', 'SSEEdit'])
+  await wait(100)
+  await press('Run My tool')
+  expect(sent.at(-1)!.type).toBe('runTool')
+  expect(text('[role=row]:nth-child(3) .last')).toMatch(/\d\d:\d\d/)
+
+  // The library keeps all of it.
+  await mount({ launcher: real })
+  expect(query('.at-pins [aria-label="Run My tool"]')).toBeDefined()
   await visit('tools')
-  await press('Remove SSEEdit')
-  expect(document.querySelector('.at-pins [aria-label="Run SSEEdit"]')).toBeNull()
-  expect(text('.at-pinned')).toBe('Pinned 1/4')
+  expect(names()).toEqual(['Purge mods', 'My tool', 'Nemesis', 'SSEEdit'])
+  // An order that did not get through goes back.
+  refused = 'orderTools'
+  await key(labelled('Move SSEEdit'), 'ArrowUp', { altKey: true })
+  await wait(100)
+  expect(names()).toEqual(['Purge mods', 'My tool', 'Nemesis', 'SSEEdit'])
+  expect(text('[role=alert]')).toBe('The list has changed.')
+  await press('Edit My tool')
+  await press('Remove')
+  await wait(100)
+  expect(names()).toEqual(['Purge mods', 'Nemesis', 'SSEEdit'])
+  expect(document.querySelector('.at-pins [aria-label="Run My tool"]')).toBeNull()
 })
 
 test('a version that another mod replaces in the library keeps the deploy honest', async () => {

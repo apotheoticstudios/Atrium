@@ -160,8 +160,8 @@ export function App(props: AppProps) {
   const [turns, setTurns] = useState<PluginLine[][]>([])
   const [started, setStarted] = useKept('started', false)
   const [theme, setTheme] = useKept<Theme>('theme', 'dark')
-  const [pinned, setPinned] = useKept('pins', [PURGE])
-  const [order, setOrder] = useKept<string[]>('tools', [])
+  /** The library keeps the pins of the tools. Purge is not one of them. */
+  const [pins, setPins] = useKept('pins', [PURGE])
   const [runs, setRuns] = useKept<Record<string, Record<string, number>>>('runs', {})
   const [deployed, setDeployed] = useKept<Deployed | null>('deployed', null)
   const importing = useRef(false)
@@ -351,6 +351,22 @@ export function App(props: AppProps) {
       // The screens that need it say what is missing.
     })
   }, [launcher, id, act])
+
+  const sorts = useRef(0)
+  /** Shows the new order at once. Only the answer to the last one counts. */
+  async function sortList(ids: string[]) {
+    const turn = ++sorts.current
+    setLaunch(
+      (old) => old && { ...old, tools: ids.map((id) => old.tools.find((t) => t.id === id)!) },
+    )
+    try {
+      const next = await launcher!(await save(), { type: 'orderTools', ids })
+      if (next && turn === sorts.current) setLaunch(next)
+    } catch (err) {
+      await act({ type: 'status' })
+      throw err
+    }
+  }
 
   /** The open profile with every change so far, also those that React did not draw yet. */
   function latest() {
@@ -600,14 +616,14 @@ export function App(props: AppProps) {
   const done = !!current && !draft && installed?.deployed?.revision === saved.revision
   const purge = () => void deploy.start('purge')
   const nothing = installed?.deployed ? undefined : 'Nothing is deployed'
-  const tools = sortTools(launch?.tools ?? [], order, pinned)
+  const tools = sortTools(launch?.tools ?? [], pins.includes(PURGE))
   const off = !deployment
     ? 'Open the desktop app to deploy.'
     : !profile.rows.length && !installed?.deployed
       ? 'This profile has no mods.'
       : undefined
-  const pins = tools
-    .filter((tool) => pinned.includes(tool.id))
+  const beside = tools
+    .filter((tool) => tool.pinned)
     .map((tool) =>
       tool.id === PURGE
         ? {
@@ -706,7 +722,7 @@ export function App(props: AppProps) {
           press: pressDeploy,
           cancel: deploy.cancel,
         }}
-        pins={pins}
+        pins={beside}
         launch={{
           busy: running.includes('game'),
           title: game?.skse ? 'Start Skyrim with SKSE' : 'Start Skyrim',
@@ -842,9 +858,8 @@ export function App(props: AppProps) {
           <Tools
             tools={tools}
             at={at}
-            pinned={pinned}
-            pin={setPinned}
-            sort={setOrder}
+            pinPurge={(on) => setPins(on ? [PURGE] : [])}
+            sort={sortList}
             running={running}
             runs={runs[saved.id] ?? {}}
             run={(id) => void run(id, { type: 'runTool', id })}

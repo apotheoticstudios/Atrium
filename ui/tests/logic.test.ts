@@ -181,11 +181,12 @@ test('names for copies, order of tools and versions of a mod', () => {
   expect(copyName('Wild', [profile('WILD COPY')])).toBe('Wild copy 2')
   expect(copyName('x'.repeat(64), [])).toHaveLength(64)
 
-  const tool = (id: string) => ({ id, name: id, path: '', status: 'ready' as const })
-  const ids = (order: string[], pinned: string[]) =>
-    sortTools(['a', 'b', 'c'].map(tool), order, pinned).map((t) => t.id)
-  expect(ids([], [])).toEqual([PURGE, 'a', 'b', 'c'])
-  expect(ids(['c', 'b'], ['b'])).toEqual([PURGE, 'b', 'c', 'a'])
+  const tool = (id: string) => ({
+    ...{ id, name: id, path: '', status: 'ready' as const, arguments: '', suggested: '' },
+    pinned: id === 'b',
+  })
+  const sorted = sortTools(['c', 'a', 'b'].map(tool), false)
+  expect(sorted.map((t) => t.id)).toEqual([PURGE, 'b', 'c', 'a'])
 
   const [a] = families(
     [variant('a', '2'), variant('a', '1'), variant('b')],

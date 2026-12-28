@@ -141,6 +141,9 @@ fn main() {
             let picked = match launcher {
                 LaunchAction::Import { .. } => Some(dir.join("incoming")),
                 LaunchAction::Export { .. } => Some(dir.join("export")),
+                LaunchAction::AddTool { .. } => std::fs::read_to_string(dir.join("tool"))
+                    .ok()
+                    .map(Into::into),
                 _ => None,
             };
             json!(store.launcher(target, launcher, picked.as_deref()))
