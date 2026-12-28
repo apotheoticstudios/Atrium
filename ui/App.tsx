@@ -6,6 +6,7 @@ import { Conflicts, type View } from './features/Conflicts'
 import { conflictFiles, conflictsOf, judge, none } from './features/pairs'
 import { useDeploy } from './features/deploy'
 import { useHealth } from './features/health'
+import { useLoot } from './features/loot'
 import { Empty } from './features/Empty'
 import { failure, type Failure } from './features/failure'
 import { newestFirst } from './features/format'
@@ -33,6 +34,7 @@ import type { ProblemsApi } from './problems'
 import type { Desk } from './requests'
 import type { LaunchAction, LauncherApi, LaunchState } from './launcher'
 import type { LogsApi } from './logs'
+import type { LootApi } from './loot'
 import type { Draft, Plugin, PluginLine, PreviewApi, PreviewFile, Report } from './preview'
 import type { Action, Dispatch, LibraryApi, Offer, Profile, Row, Target, Workspace } from './types'
 
@@ -43,6 +45,7 @@ export type AppProps = {
   deployment?: DeploymentApi
   launcher?: LauncherApi
   logs?: LogsApi
+  loot?: LootApi
   nexus?: NexusApi
   problems?: ProblemsApi
   desk?: Desk
@@ -129,7 +132,7 @@ function useProfile(dispatch: Dispatch, onError: (err: unknown) => void) {
     load(next)
     return next
   }, [dispatch, load, put])
-  return { data, draft, now, edit, save, perform, reload }
+  return { data, draft, now, edit, save, perform, reload, load }
 }
 
 export function App(props: AppProps) {
@@ -242,6 +245,21 @@ export function App(props: AppProps) {
     since,
     save,
     show: setNote,
+  })
+
+  const game = launch?.game
+  const loot = useLoot({
+    api: props.loot,
+    off: !props.loot
+      ? 'Open the desktop app to use LOOT'
+      : !game?.valid || game.source === 'demo'
+        ? 'LOOT needs the folder of Skyrim. Choose it in Settings'
+        : undefined,
+    open: page === 'plugins',
+    profile: saved?.id,
+    check: report?.analysis?.id,
+    plugins,
+    save,
   })
 
   // Opening Atrium: the library first, then what the last deploy left behind.
@@ -576,7 +594,6 @@ export function App(props: AppProps) {
                 : void run(tool.id, { type: 'runTool', id: tool.id }),
           },
     )
-  const game = launch?.game
   const settings = {
     launch,
     installed,
@@ -724,6 +741,16 @@ export function App(props: AppProps) {
             refresh={again}
             past={turns}
             setPast={setTurns}
+            {...{ loot, nexus }}
+            desk={props.desk}
+            saveProfile={save}
+            load={(workspace) => {
+              // Undo would take back something else now.
+              setPast([])
+              setTurns([])
+              state.load(workspace)
+            }}
+            tell={setNote}
           />
         )}
         {page === 'conflicts' && (

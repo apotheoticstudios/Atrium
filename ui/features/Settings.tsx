@@ -246,51 +246,57 @@ function Nexus({ nexus }: { nexus: NexusState }) {
 }
 
 /** Two choices, of which one is on. */
-function Pair<T extends string>({
+export function Two<T extends string>({
   label,
   options,
   value,
+  disabled,
   set,
 }: {
   label: string
   options: Record<T, string>
   value: T
+  disabled?: boolean
   set: (value: T) => void
 }) {
   const all = Object.keys(options) as T[]
   return (
-    <div className="row">
-      <span className="k t-small muted">{label}</span>
-      <div />
-      <div
-        className="pair"
-        role="radiogroup"
-        aria-label={label}
-        onKeyDown={(e: KeyboardEvent<HTMLElement>) => {
-          if (!e.key.startsWith('Arrow')) return
-          e.preventDefault()
-          const other = all.find((name) => name !== value)!
-          set(other)
-          e.currentTarget.querySelector<HTMLElement>(`[value=${other}]`)!.focus()
-        }}
-      >
-        {all.map((name) => (
-          <button
-            key={name}
-            className="t-small"
-            role="radio"
-            value={name}
-            aria-checked={value === name}
-            tabIndex={value === name ? 0 : -1}
-            onClick={() => set(name)}
-          >
-            {options[name]}
-          </button>
-        ))}
-      </div>
+    <div
+      className="pair"
+      role="radiogroup"
+      aria-label={label}
+      onKeyDown={(e: KeyboardEvent<HTMLElement>) => {
+        if (!e.key.startsWith('Arrow')) return
+        e.preventDefault()
+        const other = all.find((name) => name !== value)!
+        set(other)
+        e.currentTarget.querySelector<HTMLElement>(`[value=${other}]`)!.focus()
+      }}
+    >
+      {all.map((name) => (
+        <button
+          key={name}
+          className="t-small"
+          role="radio"
+          value={name}
+          aria-checked={value === name}
+          tabIndex={value === name ? 0 : -1}
+          disabled={disabled}
+          onClick={() => value !== name && set(name)}
+        >
+          {options[name]}
+        </button>
+      ))}
     </div>
   )
 }
+const Pair = <T extends string>(props: Parameters<typeof Two<T>>[0]) => (
+  <div className="row">
+    <span className="k t-small muted">{props.label}</span>
+    <div />
+    <Two {...props} />
+  </div>
+)
 
 export function Settings({
   theme,

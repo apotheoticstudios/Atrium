@@ -4,11 +4,12 @@ import type { Dispatch, LibraryApi } from './types'
 import type { PreviewApi } from './preview'
 import type { LauncherApi } from './launcher'
 import type { LogsApi } from './logs'
+import type { LootApi } from './loot'
 import type { DeploymentApi } from './deployment'
 import type { NexusAction, NexusApi, NexusState } from './nexus'
 import type { ProblemsApi } from './problems'
 import { ahead, queued } from './queue'
-import type { Desk } from './requests'
+import type { Answers, Desk } from './requests'
 import './design.css'
 
 // Use the bridge bundled by the desktop runtime. No remote page or shell APIs.
@@ -84,6 +85,14 @@ const library: LibraryApi | undefined = desktop
       reinstall: (id) => invoke('reinstall', { id }),
     }
   : undefined
+const loot: LootApi | undefined = desktop
+  ? {
+      ask: (id, target, change) => invoke('loot', { id, target, change }),
+      // It starts while the library is free, but the library does not wait for the internet.
+      update: () =>
+        queued(async () => {}).then(() => desktop.core.invoke<boolean>('update_masterlist')),
+    }
+  : undefined
 // The log has files of its own, so it never waits for the library.
 const logs: LogsApi | undefined = desktop
   ? {
@@ -133,12 +142,13 @@ const nexus: NexusApi | undefined = desktop
   : undefined
 const ask = <T,>(request: Record<string, unknown>) =>
   desktop!.core.invoke<T>('request', { request })
+/** While these change the library, nothing else may look into it. */
+const alone = new Set<keyof Answers>(['moveLibrary', 'restoreProfile'])
 const desk: Desk | undefined = desktop
   ? {
       ask: (type, more) => {
         const send = () => ask<never>({ type, ...more })
-        // Nothing else may look into the library while it moves.
-        return type === 'moveLibrary' ? queued(send) : send()
+        return alone.has(type) ? queued(send) : send()
       },
       progress: (cb) =>
         desktop.event.listen<Parameters<typeof cb>[0]>('request-progress', (e) => cb(e.payload)),
@@ -187,6 +197,7 @@ createRoot(document.getElementById('root')!).render(
     preview={preview}
     library={library}
     logs={logs}
+    loot={loot}
     nexus={nexus}
     problems={problems}
     desk={desk}

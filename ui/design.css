@@ -645,7 +645,9 @@ ol {
 }
 .at-plugins .at-mod,
 .at-plugins .at-mod-head {
-  grid-template-columns: 64px 34px 64px minmax(140px, 1fr) var(--w5, 84px) var(--w6, minmax(0, 1fr));
+  grid-template-columns:
+    64px 34px 64px minmax(140px, 1fr) var(--w5, 84px) var(--w6, 132px)
+    var(--w7, minmax(0, 1fr));
 }
 .at-tools > div[hidden] {
   display: none;
@@ -2315,7 +2317,7 @@ ol {
 .at-dialog footer {
   justify-content: flex-end;
 }
-.at-dialog footer > :first-child:not(.cancel) {
+.at-dialog footer > :first-child:not(.cancel, :only-child) {
   margin-right: auto;
 }
 .at-inst footer > .sum {
@@ -2680,7 +2682,10 @@ ol {
   }
   .at-plugins .at-mod,
   .at-plugins .at-mod-head {
-    grid-template-columns: 64px 34px 64px minmax(0, 1fr) 78px minmax(0, 0.8fr);
+    grid-template-columns: 64px 34px 64px minmax(0, 1fr) 78px minmax(0, 0.6fr);
+  }
+  .at-plugins :is(.at-mod, .at-mod-head) > :nth-child(7) {
+    display: none;
   }
 }
 @container (max-width:420px) {
@@ -2756,7 +2761,7 @@ ol {
   min-width: 64px;
   padding: 0 8px;
 }
-.at-set .pair {
+.pair {
   display: flex;
   gap: 2px;
   margin-right: 0;
@@ -2764,7 +2769,7 @@ ol {
   border-radius: var(--radius-sm);
   background: var(--well);
 }
-.at-set .pair button {
+.pair button {
   width: 56px;
   height: 26px;
   padding: 0;
@@ -2776,7 +2781,7 @@ ol {
   font-weight: 600;
   cursor: pointer;
 }
-.at-set .pair button[aria-checked='true'] {
+.pair button[aria-checked='true'] {
   background: var(--action);
   color: var(--on-action);
 }
@@ -4416,4 +4421,158 @@ body {
   .at-court a:not(.gear) {
     min-height: 31px;
   }
+}
+
+/* Rules, messages and earlier states of the load order. */
+.pair button:disabled {
+  cursor: default;
+}
+.at-rules .pair button {
+  width: auto;
+  padding: 0 8px;
+}
+.at-dialog.at-rules {
+  width: 640px;
+}
+.at-rules > header {
+  display: flex;
+  align-items: center;
+  margin-bottom: var(--space-4);
+}
+.at-dialog.at-rules h2 {
+  flex: 1;
+  margin: 0;
+}
+.at-rules .add {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+}
+.at-rules .add input {
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 32px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--well);
+  color: var(--ink);
+  font-family: var(--font-sans);
+}
+.at-rules .add input::placeholder {
+  color: var(--ink-muted);
+  opacity: 1;
+}
+.at-rules > .at-fail2 {
+  margin-top: var(--space-2);
+  color: var(--blocked);
+}
+.at-rules .at-facts > li {
+  grid-template-columns: minmax(0, 1fr) auto;
+  min-height: 32px;
+}
+.at-prof .at-form.at-name {
+  margin-top: var(--space-4);
+  grid-template-columns: 56px minmax(0, 1fr);
+}
+.at-says .list,
+.at-restore .list {
+  max-height: min(400px, 100vh - 200px);
+  margin: 0 -8px;
+  padding: 0 8px;
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.at-says section + section {
+  margin-top: var(--space-3);
+}
+.at-says ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.at-says li {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr);
+  gap: var(--space-2);
+  padding: 4px 0;
+  overflow-wrap: anywhere;
+}
+.at-says li .i {
+  display: block;
+  width: 14px;
+  height: 14px;
+  margin-top: 3px;
+}
+.at-says .warning {
+  color: var(--warning);
+}
+.at-says .blocked {
+  color: var(--blocked);
+}
+.at-says .link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-decoration: underline;
+  cursor: pointer;
+}
+.at-restore > p {
+  margin: 0 0 var(--space-3);
+}
+.at-restore .list {
+  max-height: min(240px, 100vh - 380px);
+}
+.at-restore .list > div + div {
+  margin-top: var(--space-3);
+}
+.at-moment {
+  display: grid;
+  grid-template-columns: 104px minmax(0, 1fr);
+  align-items: center;
+  min-height: 30px;
+  padding: 0 8px;
+  border-radius: var(--radius-xs);
+  content-visibility: auto;
+  contain-intrinsic-height: auto 30px;
+}
+.at-moment > .t-body {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.at-moment:hover {
+  background: var(--hover);
+}
+.at-moment:has(:checked) {
+  background: color-mix(in srgb, var(--ink) 11%, var(--sheet));
+}
+.at-moment:has(:focus-visible) {
+  outline: 2px solid var(--ink);
+  outline-offset: -2px;
+}
+.at-differ {
+  min-height: 96px;
+  max-height: 128px;
+  margin-top: var(--space-3);
+  padding-top: var(--space-2);
+  border-top: 1px solid var(--line);
+  overflow: hidden auto;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.at-differ > li {
+  grid-template-columns: 128px minmax(0, 1fr);
+  min-height: 28px;
+}
+.at-differ > li + li {
+  border-top: 0;
+}
+.at-restore > .at-fail2 {
+  margin: var(--space-2) 0 0;
+  color: var(--blocked);
 }

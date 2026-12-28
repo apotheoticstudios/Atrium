@@ -157,7 +157,13 @@ The desktop rejects a library call while another one runs. `ui/queue.ts` sends c
 
 `ui/features/health.ts` asks for `problems` only while the page is open: after a change of the profile, the test folder or the tools, and after a tool or Skyrim has ended. A check waits its turn in the queue, because it reads every file of the profile. An answer that is out of date is dropped. `wayOf` in `Problems.tsx` turns the `fix` of a problem into its button, and `kindOf` picks its group from the key. A key that it does not know is under Mods, so a new check needs a line there if it belongs elsewhere. **Reinstall** opens the stored archive in the import dialog. **Check requirements** runs `learnNeeds`, and nothing else asks Nexus Mods for them.
 
-LOOT, separators and conflicts inside BSA archives have no page yet. The [backend](#backend) supports them.
+### LOOT and earlier states
+
+`ui/features/loot.ts` asks LOOT while Plugins is open: once at the start and 800 ms after the last change, because the library waits meanwhile. It does not ask without a real Skyrim folder. The order of LOOT stays a suggestion until **Apply sorted order** sends it to `plugins`. A rule that makes LOOT unable to sort is taken back at once, with the reason. `parts` keeps only words and links of the Markdown that LOOT answers, so nothing from the internet becomes HTML.
+
+**Back up** gives the newest record of a profile a note, and records with a note are never tidied away. **Restore** lists the last 1,000 records and compares one with now before it brings it back, with mods, rules and load order.
+
+Separators and conflicts inside BSA archives have no page yet. The [backend](#backend) supports them.
 
 ## Nexus Mods
 
@@ -200,7 +206,7 @@ This is a test version for a personal API key. Signing in through the browser an
 
 ### Limits
 
-Atrium does not read or write the list in the live game settings, so none of this changes the game yet. A later step that does must write the order that Atrium works with, not copy the file. `loadorder.txt` is stored but not read. LOOT sorting is open.
+Atrium does not read or write the list in the live game settings, so none of this changes the game yet. A later step that does must write the order that Atrium works with, not copy the file. `loadorder.txt` is stored but not read.
 
 Skyrim reads plugins.txt in the Windows-1252 encoding on Western systems, and so does Atrium. If a name does not fit into it, Atrium saves the whole list as UTF-8. That keeps the order in Atrium, but Skyrim may not find those plugins. The names of masters inside a plugin are read the same way, so a master named in another alphabet can show up as missing.
 
@@ -318,7 +324,7 @@ Everything below is built and tested on a Mac. **Most of it has no page yet.** T
 
 | Purpose            | Requests                                                                                                                   |
 | ------------------ | -------------------------------------------------------------------------------------------------------------------------- |
-| What happened      | `events`, `event`, `eventFiles`, `fileHistory`, `setNote`, `detailedLog`, `compareProfiles`, `restoreProfile`              |
+| What happened      | `event`, `eventFiles`, `fileHistory`, `detailedLog`                                                                        |
 | Runs               | `openRuns`, `runReport`, `runText`, `textChange`, `setVerdict`, `capture`                                                  |
 | Finding a problem  | `verify`, `checkGameFiles`, `beginSearch`, `searches`, `answerSearch`, `endSearch`, `report`, `saveReport`                 |
 | Keeping order      | `modDetails`, `contents`, `editMods`, `sections`, `setSections`, `listText`, `saveList`, `ignoreUpdate`                    |
@@ -328,7 +334,6 @@ Everything below is built and tested on a Mac. **Most of it has no page yet.** T
 
 | Command                                                    | What it does                                                                                                  |
 | ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
-| `loot`, `update_masterlist`                                | Sorts a saved profile and saves the user's own rules, also for one profile alone, and gets the newest list    |
 | `saves`, `inspect_archives`                                | The saves of a profile with missing plugins, and conflicts inside BSA archives                                |
 | `read_logs`                                                | The newest lines of all logs: Atrium, LOOT, Skyrim, SKSE and tools                                            |
 | `inspect_package`, `reinstall`                             | Everything about an archive, and installing a stored one again with other choices                             |

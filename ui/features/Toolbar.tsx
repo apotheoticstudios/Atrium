@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from 'react'
+import { useState, type MouseEvent, type ReactNode } from 'react'
 import { hint } from './Hint'
 import { Menu, type Item, type MenuAt } from './Dialog'
 
@@ -22,7 +22,7 @@ export function Tool({
   pressed?: boolean
   /** Said by a screen reader in place of a sign. */
   label?: string
-  onClick?: () => void
+  onClick?: (e: MouseEvent<HTMLButtonElement>) => void
 }) {
   return (
     <button
@@ -37,6 +37,13 @@ export function Tool({
     </button>
   )
 }
+
+/** Where a tool opens its menu: below itself, or below More if it is in there. */
+export const below = ({ currentTarget: tool }: MouseEvent<HTMLElement>): MenuAt => ({
+  anchor: tool.getClientRects().length
+    ? tool
+    : (tool.parentElement!.querySelector<HTMLElement>('.more') ?? tool),
+})
 
 /** Opens a menu with the buttons beside it that do not fit in a small window. */
 export function More() {

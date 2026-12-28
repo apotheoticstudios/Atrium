@@ -239,9 +239,6 @@ test('plugins show what is missing, and turning one off takes along what needs i
   await press('Undo')
   await press('Undo')
   expect(states()).toEqual(['Active', 'Active', 'Active', 'Active'])
-  // Sorting with LOOT is not there yet, and the button says so.
-  expect(button('Sort')!.disabled).toBe(true)
-  expect(button('Sort')!.dataset.hint).toContain('LOOT')
 })
 
 test('plugins of a disabled mod show as disabled and cannot be turned on', async () => {

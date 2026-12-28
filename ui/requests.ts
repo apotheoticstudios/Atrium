@@ -1,3 +1,4 @@
+import type { Difference, Event, Restored } from './history'
 import type { Progress } from './types'
 
 /** A copy of the catalogue, which has no mods in it. */
@@ -15,6 +16,13 @@ export type Answers = {
   libraryFolder: string
   /** The same if the user closes the dialog of the system. */
   moveLibrary: null
+
+  /** The newest ones first. */
+  events: Event[]
+  setNote: Event
+  /** What has to change to get from one moment to the other. */
+  compareProfiles: Difference
+  restoreProfile: Restored
 }
 export type Ask = <K extends keyof Answers>(
   type: K,

@@ -6,7 +6,7 @@ import { active, ask, blank } from '../features/BrowseFilters'
 import { families } from '../features/Library'
 import { move } from '../features/order'
 import { chain, conflictsOf, decide, judge, kindOf, Loop, pick } from '../features/pairs'
-import { turned } from '../features/Plugins'
+import { turner } from '../features/Plugins'
 import { copyName } from '../features/Profiles'
 import { PURGE, sortTools } from '../features/Tools'
 import { list } from '../features/words'
@@ -169,9 +169,10 @@ test('a plugin takes along what it needs or what needs it', () => {
   const plugin = (name: string, masters: string[] = [], fixed = false) =>
     ({ name, masters, fixed }) as Plugin
   const all = [plugin('Skyrim.esm', [], true), plugin('a', ['Skyrim.esm']), plugin('b', ['a'])]
-  expect([...turned(all, new Set(['a']), false)]).toEqual(['a', 'b'])
-  expect([...turned(all, new Set(['b']), true)]).toEqual(['b', 'a'])
-  expect([...turned(all, new Set(['Skyrim.esm']), false)]).toEqual([])
+  const turned = turner(all)
+  expect([...turned(['a'], false)]).toEqual(['a', 'b'])
+  expect([...turned(['b'], true)]).toEqual(['b', 'a'])
+  expect([...turned(['Skyrim.esm'], false)]).toEqual([])
 })
 
 test('names for copies, order of tools and versions of a mod', () => {
