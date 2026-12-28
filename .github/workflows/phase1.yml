@@ -20,7 +20,7 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: cargo fmt --all --check
-      - run: cargo test --workspace --locked
+      - run: cargo test --workspace --locked --no-fail-fast
       - run: cargo clippy --workspace --all-targets --locked
       - run: npm test
       - run: npm run tauri -- build --debug --no-bundle --ci

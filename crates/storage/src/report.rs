@@ -354,7 +354,7 @@ mod tests {
             .unwrap();
         let logs = documents.join("My Games/Skyrim Special Edition/SKSE");
         fs::create_dir_all(&logs).unwrap();
-        let home = std::env::var("HOME").unwrap();
+        let home = variable(["USERPROFILE", "HOME"]).unwrap();
         let crash = format!(
             "Skyrim SSE v1.6.1170\nCrashLoggerSSE v1-15-0-0 Jan  1 2026 00:00:00\n\n\
              Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x7FF600000001 Oak.dll+0000001\n\n\
