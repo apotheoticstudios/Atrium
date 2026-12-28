@@ -4,6 +4,7 @@ mod deployment;
 pub mod fomod;
 mod journal;
 pub mod launcher;
+pub mod log;
 pub mod profile_data;
 pub use deployment::{DeploymentPlan, DeploymentState, Resolution};
 pub mod preview;

@@ -1,4 +1,4 @@
-use super::{db, dialog, worker_error};
+use super::{db, dialog, logs, worker_error};
 use atrium_storage::{
     launcher::{LaunchAction, LaunchState},
     Failure, Store, Target,
@@ -109,6 +109,17 @@ pub async fn launcher(
     target: Option<Target>,
     action: LaunchAction,
 ) -> Result<Option<LaunchState>, Failure> {
+    let source = logs::launch_source(&action);
+    let profile = target.as_ref().map(|target| target.id.clone());
+    let result = launch(app.clone(), target, action).await;
+    logs::check(&app, source, profile.as_deref(), result)
+}
+
+async fn launch(
+    app: AppHandle,
+    target: Option<Target>,
+    action: LaunchAction,
+) -> Result<Option<LaunchState>, Failure> {
     let mut approved = None;
     let selection = match &action {
         LaunchAction::Choose {} | LaunchAction::Import { .. } | LaunchAction::Export { .. } => {
@@ -163,12 +174,23 @@ pub async fn launcher(
                         "This program changed in the meantime. Try again.",
                     ));
                 }
-                start(&app, current)?;
+                start(&app, current.clone())?;
+                logs::started(&app, target.as_ref(), &action, &current);
                 LaunchAction::Status {}
             }
             other => other,
         };
-        store.launcher(target, action, picked.as_deref()).map(Some)
+        let import = match (&target, &action, &picked) {
+            (Some(target), LaunchAction::Import { group }, Some(folder)) => {
+                Some((target.id.clone(), *group, folder))
+            }
+            _ => None,
+        };
+        let state = store.launcher(target, action, picked.as_deref())?;
+        if let Some((profile, group, folder)) = import {
+            logs::copied(&app, &profile, group, folder);
+        }
+        Ok(Some(state))
     })
     .await
     .map_err(worker_error)?

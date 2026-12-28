@@ -238,6 +238,26 @@ The installer file can have 8 MiB and 64 levels, in UTF-8, UTF-16 or Windows-125
 - The same files show how authors use other mods. Of 536 conditions on files, 463 turn an optional option into a recommended one if a plugin is on. Atrium therefore turns on what was made for a mod of the profile. Matching the option names with 212 names, most of them of well-known mods, led to the rules for names.
 - No upstream source code was copied.
 
+## Log
+
+`crates/storage/src/log.rs` keeps what Atrium did, and `src-tauri/src/logs.rs` writes it down as the commands finish: the start, imports, changes to profiles, deployments, purges, recoveries, started programs and every failure that a command returns. The Logs page waits for the new design system. The desktop command `logs` is ready for it.
+
+`logs` takes `level`, `source`, `text` and `before`, all optional. It returns up to 200 entries, newest first, and `next`. Send that as `before` with the same filters to get the page after it. It is null on the last one. `text` looks in the message and in the name of the profile, regardless of case.
+
+The entries are lines of JSON in `atrium.log`, in the folder that the system has for logs: `%LOCALAPPDATA%\studio.apotheotic.atrium\logs` on Windows and `~/Library/Logs/studio.apotheotic.atrium` on a Mac. The database would have needed a migration, and each entry would have waited for whatever has it locked. A library that does not open could not be in the log either.
+
+### Rules
+
+- Once `atrium.log` has 512 KB, it replaces `atrium.old.log`, so the log never takes more than 1 MB. A message ends after 1,000 characters.
+- If the log cannot be written, the entry is lost and nothing else happens.
+- An entry takes its message from Atrium's own sentences only, never from an address or the text of a foreign error, since those can contain keys. The user's home folder becomes `~`.
+- Cancelled tasks, a busy library and outdated requests are warnings. Every other failure is an error.
+- The desktop remembers the names of profiles from the last answers, so that no entry has to ask the library. A failed recovery after a restart therefore has no profile.
+
+### Limits
+
+Choosing folders, adding or removing tools, removing versions, exports and bookmarks only appear if they fail. Two Atrium windows share the log. If both fill it at the same moment, the older file can be lost. The log has not been tried on Windows.
+
 ## Phase 5 on macOS
 
 SQLite migration 5 stores one selected Skyrim SE folder and a local tools list. The launcher reads Steam's folder from the Windows registry, Steam library paths and the install directory for app 489830. A manual selection must contain SkyrimSE.exe and Data/Skyrim.esm. The version reader follows bounded PE32+ resource offsets to the fixed file version without loading code. Skyrim SE 1.5.97 has the placeholder 1.0.0.0 there, so the reader then takes the product version text. A missing or unreadable runtime blocks the check. SKSE presence alone says nothing about compatibility.

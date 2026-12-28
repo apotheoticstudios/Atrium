@@ -1,9 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod launcher;
+mod logs;
 
 use atrium_storage::{
     fomod::{self, Choice, Installer, Wizard},
+    log::Source,
     plugins::{Line, Plugin},
     preview::{Analysis, FilePage, FileQuery, Relation, Summary},
     Action, DeploymentPlan, DeploymentState, Failure, ImportResult, Inspect, LastResult,
@@ -86,9 +88,11 @@ fn dialog(app: &AppHandle) -> AsyncFileDialog {
 
 #[tauri::command]
 async fn workspace(app: AppHandle, action: Action) -> Result<Workspace, Failure> {
-    tauri::async_runtime::spawn_blocking(move || db(&app)?.execute(action))
-        .await
-        .map_err(worker_error)?
+    let (source, profile) = logs::subject(&action);
+    logs::run(app, source, profile, move |app| {
+        logs::workspace(app, action, |action| db(app)?.execute(action))
+    })
+    .await
 }
 
 /// Runs a check and keeps its complete result for `preview_files` and `related_mods`. The
@@ -109,14 +113,14 @@ fn last_result(app: &AppHandle) -> MutexGuard<'_, LastResult> {
 
 #[tauri::command]
 async fn inspect_profile(app: AppHandle, request: Inspect) -> Result<Report<Summary>, Failure> {
-    tauri::async_runtime::spawn_blocking(move || {
+    let profile = Some(request.target.id.clone());
+    logs::run(app, Source::Profiles, profile, move |app| {
         // The page starts these checks by itself, so they wait for a comparison to finish.
         let store = database(&app)?.lock();
         let store = store.unwrap_or_else(PoisonError::into_inner);
         inspect(&app, store, request, None)
     })
     .await
-    .map_err(worker_error)?
 }
 
 /// Reads the kept result. This does not need the library, so it also works during a comparison.
@@ -125,12 +129,11 @@ async fn read<T: Send + 'static>(
     id: u64,
     part: impl FnOnce(&Analysis) -> T + Send + 'static,
 ) -> Result<T, Failure> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let analysis = last_result(&app).get(id)?;
+    logs::run(app, Source::Profiles, None, move |app| {
+        let analysis = last_result(app).get(id)?;
         Ok(part(&analysis))
     })
     .await
-    .map_err(worker_error)?
 }
 
 #[tauri::command]
@@ -156,12 +159,17 @@ async fn plugins(
     target: atrium_storage::Target,
     order: Option<Vec<Line>>,
 ) -> Result<Vec<Plugin>, Failure> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let analysis = last_result(&app).get(id)?;
-        db(&app)?.plugins(&target, &analysis, order)
+    let profile = Some(target.id.clone());
+    logs::run(app, Source::Profiles, profile, move |app| {
+        let analysis = last_result(app).get(id)?;
+        let save = order.is_some();
+        let list = db(app)?.plugins(&target, &analysis, order)?;
+        if save {
+            logs::ordered(app, &target.id);
+        }
+        Ok(list)
     })
     .await
-    .map_err(worker_error)?
 }
 
 #[tauri::command]
@@ -177,7 +185,8 @@ async fn compare_folder(
         return Ok(None);
     };
     let folder = chosen.path().to_owned();
-    tauri::async_runtime::spawn_blocking(move || {
+    let profile = Some(target.id.clone());
+    logs::run(app, Source::Profiles, profile, move |app| {
         let request = Inspect {
             target,
             draft: None,
@@ -185,7 +194,6 @@ async fn compare_folder(
         inspect(&app, db(&app)?, request, Some(&folder)).map(Some)
     })
     .await
-    .map_err(worker_error)?
 }
 
 #[tauri::command]
@@ -197,9 +205,10 @@ async fn choose_deployment_folder(app: AppHandle) -> Result<Option<DeploymentSta
     else {
         return Ok(None);
     };
-    tauri::async_runtime::spawn_blocking(move || db(&app)?.choose_target(chosen.path()).map(Some))
-        .await
-        .map_err(worker_error)?
+    logs::run(app, Source::Deploy, None, move |app| {
+        db(app)?.choose_target(chosen.path()).map(Some)
+    })
+    .await
 }
 
 #[tauri::command]
@@ -207,11 +216,13 @@ async fn preview_deployment(
     app: AppHandle,
     target: Option<atrium_storage::Target>,
 ) -> Result<DeploymentPlan, Failure> {
-    tauri::async_runtime::spawn_blocking(move || {
-        db(&app)?.preview_deployment(target, deployment_progress(&app))
+    let profile = target.as_ref().map(|target| target.id.clone());
+    logs::run(app, Source::Deploy, profile, move |app| {
+        let plan = db(app)?.preview_deployment(target, deployment_progress(app))?;
+        logs::planned(app, &plan);
+        Ok(plan)
     })
     .await
-    .map_err(worker_error)?
 }
 
 /// Set by the page. Only one deployment task runs at a time, and each one clears it first.
@@ -254,25 +265,24 @@ static DEPLOYING: Mutex<()> = Mutex::new(());
 
 #[tauri::command]
 async fn deployment(app: AppHandle, request: DeploymentAction) -> Result<DeploymentState, Failure> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let mut store = db(&app)?;
+    logs::run(app, Source::Deploy, logs::plan(&request), move |app| {
+        let mut store = db(app)?;
         let _deploying = DEPLOYING.lock();
-        match request {
+        let state = match &request {
             DeploymentAction::Status => store.deployment_state(),
-            DeploymentAction::Apply { id } => {
-                store.apply_deployment(&id, deployment_progress(&app))
-            }
+            DeploymentAction::Apply { id } => store.apply_deployment(id, deployment_progress(app)),
             DeploymentAction::Resolve { id, path, action } => {
-                store.resolve_deployment(&id, path.as_deref(), action, deployment_progress(&app))
+                store.resolve_deployment(id, path.as_deref(), *action, deployment_progress(app))
             }
             DeploymentAction::Recover { id } => {
-                store.recover_deployment(&id, deployment_progress(&app))
+                store.recover_deployment(id, deployment_progress(app))
             }
             DeploymentAction::Forget => store.forget_target(),
-        }
+        }?;
+        logs::deployment(app, &request, &state);
+        Ok(state)
     })
     .await
-    .map_err(worker_error)?
 }
 
 // The WebView can only import the paths chosen in the native dialog or
@@ -366,7 +376,7 @@ async fn choose_zips(app: AppHandle) -> Result<Vec<Offer>, Failure> {
         .iter()
         .map(|f| f.path().to_owned())
         .collect::<Vec<_>>();
-    offer(&app, &paths)
+    logs::check(&app, Source::Library, None, offer(&app, &paths))
 }
 
 #[tauri::command]
@@ -390,9 +400,10 @@ async fn open_installer(
     token: u64,
     target: Option<atrium_storage::Target>,
 ) -> Result<Option<Wizard>, Failure> {
-    let path = offered(&app, token)?.path;
-    tauri::async_runtime::spawn_blocking(move || {
-        let Some(installer) = db(&app)?.installer(&path, target.as_ref())? else {
+    let profile = target.as_ref().map(|target| target.id.clone());
+    logs::run(app, Source::Library, profile, move |app| {
+        let path = offered(app, token)?.path;
+        let Some(installer) = db(app)?.installer(&path, target.as_ref())? else {
             return Ok(None);
         };
         let wizard = installer.wizard(&[])?;
@@ -403,7 +414,6 @@ async fn open_installer(
         Ok(Some(wizard))
     })
     .await
-    .map_err(worker_error)?
 }
 
 /// The pages of an open installer after these choices.
@@ -413,19 +423,21 @@ async fn installer_pages(
     token: u64,
     choices: Vec<Choice>,
 ) -> Result<Wizard, Failure> {
-    let installer = offered(&app, token)?.installer.ok_or_else(expired)?;
-    tauri::async_runtime::spawn_blocking(move || installer.wizard(&choices))
-        .await
-        .map_err(worker_error)?
+    logs::run(app, Source::Library, None, move |app| {
+        let installer = offered(app, token)?.installer.ok_or_else(expired)?;
+        installer.wizard(&choices)
+    })
+    .await
 }
 
 /// The bytes of an image, by the key that the pages have for it.
 #[tauri::command]
 async fn installer_image(app: AppHandle, token: u64, image: String) -> Result<Response, Failure> {
-    let path = offered(&app, token)?.path;
-    tauri::async_runtime::spawn_blocking(move || fomod::image(&path, &image).map(Response::new))
-        .await
-        .map_err(worker_error)?
+    logs::run(app, Source::Library, None, move |app| {
+        let path = offered(app, token)?.path;
+        fomod::image(&path, &image).map(Response::new)
+    })
+    .await
 }
 
 /// Imports everything in a ZIP or, with choices, what its open installer copies for them.
@@ -441,8 +453,10 @@ async fn import_zip(
         cancel,
         installer,
         ..
-    } = offered(&app, token)?;
-    tauri::async_runtime::spawn_blocking(move || {
+    } = logs::check(&app, Source::Library, None, offered(&app, token))?;
+    let title = format!("{} {}", details.name.trim(), details.version.trim());
+    let (handle, zip) = (app.clone(), path.clone());
+    let result = tauri::async_runtime::spawn_blocking(move || {
         let progress = reporter(&cancel, |progress| {
             let _ = app.emit("import-progress", Update { token, progress });
         });
@@ -460,26 +474,33 @@ async fn import_zip(
         result
     })
     .await
-    .map_err(worker_error)?
+    .unwrap_or_else(|error| Err(worker_error(error)));
+    logs::import(&handle, &zip, &title, &result);
+    result
 }
 #[tauri::command]
 async fn library_files(app: AppHandle, id: String) -> Result<Vec<LibraryFile>, Failure> {
-    tauri::async_runtime::spawn_blocking(move || db(&app)?.list_files(&id))
-        .await
-        .map_err(worker_error)?
+    logs::run(app, Source::Library, None, move |app| {
+        db(app)?.list_files(&id)
+    })
+    .await
 }
 #[tauri::command]
 async fn remove_version(app: AppHandle, id: String) -> Result<(), Failure> {
-    tauri::async_runtime::spawn_blocking(move || db(&app)?.remove_version(&id))
-        .await
-        .map_err(worker_error)?
+    logs::run(app, Source::Library, None, move |app| {
+        db(app)?.remove_version(&id)
+    })
+    .await
 }
 #[tauri::command]
 fn open_bookmark(app: AppHandle, id: String) -> Result<(), Failure> {
     // Resolve only a stored, validated HTTP(S) URL. Never use a shell string.
-    let url = db(&app)?.bookmark_url(&id)?;
-    browse(&url)
-        .map_err(|_| Failure::new("OPEN", "Could not open the browser. Copy the link instead."))
+    let url = db(&app).and_then(|store| store.bookmark_url(&id));
+    let opened = url.and_then(|url| {
+        browse(&url)
+            .map_err(|_| Failure::new("OPEN", "Could not open the browser. Copy the link instead."))
+    });
+    logs::check(&app, Source::Library, None, opened)
 }
 
 #[cfg(not(windows))]
@@ -538,17 +559,20 @@ fn shell_open(target: &str, folder: Option<&std::path::Path>) -> std::io::Result
     }
 }
 fn main() {
-    tauri::Builder::default()
+    let app = tauri::Builder::default()
         .manage(Queue::default())
         .manage(Mutex::new(LastResult::default()))
         .on_window_event(|window, event| {
             if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
-                let _ = window.emit("zip-drop", offer(window.app_handle(), paths));
+                let app = window.app_handle();
+                let offers = logs::check(app, Source::Library, None, offer(app, paths));
+                let _ = window.emit("zip-drop", offers);
             }
         })
         .invoke_handler(tauri::generate_handler![
             workspace,
             launcher::launcher,
+            logs::logs,
             inspect_profile,
             preview_files,
             related_mods,
@@ -569,12 +593,13 @@ fn main() {
             open_bookmark
         ])
         .build(tauri::generate_context!())
-        .expect("Unable to start Atrium")
-        .run(|_, event| {
-            if let RunEvent::Exit = event {
-                drop(DEPLOYING.lock());
-            }
-        });
+        .expect("Unable to start Atrium");
+    logs::start(app.handle());
+    app.run(|_, event| {
+        if let RunEvent::Exit = event {
+            drop(DEPLOYING.lock());
+        }
+    });
 }
 
 #[cfg(test)]
