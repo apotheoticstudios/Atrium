@@ -22,8 +22,6 @@ export default defineConfig({
   test: {
     include: ['ui/tests/**/*.test.{ts,tsx}'],
     environment: 'jsdom',
-    // The tests use the real backend, which takes more than the usual 5 s on GitHub's Windows PCs.
-    testTimeout: 30_000,
     // The page tests work on real files, which takes GitHub's Windows machines over 5 seconds.
     testTimeout: 30_000,
   },
