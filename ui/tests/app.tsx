@@ -89,6 +89,8 @@ export const desk: Desk = {
   ask: async (type, more) => bridge({ request: { type, ...more } }),
   progress: async () => () => {},
   cancel: async () => {},
+  runs: async () => () => {},
+  release: async () => {},
   backups: async () => [],
   restore: async () => {},
   find: async () => false,

@@ -1,5 +1,14 @@
 import type { Collection, Comparison, Member, Used } from './collections'
-import type { Difference, Event, FileChanges, Past, Restored } from './history'
+import type {
+  Difference,
+  Event,
+  FileChanges,
+  OpenRun,
+  Past,
+  Restored,
+  RunReport,
+  TextChange,
+} from './history'
 import type { Progress } from './types'
 
 /** A copy of the catalogue, which has no mods in it. */
@@ -58,6 +67,7 @@ export type Answers = {
 
   /** The newest ones first. */
   events: Event[]
+  event: Event
   eventFiles: FileChanges
   /** Everything that happened to one file, the newest first. */
   fileHistory: Past[]
@@ -65,6 +75,16 @@ export type Answers = {
   /** What has to change to get from one moment to the other. */
   compareProfiles: Difference
   restoreProfile: Restored
+
+  openRuns: OpenRun[]
+  runReport: RunReport
+  /** A crash log as it was written. */
+  runText: string
+  textChange: TextChange
+  /** Null as the verdict goes back to the guess of the library. */
+  setVerdict: Event
+  /** Makes a mod from files that a program wrote. */
+  capture: { variantId: string }
 
   /** The newest one first. */
   collections: Collection[]
@@ -88,6 +108,10 @@ export type Desk = {
   /** How far the one request is that takes long. */
   progress: (cb: (progress: Progress) => void) => Promise<() => void>
   cancel: () => Promise<void>
+  /** Calls back when a run changes, with its event once it is over. */
+  runs: (cb: (finished: Event | null) => void) => Promise<() => void>
+  /** Stops waiting for a program, which goes on by itself. */
+  release: (id: number) => Promise<void>
   /** For a library that does not open. */
   backups: () => Promise<Backup[]>
   /** Atrium restarts after this. */

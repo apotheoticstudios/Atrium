@@ -1,5 +1,5 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
-import type { Difference, Event, FileChange, FileChanges, Past } from '../history'
+import type { Difference, Event, FileChange, FileChanges, OpenRun, Past, Verdict } from '../history'
 import { Icon } from '../icons'
 import type { Desk } from '../requests'
 import type { Profile, Target, Workspace } from '../types'
@@ -7,9 +7,11 @@ import { Dialog } from './Dialog'
 import { failure } from './failure'
 import { bytes } from './format'
 import { hint } from './Hint'
-import { differences, eventWords, signOf } from './history'
+import { differences, eventWords, isBad, isRun, signOf, verdicts } from './history'
+import { MakeMod } from './MakeMod'
 import type { Note } from './Notice'
 import { Differences, restored } from './Restore'
+import { Changed, Release, RunReport } from './RunReport'
 import { Tool } from './Toolbar'
 import { count, fileName, lasted, moment } from './words'
 
@@ -25,6 +27,8 @@ export function EventDetails({
   save,
   load,
   tell,
+  runs,
+  refresh,
   changed,
   close,
 }: {
@@ -35,17 +39,27 @@ export function EventDetails({
   save: () => Promise<Target>
   load: (workspace: Workspace) => void
   tell: (note: Note) => void
+  /** What runs now. */
+  runs: OpenRun[]
+  /** Reads the library again. */
+  refresh: () => Promise<unknown>
   /** Without an event, everything can be different. */
   changed: (event?: Event) => void
   close: () => void
 }) {
   // The history of a file leads to other events.
   const [event, setEvent] = useState(first)
-  const [tab, setTab] = useState<'about' | 'changes' | 'files'>('about')
+  const [tab, setTab] = useState<'about' | 'report' | 'changes' | 'files'>(firstTab(first))
+  const [making, setMaking] = useState(false)
+  const show = (event: Event) => {
+    setEvent(event)
+    setTab(firstTab(event))
+  }
   const { title, state } = eventWords(event)
   const sign = signOf(event)
   const tabs = {
     about: { label: 'Overview', number: undefined },
+    ...(hasReport(event) ? { report: { label: 'Report', number: undefined } } : {}),
     ...(event.kind === 'profile' && event.profileId
       ? { changes: { label: 'Changes', number: undefined } }
       : {}),
@@ -85,12 +99,18 @@ export function EventDetails({
   const shown = change?.key === key ? change : undefined
   const lines = shown?.is && differences(shown.is)
 
+  const running = runs.some(({ id }) => id === event.id)
+  const writes = isRun(event) || event.kind === 'outside'
+  /** The profile of the event, or the open one if that is gone. */
+  async function targetOf() {
+    const mine = await save()
+    return !own || own.id === profile.id ? mine : { id: own.id, revision: own.revision }
+  }
   async function restore() {
     setBusy(true)
     setError('')
     try {
-      const mine = await save()
-      const target = own!.id === profile.id ? mine : { id: own!.id, revision: own!.revision }
+      const target = await targetOf()
       const moment = { profileId: own!.id, event: event.id }
       const { workspace, missing } = await desk.ask('restoreProfile', { target, moment })
       load(workspace)
@@ -124,7 +144,7 @@ export function EventDetails({
               role="tab"
               aria-selected={key === tab}
               tabIndex={key === tab ? 0 : -1}
-              autoFocus={key === 'about'}
+              autoFocus={key === tab}
               onClick={() => setTab(key)}
             >
               {tabs[key].label}
@@ -135,7 +155,14 @@ export function EventDetails({
           ))}
         </div>
       )}
-      <div className={'body ' + tab} role="tabpanel" aria-label={tabs[tab].label} tabIndex={0}>
+      <div
+        // Starts at the top each time.
+        key={event.id + tab}
+        className={'body ' + tab}
+        role="tabpanel"
+        aria-label={tabs[tab].label}
+        tabIndex={0}
+      >
         {tab === 'about' && (
           <About
             key={event.id}
@@ -147,6 +174,7 @@ export function EventDetails({
             }}
           />
         )}
+        {tab === 'report' && <RunReport key={event.id} {...{ desk, event, show }} />}
         {tab === 'changes' && (
           <>
             <div className="bar" role="group" aria-label="Compare with">
@@ -169,16 +197,7 @@ export function EventDetails({
             )}
           </>
         )}
-        {tab === 'files' && (
-          <Files
-            key={event.id}
-            {...{ desk, event }}
-            show={(event) => {
-              setEvent(event)
-              setTab('about')
-            }}
-          />
-        )}
+        {tab === 'files' && <Files key={event.id} {...{ desk, event }} show={show} />}
       </div>
       {error && (
         <p className="at-fail2 t-small" role="alert">
@@ -186,6 +205,18 @@ export function EventDetails({
         </p>
       )}
       <footer>
+        {running && (
+          <Release desk={desk} id={event.id} name={event.subject} className="at-btn t-strong" />
+        )}
+        {tab === 'files' && writes && (
+          <button
+            className="at-btn t-strong"
+            {...hint('Copies them into the library, so that you can turn them off or undo them')}
+            onClick={() => setMaking(true)}
+          >
+            Make a mod
+          </button>
+        )}
         {tab === 'changes' && compared === 'now' && (
           <button
             className="at-btn t-strong"
@@ -200,9 +231,23 @@ export function EventDetails({
           Done
         </button>
       </footer>
+      {making && (
+        <MakeMod
+          {...{ desk, event, refresh, tell }}
+          profile={(own ?? profile).name}
+          target={targetOf}
+          close={(done) => {
+            setMaking(false)
+            if (done) close()
+          }}
+        />
+      )}
     </Dialog>
   )
 }
+const hasReport = (event: Event) =>
+  isRun(event) && (event.outcome === 'done' || event.outcome === 'stopped')
+const firstTab = (event: Event) => (hasReport(event) && isBad(event) ? 'report' : 'about')
 
 function About({
   desk,
@@ -219,7 +264,8 @@ function About({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const { more } = eventWords(event)
-  const { started, ended } = event
+  const { started, ended, details } = event
+  const text = (name: string) => String(details[name] ?? '')
   const fact = (label: string, value: ReactNode) =>
     value && (
       <>
@@ -227,11 +273,11 @@ function About({
         <span className="t-body">{value}</span>
       </>
     )
-  async function keep() {
+  async function keep(change: () => Promise<Event>) {
     setBusy(true)
     setError('')
     try {
-      changed(await desk.ask('setNote', { id: event.id, text: note }))
+      changed(await change())
     } catch (err) {
       setError(failure(err).message)
     }
@@ -239,9 +285,44 @@ function About({
   }
   return (
     <div className="at-form">
-      {fact(event.failure ? 'Why' : 'Details', more)}
+      {hasReport(event) && (
+        <>
+          <label className="label t-small" htmlFor="at-verdict">
+            Result
+          </label>
+          <select
+            id="at-verdict"
+            className="t-body"
+            {...hint(
+              'Atrium guesses this. Correct it, since later runs are compared with good ones.',
+            )}
+            value={text('said')}
+            disabled={busy}
+            onChange={(e) => {
+              const verdict = e.currentTarget.value || null
+              void keep(() => desk.ask('setVerdict', { id: event.id, verdict }))
+            }}
+          >
+            <option value="">{verdicts[details.verdict as Verdict]}</option>
+            {Object.entries(verdicts)
+              .filter(([key]) => key !== details.verdict)
+              .map(([key, label]) => (
+                <option key={key} value={key}>
+                  {label}, I say
+                </option>
+              ))}
+          </select>
+        </>
+      )}
+      {fact('End', text('meaning'))}
+      {!hasReport(event) && fact(event.failure ? 'Why' : 'Details', more)}
       {fact('Time', moment(started))}
-      {fact('Took', ended && ended - started > 999 && lasted(ended - started))}
+      {fact(
+        'Took',
+        hasReport(event) ? more : ended && ended - started > 999 && lasted(ended - started),
+      )}
+      {isRun(event) && fact('Program', text('program'))}
+      {event.kind === 'game' && fact('Version', text('version'))}
       {event.kind !== 'profile' && fact('Profile', profile)}
       {fact('Folder', event.kind === 'deploy' && String(event.details.folder ?? ''))}
       <label className="label t-small" htmlFor="at-eventnote">
@@ -259,7 +340,11 @@ function About({
           onChange={(e) => setNote(e.currentTarget.value)}
         />
         {note.trim() !== (event.note ?? '') && (
-          <button className="at-btn t-strong" disabled={busy} onClick={() => void keep()}>
+          <button
+            className="at-btn t-strong"
+            disabled={busy}
+            onClick={() => void keep(() => desk.ask('setNote', { id: event.id, text: note }))}
+          >
             Save note
           </button>
         )}
@@ -273,6 +358,9 @@ function About({
   )
 }
 
+const toTop = (el: HTMLElement | null) => {
+  if (el) el.parentElement!.scrollTop = 0
+}
 /** The files that an event changed, and what else ever happened to one of them. */
 function Files({ desk, event, show }: { desk: Desk; event: Event; show: (event: Event) => void }) {
   const [search, setSearch] = useState('')
@@ -322,11 +410,14 @@ function Files({ desk, event, show }: { desk: Desk; event: Event; show: (event: 
   if (one)
     return (
       <>
-        <div className="bar">
+        <div className="bar" ref={toTop}>
           <Tool onClick={() => setOne(undefined)}>Back</Tool>
           <b className="t-path">{one.path}</b>
         </div>
         {problem}
+        {one.kind !== 'moved' && /\.(ini|toml|json|txt|ccc)$/i.test(one.path) && (
+          <Changed desk={desk} id={event.id} path={one.path} />
+        )}
         <ul className="at-facts past" aria-label="What happened to this file">
           {past?.map(({ change, event: other }) => {
             const { title } = eventWords(other)

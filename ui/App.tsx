@@ -15,6 +15,7 @@ import { failure, type Failure } from './features/failure'
 import { newestFirst } from './features/format'
 import { Hints } from './features/Hint'
 import { History } from './features/HistoryPage'
+import { useRuns } from './features/runs'
 import { ImportDialog } from './features/ImportDialog'
 import { EditMods } from './features/ModEdit'
 import { Library, type Shelf } from './features/Library'
@@ -157,7 +158,8 @@ export function App(props: AppProps) {
   const [plugins, setPlugins] = useState<Plugin[]>()
   const [installed, setInstalled] = useState<DeploymentState>()
   const [launch, setLaunch] = useState<LaunchState>()
-  const [running, setRunning] = useState<string[]>([])
+  /** What is about to start. */
+  const [starting, setStarting] = useState<string[]>([])
   const [checks, setChecks] = useState(0)
   const again = useCallback(() => setChecks((n) => n + 1), [])
   /** Load orders before each change on Plugins. */
@@ -269,6 +271,19 @@ export function App(props: AppProps) {
     plugins,
     save,
   })
+
+  const live = useRuns(props.desk, setNote, (event) => {
+    setNote(null)
+    go('history', String(event.id))
+  })
+  /** Another one as soon as something may have been recorded. */
+  const news = useMemo(() => ({}), [state.data, live, installed])
+  /** The tools that start or run, and Skyrim as `game`. */
+  const running = useMemo(() => {
+    const named = new Map(launch?.tools.map(({ name, id }) => [name, id]))
+    const ids = live.map(({ game, subject }) => (game ? 'game' : (named.get(subject) ?? '')))
+    return [...starting, ...ids]
+  }, [starting, live, launch?.tools])
 
   const headings = useSections({ desk: props.desk, profile: saved, save, show: setNote })
   const { notes, edit } = useNotes(props.desk, variants.size)
@@ -584,7 +599,7 @@ export function App(props: AppProps) {
 
   async function run(tool: string, action: LaunchAction) {
     if (running.includes(tool)) return
-    setRunning((all) => [...all, tool])
+    setStarting((all) => [...all, tool])
     setNote(null)
     try {
       if (tool === 'game') {
@@ -605,7 +620,7 @@ export function App(props: AppProps) {
       const title = tool === 'game' ? 'Can’t launch' : 'Can’t run this tool'
       setNote({ kind: 'cross', title, text: message })
     } finally {
-      setRunning((all) => all.filter((t) => t !== tool))
+      setStarting((all) => all.filter((t) => t !== tool))
     }
   }
   function cannotLaunch(found: LaunchState, { label, detail }: { label: string; detail: string }) {
@@ -742,6 +757,7 @@ export function App(props: AppProps) {
         pins={beside}
         launch={{
           busy: running.includes('game'),
+          running: live.find((run) => run.game),
           title: game?.skse ? 'Start Skyrim with SKSE' : 'Start Skyrim',
           go: () => void run('game', { type: 'runGame', skse: !!game?.skse }),
         }}
@@ -863,7 +879,9 @@ export function App(props: AppProps) {
               profile={saved}
               profiles={data.profiles}
               at={at}
-              news={state.data}
+              news={news}
+              runs={live}
+              refresh={() => perform({ type: 'load' })}
               save={save}
               load={replace}
               tell={setNote}
@@ -900,6 +918,8 @@ export function App(props: AppProps) {
             pinPurge={(on) => setPins(on ? [PURGE] : [])}
             sort={sortList}
             running={running}
+            live={live}
+            desk={props.desk}
             runs={runs[saved.id] ?? {}}
             run={(id) => void run(id, { type: 'runTool', id })}
             purge={{ go: purge, off: nothing, busy: working }}

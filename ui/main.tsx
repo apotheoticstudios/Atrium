@@ -155,6 +155,7 @@ const alone = new Set<keyof Answers>([
   'setCollected',
   'useCollection',
   'removeCollection',
+  'capture',
 ])
 const desk: Desk | undefined = desktop
   ? {
@@ -165,6 +166,11 @@ const desk: Desk | undefined = desktop
       progress: (cb) =>
         desktop.event.listen<Parameters<typeof cb>[0]>('request-progress', (e) => cb(e.payload)),
       cancel: () => desktop.core.invoke('cancel_request'),
+      runs: (cb) =>
+        desktop.event.listen<{ finished: Parameters<typeof cb>[0] }>('run', (e) =>
+          cb(e.payload.finished),
+        ),
+      release: (id) => desktop.core.invoke('release_run', { id }),
       backups: () => desktop.core.invoke('rescue_backups'),
       restore: (name) => desktop.core.invoke('rescue', { name }),
       find: () => desktop.core.invoke('find_library'),

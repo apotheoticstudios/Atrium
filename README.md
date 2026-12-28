@@ -87,6 +87,8 @@ Skyrim starts with the files that are already in its folder. Atrium does not put
 
 **History** lists what Atrium, Skyrim and your tools did. Open an entry to give it a note, to see its files, and to see everything that ever happened to one of them. An entry of a profile also shows what changed, and **Restore** brings the whole profile back to that moment. Entries without a note go after 180 days.
 
+When Skyrim or a tool ends badly, Atrium says so. **Show report** has the likely causes, the crash log and what changed since the last run that went well. Correct **Result** if Atrium guessed wrong, because later runs are compared with the good ones. Under **Files**, **Make a mod** puts what a tool wrote into the library as a mod of its own. If a program stays open in the background, **Stop waiting** in **Tools** lets it go on by itself.
+
 **Logs** shows what Atrium did and what went wrong, mixed with the logs of LOOT, SKSE, Papyrus and crashes. **Details** has every step of Atrium with its error codes. **Save report** puts together what somebody who helps you needs to know. It leaves out names, folders and keys, and you see all of it before it is saved. Atrium sends it nowhere.
 
 ## Formats and storage

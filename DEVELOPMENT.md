@@ -187,6 +187,8 @@ The page does not offer the `mark` of a section, but it keeps what is there.
 
 `ui/features/HistoryPage.tsx` reads `events` in parts of 200, with the filters and the search in the query, and reads the newest part again when the workspace changes. `eventWords` in `ui/features/history.ts` has the words for every kind of event. A kind that it does not know shows its subject. "What it changed" compares the state after the event before with the state after this one, so the oldest recorded state has nothing to compare with and shows the message of the library.
 
+`useRuns` in `ui/features/runs.ts` holds the programs that run and reads them again with each event `run`. It shows a note when one ends badly. `openRuns` has no number of the tool, so Tools finds it by its name. `RunReport.tsx` is a tab in the window of an event. `MakeMod.tsx` guesses which folder stands for `Data` from the names in it, and takes all of its files. In tests, `run` of the bridge writes files and ends with a code, as if a program had run.
+
 ## Nexus Mods
 
 This is a test version for a personal API key. Signing in through the browser comes later. Nexus Mods first has to register Atrium for that.
@@ -346,8 +348,7 @@ Everything below is built and tested on a Mac. **Most of it has no page yet.** T
 
 | Purpose            | Requests                                                                                       |
 | ------------------ | ---------------------------------------------------------------------------------------------- |
-| What happened      | `event`, `detailedLog`                                                                         |
-| Runs               | `openRuns`, `runReport`, `runText`, `textChange`, `setVerdict`, `capture`                      |
+| What happened      | `detailedLog`                                                                                  |
 | Finding a problem  | `verify`, `checkGameFiles`, `beginSearch`, `searches`, `answerSearch`, `endSearch`             |
 | Keeping order      | `contents`, `ignoreUpdate`                                                                     |
 | Settings and saves | `iniSettings`, `setIni`, `ownSaves`, `setOwnSaves`, `neededBySave`, `removeSaves`, `copySaves` |
@@ -356,9 +357,6 @@ Everything below is built and tested on a Mac. **Most of it has no page yet.** T
 | Command                        | What it does                                                                                                  |
 | ------------------------------ | ------------------------------------------------------------------------------------------------------------- |
 | `saves`                        | The saves of a profile with missing plugins                                                                   |
-| `inspect_package`, `reinstall` | Everything about an archive, and installing a stored one again with other choices                             |
-| `nexus_downloads`              | The download queue, `nxm:` links, updates, what mods need, finding the page of a file, endorsing and tracking |
-| `release_run`                  | Stops waiting for a program that Atrium still follows                                                         |
 
 Events are `run`, `collected`, `nexus-downloads` and `nexus-work`, next to the ones that the pages use already.
 

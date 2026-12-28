@@ -1,0 +1,48 @@
+import { useEffect, useRef, useState } from 'react'
+import type { Event, OpenRun } from '../history'
+import type { Desk } from '../requests'
+import { eventWords, isBad } from './history'
+import type { Note } from './Notice'
+
+/** The programs that run now. Says so when one of them ends badly. */
+export function useRuns(
+  desk: Desk | undefined,
+  show: (note: Note) => void,
+  open: (event: Event) => void,
+) {
+  const [runs, setRuns] = useState<OpenRun[]>([])
+  const latest = useRef({ show, open })
+  latest.current = { show, open }
+  useEffect(() => {
+    if (!desk) return
+    let wanted = true
+    const read = () =>
+      desk.ask('openRuns').then(
+        (runs) => wanted && setRuns(runs),
+        () => undefined,
+      )
+    async function ended(event: Event) {
+      if (!isBad(event)) return
+      const report = await desk!.ask('runReport', { id: event.id }).catch(() => undefined)
+      if (!wanted) return
+      const { title, state } = eventWords(event)
+      const cause = report?.causes[0]?.text ?? event.details.meaning ?? 'Atrium found no cause.'
+      latest.current.show({
+        kind: 'cross',
+        title: `${event.subject}: ${state ?? title}`,
+        text: String(cause),
+        actions: [{ label: 'Show report', go: () => latest.current.open(event) }],
+      })
+    }
+    void read()
+    const sub = desk.runs((event) => {
+      void read()
+      if (event) void ended(event)
+    })
+    return () => {
+      wanted = false
+      void sub.then((stop) => stop())
+    }
+  }, [desk])
+  return runs
+}

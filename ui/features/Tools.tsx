@@ -1,11 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Icon, type IconName } from '../icons'
+import type { OpenRun } from '../history'
 import type { LaunchAction, LaunchState, Tool as Program } from '../launcher'
 import { failure } from './failure'
 import { useDrag, land } from './drag'
 import { useList, type Column } from './List'
 import { move } from './order'
+import { Release } from './RunReport'
 import { Tool } from './Toolbar'
+import type { Desk } from '../requests'
 import { ToolEdit } from './ToolEdit'
 import { hint } from './Hint'
 import { fileName, when } from './words'
@@ -74,6 +77,8 @@ export function Tools({
   pinPurge,
   sort,
   running,
+  live,
+  desk,
   runs,
   run,
   purge,
@@ -84,7 +89,11 @@ export function Tools({
   at: string | undefined
   pinPurge: (on: boolean) => void
   sort: (ids: string[]) => Promise<unknown>
+  /** The tools that start or run. */
   running: string[]
+  /** The programs that run, by their names. */
+  live: OpenRun[]
+  desk: Desk | undefined
   /** When each tool ran last in this profile. */
   runs: Record<string, number>
   run: (id: string) => void
@@ -94,14 +103,22 @@ export function Tools({
   const table = useRef<HTMLDivElement>(null)
   const [error, setError] = useState('')
   const [edited, setEdited] = useState<string | null>(null)
+  const open = (tool: Program) => live.find(({ game, subject }) => !game && subject === tool.name)
   const items = useMemo(
     () =>
       tools.map((tool): Item => {
         const busy = tool.id === PURGE ? purge.busy : running.includes(tool.id)
-        const status = tool.id === PURGE ? '' : busy ? 'Running' : states[tool.status].label
+        const status =
+          tool.id === PURGE
+            ? ''
+            : busy
+              ? open(tool)?.hung
+                ? 'Not responding'
+                : 'Running'
+              : states[tool.status].label
         return { tool, status, last: runs[tool.id] }
       }),
-    [tools, running, runs, purge.busy],
+    [tools, running, live, runs, purge.busy],
   )
   const list = useList('tools', columns, items, text)
   const byId = new Map(list.shown.map((item) => [item.tool.id, item]))
@@ -119,7 +136,7 @@ export function Tools({
   })
   const pins = tools.filter((tool) => tool.pinned).length
   const full = pins >= MOST
-  const open = tools.find((tool) => tool.id === edited)
+  const editing = tools.find((tool) => tool.id === edited)
   useEffect(() => {
     const row = at && table.current?.querySelector(`[data-id="${CSS.escape(at)}"]`)
     if (row) row.querySelector<HTMLElement>('.acts button:not(:disabled)')?.focus()
@@ -254,10 +271,18 @@ export function Tools({
                   </Tool>
                 ) : (
                   <>
-                    {tool.status === 'ready' && (
-                      <Tool label={'Run ' + tool.name} disabled={busy} onClick={() => run(tool.id)}>
-                        Run
-                      </Tool>
+                    {desk && open(tool) ? (
+                      <Release desk={desk} id={open(tool)!.id} name={tool.name} />
+                    ) : (
+                      tool.status === 'ready' && (
+                        <Tool
+                          label={'Run ' + tool.name}
+                          disabled={busy}
+                          onClick={() => run(tool.id)}
+                        >
+                          Run
+                        </Tool>
+                      )
                     )}
                     <Tool
                       label={'Edit ' + tool.name}
@@ -274,13 +299,13 @@ export function Tools({
         })}
         {!shown.length && <p className="at-none t-small">No tools match.</p>}
       </div>
-      {open && (
+      {editing && (
         <ToolEdit
-          key={open.id}
-          tool={open}
+          key={editing.id}
+          tool={editing}
           act={act}
           remove={async () => {
-            await act({ type: 'removeTool', id: open.id })
+            await act({ type: 'removeTool', id: editing.id })
             // Its own button is gone.
             requestAnimationFrame(() => adder()?.focus())
           }}

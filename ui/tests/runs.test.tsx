@@ -1,0 +1,199 @@
+import { writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { act } from 'react'
+import { beforeEach, expect, test } from 'vitest'
+import { placesOf } from '../features/MakeMod'
+import type { Event } from '../history'
+import type { Desk } from '../requests'
+import {
+  app,
+  bridge,
+  button,
+  desk,
+  field,
+  launcher,
+  load,
+  mount,
+  press,
+  query,
+  text,
+  type,
+  visit,
+  wait,
+} from './app'
+
+const CRASH = `Skyrim SSE v1.6.1170
+CrashLoggerSSE v1-15-0-0 Dec 24 2024 00:53:02
+
+Unhandled exception "EXCEPTION_ACCESS_VIOLATION" at 0x7FFB25F41B2C oakroots.dll+0001B2C\tmov rax, [rcx]
+
+PROBABLE CALL STACK:
+\t[0] 0x7FFB25F41B2C      oakroots.dll+0001B2C
+`
+const documents = 'Documents/My Games/Skyrim Special Edition/'
+type Fake = { game?: boolean; files?: Record<string, string>; code?: number | null }
+/** Something ran for an hour, wrote these files and ended with this code. */
+async function ran(subject: string, { game = false, files = {}, code = 0 }: Fake) {
+  const { id, revision } = (await load()).profiles[0]
+  const program = game ? 'library.demo/SkyrimSE.exe' : 'forge/Forge.exe'
+  const run = { game, subject, program, files: Object.entries(files), code }
+  return bridge({ run, target: { id, revision } }) as Event
+}
+/** The bridge with news about runs. */
+function live() {
+  let tell: Parameters<Desk['runs']>[0] = () => {}
+  const released: number[] = []
+  const own: Desk = {
+    ...desk,
+    runs: async (cb) => {
+      tell = cb
+      return () => {}
+    },
+    release: async (id) => void released.push(id),
+  }
+  const news = async (event: Event | null) => {
+    await act(async () => tell(event))
+    await wait(100)
+  }
+  return { desk: own, news, released }
+}
+beforeEach(async () => {
+  await launcher(null, { type: 'demo' })
+})
+
+test('a crash says what may have caused it, and what changed since the last good run', async () => {
+  const mod = { name: 'Roots', version: '1', author: '', category: '' }
+  const files = [['SKSE/Plugins/OakRoots.dll', [1]]]
+  const { variantId } = bridge({ fixture: 1, details: mod, files }) as { variantId: string }
+  const ini = documents + 'Skyrim.ini'
+  await ran('Skyrim', { game: true, files: { [ini]: '[Display]\niSize H=1080\n' } })
+  const row = { variantId, enabled: true }
+  bridge({ type: 'save', target: { id: 'default', revision: 1 }, rows: [row] })
+
+  const { news, ...props } = live()
+  await mount({ desk: props.desk })
+  const crash = await ran('Skyrim', {
+    game: true,
+    code: 0xc0000005,
+    files: {
+      [ini]: '[Display]\niSize H=1440\n',
+      [documents + 'SKSE/crash-2026-12-28.log']: CRASH,
+      [documents + 'SKSE/oak.log']: '[error] Oak has no roots\n',
+    },
+  })
+  await news(crash)
+  expect(text('.at-note')).toContain('Skyrim: Crashed')
+  expect(text('.at-note')).toContain('Skyrim crashed inside oakroots.dll.')
+
+  await press('Show report')
+  await wait(200)
+  expect(document.querySelector('.at-note')).toBeNull()
+  expect(text('[role=tab][aria-selected=true]')).toBe('Report')
+  const report = text('.at-event .report')
+  expect(report).toContain('LikelySkyrim crashed inside oakroots.dll.Roots 1, new since')
+  expect(report).toContain('Mods added 1Roots 1')
+  expect(report).toContain('oak.logOak has no roots')
+  await press('Show crash log')
+  await wait(50)
+  expect(text('.at-event pre')).toBe(CRASH)
+  await press('Back')
+
+  // A settings file shows what the run changed in it.
+  await press('Files3')
+  await wait(50)
+  const [file] = [...document.querySelectorAll<HTMLElement>('.at-event button.link')].filter((el) =>
+    el.textContent!.endsWith('Skyrim.ini'),
+  )
+  await act(async () => file.click())
+  await wait(50)
+  expect(text('[aria-label="Changed settings"]')).toBe('iSize H1080 → 1440')
+
+  // The person knows better how it went.
+  await press('Overview')
+  expect(field('Result').textContent).toContain('Crashed')
+  await type(field('Result'), 'good')
+  await wait(50)
+  await press('Done')
+  await wait(50)
+  const first = query('.at-history .at-mod')
+  expect(first.textContent).toContain('Ran Skyrim1 h')
+  expect(first.querySelector('.sign .i')).toBeNull()
+})
+
+test('a program that runs shows it, and Atrium can stop waiting for it', async () => {
+  writeFileSync(join(app.dir, 'Forge.exe'), '')
+  writeFileSync(join(app.dir, 'tool'), join(app.dir, 'Forge.exe'))
+  await launcher(null, { type: 'addTool' })
+  const { news, released, ...props } = live()
+  await ran('Skyrim', { game: true, code: null })
+  await ran('Forge', { code: null })
+  await mount({ desk: props.desk })
+  expect(query<HTMLButtonElement>('.at-launch').disabled).toBe(true)
+  expect(text('.at-launch')).toBe('Running')
+  await visit('tools')
+  expect(text('.at-toollist [data-id]:last-of-type .status')).toBe('Running')
+  await press('Stop waiting')
+  expect(released).toHaveLength(1)
+  await visit('history')
+  await wait(100)
+  expect(text('.at-history .what > button')).toBe('Running Forge')
+  // It ends well, so nobody needs to hear about it.
+  await news(null)
+  expect(document.querySelector('.at-note')).toBeNull()
+})
+
+test('what a tool wrote becomes a mod', async () => {
+  await ran('Forge', {
+    files: {
+      'forge/Out/textures/a.dds': 'a',
+      'forge/Out/Oak.esp': 'b',
+      'forge/forge.txt': 'c',
+      'library.demo/Data/scripts/oak.pex': 'd',
+    },
+  })
+  await mount()
+  await visit('history')
+  await press('Runs')
+  await wait(100)
+  await act(async () => query('.at-history .what > button').click())
+  await press('Files4')
+  await wait(50)
+  await press('Make a mod')
+  await wait(50)
+  const choices = [...field('From').querySelectorAll('option')].map((el) => el.textContent)
+  expect(choices).toEqual(['Tool/Out, 2 files', 'Folder of Skyrim, 1 file'])
+  await type(field('Name'), 'Forged')
+  await press('Make')
+  await wait(200)
+  expect(document.querySelector('dialog')).toBeNull()
+  expect(text('.at-note')).toContain('Added Forged')
+  const { variants, profiles } = await load()
+  const made = variants.find(({ name }) => name === 'Forged')!
+  const files = bridge({ inspect: made.id }) as { path: string }[]
+  expect(files.map(({ path }) => path)).toEqual(['Oak.esp', 'textures/a.dds'])
+  expect(profiles[0].rows).toEqual([{ variantId: made.id, enabled: true }])
+})
+
+test('a run that cannot be read says so', async () => {
+  await ran('Skyrim', { game: true, code: 0xc0000005 })
+  const ask = (async (type: 'events', more: object) => {
+    if (String(type) === 'runReport') throw { code: 'DATABASE', message: 'It is gone.' }
+    return desk.ask(type, more as Record<string, unknown>)
+  }) as Desk['ask']
+  await mount({ desk: { ...desk, ask } })
+  await visit('history')
+  await wait(100)
+  await act(async () => query('.at-history .what > button').click())
+  await wait(50)
+  expect(text('.at-event [role=alert]')).toBe('It is gone.')
+  expect(button('Make a mod')).toBeUndefined()
+})
+
+test('the folder that stands for Data is found', () => {
+  const places = (...paths: string[]) => placesOf(paths).map(({ from }) => from)
+  expect(places('Tool/DynDOLOD_Output/Textures/a.dds')).toEqual(['Tool/DynDOLOD_Output'])
+  expect(places('Output/meshes/a.nif', 'output/x.esp')).toEqual(['Output'])
+  expect(places('Output/Data/meshes/a.nif')).toEqual(['Output'])
+  expect(places('Data/meshes/a.nif', 'd3d11.dll')).toEqual([null])
+  expect(places('Tool/Logs/a.txt', 'Documents/Skyrim.ini', 'AppData/plugins.txt')).toEqual([])
+})

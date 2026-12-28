@@ -1,4 +1,5 @@
 import type { CSSProperties, ReactNode } from 'react'
+import type { OpenRun } from '../history'
 import { Icon, Logo, type IconName } from '../icons'
 import type { Run } from './deploy'
 import { hint } from './Hint'
@@ -56,7 +57,7 @@ export function Sidebar({
     cancel: () => void
   }
   pins: Pin[]
-  launch: { busy: boolean; title: string; go: () => void }
+  launch: { busy: boolean; running?: OpenRun; title: string; go: () => void }
 }) {
   const link = (key: Page) => {
     const alert = key === 'conflicts' && unresolved > 0
@@ -116,11 +117,17 @@ export function Sidebar({
       <button
         className="at-launch t-strong"
         disabled={launch.busy}
-        {...hint(launch.title)}
+        {...hint(
+          launch.running
+            ? launch.running.hung
+              ? 'Skyrim does not respond'
+              : 'Skyrim is running'
+            : launch.title,
+        )}
         onClick={launch.go}
       >
         <Icon name="run" />
-        <span>Launch</span>
+        <span>{launch.running ? 'Running' : 'Launch'}</span>
       </button>
     </nav>
   )

@@ -1,5 +1,5 @@
-import type { Difference, Event } from '../history'
-import { count, fileName } from './words'
+import type { Difference, Event, Verdict } from '../history'
+import { count, fileName, lasted } from './words'
 
 /** What the numbers in the record of a profile say. */
 const numbers: [string, (n: number) => string][] = [
@@ -92,10 +92,22 @@ const words: Record<string, (event: Event) => [done: string, doing: string, more
     '',
     count(number(details.suspects), 'suspect'),
   ],
-  game: ({ subject }) => [`Ran ${subject}`, `Starting ${subject}`],
-  tool: ({ subject }) => [`Ran ${subject}`, `Starting ${subject}`],
   outside: () => ['Files changed outside of Atrium', ''],
 }
+/** A run of Skyrim or of a tool. */
+export const isRun = ({ kind }: Event) => kind === 'game' || kind === 'tool'
+export const verdicts: Record<Verdict, string> = {
+  good: 'Went well',
+  crashed: 'Crashed',
+  hung: 'Stopped responding',
+  notStarted: 'Did not start',
+  failed: 'Ended with an error',
+  unclear: 'Unclear',
+}
+/** How a run went. What the person says counts more. */
+const verdictOf = ({ details }: Event) => (details.said ?? details.verdict) as Verdict | undefined
+export const isBad = (event: Event) =>
+  isRun(event) && !['good', 'unclear', undefined].includes(verdictOf(event))
 const outcomes = {
   failed: 'Failed',
   cancelled: 'Cancelled',
@@ -103,21 +115,35 @@ const outcomes = {
   stopped: 'Cut short',
 }
 /** Which sign an event gets, if any. */
-export const signOf = ({ outcome }: Event) =>
-  outcome === 'failed' ? 'cross' : outcome === 'stopped' ? 'warning' : undefined
+export const signOf = (event: Event) =>
+  event.outcome === 'failed' || isBad(event)
+    ? 'cross'
+    : // Nobody saw the end of a run, but it did run.
+      event.outcome === 'stopped' && !isRun(event)
+      ? 'warning'
+      : undefined
 /** The message of a failure without its code. */
 export const why = (event: Event) => event.failure?.replace(/^[A-Z_0-9]+: /, '')
 
 /** What an event was, how it ended if that is not as planned, and what else to know. */
 export function eventWords(event: Event) {
-  const { kind, subject, outcome } = event
-  const [done, doing, more] = words[kind]?.(event) ?? [subject || kind, '']
-  if (!outcome) return { title: doing || done, state: 'Running', more: undefined }
-  if (outcome === 'done') return { title: done, state: undefined, more }
-  // Nobody saw the end of a run, but it did run.
-  const ran = outcome === 'stopped' && (kind === 'game' || kind === 'tool')
-  const state = ran ? undefined : outcomes[outcome]
-  return { title: ran ? done : doing || done, state, more: why(event) }
+  const { kind, subject, outcome, details } = event
+  const more = why(event)
+  if (isRun(event)) {
+    if (!outcome) return { title: 'Running ' + subject, state: undefined, more }
+    if (outcome === 'failed' || outcome === 'cancelled')
+      return { title: 'Starting ' + subject, state: outcomes[outcome], more }
+    const time = number(details.milliseconds)
+    return {
+      title: (verdictOf(event) === 'notStarted' ? 'Starting ' : 'Ran ') + subject,
+      state: isBad(event) ? verdicts[verdictOf(event)!] : undefined,
+      more: time > 999 ? lasted(time) : undefined,
+    }
+  }
+  const [done, doing, about] = words[kind]?.(event) ?? [subject || kind, '']
+  if (!outcome) return { title: doing || done, state: 'Running', more }
+  if (outcome === 'done') return { title: done, state: undefined, more: about }
+  return { title: doing || done, state: outcomes[outcome], more }
 }
 
 /** How two moments of a profile differ, with the names behind each line. */

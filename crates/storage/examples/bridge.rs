@@ -11,6 +11,7 @@ use std::{
     fs::File,
     io::Write,
     path::{Path, PathBuf},
+    time::{Duration, SystemTime},
 };
 use zip::{write::SimpleFileOptions, ZipWriter};
 
@@ -46,6 +47,11 @@ enum Request {
         #[serde(default)]
         files: Vec<(String, Vec<u8>)>,
     },
+    /// Pretends that Skyrim or a tool ran.
+    Run {
+        run: FakeRun,
+        target: Option<Target>,
+    },
     /// Adds a collection with this collection.json. Its bundled mods have only pine.txt.
     Collect {
         collection: Value,
@@ -63,6 +69,53 @@ enum Request {
     Remove {
         remove: String,
     },
+}
+
+/// Runs for an hour, writes these files and ends with this code. Without one, it still runs.
+#[derive(Deserialize)]
+struct FakeRun {
+    game: bool,
+    subject: String,
+    program: PathBuf,
+    files: Vec<(PathBuf, String)>,
+    code: Option<u32>,
+}
+fn run(store: &Store, dir: &Path, places: &Places, run: FakeRun, target: Option<&Target>) -> Value {
+    let program = dir.join(run.program);
+    let running = store.begin_run(run.game, &run.subject, &program, target, places);
+    for (path, text) in run.files {
+        let path = dir.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, text).unwrap();
+    }
+    let at = SystemTime::now();
+    let process = atrium_run::Process {
+        pid: 7,
+        path: program,
+        started: at - Duration::from_secs(3600),
+        ended: Some(at),
+        code: run.code,
+        real: true,
+        source: atrium_run::Source::Run,
+    };
+    let started = atrium_run::Process {
+        ended: None,
+        code: None,
+        ..process.clone()
+    };
+    let outcome = atrium_run::Outcome {
+        end: atrium_run::End::Ended(process.clone()),
+        at,
+        processes: vec![process],
+        complete: true,
+    };
+    json!(running.and_then(|mut running| {
+        running.saw(&store.events(), &atrium_run::Event::Started(started));
+        match run.code {
+            Some(_) => store.finish_run(running, Some(&outcome)).map(Some),
+            None => Ok(None),
+        }
+    }))
 }
 
 /// The desktop keeps a complete result and answers these from it. Here every request brings the
@@ -145,6 +198,10 @@ fn main() {
         Store::open_sample(&dir.join("test.sqlite3"))
     }
     .unwrap();
+    let places = Places {
+        documents: Some(dir.join("Documents")),
+        local: Some(dir.join("AppData")),
+    };
     let result = match request {
         Request::Launcher { launcher, target } => {
             use atrium_storage::launcher::LaunchAction;
@@ -176,12 +233,9 @@ fn main() {
             DeploymentRequest::Forget => json!(store.forget_target()),
         },
         Request::Action(action) => json!(store.execute(action)),
+        Request::Run { run: fake, target } => run(&store, &dir, &places, fake, target.as_ref()),
         Request::Ask { request } => {
             let picked = request.pick().map(|_| dir.join("picked"));
-            let places = Places {
-                documents: Some(dir.join("Documents")),
-                local: Some(dir.join("AppData")),
-            };
             let context = requests::Context {
                 places,
                 picked: picked.as_deref(),

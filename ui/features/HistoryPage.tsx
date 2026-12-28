@@ -1,5 +1,5 @@
 import { memo, useCallback, useEffect, useState } from 'react'
-import type { Event } from '../history'
+import type { Event, OpenRun } from '../history'
 import { Icon } from '../icons'
 import type { Desk } from '../requests'
 import type { Profile, Target, Workspace } from '../types'
@@ -43,7 +43,7 @@ export function History({
   desk: Desk
   profile: Profile
   profiles: Profile[]
-  /** The filter to begin with. */
+  /** The filter to begin with, or the number of an event to open. */
   at: string | undefined
   /** Another value means that something happened. */
   news: unknown
@@ -51,6 +51,8 @@ export function History({
   save: () => Promise<Target>
   load: (workspace: Workspace) => void
   tell: (note: Note) => void
+  runs: OpenRun[]
+  refresh: () => Promise<unknown>
 }) {
   const start = at && at in views ? (at as View) : undefined
   const [view, setView] = useState<View | undefined>(start)
@@ -64,6 +66,11 @@ export function History({
   const [tries, setTries] = useState(0)
   const [open, setOpen] = useState<Event>()
   const { save } = actions
+  const wanted = Number(at)
+  useEffect(() => {
+    if (wanted)
+      desk.ask('event', { id: wanted }).then(setOpen, (err) => setError(failure(err).message))
+  }, [desk, wanted])
   const read = useCallback(
     async (before?: number) => {
       const kinds = view && views[view]

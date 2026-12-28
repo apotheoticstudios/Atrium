@@ -5082,14 +5082,6 @@ body {
 .at-event .files > .past > li {
   grid-template-columns: 104px 64px minmax(0, 1fr) fit-content(34%);
 }
-.at-event .files button.link {
-  padding: 2px 0;
-  border: 0;
-  background: none;
-  color: var(--ink);
-  text-align: left;
-  cursor: pointer;
-}
 /* The name of the file stays when the path is too long. */
 .at-event .files > .at-facts button.t-path {
   display: flex;
@@ -5101,9 +5093,6 @@ body {
 .at-event .files button.t-path > :last-child {
   flex: none;
   max-width: 100%;
-}
-.at-event .files button.link:hover {
-  text-decoration: underline;
 }
 .at-event .files > .at-facts > li > :last-child {
   text-align: right;
@@ -5124,4 +5113,88 @@ body {
   display: grid;
   gap: var(--space-2);
   justify-items: start;
+}
+
+/* How a run went. */
+.at-event section + section {
+  margin-top: var(--space-4);
+}
+.at-event section > h3 {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 28px;
+  margin: 0;
+  color: var(--ink-muted);
+  font-weight: 600;
+}
+.at-event section > .at-facts > li {
+  grid-template-columns: 104px minmax(0, 1fr);
+  align-items: baseline;
+  padding: 5px 0;
+}
+.at-event section > .at-facts > li.wide {
+  grid-template-columns: minmax(0, 1fr);
+}
+.at-event section > .at-facts:not(.at-differ) > li > :last-child {
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.at-event section i {
+  display: block;
+  font-style: normal;
+}
+.at-event section i::first-letter {
+  text-transform: uppercase;
+}
+.at-event button.link {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: var(--ink);
+  text-align: left;
+  cursor: pointer;
+}
+.at-event button.link:hover {
+  text-decoration: underline;
+}
+.at-event .bar > .t-path + .at-tool {
+  margin-left: auto;
+}
+.at-event pre,
+.at-event .lines {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background: var(--well);
+}
+/* A log scrolls by itself, so that the way back stays. */
+.at-event > .body:has(> pre) {
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr);
+  overflow: hidden;
+}
+.at-event pre {
+  overflow: auto;
+  scrollbar-width: thin;
+}
+.at-event .lines {
+  max-height: 160px;
+  margin-bottom: var(--space-3);
+  overflow: hidden auto;
+  scrollbar-width: thin;
+}
+.at-event .lines p {
+  margin: 0;
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.at-event .files > .at-facts.set {
+  margin-bottom: var(--space-3);
+}
+.at-event .files > .at-facts.set > li {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+}
+.at-event .files > .at-facts.set > li > :last-child {
+  text-align: left;
 }

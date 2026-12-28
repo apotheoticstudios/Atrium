@@ -35,6 +35,55 @@ export type FileChange = {
 export type FileChanges = { files: FileChange[]; total: number }
 /** A change of a file, and the event that made it. */
 export type Past = { change: FileChange; event: Event }
+
+/** How a run went. The library guesses, and the person can say otherwise. */
+export type Verdict = 'good' | 'crashed' | 'hung' | 'notStarted' | 'failed' | 'unclear'
+/** A program that Atrium started and that did not end yet. */
+export type OpenRun = {
+  /** The number of its event. */
+  id: number
+  game: boolean
+  subject: string
+  /** It does not respond. */
+  hung: boolean
+}
+export type Cause = {
+  certainty: 'proved' | 'strong' | 'hint'
+  text: string
+  file: string | null
+  /** The mod that the file comes from. */
+  source: string | null
+  key: string | null
+  /** New or different since the last run that went well. */
+  changed: boolean
+  /** The last run that went well had this too. */
+  old: boolean
+}
+/** Something that a file says about a run. */
+export type Finding = {
+  kind: 'crash' | 'freeze' | 'skse' | 'log' | 'windows'
+  file: string
+  key: string | null
+  /** These are there for a log. */
+  data: { text?: string; sample?: string; level?: string; count?: number; source?: string | null }
+}
+export type RunReport = {
+  event: Event
+  /** The most certain ones first. */
+  causes: Cause[]
+  findings: Finding[]
+  /** Earlier runs that crashed in the same place. */
+  same: Event[]
+  lastGood: Event | null
+  /** How the profile changed since then, and what else happened. */
+  since: Difference | null
+  between: Event[]
+}
+export type TextChange = {
+  settings: { section: string; key: string; before: string | null; after: string | null }[]
+  /** Only those that are gone or new, with their number in the text that has them. */
+  lines: { before: number | null; after: number | null; text: string }[]
+}
 export type EventQuery = {
   /** Every kind if there is none. */
   kinds?: string[]
