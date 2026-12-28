@@ -442,6 +442,11 @@ fn encode(text: &str) -> Vec<u8> {
     bytes.unwrap_or_else(|| text.as_bytes().to_vec())
 }
 
+/// The files that a plugin needs, as name and comparison key. None if Skyrim SE cannot read it.
+pub(crate) fn masters(file: impl Read) -> Option<Vec<(String, String)>> {
+    header(file).map(|header| header.masters)
+}
+
 /// Reads the TES4 record at the start of a plugin. It has 24 bytes with its type, length and flags,
 /// then fields that each have a type, a length and a value.
 fn header(mut file: impl Read) -> Option<Header> {

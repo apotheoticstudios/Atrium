@@ -7,7 +7,10 @@
 //! - A group that nobody touched has the options on that the mod recommends or its rules need.
 //! - Of two files for the same place, the one with the higher priority counts, then the later one.
 //! - Some conditions ask about plugins and other files. The answers come from a saved profile.
+//! - The mods of that profile can add to what a group starts with, but never replace what the mod
+//!   recommends.
 mod config;
+mod suggest;
 #[cfg(test)]
 mod tests;
 mod xml;
@@ -16,7 +19,7 @@ use crate::{
     library,
     path_key::fold,
     preview::{at_top, data_path, PLUGINS},
-    unpack::{self, Entry, Member},
+    unpack::{self, Entry, Member, Zip},
     Failure, Inspect, Result, Store, Target,
 };
 use config::{Condition, Config, Item};
@@ -26,6 +29,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::Path,
 };
+use suggest::{Fit, Has, Names, Profile};
 
 const UNREADABLE: Failure = Failure::new(
     "BAD_INSTALLER",
@@ -74,7 +78,8 @@ pub enum GroupKind {
     Any,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+/// From best to worst.
+#[derive(Clone, Copy, Debug, PartialEq, PartialOrd, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum OptionKind {
     Required,
@@ -129,6 +134,10 @@ pub struct PageOption {
     pub on: bool,
     /// The person cannot change it.
     pub locked: bool,
+    /// Mods of the profile that it goes with. These are the reason to suggest it.
+    pub fits: BTreeSet<String>,
+    /// Files that it goes with and that are not on in the profile.
+    pub lacks: BTreeSet<String>,
 }
 
 /// The installer of one ZIP, with the answers to everything it asks about.
@@ -159,14 +168,14 @@ impl Store {
         source: &Path,
         target: Option<&Target>,
     ) -> Result<Option<Installer>> {
-        let Some(mut installer) = Installer::read(source)? else {
+        let Some((mut installer, mut zip)) = Installer::read(source)? else {
             return Ok(None);
         };
         let game = self.selected_game()?;
         let game = game.filter(|game| game.valid && game.source != "demo");
         let version = game.as_ref().and_then(|game| game.runtime.as_deref());
         installer.game = version.map(config::version);
-        let (Some(target), false) = (target, installer.config.asks.is_empty()) else {
+        let Some(target) = target else {
             return Ok(Some(installer));
         };
 
@@ -175,33 +184,62 @@ impl Store {
             draft: None,
         };
         let analysis = self.inspect(request, None)?.analysis.unwrap_or_default();
+        let mut mods = HashMap::new();
+        let mut name = self.0.prepare("SELECT name FROM variants WHERE id=?1")?;
+        for id in &analysis.order {
+            let name: String = name.query_row([id], |row| row.get(0))?;
+            mods.insert(id, name);
+        }
+        // Every option of “Campfire Patches” is about Campfire, so that says nothing about one.
+        let names = Names::new(mods.values().map(String::as_str));
+        let whole = names.find(&installer.config.name);
+        let whole: HashSet<_> = whole.into_iter().map(str::to_owned).collect();
+        mods.retain(|_, name| !whole.contains(name));
+        let names = Names::new(mods.values().map(String::as_str));
+        // A file that no mod has stands for itself.
+        let from = |id: Option<&String>, file: &str| {
+            let name = id.map_or(Some(file), |id| mods.get(id).map(String::as_str));
+            name.map(str::to_owned)
+        };
+
         let _guard = library::lock(&self.1)?;
         let plugins = self.load_order(&target.id, &analysis)?;
-        let plugins: HashMap<_, _> = plugins.iter().map(|p| (fold(&p.name), p.enabled)).collect();
+        let plugins = plugins.iter().map(|p| {
+            // Everybody has the files of the game.
+            let from = (!p.fixed).then(|| from(p.variant_id.as_ref(), &p.name));
+            let from = from.flatten();
+            let on = p.enabled;
+            (fold(&p.name), Has { on, from })
+        });
+        let mut profile: Profile = plugins.collect();
         let data = game.map(|game| Path::new(&game.folder).join("Data"));
         for name in &installer.config.asks {
             // Nobody has a file with an unsafe path.
             let Some((path, key)) = data_path(name) else {
                 continue;
             };
-            let on = if at_top(&key, &PLUGINS) {
-                plugins.get(&key).copied()
-            } else {
+            if !at_top(&key, &PLUGINS) {
                 let files = &analysis.files;
-                let supplied = files.binary_search_by(|file| file.key.cmp(&key)).is_ok();
-                let there = supplied || data.as_ref().is_some_and(|dir| dir.join(path).is_file());
-                there.then_some(true)
-            };
-            if let Some(on) = on {
-                installer.files.insert(name.clone(), on);
+                let at = files.binary_search_by(|file| file.key.cmp(&key));
+                let supplier = at.ok().map(|at| &files[at].winner_id);
+                let there = data.as_ref().is_some_and(|dir| dir.join(&path).is_file());
+                if supplier.is_some() || there {
+                    let from = from(supplier, &path);
+                    profile.insert(key.clone(), Has { on: true, from });
+                }
+            }
+            if let Some(has) = profile.get(&key) {
+                installer.files.insert(name.clone(), has.on);
             }
         }
+        installer.advise(&mut zip, &profile, &names);
         Ok(Some(installer))
     }
 }
 
 impl Installer {
-    fn read(source: &Path) -> Result<Option<Self>> {
+    /// Also returns the ZIP, without its list of entries.
+    fn read(source: &Path) -> Result<Option<(Self, Zip)>> {
         let mut zip = unpack::open(source, &mut |_| true)?;
         let Some((at, base)) = find(&zip.entries, "fomod/moduleconfig.xml") else {
             return match find(&zip.entries, "fomod/script.cs") {
@@ -213,19 +251,20 @@ impl Installer {
             return Err(UNREADABLE);
         }
         let text = zip.read(at)?;
-        let mut entries = zip.entries;
+        let mut entries = std::mem::take(&mut zip.entries);
         entries.sort_by(|a, b| a.key.cmp(&b.key));
-        Ok(Some(Self {
+        let installer = Self {
             config: config::read(&config::decode(&text)).ok_or(UNREADABLE)?,
             digest: unpack::hex(Sha256::new_with_prefix(&text)),
             entries,
             base,
             files: HashMap::new(),
             game: None,
-        }))
+        };
+        Ok(Some((installer, zip)))
     }
 
-    /// What to show for these choices. Without any, that is what the installer suggests.
+    /// What to show for these choices. Without any, that is what the installer and the profile suggest.
     pub fn wizard(&self, choices: &[Choice]) -> Result<Wizard> {
         let (pages, items) = self.decide(choices)?;
         let (places, missing) = self.place(items)?;
@@ -244,7 +283,8 @@ impl Installer {
     /// What to import for these choices. `zip` is the copy that the import works with.
     pub(crate) fn pick(&self, zip: &Path, choices: &[Choice]) -> Result<Plan> {
         let copy = Self::read(zip)?;
-        if !copy.is_some_and(|copy| copy.digest == self.digest && copy.entries == self.entries) {
+        let same = |copy: &Self| copy.digest == self.digest && copy.entries == self.entries;
+        if !copy.is_some_and(|(copy, _)| same(&copy)) {
             return Err(CHANGED);
         }
         let (pages, items) = self.decide(choices)?;
@@ -290,13 +330,15 @@ impl Installer {
                     first.map_or(OptionKind::Optional, |(_, kind)| *kind)
                 };
                 let kinds: Vec<_> = group.options.iter().map(|o| kind(&o.kinds)).collect();
+                let fits: Vec<_> = group.options.iter().map(|o| o.advice.fit).collect();
                 let choice = choices
                     .iter()
                     .rfind(|choice| (choice.step, choice.group) == (step_at, group_at));
                 let on = match shown {
-                    true => group
-                        .kind
-                        .select(&kinds, choice.map(|choice| &*choice.options)),
+                    true => {
+                        let choice = choice.map(|choice| &*choice.options);
+                        group.kind.select(&kinds, &fits, choice)
+                    }
                     false => vec![false; kinds.len()],
                 };
                 for ((option, &kind), &on) in group.options.iter().zip(&kinds).zip(&on) {
@@ -323,6 +365,8 @@ impl Installer {
                             kind,
                             on,
                             locked,
+                            fits: option.advice.fits.clone(),
+                            lacks: option.advice.lacks.clone(),
                         })
                         .collect(),
                 });
@@ -386,7 +430,7 @@ impl Installer {
         let mut places = Places::new();
         let mut missing = BTreeSet::new();
         let mut copies = 0;
-        let mut put = |at: usize, folder: &str, name: &str| {
+        let mut put = |at: usize, path: &str| {
             copies += 1;
             if copies > MOST_COPIES {
                 return Err(unpack::limit());
@@ -394,34 +438,12 @@ impl Installer {
             if self.entries[at].folder {
                 return Ok(());
             }
-            let path = format!("{folder}/{name}");
-            let path = path.trim_matches('/');
             let (path, key) = data_path(path).ok_or_else(|| unpack::unsafe_file(path))?;
             places.insert(key, (path, at));
             Ok(())
         };
         for item in items {
-            let source = self.base.clone() + &fold(&item.source);
-            let listed = self.find(&source);
-            if let Some(at) = listed.filter(|&at| !self.entries[at].folder) {
-                let path = &self.entries[at].path;
-                let own_name = path.rsplit('/').next().filter(|_| item.keeps_name);
-                put(at, &item.to, own_name.unwrap_or_default())?;
-                continue;
-            }
-            let inside = source + "/";
-            let depth = inside.matches('/').count();
-            let start = self.entries.partition_point(|entry| entry.key < inside);
-            let mut found = listed.is_some();
-            for (at, entry) in self.entries.iter().enumerate().skip(start) {
-                if !entry.key.starts_with(&inside) {
-                    break;
-                }
-                found = true;
-                let rest: Vec<_> = entry.path.split('/').skip(depth).collect();
-                put(at, &item.to, &rest.join("/"))?;
-            }
-            if !found {
+            if !self.copies(item, &mut put)? {
                 missing.insert(item.source.clone());
             }
         }
@@ -436,6 +458,36 @@ impl Installer {
             }
         }
         Ok((places, missing))
+    }
+
+    /// Calls `put` with the number and new path of every entry that an item copies. Returns whether
+    /// the ZIP has its source.
+    fn copies(&self, item: &Item, put: &mut dyn FnMut(usize, &str) -> Result<()>) -> Result<bool> {
+        let mut put = |at: usize, name: &str| {
+            let path = format!("{}/{name}", item.to);
+            put(at, path.trim_matches('/'))
+        };
+        let source = self.base.clone() + &fold(&item.source);
+        let listed = self.find(&source);
+        if let Some(at) = listed.filter(|&at| !self.entries[at].folder) {
+            let path = &self.entries[at].path;
+            let own_name = path.rsplit('/').next().filter(|_| item.keeps_name);
+            put(at, own_name.unwrap_or_default())?;
+            return Ok(true);
+        }
+        let inside = source + "/";
+        let depth = inside.matches('/').count();
+        let start = self.entries.partition_point(|entry| entry.key < inside);
+        let mut found = listed.is_some();
+        for (at, entry) in self.entries.iter().enumerate().skip(start) {
+            if !entry.key.starts_with(&inside) {
+                break;
+            }
+            found = true;
+            let rest: Vec<_> = entry.path.split('/').skip(depth).collect();
+            put(at, &rest.join("/"))?;
+        }
+        Ok(found)
     }
 
     fn size(&self, places: &Places) -> u64 {
@@ -459,14 +511,16 @@ impl GroupKind {
     fn needs_one(self) -> bool {
         matches!(self, Self::ExactlyOne | Self::AtLeastOne)
     }
+    fn is_single(self) -> bool {
+        matches!(self, Self::ExactlyOne | Self::AtMostOne)
+    }
     /// A required option leaves nothing to choose in a group for one option.
     fn is_decided(self, kinds: &[OptionKind]) -> bool {
-        let single = matches!(self, Self::ExactlyOne | Self::AtMostOne);
-        self == Self::All || (single && kinds.contains(&OptionKind::Required))
+        self == Self::All || (self.is_single() && kinds.contains(&OptionKind::Required))
     }
 
-    /// Which options are on.
-    fn select(self, kinds: &[OptionKind], choice: Option<&[usize]>) -> Vec<bool> {
+    /// Which options are on. `fits` tells how well each goes with the profile.
+    fn select(self, kinds: &[OptionKind], fits: &[Fit], choice: Option<&[usize]>) -> Vec<bool> {
         use OptionKind::*;
         if self == Self::All {
             return vec![true; kinds.len()];
@@ -481,16 +535,24 @@ impl GroupKind {
             choice.iter().for_each(|&at| on[at] = true);
             return on;
         }
-        let first = |wanted| kinds.iter().position(|kind| *kind == wanted);
-        if let Self::Any | Self::AtLeastOne = self {
-            for (on, kind) in on.iter_mut().zip(kinds) {
-                *on |= *kind == Recommended;
+        let made = |at: usize| kinds[at] == Optional && fits[at] >= Fit::Made(1);
+        // The first one if several are as good.
+        let best = |test: &dyn Fn(usize) -> bool| {
+            let all = (0..kinds.len()).rev().filter(|&at| test(at));
+            all.max_by_key(|&at| (kinds[at] == Optional, fits[at]))
+        };
+        if self.is_single() {
+            let first = kinds.iter().position(|kind| *kind == Recommended);
+            if let Some(at) = first.or_else(|| best(&made)) {
+                on[at] = true;
             }
-        } else if let Some(at) = first(Recommended) {
-            on[at] = true;
+        } else {
+            for (at, on) in on.iter_mut().enumerate() {
+                *on |= kinds[at] == Recommended || made(at);
+            }
         }
         if self.needs_one() && !on.contains(&true) {
-            if let Some(at) = first(Optional).or_else(|| first(CouldBeUsable)) {
+            if let Some(at) = best(&|at| matches!(kinds[at], Optional | CouldBeUsable)) {
                 on[at] = true;
             }
         }

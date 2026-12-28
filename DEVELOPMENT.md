@@ -8,17 +8,17 @@ Import two local archives containing the same texture. Create profiles A and B. 
 
 ## Work order
 
-| Stage | Codex | Claude 1 | Claude 2 | Exit test |
-|---|---|---|---|---|
-| 0. Design | Own contracts and fixtures | Review storage and recovery | Review user flows and accessibility | Resolve both reviews and freeze contract v1 |
-| 1. Foundation | Scaffold desktop app, CI and typed commands | Implement SQLite migrations and profile references | Build profile picker, library and mod list with fixtures | Restart preserves selections and pinned versions |
-| 2. Local library | Validate archive inputs and connect UI | Extract ZIP to temp, hash, deduplicate and publish | Add drop zone, bookmarks, import progress and cancellation | Duplicate import stores one payload. Reject traversal, links and oversized expansion without residue |
-| 3. Conflict preview | Implement ordering and explanations | Index paths and compute filesystem changes | Build priority editor, file winners and preview | First demo passes through preview. Cycles block apply and show a path |
-| 4. Deployment | Integrate apply, switch and purge | Implement journal, backup and recovery | Display external changes and recovery choices | Full demo passes including simulated interruption after each write |
-| 5. Skyrim | Detect game, edition and runtime. Add launch and tool registry | Isolate saves, INIs, plugin lists and generated outputs | Build setup wizard, tool dashboard and launch checks | Windows test switches two profiles without cross-writing saves or settings |
-| 6. Modding tools | Integrate LOOT and match SKSE to runtime | Add 7z, FOMOD variants and tool output capture | Add installer choices, plugin order and missing master details | Different choices from one archive coexist. A missing master blocks launch with a remedy |
-| 7. Nexus | Verify API, authorisation, attribution, download and distribution rules before live integration | Queue, resume and verify downloads | Build in-app discovery, file selection and browser fallback | Test denied access, expiry, rate limits, cancellation and offline library use |
-| 8. Release | Package Windows build and run restore drill | Snapshots, version rollback and manifest import | Profile export, update comparison and diagnostics | Restore on a clean test setup. Report unavailable files without silently substituting versions |
+| Stage               | Codex                                                                                           | Claude 1                                                | Claude 2                                                       | Exit test                                                                                            |
+| ------------------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------- | -------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| 0. Design           | Own contracts and fixtures                                                                      | Review storage and recovery                             | Review user flows and accessibility                            | Resolve both reviews and freeze contract v1                                                          |
+| 1. Foundation       | Scaffold desktop app, CI and typed commands                                                     | Implement SQLite migrations and profile references      | Build profile picker, library and mod list with fixtures       | Restart preserves selections and pinned versions                                                     |
+| 2. Local library    | Validate archive inputs and connect UI                                                          | Extract ZIP to temp, hash, deduplicate and publish      | Add drop zone, bookmarks, import progress and cancellation     | Duplicate import stores one payload. Reject traversal, links and oversized expansion without residue |
+| 3. Conflict preview | Implement ordering and explanations                                                             | Index paths and compute filesystem changes              | Build priority editor, file winners and preview                | First demo passes through preview. Cycles block apply and show a path                                |
+| 4. Deployment       | Integrate apply, switch and purge                                                               | Implement journal, backup and recovery                  | Display external changes and recovery choices                  | Full demo passes including simulated interruption after each write                                   |
+| 5. Skyrim           | Detect game, edition and runtime. Add launch and tool registry                                  | Isolate saves, INIs, plugin lists and generated outputs | Build setup wizard, tool dashboard and launch checks           | Windows test switches two profiles without cross-writing saves or settings                           |
+| 6. Modding tools    | Integrate LOOT and match SKSE to runtime                                                        | Add 7z, FOMOD variants and tool output capture          | Add installer choices, plugin order and missing master details | Different choices from one archive coexist. A missing master blocks launch with a remedy             |
+| 7. Nexus            | Verify API, authorisation, attribution, download and distribution rules before live integration | Queue, resume and verify downloads                      | Build in-app discovery, file selection and browser fallback    | Test denied access, expiry, rate limits, cancellation and offline library use                        |
+| 8. Release          | Package Windows build and run restore drill                                                     | Snapshots, version rollback and manifest import         | Profile export, update comparison and diagnostics              | Restore on a clean test setup. Report unavailable files without silently substituting versions       |
 
 After release, prioritise read-only Vortex and MO2 migration previews, troubleshooting by disabling groups in a cloned profile, then more games. Measure import time, startup and scroll responsiveness with 2,000 synthetic mods before optimising.
 
@@ -84,7 +84,6 @@ Claude 1 supplied Windows path validation and its tests. Claude 2 supplied the m
 ### Exit checks
 
 The macOS checks cover duplicate ZIPs, shared files, independent pins across restarts, removal protection, cancellation during publication and verification, and rejection of unsafe paths, links, corrupt entries and excessive expansion. The packaged app imported two synthetic archives through the native picker, displayed both manifests and removed each unused version. Automated UI tests deliver drop events through the desktop adapter. The Phase 2 Windows and macOS GitHub checks passed on commit 8f74b14.
-
 
 ## Phase 3 conflict preview
 
@@ -180,12 +179,12 @@ Many Skyrim mods bring a FOMOD installer along. Its file `fomod/ModuleConfig.xml
 
 The wizard waits for the new design system. These desktop commands are ready for it.
 
-| Command | Takes | Returns |
-|---|---|---|
-| `open_installer` | Token of a ZIP, saved profile | The pages with everything the mod suggests, or null if the ZIP has no installer |
-| `installer_pages` | Token, choices | The pages after these choices |
+| Command           | Takes                                 | Returns                                                                                                |
+| ----------------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `open_installer`  | Token of a ZIP, saved profile         | The pages with everything that the mod and the profile suggest, or null if the ZIP has no installer    |
+| `installer_pages` | Token, choices                        | The pages after these choices                                                                          |
 | `installer_image` | Token, key of an image from the pages | The bytes of the image. Show them as a `data:` URL, because the content security policy blocks `blob:` |
-| `import_zip` | Token, name and version, choices | The new version. Without choices it imports the whole ZIP as it is |
+| `import_zip`      | Token, name and version, choices      | The new version. Without choices it imports the whole ZIP as it is                                     |
 
 A choice is a page, a group and all options of the group that are on. The page sends every group that the person changed and nothing else. `ready` says whether an import would accept the choices. `unmet` names what the mod asks for and the profile does not have. `missing` lists sources that the ZIP does not have. An installer stays open until its ZIP is imported or a running import is cancelled. That of a skipped ZIP stays in memory until Atrium closes.
 
@@ -200,6 +199,23 @@ A choice is a page, a group and all options of the group that are on. The page s
 - Destinations get the same checks as names in a ZIP. A `Data` folder at the start is left out.
 - The import reads the installer again from its own copy of the ZIP. If anything differs from what the pages showed, it fails with `CHANGED_ZIP`.
 
+### Suggestions
+
+`crates/storage/src/fomod/suggest.rs` compares the options with the mods that are on in the saved profile. Each option gets two lists for the page. `fits` has the names of mods that it goes with, which is the reason to suggest it. `lacks` has files that it goes with and that are not on in the profile. Without a profile, both are empty.
+
+| Sign                                                                        | What Atrium does with it                                                                                                                         |
+| --------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
+| A plugin of the option needs a plugin of another mod                        | The option was made for that mod, so it starts turned on. If the needed plugin is missing, it goes into `lacks` and the option is not suggested. |
+| The installer recommends the option, or allows it, only with a certain file | The mod with that file goes into `fits`, or the file into `lacks`. What is on was up to the installer already.                                   |
+| The name of the option contains the name of a mod                           | The mod goes into `fits`. That alone turns nothing on, unless one option has to be on anyway.                                                    |
+
+- What the installer requires or recommends always stays on, also if the option lacks something. The other mod could simply be imported later.
+- In a group that allows several options, those that were made for a mod are on next to the recommended ones. If only one option can be on, a recommended one counts first, then the one that was made for the most mods. If one has to be on and there is neither, one that names a mod goes before the first one, and one that lacks something goes last.
+- A choice by the person always replaces the suggestions for its group.
+- Files that are copied because of a flag count for the option that sets it, as long as the copying depends on that flag alone.
+- What all files of the mod need says nothing about a single option. That goes for plugins that a required file needs, for plugins that more than half of the options with plugins need, and for mods that the name of the installer contains. The ZIP's own plugins do not count either.
+- Names are compared without case, spaces, versions and editions such as SE. Only the part before the first dash or bracket counts, together with short forms such as SMIM in brackets and initials such as USSEP. A single word also needs its capital letter, so “full experience” is not the mod Experience. A name with fewer than four letters has to be written the same. Names made up of words such as Main, Patch or Textures never count, and neither does an option with a word like No or Without.
+
 ### Several versions of one ZIP
 
 Migration 6 lifts the limit of one version for each ZIP. SQLite cannot remove that limit from a table, so the migration copies the table. The library opens with foreign keys turned off for that and turns them on afterwards. Otherwise dropping the old table would delete every file list.
@@ -210,13 +226,16 @@ The ID of such a version comes from the digest of the ZIP and the list of its fi
 
 Atrium does not store the choices. The library cannot show them later, and an update of the mod starts with the suggestions again. It does not read `info.xml`. If a ZIP has several installers at the same depth, it counts as having none. 7z archives need a new dependency.
 
-The installer file can have 8 MiB and 64 levels, in UTF-8, UTF-16 or Windows-1252. An installer can copy up to 200,000 files, of which 50,000 and 8 GiB may remain. Images can have 16 MiB and must be PNG, JPEG, GIF or BMP. In a release build on macOS, an installer with 500 options and 49,500 files opens in 0.25 s, and a choice takes up to 0.06 s.
+Suggestions do not say when the mod as a whole needs something that is missing. The launch check names such a plugin after the import. They do not read descriptions, compare versions of mods or know which options exclude each other in a group that allows several. An installer that copies more than 200,000 files over all its options, or has more than 16 MiB of plugin headers, gets suggestions from names and conditions only.
+
+The installer file can have 8 MiB and 64 levels, in UTF-8, UTF-16 or Windows-1252. An installer can copy up to 200,000 files, of which 50,000 and 8 GiB may remain. Images can have 16 MiB and must be PNG, JPEG, GIF or BMP. In a release build on macOS, an installer with 500 options and 49,500 files opens in 0.25 s, and a choice takes up to 0.06 s. Suggestions for 500 options with a plugin each and a profile with 400 mods add about 0.03 s to opening.
 
 ### Reference notes
 
 - [MO2 FOMOD installer](https://github.com/ModOrganizer2/modorganizer-installer_fomod/tree/7c3995682134a63b5040b7865b88a3749b056d68/src), GPL v3 or later: `fomodinstallerdialog.cpp`, `installerfomod.cpp` and `xmlreader.cpp`. It sorts all files by priority and then by their place in the document. Atrium does the same. MO2 lets options depend on earlier pages only, ignores `alwaysInstall` and `installIfUsable`, and stops if the mod asks for something that is missing.
 - [Vortex FOMOD installer](https://github.com/Nexus-Mods/fomod-installer/tree/af3c8355b2e22f1c7c4272c8eb3cb928ccb5f8c1), GPL v3: `XmlScriptInstaller.cs`, `XmlScriptExecutor.cs`, its parsers and conditions, and the schema `XmlScript5.0.xsd`. Options react to choices on their own page, and files can come along without their option. Atrium does both. Vortex compares priorities separately for required files, options and conditional files.
-- 180 public `ModuleConfig.xml` files on GitHub, read in memory to see what real installers use. One was not valid XML. A second version of the rules in Python agreed with Atrium on the other 179, with made-up files, profiles and choices: 13,437 sets of pages and 2,079 imports.
+- 180 public `ModuleConfig.xml` files on GitHub, read in memory to see what real installers use. One was not valid XML. A second version of the rules in Python agreed with Atrium on the other 179, with made-up files, profiles and choices: 13,437 sets of pages and 2,079 imports. It agreed again after suggestions were added to both, with made-up plugins and mod lists: 17,916 sets of pages and 2,775 imports.
+- The same files show how authors use other mods. Of 536 conditions on files, 463 turn an optional option into a recommended one if a plugin is on. Atrium therefore turns on what was made for a mod of the profile. Matching the option names with 212 names, most of them of well-known mods, led to the rules for names.
 - No upstream source code was copied.
 
 ## Phase 5 on macOS

@@ -12,7 +12,7 @@ On macOS, double-click `Start-Atrium.command` after building. It opens the debug
 4. Select a version in the table, choose **Add**, then **Save changes**. In **Profiles**, clone your profile. In **Mod list**, choose a different version in the clone. Drag the handle to change priority, or focus it and press Alt with ↑, ↓, Home or End. Save, then reopen the app to check both selections.
 5. Use **Library → Bookmarks → Save link** to keep a mod page or download URL. Atrium stores the full address locally. Use permanent links without secrets. **Open** sends that link to your browser.
 
-Some mods come with an installer that asks which files you want. Their ZIPs have a `fomod` folder. The pages to choose from are still in development, so for now Atrium imports every file of such a ZIP as it is, and some of them can end up in the wrong place. It never runs an installer.
+Some mods come with an installer that asks which files you want. Their ZIPs have a `fomod` folder. The pages to choose from are still in development. They will suggest options that go with the mods in your profile. For now, Atrium imports every file of such a ZIP as it is, and some of them can end up in the wrong place. It never runs an installer.
 
 Importing leaves profiles unchanged. Profiles share a single copy of each extracted file. To remove a version, first remove it from every profile and save. Disabled rows still use their versions. **Remove version** deletes Atrium’s ZIP copy and any files unique to it. Your original ZIP stays in place.
 

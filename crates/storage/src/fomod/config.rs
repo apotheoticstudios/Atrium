@@ -1,6 +1,7 @@
 //! Reads `ModuleConfig.xml` into the parts that the rules work with. Real files differ from the
 //! official format in small ways, so only what the rules cannot do without makes one unreadable.
 use super::{
+    suggest::Advice,
     xml::{self, Node},
     GroupKind, OptionKind,
 };
@@ -44,6 +45,8 @@ pub(super) struct Choosable {
     pub files: Vec<Item>,
     /// The first condition that holds decides what kind of option this is.
     pub kinds: Vec<(Condition, OptionKind)>,
+    /// What the profile says about it.
+    pub advice: Advice,
 }
 
 /// A file or folder to copy. Which of the two it is depends on what the ZIP has there.
@@ -73,6 +76,17 @@ pub(super) enum Condition {
     File(String, Option<bool>),
     /// Skyrim has this version or a newer one.
     Game([u32; 4]),
+}
+
+impl Condition {
+    /// All flags that it asks about, with their values.
+    pub fn flags(&self) -> Vec<(&str, &str)> {
+        match self {
+            Self::All(parts) | Self::Any(parts) => parts.iter().flat_map(Self::flags).collect(),
+            Self::Flag(name, value) => vec![(name, value)],
+            _ => Vec::new(),
+        }
+    }
 }
 
 /// UTF-16 and UTF-8 with or without a mark at the start, or else Windows-1252. What a file says
@@ -179,6 +193,7 @@ impl Reader {
                 .collect(),
             files: self.items(node.first("files")),
             kinds,
+            advice: Advice::default(),
         }
     }
 

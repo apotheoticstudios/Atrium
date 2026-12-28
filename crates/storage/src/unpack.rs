@@ -304,6 +304,11 @@ impl Zip {
         Ok(content)
     }
 
+    /// For a file of any size, of which only the start matters.
+    pub(crate) fn start(&mut self, entry: &Entry) -> Result<impl Read + '_> {
+        self.archive.by_index(entry.at).map_err(|_| damaged())
+    }
+
     /// Unpacks the wanted files into `dir`. Each gets its digest for a name there.
     pub(crate) fn extract(
         mut self,
