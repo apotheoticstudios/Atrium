@@ -3,7 +3,7 @@
 The handoff between agents. Read it before you start and update it before you stop.
 Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT.md). Git has the history.
 
-**Updated:** 2026-12-29, at commit `df639ad`
+**Updated:** 2026-12-29, at commit `35a13fc`
 
 ## How to use this file
 
@@ -16,10 +16,9 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-| Task                                                  | Who            | Files or area            | Branch | Next step                          |
-| ----------------------------------------------------- | -------------- | ------------------------ | ------ | ---------------------------------- |
-| Test round 1, see below                               | Codex          | None, tests only         | main   | Start with test 1                  |
-| Put `_KID.ini` and `_SWAP.ini` into their new folders | Coding session | `preview.rs`, deployment | main   | Build, then test build for Windows |
+| Task                    | Who   | Files or area    | Branch | Next step         |
+| ----------------------- | ----- | ---------------- | ------ | ----------------- |
+| Test round 1, see below | Codex | None, tests only | main   | Start with test 1 |
 
 ## Test round 1 for Codex
 
@@ -54,12 +53,14 @@ Nothing yet.
 
 - The Download button for older Skyrim versions with the real Steam
 - The Downloads page
+- Settings files of Keyword Item Distributor 5, Base Object Swapper 4, AnimObject Swapper 3 and Crafting Recipe Distributor 5 in their own folders, with the real plugins in the game. Tests with made-up plugins pass on the Mac.
 - Killing Atrium while a version change moves files, and the clean-up at the next start
 - Importing several mods at once, and switching between large profiles
 
 ## Known problems
 
-- Keyword Item Distributor 5 and Base Object Swapper 4 do not read their files at the top of Data. The fix is in progress, so do not report the message about it at the start of Skyrim.
+- In builds before `35a13fc`, Skyrim shows a message at the start that Keyword Item Distributor or Base Object Swapper found settings files in the Data folder. Do not report it for those builds. A newer build offers Deploy again, which moves the files.
+- Files with `_KID` or `_SWAP` in the middle of the name, such as `Oak_KID_2.ini`, stay at the top of Data, although the plugins would read them in the folder too.
 - If Atrium is killed right after a version change succeeds, the download folder of Steam can stay behind.
 
 ## Next
