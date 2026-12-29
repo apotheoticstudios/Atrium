@@ -1,6 +1,7 @@
 //! Archives are always unpacked into a fresh private directory. A member name is
 //! catalogue metadata, never a destination passed to the OS.
 pub(crate) mod kept;
+mod pieces;
 mod rar;
 mod seven;
 #[cfg(test)]
@@ -597,7 +598,7 @@ impl Contents {
     ) -> Result<HashMap<usize, T>> {
         const MOST: u64 = 256 << 20;
         if let Reader::Seven(seven) = &self.reader {
-            if seven.work(wanted) > MOST {
+            if seven.before(wanted) > MOST {
                 return Ok(HashMap::new());
             }
         }

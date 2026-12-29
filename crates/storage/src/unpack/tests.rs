@@ -3,7 +3,7 @@ use sevenz_rust2::{
     encoder_options::Lzma2Options, ArchiveEntry, ArchiveWriter, EncoderConfiguration,
     EncoderMethod, SourceReader,
 };
-use std::{collections::BTreeMap, io::Cursor};
+use std::{collections::BTreeMap, io::Cursor, sync::OnceLock};
 use tempfile::{tempdir, TempDir};
 
 type Entry<'a> = (&'a str, &'a [u8]);
@@ -21,6 +21,10 @@ fn solid(entries: &[Entry], methods: Vec<EncoderConfiguration>) -> Vec<u8> {
         .push_archive_entries(names, bodies.collect())
         .unwrap();
     writer.finish().unwrap().into_inner()
+}
+/// Blocks in pieces of 256 KB, which are the smallest that the package makes.
+fn pieces() -> Vec<EncoderConfiguration> {
+    vec![Lzma2Options::from_level_mt(0, 2, 1).into()]
 }
 fn single(entries: Vec<(ArchiveEntry, Option<&[u8]>)>) -> Vec<u8> {
     let mut writer = ArchiveWriter::new(Cursor::new(Vec::new())).unwrap();
@@ -192,7 +196,12 @@ fn several_threads_unpack_the_same_as_one() {
         .map(|(n, b)| (entry(n), Some(&b[..])))
         .collect();
     let lzma = || vec![Lzma2Options::from_level(1).into()];
-    for archive in [zip_of(&files), single(blocks), solid(&some, lzma())] {
+    for archive in [
+        zip_of(&files),
+        single(blocks),
+        solid(&some, lzma()),
+        solid(&some, pieces()),
+    ] {
         let lab = Lab::new();
         let mut all = lab.all(&archive).unwrap();
         all.sort_unstable();
@@ -223,6 +232,100 @@ fn several_threads_unpack_the_same_as_one() {
 }
 
 #[test]
+fn the_pieces_of_a_7z_block_unpack_to_the_same_as_the_block() {
+    let files = mixed();
+    let some: Vec<Entry> = files.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
+    let archive = solid(&some, pieces());
+    let total = files.iter().map(|file| file.1.len() as u64).sum::<u64>();
+    let lab = Lab::new();
+    // The new way, and the one for blocks without pieces.
+    let both = |bytes: &[u8]| {
+        let mut both = [lab.open(bytes).unwrap().1, lab.open(bytes).unwrap().1];
+        let Reader::Seven(old) = &mut both[1].reader else {
+            panic!("not a 7z archive");
+        };
+        old.pieces = vec![OnceLock::from(Vec::new())];
+        both
+    };
+    let work = |contents: &Contents, wanted: &BTreeSet<usize>| match &contents.reader {
+        Reader::Seven(seven) => (seven.work(wanted), seven.before(wanted)),
+        _ => unreachable!(),
+    };
+    let [new, old] = both(&archive);
+    let all: BTreeSet<_> = (0..files.len()).collect();
+    assert_eq!(work(&new, &all), (total, total));
+    // One of each size, and some that are far apart.
+    let sets: [&[usize]; 7] = [&[0], &[1], &[2], &[4], &[9], &[3, 7, 30], &[48, 49]];
+    let sets = sets.map(|set| set.iter().copied().collect());
+    for wanted in sets.into_iter().chain([all.clone()]) {
+        let [a, b] = [&new, &old].map(|contents| {
+            let out = tempdir().unwrap();
+            let digests = contents.extract(&wanted, out.path(), &mut |p| p.done <= p.total);
+            digests.unwrap()
+        });
+        assert_eq!(a, b);
+        assert_eq!(work(&new, &wanted).1, work(&old, &wanted).1);
+    }
+    // Nobody needs what is before the last file.
+    let last = BTreeSet::from([files.len() - 1]);
+    assert!(work(&new, &last).0 <= 512 << 10);
+    assert_eq!(work(&old, &last), (total, total));
+
+    // A damaged piece is found if a wanted file is in it.
+    let mut damaged = archive.clone();
+    damaged[200_000] ^= 1;
+    for contents in both(&damaged) {
+        let out = tempdir().unwrap();
+        let failure = contents.extract(&all, out.path(), &mut |_| true);
+        assert_eq!(failure.unwrap_err().code, "BAD_ZIP");
+    }
+    let [new, _] = both(&damaged);
+    assert!(new.load(&last, &mut |_| true).unwrap()[&(files.len() - 1)] == files.last().unwrap().1);
+}
+
+/// Two files in one block with a piece each, both without compression.
+fn two_pieces() -> Vec<u8> {
+    let bodies: [Entry; 2] = [("a", b"one"), ("b", b"two two two")];
+    let whole = solid(&bodies, vec![EncoderMethod::LZMA2.into()]);
+    let old = b"\x01\0\x0Donetwo two two\0";
+    assert_eq!(whole[32..whole.len() - size(&whole)], old[..]);
+    let new = b"\x01\0\x02one\x01\0\x0Atwo two two\0";
+    let changed = with_list(&whole, |list| {
+        // The size of the stream.
+        let at = list.windows(2).position(|w| w == [9, old.len() as u8]);
+        list[at.unwrap() + 1] = new.len() as u8;
+    });
+    let mut bytes = [&changed[..32], new, &changed[32 + old.len()..]].concat();
+    bytes[12..20].copy_from_slice(&(new.len() as u64).to_le_bytes());
+    let sum = crc(&bytes[12..32]);
+    bytes[8..12].copy_from_slice(&sum.to_le_bytes());
+    bytes
+}
+
+#[test]
+fn pieces_do_not_need_more_memory_than_allowed() {
+    let lab = Lab::new();
+    let (_, contents) = lab.open(&two_pieces()).unwrap();
+    let Reader::Seven(seven) = &contents.reader else {
+        panic!("not a 7z archive");
+    };
+    let bytes = [3, 11];
+    assert_eq!(seven.work(&BTreeSet::from([1])), bytes[1]);
+    let found = seven.pieces[0].get().unwrap();
+    assert_eq!([found[0].bytes, found[1].bytes], bytes);
+    // Pieces and dictionaries as 7-Zip makes them.
+    let at_once = |piece: u64, dictionary: u64| {
+        let mut pieces = found.clone();
+        pieces[0].bytes = piece << 20;
+        pieces::at_once(&pieces, dictionary << 20, 8)
+    };
+    assert_eq!(at_once(64, 16), 8);
+    assert_eq!(at_once(256, 64), 4);
+    assert_eq!(at_once(1000, 256), 0);
+    assert_eq!(at_once(1 << 40, 1 << 30), 0);
+}
+
+#[test]
 fn one_thread_that_fails_ends_the_others() {
     let files = mixed();
     let blocks = files
@@ -230,8 +333,9 @@ fn one_thread_that_fails_ends_the_others() {
         .map(|(n, b)| (entry(n), Some(&b[..])))
         .collect();
     let some: Vec<Entry> = files.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
-    let solid = solid(&some, vec![Lzma2Options::from_level(1).into()]);
-    for archive in [zip_of(&files), single(blocks), solid] {
+    let whole = solid(&some, vec![Lzma2Options::from_level(1).into()]);
+    let pieces = solid(&some, pieces());
+    for archive in [zip_of(&files), single(blocks), whole, pieces] {
         let lab = Lab::new();
         let (list, contents) = lab.open(&archive).unwrap();
         let wanted = (0..list.len()).collect();
@@ -416,13 +520,14 @@ fn no_change_to_an_archive_makes_it_panic() {
     let names: Vec<_> = (0..12).map(|i| format!("textures/tree {i}.dds")).collect();
     let names: Vec<Entry> = names.iter().map(|name| (&**name, b"x" as &[u8])).collect();
     let packed = solid(&names, vec![EncoderMethod::LZMA2.into()]);
+    let pieces = two_pieces();
     let first = |sample: &[u8]| sample[sample.len() - size(sample)];
     assert_eq!(
         [&seven, &blocks, &packed].map(|s| first(s)),
         [0x01, 0x01, 0x17]
     );
     std::thread::scope(|scope| {
-        for sample in [&zip, &seven, &packed] {
+        for sample in [&zip, &seven, &packed, &pieces] {
             scope.spawn(move || {
                 let lab = Lab::new();
                 let good = lab.read(sample).unwrap();
@@ -438,7 +543,7 @@ fn no_change_to_an_archive_makes_it_panic() {
             });
         }
         // The checksum over the list hides all that. An attacker would just correct it.
-        for sample in [&seven, &blocks, &packed] {
+        for sample in [&seven, &blocks, &packed, &pieces] {
             scope.spawn(move || {
                 let lab = Lab::new();
                 assert!(lab.read(&with_list(sample, |_| ())).is_ok());
