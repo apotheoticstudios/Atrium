@@ -3,7 +3,7 @@
 The handoff between agents. Read it before you start and update it before you stop.
 Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT.md). Git has the history.
 
-**Updated:** 2026-12-29, at commit `35a13fc`
+**Updated:** 2026-12-29, based on commit `8e809cf`
 
 ## How to use this file
 
@@ -16,9 +16,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-| Task                    | Who   | Files or area    | Branch | Next step         |
-| ----------------------- | ----- | ---------------- | ------ | ----------------- |
-| Test round 1, see below | Codex | None, tests only | main   | Start with test 1 |
+None.
 
 ## Test round 1 for Codex
 
@@ -41,7 +39,15 @@ Write each result under "Feedback": what you did, what you expected, what happen
 
 ## Feedback
 
-Nothing yet.
+Windows VM, Codex, round 1 attempted with the existing test library. Settings named the spare copy for both Skyrim and deployment, and reported 1.6.1170. No code, game files or deployment state were changed.
+
+- **Environment blocker (blocks testing):** expected reliable mouse and keyboard input through UTM. Opened Settings and closed Atrium to relaunch the specified build. Explorer opened, but its address bar would not focus or accept the executable path reliably. Pointer capture, window focus and keyboard attempts did not resolve it. Atrium is closed; the VM remains running in Explorer. The executable path was not verified. This is a test-control blocker, not a confirmed Atrium defect.
+- **1. Downloads — not tested:** the existing Downloads page showed a paused entry and two archives awaiting import. No new Browse download was started; speed graph movement and persistence after restart remain unverified because of the input blocker.
+- **2. Several mods — not tested:** no three-archive import was started; usable times and responsiveness remain unverified because of the input blocker.
+- **3. Profiles — not tested:** no profile switch or deployment was started; both deployment times remain unverified because of the input blocker.
+- **4. Older Skyrim — not tested:** no purge, Steam download or version change was started because of the input blocker. Newest was not pressed.
+- **5. Kill — not tested:** no version change was interrupted; recovery, completeness and kept-folder cleanup remain unverified because test 4 could not start.
+- **6. Look — partial, otherwise not tested:** viewed Downloads and Settings at the existing window size; no complete page sweep or small-window check. **Small:** Settings describes deployment as a test folder and says Atrium cannot deploy to Skyrim itself, while this test build has the spare game copy selected. Expected wording that explains the test-build restriction without suggesting the selected target cannot work. No other layout defect was confirmed.
 
 ## Works
 
@@ -65,7 +71,7 @@ Nothing yet.
 
 ## Next
 
-1. Codex finishes test round 1, and the coding session fixes what it finds.
+1. Restore reliable UTM input, then Codex retries test round 1; the coding session fixes confirmed app defects.
 2. Register Atrium with Nexus Mods. The owner sends the email.
 
 ## Waiting for the owner
