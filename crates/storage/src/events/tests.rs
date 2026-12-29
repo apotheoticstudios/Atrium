@@ -131,7 +131,6 @@ fn searches_take_every_sign_as_it_is() {
     };
     assert_eq!(find(json!({"limit":9,"search":"0% oak_"})), ["100% Oak_1"]);
     assert_eq!(find(json!({"limit":1})), ["Default"]);
-    assert_eq!(find(json!({"limit":1,"before":id})), ["100 Oaks"]);
     assert_eq!(find(json!({"limit":9,"kinds":["deploy"]})), ["Default"]);
     assert_eq!(find(json!({"limit":9,"profileId":"p"})), ["Default"]);
     assert!(find(json!({"limit":9,"profileId":"q"})).is_empty());

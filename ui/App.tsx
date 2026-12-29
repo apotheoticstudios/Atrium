@@ -6,6 +6,7 @@ import { Browse } from './features/Browse'
 import { useCollections } from './features/collect'
 import { Collections } from './features/Collections'
 import { Conflicts, type View } from './features/Conflicts'
+import { Downloads } from './features/DownloadsPage'
 import { conflictFiles, conflictsOf, judge, none } from './features/pairs'
 import { useDeploy } from './features/deploy'
 import { useHealth } from './features/health'
@@ -17,7 +18,6 @@ import { Hints } from './features/Hint'
 import { EventDetails } from './features/EventDetails'
 import { freeName, MakeMod } from './features/MakeMod'
 import { writes } from './features/history'
-import { History } from './features/HistoryPage'
 import { useRuns } from './features/runs'
 import { SearchPanel, useSearches } from './features/FindMod'
 import type { Event, Search } from './history'
@@ -193,15 +193,11 @@ export function App(props: AppProps) {
   }, [])
   const state = useProfile(dispatch, notSaved)
   const { draft, now, save, perform, reload } = state
-  const showDownloads = () => {
-    go('library')
-    setShelf('downloads')
-  }
   // It asks for the pages of all versions, which would keep the library waiting.
   const nexus = useNexus(
     state.data ? props.nexus : undefined,
     setNote,
-    showDownloads,
+    () => go('downloads'),
     state.data?.variants.length,
   )
   const data = useMemo(
@@ -306,7 +302,8 @@ export function App(props: AppProps) {
     setNote,
     (event) => {
       setNote(null)
-      go('history', String(event.id))
+      go('logs')
+      setShown(event)
     },
     (event) => {
       // The card of the profile has the number of saves, which are back there by now.
@@ -361,8 +358,6 @@ export function App(props: AppProps) {
       setNote({ kind: 'cross', title: 'Can’t show the last run', text: failure(err).message })
     }
   }
-  /** Another one as soon as something may have been recorded. */
-  const news = useMemo(() => ({}), [state.data, live, installed])
   /** The tools that start or run, and Skyrim as `game`. */
   const running = useMemo(() => {
     const named = new Map(launch?.tools.map(({ name, id }) => [name, id]))
@@ -898,6 +893,18 @@ export function App(props: AppProps) {
             settings={() => go('settings')}
           />
         )}
+        {page === 'downloads' && (
+          <Downloads
+            nexus={nexus}
+            variants={data.variants}
+            reinstall={reinstall}
+            show={(modId) => {
+              setShelf('all')
+              go('library', modId)
+            }}
+            browse={() => go('browse')}
+          />
+        )}
         {page === 'collections' &&
           (library && props.desk && props.collections ? (
             <Collections
@@ -919,7 +926,13 @@ export function App(props: AppProps) {
             <Empty text="Open the desktop app to use collections." />
           ))}
         {page === 'logs' && logs && (
-          <Logs api={logs} desk={props.desk} reaches={!!installed?.game} save={save} />
+          <Logs
+            api={logs}
+            desk={props.desk}
+            reaches={!!installed?.game}
+            save={save}
+            show={setShown}
+          />
         )}
         {page === 'profiles' && (
           <Profiles
@@ -988,24 +1001,6 @@ export function App(props: AppProps) {
             preview={preview}
           />
         )}
-        {page === 'history' &&
-          (props.desk ? (
-            <History
-              key={saved.id + at}
-              desk={props.desk}
-              profile={saved}
-              profiles={data.profiles}
-              at={at}
-              news={news}
-              runs={live}
-              refresh={() => perform({ type: 'load' })}
-              save={save}
-              load={replace}
-              tell={setNote}
-            />
-          ) : (
-            <Empty text="Open the desktop app to see the history." />
-          ))}
         {page === 'problems' &&
           searches.map((search) => (
             <SearchPanel
@@ -1099,9 +1094,7 @@ export function App(props: AppProps) {
           runs={live}
           refresh={() => perform({ type: 'load' })}
           save={save}
-          load={replace}
           tell={setNote}
-          changed={() => {}}
           close={() => setShown(undefined)}
         />
       )}

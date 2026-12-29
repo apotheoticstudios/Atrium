@@ -412,14 +412,6 @@ export function Plugins({
             >
               {label('Copy')}
             </Tool>
-            <Tool
-              className="late"
-              title="Earlier changes of this profile"
-              off={desk ? undefined : 'Open the desktop app to see the history'}
-              onClick={() => go('history', 'Profiles')}
-            >
-              History
-            </Tool>
             <Tool className="late" title="Read the plugins again" onClick={refresh}>
               Refresh
             </Tool>

@@ -3,9 +3,11 @@ import { expect, test } from 'vitest'
 import { updatesOf } from '../features/nexus'
 import type { NexusAction, Source } from '../nexus'
 import { ahead, queued } from '../queue'
-import { add, button, column, dispatch, field, key, labelled, link, mount, press } from './app'
+import { add, button, column, dispatch, field, key, labelled, library, link, mount } from './app'
 import {
   load as workspace,
+  offerOf,
+  press,
   profile,
   query,
   rightClick,
@@ -15,9 +17,15 @@ import {
   visit,
   wait,
 } from './app'
-import { load, nexus } from './site'
+import { load, nexus, NOW } from './site'
 
-const rows = () => [...document.querySelectorAll('.at-loads li .what')].map((el) => el.textContent)
+const texts = (css: string) => [...document.querySelectorAll(css)].map((el) => el.textContent)
+/** What is on its way, and what is over. */
+const rows = () => texts('.at-active li')
+const past = () =>
+  [...document.querySelectorAll('.at-dlist .at-mod')].map((row) =>
+    [...row.querySelectorAll('.name, .st, .acts')].map((el) => el.textContent).join(' | '),
+  )
 const line = (name: string) =>
   [...document.querySelectorAll<HTMLButtonElement>('.at-librail .ln')].find((el) =>
     el.textContent!.startsWith(name),
@@ -28,16 +36,15 @@ const open = async (name: string) => {
 }
 /** What the page asked for, apart from the mods that the user follows. */
 const sent = (own: ReturnType<typeof nexus>) => own.done.filter((what) => what !== 'tracked')
-/** Library with these downloads in it. */
+/** The page Downloads. */
 async function downloads(own: ReturnType<typeof nexus>) {
   await mount({ nexus: own.api })
-  await visit('library')
-  await open('Downloads')
+  await visit('downloads')
 }
 const paste = async (text: string) => {
   const event = new Event('paste', { bubbles: true, cancelable: true })
   Object.assign(event, { clipboardData: { getData: () => text } })
-  await act(async () => labelled('Paste a download link from Nexus Mods').dispatchEvent(event))
+  await act(async () => labelled(LINK).dispatchEvent(event))
   await wait()
 }
 /** An answer about each version of the library. */
@@ -50,63 +57,173 @@ const source = (variantId: string, more: Partial<Source> = {}): Source => ({
   ...more,
 })
 
-test('Downloads shows every state, and each can go on or go away', async () => {
+const MB = 1024 * 1024
+const OFFLINE = { code: 'OFFLINE', message: 'Can’t reach Nexus Mods.' }
+const LINK = 'Paste a download link from Nexus Mods'
+
+test('Downloads shows what is on its way, and each can stop, go on or go away', async () => {
   const own = nexus()
-  const error = { code: 'OFFLINE', message: 'Can’t reach Nexus Mods.' }
   own.all.downloads = [
-    load(1, { name: 'Oak', state: 'paused', done: 1024, total: 4096 }),
-    load(2, { name: 'Snow', state: 'failed', error }),
-    load(3, { name: 'Moss', state: 'finished', done: 2048, total: 2048 }),
-    load(4, { name: '', version: '' }),
+    load(1, { name: 'Oak', state: 'running', done: MB, total: 4 * MB }),
+    load(2, { name: 'Snow', state: 'paused', done: 1024, total: 4096 }),
+    load(3, { name: '', version: '' }),
   ]
+  const seconds = [...Array<number>(299).fill(0), 1.5 * MB]
+  own.known.speed = {
+    seconds,
+    running: [{ id: '1-1', done: 2 * MB, total: 4 * MB, speed: MB }],
+  }
   await downloads(own)
-  expect(line('Downloads').textContent).toBe('Downloads1')
-  expect(line('Downloads').getAttribute('aria-description')).toBe('1 file to import')
-  expect(rows()).toEqual([
-    'Oak 2.0Paused at 1 KB of 4 KB',
-    'Snow 2.0Can’t reach Nexus Mods.',
-    'Moss 2.02 KB',
-    'Mod 1 Waiting',
-  ])
-  await press('Resume Oak')
-  await own.report('1-1', 2048, 4096)
-  expect(rows()[0]).toBe('Oak 2.02 KB of 4 KB')
-  expect(query('.at-loads [role=progressbar]').getAttribute('aria-valuenow')).toBe('50')
-  await own.report('1-1', 4096, 4096)
-  expect(rows()[0]).toBe('Oak 2.0Checking the file')
+  expect(rows()).toEqual(['Oak2 of 4 MB1 MB/s2 s left', 'Snow1 of 4 KBPaused', 'Mod 1Waiting'])
+  expect(query('.at-active [role=progressbar]').getAttribute('aria-valuenow')).toBe('50')
+  expect(texts('.at-now .fig > *')).toEqual(['1 MB/s', '1 waiting', '2 of 4 MB'])
+  // It asks once a second.
+  own.known.speed.running[0].done = 4 * MB
+  own.known.speed = { ...own.known.speed }
+  await wait(1050)
+  expect(rows()[0]).toBe('Oak4 of 4 MBChecking')
+
   await press('Pause Oak')
-  await press('Try again Snow')
-  expect(rows()[1]).toBe('Snow 2.0Waiting')
+  await press('Resume Snow')
+  expect(rows()[1]).toBe('Snow1 of 4 KBWaiting')
+  await press('Pause all')
+  expect(rows().map((row) => row!.endsWith('Paused'))).toEqual([true, true, true])
+  own.known.speed = { seconds, running: [] }
+  await wait(1050)
+  expect(texts('.at-now .fig > *')).toEqual(['Paused', '', ''])
+  await press('Resume all')
 
   // The focus stays near a row that goes away.
   await press('Cancel Oak')
-  expect(document.activeElement!.getAttribute('aria-label')).toBe('Pause Snow')
-  await press('Cancel Snow')
+  expect(document.activeElement!.getAttribute('aria-label')).toBe('Cancel Snow')
   await press('Cancel Mod 1')
-  await press('Delete Moss')
-  expect(text('.at-loads')).toContain('No downloads.')
-  expect(document.activeElement).toBe(labelled('Paste a download link from Nexus Mods'))
-  expect(button('Clear')).toBeUndefined()
-  expect(button('Watch folder')!.disabled).toBe(true)
+  await press('Cancel Snow')
+  expect(text('.at-now .rate')).toBe('No downloads')
+  expect(past()).toHaveLength(3)
+  expect(past()).toContain('Oak | Cancelled | Download')
   expect(own.done).toEqual([
-    'resume 1-1',
     'pause 1-1',
     'resume 1-2',
+    'pauseAll true',
+    'pauseAll false',
     'remove 1-1',
-    'remove 1-2',
-    'remove 1-4',
     'remove 1-3',
+    'remove 1-2',
   ])
+  await press('Download Oak')
+  expect(own.done.at(-1)).toBe('download 1 1')
+  expect(rows()).toHaveLength(1)
 })
 
-test('all complete files are imported in a row, or cleared after a question', async () => {
+test('the graph says how fast it was at any second', async () => {
   const own = nexus()
+  own.all.downloads = [load(1, { state: 'running', done: MB, total: 4 * MB })]
+  const seconds = Array.from({ length: 300 }, (_, i) => (i > 200 ? 25 * MB : 0))
+  own.known.speed = { seconds, running: [] }
+  await downloads(own)
+  expect(texts('.at-now .y')).toEqual(['40 MB/s', '20'])
+  const graph = query('[role=slider]')
+  expect(graph.getAttribute('aria-valuetext')).toBe('25 MB/s, Now')
+  await key(graph, 'ArrowLeft')
+  expect(text('.at-plot .tip')).toBe('25 MB/s5 s ago')
+  for (let i = 0; i < 24; i++) await key(graph, 'ArrowLeft')
+  expect(graph.getAttribute('aria-valuetext')).toBe('0 B/s, 2 min 5 s ago')
+  // It stays with its second while time goes on.
+  own.known.speed = { seconds: [...seconds], running: [] }
+  await wait(1050)
+  expect(text('.at-plot .tip')).toBe('0 B/s2 min 6 s ago')
+  await key(graph, 'Escape')
+  expect(document.querySelector('.at-plot .tip')).toBeNull()
+  await key(graph, 'ArrowRight')
+  expect(graph.getAttribute('aria-valuenow')).toBe('299')
+})
+
+test('past downloads say what they are now, and each has its one button', async () => {
+  const oak = await add('Oak', 1, '1.0', { modId: 1, fileId: 8 })
+  const own = nexus()
+  own.known.zip = 4
+  own.known.sources = [source(oak.variantId)]
+  const before = (minutes: number) => NOW - minutes * 60
   own.all.downloads = [
-    load(1, { filename: 'Oak-1-1-0-1600000001.zip', state: 'finished' }),
-    load(2, { filename: 'Snow-1-1-0-1600000002.zip', state: 'finished' }),
+    load(1, { name: 'Lake', state: 'cancelled', at: before(5) }),
+    load(8, { name: 'Oak', version: '1.0', state: 'imported', at: before(9) }),
+    load(10, { name: 'Oak', state: 'finished', total: 2048, at: before(1) }),
+    load(11, { name: 'Snow', state: 'failed', error: OFFLINE, at: before(2) }),
+    load(12, { modId: 2, id: '2-12', name: 'Moss', state: 'finished', at: before(3) }),
+    load(13, { modId: 3, id: '3-13', name: 'Fern', state: 'imported', at: before(4) }),
+    load(0, {
+      ...{ id: 'collection-ab-3', name: 'Winter', state: 'imported', at: before(6) },
+      collection: { slug: 'ab', revision: 3 },
+    }),
   ]
   await downloads(own)
-  await press('Import all')
+  expect(past()).toEqual([
+    'Oak | Newer than 1.0 | Update',
+    'Snow | Failed | Try again',
+    'Moss | New | Import',
+    'Fern | Not in library | Download',
+    'Lake | Cancelled | Download',
+    'Winter | Added | Download',
+    'Oak | In library | Reinstall',
+  ])
+  expect(query('.at-dlist .bad').getAttribute('aria-description')).toBe(OFFLINE.message)
+
+  await press('Try again Snow')
+  await press('Download Fern')
+  await press('Download Winter')
+  expect(sent(own).slice(0, 2)).toEqual(['resume 1-11', 'download 3 13'])
+  expect(sent(own)[2]).toContain('/collections/ab/revisions/3')
+  await press('Import Moss')
+  expect(text('dialog h2')).toBe('Import mod')
+  await press('Cancel')
+
+  // The library has this one, so its row leads there.
+  const row = [...document.querySelectorAll('.at-dlist .at-mod')].at(-1)!
+  await rightClick(row)
+  expect(button('Show file')!.disabled).toBe(true)
+  await press('Show in library')
+  expect(link('library').getAttribute('aria-current')).toBe('page')
+  expect(query('main .at-mod[data-id]').getAttribute('aria-selected')).toBe('true')
+})
+
+test('Reinstall takes the archive of the library', async () => {
+  const { variantId } = await add('Oak', 1, '1.0', { modId: 1, fileId: 8 })
+  const own = nexus()
+  own.all.downloads = [load(8, { name: 'Oak', state: 'imported', at: NOW })]
+  const asked: string[] = []
+  await mount({
+    nexus: own.api,
+    library: { ...library, reinstall: async (id) => (asked.push(id), offerOf(1)) },
+  })
+  await visit('downloads')
+  await press('Reinstall Oak')
+  expect(asked).toEqual([variantId])
+  expect(text('dialog h2')).toBe('Import mod')
+  expect(own.done.filter((what) => what.startsWith('download'))).toEqual([])
+})
+
+test('a free account downloads on the website', async () => {
+  const own = nexus({ account: async () => ({ name: 'Sam', premium: false }) })
+  own.all.downloads = [
+    load(1, { name: 'Lake', state: 'cancelled', at: NOW }),
+    load(2, { name: 'Snow', state: 'failed', error: OFFLINE, at: NOW - 60 }),
+  ]
+  await downloads(own)
+  await press('Download Lake')
+  await press('Try again Snow')
+  expect(sent(own)).toEqual(['open 1 1', 'open 1 2'])
+})
+
+test('all complete files are imported in a row, and Clear list never deletes a new one', async () => {
+  const own = nexus()
+  own.all.downloads = [
+    load(1, { filename: 'Oak-1-1-0-1600000001.zip', state: 'finished', at: NOW }),
+    load(2, { filename: 'Snow-1-1-0-1600000002.zip', state: 'finished', at: NOW - 1 }),
+    load(3, { name: 'Lake', state: 'failed', error: OFFLINE, at: NOW - 2 }),
+    load(4, { name: 'Fern', state: 'cancelled', at: NOW - 3 }),
+  ]
+  await downloads(own)
+  await press('Import all 2')
   expect(text('dialog h2')).toBe('Import mod')
   expect(text('dialog')).toContain('1 of 2')
   await press('Import')
@@ -118,15 +235,41 @@ test('all complete files are imported in a row, or cleared after a question', as
   expect(variants.map((v) => v.archive!.nexus)).toEqual([{ modId: 1, fileId: 1 }])
 
   await own.tell()
-  expect(rows()[0]).toContain('already in the library')
-  await press('Clear')
-  expect(text('dialog')).toContain('2 files are not imported yet')
+  expect(past()[0]).toBe('Pines | In library | Reinstall')
+  expect(button('Import all 1')).toBeUndefined()
+  await press('Clear list')
+  expect(past()).toEqual(['Pines | New | Import'])
+  expect(sent(own)).toEqual(['importAll', 'remove 1-1', 'clear'])
+  expect(document.activeElement).toBe(labelled(LINK))
+  expect(button('Clear list')!.disabled).toBe(true)
+
+  // Only this button deletes a file that the library does not have, and it asks.
+  await press('Delete file: Pines')
+  expect(text('dialog')).toContain('Delete Pines 2.0?')
   await press('Cancel')
-  expect(rows()).toHaveLength(2)
-  await press('Clear')
-  await press('Clear')
-  expect(rows()).toHaveLength(0)
-  expect(sent(own)).toEqual(['importAll', 'clear'])
+  expect(past()).toHaveLength(1)
+  await press('Delete file: Pines')
+  await press('Delete')
+  expect(text('.at-dls')).toContain('No downloads yet.')
+  await press('Browse')
+  expect(link('browse').getAttribute('aria-current')).toBe('page')
+})
+
+test('200 waiting downloads stay in order, and nothing guesses how long they take', async () => {
+  const own = nexus()
+  const name = 'A very long name of a mod that nobody could ever read to its end '.repeat(4)
+  own.all.downloads = [
+    ...[1, 2].map((id) => load(id, { state: 'running', done: MB, total: 4 * MB })),
+    ...Array.from({ length: 200 }, (_, i) => load(i + 3, { name: name + i })),
+  ]
+  own.known.speed = {
+    seconds: Array<number>(300).fill(0),
+    running: [1, 2].map((id) => ({ id: '1-' + id, done: MB, total: 4 * MB, speed: MB })),
+  }
+  await downloads(own)
+  expect(rows()).toHaveLength(202)
+  expect(texts('.at-now .fig > *')).toEqual(['2 MB/s', '200 waiting', '2 of 8 MB'])
+  expect(query('.at-active li:last-child .n').dataset.hint).toBe(name + '199 2.0')
 })
 
 test('a link starts a download, and says why if it cannot', async () => {
@@ -140,14 +283,16 @@ test('a link starts a download, and says why if it cannot', async () => {
   await downloads(own)
   await paste('nxm://skyrimspecialedition/mods/1/files/10?key=a&expires=1')
   expect(own.done).toEqual(['openLink nxm://skyrimspecialedition/mods/1/files/10?key=a&expires=1'])
-  const input = labelled<HTMLInputElement>('Paste a download link from Nexus Mods')
+  const input = labelled<HTMLInputElement>(LINK)
   expect(input.value).toBe('')
   await type(input, 'https://example.com')
-  await act(async () => input.form!.requestSubmit())
-  await wait()
-  expect(text('.at-loads [role=alert]')).toBe('Atrium does not know this kind of link.')
+  await key(input, 'Enter')
+  expect(text('.at-dls [role=alert]')).toBe('Atrium does not know this kind of link.')
+  expect(input.getAttribute('aria-invalid')).toBe('true')
   // It can be put right.
   expect(input.value).toBe('https://example.com')
+  await type(input, 'https://example.co')
+  expect(input.getAttribute('aria-invalid')).toBe('false')
 })
 
 test('what happens to downloads out of sight is said on any page', async () => {
@@ -165,9 +310,9 @@ test('what happens to downloads out of sight is said on any page', async () => {
   await wait(60)
   expect(text('.at-note')).toContain('Can’t download PinesOnly Premium accounts can do that.')
   await press('Show downloads')
-  expect(rows()).toHaveLength(1)
-  await press('Open page Pines')
-  expect(own.done.at(-1)).toBe('openPage 1 10')
+  expect(past()).toEqual(['Pines | Failed | Try again'])
+  await press('Try again Pines')
+  expect(own.done.at(-1)).toBe('open 1 10')
   await press('Close')
 
   // The same link can fail twice, but other news does not repeat that.
@@ -205,10 +350,10 @@ test('Downloads can fail to open, and tries again', async () => {
     return works(action)
   }
   await downloads(own)
-  expect(text('.at-loads [role=alert]')).toContain('must use local directories')
+  expect(text('.at-dls .empty')).toContain('must use local directories')
   broken = false
   await press('Try again')
-  expect(text('.at-loads')).toContain('No downloads.')
+  expect(text('.at-dls')).toContain('No downloads yet.')
 })
 
 test('a check says when it knows of nothing from Nexus Mods', async () => {
@@ -302,8 +447,8 @@ test('several updates at once need Premium, and nothing works without an account
   await mount({ nexus: nexus({ account: async () => null }).api })
   await visit('library')
   expect(button('Check for updates')!.disabled).toBe(true)
-  await open('Downloads')
-  expect(labelled<HTMLInputElement>('Paste a download link from Nexus Mods').disabled).toBe(true)
+  await visit('downloads')
+  expect(labelled<HTMLInputElement>(LINK).disabled).toBe(true)
 })
 
 test('a mod without a page gets one by its file or by a link', async () => {

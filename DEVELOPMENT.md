@@ -191,9 +191,9 @@ The page does not offer the `mark` of a section, but it keeps what is there.
 
 **Archives** in **Conflicts** reads the BSA archives with `inspect_archives` when it opens, and again after a change of the profile. The load order decides about these files, so nobody can pick a winner there. With `files`, a fixture of the test bridge holds the files that a test gives it.
 
-### History
+### Runs
 
-`ui/features/HistoryPage.tsx` reads `events` in parts of 200, with the filters and the search in the query, and reads the newest part again when the workspace changes. `eventWords` in `ui/features/history.ts` has the words for every kind of event. A kind that it does not know shows its subject. "What it changed" compares the state after the event before with the state after this one, so the oldest recorded state has nothing to compare with and shows the message of the library.
+No page lists all events. **Runs** in Logs has the last 30 of the kinds that have a report or files, and `EventDetails.tsx` is the window of one. The library still records every kind, since the checks and the load order backups read them. `eventWords` in `ui/features/history.ts` has the words for every kind of event. A kind that it does not know shows its subject.
 
 `useRuns` in `ui/features/runs.ts` holds the programs that run and reads them again with each event `run`. It shows a note when one ends badly. The app then reads the launch state again, which has the number of saves. `openRuns` has no number of the tool, so Tools finds it by its name. `RunReport.tsx` is a tab in the window of an event. `MakeMod.tsx` guesses which folder stands for `Data` from the names in it, and takes all of its files. In tests, `run` of the bridge writes files and ends with a code, as if a program had run.
 
@@ -222,7 +222,8 @@ This is a test version for a personal API key. Signing in through the browser co
 - Newer files have no name in the API, only a place on the server and a kind. `ModFile::filename` gives them one in the style of the older files, such as `SkyUI-12604-6-11-1778020881.zip`. Some files from August 2026 have no kind either, so their names have no ending. They can still be installed: the v1 API gives the download its real name, and `offer` refuses what is not an archive.
 - Database migration 7 (`nexus.sql`) adds the numbers of the mod and the file on Nexus Mods to an archive. A download stores them with the import. Older imports have none, so `nexusId` and `isFile` in `ui/features/format.ts` read them from the name of the ZIP. An older Atrium cannot open a library after this migration.
 - **In library** and **Update** in Browse come from these numbers and the version. **Update** only shows for plain version numbers.
-- `useNexus` in `ui/features/nexus.ts` holds the downloads for all pages. The list only comes with the event `nexus-downloads`, since an answer can be older than the last event. `nexus-work` says how far a download is, and only the row that shows it listens. A download that goes on after a pause stays `waiting` in the list until something else about it changes, so progress counts as running.
+- `useNexus` in `ui/features/nexus.ts` holds the downloads for all pages. The list only comes with the event `nexus-downloads`, since an answer can be older than the last event. `nexus-work` says how far a download is, and only the row that shows it listens.
+- `ui/features/DownloadsPage.tsx` is the page. `log.json` in `nexus-downloads` keeps the last 500 downloads whose file is gone, with their numbers, version, size, day and result, but no link. A failed one keeps its reason in the `details.json` of its folder. `speed.rs` counts the bytes of the last 300 seconds in memory, and the page asks for them with `nexus_speed` once a second.
 - A complete download arrives as a `zip-drop`. `know` finds it by its file name and adds its page, its file and the mod that it updates.
 - `online` in `ui/main.tsx` decides which calls wait for the library. Pausing and the like start at once and only hold up the calls after them, because each answer reads the pages of all versions.
 - `updatesOf` picks the mods with something newer from the last check. Only the newest version of a mod counts, and not if the library has the newer file already.

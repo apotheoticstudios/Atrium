@@ -117,8 +117,6 @@ export type EventQuery = {
   search?: string
   since?: number
   until?: number
-  /** Only events before this number. */
-  before?: number
   /** At most 1,000. */
   limit: number
 }

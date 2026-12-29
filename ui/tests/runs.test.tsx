@@ -16,8 +16,10 @@ import {
   library,
   load,
   mount,
+  openRun,
   press,
   query,
+  runs,
   text,
   twoMods,
   type,
@@ -123,9 +125,8 @@ test('a crash says what may have caused it, and what changed since the last good
   await wait(50)
   await press('Done')
   await wait(50)
-  const first = query('.at-history .at-mod')
-  expect(first.textContent).toContain('Ran Skyrim1 h')
-  expect(first.querySelector('.sign .i')).toBeNull()
+  await press('Runs')
+  expect(runs()[0]).toBe('Ran Skyrim')
 })
 
 test('a program that runs shows it, and Atrium can stop waiting for it', async () => {
@@ -142,9 +143,9 @@ test('a program that runs shows it, and Atrium can stop waiting for it', async (
   expect(text('.at-toollist [data-id]:last-of-type .status')).toBe('Running')
   await press('Stop waiting')
   expect(released).toHaveLength(1)
-  await visit('history')
-  await wait(100)
-  expect(text('.at-history .what > button')).toBe('Running Forge')
+  await openRun('Running Forge')
+  expect(button('Make a mod')).toBeUndefined()
+  await press('Done')
   // It ends well, so nobody needs to hear about it.
   await news(null)
   expect(document.querySelector('.at-note')).toBeNull()
@@ -160,10 +161,7 @@ test('what a tool wrote becomes a mod', async () => {
     },
   })
   await mount()
-  await visit('history')
-  await press('Runs')
-  await wait(100)
-  await act(async () => query('.at-history .what > button').click())
+  await openRun('Ran Forge')
   await press('Files4')
   await wait(50)
   await press('Make a mod')
@@ -328,11 +326,7 @@ test('a run whose end nobody saw says so', async () => {
     return events.map((e) => ({ ...e, details: { ...e.details, ...unseen } }))
   }) as Desk['ask']
   await mount({ desk: { ...desk, ask } })
-  await visit('history')
-  await press('Runs')
-  await wait(100)
-  await act(async () => query('.at-history .what > button').click())
-  await wait(50)
+  await openRun('Ran Skyrim')
   expect(field('Result').textContent).toContain('Unclear')
   expect(text('.at-event .at-form')).toContain('EndAtrium did not see how it ended.')
 })
@@ -344,10 +338,7 @@ test('a run that cannot be read says so', async () => {
     return desk.ask(type, more as Record<string, unknown>)
   }) as Desk['ask']
   await mount({ desk: { ...desk, ask } })
-  await visit('history')
-  await wait(100)
-  await act(async () => query('.at-history .what > button').click())
-  await wait(50)
+  await openRun('Ran Skyrim, Crashed')
   expect(text('.at-event [role=alert]')).toBe('It is gone.')
   expect(button('Make a mod')).toBeUndefined()
 })

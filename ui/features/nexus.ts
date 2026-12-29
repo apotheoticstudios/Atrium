@@ -100,6 +100,10 @@ export function updatesOf(variants: Variant[], sources: Source[] | undefined) {
 }
 
 export const going = (load: Load) => ['waiting', 'running', 'paused'].includes(load.state)
+/** Whether a download still needs something before its file is here. */
+export const isOpen = (load: Load) => going(load) || load.state === 'failed'
+/** Whether it only is in the list for what it was. */
+const isPast = ({ state }: Load) => state === 'cancelled' || state === 'imported'
 export const SIGN_IN = 'Sign in to Nexus Mods in Settings first'
 
 export type Nexus = ReturnType<typeof useNexus>
@@ -158,12 +162,13 @@ export function useNexus(
     if (problem && (problem.message !== before?.problem?.message || look(before) === look(next)))
       show({ kind: 'cross', title: 'Can’t download this', text: problem.message })
     if (!before) return
-    const old = new Map(before.downloads.map((load) => [load.id, load.state]))
-    const news = next.downloads.filter(({ id, state }) =>
-      state === 'failed'
-        ? old.has(id) && old.get(id) !== state
-        : !old.has(id) && !wanted.current.has(id),
-    )
+    const known = before.downloads.filter((load) => !isPast(load))
+    const old = new Map(known.map((load) => [load.id, load.state]))
+    const news = next.downloads.filter((load) => {
+      const { id, state } = load
+      if (state === 'failed') return old.has(id) && old.get(id) !== state
+      return !isPast(load) && !old.has(id) && !wanted.current.has(id)
+    })
     // Whatever shows a download says these things already, once it is drawn.
     setTimeout(() => {
       for (const load of news) {
@@ -223,6 +228,11 @@ export function useNexus(
   async function learn(action: NexusAction) {
     return take(await api!.act(action)) ?? take(await api!.act({ type: 'status' }))
   }
+  /** The page of a file has the button that sends it to Atrium, if its links come here. */
+  const openPage = async (modId: number, fileId?: number) => {
+    if (fileId && account && links) await api!.act({ type: 'openPage', modId, fileId })
+    else await api!.open(modId, fileId)
+  }
   return {
     api,
     adult,
@@ -260,11 +270,18 @@ export function useNexus(
       try {
         if (account !== null && account?.premium !== false)
           return void (await api!.act({ type: 'download', modId, fileId }))
-        if (account && links) await api!.act({ type: 'openPage', modId, fileId })
-        else await api!.open(modId, fileId)
+        await openPage(modId, fileId)
         setSent(modId)
       } catch (err) {
         setFailed({ id: modId, message: failure(err).message })
+      }
+    },
+    /** Opens a mod or one of its files on the website. Says why if that does not work. */
+    async visit(modId: number, fileId?: number) {
+      try {
+        await openPage(modId, fileId)
+      } catch (err) {
+        show({ kind: 'cross', title: 'That did not work', text: failure(err).message })
       }
     },
     replaces,

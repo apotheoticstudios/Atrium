@@ -86,10 +86,13 @@ export type Facets = Record<'categories' | 'tags' | 'languages', Record<string, 
 /** A file that Atrium downloads, or a collection. */
 export type Load = {
   id: string
-  state: 'waiting' | 'running' | 'paused' | 'failed' | 'finished'
+  /** The last two have no file any more. */
+  state: 'waiting' | 'running' | 'paused' | 'failed' | 'finished' | 'cancelled' | 'imported'
   done: number
   total: number | null
   error: Failure | null
+  /** When it ended, in seconds since 1970. */
+  at: number | null
   modId: number
   fileId: number
   /** These are empty until Nexus Mods has said what the file is. */
@@ -98,6 +101,12 @@ export type Load = {
   version: string
   author: string
   collection?: { slug: string; revision: number }
+}
+/** How fast files arrive, in bytes a second. */
+export type Speed = {
+  /** Of all downloads together, for each of the last 300 seconds. The newest is the last. */
+  seconds: number[]
+  running: { id: string; done: number; total: number | null; speed: number }[]
 }
 /** What the last look for an update found. */
 export type Outcome =
@@ -124,7 +133,11 @@ export type NexusAction =
   /** The page where a free account starts a download. */
   | { type: 'openPage'; modId: number; fileId: number }
   | { type: 'openLink'; link: string }
+  /** To remove one that is not over cancels it, and one that is over leaves the list. */
   | { type: 'pause' | 'resume' | 'remove'; id: string }
+  | { type: 'pauseAll'; on: boolean }
+  /** Null means the folder of all downloads. */
+  | { type: 'openFolder'; id: string | null }
   | { type: 'handleLinks'; on: boolean }
   /** Only after a press of the user, as `track`. */
   | { type: 'endorse'; modId: number; version: string; on: boolean }
@@ -163,6 +176,7 @@ export type NexusApi = {
   work: (
     cb: (work: { id: string | null; done: number; total: number }) => void,
   ) => Promise<() => void>
+  speed: () => Promise<Speed>
   /** Tells when a download went straight to a collection that waited for it. */
   collected: (cb: () => void) => Promise<() => void>
 }

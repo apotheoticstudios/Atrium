@@ -208,7 +208,7 @@ export function Restore({
 }
 
 /** What to tell about versions that the library no longer has. */
-export const restored = (missing: string[]): Note | undefined =>
+const restored = (missing: string[]): Note | undefined =>
   missing.length
     ? {
         kind: 'warning',

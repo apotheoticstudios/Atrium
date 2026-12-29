@@ -143,6 +143,7 @@ const nexus: NexusApi | undefined = desktop
         desktop.event.listen<Parameters<typeof cb>[0]>('nexus-downloads', (e) => cb(e.payload)),
       work: (cb) =>
         desktop.event.listen<Parameters<typeof cb>[0]>('nexus-work', (e) => cb(e.payload)),
+      speed: () => desktop.core.invoke('nexus_speed'),
       collected: (cb) => desktop.event.listen('collected', cb),
     }
   : undefined

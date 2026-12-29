@@ -28,7 +28,7 @@ With a free account, or without one, **Install** opens the files of the mod in y
 
 ### Downloads and updates
 
-- **Library** > **Downloads** has every download until it is imported. Pause, resume or cancel each one, or try again after an error. A download goes on where it stopped, also after a restart. **Import all** opens the import for all that are complete, and **Clear** deletes the complete and failed ones. You can paste a link of **Mod manager download** at the top.
+- **Downloads** shows how fast files arrive, what is on its way, and what you downloaded before. Pause, resume or cancel each download, or try again after an error. A download goes on where it stopped, also after a restart. Past ones have **Import**, **Reinstall** or **Download**, whatever they need. **Import all** opens the import for all new files, and **Clear list** never deletes a file that is not in the library yet. You can paste a link of **Mod manager download** at the top.
 - **Check** next to **Updates** asks Nexus Mods about every mod in the library whose page is known. **Library** and **Mods** then show the newer version beside yours. Right-click a mod in **Library** and choose **Update** to download it. With Premium this works for several at once.
 - If Atrium does not know the page of a mod, open it in **Library**. **Find** looks for the exact file on Nexus Mods, or paste the link to its page. **Page** changes a wrong one.
 - **Endorse** and **Track** do that on Nexus Mods with your account.
@@ -95,7 +95,7 @@ Leave enough free space for backups and the files that are copied. The library k
 
 Skyrim starts with the files that are already in its folder. Atrium does not put your mods there yet. Skyrim and SKSE only start on Windows, and only while no check fails. The checks compare every file, which can take minutes with a big mod list. Tools start without these checks. Windows programs only run on Windows and Mac apps only on a Mac.
 
-**History** lists what Atrium, Skyrim and your tools did. Open an entry to give it a note, to see its files, and to see everything that ever happened to one of them. An entry of a profile also shows what changed, and **Restore** brings the whole profile back to that moment. Entries without a note go after 180 days.
+**Runs** in **Logs** lists the last runs and deploys. Open one to give it a note, to see its files, and to see everything that ever happened to one of them. Entries without a note go after 180 days.
 
 When Skyrim or a tool ends badly, Atrium says so. **Show report** has the likely causes, the crash log and what changed since the last run that went well. Correct **Result** if Atrium guessed wrong, because later runs are compared with the good ones. Under **Files**, **Make a mod** puts what a tool wrote into the library as a mod of its own. If a program stays open in the background, **Stop waiting** in **Tools** lets it go on by itself.
 

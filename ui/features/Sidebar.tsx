@@ -8,20 +8,20 @@ import { count } from './words'
 export const pages = {
   library: 'Library',
   browse: 'Browse',
+  downloads: 'Downloads',
   collections: 'Collections',
   profiles: 'Profiles',
   mods: 'Mods',
   plugins: 'Plugins',
   conflicts: 'Conflicts',
   problems: 'Problems',
-  history: 'History',
   tools: 'Tools',
   logs: 'Logs',
   settings: 'Settings',
 }
 export type Page = keyof typeof pages
-const shared: Page[] = ['library', 'browse', 'collections', 'profiles']
-const own: Page[] = ['mods', 'plugins', 'conflicts', 'problems', 'history', 'tools', 'logs']
+const shared: Page[] = ['library', 'browse', 'downloads', 'collections', 'profiles']
+const own: Page[] = ['mods', 'plugins', 'conflicts', 'problems', 'tools', 'logs']
 
 export type Pin = {
   id: string

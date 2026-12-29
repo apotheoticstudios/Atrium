@@ -8,6 +8,7 @@ import {
   useRef,
   useState,
 } from 'react'
+import type { Event } from '../history'
 import { Icon } from '../icons'
 import type { Desk } from '../requests'
 import type { Target } from '../types'
@@ -23,11 +24,13 @@ import {
   type LogsApi,
   type Source,
 } from '../logs'
+import { Menu, type MenuAt } from './Dialog'
 import { failure } from './failure'
-import { More, Tool } from './Toolbar'
+import { eventWords } from './history'
+import { below as under, More, Tool } from './Toolbar'
 import { hint } from './Hint'
 import { SaveReport } from './Report'
-import { count, when } from './words'
+import { count, moment, when } from './words'
 
 const about: Record<Source, string> = {
   Atrium: 'Starting Atrium',
@@ -65,6 +68,8 @@ const others = Object.keys(files) as (keyof typeof files)[]
 const isFile = (view: View | undefined): view is keyof typeof files => !!view && view in files
 /** Everything but the technical log, because that repeats what the lines of Atrium say. */
 const mixed = others.flatMap((name) => (name === 'Details' ? [] : files[name].from))
+/** Events that have a report or files. */
+const RECORDED = ['game', 'tool', 'outside', 'deploy', 'purge', 'recover']
 /** Lines of one answer, and how many **Show earlier** can get. */
 const FEW = 1000
 const MOST = 5000
@@ -207,6 +212,7 @@ export function Logs({
   desk,
   reaches,
   save,
+  show,
 }: {
   api: LogsApi
   desk?: Desk
@@ -214,6 +220,8 @@ export function Logs({
   reaches?: boolean
   /** Saves the profile, which the report is about. */
   save: () => Promise<Target>
+  /** Opens what is known about an event. */
+  show: (event: Event) => void
 }) {
   const [view, setView] = useState<View>()
   const [level, setLevel] = useState<Exclude<Level, 'info'>>()
@@ -223,6 +231,7 @@ export function Logs({
   const source = isFile(view) ? undefined : view
   const onlyFile = isFile(view)
   const [reporting, setReporting] = useState(false)
+  const [events, setEvents] = useState<{ at: MenuAt; all: Event[] }>()
   /** How many lines of files, for the view with this key. */
   const [most, setMost] = useState({ key: '', limit: FEW })
   const limit = most.key === key ? most.limit : FEW
@@ -459,6 +468,18 @@ export function Logs({
               {copied ? 'Copied' : 'Copy'}
             </Tool>
             <Tool
+              title="The last runs and deploys, with their report, files and note"
+              off={desk ? undefined : 'Open the desktop app to see them'}
+              onClick={(e) => {
+                if (events) return setEvents(undefined)
+                const at = under(e)
+                const query = { kinds: RECORDED, limit: 30 }
+                desk!.ask('events', { query }).then((all) => setEvents({ at, all }), fail)
+              }}
+            >
+              Runs
+            </Tool>
+            <Tool
               className="late"
               title="For somebody who helps you"
               off={desk ? undefined : 'Open the desktop app to save a report'}
@@ -577,6 +598,26 @@ export function Logs({
           )}
         </section>
       </div>
+      {events && (
+        <Menu
+          at={events.at}
+          id="at-runs"
+          label="Runs"
+          items={
+            events.all.length
+              ? events.all.map((event) => {
+                  const { title, state } = eventWords(event)
+                  return {
+                    label: [title, state].filter(Boolean).join(', '),
+                    hint: moment(event.started),
+                    go: () => show(event),
+                  }
+                })
+              : [{ label: 'Nothing is recorded yet', disabled: true, go: () => {} }]
+          }
+          close={() => setEvents(undefined)}
+        />
+      )}
       {reporting && <SaveReport desk={desk!} save={save} close={() => setReporting(false)} />}
     </div>
   )

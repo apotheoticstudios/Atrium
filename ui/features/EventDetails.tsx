@@ -1,16 +1,15 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from 'react'
-import type { Difference, Event, FileChange, FileChanges, OpenRun, Past, Verdict } from '../history'
+import type { Event, FileChange, FileChanges, OpenRun, Past, Verdict } from '../history'
 import { Icon } from '../icons'
 import type { Desk } from '../requests'
-import type { Profile, Target, Workspace } from '../types'
+import type { Profile, Target } from '../types'
 import { Dialog } from './Dialog'
 import { failure } from './failure'
 import { bytes } from './format'
 import { hint } from './Hint'
-import { differences, eventWords, isBad, isRun, signOf, verdicts, writes } from './history'
+import { eventWords, isBad, isRun, signOf, verdicts, writes } from './history'
 import { MakeMod } from './MakeMod'
 import type { Note } from './Notice'
-import { Differences, restored } from './Restore'
 import { SaveReport } from './Report'
 import { Changed, Release, RunReport } from './RunReport'
 import { Tool } from './Toolbar'
@@ -26,11 +25,9 @@ export function EventDetails({
   profile,
   profiles,
   save,
-  load,
   tell,
   runs,
   refresh,
-  changed,
   close,
 }: {
   first: Event
@@ -38,19 +35,16 @@ export function EventDetails({
   profile: Profile
   profiles: Profile[]
   save: () => Promise<Target>
-  load: (workspace: Workspace) => void
   tell: (note: Note) => void
   /** What runs now. */
   runs: OpenRun[]
   /** Reads the library again. */
   refresh: () => Promise<unknown>
-  /** Without an event, everything can be different. */
-  changed: (event?: Event) => void
   close: () => void
 }) {
   // The history of a file leads to other events.
   const [event, setEvent] = useState(first)
-  const [tab, setTab] = useState<'about' | 'report' | 'changes' | 'files'>(firstTab(first))
+  const [tab, setTab] = useState<'about' | 'report' | 'files'>(firstTab(first))
   const [making, setMaking] = useState(false)
   const [reporting, setReporting] = useState(false)
   const show = (event: Event) => {
@@ -62,9 +56,6 @@ export function EventDetails({
   const tabs = {
     about: { label: 'Overview', number: undefined },
     ...(hasReport(event) ? { report: { label: 'Report', number: undefined } } : {}),
-    ...(event.kind === 'profile' && event.profileId
-      ? { changes: { label: 'Changes', number: undefined } }
-      : {}),
     ...(event.files ? { files: { label: 'Files', number: event.files } } : {}),
   } as Record<typeof tab, { label: string; number?: number }>
   const keys = Object.keys(tabs) as (typeof tab)[]
@@ -75,61 +66,18 @@ export function EventDetails({
     setTab(keys[at])
     ;(e.currentTarget.children[at] as HTMLElement).focus()
   }
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const [compared, setCompared] = useState<'before' | 'now'>('before')
-  const [change, setChange] = useState<{ key: string; is?: Difference; error?: string }>()
   const own = profiles.find((p) => p.id === event.profileId)
-  const key = [event.id, compared].join()
-  useEffect(() => {
-    if (tab !== 'changes') return
-    let wanted = true
-    const profileId = event.profileId!
-    // Before means after the last event before this one.
-    const from = { profileId, event: compared === 'before' ? event.id - 1 : null }
-    const to = { profileId, event: event.id }
-    void save()
-      .then(() => desk.ask('compareProfiles', { from, to }))
-      .then(
-        (is) => wanted && setChange({ key, is }),
-        (err) => wanted && setChange({ key, error: failure(err).message }),
-      )
-    return () => {
-      wanted = false
-    }
-  }, [desk, save, tab, key])
-  const shown = change?.key === key ? change : undefined
-  const lines = shown?.is && differences(shown.is)
-
   const running = runs.some(({ id }) => id === event.id)
   /** The profile of the event, or the open one if that is gone. */
   async function targetOf() {
     const mine = await save()
     return !own || own.id === profile.id ? mine : { id: own.id, revision: own.revision }
   }
-  async function restore() {
-    setBusy(true)
-    setError('')
-    try {
-      const target = await targetOf()
-      const moment = { profileId: own!.id, event: event.id }
-      const { workspace, missing } = await desk.ask('restoreProfile', { target, moment })
-      load(workspace)
-      changed()
-      close()
-      const note = restored(missing)
-      if (note) tell(note)
-    } catch (err) {
-      setError(failure(err).message)
-      setBusy(false)
-    }
-  }
   return (
     <Dialog
       title={title}
       beside={state && <span className={'state t-small ' + (sign ?? '')}>{state}</span>}
       className="at-details at-event"
-      locked={busy}
       close={close}
     >
       {keys.length > 1 && (
@@ -165,46 +113,11 @@ export function EventDetails({
         tabIndex={0}
       >
         {tab === 'about' && (
-          <About
-            key={event.id}
-            {...{ desk, event }}
-            profile={own?.name}
-            changed={(event) => {
-              setEvent(event)
-              changed(event)
-            }}
-          />
+          <About key={event.id} {...{ desk, event }} profile={own?.name} changed={setEvent} />
         )}
         {tab === 'report' && <RunReport key={event.id} {...{ desk, event, show }} />}
-        {tab === 'changes' && (
-          <>
-            <div className="bar" role="group" aria-label="Compare with">
-              <Tool pressed={compared === 'before'} onClick={() => setCompared('before')}>
-                What it changed
-              </Tool>
-              {own && (
-                <Tool pressed={compared === 'now'} onClick={() => setCompared('now')}>
-                  What restoring would change
-                </Tool>
-              )}
-            </div>
-            {shown?.error ? (
-              <p className="t-small muted">{shown.error}</p>
-            ) : (
-              <Differences
-                lines={lines}
-                empty={compared === 'now' ? 'This is what the profile has now.' : 'Nothing.'}
-              />
-            )}
-          </>
-        )}
         {tab === 'files' && <Files key={event.id} {...{ desk, event }} show={show} />}
       </div>
-      {error && (
-        <p className="at-fail2 t-small" role="alert">
-          {error}
-        </p>
-      )}
       <footer>
         {running && (
           <Release desk={desk} id={event.id} name={event.subject} className="at-btn t-strong" />
@@ -227,17 +140,7 @@ export function EventDetails({
             Make a mod
           </button>
         )}
-        {tab === 'changes' && compared === 'now' && (
-          <button
-            className="at-btn t-strong"
-            {...hint('Brings back the mods, rules and load order of that time')}
-            disabled={busy || !lines?.length}
-            onClick={() => void restore()}
-          >
-            Restore
-          </button>
-        )}
-        <button className="at-btn t-strong primary done" disabled={busy} onClick={close}>
+        <button className="at-btn t-strong primary done" onClick={close}>
           Done
         </button>
       </footer>

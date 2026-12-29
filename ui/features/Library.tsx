@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Icon } from '../icons'
 import type { Action, LibraryApi, Profile, Variant, Workspace } from '../types'
 import { Confirm, Dialog, Menu, menuAt, type Item, type MenuAt } from './Dialog'
@@ -9,7 +9,6 @@ import { Copy } from './ModDetails'
 import type { Shown } from './Mods'
 import { judge } from './pairs'
 import { useSelect } from './select'
-import { Downloads } from './Downloads'
 import { SIGN_IN, type Newer, type Nexus, type Wanted } from './nexus'
 import { Thanks } from './Thanks'
 import { Tool } from './Toolbar'
@@ -70,9 +69,8 @@ const columns: Column<Family>[] = [
 ]
 const text = (mod: Family) => `${mod.name} ${mod.author} ${mod.category}`
 
-type View = 'all' | 'updates' | 'free' | 'old' | `c:${string}`
 /** What Library shows. */
-export type Shelf = View | 'downloads'
+export type Shelf = 'all' | 'updates' | 'free' | 'old' | `c:${string}`
 const views: Record<
   'all' | 'free' | 'old',
   { label: string; title?: string; has: (mod: Family) => boolean }
@@ -114,6 +112,7 @@ export function Library({
   plugins,
   notes,
   editMods,
+  at,
 }: Shown & {
   api: LibraryApi
   offer: () => void
@@ -151,19 +150,24 @@ export function Library({
         Number(a === nowhere) - Number(b === nowhere) || m - n || a.localeCompare(b),
     )
   }, [mods])
-  const matches = (view: View) => (mod: Family) =>
+  const matches = (view: Shelf) => (mod: Family) =>
     view === 'updates'
       ? updates.has(mod.id)
       : view.startsWith('c:')
         ? category(mod) === view.slice(2)
         : views[view as 'all'].has(mod)
-  const loading = shelf === 'downloads'
   // The last mod of a filter can be gone.
-  const view = loading || (shelf !== 'updates' && !mods.some(matches(shelf))) ? 'all' : shelf
+  const view = shelf !== 'updates' && !mods.some(matches(shelf)) ? 'all' : shelf
   const items = useMemo(() => mods.filter(matches(view)), [mods, view, updates])
   const list = useList('library', columns, items, text)
   const visible = list.shown.map((mod) => mod.id)
   const { chosen, pick, focus, onKeyDown, start } = useSelect(table, visible, true)
+  useEffect(() => {
+    if (!at) return
+    pick(at)
+    focus(at)
+    setOpen(true)
+  }, [at])
   const own = list.shown.filter((mod) => chosen.has(mod.id))
   const free = unused(mods)
   const [total, wasted] = [space(data.variants), space(free)]
@@ -207,15 +211,14 @@ export function Library({
     void (missing.length ? assign([id], ids(missing)) : assign([id], ids(mods), null))
   }
 
-  const { loads, checking, sources } = nexus
-  const ready = loads?.filter((load) => load.state === 'finished').length ?? 0
+  const { checking, sources } = nexus
   const looked = Math.max(0, ...(sources ?? []).map((source) => source.checked ?? 0))
   const line = (key: Shelf, label: string, n: number | string, title?: string, fresh = false) => (
     <button
       key={key}
       className="ln"
       {...hint(title)}
-      aria-current={key === (loading ? shelf : view)}
+      aria-current={key === view}
       onClick={() => {
         setShelf(key)
         setOpen(false)
@@ -267,14 +270,6 @@ export function Library({
           </div>
           <div className="scroll">
             <div className="views">
-              {nexus.api &&
-                line(
-                  'downloads',
-                  'Downloads',
-                  ready || loads?.length || '',
-                  ready ? count(ready, 'file') + ' to import' : undefined,
-                  ready > 0,
-                )}
               {line('all', views.all.label, mods.length)}
               {nexus.api && mods.length > 0 && (
                 <div className="upd">
@@ -341,10 +336,8 @@ export function Library({
             </div>
           )}
         </nav>
-        {loading && <Downloads nexus={nexus} variants={data.variants} />}
         <div
           ref={table}
-          hidden={loading}
           role="grid"
           aria-label="Library"
           aria-multiselectable
@@ -452,7 +445,6 @@ export function Library({
         </div>
         <section
           ref={panel}
-          hidden={loading}
           className={'at-sheet at-libinfo' + (own.length ? '' : ' none')}
           aria-label={only?.name ?? (own.length ? count(own.length, 'mod') : 'Selected mod')}
           onKeyDown={(e) => {

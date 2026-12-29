@@ -31,7 +31,7 @@ import { failure } from './failure'
 import { hint } from './Hint'
 import { Copy } from './ModDetails'
 import type { Shown } from './Mods'
-import type { Nexus } from './nexus'
+import { isOpen, type Nexus } from './nexus'
 import type { Note } from './Notice'
 import { Tool } from './Toolbar'
 import { count, list as listed } from './words'
@@ -125,7 +125,7 @@ export function Collections(props: CollectionsProps) {
         cards.current?.querySelector<HTMLElement>('.primary')
       )?.focus(),
     )
-  const coming = nexus.loads?.filter((load) => load.collection && load.state !== 'finished') ?? []
+  const coming = nexus.loads?.filter((load) => load.collection && isOpen(load)) ?? []
   const nothing = profile.rows.some((row) => row.enabled)
     ? undefined
     : 'No mod of this profile is active'
@@ -575,7 +575,10 @@ function Panel({
       : undefined
   const loading =
     update &&
-    nexus.loads?.some(({ collection: c }) => c?.slug === slug && c?.revision === newer.there)
+    nexus.loads?.some((load) => {
+      const { collection: c } = load
+      return isOpen(load) && c?.slug === slug && c?.revision === newer.there
+    })
   return (
     <section
       className="at-sheet at-libinfo"

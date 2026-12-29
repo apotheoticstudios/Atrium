@@ -5,7 +5,7 @@ import type { Desk } from '../requests'
 import type { LibraryApi, Offer, Profile, Progress, Row, Variant, Workspace } from '../types'
 import { failure } from './failure'
 import type { Note } from './Notice'
-import type { Nexus, Wanted } from './nexus'
+import { isOpen, type Nexus, type Wanted } from './nexus'
 
 /** Whether two of them are revisions of one collection. The library decides it the same way. */
 export const related = (a: Collection, b: Collection) =>
@@ -65,7 +65,13 @@ export function wantedOf({ origin, state, name, version, author, category }: Mem
   return { id: origin.modId, file: origin.fileId, about } satisfies Wanted
 }
 export const loadOf = (loads: Load[] | undefined, wanted: Wanted | undefined) =>
-  wanted && loads?.find((load) => load.modId === wanted.id && load.fileId === wanted.file)
+  wanted &&
+  loads?.find(
+    (load) =>
+      load.modId === wanted.id &&
+      load.fileId === wanted.file &&
+      (isOpen(load) || load.state === 'finished'),
+  )
 
 /** Joins what was said about several mods. */
 function joined(remarks: Remark[]) {

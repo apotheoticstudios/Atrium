@@ -116,7 +116,6 @@ export type Answers = {
 
   /** The newest ones first. */
   events: Event[]
-  event: Event
   eventFiles: FileChanges
   /** Everything that happened to one file, the newest first. */
   fileHistory: Past[]

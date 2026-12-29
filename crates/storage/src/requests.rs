@@ -37,9 +37,6 @@ pub enum Request {
     Events {
         query: EventQuery,
     },
-    Event {
-        id: i64,
-    },
     /// The files that an event changed.
     EventFiles {
         id: i64,
@@ -339,7 +336,6 @@ impl Store {
         };
         Ok(match request {
             Request::Events { query } => json!(self.2.list(&query)?),
-            Request::Event { id } => json!(self.2.get(id)?),
             Request::EventFiles {
                 id,
                 search,

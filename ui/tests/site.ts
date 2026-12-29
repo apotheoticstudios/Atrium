@@ -9,8 +9,13 @@ import type {
   NexusMod,
   NexusQuery,
   Source,
+  Speed,
 } from '../nexus'
+import { going } from '../features/nexus'
 import { app, offerOf, wait } from './app'
+
+/** In seconds, as the desktop counts. */
+export const NOW = Math.floor(Date.now() / 1000)
 
 export const mod = (modId: number, more: Partial<NexusMod> = {}): NexusMod => ({
   modId,
@@ -56,6 +61,7 @@ export const load = (fileId: number, more: Partial<Load> = {}): Load => ({
   done: 0,
   total: null,
   error: null,
+  at: null,
   modId: 1,
   fileId,
   filename: 'Pines-1-2-0-1600000000.zip',
@@ -73,6 +79,7 @@ export function nexus(more: Partial<NexusApi> = {}) {
     sources: [] as Source[],
     links: null as boolean | null,
     answer: null as unknown,
+    speed: { seconds: [], running: [] } as Speed,
     zip: 1,
   }
   const hears = new Set<(loads: Loads) => void>()
@@ -97,16 +104,24 @@ export function nexus(more: Partial<NexusApi> = {}) {
       const { modId, fileId } = action
       const own = all.downloads.find((l) => l.modId === modId && l.fileId === fileId)
       if (own?.state === 'finished') offer(own)
-      else if (own) set(own.id, { state: 'waiting', error: null })
+      else if (own && going(own)) set(own.id, { state: 'waiting', error: null })
       else {
         const id = `${modId}-${fileId}`
+        all.downloads = all.downloads.filter((l) => l !== own)
         all.downloads = [...all.downloads, load(fileId, { id, modId, name: '', filename: '' })]
         tell()
       }
     } else if (action.type === 'pause') set(action.id, { state: 'paused' })
     else if (action.type === 'resume') set(action.id, { state: 'waiting', error: null })
-    else if (action.type === 'remove') remove((l) => l.id === action.id)
-    else if (action.type === 'clear') remove((l) => ['finished', 'failed'].includes(l.state))
+    else if (action.type === 'pauseAll')
+      all.downloads.filter(going).forEach(({ id }) => {
+        set(id, { state: action.on ? 'paused' : 'waiting' })
+      })
+    else if (action.type === 'remove') {
+      const own = all.downloads.find((l) => l.id === action.id)!
+      if (going(own)) set(own.id, { state: 'cancelled', at: NOW })
+      else remove((l) => l === own)
+    } else if (action.type === 'clear') remove((l) => !going(l) && l.state !== 'finished')
     else if (action.type === 'importAll')
       all.downloads.filter((l) => l.state === 'finished').forEach(offer)
     else if (action.type === 'handleLinks') known.links = action.on
@@ -143,6 +158,7 @@ export function nexus(more: Partial<NexusApi> = {}) {
       works.add(cb)
       return () => void works.delete(cb)
     },
+    speed: async () => known.speed,
     collected: async () => () => {},
     ...more,
   }

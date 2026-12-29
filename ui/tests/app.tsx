@@ -7,6 +7,7 @@ import { afterEach, beforeEach } from 'vitest'
 import { App, type AppProps } from '../App'
 import type { DeploymentApi } from '../deployment'
 import type { LauncherApi } from '../launcher'
+import type { LogsApi } from '../logs'
 import type { Page } from '../features/Sidebar'
 import type { ProblemsApi } from '../problems'
 import type { Desk } from '../requests'
@@ -128,6 +129,12 @@ export async function twoMods() {
   return rows
 }
 
+/** Without a line. */
+const logs: LogsApi = {
+  files: async () => ({ entries: [], cursor: {} }),
+  page: async () => ({ entries: [], next: null }),
+  added: async () => () => {},
+}
 export async function mount(props: Partial<AppProps> = {}) {
   await act(async () => root?.unmount())
   document.body.innerHTML = '<div id="root"></div>'
@@ -142,6 +149,7 @@ export async function mount(props: Partial<AppProps> = {}) {
         launcher={launcher}
         problems={problems}
         desk={desk}
+        logs={logs}
         onCloseGuard={(guard) => {
           app.guard = guard
           return () => {
@@ -225,6 +233,19 @@ export async function rightClick(el: Element) {
   await act(async () => {
     el.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true }))
   })
+}
+/** What the menu Runs in Logs lists, the newest first. */
+export const runs = () =>
+  [...document.querySelectorAll('#at-runs button > :first-child')].map((el) => el.textContent)
+/** Opens the newest event with this title from there. */
+export async function openRun(title: string) {
+  await visit('logs')
+  await press('Runs')
+  const all = [...document.querySelectorAll<HTMLElement>('#at-runs button')]
+  const found = all.find((el) => el.firstElementChild!.textContent === title)
+  if (!found) throw Error(`Missing run ${title} in ${runs().join('; ')}`)
+  await act(async () => found.click())
+  await wait(100)
 }
 /** The text of a column, from top to bottom. */
 export const column = (css: string) =>

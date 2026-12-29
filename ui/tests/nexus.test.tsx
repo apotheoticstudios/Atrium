@@ -186,6 +186,7 @@ test('Install downloads with Premium and opens the import, and the mod is then i
   await browse(own, { dispatch: named('Pines-1-2-0-1600000000.zip') })
   await press('Install')
   expect(text('.at-page .now')).toBe('Mod 1, waiting')
+  await own.set('1-10', { state: 'running' })
   await own.report('1-10', 1024, 2048)
   expect(text('.at-page .now')).toBe('Mod 1, 1 KB of 2 KB')
   expect(query('.at-page [role=progressbar]').getAttribute('aria-valuenow')).toBe('50')

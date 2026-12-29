@@ -125,8 +125,6 @@ pub struct EventQuery {
     /// Milliseconds since 1970.
     pub since: Option<i64>,
     pub until: Option<i64>,
-    /// Only events before this number, for the next part of the list.
-    pub before: Option<i64>,
     pub limit: usize,
 }
 
@@ -417,16 +415,15 @@ impl Events {
         let kinds = serde_json::json!(query.kinds).to_string();
         let db = self.db();
         let mut find = db.prepare_cached(&format!(
-            "SELECT {EVENT} FROM events e WHERE id<?1 AND started>=?2 AND started<=?3
-             AND (?4='[]' OR kind IN (SELECT value FROM json_each(?4)))
-             AND (?5 IS NULL OR profile_id=?5)
-             AND (subject LIKE ?6 ESCAPE '\\' OR failure LIKE ?6 ESCAPE '\\'
-                  OR note LIKE ?6 ESCAPE '\\')
-             ORDER BY id DESC LIMIT ?7"
+            "SELECT {EVENT} FROM events e WHERE started>=?1 AND started<=?2
+             AND (?3='[]' OR kind IN (SELECT value FROM json_each(?3)))
+             AND (?4 IS NULL OR profile_id=?4)
+             AND (subject LIKE ?5 ESCAPE '\\' OR failure LIKE ?5 ESCAPE '\\'
+                  OR note LIKE ?5 ESCAPE '\\')
+             ORDER BY id DESC LIMIT ?6"
         ))?;
         let events = find.query_map(
             params![
-                query.before.unwrap_or(i64::MAX),
                 query.since.unwrap_or(0),
                 query.until.unwrap_or(i64::MAX),
                 kinds,
