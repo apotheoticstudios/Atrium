@@ -336,7 +336,7 @@ impl Store {
         let stage = library::stage(&self.1)?;
         let staged = stage.path().join("archive");
         let archive = unpack::copy_archive(source, Some(&staged), progress)?;
-        let (files, mut contents) = unpack::open(&staged, progress)?;
+        let (files, contents) = unpack::open(&staged, progress)?;
         let at = files.iter().position(|file| file.key == manifest::FILE);
         let at = at.ok_or(Failure::new(
             "NOT_COLLECTION",
@@ -671,7 +671,7 @@ impl Store {
         let folder = entry.source.file_expression.as_ref();
         let folder = format!("bundled/{}", folder.unwrap_or(&entry.name));
         let (_, key) = check_path(&folder, false).ok_or(BAD)?;
-        let (files, mut contents) = self.inside(id, progress)?;
+        let (files, contents) = self.inside(id, progress)?;
         // The first collections had an archive there instead of a folder.
         let packed = files.iter().position(|file| file.key == key);
         let start = format!("{key}/");
@@ -714,7 +714,7 @@ impl Store {
             return Ok(None);
         }
         let installed = self.data_files(version)?;
-        let (files, mut contents) = self.inside(id, progress)?;
+        let (files, contents) = self.inside(id, progress)?;
         let places = files.iter().map(|file| file.key.as_str()).zip(0..);
         let places: HashMap<_, usize> = places.collect();
 

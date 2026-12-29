@@ -1,0 +1,111 @@
+//! Unpacks with several threads at once. The one that asked for it only says how far they are, and
+//! ends them when the user cancels.
+use super::{report, Report};
+use crate::{Failure, Result};
+use std::{
+    io::{self, ErrorKind, Read},
+    sync::{
+        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+        mpsc::{channel, RecvTimeoutError},
+        Mutex, MutexGuard, PoisonError,
+    },
+    thread,
+    time::Duration,
+};
+
+/// How long the user waits at most until a thread hears that they cancelled.
+const TICK: Duration = Duration::from_millis(50);
+
+/// How many threads unpack. More than these mostly wait for the drive and for each other.
+pub(crate) fn count() -> usize {
+    thread::available_parallelism().map_or(1, |cores| cores.get().min(8))
+}
+
+pub(crate) fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
+    value.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+pub(crate) fn unlock<T>(value: Mutex<T>) -> T {
+    value.into_inner().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// What the threads know about each other.
+#[derive(Default)]
+pub(crate) struct Shared {
+    done: AtomicU64,
+    ended: AtomicBool,
+    /// Why they end early. The first reason counts, since the others follow from it.
+    failure: Mutex<Option<Failure>>,
+}
+impl Shared {
+    pub fn add(&self, done: u64) {
+        self.done.fetch_add(done, Relaxed);
+    }
+    pub fn has_ended(&self) -> bool {
+        self.ended.load(Relaxed)
+    }
+    pub fn fail(&self, failure: Failure) {
+        lock(&self.failure).get_or_insert(failure);
+        self.ended.store(true, Relaxed);
+    }
+    /// Counts what is read through it, and fails once the threads have to end.
+    pub fn watch<R: Read>(&self, input: R) -> Watched<'_, R> {
+        Watched {
+            input,
+            shared: self,
+        }
+    }
+
+    /// Does all of this at once, each part on a thread of its own.
+    pub fn run<'a>(
+        self,
+        work: impl IntoIterator<Item = Box<dyn FnOnce(&Self) -> Result<()> + Send + 'a>>,
+        stage: &'static str,
+        total: u64,
+        f: &mut Report<'_>,
+    ) -> Result<()> {
+        report(f, stage, 0, total)?;
+        let shared = &self;
+        thread::scope(|scope| {
+            let (alive, over) = channel::<()>();
+            for part in work {
+                let alive = alive.clone();
+                scope.spawn(move || {
+                    // Goes away when the thread ends, even if that is a panic.
+                    let _alive = alive;
+                    if let Err(failure) = part(shared) {
+                        shared.fail(failure);
+                    }
+                });
+            }
+            drop(alive);
+            while let Err(RecvTimeoutError::Timeout) = over.recv_timeout(TICK) {
+                if !shared.has_ended() {
+                    let told = report(f, stage, shared.done.load(Relaxed), total);
+                    told.unwrap_or_else(|failure| shared.fail(failure));
+                }
+            }
+        });
+        match lock(&self.failure).take() {
+            Some(failure) => Err(failure),
+            None => report(f, stage, self.done.load(Relaxed), total),
+        }
+    }
+}
+/// A part of the work for `Shared::run`.
+pub(crate) type Work<'a> = Box<dyn FnOnce(&Shared) -> Result<()> + Send + 'a>;
+
+pub(crate) struct Watched<'a, R> {
+    input: R,
+    shared: &'a Shared,
+}
+impl<R: Read> Read for Watched<'_, R> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        if self.shared.has_ended() {
+            return Err(ErrorKind::Other.into());
+        }
+        let n = self.input.read(buf)?;
+        self.shared.add(n as u64);
+        Ok(n)
+    }
+}

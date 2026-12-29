@@ -42,7 +42,7 @@ impl Lab {
     }
     /// Unpacks everything and returns names with contents.
     fn all(&self, bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {
-        let (files, mut contents) = self.open(bytes)?;
+        let (files, contents) = self.open(bytes)?;
         let out = tempdir().unwrap();
         let wanted = (0..files.len()).collect();
         let digests = contents.extract(&wanted, out.path(), &mut |_| true)?;
@@ -53,7 +53,7 @@ impl Lab {
     }
     /// Reads everything without writing it, for tests that do this thousands of times.
     fn read(&self, bytes: &[u8]) -> Result<Vec<Vec<u8>>> {
-        let (files, mut contents) = self.open(bytes)?;
+        let (files, contents) = self.open(bytes)?;
         let wanted = (0..files.len()).collect();
         let found = contents.load(&wanted, &mut |_| true)?;
         Ok(found
@@ -120,7 +120,7 @@ fn a_solid_7z_archive_gives_up_only_the_wanted_files() {
             .into();
         assert_eq!(all, expected);
 
-        let (_, mut contents) = lab.open(&archive).unwrap();
+        let (_, contents) = lab.open(&archive).unwrap();
         let out = tempdir().unwrap();
         let mut most = 0;
         let mut progress = |p: Progress| {
@@ -140,6 +140,125 @@ fn a_solid_7z_archive_gives_up_only_the_wanted_files() {
         let mut stop = |p: Progress| p.done < 200_000;
         let stopped = contents.extract(&BTreeSet::from([2]), out.path(), &mut stop);
         assert_eq!(stopped.unwrap_err().code, "CANCELLED");
+    }
+}
+
+/// Sizes around the limits, and some contents twice.
+fn mixed() -> Vec<(String, Vec<u8>)> {
+    let small = SMALL as usize;
+    let sizes = [
+        0,
+        1,
+        small,
+        small + 1,
+        3 * small,
+        7,
+        small - 1,
+        0,
+        1,
+        small + 1,
+    ];
+    let body = |at: usize, size: usize| {
+        let mut state = size as u32 | 1;
+        let mut next = |_| {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            // Some of it can be packed.
+            (state >> 24) as u8 & 0x3F
+        };
+        (
+            format!("textures/f{at}.dds"),
+            (0..size).map(&mut next).collect(),
+        )
+    };
+    let sizes = sizes.iter().chain(&[300; 40]).enumerate();
+    sizes.map(|(at, size)| body(at, *size)).collect()
+}
+fn zip_of(files: &[(String, Vec<u8>)]) -> Vec<u8> {
+    let mut writer = zip::ZipWriter::new(Cursor::new(Vec::new()));
+    for (name, body) in files {
+        let options = zip::write::SimpleFileOptions::default();
+        writer.start_file(name.as_str(), options).unwrap();
+        writer.write_all(body).unwrap();
+    }
+    writer.finish().unwrap().into_inner()
+}
+
+#[test]
+fn several_threads_unpack_the_same_as_one() {
+    let files = mixed();
+    let some: Vec<Entry> = files.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
+    let blocks = files
+        .iter()
+        .map(|(n, b)| (entry(n), Some(&b[..])))
+        .collect();
+    let lzma = || vec![Lzma2Options::from_level(1).into()];
+    for archive in [zip_of(&files), single(blocks), solid(&some, lzma())] {
+        let lab = Lab::new();
+        let mut all = lab.all(&archive).unwrap();
+        all.sort_unstable();
+        let mut expected = files.clone();
+        expected.sort_unstable();
+        assert!(all == expected);
+
+        // The same contents have one file, and nothing else stays behind.
+        let (list, contents) = lab.open(&archive).unwrap();
+        let out = tempdir().unwrap();
+        let wanted = (0..list.len()).collect();
+        let digests = contents
+            .extract(&wanted, out.path(), &mut |_| true)
+            .unwrap();
+        let names: BTreeSet<_> = digests.into_values().collect();
+        let there = fs::read_dir(out.path()).unwrap();
+        let there = there.map(|file| file.unwrap().file_name().into_string().unwrap());
+        assert_eq!(there.collect::<BTreeSet<_>>(), names);
+
+        // Which of them counts must not depend on the threads.
+        let known = contents.by_md5(&mut |_| true).unwrap();
+        for (md5, at) in known {
+            let body = |at: usize| &files.iter().find(|f| f.0 == list[at].path).unwrap().1;
+            let same = (0..list.len()).filter(|&other| body(other) == body(at));
+            assert_eq!(same.max(), Some(at), "{md5}");
+        }
+    }
+}
+
+#[test]
+fn one_thread_that_fails_ends_the_others() {
+    let files = mixed();
+    let blocks = files
+        .iter()
+        .map(|(n, b)| (entry(n), Some(&b[..])))
+        .collect();
+    let some: Vec<Entry> = files.iter().map(|(n, b)| (n.as_str(), &b[..])).collect();
+    let solid = solid(&some, vec![Lzma2Options::from_level(1).into()]);
+    for archive in [zip_of(&files), single(blocks), solid] {
+        let lab = Lab::new();
+        let (list, contents) = lab.open(&archive).unwrap();
+        let wanted = (0..list.len()).collect();
+        // All of them fail, small and large ones, as on a full drive.
+        let full = |_: usize, _: &mut dyn Read| Err(DISK_FULL);
+        let failure = contents.read(&wanted, "Test", &full, &mut |_| true);
+        assert_eq!(failure.unwrap_err().code, DISK_FULL.code);
+        // Only one does.
+        let one = |i: usize, input: &mut dyn Read| match i {
+            20 => Err(DISK_FULL),
+            _ => Ok(io::copy(input, &mut io::sink()).map(drop)?),
+        };
+        let failure = contents.read(&wanted, "Test", &one, &mut |_| true);
+        assert_eq!(failure.unwrap_err().code, DISK_FULL.code);
+        // The user cancels while a thread is busy.
+        let slow = |_: usize, _: &mut dyn Read| {
+            std::thread::sleep(std::time::Duration::from_millis(120));
+            Ok(())
+        };
+        let mut told = 0;
+        let mut cancel = |_: Progress| {
+            told += 1;
+            told < 2
+        };
+        let stopped = contents.read(&wanted, "Test", &slow, &mut cancel);
+        assert_eq!(stopped.unwrap_err().code, "CANCELLED");
+        assert_eq!(told, 2, "nobody is asked again after that");
     }
 }
 

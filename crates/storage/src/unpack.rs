@@ -4,6 +4,7 @@ mod rar;
 mod seven;
 #[cfg(test)]
 mod tests;
+pub(crate) mod threads;
 
 use crate::{
     deployment::free,
@@ -19,13 +20,20 @@ use std::{
     fs::{self, File},
     io::{self, BufReader, ErrorKind, Read, Seek, SeekFrom, Write},
     path::Path,
+    sync::{
+        atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed},
+        Arc, Mutex,
+    },
 };
+use threads::{lock, unlock, Shared, Work};
 use zip::{CompressionMethod, ZipArchive};
 
 /// Protects the memory. Nothing limits the size of a mod but the space on the drive and `bomb`.
 pub(crate) const MAX_ENTRIES: usize = 500_000;
 const MAX_DIRECTORY: u64 = 256 << 20;
 const CHUNK: usize = 128 * 1024;
+/// A file up to this size is unpacked in memory first.
+const SMALL: u64 = 1 << 20;
 
 /// A file in an archive. Its number is its place in the list.
 pub(crate) struct Member {
@@ -245,17 +253,18 @@ pub(crate) fn md5(path: &Path, f: &mut Report<'_>) -> Result<String> {
         report: f,
         stopped: &mut stopped,
     };
-    match read_md5(&mut input, &mut vec![0; CHUNK]) {
+    match read_md5(&mut input) {
         Ok((md5, _)) => Ok(md5),
         Err(error) => Err(stopped.unwrap_or_else(|| error.into())),
     }
 }
 /// Also returns how much there was to read.
-fn read_md5(input: &mut dyn Read, buf: &mut [u8]) -> io::Result<(String, u64)> {
+fn read_md5(input: &mut dyn Read) -> io::Result<(String, u64)> {
+    let mut buf = vec![0; CHUNK];
     let mut hash = Md5::new();
     let mut done = 0;
     loop {
-        match input.read(buf)? {
+        match input.read(&mut buf)? {
             0 => return Ok((hex(hash), done)),
             n => {
                 hash.update(&buf[..n]);
@@ -324,13 +333,66 @@ pub(crate) struct Contents {
 }
 enum Reader {
     /// Where each file is in the ZIP.
-    Zip(Box<ZipArchive<BufReader<File>>>, Vec<usize>),
+    Zip(ZipArchive<Buffered>, Vec<usize>),
     Seven(Box<seven::Seven>),
     /// By another program.
     Unpacked(rar::Unpacked),
 }
-/// Gets the number of a file and its data.
-type Take<'a> = dyn FnMut(usize, &mut dyn Read) -> Result<()> + 'a;
+/// Gets the number of a file and its data. Several threads do this at once.
+type Take<'a> = dyn Fn(usize, &mut dyn Read) -> Result<()> + Sync + 'a;
+
+/// A file that several threads read, each from a place of its own.
+#[derive(Clone)]
+struct Part {
+    file: Arc<File>,
+    at: u64,
+    bytes: u64,
+}
+impl Part {
+    fn new(file: File) -> io::Result<Self> {
+        let bytes = file.metadata()?.len();
+        let file = Arc::new(file);
+        Ok(Self { file, at: 0, bytes })
+    }
+}
+impl Read for Part {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        #[cfg(windows)]
+        let n = std::os::windows::fs::FileExt::seek_read(&*self.file, buf, self.at)?;
+        #[cfg(not(windows))]
+        let n = std::os::unix::fs::FileExt::read_at(&*self.file, buf, self.at)?;
+        self.at += n as u64;
+        Ok(n)
+    }
+}
+impl Seek for Part {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        let at = match to {
+            SeekFrom::Start(at) => Some(at),
+            SeekFrom::End(by) => self.bytes.checked_add_signed(by),
+            SeekFrom::Current(by) => self.at.checked_add_signed(by),
+        };
+        self.at = at.ok_or(ErrorKind::InvalidInput)?;
+        Ok(self.at)
+    }
+}
+/// The decoder for ZIP asks for a few bytes at a time, and goes to a place before it reads there.
+struct Buffered(BufReader<Part>);
+impl Clone for Buffered {
+    fn clone(&self) -> Self {
+        Self(BufReader::new(self.0.get_ref().clone()))
+    }
+}
+impl Read for Buffered {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        self.0.read(buf)
+    }
+}
+impl Seek for Buffered {
+    fn seek(&mut self, to: SeekFrom) -> io::Result<u64> {
+        self.0.seek(to)
+    }
+}
 
 /// Reports what is read through it, and stops when the user cancels.
 struct Watched<'a, 'b> {
@@ -373,7 +435,7 @@ pub(crate) fn open(path: &Path, f: &mut Report<'_>) -> Result<(Vec<Member>, Cont
             let (listed, unpacked) = rar::open(path, f)?;
             (listed, Reader::Unpacked(unpacked))
         }
-        _ => open_zip(BufReader::new(file), path, f)?,
+        _ => open_zip(file, path, f)?,
     };
     let contents = Contents {
         sizes: files.iter().map(|file| file.bytes).collect(),
@@ -384,139 +446,156 @@ pub(crate) fn open(path: &Path, f: &mut Report<'_>) -> Result<(Vec<Member>, Cont
 }
 
 impl Contents {
-    /// Reads the wanted files, in the order that is quickest.
+    /// Reads the wanted files, in any order.
     fn read(
-        &mut self,
+        &self,
         wanted: &BTreeSet<usize>,
         stage: &'static str,
-        take: &mut Take<'_>,
+        take: &Take<'_>,
         f: &mut Report<'_>,
     ) -> Result<()> {
-        if let Reader::Seven(seven) = &mut self.reader {
+        if let Reader::Seven(seven) = &self.reader {
             return seven.read(wanted, stage, take, f);
         }
         let total = wanted.iter().map(|&i| self.sizes[i]).sum();
-        let mut done = 0;
-        let mut stopped = None;
-        for &i in wanted {
-            let mut input: Box<dyn Read> = match &mut self.reader {
-                Reader::Zip(zip, places) => {
-                    Box::new(zip.by_index(places[i]).map_err(|_| damaged())?)
+        let wanted: Vec<_> = wanted.iter().copied().collect();
+        let next = AtomicUsize::new(0);
+        let (wanted, next) = (&wanted, &next);
+        let work = (0..threads::count().min(wanted.len())).map(|_| -> Work<'_> {
+            let mut zip = match &self.reader {
+                Reader::Zip(zip, _) => Some(zip.clone()),
+                _ => None,
+            };
+            Box::new(move |shared| {
+                while let Some(&i) = wanted.get(next.fetch_add(1, Relaxed)) {
+                    let input: Box<dyn Read> = match (&self.reader, &mut zip) {
+                        (Reader::Zip(_, places), Some(zip)) => {
+                            Box::new(zip.by_index(places[i]).map_err(|_| damaged())?)
+                        }
+                        (Reader::Unpacked(unpacked), _) => Box::new(unpacked.open(i)?),
+                        _ => unreachable!("read above"),
+                    };
+                    take(i, &mut shared.watch(input))?;
                 }
-                Reader::Unpacked(unpacked) => Box::new(unpacked.open(i)?),
-                Reader::Seven(_) => unreachable!("read above"),
-            };
-            let mut input = Watched {
-                input: &mut input,
-                stage,
-                done: &mut done,
-                total,
-                report: &mut *f,
-                stopped: &mut stopped,
-            };
-            let result = take(i, &mut input);
-            result.map_err(|failure| stopped.take().unwrap_or(failure))?;
-        }
-        report(f, stage, done, total)
+                Ok(())
+            })
+        });
+        Shared::default().run(work, stage, total, f)
     }
 
     /// Unpacks the wanted files into `dir`, each under its digest. Returns the digests.
     pub fn extract(
-        &mut self,
+        &self,
         wanted: &BTreeSet<usize>,
         dir: &Path,
         f: &mut Report<'_>,
     ) -> Result<HashMap<usize, String>> {
-        let sizes = self.sizes.clone();
-        room(dir, wanted.iter().map(|&i| sizes[i]).sum())?;
-        let mut digests = HashMap::with_capacity(wanted.len());
-        let mut buf = vec![0; CHUNK];
-        let mut take = |i: usize, input: &mut dyn Read| {
-            digests.insert(i, unpack(input, sizes[i], dir, &mut buf)?);
+        room(dir, wanted.iter().map(|&i| self.sizes[i]).sum())?;
+        let digests = Mutex::new(HashMap::with_capacity(wanted.len()));
+        let take = |i: usize, input: &mut dyn Read| {
+            let digest = unpack(input, self.sizes[i], dir)?;
+            lock(&digests).insert(i, digest);
             Ok(())
         };
-        self.read(wanted, "Extracting files", &mut take, f)?;
-        Ok(digests)
+        self.read(wanted, "Extracting files", &take, f)?;
+        Ok(unlock(digests))
     }
 
-    /// The number of a file with each MD5 that occurs in the archive.
-    pub fn by_md5(&mut self, f: &mut Report<'_>) -> Result<HashMap<String, usize>> {
-        let sizes = self.sizes.clone();
-        let mut found = HashMap::with_capacity(sizes.len());
-        let mut buf = vec![0; CHUNK];
-        let mut take = |i: usize, input: &mut dyn Read| {
-            let mut input = input.take(sizes[i] + 1);
-            let (md5, bytes) = read_md5(&mut input, &mut buf).map_err(|_| damaged())?;
-            if bytes != sizes[i] {
+    /// The number of a file with each MD5 that occurs in the archive. Of several, it is the last.
+    pub fn by_md5(&self, f: &mut Report<'_>) -> Result<HashMap<String, usize>> {
+        let found = Mutex::new(HashMap::with_capacity(self.sizes.len()));
+        let take = |i: usize, input: &mut dyn Read| {
+            let mut input = input.take(self.sizes[i] + 1);
+            let (md5, bytes) = read_md5(&mut input).map_err(|_| damaged())?;
+            if bytes != self.sizes[i] {
                 return Err(damaged());
             }
-            found.insert(md5, i);
+            let mut found = lock(&found);
+            let last = found.entry(md5).or_insert(i);
+            *last = i.max(*last);
             Ok(())
         };
-        let all = (0..sizes.len()).collect();
-        self.read(&all, "Checking files", &mut take, f)?;
-        Ok(found)
+        let all = (0..self.sizes.len()).collect();
+        self.read(&all, "Checking files", &take, f)?;
+        Ok(unlock(found))
     }
 
     /// What `look` finds at the start of each of these files. Leaves out all of them if it takes
     /// long to get there, since a 7z archive has to be unpacked up to them.
-    pub fn starts<T>(
-        &mut self,
+    pub fn starts<T: Send>(
+        &self,
         wanted: &BTreeSet<usize>,
-        mut look: impl FnMut(&mut dyn Read) -> T,
+        look: impl FnMut(&mut dyn Read) -> T + Send,
         f: &mut Report<'_>,
     ) -> Result<HashMap<usize, T>> {
         const MOST: u64 = 256 << 20;
-        let mut found = HashMap::new();
-        if let Reader::Seven(seven) = &mut self.reader {
+        if let Reader::Seven(seven) = &self.reader {
             if seven.work(wanted) > MOST {
-                return Ok(found);
+                return Ok(HashMap::new());
             }
         }
-        let mut take = |i: usize, input: &mut dyn Read| {
+        let found = Mutex::new((HashMap::new(), look));
+        let take = |i: usize, input: &mut dyn Read| {
+            let (found, look) = &mut *lock(&found);
             found.insert(i, look(input));
             Ok(())
         };
-        self.read(wanted, "Reading installer", &mut take, f)?;
-        Ok(found)
+        self.read(wanted, "Reading installer", &take, f)?;
+        Ok(unlock(found).0)
     }
 
     /// Loads small files. The caller checks how large they are.
     pub fn load(
-        &mut self,
+        &self,
         wanted: &BTreeSet<usize>,
         f: &mut Report<'_>,
     ) -> Result<HashMap<usize, Vec<u8>>> {
-        let sizes = self.sizes.clone();
-        let mut loaded = HashMap::new();
-        let mut take = |i: usize, input: &mut dyn Read| {
-            let mut bytes = Vec::new();
-            let mut input = input.take(sizes[i] + 1);
-            input.read_to_end(&mut bytes).map_err(|_| damaged())?;
-            if bytes.len() as u64 != sizes[i] {
-                return Err(damaged());
-            }
-            loaded.insert(i, bytes);
+        let loaded = Mutex::new(HashMap::new());
+        let take = |i: usize, input: &mut dyn Read| {
+            let bytes = whole(input, self.sizes[i])?;
+            lock(&loaded).insert(i, bytes);
             Ok(())
         };
-        self.read(wanted, "Reading installer", &mut take, f)?;
-        Ok(loaded)
+        self.read(wanted, "Reading installer", &take, f)?;
+        Ok(unlock(loaded))
     }
 }
 
-/// Writes one file under its digest, unless there is one with the same contents.
-pub(crate) fn unpack(
-    input: &mut dyn Read,
-    bytes: u64,
-    dir: &Path,
-    buf: &mut [u8],
-) -> Result<String> {
+/// Reads a file that has to have this size.
+fn whole(input: &mut dyn Read, bytes: u64) -> Result<Vec<u8>> {
+    let mut all = Vec::with_capacity(bytes.min(SMALL) as usize + 1);
+    let mut input = input.take(bytes + 1);
+    input.read_to_end(&mut all).map_err(|_| damaged())?;
+    if all.len() as u64 != bytes {
+        return Err(damaged());
+    }
+    Ok(all)
+}
+
+/// Writes one file under its digest, unless there is one with the same contents. Several threads can
+/// do this in one folder, and everything in it is complete once all of them are done.
+pub(crate) fn unpack(input: &mut dyn Read, bytes: u64, dir: &Path) -> Result<String> {
+    if bytes <= SMALL {
+        let all = whole(input, bytes)?;
+        let digest = hex(Sha256::new_with_prefix(&all));
+        match File::create_new(dir.join(&digest)) {
+            Err(error) if error.kind() == ErrorKind::AlreadyExists => (),
+            out => {
+                let mut out = out?;
+                out.write_all(&all)?;
+                hand_over(&out)?;
+            }
+        }
+        return Ok(digest);
+    }
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    let mut buf = vec![0; CHUNK];
     let mut hash = Sha256::new();
-    let tmp = dir.join("member.tmp");
+    let tmp = dir.join(format!("{}.tmp", NEXT.fetch_add(1, Relaxed)));
     let mut out = File::create_new(&tmp)?;
     let mut written = 0;
     loop {
-        let n = input.read(buf).map_err(|_| damaged())?;
+        let n = input.read(&mut buf).map_err(|_| damaged())?;
         if n == 0 {
             break;
         }
@@ -548,7 +627,7 @@ pub(crate) fn unpack(
 // Check the standard end record before allowing the decoder to allocate the
 // directory. zip 4 stores entries by name, so compare its count with the
 // original count to catch duplicate names that would otherwise disappear.
-fn directory(input: &mut BufReader<File>) -> Result<(usize, u64)> {
+fn directory(input: &mut Buffered) -> Result<(usize, u64)> {
     let len = input.seek(SeekFrom::End(0))?;
     let start = len.saturating_sub(22 + 65535);
     input.seek(SeekFrom::Start(start))?;
@@ -595,7 +674,7 @@ fn directory(input: &mut BufReader<File>) -> Result<(usize, u64)> {
 
 /// The record for large archives, if there is one in front of the old record at `end`. Returns
 /// where it is, and the number of entries, the size of the directory and its place.
-fn zip64(input: &mut BufReader<File>, end: u64) -> Result<Option<(u64, [u64; 3])>> {
+fn zip64(input: &mut Buffered, end: u64) -> Result<Option<(u64, [u64; 3])>> {
     let Some(at) = end.checked_sub(20) else {
         return Ok(None);
     };
@@ -633,11 +712,8 @@ fn zip64(input: &mut BufReader<File>, end: u64) -> Result<Option<(u64, [u64; 3])
 }
 
 type Listed = (Vec<Member>, HashSet<String>);
-fn open_zip(
-    mut reader: BufReader<File>,
-    path: &Path,
-    f: &mut Report<'_>,
-) -> Result<(Listed, Reader)> {
+fn open_zip(file: File, path: &Path, f: &mut Report<'_>) -> Result<(Listed, Reader)> {
+    let mut reader = Buffered(BufReader::new(Part::new(file)?));
     let (count, offset) = directory(&mut reader)?;
     let mut zip = ZipArchive::new(reader).map_err(|_| damaged())?;
     if zip.len() != count || zip.central_directory_start() != offset || zip.offset() != 0 {
@@ -697,5 +773,5 @@ fn open_zip(
         let (listed, unpacked) = rar::unpack(path, promised, f)?;
         return Ok((listed, Reader::Unpacked(unpacked)));
     }
-    Ok((listed, Reader::Zip(Box::new(zip), places)))
+    Ok((listed, Reader::Zip(zip, places)))
 }

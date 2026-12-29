@@ -326,7 +326,7 @@ impl Package {
             "NO_IMAGE",
             "This picture is missing in the archive, too large or damaged.",
         );
-        let (files, mut contents) = unpack::open(&self.path, &mut progress)?;
+        let (files, contents) = unpack::open(&self.path, &mut progress)?;
         let key = fold(path);
         let at = files.iter().position(|file| file.key == key);
         let at = at

@@ -479,14 +479,13 @@ impl Store {
     ) -> Result<String> {
         let _guard = library::lock(&self.1)?;
         let stage = library::stage(&self.1)?;
-        let mut buffer = vec![0; 1 << 20];
         let mut new = Vec::new();
         let mut hash = Sha256::new_with_prefix(format!("{}\n", fold(&found.folder)));
         for (key, (path, source, _)) in files {
             unpack::report(f, "Copying mods", *done, total)?;
             let mut input = File::open(source)?;
             let bytes = input.metadata()?.len();
-            let digest = unpack::unpack(&mut input, bytes, stage.path(), &mut buffer)
+            let digest = unpack::unpack(&mut input, bytes, stage.path())
                 .map_err(|failure| failure.about(source.display()))?;
             hash.update(format!("{key}\n{digest}\n"));
             *done += bytes;

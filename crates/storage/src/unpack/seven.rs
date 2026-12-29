@@ -1,21 +1,29 @@
 //! 7z archives. Many files share one compressed block there, so that whatever comes before a
 //! file in its block has to be unpacked to reach it.
 use super::{
-    bomb, damaged, limit, rar, report, unsafe_file, Listed, Names, Reader, Report, Take, Watched,
+    bomb, damaged, limit, rar, report,
+    threads::{self, lock, Shared, Work},
+    unsafe_file, whole, Listed, Names, Part, Reader, Report, Take, SMALL,
 };
 use crate::{Failure, Result};
-use sevenz_rust2::{Archive, BlockDecoder, EncoderMethod, Error, Password};
+use sevenz_rust2::{Archive, Block, BlockDecoder, EncoderMethod, Error, Password};
 use std::{
     collections::{BTreeSet, HashMap},
     fs::File,
     io::{self, Seek},
     path::Path,
+    sync::{
+        atomic::{AtomicUsize, Ordering::Relaxed},
+        mpsc::{sync_channel, SyncSender},
+        Arc, Mutex,
+    },
 };
 
 pub(super) const SIGNATURE: &[u8] = b"7z\xBC\xAF\x27\x1C";
 /// For the list of files. 500,000 names take a fraction of this.
 const LIST_KB: usize = 512 * 1024;
-/// For the dictionary of a block, 1 GB and what the decoder adds. 7-Zip uses 64 MB for Ultra.
+/// For the dictionaries of all blocks that are unpacked at once, 1 GB and what the decoder adds.
+/// 7-Zip uses 64 MB for Ultra.
 const DECODER_KB: usize = 1025 * 1024;
 /// What Atrium reads itself. 7-Zip only uses the last two if the user picks them by hand.
 const METHODS: [&[u8]; 14] = [
@@ -45,7 +53,7 @@ const FOREIGN: [&[u8]; 5] = [
 ];
 
 pub(super) struct Seven {
-    file: File,
+    file: Part,
     archive: Archive,
     /// Where each file is in the archive's own list.
     places: Vec<usize>,
@@ -120,7 +128,7 @@ pub(super) fn open(mut file: File, path: &Path, f: &mut Report<'_>) -> Result<(L
         return Ok((listed, Reader::Unpacked(unpacked)));
     }
     let seven = Seven {
-        file,
+        file: Part::new(file)?,
         archive,
         places,
     };
@@ -131,8 +139,8 @@ fn block<'a>(
     archive: &'a Archive,
     index: usize,
     password: &'a Password,
-    file: &'a mut File,
-) -> BlockDecoder<'a, File> {
+    file: &'a mut Part,
+) -> BlockDecoder<'a, Part> {
     BlockDecoder::new_with_memory_limit(1, DECODER_KB, index, archive, password, file)
 }
 
@@ -140,7 +148,7 @@ fn block<'a>(
 /// bytes have to be unpacked for them.
 fn blocks(
     archive: &Archive,
-    file: &mut File,
+    file: &mut Part,
     names: &HashMap<&str, usize>,
 ) -> (Vec<(usize, usize)>, u64) {
     let password = Password::empty();
@@ -160,19 +168,39 @@ fn blocks(
     (blocks, total)
 }
 
+/// How much memory the dictionaries of a block take at most. The decoder never makes one larger than
+/// what it unpacks.
+fn dictionaries(block: &Block) -> usize {
+    let size = |properties: &[u8]| match *properties {
+        // LZMA2 has half a power of two in a byte.
+        [bits] => (2 | u64::from(bits & 1)) << (bits / 2 + 11).min(31),
+        [_, a, b, c, d] => u32::from_le_bytes([a, b, c, d]).into(),
+        _ => 0,
+    };
+    let coders = block.coders.iter().enumerate();
+    let sizes = coders.map(|(at, coder)| match coder.encoder_method_id() {
+        EncoderMethod::ID_LZMA | EncoderMethod::ID_LZMA2 => {
+            size(coder.properties()).min(block.get_unpack_size_at_index(at))
+        }
+        _ => 0,
+    });
+    // What the decoder adds, with some room.
+    (sizes.sum::<u64>() / 1024) as usize + 8 * 1024
+}
+
 impl Seven {
     /// How many bytes have to be unpacked to get to these files.
-    pub(super) fn work(&mut self, wanted: &BTreeSet<usize>) -> u64 {
+    pub(super) fn work(&self, wanted: &BTreeSet<usize>) -> u64 {
         let name = |&i: &usize| (self.archive.files[self.places[i]].name.as_str(), i);
         let names = wanted.iter().map(name).collect();
-        blocks(&self.archive, &mut self.file, &names).1
+        blocks(&self.archive, &mut self.file.clone(), &names).1
     }
 
     pub(super) fn read(
-        &mut self,
+        &self,
         wanted: &BTreeSet<usize>,
         stage: &'static str,
-        take: &mut Take<'_>,
+        take: &Take<'_>,
         f: &mut Report<'_>,
     ) -> Result<()> {
         // Names are different from each other, since their keys are.
@@ -185,40 +213,80 @@ impl Seven {
                 take(i, &mut io::empty())?;
             }
         }
-        let password = Password::empty();
-        let (blocks, total) = blocks(&self.archive, &mut self.file, &names);
-        let mut done = 0;
-        for (index, last) in blocks {
-            let mut at = 0;
-            let mut failure = None;
-            let decoder = block(&self.archive, index, &password, &mut self.file);
-            let result = decoder.for_each_entries(&mut |entry, input| {
-                let mut stopped = None;
-                let mut input = Watched {
-                    input,
-                    stage,
-                    done: &mut done,
-                    total,
-                    report: &mut *f,
-                    stopped: &mut stopped,
-                };
-                let taken = match names.get(entry.name.as_str()) {
-                    Some(&i) => take(i, &mut input),
-                    None => Ok(()),
-                };
-                // The next file comes after the rest of this one.
-                let rest = taken
-                    .and_then(|()| io::copy(&mut input, &mut io::sink()).map_err(|_| damaged()));
-                let result = rest.map(drop);
-                failure = result.err().map(|failure| stopped.unwrap_or(failure));
-                at += 1;
-                Ok(failure.is_none() && at <= last)
-            });
-            if let Some(failure) = failure {
-                return Err(failure);
-            }
-            result.map_err(refused)?;
+        let (blocks, total) = blocks(&self.archive, &mut self.file.clone(), &names);
+        // Blocks do not need each other. What is in one has to be unpacked in order, so other
+        // threads take the small files from there, which can take longer to write than to unpack.
+        let threads = threads::count();
+        let memory = blocks.iter().map(|(at, _)| &self.archive.blocks[*at]);
+        let memory = memory.map(dictionaries).max().unwrap_or(1);
+        let readers = threads.min(blocks.len()).min(DECODER_KB / memory).max(1);
+        let next = AtomicUsize::new(0);
+        let (give, get) = sync_channel::<(usize, Vec<u8>)>(2 * threads);
+        // Only the threads that take have it, so that nobody waits for them once they are gone.
+        let get = Arc::new(Mutex::new(get));
+        let (blocks, names, next) = (&blocks, &names, &next);
+        let mut work: Vec<Work<'_>> = Vec::new();
+        for _ in 0..readers {
+            let give = give.clone();
+            work.push(Box::new(move |shared| {
+                while let Some(&block) = blocks.get(next.fetch_add(1, Relaxed)) {
+                    self.unpack(block, names, &give, take, shared)?;
+                }
+                Ok(())
+            }));
         }
-        report(f, stage, done, total)
+        drop(give);
+        for _ in 0..threads.min(names.len()) {
+            let get = get.clone();
+            work.push(Box::new(move |shared| {
+                loop {
+                    let Ok((i, bytes)) = lock(&get).recv() else {
+                        return Ok(());
+                    };
+                    // After a failure, this only empties the queue.
+                    if !shared.has_ended() {
+                        take(i, &mut &bytes[..]).unwrap_or_else(|failure| shared.fail(failure));
+                    }
+                }
+            }));
+        }
+        drop(get);
+        Shared::default().run(work, stage, total, f)
+    }
+
+    /// Unpacks one block up to its last wanted file.
+    fn unpack(
+        &self,
+        (index, last): (usize, usize),
+        names: &HashMap<&str, usize>,
+        give: &SyncSender<(usize, Vec<u8>)>,
+        take: &Take<'_>,
+        shared: &Shared,
+    ) -> Result<()> {
+        let password = Password::empty();
+        let mut file = self.file.clone();
+        let decoder = block(&self.archive, index, &password, &mut file);
+        let (mut at, mut failure) = (0, None);
+        let result = decoder.for_each_entries(&mut |entry, input| {
+            let mut input = shared.watch(input);
+            let taken = match names.get(entry.name.as_str()) {
+                Some(&i) if entry.size <= SMALL => whole(&mut input, entry.size).map(|bytes| {
+                    // This only fails if the others are gone, and then they said why.
+                    let _ = give.send((i, bytes));
+                }),
+                Some(&i) => take(i, &mut input),
+                None => Ok(()),
+            };
+            // The next file comes after the rest of this one.
+            let rest =
+                taken.and_then(|()| io::copy(&mut input, &mut io::sink()).map_err(|_| damaged()));
+            failure = rest.err();
+            at += 1;
+            Ok(failure.is_none() && at <= last)
+        });
+        match failure {
+            Some(failure) => Err(failure),
+            None => result.map(drop).map_err(refused),
+        }
     }
 }

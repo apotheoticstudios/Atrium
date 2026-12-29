@@ -118,7 +118,6 @@ impl Store {
         }
 
         let stage = library::stage(&self.1)?;
-        let mut buffer = vec![0; 1 << 20];
         let (mut new, mut placed) = (Vec::new(), Vec::new());
         let mut hash = Sha256::new();
         let total = files.len() as u64;
@@ -126,7 +125,7 @@ impl Store {
             unpack::report(progress, "Copying files", done, total)?;
             let mut input = File::open(&source)?;
             let bytes = input.metadata()?.len();
-            let digest = unpack::unpack(&mut input, bytes, stage.path(), &mut buffer)
+            let digest = unpack::unpack(&mut input, bytes, stage.path())
                 .map_err(|failure| failure.about(&spelled))?;
             hash.update(format!("{key}\n{digest}\n"));
             placed.push((spelled, digest.clone(), added));
