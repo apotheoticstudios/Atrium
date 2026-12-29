@@ -12,11 +12,11 @@ use sevenz_rust2::{Archive, Block, BlockDecoder, EncoderMethod, Error, Password}
 use std::{
     collections::{BTreeSet, HashMap},
     fs::File,
-    io::{self, Read, Seek},
+    io::{self, Cursor, Read, Seek},
     path::Path,
     sync::{
         atomic::{AtomicUsize, Ordering::Relaxed},
-        mpsc::{sync_channel, SyncSender},
+        mpsc::{sync_channel, Receiver, SyncSender},
         Arc, Mutex, OnceLock, RwLock,
     },
     thread,
@@ -226,6 +226,51 @@ impl<R: Read> Read for Checked<R> {
     }
 }
 
+/// The contents of a file on their way to the thread that takes them.
+struct Parts {
+    now: Cursor<Vec<u8>>,
+    /// More of a large file, which is still being unpacked.
+    rest: Option<Receiver<io::Result<Vec<u8>>>>,
+}
+impl Read for Parts {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        loop {
+            let n = self.now.read(buf)?;
+            let next = self.rest.as_ref().filter(|_| n == 0 && !buf.is_empty());
+            match next.and_then(|rest| rest.recv().ok()) {
+                Some(part) => self.now = Cursor::new(part?),
+                None => return Ok(n),
+            }
+        }
+    }
+}
+type Give = SyncSender<(usize, Parts)>;
+
+/// Gives a file to a thread that takes it. What is in a block has to be unpacked in order, and to
+/// hash and write it here would only delay the next file.
+fn hand(number: usize, bytes: u64, input: &mut dyn Read, give: &Give) -> Result<()> {
+    // Nothing here fails because the others are gone. If they are, they said why.
+    if bytes <= SMALL {
+        let now = Cursor::new(whole(input, bytes)?);
+        let _ = give.send((number, Parts { now, rest: None }));
+        return Ok(());
+    }
+    let (send, rest) = sync_channel(4);
+    let (now, rest) = (Cursor::default(), Some(rest));
+    let _ = give.send((number, Parts { now, rest }));
+    loop {
+        let mut part = Vec::with_capacity(SMALL as usize);
+        match (&mut *input).take(SMALL).read_to_end(&mut part) {
+            Ok(0) => return Ok(()),
+            Ok(_) => drop(send.send(Ok(part))),
+            Err(error) => {
+                drop(send.send(Err(error.kind().into())));
+                return Err(damaged());
+            }
+        }
+    }
+}
+
 impl Seven {
     /// How many bytes have to be unpacked for these files.
     pub(super) fn work(&self, wanted: &BTreeSet<usize>) -> u64 {
@@ -350,8 +395,7 @@ impl Seven {
         let mut jobs = self.jobs(&names);
         let total = jobs.iter().map(Job::read).sum();
         jobs.sort_by_key(|job| !job.packed_apart());
-        // Blocks do not need each other. What is in one has to be unpacked in order, so other
-        // threads take the small files from there, which can take longer to write than to unpack.
+        // Blocks do not need each other. Other threads take the files from there.
         let threads = threads::count();
         let whole = jobs.iter().filter(|job| !job.packed_apart());
         let memory = whole.map(|job| dictionaries(&self.archive.blocks[job.index]));
@@ -360,7 +404,7 @@ impl Seven {
         // One that is unpacked in pieces uses all threads and most of the memory.
         let turn = RwLock::new(());
         let next = AtomicUsize::new(0);
-        let (give, get) = sync_channel::<(usize, Vec<u8>)>(2 * threads);
+        let (give, get) = sync_channel::<(usize, Parts)>(2 * threads);
         // Only the threads that take have it, so that nobody waits for them once they are gone.
         let get = Arc::new(Mutex::new(get));
         let (jobs, names, next, turn) = (&jobs, &names, &next, &turn);
@@ -371,10 +415,10 @@ impl Seven {
                 while let Some(job) = jobs.get(next.fetch_add(1, Relaxed)) {
                     if job.packed_apart() {
                         let _alone = turn.write();
-                        self.unpack_pieces(job, &give, take, shared)?;
+                        self.unpack_pieces(job, &give, shared)?;
                     } else {
                         let _together = turn.read();
-                        self.unpack(job, names, &give, take, shared)?;
+                        self.unpack(job, names, &give, shared)?;
                     }
                 }
                 Ok(())
@@ -385,12 +429,12 @@ impl Seven {
             let get = get.clone();
             work.push(Box::new(move |shared| {
                 loop {
-                    let Ok((i, bytes)) = lock(&get).recv() else {
+                    let Ok((i, mut parts)) = lock(&get).recv() else {
                         return Ok(());
                     };
                     // After a failure, this only empties the queue.
                     if !shared.has_ended() {
-                        take(i, &mut &bytes[..]).unwrap_or_else(|failure| shared.fail(failure));
+                        take(i, &mut parts).unwrap_or_else(|failure| shared.fail(failure));
                     }
                 }
             }));
@@ -400,13 +444,7 @@ impl Seven {
     }
 
     /// Unpacks the pieces of a block that have the wanted files, several at once.
-    fn unpack_pieces(
-        &self,
-        job: &Job,
-        give: &SyncSender<(usize, Vec<u8>)>,
-        take: &Take<'_>,
-        shared: &Shared,
-    ) -> Result<()> {
+    fn unpack_pieces(&self, job: &Job, give: &Give, shared: &Shared) -> Result<()> {
         let properties = self.archive.blocks[job.index].coders[0].properties();
         thread::scope(|scope| {
             let mut pieces = Pieces {
@@ -428,15 +466,7 @@ impl Seven {
                     hash: Default::default(),
                     crc: file.crc,
                 };
-                if file.bytes <= SMALL {
-                    let bytes = whole(&mut input, file.bytes)?;
-                    // This only fails if the others are gone, and then they said why.
-                    let _ = give.send((file.number, bytes));
-                    return Ok(());
-                }
-                take(file.number, &mut input)?;
-                io::copy(&mut input, &mut io::sink()).map_err(|_| damaged())?;
-                Ok(())
+                hand(file.number, file.bytes, &mut input, give)
             };
             // The threads of the pieces only end early if they know about a failure.
             let done = job.files.iter().try_for_each(&mut unpack);
@@ -450,8 +480,7 @@ impl Seven {
         &self,
         &Job { index, last, .. }: &Job,
         names: &HashMap<&str, usize>,
-        give: &SyncSender<(usize, Vec<u8>)>,
-        take: &Take<'_>,
+        give: &Give,
         shared: &Shared,
     ) -> Result<()> {
         let password = Password::empty();
@@ -461,11 +490,7 @@ impl Seven {
         let result = decoder.for_each_entries(&mut |entry, input| {
             let mut input = shared.watch(input);
             let taken = match names.get(entry.name.as_str()) {
-                Some(&i) if entry.size <= SMALL => whole(&mut input, entry.size).map(|bytes| {
-                    // This only fails if the others are gone, and then they said why.
-                    let _ = give.send((i, bytes));
-                }),
-                Some(&i) => take(i, &mut input),
+                Some(&i) => hand(i, entry.size, &mut input, give),
                 None => Ok(()),
             };
             // The next file comes after the rest of this one.
