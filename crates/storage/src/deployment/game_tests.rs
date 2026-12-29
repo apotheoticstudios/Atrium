@@ -259,10 +259,18 @@ fn settings_go_where_the_version_of_their_plugin_looks() {
         let dll = format!("SKSE/Plugins/po3_{name}.dll");
         let settings = [
             format!("Oak_{ending}.ini"),
-            format!("Snow_{}.ini", ending.to_lowercase()),
-            format!("LOUD_{ending}.INI"),
+            format!("Oak_{ending}_2.ini"),
+            format!("_{ending}S of Oak.ini"),
         ];
-        let stay = ["Oak_DISTR.ini", "Oak.ini"].map(str::to_owned);
+        // The plugins do not read these in either place.
+        let stay = [
+            "Oak_DISTR.ini".to_owned(),
+            format!("Oak_{ending}_DISTR.ini"),
+            format!("Oak{ending}.ini"),
+            format!("Ash_{}.ini", ending.to_lowercase()),
+            format!("Elm_{ending}.INI"),
+            format!("Ash_{ending}.ini.txt"),
+        ];
         let deep = format!("Extra/Deep_{ending}.ini");
         let mut world = World::new();
         let all = settings.iter().chain(&stay).chain([&deep]);
@@ -423,7 +431,11 @@ fn a_deployment_of_an_older_atrium_has_to_be_done_again() {
             (test, "")
         };
         world.add("KID", &[(KID, &fixture_of([5, 0, 1]))]);
-        world.add("Oak", &[("Oak_KID.ini", b"oak"), ("Oak_DISTR.ini", b"x")]);
+        let stay = ["Oak_KID_DISTR.ini", "ash_kid.ini"].map(|path| (path, b"x".as_slice()));
+        world.add(
+            "Oak",
+            &[&[("Oak_KID.ini", b"oak".as_slice())], &stay[..]].concat(),
+        );
         assert!(!deploy(&mut world, false).unwrap().outdated);
         let level = |world: &mut World| {
             let target = Some(world.target());

@@ -15,7 +15,7 @@ use crate::{
     unpack::{self, threads},
     Policy, Result, Row,
 };
-use places::{Place, PLACES};
+use places::{Moved, Place, PLACES};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -149,8 +149,7 @@ pub fn analyze(
 /// What the catalogue says about every file, before a look at the target.
 pub(crate) struct Winners {
     claims: Claims,
-    /// The plugins of this profile that read their settings files from a folder.
-    places: Vec<&'static Place>,
+    moved: Moved,
     labels: Labels,
     order: Vec<String>,
     report: Report,
@@ -165,14 +164,14 @@ impl Winners {
     ) -> Result<Self> {
         let mut report = Report::default();
         let (mut listed, labels) = collect(db, ordered, policy.hidden.as_ref(), &mut report)?;
-        let places = settle(&mut listed, library, &policy.overrides);
+        let moved = settle(&mut listed, library, &policy.overrides);
         let mut claims = claim(listed, &labels, &mut report);
-        choose(&mut claims, &places, &policy.overrides, &mut report);
+        choose(&mut claims, &moved, &policy.overrides, &mut report);
         find_clashes(&mut claims, &labels, &mut report);
         let enabled = ordered.iter().filter(|row| row.enabled);
         Ok(Self {
             claims,
-            places,
+            moved,
             labels,
             order: enabled.map(|row| row.variant_id.clone()).collect(),
             report,
@@ -219,7 +218,7 @@ impl Winners {
     ) -> Result<Analysis> {
         let Self {
             claims,
-            places,
+            moved,
             labels,
             order,
             mut report,
@@ -233,10 +232,7 @@ impl Winners {
                 reason: claim.reason.to_owned(),
                 operation: None,
                 before_digest: None,
-                also: places
-                    .iter()
-                    .find_map(|place| place.outside(key))
-                    .map(str::to_owned),
+                also: moved.outside(key).map(str::to_owned),
                 key: key.clone(),
                 providers: Vec::new(),
             }
@@ -356,12 +352,7 @@ fn collect(
 }
 
 /// Sends settings files to the folder where the winning version of their plugin looks for them.
-/// Returns the plugins that have such a folder.
-fn settle(
-    listed: &mut Entries,
-    library: &Path,
-    overrides: &BTreeMap<String, String>,
-) -> Vec<&'static Place> {
+fn settle(listed: &mut Entries, library: &Path, overrides: &BTreeMap<String, String>) -> Moved {
     let counts = |place: &&Place| {
         let mut dlls = listed.iter().filter(|(key, ..)| key == place.dll);
         let chosen = overrides.get(place.dll);
@@ -369,24 +360,26 @@ fn settle(
         let winner = chosen.or(dlls.next_back());
         winner.is_some_and(|(.., dll)| place.counts(library, &dll.digest))
     };
-    let places: Vec<_> = PLACES.iter().filter(counts).collect();
-    for place in &places {
-        let there = listed
-            .iter()
-            .filter(|(key, ..)| place.outside(key).is_some());
-        let there = there.map(|(key, _, file)| (key.clone(), file.variant_id.clone()));
-        let there: HashSet<_> = there.collect();
-        listed.retain_mut(|(key, _, file)| {
-            let Some(inside) = place.inside(key) else {
-                return true;
-            };
-            *key = inside;
-            file.path = format!("{}/{}", place.folder, file.path);
-            // A mod with both made the one in the folder for this version.
-            !there.contains(&(key.clone(), file.variant_id.clone()))
-        });
+    let mut moved = Moved::default();
+    for place in PLACES.iter().filter(counts) {
+        let files = listed.iter().map(|(key, _, file)| (&**key, &*file.path));
+        moved.add(place, files);
     }
-    places
+    let there = listed
+        .iter()
+        .filter(|(key, ..)| moved.outside(key).is_some());
+    let there = there.map(|(key, _, file)| (key.clone(), file.variant_id.clone()));
+    let there: HashSet<_> = there.collect();
+    listed.retain_mut(|(key, _, file)| {
+        let Some(place) = moved.get(key) else {
+            return true;
+        };
+        *key = place.inside(key);
+        file.path = format!("{}/{}", place.folder, file.path);
+        // A mod with both made the one in the folder for this version.
+        !there.contains(&(key.clone(), file.variant_id.clone()))
+    });
+    moved
 }
 
 /// Brings together what the mods have for each path.
@@ -432,7 +425,7 @@ fn claim(mut listed: Entries, labels: &Labels, report: &mut Report) -> Claims {
 /// Picks the last provider unless a valid override names another one.
 fn choose(
     claims: &mut Claims,
-    places: &[&Place],
+    moved: &Moved,
     overrides: &BTreeMap<String, String>,
     report: &mut Report,
 ) {
@@ -443,7 +436,7 @@ fn choose(
         }
     }
     for (key, id) in overrides {
-        let moved = places.iter().find_map(|place| place.inside(key));
+        let moved = moved.get(key).map(|place| place.inside(key));
         // Only somebody who had both files before can have a choice for each of them.
         if moved
             .as_ref()
