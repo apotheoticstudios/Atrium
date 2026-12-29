@@ -16,14 +16,15 @@ mod evidence;
 mod tests;
 pub(crate) mod watch;
 
-pub use capture::Capture;
+pub(crate) use capture::MADE;
+pub use capture::{Capture, Made, Output};
 pub use causes::{Cause, Certainty};
 pub use evidence::Finding;
 
 use crate::{
     events::{self, now, Event, Events, FileChange},
     history::{Difference, Moment},
-    launcher::steam_roots,
+    launcher::{kind_of, steam_roots},
     library,
     logs::{self, Level, Source},
     path_key::fold,
@@ -213,7 +214,10 @@ impl Store {
         add("Documents", settings);
         add("AppData", local);
         let output = |id| self.1.join("profiles").join(id).join("output");
-        add("Output", profile.map(output).filter(|path| path.is_dir()));
+        add(
+            capture::OUTPUT,
+            profile.map(output).filter(|path| path.is_dir()),
+        );
         Ok(folders)
     }
 
@@ -316,6 +320,10 @@ impl Store {
         target: Option<&Target>,
         places: &Places,
     ) -> Result<Running> {
+        // This also makes the folder, or the tool would not take it.
+        let tool = target.filter(|_| !game);
+        let output = tool.map(|target| self.output_for(program, target));
+        let output = output.transpose()?.flatten();
         let mut folders = self.folders(places, target.map(|target| target.id.as_str()))?;
         // A tool keeps its logs and settings beside itself. Windows has two spellings of a path, and
         // the folder of the game has the other one.
@@ -334,6 +342,11 @@ impl Store {
         if self.open_runs()?.is_empty() {
             self.outside(&folders)?;
         }
+        if let (Some(target), Some(output)) = (tool, &output) {
+            if kind_of(program) == Some("pandora") {
+                self.settle_pandora(program, target, output, places)?;
+            }
+        }
         let name = program.file_name().unwrap_or_default();
         let mut details = json!({ "program": name.to_string_lossy(), "folder": beside });
         if game {
@@ -341,7 +354,10 @@ impl Store {
             details["version"] = json!(installed.and_then(|game| game.runtime));
             details["build"] = json!(steam_build(&folders));
         }
-        if let Some(target) = target.filter(|_| !game) {
+        if output.is_some() {
+            details["output"] = json!(true);
+        }
+        if let Some(target) = tool {
             // Its output is out of date once that changes.
             if let Ok((kind, inputs)) = self.tool_inputs(program, &target.id) {
                 details["tool"] = json!(kind);

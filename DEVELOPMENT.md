@@ -128,7 +128,7 @@ Only disposable folders are supported. Use a local filesystem that supports excl
 `ui/App.tsx` holds the open profile, saves its changes and works out files and load order again after every save. Each page is one file in `ui/features`, and `ui/design.css` has all styles. `ui/icons.tsx` has the icons, so `lucide-react` is no longer used. The front end added no dependency. Its fonts, Radio Canada and Red Hat Mono, are in `public/fonts` with their licences (SIL Open Font License 1.1), so the app never loads them from the internet.
 
 - Changes save themselves after 250 ms, and before anything that needs the saved profile. They keep the ID of their profile, so a change that is still on its way never lands in the one that opens next.
-- `ui/features/pairs.ts` turns the files that differ into pairs of mods. A pair has a winner once a rule between the two says so. The winning file until then is still that of the lower mod.
+- `ui/features/pairs.ts` turns the files that differ into pairs of mods. A pair has a winner once a rule between the two says so. What a tool made from the other mods wins without one, and `priority.rs` puts it behind them for that. The winning file until then is still that of the lower mod.
 - `ui/features/deploy.ts` plans and applies in one press. What gets in the way becomes a notice with at most two buttons.
 - `ui/kept.ts` keeps what belongs to this PC in `localStorage`: the theme, column widths, whether Purge is pinned, last runs, pictures of profiles and the rows of the last deploy, which the **Changes** column compares with.
 - A control whose command does not exist yet is disabled and says why. No page shows sample data.
@@ -412,6 +412,8 @@ The library keeps a copy of every archive. Its SHA-256 is its name there, and Ne
 ### Starting programs
 
 `crates/run` creates the process on Windows. Skyrim gets `SteamAppId`, so that Steam does not start its launcher instead. A tool that needs administrator rights goes through the question of Windows. Atrium never ends a program, and the game goes on when Atrium quits. After a restart, `rejoin` opens the same process again by its number and start time, so Windows still tells its exit code. If it ended in between, only Steam's log or a crash report may say how, and otherwise the run is unclear. Arguments of a tool are one text with `{game}`, `{data}`, `{plugins}` and `{output}`. Shells cannot be tools.
+
+A tool with `{output}` in its arguments writes into a folder of the profile. Once it ended well, the page asks for `captureOutput`, which makes a new version of the mod "Pandora Output", or of the same for another tool. It takes the files that this run wrote and those of the last version that are still there. The mod keeps its place, and the same files again are no new version. Pandora ignores `--output` since 4.2, so `launcher/pandora.rs` writes the folders of the profile into its `Settings.json` before every start. If that fails, Pandora does not start, because it would write into the game. For tools without such a folder, **Make a mod** is under **Files** of their last run, which opens from the page Tools.
 
 ### Real game folder
 
