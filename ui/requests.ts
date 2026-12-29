@@ -93,6 +93,8 @@ export type Answers = {
   textChange: TextChange
   /** Null as the verdict goes back to the guess of the library. */
   setVerdict: Event
+  /** Updates the mod with the output of a tool, after a run that went well. */
+  captureOutput: { name: string; made: 'added' | 'updated' | 'same' | 'nothing' }
   /** Makes a mod from files that a program wrote. */
   capture: { variantId: string }
 

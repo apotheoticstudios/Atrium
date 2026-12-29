@@ -378,20 +378,22 @@ function Pairs({
               {pair.kinds}
             </span>
             <span role="cell">
-              <button
-                className="clear"
-                {...hint('Clear winner')}
-                aria-label={`Clear the winner of ${pair.mods[0].name} and ${pair.mods[1].name}`}
-                onClick={(e) => {
-                  e.currentTarget
-                    .closest('.at-mod')!
-                    .querySelector<HTMLElement>('.at-side')!
-                    .focus()
-                  decide(pair, -1)
-                }}
-              >
-                <Icon name="restore" />
-              </button>
+              {judged.ruled(pair) && (
+                <button
+                  className="clear"
+                  {...hint('Clear winner')}
+                  aria-label={`Clear the winner of ${pair.mods[0].name} and ${pair.mods[1].name}`}
+                  onClick={(e) => {
+                    e.currentTarget
+                      .closest('.at-mod')!
+                      .querySelector<HTMLElement>('.at-side')!
+                      .focus()
+                    decide(pair, -1)
+                  }}
+                >
+                  <Icon name="restore" />
+                </button>
+              )}
             </span>
           </div>
         ))}

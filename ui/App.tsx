@@ -14,10 +14,11 @@ import { Empty } from './features/Empty'
 import { failure, type Failure } from './features/failure'
 import { newestFirst } from './features/format'
 import { Hints } from './features/Hint'
+import { EventDetails } from './features/EventDetails'
 import { History } from './features/HistoryPage'
 import { useRuns } from './features/runs'
 import { SearchPanel, useSearches } from './features/FindMod'
-import type { Search } from './history'
+import type { Event, Search } from './history'
 import { ImportQueue } from './features/ImportDialog'
 import { EditMods } from './features/ModEdit'
 import { Library, type Shelf } from './features/Library'
@@ -304,9 +305,52 @@ export function App(props: AppProps) {
       // The search on that page asks how it went.
       const tried = searches.some(({ trial }) => trial === event.profileId)
       if (tried && event.kind === 'game') go('problems')
+      if (!tried && event.details.output) void takeOutput(event)
       return tried && event.kind === 'game'
     },
   )
+  /** Keeps the mod with the output of a tool up to date. A run that went badly has its own note. */
+  async function takeOutput(event: Event) {
+    const { subject, details, profileId } = event
+    const { verdict } = details
+    const same = 'Its output stays as it was.'
+    if (verdict === 'unclear')
+      setNote({
+        kind: 'warning',
+        title: `${subject}: Unclear`,
+        text: 'Atrium did not see how it ended. ' + same,
+      })
+    if (verdict !== 'good') return
+    try {
+      await save()
+      const own = now.current.data!.profiles.find((p) => p.id === profileId)
+      if (!own) return
+      const ask = { event: event.id, target: target(own) }
+      const { name, made } = await props.desk!.ask('captureOutput', ask)
+      if (made === 'nothing')
+        return setNote({ kind: 'warning', title: `${subject} wrote nothing`, text: same })
+      if (made === 'same')
+        return setNote({ kind: 'check', title: `${name} is up to date`, text: 'No file changed.' })
+      await perform({ type: 'load' })
+      const title = (made === 'added' ? 'Added ' : 'Updated ') + name
+      setNote({ kind: 'check', title, text: `Deploy ${own.name} to use it.` })
+    } catch (err) {
+      const text = failure(err).message
+      setNote({ kind: 'cross', title: `Can’t keep the output of ${subject}`, text })
+    }
+  }
+  const [shown, setShown] = useState<Event>()
+  async function showRun(tool: string) {
+    try {
+      const query = { kinds: ['tool'], profileId: saved!.id, search: tool, limit: 50 }
+      const events = await props.desk!.ask('events', { query })
+      const last = events.find(({ subject }) => subject === tool)
+      if (last) return setShown(last)
+      throw Error('Atrium has no record of this run any more.')
+    } catch (err) {
+      setNote({ kind: 'cross', title: 'Can’t show the last run', text: failure(err).message })
+    }
+  }
   /** Another one as soon as something may have been recorded. */
   const news = useMemo(() => ({}), [state.data, live, installed])
   /** The tools that start or run, and Skyrim as `game`. */
@@ -984,6 +1028,7 @@ export function App(props: AppProps) {
             live={live}
             desk={props.desk}
             runs={runs[saved.id] ?? {}}
+            show={props.desk && (({ name }) => void showRun(name))}
             run={(id) => void run(id, { type: 'runTool', id })}
             purge={{ go: purge, off: nothing, busy: working }}
             act={act}
@@ -1009,6 +1054,21 @@ export function App(props: AppProps) {
               await perform({ type: 'load' })
           }}
           close={() => setEditing(null)}
+        />
+      )}
+      {shown && (
+        <EventDetails
+          first={shown}
+          desk={props.desk!}
+          profile={saved}
+          profiles={data.profiles}
+          runs={live}
+          refresh={() => perform({ type: 'load' })}
+          save={save}
+          load={replace}
+          tell={setNote}
+          changed={() => {}}
+          close={() => setShown(undefined)}
         />
       )}
       {note && <Notice note={note} close={() => setNote(null)} />}

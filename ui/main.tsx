@@ -158,6 +158,7 @@ const alone = new Set<keyof Answers>([
   'useCollection',
   'removeCollection',
   'capture',
+  'captureOutput',
   'verify',
   'beginSearch',
   'answerSearch',
