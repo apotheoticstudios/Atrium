@@ -39,6 +39,12 @@ use zip::{write::SimpleFileOptions, CompressionMethod, DateTime, ZipWriter};
 
 /// Archives that nobody can download, because Atrium made them from a collection.
 const MADE: &str = "Made by Atrium - ";
+const CHANGES: &str = " changes.zip";
+/// Whether an archive only has what a collection changes in a mod. Its place in the order counts,
+/// so it is never the same as another mod.
+pub(crate) fn is_change(filename: &str) -> bool {
+    filename.starts_with(MADE) && filename.ends_with(CHANGES)
+}
 const BUNDLE: &str = "bundle";
 
 const GONE: Failure = Failure::new(
@@ -762,7 +768,7 @@ impl Store {
         if changed.is_empty() {
             return Ok(None);
         }
-        let dest = stage.join(format!("{MADE}{position} changes.zip"));
+        let dest = stage.join(format!("{MADE}{position}{CHANGES}"));
         new_zip(&dest, changed, progress)?;
         let package = Package::as_is(&dest, progress)?;
         let details = entry.metadata(ending(&entry.title, " (changes)", 64));

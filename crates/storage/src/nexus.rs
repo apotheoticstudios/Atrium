@@ -305,6 +305,11 @@ pub(crate) fn link(
     Ok(())
 }
 
+/// Where an archive says that it comes from. `website` is what its installer names, if it does.
+pub(crate) fn named(archive: &Path, website: Option<&str>) -> Option<Origin> {
+    origin(archive).or_else(|| from_address(website?))
+}
+
 /// Called for each import. `website` is what the installer of the archive names, if it does.
 pub(crate) fn remember(
     db: &Connection,
@@ -312,7 +317,7 @@ pub(crate) fn remember(
     archive: &Path,
     website: Option<&str>,
 ) -> Result<()> {
-    if let Some(origin) = origin(archive).or_else(|| from_address(website?)) {
+    if let Some(origin) = named(archive, website) {
         return link(db, variant, origin.mod_id, origin.file_id);
     }
     // Another version of the same mod most likely comes from the same page.

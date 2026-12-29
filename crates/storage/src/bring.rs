@@ -2,7 +2,8 @@
 //! as they are, since everything is copied.
 //!
 //! - Every mod folder becomes a version without an archive. One that is in the library already is
-//!   not copied again, so that a stopped import goes on where it was.
+//!   not copied again, so that a stopped import goes on where it was. The same files are the same
+//!   mod, also if they came from an archive.
 //! - MO2 hides a file by adding `.mohidden` to its name. Here the profile leaves it out instead.
 //! - Vortex keeps its rules in a database of its own, but writes down which mod each deployed file
 //!   came from. The order of the mods follows from that, and what no order can give is chosen for
@@ -12,7 +13,7 @@
 use crate::{
     deployment::free,
     ini::{self, IniSetting},
-    library::{self, key, Metadata, NewFile, NewVersion, Progress},
+    library::{self, key, Metadata, NewFile, NewVersion, Progress, Same},
     nexus,
     organize::{ModEdit, Section},
     path_key::fold,
@@ -23,7 +24,7 @@ use crate::{
     unpack::{self, hex, Report},
     Action, Failure, Policy, Result, Row, Store, Target, Workspace,
 };
-use rusqlite::TransactionBehavior;
+use rusqlite::{Connection, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -347,6 +348,34 @@ fn files_of(found: &Mod) -> Result<Listed> {
     Ok(Listed(files, bytes, odd))
 }
 
+/// The mods that the folders so far became: the version of each, and what is hidden in it.
+type Taken = HashMap<String, (String, BTreeSet<String>)>;
+/// Whether a folder can be this mod of the library. A profile takes one version of each mod, so
+/// no other folder may be another version of it.
+fn fits(
+    db: &Connection,
+    same: &Same,
+    own: &str,
+    hides: &BTreeSet<String>,
+    names: &HashSet<String>,
+    taken: &Taken,
+) -> Result<bool> {
+    if let Some((id, hidden)) = taken.get(&same.family) {
+        return Ok(*id == same.id && hidden == hides);
+    }
+    let sql = "SELECT name FROM variants WHERE mod_id=?1
+        UNION SELECT name_key FROM former_names WHERE mod_id=?1";
+    let mut find = db.prepare(sql)?;
+    let mut rows = find.query([&same.family])?;
+    while let Some(row) = rows.next()? {
+        let name = key(&row.get::<_, String>(0)?);
+        if name != own && names.contains(&name) {
+            return Ok(false);
+        }
+    }
+    Ok(true)
+}
+
 impl Store {
     fn source(&self, folder: &Path) -> Result<Source> {
         if !folder.is_absolute() || !real_directory(folder) {
@@ -409,7 +438,7 @@ impl Store {
         let mut hidden = Hidden::new();
         let mut keys: HashMap<String, Vec<String>> = HashMap::new();
         let mut names = HashSet::new();
-        let mut done = 0;
+        let mut mods = Vec::new();
         for (mut found, Listed(files, _, odd)) in source.mods.into_iter().zip(listed) {
             if odd > 0 {
                 notes.push(format!("{}: {odd} files have a link or a name that Skyrim cannot use, and were left out.", found.folder));
@@ -427,12 +456,23 @@ impl Store {
                 n += 1;
                 found.details.name = format!("{} ({n})", cut(&name, 58));
             }
-            let id = self.bring_mod(&found, &files, &mut done, total, f)?;
+            mods.push((found, files));
+        }
+        let mut done = 0;
+        let mut taken = Taken::new();
+        for (found, files) in mods {
             let hides = files.iter().filter(|(_, (_, _, hides))| *hides);
             let hides: BTreeSet<_> = hides.map(|(key, _)| key.clone()).collect();
+            let fits = |db: &Connection, same: &Same| {
+                let own = key(&found.details.name);
+                fits(db, same, &own, &hides, &names, &taken)
+            };
+            let id = self.bring_mod(&found, &files, &fits, &mut done, total, f)?;
+            let family = self.family_of(&id)?;
             if !hides.is_empty() {
-                hidden.insert(self.family_of(&id)?, hides);
+                hidden.insert(family.clone(), hides.clone());
             }
+            taken.insert(family, (id.clone(), hides));
             if source.manager == "vortex" {
                 keys.insert(id.clone(), files.into_keys().collect());
             }
@@ -473,6 +513,7 @@ impl Store {
         &mut self,
         found: &Mod,
         files: &BTreeMap<String, (String, PathBuf, bool)>,
+        fits: &dyn Fn(&Connection, &Same) -> Result<bool>,
         done: &mut u64,
         total: u64,
         f: &mut Report<'_>,
@@ -508,6 +549,25 @@ impl Store {
         {
             return Ok(id);
         }
+        let mut report = |step: Progress| {
+            // The bar already shows the bytes of all mods.
+            !step.cancellable
+                || f(Progress {
+                    stage: "Copying mods",
+                    done: *done,
+                    total,
+                    cancellable: true,
+                })
+        };
+        // The same mod, such as from an archive.
+        let page = found.page.map(|(page, _)| page);
+        for same in library::with_files(&tx, &new, page)? {
+            if fits(&tx, &same)? {
+                let files = new.iter().map(|file| (&*file.digest, file.bytes));
+                library::mend(&root, stage.path(), files, &mut report)?;
+                return Ok(same.id);
+            }
+        }
         let details = &found.details;
         let version = library::free_version(&tx, &details.name, &details.version)?;
         let new = NewVersion {
@@ -528,16 +588,7 @@ impl Store {
             choices: None,
             files: new,
         };
-        let (id, published) = new.add(&tx, &root, stage.path(), None, &mut |step| {
-            // The bar already shows the bytes of all mods.
-            !step.cancellable
-                || f(Progress {
-                    stage: "Copying mods",
-                    done: *done,
-                    total,
-                    cancellable: true,
-                })
-        })?;
+        let (id, published) = new.add(&tx, &root, stage.path(), None, &mut report)?;
         if let Some((page, file)) = found.page {
             nexus::link(&tx, &id, page, file)?;
         }
@@ -629,6 +680,13 @@ impl Store {
             let before = Some(self.family_of(id)?);
             for name in waiting.drain(..) {
                 sections.push((name, before.clone()));
+            }
+            // Two folders can be the same mod. The one that wins counts.
+            if let Some(at) = rows.iter().position(|row: &Row| row.variant_id == *id) {
+                if rows[at].enabled && !enabled {
+                    continue;
+                }
+                rows.remove(at);
             }
             rows.push(Row {
                 variant_id: id.clone(),
@@ -795,8 +853,7 @@ fn order(
             overrides.insert(key.clone(), winner.clone());
         }
     }
-    let mut off: Vec<_> = ids.values().filter(|id| !on.contains(id)).collect();
-    off.sort();
+    let off: BTreeSet<_> = ids.values().filter(|id| !on.contains(id)).collect();
     let off = off.into_iter().map(|id| Row {
         variant_id: id.clone(),
         enabled: false,
@@ -929,6 +986,62 @@ mod tests {
     }
 
     #[test]
+    fn a_mod_that_the_library_has_is_not_brought_again() {
+        let mut world = World::new();
+        world.choose_game(&[("Data/Skyrim.esm", &plugin(1, &[]))]);
+        let oak: [(&str, &[u8]); 2] = [("Oak.esp", b"oak"), ("textures/a.dds", b"oak")];
+        let mine = world.add("Oak", &oak);
+        let elm = world.add("Elm", &[("elm.dds", b"elm")]);
+        let count = world.store.execute(Action::Load).unwrap().variants.len();
+
+        let mo2 = world.dir.path().join("MO2");
+        put(
+            &mo2,
+            &[
+                ("ModOrganizer.ini", b"[General]\n"),
+                ("mods/Oak from a list/meta.ini", b"[General]\nversion=2.0\n"),
+                ("mods/Oak from a list/oak.esp", b"oak"),
+                ("mods/Oak from a list/textures/a.dds", b"oak"),
+                ("mods/Oak copy/oak.esp", b"oak"),
+                ("mods/Oak copy/textures/a.dds", b"oak"),
+                ("mods/Oak without a/oak.esp", b"oak"),
+                ("mods/Oak without a/textures/a.dds.mohidden", b"oak"),
+                // The profile cannot have two versions of Elm.
+                ("mods/Elm/elm.dds", b"new elm"),
+                ("mods/Elm of old/elm.dds", b"elm"),
+                ("mods/Ash/a.dds", b"ash"),
+                (
+                    "profiles/Main/modlist.txt",
+                    b"-Oak copy\n+Elm\n+Ash\n+Oak from a list\n+Elm of old\n+Oak without a\n",
+                ),
+            ],
+        );
+        let done = world
+            .store
+            .bring_over(&mo2, &["Main".into()], |_| true)
+            .unwrap();
+        let view = &done.workspace;
+        // Elm, Elm of old, Ash, and one Oak that hides something else.
+        assert_eq!(view.variants.len(), count + 4);
+        let rows = &view.profiles.last().unwrap().rows;
+        let on: Vec<_> = rows
+            .iter()
+            .filter(|row| row.enabled)
+            .map(|row| {
+                let variant = view.variants.iter().find(|v| v.id == row.variant_id);
+                variant.unwrap().name.as_str()
+            })
+            .collect();
+        assert_eq!(rows.len(), 5);
+        let expected = ["Oak without a", "Elm of old", "Oak", "Ash", "Elm"];
+        assert_eq!(on, expected);
+        assert!(rows.iter().any(|row| row.variant_id == mine));
+        assert!(!rows.iter().any(|row| row.variant_id == elm));
+        let again = world.store.bring_over(&mo2, &[], |_| true).unwrap();
+        assert_eq!(again.workspace.variants.len(), count + 4);
+    }
+
+    #[test]
     fn what_vortex_deployed_becomes_a_profile() {
         let mut world = World::new();
         world.choose_game(&[("Data/Skyrim.esm", &plugin(1, &[]))]);
@@ -945,6 +1058,7 @@ mod tests {
                 ("Ash/c.dds", b"ash"),
                 ("Loader/d3dx9_42.dll", b"dll"),
                 ("Off/a.dds", b"off"),
+                ("Off too/a.dds", b"off"),
             ],
         );
         let file = |path: &str, source: &str| serde_json::json!({ "relPath": path, "source": source, "time": 1 });
@@ -962,7 +1076,7 @@ mod tests {
             ],
         );
         let done = world.store.bring_over(&staging, &[], |_| true).unwrap();
-        assert_eq!((done.mods, done.notes.len()), (4, 0));
+        assert_eq!((done.mods, done.notes.len()), (5, 0));
         let expected = [
             ("a.dds", "Oak 1.2"),
             ("b.dds", "Oak 1.2"),

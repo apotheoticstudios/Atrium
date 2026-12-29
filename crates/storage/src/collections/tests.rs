@@ -527,6 +527,29 @@ fn an_archive_has_to_be_the_one_that_the_collection_asks_for() {
 }
 
 #[test]
+fn a_mod_that_the_library_has_from_another_archive_is_not_added_again() {
+    let mut world = World::new();
+    let own = world.pack(
+        "own.zip",
+        &[("textures/a.dds", b"a"), ("textures/b.dds", b"b")],
+    );
+    let mine = world.import(&own, "Oak", "1.0");
+    let packed = world.pack(
+        "again.zip",
+        &[("textures/b.dds", b"b"), ("textures/a.dds", b"a")],
+    );
+    let id = world.add(json!([member("Oak", 5, &packed)]), json!({}), &[]);
+    let done = world.install(&id, 0, Some(&packed)).unwrap();
+    assert_eq!((done.variant_id, done.notes), (mine, vec![]));
+    assert_eq!(world.states(&id), [State::Installed]);
+    world.reopen();
+    assert_eq!(world.states(&id), [State::Installed]);
+    assert_eq!(world.store.execute(Action::Load).unwrap().variants.len(), 1);
+    world.create(&id, "Trees");
+    assert_eq!(world.order("Trees").len(), 1);
+}
+
+#[test]
 fn changes_that_do_not_fit_are_named_and_left_out() {
     let mut world = World::new();
     let files: Files = &[

@@ -439,6 +439,21 @@ impl<'a> Moves<'a> {
     }
 }
 
+/// Puts unpacked files into the library where it lost or damaged those of a version that it has.
+/// Returns whether it did.
+pub(super) fn mend<'a>(
+    root: &Path,
+    stage: &Path,
+    files: impl Iterator<Item = (&'a str, u64)>,
+    progress: &mut unpack::Report<'_>,
+) -> Result<bool> {
+    let moves = Moves::new(blobs(root, stage, files)?, progress)?;
+    let mut published = Published::default();
+    let mended = published.put(&moves, progress)?;
+    published.0.clear();
+    Ok(mended)
+}
+
 /// Files that go away again unless they are kept.
 #[derive(Default)]
 pub(super) struct Published(Vec<PathBuf>);
@@ -526,6 +541,65 @@ pub(super) fn keep_archive(
     tx.commit()?;
     published.0.clear();
     Ok(())
+}
+
+/// A version that the library has already.
+pub(super) struct Same {
+    pub id: String,
+    pub family: String,
+    version: String,
+}
+impl Same {
+    /// Atrium puts a number behind a version that a mod has already.
+    fn is_version(&self, version: &str) -> bool {
+        let plain = |version: &str| {
+            let numbered = version.strip_suffix(')').and_then(|v| v.rsplit_once(" ("));
+            let numbered = numbered.filter(|(_, n)| n.parse::<u32>().is_ok());
+            key(numbered.map_or(version, |(version, _)| version))
+        };
+        plain(&self.version) == plain(version)
+    }
+}
+/// The versions with exactly these files, the latest first. Nothing that is known to come from
+/// another page on Nexus Mods, and nothing that programs wrote.
+pub(super) fn with_files(
+    db: &Connection,
+    files: &[NewFile],
+    page: Option<u32>,
+) -> Result<Vec<Same>> {
+    let mut find = db.prepare(
+        "SELECT v.id,v.mod_id,v.version,a.filename FROM archives a
+         JOIN variants v ON v.id=a.variant_id LEFT JOIN nexus_files n ON n.variant_id=v.id
+         WHERE a.file_count=?1 AND a.expanded_bytes=?2 AND v.id NOT LIKE 'made-%'
+         AND (?3 IS NULL OR n.mod_id IS NULL OR n.mod_id=?3) ORDER BY v.rowid DESC",
+    )?;
+    let bytes: u64 = files.iter().map(|file| file.bytes).sum();
+    let mut rows = find.query(params![files.len(), bytes, page])?;
+    let mut read = db.prepare("SELECT path_key,digest FROM variant_files WHERE variant_id=?1")?;
+    let mut all = Vec::new();
+    while let Some(row) = rows.next()? {
+        let same = Same {
+            id: row.get(0)?,
+            family: row.get(1)?,
+            version: row.get(2)?,
+        };
+        if crate::collections::is_change(&row.get::<_, String>(3)?) {
+            continue;
+        }
+        let mut left: HashMap<&str, &str> = files.iter().map(|f| (&*f.key, &*f.digest)).collect();
+        let mut own = read.query([&same.id])?;
+        let mut fits = true;
+        while let Some(file) = own.next()?.filter(|_| fits) {
+            let (key, digest): (String, String) = (file.get(0)?, file.get(1)?);
+            // Atrium used to import archives just as they are packed.
+            let key = key.strip_prefix("data/").unwrap_or(&key);
+            fits = left.remove(key) == Some(&*digest);
+        }
+        if fits && left.is_empty() {
+            all.push(same);
+        }
+    }
+    Ok(all)
 }
 
 /// The mod that a new version belongs to, if there is one with that name. Another installation of
@@ -766,6 +840,31 @@ impl Store {
         let bytes = |at: &usize| package.files.list[*at].bytes;
         let choices = asks.then(|| serde_json::json!(plan.choices).to_string());
         let files = plan.files.into_iter();
+        let files: Vec<_> = files
+            .map(|(key, (path, at))| NewFile {
+                key,
+                path,
+                digest: digests[&at].clone(),
+                bytes: bytes(&at),
+            })
+            .collect();
+        let website = package.info.website.as_deref();
+        if !crate::collections::is_change(&package.filename) {
+            // The same mod from another archive.
+            let page = nexus::named(&named, website).map(|origin| origin.mod_id);
+            let same = with_files(&self.0, &files, page)?;
+            if let Some(same) = same.into_iter().find(|v| v.is_version(&details.version)) {
+                let list = files.iter().map(|file| (&*file.digest, file.bytes));
+                let repaired = mend(root, stage.path(), list, progress)?;
+                nexus::remember(&self.0, &same.id, &named, website)?;
+                return Ok(ImportResult {
+                    variant_id: same.id,
+                    already_imported: true,
+                    repaired,
+                    notes,
+                });
+            }
+        }
         let new = NewVersion {
             id,
             details,
@@ -773,19 +872,11 @@ impl Store {
             filename: package.filename.clone(),
             bytes: archive.bytes,
             choices,
-            files: files
-                .map(|(key, (path, at))| NewFile {
-                    key,
-                    path,
-                    digest: digests[&at].clone(),
-                    bytes: bytes(&at),
-                })
-                .collect(),
+            files,
         };
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        let website = package.info.website.as_deref();
         let copy = (!stored).then_some((staged, archived));
         let (id, published) = new.add(&tx, root, stage.path(), copy, progress)?;
         nexus::remember(&tx, &id, &named, website)?;
@@ -836,13 +927,10 @@ impl Store {
         )?;
         let damaged = damaged.into_inner();
         if damaged {
-            let mut published = Published::default();
             let digests = contents.extract(&(0..all).collect(), stage, progress)?;
             let found = digests.values().map(|digest| &**digest);
             let found = found.filter_map(|digest| Some((digest, *files.get(digest)?)));
-            let moves = Moves::new(blobs(root, stage, found)?, progress)?;
-            published.put(&moves, progress)?;
-            published.0.clear();
+            mend(root, stage, found, progress)?;
         }
         Ok(damaged)
     }

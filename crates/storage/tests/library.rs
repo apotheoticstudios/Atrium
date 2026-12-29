@@ -139,6 +139,65 @@ fn duplicate_zip_versions_and_profile_ownership() {
     assert_eq!(count(&dir, "staging"), 0);
 }
 #[test]
+fn the_same_files_are_one_mod_whatever_archive_they_come_from() {
+    let (dir, mut store) = setup();
+    let mut import = |filename: &str, name: &str, version: &str, files: &[(&str, &[u8])]| {
+        let file = dir.path().join(filename);
+        fs::rename(make(dir.path(), files), &file).unwrap();
+        let details = Metadata {
+            name: name.into(),
+            ..details(version)
+        };
+        let done = store.import_zip(&file, details, |_| true).unwrap();
+        (done.variant_id, done.already_imported, done.repaired)
+    };
+    let files: [(&str, &[u8]); 2] = [("Data/leaf.dds", b"green"), ("Data/bark.dds", b"brown")];
+    let packed = [("bark.dds", files[1].1), ("LEAF.dds", files[0].1)];
+    let first = import("Pines-51234-1-0-1600000000.zip", "Pines", "1.0", &files).0;
+    let known = (first.clone(), true, false);
+    // Packed again, under this name and another.
+    assert_eq!(import("a.zip", "Pines", "1.0", &packed), known);
+    assert_eq!(import("b.zip", "Trees of the north", "1.0", &files), known);
+    let named = import(
+        "Pines again-51234-1-0-1600000001.zip",
+        "Pines",
+        "1.0 (2)",
+        &packed,
+    );
+    assert_eq!(named, known);
+    assert_eq!((count(&dir, "archives"), count(&dir, "blobs")), (1, 2));
+
+    let blob = dir.path().join("local.library/blobs");
+    let mut blobs = fs::read_dir(blob)
+        .unwrap()
+        .map(|entry| entry.unwrap().path());
+    let blob = blobs
+        .find(|path| fs::read(path).unwrap() == b"green")
+        .unwrap();
+    fs::write(&blob, "wrong").unwrap();
+    assert_eq!(
+        import("a.zip", "Pines", "1.0", &packed),
+        (first.clone(), true, true)
+    );
+    assert_eq!(fs::read(&blob).unwrap(), b"green");
+
+    // Another release, another page on Nexus Mods, and other files.
+    let other = [("bark.dds", files[1].1), ("leaf.dds", b"grey_".as_slice())];
+    let place = [("bark.dds", files[1].1), ("twig.dds", files[0].1)];
+    let again = [("BARK.dds", files[1].1), ("LEAF.dds", files[0].1)];
+    for (filename, name, version, files) in [
+        ("a.zip", "Pines", "1.1", &packed),
+        ("Firs-61234-1-0-1600000000.zip", "Firs", "1.0", &again),
+        ("a.zip", "Oaks", "1.0", &other),
+        ("a.zip", "Elms", "1.0", &place),
+    ] {
+        let (id, known, _) = import(filename, name, version, files);
+        assert!(id != first && !known, "{name} {version}");
+    }
+    assert_eq!(store.execute(Action::Load).unwrap().variants.len(), 5);
+    assert_eq!(count(&dir, "blobs"), 3);
+}
+#[test]
 fn stored_members_keep_their_display_paths_without_creating_archive_directories() {
     let (dir, mut store) = setup();
     let path = dir.path().join("input.ZIP");
