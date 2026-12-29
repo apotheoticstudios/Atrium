@@ -3,17 +3,25 @@ use crate::{
     journal::{hand_over_folder, retry},
     logs, nexus, organize,
     preview::data_path,
-    unpack::{self, Contents},
+    unpack::{
+        self,
+        threads::{count, lock as held, unlock, Shared, FOLDER},
+        Contents,
+    },
     Failure, Result, Store,
 };
 use rusqlite::{params, Connection, OptionalExtension, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeSet, HashMap, HashSet},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs::{self, File, TryLockError},
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
+    sync::{
+        atomic::{AtomicBool, Ordering::Relaxed},
+        Mutex,
+    },
 };
 use tempfile::TempDir;
 use unicode_normalization::UnicodeNormalization;
@@ -281,12 +289,7 @@ fn discard(db: &Connection, root: &Path, stage: &Path) -> Result<()> {
 
 const CHUNK: usize = 64 * 1024;
 /// Whether an object has the contents that its name promises.
-fn intact(
-    path: &Path,
-    digest: &str,
-    bytes: u64,
-    mut each: impl FnMut(u64) -> Result<()>,
-) -> Result<bool> {
+fn intact(path: &Path, digest: &str, bytes: u64, shared: &Shared) -> Result<bool> {
     let meta = path.symlink_metadata();
     if !meta.is_ok_and(|meta| meta.is_file() && meta.len() == bytes) {
         return Ok(false);
@@ -296,13 +299,12 @@ fn intact(
     };
     let mut hash = Sha256::new();
     let mut buf = [0; CHUNK];
-    let mut done = 0;
     loop {
-        each(done)?;
+        shared.go_on()?;
         match file.read(&mut buf) {
             Ok(0) => return Ok(unpack::hex(hash) == digest),
             Ok(n) => {
-                done += n as u64;
+                shared.add(n as u64);
                 hash.update(&buf[..n]);
             }
             Err(_) => return Ok(false),
@@ -359,41 +361,26 @@ impl NewVersion {
                 crate::events::now()
             ],
         )?;
-        let mut added = Vec::new();
-        for digest in self
-            .files
-            .iter()
-            .map(|f| &f.digest)
-            .collect::<BTreeSet<_>>()
-        {
-            if !object(root, digest, false)?.try_exists()? {
-                added.push(digest.clone());
-            }
-        }
-        if let Some((_, dest)) = &archive {
-            if !dest.try_exists()? {
-                added.extend(dest.file_name().map(|n| n.to_string_lossy().into_owned()));
-            }
-        }
-        record(stage, &added)?;
+        let files = self.files.iter().map(|file| (&*file.digest, file.bytes));
+        let mut moves = blobs(root, stage, files)?;
+        moves.extend(archive.map(|(from, to)| Staged {
+            from,
+            to,
+            digest: &self.digest,
+            bytes: self.bytes,
+        }));
+        let moves = Moves::new(moves, progress)?;
+        let names = moves.new.iter().filter_map(|new| new.to.file_name());
+        let names: Vec<_> = names.map(|n| n.to_string_lossy().into_owned()).collect();
+        record(stage, &names)?;
         let mut published = Published::default();
+        published.put(&moves, progress)?;
         let mut insert = tx.prepare(
             "INSERT INTO variant_files(variant_id,path_key,display_path,digest,bytes)
              VALUES(?1,?2,?3,?4,?5)",
         )?;
-        let mut seen = HashSet::new();
-        let total = self.files.len() as u64;
-        for (file, i) in self.files.iter().zip(0..) {
-            unpack::report(progress, "Indexing files", i, total)?;
-            if seen.insert(&file.digest) {
-                let dest = object(root, &file.digest, false)?;
-                let staged = stage.join(&file.digest);
-                published.put(&staged, dest, &file.digest, file.bytes, progress)?;
-            }
+        for file in &self.files {
             insert.execute(params![id, file.key, file.path, file.digest, file.bytes])?;
-        }
-        if let Some((staged, dest)) = archive {
-            published.put(&staged, dest, &self.digest, self.bytes, progress)?;
         }
         unpack::report(progress, "Saving archive", 0, 1)?;
         unpack::announce(progress, "Saving archive", 1, 1);
@@ -405,6 +392,53 @@ impl NewVersion {
     }
 }
 
+/// A verified file in a staging folder, and its place in the library.
+struct Staged<'a> {
+    from: PathBuf,
+    to: PathBuf,
+    digest: &'a str,
+    bytes: u64,
+}
+/// Unpacked files, each of them once.
+fn blobs<'a>(
+    root: &Path,
+    stage: &Path,
+    files: impl Iterator<Item = (&'a str, u64)>,
+) -> Result<Vec<Staged<'a>>> {
+    let files: BTreeMap<_, _> = files.collect();
+    let staged = files.into_iter().map(|(digest, bytes)| {
+        Ok(Staged {
+            from: stage.join(digest),
+            to: object(root, digest, false)?,
+            digest,
+            bytes,
+        })
+    });
+    staged.collect()
+}
+struct Moves<'a> {
+    new: Vec<Staged<'a>>,
+    /// The library has something in their places already.
+    there: Vec<Staged<'a>>,
+}
+impl<'a> Moves<'a> {
+    fn new(files: Vec<Staged<'a>>, progress: &mut unpack::Report<'_>) -> Result<Self> {
+        let found = Mutex::new(HashSet::new());
+        let look = |_: &Shared, file: &Staged<'_>| {
+            match file.to.symlink_metadata() {
+                Ok(_) => drop(held(&found).insert(file.to.clone())),
+                Err(error) if error.kind() == ErrorKind::NotFound => (),
+                Err(error) => return Err(error.into()),
+            }
+            Ok(())
+        };
+        Shared::default().each(FOLDER, &files, look, "Indexing files", 0, progress)?;
+        let found = unlock(found);
+        let (there, new) = files.into_iter().partition(|file| found.contains(&file.to));
+        Ok(Self { new, there })
+    }
+}
+
 /// Files that go away again unless they are kept.
 #[derive(Default)]
 pub(super) struct Published(Vec<PathBuf>);
@@ -412,36 +446,53 @@ impl Published {
     pub fn keep(mut self) {
         self.0.clear();
     }
-    /// Moves a verified staged file into the library unless a good copy is there already.
-    /// Returns whether the library needed it.
-    fn put(
+    fn put_one(
         &mut self,
-        src: &Path,
-        dest: PathBuf,
-        digest: &str,
-        bytes: u64,
+        from: PathBuf,
+        to: PathBuf,
+        archive: &unpack::Copied,
         progress: &mut unpack::Report<'_>,
     ) -> Result<bool> {
-        let shared = intact(&dest, digest, bytes, |done| {
-            if bytes <= CHUNK as u64 {
-                return Ok(());
-            }
-            unpack::report(progress, "Verifying shared file", done, bytes)
-        })?;
-        if shared {
-            return Ok(false);
+        let staged = Staged {
+            from,
+            to,
+            digest: &archive.digest,
+            bytes: archive.bytes,
+        };
+        self.put(&Moves::new(vec![staged], progress)?, progress)
+    }
+    /// Moves verified staged files into the library unless good copies are there already.
+    /// Returns whether the library needed any.
+    fn put(&mut self, moves: &Moves<'_>, progress: &mut unpack::Report<'_>) -> Result<bool> {
+        let damaged = Mutex::new(Vec::new());
+        if !moves.there.is_empty() {
+            let check = |shared: &Shared, file: &Staged<'_>| {
+                if !intact(&file.to, file.digest, file.bytes, shared)? {
+                    held(&damaged).push((file.from.clone(), file.to.clone()));
+                }
+                Ok(())
+            };
+            let total = moves.there.iter().map(|file| file.bytes).sum();
+            let stage = "Verifying shared file";
+            Shared::default().each(count(), &moves.there, check, stage, total, progress)?;
         }
         // Another version may use a damaged object, so a rollback must not take back its repair.
-        let damaged = dest.symlink_metadata().is_ok();
-        if damaged {
+        let damaged = unlock(damaged);
+        for (from, to) in &damaged {
             // Windows does not replace a read-only file, which a deployed one can be.
-            retry(|| fs::remove_file(&dest))?;
+            retry(|| fs::remove_file(to))?;
+            retry(|| fs::rename(from, to))?;
         }
-        retry(|| fs::rename(src, &dest))?;
-        if !damaged {
-            self.0.push(dest);
-        }
-        Ok(true)
+        let published = Mutex::new(&mut self.0);
+        let put = |shared: &Shared, file: &Staged<'_>| {
+            retry(|| fs::rename(&file.from, &file.to))?;
+            held(&published).push(file.to.clone());
+            shared.add(1);
+            Ok(())
+        };
+        let total = moves.new.len() as u64;
+        Shared::default().each(FOLDER, &moves.new, put, "Indexing files", total, progress)?;
+        Ok(!damaged.is_empty() || !moves.new.is_empty())
     }
 }
 impl Drop for Published {
@@ -469,9 +520,8 @@ pub(super) fn keep_archive(
     if !dest.try_exists()? {
         record(stage, &[name])?;
     }
-    let staged = stage.join("archive");
     let mut published = Published::default();
-    published.put(&staged, dest, &archive.digest, archive.bytes, progress)?;
+    published.put_one(stage.join("archive"), dest, archive, progress)?;
     hand_over_folder(&folder)?;
     tx.commit()?;
     published.0.clear();
@@ -626,7 +676,7 @@ impl Store {
         let staged = stage.path().join("archive");
         let stored = package.is_some_and(|package| package.stored);
         let opened;
-        let (package, mut contents) = if let (true, Some(package)) = (stored, package) {
+        let (package, contents) = if let (true, Some(package)) = (stored, package) {
             (package, unpack::open(source, progress)?.1)
         } else {
             let copy = unpack::copy_archive(source, Some(&staged), progress)?;
@@ -694,12 +744,12 @@ impl Store {
         let named = source.with_file_name(&package.filename);
         if let Some(variant_id) = known {
             nexus::remember(&self.0, &variant_id, &named, None)?;
-            let count = package.files.list.len();
-            let mut repaired = self.repair(digest, &mut contents, count, stage.path(), progress)?;
+            let all = package.files.list.len();
+            let mut repaired = self.repair(digest, &contents, all, stage.path(), progress)?;
             drop(contents);
             if !stored {
                 let mut published = Published::default();
-                repaired |= published.put(&staged, archived, digest, archive.bytes, progress)?;
+                repaired |= published.put_one(staged, archived, archive, progress)?;
                 published.0.clear();
             }
             return Ok(ImportResult {
@@ -754,8 +804,8 @@ impl Store {
     fn repair(
         &self,
         archive: &str,
-        contents: &mut Contents,
-        count: usize,
+        contents: &Contents,
+        all: usize,
         stage: &Path,
         progress: &mut unpack::Report<'_>,
     ) -> Result<bool> {
@@ -765,30 +815,33 @@ impl Store {
         )?;
         let files = query.query_map([archive], |r| Ok((r.get(0)?, r.get(1)?)))?;
         let files: HashMap<String, u64> = files.collect::<rusqlite::Result<_>>()?;
+        let root = &self.1;
         let total = files.values().sum();
-        let mut checked = 0;
-        let mut damaged = false;
-        for (digest, &bytes) in &files {
-            let blob = object(&self.1, digest, false)?;
-            let mut each =
-                |done| unpack::report(progress, "Checking library files", checked + done, total);
-            // A missing file has nothing to check, and asks nobody whether to go on.
-            each(0)?;
-            damaged = !intact(&blob, digest, bytes, each)?;
-            if damaged {
-                break;
+        let damaged = AtomicBool::new(false);
+        let check = |shared: &Shared, (digest, bytes): &(&String, &u64)| {
+            let blob = object(root, digest, false)?;
+            if !damaged.load(Relaxed) && !intact(&blob, digest, **bytes, shared)? {
+                damaged.store(true, Relaxed);
             }
-            checked += bytes;
-        }
+            Ok(())
+        };
+        let list: Vec<_> = files.iter().collect();
+        Shared::default().each(
+            count(),
+            &list,
+            check,
+            "Checking library files",
+            total,
+            progress,
+        )?;
+        let damaged = damaged.into_inner();
         if damaged {
             let mut published = Published::default();
-            let digests = contents.extract(&(0..count).collect(), stage, progress)?;
-            for digest in digests.into_values().collect::<HashSet<_>>() {
-                if let Some(&bytes) = files.get(&digest) {
-                    let blob = object(&self.1, &digest, false)?;
-                    published.put(&stage.join(&digest), blob, &digest, bytes, progress)?;
-                }
-            }
+            let digests = contents.extract(&(0..all).collect(), stage, progress)?;
+            let found = digests.values().map(|digest| &**digest);
+            let found = found.filter_map(|digest| Some((digest, *files.get(digest)?)));
+            let moves = Moves::new(blobs(root, stage, found)?, progress)?;
+            published.put(&moves, progress)?;
             published.0.clear();
         }
         Ok(damaged)
@@ -821,8 +874,8 @@ impl Store {
                     continue;
                 }
                 let stage = stage(&self.1)?;
-                let result = unpack::open(&path, progress).and_then(|(files, mut contents)| {
-                    self.repair(&archive, &mut contents, files.len(), stage.path(), progress)
+                let result = unpack::open(&path, progress).and_then(|(files, contents)| {
+                    self.repair(&archive, &contents, files.len(), stage.path(), progress)
                 });
                 match result {
                     Err(failure) if failure.code == "CANCELLED" => return Err(failure),

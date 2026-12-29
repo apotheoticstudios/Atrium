@@ -1,11 +1,11 @@
 //! Unpacks with several threads at once. The one that asked for it only says how far they are, and
 //! ends them when the user cancels.
-use super::{report, Report};
+use super::{report, Report, CANCELLED};
 use crate::{Failure, Result};
 use std::{
     io::{self, ErrorKind, Read},
     sync::{
-        atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed},
         mpsc::{channel, RecvTimeoutError},
         Mutex, MutexGuard, PoisonError,
     },
@@ -20,6 +20,9 @@ const TICK: Duration = Duration::from_millis(50);
 pub(crate) fn count() -> usize {
     thread::available_parallelism().map_or(1, |cores| cores.get().min(8))
 }
+
+/// How many threads change one folder. A drive makes such changes one after another anyway.
+pub(crate) const FOLDER: usize = 4;
 
 pub(crate) fn lock<T>(value: &Mutex<T>) -> MutexGuard<'_, T> {
     value.lock().unwrap_or_else(PoisonError::into_inner)
@@ -44,6 +47,13 @@ impl Shared {
     pub fn has_ended(&self) -> bool {
         self.ended.load(Relaxed)
     }
+    /// For work that takes long without reading through `watch`.
+    pub fn go_on(&self) -> Result<()> {
+        match self.has_ended() {
+            true => Err(CANCELLED),
+            false => Ok(()),
+        }
+    }
     pub fn fail(&self, failure: Failure) {
         lock(&self.failure).get_or_insert(failure);
         self.ended.store(true, Relaxed);
@@ -54,6 +64,30 @@ impl Shared {
             input,
             shared: self,
         }
+    }
+
+    /// Does the same with each of these, on this many threads.
+    pub fn each<T: Sync>(
+        self,
+        most: usize,
+        items: &[T],
+        work: impl Fn(&Self, &T) -> Result<()> + Sync,
+        stage: &'static str,
+        total: u64,
+        f: &mut Report<'_>,
+    ) -> Result<()> {
+        let next = &AtomicUsize::new(0);
+        let work = &work;
+        let threads = (0..most.min(items.len())).map(|_| -> Work<'_> {
+            Box::new(move |shared| {
+                while let Some(item) = items.get(next.fetch_add(1, Relaxed)) {
+                    shared.go_on()?;
+                    work(shared, item)?;
+                }
+                Ok(())
+            })
+        });
+        self.run(threads, stage, total, f)
     }
 
     /// Does all of this at once, each part on a thread of its own.

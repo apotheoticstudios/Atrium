@@ -553,7 +553,8 @@ fn a_refused_or_cancelled_import_leaves_nothing_behind() {
         assert!(empty(&world), "stopped after {stops}");
         stops += 1;
     }
-    assert!(stops > 10);
+    // Each stage asks at its start and its end.
+    assert!(stops >= 8, "{stops}");
 
     world.pack("Forest.7z", "", &FILES[..5]);
     assert_eq!(

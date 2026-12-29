@@ -129,6 +129,7 @@ fn kind(start: &[u8]) -> Result<&'static str> {
     }
 }
 
+const CANCELLED: Failure = Failure::new("CANCELLED", "Cancelled. Nothing was changed.");
 pub(crate) type Report<'a> = dyn FnMut(Progress) -> bool + 'a;
 pub(crate) fn report(f: &mut Report<'_>, stage: &'static str, done: u64, total: u64) -> Result<()> {
     let progress = Progress {
@@ -140,7 +141,7 @@ pub(crate) fn report(f: &mut Report<'_>, stage: &'static str, done: u64, total: 
     if f(progress) {
         Ok(())
     } else {
-        Err(Failure::new("CANCELLED", "Cancelled. Nothing was changed."))
+        Err(CANCELLED)
     }
 }
 /// For a part that has to finish once it has begun.
