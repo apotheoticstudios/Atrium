@@ -261,6 +261,27 @@ pub fn rollback(
     })
 }
 
+/// Makes sure that backups hold these files, each given by its path and digest. Changes nothing else.
+pub fn preserve<'a>(
+    library: &Path,
+    root: &Path,
+    files: impl Iterator<Item = (&'a String, &'a String)>,
+) -> Result<()> {
+    let mut files = files.peekable();
+    if files.peek().is_none() {
+        return Ok(());
+    }
+    let area = Area::open(library, root, STAGE)?;
+    let mut verified = HashSet::new();
+    for (path, digest) in files {
+        let place = place(&area.root, path)?;
+        if !area.keep(&place.path, digest, &mut verified)? {
+            return Err(stale().about(path));
+        }
+    }
+    sync_folder(&area.backups).map_err(fault)
+}
+
 /// The files of mods that `rollback` may need from the library.
 pub fn needed(db: &Connection, id: &str) -> Result<Vec<String>> {
     let steps = Journal::load(db, id)?.map_or_else(Vec::new, |journal| journal.steps);
