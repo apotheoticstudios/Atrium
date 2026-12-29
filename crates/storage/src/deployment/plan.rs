@@ -103,7 +103,7 @@ impl Prepared {
                     // Files that no mod supplies any more were managed and never hold an original.
                     from_mod: next.is_none_or(|file| file.original != c.before),
                     link: c.operation != "restore"
-                        && !is_settings(&c.path)
+                        && !is_copied(&c.path)
                         && c.after
                             .as_ref()
                             .is_some_and(|new| self.repairable.contains(new) && linked.insert(new)),
@@ -203,12 +203,33 @@ fn repairable(db: &Connection, library: &Path) -> Result<HashSet<String>> {
     }
     Ok(found)
 }
-/// Skyrim, SKSE plugins and ENB write to their settings all the time, and copies of these are small.
-fn is_settings(path: &str) -> bool {
+/// Skyrim, SKSE plugins and ENB write to their settings and logs all the time, and copies of these
+/// are small.
+fn is_copied(path: &str) -> bool {
     let end = path.rsplit('.').next().unwrap_or_default();
     ["ini", "json", "toml", "txt", "xml", "yaml"]
         .iter()
         .any(|settings| end.eq_ignore_ascii_case(settings))
+        || is_log(path)
+}
+/// SKSE plugins write these anew whenever Skyrim runs, so a change is nobody's work to protect.
+fn is_log(path: &str) -> bool {
+    let path = path.to_ascii_lowercase();
+    let in_data = path.strip_prefix("data/").unwrap_or(&path);
+    in_data.starts_with("skse/plugins/") && in_data.ends_with(".log")
+}
+#[cfg(test)]
+#[test]
+fn only_logs_of_skse_plugins_may_change() {
+    assert!(is_log("Data/SKSE/Plugins/BugFixesSSE.log"));
+    assert!(is_log("skse/plugins/a/b.LOG"));
+    for path in [
+        "Data/SKSE/Plugins/a.ini",
+        "Data/a.log",
+        "SKSE/Plugins/a.log.dll",
+    ] {
+        assert!(!is_log(path), "{path}");
+    }
 }
 
 pub(super) fn prepare(
@@ -251,7 +272,15 @@ pub(super) fn prepare(
     let mut files = BTreeMap::new();
     let mut dirs = HashMap::new();
     let mut verified = HashMap::new();
-    let (mut repairable, mut suspects) = (HashSet::new(), Vec::new());
+    let mut repairable = HashSet::new();
+    // Older versions of Atrium linked logs, so Skyrim wrote into the library as well.
+    let logs = previous.values().filter(|old| is_log(&old.path));
+    let logs = logs.filter(|old| {
+        let blob = library.join("blobs").join(&old.digest);
+        preview::is_linked(&blob, &location.path.join(&old.path))
+            && preview::digest(&blob).as_ref() != Some(&old.digest)
+    });
+    let mut suspects: Vec<_> = logs.map(|old| old.digest.clone()).collect();
     if let Some(target) = target {
         location.check_drive(library)?;
         repairable = self::repairable(db, library)?;
@@ -268,7 +297,7 @@ pub(super) fn prepare(
             winners = winners.in_game();
         }
         let analysis = winners.compare(library, Some(&location.path), progress)?;
-        suspects = analysis.suspects();
+        suspects.extend(analysis.suspects());
         plan.blockers
             .extend(analysis.blockers.into_iter().map(Issue::from));
         let mut names = db.prepare("SELECT id,name,version FROM variants")?;
@@ -323,7 +352,7 @@ pub(super) fn prepare(
             }
             if file.before_digest.as_ref() != Some(&winner.digest) {
                 let there = fs::metadata(location.path.join(&path)).map_or(0, |meta| meta.len());
-                let linked = repairable.contains(&winner.digest) && !is_settings(&path);
+                let linked = repairable.contains(&winner.digest) && !is_copied(&path);
                 need.add(if linked { 0 } else { winner.bytes }, there, old.is_none());
             }
             let original = match old {
@@ -506,7 +535,7 @@ fn check_old(
     path: &str,
     actual: &Option<String>,
 ) {
-    if actual.as_ref() != Some(&old.digest) {
+    if actual.as_ref() != Some(&old.digest) && !is_log(path) {
         plan.blockers.push(Issue {
             code: "EXTERNAL_CHANGE".into(),
             path: path.to_owned(),

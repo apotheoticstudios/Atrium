@@ -383,6 +383,82 @@ fn settings_and_files_without_an_archive_are_copied() {
 }
 
 #[test]
+fn a_log_that_skyrim_writes_blocks_nothing_and_a_purge_takes_it_away() {
+    let mut f = Fixture::new();
+    let plugins = f.data.join("SKSE/Plugins");
+    fs::create_dir_all(&plugins).unwrap();
+    fs::write(plugins.join("Old.log"), "mine").unwrap();
+    let before = contents(&f.data);
+    let files = [
+        ("SKSE/Plugins/Fixes.LOG", "shipped"),
+        ("SKSE/Plugins/Old.log", "shipped too"),
+        ("SKSE/Plugins/Fixes.ini", "on=1"),
+        ("SKSE/Plugins/Fixes.json", "{}"),
+        ("SKSE/Plugins/Fixes.toml", "on=true"),
+        ("SKSE/Plugins/Fixes.dll", "code"),
+        ("Fixes.esp", "plugin"),
+        ("Fixes.log", "not from SKSE"),
+    ];
+    let fixes = archive(&mut f.store, f.data.parent().unwrap(), "Fixes", &files);
+    let rows = vec![fixes];
+    let target = profile(&f.a);
+    let policy = None;
+    let save = Action::Save {
+        target,
+        rows,
+        policy,
+    };
+    f.store.execute(save).unwrap();
+    let target = || Target {
+        id: "default".into(),
+        revision: 3,
+    };
+    let blocked = |f: &mut Fixture, target| {
+        let plan = f.store.preview_deployment(target, |_| true).unwrap();
+        let blockers = plan.blockers.into_iter().map(|b| (b.code, b.path));
+        (plan.id, blockers.collect::<Vec<_>>())
+    };
+    let apply = |f: &mut Fixture, target| {
+        let (id, blockers) = blocked(f, target);
+        assert_eq!(blockers, []);
+        f.store.apply_deployment(&id, |_| true).unwrap();
+    };
+    apply(&mut f, Some(target()));
+
+    // Older versions linked the log, so the library has what Skyrim wrote.
+    let log = plugins.join("Fixes.LOG");
+    let digest = Sha256::digest("shipped");
+    let digest: String = digest.iter().map(|byte| format!("{byte:02x}")).collect();
+    let blob = f.db.with_extension("library").join("blobs").join(digest);
+    assert_eq!(fs::read(&blob).unwrap(), b"shipped");
+    fs::remove_file(&log).unwrap();
+    fs::hard_link(&blob, &log).unwrap();
+    for text in ["first session", "second session"] {
+        fs::write(&log, text).unwrap();
+        fs::write(plugins.join("Old.log"), text).unwrap();
+        apply(&mut f, Some(target()));
+        assert_eq!(fs::read(&log).unwrap(), b"shipped");
+        assert!(blobs(&f).values().all(|good| *good));
+    }
+    // Skyrim deletes one, and the player anything.
+    fs::remove_file(plugins.join("Old.log")).unwrap();
+    apply(&mut f, Some(target()));
+
+    // Everything else may be the player's own work.
+    for (path, text) in &files[2..] {
+        fs::write(f.data.join(path), "edited").unwrap();
+        let changed = [("EXTERNAL_CHANGE".to_owned(), (*path).to_owned())];
+        assert_eq!(blocked(&mut f, Some(target())).1, changed);
+        assert_eq!(blocked(&mut f, None).1, changed);
+        fs::write(f.data.join(path), text).unwrap();
+    }
+    fs::write(&log, "third session").unwrap();
+    fs::write(plugins.join("Old.log"), "third session").unwrap();
+    apply(&mut f, None);
+    assert_eq!(contents(&f.data), before);
+}
+
+#[test]
 fn external_change_must_be_fresh_and_explicitly_kept_then_reclaimed() {
     let mut f = Fixture::new();
     f.deploy_a();
