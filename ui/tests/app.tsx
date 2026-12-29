@@ -54,6 +54,7 @@ export const library: LibraryApi = {
     return () => {}
   },
   progress: async () => () => {},
+  prepare: async () => {},
   importZip: async (fixture, details, _, nexus) => bridge({ fixture, details, nexus }),
   installer: async () => null,
   pages: async () => Promise.reject(Error('no installer')),

@@ -18,7 +18,7 @@ import { History } from './features/HistoryPage'
 import { useRuns } from './features/runs'
 import { SearchPanel, useSearches } from './features/FindMod'
 import type { Search } from './history'
-import { ImportDialog } from './features/ImportDialog'
+import { ImportQueue } from './features/ImportDialog'
 import { EditMods } from './features/ModEdit'
 import { Library, type Shelf } from './features/Library'
 import { Logs } from './features/Logs'
@@ -762,7 +762,7 @@ export function App(props: AppProps) {
   }
   const undoable = past.length > 0
   const pressDeploy = () => (deploy.stopped ? setNote(deploy.stopped) : void deploy.start('deploy'))
-  const offered = queue.offers[queue.at]
+  const offered = queue.offers.length > 0
   const mods = {
     data,
     profile,
@@ -1013,10 +1013,8 @@ export function App(props: AppProps) {
       )}
       {note && <Notice note={note} close={() => setNote(null)} />}
       {library && offered && (
-        <ImportDialog
-          key={offered.token}
-          offer={offered}
-          part={queue.offers.length > 1 ? `${queue.at + 1} of ${queue.offers.length}` : ''}
+        <ImportQueue
+          {...queue}
           api={library}
           nexus={nexus.api}
           data={data}

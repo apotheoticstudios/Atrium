@@ -109,6 +109,8 @@ export type LibraryApi = {
   choose: () => Promise<Offer[]>
   drop: (cb: (payload: DropResult) => void) => Promise<() => void>
   progress: (cb: (update: { token: number; progress: Progress }) => void) => Promise<() => void>
+  /** Unpacks an archive before its import. Several can do this at once. */
+  prepare: (token: number) => Promise<void>
   importZip: (
     token: number,
     details: Metadata,
