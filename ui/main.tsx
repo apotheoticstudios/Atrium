@@ -144,7 +144,7 @@ const nexus: NexusApi | undefined = desktop
       work: (cb) =>
         desktop.event.listen<Parameters<typeof cb>[0]>('nexus-work', (e) => cb(e.payload)),
       speed: () => desktop.core.invoke('nexus_speed'),
-      collected: (cb) => desktop.event.listen('collected', cb),
+      collected: (cb) => desktop.event.listen<string>('collected', (e) => cb(e.payload)),
     }
   : undefined
 const ask = <T,>(request: Record<string, unknown>) =>
@@ -154,9 +154,7 @@ const alone = new Set<keyof Answers>([
   'report',
   'moveLibrary',
   'restoreProfile',
-  'installCollected',
   'setCollected',
-  'useCollection',
   'removeCollection',
   'capture',
   'captureOutput',
@@ -195,6 +193,15 @@ const desk: Desk | undefined = desktop
   : undefined
 const collections: CollectionsApi | undefined = desktop
   ? {
+      search: (search) => desktop.core.invoke('nexus_sets', { search }),
+      facets: (adult) => desktop.core.invoke('nexus_set_facets', { adult }),
+      details: (slug, revision) => desktop.core.invoke('nexus_set', { slug, revision }),
+      open: (page) => desktop.core.invoke('open_collection_page', { page }),
+      // An installation must stop at once, whatever the library does.
+      run: (action) => ahead(() => desktop.core.invoke('collection_run', { action })),
+      runs: (cb) =>
+        desktop.event.listen<Parameters<typeof cb>[0]>('collection-runs', (e) => cb(e.payload)),
+      finish: (id) => invoke('finish_collection', { id }),
       add: (token) => invoke('add_collection', { token }),
       install: (id, position, token) => invoke('install_collected', { id, position, token }),
       // It starts while the library is free, but the library does not wait for the dialog.

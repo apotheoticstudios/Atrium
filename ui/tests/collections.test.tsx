@@ -1,7 +1,14 @@
 import { act } from 'react'
 import { expect, test, vi } from 'vitest'
-import type { CollectionsApi } from '../collections'
-import type { NexusAction } from '../nexus'
+import type {
+  CollectionsApi,
+  NexusSet,
+  RunAction,
+  RunState,
+  SetDetails,
+  SetQuery,
+} from '../collections'
+import type { Load, Loads } from '../nexus'
 import {
   add,
   app,
@@ -11,6 +18,8 @@ import {
   dispatch,
   field,
   key,
+  labelled,
+  link,
   load as workspace,
   mount,
   offerOf,
@@ -26,14 +35,17 @@ import {
 } from './app'
 import { load, nexus } from './site'
 
-const mod = (name: string, more: object = {}) => ({
+type Json = Record<string, unknown> & { name: string }
+const mod = (name: string, more: object = {}): Json => ({
   ...{ name, version: '1.0', author: 'Bo', domainName: 'skyrimspecialedition' },
   // The bridge puts the files of these into the collection.
   source: { type: 'bundle', fileExpression: name },
   ...more,
 })
-const NEXUS = { source: { type: 'nexus', modId: 5, fileId: 7, fileSize: 100 } }
-const collection = (name: string, mods: object[]) => ({
+/** A mod that has to be downloaded. The bridge installs it from the ZIP with the number of its file. */
+const online = (name: string, file: number, more: object = {}) =>
+  mod(name, { source: { type: 'nexus', modId: file, fileId: file }, ...more })
+const collection = (name: string, mods: Json[]) => ({
   info: {
     ...{ name, author: 'Halden', description: 'Dark nights.' },
     domainName: 'skyrimspecialedition',
@@ -42,289 +54,617 @@ const collection = (name: string, mods: object[]) => ({
 })
 const put = (own: object, page: [string, number] | null = null): Promise<{ id: string }> =>
   bridge({ collection: own, page })
-/** What the desktop does for collections, on the library of the bridge. */
-const api = (more: Partial<CollectionsApi> = {}): CollectionsApi => ({
-  add: async () => ({ ...(await put(collection('Nights', [mod('Oak')]))), notes: [] }),
-  install: (collected, position, fixture) => bridge({ collected, position, fixture }),
-  save: async () => [],
+
+const set = (slug: string, more: Partial<NexusSet> = {}): NexusSet => ({
+  ...{ slug, name: 'Nights', summary: 'Dark.', author: 'Halden', category: 'Themed' },
+  ...{ downloads: 61_000, endorsements: 5, rating: 75, ratings: 9 },
+  ...{ updatedAt: '2026-12-02T10:00:00Z', createdAt: '2026-12-01T10:00:00Z' },
+  ...{ thumbnail: 'https://media.nexusmods.com/a.webp', picture: null, adult: false },
+  ...{ revision: 1, mods: 3, bytes: 3_000_000_000, versions: ['1.6.1170.0'] },
   ...more,
 })
-async function open(more: Partial<Parameters<typeof mount>[0]> = {}) {
-  await mount({ collections: api(), ...more })
-  await visit('collections')
-  await wait()
-}
-const cards = () => [...document.querySelectorAll('.card')].map((el) => el.textContent)
-const inside = () =>
-  [...document.querySelectorAll('.at-libinfo section')].map((el) => [
-    el.querySelector('h3 > span')!.textContent,
-    ...[...el.querySelectorAll('.p')].map((row) =>
-      [...row.children].map((part) => part.textContent).join(' '),
-    ),
-  ])
-const row = (name: string) =>
-  [...document.querySelectorAll('.at-libinfo .m')].find((el) => el.textContent!.startsWith(name))!
+const idOf = ({ modId, fileId, slug, revision }: Record<string, unknown>) =>
+  slug ? `collection-${slug}-${revision}` : `${modId}-${fileId}`
 
-test('A collection is installed, used in a new profile, and can be put right again', async () => {
-  await put(
-    collection('Nights', [
-      mod('Oak'),
-      mod('Snow', { phase: 1 }),
-      mod('Moss', NEXUS),
-      mod('Fern', { source: { type: 'browse', url: 'https://example.com' }, instructions: 'Ask.' }),
-      mod('Pine', { optional: true }),
-    ]),
-    ['nights', 12],
-  )
-  await open()
-  expect(cards()).toEqual(['NightsHalden0 of 5 mods'])
-  expect(text('.at-libinfo .muted')).toBe('Halden, revision 12')
-  // Without a connection to Nexus Mods, its files can still be chosen.
-  expect(inside()).toEqual([
-    ['Missing 2', 'Moss 1.0 Choose', 'Fern 1.0 Choose'],
-    ['Not installed 2', 'Oak 1.0 Install', 'Snow 1.0 Install'],
-    ['Optional 1', 'Pine 1.0 Install'],
-  ])
-  expect(row('Fern').textContent).toContain('Ask.')
-  await press('Install all')
-  await wait(200)
-  expect(inside().slice(1)).toEqual([
-    ['Optional 1', 'Pine 1.0 Install'],
-    ['Mods 2', 'Oak 1.0', 'Snow 1.0'],
-  ])
-
-  await press('Use in a profile')
-  expect(text('.at-form > span:last-of-type')).toBe('2 mods, 2 not installed')
-  await press('New profile')
-  expect(field('Profile').value).toBe('Nights')
-  await type(field('Profile'), 'default')
-  expect(text('dialog [role=alert]')).toBe('Another profile has this name.')
-  await type(field('Profile'), 'Winter')
-  await press('Use')
-  await wait(100)
-  // The backend says what is not there yet.
-  expect(text('.at-says')).toMatch(/Moss.*Fern/)
-  await press('Done')
-  expect(text('.at-shelf h2')).toBe('Winter')
-  expect(cards()).toEqual(['NightsHalden2 mods'])
-  expect(text('.at-libinfo .muted')).toBe('Halden, revision 12, on Winter')
-  const winter = await profile('Winter')
-  expect(winter.rows.map((row) => row.enabled)).toEqual([true, true])
-
-  // What the person changes makes it their own. One press brings it back.
-  const [oak, snow] = winter.rows
-  await dispatch({
-    type: 'save',
-    target: { id: winter.id, revision: winter.revision },
-    rows: [{ ...oak, enabled: false }],
-  })
-  await open()
-  expect(cards()).toEqual(['NightsCustomHalden1 mod'])
-  expect(query('.tag').dataset.hint).toBe('1 not in the profile and 1 disabled')
-  expect(inside()[1]).toEqual(['Changed 2', 'Oak Disabled Enable', 'Snow Not in the profile Add'])
-  await press('Undo all')
-  await saved()
-  expect((await profile('Winter')).rows).toEqual([oak, snow])
-  expect(cards()).toEqual(['NightsHalden2 mods'])
-})
-
-test('A failure stays at its mod, the others go on, and installing can be stopped', async () => {
-  const names = ['Oak', 'Snow', 'Moss', 'Fern']
-  const { id } = await put(
-    collection(
-      'Nights',
-      names.map((name) => mod(name)),
-    ),
-  )
-  let go = () => {}
-  let hold = false
-  const asked: number[] = []
-  const own = {
-    ...desk,
-    ask: (async (type: string, more: { position: number }) => {
-      if (type !== 'installCollected') return bridge({ request: { type, ...more } })
-      asked.push(more.position)
-      if (more.position === 0) throw { code: 'INSTALLER', message: 'Choose something first.' }
-      if (hold)
-        await new Promise<void>((_, reject) => {
-          go = () => reject({ code: 'CANCELLED', message: 'Stopped.' })
-        })
-      return bridge({ request: { type, ...more } })
-    }) as typeof desk.ask,
-    cancel: async () => go(),
+/**
+ * The desktop with Nexus Mods. The bridge decides what an installation does next, and keeps what
+ * the library knows of it. A new one of these is a restart.
+ */
+function desktop(more: Parameters<typeof nexus>[0] = {}, premium: boolean | null = true) {
+  const account = async () => (premium === null ? null : { name: 'Sam', premium })
+  const own = nexus({ account, ...more })
+  const { all } = own
+  let runs: unknown = []
+  const loads = new Set<(loads: Loads) => void>()
+  const hears = new Set<(runs: RunState[]) => void>()
+  const arrives = new Set<(id: string) => void>()
+  /** What Nexus Mods has, by slug and revision. */
+  const site = new Map<string, { own: ReturnType<typeof collection>; details: SetDetails }>()
+  const asked: SetQuery[] = []
+  const opened: unknown[] = []
+  const tell = () => loads.forEach((cb) => cb({ ...all, downloads: [...all.downloads] }))
+  const change = (id: string, next: Partial<Load>) => {
+    all.downloads = all.downloads.map((l) => (l.id === id ? { ...l, ...next } : l))
+    tell()
   }
-  await open({ desk: own })
-  await press('Install all')
-  await wait(300)
-  expect(asked).toEqual([0, 1, 2, 3])
-  expect(row('Oak').querySelector('[role=alert]')!.textContent).toBe('Choose something first.')
-  expect(document.body.textContent).toContain('Can’t install Oak')
-  expect(inside().map(([title]) => title)).toEqual(['Not installed 1', 'Mods 3'])
-  expect(id).toBeTruthy()
+  async function go(action: RunAction | null = null, finish: number | null = null) {
+    const now = all.downloads.flatMap(({ state, error, modId, fileId, collection }) => {
+      const type = { waiting: 'going', running: 'going', finished: 'here', imported: '' }[
+        state as string
+      ]
+      if (type === '') return []
+      const wanted = collection
+        ? { type: 'collection', ...collection }
+        : { type: 'file', modId, fileId }
+      return { wanted, state: { type: type ?? state, ...error } }
+    })
+    const drive = { runs, action, finish, loads: now, premium }
+    const out = await bridge({ drive })
+    runs = out.runs
+    const state: RunState[] = out.state
+    for (const job of out.jobs) {
+      const id = idOf(job.file)
+      if (job.type === 'hold') change(id, { state: 'paused' })
+      else if (job.type === 'drop') all.downloads = all.downloads.filter((l) => l.id !== id)
+      else {
+        own.done.push('fetch ' + id)
+        const { slug, revision, modId = 0, fileId = 0 } = job.file
+        const fresh = load(fileId, { id, modId, name: '', filename: '' })
+        if (slug) fresh.collection = { slug, revision }
+        all.downloads = [...all.downloads.filter((l) => l.id !== id), fresh]
+      }
+    }
+    if (state.some(({ mode }) => mode !== 'paused'))
+      all.downloads = all.downloads.map((l) =>
+        l.state === 'finished' ? { ...l, state: 'imported' } : l,
+      )
+    tell()
+    hears.forEach((cb) => cb(state))
+    return out
+  }
+  const run = async (task: () => unknown) => {
+    await act(async () => void (await task()))
+    await wait(60)
+  }
+  const page = (slug: string, revision: number | null) => {
+    const revisions = [...site.keys()].filter((key) => key.startsWith(slug + ' '))
+    return site.get(revision ? `${slug} ${revision}` : revisions.at(-1)!)
+  }
+  const api: CollectionsApi = {
+    search: async (query) => {
+      asked.push(query)
+      return { total: 1, sets: [set('nights')] }
+    },
+    facets: async () => ({
+      categories: { Themed: 3, Essentials: 1 },
+      versions: { '1.6.1170.0': 2, x: 1 },
+    }),
+    details: async (slug, revision) => {
+      const found = page(slug, revision)
+      if (!found) throw { code: 'NEXUS_GONE', message: 'It is gone.' }
+      return found.details
+    },
+    open: async (page) => void opened.push(page),
+    run: async (action) => (await go(action)).state,
+    runs: async (cb) => {
+      hears.add(cb)
+      return () => void hears.delete(cb)
+    },
+    finish: async (id) => (await go(null, id)).workspace,
+    add: async () => ({ ...(await put(collection('Nights', [mod('Oak')]))), notes: [] }),
+    install: (collected, position, fixture) => bridge({ collected, position, fixture }),
+    save: async () => [],
+  }
+  return {
+    ...{ api, asked, opened, own },
+    nexus: {
+      ...own.api,
+      loads: async (cb: (loads: Loads) => void) => {
+        loads.add(cb)
+        return () => void loads.delete(cb)
+      },
+      collected: async (cb: (id: string) => void) => {
+        arrives.add(cb)
+        return () => void arrives.delete(cb)
+      },
+    },
+    /** Puts a revision on Nexus Mods. */
+    publish(slug: string, revision: number, own: ReturnType<typeof collection>) {
+      const mods = own.mods.map(({ name, version, optional, source }) => {
+        const { modId = null, fileId = null } = source as { modId?: number; fileId?: number }
+        return { name, version: version as string, optional: !!optional, modId, fileId }
+      })
+      const details = {
+        set: set(slug, { name: own.info.name, revision, mods: mods.length }),
+        ...{ description: '## About\n\n**Dark** nights.\\\n*Long* * .*', instructions: '', mods },
+      }
+      site.set(`${slug} ${revision}`, { own, details })
+    },
+    /** The file of a collection arrived. */
+    arrive: (slug: string, revision: number) =>
+      run(async () => {
+        const { id } = await put(page(slug, revision)!.own, [slug, revision])
+        change(idOf({ slug, revision }), { state: 'imported' })
+        arrives.forEach((cb) => cb(id))
+        await go()
+      }),
+    /** Something happened to a download. The browser begins it if there is none. */
+    change: (file: number, next: Partial<Load>) =>
+      run(async () => {
+        const id = `${file}-${file}`
+        if (!all.downloads.some((l) => l.id === id))
+          all.downloads.push(load(file, { id, modId: file }))
+        change(id, next)
+        await go()
+      }),
+  }
+}
+type Desktop = ReturnType<typeof desktop>
+async function open(own: Desktop, more: Partial<Parameters<typeof mount>[0]> = {}) {
+  await mount({ collections: own.api, nexus: own.nexus, ...more })
+  await visit('collections')
+  await wait(60)
+}
+async function browse(own: Desktop) {
+  await mount({ collections: own.api, nexus: own.nexus })
+  await visit('browse')
+  await press('Collections')
+  await wait(200)
+}
+const fetched = ({ own }: Desktop) =>
+  own.done.filter((what) => what.startsWith('fetch')).map((what) => what.slice(6))
+/** Every card: its name, state and button. */
+const cards = () =>
+  [...document.querySelectorAll('.card')].map((el) =>
+    ['.name', '.st', '.at-use'].map((css) => el.querySelector(css)!.textContent).join(' | '),
+  )
+const lines = (css: string) =>
+  [...document.querySelectorAll(css)].map((el) =>
+    [...el.children]
+      .map((part) => part.textContent)
+      .join(' ')
+      .trim(),
+  )
+const mods = () => lines('[aria-label=Mods] .p')
+const needs = () =>
+  [...document.querySelectorAll('[aria-label="Needs you"] .m')].map((el) => el.textContent)
+const row = (name: string) =>
+  [...document.querySelectorAll('[aria-label=Mods] .p')].find((el) =>
+    el.textContent!.startsWith(name),
+  )!
+const inProfile = async (name: string) => {
+  const { variants } = await workspace()
+  return (await profile(name)).rows.map(
+    ({ variantId }) => variants.find((v) => v.id === variantId)!.name,
+  )
+}
 
-  // Closing Atrium and other installs have to wait while one is running.
-  await put(collection('Days', [mod('Birch'), mod('Elm')]))
-  hold = true
-  await open({ desk: own })
-  await act(async () => query('.card').click())
-  await wait()
-  asked.length = 0
-  await press('Install Elm')
-  await wait(50)
-  expect(text('.at-libinfo .now')).toContain('Elm')
-  expect(button('Add collection')!.disabled).toBe(true)
-  await act(async () => void app.guard!(() => {}))
-  expect(document.body.textContent).toContain('Wait until it is done, or cancel it.')
-  await act(async () => app.drop({ Ok: [offerOf(3)] }))
-  expect(document.body.textContent).toContain('Wait until the collection is installed.')
-  expect(text('.at-libinfo .now')).toContain('Elm')
-  await press('Cancel')
-  await wait(100)
-  expect(asked).toEqual([1])
-  expect(document.querySelector('.now')).toBeNull()
-  expect(inside()[0]).toEqual(['Not installed 2', 'Birch 1.0 Install', 'Elm 1.0 Install'])
+test('Collections are browsed with filters, and say what is in them', async () => {
+  const own = desktop()
+  own.publish(
+    'nights',
+    1,
+    collection('Nights', [online('Oak', 1), online('Moss', 2, { optional: true })]),
+  )
+  await browse(own)
+  expect(own.asked[0]).toEqual({
+    ...{ text: '', sort: 'endorsements', up: false, offset: 0 },
+    ...{ categories: [], version: '', adult: null },
+  })
+  expect(text('.at-hits .hit')).toContain('NightsDark.Halden, 3 mods, 2.8 GB61k575%')
+  expect(text('.at-page h2')).toBe('Nights')
+  // Markdown is only words here.
+  expect(text('.at-page .body')).toContain('About')
+  expect(text('.at-page .body')).toContain('Dark nights.')
+  expect(text('.at-page .body')).not.toMatch(/[*\\]/)
+  expect(text('.at-page .stats')).toContain('1.6.1170')
+  await act(async () => query('.at-page [role=tab]:last-child').click())
+  expect(text('[aria-label="Required mods"]')).toBe('Required 1Oak1.0')
+  expect(text('[aria-label="Optional mods"]')).toBe('Optional 1Moss1.0')
+
+  await press('Filters')
+  await act(async () => query('.at-filters input').click())
+  const [version, adult] = [...document.querySelectorAll<HTMLElement>('.at-filters select')]
+  expect(version.textContent).toBe('All versions1.6.1170')
+  await type(version, '1.6.1170.0')
+  await type(adult, 'hide')
+  await type(labelled('Search collections, or paste a link to one'), 'night')
+  await wait(400)
+  expect(own.asked.at(-1)).toMatchObject({
+    ...{ text: 'night', categories: ['Essentials'], version: '1.6.1170.0', adult: false },
+  })
+  await press('Remove Essentials')
+  await wait(400)
+  expect(own.asked.at(-1)!.categories).toEqual([])
+
+  // A link opens the very revision that it names.
+  own.publish('days', 2, collection('Days', [online('Oak', 1)]))
+  own.publish('days', 3, collection('Days', [online('Oak', 1)]))
+  const link = 'https://www.nexusmods.com/games/skyrimspecialedition/collections/days/revisions/2'
+  await type(labelled('Search collections, or paste a link to one'), link)
+  await wait(200)
+  expect(text('.at-page h2')).toBe('Days')
+  expect(text('.at-page .stats')).toContain('Revision2')
+  await act(async () => query('.at-nxbar button').click())
+  expect(
+    document.querySelector('[aria-label="Search Nexus Mods, or paste a link to a mod"]'),
+  ).toBeTruthy()
 })
 
-test('A file or a mod of the library can stand for a mod of a collection', async () => {
-  const other = { source: { type: 'manual' } }
-  await put(collection('Nights', [mod('Oak', other), mod('Snow', other)]))
-  const { variantId } = await add('White Snow', 2)
-  await open()
-  await press('Choose Oak')
+test('Browsing says what went wrong, and hides adult content if the person does', async () => {
+  const own = desktop()
+  let code = 'OFFLINE'
+  own.api.search = async (query) => {
+    own.asked.push(query)
+    if (code) throw { code, message: 'Can’t reach Nexus Mods.' }
+    return { total: 0, sets: [] }
+  }
+  localStorage.setItem('atrium.adult', 'false')
+  await browse(own)
+  expect(text('main')).toContain('Can’t reach Nexus Mods.')
+  code = 'NEXUS'
+  await press('Try again')
+  await wait(400)
+  expect(text('.at-hits [role=alert]')).toContain('Can’t reach Nexus Mods.')
+  code = ''
+  await press('Try again')
+  await wait(400)
+  expect(text('.at-hits')).toBe('No collections match these filters.')
+  expect(own.asked.every(({ adult }) => adult === false)).toBe(true)
+})
+
+test('A collection from Browse installs itself into a new profile', async () => {
+  const own = desktop()
+  own.publish(
+    'nights',
+    1,
+    collection('Nights', [
+      online('Oak', 1),
+      online('Moss', 2, { optional: true }),
+      online('Fern', 3, { optional: true }),
+      mod('Snow', { phase: 1 }),
+    ]),
+  )
+  await browse(own)
+  await press('Install')
+  await wait(60)
+  expect(text('dialog h2')).toBe('Install Nights')
+  expect(field('Name').value).toBe('Nights')
+  await type(field('Name'), 'default')
+  expect(text('dialog [role=alert]')).toBe('Another profile has this name.')
+  await type(field('Name'), 'Winter')
+  // Optional mods are there for those who want them.
+  expect(text('dialog [aria-label="Required mods"]')).toBe('Required 2Oak1.0Snow1.0')
+  await act(async () => query('dialog [role=checkbox]').click())
+  await press('Install')
+  await wait(60)
+  expect(document.querySelector('dialog')).toBeNull()
+  expect(text('.at-note')).toContain('Installing Nights')
+  expect(button('Show progress')).toBeTruthy()
+  expect(fetched(own)).toEqual(['collection-nights-1'])
+
+  // It goes on while another page is open.
+  await visit('mods')
+  await own.arrive('nights', 1)
+  expect(fetched(own).slice(1)).toEqual(['1-1', '2-2'])
+  await own.change(1, { state: 'finished' })
+  await visit('collections')
+  await wait(60)
+  // Snow comes in a later phase, so it waits for Moss.
+  expect(cards()).toEqual(['Nights | Installing, 1 of 3 | Pause'])
+  expect(mods()).toEqual(['Oak 1.0', 'Moss Downloading', 'Snow Waiting', 'Fern Left out'])
+  await own.change(2, { state: 'finished' })
   await wait(100)
-  expect(inside()).toEqual([
-    ['Missing 1', 'Snow 1.0 Choose'],
-    ['Mods 1', 'Oak 1.0'],
+  expect(cards()).toEqual(['Nights | Ready | Open profile'])
+  expect(text('.at-note')).toContain('Nights is ready')
+  expect(await inProfile('Winter')).toEqual(['Oak', 'Moss', 'Snow'])
+  expect((await profile()).rows).toEqual([])
+
+  // One that was left out is one press away.
+  await act(async () => (row('Fern') as HTMLElement).click())
+  await press('Install')
+  await own.change(3, { state: 'finished' })
+  await wait(100)
+  expect(await inProfile('Winter')).toHaveLength(4)
+  await press('Open profile')
+  await wait(100)
+  expect((await workspace()).selectedId).toBe((await profile('Winter')).id)
+})
+
+test('An installation stops at any moment, and goes on after a restart', async () => {
+  const nights = collection('Nights', [online('Oak', 1), online('Moss', 2), online('Fern', 3)])
+  let own = desktop()
+  own.publish('nights', 1, nights)
+  await browse(own)
+  await press('Install')
+  await wait(60)
+  await press('Install')
+  await visit('collections')
+  await press('Pause')
+  expect(own.own.all.downloads.map(({ state }) => state)).toEqual(['paused'])
+  expect(cards()).toEqual(['Nights | Paused | Continue'])
+  await press('Continue')
+  await own.arrive('nights', 1)
+  await own.change(1, { state: 'finished' })
+  expect(cards()).toEqual(['Nights | Installing, 1 of 3 | Pause'])
+
+  // Nothing but the library and the files are left after a restart.
+  own = desktop()
+  own.publish('nights', 1, nights)
+  await open(own)
+  expect(cards()).toEqual(['Nights | Paused, 1 of 3 | Continue'])
+  expect(fetched(own)).toEqual([])
+  await press('Continue')
+  expect(fetched(own)).toEqual(['2-2', '3-3'])
+  await own.change(2, { state: 'finished' })
+  await own.change(3, { state: 'finished' })
+  await wait(100)
+  expect(cards()).toEqual(['Nights | Ready | Open profile'])
+  expect(await inProfile('Nights')).toEqual(['Oak', 'Moss', 'Fern'])
+
+  // The mods stay when the collection goes.
+  await press('More')
+  await press('Remove')
+  expect(text('dialog')).toContain('Its mods stay in the library and in your profiles.')
+  await press('Remove')
+  await wait(60)
+  expect(text('main')).toContain('No collections yet.')
+  expect(await inProfile('Nights')).toHaveLength(3)
+})
+
+test('A mod that fails says why, and one press tries it again', async () => {
+  const own = desktop()
+  own.publish('nights', 1, collection('Nights', [online('Oak', 1), online('Moss', 2)]))
+  await browse(own)
+  await press('Install')
+  await wait(60)
+  await press('Install')
+  await visit('collections')
+  await own.arrive('nights', 1)
+  const error = { code: 'DAMAGED', message: 'The file is damaged.' }
+  await own.change(2, { state: 'failed', error })
+  expect(needs()).toEqual(['MossTry againThe file is damaged.'])
+  // The others go on, and are in the profile already.
+  await own.change(1, { state: 'finished' })
+  await wait(100)
+  expect(cards()).toEqual(['Nights | 1 mod needs you | Try again'])
+  expect(text('.at-note')).toContain('Nights: 1 mod needs you')
+  expect(await inProfile('Nights')).toEqual(['Oak'])
+  await press('Try again Moss')
+  expect(own.own.all.downloads.find(({ fileId }) => fileId === 2)!.state).toBe('waiting')
+  await own.change(2, { state: 'finished', error: null })
+  await wait(100)
+  expect(cards()).toEqual(['Nights | Ready | Open profile'])
+  expect(await inProfile('Nights')).toEqual(['Oak', 'Moss'])
+})
+
+test('What stops everything is said once, with the way on', async () => {
+  const own = desktop()
+  own.publish('nights', 1, collection('Nights', [online('Oak', 1), online('Moss', 2)]))
+  await browse(own)
+  await press('Install')
+  await wait(60)
+  await press('Install')
+  await visit('mods')
+  await own.arrive('nights', 1)
+  await own.change(1, { state: 'failed', error: { code: 'OFFLINE', message: 'No connection.' } })
+  expect(text('.at-note')).toContain('Can’t go on with NightsNo connection.')
+  await press('Show')
+  expect(cards()).toEqual(['Nights | Stopped, 0 of 2 | Continue'])
+  expect(text('.far [role=alert]')).toBe('No connection.')
+
+  // Cancel leaves nothing behind but the mods that are installed.
+  await press('Cancel')
+  expect(text('dialog h2')).toBe('Stop installing Nights?')
+  await press('Stop installing')
+  await wait(60)
+  expect(text('main')).toContain('No collections yet.')
+  expect(own.own.all.downloads.filter(({ state }) => state !== 'imported')).toEqual([])
+})
+
+test('A free account opens one page after the other', async () => {
+  const own = desktop({}, false)
+  own.publish(
+    'nights',
+    1,
+    collection('Nights', [online('Oak', 1), online('Moss', 2), online('Fern', 3)]),
+  )
+  // Without links from the website, nothing would arrive.
+  own.own.known.links = false
+  await browse(own)
+  await press('Install')
+  await wait(60)
+  expect(text('dialog')).toContain('The website cannot send files to Atrium yet.')
+  await press('Turn on')
+  expect(own.own.known.links).toBe(true)
+  expect(text('dialog')).toContain('Your account is free')
+  await press('Install')
+  await wait(60)
+  // Its first step is on this page.
+  expect(cards()).toEqual(['Nights | Installing | Pause'])
+  const pages = () => own.own.done.filter((what) => what.startsWith('openPage'))
+  await own.arrive('nights', 1)
+  expect(pages()).toEqual(['openPage 1 1'])
+  expect(text('.far [role=status]:not(.at-work)')).toBe(
+    '3 pages left. Press the download button on each one.',
+  )
+  await own.change(1, { state: 'running' })
+  expect(pages()).toEqual(['openPage 1 1', 'openPage 2 2'])
+  expect(text('.far')).toContain('2 pages left.')
+  expect(fetched(own)).toEqual(['collection-nights-1'])
+  // It can come back, and pausing stops the walk.
+  await press('Open again')
+  expect(pages().at(-1)).toBe('openPage 2 2')
+  await press('Pause')
+  await own.change(2, { state: 'finished' })
+  expect(pages()).toHaveLength(3)
+  await press('Continue')
+  expect(pages().at(-1)).toBe('openPage 3 3')
+  await own.change(1, { state: 'finished' })
+  await own.change(3, { state: 'finished' })
+  await wait(100)
+  expect(cards()).toEqual(['Nights | Ready | Open profile'])
+})
+
+test('Without an account, the way to sign in is right there', async () => {
+  const own = desktop({}, null)
+  own.publish('nights', 1, collection('Nights', [online('Oak', 1)]))
+  await browse(own)
+  await press('Install')
+  await wait(60)
+  expect(button('Install')!.disabled).toBe(true)
+  await press('Open Settings')
+  expect(document.querySelector('dialog')).toBeNull()
+  expect(link('settings').getAttribute('aria-current')).toBe('page')
+})
+
+test('An update shows what changes, and goes into the profiles that have it', async () => {
+  const own = desktop()
+  own.publish(
+    'nights',
+    1,
+    collection('Nights', [
+      online('Oak', 1),
+      online('Snow', 2),
+      online('Moss', 4, { optional: true }),
+      online('Ivy', 6, { optional: true }),
+    ]),
+  )
+  await browse(own)
+  await press('Install')
+  await wait(60)
+  await act(async () => query('dialog [role=checkbox]').click())
+  await press('Install')
+  await own.arrive('nights', 1)
+  for (const file of [1, 2, 4]) await own.change(file, { state: 'finished' })
+  await wait(100)
+  expect(await inProfile('Nights')).toEqual(['Oak', 'Snow', 'Moss'])
+
+  const later = desktop()
+  later.publish(
+    'nights',
+    3,
+    collection('Nights', [
+      online('Oak', 1),
+      online('Fern', 5),
+      online('Moss', 4, { optional: true }),
+      online('Ivy', 6, { optional: true }),
+    ]),
+  )
+  await open(later)
+  expect(cards()).toEqual(['Nights | Update available | Update'])
+  await press('Update')
+  await wait(60)
+  expect(text('dialog h2')).toBe('Update Nights')
+  expect(lines('.at-differ li')).toEqual(['Added 1 Fern', 'Removed 1 Snow'])
+  // It remembers which optional mods the person wants.
+  const ticks = [...document.querySelectorAll('dialog [role=checkbox]')]
+  expect(ticks.map((el) => el.ariaChecked ?? el.getAttribute('aria-checked'))).toEqual([
+    'true',
+    'false',
   ])
-  await rightClick(row('Snow'))
+  await press('Update')
+  await later.arrive('nights', 3)
+  expect(cards()).toEqual(['Nights | Updating, 2 of 3 | Pause'])
+  await later.change(5, { state: 'finished' })
+  await wait(100)
+  expect(cards()).toEqual(['Nights | Ready | Open profile'])
+  expect((await inProfile('Nights')).sort()).toEqual(['Fern', 'Moss', 'Oak'])
+  expect(await desk.ask('collections')).toHaveLength(1)
+  await press('1 note')
+  expect(text('.at-says')).toContain('Snow')
+})
+
+test('Files of other websites, and own mods, take the place of a mod', async () => {
+  const other = { source: { type: 'browse', url: 'https://example.com/oak' }, instructions: 'Ask.' }
+  const own = desktop()
+  own.api.add = async () => ({
+    ...(await put(collection('Nights', [mod('Oak', other), mod('Snow', other), mod('Fern')]))),
+    notes: [],
+  })
+  const { variantId } = await add('White Snow', 2)
+  await open(own)
+  await press('Add from a link or file')
+  await press('Choose file')
+  await wait(100)
+  // An existing profile is one choice away.
+  expect(text('dialog h2')).toBe('Install Nights')
+  await type(field('Profile'), 'default')
+  await press('Install')
+  await wait(150)
+  expect(cards()).toEqual(['Nights | 2 mods need you | Open page'])
+  expect(await inProfile('default')).toEqual(['Fern'])
+  expect(needs()[0]).toBe('OakOpen pageAsk.')
+  await press('Open page Oak')
+  expect(own.opened).toEqual([{ type: 'mod', id: expect.any(String), position: 0 }])
+  await press('Choose file Oak')
+  await wait(150)
+  expect(needs()).toEqual(['SnowOpen pageAsk.'])
+
+  await act(async () => query('[aria-label="Needs you"] .mod').click())
   await press('Use a mod from the library')
   await type(field('Mod'), variantId)
   await press('Use this mod')
-  await wait(100)
-  expect(inside()[0][0]).toBe('Mods 2')
+  await wait(150)
+  expect(cards()).toEqual(['Nights | Ready | Open profile'])
+  expect(await inProfile('default')).toHaveLength(3)
+
+  // What the person changes stays. One press takes it back.
+  const { id, revision, rows } = await profile()
+  await dispatch({
+    type: 'save',
+    target: { id, revision },
+    rows: rows.slice(1).map((row) => ({ ...row, enabled: false })),
+  })
+  await open(own)
+  expect(cards()).toEqual(['Nights | Ready | Open profile'])
+  expect(mods().filter((line) => line.endsWith('Disabled'))).toHaveLength(2)
+  await rightClick(query('.card .pick'))
+  await press('Undo my changes in Default')
+  await saved()
+  expect((await profile()).rows.filter((row) => row.enabled)).toHaveLength(3)
 })
 
-test('A newer revision shows what it changes before it goes into the profile', async () => {
-  const first = await put(collection('Nights', [mod('Oak'), mod('Snow')]), ['nights', 1])
-  for (const position of [0, 1]) await desk.ask('installCollected', { id: first.id, position })
-  const { revision } = await profile()
-  await desk.ask('useCollection', {
-    id: first.id,
-    place: { type: 'profile', target: { id: 'default', revision } },
-  })
-  const own = nexus()
-  const asked: NexusAction[] = []
-  const online = {
-    ...own.api,
-    act: async (action: NexusAction) => {
-      asked.push(action)
-      const state = await own.api.act(action.type === 'collection' ? { type: 'status' } : action)
-      return action.type === 'collection'
-        ? { ...state, answer: { slug: 'nights', revision: 3, name: 'Nights' } }
-        : state
-    },
-  }
-  await open({ nexus: online })
-  expect(text('.news')).toBe('Revision 3 is on Nexus Mods' + 'Get')
-  await act(async () => query('.news button').click())
-  expect(asked.at(-1)).toEqual({
-    type: 'openLink',
-    link: 'nxm://skyrimspecialedition/collections/nights/revisions/3',
-  })
-  // It is asked for once, not at every visit.
-  await visit('mods')
-  await visit('collections')
-  expect(asked.filter(({ type }) => type === 'collection')).toHaveLength(1)
-
-  const next = await put(collection('Nights', [mod('Oak'), mod('Moss')]), ['nights', 3])
-  await desk.ask('installCollected', { id: next.id, position: 1 })
-  await open({ nexus: online })
-  // The new one is there, but the one of the profile is still the one to update.
-  await act(async () => query('.card').click())
-  await wait()
-  expect(text('.news')).toBe('Revision 3 is in the library' + 'Update')
-  await act(async () => query('.news button').click())
-  await wait(50)
-  const lines = [...document.querySelectorAll('.at-differ li')].map((el) => el.textContent)
-  expect(lines).toEqual(['Added 1Moss', 'Removed 1Snow'])
-  await press('Update')
-  await wait(100)
-  const { variants } = await workspace()
-  const names = (await profile()).rows.map(
-    ({ variantId }) => variants.find((v) => v.id === variantId)!.name,
-  )
-  expect(names).toEqual(['Oak', 'Moss'])
-  expect(text('.at-says')).toContain('Snow')
-  await press('Done')
-
-  // Removing it leaves the mods alone.
-  await press('Remove')
-  expect(text('dialog')).toContain('Its mods stay in the library and in your profiles.')
-  await act(async () =>
-    [...document.querySelectorAll<HTMLElement>('dialog button')].at(-1)!.click(),
-  )
-  await wait(100)
-  expect(cards()).toEqual(['NightsHalden2 of 2 mods'])
-  expect((await profile()).rows).toHaveLength(2)
-})
-
-test('Premium gets all files at once, a free account opens one page after the other', async () => {
-  const file = (modId: number) => ({ source: { type: 'nexus', modId, fileId: 7, fileSize: 9 } })
-  await put(collection('Nights', [mod('Oak', file(1)), mod('Snow', file(2)), mod('Fern', file(3))]))
-  const premium = nexus()
-  await open({ nexus: premium.api })
-  await press('Get all')
-  const gets = (own: typeof premium) => own.done.filter((what) => /^(download|openPage)/.test(what))
-  expect(gets(premium)).toEqual(['download 1 7', 'download 2 7', 'download 3 7'])
-
-  const free = nexus({ account: async () => ({ name: 'Sam', premium: false }) })
-  // Without links from the website, nothing would arrive.
-  free.known.links = false
-  await open({ nexus: free.api })
-  expect(button('Get all')).toBeUndefined()
-  free.known.links = true
-  await open({ nexus: free.api })
-  await press('Get all')
-  expect(gets(free)).toEqual(['openPage 1 7'])
-  const arrive = async (modId: number) => {
-    free.all.downloads.push(load(7, { id: modId + '-7', modId, state: 'running' }))
-    await free.tell()
-  }
-  await arrive(1)
-  expect(gets(free)).toEqual(['openPage 1 7', 'openPage 2 7'])
-  await press('Stop')
-  await arrive(2)
-  expect(gets(free)).toHaveLength(2)
+test('A collection that the website sent asks before it installs', async () => {
+  const own = desktop()
+  own.publish('nights', 1, collection('Nights', [mod('Oak')]))
+  await mount({ collections: own.api, nexus: own.nexus })
+  await own.arrive('nights', 1)
+  expect(text('.at-note')).toContain('Nights is here')
+  await press('Install')
+  await wait(60)
+  await press('Install')
+  await wait(150)
+  expect(await inProfile('Nights')).toEqual(['Oak'])
 })
 
 test('Collections come from an address or a file, and ordinary mods stay mods', async () => {
-  const own = nexus()
-  await open({ nexus: own.api })
+  const own = desktop()
+  own.publish('nights', 1, collection('Nights', [online('Oak', 1)]))
+  await open(own)
   expect(text('main')).toContain('No collections yet.')
-  await press('Add collection')
+  await press('Add from a link or file')
   await type(field('Address'), 'https://www.nexusmods.com/skyrimspecialedition/mods/5')
-  await press('Download')
+  await press('Next')
   expect(text('dialog [role=alert]')).toContain('not the address of a collection')
+  await type(field('Address'), 'https://www.nexusmods.com/skyrimspecialedition/collections/nights')
+  await press('Next')
+  await wait(60)
+  expect(text('dialog h2')).toBe('Install Nights')
   await key(query('dialog'), 'Escape')
   await press('Cancel')
 
-  await press('Add collection')
-  await press('Choose file')
-  await wait(100)
-  expect(document.querySelector('dialog')).toBeNull()
-  expect(cards()).toEqual(['NightsHalden0 of 1 mod'])
-
-  const add = async () => {
+  own.api.add = async () => {
     throw { code: 'NOT_COLLECTION', message: 'This archive is not a collection.' }
   }
-  await open({ collections: api({ add }) })
-  await press('Add collection')
+  await press('Add from a link or file')
   await press('Choose file')
   await wait(50)
   expect(text('dialog [role=alert]')).toBe('This archive is not a collection.')
   await press('Import as a mod')
   expect(text('dialog h2')).toContain('Import')
   await press('Cancel')
+  await visit('collections')
   await act(async () => app.drop({ Ok: [offerOf(3)] }))
   await wait(50)
   expect(text('dialog h2')).toContain('Import')
@@ -333,11 +673,14 @@ test('Collections come from an address or a file, and ordinary mods stay mods', 
 test('Exporting asks which files to include, and says what others will miss', async () => {
   const rows = [await add('Oak', 1), await add('Snow', 2, '1.0', { modId: 5, fileId: 7 })]
   await dispatch({ type: 'save', target: { id: 'default', revision: 1 }, rows })
+  const own = desktop()
   const save = vi.fn(async (_: unknown, about: { name: string }) =>
     about.name === 'Shut' ? null : [{ message: 'Only share it if you may.', names: ['Oak'] }],
   )
-  await open({ collections: api({ save }) })
-  await press('Export')
+  own.api.save = save
+  await open(own)
+  await press('More')
+  await press('Export Default as a collection')
   // Snow is on Nexus Mods, so everybody can get it there.
   expect(text('.at-share .list')).toBe('Files to includeOak1.0')
   await act(async () => query('.at-share [role=checkbox]').click())
@@ -366,7 +709,7 @@ test('A list that cannot be read says why and can be tried again', async () => {
     if (type === 'collections' && broken) throw { code: 'BAD', message: 'The disk is asleep.' }
     return bridge({ request: { type, ...more } })
   }) as typeof desk.ask
-  await open({ desk: { ...desk, ask } })
+  await open(desktop(), { desk: { ...desk, ask } })
   expect(text('main')).toContain('The disk is asleep.')
   broken = false
   await press('Try again')

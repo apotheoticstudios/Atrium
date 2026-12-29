@@ -139,6 +139,8 @@ export function useNexus(
   /** What the files were chosen for, by the ID of their download. */
   const wanted = useRef(new Map<string, Wanted>())
   const last = useRef<Loads>(undefined)
+  /** Downloads that something else tells about. */
+  const quiet = useRef((_: Load): boolean => false)
   const showing = useRef({ show, open })
   showing.current = { show, open }
 
@@ -166,6 +168,7 @@ export function useNexus(
     const old = new Map(known.map((load) => [load.id, load.state]))
     const news = next.downloads.filter((load) => {
       const { id, state } = load
+      if (quiet.current(load)) return false
       if (state === 'failed') return old.has(id) && old.get(id) !== state
       return !isPast(load) && !old.has(id) && !wanted.current.has(id)
     })
@@ -277,6 +280,7 @@ export function useNexus(
     sent,
     tracked,
     endorsed,
+    quiet,
     learn,
     name: (load: Load) => nameOf(load, wanted.current),
     /** Pauses, resumes or removes a download and the like. Says why if that does not work. */

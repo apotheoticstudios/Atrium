@@ -177,6 +177,6 @@ export type NexusApi = {
     cb: (work: { id: string | null; done: number; total: number }) => void,
   ) => Promise<() => void>
   speed: () => Promise<Speed>
-  /** Tells when a download went straight to a collection that waited for it. */
-  collected: (cb: () => void) => Promise<() => void>
+  /** Tells the ID of a collection that was downloaded and now is in the library. */
+  collected: (cb: (id: string) => void) => Promise<() => void>
 }
