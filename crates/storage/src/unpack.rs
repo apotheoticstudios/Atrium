@@ -13,6 +13,7 @@ use crate::{
     journal::{hand_over, retry},
     library::Progress,
     path_key::check_path,
+    sums::{seen, Seen},
     Failure, Result, DISK_FULL,
 };
 use kept::Kept;
@@ -27,7 +28,6 @@ use std::{
         atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed},
         Arc, Mutex,
     },
-    time::{Duration, SystemTime},
 };
 use threads::{lock, unlock, Shared, Work};
 use zip::{CompressionMethod, ZipArchive};
@@ -133,6 +133,10 @@ fn kind(start: &[u8]) -> Result<&'static str> {
     }
 }
 
+pub(crate) const CHANGED: Failure = Failure::new(
+    "ARCHIVE_CHANGED",
+    "This archive changed since you opened it. Open it again.",
+);
 const CANCELLED: Failure = Failure::new("CANCELLED", "Cancelled. Nothing was changed.");
 pub(crate) type Report<'a> = dyn FnMut(Progress) -> bool + 'a;
 pub(crate) fn report(f: &mut Report<'_>, stage: &'static str, done: u64, total: u64) -> Result<()> {
@@ -166,16 +170,13 @@ pub(crate) struct Copied {
     /// What the file was like before it was read.
     pub seen: Option<Seen>,
 }
-/// The size of a file and when it was changed.
-type Seen = (u64, SystemTime);
-/// Nothing if the file is so new that another change could get the same time. The clock for files
-/// on Windows makes steps of 16 ms.
-fn seen(info: &fs::Metadata) -> Option<Seen> {
-    let changed = info.modified().ok()?;
-    let age = changed.elapsed().ok()?;
-    (age > Duration::from_millis(100)).then_some((info.len(), changed))
+impl Copied {
+    /// The digest of the whole file, as long as it stays like this.
+    pub fn known(&self) -> Option<Known<'_>> {
+        Some((&self.digest, self.seen?))
+    }
 }
-
+pub(crate) type Known<'a> = (&'a str, Seen);
 /// Fails before a long copy instead of after it, if the drive lacks the space.
 fn room(folder: &Path, bytes: u64) -> Result<()> {
     match free(folder) {
@@ -185,10 +186,12 @@ fn room(folder: &Path, bytes: u64) -> Result<()> {
 }
 
 /// Reads an archive once, into `dest` if there is one. Of a program that unpacks itself, only the
-/// archive counts.
+/// archive counts. Does not compute the digest again if it is `known` for a file that looks the
+/// same, before and after this.
 pub(crate) fn copy_archive(
     source: &Path,
     dest: Option<&Path>,
+    known: Option<Known<'_>>,
     f: &mut Report<'_>,
 ) -> Result<Copied> {
     let info = source.symlink_metadata().map_err(|error| {
@@ -207,14 +210,21 @@ pub(crate) fn copy_archive(
             "Choose a ZIP, 7z, RAR or self-extracting EXE archive on this computer. Folders and links are unsupported.",
         ));
     }
-    let seen = seen(&info);
+    let like = |known: &Known<'_>, info: &fs::Metadata| {
+        let time = info.modified();
+        time.is_ok_and(|time| known.1 == (info.len(), time))
+    };
+    let known = known.filter(|known| like(known, &info));
+    let seen = known.map(|known| known.1).or(seen(&info));
     let size = info.len();
     let stage = match dest {
         Some(_) => "Copying archive",
         None => "Checking archive",
     };
     let mut reader = File::open(source)?;
-    let size = size.saturating_sub(embedded(&mut reader)?);
+    let start = embedded(&mut reader)?;
+    let known = known.filter(|_| start == 0);
+    let size = size.saturating_sub(start);
     if size < 22 {
         return Err(damaged());
     }
@@ -239,58 +249,37 @@ pub(crate) fn copy_archive(
         if done > size {
             return Err(damaged());
         }
-        if let Some(out) = &mut out {
-            out.write_all(&buf[..n])?;
+        match (&mut out, known) {
+            (Some(out), _) => out.write_all(&buf[..n])?,
+            (None, Some(_)) => {
+                done = size;
+                break;
+            }
+            (None, None) => (),
         }
-        hash.update(&buf[..n]);
+        if known.is_none() {
+            hash.update(&buf[..n]);
+        }
     }
     if done != size {
         return Err(damaged());
+    }
+    if known.is_some_and(|known| {
+        !source
+            .symlink_metadata()
+            .is_ok_and(|info| like(&known, &info))
+    }) {
+        return Err(CHANGED);
     }
     if let Some(out) = out {
         out.sync_all()?;
     }
     Ok(Copied {
-        digest: hex(hash),
+        digest: known.map_or_else(|| hex(hash), |known| known.0.to_owned()),
         bytes: size,
         extension,
         seen,
     })
-}
-
-/// Puts one of Atrium's own downloads into the library without a copy: the file gets a second name
-/// there, and keeps the first one until the import is done. Does not read it again if it is still
-/// the file that `known` is about. Returns nothing if the archive has to be copied after all, since
-/// it is only a part of the file or on another drive.
-pub(crate) fn link_archive(
-    source: &Path,
-    dest: &Path,
-    known: Option<&Copied>,
-    f: &mut Report<'_>,
-) -> Result<Option<Copied>> {
-    let info = source.symlink_metadata();
-    if !info.is_ok_and(|info| info.is_file() && !info.permissions().readonly())
-        || fs::hard_link(source, dest).is_err()
-    {
-        return Ok(None);
-    }
-    // The download was written to the drive already, unless Atrium was killed just before.
-    let saved = File::options().write(true).open(dest).and_then(|file| {
-        file.sync_all()?;
-        file.metadata()
-    });
-    if let Ok(info) = saved {
-        let same = known.filter(|known| known.seen.is_some() && known.seen == seen(&info));
-        let linked = match same {
-            Some(known) => known.clone(),
-            None => copy_archive(dest, None, f)?,
-        };
-        if linked.bytes == info.len() {
-            return Ok(Some(linked));
-        }
-    }
-    retry(|| fs::remove_file(dest))?;
-    Ok(None)
 }
 
 /// The MD5 of a file, by which Nexus Mods and Vortex know it. Proves nothing about who made it.

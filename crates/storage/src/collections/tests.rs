@@ -69,6 +69,7 @@ impl World {
             .id
     }
     fn install(&mut self, id: &str, at: usize, archive: Option<&Path>) -> Result<ImportResult> {
+        let archive = archive.map(|path| (path, None));
         self.store.install_collected(id, at, archive, |_| true)
     }
     /// Installs a mod that nothing is wrong with.
@@ -619,6 +620,7 @@ fn an_installation_goes_on_after_a_stop_at_any_point() {
         let archive = archives.get(at).map(PathBuf::as_path);
         loop {
             let mut steps = 0;
+            let archive = archive.map(|path| (path, None));
             let done = world.store.install_collected(&id, at, archive, |_| {
                 steps += 1;
                 steps <= stops

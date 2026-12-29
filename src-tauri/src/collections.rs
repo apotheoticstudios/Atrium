@@ -1,6 +1,6 @@
 //! The parts of collections that need a file from the import queue, a dialog or LOOT. `request`
 //! answers everything else.
-use super::{beside, dialog, imports::offered, work};
+use super::{beside, dialog, downloads, imports::offered, work};
 use atrium_storage::{
     collections::{Added, Export, Note},
     Failure, ImportResult, Inspect, Target,
@@ -31,7 +31,9 @@ pub async fn install_collected(
     let entry = offered(&app, token)?;
     work("Installing a mod of a collection", move || {
         let progress = entry.progress(&app);
-        let result = beside(&app)?.install_collected(&id, position, Some(&entry.path), progress);
+        let sums = downloads::sums(&app, &entry.path);
+        let archive = Some((&*entry.path, sums.as_ref()));
+        let result = beside(&app)?.install_collected(&id, position, archive, progress);
         entry.finish(&app, &result);
         result
     })

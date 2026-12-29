@@ -24,6 +24,7 @@ use crate::{
     library, nexus,
     path_key::check_path,
     preview::data_path,
+    sums::Sums,
     unpack, Failure, ImportResult, LibraryFile, Metadata, Progress, Result, Store,
 };
 use manifest::{choose, ending, Entry, Manifest};
@@ -341,7 +342,7 @@ impl Store {
         let _guard = library::lock(&self.1)?;
         let stage = library::stage(&self.1)?;
         let staged = stage.path().join("archive");
-        let archive = unpack::copy_archive(source, Some(&staged), progress)?;
+        let archive = unpack::copy_archive(source, Some(&staged), None, progress)?;
         let (files, contents) = unpack::open(&staged, progress)?;
         let at = files.iter().position(|file| file.key == manifest::FILE);
         let at = at.ok_or(Failure::new(
@@ -479,7 +480,7 @@ impl Store {
         &mut self,
         id: &str,
         position: usize,
-        archive: Option<&Path>,
+        archive: Option<(&Path, Option<&Sums>)>,
         mut progress: impl FnMut(Progress) -> bool,
     ) -> Result<ImportResult> {
         let progress: &mut unpack::Report<'_> = &mut progress;
@@ -494,10 +495,15 @@ impl Store {
         let mut same = true;
         let mut package = if entry.source.kind == BUNDLE {
             self.unbundle(id, position, entry, stage, progress)?
-        } else if let Some(path) = archive {
-            let package = Package::open_in(Some(stage), path, &mut *progress)?;
+        } else if let Some((path, sums)) = archive {
+            let package = Package::open_in(Some(stage), path, sums, &mut *progress)?;
             same = if entry.source.md5.is_some() {
-                md5 = Some(unpack::md5(path, progress)?);
+                let info = path.symlink_metadata()?;
+                let known = sums.filter(|sums| sums.fit(&info));
+                md5 = Some(match known {
+                    Some(sums) => sums.md5.clone(),
+                    None => unpack::md5(path, progress)?,
+                });
                 md5 == entry.source.md5
             } else {
                 let bytes = package.archive.bytes;

@@ -3,7 +3,12 @@ use sevenz_rust2::{
     encoder_options::Lzma2Options, ArchiveEntry, ArchiveWriter, EncoderConfiguration,
     EncoderMethod, SourceReader,
 };
-use std::{collections::BTreeMap, io::Cursor, sync::OnceLock};
+use std::{
+    collections::BTreeMap,
+    io::Cursor,
+    sync::OnceLock,
+    time::{Duration, SystemTime},
+};
 use tempfile::{tempdir, TempDir};
 
 type Entry<'a> = (&'a str, &'a [u8]);
@@ -566,7 +571,7 @@ fn the_contents_decide_what_an_archive_is() {
     let path = dir.path().join("Oak.zip");
     let copy = |bytes: &[u8]| {
         fs::write(&path, bytes).unwrap();
-        copy_archive(&path, None, &mut |_| true)
+        copy_archive(&path, None, None, &mut |_| true)
     };
     let seven = solid(&[("a", b"a")], vec![EncoderMethod::LZMA2.into()]);
     assert_eq!(copy(&seven).unwrap().extension, "7z");
@@ -574,7 +579,9 @@ fn the_contents_decide_what_an_archive_is() {
     assert_eq!(copy(rar).unwrap().extension, "rar");
     let failure = copy(&[b'x'; 100]).err().unwrap();
     assert_eq!(failure.code, "NOT_ZIP");
-    let folder = copy_archive(dir.path(), None, &mut |_| true).err().unwrap();
+    let folder = copy_archive(dir.path(), None, None, &mut |_| true)
+        .err()
+        .unwrap();
     assert_eq!(folder.code, "NOT_ZIP");
 }
 
@@ -609,7 +616,7 @@ fn a_program_that_unpacks_itself_gives_its_archive() {
         let out = lab.0.path().join("copy");
         let _ = fs::remove_file(&out);
         fs::write(&path, bytes).unwrap();
-        let copied = copy_archive(&path, Some(&out), &mut |_| true)?;
+        let copied = copy_archive(&path, Some(&out), None, &mut |_| true)?;
         Ok::<_, Failure>((copied.digest, copied.extension, fs::read(out).unwrap()))
     };
     let kept = copy(&whole).unwrap();
@@ -632,22 +639,22 @@ fn a_program_that_unpacks_itself_gives_its_archive() {
 }
 
 #[test]
-fn only_a_file_that_is_all_archive_gets_a_second_name() {
+fn checksums_count_as_long_as_the_file_stays_the_same() {
     let dir = tempdir().unwrap();
     let [source, dest] = ["source", "dest"].map(|name| dir.path().join(name));
-    let link = |known: Option<&Copied>| {
+    let copy = |dest: Option<&Path>, known: Option<Known<'_>>| {
         let mut read = 0;
-        let linked = link_archive(&source, &dest, known, &mut |progress| {
-            read += progress.done;
+        let copied = copy_archive(&source, dest, known, &mut |progress| {
+            read = progress.done;
             true
         });
-        (linked, read)
+        (copied, read)
     };
     let archive = solid(&[("a", b"one")], vec![EncoderMethod::LZMA2.into()]);
+    let sum = hex(Sha256::new_with_prefix(&archive));
     fs::write(&source, &archive).unwrap();
-    let copied = link(None).0.unwrap().unwrap();
-    assert_eq!(copied.seen, None, "too new to tell whether it changes");
-    fs::remove_file(&dest).unwrap();
+    let new = copy(None, None).0.unwrap();
+    assert_eq!((&new.digest, new.seen), (&sum, None), "it can still change");
     let old = SystemTime::now() - Duration::from_secs(9);
     let set = |time| {
         File::options()
@@ -656,37 +663,39 @@ fn only_a_file_that_is_all_archive_gets_a_second_name() {
             .set_modified(time)
     };
     set(old).unwrap();
-    let copied = link(None).0.unwrap().unwrap();
-    assert_eq!(copied.digest, hex(Sha256::new_with_prefix(&archive)));
-    assert_eq!(
-        (copied.bytes, copied.extension),
-        (archive.len() as u64, "7z")
-    );
-    fs::remove_file(&dest).unwrap();
-    // What is known already is not read again.
-    let (linked, read) = link(Some(&copied));
-    assert_eq!(
-        (&linked.unwrap().unwrap().digest, read),
-        (&copied.digest, 0)
-    );
+    let copied = copy(None, None).0.unwrap();
+    assert_eq!((&copied.digest, copied.extension), (&sum, "7z"));
+
+    // Any other digest shows where it comes from.
+    let known = ("known", copied.seen.unwrap());
+    let (again, read) = copy(None, Some(known));
+    let again = again.unwrap();
+    assert_eq!((&*again.digest, read), ("known", 0), "not read again");
+    assert_eq!((again.bytes, again.extension), (copied.bytes, "7z"));
+    assert_eq!(copy(Some(&dest), Some(known)).0.unwrap().digest, "known");
+    assert_eq!(fs::read(&dest).unwrap(), archive);
     fs::remove_file(&dest).unwrap();
     set(old + Duration::from_secs(1)).unwrap();
-    let (linked, read) = link(Some(&copied));
-    assert_eq!(linked.unwrap().unwrap().digest, copied.digest);
-    assert!(read > 0);
-    fs::remove_file(&dest).unwrap();
+    assert_eq!(copy(None, Some(known)).0.unwrap().digest, sum);
+    // It changes while it is copied.
+    let known = copied
+        .known()
+        .map(|known| (known.0, seen(&source.metadata().unwrap()).unwrap()));
+    let changed = copy_archive(&source, Some(&dest), known, &mut |_| {
+        set(old).unwrap();
+        true
+    });
+    assert_eq!(changed.err().unwrap().code, "ARCHIVE_CHANGED");
 
+    // The digest of a program is not that of the archive in it.
     fs::write(&source, program(&archive)).unwrap();
-    assert!(link(None).0.unwrap().is_none());
-    let mut quiet = |_: Progress| true;
-    let known = copy_archive(&source, None, &mut quiet).unwrap();
-    assert!(link(Some(&known)).0.unwrap().is_none());
-    assert!(!dest.exists());
-    fs::remove_file(&source).unwrap();
-    assert!(link(None).0.unwrap().is_none());
-    // A copy says what is wrong.
+    set(old).unwrap();
+    let known = ("known", seen(&source.metadata().unwrap()).unwrap());
+    assert_eq!(copy(None, Some(known)).0.unwrap().digest, sum);
     fs::write(&source, "no archive, but long enough to be one").unwrap();
-    assert_eq!(link(None).0.err().unwrap().code, "NOT_ZIP");
+    set(old).unwrap();
+    let known = ("known", seen(&source.metadata().unwrap()).unwrap());
+    assert_eq!(copy(None, Some(known)).0.err().unwrap().code, "NOT_ZIP");
 }
 
 #[test]

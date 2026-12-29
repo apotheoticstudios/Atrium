@@ -295,7 +295,7 @@ fn main() {
             fixture,
         } => {
             let path = pines(&dir, fixture);
-            json!(store.install_collected(&collected, position, Some(&path), |_| true))
+            json!(store.install_collected(&collected, position, Some((&path, None)), |_| true))
         }
         Request::Files { inspect } => json!(store.list_files(&inspect)),
         Request::Remove { remove } => json!(store.remove_version(&remove)),

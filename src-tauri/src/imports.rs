@@ -166,7 +166,9 @@ impl Entry {
             return Ok(package.clone());
         }
         let staging = db(app).and_then(|store| store.staging()).ok();
-        let opened = Package::open_in(staging.as_deref(), &self.path, self.progress(app));
+        let sums = downloads::sums(app, &self.path);
+        let progress = self.progress(app);
+        let opened = Package::open_in(staging.as_deref(), &self.path, sums.as_ref(), progress);
         let opened = opened.map(Arc::new);
         if opened.is_err() {
             self.finish(app, &opened);

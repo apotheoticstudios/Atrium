@@ -23,6 +23,7 @@ use crate::{
     path_key::fold,
     plugins::{Line, OFFICIAL},
     preview::{at_top, PLUGINS},
+    sums::Sums,
     unpack::{self, kept::Kept, Contents, Copied, Member},
     Failure, Progress, Result, Store,
 };
@@ -178,16 +179,19 @@ pub(crate) struct Membership {
 impl Package {
     /// Looks into an archive anywhere on the computer. Reads the whole file once.
     pub fn open(source: &Path, progress: impl FnMut(Progress) -> bool) -> Result<Self> {
-        Self::open_in(None, source, progress)
+        Self::open_in(None, source, None, progress)
     }
     /// Can leave unpacked files in a folder inside `staging` for as long as the package lives, so
-    /// that nothing has to unpack them again. See `Store::staging`.
+    /// that nothing has to unpack them again. See `Store::staging`. Does not read all of a file whose
+    /// checksums are known.
     pub fn open_in(
         staging: Option<&Path>,
         source: &Path,
+        sums: Option<&Sums>,
         mut progress: impl FnMut(Progress) -> bool,
     ) -> Result<Self> {
-        let archive = unpack::copy_archive(source, None, &mut progress)?;
+        let known = sums.map(Sums::known);
+        let archive = unpack::copy_archive(source, None, known, &mut progress)?;
         let (files, contents) = unpack::open(source, &mut progress)?;
         Self::read(source, archive, files, contents, staging, &mut progress).map(|read| read.0)
     }

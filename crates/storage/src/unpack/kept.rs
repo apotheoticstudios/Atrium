@@ -132,7 +132,7 @@ mod tests {
             fs::read_dir(self.store.staging().unwrap()).unwrap().count()
         }
         fn open(&self, path: &Path, f: impl FnMut(Progress) -> bool) -> Result<Package> {
-            Package::open_in(Some(&self.store.staging().unwrap()), path, f)
+            Package::open_in(Some(&self.store.staging().unwrap()), path, None, f)
         }
         fn import(&mut self, package: &Package, version: &str) -> Result<String> {
             let details = Metadata {

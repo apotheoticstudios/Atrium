@@ -40,6 +40,7 @@ mod rows;
 pub mod runs;
 pub mod saves;
 pub mod search;
+pub mod sums;
 
 use events::Events;
 use rows::{read_rows, replace_rows};

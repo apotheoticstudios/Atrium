@@ -502,7 +502,7 @@ fn names(dir: &Path, sub: &str) -> Vec<PathBuf> {
     paths
 }
 #[test]
-fn a_download_moves_into_the_library_and_a_file_of_the_user_is_copied() {
+fn the_library_copies_an_archive_wherever_it_is() {
     let outside = tempdir().unwrap();
     let file = make(outside.path(), &[("leaf", b"green"), ("bark", b"brown")]);
     let content = fs::read(&file).unwrap();
@@ -527,7 +527,7 @@ fn a_download_moves_into_the_library_and_a_file_of_the_user_is_copied() {
                 store.import_zip(&path, details("1"), watch)
             };
             let id = id.unwrap().variant_id;
-            assert_eq!(copied, !own);
+            assert!(copied);
             let [archive] = &names(dir.path(), "archives")[..] else {
                 panic!("one archive");
             };
@@ -548,7 +548,7 @@ fn a_download_moves_into_the_library_and_a_file_of_the_user_is_copied() {
     assert!(results.iter().all(|result| *result == results[0]));
 }
 #[test]
-fn a_download_that_changed_since_it_was_opened_is_read_again() {
+fn a_download_that_changed_since_it_was_opened_is_refused() {
     let (dir, mut store) = setup();
     let path = download(&store, &make(dir.path(), &[("leaf", b"green")]));
     let package = Package::open(&path, |_| true).unwrap();
@@ -564,7 +564,7 @@ fn a_download_that_changed_since_it_was_opened_is_read_again() {
     assert!(!import().unwrap().already_imported);
 }
 #[test]
-fn a_kill_while_a_download_moves_into_the_library_loses_nothing() {
+fn a_kill_while_a_download_is_imported_loses_nothing() {
     let (dir, mut store) = setup();
     let file = make(dir.path(), &[("leaf", b"green"), ("bark", b"brown")]);
     let content = fs::read(&file).unwrap();
@@ -580,19 +580,10 @@ fn a_kill_while_a_download_moves_into_the_library_loses_nothing() {
     store
         .import_package(&package, details("1"), &[], None, watch)
         .unwrap();
-    let mut linked = [0, 0];
+    let mut most = [0, 0];
     for state in &states {
         let at = |path: &Path| state.path().join(path.strip_prefix(dir.path()).unwrap());
-        // The copies are the same file again, as they were.
-        let stages = names(state.path(), "staging").into_iter();
-        let staged: Vec<_> = stages.map(|stage| stage.join("archive")).collect();
-        for (i, places) in [staged, names(state.path(), "archives")].iter().enumerate() {
-            for place in places.iter().filter(|place| place.exists()) {
-                fs::remove_file(place).unwrap();
-                fs::hard_link(at(&path), place).unwrap();
-                linked[i] += 1;
-            }
-        }
+        most = [0, 1].map(|i| most[i].max(count(state, ["staging", "archives"][i])));
         let mut store = Store::open(&state.path().join("local.db")).unwrap();
         for sub in ["staging", "archives", "blobs"] {
             assert_eq!(count(state, sub), 0, "{sub}");
@@ -604,7 +595,11 @@ fn a_kill_while_a_download_moves_into_the_library_loses_nothing() {
         assert!(!done.already_imported);
         assert_eq!(store.list_files(&done.variant_id).unwrap().len(), 2);
     }
-    assert!(linked.iter().all(|times| *times > 0), "{linked:?}");
+    assert_eq!(
+        most,
+        [1, 1],
+        "it was killed while each of them had something"
+    );
 }
 #[test]
 fn a_restart_finishes_a_removal_that_could_not_delete_its_files() {

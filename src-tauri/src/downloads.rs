@@ -13,6 +13,7 @@ use atrium_online::{
 use atrium_storage::{
     collections::{Origin, State},
     nexus::{from_address, origin, Source, GAME},
+    sums::Sums,
     Failure, Store,
 };
 use serde::{Deserialize, Serialize};
@@ -215,6 +216,7 @@ fn progress(app: &AppHandle, id: Option<String>, done: u64, total: u64) {
 
 /// Adds a collection, or installs what a collection waited for. Answers whether it did.
 fn collect(app: &AppHandle, ready: &Ready) -> Result<bool, Failure> {
+    let sums = sums(app, &ready.path);
     let mut store = beside(app)?;
     if let Some(of) = &ready.details.collection {
         store.add_collection(&ready.path, Some((&of.slug, of.revision)), |_| true)?;
@@ -226,7 +228,8 @@ fn collect(app: &AppHandle, ready: &Ready) -> Result<bool, Failure> {
         for (at, member) in store.collection(&collection.id)?.into_iter().enumerate() {
             let wanted = matches!(member.origin, Origin::Nexus { mod_id, file_id, .. } if (mod_id, file_id) == file);
             if wanted && member.state != State::Installed {
-                store.install_collected(&collection.id, at, Some(&ready.path), |_| true)?;
+                let archive = Some((&*ready.path, sums.as_ref()));
+                store.install_collected(&collection.id, at, archive, |_| true)?;
                 taken = true;
             }
         }
@@ -281,6 +284,11 @@ fn announce(app: &AppHandle, ready: Ready) {
         offers
     });
     let _ = app.emit("zip-drop", offers);
+}
+
+/// The checksums of an archive, if it is a download that computed them while it arrived.
+pub fn sums(app: &AppHandle, archive: &Path) -> Option<Sums> {
+    app.try_state::<Nexus>()?.downloads.sums(archive)
 }
 
 /// Deletes the download that an import came from, if it was one.

@@ -784,9 +784,17 @@ fn the_checksum_covers_all_parts_of_a_download() {
         setup.downloads.add(7, 8, None).unwrap();
         if wrong {
             assert_eq!(setup.failure(), "DAMAGED_DOWNLOAD");
-        } else {
-            assert_eq!(fs::read(setup.ready().path).unwrap(), contents(SIZE));
+            continue;
         }
+        let path = setup.ready().path;
+        assert_eq!(fs::read(&path).unwrap(), contents(SIZE));
+        // The import gets them too, also after a restart.
+        let sums = setup.downloads.sums(&path).unwrap();
+        assert_eq!(sums.md5, "a167e8209ef84d5be571a3ea756464ea");
+        let mut setup = setup;
+        setup.restart();
+        assert_eq!(setup.downloads.sums(&path), Some(sums));
+        assert_eq!(setup.downloads.sums(&path.with_file_name("part")), None);
     }
     // The first part is from an earlier start, and a power cut can damage it.
     for (length, wrong) in [(1000, false), (1000, true), (SIZE, false), (SIZE, true)] {

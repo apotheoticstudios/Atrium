@@ -6,7 +6,10 @@ use crate::{
     links::Pass,
     Failure, Result,
 };
-use atrium_storage::nexus::{finish_download, safe_name};
+use atrium_storage::{
+    nexus::{finish_download, safe_name},
+    sums::{Sum, Sums},
+};
 use md5::{Digest, Md5};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -71,6 +74,9 @@ pub struct Details {
     listed: Option<Listed>,
     #[serde(skip_serializing_if = "Option::is_none")]
     partial: Option<Partial>,
+    /// Of the complete file.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sums: Option<Sums>,
 }
 /// What Nexus Mods says about the contents.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -212,29 +218,6 @@ fn short(text: &str, limit: usize) -> String {
     text.trim().to_owned()
 }
 
-/// The MD5 of what arrives, so that nobody has to read the file again for it. Does not count if
-/// some of the file is from an earlier start.
-#[derive(Default)]
-struct Sum {
-    hash: Md5,
-    bytes: u64,
-}
-impl Sum {
-    /// These bytes are at this place in the file.
-    fn add(&mut self, at: u64, bytes: &[u8]) {
-        if at == 0 {
-            *self = Self::default();
-        }
-        if at == self.bytes {
-            self.hash.update(bytes);
-            self.bytes += bytes.len() as u64;
-        }
-    }
-}
-fn hex(hash: Md5) -> String {
-    hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
-}
-
 /// Computes the MD5 of a file, which is how Nexus Mods finds one.
 pub fn md5(path: &Path, stop: &AtomicBool) -> Result<String> {
     let mut file = File::open(path)?;
@@ -250,7 +233,7 @@ pub fn md5(path: &Path, stop: &AtomicBool) -> Result<String> {
         }
         hash.update(&buffer[..n]);
     }
-    Ok(hex(hash))
+    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// Reads the start and the total of `bytes 100-199/200`.
@@ -442,10 +425,19 @@ impl Downloads {
         Ok(Ready { path, details })
     }
 
+    /// Which download has this file, if it is one.
+    fn owner<'a>(&self, path: &'a Path) -> Option<&'a str> {
+        let folder = path.parent().filter(|at| at.parent() == Some(&self.folder));
+        folder?.file_name()?.to_str()
+    }
+    /// The checksums of a download, unless some of it came before a restart.
+    pub fn sums(&self, path: &Path) -> Option<Sums> {
+        let details = self.with(self.owner(path)?, |entry| entry.details.clone());
+        details.ok().filter(|d| path.ends_with(&d.filename))?.sums
+    }
     /// Deletes the download that an import came from, since the library has its own copy.
     pub fn imported(&self, path: &Path) {
-        let folder = path.parent().filter(|at| at.parent() == Some(&self.folder));
-        if let Some(id) = folder.and_then(|folder| folder.file_name()?.to_str()) {
+        if let Some(id) = self.owner(path) {
             let _ = self.remove(id);
         }
     }
@@ -560,7 +552,8 @@ impl Downloads {
                 thread::sleep(PAUSE.min(TICK));
             }
         }
-        self.verify(&part, &details, sum, stop)?;
+        details.sums = sum.finish(&part.symlink_metadata()?);
+        self.verify(&part, &details, stop)?;
         if collection.is_none() {
             // The import reads this file, which is the way Mod Organizer keeps the same facts.
             fs::write(
@@ -570,6 +563,7 @@ impl Downloads {
                 ),
             )?;
         }
+        self.save(&details)?;
         finish_download(&part, &folder.join(&details.filename))
     }
 
@@ -715,14 +709,14 @@ impl Downloads {
         }
     }
 
-    fn verify(&self, part: &Path, details: &Details, sum: Sum, stop: &AtomicBool) -> Result<()> {
+    fn verify(&self, part: &Path, details: &Details, stop: &AtomicBool) -> Result<()> {
         let expected = details.listed.as_ref().and_then(|l| l.md5.as_deref());
         let Some(expected) = expected else {
             return Ok(());
         };
-        let found = match sum.bytes == length(part) {
-            true => hex(sum.hash),
-            false => md5(part, stop)?,
+        let found = match &details.sums {
+            Some(sums) => sums.md5.clone(),
+            None => md5(part, stop)?,
         };
         if !found.eq_ignore_ascii_case(expected) {
             File::create(part)?;
