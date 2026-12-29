@@ -492,6 +492,34 @@ test('a decision holds up the launch, and Skyrim starts after it', async () => {
   expect(sent).toEqual(['check'])
 })
 
+test('without a folder to deploy to, Skyrim starts without mods if the person wants that', async () => {
+  const sent: string[] = []
+  await mount({
+    launcher: async (target, action) => {
+      if (action.type === 'runGame') sent.push(action.type)
+      const now = await launcher(target, action.type === 'runGame' ? { type: 'status' } : action)
+      // The real answer is only a warning here.
+      const checks = now!.checks.filter((c) => c.label === 'Deployment')
+      return { ...now!, game: ready.game, checks, blockers: 0 }
+    },
+  })
+  await press('Launch')
+  expect(sent).toEqual([])
+  await press('Launch without mods')
+  await wait(100)
+  expect(sent).toEqual(['runGame'])
+  expect(document.querySelector('.at-note')).toBeNull()
+  expect(read()).toBe('BASE')
+
+  // Deploy only offers what it needs itself, and nothing starts after it.
+  await press('Can’t deploy')
+  expect(button('Launch without mods')).toBeUndefined()
+  await press('Choose folder')
+  await wait(100)
+  expect(read()).toBe('2')
+  expect(sent).toEqual(['runGame'])
+})
+
 test('Launch does not deploy if something else keeps Skyrim from starting', async () => {
   await api.choose()
   const [oak] = (await profile()).rows

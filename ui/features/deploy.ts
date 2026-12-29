@@ -43,6 +43,8 @@ function percent({ stage, done, total }: Progress, again: boolean) {
   return Math.floor(before + from + (total ? (done / total) * size : 0))
 }
 
+/** Goes on after a deploy, or `bare` without one. */
+type Next = (bare?: boolean) => unknown
 /** Deploys and purges in one press. What gets in the way becomes a notice. */
 export function useDeploy({
   api,
@@ -71,7 +73,7 @@ export function useDeploy({
   const running = useRef(false)
   const applying = useRef(false)
   /** What waits for the next deploy, also while a notice asks something. */
-  const next = useRef<() => unknown>(undefined)
+  const next = useRef<Next>(undefined)
 
   useEffect(() => {
     if (!api) return
@@ -121,14 +123,23 @@ export function useDeploy({
       }
       if (now?.missing) stop(missing(now))
       else if (now?.recovery) stop(unfinished(now, message))
-      else if (code === 'NO_TARGET')
-        stop({
+      else if (code === 'NO_TARGET') {
+        const actions = [{ label: 'Choose folder', go: () => void choose() }]
+        const note: Note = {
           kind: 'cross',
           title: 'Can’t deploy',
           text: 'Choose an empty folder to try it out. Only test builds of Atrium can deploy to Skyrim itself.',
-          actions: [{ label: 'Choose folder', go: () => void choose() }],
-        })
-      else {
+          actions,
+        }
+        stop(note)
+        const go = next.current
+        const bare = () => {
+          next.current = undefined
+          void go!(true)
+        }
+        // The button Deploy shows the one above again, which starts nothing.
+        if (go) show({ ...note, actions: [...actions, { label: 'Launch without mods', go: bare }] })
+      } else {
         const actions = code === 'OTHER_DRIVE' ? [moving, again] : [again]
         stop({ kind: 'cross', title: `Can’t ${kind}`, text: message, actions })
       }
@@ -278,14 +289,14 @@ export function useDeploy({
     purge: alone(() => start('purge')),
     check: alone(check),
     /** Deploys, and then does this. A notice in between only holds it up. */
-    async before(go: () => unknown) {
+    async before(go: Next) {
       next.current = go
       begin('deploy')
       if (!(await check())) await start('deploy')
       else if (!running.current) setRun(null)
     },
     /** Does this after what runs now. Answers whether anything does. */
-    after(go: () => unknown) {
+    after(go: Next) {
       if (!running.current) return false
       next.current = go
       setRun((now) => now && { ...now, before: true })

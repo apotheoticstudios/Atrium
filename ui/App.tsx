@@ -778,8 +778,8 @@ export function App(props: AppProps) {
       setRuns({ ...runs, [profile!.id]: { ...runs[profile!.id], [tool]: Date.now() } })
   }
   const run = (id: string) => attempt(id, () => start(id, { type: 'runTool', id }))
-  /** Starts Skyrim, once it has the files of the profile. */
-  async function play() {
+  /** Starts Skyrim, once it has the files of the profile, or `bare` without them. */
+  async function play(bare = false) {
     if (deploy.after(play)) return
     const launchIt = async (state: LaunchState) => {
       setLaunching(true)
@@ -797,7 +797,7 @@ export function App(props: AppProps) {
       const blocked = own.filter((c) => c.level === 'blocked').length
       const other = checks.find((c) => c.level === 'blocked' && !own.includes(c))
       if (other) return setNote(cannotLaunch(other, state.blockers - blocked))
-      first = blocked > 0 || (own.length > 0 && !off)
+      first = !bare && (blocked > 0 || (own.length > 0 && !off))
       if (!first) await launchIt(state)
     })
     // SKSE can be one of the mods, so it is only there after that.
