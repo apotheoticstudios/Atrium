@@ -171,22 +171,23 @@ export function useDeploy({
       },
     ],
   })
+  const last = ({ recovery }: DeploymentState) => (recovery?.purge ? 'purge' : 'deploy')
   const unfinished = (now: DeploymentState, message: string): Note => ({
     kind: 'cross',
-    title: 'The last deploy is not undone yet',
+    title: `The last ${last(now)} is not undone yet`,
     text: message,
     actions: [{ label: 'Try again', go: () => void recover(now) }],
     files: now.recovery!.review ? now.recovery!.paths : undefined,
   })
 
-  /** A deploy that Atrium did not finish is undone before anything else. */
+  /** A deploy or purge that Atrium did not finish is undone before anything else. */
   const recover = (from: DeploymentState) =>
     work('recover', async () => {
       const next = await api!.recover(from.recovery!.id)
       onState(next)
       show({
         kind: 'check',
-        title: 'The last deploy was interrupted',
+        title: `The last ${last(from)} was interrupted`,
         text: 'Atrium put the folder back to how it was before.',
       })
     })

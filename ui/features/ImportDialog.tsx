@@ -14,7 +14,7 @@ import type { NexusApi } from '../nexus'
 import { categories } from './categories'
 import { Bar, Dialog } from './Dialog'
 import { failure, type Failure } from './failure'
-import { fitting, inferMetadata, isFile, nexusFile, nexusId } from './format'
+import { fitting, inferMetadata, isFile, nexusFile, nexusId, sameFile } from './format'
 import { Installer } from './Installer'
 import type { Assign } from './Library'
 import { aboutFile } from './nexus'
@@ -96,8 +96,7 @@ export function ImportDialog({
   library.current = data.variants
   // A ZIP from the website has the number of its mod in its name.
   useEffect(() => {
-    const named = nexusFile(offer.filename)
-    const id = offer.nexus?.modId ?? named?.id
+    const id = offer.nexus?.modId ?? nexusFile(offer.filename)?.id
     if (offer.about || !id || !nexus) return
     let wanted = true
     const stop = () => wanted && setAsking(false)
@@ -105,12 +104,13 @@ export function ImportDialog({
     setAsking(true)
     nexus.details(id).then(
       (details) => {
-        const name = named?.file.toLowerCase()
-        const same = details.files.find((file) =>
+        const found = details.files.filter((file) =>
           offer.nexus
             ? file.fileId === offer.nexus.fileId
-            : nexusFile(file.filename)?.file.toLowerCase() === name,
+            : sameFile(file.filename, offer.filename),
         )
+        // Two files from the same minute could both be it.
+        const same = found.length === 1 ? found[0] : undefined
         if (wanted) {
           setAbout(aboutFile(details, same))
           if (same) setSource({ modId: id, fileId: same.fileId })

@@ -1204,6 +1204,29 @@ fn a_deployment_that_never_ended_can_be_undone_after_a_backup_came_back() {
 }
 
 #[test]
+fn an_interrupted_purge_is_not_called_a_deployment() {
+    let mut f = Fixture::new();
+    f.deploy_a();
+    let deployed = contents(&f.data);
+    for target in [None, Some(profile(&f.b))] {
+        let purge = target.is_none();
+        let id = f.store.preview_deployment(target, |_| true).unwrap().id;
+        let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            f.store.apply_deployment(&id, |progress| {
+                assert_ne!(progress.stage, "Cleaning up", "Atrium ends here");
+                true
+            })
+        }));
+        assert!(died.is_err());
+        f.reopen();
+        let recovery = f.store.deployment_state().unwrap().recovery.unwrap();
+        assert_eq!(recovery.purge, purge);
+        f.store.recover_deployment(&recovery.id, |_| true).unwrap();
+        assert_eq!(contents(&f.data), deployed);
+    }
+}
+
+#[test]
 fn no_file_moves_without_a_record_of_the_originals() {
     let mut f = Fixture::new();
     let before = contents(&f.data);

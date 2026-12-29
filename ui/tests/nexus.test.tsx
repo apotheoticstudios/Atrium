@@ -231,6 +231,50 @@ test('an import from Nexus Mods is filled in, and what is known cannot be change
   expect([mod.version, mod.author, mod.category]).toEqual(['3.1', 'Kim', 'Weapons'])
 })
 
+test('a file from the website is found on its page, whatever kind of name it has', async () => {
+  const asked: number[] = []
+  // Newer files have no name there, so the desktop makes one of the older kind.
+  const files = [
+    file(20, { name: 'Patch', version: '6.12', filename: 'Patch-12604-6-12-1796564400.zip' }),
+    file(21, { name: 'SkyUI', version: '6.12', filename: 'SkyUI-12604-6-12-1796564735.zip' }),
+  ]
+  const own = nexus({
+    details: async (id) => {
+      asked.push(id)
+      return details(id, { mod: mod(id, { name: 'SkyUI' }), files })
+    },
+  })
+  await mount({ nexus: own.api })
+  await visit('library')
+  for (const [n, filename] of [
+    'SkyUI 12604 6.12 2026-12-06T13-45Z Ae46WdHwC.zip',
+    'SkyUI 12604 6.12 2026-12-06T13-45Z Ae46WdHwC (1).zip',
+    'SkyUI-12604-6-12-1796564735.zip',
+  ].entries()) {
+    await act(async () => app.drop({ Ok: [offerOf(n + 1, filename)] }))
+    await wait()
+    const all = ['Name', 'Version', 'Author', 'Category'].map((name) => field(name).value)
+    expect(all).toEqual(['SkyUI', '6.12', 'Sam', 'Armour'])
+    expect(field('Version').disabled).toBe(true)
+    if (n) await press('Cancel')
+    else await press('Import')
+    await wait(100)
+  }
+  // It remembers the page.
+  expect(asked).toEqual([12604])
+  const { variants } = await workspace()
+  expect(variants.map((v) => v.archive!.nexus)).toEqual([{ modId: 12604, fileId: 21 }])
+
+  // Two files from the same minute could be either one, so only the page is certain.
+  files[0] = file(20, { ...files[0], filename: 'Patch-12604-6-12-1796564701.zip' })
+  await act(async () =>
+    app.drop({ Ok: [offerOf(4, 'Other 12604 7.0 2026-12-06T13-45Z Ae46WdHwC.zip')] }),
+  )
+  await wait()
+  expect(field('Version').value).toBe('7.0')
+  expect(field('Author').value).toBe('Sam')
+})
+
 test('an import works without a connection, and keeps a category from before the list', async () => {
   const about = { name: 'Pines', version: '1.0', author: 'Kim', category: 'My trees' }
   await library.importZip(1, about, null)

@@ -49,6 +49,8 @@ pub struct ProfileRef {
 pub struct Recovery {
     pub id: String,
     pub paths: Vec<String>,
+    /// It was a purge, or a deployment of a profile that a restored backup does not have.
+    pub purge: bool,
     /// Recovery was tried, and `paths` are only the files that it could not restore. Otherwise
     /// they are every file of the operation.
     pub review: bool,
@@ -142,17 +144,24 @@ fn state(db: &Connection) -> Result<DeploymentState> {
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let pending = db
-        .query_row("SELECT id,paths FROM deployment_operation", [], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
-        })
+        .query_row(
+            "SELECT id,paths,profile_id IS NULL FROM deployment_operation",
+            [],
+            |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get(2)?)),
+        )
         .optional()?;
-    let recovery = if let Some((id, json)) = pending {
+    let recovery = if let Some((id, json, purge)) = pending {
         let mut paths = journal::unresolved(db, &id);
         let review = !paths.is_empty();
         if !review {
             paths = serde_json::from_str(&json).map_err(|_| INVALID)?;
         }
-        Some(Recovery { id, paths, review })
+        Some(Recovery {
+            id,
+            paths,
+            purge,
+            review,
+        })
     } else {
         None
     };

@@ -170,7 +170,7 @@ test('an interrupted deploy is undone at the next start, or says what is in the 
     ...{ folder: '/test', missing: false, deployed: null },
     ...{ managed: 0, game: false, released: [], recovery: null },
   }
-  const recovery = { id: 'op', paths: ['a.txt'], review: false }
+  const recovery = { id: 'op', paths: ['a.txt'], purge: false, review: false }
   let now: DeploymentState = { ...idle, recovery }
   let fails = true
   const fake: DeploymentApi = {
@@ -178,7 +178,7 @@ test('an interrupted deploy is undone at the next start, or says what is in the 
     status: async () => now,
     recover: async () => {
       if (!fails) return (now = idle)
-      now = { ...idle, recovery: { ...recovery, review: true } }
+      now = { ...idle, recovery: { ...now.recovery!, review: true } }
       throw { code: 'NEEDS_REVIEW', message: 'a.txt is in use.' }
     },
   }
@@ -188,8 +188,17 @@ test('an interrupted deploy is undone at the next start, or says what is in the 
   expect(deploy()).toBe('Can’t deploy')
   fails = false
   await press('Try again')
+  expect(text('.at-note')).toContain('The last deploy was interrupted')
   expect(text('.at-note')).toContain('Atrium put the folder back to how it was before.')
   expect(deploy()).toBe('Deploy')
+
+  now = { ...idle, recovery: { ...recovery, purge: true } }
+  fails = true
+  await mount({ deployment: fake })
+  expect(text('.at-note')).toContain('The last purge is not undone yet')
+  fails = false
+  await press('Try again')
+  expect(text('.at-note')).toContain('The last purge was interrupted')
 })
 
 test('a missing folder can be put back or given up', async () => {

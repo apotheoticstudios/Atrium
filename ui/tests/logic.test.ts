@@ -1,7 +1,7 @@
 import { expect, test } from 'vitest'
 import { changesOf, moved } from '../features/changes'
 import { byVersion, bytes, inferMetadata, newestFirst } from '../features/format'
-import { nexusFile, nexusPage, older, plain, short } from '../features/format'
+import { isFile, nexusFile, nexusPage, older, plain, short } from '../features/format'
 import { active, ask, blank } from '../features/BrowseFilters'
 import { families } from '../features/Library'
 import { move } from '../features/order'
@@ -211,6 +211,35 @@ test('library calls run one at a time and continue after a failure', async () =>
   expect(results.map((r) => r.status)).toEqual(['rejected', 'fulfilled'])
 })
 
+test('both kinds of names from Nexus Mods say the same about a file', () => {
+  const spaced = 'SkyUI 12604 6.12 2026-12-06T13-45Z Ae46WdHwC'
+  const dashed = 'SkyUI-12604-6-12-1796564735'
+  for (const name of [spaced, dashed].flatMap((n) => [n + '.zip', n + ' (1).zip'])) {
+    expect(inferMetadata(name)).toEqual({ name: 'SkyUI', version: '6.12' })
+    expect(nexusFile(name)).toMatchObject({ id: 12604, version: '6.12' })
+    expect(nexusPage(archive(name))).toBe(
+      'https://www.nexusmods.com/skyrimspecialedition/mods/12604',
+    )
+    for (const filename of [spaced, dashed].map((n) => n + '.zip'))
+      expect(isFile(archive(name), { fileId: 1, filename })).toBe(true)
+    for (const filename of [
+      'SkyUI-12604-6-12-1796564760.zip',
+      'SkyUI-12605-6-12-1796564735.zip',
+      'SkyUI 12604 6.12 2026-12-06T13-46Z Ae46WdHwC.zip',
+      'SkyUI.zip',
+    ])
+      expect(isFile(archive(name), { fileId: 1, filename })).toBe(false)
+  }
+  // With seconds, another name is another file.
+  const patch = { fileId: 1, filename: 'Patch-12604-6-12-1796564735.zip' }
+  expect(isFile(archive(dashed + '.zip'), patch)).toBe(false)
+  expect(inferMetadata('Pines 2020 48213 v1.0-RC1 2026-08-03T09-41Z aB3dE-1-0-RC1.rar')).toEqual({
+    name: 'Pines 2020',
+    version: '1.0-RC1',
+  })
+  expect(nexusFile('Pines 48213 1.0 2026-08-03.zip')).toBeNull()
+})
+
 test('versions are only older when that is certain', () => {
   expect(older('1.2', 'v1.10.0')).toBe(true)
   for (const [a, b] of [
@@ -221,11 +250,7 @@ test('versions are only older when that is certain', () => {
     ['1.0', ''],
   ])
     expect(older(a, b)).toBe(false)
-  expect(nexusFile('Oak-3-v1-2-1600000000 (1).zip')).toEqual({
-    id: 3,
-    file: 'Oak-3-v1-2-1600000000',
-    version: '1.2',
-  })
+  expect(nexusFile('Oak-3-v1-2-1600000000 (1).zip')).toMatchObject({ id: 3, version: '1.2' })
 })
 
 test('large counts are short', () => {

@@ -4,6 +4,8 @@ export type ProfileRef = Target & { name: string }
 export type Recovery = {
   id: string
   paths: string[]
+  /** It was a purge, not a deploy. */
+  purge: boolean
   /** Recovery was tried, and `paths` are only the files that it could not restore. */
   review: boolean
 }

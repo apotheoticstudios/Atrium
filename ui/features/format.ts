@@ -17,7 +17,9 @@ export function bytes(n: number): string {
 // A bare trailing number may be a year or part of the title, so it needs a "v" prefix or a dot.
 const TRAILING_VERSION = /^(.*[^\s_-])[\s_-]+(?:v|(?=\d+\.\d))(\d+(?:\.\d+)*)$/i
 // Nexus Mods adds the mod ID, the version with dashes for dots, and the upload time.
-const NEXUS = /^(.+?)-(\d+)-v?(\d[\w.]*(?:-[\w.]+)*)-\d{10}$/i
+const DASHED = /^(.+?)-(\d+)-v?(\d[\w.]*(?:-[\w.]+)*)-(\d{10})$/i
+// Since the middle of 2026 it is `SkyUI 12604 6.12 2026-12-06T13-45Z Ae46WdHwC`, with random letters.
+const SPACED = /^(.+) (\d+) (?:v(?=\d))?(\S+) (\d{4}-\d\d-\d\dT\d\d)-(\d\d)Z [a-z\d]+(?:-\S*)?$/i
 // The library counts code points and refuses longer values.
 const clamp = (text: string, length: number) => [...text].slice(0, length).join('').trim()
 /** What Nexus Mods knows about a mod, within the limits of the library. */
@@ -44,22 +46,38 @@ function parts(filename: string) {
     .trim()
   // Browsers number a repeated download, as in "Oak 1.2 (1)".
   const download = stem.replace(/ ?\(\d+\)$/, '')
-  return { stem, download, nexus: NEXUS.exec(download) }
+  const spaced = SPACED.exec(download)
+  const [, name, id, version, time, minutes] = spaced ?? DASHED.exec(download) ?? []
+  const nexus = id
+    ? {
+        name,
+        id: Number(id),
+        version: spaced ? version : version.replaceAll('-', '.'),
+        minute: Math.floor((spaced ? Date.parse(`${time}:${minutes}Z`) / 1000 : Number(time)) / 60),
+      }
+    : null
+  return { stem, download, spaced: !!spaced, nexus }
 }
 
 /** What the name of a file says. Many have no version in them. */
 export function inferMetadata(filename: string): { name: string; version?: string } {
   const { stem, download, nexus } = parts(filename)
-  const [, name = stem, version] = nexus
-    ? [nexus[0], nexus[1], nexus[3]]
-    : (TRAILING_VERSION.exec(download) ?? [])
-  return { name: clamp(name, 64), version: version && clamp(version.replaceAll('-', '.'), 40) }
+  const [, plain = stem, trailing] = TRAILING_VERSION.exec(download) ?? []
+  const { name, version } = nexus ?? { name: plain, version: trailing }
+  return { name: clamp(name, 64), version: version && clamp(version, 40) }
 }
 
 /** What the name of a file that Nexus Mods sent says about it. */
-export function nexusFile(filename: string) {
-  const { nexus, download } = parts(filename)
-  return nexus && { id: Number(nexus[2]), file: download, version: nexus[3].replaceAll('-', '.') }
+export const nexusFile = (filename: string) => parts(filename).nexus
+/** Whether two names mean the same file. The newer kind has no seconds, and the page of a mod only
+ * knows the older one. */
+export function sameFile(a: string, b: string): boolean {
+  const [x, y] = [a, b].map(parts)
+  if (!x.nexus || !y.nexus) return false
+  if (x.download.toLowerCase() === y.download.toLowerCase()) return true
+  // shortcut: files of one mod from the same minute look alike, compare sizes if that happens.
+  const timed = x.spaced || y.spaced
+  return timed && x.nexus.id === y.nexus.id && x.nexus.minute === y.nexus.minute
 }
 /** The mod on Nexus Mods that an archive is from. */
 export const nexusId = (archive: Variant['archive']) =>
@@ -70,10 +88,7 @@ export function isFile(
   file: { fileId: number; filename: string },
 ): boolean {
   if (archive?.nexus?.fileId) return archive.nexus.fileId === file.fileId
-  const [own, other] = [archive?.filename ?? '', file.filename].map((name) =>
-    nexusFile(name)?.file.toLowerCase(),
-  )
-  return !!own && own === other
+  return sameFile(archive?.filename ?? '', file.filename)
 }
 /** The mod whose page this is the address of. */
 export const pageId = (text: string) =>
