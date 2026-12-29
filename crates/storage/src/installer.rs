@@ -7,6 +7,7 @@ mod choose;
 mod config;
 mod layout;
 pub(crate) use layout::is_known;
+mod pictures;
 mod suggest;
 #[cfg(test)]
 mod tests;
@@ -29,6 +30,7 @@ use crate::{
 };
 use choose::{evaluate, Facts, Plan, State};
 use config::{Config, Item};
+use pictures::Pictures;
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -134,6 +136,14 @@ impl Files {
             .binary_search_by(|&at| self.list[at].key.cmp(&key));
         Some(self.order[at.ok()?])
     }
+    /// The number of the file with this path.
+    fn place(&self, path: &str) -> Option<usize> {
+        let key = fold(path);
+        let at = self
+            .order
+            .binary_search_by(|&at| self.list[at].key.cmp(&key));
+        Some(self.order[at.ok()?])
+    }
     /// All files in a folder and the folders in it.
     fn below(&self, folder: &str) -> impl Iterator<Item = usize> + '_ {
         let mut start = format!("{}{folder}", self.base);
@@ -167,6 +177,8 @@ pub struct Package {
     pub(crate) member: Option<Membership>,
     /// Its files, if finding out the rest took unpacking all of them.
     kept: Option<Arc<Kept>>,
+    /// Those of the installer, if the archive has to be unpacked to get to them.
+    pictures: Option<Pictures>,
 }
 /// The collection that an archive is installed for. Its other mods answer the conditions of the
 /// installer then, instead of those in a profile.
@@ -263,6 +275,7 @@ impl Package {
             refused: None,
             member: None,
             kept: contents.kept.clone(),
+            pictures: None,
             files: Files::new(Vec::new(), HashSet::new()),
         };
         if let Some(at) = config {
@@ -275,6 +288,13 @@ impl Package {
                 });
                 let plugins = plugins.map(|(at, _)| at).collect();
                 package.masters = suggest::read_masters(&plugins, &contents, progress)?;
+                if package.kept.is_none() && package.archive.extension != "zip" {
+                    let images = config.images().filter_map(|path| files.place(path));
+                    let images = images.filter(|&at| files.list[at].bytes <= MAX_IMAGE);
+                    let staging = staging.map_or_else(std::env::temp_dir, Path::to_owned);
+                    let pictures = Pictures::new(source.to_owned(), images.collect(), staging);
+                    package.pictures = Some(pictures);
+                }
                 package.config = config;
                 package.files = files;
                 return Ok((package, contents));
@@ -358,23 +378,36 @@ impl Package {
         self
     }
 
-    /// One picture of the installer, by a path that `inspect_package` returned. In a 7z archive this can
-    /// mean unpacking everything before it, unless the package kept its files.
-    pub fn image(&self, path: &str, mut progress: impl FnMut(Progress) -> bool) -> Result<Image> {
+    /// Ends everybody who reads or waits for a picture.
+    pub fn stop_pictures(&self) {
+        if let Some(pictures) = &self.pictures {
+            pictures.stop();
+        }
+    }
+
+    /// One picture of the installer, by a path that `inspect_package` returned. This can take as long
+    /// as unpacking everything, but only once for all of them.
+    pub fn image(&self, path: &str, mut go_on: impl FnMut() -> bool) -> Result<Image> {
         const NO_IMAGE: Failure = Failure::new(
             "NO_IMAGE",
             "This picture is missing in the archive, too large or damaged.",
         );
-        let contents = self.contents(&self.path, &mut progress)?;
-        let files = &self.files.list;
-        let key = fold(path);
-        let at = files.iter().position(|file| file.key == key);
+        let at = self.files.place(path);
         let at = at
-            .filter(|&at| files[at].bytes <= MAX_IMAGE)
+            .filter(|&at| self.files.list[at].bytes <= MAX_IMAGE)
             .ok_or(NO_IMAGE)?;
-        let bytes = contents
-            .load(&BTreeSet::from([at]), &mut progress)?
-            .remove(&at);
+        let bytes = match (&self.kept, &self.pictures) {
+            (_, Some(pictures)) => pictures.get(at, go_on)?,
+            (kept, _) => {
+                let go_on = &mut |_: Progress| go_on();
+                // The import can have taken the files away.
+                let contents = match kept.as_ref().filter(|kept| kept.open(at).is_ok()) {
+                    Some(kept) => kept.into(),
+                    None => unpack::open(&self.path, go_on)?.1,
+                };
+                contents.load(&BTreeSet::from([at]), go_on)?.remove(&at)
+            }
+        };
         let bytes = bytes.ok_or(NO_IMAGE)?;
         let mime = match bytes.as_slice() {
             [0x89, b'P', b'N', b'G', b'\r', b'\n', 0x1A, b'\n', ..] => "image/png",

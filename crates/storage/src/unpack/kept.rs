@@ -33,7 +33,7 @@ pub(crate) fn in_use(dir: &Path) -> bool {
 }
 
 /// A new folder for `Kept::new`.
-pub(super) fn folder(inside: &Path) -> Result<(File, TempDir)> {
+pub(crate) fn folder(inside: &Path) -> Result<(File, TempDir)> {
     let dir = tempfile::Builder::new().prefix(PREFIX).tempdir_in(inside)?;
     let file = File::create_new(dir.path().join(LOCK))?;
     file.try_lock().map_err(std::io::Error::from)?;
@@ -51,7 +51,7 @@ impl Kept {
     pub(super) fn sizes(&self) -> Vec<u64> {
         self.files.iter().map(|(_, bytes)| *bytes).collect()
     }
-    pub(super) fn open(&self, i: usize) -> Result<File> {
+    pub(crate) fn open(&self, i: usize) -> Result<File> {
         Ok(File::open(self.dir.path().join(&self.files[i].0))?)
     }
     /// Whether all files are still there. An import takes those that it needs.

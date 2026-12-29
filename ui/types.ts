@@ -120,6 +120,8 @@ export type LibraryApi = {
   installer: (token: number, target: Target | null) => Promise<Wizard | null>
   pages: (token: number, choices: Choice[]) => Promise<Wizard>
   image: (token: number, image: string) => Promise<ArrayBuffer>
+  /** Ends the reading of pictures once the pages are gone. */
+  closeInstaller: (token: number) => Promise<void>
   cancel: (token: number) => Promise<void>
   files: (id: string) => Promise<LibraryFile[]>
   remove: (id: string) => Promise<void>

@@ -710,6 +710,7 @@ fn main() {
             imports::open_installer,
             imports::installer_pages,
             imports::installer_image,
+            imports::close_installer,
             imports::import_zip,
             imports::cancel_import,
             library_files,

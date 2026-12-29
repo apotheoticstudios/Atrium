@@ -58,6 +58,7 @@ export const library: LibraryApi = {
   installer: async () => null,
   pages: async () => Promise.reject(Error('no installer')),
   image: async () => Promise.reject(Error('no installer')),
+  closeInstaller: async () => {},
   cancel: async () => {},
   files: async (inspect) => bridge({ inspect }),
   remove: async (remove) => bridge({ remove }),

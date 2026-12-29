@@ -204,11 +204,11 @@ fn a_page_and_an_import_agree_about_an_installer() {
         for image in [&installer.image, &options[0].image] {
             let image = image.as_deref().unwrap();
             assert_eq!(image, "Forest 1.2/fomod/main.png");
-            let image = package.image(image, |_| true).unwrap();
+            let image = package.image(image, || true).unwrap();
             assert!(image.mime == "image/png" && image.bytes == PNG);
         }
         for bad in ["Forest 1.2/fomod/notes.png", "fomod/main.png", "../x", ""] {
-            let failure = package.image(bad, |_| true).err().unwrap();
+            let failure = package.image(bad, || true).err().unwrap();
             assert_eq!(failure.code, "NO_IMAGE");
         }
 

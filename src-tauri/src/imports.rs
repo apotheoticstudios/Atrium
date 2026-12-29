@@ -274,11 +274,20 @@ pub async fn installer_image(
         Source::Library,
         None,
         move |app| {
-            let package = offered(app, token)?.package.ok_or_else(expired)?;
-            Ok(Response::new(package.image(&image, |_| true)?.bytes))
+            let entry = offered(app, token)?;
+            let package = entry.package.as_ref().ok_or_else(expired)?;
+            let go_on = || !entry.cancel.load(Ordering::Relaxed);
+            Ok(Response::new(package.image(&image, go_on)?.bytes))
         },
     )
     .await
+}
+/// Nobody looks at the pages of this installer any more, so nobody needs its pictures.
+#[tauri::command]
+pub fn close_installer(app: AppHandle, token: u64) {
+    if let Some(package) = offered(&app, token).ok().and_then(|entry| entry.package) {
+        package.stop_pictures();
+    }
 }
 fn expired() -> Failure {
     Failure::new("EXPIRED", "Open the installer of this archive again.")

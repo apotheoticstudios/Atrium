@@ -45,6 +45,15 @@ pub(super) struct Choosable {
     pub files: Vec<Item>,
     pub flags: Vec<(String, String)>,
 }
+impl Config {
+    /// The paths of all pictures.
+    pub fn images(&self) -> impl Iterator<Item = &str> {
+        let groups = self.steps.iter().flat_map(|step| &step.groups);
+        let options = groups.flat_map(|group| &group.options);
+        let images = options.filter_map(|option| option.image.as_deref());
+        self.image.as_deref().into_iter().chain(images)
+    }
+}
 /// How many options of a group can be chosen.
 #[derive(Clone, Copy, Debug, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]

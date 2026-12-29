@@ -238,6 +238,44 @@ test('the pages of an installer decide what is imported', async () => {
   expect(await versions()).toEqual(['Pines 1.0'])
 })
 
+test('an installer asks for a few pictures at a time, and for none once it is closed', async () => {
+  const options = [...Array(9).keys()].map((i) => ({
+    ...{ name: `Bark ${i}`, description: '', image: `${i}.png`, kind: 'optional' as const },
+    ...{ on: false, locked: false, fits: [], lacks: [] },
+  }))
+  const group = { name: 'Bark', kind: 'any' as const, complete: true, options }
+  const asked: string[] = []
+  const ends: ((image: ArrayBuffer) => void)[] = []
+  const closed: number[] = []
+  await mount({
+    library: {
+      ...library,
+      installer: async () => ({
+        ...{ name: 'Pines', image: null, unmet: null, missing: [], bytes: 5, ready: true },
+        ...{ files: 1, pages: [{ step: 0, name: 'Bark', groups: [group] }] },
+      }),
+      image: (_, image) => {
+        asked.push(image)
+        return new Promise((resolve) => ends.push(resolve))
+      },
+      closeInstaller: async (token) => void closed.push(token),
+    },
+  })
+  await drop(offerOf(1))
+  await press('Next')
+  expect(asked).toEqual(['0.png', '1.png', '2.png', '3.png'])
+  await act(async () => ends[2](new ArrayBuffer(3)))
+  await wait(50)
+  expect(document.querySelectorAll('dialog img[src]')).toHaveLength(1)
+  expect(asked).toHaveLength(5)
+  expect(closed).toEqual([])
+  await press('Back')
+  expect(closed).toEqual([1])
+  await act(async () => ends.forEach((end) => end(new ArrayBuffer(3))))
+  await wait(50)
+  expect(asked).toHaveLength(5)
+})
+
 test('installing a mod again starts with what was chosen the last time', async () => {
   await twoMods()
   const old = [{ step: 0, group: 0, options: [1] }]

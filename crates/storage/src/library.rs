@@ -718,6 +718,8 @@ impl Store {
         profile: Option<&str>,
         mut progress: impl FnMut(Progress) -> bool,
     ) -> Result<ImportResult> {
+        // Nobody chooses any more, and the import can use the threads.
+        package.stop_pictures();
         let _guard = lock(&self.1)?;
         let choices = Some(choices);
         self.record_import(

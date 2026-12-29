@@ -80,6 +80,7 @@ const library: LibraryApi | undefined = desktop
       installer: (token, target) => invoke('open_installer', { token, target }),
       pages: (token, choices) => desktop.core.invoke('installer_pages', { token, choices }),
       image: (token, image) => desktop.core.invoke('installer_image', { token, image }),
+      closeInstaller: (token) => desktop.core.invoke('close_installer', { token }),
       cancel: (token) => desktop.core.invoke('cancel_import', { token }),
       files: (id) => invoke('library_files', { id }),
       remove: (id) => invoke('remove_version', { id }),

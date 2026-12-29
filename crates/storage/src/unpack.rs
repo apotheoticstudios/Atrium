@@ -138,7 +138,7 @@ pub(crate) const CHANGED: Failure = Failure::new(
     "ARCHIVE_CHANGED",
     "This archive changed since you opened it. Open it again.",
 );
-const CANCELLED: Failure = Failure::new("CANCELLED", "Cancelled. Nothing was changed.");
+pub(crate) const CANCELLED: Failure = Failure::new("CANCELLED", "Cancelled. Nothing was changed.");
 pub(crate) type Report<'a> = dyn FnMut(Progress) -> bool + 'a;
 pub(crate) fn report(f: &mut Report<'_>, stage: &'static str, done: u64, total: u64) -> Result<()> {
     let progress = Progress {
@@ -527,7 +527,7 @@ impl Contents {
         }
         let all = (0..self.sizes.len()).collect();
         let unpacked = kept::folder(inside).and_then(|folder| {
-            let digests = self.unpack(&all, folder.1.path(), "Reading installer", f)?;
+            let digests = self.digests(&all, folder.1.path(), "Reading installer", f)?;
             Ok((folder, digests))
         });
         let (folder, mut digests) = match unpacked {
@@ -588,24 +588,35 @@ impl Contents {
         if let Some(kept) = &self.kept {
             return kept.give(wanted, dir, f);
         }
-        self.unpack(wanted, dir, "Extracting files", f)
+        self.digests(wanted, dir, "Extracting files", f)
     }
-    fn unpack(
+    fn digests(
         &self,
         wanted: &BTreeSet<usize>,
         dir: &Path,
         stage: &'static str,
         f: &mut Report<'_>,
     ) -> Result<HashMap<usize, String>> {
-        room(dir, wanted.iter().map(|&i| self.sizes[i]).sum())?;
         let digests = Mutex::new(HashMap::with_capacity(wanted.len()));
+        let done = |i, digest| drop(lock(&digests).insert(i, digest));
+        self.unpack(wanted, dir, stage, &done, f)?;
+        Ok(unlock(digests))
+    }
+    /// Says of each file when it is there.
+    pub fn unpack(
+        &self,
+        wanted: &BTreeSet<usize>,
+        dir: &Path,
+        stage: &'static str,
+        done: &(dyn Fn(usize, String) + Sync),
+        f: &mut Report<'_>,
+    ) -> Result<()> {
+        room(dir, wanted.iter().map(|&i| self.sizes[i]).sum())?;
         let take = |i: usize, input: &mut dyn Read| {
-            let digest = unpack(input, self.sizes[i], dir)?;
-            lock(&digests).insert(i, digest);
+            done(i, unpack(input, self.sizes[i], dir)?);
             Ok(())
         };
-        self.read(wanted, stage, &take, f)?;
-        Ok(unlock(digests))
+        self.read(wanted, stage, &take, f)
     }
 
     /// The number of a file with each MD5 that occurs in the archive. Of several, it is the last.

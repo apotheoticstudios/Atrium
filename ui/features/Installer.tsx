@@ -52,6 +52,38 @@ function dataUrl(image: ArrayBuffer) {
   })
 }
 type Load = (image: string) => Promise<string>
+/** Loads each picture once, and only a few at a time, since each of them keeps a thread waiting. */
+class Pictures {
+  private found = new Map<string, Promise<string>>()
+  private waiting: (() => void)[] = []
+  private free = 4
+  constructor(private read: Load) {}
+  load: Load = (image) => {
+    let found = this.found.get(image)
+    if (!found) {
+      found = new Promise((resolve, reject) => {
+        this.waiting.push(() => {
+          this.free--
+          this.read(image)
+            .then(resolve, reject)
+            .finally(() => {
+              this.free++
+              this.next()
+            })
+        })
+      })
+      this.found.set(image, found)
+      this.next()
+    }
+    return found
+  }
+  close() {
+    this.waiting = []
+  }
+  private next() {
+    if (this.free) this.waiting.shift()?.()
+  }
+}
 
 function Picture({ load, image, alt }: { load: Load; image: string; alt: string }) {
   const [src, setSrc] = useState<string>()
@@ -114,14 +146,15 @@ export function Installer({
   const [busy, setBusy] = useState(false)
   const main = useRef<HTMLDivElement>(null)
   const asked = useRef(0)
-  const [load] = useState<Load>(() => {
-    const images = new Map<string, Promise<string>>()
-    return (image: string) => {
-      let found = images.get(image)
-      if (!found) images.set(image, (found = api.image(token, image).then(dataUrl)))
-      return found
-    }
-  })
+  const [pictures] = useState(() => new Pictures((image) => api.image(token, image).then(dataUrl)))
+  // Atrium may still be unpacking the archive for pictures that nobody sees any more.
+  useEffect(
+    () => () => {
+      pictures.close()
+      void api.closeInstaller(token)
+    },
+    [api, token, pictures],
+  )
   // The dialog puts the focus on its first button, but the choices matter.
   useEffect(() => {
     const input =
@@ -226,7 +259,7 @@ export function Installer({
               key={page.step + '.' + g}
               group={group}
               name={`${token}.${page.step}.${g}`}
-              load={load}
+              load={pictures.load}
               profile={profile}
               look={shown && shown.id.startsWith(g + '.') ? shown.id.slice(2) : undefined}
               setLook={(o) => setLook(g + '.' + o)}
@@ -271,7 +304,7 @@ export function Installer({
                 {...hint(big ? 'Make smaller' : 'Make larger')}
                 onClick={() => setBig(!big)}
               >
-                <Picture load={load} image={shown.option.image} alt={shown.option.name} />
+                <Picture load={pictures.load} image={shown.option.image} alt={shown.option.name} />
               </button>
             )}
             {shown && (
