@@ -96,6 +96,8 @@ const words: Record<string, (event: Event) => [done: string, doing: string, more
 }
 /** A run of Skyrim or of a tool. */
 export const isRun = ({ kind }: Event) => kind === 'game' || kind === 'tool'
+/** Whether its files can become a mod. */
+export const writes = (event: Event) => isRun(event) || event.kind === 'outside'
 export const verdicts: Record<Verdict, string> = {
   good: 'Went well',
   crashed: 'Crashed',

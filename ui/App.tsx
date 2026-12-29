@@ -15,6 +15,8 @@ import { failure, type Failure } from './features/failure'
 import { newestFirst } from './features/format'
 import { Hints } from './features/Hint'
 import { EventDetails } from './features/EventDetails'
+import { freeName, MakeMod } from './features/MakeMod'
+import { writes } from './features/history'
 import { History } from './features/HistoryPage'
 import { useRuns } from './features/runs'
 import { SearchPanel, useSearches } from './features/FindMod'
@@ -233,6 +235,8 @@ export function App(props: AppProps) {
     return conflicts.pairs.filter((pair) => winner(pair) < 0).length
   }, [conflicts, profile?.policy])
 
+  /** Files that something changed after the last deploy, to make a mod of. */
+  const [kept, setKept] = useState<{ event: Event; files: string[] }>()
   const sent = useRef<Row[]>([])
   const deploy = useDeploy({
     api: deployment,
@@ -245,6 +249,15 @@ export function App(props: AppProps) {
     },
     show: setNote,
     move,
+    keep: async (files) => {
+      // Files that another event changed stay blocked, so the next deploy asks about them.
+      for (const path of files.slice(0, 20)) {
+        const past = await props.desk?.ask('fileHistory', { path }).catch(() => [])
+        const last = past?.[0]
+        if (last && last.change.kind !== 'removed' && writes(last.event))
+          return () => setKept({ event: last.event, files })
+      }
+    },
     onDone: ({ deployed: own }) => {
       const mods = new Map(now.current.data!.variants.map((v) => [v.id, v.modId]))
       const rows = sent.current.map((r) => ({ ...r, modId: mods.get(r.variantId)! }))
@@ -332,6 +345,7 @@ export function App(props: AppProps) {
       if (made === 'same')
         return setNote({ kind: 'check', title: `${name} is up to date`, text: 'No file changed.' })
       await perform({ type: 'load' })
+      deploy.forgive()
       const title = (made === 'added' ? 'Added ' : 'Updated ') + name
       setNote({ kind: 'check', title, text: `Deploy ${own.name} to use it.` })
     } catch (err) {
@@ -1069,6 +1083,22 @@ export function App(props: AppProps) {
           tell={setNote}
           changed={() => {}}
           close={() => setShown(undefined)}
+        />
+      )}
+      {kept && (
+        <MakeMod
+          desk={props.desk!}
+          event={kept.event}
+          first={freeName(kept.event, data.variants)}
+          files={kept.files}
+          profile={saved.name}
+          target={save}
+          refresh={() => {
+            deploy.forgive()
+            return perform({ type: 'load' })
+          }}
+          tell={setNote}
+          close={() => setKept(undefined)}
         />
       )}
       {note && <Notice note={note} close={() => setNote(null)} />}

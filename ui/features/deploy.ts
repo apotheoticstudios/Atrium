@@ -43,6 +43,7 @@ export function useDeploy({
   onDone,
   show,
   move,
+  keep,
 }: {
   api: DeploymentApi | undefined
   state: DeploymentState | undefined
@@ -53,6 +54,8 @@ export function useDeploy({
   show: (note: Note | null) => void
   /** Offers to move the library. */
   move: () => void
+  /** How to make a mod of these changed files, if that is possible. */
+  keep: (paths: string[]) => Promise<(() => void) | undefined>
 }) {
   const [run, setRun] = useState<Run | null>(null)
   const [stopped, setStopped] = useState<Note | null>(null)
@@ -126,13 +129,13 @@ export function useDeploy({
         onState(await api!.resolve(plan.id, null, action))
         plan = await api!.preview(target)
       }
-      if (plan.blockers.length) return stop(blocked(kind, plan))
+      if (plan.blockers.length) return stop(await blocked(kind, plan))
       const next = await api!.apply(plan.id)
       onState(next)
       onDone(next)
     })
 
-  function blocked(kind: Kind, { blockers }: DeploymentPlan): Note {
+  async function blocked(kind: Kind, { blockers }: DeploymentPlan): Promise<Note> {
     const problems = blockers.filter((b) => !b.action)
     if (problems.length) {
       const [{ path, message }] = problems
@@ -150,11 +153,15 @@ export function useDeploy({
         ? 'Atrium can put the files of your mods back. It keeps the changed ones and returns them when you purge.'
         : 'Purge can leave them as they are.'
     const go = () => void start(kind, new Set(paths))
+    const make = kind === 'deploy' && (await keep(paths))
     return {
       kind: 'cross',
       title: count(paths.length, 'file') + ' changed outside Atrium',
       text: `${list(paths.map(fileName))}, since the last deploy. ${what}`,
-      actions: [{ label: kind === 'deploy' ? 'Replace them' : 'Keep the changes', go }],
+      actions: [
+        { label: kind === 'deploy' ? 'Replace them' : 'Keep the changes', go },
+        ...(make ? [{ label: 'Make a mod', go: make }] : []),
+      ],
       files: paths.length > 3 ? paths : undefined,
     }
   }

@@ -36,10 +36,22 @@ export function placesOf(paths: string[]) {
   return [...found.values()].sort((a, b) => b.files - a.files)
 }
 
+/** A name that no mod has yet, since a new version takes the place of the last one. */
+export function freeName({ kind, subject }: Event, mods: { name: string }[]) {
+  const name = kind === 'outside' ? 'Changed files' : subject + ' output'
+  const taken = new Set(mods.map((mod) => mod.name.toLowerCase()))
+  for (let n = 1; ; n++) {
+    const free = n > 1 ? `${name} ${n}` : name
+    if (!taken.has(free.toLowerCase())) return free
+  }
+}
+
 /** Turns what a run wrote into a mod of the library. */
 export function MakeMod({
   desk,
   event,
+  first = event.subject + ' output',
+  files,
   target,
   profile,
   refresh,
@@ -48,6 +60,10 @@ export function MakeMod({
 }: {
   desk: Desk
   event: Event
+  /** What it is called unless the person changes that. */
+  first?: string
+  /** Only these of its files. */
+  files?: string[]
   target: () => Promise<Target>
   /** The profile that gets the mod. */
   profile: string
@@ -56,12 +72,13 @@ export function MakeMod({
   close: (done: boolean) => void
 }) {
   const task = useTask(desk)
-  const [name, setName] = useState(event.subject + ' output')
+  const [name, setName] = useState(first)
   const [places, setPlaces] = useState<Place[]>()
   const [chosen, setChosen] = useState(0)
   const [error, setError] = useState('')
   useEffect(() => {
     let wanted = true
+    const only = files && new Set(files.map((path) => path.toLowerCase()))
     void (async () => {
       const paths: string[] = []
       for (let total = 1; wanted && paths.length < Math.min(total, MOST);) {
@@ -72,19 +89,23 @@ export function MakeMod({
         paths.push(...page.files.map(({ kind, path }) => (kind === 'removed' ? '' : path)))
         total = page.total
       }
-      if (wanted) setPlaces(placesOf(paths.filter(Boolean)))
+      const fits = (path: string) => path && (!only || only.has(path.toLowerCase()))
+      if (wanted) setPlaces(placesOf(paths.filter(fits)))
     })().catch((err) => wanted && setError(failure(err).message))
     return () => {
       wanted = false
     }
-  }, [desk, event.id])
+  }, [desk, event.id, files])
   async function go(e: FormEvent) {
     e.preventDefault()
     setError('')
     const capture = { event: event.id, name: name.trim(), from: places![chosen].from }
     try {
       await task.run(async () =>
-        desk.ask('capture', { capture: { ...capture, files: null }, target: await target() }),
+        desk.ask('capture', {
+          capture: { ...capture, files: files ?? null },
+          target: await target(),
+        }),
       )
       await refresh()
       tell({ kind: 'check', title: 'Added ' + capture.name, text: `It is on in ${profile}.` })

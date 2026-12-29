@@ -7,7 +7,7 @@ import { Dialog } from './Dialog'
 import { failure } from './failure'
 import { bytes } from './format'
 import { hint } from './Hint'
-import { differences, eventWords, isBad, isRun, signOf, verdicts } from './history'
+import { differences, eventWords, isBad, isRun, signOf, verdicts, writes } from './history'
 import { MakeMod } from './MakeMod'
 import type { Note } from './Notice'
 import { Differences, restored } from './Restore'
@@ -102,7 +102,6 @@ export function EventDetails({
   const lines = shown?.is && differences(shown.is)
 
   const running = runs.some(({ id }) => id === event.id)
-  const writes = isRun(event) || event.kind === 'outside'
   /** The profile of the event, or the open one if that is gone. */
   async function targetOf() {
     const mine = await save()
@@ -219,7 +218,7 @@ export function EventDetails({
             Save report
           </button>
         )}
-        {tab === 'files' && writes && (
+        {tab === 'files' && writes(event) && (
           <button
             className="at-btn t-strong"
             {...hint('Copies them into the library, so that you can turn them off or undo them')}
