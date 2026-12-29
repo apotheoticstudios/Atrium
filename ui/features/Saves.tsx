@@ -56,10 +56,17 @@ export function Saves({
   const [menu, setMenu] = useState<MenuAt>()
   const [removing, setRemoving] = useState(false)
   const analysis = report?.analysis?.id
+  // The new ones of the last run come back once Atrium has recorded it.
+  useEffect(() => {
+    const sub = desk.runs((ended) => ended && setTurn((n) => n + 1))
+    return () => void sub.then((stop) => stop())
+  }, [desk])
   useEffect(() => {
     let wanted = true
+    let later: ReturnType<typeof setTimeout>
     const stop = () => {
       wanted = false
+      clearTimeout(later)
     }
     if (!report) return stop
     setError('')
@@ -77,7 +84,13 @@ export function Saves({
         setOwn(own)
         setSaves(saves)
       },
-      (err) => wanted && setError(failure(err).message),
+      (err) => {
+        if (!wanted) return
+        const { code, message } = failure(err)
+        // Atrium itself is busy for a moment, most often with the saves of the last run.
+        if (code === 'LIBRARY_BUSY') later = setTimeout(() => setTurn((n) => n + 1), 1000)
+        else setError(message)
+      },
     )
     return stop
   }, [desk, report, analysis, turn])

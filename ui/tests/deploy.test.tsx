@@ -11,6 +11,7 @@ import { act } from 'react'
 import { beforeEach, expect, test } from 'vitest'
 import type { DeploymentApi, DeploymentState } from '../deployment'
 import type { LaunchAction, LauncherApi, LaunchState } from '../launcher'
+import { queued } from '../queue'
 import type { Progress } from '../types'
 import {
   add,
@@ -25,6 +26,7 @@ import {
   link,
   mount,
   press,
+  problems,
   profile,
   query,
   saved,
@@ -141,6 +143,10 @@ test('a deploy shows how far it is, and stops only while that still works', asyn
   const report = (stage: string, done: number, total: number, cancellable: boolean) =>
     act(async () => notify({ stage, done, total, cancellable }))
   await press('Deploy')
+  // Nothing moves yet, so it says what takes so long.
+  expect(deploy()).toBe('Checking files')
+  await report('Checking files', 0, 9, true)
+  expect(deploy()).toBe('Checking files')
   await report('Copying files', 1, 2, true)
   expect(deploy()).toBe('Deploying 55%')
   await act(async () => expect(app.guard!(() => {})).toBe(true))
@@ -308,6 +314,34 @@ test('Launch checks first, and starts Skyrim only when nothing is in the way', a
   await press('Launch')
   expect(sent.slice(-2)).toEqual(['check', 'runGame'])
   expect(document.querySelector('.at-note')).toBeNull()
+})
+
+test('Launch says that it waits for the check of Problems', async () => {
+  const sent: string[] = []
+  let done!: () => void
+  // The desktop sends one call after the other.
+  await mount({
+    launcher: (_, action) =>
+      queued(async () => {
+        sent.push(action.type)
+        return ready
+      }),
+    problems: {
+      ...problems,
+      list: () => queued(() => new Promise((resolve) => (done = () => resolve([])))),
+    },
+  })
+  const button = () => query<HTMLButtonElement>('.at-launch')
+  await visit('problems')
+  sent.length = 0
+  await press('Launch')
+  expect(button().textContent).toBe('Checking files')
+  expect(button().disabled).toBe(true)
+  expect(sent).toEqual([])
+  await act(async () => done())
+  await wait()
+  expect(sent.slice(0, 2)).toEqual(['check', 'runGame'])
+  expect(button().textContent).toBe('Launch')
 })
 
 test('tools run, and the person can name, order and pin them', async () => {

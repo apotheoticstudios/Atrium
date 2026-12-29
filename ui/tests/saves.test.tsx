@@ -2,6 +2,7 @@ import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act } from 'react'
 import { expect, test } from 'vitest'
+import type { Event } from '../history'
 import type { LogsApi } from '../logs'
 import {
   app,
@@ -146,6 +147,40 @@ test('saves are copied, removed and kept from other profiles', async () => {
   )
   await wait(300)
   expect(rows()).toHaveLength(1)
+})
+
+test('saves wait for Atrium to record the last run, and then show the new ones', async () => {
+  let busy = 2
+  let ended!: (event: Event | null) => void
+  game('Save1.ess', 'Lydia', 31, [])
+  await mount({
+    desk: {
+      ...desk,
+      saves: async (...from) => {
+        if (busy-- > 0) throw { code: 'LIBRARY_BUSY', message: 'Try again shortly.' }
+        return desk.saves(...from)
+      },
+      runs: async (cb) => {
+        ended = cb
+        return () => {}
+      },
+    },
+  })
+  await wait(300)
+  await open('Saves')
+  expect(text('.at-saves')).toContain('Reading the saves')
+  expect(document.querySelector('.at-saves [role=alert]')).toBeNull()
+  // It tries again every second.
+  await wait(1200)
+  await wait(1200)
+  expect(rows()).toHaveLength(1)
+  game('Auto1.ess', 'Serana', 12, [])
+  await act(async () => ended(null))
+  await wait(200)
+  expect(rows()).toHaveLength(1)
+  await act(async () => ended({ id: 1, kind: 'game', details: {} } as Event))
+  await wait(300)
+  expect(rows()).toHaveLength(2)
 })
 
 test('INI settings are changed, added and removed together', async () => {

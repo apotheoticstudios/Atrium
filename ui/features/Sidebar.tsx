@@ -122,18 +122,22 @@ export function Sidebar({
             ? launch.running.hung
               ? 'Skyrim does not respond'
               : 'Skyrim is running'
-            : launch.title,
+            : launch.busy
+              ? 'Skyrim starts after that'
+              : launch.title,
         )}
         onClick={launch.go}
       >
         <Icon name="run" />
-        <span>{launch.running ? 'Running' : 'Launch'}</span>
+        <span>{launch.running ? 'Running' : launch.busy ? CHECKING : 'Launch'}</span>
       </button>
     </nav>
   )
 }
 
 const doing = { deploy: 'Deploying', purge: 'Purging', recover: 'Undoing' }
+/** Large profiles take a while, and only one check runs at a time. */
+const CHECKING = 'Checking files'
 
 function DeployButton({
   run,
@@ -165,7 +169,11 @@ function DeployButton({
     const canStop = run.cancellable && !run.cancelling
     return button(
       run.kind === 'purge' ? 'purge' : 'deployment',
-      run.cancelling ? 'Cancelling' : `${doing[run.kind]} ${run.percent}%`,
+      run.cancelling
+        ? 'Cancelling'
+        : run.percent || run.kind === 'recover'
+          ? `${doing[run.kind]} ${run.percent}%`
+          : CHECKING,
       canStop ? 'Press to cancel' : 'Atrium has to finish this step',
       {
         state: 'busy',
