@@ -204,7 +204,7 @@ export function SearchPanel({
             : done
               ? 'If it only comes up together with another mod, this is one of the two.'
               : here
-                ? `Deploy, start Skyrim and look. ${count(suspects.length, 'mod')} left, about ${count(left, 'more start')}.`
+                ? `Launch Skyrim and look. ${count(suspects.length, 'mod')} left, about ${count(left, 'more start')}.`
                 : `This search in ${name(search.profile)} goes on in its copy ${name(trial)}.`}
         </p>
         {error && (

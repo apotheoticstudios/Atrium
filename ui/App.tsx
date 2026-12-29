@@ -9,6 +9,7 @@ import { Conflicts, type View } from './features/Conflicts'
 import { Downloads } from './features/DownloadsPage'
 import { conflictFiles, conflictsOf, judge, none } from './features/pairs'
 import { useDeploy } from './features/deploy'
+import { fixesOf, PLUGIN } from './features/fixes'
 import { useHealth } from './features/health'
 import { useLoot } from './features/loot'
 import { Empty } from './features/Empty'
@@ -45,7 +46,7 @@ import { updatesOf, useNexus, withPages } from './features/nexus'
 import type { NexusApi } from './nexus'
 import type { ProblemsApi } from './problems'
 import type { Desk, Section } from './requests'
-import type { LaunchAction, LauncherApi, LaunchState } from './launcher'
+import type { Check, LaunchAction, LauncherApi, LaunchState } from './launcher'
 import type { LogsApi } from './logs'
 import type { LootApi } from './loot'
 import type { Draft, Plugin, PluginLine, PreviewApi, PreviewFile, Report } from './preview'
@@ -69,6 +70,8 @@ type Step = Draft & { sections?: Section[]; page: Page; view: View }
 /** Unsaved changes, and the profile that they belong to. */
 type Own = Draft & { id: string }
 
+/** The checks before a launch that a deploy puts right. */
+const FOLDER = ['Recovery', 'Deployment']
 const target = ({ id, revision }: Profile) => ({ id, revision })
 const pick = (data: Workspace) => data.profiles.find((p) => p.id === data.selectedId)
 
@@ -167,6 +170,10 @@ export function App(props: AppProps) {
   const [launch, setLaunch] = useState<LaunchState>()
   /** What is about to start. */
   const [starting, setStarting] = useState<string[]>([])
+  /** The same for a second press before the first one shows. */
+  const begun = useRef(new Set<string>())
+  /** Nothing keeps Skyrim from starting any more. */
+  const [launching, setLaunching] = useState(false)
   const [checks, setChecks] = useState(0)
   const again = useCallback(() => setChecks((n) => n + 1), [])
   /** Load orders before each change on Plugins. */
@@ -352,11 +359,13 @@ export function App(props: AppProps) {
     }
   }
   const [shown, setShown] = useState<Event>()
-  async function showRun(tool: string) {
+  /** Opens the last run of a tool, or of Skyrim. */
+  async function showRun(tool?: string) {
     try {
-      const query = { kinds: ['tool'], profileId: saved!.id, search: tool, limit: 50 }
+      const kinds = [tool ? 'tool' : 'game']
+      const query = { kinds, profileId: saved!.id, search: tool, limit: 50 }
       const events = await props.desk!.ask('events', { query })
-      const last = events.find(({ subject }) => subject === tool)
+      const last = events.find(({ subject }) => !tool || subject === tool)
       if (last) return setShown(last)
       throw Error('Atrium has no record of this run any more.')
     } catch (err) {
@@ -697,48 +706,97 @@ export function App(props: AppProps) {
     setQueue((queue) => ({ ...queue, offers: [...queue.offers, ...offers] }))
   }
 
-  async function run(tool: string, action: LaunchAction) {
-    if (running.includes(tool)) return
+  const fixes = fixesOf({
+    ...{ variants, plugins, nexus, updates, latest, change, go, reinstall },
+    tools: launch?.tools ?? [],
+    running,
+    run: (id) => void run(id),
+    recover: () => void deploy.check(),
+    find: () => void findGame(),
+    report: () => void showRun(),
+  })
+  /** Shows a tool, or Skyrim as `game`, as starting until this is done. */
+  async function attempt(tool: string, task: () => Promise<unknown>) {
+    if (running.includes(tool) || begun.current.has(tool)) return
+    begun.current.add(tool)
     setStarting((all) => [...all, tool])
     setNote(null)
     try {
-      if (tool === 'game') {
-        const found = await act({ type: 'check' })
-        const problems = found!.checks.filter((c) => c.level === 'blocked')
-        if (problems.length) {
-          const own = ['Recovery', 'Deployment'].includes(problems[0].label)
-          if (!own || !(await deploy.check())) setNote(cannotLaunch(found!, problems[0]))
-          return
-        }
-      }
-      if (await act(action)) {
-        setRuns({ ...runs, [profile!.id]: { ...runs[profile!.id], [tool]: Date.now() } })
-      }
+      await task()
     } catch (err) {
       const { message } = failure(err)
       const title = tool === 'game' ? 'Can’t launch' : 'Can’t run this tool'
       setNote({ kind: 'cross', title, text: message })
     } finally {
+      begun.current.delete(tool)
       setStarting((all) => all.filter((t) => t !== tool))
     }
   }
-  function cannotLaunch(found: LaunchState, { label, detail }: { label: string; detail: string }) {
-    const plugin = /\.es[mpl]$/i.test(label)
-    const named = plugin || label.includes('/')
-    const way =
-      !found.game?.valid || label === 'Skyrim version'
-        ? { label: 'Open Settings', go: () => go('settings') }
-        : plugin
-          ? { label: 'Show in Plugins', go: () => go('plugins') }
-          : label === 'Deployment'
-            ? { label: 'Deploy', go: () => void deploy.start('deploy') }
-            : undefined
-    const all = { label: 'Show all', go: () => go('problems') }
+  async function start(tool: string, action: LaunchAction) {
+    if (await act(action))
+      setRuns({ ...runs, [profile!.id]: { ...runs[profile!.id], [tool]: Date.now() } })
+  }
+  const run = (id: string) => attempt(id, () => start(id, { type: 'runTool', id }))
+  /** Starts Skyrim, once it has the files of the profile. */
+  async function play() {
+    if (deploy.after(play)) return
+    const launchIt = async (state: LaunchState) => {
+      setLaunching(true)
+      try {
+        await start('game', { type: 'runGame', skse: !!state.game?.skse })
+      } finally {
+        setLaunching(false)
+      }
+    }
+    let first = false
+    await attempt('game', async () => {
+      const state = (await act({ type: 'check' }))!
+      const { checks } = state
+      const own = checks.filter((c) => FOLDER.includes(c.label) && c.level !== 'ok')
+      const blocked = own.filter((c) => c.level === 'blocked').length
+      const other = checks.find((c) => c.level === 'blocked' && !own.includes(c))
+      if (other) return setNote(cannotLaunch(other, state.blockers - blocked))
+      first = blocked > 0 || (own.length > 0 && !off)
+      if (!first) await launchIt(state)
+    })
+    // SKSE can be one of the mods, so it is only there after that.
+    const after = () => attempt('game', async () => launchIt((await act({ type: 'status' }))!))
+    if (first) await deploy.before(after)
+  }
+  function cannotLaunch({ label, detail }: Check, blockers: number): Note {
+    const known = health.problems?.find((p) => p.level === 'blocked' && p.text === detail)
+    const problem = known ?? {
+      ...{ key: label, level: 'hint' as const, title: label, text: detail },
+      ...{ files: [], mods: [], fix: null, silenced: false },
+    }
+    const way = fixes.wayOf(problem)
+    const help = way && !way.off && !way.choices ? way : undefined
+    const solve = () => {
+      setNote(null)
+      void help!.go()
+    }
+    const all = { label: blockers > 1 ? 'Show all' : 'Open Problems', go: () => go('problems') }
+    const named = PLUGIN.test(label) || label.includes('/')
     return {
-      kind: 'cross' as const,
-      title: 'Can’t launch' + (found.blockers > 1 ? `, ${count(found.blockers, 'problem')}` : ''),
-      text: named ? `${label}: ${detail}` : detail,
-      actions: [...(way ? [way] : []), ...(found.blockers > 1 ? [all] : [])],
+      kind: 'cross',
+      title: 'Can’t launch' + (blockers > 1 ? `, ${count(blockers, 'problem')}` : ''),
+      text: known ? `${known.title}. ${detail}` : named ? `${label}: ${detail}` : detail,
+      actions: [
+        ...(help ? [{ label: help.label, go: solve }] : []),
+        ...(help && blockers < 2 ? [] : [all]),
+      ],
+    }
+  }
+  async function findGame() {
+    const actions = [{ label: 'Open Settings', go: () => go('settings') }]
+    const title = 'Can’t find Skyrim'
+    try {
+      const state = await act({ type: 'detect' })
+      if (state?.game?.valid) return again()
+      const text = 'It is in none of the Steam libraries. Choose its folder yourself.'
+      setNote({ kind: 'cross', title, text, actions })
+    } catch (err) {
+      setNote({ kind: 'cross', title, text: failure(err).message, actions })
     }
   }
 
@@ -747,7 +805,7 @@ export function App(props: AppProps) {
     current && deployed?.id === saved.id ? changesOf(profile.rows, variants, deployed) : undefined
   const done =
     current && !draft && !installed.outdated && installed.deployed?.revision === saved.revision
-  const purge = () => void deploy.start('purge')
+  const purge = () => void deploy.purge()
   const nothing = hasFiles(installed) ? undefined : 'Nothing is deployed'
   const tools = sortTools(launch?.tools ?? [], pins.includes(PURGE))
   const off = !deployment
@@ -770,10 +828,7 @@ export function App(props: AppProps) {
             ...tool,
             mark: <Mark tool={tool} />,
             busy: running.includes(tool.id),
-            go: () =>
-              tool.status === 'missing'
-                ? go('tools', tool.id)
-                : void run(tool.id, { type: 'runTool', id: tool.id }),
+            go: () => (tool.status === 'missing' ? go('tools', tool.id) : void run(tool.id)),
           },
     )
   const settings = {
@@ -833,7 +888,6 @@ export function App(props: AppProps) {
     if (stays) setEnding(trial)
   }
   const undoable = past.length > 0
-  const pressDeploy = () => (deploy.stopped ? setNote(deploy.stopped) : void deploy.start('deploy'))
   const offered = queue.offers.length > 0
   const mods = {
     data,
@@ -858,19 +912,22 @@ export function App(props: AppProps) {
         stopping={health.stopping}
         deploy={{
           run: deploy.run,
-          stopped: !!deploy.stopped,
+          stopped: deploy.stopped,
           done,
           off,
-          changes: changes?.total ?? 0,
-          press: pressDeploy,
+          changes: installed && (changes?.total ?? 0),
+          press: () => void deploy.press(),
           cancel: deploy.cancel,
         }}
         pins={beside}
         launch={{
           busy: running.includes('game'),
+          ready: launching,
           running: live.find((run) => run.game),
-          title: game?.skse ? 'Start Skyrim with SKSE' : 'Start Skyrim',
-          go: () => void run('game', { type: 'runGame', skse: !!game?.skse }),
+          title:
+            (installed && !done && !off ? 'Deploy and start Skyrim' : 'Start Skyrim') +
+            (game?.skse ? ' with SKSE' : ''),
+          go: () => void play(),
         }}
       />
       <main>
@@ -1032,18 +1089,10 @@ export function App(props: AppProps) {
               key={saved.id}
               {...mods}
               health={health}
-              sources={props.problems.sources}
-              tools={tools}
-              running={running}
-              run={(id) => void run(id, { type: 'runTool', id })}
-              deploy={{
-                off: working ? 'Atrium is working on the folder' : off,
-                go: pressDeploy,
-                recover: () => void deploy.check(),
-              }}
-              reinstall={reinstall}
+              fixes={fixes}
+              nexus={nexus}
+              offer={offer}
               undo={undoable ? undo : undefined}
-              tell={setNote}
               desk={props.desk}
               reaches={!!installed?.game}
               searching={searches.length > 0}
@@ -1064,7 +1113,7 @@ export function App(props: AppProps) {
             desk={props.desk}
             runs={runs[saved.id] ?? {}}
             show={props.desk && (({ name }) => void showRun(name))}
-            run={(id) => void run(id, { type: 'runTool', id })}
+            run={(id) => void run(id)}
             purge={{ go: purge, off: nothing, busy: working }}
             act={act}
           />
@@ -1113,9 +1162,10 @@ export function App(props: AppProps) {
           files={kept.files}
           profile={saved.name}
           target={save}
-          refresh={() => {
+          refresh={async () => {
             deploy.forgive()
-            return perform({ type: 'load' })
+            await perform({ type: 'load' })
+            deploy.resume()
           }}
           tell={setNote}
           close={() => setKept(undefined)}

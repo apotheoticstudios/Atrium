@@ -55,12 +55,20 @@ export function Sidebar({
     done: boolean
     /** Why there is nothing to deploy. */
     off?: string
-    changes: number
+    /** Unknown at first, and 0 if Atrium cannot count them. */
+    changes: number | undefined
     press: () => void
     cancel: () => void
   }
   pins: Pin[]
-  launch: { busy: boolean; running?: OpenRun; title: string; go: () => void }
+  launch: {
+    busy: boolean
+    /** Nothing is in the way any more. */
+    ready: boolean
+    running?: OpenRun
+    title: string
+    go: () => void
+  }
 }) {
   const link = (key: Page) => {
     const number = { conflicts: unresolved, problems: stopping }[key as string]
@@ -118,23 +126,7 @@ export function Sidebar({
           </button>
         ))}
       </div>
-      <button
-        className="at-launch t-strong"
-        disabled={launch.busy}
-        {...hint(
-          launch.running
-            ? launch.running.hung
-              ? 'Skyrim does not respond'
-              : 'Skyrim is running'
-            : launch.busy
-              ? 'Skyrim starts after that'
-              : launch.title,
-        )}
-        onClick={launch.go}
-      >
-        <Icon name="run" />
-        <span>{launch.running ? 'Running' : launch.busy ? CHECKING : 'Launch'}</span>
-      </button>
+      <LaunchButton {...launch} run={deploy.run} />
     </nav>
   )
 }
@@ -142,6 +134,51 @@ export function Sidebar({
 const doing = { deploy: 'Deploying', purge: 'Purging', recover: 'Undoing' }
 /** Large profiles take a while, and only one check runs at a time. */
 const CHECKING = 'Checking files'
+const far = (run: Run) =>
+  run.percent || run.kind === 'recover' ? `${doing[run.kind]} ${run.percent}%` : CHECKING
+const filled = (run: Run) => ({ '--at': run.percent + '%' }) as CSSProperties
+
+function LaunchButton({
+  run,
+  busy,
+  ready,
+  running,
+  title,
+  go,
+}: Parameters<typeof Sidebar>[0]['launch'] & { run: Run | null }) {
+  const first = run?.before ? run : undefined
+  const said = running
+    ? running.hung
+      ? 'Skyrim does not respond'
+      : 'Skyrim is running'
+    : run?.cancelling
+      ? 'Atrium stops the deploy first'
+      : busy || first
+        ? 'Skyrim starts after that'
+        : title
+  return (
+    <button
+      className={`at-launch ${first ? 'busy' : ''} t-strong`}
+      disabled={busy || !!first || !!run?.cancelling}
+      {...hint(said)}
+      style={first && filled(first)}
+      onClick={go}
+    >
+      <Icon name="run" />
+      <span>
+        {running
+          ? 'Running'
+          : first
+            ? far(first)
+            : ready
+              ? 'Launching'
+              : busy
+                ? CHECKING
+                : 'Launch'}
+      </span>
+    </button>
+  )
+}
 
 function DeployButton({
   run,
@@ -156,7 +193,14 @@ function DeployButton({
     icon: IconName,
     label: string,
     title: string,
-    { state = '', disabled = false, go = press, style = {} as CSSProperties } = {},
+    {
+      state = '',
+      disabled = false,
+      go = press,
+      style = {} as CSSProperties,
+      // What is new, as a number or without one.
+      news = undefined as string | undefined,
+    } = {},
   ) => (
     <button
       className={`at-deploy ${state} t-strong`}
@@ -167,23 +211,22 @@ function DeployButton({
     >
       <Icon name={icon} />
       <span>{label}</span>
+      {news !== undefined && <i data-news={news} aria-hidden />}
     </button>
   )
   if (run) {
     const canStop = run.cancellable && !run.cancelling
+    // Launch says how far it is then.
+    const word = run.before ? (canStop ? 'Cancel' : doing[run.kind]) : far(run)
     return button(
       run.kind === 'purge' ? 'purge' : 'deployment',
-      run.cancelling
-        ? 'Cancelling'
-        : run.percent || run.kind === 'recover'
-          ? `${doing[run.kind]} ${run.percent}%`
-          : CHECKING,
+      run.cancelling ? 'Cancelling' : word,
       canStop ? 'Press to cancel' : 'Atrium has to finish this step',
       {
-        state: 'busy',
+        state: run.before ? '' : 'busy',
         disabled: !canStop,
         go: cancel,
-        style: { '--at': run.percent + '%' } as CSSProperties,
+        style: filled(run),
       },
     )
   }
@@ -191,5 +234,11 @@ function DeployButton({
   if (done)
     return button('check', 'Deployed', 'The folder matches this profile', { disabled: true })
   if (off) return button('deployment', 'Deploy', off, { disabled: true })
-  return button('deployment', 'Deploy', changes ? 'Deploy ' + count(changes, 'change') : '')
+  if (changes === undefined) return button('deployment', 'Deploy', '')
+  return button(
+    'deployment',
+    'Deploy',
+    changes ? 'Deploy ' + count(changes, 'change') : 'The folder does not match this profile yet',
+    { news: changes ? changes.toLocaleString('en-US') : '' },
+  )
 }
