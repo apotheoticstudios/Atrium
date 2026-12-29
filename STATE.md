@@ -16,7 +16,11 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-None.
+One list from the owner in three parts, which come together on `main`. Leave these files alone until then.
+
+- **Installs:** one press to install a mod with what it needs, no import window, a limit for downloads at once, deleting mods that profiles use. `ImportDialog`, `Browse`, `BrowseMod`, `Library`, `Settings`, `nexus.ts`, `needs.rs`, `nexus.rs`, `crates/online`.
+- **Collections:** browsing them, and a simpler page and installation. `Collections`, `CollectionDialogs`, `collect.ts`, `crates/storage/src/collections`.
+- **Problems and deploy:** categories and fixes in one press, deploying on Launch. `Problems`, `health.ts`, `health.rs`, `deploy.ts`, `Sidebar`, `launcher.rs`.
 
 ## Hands-on queue for Codex
 

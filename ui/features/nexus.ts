@@ -228,6 +228,34 @@ export function useNexus(
   async function learn(action: NexusAction) {
     return take(await api!.act(action)) ?? take(await api!.act({ type: 'status' }))
   }
+  /** Downloads a file, or opens the page where a free account has to start that. */
+  async function get(own: Wanted) {
+    const { id: modId, file: fileId } = own
+    setFailed(undefined)
+    setSent(undefined)
+    wanted.current.set(`${modId}-${fileId}`, own)
+    try {
+      if (account !== null && account?.premium !== false)
+        return void (await api!.act({ type: 'download', modId, fileId }))
+      await openPage(modId, fileId)
+      setSent(modId)
+    } catch (err) {
+      setFailed({ id: modId, message: failure(err).message })
+    }
+  }
+  /** Downloads the main file of each of these mods. Without one, only the person can choose. */
+  async function install(ids: number[]) {
+    for (const id of ids) {
+      try {
+        const details = await api!.details(id)
+        const file = mainOf(details.files)
+        if (!file) throw Error(`${details.mod.name} has several files. Choose one in Browse.`)
+        await get({ id, file: file.fileId, about: aboutFile(details, file) })
+      } catch (err) {
+        show({ kind: 'cross', title: 'Can’t install this', text: failure(err).message })
+      }
+    }
+  }
   /** The page of a file has the button that sends it to Atrium, if its links come here. */
   const openPage = async (modId: number, fileId?: number) => {
     if (fileId && account && links) await api!.act({ type: 'openPage', modId, fileId })
@@ -261,21 +289,8 @@ export function useNexus(
         return false
       }
     },
-    /** Downloads a file, or opens the page where a free account has to start that. */
-    async get(own: Wanted) {
-      const { id: modId, file: fileId } = own
-      setFailed(undefined)
-      setSent(undefined)
-      wanted.current.set(`${modId}-${fileId}`, own)
-      try {
-        if (account !== null && account?.premium !== false)
-          return void (await api!.act({ type: 'download', modId, fileId }))
-        await openPage(modId, fileId)
-        setSent(modId)
-      } catch (err) {
-        setFailed({ id: modId, message: failure(err).message })
-      }
-    },
+    get,
+    install,
     /** Opens a mod or one of its files on the website. Says why if that does not work. */
     async visit(modId: number, fileId?: number) {
       try {
