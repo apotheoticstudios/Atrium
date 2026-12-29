@@ -9,7 +9,7 @@ use crate::{
     events::EventQuery,
     handover::IniChange,
     history::Moment,
-    launcher::SteamPage,
+    launcher::{self, SteamPage},
     library,
     lists::Format,
     logs,
@@ -217,8 +217,12 @@ pub enum Request {
         target: Target,
         version: String,
     },
-    /// How far the console of Steam is with the files of a version.
+    /// How far Steam is with the files of a version.
     VersionDownload {
+        version: String,
+    },
+    /// Has Steam download what is not there yet.
+    DownloadVersion {
         version: String,
     },
     /// Puts the files that Steam downloaded into the game.
@@ -457,6 +461,9 @@ impl Store {
             }
             Request::VersionDownload { version } => {
                 json!(self.version_download(&version, places)?)
+            }
+            Request::DownloadVersion { version } => {
+                json!(self.download_version(&version, places, launcher::order)?)
             }
             Request::ChangeVersion { version } => {
                 json!(self.change_version(&version, places, progress)?)

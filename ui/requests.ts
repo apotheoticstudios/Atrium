@@ -88,6 +88,10 @@ export type VersionFit = {
 export type VersionDownload = {
   /** One line for the console of Steam each. */
   parts: { command: string; state: 'waiting' | 'downloading' | 'done' }[]
+  /** Steam runs right now. */
+  steam: boolean
+  /** The size of what is there so far. */
+  bytes: number
   /** How many bytes the replaced files take afterwards, at most. */
   keeps: number
   /** How many bytes the change needs on that drive besides, at most. */
@@ -170,13 +174,15 @@ export type Answers = {
   gameVersion: VersionState
   checkVersion: VersionFit
   versionDownload: VersionDownload
+  /** Has Steam download what is not there yet. Takes some seconds. */
+  downloadVersion: null
   /** These two change files of the game. */
   changeVersion: null
   changeBack: null
   deleteOldVersion: null
   /** Has Steam update the game, and opens it. */
   updateVersion: string
-  /** Opens the console of Steam, or closes Steam. */
+  /** Opens Steam, or closes it. */
   openSteam: string
 
   /** Deletes the copy and opens the profile again. */

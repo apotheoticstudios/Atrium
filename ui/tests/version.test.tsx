@@ -2,9 +2,9 @@
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act } from 'react'
-import { beforeEach, expect, test } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
 import type { DeploymentState } from '../deployment'
-import type { Answers, Desk, VersionState } from '../requests'
+import type { Answers, Desk, VersionDownload, VersionState } from '../requests'
 import {
   app,
   bridge,
@@ -24,9 +24,17 @@ import {
 } from './app'
 
 let now: Partial<VersionState>
+let load: Partial<VersionDownload>
 let sent: [type: string, more?: unknown][]
 let answer: (type: string) => unknown
-const changes = ['changeVersion', 'changeBack', 'deleteOldVersion', 'updateVersion', 'openSteam']
+const changes = [
+  'changeVersion',
+  'changeBack',
+  'deleteOldVersion',
+  'updateVersion',
+  'downloadVersion',
+  'openSteam',
+]
 const own: Desk = {
   ...desk,
   ask: async (type, more) => {
@@ -35,6 +43,7 @@ const own: Desk = {
       return answer(type) as Answers[typeof type]
     }
     const real = await desk.ask(type, more)
+    if (type === 'versionDownload') return { ...(real as object), ...load } as never
     return (type === 'gameVersion' ? { ...(real as object), ...now } : real) as never
   },
 }
@@ -52,6 +61,7 @@ beforeEach(async () => {
     value: { writeText: async (line: string) => sent.push(['copied', line]) },
   })
   now = { version: '1.6.1170', refusal: null, update: { idle: true, done: 0, total: 0 } }
+  load = {}
   sent = []
   answer = () => null
   await launcher(null, { type: 'demo' })
@@ -71,7 +81,7 @@ test('the row says why the version cannot change, and Atrium does not change it 
     await expect(desk.ask(type, more)).rejects.toMatchObject({ code: 'VERSION_FIXED' })
 })
 
-test('another version comes from the console of Steam, and goes back again', async () => {
+test('another version comes from Steam, and goes back again', async () => {
   const files = [['Root/skse64_loader.exe', [1, 2, 3]]]
   const details = { name: 'Loader', version: '1.0', category: '', author: '' }
   const { variantId } = await bridge({ fixture: 7, details, files })
@@ -96,13 +106,48 @@ test('another version comes from the console of Steam, and goes back again', asy
   // Steam writes into its own folder and its log.
   await press('Next')
   await wait(100)
-  expect(text('.cmd')).toContain('download_depot 489830 489831 7848722008564294070Waiting')
-  await press('Copy line 1')
-  expect(sent).toContainEqual(['copied', 'download_depot 489830 489831 7848722008564294070'])
-  await press('Open Steam console')
-  expect(sent.at(-1)).toEqual(['openSteam', { page: 'console' }])
-  expect(button('Next')!.disabled).toBe(true)
   const manifests = ['7848722008564294070', '8702665189575304780', '2289561010626853674']
+  const commands = manifests.map((id, i) => `download_depot 489830 ${489831 + i} ${id}`)
+  await press('Copy the lines for the console of Steam')
+  expect(sent.at(-1)).toEqual(['copied', commands.join('\n')])
+  expect(pane()).toContain('Steam has to be open and signed in')
+  expect(button('Download')!.disabled).toBe(true)
+  await press('Open Steam')
+  expect(sent.at(-1)).toEqual(['openSteam', { page: 'main' }])
+  load.steam = true
+  await wait(1200)
+  expect(pane()).not.toContain('Steam has to be open')
+  answer = () => {
+    throw { code: 'STEAM_CLOSED', message: 'Steam has to be open first' }
+  }
+  await press('Download')
+  await wait(50)
+  expect(pane()).toContain('Steam has to be open first')
+  answer = () => null
+  await press('Download')
+  expect(sent.at(-1)).toEqual(['downloadVersion', { version: '1.5.97' }])
+  expect(pane()).toBe('Waiting for Steam')
+  // Closing the window does not make it ask twice.
+  await press('Close')
+  await press('Change version')
+  await press('Next')
+  await wait(100)
+  expect(pane()).toBe('Waiting for Steam')
+  vi.setSystemTime(Date.now() + 31_000)
+  await wait(1200)
+  expect(pane()).toContain('Steam did not begin. You have to be signed in to Steam.')
+  await press('Download')
+  const part = (state: 'waiting' | 'downloading' | 'done') => ({ command: '', state })
+  load = {
+    steam: true,
+    bytes: 3.2 * 2 ** 30,
+    parts: [part('done'), part('downloading'), part('waiting')],
+  }
+  await wait(1200)
+  expect(pane()).toBe('Steam is downloading Skyrim3.2 GB, part 2 of 3')
+  expect(button('Next')!.disabled).toBe(true)
+  load = {}
+  vi.useRealTimers()
   const at = new Date(Date.now() - new Date().getTimezoneOffset() * 60_000)
   const time = at.toISOString().slice(0, 19).replace('T', ' ')
   const lines = manifests.map((manifest, i) => {
@@ -115,7 +160,7 @@ test('another version comes from the console of Steam, and goes back again', asy
   mkdirSync(join(app.dir, 'Steam/logs'))
   writeFileSync(join(app.dir, 'Steam/logs/console_log.txt'), lines.join(''))
   await wait(1200)
-  expect(pane().match(/Done/g)).toHaveLength(3)
+  expect(pane()).toBe('Skyrim 1.5.97 is downloaded')
   // Nothing is lost by closing it.
   await press('Close')
   await press('Change version')

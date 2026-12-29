@@ -333,7 +333,12 @@ fn lower(name: &OsStr) -> String {
 
 /// Whether this program is running right now, no matter who started it.
 pub fn running(program: &Path) -> bool {
-    sys::running(program)
+    since(program).is_some()
+}
+/// When this program started, if it is running right now. The first one counts if there are more.
+/// If the system does not tell, it is long ago.
+pub fn since(program: &Path) -> Option<SystemTime> {
+    sys::since(program)
 }
 
 /// What a well-known exit code means, to be read after the name of the program.

@@ -40,7 +40,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::BTreeMap,
     fs::{self, File},
-    io::{Read, Write},
+    io::{self, Read, Write},
     path::{Path, PathBuf},
 };
 
@@ -133,6 +133,10 @@ pub struct Kept {
 #[derive(Debug, Serialize)]
 pub struct Download {
     pub parts: Vec<Part>,
+    /// Steam runs right now.
+    pub steam: bool,
+    /// The size of what is there so far.
+    pub bytes: u64,
     /// How much of the drive the replaced files take afterwards, at most.
     pub keeps: u64,
     /// How much the change needs on that drive besides, at most.
@@ -366,7 +370,7 @@ fn compare(
     let incomplete = |path: &dyn std::fmt::Display| {
         Failure::new(
             "DOWNLOAD_INCOMPLETE",
-            "The download from Steam is not complete. Paste its line into the console again.",
+            "The download from Steam is not complete. Delete the folder app_489830 in steamapps\\content of Steam, then download again.",
         )
         .about(path)
     };
@@ -536,6 +540,16 @@ fn refusal(game: &Installation) -> Option<String> {
     ))
 }
 
+fn changeable(game: &Installation) -> Result<()> {
+    match refusal(game) {
+        None => Ok(()),
+        Some(message) => Err(Failure {
+            code: "VERSION_FIXED",
+            message: message.into(),
+        }),
+    }
+}
+
 fn told(what: String) {
     logs::write(logs::Level::Info, logs::Source::Atrium, what);
 }
@@ -589,7 +603,7 @@ impl Store {
         Ok(VersionState {
             refusal: refusal(&game).filter(|_| stopped.is_none()),
             choices: steam::RELEASES.iter().map(|r| r.version).collect(),
-            steam: steam::runs(&places.steam),
+            steam: steam::running(&places.steam).is_some(),
             update: steam::manifest(folder).and_then(|path| steam::progress(&path)),
             stopped: stopped.map(|record| record.to.clone()),
             kept,
@@ -619,20 +633,55 @@ impl Store {
     pub fn version_download(&mut self, version: &str, places: &Places) -> Result<Download> {
         let game = self.selected_game()?.ok_or(install::INVALID)?;
         let game = Path::new(&game.folder);
-        let parts = steam::parts(&self.0, &places.steam, release(version)?);
-        let (mut keeps, mut needs) = (0, 0);
-        for part in parts.iter().filter(|part| part.state == Arrival::Done) {
+        let running = steam::running(&places.steam);
+        let since = running.map(|(_, since)| since);
+        let parts = steam::parts(&self.0, &places.steam, since, release(version)?);
+        let (mut there, mut keeps, mut needs) = (0, 0, 0);
+        for part in &parts {
+            if part.state == Arrival::Downloading {
+                // Files can come and go meanwhile. For one that is open, only the file itself knows
+                // its size.
+                let files = walk(&part.folder).unwrap_or_default().1.into_iter();
+                let sizes = files.filter_map(|(path, _)| part.folder.join(path).metadata().ok());
+                there += sizes.map(|meta| meta.len()).sum::<u64>();
+            }
+            if part.state != Arrival::Done {
+                continue;
+            }
             let copies = !on_one_drive(&part.folder, game)?;
             for (path, bytes) in walk(&part.folder)?.1 {
+                there += bytes;
                 keeps += written(&game.join(path)).map_or(0, |(bytes, _)| bytes);
                 needs += if copies { bytes } else { 0 };
             }
         }
         Ok(Download {
             parts,
+            steam: since.is_some(),
+            bytes: there,
             keeps,
             needs,
         })
+    }
+
+    /// Has Steam download the parts of a version that are not there yet. `order` asks it for one.
+    pub fn download_version(
+        &mut self,
+        version: &str,
+        places: &Places,
+        mut order: impl FnMut(&Path, &Part) -> io::Result<()>,
+    ) -> Result<()> {
+        let game = self.selected_game()?.ok_or(install::INVALID)?;
+        changeable(&game)?;
+        let release = release(version)?;
+        let (program, since) = steam::running(&places.steam)
+            .ok_or(Failure::new("STEAM_CLOSED", "Steam has to be open first"))?;
+        for part in steam::parts(&self.0, &places.steam, Some(since), release) {
+            if part.state == Arrival::Waiting {
+                order(&program, &part)?;
+            }
+        }
+        Ok(())
     }
 
     /// Everything that has to be true before a file of the game may change.
@@ -642,12 +691,7 @@ impl Store {
         let shelf = Shelf::of(&folder).ok_or(install::INVALID)?;
         // Files can be missing in between, and then it no longer looks like Skyrim.
         if stopped(&folder).is_none() {
-            if let Some(message) = refusal(&game) {
-                return Err(Failure {
-                    code: "VERSION_FIXED",
-                    message: message.into(),
-                });
-            }
+            changeable(&game)?;
         }
         let state = self.deployment_state()?;
         if state.game && state.recovery.is_some() {
@@ -671,7 +715,7 @@ impl Store {
                 "Skyrim or a tool that Atrium started is still running. Close it, then try again.",
             ));
         }
-        if steam::runs(&places.steam) {
+        if steam::running(&places.steam).is_some() {
             return Err(Failure::new(
                 "STEAM_RUNNING",
                 "Steam has to be closed first",
@@ -702,7 +746,7 @@ impl Store {
                 "Steam has not finished its last update of Skyrim. Let it do that first.",
             ));
         }
-        let parts = steam::parts(&self.0, &places.steam, release);
+        let parts = steam::parts(&self.0, &places.steam, None, release);
         if parts.iter().any(|part| part.state != Arrival::Done) {
             return Err(Failure::new(
                 "NOT_DOWNLOADED",
@@ -715,7 +759,7 @@ impl Store {
         if !is.is_some_and(|is| number(&is).get(..3) == Some(&number(version)[..])) {
             return Err(Failure::new(
                 "WRONG_DOWNLOAD",
-                "The SkyrimSE.exe that Steam downloaded has another version. Paste the lines again.",
+                "The SkyrimSE.exe that Steam downloaded has another version. Delete the folder app_489830 in steamapps\\content of Steam, then download again.",
             ));
         }
 

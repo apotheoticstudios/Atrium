@@ -3057,40 +3057,22 @@ ol {
 .at-ver [aria-checked='true'] .dot {
   border: 5px solid var(--action);
 }
-.at-ver .top,
 .at-ver .say:has(button) {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
 }
-.at-ver .top .at-btn {
-  flex: none;
+.at-ver :is(.get, .lines) {
+  justify-self: start;
 }
-.at-ver .cmd {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 84px 64px;
-  align-items: center;
-  gap: 12px;
-  min-height: 40px;
-  border-top: 1px solid var(--line);
-}
-.at-ver .cmd .t-path {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.at-ver .cmd .at-tool {
-  justify-self: end;
-  margin-right: -8px;
+.at-ver .lines {
+  margin-left: -8px;
 }
 .at-ver .say .at-use {
   flex: none;
   width: auto;
   padding: 0 8px;
-}
-.at-ver .cmd .at-tool:hover {
-  background: var(--well);
 }
 .at-ver .facts {
   display: grid;

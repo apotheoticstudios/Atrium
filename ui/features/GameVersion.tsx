@@ -16,7 +16,10 @@ const abouts: Record<string, string> = {
   '1.6.640': 'Before Creations',
   '1.5.97': 'Before the Anniversary Update',
 }
-const arrivals = { waiting: 'Waiting', downloading: 'Downloading', done: 'Done' }
+/** How long Steam may take to begin with a part. */
+const PATIENCE = 30_000
+/** When Steam was last asked for a download or seen at one. It goes on without this window. */
+let lastSign = 0
 
 /** What the check found about the mods of the open profile and a version. */
 function Fit({
@@ -108,7 +111,7 @@ type Props = {
   close: () => void
 }
 
-/** Changes the version of Skyrim with files that the console of Steam downloads. */
+/** Changes the version of Skyrim with files that Steam downloads. */
 export function VersionDialog(props: Props) {
   const { desk, state, look, lock, changed, close } = props
   const { version, kept, steam, stopped, update } = state
@@ -131,12 +134,15 @@ export function VersionDialog(props: Props) {
   const steps = newest ? ['Version', 'Update'] : ['Version', 'Download', 'Change']
   const atEnd = step === steps.length - 1
   const [download, setDownload] = useState<VersionDownload>()
-  const [copied, setCopied] = useState<number>()
+  const [copied, setCopied] = useState(false)
+  /** `lastSign`, or 0 if nobody waits for one. */
+  const [sign, setSign] = useState(() => (Date.now() - lastSign < PATIENCE ? lastSign : 0))
   /** Steam was asked for the newest version. `busy` says that it was seen at work since. */
   const [asked, setAsked] = useState<{ from: string | null; busy: boolean }>()
   const [done, setDone] = useState<{ text: string; version: string; skse?: string }>()
   const [error, setError] = useState('')
   const tell = (err: unknown) => setError(failure(err).message)
+  const saw = (at = Date.now()) => setSign((lastSign = at))
 
   // Steam says nothing by itself, so look at its files as long as something depends on them.
   const watching = step > 0 && !done && !progress
@@ -149,6 +155,7 @@ export function VersionDialog(props: Props) {
         if (atEnd) await look()
         else {
           const next = await desk.ask('versionDownload', { version: to })
+          if (next.parts.some((part) => part.state === 'downloading')) saw()
           if (wanted) setDownload(next)
         }
       } catch (err) {
@@ -190,6 +197,16 @@ export function VersionDialog(props: Props) {
     }
     lock(false)
   }
+  async function fetch() {
+    setError('')
+    saw()
+    try {
+      await desk.ask('downloadVersion', { version: to })
+    } catch (err) {
+      saw(0)
+      tell(err)
+    }
+  }
   async function updateIt() {
     setError('')
     try {
@@ -217,7 +234,7 @@ export function VersionDialog(props: Props) {
       setTo(v)
       setLast(v)
       setDownload(undefined)
-      setCopied(undefined)
+      setCopied(false)
     }
     function onKeyDown(e: KeyboardEvent<HTMLElement>) {
       const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]
@@ -258,42 +275,71 @@ export function VersionDialog(props: Props) {
       </>
     )
   }
-  const load = () => (
-    <>
-      <div className="top">
-        <span className="t-small muted">
-          Open the console in Steam and paste these lines, one after the other
-        </span>
-        <button
-          className="at-btn t-small"
-          onClick={() => void desk.ask('openSteam', { page: 'console' }).catch(tell)}
-        >
-          Open Steam console
-        </button>
-      </div>
-      <div>
-        {download?.parts.map(({ command, state }, i) => (
-          <div className="cmd" key={command}>
-            <span className="t-path" data-hint={command}>
-              {command}
-            </span>
-            <span className={'t-small' + (state === 'done' ? '' : ' muted')}>
-              {arrivals[state]}
-            </span>
+  function load() {
+    if (!download) return
+    const { parts, steam } = download
+    const there = parts.filter((part) => part.state === 'done').length
+    if (there === parts.length)
+      return (
+        <p className="t-body" role="status">
+          Skyrim {to} is downloaded
+        </p>
+      )
+    const busy = parts.some((part) => part.state === 'downloading')
+    if (busy || Date.now() - sign < PATIENCE)
+      return (
+        <>
+          <p className="t-body" role="status">
+            {busy ? 'Steam is downloading Skyrim' : 'Waiting for Steam'}
+          </p>
+          {download.bytes > 0 && (
+            <p className="t-small muted">
+              {bytes(download.bytes)}, part {there + 1} of {parts.length}
+            </p>
+          )}
+        </>
+      )
+    const lines = parts.map((part) => part.command).join('\n')
+    return (
+      <>
+        <p className="t-body">
+          Steam downloads Skyrim {to}. Your game stays as it is until the next step.
+        </p>
+        {!steam ? (
+          <p className="say t-small warning">
+            <span>Steam has to be open and signed in</span>
             <button
-              className="at-tool t-small"
-              aria-label={`Copy line ${i + 1}`}
-              onClick={() =>
-                void navigator.clipboard.writeText(command).then(() => setCopied(i), tell)
-              }
+              className="at-use t-small"
+              onClick={() => void desk.ask('openSteam', { page: 'main' }).catch(tell)}
             >
-              {copied === i ? 'Copied' : 'Copy'}
+              Open Steam
             </button>
-          </div>
-        ))}
-      </div>
-    </>
-  )
+          </p>
+        ) : (
+          sign > 0 && (
+            <p className="t-small warning" role="alert">
+              Steam did not begin. You have to be signed in to Steam.
+            </p>
+          )
+        )}
+        <button
+          className="at-btn t-strong primary get"
+          disabled={!steam}
+          onClick={() => void fetch()}
+        >
+          Download
+        </button>
+        <button
+          className="at-tool t-small lines"
+          onClick={() =>
+            void navigator.clipboard.writeText(lines).then(() => setCopied(true), tell)
+          }
+        >
+          {copied ? 'Copied' : 'Copy the lines for the console of Steam'}
+        </button>
+      </>
+    )
+  }
   function end() {
     if (done)
       return (
@@ -404,7 +450,7 @@ export function VersionDialog(props: Props) {
           <button
             className="at-btn t-strong primary"
             disabled={disabled}
-            {...hint(waits ? 'Waits for the three downloads' : undefined)}
+            {...hint(waits ? 'Waits for the download' : undefined)}
             onClick={go}
           >
             {label}

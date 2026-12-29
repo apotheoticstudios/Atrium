@@ -5,7 +5,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Child, Command},
-    time::{Duration, SystemTime},
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
 #[derive(Default)]
@@ -97,8 +97,21 @@ impl Handle {
     }
 }
 
-pub fn running(program: &Path) -> bool {
-    !named(program).is_empty()
+pub fn since(program: &Path) -> Option<SystemTime> {
+    let ages = named(program).into_iter().map(|pid| {
+        let mut command = Command::new("/bin/ps");
+        let output = command
+            .args(["-o", "etime=", "-p", &pid.to_string()])
+            .output();
+        // Such as "2-03:04:05", or only "04:05".
+        let text = String::from_utf8_lossy(&output.ok()?.stdout)
+            .trim()
+            .to_owned();
+        let parts = text.split([':', '-']).rev().zip([1, 60, 3600, 86400]);
+        let seconds = parts.map(|(part, unit)| Some(part.parse::<u64>().ok()? * unit));
+        SystemTime::now().checked_sub(Duration::from_secs(seconds.sum::<Option<u64>>()?))
+    });
+    ages.map(|started| started.unwrap_or(UNIX_EPOCH)).min()
 }
 
 /// The numbers of all processes of a program. Those of an app run from inside its folder.

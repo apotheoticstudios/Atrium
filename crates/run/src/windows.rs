@@ -365,12 +365,18 @@ fn owner(window: HWND) -> u32 {
     pid
 }
 
-pub fn running(program: &Path) -> bool {
-    named(program).into_iter().any(|pid| match look(pid) {
-        Ok((path, process)) => ended(&process).is_none() && same(program, &path),
-        // Windows does not say which program this is, so it may well be the one.
-        Err(err) => number(&err) == ERROR_ACCESS_DENIED,
-    })
+pub fn since(program: &Path) -> Option<SystemTime> {
+    let all = named(program)
+        .into_iter()
+        .filter_map(|pid| match look(pid) {
+            Ok((path, process)) => {
+                let is_it = ended(&process).is_none() && same(program, &path);
+                is_it.then(|| times(&process).0)
+            }
+            // Windows does not say which program this is, so it may well be the one.
+            Err(err) => (number(&err) == ERROR_ACCESS_DENIED).then_some(UNIX_EPOCH),
+        });
+    all.min()
 }
 
 /// The numbers of all processes whose file has the same name. Asking each process on the PC for

@@ -1,6 +1,6 @@
-//! What Steam has to do with the version of Skyrim: the files that each version has, whether its
-//! console has downloaded them, and when it updates the game. Atrium reads its files, opens
-//! `steam://` links and changes one value in its manifest. It never sees the account.
+//! What Steam has to do with the version of Skyrim: the files that each version has, whether it has
+//! downloaded them, and when it updates the game. Atrium reads its files, asks it for downloads,
+//! opens `steam://` links and changes one value in its manifest. It never sees the account.
 use super::{install::values, is_regular, small_text};
 use crate::{
     journal::{checkpoint, fault, retry},
@@ -13,6 +13,7 @@ use std::{
     fs::{self, File},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    process::Command,
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -53,6 +54,7 @@ pub(super) const RELEASES: [Release; 3] = [
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Arrival {
+    /// Not there, or not all of it, and Steam does nothing about it.
     Waiting,
     Downloading,
     Done,
@@ -78,10 +80,10 @@ pub(crate) fn tail(path: &Path, most: u64) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-/// What the console said last about a part.
+/// What Steam said last about a part, and the local time.
 enum Said {
-    Started,
-    /// The name of its state, and the local time.
+    Started(String),
+    /// With the name of its state.
     Finished(String, String),
 }
 
@@ -98,9 +100,9 @@ fn said(log: &str) -> [Option<Said>; 3] {
         };
         for (depot, last) in DEPOTS.iter().zip(&mut last) {
             if line.starts_with(&format!("Downloading depot {depot} ")) {
-                *last = Some(Said::Started);
+                *last = Some(Said::Started(time.to_owned()));
             } else if line.starts_with("Depot download failed") {
-                last.take_if(|said| matches!(said, Said::Started));
+                last.take_if(|said| matches!(said, Said::Started(_)));
             } else if line.starts_with("Depot download complete") {
                 let end = line.split_once(&format!("depot_{depot}\" (manifest "));
                 let manifest = end.and_then(|(_, end)| end.split_once(')'));
@@ -124,8 +126,14 @@ fn touched(folder: &Path) -> Option<SystemTime> {
     last
 }
 
-/// How far the console is with the parts of a version. `steam` has the folders where Steam may be.
-pub(super) fn parts(db: &Connection, steam: &[PathBuf], release: &Release) -> Vec<Part> {
+/// How far Steam is with the parts of a version. `steam` has the folders where it may be, and
+/// `since` is when it started, if it runs. What it did before that has ended with it.
+pub(super) fn parts(
+    db: &Connection,
+    steam: &[PathBuf],
+    since: Option<SystemTime>,
+    release: &Release,
+) -> Vec<Part> {
     let root = steam.iter().find(|root| real_directory(&root.join("logs")));
     let mut log = String::new();
     // A new start of Steam can begin a new file.
@@ -134,29 +142,28 @@ pub(super) fn parts(db: &Connection, steam: &[PathBuf], release: &Release) -> Ve
         log += &String::from_utf8_lossy(&bytes.unwrap_or_default());
         log.push('\n');
     }
+    // The log has whole seconds, so this is a little after the time in it.
     let utc = |local: &str| {
         let sql = "SELECT unixepoch(?1,'utc')";
         let seconds = db.query_row(sql, [local], |r| r.get::<_, Option<u64>>(0));
-        Some(UNIX_EPOCH + Duration::from_secs(seconds.ok()??))
+        Some(UNIX_EPOCH + Duration::from_secs(seconds.ok()?? + 2))
     };
     let parts = DEPOTS.iter().zip(release.manifests).zip(said(&log));
     let parts = parts.map(|((depot, manifest), said)| {
         let content = root.map(|root| root.join("steamapps/content/app_489830"));
         let folder = content.unwrap_or_default().join(format!("depot_{depot}"));
         let state = match said {
-            Some(Said::Started) => Arrival::Downloading,
-            _ if !real_directory(&folder) => Arrival::Waiting,
-            Some(Said::Finished(is, _)) if is != manifest => Arrival::Waiting,
-            // The line can be about an older download, whose files are gone by now. The log has
-            // whole seconds.
-            Some(Said::Finished(_, time)) => {
-                let ended = utc(&time).map(|time| time + Duration::from_secs(2));
+            Some(Said::Started(time)) if since.is_some_and(|since| utc(&time) >= Some(since)) => {
+                Arrival::Downloading
+            }
+            // The line can be about an older download, whose files are gone by now.
+            Some(Said::Finished(is, time)) if is == manifest && real_directory(&folder) => {
                 match touched(&folder) {
-                    Some(touched) if ended.is_some_and(|ended| touched <= ended) => Arrival::Done,
-                    _ => Arrival::Downloading,
+                    Some(touched) if utc(&time) >= Some(touched) => Arrival::Done,
+                    _ => Arrival::Waiting,
                 }
             }
-            None => Arrival::Downloading,
+            _ => Arrival::Waiting,
         };
         Part {
             command: format!("download_depot 489830 {depot} {manifest}"),
@@ -273,22 +280,38 @@ fn set_read_only(path: &Path, on: bool) -> io::Result<()> {
     Ok(())
 }
 
-pub(super) fn runs(steam: &[PathBuf]) -> bool {
+/// The Steam that runs right now, and since when.
+pub(super) fn running(steam: &[PathBuf]) -> Option<(PathBuf, SystemTime)> {
     let mut programs = steam.iter().map(|root| root.join("steam.exe"));
-    programs.any(|program| atrium_run::running(&program))
+    programs.find_map(|program| {
+        let since = atrium_run::since(&program)?;
+        Some((program, since))
+    })
+}
+
+/// Has the Steam that runs download a part. This second `steam.exe` only hands that over and ends.
+pub(crate) fn order(program: &Path, part: &Part) -> io::Result<()> {
+    let mut command = Command::new(program);
+    command
+        .args(format!("+{}", part.command).split(' '))
+        .spawn()?;
+    // Steam took two of them with this much time in between. Nobody knows about less.
+    std::thread::sleep(Duration::from_secs(3));
+    Ok(())
 }
 
 /// Where a link into Steam leads.
 #[derive(Clone, Copy, Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Page {
-    Console,
+    Main,
     Exit,
 }
 impl Page {
     pub fn link(self) -> &'static str {
         match self {
-            Self::Console => "steam://nav/console",
+            // This also starts Steam.
+            Self::Main => "steam://open/main",
             Self::Exit => "steam://exit",
         }
     }

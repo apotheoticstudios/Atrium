@@ -289,6 +289,9 @@ fn running_is_about_this_very_file() {
     assert!(!running(&program));
     let run = start(&plan(&folder, "Alone.exe", "wait 0")).unwrap();
     assert!(running(&program) && running(&folder.join(".").join("Alone.exe")));
+    let started = since(&program).unwrap();
+    let age = SystemTime::now().duration_since(started).unwrap();
+    assert!(age < Duration::from_secs(30));
     assert!(!running(&twin));
     fs::write(folder.join("stop"), "").unwrap();
     // The run still has a handle to the program. One that has ended does not count all the same.

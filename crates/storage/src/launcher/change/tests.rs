@@ -11,7 +11,7 @@ use std::{
     process::Command,
     rc::Rc,
     sync::{PoisonError, RwLock, RwLockReadGuard},
-    time::Duration,
+    time::{Duration, SystemTime},
 };
 
 type Tree = BTreeMap<String, Vec<u8>>;
@@ -93,18 +93,24 @@ impl Lab {
             self.finished(version, part, 0);
         }
     }
-    /// Writes the line of Steam for a part, which ended this many seconds ago.
-    fn finished(&self, version: &str, part: usize, ago: u32) {
+    /// The local time, this many seconds ago.
+    fn time(&self, ago: u32) -> String {
         let sql = "SELECT datetime('now','localtime',?1)";
         let ago = [format!("-{ago} seconds")];
         let time = self.world.store.0.query_row(sql, ago, |r| r.get(0));
-        let command = &steam::parts(&self.world.store.0, &[], release(version).unwrap())[part];
+        time.unwrap()
+    }
+    /// Writes the line of Steam for a part, which ended this many seconds ago.
+    fn finished(&self, version: &str, part: usize, ago: u32) {
+        let time = self.time(ago);
+        let command =
+            &steam::parts(&self.world.store.0, &[], None, release(version).unwrap())[part];
         let words: Vec<_> = command.command.split(' ').collect();
-        let (time, depot, manifest): (String, _, _) = (time.unwrap(), words[2], words[3]);
+        let (depot, manifest) = (words[2], words[3]);
         self.line(&format!("[{time}] Depot download complete : \"C:\\Steam\\steamapps\\content\\app_489830\\depot_{depot}\" (manifest {manifest})"));
     }
     fn say(&self, text: &str) {
-        self.line(&format!("[2026-12-29 09:57:58] {text}"));
+        self.line(&format!("[{}] {text}", self.time(0)));
     }
     fn line(&self, line: &str) {
         let path = self.path("Steam/logs/console_log.txt");
@@ -156,14 +162,16 @@ impl Lab {
     fn state(&mut self) -> VersionState {
         self.world.store.version_state(&self.places).unwrap()
     }
-    fn arrivals(&mut self, version: &str) -> [Arrival; 3] {
-        let download = self.world.store.version_download(version, &self.places);
-        let parts = download.unwrap().parts.into_iter();
-        parts
-            .map(|p| p.state)
-            .collect::<Vec<_>>()
-            .try_into()
-            .unwrap()
+    /// While a Steam runs that started an hour ago.
+    fn arrivals(&self, version: &str) -> [Arrival; 3] {
+        self.arrivals_since(version, Some(3600))
+    }
+    fn arrivals_since(&self, version: &str, ago: Option<u64>) -> [Arrival; 3] {
+        let since = ago.map(|ago| SystemTime::now() - Duration::from_secs(ago));
+        let release = release(version).unwrap();
+        let parts = steam::parts(&self.world.store.0, &self.places.steam, since, release);
+        let states: Vec<_> = parts.into_iter().map(|part| part.state).collect();
+        states.try_into().unwrap()
     }
     /// What the launch check says about a change that stopped.
     fn blocked(&mut self) -> bool {
@@ -387,8 +395,22 @@ fn the_log_tells_which_parts_are_there() {
     lab.say("Downloading depot 489831 (12 files, 7500 MB) ... ");
     assert_eq!(lab.arrivals("1.5.97"), [Downloading, Done, Done]);
     assert_eq!(code(lab.change("1.5.97")), "NOT_DOWNLOADED");
+    // A download ends together with Steam.
+    assert_eq!(lab.arrivals_since("1.5.97", None), [Waiting, Done, Done]);
+    lab.line(&format!(
+        "[{}] Downloading depot 489831 (12 files, 7500 MB) ... ",
+        lab.time(60)
+    ));
+    assert_eq!(
+        lab.arrivals_since("1.5.97", Some(30)),
+        [Waiting, Done, Done]
+    );
+    assert_eq!(
+        lab.arrivals_since("1.5.97", Some(90)),
+        [Downloading, Done, Done]
+    );
     lab.say("Depot download failed : error downloading manifest (Access Denied)");
-    assert_eq!(lab.arrivals("1.5.97"), [Downloading, Done, Done]);
+    assert_eq!(lab.arrivals("1.5.97"), [Waiting, Done, Done]);
     lab.finished("1.5.97", 0, 0);
     assert_eq!(lab.arrivals("1.5.97"), [Done; 3]);
 
@@ -398,7 +420,7 @@ fn the_log_tells_which_parts_are_there() {
         lab.finished("1.5.97", part, 3600);
     }
     fs::remove_dir_all(lab.path(CONTENT).join("depot_489832")).unwrap();
-    assert_eq!(lab.arrivals("1.5.97"), [Downloading, Waiting, Downloading]);
+    assert_eq!(lab.arrivals("1.5.97"), [Waiting; 3]);
     // A new start of Steam moved the lines to another file.
     fs::remove_file(lab.path("Steam/logs/console_log.txt")).unwrap();
     lab.fetch("1.5.97");
@@ -466,6 +488,27 @@ fn nothing_changes_while_something_is_in_the_way() {
     let alone = STEAM.write().unwrap_or_else(PoisonError::into_inner);
     let mut steam = start(&lab.path("Steam/steam.exe"));
     let state = lab.state();
+    // Steam only gets the parts that are not there and not on their way, one after the other.
+    lab.fetch("1.6.640");
+    lab.say("Downloading depot 489831 (16 files, 4271 MB) ... ");
+    lab.finished("1.5.97", 1, 0);
+    let mut orders = Vec::new();
+    let mut order = |version: &str| {
+        lab.world
+            .store
+            .download_version(version, &lab.places, |program, part| {
+                assert_eq!(program, lab.world.dir.path().join("Steam/steam.exe"));
+                orders.push(part.command.clone());
+                Ok(())
+            })
+    };
+    order("1.5.97").unwrap();
+    assert_eq!(code(order("1.4.2")), "INVALID_VERSION");
+    assert_eq!(orders, ["download_depot 489830 489833 2289561010626853674"]);
+    let download = lab.world.store.version_download("1.5.97", &lab.places);
+    let download = download.unwrap();
+    assert!(download.steam && download.bytes > 0);
+    lab.fetch("1.5.97");
     let results = [
         lab.change("1.5.97"),
         lab.back(),
@@ -474,6 +517,11 @@ fn nothing_changes_while_something_is_in_the_way() {
     steam.kill().unwrap();
     steam.wait().unwrap();
     drop((steam, alone));
+    let result = lab
+        .world
+        .store
+        .download_version("1.5.97", &lab.places, |_, _| unreachable!());
+    assert_eq!(code(result), "STEAM_CLOSED");
     assert!(state.steam);
     assert_eq!(results.map(code), ["STEAM_RUNNING"; 3]);
     let mut loader = start(&lab.game().join("skse64_loader.exe"));
