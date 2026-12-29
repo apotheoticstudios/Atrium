@@ -12,6 +12,14 @@ const MEMORY: u64 = 1536 << 20;
 const TICK: Duration = Duration::from_millis(50);
 
 pub(super) static POOL: Pool = Pool::new(|| (free_memory(), threads::count()));
+/// The archives that are unpacked at once. Whoever has a place here can wait for the other pool, but
+/// never the other way round.
+pub(super) static ARCHIVES: Pool = Pool::new(|| {
+    /// The largest pieces of an archive need about this much.
+    const EACH: u64 = 256 << 20;
+    let fit = (POOL.most() / EACH).clamp(1, 5) as usize;
+    (None, fit.min(threads::count()))
+});
 
 pub(super) struct Pool {
     used: Mutex<Used>,
@@ -23,8 +31,9 @@ pub(super) struct Pool {
 struct Used {
     memory: u64,
     threads: usize,
-    /// How many wait for a share. They get what is freed before anybody who can do without.
-    waiting: usize,
+    /// The turns of those who wait for a share. The lowest gets what is freed, before anybody who
+    /// can do without.
+    waiting: Vec<u64>,
 }
 /// Memory and a thread to unpack something with. Goes back when this is dropped.
 pub(super) struct Share<'a> {
@@ -39,7 +48,7 @@ impl Pool {
             used: Mutex::new(Used {
                 memory: 0,
                 threads: 0,
-                waiting: 0,
+                waiting: Vec::new(),
             }),
             freed: Condvar::new(),
             machine,
@@ -75,28 +84,37 @@ impl Pool {
         })
     }
     /// A share if there is one right now.
-    pub fn try_share(&self, memory: u64) -> Option<Share<'_>> {
+    pub fn try_share(&self, memory: u64, turn: u64) -> Option<Share<'_>> {
         let mut used = lock(&self.used);
-        match used.waiting {
-            0 => self.give(&mut used, memory),
-            _ => None,
-        }
+        let first = used.waiting.iter().all(|other| *other > turn);
+        first.then(|| self.give(&mut used, memory)).flatten()
     }
     /// Waits for a share. Nobody may have one while they wait, or all of them could wait forever.
-    pub fn share(&self, memory: u64, go_on: impl Fn() -> Result<()>) -> Result<Share<'_>> {
+    pub fn share(
+        &self,
+        memory: u64,
+        turn: u64,
+        mut go_on: impl FnMut() -> Result<()>,
+    ) -> Result<Share<'_>> {
         let mut used = lock(&self.used);
-        used.waiting += 1;
+        used.waiting.push(turn);
         let share = loop {
             if let Err(failure) = go_on() {
                 break Err(failure);
             }
-            if let Some(share) = self.give(&mut used, memory) {
-                break Ok(share);
+            if used.waiting.iter().all(|other| *other >= turn) {
+                if let Some(share) = self.give(&mut used, memory) {
+                    break Ok(share);
+                }
             }
             let woken = self.freed.wait_timeout(used, TICK);
             used = woken.unwrap_or_else(|error| error.into_inner()).0;
         };
-        used.waiting -= 1;
+        let own = used.waiting.iter().position(|other| *other == turn);
+        own.map(|at| used.waiting.swap_remove(at));
+        drop(used);
+        // The next one may fit as well.
+        self.freed.notify_all();
         share
     }
 }
@@ -159,18 +177,18 @@ mod tests {
         // Half of what is free counts, and what they use is not free any more.
         let pool = Pool::new(|| (Some(200), 3));
         assert_eq!(pool.most(), 100);
-        let mut first = pool.try_share(70).unwrap();
-        assert!(pool.try_share(70).is_none(), "140 of 135");
-        let second = pool.try_share(60).unwrap();
+        let mut first = pool.try_share(70, 0).unwrap();
+        assert!(pool.try_share(70, 0).is_none(), "140 of 135");
+        let second = pool.try_share(60, 0).unwrap();
         drop(second);
         first.keep(10);
-        let others = [10, 10, 10].map(|bytes| pool.try_share(bytes).unwrap());
-        assert!(pool.try_share(0).is_none(), "no thread is left");
+        let others = [10, 10, 10].map(|bytes| pool.try_share(bytes, 0).unwrap());
+        assert!(pool.try_share(0, 0).is_none(), "no thread is left");
         drop((first, others));
         let used = lock(&pool.used);
-        assert_eq!((used.memory, used.threads, used.waiting), (0, 0, 0));
+        assert_eq!((used.memory, used.threads, used.waiting.len()), (0, 0, 0));
         drop(used);
-        assert!(pool.try_share(u64::MAX).is_some(), "one always works");
+        assert!(pool.try_share(u64::MAX, 0).is_some(), "one always works");
 
         assert_eq!(Pool::new(|| (None, 3)).most(), MEMORY);
         assert_eq!(Pool::new(|| (Some(u64::MAX), 3)).most(), MEMORY);
@@ -180,24 +198,32 @@ mod tests {
     #[test]
     fn who_waits_gets_a_share_first_and_can_give_up() {
         static POOL: Pool = Pool::new(|| (Some(200), 8));
-        let first = POOL.try_share(90).unwrap();
-        let stopped = POOL.share(90, || Err(CANCELLED));
+        let first = POOL.try_share(90, 1).unwrap();
+        let stopped = POOL.share(90, 1, || Err(CANCELLED));
         assert_eq!(stopped.err().unwrap().code, "CANCELLED");
-        assert_eq!(lock(&POOL.used).waiting, 0);
+        assert!(lock(&POOL.used).waiting.is_empty());
         let (send, get) = channel();
-        let waits = thread::spawn(move || {
-            let share = POOL.share(90, || Ok(()));
-            send.send(()).unwrap();
-            drop(share);
+        // The later ones came first.
+        let waits = [3, 2, 1].map(|turn| {
+            let send = send.clone();
+            let waits = thread::spawn(move || {
+                let share = POOL.share(90, turn, || Ok(()));
+                send.send(turn).unwrap();
+                drop(share);
+            });
+            while !lock(&POOL.used).waiting.contains(&turn) {
+                thread::yield_now();
+            }
+            waits
         });
-        while lock(&POOL.used).waiting == 0 {
-            thread::yield_now();
-        }
-        assert!(POOL.try_share(1).is_none(), "somebody else waits");
+        assert!(POOL.try_share(1, 1).is_none(), "somebody else waits");
+        assert!(POOL.try_share(1, 0).is_some(), "but nobody before this one");
         assert!(get.try_recv().is_err());
         drop(first);
-        get.recv().unwrap();
-        waits.join().unwrap();
-        assert!(POOL.try_share(1).is_some());
+        for waits in waits {
+            waits.join().unwrap();
+        }
+        assert_eq!(get.try_iter().collect::<Vec<_>>(), [1, 2, 3]);
+        assert!(POOL.try_share(1, 9).is_some());
     }
 }

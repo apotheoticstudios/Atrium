@@ -1,6 +1,6 @@
 //! The parts of collections that need a file from the import queue, a dialog or LOOT. `request`
 //! answers everything else.
-use super::{beside, dialog, downloads, imports::offered, work};
+use super::{beside, dialog, downloads, imports, imports::offered, work};
 use atrium_storage::{
     collections::{Added, Export, Note},
     Failure, ImportResult, Inspect, Target,
@@ -30,10 +30,16 @@ pub async fn install_collected(
 ) -> Result<ImportResult, Failure> {
     let entry = offered(&app, token)?;
     work("Installing a mod of a collection", move || {
-        let progress = entry.progress(&app);
+        let mut store = beside(&app)?;
         let sums = downloads::sums(&app, &entry.path);
-        let archive = Some((&*entry.path, sums.as_ref()));
-        let result = beside(&app)?.install_collected(&id, position, archive, progress);
+        let mut progress = entry.progress(&app);
+        let staging = store.staging()?;
+        let package = imports::ahead(&staging, &entry.path, sums.as_ref(), &mut progress);
+        let result = package.and_then(|package| {
+            let archive = Some((package, sums.as_ref()));
+            store.install_collected(&id, position, archive, &mut progress)
+        });
+        drop(progress);
         entry.finish(&app, &result);
         result
     })

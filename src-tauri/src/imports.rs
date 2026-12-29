@@ -2,17 +2,19 @@
 //!
 //! The page names them by a token and never passes a path on, so that it can only import what the
 //! user picked in the dialog of the system or dropped on the window.
-use super::{db, dialog, downloads, logs, nexus, reporter};
+use super::{beside, db, dialog, downloads, logs, nexus, reporter};
 use atrium_storage::{
     installer::{Choice, Inspection, Package},
     log::Source,
+    several,
+    sums::Sums,
     Failure, ImportResult, Metadata, NexusFile, Progress, Target,
 };
 use serde::Serialize;
 use serde_json::Value;
 use std::{
     collections::VecDeque,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex, MutexGuard, PoisonError,
@@ -36,6 +38,8 @@ pub struct Entry {
     cancel: Arc<AtomicBool>,
     /// Set once somebody looked into it. It can have a folder with everything in the archive.
     package: Option<Arc<Package>>,
+    /// Whoever unpacks it has this, so that nobody else does the same.
+    alone: Arc<Mutex<()>>,
     /// The profile that the open installer asks about.
     profile: Option<String>,
 }
@@ -61,6 +65,7 @@ impl Offers {
             path,
             cancel: Arc::default(),
             package: package.map(Arc::new),
+            alone: Arc::default(),
             profile: None,
         });
         self.next
@@ -165,7 +170,13 @@ impl Entry {
         if let Some(package) = &self.package {
             return Ok(package.clone());
         }
-        let staging = db(app).and_then(|store| store.staging()).ok();
+        let _alone = self.alone.lock().unwrap_or_else(PoisonError::into_inner);
+        // Somebody else can have opened it since then.
+        if let Some(package) = offered(app, self.token)?.package {
+            return Ok(package);
+        }
+        // The library can be busy with the archive before this one.
+        let staging = beside(app).and_then(|store| store.staging()).ok();
         let sums = downloads::sums(app, &self.path);
         let progress = self.progress(app);
         let opened = Package::open_in(staging.as_deref(), &self.path, sums.as_ref(), progress);
@@ -190,6 +201,45 @@ impl Entry {
             queue(app).entries.retain(|entry| entry.token != self.token);
         }
     }
+}
+
+/// Opens an archive and unpacks it if nobody has to choose what, all without the library.
+pub fn ahead(
+    staging: &Path,
+    archive: &Path,
+    sums: Option<&Sums>,
+    mut progress: impl FnMut(Progress) -> bool,
+) -> Result<Package, Failure> {
+    let package = Package::open_in(Some(staging), archive, sums, &mut progress)?;
+    package.unpack(staging, false, progress)?;
+    Ok(package)
+}
+/// The place of an archive in the order in which all of them came.
+pub fn turn(app: &AppHandle) -> u64 {
+    let mut queue = queue(app);
+    queue.next += 1;
+    queue.next
+}
+
+/// Unpacks an archive that the user looks at or gets to soon, so that its import only has to put
+/// the files into the library. Several can do this at once. Ends when the import is cancelled.
+#[tauri::command]
+pub async fn prepare_import(app: AppHandle, token: u64) -> Result<(), Failure> {
+    super::work("Unpacking ahead", move || {
+        let entry = offered(&app, token)?;
+        let go_on = || !entry.cancel.load(Ordering::Relaxed);
+        several(token, go_on, || {
+            let package = entry.open(&app)?;
+            // Otherwise, the import does it already.
+            let Ok(_alone) = entry.alone.try_lock() else {
+                return Ok(());
+            };
+            offered(&app, token)?;
+            let staging = beside(&app)?.staging()?;
+            package.unpack(&staging, true, entry.progress(&app))
+        })
+    })
+    .await
 }
 
 /// What is in an archive, and what these choices in its installer install. The installer can ask
@@ -310,6 +360,9 @@ pub async fn import_zip(
     let handle = app.clone();
     // The sentence about an import says more than its failure alone, so `named` is not for this.
     let result = super::work("Importing an archive", move || {
+        // It can still be unpacked ahead, which tells the page how far that is.
+        let alone = entry.alone.clone();
+        let alone = alone.lock().unwrap_or_else(PoisonError::into_inner);
         let mut store = db(&handle)?;
         let result = match &entry.package {
             Some(package) => store.import_package(
@@ -334,6 +387,7 @@ pub async fn import_zip(
             nexus::imported(&handle, &entry.path);
         }
         entry.finish(&handle, &result);
+        drop(alone);
         entry.forget();
         result
     })

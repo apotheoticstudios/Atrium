@@ -711,6 +711,7 @@ fn main() {
             imports::installer_pages,
             imports::installer_image,
             imports::close_installer,
+            imports::prepare_import,
             imports::import_zip,
             imports::cancel_import,
             library_files,

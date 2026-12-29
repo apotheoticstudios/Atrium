@@ -1,5 +1,6 @@
 // Test-only JSON transport. Reopen the database for every UI action.
 use atrium_storage::{
+    installer::Package,
     preview::{Analysis, FileQuery},
     requests,
     runs::Places,
@@ -295,7 +296,8 @@ fn main() {
             fixture,
         } => {
             let path = pines(&dir, fixture);
-            json!(store.install_collected(&collected, position, Some((&path, None)), |_| true))
+            let package = Package::open(&path, |_| true).unwrap();
+            json!(store.install_collected(&collected, position, Some((package, None)), |_| true))
         }
         Request::Files { inspect } => json!(store.list_files(&inspect)),
         Request::Remove { remove } => json!(store.remove_version(&remove)),

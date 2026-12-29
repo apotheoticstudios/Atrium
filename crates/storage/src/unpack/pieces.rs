@@ -139,6 +139,8 @@ pub(super) struct Pieces<'scope, 'env, G> {
     pub at_once: usize,
     /// Those that are still to come.
     pub left: VecDeque<Piece>,
+    /// See `threads::in_turn`.
+    pub turn: u64,
     pub go_on: G,
     pub running: VecDeque<Running>,
     /// The one that is being read, and its contents.
@@ -164,8 +166,8 @@ where
             let memory = piece.memory(size);
             // It has nothing else while it waits.
             let share = match self.running.is_empty() {
-                true => POOL.share(memory, self.go_on)?,
-                false => match POOL.try_share(memory) {
+                true => POOL.share(memory, self.turn, self.go_on)?,
+                false => match POOL.try_share(memory, self.turn) {
                     Some(share) => share,
                     None => break,
                 },

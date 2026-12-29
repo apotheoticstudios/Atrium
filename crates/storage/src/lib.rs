@@ -31,6 +31,7 @@ pub mod plugins;
 mod priority;
 pub use priority::{Policy, Rule};
 mod unpack;
+pub use unpack::several;
 pub mod view;
 pub use bookmarks::Bookmark;
 pub use library::{Archive, ImportResult, LibraryFile, Metadata, NexusFile, Progress};

@@ -474,19 +474,19 @@ impl Store {
         Ok(())
     }
 
-    /// Installs a mod the way the collection wants it: from `archive`, or without one from what is
-    /// in the library or in the collection.
+    /// Installs a mod the way the collection wants it: from `archive`, whose checksums can be known,
+    /// or without one from what is in the library or in the collection.
     pub fn install_collected(
         &mut self,
         id: &str,
         position: usize,
-        archive: Option<(&Path, Option<&Sums>)>,
+        archive: Option<(Package, Option<&Sums>)>,
         mut progress: impl FnMut(Progress) -> bool,
     ) -> Result<ImportResult> {
         let progress: &mut unpack::Report<'_> = &mut progress;
         let manifest = self.manifest(id)?;
         let entry = manifest.mods.get(position).ok_or(GONE)?;
-        let _guard = library::lock(&self.1)?;
+        let _guard = library::wait(&self.1, progress)?;
         let stage = library::stage(&self.1)?;
         let stage = stage.path();
         let mut notes = Vec::new();
@@ -495,9 +495,9 @@ impl Store {
         let mut same = true;
         let mut package = if entry.source.kind == BUNDLE {
             self.unbundle(id, position, entry, stage, progress)?
-        } else if let Some((path, sums)) = archive {
-            let package = Package::open_in(Some(stage), path, sums, &mut *progress)?;
+        } else if let Some((package, sums)) = archive {
             same = if entry.source.md5.is_some() {
+                let path = &package.path;
                 let info = path.symlink_metadata()?;
                 let known = sums.filter(|sums| sums.fit(&info));
                 md5 = Some(match known {

@@ -5,14 +5,15 @@
 //! They are in a folder of their own in the library, with a file in it that stays locked for as
 //! long as somebody needs them. After Atrium was killed, the next start deletes the folder.
 use super::{
-    threads::{Shared, FOLDER},
-    Report,
+    threads::{lock, Shared, FOLDER},
+    Report, Room,
 };
 use crate::{journal::retry, Result};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     fs::{self, File},
     path::Path,
+    sync::Mutex,
 };
 use tempfile::TempDir;
 
@@ -22,6 +23,8 @@ const LOCK: &str = "lock";
 pub(crate) struct Kept {
     /// The digest and size of each file.
     files: Vec<(String, u64)>,
+    /// For the copy of the archive that the import makes.
+    copy: Mutex<Option<Room>>,
     // Goes first, since Windows does not delete a folder with an open file.
     _lock: File,
     dir: TempDir,
@@ -41,12 +44,17 @@ pub(crate) fn folder(inside: &Path) -> Result<(File, TempDir)> {
 }
 
 impl Kept {
-    pub(super) fn new((file, dir): (File, TempDir), files: Vec<(String, u64)>) -> Self {
+    pub(super) fn new((file, dir): (File, TempDir), files: Vec<(String, u64)>, copy: Room) -> Self {
         Self {
             files,
+            copy: Mutex::new(Some(copy)),
             _lock: file,
             dir,
         }
+    }
+    /// The import makes the copy now, and looks for the space itself.
+    pub fn copying(&self) {
+        lock(&self.copy).take();
     }
     pub(super) fn sizes(&self) -> Vec<u64> {
         self.files.iter().map(|(_, bytes)| *bytes).collect()

@@ -3,6 +3,7 @@
 use super::{report, Report, CANCELLED};
 use crate::{Failure, Result};
 use std::{
+    cell::Cell,
     io::{self, ErrorKind, Read},
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed},
@@ -32,13 +33,33 @@ pub(crate) fn unlock<T>(value: Mutex<T>) -> T {
     value.into_inner().unwrap_or_else(PoisonError::into_inner)
 }
 
+thread_local!(static TURN: Cell<u64> = const { Cell::new(0) });
+/// What this work unpacks has to wait for everything with a lower number, which anything else has.
+pub(super) fn in_turn<T>(turn: u64, work: impl FnOnce() -> T) -> T {
+    let before = TURN.replace(turn);
+    let done = work();
+    TURN.set(before);
+    done
+}
+
 /// What the threads know about each other.
-#[derive(Default)]
 pub(crate) struct Shared {
+    /// See `in_turn`.
+    pub turn: u64,
     done: AtomicU64,
     ended: AtomicBool,
     /// Why they end early. The first reason counts, since the others follow from it.
     failure: Mutex<Option<Failure>>,
+}
+impl Default for Shared {
+    fn default() -> Self {
+        Self {
+            turn: TURN.get(),
+            done: AtomicU64::default(),
+            ended: AtomicBool::default(),
+            failure: Mutex::default(),
+        }
+    }
 }
 impl Shared {
     pub fn add(&self, done: u64) {
