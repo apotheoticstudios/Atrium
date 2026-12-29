@@ -135,8 +135,9 @@ pub struct Download {
     pub parts: Vec<Part>,
     /// Steam runs right now.
     pub steam: bool,
-    /// The size of what is there so far.
-    pub bytes: u64,
+    /// The size of the whole version, if it is known. Steam gives its files their full size right
+    /// away and takes the parts at the same time, so only a complete part says how far it is.
+    pub bytes: Option<u64>,
     /// How much of the drive the replaced files take afterwards, at most.
     pub keeps: u64,
     /// How much the change needs on that drive besides, at most.
@@ -637,22 +638,12 @@ impl Store {
         let game = Path::new(&game.folder);
         let running = steam::running(&places.steam);
         let since = running.map(|(_, since)| since);
-        let parts = steam::parts(&self.0, &places.steam, since, release(version)?);
-        let (mut there, mut keeps, mut needs) = (0, 0, 0);
-        for part in &parts {
-            if part.state == Arrival::Downloading {
-                // Files can come and go meanwhile. For one that is open, only the file itself knows
-                // its size.
-                let files = walk(&part.folder).unwrap_or_default().1.into_iter();
-                let sizes = files.filter_map(|(path, _)| part.folder.join(path).metadata().ok());
-                there += sizes.map(|meta| meta.len()).sum::<u64>();
-            }
-            if part.state != Arrival::Done {
-                continue;
-            }
+        let release = release(version)?;
+        let parts = steam::parts(&self.0, &places.steam, since, release);
+        let (mut keeps, mut needs) = (0, 0);
+        for part in parts.iter().filter(|part| part.state == Arrival::Done) {
             let copies = !on_one_drive(&part.folder, game)?;
             for (path, bytes) in walk(&part.folder)?.1 {
-                there += bytes;
                 keeps += written(&game.join(path)).map_or(0, |(bytes, _)| bytes);
                 needs += if copies { bytes } else { 0 };
             }
@@ -660,7 +651,7 @@ impl Store {
         Ok(Download {
             parts,
             steam: since.is_some(),
-            bytes: there,
+            bytes: release.bytes,
             keeps,
             needs,
         })

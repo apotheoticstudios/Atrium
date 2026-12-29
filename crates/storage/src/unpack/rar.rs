@@ -18,10 +18,16 @@ use std::{
 };
 use tempfile::TempDir;
 
+const NEEDS_SEVEN: Failure = Failure::new(
+    "RAR",
+    "Windows cannot open this archive. Install 7-Zip and try again, or extract it with another program and pack the files as a ZIP.",
+);
 const FAILED: Failure = Failure::new(
     "RAR",
-    "Neither 7-Zip nor Windows can open this archive. Install 7-Zip and try again, or extract it with another program and pack the files as a ZIP.",
+    "Neither 7-Zip nor Windows can open this archive. Download it again, or extract it with another program and pack the files as a ZIP.",
 );
+/// How much of what a program says goes into the log.
+const SAID: u64 = 1000;
 
 const PARTS: Failure = Failure::new(
     "RAR",
@@ -102,17 +108,20 @@ fn list(root: &Path, most: u64) -> Result<(Vec<(PathBuf, u64)>, Vec<PathBuf>)> {
     Ok((files, folders))
 }
 
-/// Stops the program if it writes more than `most` bytes.
+/// Stops the program if it writes more than `most` bytes. The inner error is what went wrong with
+/// it, for the log.
 fn run(
     mut program: Command,
     dir: &Path,
     (bytes, most): (u64, u64),
     f: &mut Report<'_>,
-) -> Result<bool> {
+) -> Result<std::result::Result<(), String>> {
+    // A pipe could fill up while nobody reads it.
+    let mut said = tempfile::tempfile()?;
     program
         .current_dir(dir)
         .stdout(Stdio::null())
-        .stderr(Stdio::null());
+        .stderr(said.try_clone()?);
     #[cfg(windows)]
     {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
@@ -122,23 +131,28 @@ fn run(
     let _share = POOL.share(64 << 20, Shared::default().turn, || {
         report(f, "Unpacking archive", 0, bytes)
     })?;
+    let name = program.get_program().to_string_lossy().into_owned();
     let mut child = match program.spawn() {
         Ok(child) => Running(child),
-        Err(error) => {
-            logs::error(format!(
-                "Unpacking: {}: {error}",
-                program.get_program().to_string_lossy()
-            ));
-            return Ok(false);
-        }
+        Err(error) => return Ok(Err(format!("{name}: {error}"))),
     };
-    for tick in 0u32.. {
+    let mut tick = 0u32;
+    loop {
         if let Some(status) = child.0.try_wait()? {
-            return Ok(status.success());
+            if status.success() {
+                return Ok(Ok(()));
+            }
+            let mut text = Vec::new();
+            said.seek(SeekFrom::Start(0))?;
+            said.take(SAID).read_to_end(&mut text)?;
+            let text = String::from_utf8_lossy(&text);
+            let words: Vec<_> = text.split_whitespace().collect();
+            return Ok(Err(format!("{name}: {status}: {}", words.join(" "))));
         }
         report(f, "Unpacking archive", 0, bytes)?;
         // A small archive can claim to hold more than any drive has.
-        if tick % 20 == 19 {
+        tick = tick.wrapping_add(1);
+        if tick % 20 == 0 {
             match list(dir, most) {
                 // Files come and go while they are written.
                 Err(failure) if failure.code != "IO" => return Err(failure),
@@ -147,7 +161,6 @@ fn run(
         }
         std::thread::sleep(Duration::from_millis(50));
     }
-    Ok(false)
 }
 
 /// A number with seven bits in each byte.
@@ -278,9 +291,15 @@ pub(super) fn unpack(
         return Err(limit());
     }
     let _room = Room::new(&std::env::temp_dir(), most)?;
-    for program in programs(archive) {
+    let programs = programs(archive);
+    let failed = match programs.len() {
+        0 | 1 => NEEDS_SEVEN,
+        _ => FAILED,
+    };
+    for program in programs {
         let dir = tempfile::Builder::new().prefix("atrium-rar-").tempdir()?;
-        if !run(program, dir.path(), (bytes, most), f)? {
+        if let Err(said) = run(program, dir.path(), (bytes, most), f)? {
+            logs::error(format!("Unpacking: {said}"));
             continue;
         }
         let (mut found, folders) = list(dir.path(), most)?;
@@ -316,7 +335,7 @@ pub(super) fn unpack(
         let files = found.into_iter().map(|(path, _)| path).collect();
         return Ok((names.finish()?, Unpacked { dir, files }));
     }
-    Err(FAILED)
+    Err(failed)
 }
 
 #[cfg(test)]
@@ -387,6 +406,22 @@ mod tests {
             let failure = store.import_zip(&path, details(), |_| true).unwrap_err();
             assert_eq!(failure.code, "BAD_ZIP");
         }
+    }
+
+    #[test]
+    fn a_program_that_fails_says_why() {
+        let dir = tempfile::tempdir().unwrap();
+        let fails = |program: Command| {
+            let result = run(program, dir.path(), (1, 1), &mut |_| true);
+            result.unwrap().unwrap_err()
+        };
+        // The tests themselves refuse an option that they do not know.
+        let mut program = Command::new(std::env::current_exe().unwrap());
+        program.arg("--oak");
+        let said = fails(program);
+        assert!(said.contains("exit") && said.contains("oak"), "{said}");
+        let said = fails(Command::new(dir.path().join("gone.exe")));
+        assert!(said.contains("gone.exe"), "{said}");
     }
 
     #[test]

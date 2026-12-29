@@ -29,13 +29,30 @@ pub struct Needs {
     pub page: Vec<Need>,
 }
 
-/// A need that nothing in a profile meets.
+/// A need that nothing in a profile meets, and that is not optional.
 struct Lack {
     need: Need,
     own: bool,
     /// The versions that need it.
     by: Vec<(String, String)>,
     in_library: bool,
+}
+
+impl Need {
+    /// Whether its note says that the mod works without it. Nexus Mods has nothing else for that.
+    /// In "Required, with the optional file" the word is about something else.
+    fn is_optional(&self) -> bool {
+        let note = self.note.to_lowercase();
+        let Some((before, after)) = note.split_once("optional") else {
+            return false;
+        };
+        let before = before.trim_end_matches([' ', '-']);
+        let ends = ["not", "non", "n't", "n’t", "the"];
+        let needed = ["requir", "need", "must"];
+        !ends.iter().any(|word| before.ends_with(word))
+            && !needed.iter().any(|word| before.contains(word))
+            && !after.trim_start().starts_with("file")
+    }
 }
 
 fn text(text: &str, most: usize) -> String {
@@ -190,7 +207,7 @@ impl Store {
                     (Some(id), _) => mods.contains(id.as_str()),
                     (_, page) => page.is_none_or(|page| pages.contains(&page)),
                 };
-                if met {
+                if met || need.is_optional() {
                     continue;
                 }
                 let same = |lack: &&mut Lack| {
@@ -269,6 +286,37 @@ mod tests {
     use crate::{plugins::tests::World, runs::Places, Action};
 
     #[test]
+    fn only_a_note_that_calls_the_mod_optional_counts() {
+        let optional = |note: &str| {
+            let note = note.to_owned();
+            Need {
+                note,
+                ..Need::default()
+            }
+            .is_optional()
+        };
+        for note in [
+            "Optional",
+            "(optional)",
+            "OPTIONAL - only needed for the menu",
+            "Recommended, but optional.",
+        ] {
+            assert!(optional(note), "{note}");
+        }
+        for note in [
+            "",
+            "Required",
+            "Not optional!",
+            "This isn't optional",
+            "non-optional",
+            "Required, and get the optional patch",
+            "Main file and optional files",
+        ] {
+            assert!(!optional(note), "{note}");
+        }
+    }
+
+    #[test]
     fn a_profile_lacks_what_its_mods_need_until_it_is_on() {
         let mut world = World::new();
         world.choose_game(&[("Data/Skyrim.esm", b"made up")]);
@@ -295,14 +343,25 @@ mod tests {
             .unwrap();
         // Elm is page 5, which also lists itself, SKSE and something of another game.
         world.store.set_nexus_source(&elm, Some((5, None))).unwrap();
-        let listed = [on_page(77), on_page(5), on_page(SKSE), on_page(0)];
+        let mut optional = on_page(78);
+        optional.note = "Optional, for the menu".into();
+        let listed = [
+            on_page(77),
+            on_page(5),
+            on_page(SKSE),
+            on_page(0),
+            optional.clone(),
+        ];
         world
             .store
             .save_page_needs(&[(5, listed.to_vec()), (6, vec![on_page(8)])])
             .unwrap();
         let all = world.store.needs().unwrap();
         assert_eq!(all[&family(&oak)].own[0].name, "Ash");
-        assert_eq!(all[&family(&elm)].page, [on_page(77), on_page(SKSE)]);
+        assert_eq!(
+            all[&family(&elm)].page,
+            [on_page(77), on_page(SKSE), optional]
+        );
 
         let found = |world: &mut World| {
             let target = world.target();

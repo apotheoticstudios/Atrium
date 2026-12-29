@@ -292,9 +292,10 @@ export function VersionDialog(props: Props) {
           <p className="t-body" role="status">
             {busy ? 'Steam is downloading Skyrim' : 'Waiting for Steam'}
           </p>
-          {download.bytes > 0 && (
+          {busy && (
             <p className="t-small muted">
-              {bytes(download.bytes)}, part {there + 1} of {parts.length}
+              {there} of {parts.length} parts done
+              {download.bytes && `, ${bytes(download.bytes)} in total`}
             </p>
           )}
         </>

@@ -359,6 +359,12 @@ fn skyhud_without_a_preset_leads_to_its_installer() {
     world.rows.truncate(1);
     world.save();
     assert!(found(&mut world).is_none());
-    world.add("Loose", &[("SkyHUD.esp", &esp)]);
+    world.add("Other", &[("Interface/hudmenu.swf", b"other")]);
+    assert!(found(&mut world).is_none());
+    let loose = [
+        ("Interface/hudmenu.swf", b"hud".as_slice()),
+        ("Interface/skyhud/CompassMarkerArt.swf", b"art"),
+    ];
+    world.add("Loose", &loose);
     assert_eq!(found(&mut world).unwrap().fix, None);
 }

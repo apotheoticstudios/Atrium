@@ -240,6 +240,32 @@ test('the lines of all logs are mixed by time, and each log can be read alone', 
   expect(text('.at-nolines')).toContain('No lines match.')
 })
 
+test('the newest line stays in view when the window changes, unless somebody reads above', async () => {
+  write('Atrium', 'Oak')
+  await mount({ logs: api })
+  await visit('logs')
+  await wait(100)
+  const box = query('.at-lines')
+  let height = 500
+  Object.defineProperty(box, 'clientHeight', { get: () => 100 })
+  Object.defineProperty(box, 'scrollHeight', { get: () => height })
+  const resize = async (to: number) => {
+    height = to
+    await act(async () => window.dispatchEvent(new Event('resize')))
+  }
+  const scroll = async (to: number) => {
+    box.scrollTop = to
+    await act(async () => box.dispatchEvent(new Event('scroll', { bubbles: true })))
+  }
+  await scroll(400)
+  await resize(900)
+  // A browser stops at 800, which is the end.
+  expect(box.scrollTop).toBe(900)
+  await scroll(200)
+  await resize(1200)
+  expect(box.scrollTop).toBe(200)
+})
+
 test('files are followed while the page is open, and earlier lines come on demand', async () => {
   for (let i = 0; i < 1200; i++) put('skse', 'line ' + i, { time: at(60) + i })
   write('Tools', 'Started Skyrim.', 'info', at(61))

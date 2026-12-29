@@ -218,7 +218,13 @@ impl Store {
     /// one, because it changes how the game looks.
     fn skyhud(&self, analysis: &Analysis) -> Result<Option<Problem>> {
         let find = |key: &str| analysis.files.iter().find(|file| file.key == key);
-        let own = ["skyhud.bsa", "skyhud.esp"].into_iter().filter_map(find);
+        // Its installer has it as an archive or as loose files. Other mods have a hudmenu.swf too.
+        let own = [
+            "skyhud.bsa",
+            "skyhud.esp",
+            "interface/skyhud/compassmarkerart.swf",
+        ];
+        let own = own.into_iter().filter_map(find);
         let own: Vec<_> = own.flat_map(|file| &file.providers).collect();
         if own.is_empty() || find("interface/skyhud/skyhud.txt").is_some() {
             return Ok(None);

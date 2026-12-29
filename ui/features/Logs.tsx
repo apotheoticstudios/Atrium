@@ -391,6 +391,16 @@ export function Logs({
     place.current = { left: below(el), last: id }
   }, [days, shown])
 
+  // In a narrower window the lines get higher, which moves the newest one out of view.
+  useEffect(() => {
+    const stay = () => {
+      const el = box.current
+      if (el && place.current.left < 8) el.scrollTop = el.scrollHeight
+    }
+    addEventListener('resize', stay)
+    return () => removeEventListener('resize', stay)
+  }, [])
+
   const today = dayOf(Date.now())
   const copy = () => {
     const lines = days.flatMap(({ lines }) =>

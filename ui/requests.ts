@@ -90,8 +90,8 @@ export type VersionDownload = {
   parts: { command: string; state: 'waiting' | 'downloading' | 'done' }[]
   /** Steam runs right now. */
   steam: boolean
-  /** The size of what is there so far. */
-  bytes: number
+  /** The size of the whole version, if it is known. */
+  bytes: number | null
   /** How many bytes the replaced files take afterwards, at most. */
   keeps: number
   /** How many bytes the change needs on that drive besides, at most. */

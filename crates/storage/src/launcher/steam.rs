@@ -21,6 +21,8 @@ use std::{
 pub(super) struct Release {
     pub version: &'static str,
     manifests: [&'static str; 3],
+    /// The size of all of its files, if somebody measured a complete download.
+    pub bytes: Option<u64>,
 }
 const DEPOTS: [u32; 3] = [489831, 489832, 489833];
 /// The numbers are from games/skyrim_se.json of github.com/Omni-guides/JackifyGameDowngrader.
@@ -32,6 +34,7 @@ pub(super) const RELEASES: [Release; 3] = [
             "8042843504692938467",
             "1914580699073641964",
         ],
+        bytes: None,
     },
     Release {
         version: "1.6.640",
@@ -40,6 +43,7 @@ pub(super) const RELEASES: [Release; 3] = [
             "2756691988703496654",
             "5291801952219815735",
         ],
+        bytes: Some(15_345_519_558),
     },
     Release {
         version: "1.5.97",
@@ -48,6 +52,7 @@ pub(super) const RELEASES: [Release; 3] = [
             "8702665189575304780",
             "2289561010626853674",
         ],
+        bytes: None,
     },
 ];
 

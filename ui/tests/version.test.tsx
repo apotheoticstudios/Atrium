@@ -140,11 +140,14 @@ test('another version comes from Steam, and goes back again', async () => {
   const part = (state: 'waiting' | 'downloading' | 'done') => ({ command: '', state })
   load = {
     steam: true,
-    bytes: 3.2 * 2 ** 30,
-    parts: [part('done'), part('downloading'), part('waiting')],
+    bytes: 15_345_519_558,
+    parts: [part('downloading'), part('downloading'), part('downloading')],
   }
   await wait(1200)
-  expect(pane()).toBe('Steam is downloading Skyrim3.2 GB, part 2 of 3')
+  expect(pane()).toBe('Steam is downloading Skyrim0 of 3 parts done, 14.3 GB in total')
+  load = { ...load, bytes: null, parts: [part('downloading'), part('done'), part('downloading')] }
+  await wait(1200)
+  expect(pane()).toBe('Steam is downloading Skyrim1 of 3 parts done')
   expect(button('Next')!.disabled).toBe(true)
   load = {}
   vi.useRealTimers()

@@ -512,7 +512,9 @@ fn nothing_changes_while_something_is_in_the_way() {
     assert_eq!(orders, ["download_depot 489830 489833 2289561010626853674"]);
     let download = lab.world.store.version_download("1.5.97", &lab.places);
     let download = download.unwrap();
-    assert!(download.steam && download.bytes > 0);
+    assert!(download.steam && download.bytes.is_none());
+    let known = lab.world.store.version_download("1.6.640", &lab.places);
+    assert_eq!(known.unwrap().bytes, Some(15_345_519_558));
     lab.fetch("1.5.97");
     let results = [
         lab.change("1.5.97"),
