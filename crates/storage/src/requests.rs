@@ -9,6 +9,7 @@ use crate::{
     events::EventQuery,
     handover::IniChange,
     history::Moment,
+    launcher::SteamPage,
     lists::Format,
     logs,
     needs::Need,
@@ -209,6 +210,32 @@ pub enum Request {
         profiles: Vec<String>,
     },
 
+    // The version of Skyrim.
+    GameVersion,
+    /// Which mods of a profile do not go with a version.
+    CheckVersion {
+        target: Target,
+        version: String,
+    },
+    /// How far the console of Steam is with the files of a version.
+    VersionDownload {
+        version: String,
+    },
+    /// Puts the files that Steam downloaded into the game.
+    ChangeVersion {
+        version: String,
+    },
+    /// With `anyway`, also if files of the game changed since.
+    ChangeBack {
+        anyway: bool,
+    },
+    DeleteOldVersion,
+    /// The desktop opens the link that this and the next one answer.
+    UpdateVersion,
+    OpenSteam {
+        page: SteamPage,
+    },
+
     Collections,
     Collection {
         id: String,
@@ -270,7 +297,13 @@ impl Request {
                 | Self::MoveLibrary
                 | Self::BringOver { .. }
                 | Self::InstallCollected { .. }
+                | Self::ChangeVersion { .. }
+                | Self::ChangeBack { .. }
         )
+    }
+    /// The answer is a link into Steam.
+    pub fn opens_steam(&self) -> bool {
+        matches!(self, Self::UpdateVersion | Self::OpenSteam { .. })
     }
 }
 
@@ -413,6 +446,21 @@ impl Store {
             Request::BringOver { profiles } => {
                 json!(self.bring_over(picked()?, &profiles, progress)?)
             }
+
+            Request::GameVersion => json!(self.version_state(places)?),
+            Request::CheckVersion { target, version } => {
+                json!(self.check_version(target, &version)?)
+            }
+            Request::VersionDownload { version } => {
+                json!(self.version_download(&version, places)?)
+            }
+            Request::ChangeVersion { version } => {
+                json!(self.change_version(&version, places, progress)?)
+            }
+            Request::ChangeBack { anyway } => json!(self.change_back(anyway, places, progress)?),
+            Request::DeleteOldVersion => json!(self.delete_old_version()?),
+            Request::UpdateVersion => json!(self.update_version(places)?),
+            Request::OpenSteam { page } => json!(page.link()),
 
             Request::Collections => json!(self.collections()?),
             Request::Collection { id } => json!(self.collection(&id)?),

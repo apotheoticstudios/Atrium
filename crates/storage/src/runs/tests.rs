@@ -35,6 +35,7 @@ impl Lab {
         let places = Places {
             documents: Some(dir.join("Documents")),
             local: Some(dir.join("Local")),
+            steam: Vec::new(),
         };
         let lab = Self { world, places };
         lab.write(

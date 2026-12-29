@@ -6,7 +6,7 @@ mod plan;
 use crate::{
     events::{FileChange, Happened},
     journal,
-    launcher::is_game,
+    launcher::{is_game, version_stopped},
     library, logs,
     path_key::{check_path, plain_path},
     preview,

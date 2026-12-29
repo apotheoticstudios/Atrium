@@ -1,9 +1,11 @@
 //! Offline launch preparation. Only a native picker supplies new filesystem
 //! paths. Inspecting a game never starts it or writes into its installation.
 //! The desktop starts programs, with what `tool_start` or `game_path` gives it.
+mod change;
 mod compat;
 mod install;
 mod pandora;
+mod steam;
 mod tools;
 mod version;
 use crate::{
@@ -14,11 +16,14 @@ use crate::{
     profile_data::{self, Group, ProfileData},
     Failure, Inspect, Result, Store, Target,
 };
+pub(crate) use change::stopped as version_stopped;
 pub use install::Installation;
 pub(crate) use install::{is_game, regular as is_regular, small_text};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
+pub(crate) use steam::tail;
+pub use steam::Page as SteamPage;
 pub(crate) use tools::kind_of;
 use tools::startable;
 pub use tools::{Tool, ToolStart};
@@ -112,6 +117,10 @@ impl Check {
     }
 }
 
+const INVALID_VERSION: Failure = Failure::new(
+    "INVALID_VERSION",
+    "Atrium does not know this version of Skyrim.",
+);
 const PROFILE: Failure = Failure::new("NO_PROFILE", "Choose a profile first.");
 const NO_PICK: Failure = Failure::new("NO_SELECTION", "Choose a local file or folder.");
 const TOOL: Failure = Failure::new(
@@ -169,7 +178,8 @@ fn other_stores() -> Vec<(PathBuf, &'static str)> {
     folders
 }
 
-pub(crate) fn steam_roots() -> Vec<PathBuf> {
+/// Where Steam may be, the likeliest place first.
+pub fn steam_roots() -> Vec<PathBuf> {
     let mut dirs = Vec::new();
     #[cfg(windows)]
     {
@@ -394,7 +404,14 @@ impl Store {
             "Linux"
         };
         let mut checks = Vec::new();
+        let stopped = game
+            .as_ref()
+            .and_then(|game| change::stopped(Path::new(&game.folder)));
         match &game {
+            // Files can be missing then, so nothing else about the folder means anything.
+            _ if stopped.is_some() => checks.extend(
+                stopped.map(|failure| Check::new("Skyrim version", "blocked", failure.message)),
+            ),
             None => checks.push(Check::new(
                 "Game folder",
                 "blocked",

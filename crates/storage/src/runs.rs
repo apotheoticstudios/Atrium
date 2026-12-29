@@ -24,7 +24,7 @@ pub use evidence::Finding;
 use crate::{
     events::{self, now, Event, Events, FileChange},
     history::{Difference, Moment},
-    launcher::{kind_of, steam_roots},
+    launcher::{kind_of, steam_roots, tail},
     library,
     logs::{self, Level, Source},
     path_key::fold,
@@ -59,11 +59,12 @@ fn looking() -> MutexGuard<'static, ()> {
     LOOKING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The user's Documents folder and %LOCALAPPDATA%.
+/// The user's Documents folder, %LOCALAPPDATA%, and where Steam may be.
 #[derive(Clone, Debug, Default)]
 pub struct Places {
     pub documents: Option<PathBuf>,
     pub local: Option<PathBuf>,
+    pub steam: Vec<PathBuf>,
 }
 
 /// How a run went.
@@ -771,14 +772,6 @@ fn steam_build(folders: &[Folder]) -> Option<String> {
 
 /// The end of the log in which Steam writes how Skyrim ended.
 fn steam_log() -> Option<Vec<u8>> {
-    steam_roots().into_iter().find_map(|root| {
-        let mut log = File::open(root.join("logs/gameprocess_log.txt")).ok()?;
-        let mut bytes = Vec::new();
-        use std::io::{Read, Seek, SeekFrom};
-        let length = log.metadata().ok()?.len();
-        log.seek(SeekFrom::Start(length.saturating_sub(512 << 10)))
-            .ok()?;
-        log.take(512 << 10).read_to_end(&mut bytes).ok()?;
-        Some(bytes)
-    })
+    let mut roots = steam_roots().into_iter();
+    roots.find_map(|root| tail(&root.join("logs/gameprocess_log.txt"), 512 << 10))
 }

@@ -170,7 +170,7 @@ fn skse_needs_its_scripts() {
     world.add("Loose", &scripts(&SCRIPTS));
     let packed = bsa(0x69, &[("scripts", &SCRIPTS)]);
     world.add("Packed", &[("P.esp", &plugin(44, 1.7)), ("P.bsa", &packed)]);
-    let mut on = |world: &mut World, on: [bool; 2]| {
+    let on = |world: &mut World, on: [bool; 2]| {
         for (row, on) in world.rows.iter_mut().zip(on) {
             row.enabled = on;
         }
@@ -394,4 +394,40 @@ fn any_change_to_a_file_is_harmless() {
     harm(b"BSA\0\x69\0\0\0", |bytes| {
         assert!(!is_readable_archive(bytes) || bytes == b"BSA\0\x69\0\0\0");
     });
+}
+
+#[test]
+fn says_which_mods_another_version_would_not_load() {
+    let mut world = World::new();
+    world.choose_game(&[
+        ("SkyrimSE.exe", &fixture()),
+        ("Data/Skyrim.esm", b"made up"),
+    ]);
+    world.add("Library", &[(LIBRARY, b"made up")]);
+    let new = world.add("New", &[("SKSE/Plugins/New.dll", &new_dll(5, 0, &[]))]);
+    let old = world.add("Old", &[("SKSE/Plugins/Old.dll", &old_dll())]);
+    let light = world.add("Light", &[("Light.esp", &plugin(44, 1.71))]);
+    let loader = [
+        ("Root/skse64_loader.exe", &b"made up"[..]),
+        ("Root/skse64_1_6_1170.dll", b"made up"),
+    ];
+    let skse = world.add("SKSE", &loader);
+    world.add("Off", &[("SKSE/Plugins/Off.dll", &old_dll())]);
+    world.rows.last_mut().unwrap().enabled = false;
+    world.save();
+    let mut fit = |version: &str| {
+        let fit = world.store.check_version(world.target(), version)?;
+        Ok::<_, crate::Failure>((fit.mods, fit.unaided))
+    };
+    let sorted = |ids: [&String; 3]| {
+        let mut ids = ids.map(String::clone).to_vec();
+        ids.sort();
+        ids
+    };
+    assert_eq!(fit("1.6.1170").unwrap(), (vec![old.clone()], vec![]));
+    let expected = (sorted([&old, &light, &skse]), vec![new.clone()]);
+    assert_eq!(fit("1.6.640").unwrap(), expected);
+    let expected = (sorted([&new, &light, &skse]), vec![]);
+    assert_eq!(fit("1.5.97").unwrap(), expected);
+    assert_eq!(fit("newest").unwrap_err().code, "INVALID_VERSION");
 }

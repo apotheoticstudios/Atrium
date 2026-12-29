@@ -16,6 +16,7 @@ impl Lab {
         let places = Places {
             documents: Some(dir.join("Documents")),
             local: Some(dir.join("Local")),
+            steam: Vec::new(),
         };
         Self { world, places }
     }

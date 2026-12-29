@@ -1,6 +1,6 @@
 //! Answers `Request`s of the page. Each one has its own connection to the catalogue, so that a
 //! long one keeps nothing else waiting.
-use super::{acquire, beside, database, db, dialog, places, reporter, work};
+use super::{acquire, beside, browse, database, db, dialog, places, reporter, work};
 use atrium_storage::{
     backups::{self, Backup},
     place,
@@ -58,6 +58,7 @@ pub async fn request(app: AppHandle, request: Request) -> Result<Value, Failure>
         });
         let looks = matches!(request, Request::LookAtManager);
         let moves = matches!(request, Request::MoveLibrary);
+        let opens = request.opens_steam();
         let restarts = moves || matches!(request, Request::RestoreBackup { .. });
         let manager = || MANAGER.lock().unwrap_or_else(PoisonError::into_inner);
         let picked = picked.map(|picked| picked.path().to_owned());
@@ -80,6 +81,9 @@ pub async fn request(app: AppHandle, request: Request) -> Result<Value, Failure>
         };
         if looks {
             *manager() = picked;
+        }
+        if let Some(link) = answer.as_str().filter(|_| opens) {
+            browse(link).map_err(|_| Failure::new("OPEN", "Could not open Steam."))?;
         }
         if restarts {
             app.request_restart();

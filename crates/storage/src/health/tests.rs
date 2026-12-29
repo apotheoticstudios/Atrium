@@ -33,6 +33,7 @@ fn problems_name_the_mods_and_can_be_silenced() {
     let places = Places {
         documents: Some("C:\\Users\\me\\OneDrive - Work\\Documents".into()),
         local: None,
+        steam: Vec::new(),
     };
     let target = world.target();
     let problems = world.store.problems(&target, &places).unwrap();

@@ -80,7 +80,7 @@ pub fn find(catalogue: &Path, folder: &Path) -> Result<()> {
 }
 
 /// Every folder and file inside, folders first.
-fn walk(root: &Path) -> Result<(Vec<PathBuf>, Vec<(PathBuf, u64)>)> {
+pub(crate) fn walk(root: &Path) -> Result<(Vec<PathBuf>, Vec<(PathBuf, u64)>)> {
     let (mut folders, mut files) = (vec![PathBuf::new()], Vec::new());
     let mut at = 0;
     while let Some(folder) = folders.get(at).cloned() {

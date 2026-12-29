@@ -13,10 +13,11 @@ use crate::{
     library,
     path_key::fold,
     plugins::Plugin,
-    preview::{at_top, Analysis, PreviewFile},
+    preview::{at_top, Analysis, PreviewFile, ROOT},
     profile_data::{self, Group},
     Store,
 };
+use serde::Serialize;
 use std::{
     collections::HashSet,
     fs::{self, File},
@@ -125,7 +126,17 @@ fn blob(library: &Path, file: &PreviewFile) -> Option<PathBuf> {
 struct Candidate {
     name: String,
     path: PathBuf,
-    from_mod: bool,
+    /// The version of a mod that it comes from. None if the game folder has it.
+    owner: Option<String>,
+}
+
+/// What of a profile does not go with a version of Skyrim.
+#[derive(Debug, Default, Serialize)]
+pub struct Fit {
+    /// The mods, by their versions.
+    pub mods: Vec<String>,
+    /// Those that would work if Address Library had its file for this one.
+    pub unaided: Vec<String>,
 }
 
 impl Store {
@@ -155,7 +166,7 @@ impl Store {
             found.extend(blob(&self.1, file).map(|path| Candidate {
                 name: file.path[file.path.rfind('/').map_or(0, |at| at + 1)..].to_owned(),
                 path,
-                from_mod: true,
+                owner: Some(file.winner_id.clone()),
             }));
         }
         for entry in fs::read_dir(data.join(folder))
@@ -180,7 +191,7 @@ impl Store {
                 found.push(Candidate {
                     name,
                     path,
-                    from_mod: false,
+                    owner: None,
                 });
             }
         }
@@ -230,6 +241,54 @@ impl Store {
         checks
     }
 
+    /// The part of the checks that depends on the version, for one that is not installed. None if
+    /// this is no version.
+    pub(super) fn misfits(
+        &self,
+        game: &Installation,
+        plugins: &[Plugin],
+        analysis: &Analysis,
+    ) -> Option<Fit> {
+        let version = version(game)?;
+        let (major, minor, build) = version;
+        let folder = Path::new(&game.folder);
+        let files = self.files_in(
+            analysis,
+            &folder.join("Data"),
+            "SKSE/Plugins",
+            &[".dll", ".bin"],
+        );
+        let has = |name| files.iter().any(|file| fold(&file.name) == name);
+        let mut fit = Fit::default();
+        if version < LONG_LIGHT && !has(LONG_LIGHT_HELPER) {
+            let on = plugins.iter().filter(|plugin| plugin.enabled);
+            let newer = on.filter(|plugin| is_newer(plugin));
+            fit.mods
+                .extend(newer.filter_map(|plugin| plugin.variant_id.clone()));
+        }
+        let found = sort_out(version, true, files);
+        let owners = |files: Vec<Candidate>| files.into_iter().filter_map(|file| file.owner);
+        fit.mods.extend(owners(found.refused));
+        fit.unaided.extend(owners(found.unaided));
+        // SKSE can be a mod too, and works with a single version.
+        let own = |name: &str| {
+            let key = format!("{ROOT}{name}");
+            analysis.files.iter().find(|file| file.key == key)
+        };
+        let needed = format!("skse64_{major}_{minor}_{build}.dll");
+        if let Some(loader) = own(super::install::SKSE) {
+            if own(&needed).is_none() && !folder.join(needed).is_file() {
+                fit.mods.push(loader.winner_id.clone());
+            }
+        }
+        for list in [&mut fit.mods, &mut fit.unaided] {
+            list.sort();
+            list.dedup();
+        }
+        fit.unaided.retain(|id| !fit.mods.contains(id));
+        Some(fit)
+    }
+
     fn archives(&self, id: &str, on: &[&Plugin], archives: Vec<Candidate>) -> Vec<Check> {
         let stems: HashSet<String> = on
             .iter()
@@ -245,7 +304,7 @@ impl Store {
                     unreadable.push(archive.name);
                 }
             // Skyrim.ini lists the archives of the game, which some mods replace.
-            } else if archive.from_mod && !stem.starts_with("skyrim - ") {
+            } else if archive.owner.is_some() && !stem.starts_with("skyrim - ") {
                 unused.push(archive.name);
             }
         }
@@ -301,11 +360,13 @@ fn meshes(library: &Path, analysis: &Analysis) -> Option<Check> {
     )
 }
 
+/// Whether a plugin has version 1.71 in its header.
+fn is_newer(plugin: &Plugin) -> bool {
+    (1.705..1.715).contains(&plugin.header_version)
+}
 fn newer_plugins(version: Version, on: &[&Plugin]) -> Option<Check> {
     let (major, minor, build) = version;
-    let newer = on
-        .iter()
-        .filter(|p| (1.705..1.715).contains(&p.header_version));
+    let newer = on.iter().filter(|plugin| is_newer(plugin));
     warning(
         "plugin_newer",
         "Newer plugins",
@@ -350,17 +411,31 @@ fn skse_scripts(loose: &[Candidate], archives: &[Candidate]) -> Option<Check> {
     )
 }
 
-fn skse_plugins(version: Version, installed: bool, files: Vec<Candidate>) -> Vec<Check> {
-    let (major, minor, build) = version;
-    let prefix = if version < DATA_SINCE {
+/// The file of the Address Library for a version.
+fn library_for((major, minor, build): Version) -> String {
+    let prefix = if (major, minor, build) < DATA_SINCE {
         "version"
     } else {
         "versionlib"
     };
-    let library = format!("{prefix}-{major}-{minor}-{build}-0.bin");
+    format!("{prefix}-{major}-{minor}-{build}-0.bin")
+}
+
+/// The DLLs that do not work, by the reason.
+#[derive(Default)]
+struct Sorted {
+    old: Vec<Candidate>,
+    damaged: Vec<Candidate>,
+    refused: Vec<Candidate>,
+    /// They need the Address Library.
+    unaided: Vec<Candidate>,
+    /// They need SKSE.
+    idle: Vec<Candidate>,
+}
+fn sort_out(version: Version, installed: bool, files: Vec<Candidate>) -> Sorted {
+    let library = library_for(version);
     let has_library = files.iter().any(|file| fold(&file.name) == library);
-    let (mut old, mut damaged, mut refused) = (Vec::new(), Vec::new(), Vec::new());
-    let (mut unaided, mut idle) = (Vec::new(), Vec::new());
+    let mut sorted = Sorted::default();
     for dll in files {
         if !fold(&dll.name).ends_with(".dll") {
             continue;
@@ -370,26 +445,34 @@ fn skse_plugins(version: Version, installed: bool, files: Vec<Candidate>) -> Vec
             continue;
         };
         match examine(&mut file) {
-            Dll::Damaged => damaged.push(dll.name),
-            Dll::Old => old.push(dll.name),
+            Dll::Damaged => sorted.damaged.push(dll),
+            Dll::Old => sorted.old.push(dll),
             Dll::Helper => (),
-            Dll::Plugin { .. } if !installed => idle.push(dll.name),
+            Dll::Plugin { .. } if !installed => sorted.idle.push(dll),
             Dll::Plugin { query, built, data } => {
                 match verdict(version, has_library, query, built, data.as_ref()) {
                     Verdict::Loads => (),
-                    Verdict::NeedsLibrary => unaided.push(dll.name),
-                    Verdict::Refused => refused.push(dll.name),
+                    Verdict::NeedsLibrary => sorted.unaided.push(dll),
+                    Verdict::Refused => sorted.refused.push(dll),
                 }
             }
         }
     }
+    sorted
+}
+
+fn skse_plugins(version: Version, installed: bool, files: Vec<Candidate>) -> Vec<Check> {
+    let (major, minor, build) = version;
+    let library = library_for(version);
+    let found = sort_out(version, installed, files);
+    let names = |files: Vec<Candidate>| files.into_iter().map(|file| file.name).collect();
     let game = format!("Skyrim {major}.{minor}.{build}");
     let update = "Get the version of the mod for your game, or disable it.";
     let checks = [
         warning(
             "skse_missing",
             "SKSE plugins",
-            idle,
+            names(found.idle),
             [
                 "These do nothing without SKSE, which is not in the game folder",
                 &format!("Get SKSE for {game} from skse.silverlock.org."),
@@ -398,7 +481,7 @@ fn skse_plugins(version: Version, installed: bool, files: Vec<Candidate>) -> Vec
         warning(
             "address_library",
             "Address Library",
-            unaided,
+            names(found.unaided),
             [
                 &format!(
                     "The file {library} for {game} is missing, and these do not work without it"
@@ -409,13 +492,13 @@ fn skse_plugins(version: Version, installed: bool, files: Vec<Candidate>) -> Vec
         warning(
             "skse_version",
             "SKSE plugins",
-            refused,
+            names(found.refused),
             [&format!("SKSE does not load these on {game}"), update],
         ),
         warning(
             "skse_32_bit",
             "SKSE plugins",
-            old,
+            names(found.old),
             [
                 "SKSE does not load these 32-bit files, which are for the old Skyrim",
                 update,
@@ -424,7 +507,7 @@ fn skse_plugins(version: Version, installed: bool, files: Vec<Candidate>) -> Vec
         warning(
             "skse_damaged",
             "SKSE plugins",
-            damaged,
+            names(found.damaged),
             [
                 "SKSE cannot load these files, because they are damaged",
                 "Download and import the mod again.",

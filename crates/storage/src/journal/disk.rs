@@ -35,7 +35,7 @@ impl Found {
 }
 
 /// A path inside Data whose existing parents are all real folders.
-pub(super) struct Place {
+pub(crate) struct Place {
     pub path: PathBuf,
     /// Relative paths of the missing parents, outermost first.
     pub absent: Vec<String>,
@@ -45,7 +45,7 @@ pub(super) struct Place {
 
 /// Checks every folder from Data down to the parent of `relative`, which has
 /// already passed `check_path`.
-pub(super) fn place(root: &Path, relative: &str) -> Result<Place> {
+pub(crate) fn place(root: &Path, relative: &str) -> Result<Place> {
     let mut place = Place {
         path: root.to_path_buf(),
         absent: Vec::new(),
@@ -89,7 +89,7 @@ pub(super) fn real_folder(path: &Path) -> io::Result<Option<PathBuf>> {
 }
 
 /// Reads metadata without following a link. None means nothing is there.
-pub(super) fn peek(path: &Path) -> io::Result<Option<Metadata>> {
+pub(crate) fn peek(path: &Path) -> io::Result<Option<Metadata>> {
     match path.symlink_metadata() {
         Ok(meta) => Ok(Some(meta)),
         Err(error) if error.kind() == ErrorKind::NotFound => Ok(None),
@@ -97,7 +97,7 @@ pub(super) fn peek(path: &Path) -> io::Result<Option<Metadata>> {
     }
 }
 
-pub(super) fn exists(path: &Path) -> Result<bool> {
+pub(crate) fn exists(path: &Path) -> Result<bool> {
     Ok(peek(path).map_err(fault)?.is_some())
 }
 
@@ -179,8 +179,8 @@ pub(super) fn link(source: &Path, dest: &Path, digest: &str) -> Result<bool> {
 }
 
 /// The size of a file and when it was last written to. Another name for it changes neither.
-pub(super) type Written = (u64, SystemTime);
-pub(super) fn written(path: &Path) -> Option<Written> {
+pub(crate) type Written = (u64, SystemTime);
+pub(crate) fn written(path: &Path) -> Option<Written> {
     let meta = path.symlink_metadata().ok().filter(is_file)?;
     Some((meta.len(), meta.modified().ok()?))
 }
@@ -295,7 +295,7 @@ fn rename_checked(from: &Path, to: &Path) -> io::Result<()> {
     fs::rename(from, to)
 }
 
-pub(super) fn create_folder(path: &Path) -> io::Result<()> {
+pub(crate) fn create_folder(path: &Path) -> io::Result<()> {
     retry(|| {
         checkpoint("create folder")?;
         fs::create_dir(path)
@@ -324,7 +324,7 @@ pub(super) fn remove_empty(path: &Path) -> io::Result<()> {
     }
 }
 
-pub(super) fn remove_file(path: &Path) -> io::Result<()> {
+pub(crate) fn remove_file(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
         // Windows refuses to delete a read-only file.
@@ -342,7 +342,7 @@ pub(super) fn remove_file(path: &Path) -> io::Result<()> {
 }
 
 /// Makes all that was handed over to this folder's drive survive power loss.
-pub(super) fn sync_folder(path: &Path) -> io::Result<()> {
+pub(crate) fn sync_folder(path: &Path) -> io::Result<()> {
     if cfg!(windows) {
         return flush_marker(path);
     }
@@ -432,7 +432,7 @@ pub(crate) fn hand_over(file: &File) -> io::Result<()> {
 /// Asks for the access that a move needs. Windows refuses it while another program keeps the
 /// file open, and it is better to know that before copying everything.
 #[cfg(windows)]
-pub(super) fn can_move(path: &Path) -> io::Result<()> {
+pub(crate) fn can_move(path: &Path) -> io::Result<()> {
     use std::os::windows::fs::OpenOptionsExt;
     let mut options = File::options();
     // DELETE, and FILE_FLAG_OPEN_REPARSE_POINT to never follow a link.
@@ -489,7 +489,7 @@ fn same_file(_: &Metadata, _: &Metadata) -> bool {
 }
 
 /// Explains a failure that the user has to clear before trying again.
-pub(super) fn fault(error: io::Error) -> Failure {
+pub(crate) fn fault(error: io::Error) -> Failure {
     logs::error(format!("Deployment: {error}"));
     if is_busy(&error) || error.kind() == ErrorKind::PermissionDenied {
         Failure::new(
@@ -513,7 +513,7 @@ pub(super) fn no_target() -> Failure {
     )
 }
 
-pub(super) fn linked() -> Failure {
+pub(crate) fn linked() -> Failure {
     Failure::new(
         "TARGET_LINK",
         "The target has a link or reparse point here. Atrium does not follow links.",
@@ -523,14 +523,14 @@ pub(super) fn linked() -> Failure {
 /// Runs before every change to a disk or the journal, so tests can stop there.
 #[cfg(not(test))]
 #[inline(always)]
-pub(super) fn checkpoint(_: &str) -> io::Result<()> {
+pub(crate) fn checkpoint(_: &str) -> io::Result<()> {
     Ok(())
 }
 #[cfg(test)]
-pub(super) use probe::checkpoint;
+pub(crate) use probe::checkpoint;
 
 #[cfg(test)]
-pub(super) mod probe {
+pub(crate) mod probe {
     use std::{
         cell::{Cell, RefCell},
         io,

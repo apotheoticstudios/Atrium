@@ -43,12 +43,17 @@ use crate::{
     unpack::{announce, report, Report},
     Failure, Result,
 };
-use disk::{
-    checkpoint, copy, create_folder, exists, fault, holds, is_file, is_folder, link, linked, look,
-    no_target, peek, place, real_folder, remove_empty, remove_file, sync_folder, written, Found,
-    Written,
+#[cfg(windows)]
+pub(crate) use disk::can_move;
+#[cfg(test)]
+pub(crate) use disk::probe;
+pub(crate) use disk::{
+    checkpoint, create_folder, exists, fault, hand_over, hand_over_folder, is_link, linked,
+    move_new, peek, place, remove_file, retry, sync_folder, written, Written,
 };
-pub(crate) use disk::{hand_over, hand_over_folder, is_link, move_new, retry};
+use disk::{
+    copy, holds, is_file, is_folder, link, look, no_target, real_folder, remove_empty, Found,
+};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{

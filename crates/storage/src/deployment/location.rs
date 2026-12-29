@@ -94,12 +94,18 @@ impl Location {
     pub fn verify(&self) -> Result<()> {
         match identify(&self.path, self.game) {
             Some(found) if is_same_folder(&found, &self.identity) => Ok(()),
-            _ => Err(MOVED),
+            // Without its program, the folder does not look like Skyrim.
+            _ => Err(version_stopped(&self.path)
+                .filter(|_| self.game)
+                .unwrap_or(MOVED)),
         }
     }
     /// Skyrim keeps some files open and reads others only once, so it must not run while they
     /// change.
     pub fn check_idle(&self) -> Result<()> {
+        if let Some(failure) = version_stopped(&self.path).filter(|_| self.game) {
+            return Err(failure);
+        }
         if self.game && is_running(&self.path.join(GAME_FILES[0])) {
             return Err(Failure::new(
                 "GAME_RUNNING",

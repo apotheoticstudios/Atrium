@@ -60,6 +60,7 @@ fn places(app: &AppHandle) -> Places {
     Places {
         documents: app.path().document_dir().ok(),
         local: app.path().local_data_dir().ok(),
+        steam: atrium_storage::launcher::steam_roots(),
     }
 }
 

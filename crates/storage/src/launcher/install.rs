@@ -123,7 +123,7 @@ pub(super) fn demo(catalogue: &Path) -> Result<Installation> {
 
 // Only read Steam's quoted key/value pairs. Ignore unknown keys and comments,
 // and don't expand environment variables or execute anything in a manifest.
-fn values<'a>(text: &'a str, wanted: &'a str) -> impl Iterator<Item = String> + 'a {
+pub(super) fn values<'a>(text: &'a str, wanted: &'a str) -> impl Iterator<Item = String> + 'a {
     text.lines().filter_map(move |line| {
         let mut items = line.trim_start().strip_prefix('"')?.split('"');
         if !items.next()?.eq_ignore_ascii_case(wanted) || !items.next()?.trim().is_empty() {

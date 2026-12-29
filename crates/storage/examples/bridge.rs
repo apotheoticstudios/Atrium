@@ -205,6 +205,7 @@ fn main() {
     let places = Places {
         documents: Some(dir.join("Documents")),
         local: Some(dir.join("AppData")),
+        steam: vec![dir.join("Steam")],
     };
     let result = match request {
         Request::Launcher { launcher, target } => {

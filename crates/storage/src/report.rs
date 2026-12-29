@@ -330,6 +330,7 @@ mod tests {
         let places = Places {
             documents: Some(documents.clone()),
             local: None,
+            steam: Vec::new(),
         };
         let target = world.target();
         let change = crate::handover::IniChange {
