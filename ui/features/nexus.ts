@@ -110,6 +110,8 @@ export function useNexus(
   show: (note: Note) => void,
   /** Opens the list of downloads. */
   open: () => void,
+  /** How many versions the library has. Only the desktop knows the pages of some new ones. */
+  versions: number | undefined,
 ) {
   const api = useMemo(() => desktop && remember(desktop), [desktop])
   /** Whether mods with adult content show up. */
@@ -204,9 +206,9 @@ export function useNexus(
         if (id === null) setChecking((now) => now && { ...now, done, total })
       }),
     ]
-    void start()
     return () => subs.forEach((sub) => void sub.then((stop) => stop()))
-  }, [api, hear, start])
+  }, [api, hear])
+  useEffect(() => void start(), [start, versions])
 
   /** The version in the library that a download is an update of. */
   function replaces(load: Load, variants: Variant[]) {

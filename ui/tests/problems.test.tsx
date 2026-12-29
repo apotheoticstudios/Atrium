@@ -383,13 +383,13 @@ test('a check that fails says why, and mods that go round in a circle lead to Co
   let works = false
   let finish = () => {}
   const list: ProblemsApi['list'] = async () => {
-    if (!works) throw { code: 'LIBRARY_BUSY', message: 'Another Atrium is using the library.' }
+    if (!works) throw { code: 'TARGET_IO', message: 'Could not read a file.' }
     await new Promise<void>((done) => (finish = done))
     return []
   }
   await mount(fake(list))
   await visit('problems')
-  expect(text('.at-off')).toContain('Another Atrium is using the library.')
+  expect(text('.at-off')).toContain('Could not read a file.')
   works = true
   await press('Try again')
   expect(text('.at-off')).toContain('Checking every file')
@@ -487,4 +487,153 @@ test('details say why a mod does nothing, and what it needs can be changed there
   await press('Remove Firs')
   expect(await own()).toBeUndefined()
   expect(text('dialog .body')).toContain('Nothing is known.')
+})
+
+/** Longer than the page waits after the last change. It only draws between two waits. */
+async function checked(times = 15) {
+  while (times--) await wait(100)
+}
+const turn = async (name: string) => {
+  const own = [...document.querySelectorAll<HTMLElement>('main [role=row]')]
+  const row = own.find((el) => el.textContent!.includes(name))!
+  await act(async () => row.querySelector<HTMLElement>('[role=switch]')!.click())
+}
+const isRed = () => link('problems').classList.contains('alert')
+
+test('a missing master turns Problems red on every page, until a fix clears it', async () => {
+  const rows = await twoMods()
+  await dispatch({
+    type: 'save',
+    target: { id: 'default', revision: 2 },
+    rows: [rows[0], { ...rows[1], enabled: false }],
+  })
+  const lost = problem({ key: 'Oak.esp', level: 'blocked', title: 'Oak.esp' })
+  let checks = 0
+  let finish = () => {}
+  const list: ProblemsApi['list'] = async () => {
+    if (++checks > 1) await new Promise<void>((done) => (finish = done))
+    return (await profile()).rows[1].enabled ? [] : [lost, { ...lost, key: 'b' }]
+  }
+  await mount(fake(list))
+  expect(isRed()).toBe(false)
+  expect(link('problems').dataset.hint).toBeUndefined()
+  await checked()
+  expect(isRed()).toBe(true)
+  expect(link('problems').dataset.hint).toBe('2 stop Skyrim')
+  expect(link('problems').getAttribute('aria-label')).toBe('Problems, 2 stop Skyrim')
+
+  await turn('Snow')
+  await checked()
+  expect(checks).toBe(2)
+  // It stays red until the check is over.
+  expect(isRed()).toBe(true)
+  await act(async () => finish())
+  await wait()
+  expect(isRed()).toBe(false)
+  expect(link('problems').getAttribute('aria-label')).toBeNull()
+})
+
+test('neither a warning nor a hidden problem turns Problems red', async () => {
+  const list = [
+    problem({ key: 'a' }),
+    problem({ key: 'b', level: 'hint' }),
+    problem({ key: 'c', level: 'blocked', silenced: true }),
+  ]
+  await mount(fake(async () => list))
+  await checked()
+  expect(isRed()).toBe(false)
+  await visit('problems')
+  expect(titles()).toHaveLength(2)
+})
+
+test('several changes make one check, and one that gave way starts again', async () => {
+  await twoMods()
+  let checks = 0
+  let gives = false
+  const list: ProblemsApi['list'] = async () => {
+    checks++
+    if (gives) throw { code: 'CANCELLED', message: 'Cancelled.' }
+    return []
+  }
+  await mount(fake(list))
+  await checked()
+  expect(checks).toBe(1)
+  for (let i = 0; i < 10; i++) {
+    await turn(i % 2 ? 'Oak' : 'Snow')
+    await wait(150)
+  }
+  expect(checks).toBe(1)
+  gives = true
+  await checked()
+  expect(checks).toBe(2)
+  gives = false
+  await visit('problems')
+  expect(checks).toBe(3)
+  expect(text('.at-off')).toBe('No problems')
+  // Nothing changed since.
+  await visit('mods')
+  await checked()
+  expect(checks).toBe(3)
+})
+
+test('Atrium asks by itself what new mods need, and only once', async () => {
+  const oak = await add('Oak', 1, '1.0', { modId: 5, fileId: 1 })
+  const fir = await add('Fir', 2, '1.0', { modId: 77, fileId: 1 })
+  const own = await add('Own', 3)
+  const at = async () => ({ id: 'default', revision: (await profile()).revision })
+  await dispatch({ type: 'save', target: await at(), rows: [oak, own] })
+  const site = nexus()
+  const sources = async () => {
+    const all = (await problems.sources())!
+    site.known.sources = all.map((s) => ({ ...s, fileId: 1, checked: null, outcome: null }))
+  }
+  await sources()
+  const asked: number[][] = []
+  let checks = 0
+  let fails = false
+  const props = fake(
+    async () => {
+      checks++
+      return []
+    },
+    {
+      ask: async (pages) => {
+        asked.push(pages)
+        if (fails) throw { code: 'OFFLINE', message: 'Can’t reach Nexus Mods.' }
+      },
+    },
+  )
+  await mount({ ...props, nexus: site.api })
+  await checked(25)
+  expect(asked).toEqual([[5]])
+  expect(checks).toBeGreaterThan(1)
+  // The answer counts for a while, also after a restart.
+  await mount({ ...props, nexus: site.api })
+  await checked()
+  expect(asked).toHaveLength(1)
+  await visit('problems')
+  expect(text('.at-logbar')).not.toContain('could not check')
+
+  // A new one, without a connection.
+  await dispatch({ type: 'save', target: await at(), rows: [oak, own, fir] })
+  fails = true
+  await mount({ ...props, nexus: site.api })
+  await checked()
+  expect(asked).toEqual([[5], [77]])
+  expect(document.querySelector('.at-note')).toBeNull()
+  await visit('problems')
+  expect(text('.at-logbar p')).toContain('Can’t reach Nexus Mods.')
+  await checked()
+  expect(asked).toHaveLength(2)
+  // It works by hand.
+  await press('Check requirements')
+  expect(document.querySelector('.at-logbar p')).toBeNull()
+
+  // Without an account, it does not even ask.
+  localStorage.removeItem('atrium.needs')
+  await mount({ ...props, nexus: { ...site.api, account: async () => null } })
+  await checked()
+  expect(asked).toHaveLength(2)
+  await visit('problems')
+  expect(text('.at-logbar p')).toContain('Sign in to Nexus Mods in Settings.')
 })

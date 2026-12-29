@@ -408,6 +408,11 @@ ol {
 .at-logbar > div + div {
   grid-column: 2;
 }
+.at-logbar > p {
+  grid-column: 1/-1;
+  margin: 0;
+  padding-left: 8px;
+}
 .at-log {
   position: relative;
   display: grid;

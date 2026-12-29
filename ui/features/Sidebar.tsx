@@ -37,6 +37,7 @@ export function Sidebar({
   go,
   profile,
   unresolved,
+  stopping,
   deploy,
   pins,
   launch,
@@ -45,6 +46,8 @@ export function Sidebar({
   go: (page: Page) => void
   profile: string | undefined
   unresolved: number
+  /** How many problems keep Skyrim from starting. */
+  stopping: number
   deploy: {
     run: Run | null
     stopped: boolean
@@ -60,16 +63,17 @@ export function Sidebar({
   launch: { busy: boolean; running?: OpenRun; title: string; go: () => void }
 }) {
   const link = (key: Page) => {
-    const alert = key === 'conflicts' && unresolved > 0
-    const left = alert ? unresolved.toLocaleString('en-US') + ' to resolve' : undefined
+    const number = { conflicts: unresolved, problems: stopping }[key as string]
+    const words = key === 'conflicts' ? 'to resolve' : `stop${number === 1 ? 's' : ''} Skyrim`
+    const left = number ? `${number.toLocaleString('en-US')} ${words}` : undefined
     const gear = key === 'settings'
     return (
       <a
         key={key}
         href={'#' + key}
-        className={gear ? 'gear' : 't-strong' + (alert ? ' alert' : '')}
+        className={gear ? 'gear' : 't-strong' + (left ? ' alert' : '')}
         aria-current={key === page ? 'page' : undefined}
-        aria-label={gear ? 'Settings' : left && 'Conflicts, ' + left}
+        aria-label={gear ? 'Settings' : left && `${pages[key]}, ${left}`}
         {...hint(gear ? 'Settings' : left)}
         onClick={(e) => {
           e.preventDefault()

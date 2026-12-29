@@ -110,6 +110,7 @@ export const problems: ProblemsApi = {
       archive?.nexus ? [{ variantId: id, modId: archive.nexus.modId }] : [],
     ),
   learn: () => problems.sources(),
+  ask: async () => {},
   stop: async () => {},
   progress: async () => () => {},
   ended: async () => () => {},

@@ -332,7 +332,15 @@ export function Problems({
       </Empty>
     )
   if (!problems)
-    return <Empty text="Checking every file of this profile. The first time can take minutes." />
+    return (
+      <Empty
+        text={
+          health.held
+            ? 'The first check starts as soon as Atrium is done with the rest.'
+            : 'Checking every file of this profile. The first time can take minutes.'
+        }
+      />
+    )
 
   const line = (item: Item) => {
     const way = wayOf(item)
@@ -401,6 +409,7 @@ export function Problems({
           </Tool>
           <Tool
             className="late"
+            title="Reads every file, so Atrium only does it when you ask"
             disabled={!desk}
             onClick={(e) =>
               setMenu({
@@ -439,6 +448,11 @@ export function Problems({
             Undo
           </Tool>
         </div>
+        {health.unlearned && (
+          <p className="t-small muted">
+            Atrium could not check what some mods need. {health.unlearned}
+          </p>
+        )}
       </div>
       {!items.length ? (
         <Empty text="No problems" />

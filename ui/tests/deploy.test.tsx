@@ -317,32 +317,42 @@ test('Launch checks first, and starts Skyrim only when nothing is in the way', a
   expect(document.querySelector('.at-note')).toBeNull()
 })
 
-test('Launch says that it waits for the check of Problems', async () => {
+test('Launch does not wait for the check of Problems, which follows later', async () => {
   const sent: string[] = []
   let done!: () => void
-  // The desktop sends one call after the other.
+  let checked!: () => void
   await mount({
-    launcher: (_, action) =>
-      queued(async () => {
-        sent.push(action.type)
-        return ready
-      }),
+    launcher: async (_, action) => {
+      sent.push(action.type)
+      // The desktop ends the check of Problems for this one.
+      if (action.type === 'check') await new Promise<void>((resolve) => (checked = resolve))
+      return ready
+    },
     problems: {
       ...problems,
-      list: () => queued(() => new Promise((resolve) => (done = () => resolve([])))),
+      list: () => {
+        sent.push('problems')
+        return new Promise((resolve) => (done = () => resolve([])))
+      },
     },
   })
   const button = () => query<HTMLButtonElement>('.at-launch')
   await visit('problems')
   sent.length = 0
   await press('Launch')
+  expect(sent).toEqual(['check'])
   expect(button().textContent).toBe('Checking files')
   expect(button().disabled).toBe(true)
-  expect(sent).toEqual([])
+  expect(text('.at-off')).toContain('as soon as Atrium is done')
+  // Nobody wants the answer of the one that ended.
+  await act(async () => done())
+  await act(async () => checked())
+  await wait()
+  expect(sent.slice(0, 3)).toEqual(['check', 'runGame', 'problems'])
+  expect(button().textContent).toBe('Launch')
   await act(async () => done())
   await wait()
-  expect(sent.slice(0, 2)).toEqual(['check', 'runGame'])
-  expect(button().textContent).toBe('Launch')
+  expect(text('.at-off')).toBe('No problems')
 })
 
 test('tools run, and the person can name, order and pin them', async () => {

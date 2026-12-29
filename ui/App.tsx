@@ -161,6 +161,8 @@ export function App(props: AppProps) {
   const [report, setReport] = useState<Report & { id: string }>()
   const [files, setFiles] = useState<PreviewFile[]>([])
   const [plugins, setPlugins] = useState<Plugin[]>()
+  /** Another one after each change of the load order. */
+  const [sorted, setSorted] = useState({})
   const [installed, setInstalled] = useState<DeploymentState>()
   const [launch, setLaunch] = useState<LaunchState>()
   /** What is about to start. */
@@ -196,7 +198,12 @@ export function App(props: AppProps) {
     setShelf('downloads')
   }
   // It asks for the pages of all versions, which would keep the library waiting.
-  const nexus = useNexus(state.data ? props.nexus : undefined, setNote, showDownloads)
+  const nexus = useNexus(
+    state.data ? props.nexus : undefined,
+    setNote,
+    showDownloads,
+    state.data?.variants.length,
+  )
   const data = useMemo(
     () => state.data && { ...state.data, variants: withPages(state.data.variants, nexus.sources) },
     [state.data, nexus.sources],
@@ -275,17 +282,6 @@ export function App(props: AppProps) {
       setNote({ kind: 'cross', title: 'Can’t end the search', text: failure(err).message }),
     )
   }, [installed])
-
-  // The game folder and what is deployed there matter to problems too.
-  const since = useMemo(() => ({ checks, installed }), [checks, installed])
-  const health = useHealth({
-    api: props.problems,
-    profile: saved,
-    open: page === 'problems',
-    since,
-    save,
-    show: setNote,
-  })
 
   const game = launch?.game
   const loot = useLoot({
@@ -386,6 +382,23 @@ export function App(props: AppProps) {
     open: page === 'collections',
     data: state.data,
     refresh: () => perform({ type: 'load' }),
+    show: setNote,
+  })
+
+  // Mods of the library, the load order, the game folder and what is deployed matter to problems.
+  const all = state.data?.variants
+  const since = useMemo(() => ({}), [all, sorted, checks, installed])
+  const working = !!deploy.run
+  const busy = working || !!collections.work
+  const health = useHealth({
+    api: props.problems,
+    nexus,
+    profile: saved,
+    open: page === 'problems',
+    busy: busy || moving || starting.length > 0 || queue.offers.length > 0,
+    playing: live.some((run) => run.game),
+    since,
+    save,
     show: setNote,
   })
 
@@ -600,8 +613,6 @@ export function App(props: AppProps) {
       )
 
   // Nothing may be lost when the window closes.
-  const working = !!deploy.run
-  const busy = working || !!collections.work
   useEffect(
     () =>
       onCloseGuard?.((close) => {
@@ -842,6 +853,7 @@ export function App(props: AppProps) {
         go={go}
         profile={profile.name}
         unresolved={unresolved}
+        stopping={health.stopping}
         deploy={{
           run: deploy.run,
           stopped: !!deploy.stopped,
@@ -945,10 +957,16 @@ export function App(props: AppProps) {
               if (own === undefined) return
               void save()
                 .then((target) => preview!.plugins(own, target, lines))
-                .then(setPlugins, (err) => {
-                  setNote({ kind: 'cross', title: 'Not saved', text: failure(err).message })
-                  again()
-                })
+                .then(
+                  (list) => {
+                    setPlugins(list)
+                    setSorted({})
+                  },
+                  (err) => {
+                    setNote({ kind: 'cross', title: 'Not saved', text: failure(err).message })
+                    again()
+                  },
+                )
             }}
             refresh={again}
             past={turns}

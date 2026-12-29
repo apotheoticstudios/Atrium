@@ -159,7 +159,11 @@ The desktop rejects a library call while another one runs. `ui/queue.ts` sends c
 
 ### Problems
 
-`ui/features/health.ts` asks for `problems` only while the page is open: after a change of the profile, the test folder or the tools, and after a tool or Skyrim has ended. A check waits its turn in the queue, because it reads every file of the profile. An answer that is out of date is dropped. `wayOf` in `Problems.tsx` turns the `fix` of a problem into its button, and `kindOf` picks its group from the key. A key that it does not know is under Mods, so a new check needs a line there if it belongs elsewhere. **Reinstall** opens the stored archive in the import dialog. **Check requirements** runs `learnNeeds`, and nothing else asks Nexus Mods for them.
+`ui/features/health.ts` asks for `problems` on every page: a second after the last change of the profile, the library, the load order or the test folder, after a tool or Skyrim has ended, and each time that Problems opens. It asks while no deployment, start, import or collection is on its way, and while Skyrim runs only if the person wants it. The sidebar is red while the last answer has a problem that stops Skyrim, and a check that runs does not change that.
+
+A check has the lock of the library, but nothing waits for it. `library::lock` tells it to end (`Spare`, `is_idle`), and so does the start of an import, which reads its archive without the lock. It then fails with `CANCELLED`, and the page asks again later. The digests that it already has are kept, so a check without changes opens each file but reads none. **Check files** reads all of them, so it only runs when somebody asks for it. `wayOf` in `Problems.tsx` turns the `fix` of a problem into its button, and `kindOf` picks its group from the key. A key that it does not know is under Mods, so a new check needs a line there if it belongs elsewhere. **Reinstall** opens the stored archive in the import dialog.
+
+The page asks Nexus Mods by itself what new and updated mods need, 15 pages at a time (`nexus_learn`). It remembers for a week which ones it asked about (`needs` in `localStorage`). Without an account it does not ask, and after an error it waits an hour and says why above the list. **Check requirements** runs `learnNeeds` for all mods of the profile.
 
 ### LOOT and earlier states
 

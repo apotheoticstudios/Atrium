@@ -25,7 +25,10 @@ export type Needs = { own: Need[]; page: Need[] }
 export type Sources = { variantId: string; modId: number }[] | null
 
 export type ProblemsApi = {
-  /** Compares every file of the profile, which can take minutes the first time. */
+  /**
+   * Compares every file of the profile, which can take minutes the first time. Fails with
+   * `CANCELLED` as soon as anything else needs the library.
+   */
   list: (target: Target) => Promise<Problem[]>
   silence: (target: Target, key: string, silent: boolean) => Promise<unknown>
   /** Why a mod of the profile does what it does. Without reasons, all of it is in the game. */
@@ -36,6 +39,8 @@ export type ProblemsApi = {
   sources: () => Promise<Sources>
   /** Reads on Nexus Mods what the mods of a profile need. */
   learn: (profileId: string) => Promise<Sources>
+  /** The same for these pages, but nothing waits for it or shows it. */
+  ask: (pages: number[]) => Promise<unknown>
   /** Ends `learn`, which keeps what it found so far. */
   stop: () => Promise<unknown>
   progress: (cb: (done: number, total: number) => void) => Promise<() => void>

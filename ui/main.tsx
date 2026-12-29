@@ -205,14 +205,15 @@ const collections: CollectionsApi | undefined = desktop
   : undefined
 const problems: ProblemsApi | undefined = desktop
   ? {
-      // These two read every file of the profile, which nothing else may change meanwhile.
-      list: (target) => queued(() => ask({ type: 'problems', target })),
+      // It gives way to whatever comes next, so nothing has to wait for it here.
+      list: (target) => ask({ type: 'problems', target }),
       explain: (target, variantId) => queued(() => ask({ type: 'explainMod', target, variantId })),
       silence: (target, key, silent) => ask({ type: 'silence', target, key, silent }),
       needs: () => ask({ type: 'needs' }),
       setNeeds: (modId, needs) => ask({ type: 'setNeeds', modId, needs }),
       sources: async () => (await online({ type: 'status' })).sources,
       learn: async (profileId) => (await online({ type: 'learnNeeds', profileId })).sources,
+      ask: (pages) => desktop.core.invoke('nexus_learn', { pages }),
       stop: () => online({ type: 'stop' }),
       progress: (cb) =>
         // Downloads have an ID.
