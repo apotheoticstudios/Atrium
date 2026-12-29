@@ -2801,6 +2801,142 @@ ol {
   min-width: 64px;
   padding: 0 8px;
 }
+.at-dialog.at-ver {
+  width: 620px;
+}
+.at-ver p,
+.at-ver ul,
+.at-ver ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.at-ver .muted {
+  color: var(--ink-muted);
+}
+.at-ver .warning {
+  color: var(--warning);
+}
+.at-ver .care {
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--warning) 12%, transparent);
+  color: var(--warning);
+}
+.at-ver .steps {
+  display: flex;
+  gap: 6px;
+  margin: 0 0 var(--space-4);
+}
+.at-ver .steps li {
+  flex: 1;
+  padding-top: 8px;
+  border-top: 2px solid var(--line);
+  color: var(--ink-muted);
+}
+.at-ver .steps .past {
+  border-color: var(--ink-muted);
+}
+.at-ver .steps [aria-current] {
+  border-color: var(--ink);
+  color: var(--ink);
+  font-weight: 600;
+}
+.at-ver .pane {
+  display: grid;
+  align-content: start;
+  gap: 12px;
+  min-height: 184px;
+}
+.at-ver .opt {
+  display: grid;
+  grid-template-columns: 16px 72px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  box-sizing: border-box;
+  width: calc(100% + 16px);
+  min-height: 38px;
+  margin: 0 -8px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background: none;
+  color: var(--ink);
+  font-family: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.at-ver .opt:hover:enabled {
+  background: var(--hover);
+}
+.at-ver .opt:disabled {
+  color: var(--ink-muted);
+  cursor: default;
+}
+.at-ver .dot {
+  box-sizing: border-box;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-pill);
+}
+.at-ver [aria-checked='true'] .dot {
+  border: 5px solid var(--action);
+}
+.at-ver .top,
+.at-ver .say:has(button) {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.at-ver .top .at-btn {
+  flex: none;
+}
+.at-ver .cmd {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 84px 64px;
+  align-items: center;
+  gap: 12px;
+  min-height: 40px;
+  border-top: 1px solid var(--line);
+}
+.at-ver .cmd .t-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.at-ver .cmd .at-tool {
+  justify-self: end;
+  margin-right: -8px;
+}
+.at-ver .say .at-use {
+  flex: none;
+  width: auto;
+  padding: 0 8px;
+}
+.at-ver .cmd .at-tool:hover {
+  background: var(--well);
+}
+.at-ver .facts {
+  display: grid;
+  gap: 8px;
+}
+.at-verbar {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--line);
+  overflow: hidden;
+}
+.at-verbar i {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--ink);
+}
+.at-ver .back {
+  margin-right: auto;
+}
 .pair {
   display: flex;
   gap: 2px;

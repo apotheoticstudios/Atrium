@@ -427,6 +427,19 @@ On GitHub, **Actions** > **Atrium desktop** > **Run workflow** builds it for Win
 
 A deployment then also places plugins, INI files and, if the profile has its own, saves. A copy of such a profile has its own too, and starts without any. What was there before comes back after a purge. Settings are compared one by one and load orders by plugin, so changes that the game made go into the profile.
 
+### Version of Skyrim
+
+**Version** in Settings changes between the newest version, 1.6.1170, 1.6.640 and 1.5.97. `launcher/steam.rs` has the numbers of their files at Steam and reads how far the console of Steam is, and `launcher/change.rs` changes the files. The user pastes three lines into that console, so Steam downloads with their own login. Atrium never asks for it, and takes only the lines about these downloads from Steam's log. One of them counts if its number fits and nothing in the folder is newer than the line.
+
+The files that differ go into `new` in a folder next to the game, called like the game with `(kept by Atrium)` at its end. They are links if Steam downloaded them to the same drive, and copies otherwise. `change.json` there lists all of them before the first one moves. Each old file then moves into `old` and the new one into its place, always as a rename that replaces nothing. What is in the two folders shows how far each file got, so **Change back**, an error and a stop in between all use the same `undo`. Until that ran, Launch is blocked and every deployment into this folder fails with `VERSION_STOPPED`. Files that only the game has stay where they are. The replaced files stay until the user deletes them, and a second change goes back to them first, so they are always those of the first version.
+
+- Nothing changes while mods are deployed into the game, Skyrim or a tool runs, or Steam runs. The three parts have to be complete, and `SkyrimSE.exe` in them has to have the version that was chosen.
+- Only the edition from Steam can change, which Atrium knows by `steam_api64.dll`. Without the feature `game-folder` no version changes.
+- `ContentCatalog.txt` of a newer version can crash an older one, so it moves away until the user changes back.
+- `AutoUpdateBehavior` in Steam's manifest becomes 1 and the file read-only, so Steam updates Skyrim only when it starts it. Atrium writes no other value there. If the game is not in a library of Steam, nothing stops the updates.
+- **Newest** gives Steam both back and opens `steam://validate/489830`, because after a change the manifest still names the newest version. Steam does not say when it is done. The page takes another version of `SkyrimSE.exe`, or a pause in the manifest after it was seen at work, and otherwise says that Steam is working.
+- `checkVersion` uses the checks of `launcher/compat.rs` for a version that is not installed. It finds SKSE plugins, plugins with the header 1.71 and an SKSE that is a mod. It cannot know what else a mod needs.
+
 ### Packages
 
 The project's owner approved these on 28 December 2026.
@@ -472,6 +485,7 @@ Read for behaviour and file formats. No upstream source code was copied. `crates
 | [Tamriel](https://github.com/sjoygsh/Tamriel) 20d9d8e, [skyrim-ai-assistant-toolkit](https://github.com/WingedGuardian/skyrim-ai-assistant-toolkit) bb29790  | MIT              | Which mistakes in a setup are worth a check                                                                                     |
 | [Reloaded-II](https://github.com/Reloaded-Project/Reloaded-II) b681668                                                                                       | GPL-3.0          | Following a started program                                                                                                     |
 | [SteamKit](https://github.com/SteamRE/SteamKit) 3fd5b41                                                                                                      | LGPL-2.1         | The format of Steam's list of files                                                                                             |
+| [JackifyGameDowngrader](https://github.com/Omni-guides/JackifyGameDowngrader) 570efdc                                                                        | GPL-3.0          | The numbers of the files of 1.6.1170, 1.6.640 and 1.5.97 at Steam, from `games/skyrim_se.json`                                  |
 | [Crash Logger](https://github.com/alandtse/CrashLoggerSSE) 170c98c                                                                                           | MIT              | The format of crash logs                                                                                                        |
 
 Looked at and not used: nifskope and PyNifly (3D models), FFmpeg (video and sound), SSE-Auto-Translator (translations), Wabbajack (whole mod lists), SteamDepotDownloaderGUI (needs the user's Steam account), skyrimmt (Skyrim on a Mac) and sse-mod-skyrim-search-se (a mod for inside the game).

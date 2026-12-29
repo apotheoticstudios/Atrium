@@ -55,6 +55,45 @@ export type Section = {
   before: string | null
 }
 
+/** What Atrium knows about the version of Skyrim and about changing it. */
+export type VersionState = {
+  /** Such as 1.6.1170. */
+  version: string | null
+  /** The versions whose files Steam can download, the newest first. */
+  choices: string[]
+  /** Why Atrium cannot change it. */
+  refusal: string | null
+  /** Steam runs right now. */
+  steam: boolean
+  /** What Steam does with this copy, in bytes. Null if it does not know this one. */
+  update: { idle: boolean; done: number; total: number } | null
+  /** The files that the last change replaced. */
+  kept: {
+    from: string
+    bytes: number
+    /** They still make the old version again. */
+    fits: boolean
+    /** Files of the game that something else changed since. No more than 20 of them. */
+    changed: string[]
+  } | null
+  /** The version that a change did not get to. */
+  stopped: string | null
+}
+/** The mods of a profile that do not go with a version, as version IDs. */
+export type VersionFit = {
+  mods: string[]
+  /** Those that would work if Address Library had its file for this version. */
+  unaided: string[]
+}
+export type VersionDownload = {
+  /** One line for the console of Steam each. */
+  parts: { command: string; state: 'waiting' | 'downloading' | 'done' }[]
+  /** How many bytes the replaced files take afterwards, at most. */
+  keeps: number
+  /** How many bytes the change needs on that drive besides, at most. */
+  needs: number
+}
+
 /** What the command `request` answers. Each one is described in `crates/storage/src/requests.rs`. */
 export type Answers = {
   libraryFolder: string
@@ -126,6 +165,18 @@ export type Answers = {
   /** They go to the folder `removed`. */
   removeSaves: null
   copySaves: null
+
+  gameVersion: VersionState
+  checkVersion: VersionFit
+  versionDownload: VersionDownload
+  /** These two change files of the game. */
+  changeVersion: null
+  changeBack: null
+  deleteOldVersion: null
+  /** Has Steam update the game, and opens it. */
+  updateVersion: string
+  /** Opens the console of Steam, or closes Steam. */
+  openSteam: string
 
   /** Deletes the copy and opens the profile again. */
   endSearch: Workspace

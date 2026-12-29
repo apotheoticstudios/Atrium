@@ -715,11 +715,12 @@ export function App(props: AppProps) {
   function cannotLaunch(found: LaunchState, { label, detail }: { label: string; detail: string }) {
     const plugin = /\.es[mpl]$/i.test(label)
     const named = plugin || label.includes('/')
-    const way = !found.game?.valid
-      ? { label: 'Open Settings', go: () => go('settings') }
-      : plugin
-        ? { label: 'Show in Plugins', go: () => go('plugins') }
-        : undefined
+    const way =
+      !found.game?.valid || label === 'Skyrim version'
+        ? { label: 'Open Settings', go: () => go('settings') }
+        : plugin
+          ? { label: 'Show in Plugins', go: () => go('plugins') }
+          : undefined
     const all = { label: 'Show all', go: () => go('problems') }
     return {
       kind: 'cross' as const,
@@ -1051,6 +1052,7 @@ export function App(props: AppProps) {
         {page === 'settings' && (
           <Settings
             {...{ ...settings, theme, setTheme, save, replace, lock }}
+            variants={data.variants}
             refresh={() => perform({ type: 'load' })}
           />
         )}

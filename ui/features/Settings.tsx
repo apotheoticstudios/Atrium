@@ -1,15 +1,19 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { hasFiles, type DeploymentState } from '../deployment'
 import { Logo } from '../icons'
 import type { LaunchAction, LaunchState } from '../launcher'
-import type { Backup, Brought, Desk } from '../requests'
+import type { Backup, Brought, Desk, VersionState } from '../requests'
+import type { Target, Variant } from '../types'
 import { Copies } from './Backups'
 import { BringOver } from './BringOver'
-import { Dialog } from './Dialog'
-import { failure } from './failure'
+import { Confirm, Dialog } from './Dialog'
+import { failure, type Failure } from './failure'
+import { bytes } from './format'
+import { VersionDialog } from './GameVersion'
 import { hint } from './Hint'
 import type { Nexus as NexusState } from './nexus'
-import { moment } from './words'
+import { useTask } from './task'
+import { count, list, moment } from './words'
 
 export type Theme = 'dark' | 'light'
 export type SetupProps = {
@@ -80,7 +84,16 @@ function Line({
   )
 }
 
-function Game({ launch, act, onGame, move, find }: SetupProps & { find?: boolean }) {
+function Game({
+  launch,
+  act,
+  onGame,
+  move,
+  find,
+}: SetupProps & {
+  /** Looks for the folder, and also shows the version, which has no row of its own there. */
+  find?: boolean
+}) {
   const [busy, setBusy] = useState(false)
   const [message, setMessage] = useState<ReactNode>()
   const game = launch?.game
@@ -112,7 +125,7 @@ function Game({ launch, act, onGame, move, find }: SetupProps & { find?: boolean
         ? ''
         : game.source === 'demo'
           ? 'Demo folder'
-          : [game.runtime, game.skse ? 'SKSE' : 'no SKSE'].filter(Boolean).join(', ')
+          : [find && game.runtime, game.skse ? 'SKSE' : 'no SKSE'].filter(Boolean).join(', ')
   const lost = game && !game.valid && 'Skyrim is not in this folder any more.'
   return (
     <Line label="Skyrim" path={game?.folder} about={about} message={message || lost}>
@@ -145,6 +158,186 @@ function Game({ launch, act, onGame, move, find }: SetupProps & { find?: boolean
     </Line>
   )
 }
+
+/** The version of Skyrim, and the way to another one. */
+function Version({
+  desk,
+  launch,
+  installed,
+  act,
+  onGame,
+  purge,
+  working,
+  ...props
+}: SetupProps & {
+  desk: Desk
+  variants: Variant[]
+  save: () => Promise<Target>
+  lock: (on: boolean) => void
+}) {
+  const task = useTask(desk)
+  const [state, setState] = useState<VersionState>()
+  const [trouble, setTrouble] = useState<Pick<Failure, 'code' | 'message'>>()
+  const [open, setOpen] = useState<'change' | 'back' | 'delete'>()
+  const [purging, setPurging] = useState(false)
+  const look = useCallback(() => desk.ask('gameVersion').then(setState), [desk])
+  const game = launch?.game
+  useEffect(() => {
+    if (game) look().catch((err) => setTrouble(failure(err)))
+  }, [game, installed, look])
+  const deployed = !!installed?.game && hasFiles(installed)
+  useEffect(() => {
+    if (!purging || deployed) return
+    setPurging(false)
+    setTrouble(undefined)
+    setOpen('change')
+  }, [purging, deployed])
+  if (!game || !state) return <Line label="Version" message={game && trouble?.message} />
+
+  const { version, refusal, kept, stopped } = state
+  async function changed() {
+    await look().catch(() => undefined)
+    onGame()
+    return act({ type: 'status' }).catch(() => null)
+  }
+  async function attempt(request: () => Promise<unknown>) {
+    setTrouble(undefined)
+    setOpen(undefined)
+    props.lock(true)
+    try {
+      await task.run(request)
+    } catch (err) {
+      setTrouble(failure(err))
+    }
+    props.lock(false)
+    await changed()
+  }
+  const back = (anyway = false) => void attempt(() => desk.ask('changeBack', { anyway }))
+  const closeSteam = () =>
+    desk.ask('openSteam', { page: 'exit' }).then(
+      () => setTrouble(undefined),
+      (err) => setTrouble(failure(err)),
+    )
+  function change() {
+    if (deployed)
+      return setTrouble({
+        code: 'PURGE_FIRST',
+        message: 'Mods are still in this folder. Purge them first.',
+      })
+    if (kept && !kept.fits)
+      return setTrouble({
+        code: 'OLD_FILES',
+        message: `The files of ${kept.from} are still there and do not fit any more. Delete them first.`,
+      })
+    setTrouble(undefined)
+    setOpen('change')
+  }
+  const problem =
+    trouble ??
+    (stopped
+      ? {
+          code: 'VERSION_STOPPED',
+          message: `The change to ${stopped} stopped in between. Put the old files back.`,
+        }
+      : undefined)
+  const ways: Record<string, [string, () => void]> = {
+    PURGE_FIRST: ['Purge', () => (setPurging(true), purge())],
+    TARGET_IN_USE: ['Purge', () => (setTrouble(undefined), purge())],
+    OLD_FILES: ['Delete', () => (setTrouble(undefined), setOpen('delete'))],
+    STEAM_RUNNING: ['Close Steam', () => void closeSteam()],
+    VERSION_STOPPED: ['Put back', back],
+  }
+  const way = problem?.code && ways[problem.code]
+  const busy = working || !!task.progress
+  const about =
+    task.progress?.stage ??
+    refusal ??
+    (kept && (kept.fits ? 'Changed from ' : 'Atrium still has the files of ') + kept.from)
+  return (
+    <Line
+      label="Version"
+      field={
+        <>
+          <span className="t-body">{version ?? 'Unknown'}</span>
+          {about && <span className="t-small muted">{about}</span>}
+        </>
+      }
+      message={
+        problem &&
+        !task.progress && (
+          <>
+            <span>{problem.message}</span>
+            {way && (
+              <button className="at-use t-small" disabled={busy} onClick={() => way[1]()}>
+                {way[0]}
+              </button>
+            )}
+          </>
+        )
+      }
+    >
+      {kept && (
+        <button
+          className="at-tool t-small"
+          {...hint(`The files of ${kept.from} take ${bytes(kept.bytes)}`)}
+          disabled={busy}
+          onClick={() => setOpen('delete')}
+        >
+          Delete old files
+        </button>
+      )}
+      {kept?.fits && (
+        <button
+          className="at-tool t-small"
+          disabled={busy || !!refusal}
+          onClick={() => (kept.changed.length && !deployed ? setOpen('back') : back())}
+        >
+          Change back
+        </button>
+      )}
+      {!stopped && (
+        <button
+          className="at-tool t-small"
+          {...hint(refusal ?? undefined)}
+          disabled={busy || !!refusal}
+          onClick={change}
+        >
+          Change version
+        </button>
+      )}
+      {open === 'change' && (
+        <VersionDialog
+          {...{ desk, state, look, changed }}
+          {...props}
+          close={() => setOpen(undefined)}
+        />
+      )}
+      {open === 'delete' && kept && (
+        <Confirm
+          title={`Delete the files of ${kept.from}?`}
+          action="Delete"
+          go={() => void attempt(() => desk.ask('deleteOldVersion'))}
+          close={() => setOpen(undefined)}
+        >
+          This frees {bytes(kept.bytes)}.{' '}
+          {kept.fits && 'To change back after that, Steam has to download them again.'}
+        </Confirm>
+      )}
+      {open === 'back' && kept && (
+        <Confirm
+          title={`Change back to ${kept.from}?`}
+          action="Change back"
+          go={() => back(true)}
+          close={() => setOpen(undefined)}
+        >
+          Something else changed {count(kept.changed.length, 'file')} of Skyrim since then:{' '}
+          {list(kept.changed)}. Atrium replaces {kept.changed.length > 1 ? 'them' : 'it'}.
+        </Confirm>
+      )}
+    </Line>
+  )
+}
+
 function Place({ desk, move, working }: { desk: Desk; move: () => void; working: boolean }) {
   const [folder, setFolder] = useState<string>()
   const [message, setMessage] = useState('')
@@ -400,12 +593,15 @@ export function Settings({
   replace,
   refresh,
   lock,
+  variants,
   ...props
 }: SetupProps & {
   theme: Theme
   setTheme: (theme: Theme) => void
+  /** Every version of a mod in the library. */
+  variants: Variant[]
   /** Saves the open profile. */
-  save: () => Promise<unknown>
+  save: () => Promise<Target>
   /** Takes what the library made of it. */
   replace: (workspace: Brought['workspace']) => void
   refresh: () => Promise<unknown>
@@ -435,6 +631,7 @@ export function Settings({
   return (
     <section className="at-sheet at-set" aria-label="Settings">
       <Game {...props} />
+      {desk && <Version {...props} {...{ desk, variants, save, lock }} />}
       {desk && <Place {...{ desk, move, working }} />}
       {desk && <Backups {...{ desk, save }} />}
       <Line
