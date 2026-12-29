@@ -264,6 +264,9 @@ impl Store {
             if own.is_file() {
                 fs::copy(own, view::loot_rules(&self.1, clone)?)?;
             }
+            // Its saves stay apart if those of the original do, but it starts without any.
+            let own = "INSERT INTO own_saves SELECT ?1 FROM own_saves WHERE profile_id=?2";
+            tx.execute(own, [clone, &source])?;
         }
         tx.commit()?;
         if let Some(note) = note {

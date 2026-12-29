@@ -200,6 +200,39 @@ fn a_profile_can_keep_its_saves_for_itself() {
 }
 
 #[test]
+fn a_copy_of_a_profile_keeps_its_saves_apart_only_if_the_profile_does() {
+    let mut lab = Lab::new();
+    lab.write("SkyrimCustom.ini", "[General]\nsLanguage=ENGLISH\n");
+    let target = lab.world.target();
+    fs::create_dir_all(lab.mine("saves")).unwrap();
+    fs::write(lab.mine("saves/Save1.ess"), "mine").unwrap();
+    for own in [false, true] {
+        lab.world.store.set_own_saves(&target, own).unwrap();
+        let copy = crate::Action::Create {
+            name: format!("Copy {own}"),
+            source: Some(target.clone()),
+        };
+        let id = lab.world.store.execute(copy).unwrap().selected_id.unwrap();
+        assert_eq!(lab.world.store.has_own_saves(&id).unwrap(), own);
+        assert_eq!(lab.world.store.has_own_saves(&target.id).unwrap(), own);
+        let folder = profile_data::folder(&lab.world.store.1, &id, Group::Saves).unwrap();
+        assert!(saves(&folder).unwrap().is_empty());
+
+        // The game gets the folder of the copy, which is empty, or the shared one.
+        let copy = Target { id, revision: 1 };
+        lab.beside().hand_over(&copy, &lab.places).unwrap();
+        let custom = lab.read("SkyrimCustom.ini").unwrap();
+        let place = format!("sLocalSavePath=Saves\\Atrium\\{}\\", copy.id);
+        assert_eq!(custom.contains(&place), own);
+        assert_eq!(custom.contains("sLocalSavePath"), own);
+        let given = lab.path(&format!("Saves/Atrium/{}", copy.id));
+        assert_eq!(given.exists(), own);
+        assert!(!own || saves(&given).unwrap().is_empty());
+    }
+    assert_eq!(fs::read(lab.mine("saves/Save1.ess")).unwrap(), b"mine");
+}
+
+#[test]
 fn saves_can_leave_a_profile_and_go_to_another() {
     let mut lab = Lab::new();
     let target = lab.world.target();
