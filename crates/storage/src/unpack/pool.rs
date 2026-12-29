@@ -9,7 +9,7 @@ use std::{
 /// 7-Zip makes pieces of 256 MB with Ultra.
 const MEMORY: u64 = 1536 << 20;
 /// How long it takes at most until somebody who waits hears that the user cancelled.
-const TICK: Duration = Duration::from_millis(50);
+pub(super) const TICK: Duration = Duration::from_millis(50);
 
 pub(super) static POOL: Pool = Pool::new(|| (free_memory(), threads::count()));
 /// The archives that are unpacked at once. Whoever has a place here can wait for the other pool, but
@@ -34,12 +34,30 @@ struct Used {
     /// The turns of those who wait for a share. The lowest gets what is freed, before anybody who
     /// can do without.
     waiting: Vec<u64>,
+    /// The turns of those who go on without another share. Nobody after them gets one before they do.
+    wishes: Vec<u64>,
 }
 /// Memory and a thread to unpack something with. Goes back when this is dropped.
 pub(super) struct Share<'a> {
     pool: &'a Pool,
     memory: u64,
     threads: usize,
+}
+
+/// Keeps what is freed for somebody who goes on meanwhile, but has too little.
+pub(super) struct Wish {
+    pool: &'static Pool,
+    turn: u64,
+}
+impl Drop for Wish {
+    fn drop(&mut self) {
+        leave(&mut lock(&self.pool.used).wishes, self.turn);
+        self.pool.freed.notify_all();
+    }
+}
+fn leave(turns: &mut Vec<u64>, turn: u64) {
+    let own = turns.iter().position(|other| *other == turn);
+    own.map(|at| turns.swap_remove(at));
 }
 
 impl Pool {
@@ -49,6 +67,7 @@ impl Pool {
                 memory: 0,
                 threads: 0,
                 waiting: Vec::new(),
+                wishes: Vec::new(),
             }),
             freed: Condvar::new(),
             machine,
@@ -83,11 +102,26 @@ impl Pool {
             threads: 1,
         })
     }
-    /// A share if there is one right now.
-    pub fn try_share(&self, memory: u64, turn: u64) -> Option<Share<'_>> {
+    /// A share if there is one right now. Otherwise this leaves a wish for the next time.
+    pub fn try_share(
+        &'static self,
+        memory: u64,
+        turn: u64,
+        wish: &mut Option<Wish>,
+    ) -> Option<Share<'static>> {
         let mut used = lock(&self.used);
-        let first = used.waiting.iter().all(|other| *other > turn);
-        first.then(|| self.give(&mut used, memory)).flatten()
+        let first = used.waiting.iter().all(|other| *other > turn)
+            && used.wishes.iter().all(|other| *other >= turn);
+        let share = first.then(|| self.give(&mut used, memory)).flatten();
+        if share.is_none() && wish.is_none() {
+            used.wishes.push(turn);
+            *wish = Some(Wish { pool: self, turn });
+        }
+        drop(used);
+        if share.is_some() {
+            *wish = None;
+        }
+        share
     }
     /// Waits for a share. Nobody may have one while they wait, or all of them could wait forever.
     pub fn share(
@@ -102,7 +136,8 @@ impl Pool {
             if let Err(failure) = go_on() {
                 break Err(failure);
             }
-            if used.waiting.iter().all(|other| *other >= turn) {
+            let mut others = used.waiting.iter().chain(&used.wishes);
+            if others.all(|other| *other >= turn) {
                 if let Some(share) = self.give(&mut used, memory) {
                     break Ok(share);
                 }
@@ -110,8 +145,7 @@ impl Pool {
             let woken = self.freed.wait_timeout(used, TICK);
             used = woken.unwrap_or_else(|error| error.into_inner()).0;
         };
-        let own = used.waiting.iter().position(|other| *other == turn);
-        own.map(|at| used.waiting.swap_remove(at));
+        leave(&mut used.waiting, turn);
         drop(used);
         // The next one may fit as well.
         self.freed.notify_all();
@@ -175,20 +209,21 @@ mod tests {
     #[test]
     fn shares_fit_into_the_free_memory_and_the_threads() {
         // Half of what is free counts, and what they use is not free any more.
-        let pool = Pool::new(|| (Some(200), 3));
-        assert_eq!(pool.most(), 100);
-        let mut first = pool.try_share(70, 0).unwrap();
-        assert!(pool.try_share(70, 0).is_none(), "140 of 135");
-        let second = pool.try_share(60, 0).unwrap();
+        static POOL: Pool = Pool::new(|| (Some(200), 3));
+        let share = |bytes| POOL.try_share(bytes, 0, &mut None);
+        assert_eq!(POOL.most(), 100);
+        let mut first = share(70).unwrap();
+        assert!(share(70).is_none(), "140 of 135");
+        let second = share(60).unwrap();
         drop(second);
         first.keep(10);
-        let others = [10, 10, 10].map(|bytes| pool.try_share(bytes, 0).unwrap());
-        assert!(pool.try_share(0, 0).is_none(), "no thread is left");
+        let others = [10, 10, 10].map(|bytes| share(bytes).unwrap());
+        assert!(share(0).is_none(), "no thread is left");
         drop((first, others));
-        let used = lock(&pool.used);
+        let used = lock(&POOL.used);
         assert_eq!((used.memory, used.threads, used.waiting.len()), (0, 0, 0));
         drop(used);
-        assert!(pool.try_share(u64::MAX, 0).is_some(), "one always works");
+        assert!(share(u64::MAX).is_some(), "one always works");
 
         assert_eq!(Pool::new(|| (None, 3)).most(), MEMORY);
         assert_eq!(Pool::new(|| (Some(u64::MAX), 3)).most(), MEMORY);
@@ -198,7 +233,7 @@ mod tests {
     #[test]
     fn who_waits_gets_a_share_first_and_can_give_up() {
         static POOL: Pool = Pool::new(|| (Some(200), 8));
-        let first = POOL.try_share(90, 1).unwrap();
+        let first = POOL.try_share(90, 1, &mut None).unwrap();
         let stopped = POOL.share(90, 1, || Err(CANCELLED));
         assert_eq!(stopped.err().unwrap().code, "CANCELLED");
         assert!(lock(&POOL.used).waiting.is_empty());
@@ -216,14 +251,34 @@ mod tests {
             }
             waits
         });
-        assert!(POOL.try_share(1, 1).is_none(), "somebody else waits");
-        assert!(POOL.try_share(1, 0).is_some(), "but nobody before this one");
+        assert!(POOL.try_share(1, 1, &mut None).is_none(), "another waits");
+        assert!(POOL.try_share(1, 0, &mut None).is_some(), "but not longer");
         assert!(get.try_recv().is_err());
         drop(first);
         for waits in waits {
             waits.join().unwrap();
         }
         assert_eq!(get.try_iter().collect::<Vec<_>>(), [1, 2, 3]);
-        assert!(POOL.try_share(1, 9).is_some());
+        assert!(POOL.try_share(1, 9, &mut None).is_some());
+    }
+
+    #[test]
+    fn who_goes_on_without_a_share_still_gets_the_next_one_first() {
+        static POOL: Pool = Pool::new(|| (None, 2));
+        let (mut first, mut later) = (None, None);
+        let _own = POOL.try_share(1, 1, &mut first).unwrap();
+        let other = POOL.try_share(1, 2, &mut later).unwrap();
+        assert!(POOL.try_share(1, 1, &mut first).is_none());
+        drop(other);
+        assert!(POOL.try_share(1, 2, &mut later).is_none(), "it is reserved");
+        let own = POOL.try_share(1, 1, &mut first).unwrap();
+        assert!(first.is_none() && later.is_some());
+        drop(own);
+        assert!(POOL.try_share(1, 2, &mut later).is_some());
+        // Somebody who ends takes the wish with them.
+        assert!(POOL.try_share(u64::MAX, 1, &mut first).is_none());
+        drop(first);
+        assert!(POOL.try_share(1, 2, &mut later).is_some());
+        assert!(lock(&POOL.used).wishes.is_empty());
     }
 }

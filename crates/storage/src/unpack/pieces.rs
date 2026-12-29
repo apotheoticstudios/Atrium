@@ -6,7 +6,7 @@
 //! gets each piece as a small archive of its own.
 use super::{
     damaged,
-    pool::{Share, POOL},
+    pool::{Share, Wish, POOL, TICK},
     Part,
 };
 use crate::Result;
@@ -14,7 +14,7 @@ use sevenz_rust2::{Archive, BlockDecoder, Password};
 use std::{
     collections::VecDeque,
     io::{self, BufReader, ErrorKind, Read, Seek, SeekFrom},
-    sync::mpsc::{sync_channel, Receiver},
+    sync::mpsc::{sync_channel, Receiver, RecvTimeoutError},
     thread::Scope,
 };
 
@@ -143,6 +143,8 @@ pub(super) struct Pieces<'scope, 'env, G> {
     pub turn: u64,
     pub go_on: G,
     pub running: VecDeque<Running>,
+    /// For another piece beside those that run.
+    pub wish: Option<Wish>,
     /// The one that is being read, and its contents.
     pub now: Option<(Piece, Unpacked)>,
     /// The place in the block.
@@ -158,6 +160,23 @@ where
     fn next(&mut self) -> Result<()> {
         // Frees the memory before another piece needs some.
         self.now = None;
+        loop {
+            self.start()?;
+            let (piece, get) = self.running.front().ok_or_else(damaged)?;
+            match get.recv_timeout(TICK) {
+                Ok(contents) => {
+                    self.now = Some((*piece, contents?));
+                    self.running.pop_front();
+                    return Ok(());
+                }
+                // Another one can have a share by now.
+                Err(RecvTimeoutError::Timeout) => {}
+                Err(RecvTimeoutError::Disconnected) => return Err(damaged()),
+            }
+        }
+    }
+    /// Unpacks as many pieces as there can be at once.
+    fn start(&mut self) -> Result<()> {
         while self.running.len() < self.at_once {
             let Some(&piece) = self.left.front() else {
                 break;
@@ -166,8 +185,11 @@ where
             let memory = piece.memory(size);
             // It has nothing else while it waits.
             let share = match self.running.is_empty() {
-                true => POOL.share(memory, self.turn, self.go_on)?,
-                false => match POOL.try_share(memory, self.turn) {
+                true => {
+                    self.wish = None;
+                    POOL.share(memory, self.turn, self.go_on)?
+                }
+                false => match POOL.try_share(memory, self.turn, &mut self.wish) {
                     Some(share) => share,
                     None => break,
                 },
@@ -183,9 +205,6 @@ where
             });
             self.running.push_back((piece, get));
         }
-        let (piece, get) = self.running.pop_front().ok_or_else(damaged)?;
-        let contents = get.recv().map_err(|_| damaged())??;
-        self.now = Some((piece, contents));
         Ok(())
     }
 }

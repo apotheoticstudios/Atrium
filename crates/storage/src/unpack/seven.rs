@@ -456,6 +456,7 @@ impl Seven {
                 turn: shared.turn,
                 go_on: || shared.go_on(),
                 running: Default::default(),
+                wish: None,
                 now: None,
                 at: 0,
             };
