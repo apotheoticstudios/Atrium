@@ -45,6 +45,7 @@ type Filter = 'all' | 'hidden' | Level
 const kinds = ['Setup', 'Crashes', 'Requirements', 'Plugins', 'Mods', 'Tools'] as const
 type Kind = (typeof kinds)[number]
 const OUTDATED = 'OUTDATED_OUTPUT:'
+const SKYHUD = 'SKYHUD_PRESET'
 const PLUGIN = /\.es[mpl]$/i
 const kindByKey: Partial<Record<string, Kind>> = {
   'Game folder': 'Setup',
@@ -261,9 +262,11 @@ export function Problems({
           }),
       }
     }
+    // The library cannot offer the presets, so this is its page on Nexus Mods.
+    if (key === SKYHUD && !fix) return { label: 'Show in Browse', go: () => go('browse', '463') }
     if (fix === 'reinstall')
       return {
-        label: 'Reinstall',
+        label: key === SKYHUD ? 'Choose a preset' : 'Reinstall',
         title: 'Install the stored file again with other choices',
         go: () => void reinstall(mods),
       }

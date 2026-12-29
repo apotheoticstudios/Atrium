@@ -638,9 +638,11 @@ export function Settings({
         label="Deploy to"
         path={installed?.folder ?? undefined}
         about={
-          installed?.folder
-            ? 'A test folder on the drive of the library. Atrium cannot deploy to Skyrim itself yet'
-            : 'Choose an empty test folder on the drive of the library. Atrium cannot deploy to Skyrim itself yet'
+          installed?.game
+            ? 'Your Skyrim folder. Only test builds of Atrium can deploy there'
+            : installed?.folder
+              ? 'A test folder on the drive of the library. Only test builds of Atrium can deploy to Skyrim itself'
+              : 'Choose an empty test folder on the drive of the library. Only test builds of Atrium can deploy to Skyrim itself'
         }
         message={message}
       >

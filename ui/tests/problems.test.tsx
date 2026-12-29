@@ -219,6 +219,40 @@ test('Reinstall opens the stored files and says when they leave no choice', asyn
   expect(document.querySelector('dialog')).toBeNull()
 })
 
+test('SkyHUD without settings leads to its presets, or to its page', async () => {
+  await demo()
+  await twoMods()
+  const oak = modOf(await load(), 'Oak').id
+  const title = 'SkyHUD has no settings file'
+  const own = problem({ key: 'SKYHUD_PRESET', title, fix: 'reinstall', mods: [oak] })
+  const asked: string[] = []
+  const reinstall: typeof library.reinstall = async (id) => {
+    asked.push(id)
+    return library.reinstall(id)
+  }
+  await mount({ ...fake(async () => [own]), library: { ...library, reinstall } })
+  await visit('problems')
+  // Skyrim starts with it, so the menu shows no number.
+  expect(link('problems').textContent!.trim()).toBe('Problems')
+  await pressIn(title, 'Choose a preset')
+  expect(asked).toEqual([oak])
+  expect(document.querySelector<HTMLInputElement>('dialog input')!.value).toBe('Oak')
+
+  const pages: number[] = []
+  const { api } = nexus({
+    details: async (id) => {
+      pages.push(id)
+      return details(id, { mod: mod(id, { name: 'SkyHUD' }) })
+    },
+  })
+  await mount({ ...fake(async () => [{ ...own, fix: null, mods: [] }]), nexus: api })
+  await visit('problems')
+  await pressIn(title, 'Show in Browse')
+  await wait(300)
+  expect(link('browse').getAttribute('aria-current')).toBe('page')
+  expect(pages).toEqual([463])
+})
+
 test('Run starts the tool, and the page checks again once it has ended', async () => {
   const tool = {
     ...{ id: 'p', name: 'Pandora', path: 'C:\\P.exe', kind: 'pandora' },

@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    installer::Choice,
     plugins::tests::{plugin, World},
     Row,
 };
@@ -278,4 +279,86 @@ fn the_check_gives_way_to_whatever_needs_the_library() {
     // The next one does not mind.
     let again = world.store.problems(&target, &places, &mut |_| true);
     assert!(again.is_ok());
+}
+
+const SKYHUD: &[u8] = br#"<config><moduleName>SkyHUD</moduleName>
+<requiredInstallFiles><file source="SkyHUD.bsa"/><file source="SkyHUD.esp"/></requiredInstallFiles>
+<installSteps><installStep name="Example Presets"><optionalFileGroups>
+<group name="Preset" type="SelectExactlyOne"><plugins order="Explicit">
+<plugin name="None"><description/><typeDescriptor><type name="Optional"/></typeDescriptor></plugin>
+<plugin name="SkyHUD Default"><description/>
+<files><file source="skyhud.txt" destination="Interface/skyhud/skyhud.txt"/></files>
+<typeDescriptor><type name="Optional"/></typeDescriptor></plugin>
+</plugins></group></optionalFileGroups></installStep></installSteps></config>"#;
+
+#[test]
+fn skyhud_without_a_preset_leads_to_its_installer() {
+    let mut world = World::new();
+    world.choose_game(&[("Data/Skyrim.esm", &plugin(1, &[]))]);
+    let esp = plugin(0, &[]);
+    let found = |world: &mut World| {
+        let target = world.target();
+        let places = Places {
+            documents: None,
+            local: None,
+            steam: Vec::new(),
+        };
+        let all = world.store.problems(&target, &places, &mut |_| true);
+        let mut all = all.unwrap().into_iter();
+        all.find(|problem| problem.key == "SKYHUD_PRESET")
+    };
+    // The name of a mod says nothing.
+    world.add("SkyHUD", &[("textures/a.dds", b"1")]);
+    assert!(found(&mut world).is_none());
+
+    // What the installer suggests has no preset.
+    let files: [(&str, &[u8]); 4] = [
+        ("fomod/ModuleConfig.xml", SKYHUD),
+        ("SkyHUD.bsa", b"hud"),
+        ("SkyHUD.esp", &esp),
+        ("skyhud.txt", b"preset"),
+    ];
+    let hud = world.add("Bars", &files);
+    let problem = found(&mut world).unwrap();
+    assert_eq!((problem.level, problem.fix), ("warning", Some("reinstall")));
+    assert_eq!(problem.mods, [hud.as_str()]);
+    // A patch replaces its files, but only SkyHUD has the presets.
+    world.add("Patch", &[("SKYHUD.BSA", b"patched")]);
+    assert_eq!(found(&mut world).unwrap().mods, [hud.as_str()]);
+
+    world.add("Preset", &[("interface/SkyHUD/SkyHUD.txt", b"mine")]);
+    assert!(found(&mut world).is_none());
+    world.rows[3].enabled = false;
+    world.save();
+    assert!(found(&mut world).is_some());
+
+    // Another choice in its installer helps.
+    let package = world.store.stored_package(&hud, |_| true).unwrap();
+    let choice = Choice {
+        step: 0,
+        group: 0,
+        options: vec![1],
+        names: Vec::new(),
+    };
+    let details = World::details("Bars", "1");
+    let again = world
+        .store
+        .import_package(&package, details, &[choice], None, |_| true)
+        .unwrap();
+    world.rows[1].variant_id = again.variant_id;
+    world.save();
+    assert!(found(&mut world).is_none());
+
+    // Without the archive or an installer in it, only the page of the mod is left.
+    world.rows[1].variant_id = hud;
+    world.save();
+    drop(package);
+    fs::remove_dir_all(world.dir.path().join("local.library/archives")).unwrap();
+    let problem = found(&mut world).unwrap();
+    assert_eq!((problem.fix, problem.mods.len()), (None, 0));
+    world.rows.truncate(1);
+    world.save();
+    assert!(found(&mut world).is_none());
+    world.add("Loose", &[("SkyHUD.esp", &esp)]);
+    assert_eq!(found(&mut world).unwrap().fix, None);
 }

@@ -276,6 +276,19 @@ test('Settings sets up the demo, and its folder is only changed after a purge', 
   expect(document.documentElement.dataset.theme).toBe('light')
 })
 
+test('Settings only calls the folder of Skyrim what it is', async () => {
+  await api.choose()
+  await mount()
+  await visit('settings')
+  expect(text('.at-set')).toContain('A test folder on the drive of the library')
+  await mount({
+    deployment: { ...api, status: async () => ({ ...(await api.status()), game: true }) },
+  })
+  await visit('settings')
+  expect(text('.at-set')).toContain('Your Skyrim folder')
+  expect(text('.at-set')).not.toContain('test folder')
+})
+
 test('saves go in and out of one profile and stay out of the others', async () => {
   mkdirSync(join(app.dir, 'incoming'))
   mkdirSync(join(app.dir, 'export'))

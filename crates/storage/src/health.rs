@@ -18,7 +18,7 @@ use crate::{
     unpack::{self, hex},
     Failure, Inspect, Result, Store, Target,
 };
-use rusqlite::params;
+use rusqlite::{params, OptionalExtension};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
@@ -136,6 +136,7 @@ impl Store {
             all.extend(idle_mods(&analysis));
             all.extend(self.odd_mods(&analysis)?);
             all.extend(self.outdated(&target.id, &analysis)?);
+            all.extend(self.skyhud(&analysis)?);
             let has = |name: &str| analysis.files.iter().any(|file| file.key == name);
             let loggers = ["crashlogger.dll", "crashloggersse.dll", "trainwreck.dll"];
             let logger = loggers
@@ -211,6 +212,43 @@ impl Store {
                 }
             }),
         )
+    }
+
+    /// SkyHUD without its settings, since its installer suggests no preset. The person has to pick
+    /// one, because it changes how the game looks.
+    fn skyhud(&self, analysis: &Analysis) -> Result<Option<Problem>> {
+        let find = |key: &str| analysis.files.iter().find(|file| file.key == key);
+        let own = ["skyhud.bsa", "skyhud.esp"].into_iter().filter_map(find);
+        let own: Vec<_> = own.flat_map(|file| &file.providers).collect();
+        if own.is_empty() || find("interface/skyhud/skyhud.txt").is_some() {
+            return Ok(None);
+        }
+        // A patch can have these files too, but not the presets.
+        let sql = "SELECT digest FROM archives WHERE variant_id=?1 AND choices IS NOT NULL";
+        let mut installer = self.0.prepare(sql)?;
+        let mut mods = Vec::new();
+        for provider in own {
+            let archive = installer.query_row([&provider.variant_id], |r| r.get::<_, String>(0));
+            if let Some(digest) = archive.optional()? {
+                if stored(&self.1, &digest)?.is_some() {
+                    mods.push(provider.variant_id.clone());
+                    break;
+                }
+            }
+        }
+        let text = match mods.is_empty() {
+            false => "SkyHUD shows a warning in the game until you choose a preset.",
+            true => "SkyHUD shows a warning in the game until you choose a preset. The library does not have its installer, so download it again.",
+        };
+        Ok(Some(Problem {
+            key: "SKYHUD_PRESET".into(),
+            level: "warning",
+            title: "SkyHUD has no settings file".into(),
+            text: text.into(),
+            fix: (!mods.is_empty()).then_some("reinstall"),
+            mods,
+            ..Problem::default()
+        }))
     }
 
     /// Tools that ran before something changed that their output depends on.

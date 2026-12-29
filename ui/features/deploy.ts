@@ -114,7 +114,7 @@ export function useDeploy({
         stop({
           kind: 'cross',
           title: 'Can’t deploy',
-          text: 'Atrium cannot deploy to Skyrim itself yet. Choose an empty folder to try it out.',
+          text: 'Choose an empty folder to try it out. Only test builds of Atrium can deploy to Skyrim itself.',
           actions: [{ label: 'Choose folder', go: () => void choose() }],
         })
       else {
