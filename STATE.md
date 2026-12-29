@@ -39,7 +39,7 @@ States: `ready`, `doing`, `passed`, `failed`, `blocked` (say by what), `waiting`
 | H4  | Purge. In Settings, Change version, 1.6.640, Download (11.5 GB, Steam open). Change to it, then back.                                       | The progress makes sense, and Settings shows the right version each time.                                                                       | `8ab2699`               | failed |
 | H5  | During a change of the version, end Atrium in Task Manager and start it again.                                                              | The game is one complete version. After changing back, no folder ending in `(kept by Atrium)` stays.                                            | `8ab2699`               | blocked |
 | H6  | Visit every page in a normal and a small window.                                                                                            | No cut off text, wrong alignment, unclear words or dead ends.                                                                                   | `8ab2699`               | failed |
-| H7  | Deploy Stress and start Skyrim.                                                                                                             | No message about files in the Data folder. The log of Keyword Item Distributor lists `LotD_Booksort_KID.ini` and `LotD_Keyword_Helper_KID.ini`. | `ae2a229`, from run 116 | doing  |
+| H7  | Deploy Stress and start Skyrim.                                                                                                             | No message about files in the Data folder. The log of Keyword Item Distributor lists `LotD_Booksort_KID.ini` and `LotD_Keyword_Helper_KID.ini`. | `ae2a229`, from run 116 | passed |
 
 Builds: `8ab2699` is in the folder `build15` in the VM. Newer ones come from GitHub Actions, as the download that ends in `-optimized`, once the Windows job has passed.
 
@@ -72,6 +72,8 @@ For each row: its ID and build, what you did, what you expected, what happened, 
 - H5 (`8ab2699`) blocked on timing. Started 1.6.1170 to 1.6.640 and used End task in Task Manager after seeing 529 MB/s disk activity. Expected one complete version. On restart Settings and the executable showed 1.6.640. Change back restored all 199 original paths and SHA-256 hashes and removed the kept folder. Cannot confirm whether End task landed during file moves. Blocks recovery verification.
 
 - H6 (`8ab2699`) failed (annoying). Visited all sidebar pages and Settings at 1282 x 850 and 882 x 650. Expected readable labels and stable navigation. Resizing Logs at the newest entry jumped back to older SKSE rows. Problems says IFrame Generator RE is missing while its note calls it optional. Settings says Skyrim deployment is unavailable despite the successful test deployment. Small: Library row 2 showed garbled accented text at both sizes. All pages reachable.
+
+- H7 (`92d38fe`, Windows run 116) passed. Deployed Stress and launched the spare Skyrim 1.6.1170 through SKSE. Reached the main menu without the Data folder warning. As expected, the fresh Keyword Item Distributor log listed `LotD_Booksort_KID.ini` and `LotD_Keyword_Helper_KID.ini`. Both files were under `Data\KeywordItemDistributor`. No issue.
 
 ## Works
 
