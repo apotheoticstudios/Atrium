@@ -286,7 +286,8 @@ fn a_stop_at_any_step_ends_in_one_of_the_two_versions() {
         tree
     };
     let mut stops = 0;
-    for dead in [true, false] {
+    // The next change has to cope with what is left too, so only one of these starts Atrium again.
+    for (dead, restart) in [(true, true), (true, false), (false, false)] {
         for back in [false, true] {
             for step in 0.. {
                 lab.fill();
@@ -321,6 +322,14 @@ fn a_stop_at_any_step_ends_in_one_of_the_two_versions() {
                     assert_eq!(is_old, kept.is_none(), "{what}");
                     assert!(is_old || kept.unwrap().fits, "{what}");
                     assert_eq!(lab.is_locked(), !is_old, "{what}");
+                }
+                if restart {
+                    let kept = lab.state().kept.is_some();
+                    let files = lab.tree();
+                    lab.world.store.finish_change().unwrap();
+                    assert_eq!(lab.path(SHELF).exists(), kept, "{what}");
+                    assert!(!kept || lab.tree() == files, "{what}");
+                    assert_eq!(only_game(&lab.tree()), only_game(&files), "{what}");
                 }
                 // The next change does not mind what a stop left.
                 if lab.state().kept.is_none() {
@@ -619,6 +628,16 @@ fn files_that_changed_since_are_not_replaced_unasked() {
         lab.tree()[&format!("{GAME}/Data/Skyrim.esm")],
         after[&format!("{GAME}/Data/Skyrim.esm")]
     );
+}
+
+#[test]
+fn a_new_start_keeps_the_old_files_whose_record_is_lost() {
+    let mut lab = Lab::new();
+    lab.change("1.5.97").unwrap();
+    fs::remove_file(lab.path(SHELF).join(RECORD)).unwrap();
+    let before = lab.tree();
+    lab.world.store.finish_change().unwrap();
+    assert_eq!(lab.tree(), before);
 }
 
 #[test]

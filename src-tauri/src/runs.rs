@@ -130,7 +130,8 @@ pub fn release_run(id: i64) {
 }
 
 /// What Atrium does by itself after it opened the library: it finishes runs whose end it missed,
-/// looks for files that something else changed, and makes a backup once a day.
+/// looks for files that something else changed, deletes what a killed change of the version left,
+/// and makes a backup once a day.
 pub fn look_after(app: AppHandle) {
     thread::spawn(move || {
         let failed = |what: &str, failure: Failure| {
@@ -172,6 +173,9 @@ pub fn look_after(app: AppHandle) {
         };
         if let Err(failure) = look() {
             failed("Looking for changed files", failure);
+        }
+        if let Err(failure) = beside(&app).and_then(|mut store| store.finish_change()) {
+            failed("Cleaning up after a change of the version", failure);
         }
         loop {
             if let Err(failure) = beside(&app).and_then(|store| store.look_after()) {

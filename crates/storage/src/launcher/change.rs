@@ -178,6 +178,9 @@ impl Shelf {
 
     /// None if there is no record, or only one of something that is over.
     fn load(&self) -> Result<Option<Record>> {
+        Ok(self.record()?.filter(|record| record.phase != Phase::Idle))
+    }
+    fn record(&self) -> Result<Option<Record>> {
         let path = self.folder.join(RECORD);
         if !exists(&path)? {
             return Ok(None);
@@ -190,8 +193,7 @@ impl Shelf {
             let files = record.files.iter().map(|entry| &entry.path);
             record.format == FORMAT && files.chain(&record.dirs).all(|path| safe(path))
         });
-        let record = record.ok_or(DAMAGED)?;
-        Ok(Some(record).filter(|record| record.phase != Phase::Idle))
+        record.ok_or(DAMAGED).map(Some)
     }
 
     fn save(&self, record: &Record) -> Result<()> {
@@ -905,6 +907,26 @@ impl Store {
         told(format!("Skyrim changed back to {}", record.from));
         if let Err(failure) = shelf.clear() {
             logs::error(format!("Version: {}", failure.message));
+        }
+        Ok(())
+    }
+
+    /// Deletes what is left if Atrium was killed right before or after the files moved. The page
+    /// says nothing about it, since the game has all of its files.
+    pub fn finish_change(&mut self) -> Result<()> {
+        let _guard = library::lock(&self.1)?;
+        let Some(game) = self.selected_game()?.filter(|game| refusal(game).is_none()) else {
+            return Ok(());
+        };
+        let shelf = Shelf::of(Path::new(&game.folder)).ok_or(install::INVALID)?;
+        let over = match shelf.record()? {
+            Some(record) => record.phase == Phase::Idle,
+            // The record goes last, so only next to nothing is left without one. Whatever else is
+            // there may be the old files, whose record somebody lost.
+            None => !exists(&shelf.folder.join(OLD))? && !exists(&shelf.folder.join(NEW))?,
+        };
+        if over {
+            shelf.clear()?;
         }
         Ok(())
     }
