@@ -482,8 +482,16 @@ impl Setup {
             _ => None,
         })
     }
-    fn failure(&self) -> &'static str {
-        self.wait(|this, _| Some(this.only().error?.code))
+    fn failure(&self) -> String {
+        self.wait(|this, _| Some(this.only().details.error?.code))
+    }
+    fn failure_now(&self) -> String {
+        self.only().details.error.unwrap().code
+    }
+    fn files(&self) -> Vec<String> {
+        let all = fs::read_dir(self.dir.path()).unwrap();
+        all.map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect()
     }
     fn only(&self) -> Download {
         let [only] = <[Download; 1]>::try_from(self.downloads.list()).unwrap();
@@ -565,8 +573,27 @@ fn a_download_becomes_a_file_that_knows_where_it_came_from() {
     setup.downloads.imported(&other);
     assert_eq!(setup.downloads.list().len(), 1);
     setup.downloads.imported(&ready.path);
-    assert!(setup.downloads.list().is_empty());
-    assert_eq!(fs::read_dir(setup.dir.path()).unwrap().count(), 0);
+    assert_eq!(setup.files(), ["log.json"]);
+
+    // What it was stays, also after a restart, and it can come again.
+    for _ in 0..2 {
+        let past = setup.only();
+        assert_eq!(
+            (past.state, past.total),
+            (State::Imported, Some(SIZE as u64))
+        );
+        assert!(past.details.at.is_some() && past.details.version == "1.2");
+        setup.restart();
+    }
+    let log = fs::read_to_string(setup.dir.path().join("log.json")).unwrap();
+    assert!(!log.contains("http") && !log.contains("secret"), "{log}");
+    server.paths();
+    setup.downloads.add(7, 8, None).unwrap();
+    assert_eq!(setup.only().details.name, "Quiet Rivers");
+    assert_eq!(fs::read(setup.ready().path).unwrap(), contents(SIZE));
+    // The new folder counts more than the old line of the log.
+    setup.restart();
+    assert_eq!(setup.only().state, State::Finished);
 }
 
 #[test]
@@ -663,7 +690,7 @@ fn a_paused_download_goes_on_after_a_restart() {
 }
 
 #[test]
-fn removing_a_running_download_deletes_its_folder() {
+fn a_cancelled_download_leaves_only_its_entry() {
     let (_server, api) = shop(PLAIN, &["cdn"], |_, request| Reply {
         pause: Duration::from_millis(400),
         ..file(request, &contents(SIZE), "a")
@@ -672,10 +699,104 @@ fn removing_a_running_download_deletes_its_folder() {
     setup.downloads.add(7, 8, None).unwrap();
     setup.wait(|_, event| matches!(event, Event::Progress { done: 1.., .. }).then_some(()));
     setup.downloads.remove("7-8").unwrap();
-    assert!(setup.downloads.list().is_empty());
+    assert_eq!(setup.only().state, State::Cancelled);
     assert_eq!(code(setup.downloads.add(7, 8, None)), "STILL_STOPPING");
-    setup.wait(|this, _| (fs::read_dir(this.dir.path()).unwrap().count() == 0).then_some(()));
+    setup.wait(|this, _| (this.files() == ["log.json"]).then_some(()));
+    assert!(setup.only().details.at.is_some());
+    // The second time takes it off the list.
+    setup.downloads.remove("7-8").unwrap();
+    assert!(setup.downloads.list().is_empty());
     assert_eq!(code(setup.downloads.pause("7-8")), "MISSING_DOWNLOAD");
+    let log = fs::read_to_string(setup.dir.path().join("log.json")).unwrap();
+    assert_eq!(log, "[]");
+}
+
+#[test]
+fn a_failure_keeps_its_reason_after_a_restart() {
+    let (_server, api) = shop(PLAIN, &["cdn"], |_, _| reply(500, "", ""));
+    let mut setup = Setup::new(api);
+    setup.downloads.add(7, 8, None).unwrap();
+    assert_eq!(setup.failure(), "UNEXPECTED_ANSWER");
+    setup.restart();
+    assert_eq!(setup.only().state, State::Failed);
+    assert_eq!(setup.failure_now(), "UNEXPECTED_ANSWER");
+    setup.downloads.resume("7-8").unwrap();
+    assert!(setup.only().details.error.is_none());
+    let file = fs::read_to_string(setup.dir.path().join("7-8/details.json")).unwrap();
+    assert!(file.contains(r#""error":null"#), "{file}");
+    assert_eq!(setup.failure(), "UNEXPECTED_ANSWER");
+}
+
+#[test]
+fn the_log_has_a_limit_and_names_no_other_folder() {
+    let (_server, api) = nexus(|_, _| reply(500, "", ""));
+    let mut setup = Setup::new(api);
+    let outside = setup.dir.path().join("a/b");
+    fs::create_dir_all(&outside).unwrap();
+    let past = |file: u32| json!({"state": "imported", "details": {"modId": 1, "fileId": file, "at": file}});
+    let mut all: Vec<_> = (1..=500).map(past).collect();
+    let hostile = json!({"slug": "x/../a/b/..", "revision": 1});
+    all.push(json!({"state": "imported", "details": {"collection": hostile}}));
+    all.push(json!({"state": "finished", "details": {"modId": 2, "fileId": 1}}));
+    let log = setup.dir.path().join("log.json");
+    fs::write(&log, serde_json::to_vec(&all).unwrap()).unwrap();
+    setup.restart();
+    assert_eq!(setup.downloads.list().len(), 500);
+
+    // One more, and the oldest goes.
+    let folder = setup.dir.path().join("7-8");
+    fs::create_dir(&folder).unwrap();
+    let details = r#"{"modId":7,"fileId":8,"filename":"a.zip"}"#;
+    fs::write(folder.join("details.json"), details).unwrap();
+    setup.restart();
+    setup.downloads.remove("7-8").unwrap();
+    let ids: Vec<_> = setup.downloads.list().into_iter().map(|d| d.id).collect();
+    assert_eq!((ids.len(), ids.contains(&"1-1".into())), (500, false));
+    assert!(ids.contains(&"1-2".into()) && ids.contains(&"7-8".into()));
+
+    fs::write(&log, "[{").unwrap();
+    setup.restart();
+    assert!(setup.downloads.list().is_empty());
+    assert!(outside.is_dir());
+}
+
+#[test]
+fn all_pause_and_go_on_together_and_the_speed_counts_them() {
+    let (_server, api) = nexus(move |path, request| {
+        let host = field(request, "host").unwrap();
+        if path.ends_with("download_link.json") {
+            return reply(200, "", format!(r#"[{{"URI":"http://{host}/cdn"}}]"#));
+        }
+        if path != "/cdn" {
+            return reply(200, "", r#"{"name":"x","file_name":"x.zip"}"#);
+        }
+        Reply {
+            pause: Duration::from_millis(200),
+            ..file(request, &contents(SIZE), "a")
+        }
+    });
+    let setup = Setup::new(api);
+    for id in 1..=3 {
+        setup.downloads.add(7, id, None).unwrap();
+    }
+    setup.wait(|_, event| matches!(event, Event::Progress { done: 1.., .. }).then_some(()));
+    assert_eq!(setup.downloads.speed().running.len(), 2);
+    let states = |setup: &Setup| -> Vec<_> {
+        let list = setup.downloads.list();
+        list.iter().map(|d| d.state).collect()
+    };
+    setup.downloads.pause_all(true);
+    assert_eq!(states(&setup), [State::Paused; 3]);
+    assert!(setup.downloads.speed().running.is_empty());
+    setup.downloads.pause_all(false);
+    for _ in 1..=3 {
+        setup.ready();
+    }
+    thread::sleep(Duration::from_millis(1100));
+    let speed = setup.downloads.speed();
+    assert_eq!(speed.seconds.len(), 300);
+    // Each byte arrived once, also over the pause.
+    assert_eq!(speed.seconds.iter().sum::<u64>(), 3 * SIZE as u64);
 }
 
 #[test]
@@ -693,9 +814,13 @@ fn clearing_leaves_what_is_not_over() {
     let (downloads, _events) = Setup::open(setup.dir.path(), &setup.api);
     assert_eq!(downloads.list().len(), 2);
     downloads.clear().unwrap();
+    // Neither has been imported.
+    assert_eq!(downloads.list().len(), 2);
+    downloads.remove("1-2").unwrap();
+    assert!(!waits.exists());
+    downloads.clear().unwrap();
     let left: Vec<_> = downloads.list().into_iter().map(|one| one.id).collect();
-    assert_eq!(left, ["1-2"]);
-    assert!(waits.is_dir());
+    assert_eq!(left, ["7-8"]);
 }
 
 #[test]
@@ -868,7 +993,7 @@ fn a_new_link_from_the_website_revives_a_download() {
         .downloads
         .add(7, 8, pass("key=old&expires=1"))
         .unwrap();
-    setup.wait(|this, _| (this.only().error?.code == "LINK_EXPIRED").then_some(()));
+    setup.wait(|this, _| (this.only().details.error?.code == "LINK_EXPIRED").then_some(()));
     setup
         .downloads
         .add(7, 8, pass("key=new&expires=2"))
@@ -951,7 +1076,7 @@ fn a_link_to_a_collection_becomes_its_archive() {
     assert_eq!((requests.len(), &body["variables"]), (1, &variables));
     assert!(!body["query"].as_str().unwrap().contains("$revision"));
     setup.downloads.imported(&ready.path);
-    assert_eq!(fs::read_dir(setup.dir.path()).unwrap().count(), 0);
+    assert_eq!(setup.files(), ["log.json"]);
 }
 
 #[test]

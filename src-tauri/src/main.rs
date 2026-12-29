@@ -688,6 +688,7 @@ fn main() {
             requests::find_library,
             runs::release_run,
             downloads::nexus_downloads,
+            downloads::nexus_speed,
             inspect_profile,
             inspect_archives,
             preview_files,

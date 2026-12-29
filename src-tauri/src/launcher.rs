@@ -7,7 +7,7 @@ use atrium_storage::{
 use std::{path::Path, process::Command};
 use tauri::{AppHandle, Manager};
 
-fn open_local(path: &Path) -> Result<(), Failure> {
+pub fn open_local(path: &Path) -> Result<(), Failure> {
     #[cfg(target_os = "macos")]
     let mut cmd = Command::new("/usr/bin/open");
     #[cfg(windows)]

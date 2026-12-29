@@ -1,9 +1,11 @@
 //! Downloads into a private folder of the library, with one folder for each file. A file has the
-//! name `part` until it is complete, so nothing half done can be imported.
+//! name `part` until it is complete, so nothing half done can be imported. What was cancelled or
+//! imported has no folder any more and is only in the log.
 use crate::{
     api::{Api, Revision, LINK_EXPIRED},
     http::{self, OFFLINE, UNEXPECTED},
     links::Pass,
+    speed::Meter,
     Failure, Result,
 };
 use atrium_storage::{
@@ -21,7 +23,7 @@ use std::{
         Arc, Mutex, MutexGuard, PoisonError,
     },
     thread,
-    time::{Duration, Instant},
+    time::{Duration, Instant, UNIX_EPOCH},
 };
 use url::Url;
 
@@ -31,8 +33,11 @@ const PAUSE: Duration = Duration::from_millis(if cfg!(test) { 5 } else { 1000 })
 const TICK: Duration = Duration::from_millis(100);
 const PART: &str = "part";
 const DETAILS: &str = "details.json";
+const LOG: &str = "log.json";
+/// How many entries without a file the log keeps. The oldest go first.
+const KEPT: usize = 500;
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize)]
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum State {
     Waiting,
@@ -41,6 +46,14 @@ pub enum State {
     Paused,
     Failed,
     Finished,
+    /// These two have no file any more.
+    Cancelled,
+    Imported,
+}
+impl State {
+    fn is_past(self) -> bool {
+        matches!(self, Self::Cancelled | Self::Imported)
+    }
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -51,9 +64,23 @@ pub struct Download {
     /// The bytes that are here, and all bytes as soon as that is known.
     pub done: u64,
     pub total: Option<u64>,
-    pub error: Option<Failure>,
     #[serde(flatten)]
     pub details: Details,
+}
+/// How fast files arrive.
+#[derive(Debug, Default, Serialize)]
+pub struct Speed {
+    /// The bytes of all downloads together in each of the last 300 seconds, the newest last.
+    pub seconds: Vec<u64>,
+    pub running: Vec<Far>,
+}
+/// How far a running download is, and its bytes a second.
+#[derive(Debug, Serialize)]
+pub struct Far {
+    pub id: String,
+    pub done: u64,
+    pub total: Option<u64>,
+    pub speed: u64,
 }
 
 /// Kept beside the part, so that a download can go on after a restart. The pass and the address
@@ -67,6 +94,9 @@ pub struct Details {
     pub name: String,
     pub version: String,
     pub author: String,
+    /// When it ended, in seconds since 1970.
+    pub at: Option<u64>,
+    pub error: Option<Reason>,
     /// Instead of a file of a mod, this is the archive of a collection.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub collection: Option<Revision>,
@@ -77,6 +107,12 @@ pub struct Details {
     /// Of the complete file.
     #[serde(skip_serializing_if = "Option::is_none")]
     sums: Option<Sums>,
+}
+/// Why a download failed, in a form that can be read again.
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Reason {
+    pub code: String,
+    pub message: String,
 }
 /// What Nexus Mods says about the contents.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -109,11 +145,18 @@ pub enum Event {
     Ready(Ready),
 }
 
+/// What stays of a download without its file.
+#[derive(Deserialize, Serialize)]
+struct Past {
+    state: State,
+    details: Details,
+}
+
 struct Entry {
     details: Details,
     state: State,
     done: u64,
-    error: Option<Failure>,
+    meter: Meter,
     pass: Option<Pass>,
     stop: Arc<AtomicBool>,
     /// A thread works on the folder. After a pause this can take a moment to end.
@@ -125,6 +168,9 @@ pub struct Downloads {
     folder: PathBuf,
     api: Arc<Api>,
     entries: Mutex<Vec<Entry>>,
+    /// Of all downloads together, in seconds since `began`.
+    meter: Mutex<Meter>,
+    began: Instant,
     tell: Box<dyn Fn(Event) + Send + Sync>,
 }
 
@@ -144,7 +190,7 @@ impl Entry {
             details,
             state: State::Waiting,
             done: 0,
-            error: None,
+            meter: Meter::default(),
             pass: None,
             stop: Arc::default(),
             busy: false,
@@ -194,12 +240,48 @@ fn restore(folder: &Path) -> Option<Entry> {
     Some(Entry {
         state: if finished {
             State::Finished
+        } else if details.error.is_some() {
+            State::Failed
         } else {
             State::Paused
         },
         done,
         ..Entry::new(details)
     })
+}
+
+/// Reads what an earlier start noted, without anything that has a folder again.
+fn log(folder: &Path, entries: &[Entry]) -> Vec<Entry> {
+    let mut text = Vec::new();
+    let read = File::open(folder.join(LOG))
+        .and_then(|file| file.take(8 * 1024 * 1024).read_to_end(&mut text));
+    let past: Vec<Past> = read
+        .ok()
+        .and_then(|_| serde_json::from_slice(&text).ok())
+        .unwrap_or_default();
+    past.into_iter()
+        .filter(|past| {
+            // The ID can name a folder to delete.
+            let id = past.details.id();
+            past.state.is_past() && is_usable(&id) && !entries.iter().any(|e| e.details.id() == id)
+        })
+        .map(|Past { state, details }| Entry {
+            state,
+            ..Entry::new(details)
+        })
+        .collect()
+}
+
+/// Writes a file in one step, since a half written one would lose what it is about.
+fn put(folder: &Path, name: &str, what: &impl Serialize) -> Result<()> {
+    let mut file = tempfile::NamedTempFile::new_in(folder)?;
+    file.write_all(&serde_json::to_vec(what).map_err(io::Error::other)?)?;
+    file.persist(folder.join(name)).map_err(|e| e.error)?;
+    Ok(())
+}
+
+fn now() -> Option<u64> {
+    Some(UNIX_EPOCH.elapsed().ok()?.as_secs())
 }
 
 /// Whether a file from the internet can keep its name beside the files of Atrium.
@@ -255,9 +337,12 @@ impl Downloads {
             .map(|entry| entry.path())
             .collect();
         folders.sort();
-        let entries = folders.iter().filter_map(|folder| restore(folder));
+        let mut entries: Vec<_> = folders.iter().filter_map(|at| restore(at)).collect();
+        entries.extend(log(&folder, &entries));
         Ok(Arc::new(Self {
-            entries: Mutex::new(entries.collect()),
+            entries: Mutex::new(entries),
+            meter: Mutex::default(),
+            began: Instant::now(),
             folder,
             api,
             tell: Box::new(tell),
@@ -288,10 +373,31 @@ impl Downloads {
                 state: entry.state,
                 done: entry.done,
                 total: entry.total(),
-                error: entry.error.clone(),
                 details: entry.details.clone(),
             })
             .collect()
+    }
+
+    fn second(&self) -> u64 {
+        self.began.elapsed().as_secs()
+    }
+    fn meter(&self) -> MutexGuard<'_, Meter> {
+        self.meter.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+    pub fn speed(&self) -> Speed {
+        let now = self.second();
+        let running = |entry: &mut Entry| Far {
+            id: entry.details.id(),
+            done: entry.done,
+            total: entry.total(),
+            speed: entry.meter.speed(now),
+        };
+        let mut entries = self.entries();
+        let all = entries.iter_mut().filter(|e| e.state == State::Running);
+        Speed {
+            running: all.map(running).collect(),
+            seconds: self.meter().seconds(now),
+        }
     }
 
     /// Downloads a file, or goes on with it. One that is complete already is offered again.
@@ -325,17 +431,31 @@ impl Downloads {
         let id = details.id();
         {
             let mut entries = self.entries();
-            match entries.iter_mut().find(|e| e.details.id() == id) {
-                Some(entry) if entry.removed => {
+            let known = entries.iter().position(|e| e.details.id() == id);
+            match known.map(|at| &mut entries[at]) {
+                Some(entry) if entry.busy && (entry.removed || entry.state.is_past()) => {
                     return Err(Failure::new(
                         "STILL_STOPPING",
                         "This download is still being removed. Try again in a moment.",
                     ))
                 }
-                Some(entry) => entry.pass = pass.or(entry.pass.take()),
-                None => {
+                Some(entry) if !entry.state.is_past() => {
+                    entry.pass = pass.or(entry.pass.take());
+                }
+                _ => {
+                    // The page asks again what the file is, and shows the old name until then.
+                    let old = known.map(|at| entries[at].details.clone());
+                    let Details { name, version, .. } = old.unwrap_or_default();
+                    let details = Details {
+                        name,
+                        version,
+                        ..details
+                    };
                     fs::create_dir_all(self.folder.join(&id))?;
                     self.write(&details)?;
+                    if let Some(at) = known {
+                        entries.remove(at);
+                    }
                     entries.push(Entry {
                         pass,
                         ..Entry::new(details)
@@ -354,12 +474,30 @@ impl Downloads {
         self.with(id, |entry| {
             if entry.state != State::Running {
                 entry.state = State::Waiting;
-                entry.error = None;
+                if entry.details.error.take().is_some() {
+                    // Or it would look failed again after a restart.
+                    let _ = self.write(&entry.details);
+                }
             }
         })?;
-        self.changed();
         self.start();
+        self.changed();
         Ok(())
+    }
+    /// Pauses all downloads that are not over, or goes on with them.
+    pub fn pause_all(self: &Arc<Self>, on: bool) {
+        for entry in self.entries().iter_mut().filter(|entry| !entry.removed) {
+            match entry.state {
+                State::Waiting | State::Running if on => {
+                    entry.state = State::Paused;
+                    entry.stop.store(true, Ordering::Relaxed);
+                }
+                State::Paused if !on => entry.state = State::Waiting,
+                _ => (),
+            }
+        }
+        self.start();
+        self.changed();
     }
 
     pub fn pause(&self, id: &str) -> Result<()> {
@@ -373,43 +511,97 @@ impl Downloads {
         Ok(())
     }
 
-    /// Deletes a download with its file.
+    /// Deletes the file of a download. One that was not over stays in the list as cancelled, and
+    /// any other leaves it.
     pub fn remove(&self, id: &str) -> Result<()> {
         self.with(id, |entry| {
-            entry.removed = true;
+            match entry.state {
+                State::Waiting | State::Running | State::Paused => entry.state = State::Cancelled,
+                _ => entry.removed = true,
+            }
             entry.stop.store(true, Ordering::Relaxed);
         })?;
-        let result = self.clean(id);
+        let result = self.clean(|own| own == id);
         self.changed();
         result
     }
 
-    /// Deletes all downloads that are complete or failed. The library keeps what it imported.
+    /// Takes everything off the list that is over, but no file that can still be imported.
     pub fn clear(&self) -> Result<()> {
-        let over = |entry: &Download| matches!(entry.state, State::Finished | State::Failed);
-        let over: Vec<_> = self.list().into_iter().filter(over).collect();
-        over.iter().try_for_each(|entry| self.remove(&entry.id))
-    }
-
-    /// Deletes the folder of a removed download, unless its thread still has to do that.
-    fn clean(&self, id: &str) -> Result<()> {
-        let mut entries = self.entries();
-        let at = entries
-            .iter()
-            .position(|entry| entry.removed && !entry.busy && entry.details.id() == id);
-        let Some(at) = at else { return Ok(()) };
-        // The list keeps showing one that could not be deleted.
-        entries[at].removed = false;
-        match fs::remove_dir_all(self.folder.join(id)) {
-            Err(error) if error.kind() != io::ErrorKind::NotFound => {
-                entries[at].state = State::Paused;
-                Err(error.into())
-            }
-            _ => {
-                entries.remove(at);
-                Ok(())
+        let mut over = Vec::new();
+        for entry in self.entries().iter_mut() {
+            if entry.state == State::Failed || entry.state.is_past() {
+                entry.removed = true;
+                over.push(entry.details.id());
             }
         }
+        let result = self.clean(|id| over.iter().any(|own| own == id));
+        self.changed();
+        result
+    }
+
+    /// Deletes the folders of those that have no use for them any more, unless a thread still has
+    /// to do that, and notes what stays of them.
+    fn clean(&self, wanted: impl Fn(&str) -> bool) -> Result<()> {
+        let mut entries = self.entries();
+        let mut result = Ok(());
+        let mut some = false;
+        for entry in entries.iter_mut() {
+            let id = entry.details.id();
+            if entry.busy || !(entry.removed || entry.state.is_past()) || !wanted(&id) {
+                continue;
+            }
+            some = true;
+            let folder = self.folder.join(&id);
+            if let Err(error) = fs::remove_dir_all(&folder) {
+                if error.kind() != io::ErrorKind::NotFound {
+                    // The list keeps showing one that could not be deleted.
+                    entry.removed = false;
+                    let name = &entry.details.filename;
+                    let whole = !name.is_empty() && folder.join(name).is_file();
+                    entry.state = if whole {
+                        State::Finished
+                    } else {
+                        State::Paused
+                    };
+                    result = Err(error.into());
+                    continue;
+                }
+            }
+            let bytes = entry.total();
+            entry.details = Details {
+                at: now(),
+                listed: bytes.map(|bytes| Listed {
+                    bytes: Some(bytes),
+                    md5: None,
+                }),
+                partial: None,
+                sums: None,
+                ..entry.details.clone()
+            };
+            entry.done = 0;
+            entry.pass = None;
+        }
+        if !some {
+            return Ok(());
+        }
+        entries.retain(|entry| !entry.removed || entry.busy);
+        result.and(self.note(&mut entries))
+    }
+
+    /// Saves the log.
+    fn note(&self, entries: &mut Vec<Entry>) -> Result<()> {
+        let mut past: Vec<_> = entries.iter().filter(|e| e.state.is_past()).collect();
+        past.sort_by_key(|entry| entry.details.at);
+        let old = past.len().saturating_sub(KEPT);
+        let gone: Vec<_> = past.drain(..old).map(|e| e.details.id()).collect();
+        let kept = past.iter().map(|entry| Past {
+            state: entry.state,
+            details: entry.details.clone(),
+        });
+        let kept: Vec<_> = kept.collect();
+        entries.retain(|entry| !gone.contains(&entry.details.id()));
+        put(&self.folder, LOG, &kept)
     }
 
     /// A complete download, to be offered for import.
@@ -425,6 +617,17 @@ impl Downloads {
         Ok(Ready { path, details })
     }
 
+    /// The folder of a complete download, or without an ID the one that has all of them.
+    pub fn folder(&self, id: Option<&str>) -> Result<PathBuf> {
+        Ok(match id {
+            Some(id) => {
+                self.ready(id)?;
+                self.folder.join(id)
+            }
+            None => self.folder.clone(),
+        })
+    }
+
     /// Which download has this file, if it is one.
     fn owner<'a>(&self, path: &'a Path) -> Option<&'a str> {
         let folder = path.parent().filter(|at| at.parent() == Some(&self.folder));
@@ -437,8 +640,10 @@ impl Downloads {
     }
     /// Deletes the download that an import came from, since the library has its own copy.
     pub fn imported(&self, path: &Path) {
-        if let Some(id) = self.owner(path) {
-            let _ = self.remove(id);
+        let Some(id) = self.owner(path) else { return };
+        if self.with(id, |entry| entry.state = State::Imported).is_ok() {
+            let _ = self.clean(|own| own == id);
+            self.changed();
         }
     }
 
@@ -452,6 +657,7 @@ impl Downloads {
             };
             entry.busy = true;
             entry.state = State::Running;
+            entry.meter = Meter::starting(self.second());
             entry.stop = Arc::default();
             let (this, id, stop) = (self.clone(), entry.details.id(), entry.stop.clone());
             thread::spawn(move || {
@@ -470,16 +676,23 @@ impl Downloads {
             };
             entry.busy = false;
             match result {
+                _ if entry.state == State::Cancelled => (),
                 Ok(()) => entry.state = State::Finished,
                 // Otherwise the user paused it, and maybe went on already.
-                Err(failure) if entry.state == State::Running => {
+                Err(Failure { code, message }) if entry.state == State::Running => {
                     entry.state = State::Failed;
-                    entry.error = Some(failure);
+                    entry.details.at = now();
+                    entry.details.error = Some(Reason {
+                        code: code.into(),
+                        message: message.into(),
+                    });
+                    // After a restart it would only look paused without this.
+                    let _ = self.write(&entry.details);
                 }
                 Err(_) => (),
             }
         }
-        let _ = self.clean(id);
+        let _ = self.clean(|own| own == id);
         self.start();
         self.changed();
         if let Some(ready) = finished.then(|| self.ready(id).ok()).flatten() {
@@ -487,13 +700,8 @@ impl Downloads {
         }
     }
 
-    /// Saves the details in one step, since a half written file would lose the download.
     fn write(&self, details: &Details) -> Result<()> {
-        let folder = self.folder.join(details.id());
-        let mut file = tempfile::NamedTempFile::new_in(&folder)?;
-        file.write_all(&serde_json::to_vec(details).map_err(io::Error::other)?)?;
-        file.persist(folder.join(DETAILS)).map_err(|e| e.error)?;
-        Ok(())
+        put(&self.folder.join(details.id()), DETAILS, details)
     }
     fn save(&self, details: &Details) -> Result<()> {
         self.write(details)?;
@@ -563,6 +771,7 @@ impl Downloads {
                 ),
             )?;
         }
+        details.at = now();
         self.save(&details)?;
         finish_download(&part, &folder.join(&details.filename))
     }
@@ -673,13 +882,23 @@ impl Downloads {
         let mut body = answer.into_body().into_reader();
         let mut buffer = vec![0; 128 * 1024];
         let mut told = None::<Instant>;
+        let mut counted = done;
+        let mut count = |done| {
+            let (now, bytes) = (self.second(), done - counted);
+            counted = done;
+            self.meter().add(now, bytes);
+            self.with(&id, |entry| {
+                entry.done = done;
+                entry.meter.add(now, bytes);
+            })
+        };
         let end = loop {
             if stop.load(Ordering::Relaxed) {
                 break Err(stopped());
             }
             if told.is_none_or(|told| told.elapsed() >= TICK) {
                 told = Some(Instant::now());
-                self.with(&id, |entry| entry.done = done)?;
+                count(done)?;
                 let id = id.clone();
                 (self.tell)(Event::Progress { id, done, total });
             }
@@ -697,7 +916,7 @@ impl Downloads {
         // shortcut: a power cut can leave the end of a part damaged, which only the MD5 or the
         // import notices. Sync now and then, and note how far, if that turns out to happen.
         file.sync_all()?;
-        self.with(&id, |entry| entry.done = done)?;
+        count(done)?;
         end
     }
 

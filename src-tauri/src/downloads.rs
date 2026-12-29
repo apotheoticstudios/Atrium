@@ -3,12 +3,13 @@
 use super::{
     beside, browse, database, db,
     imports::{ahead, offer, turn},
+    launcher::open_local,
     nexus::{needs, NEEDS_AT_ONCE},
     work,
 };
 use atrium_online::{
     check_updates, handles_links, md5, parse_link, set_handles_links, Account, Api, Download,
-    Downloads, Event, Files, Limits, Link, ModPage, Ready,
+    Downloads, Event, Files, Limits, Link, ModPage, Ready, Speed,
 };
 use atrium_storage::{
     collections::{Origin, State},
@@ -91,13 +92,22 @@ pub enum NexusAction {
     Resume {
         id: String,
     },
+    /// All that are not over, or goes on with them.
+    PauseAll {
+        on: bool,
+    },
+    /// Cancels a download, or takes one that is over off the list.
     Remove {
         id: String,
     },
     /// Offers all complete downloads for import.
     ImportAll,
-    /// Deletes all downloads that are complete or failed.
+    /// Takes all off the list that have nothing left to import.
     Clear,
+    /// Shows the file of a download in its folder, or without an ID the folder of all.
+    OpenFolder {
+        id: Option<String>,
+    },
     HandleLinks {
         on: bool,
     },
@@ -489,6 +499,7 @@ fn act(app: &AppHandle, action: NexusAction) -> Result<NexusState, Failure> {
         }
         NexusAction::Pause { id } => nexus.downloads.pause(&id)?,
         NexusAction::Resume { id } => nexus.downloads.resume(&id)?,
+        NexusAction::PauseAll { on } => nexus.downloads.pause_all(on),
         NexusAction::Remove { id } => nexus.downloads.remove(&id)?,
         NexusAction::ImportAll => {
             for download in nexus.downloads.list() {
@@ -498,6 +509,7 @@ fn act(app: &AppHandle, action: NexusAction) -> Result<NexusState, Failure> {
             }
         }
         NexusAction::Clear => nexus.downloads.clear()?,
+        NexusAction::OpenFolder { id } => open_local(&nexus.downloads.folder(id.as_deref())?)?,
         NexusAction::HandleLinks { on } => set_handles_links(on)?,
         NexusAction::Endorse {
             mod_id,
@@ -522,6 +534,13 @@ fn act(app: &AppHandle, action: NexusAction) -> Result<NexusState, Failure> {
 #[tauri::command]
 pub async fn nexus_downloads(app: AppHandle, action: NexusAction) -> Result<NexusState, Failure> {
     work("Asking Nexus Mods", move || act(&app, action)).await
+}
+
+/// How fast files arrive, for the page to ask each second. The numbers are there without it.
+#[tauri::command]
+pub async fn nexus_speed(app: AppHandle) -> Speed {
+    let nexus = app.try_state::<Nexus>();
+    nexus.map_or_else(Speed::default, |nexus| nexus.downloads.speed())
 }
 
 #[cfg(test)]
