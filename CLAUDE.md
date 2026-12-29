@@ -1,4 +1,4 @@
-Read DEVELOPMENT.md and docs/team/contract.md. Work in the assigned project copy. During implementation, use your tools to inspect the code, edit files, build, test, review your own diff and fix issues. Follow the assignment for the integration boundaries. Use only temporary fixtures for game data. Leave publication and integration to Codex. Keep private credentials, other checkouts and personal files outside your work. Report tests you actually ran and flag remaining risks.
+Read STATE.md, DEVELOPMENT.md and docs/team/contract.md. Update STATE.md before you stop. Work in the assigned project copy. During implementation, use your tools to inspect the code, edit files, build, test, review your own diff and fix issues. Follow the assignment for the integration boundaries. Use only temporary fixtures for game data. Leave publication and integration to Codex. Keep private credentials, other checkouts and personal files outside your work. Report tests you actually ran and flag remaining risks.
 
 ## Effort for both accounts
 
