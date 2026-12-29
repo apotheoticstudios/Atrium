@@ -133,7 +133,7 @@ Only disposable folders are supported. Use a local filesystem that supports excl
 
 - Changes save themselves after 250 ms, and before anything that needs the saved profile. They keep the ID of their profile, so a change that is still on its way never lands in the one that opens next.
 - `ui/features/pairs.ts` turns the files that differ into pairs of mods. A pair has a winner once a rule between the two says so. What a tool made from the other mods wins without one, and `priority.rs` puts it behind them for that. The winning file until then is still that of the lower mod.
-- `ui/features/deploy.ts` plans and applies in one press. What gets in the way becomes a notice with at most two buttons.
+- `ui/features/deploy.ts` plans and applies in one press. What gets in the way becomes a notice with at most two buttons. **Launch** checks first and deploys if the folder does not match the profile, which `before` does: what comes after the deploy waits in `next`, also while a notice asks something, and starts once a button of that notice solved it. Cancel, and anything else that the person starts, drops it. Without a folder to deploy to, as in every normal build at first, the notice also has **Launch without mods**. The backend still refuses to start Skyrim without the files of the profile.
 - `ui/kept.ts` keeps what belongs to this PC in `localStorage`: the theme, column widths, whether Purge is pinned, last runs, pictures of profiles and the rows of the last deploy, which the **Changes** column compares with.
 - A control whose command does not exist yet is disabled and says why. No page shows sample data.
 
@@ -163,11 +163,13 @@ The desktop rejects a library call while another one runs. `ui/queue.ts` sends c
 
 ### Problems
 
-`ui/features/health.ts` asks for `problems` on every page: a second after the last change of the profile, the library, the load order or the test folder, after a tool or Skyrim has ended, and each time that Problems opens. It asks while no deployment, start, import or collection is on its way, and while Skyrim runs only if the person wants it. The sidebar is red while the last answer has a problem that stops Skyrim, and a check that runs does not change that.
+`ui/features/health.ts` asks for `problems` on every page: a second after the last change of the profile, the library, the load order or the test folder, after a tool or Skyrim has ended, and each time that Problems opens. It asks while no deployment, start, import or collection is on its way, and while Skyrim runs only if the person wants it. The sidebar is red while the last answer has a problem that stops Skyrim, and a check that runs does not change that. A profile that is not deployed is no problem, because **Launch** deploys it. `Store::problems` leaves that check out, and the button **Deploy** has a number or a dot instead.
 
 `skyhud` in `health.rs` is the only check for one certain mod. The installer of SkyHUD suggests no preset, and without `interface/skyhud/skyhud.txt` it shows a warning in the game. SkyHUD is known by `SkyHUD.bsa`, `SkyHUD.esp` or, for its loose files, `compassmarkerart.swf`, a preset from any active mod counts, and Atrium never picks one, since that changes how the game looks.
 
-A check has the lock of the library, but nothing waits for it. `library::lock` tells it to end (`Spare`, `is_idle`), and so does the start of an import, which reads its archive without the lock. It then fails with `CANCELLED`, and the page asks again later. The digests that it already has are kept, so a check without changes opens each file but reads none. **Check files** reads all of them, so it only runs when somebody asks for it. `wayOf` in `Problems.tsx` turns the `fix` of a problem into its button, and `kindOf` picks its group from the key. A key that it does not know is under Mods, so a new check needs a line there if it belongs elsewhere. **Reinstall** opens the stored archive in the import dialog.
+A check has the lock of the library, but nothing waits for it. `library::lock` tells it to end (`Spare`, `is_idle`), and so does the start of an import, which reads its archive without the lock. It then fails with `CANCELLED`, and the page asks again later. The digests that it already has are kept, so a check without changes opens each file but reads none. **Check library files** reads all of them, so it only runs when somebody asks for it.
+
+`from_check` in `health.rs` gives a launch check a title in plain words, the `fix` that would help and the `page` on Nexus Mods of a mod that would. `ui/features/fixes.ts` turns that into the one button of a problem, `wayOf`, for the page and for the notice of **Launch**. **Fix all** does what needs no question: it turns on what is in the library, as one step for Undo, and installs the rest. It never disables, updates or picks one of several. SKSE and SkyHUD lead to Browse instead, because only the person knows which file is right. `kindOf` in `Problems.tsx` picks the line at the left from the key. A key that it does not know is under Mods, so a new check needs a line there if it belongs elsewhere. **Reinstall** opens the stored archive in the import dialog.
 
 The page asks Nexus Mods by itself what new and updated mods need, 15 pages at a time (`nexus_learn`). It remembers for a week which ones it asked about (`needs` in `localStorage`). Without an account it does not ask, and after an error it waits an hour and says why above the list. **Check requirements** runs `learnNeeds` for all mods of the profile.
 
@@ -480,7 +482,7 @@ The project's owner approved these on 28 December 2026.
 - Collections: INI tweaks are not applied, and an export has no patches. No real collection has been downloaded and installed yet, and no real Vortex has been tried with them. The lists and details of real ones on Nexus Mods were read.
 - `crates/online` was only tested with a server on the same computer. It only trusts public certificates, so a network that adds its own gets in the way.
 - `learnNeeds` reads the requirements on the pages of Nexus Mods. Authors also list what only some people need, and the API has no field for that. `is_optional` in `needs.rs` goes by their notes, which it was checked against 1,289 of, so it can be wrong. Those are hints. What the user sets is a warning. Neither stops Skyrim.
-- Not planned: merging mods, automatic deployment, uploading reports and running scripts of mods.
+- Not planned: merging mods, automatic deployment other than for a launch, uploading reports and running scripts of mods.
 
 ### Reference notes
 

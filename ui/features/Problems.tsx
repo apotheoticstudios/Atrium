@@ -8,51 +8,51 @@ import {
   useState,
   type KeyboardEvent,
   type MouseEvent,
+  type ReactNode,
 } from 'react'
-import { Arrow, Icon, type IconName } from '../icons'
-import { useKept } from '../kept'
-import type { Tool as Program } from '../launcher'
-import type { Level, Need, Problem, Sources } from '../problems'
+import type { IconName } from '../icons'
+import type { Level, Problem } from '../problems'
 import type { Desk } from '../requests'
-import type { Target, Variant } from '../types'
-import { turnedOn } from './changes'
+import type { Target } from '../types'
 import { CheckEvery, CheckGame } from './CheckFiles'
 import { Menu, type Item as MenuItem, type MenuAt } from './Dialog'
+import { Download } from './Downloads'
 import { Empty } from './Empty'
-import { failure } from './failure'
 import { FindMod } from './FindMod'
+import { LAST_RUN, OUTDATED, PLUGIN, type Fixes, type Way } from './fixes'
 import type { Health } from './health'
 import { useList, type Column } from './List'
 import { Sign, type Shown } from './Mods'
-import { Names, type Note } from './Notice'
+import { isOpen, type Nexus } from './nexus'
+import { Names } from './Notice'
 import { hint } from './Hint'
-import { below, More, Tool } from './Toolbar'
-import { list as listed } from './words'
+import { RailLine } from './Rail'
+import { More, Tool } from './Toolbar'
 
-const levels: Record<Level, { icon: IconName; name: string; many: string; color: string }> = {
-  blocked: {
-    icon: 'cross',
-    name: 'Stops Skyrim',
-    many: 'Problems that stop Skyrim',
-    color: 'blocked',
-  },
-  warning: { icon: 'warning', name: 'Warning', many: 'Warnings', color: 'warning' },
-  hint: { icon: 'suggested', name: 'Hint', many: 'Hints', color: 'muted' },
+const levels: Record<Level, { icon: IconName; name: string; color: string }> = {
+  blocked: { icon: 'cross', name: 'Stops Skyrim', color: 'blocked' },
+  warning: { icon: 'warning', name: 'Warning', color: 'warning' },
+  hint: { icon: 'suggested', name: 'Hint', color: 'muted' },
 }
-const order = Object.keys(levels) as Level[]
-type Filter = 'all' | 'hidden' | Level
+const order = Object.keys(levels)
 
-const kinds = ['Setup', 'Crashes', 'Requirements', 'Plugins', 'Mods', 'Tools'] as const
-type Kind = (typeof kinds)[number]
-const OUTDATED = 'OUTDATED_OUTPUT:'
-const SKYHUD = 'SKYHUD_PRESET'
-const PLUGIN = /\.es[mpl]$/i
+const about = {
+  Setup: 'Skyrim, SKSE and the folders of Atrium',
+  Crashes: 'Runs of Skyrim that ended badly',
+  Requirements: 'What mods need to work',
+  Plugins: 'Plugins that Skyrim can’t load as they are',
+  Mods: 'Mods with files that do not work',
+  Tools: 'Tools that should run',
+}
+type Kind = keyof typeof about
+const kinds = Object.keys(about) as Kind[]
+type View = 'All' | Kind | 'Hidden'
 const kindByKey: Partial<Record<string, Kind>> = {
+  'Skyrim version': 'Setup',
   'Game folder': 'Setup',
   Runtime: 'Setup',
   SKSE: 'Setup',
   Profile: 'Setup',
-  Deployment: 'Setup',
   Recovery: 'Setup',
   PROGRAM_FILES: 'Setup',
   ONEDRIVE: 'Setup',
@@ -65,12 +65,12 @@ const kindByKey: Partial<Record<string, Kind>> = {
   Plugins: 'Plugins',
   NEEDS_BEHAVIOUR: 'Tools',
 }
-/** The heading that a problem is under. Most are about the files of a mod. */
-function kindOf({ key, title, need }: Problem): Kind {
+/** What a problem is listed under. Most are about the files of a mod. */
+function kindOf({ key, need }: Problem): Kind {
   if (need) return 'Requirements'
-  if (key.startsWith('LAST_RUN:')) return 'Crashes'
+  if (key.startsWith(LAST_RUN)) return 'Crashes'
   if (key.startsWith(OUTDATED)) return 'Tools'
-  return kindByKey[key] ?? (PLUGIN.test(title) ? 'Plugins' : 'Mods')
+  return kindByKey[key] ?? (PLUGIN.test(key) ? 'Plugins' : 'Mods')
 }
 
 type Item = { id: string; problem: Problem; kind: Kind }
@@ -81,49 +81,26 @@ const columns: Column<Item>[] = [
 ]
 const text = ({ problem }: Item) => [problem.title, problem.text, ...problem.files].join('\n')
 /** What the arrow keys go through. */
-const ROW = '.at-mod, .at-kind'
-/** Tools that make the animations of mods work. */
-const BEHAVIOUR = ['pandora', 'nemesis', 'fnis']
-
-/** What the button of a problem does. */
-type Way = {
-  label: string
-  title?: string
-  /** Why it cannot be used now. */
-  off?: string
-  /** It changes the profile, so a new check follows. */
-  changes?: boolean
-  go: (button: HTMLElement) => void
-}
+const ROW = '.at-mod'
 
 export function Problems({
   health,
-  sources,
-  tools,
-  running,
-  run,
-  deploy,
-  reinstall,
+  fixes: { wayOf, together },
+  nexus,
   undo,
-  tell,
   desk,
   reaches,
   searching,
   save,
   refresh,
-  ...shown
+  profile,
+  variants,
+  go,
 }: Shown & {
   health: Health
-  sources: () => Promise<Sources>
-  tools: Program[]
-  /** The tools that are starting. */
-  running: string[]
-  run: (tool: string) => void
-  deploy: { off?: string; go: () => void; recover: () => void }
-  /** Opens the stored ZIPs of these versions. */
-  reinstall: (ids: string[]) => Promise<void>
+  fixes: Fixes
+  nexus: Nexus
   undo: (() => void) | undefined
-  tell: (note: Note) => void
   desk: Desk | undefined
   /** Whether a deploy goes to Skyrim itself. */
   reaches: boolean
@@ -133,62 +110,42 @@ export function Problems({
   refresh: () => Promise<unknown>
 }) {
   const { problems, failed, checking, learning } = health
-  const { profile, variants, plugins, go } = shown
-  const latest = useRef(shown)
-  latest.current = shown
   const table = useRef<HTMLDivElement>(null)
-  const [wanted, setFilter] = useState<Filter>('all')
-  const [menu, setMenu] = useState<{ at: MenuAt; label: string; items: MenuItem[] } | null>(null)
+  const [wanted, setView] = useState<View>('All')
+  const [menu, setMenu] = useState<{ at: MenuAt; items: MenuItem[] } | null>(null)
   const [dialog, setDialog] = useState<'find' | 'every' | 'game'>()
   const [listing, setListing] = useState<{ title: string; names: string[]; mono: boolean }>()
   /** Rows whose button was pressed, until the next check says whether that helped. */
   const [waiting, setWaiting] = useState<Set<string>>(new Set())
   useEffect(() => setWaiting(new Set()), [problems])
 
-  const all = useMemo(() => {
+  const groups = useMemo(() => {
     const seen = new Map<string, number>()
-    return (problems ?? []).map((problem): Item => {
+    const all = (problems ?? []).map((problem): Item => {
       // Several files can have the same thing wrong with them.
       const own = [problem.key, problem.title, problem.text].join('\n')
       const n = seen.get(own) ?? 0
       seen.set(own, n + 1)
       return { id: own + '\n' + n, problem, kind: kindOf(problem) }
     })
+    const place = ({ problem, kind }: Item) =>
+      order.indexOf(problem.level) * kinds.length + kinds.indexOf(kind)
+    all.sort((a, b) => place(a) - place(b))
+    const open = all.filter((item) => !item.problem.silenced)
+    const found: [View, Item[]][] = [
+      ...kinds.map((kind): [View, Item[]] => [kind, open.filter((item) => item.kind === kind)]),
+      ['Hidden', all.filter((item) => item.problem.silenced)],
+    ]
+    return new Map<View, Item[]>([['All', open], ...found.filter(([, items]) => items.length)])
   }, [problems])
-  const matches = (filter: Filter) => (item: Item) => {
-    const { silenced, level } = item.problem
-    return filter === 'hidden' ? silenced : !silenced && (filter === 'all' || filter === level)
-  }
-  const number = (filter: Filter) => all.filter(matches(filter)).length
-  // The last one of a filter can be gone.
-  const filter = number(wanted) ? wanted : 'all'
-  const items = useMemo(() => all.filter(matches(filter)), [all, filter])
+  // The last one of a group can be gone.
+  const view = groups.has(wanted) ? wanted : 'All'
+  const items = groups.get(view)!
   const list = useList('problems', columns, items, text)
-  const [closed, setClosed] = useKept<Kind[]>('problems.closed', [])
-  // The groups with the worst problems come first.
-  const groups = useMemo(() => {
-    const found = kinds.map((kind) => {
-      const items = list.shown.filter((item) => item.kind === kind)
-      const worst = order.findIndex((level) => items.some((item) => item.problem.level === level))
-      return { kind, items, worst }
-    })
-    return found.filter(({ items }) => items.length).sort((a, b) => a.worst - b.worst)
-  }, [list.shown])
-  // A search shows what it finds.
-  const isOpen = (kind: Kind) => !!list.query || !closed.includes(kind)
 
   // Only one row is in the way of Tab, and the arrow keys go to the others.
   const [here, setHere] = useState<string>()
-  function fold(kind: Kind) {
-    if (list.query) return
-    const rest = closed.filter((other) => other !== kind)
-    setClosed(rest.length < closed.length ? rest : [...closed, kind])
-  }
-  const ids = groups.flatMap(({ kind, items }) => [
-    kind,
-    ...(isOpen(kind) ? items.map((item) => item.id) : []),
-  ])
-  const start = here && ids.includes(here) ? here : ids[0]
+  const start = (list.shown.find((item) => item.id === here) ?? list.shown[0])?.id
   const place = useRef<number>(undefined)
   const rows = () => [...(table.current?.querySelectorAll<HTMLElement>(ROW) ?? [])]
   // The row that had the focus can be gone, and then the next one gets it.
@@ -206,105 +163,18 @@ export function Problems({
     every[to]?.focus()
   }
 
-  /** Turns on what a mod needs, in the version that the profile has or else in the newest. */
-  function turnOn(modId: string, own: Variant[]) {
-    const { profile, variants, change } = latest.current
-    const fits = own.filter((v) => v.modId === modId).map((v) => v.id)
-    change({ rows: turnedOn(profile.rows, fits, variants) })
-  }
-  async function enable({ modId, nexusMod }: Need, id: string, anchor: HTMLElement) {
-    try {
-      const pages = modId ? [] : ((await sources()) ?? [])
-      const ids = new Set(pages.filter((s) => s.modId === nexusMod).map((s) => s.variantId))
-      const own = latest.current.data.variants.filter((v) => v.modId === modId || ids.has(v.id))
-      const names = new Map(own.map((v) => [v.modId, v.name]))
-      const [first] = names.keys()
-      if (names.size === 1) return turnOn(first, own)
-      if (!names.size) throw { message: 'The library changed. Check again.' }
-      // One page can have several mods, and only the person knows which one is meant.
-      setMenu({
-        at: { anchor },
-        label: 'Enable',
-        items: [...names].map(([modId, label]) => ({
-          label,
-          go: () => {
-            setWaiting((all) => new Set(all).add(id))
-            turnOn(modId, own)
-          },
-        })),
-      })
-    } catch (err) {
-      tell({ kind: 'cross', title: 'Can’t enable this', text: failure(err).message })
-    }
-    setWaiting((all) => new Set([...all].filter((other) => other !== id)))
-  }
-  function wayOf({ id, problem }: Item): Way | undefined {
-    const { key, title, level, fix, mods, need } = problem
-    if (need) {
-      const { nexusMod } = need
-      if (fix === 'enable')
-        return { label: 'Enable', changes: true, go: (button) => void enable(need, id, button) }
-      if (nexusMod) return { label: 'Show in Browse', go: () => go('browse', String(nexusMod)) }
-      // It left the library, so the mod that needs it has to say something else.
-      return { label: 'Show in Mods', go: () => go('mods', variants.get(mods[0])?.modId) }
-    }
-    if (fix === 'disable') {
-      const off = new Set(mods)
-      return {
-        label: 'Disable',
-        changes: true,
-        title: 'Turns off ' + listed(names(mods), 12),
-        go: () =>
-          shown.change({
-            rows: profile.rows.map((row) =>
-              off.has(row.variantId) ? { ...row, enabled: false } : row,
-            ),
-          }),
-      }
-    }
-    // The library cannot offer the presets, so this is its page on Nexus Mods.
-    if (key === SKYHUD && !fix) return { label: 'Show in Browse', go: () => go('browse', '463') }
-    if (fix === 'reinstall')
-      return {
-        label: key === SKYHUD ? 'Choose a preset' : 'Reinstall',
-        title: 'Install the stored file again with other choices',
-        go: () => void reinstall(mods),
-      }
-    if (fix === 'deploy') return { label: 'Deploy', off: deploy.off, go: deploy.go }
-    if (fix === 'run') {
-      const kinds = key.startsWith(OUTDATED) ? [key.slice(OUTDATED.length)] : BEHAVIOUR
-      const own = tools.filter((tool) => kinds.includes(tool.kind ?? ''))
-      const tool = own.find((tool) => tool.status === 'ready') ?? own[0]
-      if (tool?.status === 'ready' || tool?.status === 'unsupported')
-        return {
-          label: 'Run',
-          title: 'Run ' + tool.name,
-          off:
-            tool.status === 'unsupported'
-              ? tool.name + ' does not run on this PC'
-              : running.includes(tool.id)
-                ? tool.name + ' is starting'
-                : undefined,
-          go: () => run(tool.id),
-        }
-      return {
-        label: 'Open Tools',
-        title: tool ? `Atrium can’t find ${tool.name}` : 'Add the tool there first',
-        go: () => go('tools', tool?.id),
-      }
-    }
-    if (key === 'Recovery') return { label: 'Recover', go: deploy.recover }
-    if (key === 'Game folder') return { label: 'Open Settings', go: () => go('settings') }
-    if (level === 'blocked' && PLUGIN.test(title)) {
-      const own = plugins?.find((plugin) => plugin.name === title)?.variantId
-      return { label: 'Show in Plugins', go: () => go('plugins', own ?? undefined) }
-    }
-  }
+  const ways = new Map(list.shown.map((item) => [item.id, wayOf(item.problem)]))
   const names = (ids: string[]) => ids.map((id) => variants.get(id)?.name ?? id)
-
+  /** Their buttons are off until it is done, or until a new check if it changes the profile. */
+  async function solve(ids: string[], go: () => unknown) {
+    setWaiting((all) => new Set([...all, ...ids]))
+    await go()
+    const done = new Set(ids.filter((id) => !ways.get(id)!.changes))
+    setWaiting((all) => new Set([...all].filter((id) => !done.has(id))))
+  }
   function press(e: MouseEvent<HTMLElement>) {
     const button = (e.target as Element).closest<HTMLElement>('button[data-do]')
-    const id = button?.closest<HTMLElement>('.at-mod')?.dataset.id
+    const id = button?.closest<HTMLElement>(ROW)?.dataset.id
     const item = list.shown.find((item) => item.id === id)
     if (!button || !item) return
     const { problem } = item
@@ -313,9 +183,14 @@ export function Problems({
       const mono = problem.files.length > 0
       setListing({ title: problem.title, names: mono ? problem.files : names(problem.mods), mono })
     } else {
-      const way = wayOf(item)!
-      if (way.changes) setWaiting((all) => new Set(all).add(item.id))
-      way.go(button)
+      const { choices, go } = ways.get(item.id)!
+      if (!choices) return void solve([item.id], go)
+      // One page can have several mods, and only the person knows which one is meant.
+      const items = choices.map(({ label, go }) => ({
+        label,
+        go: () => void solve([item.id], go),
+      }))
+      setMenu({ at: { anchor: button }, items })
     }
   }
   const closeMenu = useCallback(() => setMenu(null), [])
@@ -345,8 +220,14 @@ export function Problems({
       />
     )
 
+  /** The mods that belong to a problem and are on their way. */
+  const loadsOf = (way: Way | undefined) =>
+    way?.pages?.filter((page) =>
+      nexus.loads?.some((load) => load.modId === page && isOpen(load)),
+    ) ?? []
   const line = (item: Item) => {
-    const way = wayOf(item)
+    const way = ways.get(item.id)
+    const loads = loadsOf(way)
     const { files, mods } = item.problem
     return (
       <Line
@@ -358,157 +239,151 @@ export function Problems({
         // The text names the first ones.
         more={files.length > 3 || (!files.length && mods.length > 5)}
         start={item.id === start}
+        loads={
+          loads.length
+            ? loads.map((page) => <Download key={page} nexus={nexus} id={page} />)
+            : undefined
+        }
       />
     )
   }
+  const easy =
+    view === 'Hidden'
+      ? []
+      : [...ways].filter(
+          ([id, way]) => way && (way.enable || way.install) && !way.off && !waiting.has(id),
+        )
+  const every = together(easy.map(([, way]) => way!))
   const percent = learning?.total ? Math.floor((learning.done / learning.total) * 100) : 0
   return (
-    <>
-      <div className="at-tools at-logbar" role="toolbar" aria-label="Problems">
-        <div>
-          <Tool pressed={filter === 'all'} onClick={() => setFilter('all')}>
-            All<b>{number('all').toLocaleString('en-US')}</b>
-          </Tool>
-          {order
-            .filter((level) => number(level) > 0)
-            .map((level) => (
-              <Tool
-                key={level}
-                title={levels[level].many}
-                label={`${levels[level].many}, ${number(level)}`}
-                pressed={filter === level}
-                onClick={() => setFilter(filter === level ? 'all' : level)}
-              >
-                <span className={levels[level].color}>
-                  <Icon name={levels[level].icon} />
-                </span>
-                <b>{number(level).toLocaleString('en-US')}</b>
-              </Tool>
-            ))}
-          {number('hidden') > 0 && (
-            <Tool
-              pressed={filter === 'hidden'}
-              onClick={() => setFilter(filter === 'hidden' ? 'all' : 'hidden')}
-            >
-              Hidden<b>{number('hidden').toLocaleString('en-US')}</b>
-            </Tool>
-          )}
+    <div className="at-logs">
+      <nav className="at-librail at-lograil" aria-label="Kinds of problems">
+        <div className="scroll">
+          {[...groups].map(([name, items]) => (
+            <RailLine
+              key={name}
+              name={name}
+              about={name === 'All' || name === 'Hidden' ? undefined : about[name]}
+              here={view === name}
+              quiet={name === 'Hidden'}
+              // The worst one is the first one.
+              worst={
+                name === 'All' || name === 'Hidden' ? undefined : levels[items[0].problem.level]
+              }
+              end={items.length ? items.length.toLocaleString('en-US') : undefined}
+              go={() => setView(name)}
+            />
+          ))}
         </div>
-        <div>
-          <Tool
-            className="late"
-            title="Turns off half of the mods until one is left"
-            off={
-              searching
-                ? 'End the other search first'
-                : profile.rows.filter((row) => row.enabled).length < 2
-                  ? 'This needs two mods that are on'
-                  : undefined
-            }
-            disabled={!desk}
-            onClick={() => setDialog('find')}
-          >
-            Find a broken mod
-          </Tool>
-          <Tool
-            className="late"
-            title="Reads every file, so Atrium only does it when you ask"
-            disabled={!desk}
-            onClick={(e) =>
-              setMenu({
-                at: below(e),
-                label: 'Check files',
-                items: [
-                  { label: 'Library and last deploy', go: () => setDialog('every') },
-                  { label: 'Folder of Skyrim', go: () => setDialog('game') },
-                ],
-              })
-            }
-          >
-            Check files
-          </Tool>
-          <More />
-          {learning ? (
-            <Tool
-              title={learning.stopping ? 'Atrium waits for the last answer' : 'Press to stop'}
-              disabled={learning.stopping}
-              onClick={health.stop}
-            >
-              Asking Nexus Mods {percent}%
+      </nav>
+      <div>
+        <div className="at-tools at-logbar" role="toolbar" aria-label="Problems">
+          <div>
+            {every.count > 1 && (
+              <button
+                className="at-use t-small"
+                {...hint(every.title)}
+                onClick={() =>
+                  void solve(
+                    easy.map(([id]) => id),
+                    every.go,
+                  )
+                }
+              >
+                Fix all {every.count.toLocaleString('en-US')}
+              </button>
+            )}
+          </div>
+          <div>
+            {learning && (
+              <Tool
+                title={learning.stopping ? 'Atrium waits for the last answer' : 'Press to stop'}
+                disabled={learning.stopping}
+                onClick={health.stop}
+              >
+                Asking Nexus Mods {percent}%
+              </Tool>
+            )}
+            <Tool disabled={checking} onClick={health.again}>
+              {checking ? 'Checking' : 'Check again'}
             </Tool>
-          ) : (
+            <Tool title="Undo the last change (Ctrl+Z)" disabled={!undo} onClick={undo}>
+              Undo
+            </Tool>
             <Tool
+              className="rare"
               title="Ask Nexus Mods what the mods of this profile need"
+              disabled={!!learning}
               onClick={() => void health.learn()}
             >
               Check requirements
             </Tool>
+            <Tool
+              className="rare"
+              title="Turns off half of the mods until one is left"
+              off={
+                searching
+                  ? 'End the other search first'
+                  : profile.rows.filter((row) => row.enabled).length < 2
+                    ? 'This needs two mods that are on'
+                    : undefined
+              }
+              disabled={!desk}
+              onClick={() => setDialog('find')}
+            >
+              Find a broken mod
+            </Tool>
+            <Tool
+              className="rare"
+              title="Reads every file of the library and of the last deploy"
+              disabled={!desk}
+              onClick={() => setDialog('every')}
+            >
+              Check library files
+            </Tool>
+            <Tool
+              className="rare"
+              title="Reads every file of the game"
+              disabled={!desk}
+              onClick={() => setDialog('game')}
+            >
+              Check Skyrim’s folder
+            </Tool>
+            <More />
+          </div>
+          {health.unlearned && (
+            <p className="t-small muted">
+              Atrium could not check what some mods need. {health.unlearned}
+            </p>
           )}
-          <Tool disabled={checking} onClick={health.again}>
-            {checking ? 'Checking' : 'Check again'}
-          </Tool>
-          <Tool title="Undo the last change (Ctrl+Z)" disabled={!undo} onClick={undo}>
-            Undo
-          </Tool>
         </div>
-        {health.unlearned && (
-          <p className="t-small muted">
-            Atrium could not check what some mods need. {health.unlearned}
-          </p>
+        {!items.length ? (
+          <Empty text="No problems" />
+        ) : (
+          <div
+            ref={table}
+            role="grid"
+            aria-label="Problems"
+            aria-busy={checking}
+            className="at-sheet table at-mods at-problems"
+            onClick={press}
+            onKeyDown={keys}
+            onFocus={(e) => {
+              const row = e.target.closest<HTMLElement>(ROW)
+              place.current = row ? rows().indexOf(row) : undefined
+              if (row) setHere(row.dataset.id)
+            }}
+            onBlur={(e) => {
+              if (e.relatedTarget) place.current = undefined
+            }}
+          >
+            {list.head}
+            {list.shown.map(line)}
+            {!list.shown.length && <p className="at-none t-small">No problems match.</p>}
+          </div>
         )}
       </div>
-      {!items.length ? (
-        <Empty text="No problems" />
-      ) : (
-        <div
-          ref={table}
-          role="grid"
-          aria-label="Problems"
-          aria-busy={checking}
-          className="at-sheet table at-mods at-problems"
-          onClick={press}
-          onKeyDown={keys}
-          onFocus={(e) => {
-            const row = e.target.closest<HTMLElement>(ROW)
-            place.current = row ? rows().indexOf(row) : undefined
-            if (row) setHere(row.dataset.id)
-          }}
-          onBlur={(e) => {
-            if (e.relatedTarget) place.current = undefined
-          }}
-        >
-          {list.head}
-          {groups.map(({ kind, items, worst }) => (
-            <div key={kind} role="rowgroup" aria-label={kind}>
-              <div role="row" className="kind">
-                <span role="gridcell">
-                  <button
-                    className="at-kind t-small"
-                    data-id={kind}
-                    tabIndex={kind === start ? 0 : -1}
-                    aria-expanded={isOpen(kind)}
-                    onClick={() => fold(kind)}
-                  >
-                    <Arrow />
-                    <b>{kind}</b>
-                    <span className="muted">{items.length.toLocaleString('en-US')}</span>
-                    {!isOpen(kind) && (
-                      <Sign
-                        name={levels[order[worst]].icon}
-                        text={levels[order[worst]].name}
-                        className={levels[order[worst]].color}
-                      />
-                    )}
-                  </button>
-                </span>
-              </div>
-              {isOpen(kind) && items.map(line)}
-            </div>
-          ))}
-          {!list.shown.length && <p className="at-none t-small">No problems match.</p>}
-        </div>
-      )}
-      {menu && <Menu at={menu.at} label={menu.label} items={menu.items} close={closeMenu} />}
+      {menu && <Menu at={menu.at} label="Enable" items={menu.items} close={closeMenu} />}
       {listing && <Names {...listing} close={() => setListing(undefined)} />}
       {dialog === 'find' && (
         <FindMod
@@ -519,7 +394,7 @@ export function Problems({
       )}
       {dialog === 'every' && <CheckEvery desk={desk!} close={() => setDialog(undefined)} />}
       {dialog === 'game' && <CheckGame desk={desk!} close={() => setDialog(undefined)} />}
-    </>
+    </div>
   )
 }
 
@@ -530,6 +405,7 @@ const Line = memo(function Line({
   off,
   more,
   start,
+  loads,
 }: {
   item: Item
   /** The button that helps, if there is one. */
@@ -540,6 +416,8 @@ const Line = memo(function Line({
   more: boolean
   /** Tab goes to this one. */
   start: boolean
+  /** How far the downloads are that would help. */
+  loads: ReactNode
 }) {
   const { level, need, silenced } = problem
   const { icon, name, color } = levels[level]
@@ -556,6 +434,7 @@ const Line = memo(function Line({
           {problem.text}
           {need?.note && ` “${need.note}”`}
         </span>
+        {loads}
       </span>
       <span role="gridcell" className="acts">
         {more && (
@@ -563,6 +442,15 @@ const Line = memo(function Line({
             Show all
           </button>
         )}
+        <button
+          className="at-tool t-small hide"
+          data-do="hide"
+          tabIndex={tab}
+          disabled={blocked}
+          {...hint(blocked ? 'It stops Skyrim, so it always shows' : undefined)}
+        >
+          {silenced ? 'Show' : 'Hide'}
+        </button>
         {label && (
           <button
             className="at-use t-small"
@@ -574,15 +462,6 @@ const Line = memo(function Line({
             {label}
           </button>
         )}
-        <button
-          className="at-tool t-small"
-          data-do="hide"
-          tabIndex={tab}
-          disabled={blocked}
-          {...hint(blocked ? 'It stops Skyrim, so it always shows' : undefined)}
-        >
-          {silenced ? 'Show' : 'Hide'}
-        </button>
       </span>
     </div>
   )

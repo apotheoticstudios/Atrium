@@ -50,6 +50,13 @@ export function Get({
   )
 }
 
+/** How far Atrium is with a mod that it installs, if it does. */
+export function stageOf(nexus: Nexus, id: number) {
+  const loads = nexus.loads?.filter((load) => load.modId === id && !load.collection) ?? []
+  if (loads.some((load) => nexus.installing.has(load.id))) return 'Installing'
+  if (loads.some(going)) return 'Downloading'
+  return nexus.starting.has(id) ? 'Starting' : undefined
+}
 /** Installs a mod with everything that it requires. Says how far that is, and nothing once the
  * newest version is in the library. */
 export function Quick({
@@ -71,14 +78,7 @@ export function Quick({
   /** Called with the press. */
   before?: () => void
 }) {
-  const loads = nexus.loads?.filter((load) => load.modId === id && !load.collection) ?? []
-  const word = loads.some((load) => nexus.installing.has(load.id))
-    ? 'Installing'
-    : loads.some(going)
-      ? 'Downloading'
-      : nexus.starting.has(id)
-        ? 'Starting'
-        : undefined
+  const word = stageOf(nexus, id)
   if (!word && mark === 'In library') return null
   const label = mark === 'Update' ? 'Update' : 'Install'
   return (

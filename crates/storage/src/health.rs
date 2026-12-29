@@ -7,7 +7,7 @@ use crate::{
     check,
     events::EventQuery,
     installer::is_known,
-    launcher::{kind_of, small_text, steam_roots},
+    launcher::{distinct, kind_of, small_text, steam_roots, Check},
     library::{self, object, stored, Progress},
     needs::Need,
     path_key::fold,
@@ -31,6 +31,14 @@ use std::{
 /// Names in one problem.
 const MOST: usize = 100;
 
+// Pages on Nexus Mods.
+const SKSE: u32 = 30379;
+const ADDRESS_LIBRARY: u32 = 32444;
+const CRASH_LOGGER: u32 = 59818;
+/// Backported Extended ESL Support.
+const NEWER_PLUGINS: u32 = 106_441;
+const SKYHUD: u32 = 463;
+
 #[derive(Clone, Debug, Default, Serialize)]
 pub struct Problem {
     /// The same problem has the same key every time.
@@ -42,8 +50,11 @@ pub struct Problem {
     pub files: Vec<String>,
     /// The versions of mods that it is about.
     pub mods: Vec<String>,
-    /// What would help: enable, disable, reinstall, deploy, run, or nothing that Atrium can do.
+    /// What would help: enable, disable, reinstall, run, or nothing that Atrium can do.
     pub fix: Option<&'static str>,
+    /// The page on Nexus Mods of a mod that would help.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<u32>,
     /// What is missing, if it is about something that mods need.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub need: Option<Need>,
@@ -112,27 +123,17 @@ impl Store {
         progress: &mut unpack::Report<'_>,
     ) -> Result<Vec<Problem>> {
         let state = self.launch_state(Some(target.clone()), true, true, Some(progress))?;
-        let mut all: Vec<Problem> = Vec::new();
-        for check in state.checks.into_iter().filter(|check| check.level != "ok") {
-            let found = check.found;
-            let code = found
-                .as_ref()
-                .map_or(check.label.as_str(), |found| found.code);
-            all.push(Problem {
-                key: code.to_owned(),
-                level: check.level,
-                fix: (check.label == "Deployment").then_some("deploy"),
-                title: check.label.clone(),
-                text: check.detail,
-                files: found.map(|found| found.files).unwrap_or_default(),
-                ..Problem::default()
-            });
-        }
+        let skse = state.game.is_some_and(|game| game.skse);
+        // Launch deploys by itself, so it is no problem if a profile is not deployed.
+        let checks = state.checks.into_iter();
+        let checks = checks.filter(|check| check.level != "ok" && check.label != "Deployment");
+        let mut all: Vec<_> = checks.map(|check| from_check(check, skse)).collect();
         let request = Inspect {
             target: target.clone(),
             draft: None,
         };
         if let Some(analysis) = self.inspect(request, None)?.analysis {
+            self.solve_plugins(&target.id, &analysis, &mut all)?;
             all.extend(idle_mods(&analysis));
             all.extend(self.odd_mods(&analysis)?);
             all.extend(self.outdated(&target.id, &analysis)?);
@@ -152,6 +153,7 @@ impl Store {
                     level: "hint",
                     title: "No crash logger".into(),
                     text: "Without Crash Logger SSE or Trainwreck, nothing says where Skyrim crashed, and Atrium can only guess the cause.".into(),
+                    page: Some(CRASH_LOGGER),
                     ..Problem::default()
                 });
             }
@@ -160,6 +162,17 @@ impl Store {
         all.extend(self.last_run(&target.id)?);
         if let Some(game) = self.selected_game()? {
             all.extend(folder_problems(&game.folder, places));
+        }
+
+        // It can be here already.
+        let sql = "SELECT 1 FROM nexus_files WHERE mod_id=?1 AND NOT EXISTS(
+            SELECT 1 FROM profile_mods p JOIN nexus_files n ON n.variant_id=p.variant_id
+            WHERE p.profile_id=?2 AND p.enabled AND n.mod_id=?1)";
+        let mut is_off = self.0.prepare(sql)?;
+        for problem in all.iter_mut().filter(|problem| problem.fix.is_none()) {
+            if problem.page.is_some() && is_off.exists(params![problem.page, target.id])? {
+                problem.fix = Some("enable");
+            }
         }
 
         let sql = "SELECT key FROM silenced WHERE profile_id=?1";
@@ -176,6 +189,47 @@ impl Store {
         };
         all.sort_by_key(|problem| (problem.silenced, place(problem.level)));
         Ok(all)
+    }
+
+    /// What helps with plugins that keep Skyrim from starting.
+    fn solve_plugins(&self, profile: &str, analysis: &Analysis, all: &mut [Problem]) -> Result<()> {
+        let is_plugin = |p: &&mut Problem| p.level == "blocked" && at_top(&fold(&p.key), &PLUGINS);
+        let mut stuck = all.iter_mut().filter(is_plugin).peekable();
+        if stuck.peek().is_none() {
+            return Ok(());
+        }
+        let plugins = {
+            let _guard = library::lock(&self.1)?;
+            self.load_order(profile, analysis)?
+        };
+        for problem in stuck {
+            let key = fold(&problem.key);
+            let lacks = |p: &&plugins::Plugin| p.missing.iter().any(|name| fold(name) == key);
+            let mut needed_by = plugins
+                .iter()
+                .filter(|p| p.enabled)
+                .filter(lacks)
+                .peekable();
+            if needed_by.peek().is_some() {
+                problem.title = format!("{} is missing", problem.key);
+                let mods = self.mods_with(profile, &problem.key)?;
+                (problem.fix, problem.mods) = if mods.is_empty() {
+                    let by = needed_by.filter_map(|plugin| plugin.variant_id.clone());
+                    (Some("disable"), distinct(by))
+                } else {
+                    // With one of them on, the profile only leaves out this file.
+                    let is_on = mods.iter().any(|id| analysis.order.contains(id));
+                    ((!is_on).then_some("enable"), mods)
+                };
+            } else if let Some(plugin) = plugins.iter().find(|p| fold(&p.name) == key) {
+                problem.title = format!("{} can’t be loaded", problem.key);
+                problem.mods.extend(plugin.variant_id.clone());
+                // Without a number it is over the limit, and any other one could go as well.
+                problem.fix = plugin.index.as_ref().map(|_| "disable");
+            }
+            problem.fix = problem.fix.filter(|_| !problem.mods.is_empty());
+        }
+        Ok(())
     }
 
     /// Hides a problem of a profile, or shows it again. One that stops Skyrim always shows.
@@ -252,6 +306,7 @@ impl Store {
             title: "SkyHUD has no settings file".into(),
             text: text.into(),
             fix: (!mods.is_empty()).then_some("reinstall"),
+            page: Some(SKYHUD),
             mods,
             ..Problem::default()
         }))
@@ -635,6 +690,51 @@ impl Store {
         }
         forget(&self.2, bad.into_iter());
         Ok(found)
+    }
+}
+
+/// Says what a launch check found in plain words, and what solves it.
+fn from_check(check: Check, skse: bool) -> Problem {
+    let title = match check.label.as_str() {
+        "Skyrim version" => "Skyrim is between two versions",
+        "Game folder" => "Atrium can’t find Skyrim",
+        "Runtime" => "The version of Skyrim is unknown",
+        "SKSE" if skse => "SKSE is for another Skyrim",
+        "SKSE" => "SKSE is not installed",
+        "Recovery" => "The last deploy was interrupted",
+        "Plugins" => "The load order can’t be read",
+        "Files" => "The library lost files of a mod",
+        "More issues" => "Skyrim has more problems",
+        other => other,
+    };
+    let title = title.to_owned();
+    let (key, files, mods) = match check.found {
+        Some(found) => (found.code.to_owned(), found.files, found.mods),
+        None => (check.label, Vec::new(), Vec::new()),
+    };
+    let fix = match key.as_str() {
+        "path_too_long" | "skse_version" | "skse_32_bit" | "skse_damaged" | "archive_format" => {
+            Some("disable")
+        }
+        _ => None,
+    };
+    let page = match key.as_str() {
+        "SKSE" | "skse_missing" | "skse_scripts" => Some(SKSE),
+        "address_library" => Some(ADDRESS_LIBRARY),
+        "plugin_newer" => Some(NEWER_PLUGINS),
+        _ => None,
+    };
+    Problem {
+        key,
+        level: check.level,
+        title,
+        text: check.detail,
+        files,
+        // Without a mod, the file is in the game folder.
+        fix: fix.filter(|_| !mods.is_empty()),
+        page,
+        mods,
+        ..Problem::default()
     }
 }
 

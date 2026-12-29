@@ -11,6 +11,7 @@ import { act } from 'react'
 import { beforeEach, expect, test } from 'vitest'
 import type { DeploymentApi, DeploymentState } from '../deployment'
 import type { LaunchAction, LauncherApi, LaunchState } from '../launcher'
+import type { Problem } from '../problems'
 import { queued } from '../queue'
 import type { Progress } from '../types'
 import {
@@ -352,40 +353,221 @@ test('Launch checks first, and starts Skyrim only when nothing is in the way', a
   expect(document.querySelector('.at-note')).toBeNull()
 })
 
-test('Launch says when Skyrim does not have the files of the profile, and deploys them', async () => {
-  await api.choose()
-  // Only a deployment into Skyrim blocks, so this does as if the folder was that.
+/** Only a deploy into Skyrim blocks a launch, so this does as if the folder was that. */
+function intoSkyrim(more: LaunchState['checks'] = []) {
   const sent: string[] = []
   const real: LauncherApi = async (target, action) => {
-    if (action.type === 'runGame') sent.push(action.type)
+    if (action.type !== 'status') sent.push(action.type)
     const now = await launcher(target, action.type === 'runGame' ? { type: 'status' } : action)
-    const checks = now!.checks.filter((c) => c.label === 'Deployment')
-    const blocked = checks.filter((c) => c.level !== 'ok').map((c) => ({ ...c, level: 'blocked' }))
-    const { game } = ready
-    return { ...now!, game, checks: blocked, blockers: blocked.length } as LaunchState
+    const own = now!.checks.filter((c) => c.label === 'Deployment' && c.level !== 'ok')
+    const checks = [...own, ...more].map((c) => ({ ...c, level: 'blocked' as const }))
+    if (action.type === 'runGame' && checks.length)
+      throw { code: 'LAUNCH_BLOCKED', message: 'Skyrim was not started.' }
+    return { ...now!, game: ready.game, checks, blockers: checks.length }
   }
+  return { sent, real }
+}
+const launch = () => query<HTMLButtonElement>('.at-launch')
+
+test('Launch deploys first if the folder does not match the profile', async () => {
+  await api.choose()
+  const { sent, real } = intoSkyrim()
   await mount({ launcher: real })
-  const blocks = async () => {
+  expect(launch().dataset.hint).toContain('Deploy and start Skyrim')
+  const starts = async () => {
     await press('Launch')
-    expect(text('.at-note')).toContain('Can’t launch')
-    expect(sent).toEqual([])
-    // The note offers it, not the button beside Launch.
-    await act(async () => query<HTMLButtonElement>('.at-note .primary').click())
     await wait(200)
     expect(document.querySelector('.at-note')).toBeNull()
-    await press('Launch')
-    expect(sent.splice(0)).toEqual(['runGame'])
+    expect(sent.splice(0)).toEqual(['check', 'runGame'])
+    expect(deploy()).toBe('Deployed')
   }
-  expect(read()).toBe('BASE')
-  await blocks()
+  await starts()
   expect(read()).toBe('2')
+  // Nothing is left to deploy.
+  expect(launch().dataset.hint).toBe('Start Skyrim with SKSE')
+  await starts()
   await press('Purge mods')
-  await blocks()
+  await starts()
   // Another revision of the profile is deployed.
   await visit('conflicts')
   await press('Oak')
-  await blocks()
+  await starts()
   expect(read()).toBe('1')
+})
+
+test('Launch shows how far the deploy is, and ends with it when that is cancelled', async () => {
+  let notify!: (progress: Progress) => void
+  let go!: () => void
+  let fail!: (err: unknown) => void
+  let deploys = 0
+  await api.choose()
+  const { sent, real } = intoSkyrim()
+  await mount({
+    launcher: real,
+    deployment: {
+      ...api,
+      apply: async (id) => {
+        deploys++
+        await new Promise<void>((resolve, reject) => ([go, fail] = [resolve, reject]))
+        return api.apply(id)
+      },
+      progress: async (listener) => {
+        notify = listener
+        return () => {}
+      },
+    },
+  })
+  const report = (cancellable: boolean) =>
+    act(async () => notify({ stage: 'Copying files', done: 1, total: 8, cancellable }))
+  // A second press before anything shows is the same one.
+  await act(async () => {
+    launch().click()
+    launch().click()
+  })
+  await wait()
+  expect(launch().textContent).toBe('Checking files')
+  await report(true)
+  expect(launch().textContent).toBe('Deploying 40%')
+  expect(launch().disabled).toBe(true)
+  await press('Cancel')
+  expect(deploy()).toBe('Cancelling')
+  await act(async () => fail({ code: 'CANCELLED', message: 'Cancelled.' }))
+  await wait()
+  expect(launch().textContent).toBe('Launch')
+  expect(deploy()).toBe('Deploy')
+  expect(sent.splice(0)).toEqual(['check'])
+  expect(deploys).toBe(1)
+  // Nothing waits for the next deploy any more.
+  await press('Deploy')
+  await act(async () => go())
+  await wait()
+  expect(deploy()).toBe('Deployed')
+  expect(sent).toEqual([])
+
+  // While a deploy runs, Launch waits for that one.
+  await press('Oak')
+  await press('Deploy')
+  await report(false)
+  await press('Launch')
+  expect(launch().textContent).toBe('Deploying 40%')
+  expect(deploy()).toBe('Deploying')
+  await act(async () => go())
+  await wait(100)
+  expect(sent).toEqual(['check', 'runGame'])
+  expect(deploys).toBe(3)
+})
+
+test('a decision holds up the launch, and Skyrim starts after it', async () => {
+  const { sent, real } = intoSkyrim()
+  await mount({ launcher: real })
+  // Without a folder, there is nothing to start from.
+  await press('Launch')
+  expect(text('.at-note')).toContain('Can’t deploy')
+  expect(launch().textContent).toBe('Launch')
+  expect(sent.splice(0)).toEqual(['check'])
+  await press('Choose folder')
+  await wait(100)
+  expect(read()).toBe('2')
+  expect(sent.splice(0)).toEqual(['runGame'])
+
+  write('pine.txt', 'MINE')
+  await press('Oak')
+  await press('Launch')
+  expect(text('.at-note')).toContain('1 file changed outside Atrium')
+  expect(sent.splice(0)).toEqual(['check'])
+  await press('Replace them')
+  await wait(100)
+  expect(sent.splice(0)).toEqual(['runGame'])
+
+  // Whoever closes the notice does not want Skyrim any more.
+  write('pine.txt', 'MINE')
+  await press('Oak')
+  await press('Launch')
+  await press('Close')
+  expect(deploy()).toBe('Can’t deploy')
+  await press('Can’t deploy')
+  await press('Replace them')
+  await wait(100)
+  expect(deploy()).toBe('Deployed')
+  expect(sent).toEqual(['check'])
+})
+
+test('without a folder to deploy to, Skyrim starts without mods if the person wants that', async () => {
+  const sent: string[] = []
+  await mount({
+    launcher: async (target, action) => {
+      if (action.type === 'runGame') sent.push(action.type)
+      const now = await launcher(target, action.type === 'runGame' ? { type: 'status' } : action)
+      // The real answer is only a warning here.
+      const checks = now!.checks.filter((c) => c.label === 'Deployment')
+      return { ...now!, game: ready.game, checks, blockers: 0 }
+    },
+  })
+  await press('Launch')
+  expect(sent).toEqual([])
+  await press('Launch without mods')
+  await wait(100)
+  expect(sent).toEqual(['runGame'])
+  expect(document.querySelector('.at-note')).toBeNull()
+  expect(read()).toBe('BASE')
+
+  // Deploy only offers what it needs itself, and nothing starts after it.
+  await press('Can’t deploy')
+  expect(button('Launch without mods')).toBeUndefined()
+  await press('Choose folder')
+  await wait(100)
+  expect(read()).toBe('2')
+  expect(sent).toEqual(['runGame'])
+})
+
+test('Launch does not deploy if something else keeps Skyrim from starting', async () => {
+  await api.choose()
+  const [oak] = (await profile()).rows
+  const detail = 'Oak.esp needs it.'
+  const { sent, real } = intoSkyrim([{ label: 'Gone.esm', detail, level: 'blocked' }])
+  const lost: Problem = {
+    ...{ key: 'Gone.esm', level: 'blocked', title: 'Gone.esm is missing', text: detail },
+    ...{ files: [], mods: [oak.variantId], fix: 'disable', silenced: false },
+  }
+  await mount({ launcher: real, problems: { ...problems, list: async () => [lost] } })
+  await visit('problems')
+  await press('Launch')
+  // What a deploy solves does not count.
+  expect(text('.at-note b')).toBe('Can’t launch')
+  expect(text('.at-note')).toContain('Gone.esm is missing. Oak.esp needs it.')
+  expect(sent).toEqual(['check'])
+  expect(read()).toBe('BASE')
+  // The notice has the same fix as Problems.
+  await act(async () => query('.at-note .primary').click())
+  await saved()
+  expect((await profile()).rows.map((row) => row.enabled)).toEqual([false, true])
+  expect(document.querySelector('.at-note')).toBeNull()
+})
+
+test('Deploy has a sign as long as the folder does not match the profile', async () => {
+  const sign = () => document.querySelector<HTMLElement>('.at-deploy > i')?.dataset.news
+  await api.choose()
+  await mount()
+  // Nothing was deployed yet, so there is no number.
+  expect(sign()).toBe('')
+  expect(button('Deploy')!.getAttribute('aria-description')).toBe(
+    'The folder does not match this profile yet',
+  )
+  await press('Deploy')
+  expect(sign()).toBeUndefined()
+  await press('Oak')
+  expect(sign()).toBe('1')
+  expect(button('Deploy')!.getAttribute('aria-description')).toBe('Deploy 1 change')
+  await press('Oak')
+  await press('Deploy')
+  expect(sign()).toBeUndefined()
+
+  // An empty profile has nothing to deploy.
+  await press('Purge mods')
+  await dispatch({ type: 'create', name: 'Empty' })
+  await mount()
+  expect(button('Deploy')!.disabled).toBe(true)
+  expect(sign()).toBeUndefined()
 })
 
 test('Launch does not wait for the check of Problems, which follows later', async () => {

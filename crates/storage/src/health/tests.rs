@@ -47,6 +47,9 @@ fn problems_name_the_mods_and_can_be_silenced() {
         find(&problems, key);
     }
     assert!(!keys(&problems).contains(&"PROGRAM_FILES"));
+    // Launch deploys by itself.
+    assert!(!keys(&problems).contains(&"Deployment"));
+    assert_eq!(find(&problems, "SKSE").title, "SKSE is not installed");
 
     world.store.silence(&target, "IDLE_MODS", true).unwrap();
     let problems = world
@@ -63,6 +66,63 @@ fn problems_name_the_mods_and_can_be_silenced() {
         .problems(&target, &places, &mut |_| true)
         .unwrap();
     assert!(problems.iter().all(|problem| !problem.silenced));
+}
+
+#[test]
+fn a_missing_master_is_turned_on_or_what_needs_it_is_turned_off() {
+    let mut world = World::new();
+    world.choose_game(&[("Data/Skyrim.esm", &plugin(1, &[]))]);
+    let oak = world.add("Oak", &[("Oak.esp", &plugin(0, &["Gone.esm"]))]);
+    let ash = world.add("Ash", &[("Ash.esp", b"no plugin")]);
+    let found = |world: &mut World, key: &str| {
+        let target = world.target();
+        let all = world
+            .store
+            .problems(&target, &Places::default(), &mut |_| true);
+        let problem = find(&all.unwrap(), key).clone();
+        (problem.level, problem.title, problem.fix, problem.mods)
+    };
+    let missing = "Gone.esm is missing".to_owned();
+    assert_eq!(
+        found(&mut world, "Gone.esm"),
+        ("blocked", missing.clone(), Some("disable"), vec![oak])
+    );
+    let damaged = "Ash.esp can’t be loaded".to_owned();
+    assert_eq!(
+        found(&mut world, "Ash.esp"),
+        ("blocked", damaged, Some("disable"), vec![ash])
+    );
+    let gone = world.add("Gone", &[("Gone.esm", &plugin(1, &[]))]);
+    world.rows.pop();
+    world.save();
+    assert_eq!(
+        found(&mut world, "Gone.esm"),
+        ("blocked", missing, Some("enable"), vec![gone])
+    );
+}
+
+#[test]
+fn a_page_that_helps_is_turned_on_if_the_library_has_it() {
+    let mut world = World::new();
+    world.choose_game(&[("Data/Skyrim.esm", &plugin(1, &[]))]);
+    world.add("New", &[("SKSE/Plugins/new.dll", b"2")]);
+    let found = |world: &mut World| {
+        let target = world.target();
+        let all = world
+            .store
+            .problems(&target, &Places::default(), &mut |_| true);
+        let problem = find(&all.unwrap(), "NO_CRASH_LOGGER").clone();
+        (problem.page, problem.fix)
+    };
+    assert_eq!(found(&mut world), (Some(CRASH_LOGGER), None));
+    let logger = world.add("Logger", &[("readme.txt", b"no DLL")]);
+    let source = Some((CRASH_LOGGER, None));
+    world.store.set_nexus_source(&logger, source).unwrap();
+    // It is on and does not help, so there may be a newer one.
+    assert_eq!(found(&mut world), (Some(CRASH_LOGGER), None));
+    world.rows[1].enabled = false;
+    world.save();
+    assert_eq!(found(&mut world), (Some(CRASH_LOGGER), Some("enable")));
 }
 
 #[test]

@@ -16,6 +16,8 @@ export type Run = {
   percent: number
   cancellable: boolean
   cancelling: boolean
+  /** Something starts after it, such as Skyrim. */
+  before: boolean
 }
 
 type Stages = Record<string, [number, number]>
@@ -41,6 +43,8 @@ function percent({ stage, done, total }: Progress, again: boolean) {
   return Math.floor(before + from + (total ? (done / total) * size : 0))
 }
 
+/** Goes on after a deploy, or `bare` without one. */
+type Next = (bare?: boolean) => unknown
 /** Deploys and purges in one press. What gets in the way becomes a notice. */
 export function useDeploy({
   api,
@@ -68,6 +72,8 @@ export function useDeploy({
   const [stopped, setStopped] = useState<Note | null>(null)
   const running = useRef(false)
   const applying = useRef(false)
+  /** What waits for the next deploy, also while a notice asks something. */
+  const next = useRef<Next>(undefined)
 
   useEffect(() => {
     if (!api) return
@@ -90,34 +96,50 @@ export function useDeploy({
     setStopped(note)
     show(note)
   }
-  async function work(kind: Run['kind'], task: () => Promise<void>) {
+  const begin = (kind: Run['kind']) =>
+    setRun({
+      ...{ kind, percent: 0, cancellable: false, cancelling: false },
+      before: !!next.current,
+    })
+  /** The task answers `false` if a notice asks something first. */
+  async function work(kind: Run['kind'], task: () => Promise<unknown>): Promise<void> {
     if (running.current) return
     running.current = true
     applying.current = false
-    setRun({ kind, percent: 0, cancellable: false, cancelling: false })
+    begin(kind)
     setStopped(null)
     show(null)
+    let over = false
     try {
-      await task()
+      over = (await task()) !== false
     } catch (err) {
       const { code, message } = failure(err)
       const now = await api!.status().catch(() => undefined)
       if (now) onState(now)
-      if (code === 'CANCELLED') return
+      if (code === 'CANCELLED') return void (next.current = undefined)
       const again = {
         label: 'Try again',
         go: () => void (kind === 'recover' ? recover(now!) : start(kind)),
       }
       if (now?.missing) stop(missing(now))
       else if (now?.recovery) stop(unfinished(now, message))
-      else if (code === 'NO_TARGET')
-        stop({
+      else if (code === 'NO_TARGET') {
+        const actions = [{ label: 'Choose folder', go: () => void choose() }]
+        const note: Note = {
           kind: 'cross',
           title: 'Can’t deploy',
           text: 'Choose an empty folder to try it out. Only test builds of Atrium can deploy to Skyrim itself.',
-          actions: [{ label: 'Choose folder', go: () => void choose() }],
-        })
-      else {
+          actions,
+        }
+        stop(note)
+        const go = next.current
+        const bare = () => {
+          next.current = undefined
+          void go!(true)
+        }
+        // The button Deploy shows the one above again, which starts nothing.
+        if (go) show({ ...note, actions: [...actions, { label: 'Launch without mods', go: bare }] })
+      } else {
         const actions = code === 'OTHER_DRIVE' ? [moving, again] : [again]
         stop({ kind: 'cross', title: `Can’t ${kind}`, text: message, actions })
       }
@@ -125,6 +147,11 @@ export function useDeploy({
       running.current = false
       setRun(null)
     }
+    if (!over || !next.current) return
+    if (kind !== 'deploy') return start('deploy')
+    const go = next.current
+    next.current = undefined
+    await go()
   }
 
   /** `settled` has the changed files that the person already decided about. */
@@ -138,11 +165,14 @@ export function useDeploy({
         onState(await api!.resolve(plan.id, null, action))
         plan = await api!.preview(target)
       }
-      if (plan.blockers.length) return stop(await blocked(kind, plan))
+      if (plan.blockers.length) {
+        stop(await blocked(kind, plan))
+        return false
+      }
       applying.current = true
-      const next = await api!.apply(plan.id)
-      onState(next)
-      onDone(next)
+      const now = await api!.apply(plan.id)
+      onState(now)
+      onDone(now)
     })
 
   async function blocked(kind: Kind, { blockers }: DeploymentPlan): Promise<Note> {
@@ -181,7 +211,12 @@ export function useDeploy({
     title: 'The deploy folder is gone',
     text: `Put ${folder} back, then try again. If you stop using it, Atrium forgets what it deployed there.`,
     actions: [
-      { label: 'Try again', go: () => void check() },
+      {
+        label: 'Try again',
+        go: async () => {
+          if (!(await check()) && next.current) await start('deploy')
+        },
+      },
       {
         label: 'Stop using it',
         go: () => void work('purge', async () => onState(await api!.forget())),
@@ -200,8 +235,7 @@ export function useDeploy({
   /** A deploy or purge that Atrium did not finish is undone before anything else. */
   const recover = (from: DeploymentState) =>
     work('recover', async () => {
-      const next = await api!.recover(from.recovery!.id)
-      onState(next)
+      onState(await api!.recover(from.recovery!.id))
       show({
         kind: 'check',
         title: `The last ${last(from)} was interrupted`,
@@ -227,9 +261,9 @@ export function useDeploy({
   }
   async function choose() {
     try {
-      const next = await api!.choose()
-      if (!next) return
-      onState(next)
+      const now = await api!.choose()
+      if (!now) return
+      onState(now)
       await start('deploy')
     } catch (err) {
       const { code, message } = failure(err)
@@ -239,16 +273,42 @@ export function useDeploy({
     }
   }
 
+  /** The person wants something else now, so nothing starts after it any more. */
+  const alone =
+    <A extends unknown[]>(go: (...args: A) => unknown) =>
+    (...args: A) => {
+      if (!running.current) next.current = undefined
+      return go(...args)
+    }
   return {
     run,
-    stopped,
+    /** A notice says why, and `press` shows it again. */
+    stopped: !!stopped,
     folder: state?.folder,
-    start,
-    check,
+    press: alone(() => (stopped ? show(stopped) : start('deploy'))),
+    purge: alone(() => start('purge')),
+    check: alone(check),
+    /** Deploys, and then does this. A notice in between only holds it up. */
+    async before(go: Next) {
+      next.current = go
+      begin('deploy')
+      if (!(await check())) await start('deploy')
+      else if (!running.current) setRun(null)
+    },
+    /** Does this after what runs now. Answers whether anything does. */
+    after(go: Next) {
+      if (!running.current) return false
+      next.current = go
+      setRun((now) => now && { ...now, before: true })
+      return true
+    },
+    /** Goes on with what waits, once something else solved what a notice was about. */
+    resume: () => next.current && void start('deploy'),
     /** A change to the profile may have solved it. */
     forgive: useCallback(() => setStopped(null), []),
     cancel: () => {
-      setRun((now) => now && { ...now, cancelling: true })
+      next.current = undefined
+      setRun((now) => now && { ...now, cancelling: true, before: false })
       void api!.cancel()
     },
   }

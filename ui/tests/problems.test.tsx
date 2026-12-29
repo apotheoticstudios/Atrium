@@ -80,41 +80,55 @@ const fake = (list: ProblemsApi['list'], more: Partial<ProblemsApi> = {}) => ({
   problems: { ...problems, list, ...more },
 })
 
-test('Deploy puts its own problem right, and then nothing is left', async () => {
+/** The lines at the left, each with its number and the sign of its worst problem. */
+const rail = () =>
+  [...document.querySelectorAll('.at-lograil .ln')].map((el) =>
+    [...el.children].map((part) => part.textContent).join(' '),
+  )
+const pick = async (name: string) => {
+  const own = [...document.querySelectorAll<HTMLElement>('.at-lograil .ln')]
+  await act(async () => own.find((el) => el.firstElementChild!.textContent === name)!.click())
+}
+
+test('a profile that is not deployed has no problem because of that', async () => {
   await demo()
   await deployment.choose()
-  await mount()
-  await visit('problems')
-  expect(titles()).toEqual(['Deployment'])
-  // An empty profile has nothing to deploy, and the button says so.
-  expect(inRow('Deployment', 'Deploy')!.disabled).toBe(true)
-  expect(inRow('Deployment', 'Deploy')!.dataset.hint).toBe('This profile has no mods.')
-
   await twoMods()
   await mount()
   await visit('problems')
-  expect(titles()).toContain('Deployment')
-  await pressIn('Deployment', 'Deploy')
-  await wait(300)
-  expect(titles()).not.toContain('Deployment')
-  // Only what is wrong with the mods is left.
+  const { id, revision } = await profile()
+  expect((await launcher({ id, revision }, { type: 'check' }))!.checks).toContainEqual(
+    expect.objectContaining({ label: 'Deployment', level: 'warning' }),
+  )
+  expect(titles().join()).not.toMatch(/deploy/i)
+  // Only what is wrong with the mods is there.
   for (const title of titles()) await pressIn(title!, 'Hide')
   expect(text('.at-off')).toBe('No problems')
+  expect(link('problems').classList.contains('alert')).toBe(false)
 })
 
-test('without a game folder, the way on is in Settings', async () => {
-  await mount()
+test('without a game folder, one press looks for Skyrim, or leads to Settings', async () => {
+  const title = 'Atrium can’t find Skyrim'
+  let here = false
+  await mount({
+    launcher: async (target, action) => {
+      if (action.type !== 'detect') return launcher(target, action)
+      return launcher(target, { type: here ? 'demo' : 'status' })
+    },
+  })
   await visit('problems')
-  expect(titles()[0]).toBe('Game folder')
-  expect(row('Game folder').querySelector('[role=img]')!.getAttribute('aria-label')).toBe(
-    'Stops Skyrim',
-  )
-  expect(inRow('Game folder', 'Hide')!.disabled).toBe(true)
-  await pressIn('Game folder', 'Open Settings')
+  expect(titles()[0]).toBe(title)
+  expect(row(title).querySelector('[role=img]')!.getAttribute('aria-label')).toBe('Stops Skyrim')
+  expect(inRow(title, 'Hide')!.disabled).toBe(true)
+  await pressIn(title, 'Find Skyrim')
+  expect(text('.at-note')).toContain('It is in none of the Steam libraries.')
+  await press('Open Settings')
   expect(link('settings').getAttribute('aria-current')).toBe('page')
-  await demo()
   await visit('problems')
-  expect(titles()).not.toContain('Game folder')
+  here = true
+  await pressIn(title, 'Find Skyrim')
+  await wait(300)
+  expect(titles()).not.toContain(title)
 })
 
 test('Disable turns off mods without effect, and Undo brings them back', async () => {
@@ -177,24 +191,102 @@ test('a page with several mods asks which one is meant', async () => {
   expect(titles()).not.toContain('Firs is missing')
 })
 
-test('what is not in the library opens in Browse', async () => {
-  const asked: number[] = []
-  const { api } = nexus({
-    details: async (id) => {
-      asked.push(id)
-      return details(id, { mod: mod(id, { name: 'Firs' }) })
-    },
-  })
+test('what is not in the library is installed in one press', async () => {
+  const site = nexus({ details: async (id) => details(id, { mod: mod(id, { name: 'Firs' }) }) })
   await demo()
   await twoMods()
-  await problems.setNeeds(modOf(await load(), 'Oak').modId, [page(77, 'Firs')])
-  await mount({ nexus: api })
+  const optional = { ...page(78, 'Elms'), note: 'Optional' }
+  await problems.setNeeds(modOf(await load(), 'Oak').modId, [page(77, 'Firs'), optional])
+  await mount({ nexus: site.api })
   await visit('problems')
-  await pressIn('Firs is missing', 'Show in Browse')
-  await wait(300)
-  expect(link('browse').getAttribute('aria-current')).toBe('page')
-  expect(asked).toEqual([77])
-  expect(text('.at-page h2')).toBe('Firs')
+  const title = 'Firs is missing'
+  // What only some people need is no problem.
+  expect(titles().join()).not.toContain('Elms')
+  await pressIn(title, 'Install')
+  expect(site.done).toContain('download 77 10')
+  // The row says how far it is, so that nobody has to look elsewhere.
+  await site.set('77-10', { state: 'running', done: 1024, total: 2048 })
+  expect(row(title).textContent).toContain('1 KB of 2 KB')
+  expect(link('problems').getAttribute('aria-current')).toBe('page')
+  expect(inRow(title, 'Downloading')!.disabled).toBe(true)
+  await site.set('77-10', {
+    state: 'failed',
+    error: { code: 'OFFLINE', message: 'No connection.' },
+  })
+  expect(row(title).textContent).toContain('No connection.')
+  expect(inRow(title, 'Install')!.disabled).toBe(false)
+
+  // Without the desktop app, nothing can be downloaded.
+  await mount()
+  await visit('problems')
+  expect(inRow(title, 'Install')!.disabled).toBe(true)
+})
+
+test('Fix all turns on and installs what is needed, and leaves out what needs a question', async () => {
+  const site = nexus()
+  await demo()
+  const [oak, snow] = await twoMods()
+  await add('Fir', 3)
+  await add('Elm', 4, '1.0', { modId: 90, fileId: 1 })
+  await add('Elm patch', 5, '1.0', { modId: 90, fileId: 2 })
+  const target = { id: 'default', revision: 2 }
+  await dispatch({ type: 'save', target, rows: [oak, { ...snow, enabled: false }] })
+  const data = await load()
+  const own = (name: string, key = name) =>
+    problem({
+      ...{ key, title: key, fix: 'enable' },
+      need: { ...page(1), modId: modOf(data, name).modId, nexusMod: null },
+    })
+  const list = [
+    own('Snow'),
+    own('Fir'),
+    // Two mods can need the same one.
+    own('Fir', 'Fir again'),
+    problem({ key: 'a', title: 'a', need: page(77) }),
+    problem({ key: 'b', title: 'b', need: page(77) }),
+    problem({ key: 'address_library', title: 'c', page: 78 }),
+    problem({ key: 'd', title: 'd', fix: 'enable', need: page(90) }),
+    problem({ key: 'e', title: 'e', fix: 'disable', mods: [oak.variantId] }),
+    problem({ key: 'SKSE', title: 'SKSE', page: 30379 }),
+    problem({ key: 'f', title: 'f', need: page(79), silenced: true }),
+  ]
+  await mount({ ...fake(async () => list), nexus: site.api })
+  await visit('problems')
+  expect(button('Fix all 4')!.dataset.hint).toBe(
+    'Enables 2 mods and installs 2 mods from Nexus Mods, with what they require',
+  )
+  await pick('Setup')
+  expect(inRow('SKSE', 'Show in Browse')).toBeDefined()
+  expect(document.querySelector('.at-logbar .at-use')).toBeNull()
+  await pick('All')
+  await press('Fix all 4')
+  await saved()
+  expect(await rows()).toEqual(['Oak', 'Snow', 'Fir'])
+  expect(site.done.filter((what) => what.startsWith('download'))).toEqual([
+    'download 77 10',
+    'download 78 10',
+  ])
+  // It was one change, so one press takes it back.
+  await press('Undo')
+  await saved()
+  expect(await rows()).toEqual(['Oak', 'Snow off'])
+})
+
+test('a mod with a file for another Skyrim is updated if there is a newer one', async () => {
+  const oak = await add('Oak', 1, '1.0', { modId: 5, fileId: 1 })
+  await dispatch({ type: 'save', target: { id: 'default', revision: 1 }, rows: [oak] })
+  const site = nexus()
+  const own = problem({ key: 'skse_version', fix: 'disable', mods: [oak.variantId] })
+  const props = { ...fake(async () => [own]), nexus: site.api }
+  await mount(props)
+  await visit('problems')
+  expect(inRow('X', 'Disable')!.dataset.hint).toBe('Turns off Oak')
+  const outcome = { type: 'newer' as const, fileId: 9, name: 'Oak', version: '2.0', uploaded: 1 }
+  site.known.sources = [{ ...oak, modId: 5, fileId: 1, checked: 1, outcome }]
+  await mount(props)
+  await visit('problems')
+  await pressIn('X', 'Update')
+  expect(site.done).toContain('download 5 9')
 })
 
 test('Reinstall installs the stored files again, and says when nothing was missing', async () => {
@@ -245,7 +337,7 @@ test('SkyHUD without settings leads to its presets, or to its page', async () =>
       return details(id, { mod: mod(id, { name: 'SkyHUD' }) })
     },
   })
-  await mount({ ...fake(async () => [{ ...own, fix: null, mods: [] }]), nexus: api })
+  await mount({ ...fake(async () => [{ ...own, fix: null, mods: [], page: 463 }]), nexus: api })
   await visit('problems')
   await pressIn(title, 'Show in Browse')
   await wait(300)
@@ -324,53 +416,42 @@ test('a hidden problem stays hidden until it is shown again', async () => {
   expect(button('Hidden1')).toBeUndefined()
 })
 
-test('problems are in groups that fold, the worst first', async () => {
+test('the kinds of problems are at the left, with their number and their worst sign', async () => {
   const of = (key: string, more: Partial<Problem> = {}) => problem({ key, title: key, ...more })
   const list = [
-    of('Old.esp', { level: 'blocked' }),
-    of('textures/a.dds', { level: 'blocked' }),
-    ...['Deployment', 'LAST_RUN:4', 'plugin_old', 'skse_version', 'address_library'].map((key) =>
-      of(key),
-    ),
     of('OUTDATED_OUTPUT:bodyslide', { level: 'hint' }),
-    of('NO_CRASH_LOGGER', { level: 'hint' }),
+    ...['LAST_RUN:4', 'plugin_old', 'skse_version', 'address_library'].map((key) => of(key)),
     of('NEEDS:nexus:7', { level: 'hint', need: page(7) }),
+    of('Old.esp', { level: 'blocked', title: 'Old.esp is missing' }),
+    of('NO_CRASH_LOGGER', { level: 'hint', silenced: true }),
   ]
   await mount(fake(async () => list))
   await visit('problems')
-  const heads = () => [...document.querySelectorAll('.at-kind')].map((el) => el.textContent)
-  const groups = ['Plugins2', 'Mods2', 'Setup1', 'Crashes2', 'Requirements2', 'Tools1']
-  expect(heads()).toEqual(groups)
-  const inGroup = (name: string) =>
-    [...labelled(name).querySelectorAll('.words b')].map((el) => el.textContent)
-  expect(inGroup('Plugins')).toEqual(['Old.esp', 'plugin_old'])
-  expect(inGroup('Mods')).toEqual(['textures/a.dds', 'skse_version'])
-  expect(inGroup('Requirements')).toEqual(['address_library', 'NEEDS:nexus:7'])
+  expect(rail()).toEqual([
+    'All 7',
+    'Crashes Warning 1',
+    'Requirements Warning 2',
+    'Plugins Stops Skyrim 2',
+    'Mods Warning 1',
+    'Tools Hint 1',
+    'Hidden 1',
+  ])
+  expect(titles()[0]).toBe('Old.esp is missing')
+  expect(titles().slice(-2)).toEqual(['NEEDS:nexus:7', 'OUTDATED_OUTPUT:bodyslide'])
+  await pick('Plugins')
+  expect(titles()).toEqual(['Old.esp is missing', 'plugin_old'])
+  const here = document.querySelectorAll('.at-lograil [aria-current=true]')
+  expect([...here].map((el) => el.firstElementChild!.textContent)).toEqual(['Plugins'])
+  await pick('Hidden')
+  expect(titles()).toEqual(['NO_CRASH_LOGGER'])
 
-  await press('Plugins2')
-  expect(inGroup('Plugins')).toEqual([])
-  // A closed one still says that something in it stops Skyrim.
-  expect(labelled('Plugins').querySelector('[role=img]')!.getAttribute('aria-label')).toBe(
-    'Stops Skyrim',
-  )
-  const plugins = button('Plugins2')!
-  await act(async () => plugins.focus())
-  await key(plugins, 'ArrowDown')
-  expect(document.activeElement).toBe(button('Mods2'))
-
-  // It stays closed, but a search looks in it.
-  await mount(fake(async () => list))
+  // The last one of a kind takes its line with it, and all others are there again.
+  await mount(fake(async () => list, { silence: async () => {} }))
   await visit('problems')
-  expect(inGroup('Plugins')).toEqual([])
-  await type(labelled('Search problems'), 'old')
-  expect(heads()).toEqual(['Plugins2'])
-  expect(inGroup('Plugins')).toEqual(['Old.esp', 'plugin_old'])
-  await type(labelled('Search problems'), '')
-  await press('Plugins2')
-  expect(inGroup('Plugins')).toHaveLength(2)
-
-  await press('Hints, 3')
-  expect(heads()).toEqual(['Crashes1', 'Requirements1', 'Tools1'])
+  await pick('Tools')
+  await pressIn('OUTDATED_OUTPUT:bodyslide', 'Hide')
+  expect(rail()).not.toContain('Tools Hint 1')
+  expect(titles()).toHaveLength(6)
 })
 
 test('about 2,000 problems can be searched, filtered and walked through', async () => {
@@ -388,14 +469,14 @@ test('about 2,000 problems can be searched, filtered and walked through', async 
   await wait(500)
   const all = titles().length
   expect(all).toBeGreaterThanOrEqual(2000)
-  const tabs = () => document.querySelectorAll('.at-problems :is(.at-mod, .at-kind)[tabindex="0"]')
+  const tabs = () => document.querySelectorAll('.at-problems .at-mod[tabindex="0"]')
   expect(tabs()).toHaveLength(1)
   const first = tabs()[0] as HTMLElement
-  expect(first.textContent).toBe('Setup1')
-  expect(button('Requirements2,000')).toBeDefined()
+  expect(first).toBe(document.querySelector('.at-problems .at-mod'))
+  expect(rail()).toContain('Requirements Warning 2,000')
   await act(async () => first.focus())
   await key(first, 'ArrowDown')
-  expect(document.activeElement).toBe(document.querySelector('.at-problems .at-mod'))
+  expect(document.activeElement).toBe(first.nextElementSibling)
   expect(tabs()).toHaveLength(1)
   expect(tabs()[0]).toBe(document.activeElement)
   await key(document.activeElement!, 'End')
@@ -409,8 +490,8 @@ test('about 2,000 problems can be searched, filtered and walked through', async 
   await pressIn('Mods without effect', 'Show all')
   expect(document.querySelectorAll('dialog li')).toHaveLength(19)
   await press('Done')
-  await press('Hints, 1')
-  expect(titles()).toEqual(['Mods without effect'])
+  await pick('Mods')
+  expect(titles()).toContain('Mods without effect')
 }, 60_000)
 
 test('a check that fails says why, and mods that go round in a circle lead to Conflicts', async () => {

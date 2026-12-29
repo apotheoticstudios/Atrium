@@ -27,6 +27,7 @@ import {
 import { Menu, type MenuAt } from './Dialog'
 import { failure } from './failure'
 import { eventWords } from './history'
+import { RailLine } from './Rail'
 import { below as under, More, Tool } from './Toolbar'
 import { hint } from './Hint'
 import { SaveReport } from './Report'
@@ -419,9 +420,7 @@ export function Logs({
     <div className="at-logs">
       <nav className="at-librail at-lograil" aria-label="Log sources">
         <div className="scroll">
-          <button className="ln" aria-current={!view} onClick={() => setView(undefined)}>
-            <span>All</span>
-          </button>
+          <RailLine name="All" here={!view} go={() => setView(undefined)} />
           {[...sources, ...others].map((name) => {
             const at = isFile(name) ? others.indexOf(name) : -1
             const all = (at < 0 ? rail[name] : inRail?.all[at]) ?? []
@@ -433,21 +432,15 @@ export function Logs({
             return (
               <Fragment key={name}>
                 {name === 'SKSE' && <h3 className="t-small">Game</h3>}
-                <button
-                  className={'ln' + (now.length ? '' : ' quiet')}
-                  {...hint(isFile(name) ? files[name].about : about[name])}
-                  aria-current={view === name}
-                  onClick={() => setView(name)}
-                >
-                  <span>{name}</span>
-                  {worst && (
-                    <b className={signs[worst].color} data-hint={signs[worst].name + ' today'}>
-                      <Icon name={signs[worst].icon} />
-                      <span className="sr">{signs[worst].name} today</span>
-                    </b>
-                  )}
-                  {all.length > 0 && <i>{when(last)}</i>}
-                </button>
+                <RailLine
+                  name={name}
+                  about={isFile(name) ? files[name].about : about[name]}
+                  here={view === name}
+                  quiet={!now.length}
+                  worst={worst && { ...signs[worst], name: signs[worst].name + ' today' }}
+                  end={all.length > 0 ? when(last) : undefined}
+                  go={() => setView(name)}
+                />
               </Fragment>
             )
           })}
