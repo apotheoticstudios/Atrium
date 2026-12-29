@@ -10,6 +10,7 @@ use crate::{
     handover::IniChange,
     history::Moment,
     launcher::SteamPage,
+    library,
     lists::Format,
     logs,
     needs::Need,
@@ -329,7 +330,7 @@ impl Store {
         &mut self,
         request: Request,
         context: &Context,
-        progress: impl FnMut(Progress) -> bool,
+        mut progress: impl FnMut(Progress) -> bool,
     ) -> Result<Value> {
         let places = &context.places;
         let picked = || {
@@ -377,7 +378,11 @@ impl Store {
                 json!(self.capture(&capture, target.as_ref(), places, progress)?)
             }
 
-            Request::Problems { target } => json!(self.problems(&target, places)?),
+            Request::Problems { target } => {
+                // Atrium asks for them by itself, so everything else goes first.
+                let mut go_on = |now| library::is_idle() && progress(now);
+                json!(self.problems(&target, places, &mut go_on)?)
+            }
             Request::Silence {
                 target,
                 key,

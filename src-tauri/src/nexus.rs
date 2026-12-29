@@ -1,7 +1,7 @@
 //! Skyrim Special Edition on Nexus Mods: the account, the lists of Browse, and downloads.
 //! The key of the person is only in memory and in the password store of the system. It goes to
 //! Nexus Mods as a header, and never to the page, into a message, an address or a file.
-use super::{browse, imports::ARCHIVES, logs, offer, reporter, Offer};
+use super::{beside, browse, imports::ARCHIVES, logs, offer, reporter, Offer};
 use atrium_storage::{log::Source, needs::Need, Failure, Progress};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
@@ -932,6 +932,19 @@ pub async fn nexus_facets(app: AppHandle, adult: bool) -> Result<Facets, Failure
 pub async fn nexus_details(app: AppHandle, id: u32) -> Result<Details, Failure> {
     logs::run(app, Source::Library, None, move |app| {
         state(app).client.details(id)
+    })
+    .await
+}
+/// Reads on these pages what the mods need. Atrium does that by itself, so unlike `LearnNeeds` it
+/// neither reports progress nor keeps anything else waiting.
+#[tauri::command]
+pub async fn nexus_learn(app: AppHandle, pages: Vec<u32>) -> Result<(), Failure> {
+    logs::run(app, Source::Atrium, None, move |app| {
+        for some in pages.chunks(NEEDS_AT_ONCE) {
+            let found = needs(app, some)?;
+            beside(app)?.save_page_needs(&found)?;
+        }
+        Ok(())
     })
     .await
 }

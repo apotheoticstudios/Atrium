@@ -103,13 +103,15 @@ pub struct Verified {
 }
 
 impl Store {
-    /// Everything that may go wrong with this profile, the most important first.
-    pub fn problems(&mut self, target: &Target, places: &Places) -> Result<Vec<Problem>> {
-        let state = self.launcher(
-            Some(target.clone()),
-            crate::launcher::LaunchAction::Check {},
-            None,
-        )?;
+    /// Everything that may go wrong with this profile, the most important first. Answering false to
+    /// `progress` stops it.
+    pub fn problems(
+        &mut self,
+        target: &Target,
+        places: &Places,
+        progress: &mut unpack::Report<'_>,
+    ) -> Result<Vec<Problem>> {
+        let state = self.launch_state(Some(target.clone()), true, true, Some(progress))?;
         let mut all: Vec<Problem> = Vec::new();
         for check in state.checks.into_iter().filter(|check| check.level != "ok") {
             let found = check.found;

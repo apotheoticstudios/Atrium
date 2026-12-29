@@ -19,7 +19,7 @@ use std::{
     io::{ErrorKind, Read},
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering::Relaxed},
+        atomic::{AtomicBool, AtomicUsize, Ordering::Relaxed},
         Mutex,
     },
     thread,
@@ -166,11 +166,21 @@ pub(super) fn lock(root: &Path) -> Result<File> {
         .truncate(false)
         .open(root.join("writer.lock"))?;
     // On a Mac, a program that is just being started shares the lock for a moment.
-    let locked = retry(|| match guard.try_lock() {
-        Err(TryLockError::WouldBlock) => Err(ErrorKind::ResourceBusy.into()),
-        done => Ok(done?),
-    });
-    locked.map_err(|_| {
+    let locked = || {
+        retry(|| match guard.try_lock() {
+            Err(TryLockError::WouldBlock) => {
+                go_first();
+                Err(ErrorKind::ResourceBusy.into())
+            }
+            done => Ok(done?),
+        })
+    };
+    // A check that gives way can still have to finish reading a large file.
+    let mut result = locked();
+    while result.is_err() && SPARE.load(Relaxed) > 0 {
+        result = locked();
+    }
+    result.map_err(|_| {
         Failure::new(
             "LIBRARY_BUSY",
             "Another library operation is running. Try again shortly.",
@@ -180,6 +190,33 @@ pub(super) fn lock(root: &Path) -> Result<File> {
         directory(&root.join(name))?
     }
     Ok(guard)
+}
+
+/// How many checks that give way have the lock.
+static SPARE: AtomicUsize = AtomicUsize::new(0);
+/// Whether anything else needed the library since the last of them began.
+static WANTED: AtomicBool = AtomicBool::new(false);
+/// Exists while such a check has the lock. Whoever needs the library waits for its end.
+pub(super) struct Spare;
+impl Spare {
+    pub fn begin() -> Self {
+        SPARE.fetch_add(1, Relaxed);
+        WANTED.store(false, Relaxed);
+        Self
+    }
+}
+impl Drop for Spare {
+    fn drop(&mut self) {
+        SPARE.fetch_sub(1, Relaxed);
+    }
+}
+/// Whether such a check may go on.
+pub(super) fn is_idle() -> bool {
+    !WANTED.load(Relaxed)
+}
+/// Ends such a check.
+pub(super) fn go_first() {
+    WANTED.store(true, Relaxed);
 }
 
 /// The lock for an import, which waits for it until the user cancels. Another import only has it for

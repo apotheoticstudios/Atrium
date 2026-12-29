@@ -43,7 +43,7 @@ impl Store {
         run: Option<i64>,
         secrets: &[&str],
     ) -> Result<Vec<Part>> {
-        let problems = self.problems(target, places)?;
+        let problems = self.problems(target, places, &mut |_| true)?;
         let run = match run {
             Some(run) => Some(run),
             None => {

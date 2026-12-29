@@ -36,7 +36,10 @@ fn problems_name_the_mods_and_can_be_silenced() {
         steam: Vec::new(),
     };
     let target = world.target();
-    let problems = world.store.problems(&target, &places).unwrap();
+    let problems = world
+        .store
+        .problems(&target, &places, &mut |_| true)
+        .unwrap();
     assert_eq!(find(&problems, "IDLE_MODS").mods, [old]);
     assert_eq!(find(&problems, "WRONG_FOLDER").mods, [deep]);
     for key in ["NO_CRASH_LOGGER", "NEEDS_BEHAVIOUR", "ONEDRIVE"] {
@@ -45,13 +48,19 @@ fn problems_name_the_mods_and_can_be_silenced() {
     assert!(!keys(&problems).contains(&"PROGRAM_FILES"));
 
     world.store.silence(&target, "IDLE_MODS", true).unwrap();
-    let problems = world.store.problems(&target, &places).unwrap();
+    let problems = world
+        .store
+        .problems(&target, &places, &mut |_| true)
+        .unwrap();
     assert_eq!(
         problems.last().map(|p| (p.key.as_str(), p.silenced)),
         Some(("IDLE_MODS", true))
     );
     world.store.silence(&target, "IDLE_MODS", false).unwrap();
-    let problems = world.store.problems(&target, &places).unwrap();
+    let problems = world
+        .store
+        .problems(&target, &places, &mut |_| true)
+        .unwrap();
     assert!(problems.iter().all(|problem| !problem.silenced));
 }
 
@@ -79,7 +88,10 @@ fn a_tool_should_run_again_after_its_input_changed() {
         .set_verdict(run.id, Some(crate::runs::Verdict::Good))
         .unwrap();
     let outdated = |world: &mut World| {
-        let problems = world.store.problems(&world.target(), &places).unwrap();
+        let problems = world
+            .store
+            .problems(&world.target(), &places, &mut |_| true)
+            .unwrap();
         keys(&problems).contains(&"OUTDATED_OUTPUT:pandora")
     };
     world.add("Stone", &[("textures/a.dds", b"1")]);
@@ -241,4 +253,29 @@ fn skyrims_own_files_are_compared_with_steams_list() {
     fs::write(game.join("SkyrimSE.exe"), crate::launcher::fixture()).unwrap();
     let other = world.store.check_game_files().unwrap_err();
     assert_eq!(other.code, "OTHER_VERSION");
+}
+
+#[test]
+fn the_check_gives_way_to_whatever_needs_the_library() {
+    let mut world = World::new();
+    world.choose_game(&[("Data/Skyrim.esm", &plugin(1, &[]))]);
+    world.add("Trees", &[("textures/a.dds", b"1")]);
+    let library = world.store.1.clone();
+    let (target, places) = (world.target(), Places::default());
+    let mut other = None;
+    let stopped = world.store.problems(&target, &places, &mut |_| {
+        // Something else wants the library as soon as the check has it, and gets it.
+        let library = library.clone();
+        other.get_or_insert_with(|| std::thread::spawn(move || library::lock(&library).map(drop)));
+        while library::is_idle() {
+            std::thread::yield_now();
+        }
+        false
+    });
+    assert_eq!(stopped.unwrap_err().code, "CANCELLED");
+    other.unwrap().join().unwrap().unwrap();
+
+    // The next one does not mind.
+    let again = world.store.problems(&target, &places, &mut |_| true);
+    assert!(again.is_ok());
 }

@@ -14,7 +14,7 @@ use crate::{
     plugins,
     preview::{Analysis, ROOT},
     profile_data::{self, Group, ProfileData},
-    Failure, Inspect, Result, Store, Target,
+    unpack, Failure, Inspect, Result, Store, Target,
 };
 pub(crate) use change::stopped as version_stopped;
 pub use install::Installation;
@@ -259,7 +259,7 @@ impl Store {
             let _guard = library::lock(&self.1)?;
             self.clear_folders();
         }
-        let state = self.launch_state(target, last, false)?;
+        let state = self.launch_state(target, last, false, None)?;
         if let Some(check) = state.checks.iter().find(|c| c.level == "blocked") {
             let mut message = format!("Skyrim was not started. {}: {}", check.label, check.detail);
             if state.blockers > 1 {
@@ -376,17 +376,25 @@ impl Store {
             | LaunchAction::RunGame { .. }
             | LaunchAction::RunTool { .. } => return Err(NO_PICK),
         }
-        self.launch_state(target, checking, checking)
+        self.launch_state(target, checking, checking, None)
     }
 
     /// `checking` compares every file. `warnings` also looks for what does not stop a start.
-    fn launch_state(
+    /// With `spare`, this is a check that gives way to whatever else needs the library. It ends once
+    /// `spare` answers false.
+    pub(crate) fn launch_state(
         &mut self,
         target: Option<Target>,
         checking: bool,
         warnings: bool,
+        spare: Option<&mut unpack::Report<'_>>,
     ) -> Result<LaunchState> {
-        let _guard = library::lock(&self.1)?;
+        let guard = library::lock(&self.1)?;
+        let _spare = spare.is_some().then(library::Spare::begin);
+        // Dropped before `_spare`, so that whoever waits for that finds the library free.
+        let _guard = guard;
+        let mut go_on = |_| true;
+        let progress = spare.unwrap_or(&mut go_on);
         let game = self.selected_game()?;
         let deployed = self.deployment_state()?;
         let data = target
@@ -506,6 +514,7 @@ impl Store {
                         draft: None,
                     },
                     Some(&folder),
+                    progress,
                 )?;
                 let enabled = scan.order.iter().filter(|r| r.enabled).count();
                 let analysis = scan.analysis.ok_or_else(|| {

@@ -1,7 +1,7 @@
 use crate::{
     check, library,
     preview::{self, Analysis, Summary, Winners},
-    priority, read_rows, Failure, Policy, Result, Row, Store, Target,
+    priority, read_rows, unpack, Failure, Policy, Result, Row, Store, Target,
 };
 use serde::{Deserialize, Serialize};
 use std::{path::Path, sync::Arc};
@@ -79,25 +79,31 @@ impl Store {
     /// A draft can resolve winners but cannot be used for a disk comparison.
     pub fn inspect(&mut self, request: Inspect, folder: Option<&Path>) -> Result<Report> {
         let _guard = folder.map(|_| library::lock(&self.1)).transpose()?;
-        self.inspect_locked(request, folder)
+        self.inspect_locked(request, folder, &mut |_| true)
     }
     /// For callers that hold the library lock, if there is a folder.
     pub(crate) fn inspect_locked(
         &mut self,
         request: Inspect,
         folder: Option<&Path>,
+        progress: &mut unpack::Report<'_>,
     ) -> Result<Report> {
         let target = request.target.clone();
-        let report = self.resolve(request, folder)?;
+        let report = self.resolve(request, folder, progress)?;
         let suspects = report.analysis.as_ref().map(Analysis::suspects);
         // A tool that writes to a deployed file changes the library too.
-        if self.heal(&suspects.unwrap_or_default(), &mut |_| true)? {
+        if self.heal(&suspects.unwrap_or_default(), progress)? {
             let draft = None;
-            return self.resolve(Inspect { target, draft }, folder);
+            return self.resolve(Inspect { target, draft }, folder, progress);
         }
         Ok(report)
     }
-    fn resolve(&mut self, request: Inspect, folder: Option<&Path>) -> Result<Report> {
+    fn resolve(
+        &mut self,
+        request: Inspect,
+        folder: Option<&Path>,
+        progress: &mut unpack::Report<'_>,
+    ) -> Result<Report> {
         let tx = self.0.transaction()?;
         check(&tx, &request.target)?;
         let Draft { rows, policy } = match request.draft {
@@ -128,7 +134,7 @@ impl Store {
         if folder.is_some() {
             preview::recall(&self.2);
         }
-        let analysis = winners.map(|winners| winners.compare(&self.1, folder, &mut |_| true));
+        let analysis = winners.map(|winners| winners.compare(&self.1, folder, progress));
         preview::remember(&self.2);
         Ok(Report {
             order: resolution.order,

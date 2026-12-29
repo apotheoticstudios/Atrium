@@ -306,7 +306,10 @@ mod tests {
 
         let found = |world: &mut World| {
             let target = world.target();
-            let problems = world.store.problems(&target, &Places::default()).unwrap();
+            let problems = world
+                .store
+                .problems(&target, &Places::default(), &mut |_| true)
+                .unwrap();
             let needs = problems.into_iter().filter(|p| p.need.is_some());
             let all = needs.map(|p| (p.title, p.level, p.mods.len(), p.fix));
             all.collect::<Vec<_>>()

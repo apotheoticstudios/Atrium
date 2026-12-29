@@ -188,6 +188,7 @@ pub fn several<T>(
     go_on: impl Fn() -> bool,
     work: impl FnOnce() -> Result<T>,
 ) -> Result<T> {
+    crate::library::go_first();
     let go_on = || go_on().then_some(()).ok_or(CANCELLED);
     let _place = ARCHIVES.share(0, turn, go_on)?;
     threads::in_turn(turn, work)

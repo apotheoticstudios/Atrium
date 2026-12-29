@@ -724,6 +724,7 @@ fn main() {
             nexus::nexus_mods,
             nexus::nexus_facets,
             nexus::nexus_details,
+            nexus::nexus_learn,
             nexus::nexus_open,
             nexus::nexus_get,
             nexus::nexus_cancel
