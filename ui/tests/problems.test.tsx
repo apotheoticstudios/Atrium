@@ -752,3 +752,40 @@ test('Atrium asks by itself what new mods need, and only once', async () => {
   await visit('problems')
   expect(text('.at-logbar p')).toContain('Sign in to Nexus Mods in Settings.')
 })
+
+test('Disable all dependants turns off what needs a mod, and what needs that', async () => {
+  await demo()
+  const [oak, snow] = await twoMods()
+  const fir = await add('Fir', 3, '1.0', { modId: 77, fileId: 1 })
+  const elm = await add('Elm', 4)
+  const data = await load()
+  const id = (name: string) => modOf(data, name).modId
+  // Snow needs Oak, which needs the page of Fir. Elm works without it.
+  await problems.setNeeds(id('Oak'), [page(77, 'Firs')])
+  await problems.setNeeds(id('Snow'), [{ ...page(1), nexusMod: null, modId: id('Oak') }])
+  await problems.setNeeds(id('Elm'), [{ ...page(77), note: 'Optional' }])
+  const target = { id: 'default', revision: 2 }
+  await dispatch({ type: 'save', target, rows: [oak, snow, fir, elm] })
+  await mount()
+  await visit('mods')
+  const open = async (name: string) => {
+    await rightClick(query(`main .at-mod[data-mod="${id(name)}"]`))
+    await wait()
+  }
+  const item = () =>
+    [...document.querySelectorAll<HTMLButtonElement>('[role=menuitem]')].find((el) =>
+      el.textContent!.startsWith('Disable all dependants'),
+    )!
+  await open('Elm')
+  expect(item().disabled || item().getAttribute('aria-disabled')).toBeTruthy()
+  await key(document.activeElement!, 'Escape')
+  await open('Fir')
+  expect(item().textContent).toContain('2')
+  await act(async () => item().click())
+  await saved()
+  expect(await rows()).toEqual(['Oak off', 'Snow off', 'Fir', 'Elm'])
+  // It is one step for Undo.
+  await key(document.body, 'z', { ctrlKey: true })
+  await saved()
+  expect(await rows()).toEqual(['Oak', 'Snow', 'Fir', 'Elm'])
+})

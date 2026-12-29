@@ -1,6 +1,7 @@
 import { expect, test } from 'vitest'
 import { changesOf, moved } from '../features/changes'
 import { byVersion, bytes, inferMetadata, newestFirst } from '../features/format'
+import { dependants } from '../features/Mods'
 import { isFile, nexusFile, nexusPage, older, plain, short } from '../features/format'
 import { active, ask, blank } from '../features/BrowseFilters'
 import { detailsOf } from '../features/Imports'
@@ -191,6 +192,22 @@ test('a plugin takes along what it needs or what needs it', () => {
   expect([...turned(['a'], false)]).toEqual(['a', 'b'])
   expect([...turned(['b'], true)]).toEqual(['b', 'a'])
   expect([...turned(['Skyrim.esm'], false)]).toEqual([])
+})
+
+test('the dependants of a mod also come from its plugins', () => {
+  const mods = ['a', 'b', 'c', 'd'].map((name) => variant(name))
+  const all = new Map(mods.map((mod) => [mod.id, mod]))
+  const plugin = (at: number, name: string, masters: string[], enabled = true) =>
+    ({ name, masters, enabled, variantId: mods[at].id }) as Plugin
+  const plugins = [
+    ...[plugin(0, 'a.esm', []), plugin(1, 'b.esp', ['a.esm']), plugin(2, 'c.esp', ['b.esp'])],
+    plugin(3, 'd.esp', ['a.esm'], false),
+  ]
+  const rows = mods.map((mod) => ({ variantId: mod.id, enabled: true }))
+  const names = (own: typeof rows) =>
+    dependants(mods[0].id, own, all, plugins, {}).map((mod) => mod.name)
+  expect(names(rows)).toEqual(['b', 'c'])
+  expect(names(rows.map((row, i) => ({ ...row, enabled: i !== 1 })))).toEqual([])
 })
 
 test('names for copies, order of tools and versions of a mod', () => {

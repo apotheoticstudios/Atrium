@@ -1,7 +1,7 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react'
 import { Arrow, Icon } from '../icons'
 import type { Draft, Plugin, Report } from '../preview'
-import type { ProblemsApi } from '../problems'
+import type { Needs, ProblemsApi } from '../problems'
 import type { Section } from '../requests'
 import type { LibraryApi, Profile, Row, Target, Variant, Workspace } from '../types'
 import type { Change } from './changes'
@@ -9,7 +9,8 @@ import type { Conflicts } from './pairs'
 import { Dialog, Menu, menuAt, type MenuAt } from './Dialog'
 import { land, useDrag, type Grip } from './drag'
 import { Empty } from './Empty'
-import { bytes, space } from './format'
+import { failure } from './failure'
+import { bytes, nexusId, space } from './format'
 import { families, Next, type Assign } from './Library'
 import { useList, type Column } from './List'
 import { ModDetails } from './ModDetails'
@@ -20,7 +21,7 @@ import { NameSection } from './NameSection'
 import { endOf, landing, layout, moveLine, split, step, type Line } from './sections'
 import type { Page } from './Sidebar'
 import { idOf, useDetails, Versions } from './Versions'
-import { count } from './words'
+import { count, list as listed } from './words'
 
 /** What every screen about the open profile gets. */
 export type Shown = {
@@ -89,6 +90,41 @@ export function pluginsByMod(plugins: Plugin[] | undefined) {
   return own
 }
 
+/** The active mods that would miss something without this one, and those that need them in turn. */
+export function dependants(
+  id: string,
+  rows: Row[],
+  variants: Map<string, Variant>,
+  plugins: Plugin[] | undefined,
+  needs: Record<string, Needs>,
+) {
+  const own = pluginsByMod(plugins)
+  const mods = rows.filter((row) => row.enabled).map((row) => variants.get(row.variantId)!)
+  const found = new Set([id])
+  // The set grows while this goes over it.
+  for (const next of found) {
+    const mod = variants.get(next)!
+    const page = nexusId(mod.archive)
+    const names = new Set(own.get(next)?.map((plugin) => plugin.name))
+    for (const other of mods) {
+      const { own: said = [], page: shown = [] } = needs[other.modId] ?? {}
+      const asks = [...said, ...shown].some(
+        (need) =>
+          !need.optional &&
+          (need.modId ? need.modId === mod.modId : !!page && need.nexusMod === page),
+      )
+      // Another mod of the same page can be what is meant, but that is not certain.
+      if (
+        asks ||
+        own.get(other.id)?.some((p) => p.enabled && p.masters.some((master) => names.has(master)))
+      )
+        found.add(other.id)
+    }
+  }
+  found.delete(id)
+  return mods.filter((mod) => found.has(mod.id))
+}
+
 export function Mods({
   changes,
   api,
@@ -122,6 +158,18 @@ export function Mods({
   const { rows } = profile
   const table = useRef<HTMLDivElement>(null)
   const [menu, setMenu] = useState<{ at: MenuAt; id: string } | null>(null)
+  /** What mods need, read each time that a menu opens. */
+  const [needs, setNeeds] = useState<Record<string, Needs> | string>()
+  useEffect(() => {
+    if (!menu) return
+    let wanted = true
+    setNeeds(undefined)
+    Promise.resolve(problems?.needs() ?? {}).then(
+      (all) => wanted && setNeeds(all),
+      (err) => wanted && setNeeds(failure(err).message),
+    )
+    return () => void (wanted = false)
+  }, [menu, problems])
   const [detailed, setDetailed] = useState<string | null>(null)
   /** The mod whose versions are open. */
   const [choosing, setChoosing] = useState<string | null>(null)
@@ -217,6 +265,10 @@ export function Mods({
   const rowOf = (target: EventTarget) => (target as Element).closest<HTMLElement>('.at-mod[data-i]')
   const lineOf = (row: HTMLElement) => lines[Number(row.dataset.i)]
   const chosen = menu && items.find(({ mod }) => mod.id === menu.id)
+  const needing =
+    chosen && typeof needs === 'object'
+      ? dependants(chosen.mod.id, rows, variants, plugins, needs)
+      : []
   const places = new Map(lines.map(({ row }, i) => [row?.variantId, i]))
   function flip(which: Section[], closed: boolean) {
     const own = lines.flatMap(({ section }) => (section ? [section] : []))
@@ -352,6 +404,31 @@ export function Mods({
             },
             null,
             { label: chosen.row.enabled ? 'Disable' : 'Enable', go: () => toggle(menu.id) },
+            {
+              label: 'Disable all dependants',
+              hint: needing.length ? String(needing.length) : undefined,
+              title: needing.length
+                ? 'Turns off ' +
+                  listed(
+                    needing.map((mod) => mod.name),
+                    6,
+                  )
+                : typeof needs === 'string'
+                  ? needs
+                  : needs
+                    ? 'No active mod is known to need it'
+                    : 'Reading',
+              disabled: !needing.length,
+              go: () => {
+                const off = new Set(needing.map((mod) => mod.id))
+                change({
+                  rows: rows.map((row) =>
+                    off.has(row.variantId) ? { ...row, enabled: false } : row,
+                  ),
+                })
+                setSaid(count(off.size, 'mod') + ' disabled')
+              },
+            },
             {
               label: 'Remove from profile',
               title: 'It stays in the library',
