@@ -154,7 +154,7 @@ export function useNexus(
   const [checking, setChecking] = useState<{ done: number; total: number; stopping?: boolean }>()
   const [failed, setFailed] = useState<{ id: number; message: string }>()
   /** Files that a free account can only start on the website, one page after another. */
-  const [walk, setWalk] = useState<{ files: Wanted[]; at: number }>()
+  const [walk, setWalk] = useState<{ files: Wanted[]; at: number; before?: number | null }>()
   /** Mods that Atrium is about to download, by their page. */
   const [starting, setStarting] = useState<ReadonlySet<number>>(new Set())
   /** The mod of which somebody has to choose a file. */
@@ -167,6 +167,8 @@ export function useNexus(
   /** What the files were chosen for, by the ID of their download. */
   const wanted = useRef(new Map<string, Wanted>())
   const last = useRef<Loads>(undefined)
+  /** Downloads that something else tells about. */
+  const quiet = useRef((_: Load): boolean => false)
   const showing = useRef({ show, go, own })
   showing.current = { show, go, own }
 
@@ -194,6 +196,7 @@ export function useNexus(
     const old = new Map(known.map((load) => [load.id, load.state]))
     const news = next.downloads.filter((load) => {
       const { id, state } = load
+      if (quiet.current(load)) return false
       if (state === 'failed') return old.has(id) && old.get(id) !== state
       return !isPast(load) && !old.has(id) && !wanted.current.has(id)
     })
@@ -278,15 +281,20 @@ export function useNexus(
     await step([...pages, ...rest.filter(isNew)], 0)
   }
   async function step(files: Wanted[], at: number) {
-    setWalk(files[at] && { files, at })
+    // When this file came the last time, if it did.
+    const load = last.current?.downloads.find((l) => isOf(l, files[at]))
+    setWalk(files[at] && { files, at, before: load?.at })
     if (files[at]) await openPage(files[at].id, files[at].file)
   }
   // The next page opens once Atrium has the download of this one.
   useEffect(() => {
     const own = walk?.files[walk.at]
     const here = ['waiting', 'running', 'finished']
-    const load = loads?.find((l) => l.modId === own?.id && l.fileId === own.file)
-    if (!walk || !load || !here.includes(load.state)) return
+    const load = loads?.find((l) => isOf(l, own))
+    if (!walk || !load) return
+    // A small one can be in the library before this window draws again.
+    const past = load.state === 'imported' && load.at !== walk.before
+    if (!past && !here.includes(load.state)) return
     step(walk.files, walk.at + 1).catch(complain)
   }, [loads, walk])
   const complain = (err: unknown) =>
@@ -418,6 +426,7 @@ export function useNexus(
     failed,
     tracked,
     endorsed,
+    quiet,
     learn,
     name: (load: Load) => nameOf(load, wanted.current),
     /** Pauses, resumes or removes a download and the like. Says why if that does not work. */
@@ -529,6 +538,8 @@ function fit({ files }: NexusDetails) {
   const file = mainOf(files)
   return file && !unfit(file) ? file : undefined
 }
+const isOf = (load: Load, own: Wanted | undefined) =>
+  load.modId === own?.id && load.fileId === own.file
 const titleOf = ({ mod }: NexusDetails) => mod.name ?? 'Mod ' + mod.modId
 const look = ({ downloads }: Loads) =>
   JSON.stringify(downloads.map(({ id, state, name }) => [id, state, name]))

@@ -177,7 +177,7 @@ impl From<rusqlite::Error> for Failure {
 }
 type Result<T> = std::result::Result<T, Failure>;
 /// The version of the catalogue.
-const VERSION: i64 = 10;
+const VERSION: i64 = 11;
 /// The catalogue, the folder of the library and the record of events.
 pub struct Store(Connection, std::path::PathBuf, Events);
 
@@ -337,6 +337,9 @@ fn update(db: &mut Connection, sample: bool) -> Result<()> {
     }
     if schema < 10 {
         tx.execute_batch(include_str!("kept_settings.sql"))?;
+    }
+    if schema < 11 {
+        tx.execute_batch(include_str!("installs.sql"))?;
     }
     tx.commit()?;
     Ok(())

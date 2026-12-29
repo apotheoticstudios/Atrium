@@ -1,4 +1,4 @@
-import type { Collection, Comparison, Member, Used } from './collections'
+import type { Collection, Install, Member } from './collections'
 import type {
   Difference,
   Event,
@@ -191,12 +191,10 @@ export type Answers = {
   /** The newest one first. */
   collections: Collection[]
   collection: Member[]
-  /** Installs a mod of a collection whose archive is there already. */
-  installCollected: { variantId: string; notes: string[] }
+  /** What the person wants of them. The newest one first. */
+  collectionInstalls: Install[]
   /** Lets a version in the library stand for a mod of a collection. */
   setCollected: null
-  useCollection: Used
-  compareCollections: Comparison
   /** Its mods stay in the library and in the profiles. */
   removeCollection: null
 }

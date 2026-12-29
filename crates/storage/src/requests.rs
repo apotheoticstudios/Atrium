@@ -5,7 +5,6 @@
 //! picked in a dialog of the system comes in the `Context`.
 use crate::{
     backups,
-    collections::Place,
     events::EventQuery,
     handover::IniChange,
     history::Moment,
@@ -244,23 +243,12 @@ pub enum Request {
     Collection {
         id: String,
     },
-    /// Installs a mod of a collection whose archive is there already.
-    InstallCollected {
-        id: String,
-        position: usize,
-    },
+    /// What the user wants of each collection. `RunAction` changes that.
+    CollectionInstalls,
     SetCollected {
         id: String,
         position: usize,
         version: Option<String>,
-    },
-    UseCollection {
-        id: String,
-        place: Place,
-    },
-    CompareCollections {
-        old: String,
-        new: String,
     },
     RemoveCollection {
         id: String,
@@ -300,7 +288,6 @@ impl Request {
                 | Self::CaptureOutput { .. }
                 | Self::MoveLibrary
                 | Self::BringOver { .. }
-                | Self::InstallCollected { .. }
                 | Self::ChangeVersion { .. }
                 | Self::ChangeBack { .. }
         )
@@ -475,18 +462,12 @@ impl Store {
 
             Request::Collections => json!(self.collections()?),
             Request::Collection { id } => json!(self.collection(&id)?),
-            Request::InstallCollected { id, position } => {
-                json!(self.install_collected(&id, position, None, progress)?)
-            }
+            Request::CollectionInstalls => json!(self.installs()?),
             Request::SetCollected {
                 id,
                 position,
                 version,
             } => json!(self.set_collected(&id, position, version.as_deref())?),
-            Request::UseCollection { id, place } => json!(self.use_collection(&id, place)?),
-            Request::CompareCollections { old, new } => {
-                json!(self.compare_collections(&old, &new)?)
-            }
             Request::RemoveCollection { id } => json!(self.remove_collection(&id)?),
 
             Request::IgnoreUpdate { variant_id, ignore } => {
@@ -539,6 +520,7 @@ mod tests {
             json!({ "type": "libraryFolder" }),
             json!({ "type": "makeBackup" }),
             json!({ "type": "collections" }),
+            json!({ "type": "collectionInstalls" }),
         ] {
             ask(store, request.clone()).unwrap_or_else(|failure| panic!("{request}: {failure:?}"));
         }

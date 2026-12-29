@@ -1,25 +1,13 @@
-import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
-import type {
-  About,
-  Collection,
-  CollectionsApi,
-  Comparison,
-  Member,
-  Place,
-  Remark,
-  Used,
-} from '../collections'
+import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import type { About, Collection, CollectionsApi, Member, Remark } from '../collections'
 import { Icon } from '../icons'
 import { useKept } from '../kept'
 import type { Desk } from '../requests'
-import type { LibraryApi, Offer, Profile, Target, Variant, Workspace } from '../types'
-import { compared, related, type Collections, type Has } from './collect'
+import type { LibraryApi, Offer, Profile, Target, Variant } from '../types'
+import { isLive, setOf, type Own, type Shelf } from './collect'
 import { Bar, Confirm, Dialog } from './Dialog'
 import { failure } from './failure'
-import { SIGN_IN, type Nexus } from './nexus'
 import { hint } from './Hint'
-import { Differences } from './Restore'
-import { count } from './words'
 
 const MADE = 'Made by Atrium - '
 const Wrong = ({ children }: { children: string }) =>
@@ -29,17 +17,15 @@ const Wrong = ({ children }: { children: string }) =>
     </p>
   )
 
-/** Gets a collection from Nexus Mods, or from files. */
+/** Finds a collection by its address or in a file. The dialog of its installation comes next. */
 export function AddCollection({
   shelf,
   library,
-  nexus,
   receive,
   close,
 }: {
-  shelf: Collections
+  shelf: Shelf
   library: LibraryApi
-  nexus: Nexus
   receive: (offers: Offer[]) => void
   close: () => void
 }) {
@@ -49,17 +35,19 @@ export function AddCollection({
   /** Files that are ordinary mods. */
   const [mods, setMods] = useState<Offer[]>([])
   const { work } = shelf
-  async function download(e: FormEvent) {
+  async function find(e: FormEvent) {
     e.preventDefault()
     if (busy || !link.trim()) return
     setMods([])
-    if (!/\/collections\/\w/i.test(link))
-      return setError('This is not the address of a collection. Copy it from its page.')
+    const set = setOf(link)
+    if (!set) return setError('This is not the address of a collection. Copy it from its page.')
     setBusy(true)
     setError('')
     try {
-      await nexus.api!.act({ type: 'openLink', link })
+      const { name } = (await shelf.details(set.slug, set.revision)).set
+      const own = shelf.list?.find(({ key }) => key === set.slug.toLowerCase())
       close()
+      shelf.ask({ name, ...set, own })
     } catch (err) {
       setError(failure(err).message)
       setBusy(false)
@@ -81,9 +69,9 @@ export function AddCollection({
   }
   return (
     <Dialog title="Add collection" className="at-prof" locked={busy || !!work} close={close}>
-      <form noValidate onSubmit={(e) => void download(e)}>
+      <form noValidate onSubmit={(e) => void find(e)}>
         {work ? (
-          <Bar stage={work.name} done={work.done + work.part} total={work.total} cancellable />
+          <Bar stage={work.name} done={work.part} total={1} cancellable />
         ) : (
           <div className="at-form at-name">
             <label className="t-small" htmlFor="at-collink">
@@ -92,8 +80,8 @@ export function AddCollection({
             <input
               id="at-collink"
               className="t-body"
-              placeholder={nexus.account ? 'From its page on Nexus Mods' : SIGN_IN}
-              disabled={busy || !nexus.account}
+              placeholder="From its page on Nexus Mods"
+              disabled={busy}
               autoComplete="off"
               spellCheck={false}
               value={link}
@@ -135,161 +123,10 @@ export function AddCollection({
                 </button>
               )}
               <button className="at-btn t-strong primary" disabled={busy || !link.trim()}>
-                Download
+                Next
               </button>
             </>
           )}
-        </footer>
-      </form>
-    </Dialog>
-  )
-}
-
-/** Puts a collection into a profile, or updates one that has another revision of it. */
-export function UseCollection({
-  desk,
-  profiles,
-  all,
-  own,
-  start,
-  mods,
-  reload,
-  close,
-}: {
-  desk: Desk
-  profiles: Profile[]
-  all: Collection[]
-  own: Collection
-  start: string | undefined
-  /** Its mods, and how this profile has them. */
-  mods: (profileId: string | undefined) => (Member & { has: Has | undefined })[] | undefined
-  reload: () => Promise<Workspace>
-  close: (used?: Used, profileId?: string) => void
-}) {
-  /** Empty for a new one. */
-  const [to, setTo] = useState(
-    () => start ?? profiles.find(({ id }) => !own.profiles.includes(id))?.id ?? '',
-  )
-  const [name, setName] = useState(() => [...own.info.name].slice(0, 64).join(''))
-  const [change, setChange] = useState<{ to: string; is: Comparison }>()
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState('')
-  const old = all.find((c) => c !== own && c.profiles.includes(to) && related(c, own))
-  useEffect(() => {
-    if (!old) return
-    let wanted = true
-    desk.ask('compareCollections', { old: old.id, new: own.id }).then(
-      (is) => wanted && setChange({ to, is }),
-      (err) => wanted && setError(failure(err).message),
-    )
-    return () => {
-      wanted = false
-    }
-  }, [desk, old?.id, own.id, to])
-  const taken =
-    !to && profiles.some((p) => p.name.toLowerCase() === name.trim().toLowerCase())
-      ? 'Another profile has this name.'
-      : ''
-  const list = mods(to || undefined) ?? []
-  const lacking = list.filter((mod) => mod.state !== 'installed' && !mod.optional).length
-  const turned = list.filter((mod) => mod.has === 'other').length
-  const facts = [
-    count(own.installed, 'mod'),
-    lacking && `${lacking} not installed`,
-    !old && turned && `${turned} in another version, which stays`,
-  ]
-  async function go(e: FormEvent) {
-    e.preventDefault()
-    if (busy || taken || (!to && !name.trim())) return
-    setBusy(true)
-    setError('')
-    try {
-      const { profiles } = await reload()
-      let place: Place = { type: 'new', name }
-      if (to) {
-        const { id, revision } = profiles.find((p) => p.id === to)!
-        place = { type: 'profile', target: { id, revision } }
-      }
-      const used = await desk.ask('useCollection', { id: own.id, place })
-      close(used, used.workspace.selectedId!)
-    } catch (err) {
-      setError(failure(err).message)
-      setBusy(false)
-    }
-  }
-  return (
-    <Dialog
-      title={(old ? 'Update to ' : 'Use ') + own.info.name}
-      className="at-prof at-colin"
-      locked={busy}
-      close={() => close()}
-    >
-      <form noValidate onSubmit={(e) => void go(e)}>
-        <div className="at-form">
-          <label className="t-small" htmlFor={to ? 'at-colto' : 'at-colname'}>
-            Profile
-          </label>
-          <div className="to">
-            {to ? (
-              <select
-                id="at-colto"
-                className="t-body"
-                disabled={busy}
-                value={to}
-                onChange={(e) => setTo(e.currentTarget.value)}
-              >
-                {profiles.map(({ id, name }) => (
-                  <option key={id} value={id}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            ) : (
-              <input
-                id="at-colname"
-                className="t-body"
-                maxLength={64}
-                autoComplete="off"
-                spellCheck={false}
-                disabled={busy}
-                value={name}
-                onChange={(e) => setName(e.currentTarget.value)}
-              />
-            )}
-            <button
-              type="button"
-              className="at-btn t-strong"
-              disabled={busy}
-              onClick={() => setTo(to ? '' : profiles[0].id)}
-            >
-              {to ? 'New profile' : 'Existing'}
-            </button>
-          </div>
-          <span className="label t-small">Mods</span>
-          <span className="t-body">{facts.filter(Boolean).join(', ')}</span>
-          <Wrong>{error || taken}</Wrong>
-        </div>
-        {old && (
-          <Differences
-            lines={change?.to === to ? compared(change.is) : undefined}
-            empty="Both revisions have the same mods."
-          />
-        )}
-        <footer>
-          <button
-            type="button"
-            className="at-btn t-strong quiet cancel"
-            disabled={busy}
-            onClick={() => close()}
-          >
-            Cancel
-          </button>
-          <button
-            className="at-btn t-strong primary"
-            disabled={busy || !!taken || (!to && !name.trim())}
-          >
-            {old || (to && own.profiles.includes(to)) ? 'Update' : 'Use'}
-          </button>
         </footer>
       </form>
     </Dialog>
@@ -372,21 +209,23 @@ export function Stand({
   )
 }
 
+/** Asks before an installation ends or a collection leaves the library. */
 export function Remove({
-  desk,
   own,
+  remove,
   close,
 }: {
-  desk: Desk
-  own: Collection
+  own: Own
+  remove: () => Promise<void>
   close: (done?: boolean) => void
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const live = isLive(own)
   async function go() {
     setBusy(true)
     try {
-      await desk.ask('removeCollection', { id: own.id })
+      await remove()
       close(true)
     } catch (err) {
       setError(failure(err).message)
@@ -395,14 +234,16 @@ export function Remove({
   }
   return (
     <Confirm
-      title={`Remove ${own.info.name}?`}
-      action="Remove"
+      title={live ? `Stop installing ${own.name}?` : `Remove ${own.name}?`}
+      action={live ? 'Stop installing' : 'Remove'}
       busy={busy}
       error={error}
       go={() => void go()}
       close={() => close()}
     >
-      Its mods stay in the library and in your profiles. Its rules for LOOT no longer count.
+      {live
+        ? 'Its open downloads are deleted. Mods that are installed stay in the library.'
+        : 'Its mods stay in the library and in your profiles. Its rules for LOOT no longer count.'}
     </Confirm>
   )
 }

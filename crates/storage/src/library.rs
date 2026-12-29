@@ -175,9 +175,9 @@ pub(super) fn lock(root: &Path) -> Result<File> {
             done => Ok(done?),
         })
     };
-    // A check that gives way can still have to finish reading a large file.
+    // A check that gives way can still have to finish reading a large file, and so can a mod.
     let mut result = locked();
-    while result.is_err() && SPARE.load(Relaxed) > 0 {
+    while result.is_err() && (SPARE.load(Relaxed) > 0 || BRIEF.load(Relaxed) > 0) {
         result = locked();
     }
     result.map_err(|_| {
@@ -190,6 +190,23 @@ pub(super) fn lock(root: &Path) -> Result<File> {
         directory(&root.join(name))?
     }
     Ok(guard)
+}
+
+/// How many mods of collections have the lock.
+static BRIEF: AtomicUsize = AtomicUsize::new(0);
+/// Exists while the mod of a collection goes into the library. There can be hundreds in a row, so
+/// that anything else would often fail. It waits for the end of one instead.
+pub(super) struct Brief;
+impl Brief {
+    pub fn begin() -> Self {
+        BRIEF.fetch_add(1, Relaxed);
+        Self
+    }
+}
+impl Drop for Brief {
+    fn drop(&mut self) {
+        BRIEF.fetch_sub(1, Relaxed);
+    }
 }
 
 /// How many checks that give way have the lock.

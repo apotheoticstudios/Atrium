@@ -772,7 +772,7 @@ fn upgrade(versions: &[&str]) {
 
     let new = rusqlite::Connection::open(&path).unwrap();
     let number = |sql: &str| new.query_row(sql, [], |row| row.get::<_, i64>(0));
-    assert_eq!(number("PRAGMA user_version").unwrap(), 10);
+    assert_eq!(number("PRAGMA user_version").unwrap(), 11);
     let mut broken = new.prepare("PRAGMA foreign_key_check").unwrap();
     assert!(!broken.exists([]).unwrap());
     // One archive can be there with several versions now.

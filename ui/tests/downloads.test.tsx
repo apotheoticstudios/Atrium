@@ -453,6 +453,7 @@ test('Update all takes a free account through the pages, one after another', asy
   const [oak, snow] = [await add('Oak', 1), await add('Snow', 2)]
   const own = nexus({ account: async () => ({ name: 'Sam', premium: false }) })
   own.known.sources = [source(oak.variantId), source(snow.variantId, { modId: 2 })]
+  own.all.downloads = [load(10, { state: 'imported', at: 1 })]
   await mount({ nexus: own.api })
   await visit('library')
   const row = query('main .at-mod[data-id]')
@@ -462,8 +463,11 @@ test('Update all takes a free account through the pages, one after another', asy
   await press('Update')
   expect(sent(own)).toEqual(['open 1 10'])
   expect(text('.at-corner')).toContain('1 of 2: Oak')
-  // The next page opens once the first download is here.
-  own.all.downloads = [load(10)]
+  // The next page opens once the first download is here. A small one can be installed before this
+  // window hears of it, but not one from an earlier time.
+  await own.tell()
+  expect(text('.at-corner')).toContain('1 of 2: Oak')
+  own.all.downloads = [load(10, { state: 'imported', at: 2 })]
   await own.tell()
   expect(sent(own)).toEqual(['open 1 10', 'open 2 10'])
   expect(text('.at-corner')).toContain('2 of 2: Snow')
@@ -471,6 +475,9 @@ test('Update all takes a free account through the pages, one after another', asy
   await press('Stop')
   expect(document.querySelector('.at-note')).toBeNull()
 
+  // One that is on its way needs no page.
+  own.all.downloads = [load(10)]
+  await own.tell()
   await open('Updates')
   await press('Update all 2')
   expect(sent(own).slice(2)).toEqual(['open 2 10'])

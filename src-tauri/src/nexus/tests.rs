@@ -8,10 +8,10 @@ use std::{
 const SECRET: &str = "s3cret-key==";
 
 /// Answers each request with what `reply` writes, and keeps the requests.
-struct Server {
-    client: Client,
+pub(super) struct Server {
+    pub client: Client,
     base: String,
-    seen: Arc<Mutex<Vec<String>>>,
+    pub seen: Arc<Mutex<Vec<String>>>,
     _dir: tempdir::Dir,
     folder: PathBuf,
 }
@@ -38,7 +38,7 @@ mod tempdir {
         }
     }
 }
-fn serve(reply: impl Fn(&str, &str) -> Vec<u8> + Send + 'static) -> Server {
+pub(super) fn serve(reply: impl Fn(&str, &str) -> Vec<u8> + Send + 'static) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
@@ -76,7 +76,7 @@ fn http(status: u16, headers: &str, body: &str) -> Vec<u8> {
     format!("HTTP/1.1 {status} X\r\nContent-Length: {length}\r\nConnection: close\r\n{headers}\r\n{body}")
         .into_bytes()
 }
-fn ok(body: &str) -> Vec<u8> {
+pub(super) fn ok(body: &str) -> Vec<u8> {
     http(200, "", body)
 }
 /// A mod with one file of this name and size, whose bytes are "0123456789".

@@ -5,6 +5,7 @@ import { changesOf, type Deployed } from './features/changes'
 import { Browse } from './features/Browse'
 import { useCollections } from './features/collect'
 import { Collections } from './features/Collections'
+import { InstallCollection } from './features/InstallCollection'
 import { Conflicts, type View } from './features/Conflicts'
 import { Downloads } from './features/DownloadsPage'
 import { conflictFiles, conflictsOf, judge, none } from './features/pairs'
@@ -392,9 +393,15 @@ export function App(props: AppProps) {
     api: props.collections,
     library,
     nexus,
-    open: page === 'collections',
+    page,
+    go,
     data: state.data,
+    save,
+    load: replace,
     refresh: () => perform({ type: 'load' }),
+    open: async (id) => {
+      await perform({ type: 'select', id }).then(() => go('mods'), notSaved)
+    },
     show: setNote,
   })
 
@@ -408,7 +415,12 @@ export function App(props: AppProps) {
     nexus,
     profile: saved,
     open: page === 'problems',
-    busy: busy || moving || starting.length > 0 || jobs.some((job) => !job.failed),
+    busy:
+      busy ||
+      collections.installing ||
+      moving ||
+      starting.length > 0 ||
+      jobs.some((job) => !job.failed),
     playing: live.some((run) => run.game),
     since,
     save,
@@ -590,12 +602,13 @@ export function App(props: AppProps) {
   )
   const knowing = useRef(nexus.know)
   knowing.current = nexus.know
-  // A collection took a download that it waited for.
+  const arrived = useRef(collections.arrived)
+  arrived.current = collections.arrived
   useEffect(() => {
     if (!props.nexus) return
-    const sub = props.nexus.collected(() => void perform({ type: 'load' }).catch(notSaved))
+    const sub = props.nexus.collected((id) => void arrived.current(id).catch(notSaved))
     return () => void sub.then((stop) => stop())
-  }, [props.nexus, perform, notSaved])
+  }, [props.nexus, notSaved])
   const collecting = useRef<typeof collections.add>(undefined)
   collecting.current = page === 'collections' && collections.ready ? collections.add : undefined
   const browsed = useRef(false)
@@ -668,11 +681,12 @@ export function App(props: AppProps) {
 
   /** Changes the mods of these profiles. */
   async function editRows(profileIds: string[], turn: (rows: Row[]) => Row[]) {
-    const { profiles, variants } = now.current.data!
-    if (profileIds.includes(saved!.id)) {
+    await collections.settling.current
+    const { profiles, variants, selectedId } = now.current.data!
+    if (profileIds.includes(selectedId!)) {
       change({ rows: turn(latest().rows) })
     }
-    const others = profiles.filter((p) => p.id !== saved!.id && profileIds.includes(p.id))
+    const others = profiles.filter((p) => p.id !== selectedId && profileIds.includes(p.id))
     if (!others.length) return
     const saves = others.map((p): Action => {
       const rows = turn(p.rows)
@@ -684,7 +698,7 @@ export function App(props: AppProps) {
       }
     })
     // Saving a profile also opens it, so this one is opened again.
-    await perform(...saves, { type: 'select', id: saved!.id }).catch(notSaved)
+    await perform(...saves, { type: 'select', id: selectedId! }).catch(notSaved)
   }
 
   /** Gives mods to profiles in their newest version or in the one named. Null takes them out. */
@@ -937,6 +951,14 @@ export function App(props: AppProps) {
             openLink={library?.open}
             perform={perform}
             settings={() => go('settings')}
+            collections={
+              props.collections && {
+                api: props.collections,
+                shelf: collections,
+                runtime: game?.runtime,
+                show: () => go('collections'),
+              }
+            }
           />
         )}
         {page === 'downloads' && (
@@ -963,9 +985,8 @@ export function App(props: AppProps) {
               runtime={game?.runtime}
               edit={editRows}
               save={save}
-              reload={() => perform({ type: 'load' })}
-              load={replace}
               receive={receive}
+              browse={() => go('browse', 'collections')}
               tell={setNote}
             />
           ) : (
@@ -1181,6 +1202,15 @@ export function App(props: AppProps) {
         )}
         {note && <Notice note={note} close={() => setNote(null)} />}
       </div>
+      {collections.asked && (
+        <InstallCollection
+          shelf={collections}
+          nexus={nexus}
+          profiles={data.profiles}
+          runtime={game?.runtime}
+          settings={() => go('settings')}
+        />
+      )}
     </div>
   )
 }

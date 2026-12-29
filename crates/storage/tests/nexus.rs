@@ -204,7 +204,7 @@ fn older_databases_learn_the_pages_of_their_archives() {
         .unwrap()
         .execute_batch(
             "DROP TABLE kept_settings; DROP TABLE needs; DROP TABLE local_tools; DROP TABLE game_installation; DROP TABLE nexus_files;
-             DROP TABLE profile_collections; DROP TABLE collection_mods;
+             DROP TABLE collection_installs; DROP TABLE profile_collections; DROP TABLE collection_mods;
              DROP TABLE collections; DROP TABLE archive_md5;
              DROP TABLE handed_over; DROP TABLE own_saves; DROP TABLE mod_details;
              DROP TABLE former_names; DROP TABLE sections; DROP TABLE hidden_files; DROP TABLE silenced; DROP TABLE searches;

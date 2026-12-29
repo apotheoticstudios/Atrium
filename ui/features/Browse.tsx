@@ -4,6 +4,7 @@ import type { NexusMod, Sort } from '../nexus'
 import type { Action, Bookmark, Variant } from '../types'
 import { active, ask, blank, BrowseFilters, date, type Filters } from './BrowseFilters'
 import { BrowseMod, mark, ownFiles } from './BrowseMod'
+import { BrowseCollections } from './BrowseCollections'
 import { Dialog } from './Dialog'
 import { Quick } from './Downloads'
 import { Empty } from './Empty'
@@ -11,6 +12,7 @@ import { failure, type Failure } from './failure'
 import { pageId, plain, short } from './format'
 import type { Nexus } from './nexus'
 import { hint } from './Hint'
+import { useKept } from '../kept'
 import { count } from './words'
 
 const SORTS: [Sort, string][] = [
@@ -42,9 +44,10 @@ export function Browse({
   openLink,
   perform,
   settings,
+  collections,
 }: {
   hidden: boolean
-  /** The number of the mod that another screen wants to show here. */
+  /** The number of the mod that another screen wants to show here, or `collections`. */
   at: string | undefined
   nexus: Nexus
   variants: Variant[]
@@ -53,8 +56,14 @@ export function Browse({
   perform: (action: Action) => Promise<unknown>
   /** Opens Settings. */
   settings: () => void
+  /** What Browse needs for collections. */
+  collections?: Omit<
+    Parameters<typeof BrowseCollections>[0],
+    'hidden' | 'nexus' | 'kinds' | 'settings'
+  >
 }) {
   const { api, adult } = nexus
+  const [kind, setKind] = useKept('browse', 'Mods')
   const [text, setText] = useState('')
   const [filters, setFilters] = useState<Filters>({ ...blank, dates: '7' })
   const [sort, setSort] = useState({ by: 'endorsements' as Sort, up: false, seed: 0 })
@@ -68,7 +77,8 @@ export function Browse({
   /** The mod that was picked, which a link can do for one that is not in the list. */
   const [picked, setPicked] = useState<{ id: number; linked: boolean }>()
   useEffect(() => {
-    if (at) setPicked({ id: Number(at), linked: true })
+    if (at) setKind(at === 'collections' ? 'Collections' : 'Mods')
+    if (at && at !== 'collections') setPicked({ id: Number(at), linked: true })
   }, [at])
   const list = useRef<HTMLDivElement>(null)
   const filterButton = useRef<HTMLButtonElement>(null)
@@ -141,6 +151,22 @@ export function Browse({
   }
 
   if (!api) return hidden ? null : <Empty text="Open the desktop app to browse Nexus Mods." />
+  const kinds = collections && (
+    <div className="tabs" role="group" aria-label="Browse">
+      {['Mods', 'Collections'].map((name) => (
+        <button
+          key={name}
+          className="at-tool t-small"
+          aria-pressed={kind === name}
+          onClick={() => setKind(name)}
+        >
+          {name}
+        </button>
+      ))}
+    </div>
+  )
+  if (collections && kind === 'Collections')
+    return <BrowseCollections {...{ hidden, nexus, kinds, settings }} {...collections} />
   const saved = links.length > 0 && (
     <button className="at-tool t-small filter" onClick={() => setListing(true)}>
       Saved links
@@ -187,6 +213,7 @@ export function Browse({
       ) : (
         <div className="at-nxs">
           <div className="at-nxbar">
+            {kinds}
             <span className="count t-small muted" role="status">
               {found && count(found.total, 'result')}
             </span>
