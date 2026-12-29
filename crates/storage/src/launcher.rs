@@ -484,7 +484,7 @@ impl Store {
                 _ if deployed.game => Check::new(
                     "Deployment",
                     "blocked",
-                    "Skyrim does not have the files of this saved revision. Deploy it first.",
+                    "Skyrim does not have the files of this profile as it is now. Deploy it first.",
                 ),
                 Some(_) => Check::new(
                     "Deployment",

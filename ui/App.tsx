@@ -706,9 +706,8 @@ export function App(props: AppProps) {
         const found = await act({ type: 'check' })
         const problems = found!.checks.filter((c) => c.level === 'blocked')
         if (problems.length) {
-          const own = ['Recovery', 'Deployment']
-          if (own.includes(problems[0].label)) await deploy.check()
-          else setNote(cannotLaunch(found!, problems[0]))
+          const own = ['Recovery', 'Deployment'].includes(problems[0].label)
+          if (!own || !(await deploy.check())) setNote(cannotLaunch(found!, problems[0]))
           return
         }
       }
@@ -731,7 +730,9 @@ export function App(props: AppProps) {
         ? { label: 'Open Settings', go: () => go('settings') }
         : plugin
           ? { label: 'Show in Plugins', go: () => go('plugins') }
-          : undefined
+          : label === 'Deployment'
+            ? { label: 'Deploy', go: () => void deploy.start('deploy') }
+            : undefined
     const all = { label: 'Show all', go: () => go('problems') }
     return {
       kind: 'cross' as const,

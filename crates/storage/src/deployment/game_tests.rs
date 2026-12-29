@@ -128,6 +128,10 @@ fn skyrim_only_starts_with_the_files_of_the_profile() {
     world.rows[0].enabled = false;
     world.save();
     assert!(start(&mut world).unwrap_err().contains("Deploy it first"));
+    deploy(&mut world, false).unwrap();
+    assert!(start(&mut world).is_ok());
+    deploy(&mut world, true).unwrap();
+    assert!(start(&mut world).unwrap_err().contains("Deploy it first"));
 }
 
 #[test]

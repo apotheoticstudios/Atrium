@@ -208,7 +208,7 @@ export function useDeploy({
         text: 'Atrium put the folder back to how it was before.',
       })
     })
-  /** Looks at the folder and puts right what it can. */
+  /** Looks at the folder and puts right what it can. Answers whether there was anything to say. */
   async function check() {
     try {
       const now = await api!.status()
@@ -219,9 +219,11 @@ export function useDeploy({
       else if (now.recovery?.review)
         stop(unfinished(now, 'Some files could not be put back. Close the programs that use them.'))
       else if (now.recovery) await recover(now)
+      else return false
     } catch (err) {
       stop({ kind: 'cross', title: 'Can’t check the folder', text: failure(err).message })
     }
+    return true
   }
   async function choose() {
     try {

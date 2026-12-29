@@ -317,6 +317,42 @@ test('Launch checks first, and starts Skyrim only when nothing is in the way', a
   expect(document.querySelector('.at-note')).toBeNull()
 })
 
+test('Launch says when Skyrim does not have the files of the profile, and deploys them', async () => {
+  await api.choose()
+  // Only a deployment into Skyrim blocks, so this does as if the folder was that.
+  const sent: string[] = []
+  const real: LauncherApi = async (target, action) => {
+    if (action.type === 'runGame') sent.push(action.type)
+    const now = await launcher(target, action.type === 'runGame' ? { type: 'status' } : action)
+    const checks = now!.checks.filter((c) => c.label === 'Deployment')
+    const blocked = checks.filter((c) => c.level !== 'ok').map((c) => ({ ...c, level: 'blocked' }))
+    const { game } = ready
+    return { ...now!, game, checks: blocked, blockers: blocked.length } as LaunchState
+  }
+  await mount({ launcher: real })
+  const blocks = async () => {
+    await press('Launch')
+    expect(text('.at-note')).toContain('Can’t launch')
+    expect(sent).toEqual([])
+    // The note offers it, not the button beside Launch.
+    await act(async () => query<HTMLButtonElement>('.at-note .primary').click())
+    await wait(200)
+    expect(document.querySelector('.at-note')).toBeNull()
+    await press('Launch')
+    expect(sent.splice(0)).toEqual(['runGame'])
+  }
+  expect(read()).toBe('BASE')
+  await blocks()
+  expect(read()).toBe('2')
+  await press('Purge mods')
+  await blocks()
+  // Another revision of the profile is deployed.
+  await visit('conflicts')
+  await press('Oak')
+  await blocks()
+  expect(read()).toBe('1')
+})
+
 test('Launch does not wait for the check of Problems, which follows later', async () => {
   const sent: string[] = []
   let done!: () => void
