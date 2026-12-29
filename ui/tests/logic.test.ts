@@ -327,7 +327,8 @@ test('only files that the library can read can be installed', () => {
   }
   for (const end of ['zip', '7z', 'RAR', 'exe']) expect(off('Oak-7-1.' + end)).toBeUndefined()
   expect(off('Oak-7-1.pdf')).toBe('Atrium cannot import pdf files.')
-  expect(off('Oak')).toBe('Atrium does not know what kind of file this is.')
+  // Only the download finds out what these are.
+  expect(off('Oak 1.7.99-7-1-2-1787767624')).toBeUndefined()
 })
 
 test('other versions of a mod go by the groups of Nexus Mods, not by the highest number', () => {

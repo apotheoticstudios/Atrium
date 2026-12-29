@@ -363,6 +363,25 @@ test('a file that cannot be imported says so before the download', async () => {
   expect(text('.now')).toBe('Atrium cannot import pdf files.')
 })
 
+test('a file of a kind that Nexus Mods does not list can be installed', async () => {
+  const filename = 'Pines-1-2-0-1600000000'
+  const own = nexus({ details: async (id) => details(id, { files: [file(10, { filename })] }) })
+  const real = 'Pines 1 2.0 2020-09-13T12-26Z Ae46WdHwC.zip'
+  await browse(own, { dispatch: named(real) })
+  await press('Install')
+  await own.finish('1-10', { filename: real })
+  expect(field('Version').value).toBe('2.0')
+  await press('Import')
+  await wait(100)
+  expect(text('.at-page .get')).toBe('In library')
+
+  // The download can turn out to be something else.
+  const message = 'Choose ZIP, 7z, RAR or self-extracting EXE archives.'
+  await act(async () => app.drop({ Err: { message } }))
+  await wait()
+  expect(document.body.textContent).toContain(message)
+})
+
 test('an older version in the library is marked, and saved links are still there', async () => {
   const opened: string[] = []
   await library.importZip(1, { name: 'Pines', version: '1.0', author: '', category: '' }, null)

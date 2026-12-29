@@ -375,6 +375,10 @@ fn new_files_get_a_name_like_the_older_ones() {
     let last = r#","name":"Oak","version":"Final","detectedFileExtension":"7z""#;
     assert_eq!(name(new, last), "Oak-5-0-Final-0000000000.7z");
     assert_eq!(name(new, ""), "Mod-5-0-0000000000");
+    // Without an ending, the page lets the download find out what it is.
+    let unknown =
+        r#","name":"Oak","version":"1.6.3","date":1787767624,"detectedFileExtension":null"#;
+    assert_eq!(name(new, unknown), "Oak-5-1-6-3-1787767624");
     let old = "Oak 1.2-5-1-2-1600000000.zip";
     assert_eq!(name(old, r#","name":"Other""#), old);
     assert_eq!(

@@ -310,7 +310,7 @@ struct ModFile {
     /// The name of the file itself for older files, and only a place on the server for new ones.
     #[serde(skip_serializing)]
     uri: Option<String>,
-    /// Without a dot. Older files do not have it.
+    /// Without a dot. Older files do not have it, and neither do some of the first new ones.
     #[serde(skip_serializing)]
     detected_file_extension: Option<String>,
     /// What Atrium calls the file. Only the page gets this.
