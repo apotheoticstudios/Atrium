@@ -27,7 +27,7 @@ use std::{
         atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed},
         Arc, Mutex,
     },
-    time::SystemTime,
+    time::{Duration, SystemTime},
 };
 use threads::{lock, unlock, Shared, Work};
 use zip::{CompressionMethod, ZipArchive};
@@ -163,13 +163,17 @@ pub(crate) struct Copied {
     pub digest: String,
     pub bytes: u64,
     pub extension: &'static str,
-    /// What the file looked like before it was read.
+    /// What the file was like before it was read.
     pub seen: Option<Seen>,
 }
 /// The size of a file and when it was changed.
 type Seen = (u64, SystemTime);
+/// Nothing if the file is so new that another change could get the same time. The clock for files
+/// on Windows makes steps of 16 ms.
 fn seen(info: &fs::Metadata) -> Option<Seen> {
-    Some((info.len(), info.modified().ok()?))
+    let changed = info.modified().ok()?;
+    let age = changed.elapsed().ok()?;
+    (age > Duration::from_millis(100)).then_some((info.len(), changed))
 }
 
 /// Fails before a long copy instead of after it, if the drive lacks the space.
@@ -203,6 +207,7 @@ pub(crate) fn copy_archive(
             "Choose a ZIP, 7z, RAR or self-extracting EXE archive on this computer. Folders and links are unsupported.",
         ));
     }
+    let seen = seen(&info);
     let size = info.len();
     let stage = match dest {
         Some(_) => "Copying archive",
@@ -249,7 +254,7 @@ pub(crate) fn copy_archive(
         digest: hex(hash),
         bytes: size,
         extension,
-        seen: seen(&info),
+        seen,
     })
 }
 
@@ -284,7 +289,7 @@ pub(crate) fn link_archive(
             return Ok(Some(linked));
         }
     }
-    fs::remove_file(dest)?;
+    retry(|| fs::remove_file(dest))?;
     Ok(None)
 }
 

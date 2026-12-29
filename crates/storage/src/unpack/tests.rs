@@ -646,6 +646,17 @@ fn only_a_file_that_is_all_archive_gets_a_second_name() {
     let archive = solid(&[("a", b"one")], vec![EncoderMethod::LZMA2.into()]);
     fs::write(&source, &archive).unwrap();
     let copied = link(None).0.unwrap().unwrap();
+    assert_eq!(copied.seen, None, "too new to tell whether it changes");
+    fs::remove_file(&dest).unwrap();
+    let old = SystemTime::now() - Duration::from_secs(9);
+    let set = |time| {
+        File::options()
+            .write(true)
+            .open(&source)?
+            .set_modified(time)
+    };
+    set(old).unwrap();
+    let copied = link(None).0.unwrap().unwrap();
     assert_eq!(copied.digest, hex(Sha256::new_with_prefix(&archive)));
     assert_eq!(
         (copied.bytes, copied.extension),
@@ -654,7 +665,15 @@ fn only_a_file_that_is_all_archive_gets_a_second_name() {
     fs::remove_file(&dest).unwrap();
     // What is known already is not read again.
     let (linked, read) = link(Some(&copied));
-    assert_eq!((linked.unwrap().unwrap().digest, read), (copied.digest, 0));
+    assert_eq!(
+        (&linked.unwrap().unwrap().digest, read),
+        (&copied.digest, 0)
+    );
+    fs::remove_file(&dest).unwrap();
+    set(old + Duration::from_secs(1)).unwrap();
+    let (linked, read) = link(Some(&copied));
+    assert_eq!(linked.unwrap().unwrap().digest, copied.digest);
+    assert!(read > 0);
     fs::remove_file(&dest).unwrap();
 
     fs::write(&source, program(&archive)).unwrap();
