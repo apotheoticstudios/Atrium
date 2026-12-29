@@ -7,7 +7,12 @@ mod target;
 pub(crate) use pages::{at_top, PLUGINS};
 pub use pages::{FilePage, FileQuery, Filter, Found, Listed, Relation, Score, Selected, Summary};
 
-use crate::{path_key::check_path, priority::Hidden, unpack, Policy, Result, Row};
+use crate::{
+    path_key::check_path,
+    priority::Hidden,
+    unpack::{self, threads},
+    Policy, Result, Row,
+};
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{
@@ -91,6 +96,14 @@ impl Report {
             path: path.to_owned(),
             message: message.into(),
         });
+    }
+    /// Takes over what several threads found.
+    fn gather(&mut self, looked: Vec<(PreviewFile, Self)>) -> Vec<PreviewFile> {
+        let files = looked.into_iter().map(|(file, found)| {
+            self.0.extend(found.0);
+            file
+        });
+        files.collect()
     }
 }
 
@@ -193,37 +206,41 @@ impl Winners {
             order,
             mut report,
         } = self;
-        let mut target = target.map(|dir| Target::open(dir, root, claims.is_empty(), &mut report));
-        let total = claims.len() as u64;
-        let files = claims
-            .into_iter()
-            .zip(0..)
-            .map(|((key, claim), done)| {
-                let winner = claim.winner();
-                let mut file = PreviewFile {
-                    path: winner.path.clone(),
-                    winner_id: winner.variant_id.clone(),
-                    reason: claim.reason.to_owned(),
-                    operation: None,
-                    before_digest: None,
-                    key,
-                    providers: Vec::new(),
+        let target = target.map(|dir| Target::open(dir, root, claims.is_empty(), &mut report));
+        let file = |(key, claim): &(String, Claim)| {
+            let winner = claim.winner();
+            PreviewFile {
+                path: winner.path.clone(),
+                winner_id: winner.variant_id.clone(),
+                reason: claim.reason.to_owned(),
+                operation: None,
+                before_digest: None,
+                key: key.clone(),
+                providers: Vec::new(),
+            }
+        };
+        let mut files: Vec<_> = if let Some(target) = target {
+            let look = |item: &(String, Claim)| {
+                let (mut file, mut found) = (file(item), Report::default());
+                let winner = item.1.winner();
+                // Only a well-formed digest may name a file in the library.
+                let operation = if item.1.blocked || !is_digest(&winner.digest) {
+                    "blocked"
+                } else {
+                    let label = &labels[&winner.variant_id];
+                    target.compare(&mut file, winner, label, &mut found)
                 };
-                if let Some(target) = &mut target {
-                    unpack::report(progress, "Checking files", done, total)?;
-                    // Only a well-formed digest may name a file in the library.
-                    let operation = if claim.blocked || !is_digest(&winner.digest) {
-                        "blocked"
-                    } else {
-                        let label = &labels[&winner.variant_id];
-                        target.compare(&mut file, winner, label, &mut report)
-                    };
-                    file.operation = Some(operation.to_owned());
-                }
-                file.providers = claim.providers;
-                Ok(file)
-            })
-            .collect::<Result<_>>()?;
+                file.operation = Some(operation.to_owned());
+                Ok((file, found))
+            };
+            let looked = threads::look(&claims, look, "Checking files", progress)?;
+            report.gather(looked)
+        } else {
+            claims.iter().map(file).collect()
+        };
+        for (file, (_, claim)) in files.iter_mut().zip(claims) {
+            file.providers = claim.providers;
+        }
         Ok(Analysis {
             files,
             blockers: report.0.into_iter().collect(),
@@ -444,7 +461,7 @@ pub(crate) use target::{
 };
 pub(crate) fn observe_paths<'a>(
     root: &Path,
-    paths: impl ExactSizeIterator<Item = (&'a String, &'a String)>,
+    paths: impl Iterator<Item = (&'a String, &'a String)>,
     progress: &mut unpack::Report<'_>,
 ) -> Result<Analysis> {
     let mut report = Report::default();

@@ -281,6 +281,18 @@ pub(super) fn prepare(
             && preview::digest(&blob).as_ref() != Some(&old.digest)
     });
     let mut suspects: Vec<_> = logs.map(|old| old.digest.clone()).collect();
+    // The deployed files that no mod supplies any more.
+    let observe = |previous: &BTreeMap<String, Owned>,
+                   supplied: &HashSet<&String>,
+                   progress: &mut unpack::Report<'_>| {
+        let gone = previous.iter().filter(|(key, _)| !supplied.contains(key));
+        preview::observe_paths(
+            &location.path,
+            gone.map(|(key, f)| (key, &f.path)),
+            progress,
+        )
+    };
+    let mut rest = None;
     if let Some(target) = target {
         location.check_drive(library)?;
         repairable = self::repairable(db, library)?;
@@ -300,6 +312,8 @@ pub(super) fn prepare(
         suspects.extend(analysis.suspects());
         plan.blockers
             .extend(analysis.blockers.into_iter().map(Issue::from));
+        let supplied = analysis.files.iter().map(|file| &file.key).collect();
+        rest = Some(observe(&previous, &supplied, progress)?);
         let mut names = db.prepare("SELECT id,name,version FROM variants")?;
         let labels = names
             .query_map([], |r| {
@@ -397,11 +411,10 @@ pub(super) fn prepare(
     }
     // Switching away from a mod restores the first displaced original, never
     // the previous mod's bytes. Rollback uses a separate per-step before hash.
-    let rest = preview::observe_paths(
-        &location.path,
-        previous.iter().map(|(key, f)| (key, &f.path)),
-        progress,
-    )?;
+    let rest = match rest {
+        Some(rest) => rest,
+        None => observe(&previous, &HashSet::new(), progress)?,
+    };
     plan.blockers
         .extend(rest.blockers.into_iter().map(Issue::from));
     let total = rest.files.len() as u64;

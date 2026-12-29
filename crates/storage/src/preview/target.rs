@@ -6,7 +6,10 @@ use super::{PreviewFile, Provider, Report};
 use crate::{
     events::{from_hex, today, Events},
     path_key::check_path,
-    unpack::{self, hex},
+    unpack::{
+        self, hex,
+        threads::{self, lock},
+    },
 };
 use rusqlite::{params, Connection};
 use sha2::{Digest, Sha256};
@@ -15,7 +18,7 @@ use std::{
     fs::{self, File, Metadata},
     io::{self, ErrorKind, Read},
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Mutex, MutexGuard},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -25,10 +28,9 @@ pub(super) struct Target {
     /// None when the library itself cannot be used.
     blobs: Option<PathBuf>,
     /// Listings by comparison key, with Data itself under "". None is blocked.
-    folders: HashMap<String, Option<Folder>>,
+    folders: Mutex<HashMap<String, Option<Folder>>>,
     /// Library checks by digest and size, since mods often share files.
-    verified: HashMap<(String, u64), bool>,
-    buffer: Vec<u8>,
+    verified: Mutex<HashMap<(String, u64), bool>>,
 }
 
 struct Folder {
@@ -80,16 +82,15 @@ impl Target {
         }
         Self {
             blobs: usable.then_some(blobs),
-            folders: HashMap::from([(String::new(), data)]),
-            verified: HashMap::new(),
-            buffer: vec![0; CHUNK],
+            folders: Mutex::new(HashMap::from([(String::new(), data)])),
+            verified: Mutex::default(),
         }
     }
 
     /// Returns the operation. Also fills in the disk spelling and existing digest.
     /// The caller has checked the format of the winner's digest.
     pub(super) fn compare(
-        &mut self,
+        &self,
         file: &mut PreviewFile,
         winner: &Provider,
         label: &str,
@@ -113,7 +114,7 @@ impl Target {
     }
 
     fn observe(
-        &mut self,
+        &self,
         file: &mut PreviewFile,
         existing: Option<PathBuf>,
         report: &mut Report,
@@ -122,7 +123,7 @@ impl Target {
         let Some(path) = existing else {
             return "add";
         };
-        match fingerprint(&path, &mut self.buffer) {
+        match fingerprint(&path, CHUNK) {
             Ok(digest) => {
                 let same = Some(&digest) == expected;
                 file.before_digest = Some(digest);
@@ -141,14 +142,15 @@ impl Target {
 
     /// Walks from Data to the file and adopts names already on disk. Returns None
     /// when blocked and Some(None) when nothing exists there yet.
-    fn locate(&mut self, file: &mut PreviewFile, report: &mut Report) -> Option<Option<PathBuf>> {
+    fn locate(&self, file: &mut PreviewFile, report: &mut Report) -> Option<Option<PathBuf>> {
         let key = file.key.as_str();
         let mut parent = 0;
         let mut start = 0;
         let mut spelling = file.path.as_str();
         let mut found = String::new();
+        let mut folders = lock(&self.folders);
         loop {
-            let folder = self.folders.get(&key[..parent])?.as_ref()?;
+            let folder = folders.get(&key[..parent])?.as_ref()?;
             let end = key[start..].find('/').map_or(key.len(), |i| start + i);
             let Some(names) = folder.names.get(&key[start..end]) else {
                 file.path = format!("{found}{spelling}");
@@ -177,6 +179,7 @@ impl Target {
             }
             let path = folder.path.join(name);
             if end == key.len() {
+                drop(folders);
                 file.path = found;
                 if let Err(fault) = inspect(&path, false) {
                     explain(fault, false, &file.path, report);
@@ -184,7 +187,7 @@ impl Target {
                 }
                 return Some(Some(path));
             }
-            if !self.folders.contains_key(&key[..end]) {
+            if !folders.contains_key(&key[..end]) {
                 let next = match Folder::read(path) {
                     Ok(folder) => Some(folder),
                     Err(fault) => {
@@ -192,7 +195,7 @@ impl Target {
                         None
                     }
                 };
-                self.folders.insert(key[..end].to_owned(), next);
+                folders.insert(key[..end].to_owned(), next);
             }
             found.push('/');
             spelling = rest;
@@ -201,18 +204,18 @@ impl Target {
         }
     }
 
-    fn verify(&mut self, winner: &Provider) -> bool {
+    fn verify(&self, winner: &Provider) -> bool {
         let Some(blobs) = &self.blobs else {
             return false;
         };
         let object = (winner.digest.clone(), winner.bytes);
-        if let Some(valid) = self.verified.get(&object) {
+        if let Some(valid) = lock(&self.verified).get(&object) {
             return *valid;
         }
         let path = blobs.join(&winner.digest);
         let valid = inspect(&path, false).is_ok_and(|meta| meta.len() == winner.bytes)
-            && fingerprint(&path, &mut self.buffer).is_ok_and(|digest| digest == winner.digest);
-        self.verified.insert(object, valid);
+            && fingerprint(&path, CHUNK).is_ok_and(|digest| digest == winner.digest);
+        lock(&self.verified).insert(object, valid);
         valid
     }
 }
@@ -303,7 +306,7 @@ struct Known {
 const STILL_USED: i64 = 30;
 
 fn known() -> MutexGuard<'static, Known> {
-    KNOWN.lock().unwrap_or_else(PoisonError::into_inner)
+    lock(&KNOWN)
 }
 impl Known {
     fn get(&mut self, stamp: &Stamp) -> Option<String> {
@@ -379,7 +382,7 @@ pub(crate) fn remember(events: &Events) {
 
 /// What this file holds, or None if nobody can tell now.
 pub(crate) fn digest(path: &Path) -> Option<String> {
-    fingerprint(path, &mut vec![0; 256 << 10]).ok()
+    fingerprint(path, 256 << 10).ok()
 }
 /// What a file held that has changed or gone since. `changed` is in steps of 100 nanoseconds since
 /// 1601, as Windows counts.
@@ -404,7 +407,7 @@ pub(crate) fn recalled(drive: u64, number: u128, bytes: u64, changed: i64) -> Op
 
 /// Notes what the journal has just put in place and read back.
 pub(crate) fn learn(file: &Path, digest: &str) {
-    if let Some(stamp) = File::open(file).ok().and_then(|file| stamp_now(&file)) {
+    if let Some(stamp) = glance(file) {
         known().insert(stamp, digest);
     }
 }
@@ -412,7 +415,7 @@ pub(crate) fn learn(file: &Path, digest: &str) {
 /// Has files read again next time. Programs can hide a change, for example by writing through
 /// a memory map, and then every preview would repeat the mistake.
 pub(crate) fn forget(events: &Events, files: impl Iterator<Item = PathBuf>) {
-    let stamps = files.filter_map(|file| stamp_now(&File::open(file).ok()?));
+    let stamps = files.filter_map(|file| glance(&file));
     let stamps: Vec<_> = stamps.collect();
     let mut known = known();
     for stamp in &stamps {
@@ -435,11 +438,25 @@ pub(crate) fn forget(events: &Events, files: impl Iterator<Item = PathBuf>) {
 
 /// Whether both are names of one file.
 pub(crate) fn is_linked(a: &Path, b: &Path) -> bool {
-    let number = |path: &Path| {
-        let (drive, number, ..) = stamp_now(&File::open(path).ok()?)?;
-        Some((drive, number))
-    };
+    let number = |path: &Path| glance(path).map(|(drive, number, ..)| (drive, number));
     number(a).is_some_and(|a| Some(a) == number(b))
+}
+
+/// Opens a file only to ask about it. Whatever is opened for reading has to wait on Windows until
+/// a virus scanner is done with it.
+fn ask(path: &Path) -> io::Result<File> {
+    let mut options = File::options();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        // No access to the contents, and FILE_FLAG_OPEN_REPARSE_POINT.
+        options.access_mode(0).custom_flags(0x0020_0000);
+    }
+    options.open(path)
+}
+fn glance(path: &Path) -> Option<Stamp> {
+    stamp_now(&ask(path).ok()?)
 }
 
 /// None for a file that has to be read every time.
@@ -470,9 +487,19 @@ fn stamp_now(file: &File) -> Option<Stamp> {
     Some((drive, number, meta.len(), changed))
 }
 
-/// Streams a regular file through SHA-256.
-fn fingerprint(path: &Path, buffer: &mut [u8]) -> Result<String, Fault> {
+/// Streams a regular file through SHA-256, this many bytes at a time.
+fn fingerprint(path: &Path, chunk: usize) -> Result<String, Fault> {
     let seen = inspect(path, false)?;
+    // Check the handle too, in case a link took the file's place after the first look.
+    let check = |file: &File| match file.metadata()? {
+        opened if is_link(&opened) || !same_file(&seen, &opened) => Err(Fault::Changed),
+        opened => Ok(opened),
+    };
+    let file = ask(path)?;
+    check(&file)?;
+    if let Some(digest) = stamp(&file).and_then(|stamp| known().get(&stamp)) {
+        return Ok(digest);
+    }
     let mut options = File::options();
     options.read(true);
     #[cfg(windows)]
@@ -482,19 +509,13 @@ fn fingerprint(path: &Path, buffer: &mut [u8]) -> Result<String, Fault> {
         options.custom_flags(0x0020_0000);
     }
     let mut file = options.open(path)?;
-    // Check the handle too, in case a link took the file's place after the first look.
-    let opened = file.metadata()?;
-    if is_link(&opened) || !same_file(&seen, &opened) {
-        return Err(Fault::Changed);
-    }
+    let opened = check(&file)?;
     let before = stamp(&file);
-    if let Some(digest) = before.and_then(|stamp| known().get(&stamp)) {
-        return Ok(digest);
-    }
+    let mut buffer = vec![0; chunk];
     let mut hash = Sha256::new();
     let mut done = 0;
     loop {
-        let n = match file.read(buffer) {
+        let n = match file.read(&mut buffer) {
             Ok(0) => break,
             Ok(n) => n,
             Err(error) if error.kind() == ErrorKind::Interrupted => continue,
@@ -564,50 +585,47 @@ pub(crate) fn verified_backup(root: &Path, digest: &str) -> bool {
     super::is_digest(digest)
         && real_directory(root)
         && real_directory(&backups)
-        && fingerprint(&backups.join(digest), &mut vec![0; CHUNK])
-            .is_ok_and(|actual| actual == digest)
+        && fingerprint(&backups.join(digest), CHUNK).is_ok_and(|actual| actual == digest)
 }
 
 /// Check paths no longer provided by a mod, including every path during purge.
 /// Share the same alias, reparse point and file checks as a normal comparison.
 pub(super) fn observe_paths<'a>(
     root: &Path,
-    paths: impl ExactSizeIterator<Item = (&'a String, &'a String)>,
+    paths: impl Iterator<Item = (&'a String, &'a String)>,
     report: &mut Report,
     progress: &mut unpack::Report<'_>,
 ) -> crate::Result<Vec<PreviewFile>> {
-    let mut target = Target::open(root, root, true, report);
-    let total = paths.len() as u64;
-    paths
-        .zip(0..)
-        .map(|((key, path), done)| {
-            unpack::report(progress, "Checking deployed files", done, total)?;
-            let mut file = PreviewFile {
-                key: key.clone(),
-                path: path.clone(),
-                providers: Vec::new(),
-                winner_id: String::new(),
-                reason: String::new(),
-                operation: None,
-                before_digest: None,
-            };
-            let operation =
-                if check_path(path, false).as_ref() != Some(&(path.clone(), key.clone())) {
-                    report.add(
-                        "INVALID_PATH",
-                        path,
-                        "The saved path is invalid. Restore the catalogue from backup.",
-                    );
-                    "blocked"
-                } else if let Some(existing) = target.locate(&mut file, report) {
-                    target.observe(&mut file, existing, report, None)
-                } else {
-                    "blocked"
-                };
-            file.operation = Some(operation.to_owned());
-            Ok(file)
-        })
-        .collect()
+    let target = Target::open(root, root, true, report);
+    let look = |&(key, path): &(&String, &String)| {
+        let mut found = Report::default();
+        let mut file = PreviewFile {
+            key: key.clone(),
+            path: path.clone(),
+            providers: Vec::new(),
+            winner_id: String::new(),
+            reason: String::new(),
+            operation: None,
+            before_digest: None,
+        };
+        let operation = if check_path(path, false).as_ref() != Some(&(path.clone(), key.clone())) {
+            found.add(
+                "INVALID_PATH",
+                path,
+                "The saved path is invalid. Restore the catalogue from backup.",
+            );
+            "blocked"
+        } else if let Some(existing) = target.locate(&mut file, &mut found) {
+            target.observe(&mut file, existing, &mut found, None)
+        } else {
+            "blocked"
+        };
+        file.operation = Some(operation.to_owned());
+        Ok((file, found))
+    };
+    let paths: Vec<_> = paths.collect();
+    let looked = threads::look(&paths, look, "Checking deployed files", progress)?;
+    Ok(report.gather(looked))
 }
 
 #[cfg(test)]
@@ -618,9 +636,9 @@ mod tests {
     fn only_unchanged_files_are_not_read_again() {
         let dir = tempfile::tempdir().unwrap();
         let [file, other] = ["stone.dds", "other.dds"].map(|name| dir.path().join(name));
-        let read = |path: &Path| fingerprint(path, &mut [0; 64]).ok().unwrap();
-        // Without a buffer this only succeeds if it does not need to read.
-        let recall = |path: &Path| fingerprint(path, &mut []).ok();
+        let read = |path: &Path| fingerprint(path, 64).ok().unwrap();
+        // Without room to read, this only succeeds if it does not need to read.
+        let recall = |path: &Path| fingerprint(path, 0).ok();
         let settle = || std::thread::sleep(Duration::from_millis(2100));
 
         let start = std::time::Instant::now();
@@ -691,7 +709,7 @@ mod tests {
         let [file, placed] = ["stone.dds", "placed.dds"].map(|name| dir.path().join(name));
         fs::write(&file, "SNOW").unwrap();
         std::thread::sleep(Duration::from_millis(2100));
-        let snow = fingerprint(&file, &mut [0; 64]).ok().unwrap();
+        let snow = fingerprint(&file, 64).ok().unwrap();
         fs::write(&placed, "OAK").unwrap();
         let oak = hex(Sha256::new_with_prefix("OAK"));
         learn(&placed, &oak);
@@ -711,7 +729,7 @@ mod tests {
         assert_eq!(next_run(), [Some(snow), Some(oak.clone())]);
         forget(&events, [file.clone()].into_iter());
         assert_eq!(next_run(), [None, Some(oak)]);
-        assert_eq!(fingerprint(&file, &mut []).ok(), None);
+        assert_eq!(fingerprint(&file, 0).ok(), None);
 
         // A digest that is still used stays, and any other goes at some point.
         let sql = "UPDATE known_files SET seen=seen-?1 WHERE number=?2";
@@ -764,7 +782,7 @@ mod tests {
         fs::create_dir_all(data.join("Textures/Rocks")).unwrap();
         fs::create_dir_all(data.join("Sound")).unwrap();
         let mut report = Report::default();
-        let mut target = Target::open(&data, dir.path(), true, &mut report);
+        let target = Target::open(&data, dir.path(), true, &mut report);
         let mut locate = |key: &str, path: &str| {
             let mut file = PreviewFile {
                 key: key.into(),
@@ -785,7 +803,8 @@ mod tests {
         let second = locate("textures/rocks/b.dds", "textures/rocks/b.dds");
         assert_eq!(second, ("Textures/Rocks/b.dds".into(), Some(None)));
         locate("meshes/deep/a.nif", "meshes/deep/a.nif");
-        let mut listed: Vec<_> = target.folders.keys().map(String::as_str).collect();
+        let folders = lock(&target.folders);
+        let mut listed: Vec<_> = folders.keys().map(String::as_str).collect();
         listed.sort_unstable();
         assert_eq!(listed, ["", "textures", "textures/rocks"]);
         assert!(report.0.is_empty());

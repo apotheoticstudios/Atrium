@@ -145,8 +145,9 @@ test('a deploy shows how far it is, and stops only while that still works', asyn
   await press('Deploy')
   // Nothing moves yet, so it says what takes so long.
   expect(deploy()).toBe('Checking files')
-  await report('Checking files', 0, 9, true)
-  expect(deploy()).toBe('Checking files')
+  // The preview did all these checks already, and the number still moves on.
+  await report('Checking files', 3, 6, true)
+  expect(deploy()).toBe('Deploying 15%')
   await report('Copying files', 1, 2, true)
   expect(deploy()).toBe('Deploying 55%')
   await act(async () => expect(app.guard!(() => {})).toBe(true))
@@ -164,7 +165,7 @@ test('a deploy shows how far it is, and stops only while that still works', asyn
   expect(query<HTMLButtonElement>('.at-deploy').disabled).toBe(true)
   // The number never goes back.
   await report('Checking files', 0, 9, true)
-  expect(deploy()).toBe('Deploying 86%')
+  expect(deploy()).toBe('Deploying 84%')
   await act(async () => go())
   await wait()
   expect(deploy()).toBe('Deployed')

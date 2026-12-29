@@ -40,8 +40,12 @@ use crate::{
     logs::{self, Level, Source},
     path_key::check_path,
     preview,
-    unpack::{announce, report, Report},
-    Failure, Result,
+    unpack::{
+        announce, report,
+        threads::{self, Shared},
+        Report,
+    },
+    Failure, Progress, Result,
 };
 #[cfg(windows)]
 pub(crate) use disk::can_move;
@@ -169,15 +173,16 @@ pub fn execute(
     if let Err(error) = clear_finished(&area.root) {
         logs::error(format!("Staging: {error}"));
     }
+    let (dirs, old) = area.survey(steps, progress)?;
     let mut journal = Journal {
         version: VERSION,
         phase: Phase::Staging,
         stage,
-        dirs: area.survey(steps, progress)?,
+        dirs,
         steps: steps.to_vec(),
         reported: BTreeSet::new(),
     };
-    let old = area.keep_originals(steps, progress)?;
+    area.keep_originals(steps, &old, progress)?;
     journal.write(db, id, "INSERT INTO file_journal(id,payload) VALUES(?1,?2)")?;
     let new = area.fill(&journal, progress)?;
     announce(progress, MOVING, 0, steps.len() as u64);
@@ -187,16 +192,31 @@ pub fn execute(
     area.apply(&journal, [&old, &new], progress)?;
     journal.advance(db, id, Phase::Applied)?;
     announce(progress, CLEARING, 0, 0);
-    clear(&area.stage);
+    // This is only the first half.
+    clear(&area.stage, &mut |done, total| {
+        announce(progress, CLEARING, done, total * 2)
+    });
     // Losing a name counts as a change. Without this, the next preview would read them all again.
-    for (index, before) in old {
-        if let Some(digest) = &steps[index].before {
+    let old: Vec<_> = old.into_iter().collect();
+    let learn = |shared: &Shared, (index, before): &(usize, Written)| {
+        if let Some(digest) = &steps[*index].before {
             let blob = area.blobs.join(digest);
-            if written(&blob) == Some(before) {
+            if written(&blob) == Some(*before) {
                 preview::learn(&blob, digest);
             }
         }
-    }
+        shared.add(1);
+        Ok(())
+    };
+    let shared = Shared::default();
+    let half = old.len() as u64;
+    shared.add(half);
+    let mut tell = |now: Progress| {
+        announce(progress, CLEARING, now.done, now.total);
+        true
+    };
+    // Everything is in place, so nothing here may undo it.
+    let _ = shared.each(threads::count(), &old, learn, CLEARING, half * 2, &mut tell);
     Ok(journal.dirs)
 }
 
@@ -230,7 +250,9 @@ pub fn rollback(
         journal.advance(db, id, Phase::Undone)?;
     }
     announce(progress, CLEARING, 0, 0);
-    clear(&area.stage);
+    clear(&area.stage, &mut |done, total| {
+        announce(progress, CLEARING, done, total)
+    });
     Ok(match journal.phase {
         Phase::Undone => journal.dirs,
         _ => Vec::new(),
@@ -370,24 +392,28 @@ impl Area {
         folder.join(digest)
     }
 
-    /// Checks what is where before reading any contents. Returns missing folders.
-    fn survey(&self, steps: &[Step], progress: &mut Report<'_>) -> Result<Vec<String>> {
-        let mut dirs = Vec::new();
+    /// Checks what is where before anything is written. Returns missing folders, and the files that
+    /// are links into the library, by step.
+    fn survey(&self, steps: &[Step], progress: &mut Report<'_>) -> Result<(Vec<String>, Links)> {
+        let check = |step: &Step| at(step, self.check(step));
+        let found = threads::look(steps, check, "Checking the folder", progress)?;
+        let (mut dirs, mut links) = (Vec::new(), Links::new());
         let mut planned = HashSet::new();
-        for (step, done) in steps.iter().zip(0..) {
-            report(progress, "Checking the folder", done, steps.len() as u64)?;
+        for (index, (absent, link)) in found.into_iter().enumerate() {
+            links.extend(link.map(|link| (index, link)));
             // Mods may spell a new folder differently. Windows sees one folder.
-            for dir in at(step, self.check(step))? {
+            for dir in absent {
                 if path_key(&dir, true).is_some_and(|key| planned.insert(key)) {
                     dirs.push(dir);
                 }
             }
         }
-        Ok(dirs)
+        Ok((dirs, links))
     }
 
-    /// Returns the folders that this step needs and that do not exist yet.
-    fn check(&self, step: &Step) -> Result<Vec<String>> {
+    /// Returns the folders that this step needs and that do not exist yet, and what its old file is
+    /// like if that is a good link into the library.
+    fn check(&self, step: &Step) -> Result<(Vec<String>, Option<Written>)> {
         let place = place(&self.root, &step.path)?;
         match peek(&place.path).map_err(fault)? {
             Some(meta) if is_link(&meta) => return Err(linked()),
@@ -402,15 +428,27 @@ impl Area {
             Some(_) => disk::can_move(&place.path).map_err(fault)?,
             _ => (),
         }
-        Ok(match step.after {
+        let digest = step.before.as_ref().filter(|_| step.from_mod);
+        let link = digest.and_then(|digest| {
+            let found = written(&place.path);
+            let good = preview::is_linked(&self.blobs.join(digest), &place.path)
+                && preview::digest(&place.path).as_ref() == Some(digest);
+            found.filter(|_| good)
+        });
+        let absent = match step.after {
             Some(_) => place.absent,
             None => Vec::new(),
-        })
+        };
+        Ok((absent, link))
     }
 
-    /// Returns the files that are links into the library, by step.
-    fn keep_originals(&self, steps: &[Step], progress: &mut Report<'_>) -> Result<Links> {
-        let mut links = Links::new();
+    /// Makes sure that the library has the contents of every old file. It has those of `links`.
+    fn keep_originals(
+        &self,
+        steps: &[Step],
+        links: &Links,
+        progress: &mut Report<'_>,
+    ) -> Result<()> {
         let mut verified = HashSet::new();
         // Kept apart from `verified`, since another step may need the same bytes as an original.
         let mut stocked = HashSet::new();
@@ -421,15 +459,8 @@ impl Area {
                 index as u64,
                 steps.len() as u64,
             )?;
-            if let Some(digest) = &step.before {
+            if let Some(digest) = step.before.as_ref().filter(|_| !links.contains_key(&index)) {
                 let place = at(step, place(&self.root, &step.path))?;
-                if step.from_mod && preview::is_linked(&self.blobs.join(digest), &place.path) {
-                    let found = written(&place.path);
-                    if preview::digest(&place.path).as_ref() == Some(digest) {
-                        links.extend(found.map(|found| (index, found)));
-                        continue;
-                    }
-                }
                 if step.from_mod
                     && !stocked.contains(digest)
                     && matches!(holds(&self.blobs.join(digest), digest), Ok(true))
@@ -454,7 +485,7 @@ impl Area {
                 }
             }
         }
-        Ok(links)
+        Ok(())
     }
 
     /// Makes sure that backups hold a file's contents. Returns false if the file does
@@ -775,22 +806,24 @@ impl Area {
 /// Deletes staging as far as possible. Its files are all in the library too, so one that
 /// is locked is no reason to fail. The mark lets the next operation try again. It comes last
 /// because a full drive has no room for it before.
-fn clear(stage: &Path) {
-    if let Err(error) = try_clear(stage) {
+fn clear(stage: &Path, each: &mut dyn FnMut(u64, u64)) {
+    if let Err(error) = try_clear(stage, each) {
         logs::error(format!("Staging: {}: {error}", stage.display()));
         // There may be one already.
         let _ = checkpoint("mark").and_then(|()| File::create_new(stage.join(DONE)));
     }
 }
 
-fn try_clear(stage: &Path) -> io::Result<()> {
+fn try_clear(stage: &Path, each: &mut dyn FnMut(u64, u64)) -> io::Result<()> {
     if !peek(stage)?.is_some_and(|meta| is_folder(&meta)) {
         return Ok(());
     }
     // Finish listing first, since some systems skip names while others are deleted.
     let entries: Vec<_> = fs::read_dir(stage)?.collect::<io::Result<_>>()?;
+    let total = entries.len() as u64;
     let mut result = Ok(());
-    for entry in entries {
+    for (entry, done) in entries.into_iter().zip(1..) {
+        each(done, total);
         let name = entry.file_name();
         let Some((index, kind)) = name.to_str().and_then(|name| name.split_once('.')) else {
             continue;
@@ -818,7 +851,7 @@ fn clear_finished(root: &Path) -> io::Result<()> {
         let entry = entry?;
         let is_stage = entry.file_name().to_string_lossy().starts_with(STAGE);
         if is_stage && peek(&entry.path().join(DONE))?.is_some() {
-            clear(&entry.path());
+            clear(&entry.path(), &mut |_, _| ());
         }
     }
     Ok(())

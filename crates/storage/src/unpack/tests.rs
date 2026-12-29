@@ -788,3 +788,23 @@ fn a_7z_archive_can_have_very_many_files() {
     assert_eq!(lab.open(&many(MAX_ENTRIES)).unwrap().0.len(), MAX_ENTRIES);
     assert_eq!(lab.code(&many(MAX_ENTRIES + 1)), "ZIP_LIMIT");
 }
+
+#[test]
+fn several_threads_answer_in_order_and_stop_at_a_failure() {
+    let items: Vec<_> = (0..1000).collect();
+    let mut last = None;
+    let double = |n: &u64| Ok(n * 2);
+    let mut note = |now: crate::Progress| {
+        last = Some((now.done, now.total));
+        true
+    };
+    let answers = threads::look(&items, double, "Looking", &mut note).unwrap();
+    assert!(answers.into_iter().eq(items.iter().map(|n| n * 2)));
+    assert_eq!(last, Some((1000, 1000)));
+
+    let fail = |n: &u64| if *n == 700 { Err(damaged()) } else { Ok(()) };
+    let failure = threads::look(&items, fail, "Looking", &mut |_| true).unwrap_err();
+    assert_eq!(failure.code, damaged().code);
+    let failure = threads::look(&items, double, "Looking", &mut |_| false).unwrap_err();
+    assert_eq!(failure.code, "CANCELLED");
+}

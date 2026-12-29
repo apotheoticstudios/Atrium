@@ -980,6 +980,37 @@ fn a_folder_that_cannot_go_does_not_stop_the_undoing() {
 }
 
 #[test]
+fn every_stage_says_how_far_it_is_until_its_end() {
+    let world = World::new();
+    let mut told = Vec::<Progress>::new();
+    execute(
+        &world.db,
+        &world.library(),
+        &world.data(),
+        ID,
+        &plan(),
+        &mut |now| {
+            told.push(now);
+            true
+        },
+    )
+    .unwrap();
+    let of = |stage: &str| -> Vec<_> {
+        let told = told.iter().filter(|now| now.stage == stage);
+        told.map(|now| (now.done, now.total)).collect()
+    };
+    let steps = plan().len() as u64;
+    assert_eq!(of("Checking the folder").last(), Some(&(steps, steps)));
+    // Clearing up takes minutes after very many files. The first half deletes what was replaced,
+    // and the second looks at the files of the library again that lost a link.
+    let clearing = of("Cleaning up");
+    let halves = |(done, total): &(u64, u64)| done * 2 == *total && *done > 0;
+    assert!(clearing.iter().any(halves), "{clearing:?}");
+    let (done, total) = clearing.last().unwrap();
+    assert!(done == total && *total > 0, "{clearing:?}");
+}
+
+#[test]
 fn only_one_file_is_linked_to_each_of_the_library() {
     let world = World::new();
     let is_link = |path, text| preview::is_linked(&world.data().join(path), &world.blob(text));

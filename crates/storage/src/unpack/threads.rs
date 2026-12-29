@@ -8,7 +8,7 @@ use std::{
     sync::{
         atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::Relaxed},
         mpsc::{channel, RecvTimeoutError},
-        Mutex, MutexGuard, PoisonError,
+        Mutex, MutexGuard, OnceLock, PoisonError,
     },
     thread,
     time::Duration,
@@ -147,6 +147,27 @@ impl Shared {
         }
     }
 }
+/// Asks the same about each of these, on several threads. The answers are in the order of `items`.
+pub(crate) fn look<T: Sync, A: Send + Sync>(
+    items: &[T],
+    work: impl Fn(&T) -> Result<A> + Sync,
+    stage: &'static str,
+    f: &mut Report<'_>,
+) -> Result<Vec<A>> {
+    let answers: Vec<_> = items.iter().map(|_| OnceLock::new()).collect();
+    let all: Vec<_> = items.iter().zip(&answers).collect();
+    let work = |shared: &Shared, (item, answer): &(&T, &OnceLock<A>)| {
+        let _ = answer.set(work(item)?);
+        shared.add(1);
+        Ok(())
+    };
+    Shared::default().each(count(), &all, work, stage, items.len() as u64, f)?;
+    Ok(answers
+        .into_iter()
+        .filter_map(OnceLock::into_inner)
+        .collect())
+}
+
 /// A part of the work for `Shared::run`.
 pub(crate) type Work<'a> = Box<dyn FnOnce(&Shared) -> Result<()> + Send + 'a>;
 

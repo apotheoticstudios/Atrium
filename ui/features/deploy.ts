@@ -18,20 +18,27 @@ export type Run = {
   cancelling: boolean
 }
 
-// Where each stage begins and how much of the whole it is, so that the button only ever fills.
-const stages: Record<string, [number, number]> = {
-  'Checking files': [0, 12],
-  'Checking deployed files': [12, 4],
-  'Checking backups': [16, 4],
-  'Checking the folder': [20, 5],
-  'Backing up files': [25, 10],
-  'Copying files': [35, 40],
-  'Moving files into place': [75, 23],
-  'Cleaning up': [98, 1],
+type Stages = Record<string, [number, number]>
+/** Atrium checks all this for the preview, and once more before it changes anything. */
+const checks: Stages = {
+  'Checking files': [0, 6],
+  'Checking deployed files': [6, 5],
+  'Checking backups': [11, 1],
 }
-function percent({ stage, done, total }: Progress) {
+// Where each stage begins and how much of the whole it is, so that the button only ever fills.
+const stages: Stages = {
+  ...checks,
+  'Checking the folder': [24, 4],
+  'Backing up files': [28, 7],
+  'Copying files': [35, 40],
+  'Moving files into place': [75, 18],
+  'Restoring files': [0, 93],
+  'Cleaning up': [93, 6],
+}
+function percent({ stage, done, total }: Progress, again: boolean) {
   const [from, size] = stages[stage] ?? [0, 0]
-  return Math.floor(from + (total ? (done / total) * size : 0))
+  const before = again && stage in checks ? 12 : 0
+  return Math.floor(before + from + (total ? (done / total) * size : 0))
 }
 
 /** Deploys and purges in one press. What gets in the way becomes a notice. */
@@ -60,6 +67,7 @@ export function useDeploy({
   const [run, setRun] = useState<Run | null>(null)
   const [stopped, setStopped] = useState<Note | null>(null)
   const running = useRef(false)
+  const applying = useRef(false)
 
   useEffect(() => {
     if (!api) return
@@ -68,7 +76,7 @@ export function useDeploy({
         (now) =>
           now && {
             ...now,
-            percent: Math.max(now.percent, percent(update)),
+            percent: Math.max(now.percent, percent(update, applying.current)),
             cancellable: update.cancellable,
           },
       ),
@@ -85,6 +93,7 @@ export function useDeploy({
   async function work(kind: Run['kind'], task: () => Promise<void>) {
     if (running.current) return
     running.current = true
+    applying.current = false
     setRun({ kind, percent: 0, cancellable: false, cancelling: false })
     setStopped(null)
     show(null)
@@ -130,6 +139,7 @@ export function useDeploy({
         plan = await api!.preview(target)
       }
       if (plan.blockers.length) return stop(await blocked(kind, plan))
+      applying.current = true
       const next = await api!.apply(plan.id)
       onState(next)
       onDone(next)
