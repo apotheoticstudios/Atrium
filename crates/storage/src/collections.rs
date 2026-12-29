@@ -47,6 +47,8 @@ pub(crate) fn is_change(filename: &str) -> bool {
     filename.starts_with(MADE) && filename.ends_with(CHANGES)
 }
 const BUNDLE: &str = "bundle";
+/// How the versions begin that `bring` made.
+const FOLDER: &str = "folder-";
 
 const GONE: Failure = Failure::new(
     "MISSING_COLLECTION",
@@ -120,11 +122,16 @@ pub struct Added {
 struct Stored {
     variant_id: String,
     digest: String,
-    /// The number of the file on Nexus Mods.
+    /// The numbers of the mod and the file on Nexus Mods.
+    page: Option<u32>,
     file: Option<u32>,
     md5: Option<String>,
 }
 impl Stored {
+    /// Whether it came from the folder of another manager, so that there is no archive of it.
+    fn is_folder(&self) -> bool {
+        self.variant_id.starts_with(FOLDER)
+    }
     /// Whether it is the archive that a collection asks for. None if only its MD5 can tell.
     fn fits(&self, entry: &Entry) -> Option<bool> {
         match (&entry.source.md5, &self.md5) {
@@ -148,7 +155,7 @@ enum Mark {
 impl Shelf {
     fn read(db: &Connection) -> Result<Self> {
         let mut query = db.prepare(
-            "SELECT min(a.variant_id),a.digest,max(n.file_id),m.md5,a.bytes FROM archives a
+            "SELECT min(a.variant_id),a.digest,max(n.file_id),m.md5,a.bytes,n.mod_id FROM archives a
              LEFT JOIN nexus_files n ON n.variant_id=a.variant_id
              LEFT JOIN archive_md5 m ON m.digest=a.digest GROUP BY a.digest",
         )?;
@@ -163,6 +170,7 @@ impl Shelf {
                 digest: r.get(1)?,
                 file: r.get(2)?,
                 md5: r.get(3)?,
+                page: r.get(5)?,
             };
             let file = stored.file.map(Mark::File);
             let mark = stored.md5.clone().map(Mark::Md5);
@@ -299,14 +307,17 @@ impl Store {
             let versions = mods.remove(&at).unwrap_or_default();
             // Two archives of the same size are nearly always the same one. The installation makes
             // sure of that, which would take too long here.
-            let there = entry.source.kind == BUNDLE
-                || shelf
-                    .candidates(&entry)
-                    .any(|stored| stored.fits(&entry) != Some(false));
+            let mut there = entry.source.kind == BUNDLE;
+            for stored in shelf.candidates(&entry) {
+                there |= match stored.is_folder() {
+                    true => self.unsure(stored, &entry)?.is_some(),
+                    false => stored.fits(&entry) != Some(false),
+                };
+            }
             let instructions = [&entry.instructions, &entry.source.instructions];
             let instructions = instructions.into_iter().find(|text| !text.is_empty());
             let name = entry.source.logical_filename.as_ref();
-            Member {
+            Ok(Member {
                 state: match there {
                     _ if !versions.is_empty() => State::Installed,
                     true => State::Ready,
@@ -325,9 +336,9 @@ impl Store {
                 author: entry.author,
                 category: entry.details.category,
                 optional: entry.optional,
-            }
+            })
         });
-        Ok(members.collect())
+        members.collect()
     }
 
     /// Adds a collection. `page` is its name and revision on Nexus Mods. This installs none of its
@@ -522,6 +533,15 @@ impl Store {
                 "NOT_DOWNLOADED",
                 "Download this mod first. The library does not have it yet.",
             ))?;
+            if version.starts_with(FOLDER) {
+                self.collect(id, position, &version, None)?;
+                return Ok(ImportResult {
+                    variant_id: version,
+                    already_imported: true,
+                    repaired: false,
+                    notes,
+                });
+            }
             self.stored_package(&version, &mut *progress)?
         };
         package.member = Some(Membership {
@@ -616,18 +636,75 @@ impl Store {
         })
     }
 
-    /// A version that comes from the archive which a collection asks for.
+    /// The files of a version from another manager whose MD5 has to be worked out before it can
+    /// stand for a mod of a collection. None if it cannot. Nobody knows what was chosen in its
+    /// installer, or whether the changes of a collection are in it already.
+    fn unsure(&self, stored: &Stored, entry: &Entry) -> Result<Option<Vec<String>>> {
+        let from = stored.page.zip(stored.file);
+        if from.is_none()
+            || from != entry.on_nexus()
+            || entry.choices.is_some()
+            || !entry.patches.is_empty()
+        {
+            return Ok(None);
+        }
+        let mut unsure = Vec::new();
+        if entry.hashes.is_empty() {
+            // Another manager can have the files of an ENB in Data, where they do nothing.
+            return Ok((!entry.beside_game()).then_some(unsure));
+        }
+        let wanted = entry.hashes.iter().map(|file| {
+            let (_, key) = data_path(&entry.own_path(&file.path))?;
+            Some((key, &file.md5))
+        });
+        let Some(mut wanted) = wanted.collect::<Option<HashMap<_, _>>>() else {
+            return Ok(None);
+        };
+        let mut query = self.0.prepare(
+            "SELECT f.path_key,f.digest,m.md5 FROM variant_files f
+             LEFT JOIN archive_md5 m ON m.digest=f.digest WHERE f.variant_id=?1",
+        )?;
+        let mut rows = query.query([&stored.variant_id])?;
+        while let Some(r) = rows.next()? {
+            let md5: Option<String> = r.get(2)?;
+            match (wanted.remove(&r.get::<_, String>(0)?), md5) {
+                (Some(_), None) => unsure.push(r.get(1)?),
+                (Some(wanted), Some(md5)) if wanted.eq_ignore_ascii_case(&md5) => (),
+                _ => return Ok(None),
+            }
+        }
+        Ok(wanted.is_empty().then_some(unsure))
+    }
+
+    /// A version that comes from the archive which a collection asks for, or else from the same
+    /// file on Nexus Mods by way of another manager.
     fn archive_for(
         &self,
         entry: &Entry,
         progress: &mut unpack::Report<'_>,
     ) -> Result<Option<String>> {
-        for stored in Shelf::read(&self.0)?.candidates(entry) {
+        let shelf = Shelf::read(&self.0)?;
+        for stored in shelf.candidates(entry).filter(|all| !all.is_folder()) {
             let fits = match stored.fits(entry) {
                 Some(fits) => fits,
                 None => self.archive_md5(&stored.digest, progress)? == entry.source.md5,
             };
             if fits {
+                return Ok(Some(stored.variant_id.clone()));
+            }
+        }
+        for stored in shelf.candidates(entry).filter(|all| all.is_folder()) {
+            for digest in self.unsure(stored, entry)?.unwrap_or_default() {
+                let blob = library::object(&self.1, &digest, false)?;
+                // A tool can have written to it. Its MD5 would then stay wrong for good.
+                if crate::preview::digest(&blob).as_ref() == Some(&digest) {
+                    self.know_md5(&digest, &unpack::md5(&blob, progress)?)?;
+                }
+            }
+            if self
+                .unsure(stored, entry)?
+                .is_some_and(|all| all.is_empty())
+            {
                 return Ok(Some(stored.variant_id.clone()));
             }
         }

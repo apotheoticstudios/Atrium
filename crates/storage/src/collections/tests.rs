@@ -1782,3 +1782,173 @@ fn thousands_of_mods_take_moments() {
     timed("add the export", start);
     assert_eq!(other.states(&id).len(), MODS);
 }
+
+/// Takes over an MO2 instance with these mods, each with its page and file on Nexus Mods. Its
+/// profile "Old" has all of them. Returns their versions.
+fn bring(world: &mut World, mods: &[(&str, &str, Files)]) -> Vec<String> {
+    let mo2 = world.dir.path().join("MO2");
+    let put = |path: String, bytes: &[u8]| {
+        let path = mo2.join(path);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, bytes).unwrap();
+    };
+    put("ModOrganizer.ini".into(), b"[General]\n");
+    let list = mods.iter().map(|(name, ..)| format!("+{name}\n"));
+    let list: String = list.collect();
+    put("profiles/Old/modlist.txt".into(), list.as_bytes());
+    for (name, meta, files) in mods {
+        put(format!("mods/{name}/meta.ini"), meta.as_bytes());
+        for (path, bytes) in *files {
+            put(format!("mods/{name}/{path}"), bytes);
+        }
+    }
+    let done = world.store.bring_over(&mo2, &["Old".into()], |_| true);
+    let all = done.unwrap().workspace.variants;
+    let find = |name: &str| all.iter().find(|v| v.name == name).unwrap().id.clone();
+    mods.iter().map(|(name, ..)| find(name)).collect()
+}
+/// What MO2 writes about a mod.
+fn meta(page: u32, file: u32) -> String {
+    format!("[General]\nmodid={page}\nversion=1.0\n[installedFiles]\n1\\fileid={file}\nsize=1\n")
+}
+
+#[test]
+fn a_mod_brought_over_with_the_same_file_id_is_not_downloaded_again() {
+    let mut world = World::new();
+    let files: Files = &[("textures/a.dds", b"oak"), ("Oak.esp", b"plugin")];
+    let archive = world.pack("oak.zip", files);
+    let brought = bring(&mut world, &[("Oak", &meta(5, 50), files)]);
+    let old = world.profile("Old").rows;
+    let no_md5 = json!({"source": {"md5": null}});
+    let id = world.add(
+        json!([
+            member("Oak", 5, &archive),
+            with(member("Oak again", 5, &archive), no_md5),
+        ]),
+        json!({}),
+        &[],
+    );
+    assert_eq!(world.states(&id), [State::Ready; 2]);
+    for at in [0, 1] {
+        let done = world.install(&id, at, None).unwrap();
+        assert!(done.already_imported && done.notes.is_empty());
+        assert_eq!(done.variant_id, brought[0]);
+    }
+    assert_eq!(world.states(&id), [State::Installed; 2]);
+    world.create(&id, "Trees");
+    assert_eq!(world.result("Trees")["textures/a.dds"], b"oak");
+    assert_eq!(world.profile("Old").rows, old);
+}
+
+#[test]
+fn a_mod_brought_over_only_stands_for_what_it_surely_is() {
+    let mut world = World::new();
+    let files: Files = &[("textures/a.dds", b"oak"), ("Oak.esp", b"plugin")];
+    let archive = world.pack("oak.zip", files);
+    let unknown = "[General]\nmodid=6\nversion=1.0\n";
+    let brought = bring(
+        &mut world,
+        &[
+            ("Oak", &meta(5, 50), files),
+            // The same name and version as in the collection, but nobody knows which file it is.
+            ("Ash", unknown, &[("ash.dds", b"ash")]),
+        ],
+    );
+    let old = world.profile("Old").rows;
+    let list = |a: &[u8]| {
+        json!({"hashes": [
+            {"path": "Textures\\A.dds", "md5": md5_of(a).to_uppercase()},
+            {"path": "Oak.esp", "md5": md5_of(b"plugin")},
+        ]})
+    };
+    let oak = |name: &str, more: Value| with(member(name, 5, &archive), more);
+    // As large as the files that were brought over, which says nothing about them.
+    let other_file = json!({"source": {"fileId": 51, "fileSize": 9}});
+    let id = world.add(
+        json!([
+            oak("Listed", list(b"oak")),
+            oak("Other contents", list(b"elm")),
+            oak(
+                "Fewer files",
+                json!({"hashes": [{"path": "Oak.esp", "md5": md5_of(b"plugin")}]})
+            ),
+            oak(
+                "Chosen",
+                json!({"choices": {"type": "fomod", "options": []}})
+            ),
+            oak("Changed", json!({"patches": {"Oak.esp": "00000000"}})),
+            oak("Oak", other_file),
+            oak("Other page", json!({"source": {"modId": 7}})),
+            member("Ash", 6, &archive),
+        ]),
+        json!({}),
+        &[],
+    );
+    let mut states = [State::Missing; 8];
+    // Only their MD5s can tell, which the installation works out.
+    states[0] = State::Ready;
+    states[1] = State::Ready;
+    assert_eq!(world.states(&id), states);
+    for at in 1..8 {
+        assert_eq!(code(world.install(&id, at, None)), "NOT_DOWNLOADED", "{at}");
+    }
+    states[1] = State::Missing;
+    assert_eq!(world.states(&id), states, "so that it can be downloaded");
+    assert_eq!(world.install(&id, 0, None).unwrap().variant_id, brought[0]);
+    states[0] = State::Installed;
+    assert_eq!(world.states(&id), states);
+
+    // The download becomes a version of its own.
+    let fewer = world.put(&id, 2, &archive);
+    assert_ne!(fewer, brought[0]);
+    assert_eq!(world.paths(&fewer), ["Oak.esp"]);
+    assert_eq!(world.paths(&brought[0]).len(), 2);
+    assert_eq!(world.profile("Old").rows, old);
+}
+
+#[test]
+fn a_mod_brought_over_goes_beside_the_game_only_if_its_files_are_there() {
+    let mut world = World::new();
+    let files: Files = &[("d3d11.dll", b"dll"), ("enbseries/a.fx", b"fx")];
+    let rooted: Files = &[("Root/d3d11.dll", b"dll"), ("Root/enbseries/a.fx", b"fx")];
+    let archive = world.pack("enb.zip", files);
+    let brought = bring(
+        &mut world,
+        &[
+            ("ENB", &meta(5, 50), files),
+            ("ENB in Root", &meta(6, 60), rooted),
+        ],
+    );
+    let list = json!([
+        {"path": "d3d11.dll", "md5": md5_of(b"dll")},
+        {"path": "enbseries\\a.fx", "md5": md5_of(b"fx")},
+    ]);
+    let kind = |page: u32, kind: &str, hashes: &Value| {
+        let more = json!({"details": {"type": kind}, "hashes": hashes});
+        with(member(kind, page, &archive), more)
+    };
+    let none = json!([]);
+    let id = world.add(
+        json!([
+            kind(5, "enb", &none),
+            kind(5, "dinput", &none),
+            kind(5, "enb", &list),
+            kind(6, "enb", &list),
+        ]),
+        json!({}),
+        &[],
+    );
+    for at in 0..3 {
+        assert_eq!(code(world.install(&id, at, None)), "NOT_DOWNLOADED", "{at}");
+    }
+    let mut states = [State::Missing; 4];
+    states[3] = State::Ready;
+    assert_eq!(world.states(&id), states);
+    assert_eq!(world.install(&id, 3, None).unwrap().variant_id, brought[1]);
+
+    for at in 0..2 {
+        let own = world.put(&id, at, &archive);
+        assert_ne!(own, brought[0]);
+        assert_eq!(world.paths(&own), ["Root/d3d11.dll", "Root/enbseries/a.fx"]);
+    }
+}
