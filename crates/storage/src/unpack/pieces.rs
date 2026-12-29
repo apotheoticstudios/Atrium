@@ -4,7 +4,11 @@
 //! The package for 7z archives does that itself, but only without a limit on the memory, since an
 //! archive decides how large its pieces are. So this looks at their sizes first. The package then
 //! gets each piece as a small archive of its own.
-use super::{damaged, Part};
+use super::{
+    damaged,
+    pool::{Share, POOL},
+    Part,
+};
 use crate::Result;
 use sevenz_rust2::{Archive, BlockDecoder, Password};
 use std::{
@@ -13,9 +17,6 @@ use std::{
     sync::mpsc::{sync_channel, Receiver},
     thread::Scope,
 };
-
-/// For everything that is unpacked at once. 7-Zip makes pieces of 256 MB with Ultra.
-const MEMORY: u64 = 1536 << 20;
 
 /// Packers make steps of about 64 KB or more. With many smaller ones, it would take long to look at
 /// all of them.
@@ -34,6 +35,10 @@ pub(super) struct Piece {
 impl Piece {
     pub fn end(&self) -> u64 {
         self.start + self.bytes
+    }
+    /// What it takes to unpack it. The decoder never makes a dictionary larger than the contents.
+    fn memory(&self, dictionary: u64) -> u64 {
+        self.bytes.saturating_add(self.bytes.min(dictionary))
     }
 }
 
@@ -87,11 +92,12 @@ pub(super) fn find(file: &Part, at: u64, packed: u64, bytes: u64) -> io::Result<
     Ok(pieces)
 }
 
-/// How many of these can be unpacked at once, beside one that is being read.
-pub(super) fn at_once(pieces: &[Piece], dictionary: u64, threads: usize) -> usize {
-    let largest = pieces.iter().map(|piece| piece.bytes).max().unwrap_or(0);
-    let each = (largest + largest.min(dictionary)).max(1);
-    ((MEMORY.saturating_sub(largest) / each) as usize).min(threads)
+/// How many of these can be unpacked at once with this much memory, beside one that is being read.
+pub(super) fn at_once(pieces: &[Piece], dictionary: u64, memory: u64, threads: usize) -> usize {
+    let largest = pieces.iter().max_by_key(|piece| piece.bytes);
+    let Some(largest) = largest else { return 0 };
+    let each = largest.memory(dictionary).max(1);
+    ((memory.saturating_sub(largest.bytes) / each) as usize).min(threads)
 }
 
 /// Unpacks a piece. `dictionary` is how the archive says the size of the dictionary.
@@ -127,7 +133,8 @@ fn unpack(
 pub(super) struct Pieces<'scope, 'env, G> {
     pub scope: &'scope Scope<'scope, 'env>,
     pub file: Part,
-    pub dictionary: u8,
+    /// Its size, and how the archive says that.
+    pub dictionary: (u64, u8),
     pub memory_kb: usize,
     pub at_once: usize,
     /// Those that are still to come.
@@ -135,11 +142,13 @@ pub(super) struct Pieces<'scope, 'env, G> {
     pub go_on: G,
     pub running: VecDeque<Running>,
     /// The one that is being read, and its contents.
-    pub now: Option<(Piece, Vec<u8>)>,
+    pub now: Option<(Piece, Unpacked)>,
     /// The place in the block.
     pub at: u64,
 }
-type Running = (Piece, Receiver<Result<Vec<u8>>>);
+/// With the memory that it has from the pool.
+type Unpacked = (Vec<u8>, Share<'static>);
+type Running = (Piece, Receiver<Result<Unpacked>>);
 impl<'scope, G> Pieces<'scope, '_, G>
 where
     G: Fn() -> Result<()> + Copy + Send + 'scope,
@@ -148,14 +157,27 @@ where
         // Frees the memory before another piece needs some.
         self.now = None;
         while self.running.len() < self.at_once {
-            let Some(piece) = self.left.pop_front() else {
+            let Some(&piece) = self.left.front() else {
                 break;
             };
+            let (size, dictionary) = self.dictionary;
+            let memory = piece.memory(size);
+            // It has nothing else while it waits.
+            let share = match self.running.is_empty() {
+                true => POOL.share(memory, self.go_on)?,
+                false => match POOL.try_share(memory) {
+                    Some(share) => share,
+                    None => break,
+                },
+            };
+            self.left.pop_front();
             let (give, get) = sync_channel(1);
-            let (file, go_on) = (self.file.clone(), self.go_on);
-            let (dictionary, memory_kb) = (self.dictionary, self.memory_kb);
+            let (file, go_on, memory_kb) = (self.file.clone(), self.go_on, self.memory_kb);
             self.scope.spawn(move || {
-                let _ = give.send(unpack(file, piece, dictionary, memory_kb, go_on));
+                let mut share = share;
+                let contents = unpack(file, piece, dictionary, memory_kb, go_on);
+                share.keep(piece.bytes);
+                let _ = give.send(contents.map(|contents| (contents, share)));
             });
             self.running.push_back((piece, get));
         }
@@ -171,7 +193,7 @@ where
 {
     fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
         loop {
-            if let Some((piece, contents)) = &self.now {
+            if let Some((piece, (contents, _))) = &self.now {
                 if (piece.start..piece.end()).contains(&self.at) {
                     let from = (self.at - piece.start) as usize;
                     let n = (&contents[from..]).read(buf)?;

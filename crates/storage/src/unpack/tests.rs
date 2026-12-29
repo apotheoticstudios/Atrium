@@ -319,15 +319,17 @@ fn pieces_do_not_need_more_memory_than_allowed() {
     let found = seven.pieces[0].get().unwrap();
     assert_eq!([found[0].bytes, found[1].bytes], bytes);
     // Pieces and dictionaries as 7-Zip makes them.
-    let at_once = |piece: u64, dictionary: u64| {
+    let at_once = |piece: u64, dictionary: u64, memory: u64| {
         let mut pieces = found.clone();
         pieces[0].bytes = piece << 20;
-        pieces::at_once(&pieces, dictionary << 20, 8)
+        pieces::at_once(&pieces, dictionary << 20, memory << 20, 8)
     };
-    assert_eq!(at_once(64, 16), 8);
-    assert_eq!(at_once(256, 64), 4);
-    assert_eq!(at_once(1000, 256), 0);
-    assert_eq!(at_once(1 << 40, 1 << 30), 0);
+    assert_eq!(at_once(64, 16, 1536), 8);
+    assert_eq!(at_once(256, 64, 1536), 4);
+    assert_eq!(at_once(256, 64, 600), 1);
+    assert_eq!(at_once(256, 64, 500), 0);
+    assert_eq!(at_once(1000, 256, 1536), 0);
+    assert_eq!(at_once(1 << 40, 1 << 30, 1536), 0);
 }
 
 #[test]

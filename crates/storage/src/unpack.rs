@@ -2,6 +2,7 @@
 //! catalogue metadata, never a destination passed to the OS.
 pub(crate) mod kept;
 mod pieces;
+mod pool;
 mod rar;
 mod seven;
 #[cfg(test)]

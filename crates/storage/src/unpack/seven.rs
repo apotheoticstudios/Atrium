@@ -3,6 +3,7 @@
 use super::{
     bomb, damaged, limit,
     pieces::{self, Piece, Pieces},
+    pool::POOL,
     rar, report,
     threads::{self, lock, Shared, Work},
     unsafe_file, whole, Listed, Names, Part, Reader, Report, Take, SMALL,
@@ -25,8 +26,7 @@ use std::{
 pub(super) const SIGNATURE: &[u8] = b"7z\xBC\xAF\x27\x1C";
 /// For the list of files. 500,000 names take a fraction of this.
 const LIST_KB: usize = 512 * 1024;
-/// For the dictionaries of all blocks that are unpacked at once, 1 GB and what the decoder adds.
-/// 7-Zip uses 64 MB for Ultra.
+/// For the dictionaries of a block, 1 GB and what the decoder adds. 7-Zip uses 64 MB for Ultra.
 const DECODER_KB: usize = 1025 * 1024;
 /// What Atrium reads itself. 7-Zip only uses the last two if the user picks them by hand.
 const METHODS: [&[u8]; 14] = [
@@ -188,7 +188,7 @@ fn block<'a>(
 
 /// How much memory the dictionaries of a block take at most. The decoder never makes one larger than
 /// what it unpacks.
-fn dictionaries(block: &Block) -> usize {
+fn dictionaries(block: &Block) -> u64 {
     let coders = block.coders.iter().enumerate();
     let sizes = coders.map(|(at, coder)| match coder.encoder_method_id() {
         EncoderMethod::ID_LZMA | EncoderMethod::ID_LZMA2 => {
@@ -197,7 +197,7 @@ fn dictionaries(block: &Block) -> usize {
         _ => 0,
     });
     // What the decoder adds, with some room.
-    (sizes.sum::<u64>() / 1024) as usize + 8 * 1024
+    sizes.sum::<u64>() + (8 << 20)
 }
 
 fn dictionary(properties: &[u8]) -> u64 {
@@ -349,7 +349,7 @@ impl Seven {
                 at_once: 0,
             });
         }
-        let threads = threads::count();
+        let (threads, memory) = (threads::count(), POOL.most());
         let across = jobs.len().min(threads) as u64;
         for job in &mut jobs {
             let all = self.pieces(job.index);
@@ -366,7 +366,7 @@ impl Seven {
             });
             let needed: Vec<_> = needed.collect();
             let properties = self.archive.blocks[job.index].coders[0].properties();
-            let at_once = pieces::at_once(&needed, dictionary(properties), threads);
+            let at_once = pieces::at_once(&needed, dictionary(properties), memory, threads);
             let work = needed.iter().map(|piece| piece.bytes).sum::<u64>();
             let side_by_side = at_once.min(needed.len()) as u64;
             // Blocks are unpacked side by side too, but those with pieces go one after another.
@@ -397,10 +397,7 @@ impl Seven {
         jobs.sort_by_key(|job| !job.packed_apart());
         // Blocks do not need each other. Other threads take the files from there.
         let threads = threads::count();
-        let whole = jobs.iter().filter(|job| !job.packed_apart());
-        let memory = whole.map(|job| dictionaries(&self.archive.blocks[job.index]));
-        let memory = memory.max().unwrap_or(1);
-        let readers = threads.min(jobs.len()).min(DECODER_KB / memory).max(1);
+        let readers = threads.min(jobs.len());
         // One that is unpacked in pieces uses all threads and most of the memory.
         let turn = RwLock::new(());
         let next = AtomicUsize::new(0);
@@ -418,6 +415,8 @@ impl Seven {
                         self.unpack_pieces(job, &give, shared)?;
                     } else {
                         let _together = turn.read();
+                        let memory = dictionaries(&self.archive.blocks[job.index]);
+                        let _share = POOL.share(memory, || shared.go_on())?;
                         self.unpack(job, names, &give, shared)?;
                     }
                 }
@@ -450,7 +449,7 @@ impl Seven {
             let mut pieces = Pieces {
                 scope,
                 file: self.file.clone(),
-                dictionary: properties[0],
+                dictionary: (dictionary(properties), properties[0]),
                 memory_kb: DECODER_KB,
                 at_once: job.at_once,
                 left: job.pieces.iter().copied().collect(),
