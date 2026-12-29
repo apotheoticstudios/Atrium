@@ -81,23 +81,9 @@ fn is_downloaded(program: &Path) -> bool {
             .any(|line| matches!(line.trim(), "ZoneId=3" | "ZoneId=4"))
 }
 
-/// Asks before a program starts with the permissions of the user. `ready` tells that Skyrim has
-/// the files of a profile.
-async fn confirm(app: &AppHandle, game: bool, ready: bool, start: &Start) -> bool {
-    let (title, text) = match (game, ready) {
-        (true, true) => (
-            "Start Skyrim?",
-            "Skyrim starts with the mods that are deployed. If you have it from Steam, start Steam first.",
-        ),
-        (true, false) => (
-            "Start Skyrim?",
-            "Atrium does not put your mods into the game folder yet. Skyrim starts with the files that are already there. If you have it from Steam, start Steam first.",
-        ),
-        (false, _) => (
-            "Open this application?",
-            "Atrium will start it in its own folder, with your account’s permissions.",
-        ),
-    };
+/// Asks before a tool starts with the permissions of the user. Skyrim starts without a question.
+async fn confirm(app: &AppHandle, start: &Start) -> bool {
+    let text = "Atrium will start it in its own folder, with your account’s permissions.";
     let warning = if is_downloaded(&start.program) {
         "\n\nThis program was downloaded from the internet. Only open it if you trust where it is from."
     } else {
@@ -105,7 +91,7 @@ async fn confirm(app: &AppHandle, game: bool, ready: bool, start: &Start) -> boo
     };
     let command = format!("\"{}\" {}", start.program.display(), start.arguments);
     let dialog = rfd::AsyncMessageDialog::new()
-        .set_title(title)
+        .set_title("Open this application?")
         .set_description(format!("{text}{warning}\n\n{}", command.trim_end()))
         .set_buttons(rfd::MessageButtons::OkCancel);
     let dialog = match app.get_webview_window("main") {
@@ -161,14 +147,12 @@ async fn launch(
             let dialog = dialog.add_filter("Windows applications", &["exe"]);
             Some(dialog.pick_file().await)
         }
-        LaunchAction::RunTool { .. } | LaunchAction::RunGame { .. } => {
-            let (start, ready) = {
+        LaunchAction::RunTool { .. } => {
+            let (start, _) = {
                 let mut store = db(&app)?;
-                let (start, _) = program(&mut store, &target, &action, false)?;
-                (start, store.deployment_state()?.game)
+                program(&mut store, &target, &action, false)?
             };
-            let game = matches!(action, LaunchAction::RunGame { .. });
-            if !confirm(&app, game, ready, &start).await {
+            if !confirm(&app, &start).await {
                 return Ok(None);
             }
             approved = Some(start);
@@ -194,14 +178,14 @@ async fn launch(
             }
             LaunchAction::RunTool { .. } | LaunchAction::RunGame { .. } => {
                 let (mut current, name) = program(&mut store, &target, &action, true)?;
-                if approved.as_ref() != Some(&current) {
+                let game = matches!(action, LaunchAction::RunGame { .. });
+                if !game && approved.as_ref() != Some(&current) {
                     return Err(Failure::new(
                         "STALE_TOOL",
                         "This program changed in the meantime. Try again.",
                     ));
                 }
                 current.window = window(&app);
-                let game = matches!(action, LaunchAction::RunGame { .. });
                 // The question about administrator rights can stay open for minutes.
                 drop(store);
                 runs::run(&app, &current, &name, game, target.as_ref())?;
