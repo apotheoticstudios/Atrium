@@ -253,13 +253,18 @@ export function App(props: AppProps) {
     show: setNote,
     move,
     keep: async (files) => {
-      // Files that another event changed stay blocked, so the next deploy asks about them.
-      for (const path of files.slice(0, 20)) {
-        const past = await props.desk?.ask('fileHistory', { path }).catch(() => [])
-        const last = past?.[0]
-        if (last && last.change.kind !== 'removed' && writes(last.event))
-          return () => setKept({ event: last.event, files })
+      const find = async () => {
+        // Files that another event changed stay blocked, so the next deploy asks about them.
+        for (const path of files.slice(0, 20)) {
+          const past = await props.desk?.ask('fileHistory', { path }).catch(() => [])
+          const last = past?.[0]
+          if (last && last.change.kind !== 'removed' && writes(last.event))
+            return () => setKept({ event: last.event, files })
+        }
       }
+      // By itself Atrium only looks at its start and before a run.
+      const look = () => props.desk?.ask('lookOutside').catch(() => null)
+      return (await find()) ?? ((await look()) ? find() : undefined)
     },
     onDone: ({ deployed: own }) => {
       const mods = new Map(now.current.data!.variants.map((v) => [v.id, v.modId]))

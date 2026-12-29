@@ -117,6 +117,8 @@ export type Answers = {
   /** The newest ones first. */
   events: Event[]
   eventFiles: FileChanges
+  /** Notes what changed while nothing ran that Atrium started. Null if nothing did. */
+  lookOutside: Event | null
   /** Everything that happened to one file, the newest first. */
   fileHistory: Past[]
   setNote: Event

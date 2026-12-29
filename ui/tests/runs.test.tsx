@@ -1,4 +1,4 @@
-import { writeFileSync } from 'node:fs'
+import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act } from 'react'
 import { beforeEach, expect, test } from 'vitest'
@@ -259,25 +259,25 @@ test('the last run of a tool opens from its row, and its files become a mod ther
   expect((await load()).variants.map(({ name }) => name)).toEqual(['Forge output'])
 })
 
+const CHANGED = {
+  path: 'Data/Oak.esp',
+  code: 'CHANGED',
+  message: 'It changed.',
+  expected: null,
+  actual: null,
+  action: 'reclaim' as const,
+}
 test('what a tool changed in deployed files can become a mod instead of being replaced', async () => {
   const run = (text: string) =>
     ran('SSEEdit', {
       files: { 'library.demo/Data/Oak.esp': text, 'library.demo/Data/Backups/Oak.esp': 'old' },
     })
   await run('cleaned')
-  const blocker = {
-    path: 'Data/Oak.esp',
-    code: 'CHANGED',
-    message: 'It changed.',
-    expected: null,
-    actual: null,
-    action: 'reclaim' as const,
-  }
   await deployment.choose()
   await twoMods()
   const preview: typeof deployment.preview = async (target) => ({
     ...(await deployment.preview(target)),
-    blockers: [blocker],
+    blockers: [CHANGED],
   })
   await mount({ deployment: { ...deployment, preview } })
   await press('Deploy')
@@ -302,6 +302,30 @@ test('what a tool changed in deployed files can become a mod instead of being re
   const names = variants.map(({ name }) => name).sort()
   expect(names).toEqual(['Oak', 'SSEEdit output', 'SSEEdit output 2', 'Snow'])
   expect(profiles[0].rows.length).toBe(4)
+})
+
+test('a file that something else changed while Atrium is open can become a mod', async () => {
+  // Atrium has seen the folder before.
+  await desk.ask('lookOutside')
+  await deployment.choose()
+  await twoMods()
+  let changed = false
+  const preview: typeof deployment.preview = async (target) => ({
+    ...(await deployment.preview(target)),
+    blockers: changed ? [CHANGED] : [],
+  })
+  await mount({ deployment: { ...deployment, preview } })
+  mkdirSync(join(app.dir, 'library.demo/Data'), { recursive: true })
+  writeFileSync(join(app.dir, 'library.demo', CHANGED.path), 'cleaned')
+  changed = true
+  await press('Deploy')
+  await wait(100)
+  expect(text('.at-note')).toContain('1 file changed outside Atrium')
+  await press('Make a mod')
+  await wait(50)
+  await press('Make')
+  await wait(200)
+  expect(text('.at-note')).toContain('Added Changed files')
 })
 
 test('the card of a profile counts the saves of a run as soon as it ended', async () => {

@@ -46,6 +46,8 @@ pub enum Request {
         offset: usize,
         limit: usize,
     },
+    /// Notes what changed while nothing ran that Atrium started.
+    LookOutside,
     /// Everything that ever happened to a file.
     FileHistory {
         path: String,
@@ -342,6 +344,7 @@ impl Store {
                 offset,
                 limit,
             } => json!(self.2.files(id, &search, offset, limit)?),
+            Request::LookOutside => json!(self.look_outside(places)?),
             Request::FileHistory { path } => json!(self.2.file_history(&path)?),
             Request::SetNote { id, text } => json!(self.2.set_note(id, &text)?),
             Request::DetailedLog { on } => {
