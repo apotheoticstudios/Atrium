@@ -1,4 +1,4 @@
-//! Puts the mods of a collection into a profile, and compares two revisions of a collection.
+//! Puts the mods of a collection into a profile, also over an older revision of it.
 //!
 //! A profile keeps what a collection put into it. An update compares that with what the new
 //! revision wants and with what the profile has now. Where the last two differ from the first,
@@ -47,7 +47,7 @@ pub struct Used {
     /// Where the profile differs from the collection.
     pub notes: Vec<Note>,
 }
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Clone, Debug, Deserialize, PartialEq, Serialize)]
 pub struct Note {
     pub message: String,
     /// The mods or files that it is about.
@@ -60,34 +60,6 @@ impl Note {
             notes.push(Self { message, names });
         }
     }
-}
-
-/// What differs between two revisions of a collection.
-#[derive(Debug, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Comparison {
-    /// Only the mods that differ: those of the new revision in its order, then those that are gone.
-    pub mods: Vec<Change>,
-    /// Whether plugins load in another order, or others of them.
-    pub load_order: bool,
-    /// Whether the rules for LOOT differ.
-    pub plugin_rules: bool,
-}
-#[derive(Debug, Default, PartialEq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Change {
-    pub name: String,
-    /// Its position in each revision, or None if that one does not have it.
-    pub old: Option<usize>,
-    pub new: Option<usize>,
-    pub old_version: Option<String>,
-    pub new_version: Option<String>,
-    /// What differs if both have it: the file, what is installed from it, which mods it wins
-    /// against, and whether it is optional.
-    pub file: bool,
-    pub choices: bool,
-    pub rules: bool,
-    pub optional: bool,
 }
 
 /// What a collection wants in a profile. The order of its mods is in `parts`.
@@ -308,7 +280,7 @@ fn merge(
         });
         stayed.extend(part);
     };
-    let [mut missing, mut older, mut others, mut removed, mut dropped] = [const { Vec::new() }; 5];
+    let [mut older, mut others, mut removed, mut dropped] = [const { Vec::new() }; 4];
     for (at, entry) in mods.iter().enumerate() {
         let title = || entry.title.clone();
         // The changed files only fit the version that they were made for.
@@ -335,9 +307,6 @@ fn merge(
                         let on = enabled.unwrap_or(true);
                         added.push((want.clone(), on));
                         enabled = Some(on);
-                    }
-                    _ if !changes && !entry.optional && !there.contains(&at) => {
-                        missing.push(title());
                     }
                     _ => (),
                 }
@@ -566,19 +535,14 @@ fn merge(
         with_rest(lines, ordered, Line::key)
     };
 
-    Note::add(
-        notes,
-        "The library does not have these mods yet. Install them, then use the collection again.",
-        missing,
-    );
-    Note::add(notes, "The library does not have the new version of these mods. The old one stays in this profile until you install the new one and use the collection again.", older);
+    Note::add(notes, "The new version of these mods is not installed yet. The old one stays in this profile until then.", older);
     Note::add(
         notes,
         "This profile has another version of these mods than the collection asks for. Yours stays.",
         others,
     );
     Note::add(notes, "You took these mods out of this profile. They stay out, although the collection has a new version.", removed);
-    Note::add(notes, "The collection does not have these mods any more, so they left this profile. They still are in the library.", dropped);
+    Note::add(notes, "These mods left this profile, because the collection does not have them any more or you left them out. They still are in the library.", dropped);
     Note::add(notes, "Some rules for these mods contradict each other or your own ones, so Atrium left them out. Check who wins in Conflicts.", refused);
 
     // An update after this one has to know what still is from the old revision.
@@ -766,7 +730,9 @@ impl Store {
     pub fn use_collection(&mut self, id: &str, place: Place) -> Result<Used> {
         let manifest = self.manifest(id)?;
         let _guard = library::lock(&self.1)?;
-        let versions = self.collected(id)?;
+        let mut versions = self.collected(id)?;
+        let left = self.left_out(id, &manifest.mods, |at| versions.contains_key(&at))?;
+        versions.retain(|at, _| !left.contains(at));
         if versions.is_empty() {
             return Err(Failure::new(
                 "NOTHING_INSTALLED",
@@ -794,6 +760,10 @@ impl Store {
                 lines: self.saved_lines(&source.id)?,
             };
             before = self.before(&source.id, id, &manifest)?;
+            if let Some(before) = &mut before {
+                // As if the collection did not have what the user leaves out.
+                left.iter().for_each(|&at| before.pairs[at] = None);
+            }
         }
         let old = before.as_ref().map(|before| before.id.clone());
         let there = versions.keys().copied().collect();
@@ -837,6 +807,11 @@ impl Store {
         tx.execute(
             "INSERT INTO profile_collections(profile_id,collection_id,setup) VALUES(?1,?2,?3)",
             [&profile, id, &setup],
+        )?;
+        // From now on, its plan is about the profiles that have it.
+        tx.execute(
+            "UPDATE collection_installs SET profile_id=NULL,new_profile=NULL WHERE collection_id=?1",
+            [id],
         )?;
         let workspace = snapshot(&tx)?;
         // If the commit fails after this, the same update puts everything right.
@@ -882,68 +857,6 @@ impl Store {
             }
         }
         Ok(())
-    }
-
-    /// What differs between two revisions of a collection.
-    pub fn compare_collections(&self, old: &str, new: &str) -> Result<Comparison> {
-        let (old, new) = (self.manifest(old)?, self.manifest(new)?);
-        let pairs = pair(&old.mods, &new.mods);
-        let mut now = vec![None; old.mods.len()];
-        for (at, before) in pairs.iter().enumerate() {
-            if let Some(before) = before {
-                now[*before] = Some(at);
-            }
-        }
-        // Rules only count between mods that both revisions have.
-        let was = old.order().into_iter();
-        let was: HashSet<_> = was.filter_map(|(a, b)| now[a].zip(now[b])).collect();
-        let is = new.order().into_iter();
-        let is: HashSet<_> = is
-            .filter(|(a, b)| pairs[*a].is_some() && pairs[*b].is_some())
-            .collect();
-        let other = was.symmetric_difference(&is).flat_map(|(a, b)| [*a, *b]);
-        let other: HashSet<_> = other.collect();
-
-        let mut mods = Vec::new();
-        for (at, entry) in new.mods.iter().enumerate() {
-            let mut change = Change {
-                name: entry.title.clone(),
-                old: pairs[at],
-                new: Some(at),
-                new_version: Some(entry.version.clone()),
-                ..Change::default()
-            };
-            if let Some(before) = pairs[at].map(|before| &old.mods[before]) {
-                change.old_version = Some(before.version.clone());
-                change.file =
-                    entry.archive() != before.archive() || entry.version != before.version;
-                change.choices = !entry.same_choices(before);
-                change.rules = other.contains(&at) || entry.file_overrides != before.file_overrides;
-                change.optional = entry.optional != before.optional;
-                if !(change.file || change.choices || change.rules || change.optional) {
-                    continue;
-                }
-            }
-            mods.push(change);
-        }
-        for (at, entry) in old
-            .mods
-            .iter()
-            .enumerate()
-            .filter(|(at, _)| now[*at].is_none())
-        {
-            mods.push(Change {
-                name: entry.title.clone(),
-                old: Some(at),
-                old_version: Some(entry.version.clone()),
-                ..Change::default()
-            });
-        }
-        Ok(Comparison {
-            mods,
-            load_order: old.lines() != new.lines(),
-            plugin_rules: old.plugin_rules != new.plugin_rules,
-        })
     }
 }
 

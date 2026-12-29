@@ -12,6 +12,8 @@ use sevenz_rust2::{ArchiveEntry, ArchiveWriter, SourceReader};
 use std::collections::BTreeMap;
 use tempfile::{tempdir, TempDir};
 
+mod installs;
+
 const FOREST: &[u8] = include_bytes!("../installer/forest.xml");
 
 type Files<'a> = &'a [(&'a str, &'a [u8])];
@@ -435,7 +437,7 @@ fn a_collection_becomes_a_profile() {
 
         let all = world.store.collections().unwrap();
         let one = &all[0];
-        assert_eq!((one.mods, one.optional, one.installed), (6, 1, 5));
+        assert_eq!((one.mods, one.wanted, one.installed), (6, 5, 5));
         assert_eq!(one.info.description, "All <b>trees</b>\nand more");
         let profile = world.profile("Trees").id;
         assert!(one.plugin_rules && one.profiles == [profile.clone()]);
@@ -664,8 +666,7 @@ fn an_installation_goes_on_after_a_stop_at_any_point() {
     assert!(done.already_imported && done.notes.is_empty());
     assert_eq!(versions(&world), before);
 
-    let notes = world.create(&id, "Trees");
-    assert_eq!(notes[0].names, ["Pine"], "the optional one does not matter");
+    assert_eq!(world.create(&id, "Trees"), []);
     assert_eq!(world.order("Trees").len(), 5);
 }
 
@@ -1369,52 +1370,6 @@ fn revisions_belong_together_by_their_page_or_else_by_name_and_author() {
 }
 
 #[test]
-fn two_revisions_are_compared() {
-    let mut world = World::new();
-    let (old, new) = revisions(&mut world);
-    let compared = world.store.compare_collections(&old, &new).unwrap();
-    assert!(compared.load_order && !compared.plugin_rules);
-    let change = |name: &str, old, new| Change {
-        name: name.into(),
-        old,
-        new,
-        ..Change::default()
-    };
-    let version = |number: &str| Some(number.to_owned());
-    let expected = [
-        Change {
-            new_version: version("2"),
-            ..change("Reed", None, Some(0))
-        },
-        Change {
-            old_version: version("1"),
-            new_version: version("2"),
-            file: true,
-            rules: true,
-            ..change("Moss", Some(1), Some(2))
-        },
-        Change {
-            old_version: version("1"),
-            new_version: version("2"),
-            file: true,
-            rules: true,
-            ..change("Leaf", Some(0), Some(3))
-        },
-        Change {
-            old_version: version("1"),
-            ..change("Fern", Some(2), None)
-        },
-    ];
-    assert_eq!(compared.mods, expected);
-    let same = world.store.compare_collections(&new, &new).unwrap();
-    assert!(same.mods.is_empty() && !same.load_order);
-    assert_eq!(
-        code(world.store.compare_collections(&new, "gone")),
-        "MISSING_COLLECTION"
-    );
-}
-
-#[test]
 fn loops_and_contradictions_do_not_stop_a_collection() {
     let mut world = World::new();
     let archives = ["a", "b", "c"].map(|name| {
@@ -1751,11 +1706,6 @@ fn thousands_of_mods_take_moments() {
     let start = now();
     assert_eq!(world.create(&ids[0], "Large"), []);
     timed("new profile", start);
-    let start = now();
-    let compared = world.store.compare_collections(&ids[0], &ids[1]).unwrap();
-    timed("comparison", start);
-    // The text of the version differs for all, the file for one in ten.
-    assert_eq!(compared.mods.len(), MODS);
     let start = now();
     assert_eq!(world.update(&ids[1], "Large"), []);
     timed("update", start);

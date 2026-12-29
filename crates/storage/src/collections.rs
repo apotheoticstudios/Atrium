@@ -9,15 +9,19 @@
 //!   version can still be repaired from an archive that way.
 //! - No profile changes before `use_collection`.
 mod export;
+mod install;
 mod manifest;
 mod patch;
 mod profile;
+mod run;
 #[cfg(test)]
 mod tests;
 
 pub use export::Export;
+pub use install::{Install, Left, Plan};
 pub use manifest::{Info, Origin, PluginRule, PluginRules};
-pub use profile::{Change, Comparison, Note, Place, Used};
+pub use profile::{Note, Place, Used};
+pub use run::{Job, Load, LoadState, Mode, Problem, RunAction, RunState, Runs, Wanted};
 
 use crate::{
     installer::{Membership, Package},
@@ -72,8 +76,8 @@ pub struct Collection {
     pub revision: Option<u32>,
     pub info: Info,
     pub mods: usize,
-    /// How many of its mods it works without.
-    pub optional: usize,
+    /// How many of its mods the user wants, and how many of these are installed.
+    pub wanted: usize,
     pub installed: usize,
     /// Whether it brings rules for LOOT.
     pub plugin_rules: bool,
@@ -91,6 +95,8 @@ pub struct Member {
     pub category: String,
     /// Whether the collection works without it.
     pub optional: bool,
+    /// Whether the user did not leave it out.
+    pub wanted: bool,
     pub instructions: String,
     pub origin: Origin,
     /// What the archive is called there, as far as the collection says so.
@@ -101,6 +107,17 @@ pub struct Member {
     pub state: State,
     /// The version that stands for it, and one for the files that the collection changes in it.
     pub versions: Vec<String>,
+}
+impl Member {
+    /// Its mod and file on Nexus Mods, if Atrium can download it.
+    fn file(&self) -> Option<(u32, u32)> {
+        match self.origin {
+            Origin::Nexus {
+                mod_id, file_id, ..
+            } => Some((mod_id, file_id)),
+            _ => None,
+        }
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -272,25 +289,24 @@ impl Store {
         let mut profiles = self
             .0
             .prepare("SELECT profile_id FROM profile_collections WHERE collection_id=?1")?;
-        let mut query = self.0.prepare(
-            "SELECT id,slug,revision,content,
-                    (SELECT count(*) FROM collection_mods WHERE collection_id=id)
-             FROM collections ORDER BY rowid DESC",
-        )?;
+        let query = "SELECT id,slug,revision,content FROM collections ORDER BY rowid DESC";
+        let mut query = self.0.prepare(query)?;
         let mut rows = query.query([])?;
         let mut all = Vec::new();
         while let Some(r) = rows.next()? {
             let manifest = Manifest::read(r.get::<_, String>(3)?.as_bytes())?;
             let id: String = r.get(0)?;
             let used = profiles.query_map([&id], |r| r.get(0))?;
+            let there = self.collected(&id)?;
+            let left = self.left_out(&id, &manifest.mods, |at| there.contains_key(&at))?;
             all.push(Collection {
                 profiles: used.collect::<rusqlite::Result<_>>()?,
                 id,
                 slug: r.get(1)?,
                 revision: r.get(2)?,
                 mods: manifest.mods.len(),
-                optional: manifest.mods.iter().filter(|entry| entry.optional).count(),
-                installed: r.get(4)?,
+                wanted: manifest.mods.len() - left.len(),
+                installed: there.keys().filter(|at| !left.contains(at)).count(),
                 plugin_rules: manifest.plugin_rules != PluginRules::default(),
                 info: manifest.info,
             });
@@ -302,6 +318,7 @@ impl Store {
     pub fn collection(&self, id: &str) -> Result<Vec<Member>> {
         let manifest = self.manifest(id)?;
         let mut mods = self.collected(id)?;
+        let left = self.left_out(id, &manifest.mods, |at| mods.contains_key(&at))?;
         let shelf = Shelf::read(&self.0)?;
         let members = manifest.mods.into_iter().enumerate().map(|(at, entry)| {
             let versions = mods.remove(&at).unwrap_or_default();
@@ -336,6 +353,7 @@ impl Store {
                 author: entry.author,
                 category: entry.details.category,
                 optional: entry.optional,
+                wanted: !left.contains(&at),
             })
         });
         members.collect()
@@ -389,6 +407,9 @@ impl Store {
                  VALUES(?1,?2,?3)",
                 params![archive.digest, position, version],
             )?;
+        }
+        if let Some(page) = page {
+            install::link(&tx, &archive.digest, page, &manifest, &notes)?;
         }
         library::keep_archive(tx, &self.1, stage.path(), &archive, progress)?;
         Ok(Added {
@@ -498,6 +519,7 @@ impl Store {
         let manifest = self.manifest(id)?;
         let entry = manifest.mods.get(position).ok_or(GONE)?;
         let _guard = library::wait(&self.1, progress)?;
+        let _brief = library::Brief::begin();
         let stage = library::stage(&self.1)?;
         let stage = stage.path();
         let mut notes = Vec::new();
@@ -535,6 +557,7 @@ impl Store {
             ))?;
             if version.starts_with(FOLDER) {
                 self.collect(id, position, &version, None)?;
+                self.note_installed(id, &entry.title, &[])?;
                 return Ok(ImportResult {
                     variant_id: version,
                     already_imported: true,
@@ -595,6 +618,7 @@ impl Store {
         let version = &result.variant_id;
         let changes = self.change(id, position, entry, version, stage, &mut notes, progress)?;
         self.collect(id, position, version, changes.as_deref())?;
+        self.note_installed(id, &entry.title, &notes)?;
         result.notes.extend(notes);
         Ok(result)
     }

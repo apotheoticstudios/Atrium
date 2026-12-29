@@ -1,5 +1,6 @@
 // Test-only JSON transport. Reopen the database for every UI action.
 use atrium_storage::{
+    collections::{Job, Load, RunAction, Runs, Wanted},
     installer::Package,
     preview::{Analysis, FileQuery},
     requests,
@@ -64,6 +65,10 @@ enum Request {
         position: usize,
         fixture: u32,
     },
+    /// Lets the installations of collections go on, the way the desktop does it.
+    Drive {
+        drive: Value,
+    },
     Files {
         inspect: String,
     },
@@ -120,6 +125,64 @@ fn run(store: &Store, dir: &Path, places: &Places, run: FakeRun, target: Option<
             None => Ok(None),
         }
     }))
+}
+
+/// The running installations, which are between the requests of a test in its own hands.
+#[derive(Deserialize)]
+struct Drive {
+    runs: Runs,
+    action: Option<RunAction>,
+    /// The one that the page puts into its profiles.
+    finish: Option<i64>,
+    loads: Vec<Load>,
+    premium: Option<bool>,
+}
+/// Installs what it can and answers with the rest of the work. A file is the ZIP with its number.
+fn drive(store: &mut Store, dir: &Path, drive: Drive) -> Result<Value, atrium_storage::Failure> {
+    let mut runs = drive.runs;
+    if let Some(action) = drive.action {
+        runs.act(store, action)?;
+    }
+    let mut workspace = None;
+    if let Some(id) = drive.finish {
+        let used = store.finish_install(id);
+        runs.finished(id, used.as_ref().map(drop).map_err(Clone::clone));
+        workspace = Some(used?.workspace);
+    }
+    let mut jobs = Vec::new();
+    loop {
+        let mut installs = Vec::new();
+        for job in runs.next(store, &drive.loads, drive.premium) {
+            match job {
+                Job::Install { .. } => installs.push(job),
+                _ => jobs.push(job),
+            }
+        }
+        if installs.is_empty() {
+            break;
+        }
+        for job in installs {
+            let Job::Install {
+                id,
+                collection,
+                position,
+                file,
+            } = job
+            else {
+                unreachable!("only these are in the list")
+            };
+            let archive = file.map(|file| {
+                let Wanted::File { file_id, .. } = file else {
+                    unreachable!("a mod comes from a file")
+                };
+                (Package::open(&pines(dir, file_id), |_| true).unwrap(), None)
+            });
+            let done = store.install_collected(&collection, position, archive, |_| true);
+            runs.done(id, Some(position), done.map(drop));
+        }
+    }
+    let state = runs.state();
+    Ok(json!({ "runs": runs, "state": state, "jobs": jobs, "workspace": workspace }))
 }
 
 /// The desktop keeps a complete result and answers these from it. Here every request brings the
@@ -299,6 +362,11 @@ fn main() {
             let path = pines(&dir, fixture);
             let package = Package::open(&path, |_| true).unwrap();
             json!(store.install_collected(&collected, position, Some((package, None)), |_| true))
+        }
+        Request::Drive { drive: work } => {
+            // The numbers in it only survive on this way.
+            let work = serde_json::from_value(work).unwrap();
+            json!(drive(&mut store, &dir, work))
         }
         Request::Files { inspect } => json!(store.list_files(&inspect)),
         Request::Remove { remove } => json!(store.remove_version(&remove)),
