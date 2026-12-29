@@ -327,24 +327,43 @@ fn what_an_interrupted_deployment_leaves_is_no_change_from_outside() {
 }
 
 #[test]
+fn files_that_atrium_needs_for_a_while_are_never_seen() {
+    let lab = Lab::new();
+    let look = |lab: &Lab| lab.world.store.look_outside(&lab.places).unwrap();
+    assert_eq!(look(&lab), None);
+    let ours = [
+        "Skyrim Special Edition/.atrium-1f/0.old",
+        "Skyrim Special Edition/.atrium-1f/deep/1.old",
+        "Local/Skyrim Special Edition/.atrium-Ab12",
+    ];
+    ours.iter().for_each(|path| lab.write(path, "old"));
+    lab.write("Skyrim Special Edition/Data/New.txt", "new");
+    let event = look(&lab).unwrap();
+    let new = ("Data/New.txt".to_owned(), Happened::Added);
+    assert_eq!(lab.files(&event), [new]);
+    let dir = lab.world.dir.path();
+    fs::remove_dir_all(dir.join("Skyrim Special Edition/.atrium-1f")).unwrap();
+    fs::remove_file(dir.join(ours[2])).unwrap();
+    assert_eq!(look(&lab), None);
+}
+
+#[test]
 fn an_older_record_with_files_of_atrium_reports_none_of_them() {
     let lab = Lab::new();
     let look = |lab: &Lab| lab.world.store.look_outside(&lab.places).unwrap();
     assert_eq!(look(&lab), None);
     // Atrium once listed its own staging too.
+    let game = lab.world.store.selected_game().unwrap().unwrap().folder;
     let events = lab.world.store.events();
     let changed = events.write(|db| {
-        let sql = "SELECT folder,files FROM listings WHERE folder LIKE '%Skyrim Special Edition'
-                   AND folder NOT LIKE '%Documents%' AND folder NOT LIKE '%Local%'";
-        let (folder, files) = db.query_row(sql, [], |r| {
-            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
-        })?;
+        let sql = "SELECT files FROM listings WHERE folder=?1";
+        let files: Vec<u8> = db.query_row(sql, [&game], |r| r.get(0))?;
         let files = String::from_utf8(watch::unpack(&files).unwrap()).unwrap();
         let start = "\"folders\":{";
         let ours = format!("{start}\".atrium-1f\":[[\"0.old\",3,1,1,1,false]],");
         let files = watch::pack(files.replacen(start, &ours, 1).as_bytes());
         let sql = "UPDATE listings SET files=?2 WHERE folder=?1";
-        db.execute(sql, params![folder, files])
+        db.execute(sql, params![game, files])
     });
     assert_eq!(changed, Some(1));
     // The recovery put it back.
