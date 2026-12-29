@@ -143,10 +143,18 @@ impl Store {
         let changed: HashSet<_> = changed.iter().map(|change| fold(&change.path)).collect();
         let folders = self.folders_of(run.id, Some(&target.id), places)?;
         let folder = folders.iter().find(|folder| folder.name == OUTPUT);
-        let Some(folder) = folder.filter(|_| run.profile_id.as_ref() == Some(&target.id)) else {
+        // All tools of a profile used to share one folder.
+        let own = run.details.get("output").and_then(|v| v.as_str());
+        let own = own.unwrap_or_default();
+        let folder = folder.filter(|folder| {
+            run.profile_id.as_ref() == Some(&target.id) && folder.path.join(own).is_dir()
+        });
+        let Some(folder) = folder else {
             return Ok(output);
         };
-        let list = atrium_scan::list(&folder.path, |_| false, |_| true);
+        let from = folder.file(own);
+        let from = from.trim_end_matches('/');
+        let list = atrium_scan::list(&folder.path.join(own), |_| false, |_| true);
         let list = list.map_err(|failure| Failure {
             code: failure.code,
             message: failure.message,
@@ -159,11 +167,12 @@ impl Store {
                     inside => format!("{inside}/{}", entry.name),
                 };
                 // One that is the same as before did not change, but the tool wrote it.
+                let spelled = format!("{from}/{path}");
                 let new = since_1970(entry.written) + TICK >= run.started
-                    || changed.contains(&fold(&folder.file(&path)));
+                    || changed.contains(&fold(&spelled));
                 if new || data_path(&path).is_some_and(|(_, key)| had.contains(&key)) {
                     wrote |= new && !is_clutter(&fold(&path));
-                    files.push((folder.file(&path), false));
+                    files.push((spelled, false));
                 }
             }
         }
@@ -173,7 +182,7 @@ impl Store {
         let capture = Capture {
             event,
             name: output.name.clone(),
-            from: Some(OUTPUT.into()),
+            from: Some(from.into()),
             files: None,
         };
         let done = match self.take(&capture, files, Some(target), places, &mut progress) {

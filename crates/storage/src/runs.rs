@@ -354,8 +354,8 @@ impl Store {
             details["version"] = json!(installed.and_then(|game| game.runtime));
             details["build"] = json!(steam_build(&folders));
         }
-        if output.is_some() {
-            details["output"] = json!(true);
+        if let Some(output) = output.as_deref().map(Path::new) {
+            details["output"] = json!(output.file_name().map(|name| name.to_string_lossy()));
         }
         if let Some(target) = tool {
             // Its output is out of date once that changes.

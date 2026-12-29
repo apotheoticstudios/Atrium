@@ -201,7 +201,9 @@ fn a_tool_starts_with_the_folders_of_the_game_and_the_profile() {
     assert!(start
         .arguments
         .starts_with(&format!("\"{}\" ", plain(&game))));
-    assert!(start.arguments.contains(&plain(&output)));
+    // Every tool has a folder of its own there.
+    let output = output.join("xedit_output");
+    assert!(start.arguments.contains(&plain(&output)) && output.is_dir());
 
     let stale = Target {
         revision: 9,

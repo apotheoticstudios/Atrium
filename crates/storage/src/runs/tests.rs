@@ -676,7 +676,7 @@ impl Lab {
         let tool = self.world.dir.path().join(PANDORA);
         let store = &self.world.store;
         let run = store.begin_run(false, "Pandora", &tool, Some(target), &self.places);
-        let folder = format!("local.library/profiles/{}/output", target.id);
+        let folder = format!("local.library/profiles/{}/output/pandora_output", target.id);
         for (path, text) in files {
             self.write(&format!("{folder}/{path}"), text);
         }
@@ -716,14 +716,14 @@ fn the_output_of_pandora_keeps_its_mod_up_to_date() {
     let target = lab.world.target();
     let files = [("meshes/a.hkx", "one"), ("meshes/b.hkx", "one")];
     let event = lab.pandora(&target, &files, 0);
-    assert_eq!(event.details["output"], true);
+    assert_eq!(event.details["output"], "pandora_output");
     assert_eq!(event.details["verdict"], "good");
     // Both places of its settings lead to the folders of the profile.
     let folder = lab
         .world
         .dir
         .path()
-        .join("local.library/profiles/default/output");
+        .join("local.library/profiles/default/output/pandora_output");
     let game = lab.world.store.selected_game().unwrap().unwrap().folder;
     let data = crate::path_key::plain_path(Path::new(&game).join("Data").to_str().unwrap());
     let beside = "Tools/Settings.json";
@@ -773,7 +773,15 @@ fn the_output_of_pandora_keeps_its_mod_up_to_date() {
     assert_eq!(lab.profile("default").revision, target.revision);
 
     // A run that wrote nothing changes nothing, whatever another tool left there before.
-    lab.write("local.library/profiles/default/output/other.txt", "other");
+    let others = [
+        "local.library/profiles/default/output/pandora_output/other.txt",
+        // From when all of them had the same folder, and from one that runs at the same time.
+        "local.library/profiles/default/output/meshes/old.nif",
+        "local.library/profiles/default/output/xlodgen_output/meshes/a.lod",
+    ];
+    for path in others {
+        lab.write(path, "other");
+    }
     std::thread::sleep(Duration::from_millis(100));
     let event = lab.pandora(&target, &[], 0);
     assert_eq!(lab.output(&event, &target), (name(), Made::Nothing));

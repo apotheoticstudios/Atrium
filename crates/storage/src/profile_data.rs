@@ -632,7 +632,7 @@ impl Drop for Added {
 }
 
 /// Creates one folder if it is missing. Its parent must exist.
-fn ensure(dir: &Path) -> Result<()> {
+pub(crate) fn ensure(dir: &Path) -> Result<()> {
     match fs::create_dir(dir) {
         Err(error) if error.kind() != ErrorKind::AlreadyExists => Err(error.into()),
         _ if real_directory(dir) => Ok(()),

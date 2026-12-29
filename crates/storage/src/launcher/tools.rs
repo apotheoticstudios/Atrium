@@ -118,9 +118,14 @@ const fn known(
 }
 const XEDIT: &str = r#"-SSE -D:"{data}" -P:"{plugins}""#;
 /// These end their folders with a backslash, and only take the plugins.txt that the game uses.
-const DYNDOLOD: &str = r#"-sse -d:"{data}\""#;
+const DYNDOLOD: &str = r#"-sse -d:"{data}\" -o:"{output}\""#;
 const KNOWN: [Known; 17] = [
-    known("xedit", "SSEEdit", &["sseedit", "xedit", "tes5edit"], XEDIT),
+    known(
+        "xedit",
+        "SSEEdit",
+        &["sseedit", "xedit", "tes5edit", "xtesedit"],
+        XEDIT,
+    ),
     known(
         "xedit",
         "SSEEdit Quick Auto Clean",
@@ -204,6 +209,13 @@ fn file_key(path: &Path) -> String {
 fn recognise(path: &Path) -> Option<&'static Known> {
     let key = file_key(path);
     KNOWN.iter().find(|tool| tool.files.contains(&key.as_str()))
+}
+
+/// What the folder of a tool is called in the output of a profile. Each has its own, so that nothing
+/// mixes what they write.
+// shortcut: two unknown programs of the same name share one, add their ID once somebody has that
+fn output_name(path: &Path) -> String {
+    recognise(path).map_or_else(|| stem(path), |known| known.kind.into()) + "_output"
 }
 
 /// Which known tool a program is.
@@ -486,7 +498,7 @@ impl Store {
         let sql = "SELECT name,arguments FROM local_tools WHERE id=?1";
         let row = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?));
         let (name, arguments): (String, String) = self.0.query_row(sql, [id], row)?;
-        let arguments = fill(&arguments, |name| self.folder_for(target, name))?;
+        let arguments = fill(&arguments, |name| self.folder_for(target, &path, name))?;
         let folder = program.parent().ok_or(TOOL)?.to_owned();
         Ok(ToolStart {
             by_steam: super::kind_of(&program) == Some("creationkit"),
@@ -503,12 +515,14 @@ impl Store {
         if !self.0.prepare(sql)?.exists([path.to_str()])? {
             return Ok(None);
         }
-        self.folder_for(Some(target), "output")
+        self.folder_for(Some(target), &path, "output")
     }
-    /// What a placeholder stands for, or nothing if it has not been chosen or saved yet.
+    /// What a placeholder stands for in the arguments of a program, or nothing if it has not been
+    /// chosen or saved yet.
     pub(super) fn folder_for(
         &self,
         target: Option<&Target>,
+        program: &Path,
         placeholder: &str,
     ) -> Result<Option<String>> {
         let path = match placeholder {
@@ -529,7 +543,10 @@ impl Store {
                     return Ok(None);
                 };
                 if placeholder == "output" {
-                    profile_data::folder(&self.1, &target.id, Group::Output)?
+                    let all = profile_data::folder(&self.1, &target.id, Group::Output)?;
+                    let own = all.join(output_name(program));
+                    profile_data::ensure(&own)?;
+                    own
                 } else {
                     let list = profile_data::folder(&self.1, &target.id, Group::Plugins)?
                         .join("plugins.txt");
@@ -622,6 +639,7 @@ mod tests {
                 "OutfitStudio x64.exe",
                 Some(("outfitstudio", "Outfit Studio")),
             ),
+            ("xTESEdit64.exe", Some(("xedit", "SSEEdit"))),
             ("DynDOLODx64.exe", Some(("dyndolod", "DynDOLOD"))),
             ("TexGenx64.exe", Some(("texgen", "TexGen"))),
             ("Wrye Bash.exe", Some(("wryebash", "Wrye Bash"))),

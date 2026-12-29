@@ -28,7 +28,7 @@ impl Store {
         output: &str,
         places: &Places,
     ) -> Result<()> {
-        let data = self.folder_for(Some(target), "data")?;
+        let data = self.folder_for(Some(target), program, "data")?;
         let beside = program.parent().map(Path::to_owned);
         let local = places.local.as_ref();
         let local = local.map(|local| local.join("Pandora Behaviour Engine"));

@@ -9,14 +9,17 @@ import {
   app,
   bridge,
   button,
+  deployment,
   desk,
   field,
   launcher,
+  library,
   load,
   mount,
   press,
   query,
   text,
+  twoMods,
   type,
   visit,
   wait,
@@ -191,8 +194,8 @@ test('the output of a tool keeps its mod up to date by itself', async () => {
   const { news, ...props } = live()
   await mount({ desk: props.desk })
   const output = (text: string) => ({
-    'library.library/profiles/default/output/meshes/a.hkx': text,
-    'library.library/profiles/default/output/meshes/b.hkx': 'b',
+    'library.library/profiles/default/output/pandora_output/meshes/a.hkx': text,
+    'library.library/profiles/default/output/pandora_output/meshes/b.hkx': 'b',
   })
   const pandora = async (files: Record<string, string>, code: number | null = 0) =>
     news(await ran('Pandora', { files, code, program }))
@@ -258,6 +261,51 @@ test('the last run of a tool opens from its row, and its files become a mod ther
   expect((await load()).variants.map(({ name }) => name)).toEqual(['Forge output'])
 })
 
+test('what a tool changed in deployed files can become a mod instead of being replaced', async () => {
+  const run = (text: string) =>
+    ran('SSEEdit', {
+      files: { 'library.demo/Data/Oak.esp': text, 'library.demo/Data/Backups/Oak.esp': 'old' },
+    })
+  await run('cleaned')
+  const blocker = {
+    path: 'Data/Oak.esp',
+    code: 'CHANGED',
+    message: 'It changed.',
+    expected: null,
+    actual: null,
+    action: 'reclaim' as const,
+  }
+  await deployment.choose()
+  await twoMods()
+  const preview: typeof deployment.preview = async (target) => ({
+    ...(await deployment.preview(target)),
+    blockers: [blocker],
+  })
+  await mount({ deployment: { ...deployment, preview } })
+  await press('Deploy')
+  expect(text('.at-note')).toContain('1 file changed outside Atrium')
+  await press('Make a mod')
+  await wait(50)
+  expect(query('dialog select').textContent).toBe('Folder of Skyrim, 1 file')
+  await press('Make')
+  await wait(200)
+  expect(text('.at-note')).toContain('Added SSEEdit output')
+  const first = (await load()).variants.find(({ name }) => name === 'SSEEdit output')!
+  expect((await library.files(first.id)).map(({ path }) => path)).toEqual(['Oak.esp'])
+
+  // The next one does not take its place.
+  await run('cleaned again')
+  await press('Deploy')
+  await press('Make a mod')
+  await wait(50)
+  await press('Make')
+  await wait(200)
+  const { variants, profiles } = await load()
+  const names = variants.map(({ name }) => name).sort()
+  expect(names).toEqual(['Oak', 'SSEEdit output', 'SSEEdit output 2', 'Snow'])
+  expect(profiles[0].rows.length).toBe(4)
+})
+
 test('the card of a profile counts the saves of a run as soon as it ended', async () => {
   const { news, ...props } = live()
   await mount({ desk: props.desk })
@@ -309,6 +357,7 @@ test('the folder that stands for Data is found', () => {
   expect(places('Tool/DynDOLOD_Output/Textures/a.dds')).toEqual(['Tool/DynDOLOD_Output'])
   expect(places('Output/meshes/a.nif', 'output/x.esp')).toEqual(['Output'])
   expect(places('Output/Data/meshes/a.nif')).toEqual(['Output'])
+  expect(places('Output/dyndolod_output/DynDOLOD.esp')).toEqual(['Output/dyndolod_output'])
   expect(places('Data/meshes/a.nif', 'd3d11.dll')).toEqual([null])
   expect(places('Tool/Logs/a.txt', 'Documents/Skyrim.ini', 'AppData/plugins.txt')).toEqual([])
 })
