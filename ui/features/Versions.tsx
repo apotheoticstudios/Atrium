@@ -5,7 +5,7 @@ import type { Profile, Variant } from '../types'
 import { date } from './BrowseFilters'
 import { Download, Get } from './Downloads'
 import { failure } from './failure'
-import { isFile, nexusId, nexusPageOf, pageId } from './format'
+import { bytes, isFile, nexusId, nexusPageOf, pageId } from './format'
 import { hint } from './Hint'
 import type { Family } from './Library'
 import { aboutFile, SIGN_IN, unfit, type Nexus, type NexusCache } from './nexus'
@@ -46,23 +46,55 @@ export type About = ReturnType<typeof useDetails>
 export const idOf = (versions: Variant[]) =>
   versions.map((v) => nexusId(v.archive)).find((id) => id)
 
-/** The files on Nexus Mods that are other versions of the ones in the library. */
-export function lineUp(versions: Variant[], files: NexusFile[]) {
+const CURRENT = ['MAIN', 'UPDATE', 'OPTIONAL', 'MISCELLANEOUS']
+const isCurrent = (file: NexusFile) => CURRENT.includes(file.category ?? '')
+/** The main files first, and what is not current last. */
+const rank = (file: NexusFile) => (isCurrent(file) ? CURRENT.indexOf(file.category!) : 9)
+const newest = (a: NexusFile, b: NexusFile) => (b.date ?? 0) - (a.date ?? 0) || b.fileId - a.fileId
+
+/** The name of a file without its own version, which many authors write into it. */
+function stem({ name, version }: NexusFile) {
+  const parts = /\d+(?:[._-]\d+)*/.exec(version ?? '')?.[0].split(/[._-]/)
+  // One number alone can also be a part of the name, as in "Part 2".
+  const own =
+    parts &&
+    `(?<![\\d._-])${parts.length > 1 ? 'v?' : 'v'}${parts.join('[ ._-]')}[a-d]?(?![a-z\\d])`
+  const text = (name ?? '').toLowerCase()
+  return (own ? text.replace(new RegExp(own), ' ') : text)
+    .split(/[^\p{L}\p{N}]+/u)
+    .join(' ')
+    .trim()
+}
+
+/** Splits the files on a page of Nexus Mods into versions of the mod in the library and others. */
+export function lineUp(versions: Variant[], all: NexusFile[]) {
   const has = (file: NexusFile) => versions.some((v) => isFile(v.archive, file))
-  const groups = new Set(files.filter((f) => f.groupId && has(f)).map((f) => f.groupId))
-  const current = (f: NexusFile) =>
-    ['MAIN', 'UPDATE', 'OPTIONAL', 'MISCELLANEOUS'].includes(f.category ?? '')
-  const newest = (files: NexusFile[]) => files.sort((a, b) => (b.date ?? 0) - (a.date ?? 0))
-  const own = files.filter((f) => has(f) || groups.has(f.groupId))
+  const groupOf = (file: NexusFile) => file.groupId ?? -file.fileId
   // One page can have several different mods. The group says which file replaces which.
-  const sure = own.some(current)
-  const now = sure ? own.filter(current) : files.filter((f) => f.category === 'MAIN')
+  const groups = new Set(all.filter(has).map(groupOf))
+  const live = new Set(all.filter(isCurrent).map(groupOf))
+  // Authors also upload a version without saying what it replaces. Then the name has to do, but
+  // two files that are both current are two mods.
+  const stems = new Set(all.filter((f) => groups.has(groupOf(f))).map(stem))
+  stems.delete('')
+  const alike = new Set(all.filter((f) => stems.has(stem(f))).map(groupOf))
+  const next = [...alike].filter((group) => live.has(group) && !groups.has(group))
+  const known = [...groups].some((group) => live.has(group))
+  for (const group of alike) if (!live.has(group)) groups.add(group)
+  if (!known && next.length === 1) groups.add(next[0])
+  // Nobody can download a removed file any more.
+  const files = all.filter((f) => f.category !== 'REMOVED' && !has(f)).sort(newest)
+  const own = files.filter((f) => groups.has(groupOf(f)))
   return {
-    now: newest(now.filter((f) => !has(f))),
-    old: newest(own.filter((f) => f.category === 'OLD_VERSION' && !has(f))),
-    unsure: !sure,
+    now: own.filter(isCurrent),
+    old: own.filter((f) => !isCurrent(f)),
+    others: files.filter((f) => !groups.has(groupOf(f))).sort((a, b) => rank(a) - rank(b)),
+    unsure: !known && next.length !== 1,
   }
 }
+
+/** How many older versions, and how many other files, are there at first. */
+const FEW = 5
 
 /** The versions of a mod in the library and on Nexus Mods, to use, install or delete. */
 export function Versions({
@@ -84,9 +116,13 @@ export function Versions({
   remove?: (version: Variant) => void
 }) {
   const [older, setOlder] = useState(false)
+  const [open, setOpen] = useState<boolean>()
+  const [every, setEvery] = useState(false)
   const [paging, setPaging] = useState(false)
   useEffect(() => {
     setOlder(false)
+    setOpen(undefined)
+    setEvery(false)
     setPaging(false)
   }, [mod.id])
   const { versions, used } = mod
@@ -100,60 +136,42 @@ export function Versions({
     (source) => source.variantId === versions[0].id && source.outcome?.type === 'withdrawn',
   )
   const chosen = used.get(profile.id)
+  const others = files?.others ?? []
+  // Without a sure answer, the other files are the only lead.
+  const showing = open ?? !!files?.unsure
+  const facts = (file: NexusFile) =>
+    [
+      file.date && date(file.date * 1000),
+      Number(file.sizeInBytes) && bytes(Number(file.sizeInBytes)),
+    ]
+      .filter(Boolean)
+      .join(', ')
+  const ours = versions.map((v) => {
+    const file = details?.files.find((f) => isFile(v.archive, f))
+    // One without a file on the page stands with the same number, or else at the top.
+    const at = file ?? details?.files.find((f) => f.version === v.version)
+    return { v, file, at: at?.date ?? Infinity, order: at?.fileId ?? Infinity }
+  })
+  const theirs = [...(files?.now ?? []), ...(files?.old.slice(0, older ? undefined : FEW) ?? [])]
+  const rows = [
+    ...ours,
+    ...theirs.map((file) => ({ v: undefined, file, at: file.date ?? 0, order: file.fileId })),
+  ].sort((a, b) => (a.at === b.at ? (a.order < b.order ? 1 : -1) : a.at < b.at ? 1 : -1))
+  const hidden = (files?.old.length ?? 0) - FEW
+  const offer = (file: NexusFile, version: string, as?: string) => (
+    <Get
+      nexus={nexus}
+      said={'version ' + version}
+      off={unfit(file)}
+      wanted={{ id: id!, file: file.fileId, about: aboutFile(details!, file), as }}
+    />
+  )
   return (
     <>
-      {(several || !library) && <h3 className="t-small">{several ? 'Versions' : 'Version'}</h3>}
-      {(several || !library ? versions : []).map((v) => {
-        const names = profiles.filter((p) => used.get(p.id) === v).map((p) => p.name)
-        // The open profile has its own mark.
-        const others = names.filter((name) => name !== profile.name)
-        return (
-          <div key={v.id} className={'v' + (remove && several ? ' del' : '')}>
-            <div className="w">
-              <span className="t-strong">{v.version}</span>
-              {several && !library && others.length > 0 && (
-                <span className="t-small muted" data-hint={others.join('\n')}>
-                  {list(others, 6)}
-                </span>
-              )}
-            </div>
-            {several &&
-              (v === chosen ? (
-                <span className="have t-small muted">
-                  <Icon name="check" />
-                  In use
-                </span>
-              ) : (
-                <button
-                  className="at-use t-small"
-                  aria-label={'Use version ' + v.version}
-                  {...hint('Use it in ' + profile.name)}
-                  onClick={() => use(v)}
-                >
-                  Use
-                </button>
-              ))}
-            {remove && several && (
-              <Tool label={'Delete version ' + v.version} onClick={() => remove(v)}>
-                Delete
-              </Tool>
-            )}
-          </div>
-        )
-      })}
-      {nexus.api && (
+      {(several || !library || nexus.api) && (
         <h3 className="t-small also">
-          <span>On Nexus Mods</span>
-          {!!files?.old.length && (
-            <button
-              className="at-tool t-small"
-              aria-expanded={older}
-              onClick={() => setOlder(!older)}
-            >
-              {files.old.length} older
-            </button>
-          )}
-          {id && (
+          <span>{several || files ? 'Versions' : 'Version'}</span>
+          {id && nexus.api && (
             <button
               className="at-tool t-small"
               {...hint('Choose the page that this mod is from')}
@@ -182,49 +200,116 @@ export function Versions({
             !files?.now.length && (
               <p className="t-small muted">
                 {!files
-                  ? 'Checking'
+                  ? 'Checking Nexus Mods'
                   : gone
                     ? 'The author took this version down.'
-                    : 'Nothing newer'}
+                    : files.unsure
+                      ? 'Nexus Mods does not say which of its files replaces yours.'
+                      : 'Nothing newer'}
               </p>
             )
           )}
-          {files && files.unsure && files.now.length > 0 && (
-            <p className="t-small muted">
-              Nexus Mods does not say which of its files replaces yours.
-            </p>
-          )}
-          {files &&
-            [...files.now, ...(older ? files.old : [])].map((file) => {
-              const off = unfit(file)
+        </>
+      )}
+      {(several || !library || files) &&
+        rows.map(({ v, file }) => {
+          if (!v) {
+            const version = file!.version || file!.name || file!.filename
+            return (
+              <div key={file!.fileId} className="v">
+                <div className="w">
+                  <span className="t-strong" data-hint={file!.name}>
+                    {version}
+                  </span>
+                  {file === files!.now[0] && <span className="at-tag">Newest</span>}
+                  <span className="t-small muted">{facts(file!)}</span>
+                </div>
+                {offer(file!, version, mod.id)}
+              </div>
+            )
+          }
+          // The open profile has its own mark.
+          const names = profiles
+            .filter((p) => p.id !== profile.id && used.get(p.id) === v)
+            .map((p) => p.name)
+          return (
+            <div key={v.id} className={'v own' + (remove && several ? ' del' : '')}>
+              <div className="w">
+                <span className="t-strong">{v.version}</span>
+                {files && <span className="at-tag">Installed</span>}
+                {file && <span className="t-small muted">{facts(file)}</span>}
+                {several && !library && names.length > 0 && (
+                  <span className="t-small muted" data-hint={names.join('\n')}>
+                    {list(names, 6)}
+                  </span>
+                )}
+              </div>
+              {v === chosen ? (
+                <span className="have t-small muted">
+                  <Icon name="check" />
+                  In use
+                </span>
+              ) : (
+                several && (
+                  <button
+                    className="at-use t-small"
+                    aria-label={'Use version ' + v.version}
+                    {...hint('Use it in ' + profile.name)}
+                    onClick={() => use(v)}
+                  >
+                    Use
+                  </button>
+                )
+              )}
+              {remove && several && (
+                <Tool label={'Delete version ' + v.version} onClick={() => remove(v)}>
+                  Delete
+                </Tool>
+              )}
+            </div>
+          )
+        })}
+      {hidden > 0 && !older && (
+        <button className="at-tool t-small all" onClick={() => setOlder(true)}>
+          Show {hidden} older
+        </button>
+      )}
+      {others.length > 0 && (
+        <>
+          <h3 className="t-small also">
+            <span>Other files on its page</span>
+            <button
+              className="at-tool t-small"
+              aria-label={(showing ? 'Hide' : 'Show') + ' other files'}
+              aria-expanded={showing}
+              onClick={() => setOpen(!showing)}
+            >
+              {showing ? 'Hide' : `Show ${others.length}`}
+            </button>
+          </h3>
+          {showing &&
+            others.slice(0, every ? undefined : FEW).map((file) => {
               const name = file.name ?? file.filename
-              const version = file.version || name
               return (
                 <div key={file.fileId} className="v">
                   <div className="w">
-                    <span className="t-strong">{version}</span>
-                    {files.unsure && (
-                      <span className="t-small muted" data-hint={name}>
-                        {name}
-                      </span>
-                    )}
+                    <span className="t-strong">{name}</span>
+                    <span className="t-small muted">
+                      {[file.version && 'Version ' + file.version, facts(file)]
+                        .filter(Boolean)
+                        .join(', ')}
+                    </span>
                   </div>
-                  <span className="t-small muted">{date((file.date ?? 0) * 1000)}</span>
-                  <Get
-                    nexus={nexus}
-                    said={'version ' + version}
-                    off={off}
-                    wanted={{
-                      id,
-                      file: file.fileId,
-                      about: aboutFile(details!, file),
-                      // Without knowing that it replaces this one, it could be another mod.
-                      as: files.unsure ? undefined : mod.id,
-                    }}
-                  />
+                  {/* It can be another mod, so it does not take the place of this one. */}
+                  {offer(file, `${file.version ?? ''} of ${name}`.trim())}
                 </div>
               )
             })}
+          {showing && !every && others.length > FEW && (
+            <button className="at-tool t-small all" onClick={() => setEvery(true)}>
+              Show {others.length - FEW} more
+            </button>
+          )}
         </>
       )}
     </>

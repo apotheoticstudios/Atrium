@@ -404,6 +404,8 @@ test('Versions in Mods changes this profile only, and a new one takes the same p
     file(9, { version: '1.1', category: 'OLD_VERSION' }),
     file(8, { version: '1.0', category: 'OLD_VERSION' }),
     file(7, { version: '0.9', category: 'OLD_VERSION' }),
+    // Authors archive more than they mark as old.
+    ...[5, 4, 3, 2, 1].map((n) => file(n, { version: '0.' + (n + 3), category: 'ARCHIVED' })),
     file(6, { version: '9.0', groupId: 2, name: 'Oak patch' }),
   ]
   const own = nexus({ details: async (id) => details(id, { files }) })
@@ -416,9 +418,12 @@ test('Versions in Mods changes this profile only, and a new one takes the same p
   const listed = () =>
     [...document.querySelectorAll('.at-versions .v .t-strong')].map((el) => el.textContent)
   // The patch is another mod, whatever its number.
-  expect(listed()).toEqual(['1.1', '1.0', '2.0'])
-  await press('1 older')
-  expect(listed()).toEqual(['1.1', '1.0', '2.0', '0.9'])
+  expect(listed()).toEqual(['2.0', '1.1', '1.0', '0.9', '0.8', '0.7', '0.6', '0.5'])
+  await press('Show 1 older')
+  expect(listed().at(-1)).toBe('0.4')
+  await press('Show other files')
+  expect(listed().at(-1)).toBe('Oak patch')
+  await press('Hide other files')
   expect(button('Delete version 1.1')).toBeUndefined()
   await press('Use version 1.1')
   await saved()

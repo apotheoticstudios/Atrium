@@ -1614,14 +1614,28 @@ ol {
   border-top: 1px solid var(--line);
 }
 :is(.at-libinfo, .at-versions) .v > .w {
-  display: grid;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 1px 8px;
   min-width: 0;
-  padding: 3px 0;
+  padding: 6px 0;
+}
+:is(.at-libinfo, .at-versions) .v > .w > .at-tag {
+  font-size: 11px;
+}
+:is(.at-libinfo, .at-versions) .all {
+  width: 100%;
+  padding-inline: 0;
+  border-top: 1px solid var(--line);
+  border-radius: 0;
 }
 :is(.at-libinfo, .at-versions) .v > .w > .t-strong {
+  min-width: 0;
   overflow-wrap: anywhere;
 }
 :is(.at-libinfo, .at-versions) .v > .w > .muted {
+  flex: 0 0 100%;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;

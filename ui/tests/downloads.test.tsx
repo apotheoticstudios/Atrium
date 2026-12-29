@@ -516,7 +516,7 @@ test('a mod without a page gets one by its file or by a link', async () => {
   expect(sent(own)[1]).toBe(`setSource ${variantId} nexusmods.com/skyrimspecialedition/mods/1`)
   // The page is known now, so its files show up.
   expect(document.querySelector('.page')).toBeNull()
-  expect(button('Install version 2.0')).toBeDefined()
+  expect(button('Install version 2.0 of Pines')).toBeDefined()
   await press('Page')
   expect(document.querySelector('.page')).not.toBeNull()
 })

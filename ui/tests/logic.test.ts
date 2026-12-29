@@ -366,18 +366,50 @@ test('other versions of a mod go by the groups of Nexus Mods, not by the highest
     ...[file(4, 1, 'MAIN'), file(9, 2, 'MAIN'), file(5, 2, 'OPTIONAL')],
   ]
   const ids = (versions: Variant[], all = files) => {
-    const { now, old, unsure } = lineUp(versions, all)
-    return [now.map((f) => f.fileId), old.map((f) => f.fileId), unsure]
+    const { now, old, others, unsure } = lineUp(versions, all)
+    return [...[now, old, others].map((files) => files.map((f) => f.fileId)), unsure]
   }
   // An older import only has its file name.
   for (const linked of [true, false]) {
-    expect(ids([own(3, linked)])).toEqual([[4], [1], false])
-    expect(ids([own(4, linked), own(1, linked)])).toEqual([[], [3], false])
+    expect(ids([own(3, linked)])).toEqual([[4], [2, 1], [9, 5], false])
+    expect(ids([own(4, linked), own(1, linked)])).toEqual([[], [3, 2], [9, 5], false])
   }
-  // Nexus Mods does not have it any more, or its group has nothing current.
-  expect(ids([own(8)])).toEqual([[9, 4], [], true])
-  expect(ids([own(1)], files.slice(0, 3).concat(file(9, 2, 'MAIN')))).toEqual([[9], [3], true])
-  expect(ids([own(1)], [file(1, null, 'MAIN')])).toEqual([[], [], false])
+  // Nexus Mods does not have it any more.
+  expect(ids([own(8)])).toEqual([[], [], [9, 4, 5, 3, 2, 1], true])
+  expect(ids([own(1)], [file(1, null, 'MAIN')])).toEqual([[], [], [], false])
+  expect(ids([own(1)], [file(1, 1, 'MAIN'), file(2, 1, 'REMOVED')])).toEqual([[], [], [], false])
+})
+
+test('a version that its author put into another group is found by its name', () => {
+  const file = (fileId: number, name: string, version: string, category: string) => ({
+    ...{ fileId, groupId: fileId, category, date: fileId, name, version, primary: 0 },
+    ...{ description: null, sizeInBytes: '1', filename: 'x.zip' },
+  })
+  const found = (...files: ReturnType<typeof file>[]) => {
+    const own = { ...variant('Oak'), archive: archive('x.zip', { modId: 7, fileId: 1 }) }
+    const { now, old, others, unsure } = lineUp([own], files)
+    return [...[now, old, others].map((files) => files.map((f) => f.fileId)), unsure]
+  }
+  const old = file(1, 'Oak v1-0', '1.0', 'OLD_VERSION')
+  expect(
+    found(old, file(2, 'Oak 2.0', '2.0.0', 'ARCHIVED'), file(3, 'Oak v3.1', '3.1', 'MAIN')),
+  ).toEqual([[3], [], [2], false])
+  // Two current files are two mods, and nobody knows which one it was.
+  expect(found(old, file(2, 'Oak', '2.0', 'MAIN'), file(3, 'Oak', '3.0', 'MAIN'))).toEqual([
+    ...[[], [], [3, 2]],
+    true,
+  ])
+  expect(found(file(1, 'Oak', '1', 'MAIN'), file(2, 'Oak', '2', 'MAIN'))).toEqual([
+    ...[[], [], [2]],
+    false,
+  ])
+  // Sizes and parts are other files, not other versions.
+  expect(found(file(1, 'Oak 2K', '2', 'OLD_VERSION'), file(2, 'Oak 4K', '4', 'MAIN')).at(-1)).toBe(
+    true,
+  )
+  expect(
+    found(file(1, 'Oak Part 1', '1', 'OLD_VERSION'), file(2, 'Oak Part 2', '2', 'MAIN')).at(-1),
+  ).toBe(true)
 })
 
 test('a mod gets its name by itself, and never the one of another mod', () => {
