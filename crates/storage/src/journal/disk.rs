@@ -353,7 +353,7 @@ pub(crate) fn sync_folder(path: &Path) -> io::Result<()> {
 /// Windows cannot flush a folder. NTFS logs changes in order, so flushing a new file also
 /// flushes the moves before it.
 fn flush_marker(folder: &Path) -> io::Result<()> {
-    let marker = folder.join(format!("0.{}", super::FLUSH));
+    let marker = folder.join(super::MARKER);
     // An interruption may have left it behind.
     if peek(&marker)?.is_some() {
         remove_file(&marker)?;

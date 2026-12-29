@@ -220,7 +220,13 @@ impl Shelf {
                 fs::remove_dir_all(folder).map_err(fault)?;
             }
         }
-        for name in [CATALOGUE, "carry.part", "change.part", RECORD] {
+        for name in [
+            CATALOGUE,
+            "carry.part",
+            "change.part",
+            journal::MARKER,
+            RECORD,
+        ] {
             let file = self.folder.join(name);
             if exists(&file)? {
                 remove_file(&file).map_err(fault)?;

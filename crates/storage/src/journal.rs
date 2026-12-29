@@ -103,6 +103,8 @@ const BACK: &str = "back";
 const DIR: &str = "dir";
 /// An empty file that only exists to be flushed.
 const FLUSH: &str = "flush";
+/// What `sync_folder` leaves behind if Atrium is killed in it.
+pub(crate) const MARKER: &str = "0.flush";
 /// An empty file that marks staging whose operation has ended.
 const DONE: &str = "done";
 

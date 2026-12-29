@@ -160,6 +160,7 @@ impl Lab {
     }
 }
 const GAME: &str = "Games/steamapps/common/Skyrim Special Edition";
+const SHELF: &str = "Games/steamapps/common/Skyrim Special Edition (kept by Atrium)";
 const CONTENT: &str = "Steam/steamapps/content/app_489830";
 
 fn code<T: std::fmt::Debug>(result: Result<T>) -> &'static str {
@@ -181,13 +182,12 @@ fn another_version_and_back() {
 
     lab.change("1.5.97").unwrap();
     let mut now = lab.tree();
-    let shelf = "Games/steamapps/common/Skyrim Special Edition (kept by Atrium)";
     let kept: Vec<_> = now
         .keys()
-        .filter(|path| path.starts_with(shelf))
+        .filter(|path| path.starts_with(SHELF))
         .cloned()
         .collect();
-    let names: Vec<_> = kept.iter().map(|path| &path[shelf.len() + 1..]).collect();
+    let names: Vec<_> = kept.iter().map(|path| &path[SHELF.len() + 1..]).collect();
     let expected = [
         "ContentCatalog.txt",
         "change.json",
@@ -195,7 +195,7 @@ fn another_version_and_back() {
         "old/SkyrimSE.exe",
     ];
     assert_eq!(names, expected);
-    now.retain(|path, _| !path.starts_with(shelf));
+    now.retain(|path, _| !path.starts_with(SHELF));
     let mut expected = before.clone();
     expected.remove(LIST);
     let game = |path: &str| format!("{GAME}/{path}");
@@ -299,6 +299,11 @@ fn a_stop_at_any_step_ends_in_one_of_the_two_versions() {
                 }
                 // The next change does not mind what a stop left.
                 if lab.state().kept.is_none() {
+                    let shelf = lab.path(SHELF);
+                    if shelf.exists() {
+                        // Only Windows needs this file.
+                        fs::write(shelf.join(journal::MARKER), "").unwrap();
+                    }
                     lab.fetch("1.5.97");
                     lab.change("1.5.97")
                         .unwrap_or_else(|error| panic!("{what}: {error:?}"));
@@ -472,8 +477,12 @@ fn nothing_changes_while_something_is_in_the_way() {
     lab.change("1.5.97").unwrap();
 
     // And nothing deploys while the game is between two versions.
-    stop_at(4, true, || drop(lab.back()));
-    assert!(lab.state().stopped.is_some());
+    let mut steps = 0..;
+    while lab.state().stopped.is_none() {
+        stop_at(steps.next().unwrap(), true, || drop(lab.back()));
+    }
+    // No file moved so far, so the folder still looks like Skyrim.
+    assert!(crate::launcher::is_game(&lab.game()));
     let target = lab.world.target();
     let store = &mut lab.world.store;
     let result = store.preview_deployment(Some(target), |_| true);
