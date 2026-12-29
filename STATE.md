@@ -16,9 +16,8 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-One list from the owner in three parts, which come together on `main`. Leave these files alone until then.
+One list from the owner in three parts, which come together on `main`. The first one, installing with one press, is there. Leave the files of the others alone until then.
 
-- **Installs:** one press to install a mod with what it needs, no import window, a limit for downloads at once, deleting mods that profiles use. `ImportDialog`, `Browse`, `BrowseMod`, `Library`, `Settings`, `nexus.ts`, `needs.rs`, `nexus.rs`, `crates/online`.
 - **Collections:** browsing them, and a simpler page and installation. `Collections`, `CollectionDialogs`, `collect.ts`, `crates/storage/src/collections`.
 - **Problems and deploy:** categories and fixes in one press, deploying on Launch. `Problems`, `health.ts`, `health.rs`, `deploy.ts`, `Sidebar`, `launcher.rs`.
 - **Question about changed files:** written and tested, not on `main`. It changes `deploy.ts` and `Sidebar`, so it waits for the row above. Also `MakeMod.tsx` and the `useDeploy` part of `App.tsx`.

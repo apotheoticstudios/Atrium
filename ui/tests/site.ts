@@ -78,6 +78,7 @@ export function nexus(more: Partial<NexusApi> = {}) {
   const known = {
     sources: [] as Source[],
     links: null as boolean | null,
+    atOnce: 5,
     answer: null as unknown,
     speed: { seconds: [], running: [] } as Speed,
     zip: 1,
@@ -125,10 +126,12 @@ export function nexus(more: Partial<NexusApi> = {}) {
     else if (action.type === 'importAll')
       all.downloads.filter((l) => l.state === 'finished').forEach(offer)
     else if (action.type === 'handleLinks') known.links = action.on
+    else if (action.type === 'atOnce') known.atOnce = action.most
   }
   const state = () => ({
     ...all,
     handlesLinks: known.links,
+    atOnce: known.atOnce,
     sources: known.sources,
     answer: known.answer,
   })

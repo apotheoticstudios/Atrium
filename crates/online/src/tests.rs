@@ -776,6 +776,8 @@ fn all_pause_and_go_on_together_and_the_speed_counts_them() {
         }
     });
     let setup = Setup::new(api);
+    // The third one waits.
+    setup.downloads.set_at_once(2).unwrap();
     for id in 1..=3 {
         setup.downloads.add(7, id, None).unwrap();
     }
@@ -1182,8 +1184,9 @@ fn refused_collections_have_their_own_reasons_and_the_key_stays_here() {
 }
 
 #[test]
-fn only_two_downloads_run_at_once() {
-    let running = Arc::new(Mutex::new((0, 0)));
+fn only_as_many_downloads_run_at_once_as_the_user_wants() {
+    // How many run now, how many ran at once, and how many should.
+    let running = Arc::new(Mutex::new((0, 0, 5)));
     let counter = running.clone();
     let (_server, api) = nexus(move |path, request| {
         let host = field(request, "host").unwrap();
@@ -1198,7 +1201,8 @@ fn only_two_downloads_run_at_once() {
         drop(now);
         // The first one waits for company, and then a moment for one more than allowed.
         for _ in 0..500 {
-            if counter.lock().unwrap().1 > 1 {
+            let now = *counter.lock().unwrap();
+            if now.1 >= now.2 {
                 break;
             }
             thread::sleep(Duration::from_millis(10));
@@ -1207,13 +1211,26 @@ fn only_two_downloads_run_at_once() {
         counter.lock().unwrap().0 -= 1;
         file(request, b"zip", "a")
     });
-    let setup = Setup::new(api);
-    for id in 1..=6 {
-        setup.downloads.add(7, id, None).unwrap();
+    let mut setup = Setup::new(api);
+    let all = |setup: &Setup, first: u32| {
+        for id in first..first + 7 {
+            setup.downloads.add(7, id, None).unwrap();
+        }
+        for _ in 0..7 {
+            setup.ready();
+        }
+    };
+    all(&setup, 1);
+    assert_eq!(running.lock().unwrap().1, 5);
+
+    for wrong in [0, 11] {
+        assert_eq!(code(setup.downloads.set_at_once(wrong)), "INVALID_LIMIT");
     }
-    for _ in 1..=6 {
-        setup.ready();
-    }
+    setup.downloads.set_at_once(2).unwrap();
+    setup.restart();
+    assert_eq!(setup.downloads.at_once(), 2);
+    *running.lock().unwrap() = (0, 0, 2);
+    all(&setup, 11);
     assert_eq!(running.lock().unwrap().1, 2);
 }
 

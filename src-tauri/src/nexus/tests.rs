@@ -274,8 +274,22 @@ fn needs_are_only_those_for_this_game() {
         nexus_mod: Some(7),
         name: "Oak".into(),
         note: "for trees".into(),
+        ..Need::default()
     };
     assert_eq!(found, [(5, vec![oak]), (6, vec![])]);
+}
+
+#[test]
+fn the_page_of_a_mod_tells_required_from_optional_needs() {
+    let body = r#"{"data":{"mod":{"modId":1},"more":{"description":null,
+        "modRequirements":{"nexusRequirements":{"nodes":[
+            {"modId":"7","gameId":"1704","modName":"Oak","notes":null},
+            {"modId":"8","gameId":"1704","modName":"Ash","notes":"For the patch"}]}}},
+        "modFiles":[]}}"#;
+    let server = serve(move |_, _| ok(body));
+    let needs = server.client.details(1).unwrap().needs;
+    let optional: Vec<_> = needs.iter().map(|need| need.optional).collect();
+    assert_eq!(optional, [false, true]);
 }
 
 #[test]

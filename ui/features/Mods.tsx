@@ -96,7 +96,6 @@ export function Mods({
   save,
   nexus,
   updates,
-  offer,
   assign,
   reinstall,
   sections,
@@ -111,7 +110,6 @@ export function Mods({
   /** What Nexus Mods has newer, by the `modId` of the mod. */
   updates: Map<string, Newer>
   /** Asks for a ZIP to import. */
-  offer: () => void
   assign: Assign
   /** Opens the stored files of these versions again. */
   reinstall: (ids: string[]) => Promise<void>
@@ -398,7 +396,7 @@ export function Mods({
       {choosing && (
         <ModVersions
           id={choosing}
-          {...{ data: shown.data, profile, nexus, offer, assign }}
+          {...{ data: shown.data, profile, nexus, assign }}
           close={() => setChoosing(null)}
         />
       )}
@@ -422,13 +420,11 @@ function ModVersions({
   data,
   profile,
   nexus,
-  offer,
   assign,
   close,
 }: Pick<Shown, 'data' | 'profile'> & {
   id: string
   nexus: Nexus
-  offer: () => void
   assign: Assign
   close: () => void
 }) {
@@ -442,7 +438,7 @@ function ModVersions({
     <Dialog title={mod.name} className="at-prof at-versions" close={close}>
       <div className="list">
         <Versions
-          {...{ mod, profile, profiles, about, nexus, offer }}
+          {...{ mod, profile, profiles, about, nexus }}
           use={(v) => void assign([profile.id], [mod.id], v.id)}
         />
         {!nexus.api && !idOf(mod.versions) && mod.versions.length < 2 && (

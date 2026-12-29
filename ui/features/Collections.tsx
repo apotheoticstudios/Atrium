@@ -390,7 +390,7 @@ function Panel({
   close: () => void
 }) {
   const { id, info, revision, slug } = own
-  const { errors, walk, setWalk } = shelf
+  const { errors } = shelf
   const work = shelf.work?.id === id ? shelf.work : undefined
   const busy = !!shelf.work
   const text = useRef<HTMLParagraphElement>(null)
@@ -406,7 +406,6 @@ function Panel({
     const wanted = wantedOf(mod)
     return wanted && !loadOf(nexus.loads, wanted)
   })
-  const walking = walk?.id === id
   /** One mod can have several files. What is said about its page belongs to the first. */
   const pages = new Map<number, number>()
   for (const mod of [...missing, ...optional]) {
@@ -499,7 +498,7 @@ function Panel({
             {mod.instructions}
           </p>
         )}
-        {page !== undefined && <Download nexus={nexus} id={page} offer={() => file(mod)} />}
+        {page !== undefined && <Download nexus={nexus} id={page} />}
       </div>
     )
   }
@@ -516,7 +515,7 @@ function Panel({
       </section>
     )
   // The progress of an installation draws this page again and again, and there can be thousands.
-  const { loads, account, links, failed, sent } = nexus
+  const { loads, account, links, failed } = nexus
   const lists = useMemo(
     () => (
       <>
@@ -524,15 +523,10 @@ function Panel({
           'Missing',
           missing,
           (mod) => line(mod),
-          walking ? (
-            <Tool onClick={() => setWalk(undefined)}>Stop</Tool>
-          ) : waits.length > 1 && nexus.account && (!free || nexus.links) ? (
+          waits.length > 1 && nexus.account && (!free || nexus.links) ? (
             <Tool
               title={free ? 'Opens their pages one after another' : undefined}
-              onClick={() => {
-                if (free) setWalk({ id, at: -1 })
-                else waits.forEach((mod) => void nexus.get(wantedOf(mod)!))
-              }}
+              onClick={() => void nexus.getAll(waits.map((mod) => wantedOf(mod)!))}
             >
               Get all
             </Tool>
@@ -563,7 +557,7 @@ function Panel({
         ))}
       </>
     ),
-    [mods, profile, variants, errors, busy, walking, loads, account, links, failed, sent],
+    [mods, profile, variants, errors, busy, loads, account, links, failed],
   )
   const about = [info.author, revision && 'revision ' + revision, profile && 'on ' + profile.name]
   // They have a fourth number, which is always 0.

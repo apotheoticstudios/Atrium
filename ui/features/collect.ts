@@ -129,8 +129,6 @@ export function useCollections({
   const [remarks, setRemarks] = useState<{ title: string; all: Remark[] }>()
   /** The newest revision on Nexus Mods by the name of the collection there, or 0 if unknown. */
   const [newest, setNewest] = useState(new Map<string, number>())
-  /** The mod whose page is open while a free account downloads one after another. */
-  const [walk, setWalk] = useState<{ id: string; at: number }>()
   const online = useRef(nexus)
   online.current = nexus
   const known = useRef(members)
@@ -207,21 +205,6 @@ export function useCollections({
     return () => subs.forEach((sub) => void sub.then((stop) => stop()))
   }, [desk, library])
 
-  // Opens the next page once the file of the last one is on its way.
-  useEffect(() => {
-    if (!walk) return
-    const mods = members.get(walk.id) ?? []
-    const waits = (mod: Member | undefined) => {
-      const wanted = mod && !mod.optional ? wantedOf(mod) : undefined
-      return loadOf(nexus.loads, wanted) ? undefined : wanted
-    }
-    if (waits(mods[walk.at])) return
-    const at = mods.findIndex((mod, i) => i > walk.at && waits(mod))
-    if (at < 0) return setWalk(undefined)
-    setWalk({ id: walk.id, at })
-    void nexus.get(waits(mods[at])!)
-  }, [walk, members, nexus.loads])
-
   /** Does one thing after the other, until it is stopped. */
   async function each<T>(
     list: T[],
@@ -281,8 +264,6 @@ export function useCollections({
     remarks,
     setRemarks,
     newest,
-    walk,
-    setWalk,
     stop() {
       stopped.current = true
       setWork((now) => now && { ...now, stopping: true })

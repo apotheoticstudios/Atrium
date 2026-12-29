@@ -134,7 +134,12 @@ export function Library({
   const [menu, setMenu] = useState<{ at: MenuAt; label: string; items: (Item | null)[] } | null>(
     null,
   )
-  const [deleting, setDeleting] = useState<{ title: string; versions: Variant[] } | null>(null)
+  const [deleting, setDeleting] = useState<{
+    title: string
+    versions: Variant[]
+    /** The profiles that lose them. */
+    used: string[]
+  } | null>(null)
   const [tidying, setTidying] = useState(false)
   // What is on screen can be ahead of what is saved.
   const profiles = useMemo(
@@ -176,6 +181,16 @@ export function Library({
     const gone: string[] = []
     let error = ''
     try {
+      const ids = new Set(versions.map((v) => v.id))
+      for (const { id } of profiles) {
+        const own = mods.filter((mod) => ids.has(mod.used.get(id)?.id ?? ''))
+        if (own.length)
+          await assign(
+            [id],
+            own.map((mod) => mod.id),
+            null,
+          )
+      }
       // A mod that just left a profile is only free once that is saved.
       await perform()
       for (const { id } of versions) {
@@ -193,16 +208,11 @@ export function Library({
   }
   const users = (mods: Family[]) =>
     profiles.filter((p) => mods.some((mod) => mod.used.has(p.id))).map((p) => p.name)
-  const usedBy = (mods: Family[]) => {
-    const busy = mods.filter((mod) => mod.used.size)
-    if (!busy.length) return undefined
-    if (mods.length === 1) return 'Used in ' + listed(users(mods), 6)
-    return `${count(busy.length, 'mod')} ${busy.length === 1 ? 'is' : 'are'} still in a profile`
-  }
   const askDelete = (mods: Family[]) =>
     setDeleting({
       title: `Delete ${mods.length === 1 ? mods[0].name : count(mods.length, 'mod')}?`,
       versions: mods.flatMap((mod) => mod.versions),
+      used: users(mods),
     })
   const ids = (mods: Family[]) => mods.map((mod) => mod.id)
   /** Keeps the version where a profile has one already. */
@@ -235,7 +245,7 @@ export function Library({
       requestAnimationFrame(() =>
         panel.current?.querySelector<HTMLElement>('.in button:not(:disabled)')?.focus(),
       )
-    } else if (e.key === 'Delete' && own.length && !usedBy(own)) askDelete(own)
+    } else if (e.key === 'Delete' && own.length) askDelete(own)
     else if (e.key === 'Escape' && open) setOpen(false)
     else return onKeyDown(e)
     e.preventDefault()
@@ -302,6 +312,18 @@ export function Library({
                   )}
                 </div>
               )}
+              {view === 'updates' && updates.size > 1 && (
+                <button
+                  className="at-btn t-strong primary all"
+                  onClick={() =>
+                    void nexus.getAll(
+                      mods.filter((mod) => updates.has(mod.id)).map((mod) => update(mod, updates)),
+                    )
+                  }
+                >
+                  Update all {updates.size}
+                </button>
+              )}
               {(Object.keys(views) as (keyof typeof views)[]).map((key) => {
                 const { label, title, has } = views[key]
                 const n = mods.filter(has).length
@@ -359,12 +381,10 @@ export function Library({
             const about = chosen.has(id) ? own : mods.filter((mod) => mod.id === id)
             const page = about.length === 1 ? pageOf(about[0]) : undefined
             const full = about.every((mod) => mod.used.has(profile.id))
-            const used = usedBy(about)
             const newer = about.filter((mod) => updates.has(mod.id))
             const stored = about
               .map((mod) => mod.used.get(profile.id) ?? mod.versions[0])
               .filter((v) => v.archive)
-            const many = newer.length > 1 && !nexus.account?.premium
             setMenu({
               at: menuAt(e, row, row),
               label: about.length === 1 ? about[0].name : count(about.length, 'mod'),
@@ -377,13 +397,9 @@ export function Library({
                 },
                 {
                   label: 'Update',
-                  title: !newer.length
-                    ? 'Nothing newer is known'
-                    : many
-                      ? 'Only Premium accounts can download several at once'
-                      : undefined,
-                  disabled: !newer.length || many,
-                  go: () => newer.forEach((mod) => void nexus.get(update(mod, updates))),
+                  title: newer.length ? undefined : 'Nothing newer is known',
+                  disabled: !newer.length,
+                  go: () => void nexus.getAll(newer.map((mod) => update(mod, updates))),
                 },
                 ...(editMods ? [{ label: 'Edit', go: () => editMods(ids(about)) }] : []),
                 {
@@ -400,7 +416,7 @@ export function Library({
                   title: profile.name,
                   go: () => toggle(profile.id, about),
                 },
-                { label: 'Delete', disabled: !!used, title: used, go: () => askDelete(about) },
+                { label: 'Delete', go: () => askDelete(about) },
               ],
             })
           }}
@@ -530,10 +546,16 @@ export function Library({
                   <>
                     <Versions
                       mod={only}
-                      {...{ profile, profiles, about, nexus, offer }}
+                      {...{ profile, profiles, about, nexus }}
                       use={(v) => void assign([profile.id], [only.id], v.id)}
                       remove={(v) =>
-                        setDeleting({ title: `Delete ${only.name} ${v.version}?`, versions: [v] })
+                        setDeleting({
+                          title: `Delete ${only.name} ${v.version}?`,
+                          versions: [v],
+                          used: profiles
+                            .filter((p) => only.used.get(p.id) === v)
+                            .map((p) => p.name),
+                        })
                       }
                     />
                     <Here mod={only} {...{ profile, plugins, conflicts }} />
@@ -547,12 +569,7 @@ export function Library({
                     Edit
                   </button>
                 )}
-                <button
-                  className="at-btn t-strong quiet del"
-                  disabled={!!usedBy(own)}
-                  {...hint(usedBy(own))}
-                  onClick={() => askDelete(own)}
-                >
+                <button className="at-btn t-strong quiet del" onClick={() => askDelete(own)}>
                   Delete
                 </button>
               </div>
@@ -574,8 +591,9 @@ export function Library({
       {menu && <Menu {...menu} id="at-libmenu" close={() => setMenu(null)} />}
       {deleting && (
         <Delete {...deleting} erase={erase} close={() => setDeleting(null)}>
+          {deleting.used.length > 0 && `This also takes it out of ${listed(deleting.used, 6)}. `}
           This frees {bytes(space(deleting.versions))}. To use{' '}
-          {deleting.versions.length > 1 ? 'them' : 'it'} again, you have to import{' '}
+          {deleting.versions.length > 1 ? 'them' : 'it'} again, you have to install{' '}
           {deleting.versions.length > 1 ? 'them' : 'it'} again.
         </Delete>
       )}

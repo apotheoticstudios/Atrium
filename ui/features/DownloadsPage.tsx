@@ -24,7 +24,7 @@ type Past = {
   fresh: boolean
   /** The version in the library that came from it. */
   own?: Variant
-  action: 'Import' | 'Update' | 'Reinstall' | 'Try again' | 'Download'
+  action: 'Install' | 'Update' | 'Reinstall' | 'Try again' | 'Download'
 }
 
 const columns: Column<Past>[] = [
@@ -100,7 +100,7 @@ export function Downloads({
         if (load.state === 'cancelled') return { ...about, status: 'Cancelled', action: 'Download' }
         if (load.collection)
           return load.state === 'finished'
-            ? { ...about, status: 'New', fresh: true, action: 'Import' }
+            ? { ...about, status: 'New', fresh: true, action: 'Install' }
             : { ...about, status: 'Added', action: 'Download' }
         const own = find(load)
         if (own) return { ...about, own, status: 'In library', action: 'Reinstall' }
@@ -109,7 +109,7 @@ export function Downloads({
         const old = nexus.replaces(load, variants)
         return old
           ? { ...about, status: 'Newer than ' + old.version, fresh: true, action: 'Update' }
-          : { ...about, status: 'New', fresh: true, action: 'Import' }
+          : { ...about, status: 'New', fresh: true, action: 'Install' }
       })
     // The names and what is newer come from there.
   }, [loads, variants, nexus.sources])
@@ -191,7 +191,7 @@ export function Downloads({
               className="at-tool t-small primary"
               onClick={() => void act({ type: 'importAll' })}
             >
-              Import all {fresh}
+              Install all {fresh}
             </button>
           )}
           <Tool
@@ -272,7 +272,7 @@ export function Downloads({
                     outside(one)
                       ? 'Opens its page on Nexus Mods'
                       : one.action === 'Reinstall'
-                        ? 'Import it again, for example with other choices'
+                        ? 'Install it again, for example with other choices'
                         : undefined,
                   )}
                   onClick={() => next(one)}
