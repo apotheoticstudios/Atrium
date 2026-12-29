@@ -444,10 +444,16 @@ fn a_log_that_skyrim_writes_blocks_nothing_and_a_purge_takes_it_away() {
     fs::remove_file(plugins.join("Old.log")).unwrap();
     apply(&mut f, Some(target()));
 
-    // Everything else may be the player's own work.
+    // Settings block nothing either. Everything else may be the player's own work.
     for (path, text) in &files[2..] {
         fs::write(f.data.join(path), "edited").unwrap();
-        let changed = [("EXTERNAL_CHANGE".to_owned(), (*path).to_owned())];
+        let mut changed = vec![("EXTERNAL_CHANGE".to_owned(), (*path).to_owned())];
+        if [".ini", ".json", ".toml"]
+            .iter()
+            .any(|end| path.ends_with(end))
+        {
+            changed.clear();
+        }
         assert_eq!(blocked(&mut f, Some(target())).1, changed);
         assert_eq!(blocked(&mut f, None).1, changed);
         fs::write(f.data.join(path), text).unwrap();

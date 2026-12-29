@@ -9,7 +9,7 @@ import {
   button,
   column,
   dispatch,
-  field,
+  installed,
   key,
   library,
   load,
@@ -52,11 +52,9 @@ test('the first start leads to an empty library, and a ZIP into the open profile
   await press('Start')
   expect(text('.at-none')).toBe('Drop mod files here.')
   await press('Import')
-  expect(field('Name').value).toBe('Pines')
-  expect(field('Version').value).toBe('1.0')
-  await press('Import')
-  await saved()
   expect(document.querySelector('dialog')).toBeNull()
+  await saved()
+  expect(text('.at-corner')).toBe('Installed Pines 1.0')
   expect(column('> .name')).toEqual(['Pines'])
   expect((await profile()).rows).toHaveLength(1)
   await mount()
@@ -79,14 +77,9 @@ test('a mod has the same size in Mods, in Library and in its details', async () 
 
 test('several ZIPs come one after another, and a new version replaces the old one', async () => {
   await mount()
-  await drop(offerOf(1), offerOf(2), offerOf(3))
-  expect(text('dialog')).toContain('1 of 3')
-  await press('Import')
-  expect(text('dialog')).toContain('2 of 3')
-  expect(text('dialog')).toContain('A new version. 1.0 stays in the library.')
-  await press('Import')
-  await press('Skip')
-  await saved()
+  await drop(offerOf(1), offerOf(2))
+  await installed()
+  expect(text('.at-corner')).toBe('Installed 2 mods')
   expect(await versions()).toEqual(['Pines 1.0', 'Pines 2.0'])
   const { variants } = await load()
   const newest = variants.find((v) => v.version === '2.0')!
@@ -94,12 +87,12 @@ test('several ZIPs come one after another, and a new version replaces the old on
 
   expect(document.querySelectorAll('.at-libinfo .v')).toHaveLength(2)
 
-  // Only the version that no profile has can go.
-  expect(button('Delete version 2.0')!.disabled).toBe(true)
-  await press('Delete version 1.0')
+  await press('Delete version 2.0')
+  expect(text('dialog')).toContain('This also takes it out of Default. This frees')
   await press('Cancel')
   expect(await versions()).toHaveLength(2)
   await press('Delete version 1.0')
+  expect(text('dialog')).not.toContain('takes it out')
   await press('Delete')
   expect(await versions()).toEqual(['Pines 2.0'])
   // A single version is in the list already, so the panel has no list of versions.
@@ -107,15 +100,16 @@ test('several ZIPs come one after another, and a new version replaces the old on
 })
 
 test('the next archives are unpacked meanwhile, and the order stays the one of the queue', async () => {
-  const { notify, progress: listen } = hearing()
   const asked = new Map<number, { done: () => void; fail: () => void }>()
   const cancelled: number[] = []
   await mount({
     library: {
       ...library,
-      progress: listen,
       prepare: (token) =>
-        new Promise((done, fail) => asked.set(token, { done: () => done(), fail: () => fail({}) })),
+        new Promise((done, reject) => {
+          const fail = () => reject({ code: 'BAD_ZIP', message: 'This archive is damaged.' })
+          asked.set(token, { done: () => done(), fail })
+        }),
       cancel: async (token) => void cancelled.push(token),
     },
   })
@@ -123,57 +117,49 @@ test('the next archives are unpacked meanwhile, and the order stays the one of t
   const offers = names.map((name, i) => offerOf(i + 1, `${name} v1.0.zip`))
   await drop(...offers)
   const tokens = offers.map(({ token }) => token)
-  const next = () => [...document.querySelectorAll('.at-after li')].map((li) => li.textContent)
   expect([...asked.keys()]).toEqual(tokens.slice(0, 5))
-  expect(next()).toEqual(['Fir', 'Elm', 'Ash', 'Yew'].map((name) => `${name} v1.0.zipWaiting`))
+  expect(text('.at-adding')).toContain('Installing Oak')
+  expect(text('.at-adding')).toContain('6 more mods after this')
 
   // They end in any order.
-  const progress = { stage: 'Extracting files', done: 9, total: 20, cancellable: true }
   await act(async () => {
-    asked.get(tokens[3])!.done()
-    asked.get(tokens[2])!.fail()
-    notify({ token: tokens[1], progress })
-    notify({ token: tokens[4], progress: { ...progress, stage: 'Checking archive' } })
-    notify({ token: 999, progress })
+    asked.get(4)!.done()
+    asked.get(2)!.fail()
   })
-  expect(next()).toEqual([
-    'Fir v1.0.zipUnpacking 45%',
-    'Elm v1.0.zipCan’t open',
-    'Ash v1.0.zipReady',
-    'Yew v1.0.zipReading',
-  ])
-  await press('Import')
-  expect([...asked.keys()]).toEqual(tokens.slice(0, 6))
-  expect(next()).toHaveLength(4)
-  await press('Import')
-  // One that fails or is left out changes nothing for the others.
-  await press('Skip')
-  await press('Import')
+  await wait()
+  expect(await versions()).toEqual([])
+  await act(async () => asked.get(1)!.done())
   await saved()
+  // One that fails or is left out changes nothing for the others.
+  expect(text('[role=alert]')).toContain('Can’t install FirThis archive is damaged.')
+  expect(text('.at-adding')).toContain('Installing Elm')
+  expect([...asked.keys()]).toEqual(tokens)
+  await press('Cancel Elm')
+  expect(cancelled).not.toContain(4)
+  await act(async () => [3, 5, 6, 7].forEach((token) => asked.get(token)!.done()))
+  await installed()
   const { variants } = await load()
-  const rows = (await profile()).rows
-  expect(rows.map((row) => variants.find((v) => v.id === row.variantId)!.name)).toEqual([
-    'Oak',
-    'Fir',
-    'Ash',
-  ])
-  expect(new Set(cancelled)).toEqual(new Set(tokens.slice(0, 4)))
-  await press('Cancel')
-  expect(document.querySelector('dialog')).toBeNull()
+  const order = async () =>
+    (await profile()).rows.map((row) => variants.find((v) => v.id === row.variantId)?.name)
+  expect(await order()).toEqual(['Oak', 'Ash', 'Yew', 'Bay', 'Box'])
+
+  await press('Try again')
+  await act(async () => asked.get(2)!.done())
+  await installed()
+  expect((await versions()).includes('Fir 1.0')).toBe(true)
+  expect(document.querySelector('[role=alert]')).toBeNull()
   expect(new Set(cancelled)).toEqual(new Set(tokens))
 })
 
 test('importing a ZIP again repairs files that the library lost', async () => {
   await mount()
   await drop(offerOf(1))
-  await press('Import')
-  await saved()
+  await installed()
   rmSync(join(app.dir, 'library.library', 'blobs'), { recursive: true })
   const [{ archive }] = (await load()).variants
   await drop({ ...offerOf(1), bytes: archive!.bytes })
-  expect(text('dialog')).toContain('Importing it again repairs it.')
-  await press('Import')
-  expect(text('.at-note')).toContain('Repaired Pines 1.0')
+  await saved()
+  expect(text('.at-note:last-child')).toContain('Repaired Pines 1.0')
   expect(readdirSync(join(app.dir, 'library.library', 'blobs'))).toHaveLength(1)
 })
 
@@ -194,64 +180,28 @@ test('an import shows how far it is, can be cancelled and keeps the window open'
     },
   })
   await drop(offerOf(1))
-  await press('Import')
   // More ZIPs join the queue without touching the import that is running.
   await drop(offerOf(2))
-  expect(text('dialog')).toContain('1 of 2')
+  expect(text('.at-adding')).toContain('1 more mod after this')
   expect(app.guard!(() => {})).toBe(true)
+  await wait()
+  expect(text('.at-corner')).toContain('Atrium is still working')
   const progress = { stage: 'Extracting files', done: 4, total: 10, cancellable: false }
   await act(async () => notify({ token: 2, progress }))
-  expect(text('dialog [role=status]')).toBe('Preparing')
+  expect(text('.at-adding [role=status]')).toBe('Reading archive')
   await act(async () => notify({ token: 1, progress }))
-  expect(text('dialog [role=status]')).toBe('Extracting files')
-  expect(query('dialog .at-track i').style.width).toBe('40%')
-  expect(button('Cancel')!.disabled).toBe(true)
+  expect(text('.at-adding [role=status]')).toBe('Extracting files')
+  expect(query('.at-adding .at-track i').style.width).toBe('40%')
+  expect(button('Cancel Pines')!.disabled).toBe(true)
   await act(async () => notify({ token: 1, progress: { ...progress, cancellable: true } }))
-  await press('Cancel')
+  await press('Cancel Pines')
   expect(cancelled).toBe(1)
-  expect(text('dialog')).toContain('Pines v2.0.zip')
-  await press('Cancel')
+  expect(text('.at-adding')).not.toContain('more')
+  await press('Cancel Pines')
+  expect(cancelled).toBe(2)
+  expect(document.querySelector('.at-adding')).toBeNull()
   expect(app.guard!(() => {})).toBe(false)
   expect(await versions()).toEqual([])
-})
-
-test('a large archive shows how far the reading is, and closing the window ends it', async () => {
-  const { notify, progress: listen } = hearing()
-  const ends: (() => void)[] = []
-  const cancelled: number[] = []
-  await mount({
-    library: {
-      ...library,
-      progress: listen,
-      installer: () => new Promise((resolve) => ends.push(() => resolve(null))),
-      cancel: async (token) => void cancelled.push(token),
-    },
-  })
-  const bar = () => document.querySelector('dialog [role=status]')?.textContent
-  await drop(offerOf(1), offerOf(2), offerOf(3))
-  // A small one would be done by now.
-  expect(bar()).toBeUndefined()
-  await wait(350)
-  expect(bar()).toBe('Reading archive')
-  const progress = { stage: 'Reading installer', done: 3, total: 4, cancellable: true }
-  await act(async () => notify({ token: 1, progress }))
-  expect(bar()).toBe('Reading installer')
-  expect(query('dialog .at-track i').style.width).toBe('75%')
-  expect(button('Import')!.disabled).toBe(true)
-  expect(cancelled).toEqual([])
-  await press('Skip')
-  expect(cancelled).toEqual([1])
-
-  expect(text('dialog')).toContain('2 of 3')
-  await wait(350)
-  expect(bar()).toBe('Reading archive')
-  await act(async () => ends[1]())
-  expect(bar()).toBeUndefined()
-  expect(button('Import')!.disabled).toBe(false)
-  await press('Skip')
-  await press('Cancel')
-  expect(document.querySelector('dialog')).toBeNull()
-  expect(cancelled).toEqual([1, 2, 3])
 })
 
 test('the pages of an installer decide what is imported', async () => {
@@ -287,15 +237,15 @@ test('the pages of an installer decide what is imported', async () => {
     },
   })
   await drop(offerOf(1))
-  await press('Next')
-  expect(button('Import')!.disabled).toBe(true)
+  expect(text('dialog h2')).toBe('Pines')
+  expect(button('Install')!.disabled).toBe(true)
   const [, large] = document.querySelectorAll<HTMLInputElement>('dialog input')
   await act(async () => large.click())
   await wait()
   const choices = [{ step: 0, group: 0, options: [1] }]
   expect(asked).toEqual([choices])
   expect(text('dialog footer')).toContain('1 file')
-  await press('Import')
+  await press('Install')
   await saved()
   expect(sent).toEqual([choices])
   expect(await versions()).toEqual(['Pines 1.0'])
@@ -325,14 +275,14 @@ test('an installer asks for a few pictures at a time, and for none once it is cl
     },
   })
   await drop(offerOf(1))
-  await press('Next')
   expect(asked).toEqual(['0.png', '1.png', '2.png', '3.png'])
   await act(async () => ends[2](new ArrayBuffer(3)))
   await wait(50)
   expect(document.querySelectorAll('dialog img[src]')).toHaveLength(1)
   expect(asked).toHaveLength(5)
   expect(closed).toEqual([])
-  await press('Back')
+  await press('Cancel')
+  expect(await versions()).toEqual([])
   expect(closed).toEqual([1])
   await act(async () => ends.forEach((end) => end(new ArrayBuffer(3))))
   await wait(50)
@@ -384,12 +334,11 @@ test('installing a mod again starts with what was chosen the last time', async (
     )
     await press('Reinstall')
     await wait(100)
-    await press('Next')
   }
   await visit('mods')
   await again()
   expect(on()).toEqual([false, true])
-  await press('Import')
+  await press('Install')
   await saved()
   expect(sent).toEqual([old])
   expect((await profile()).rows).toHaveLength(2)
@@ -407,13 +356,13 @@ test('a script is never run, and says so before the files are imported whole', a
     },
   })
   await drop(offerOf(1))
-  expect(text('dialog')).toContain('which Atrium never runs')
-  await press('Import all files')
-  await saved()
+  await installed()
+  expect(text('.at-corner')).toContain('Installed all files of Pines 1.0')
+  expect(text('.at-corner')).toContain('which Atrium never runs')
   expect(await versions()).toEqual(['Pines 1.0'])
 })
 
-test('mods go in and out of any profile, and only unused ones can be deleted', async () => {
+test('mods go in and out of any profile, and deleting one takes it out of all of them', async () => {
   await twoMods()
   await add('Fir', 3)
   await dispatch({ type: 'create', name: 'Other' })
@@ -427,11 +376,18 @@ test('mods go in and out of any profile, and only unused ones can be deleted', a
   expect((await profile('Other')).rows).toHaveLength(1)
   // The open profile stays the same one.
   expect((await load()).selectedId).toBe('default')
-  expect(button('Delete')!.disabled).toBe(true)
+  await press('All3')
+  const oak = [...document.querySelectorAll<HTMLElement>('main .at-mod[data-id]')][1]
+  await act(async () => oak.click())
   await press('Other')
-  await key(query('main .at-mod[data-id]'), 'Delete')
+  await key(oak, 'Delete')
+  expect(text('dialog')).toContain('This also takes it out of Default and Other.')
   await press('Delete')
-  expect(await versions()).toEqual(['Oak 1.0', 'Snow 1.0'])
+  await saved()
+  expect(await versions()).toEqual(['Fir 1.0', 'Snow 1.0'])
+  expect((await profile()).rows).toHaveLength(1)
+  expect((await profile('Other')).rows).toHaveLength(1)
+  expect((await load()).selectedId).toBe('default')
   await type(document.querySelector('[aria-label="Search the library"]')!, 'zzz')
   expect(text('.at-none')).toBe('No mods match.')
 })

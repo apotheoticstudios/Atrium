@@ -56,6 +56,8 @@ export type Offer = {
   nexus?: NexusSource
   /** The mod in the library that it is a version of, by its `modId`. */
   as?: string
+  /** It goes into the open profile even if that does not have the mod yet. */
+  add?: boolean
   /** The library's own copy, to install it again with other choices. */
   stored?: boolean
   /** What was chosen in its installer the last time. */

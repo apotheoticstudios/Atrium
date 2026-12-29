@@ -2,12 +2,14 @@
 //! never supplies destination paths, hashes, rollback bytes or a list of writes.
 mod location;
 mod plan;
+mod settings;
 
 use crate::{
     events::{FileChange, Happened},
     journal,
     launcher::{is_game, version_stopped},
-    library, logs,
+    library,
+    logs::{self, Level, Source},
     path_key::{check_path, plain_path},
     preview,
     unpack::Report,
@@ -24,6 +26,7 @@ use plan::{prepare, Prepared};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior::Immediate};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
+use settings::{is_text, Settings};
 use std::path::{Path, PathBuf};
 
 const INVALID: Failure = Failure::new(
@@ -425,6 +428,8 @@ impl Store {
         // ownership still reflects the previous deployment until recovery.
         let result = (|| {
             work.location.verify()?;
+            let changed = work.settings.changed();
+            journal::preserve(&self.1, &work.location.path, changed)?;
             let created = journal::execute(
                 &self.0,
                 &self.1,
@@ -482,10 +487,17 @@ impl Store {
                 q.execute(params![key, f.path, f.digest, f.original])?;
             }
         }
+        work.settings.save(&tx)?;
         remember_folders(&tx, &created)?;
         clear_operation(&tx, &work.plan.id)?;
         let view = state(&tx, &self.1)?;
         tx.commit()?;
+        let paths: Vec<_> = work.settings.changed().map(|(path, _)| &**path).collect();
+        if !paths.is_empty() {
+            let some = paths.iter().take(5).copied().collect::<Vec<_>>().join(", ");
+            let text = format!("Kept {} settings files of the game: {some}", paths.len());
+            logs::write(Level::Info, Source::Atrium, text);
+        }
         self.clear_folders();
         self.note_outside();
         Ok(view)

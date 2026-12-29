@@ -272,8 +272,8 @@ export function useCollections({
   const [work, setWork] = useState<{ name: string; part: number; stopping?: boolean }>()
   /** The newest revisions on Nexus Mods. */
   const [newest, setNewest] = useState(new Map<string, SetDetails>())
-  /** The mod whose page is open while a free account downloads one after another. */
-  const [walk, setWalk] = useState<{ id: number; at: number }>()
+  /** The installation whose pages open for a free account once its mods are known. */
+  const [opening, setOpening] = useState<number>()
   /** The mods whose page was opened, so that a file is next. */
   const [opened, setOpened] = useState(new Set<string>())
   const token = useRef<number>(undefined)
@@ -338,6 +338,8 @@ export function useCollections({
   }, [api])
   const before = useRef(runs)
   const ending = useRef(new Set<number>())
+  /** Mods are on their way into profiles. A change of their rows now would not know of these. */
+  const settling = useRef<Promise<unknown>>(undefined)
   useEffect(() => {
     const past = before.current
     before.current = runs
@@ -348,7 +350,10 @@ export function useCollections({
     if (past.some((run) => works(run) && !works(now(run.id)) && now(run.id)?.mode !== 'settled'))
       void refresh().catch(() => undefined)
     for (const { id, mode, problem } of runs) {
-      if (mode === 'settled' && !ending.current.has(id)) void end(id)
+      if (mode === 'settled' && !ending.current.has(id))
+        settling.current = Promise.all([settling.current, end(id)])
+      const was = past.find((run) => run.id === id)?.mode
+      if (mode === 'paused' && was === 'running') halt(list?.find(({ plan }) => plan?.id === id))
       if (problem && !past.find((run) => run.id === id)?.problem && page !== 'collections') {
         const own = list?.find(({ plan }) => plan?.id === id)
         const text = problem.message
@@ -449,21 +454,26 @@ export function useCollections({
       )
   }, [page, slugs, details])
 
-  // Opens the next page once the file of the last one is on its way.
   const free = !!nexus.account && !nexus.account.premium
   const waits = (mod: Mod | undefined) =>
     mod?.is === 'waits' && !loadOf(nexus.loads, wantedOf(mod)) ? wantedOf(mod) : undefined
+  /** Opens the first page that is left. `nexus.walk` leads through the others. */
+  const pages = ({ plan }: Own) => setOpening(plan!.id)
   useEffect(() => {
-    const own = walk && list?.find(({ plan }) => plan?.id === walk.id)
+    const own = opening !== undefined && list?.find(({ plan }) => plan?.id === opening)
     const all = own && mods.get(own.key)
     if (!all) return
-    if (own.run && own.run.mode !== 'running') return setWalk(undefined)
-    if (waits(all[walk.at])) return
-    const next = all.find((mod) => mod.at > walk.at && waits(mod))
-    if (!next) return setWalk(undefined)
-    setWalk({ id: walk.id, at: next.at })
-    void nexus.get(waits(next)!)
-  }, [walk, list, mods, nexus.loads])
+    setOpening(undefined)
+    if (own.run && own.run.mode !== 'running') return
+    void nexus.getAll(all.flatMap((mod) => waits(mod) ?? []))
+  }, [opening, list, mods])
+  /** Whether the page that is open belongs to one of its mods. */
+  const walks = (own: Own) => {
+    const file = nexus.walk?.files[nexus.walk.at]
+    return !!file && !!mods.get(own.key)?.some((mod) => wantedOf(mod)?.file === file.file)
+  }
+  /** shortcut: this also ends the pages of other mods, until somebody needs both at once. */
+  const halt = (own: Own | undefined) => own && walks(own) && nexus.walk!.stop()
 
   async function act(action: RunAction) {
     try {
@@ -479,11 +489,9 @@ export function useCollections({
     if (own.plan) await act({ type: 'continue', id: own.plan.id, position })
     else await begin(own, members.get(own.here!.id)!)
     const wanted = mod && wantedOf(mod)
-    if (free && wanted && !loadOf(nexus.loads, wanted)) await nexus.get(wanted)
+    if (free && wanted && !loadOf(nexus.loads, wanted)) await nexus.getAll([wanted])
     if (free && !mod && own.plan && nexus.links) pages(own)
   }
-  /** Opens the first page that is left, and then one after the other. */
-  const pages = ({ plan }: Own) => setWalk({ id: plan!.id, at: -1 })
   /** For one that is in profiles since before there were plans. */
   const begin = ({ here, slug, revision, name }: Own, mods: Member[]) =>
     act({
@@ -559,17 +567,16 @@ export function useCollections({
     resume,
     changed,
     file,
-    walk,
-    pages,
     work,
     /** Whether mods go into the library. A free account can wait for hours in between. */
     installing: runs.some(({ mode, busy }) => mode === 'settled' || busy.length > 0),
+    settling,
     /** What is next for all of it. */
     next(own: Own): Step {
       const { plan, run, here, name, slug } = own
       if (plan && isLive(own)) {
         const { id } = plan
-        if (run?.mode === 'running' && free && left(own) && walk?.id !== id)
+        if (run?.mode === 'running' && free && left(own) && !walks(own))
           return {
             label: 'Open next page',
             off: nexus.links ? undefined : 'Links of Nexus Mods do not open in Atrium',
@@ -668,6 +675,7 @@ export function useCollections({
     /** Ends an installation, or removes the collection from the library. The mods stay there. */
     async remove(own: Own) {
       const { plan, here } = own
+      halt(own)
       if (plan) setRuns(await api!.run({ type: 'cancel', id: plan.id }))
       if (here && !(isLive(own) && here.profiles.length))
         await desk!.ask('removeCollection', { id: here.id })

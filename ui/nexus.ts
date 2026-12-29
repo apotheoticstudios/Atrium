@@ -77,7 +77,14 @@ export type NexusFile = {
 export type NexusDetails = {
   mod: NexusMod
   description: string
-  needs: { modId: string; gameId: string; modName: string | null; notes: string | null }[]
+  needs: {
+    modId: string
+    gameId: string
+    modName: string | null
+    notes: string | null
+    /** What the notes say about that. Nexus Mods has nothing else for it. */
+    optional: boolean
+  }[]
   files: NexusFile[]
 }
 /** How many mods each of them has. */
@@ -136,6 +143,8 @@ export type NexusAction =
   /** To remove one that is not over cancels it, and one that is over leaves the list. */
   | { type: 'pause' | 'resume' | 'remove'; id: string }
   | { type: 'pauseAll'; on: boolean }
+  /** How many downloads run at once. The others wait. */
+  | { type: 'atOnce'; most: number }
   /** Null means the folder of all downloads. */
   | { type: 'openFolder'; id: string | null }
   | { type: 'handleLinks'; on: boolean }
@@ -152,6 +161,8 @@ export type Loads = {
 export type NexusState = Loads & {
   /** Null where links of the website cannot open in Atrium. */
   handlesLinks: boolean | null
+  /** How many downloads run at once. */
+  atOnce: number
   /** Null while the library is busy. */
   sources: Source[] | null
   /** The IDs of the mods after `tracked`, and the newest revision after `collection`. */

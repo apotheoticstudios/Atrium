@@ -20,4 +20,4 @@ CREATE TABLE collection_installs (
     -- Whether its profiles have everything that is installed.
     over INTEGER NOT NULL DEFAULT 0 CHECK(over IN (0,1))
 );
-PRAGMA user_version=10;
+PRAGMA user_version=11;

@@ -99,6 +99,10 @@ pub enum NexusAction {
     Remove {
         id: String,
     },
+    /// How many downloads run at once.
+    AtOnce {
+        most: usize,
+    },
     /// Offers all complete downloads for import.
     ImportAll,
     /// Takes all off the list that have nothing left to import.
@@ -137,6 +141,7 @@ pub struct NexusState {
     limits: Option<Limits>,
     /// Nothing where links cannot open in Atrium.
     handles_links: Option<bool>,
+    at_once: usize,
     downloads: Vec<Download>,
     /// Nothing while another operation uses the library. The last list still counts then.
     sources: Option<Vec<Source>>,
@@ -488,6 +493,7 @@ fn state(app: &AppHandle, nexus: &Nexus) -> Result<NexusState, Failure> {
         account: nexus.api.account(),
         limits: nexus.api.limits(),
         handles_links: handles_links(),
+        at_once: nexus.downloads.at_once(),
         downloads: nexus.downloads.list(),
         sources,
         problem: problem().clone(),
@@ -555,6 +561,7 @@ fn act(app: &AppHandle, action: NexusAction) -> Result<NexusState, Failure> {
         NexusAction::Resume { id } => nexus.downloads.resume(&id)?,
         NexusAction::PauseAll { on } => nexus.downloads.pause_all(on),
         NexusAction::Remove { id } => nexus.downloads.remove(&id)?,
+        NexusAction::AtOnce { most } => nexus.downloads.set_at_once(most)?,
         NexusAction::ImportAll => {
             for download in nexus.downloads.list() {
                 if let Ok(ready) = nexus.downloads.ready(&download.id) {

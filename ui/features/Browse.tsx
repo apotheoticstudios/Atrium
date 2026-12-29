@@ -6,6 +6,7 @@ import { active, ask, blank, BrowseFilters, date, type Filters } from './BrowseF
 import { BrowseMod, mark, ownFiles } from './BrowseMod'
 import { BrowseCollections } from './BrowseCollections'
 import { Dialog } from './Dialog'
+import { Quick } from './Downloads'
 import { Empty } from './Empty'
 import { failure, type Failure } from './failure'
 import { pageId, plain, short } from './format'
@@ -39,7 +40,6 @@ export function Browse({
   at,
   nexus,
   variants,
-  offer,
   links,
   openLink,
   perform,
@@ -51,7 +51,6 @@ export function Browse({
   at: string | undefined
   nexus: Nexus
   variants: Variant[]
-  offer: () => void
   links: Bookmark[]
   openLink?: (id: string) => Promise<void>
   perform: (action: Action) => Promise<unknown>
@@ -350,43 +349,52 @@ export function Browse({
                 const added = sort.by === 'createdAt'
                 const at = Date.parse((added ? mod.createdAt : mod.updatedAt) ?? '')
                 return (
-                  <button
-                    key={mod.modId}
-                    className="hit"
-                    aria-pressed={mod.modId === open}
-                    tabIndex={mod.modId === open || (!inList && !i) ? 0 : -1}
-                    onClick={() => setPicked({ id: mod.modId, linked: false })}
-                  >
-                    <span className="th">
-                      {picture && (
-                        <img src={picture} alt="" loading="lazy" referrerPolicy="no-referrer" />
-                      )}
-                      {state && <span className="tag t-small">{state}</span>}
-                    </span>
-                    <span className="w">
-                      <span className="name t-strong" data-hint={name}>
-                        {name}
+                  <div key={mod.modId} className="one">
+                    <button
+                      className="hit"
+                      aria-pressed={mod.modId === open}
+                      tabIndex={mod.modId === open || (!inList && !i) ? 0 : -1}
+                      onClick={() => setPicked({ id: mod.modId, linked: false })}
+                    >
+                      <span className="th">
+                        {picture && (
+                          <img src={picture} alt="" loading="lazy" referrerPolicy="no-referrer" />
+                        )}
+                        {state && <span className="tag t-small">{state}</span>}
                       </span>
-                      <span className="sum t-small" data-hint={summary}>
-                        {summary}
-                      </span>
-                      <span className="au t-small muted">{mod.author}</span>
-                      <span className="nums t-small muted">
-                        <span className="num" data-hint={count(mod.downloads ?? 0, 'download')}>
-                          <Icon name="downloads" />
-                          {short(mod.downloads ?? 0)}
+                      <span className="w">
+                        <span className="name t-strong" data-hint={name}>
+                          {name}
                         </span>
-                        <span
-                          className="num"
-                          data-hint={count(mod.endorsements ?? 0, 'endorsement')}
-                        >
-                          <Icon name="endorse" />
-                          {short(mod.endorsements ?? 0)}
+                        <span className="sum t-small" data-hint={summary}>
+                          {summary}
                         </span>
-                        <span data-hint={added ? 'Added' : 'Updated'}>{date(at)}</span>
+                        <span className="au t-small muted">{mod.author}</span>
+                        <span className="nums t-small muted">
+                          <span className="num" data-hint={count(mod.downloads ?? 0, 'download')}>
+                            <Icon name="downloads" />
+                            {short(mod.downloads ?? 0)}
+                          </span>
+                          <span
+                            className="num"
+                            data-hint={count(mod.endorsements ?? 0, 'endorsement')}
+                          >
+                            <Icon name="endorse" />
+                            {short(mod.endorsements ?? 0)}
+                          </span>
+                          <span data-hint={added ? 'Added' : 'Updated'}>{date(at)}</span>
+                        </span>
                       </span>
-                    </span>
-                  </button>
+                    </button>
+                    <Quick
+                      nexus={nexus}
+                      id={mod.modId}
+                      name={name}
+                      mark={state}
+                      tabIndex={mod.modId === open ? 0 : -1}
+                      before={() => setPicked({ id: mod.modId, linked: false })}
+                    />
+                  </div>
                 )
               })}
               {failed && (
@@ -434,7 +442,6 @@ export function Browse({
                 nexus={nexus}
                 own={own}
                 open={(id) => setPicked({ id, linked: true })}
-                offer={offer}
                 settings={settings}
               />
             )}

@@ -2,7 +2,11 @@
 //! The key of the person is only in memory and in the password store of the system. It goes to
 //! Nexus Mods as a header, and never to the page, into a message, an address or a file.
 use super::{beside, browse, imports::ARCHIVES, logs, offer, reporter, Offer};
-use atrium_storage::{log::Source, needs::Need, Failure, Progress};
+use atrium_storage::{
+    log::Source,
+    needs::{is_optional, Need},
+    Failure, Progress,
+};
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
@@ -364,6 +368,9 @@ struct Requirement {
     game_id: String,
     mod_name: Option<String>,
     notes: Option<String>,
+    /// What the notes say about that. Nexus Mods does not send it.
+    #[serde(default)]
+    optional: bool,
 }
 #[derive(Serialize)]
 pub struct Details {
@@ -583,6 +590,10 @@ impl Client {
             .more
             .mod_requirements
             .and_then(|r| r.nexus_requirements);
+        let mut needs = needs.map_or(Vec::new(), |needs| needs.nodes);
+        for need in &mut needs {
+            need.optional = is_optional(need.notes.as_deref().unwrap_or_default());
+        }
         let mut files = data.mod_files;
         for file in &mut files {
             // As it will be called in the library.
@@ -592,7 +603,7 @@ impl Client {
         Ok(Details {
             own: data.r#mod,
             description: data.more.description.unwrap_or_default(),
-            needs: needs.map_or(Vec::new(), |needs| needs.nodes),
+            needs,
             files,
         })
     }
@@ -642,6 +653,7 @@ impl Client {
                 nexus_mod: Some(id),
                 name: listed.mod_name.unwrap_or_else(|| format!("Mod {id}")),
                 note: listed.notes.unwrap_or_default(),
+                ..Need::default()
             })
         };
         let pages = data.mods.nodes.into_iter().map(|page| {

@@ -3,7 +3,8 @@ import { Icon } from '../icons'
 import type { Need, Needs, ProblemsApi } from '../problems'
 import type { Variant } from '../types'
 import { failure } from './failure'
-import { pageId } from './format'
+import { Quick } from './Downloads'
+import { nexusId, pageId } from './format'
 import { hint } from './Hint'
 import type { Nexus } from './nexus'
 
@@ -43,6 +44,7 @@ export function ModNeeds({
   for (const { modId, name } of variants)
     if (modId !== mod.modId && !others.has(name.toLowerCase()))
       others.set(name.toLowerCase(), modId)
+  const here = new Set(variants.map((v) => nexusId(v.archive)))
   const page = pageId(text)
   const other = others.get(text.trim().toLowerCase())
   async function save(own: Need[]) {
@@ -69,7 +71,13 @@ export function ModNeeds({
     setBusy(true)
     // Without a connection, its number has to do.
     const name = page && (await nexus.api?.details(page).catch(() => undefined))?.mod.name
-    const need = { modId: page ? null : other!, nexusMod: page ?? null, name: name || '', note: '' }
+    const need = {
+      modId: page ? null : other!,
+      nexusMod: page ?? null,
+      name: name || '',
+      note: '',
+      optional: false,
+    }
     if (await save([...needs.own, need])) setText('')
   }
   if (!needs) return <p className="t-small muted">{error || 'Reading'}</p>
@@ -92,7 +100,10 @@ export function ModNeeds({
           <Icon name="cross" />
         </button>
       ) : (
-        <span className="t-small muted">From its page</span>
+        <span className="t-small muted">{need.optional ? 'Optional' : 'Required'}</span>
+      )}
+      {!!need.nexusMod && !here.has(need.nexusMod) && nexus.api && (
+        <Quick nexus={nexus} id={need.nexusMod} name={need.name} />
       )}
     </li>
   )
@@ -136,7 +147,10 @@ export function ModNeeds({
       </form>
       <ul className="at-facts">
         {needs.own.map((need, i) => line(need, true, i))}
-        {needs.page.map((need, i) => line(need, false, i))}
+        {/* Its page lists them. What everybody needs comes first. */}
+        {[...needs.page]
+          .sort((a, b) => Number(a.optional) - Number(b.optional))
+          .map((need, i) => line(need, false, i))}
         {!needs.own.length && !needs.page.length && (
           <li className="t-small muted">Nothing is known.</li>
         )}

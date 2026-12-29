@@ -258,6 +258,8 @@ impl Store {
             return Err(NOTHING);
         }
 
+        // Somebody wants these files, whichever mod was chosen for them before.
+        let asked = wanted.map_or_else(HashSet::new, |_| files.keys().cloned().collect());
         let stage = library::stage(&self.1)?;
         let (mut new, mut placed) = (Vec::new(), Vec::new());
         let mut hash = Sha256::new();
@@ -337,7 +339,9 @@ impl Store {
                 let mut policy = priority::read(&tx, &target.id)?;
                 // Somebody can have given a file to the version that this one replaces.
                 let on = |id: &String| rows.iter().any(|row| row.enabled && row.variant_id == *id);
-                policy.overrides.retain(|_, id| on(id));
+                policy
+                    .overrides
+                    .retain(|key, id| on(id) && !asked.contains(key));
                 let sql = "SELECT selected_id FROM settings";
                 let open: Option<String> = tx.query_row(sql, [], |r| r.get(0))?;
                 let save = Action::Save {

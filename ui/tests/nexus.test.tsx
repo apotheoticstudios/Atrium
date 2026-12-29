@@ -1,8 +1,8 @@
 import { act } from 'react'
 import { expect, test } from 'vitest'
 import type { AppProps } from '../App'
-import type { Dispatch } from '../types'
-import { add, app, button, column, dispatch, field, key, labelled, library } from './app'
+import type { Dispatch, Offer } from '../types'
+import { add, app, button, column, dispatch, installed, key, labelled, library } from './app'
 import { load as workspace } from './app'
 import { mount, offerOf, press, profile, query, rightClick, saved, text, type } from './app'
 import { visit, wait } from './app'
@@ -166,8 +166,8 @@ test('a description is only ever text', async () => {
       details(id, {
         description: evil,
         needs: [
-          { modId: '5', gameId: '1704', modName: 'Pines', notes: null },
-          { modId: '0', gameId: '0', modName: 'SKSE', notes: null },
+          { modId: '5', gameId: '1704', modName: 'Pines', notes: null, optional: false },
+          { modId: '0', gameId: '0', modName: 'SKSE', notes: null, optional: false },
         ],
       }),
   })
@@ -176,12 +176,12 @@ test('a description is only ever text', async () => {
   expect(document.querySelector('.at-page script')).toBeNull()
   expect(text('.at-page .body')).toContain('<img src=x onerror=alert(1)>')
   expect(text('.at-page .body')).toContain('SKSEOn another site')
-  await press('Open Pines')
+  await press('Pines')
   await wait(250)
   expect(text('.at-page h2')).toBe('Mod 5')
 })
 
-test('Install downloads with Premium and opens the import, and the mod is then in the library', async () => {
+test('Install downloads with Premium, and the mod is then in the library and the profile', async () => {
   const own = nexus()
   await browse(own, { dispatch: named('Pines-1-2-0-1600000000.zip') })
   await press('Install')
@@ -193,43 +193,28 @@ test('Install downloads with Premium and opens the import, and the mod is then i
   await press('Files')
   expect(button('Cancel Pines')).toBeDefined()
   await own.finish('1-10')
-  expect(text('dialog h2')).toBe('Import mod')
-  expect(field('Name').value).toBe('Mod 1')
-  expect(field('Version').value).toBe('2.0')
-  await press('Import')
-  await wait(100)
-  expect((await workspace()).variants).toHaveLength(1)
   expect(document.querySelector('dialog')).toBeNull()
+  await installed()
+  const { variants } = await workspace()
+  expect(variants.map((v) => `${v.name} ${v.version}`)).toEqual(['Mod 1 2.0'])
+  expect((await profile()).rows).toEqual([{ variantId: variants[0].id, enabled: true }])
+  expect(text('.at-corner')).toBe('Installed Mod 1 2.0')
   expect(text('.at-page .get')).toBe('In library')
   expect(text('.hit .tag')).toBe('In library')
   expect(own.done).toEqual(['tracked', 'download 1 10'])
 })
 
-test('an import from Nexus Mods is filled in, and what is known cannot be changed', async () => {
+test('an archive gets its name and the rest from Nexus Mods, or from its file', async () => {
   await mount({ nexus: nexus().api })
   await visit('library')
-  const drop = async (filename: string) => {
-    await act(async () => app.drop({ Ok: [offerOf(1, filename)] }))
-    await wait()
-  }
-  const all = () => ['Name', 'Version', 'Author', 'Category'].map((name) => field(name).value)
-  const locked = () => ['Version', 'Author'].map((name) => field(name).disabled)
-  await drop('Pines-1-2-0-1600000000.zip')
-  expect(all()).toEqual(['Mod 1', '2.0', 'Sam', 'Armour'])
-  expect(locked()).toEqual([true, true])
-  await press('Cancel')
-
-  // Nobody knows more about this one, so it can be typed in.
-  await drop('Pines.zip')
-  expect(all()).toEqual(['Pines', '1.0', '', ''])
-  expect(locked()).toEqual([false, false])
-  await type(field('Version'), '3.1')
-  await type(field('Author'), 'Kim')
-  await type(field('Category'), 'Weapons')
-  await press('Import')
-  await wait(100)
-  const [mod] = (await workspace()).variants
-  expect([mod.version, mod.author, mod.category]).toEqual(['3.1', 'Kim', 'Weapons'])
+  const drop = (...offers: Offer[]) => act(async () => app.drop({ Ok: offers }))
+  await drop(offerOf(1, 'Pines-1-2-0-1600000000.zip'), offerOf(2, 'Oaks v3.1.zip'))
+  await installed()
+  const { variants } = await workspace()
+  expect(variants.map((v) => [v.name, v.version, v.author, v.category]).sort()).toEqual([
+    ['Mod 1', '2.0', 'Sam', 'Armour'],
+    ['Oaks', '3.1', 'Unknown', 'Other'],
+  ])
 })
 
 test('a file from the website is found on its page, whatever kind of name it has', async () => {
@@ -253,43 +238,39 @@ test('a file from the website is found on its page, whatever kind of name it has
     'SkyUI-12604-6-12-1796564735.zip',
   ].entries()) {
     await act(async () => app.drop({ Ok: [offerOf(n + 1, filename)] }))
-    await wait()
-    const all = ['Name', 'Version', 'Author', 'Category'].map((name) => field(name).value)
-    expect(all).toEqual(['SkyUI', '6.12', 'Sam', 'Armour'])
-    expect(field('Version').disabled).toBe(true)
-    if (n) await press('Cancel')
-    else await press('Import')
-    await wait(100)
+    await installed()
   }
   // It remembers the page.
   expect(asked).toEqual([12604])
   const { variants } = await workspace()
-  expect(variants.map((v) => v.archive!.nexus)).toEqual([{ modId: 12604, fileId: 21 }])
+  expect(new Set(variants.map((v) => [v.name, v.author, v.category].join()))).toEqual(
+    new Set(['SkyUI,Sam,Armour']),
+  )
+  // They are not the same file, whatever they say, so none of them replaces another.
+  expect(variants.map((v) => v.version).sort()).toEqual(['6.12', '6.12 (2)', '6.12 (3)'])
+  expect(variants.map((v) => v.archive!.nexus?.fileId)).toEqual([21, 21, 21])
 
   // Two files from the same minute could be either one, so only the page is certain.
   files[0] = file(20, { ...files[0], filename: 'Patch-12604-6-12-1796564701.zip' })
   await act(async () =>
     app.drop({ Ok: [offerOf(4, 'Other 12604 7.0 2026-12-06T13-45Z Ae46WdHwC.zip')] }),
   )
-  await wait()
-  expect(field('Version').value).toBe('7.0')
-  expect(field('Author').value).toBe('Sam')
+  await installed()
+  const other = (await workspace()).variants.find((v) => v.name === 'Other')!
+  expect([other.version, other.author]).toEqual(['7.0', 'Sam'])
 })
 
-test('an import works without a connection, and keeps a category from before the list', async () => {
+test('an install works without a connection, and keeps what the library says of the mod', async () => {
   const about = { name: 'Pines', version: '1.0', author: 'Kim', category: 'My trees' }
   await library.importZip(1, about, null)
   const lost = async () => Promise.reject({ code: 'OFFLINE', message: 'No connection.' })
   await mount({ nexus: nexus({ details: lost }).api })
   await visit('library')
   await act(async () => app.drop({ Ok: [offerOf(2, 'Pines-1-2-0-1600000000.zip')] }))
-  await wait()
-  expect(field('Category').value).toBe('My trees')
-  expect(field('Author').value).toBe('Kim')
-  await press('Import')
-  await wait(100)
+  await installed()
   const { variants } = await workspace()
   expect(variants.map((v) => v.category)).toEqual(['My trees', 'My trees'])
+  expect(variants.map((v) => v.author)).toEqual(['Kim', 'Kim'])
 })
 
 test('a download can be cancelled, and tried again after it failed', async () => {
@@ -314,7 +295,7 @@ test('a download can be cancelled, and tried again after it failed', async () =>
     'resume 1-10',
   ])
 
-  // A refusal of the desktop shows up in the same place.
+  // A refusal of the desktop is said on any page.
   const refuses = nexus()
   const { act: works } = refuses.api
   refuses.api.act = async (action) => {
@@ -323,7 +304,7 @@ test('a download can be cancelled, and tried again after it failed', async () =>
   }
   await browse(refuses)
   await press('Install')
-  expect(text('.now')).toBe('Not yet.')
+  expect(text('.at-corner')).toBe('Can’t install thisNot yet.')
 })
 
 test('without Premium, Install leads to the page with the files', async () => {
@@ -332,10 +313,11 @@ test('without Premium, Install leads to the page with the files', async () => {
     await browse(own)
     await press('Install')
     expect(own.done.at(-1)).toBe('open 1 10')
-    expect(text('.now')).toContain('Download the file on the page that opened')
+    expect(text('.at-corner')).toContain('Download the file on the page that opened')
     expect(button('Open links in Atrium')).toBeUndefined()
-    await press('Import')
-    expect(text('dialog h2')).toBe('Import mod')
+    await press('Choose file')
+    await installed()
+    expect((await workspace()).variants).toHaveLength(1)
   }
 })
 
@@ -347,7 +329,7 @@ test('on Windows, a free account can let the website start downloads in Atrium',
   expect(own.done.at(-1)).toBe('open 1 10')
   await press('Open links in Atrium')
   expect(own.done.at(-1)).toBe('handleLinks true')
-  expect(text('.now')).toContain('The file then arrives here')
+  expect(text('.at-corner')).toContain('Atrium does the rest')
   await press('Install')
   expect(own.done.at(-1)).toBe('openPage 1 10')
   await visit('settings')
@@ -371,9 +353,7 @@ test('a file of a kind that Nexus Mods does not list can be installed', async ()
   await browse(own, { dispatch: named(real) })
   await press('Install')
   await own.finish('1-10', { filename: real })
-  expect(field('Version').value).toBe('2.0')
-  await press('Import')
-  await wait(100)
+  await installed()
   expect(text('.at-page .get')).toBe('In library')
 
   // The download can turn out to be something else.
@@ -448,11 +428,7 @@ test('Versions in Mods changes this profile only, and a new one takes the same p
 
   await press('Install version 2.0')
   await own.finish('1-10', { filename: 'Oak-1-2-0-1600000000.zip' })
-  expect(field('Name').value).toBe('Oak')
-  expect(field('Version').value).toBe('2.0')
-  expect(field('Add to').value).toBe('default')
-  await press('Import')
-  await saved()
+  await installed()
   // It stays on this page, in the dialog that asked for it.
   expect(text('.at-versions h2')).toBe('Oak')
   expect(listed().slice(0, 3)).toEqual(['2.0', '1.1', '1.0'])
@@ -476,18 +452,16 @@ test('a new version from Library is not for a profile without the mod', async ()
   await wait(250)
   await press('Install version 2.0')
   await own.finish('1-10')
-  expect(field('Name').value).toBe('Oak')
-  expect(field('Add to').value).toBe('')
-  await press('Import')
-  await saved()
+  await installed()
+  expect((await workspace()).variants.map((v) => v.name)).toEqual(['Oak', 'Oak'])
   expect((await profile()).rows).toEqual([])
   expect(text('.at-libinfo')).toContain('Nothing newer')
   // Now that there are two, either can be used or deleted.
   await press('Use version 1.0')
   await saved()
   expect((await profile()).rows).toHaveLength(1)
-  expect(button('Delete version 1.0')!.disabled).toBe(true)
   await press('Delete version 2.0')
+  expect(text('dialog')).not.toContain('takes it out')
   await press('Delete')
   expect((await workspace()).variants.map((v) => v.version)).toEqual(['1.0'])
 })

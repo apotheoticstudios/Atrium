@@ -630,23 +630,10 @@ impl Store {
     fn import_collected(
         &mut self,
         package: &Package,
-        mut details: Metadata,
+        details: Metadata,
         choices: &[crate::installer::Choice],
         progress: &mut unpack::Report<'_>,
     ) -> Result<ImportResult> {
-        // The library can have another archive under the same name and version.
-        let version = details.version.clone();
-        for number in 2.. {
-            match library::family(&self.0, &mut details, &package.archive.digest) {
-                Err(failure) if failure.code == "VERSION_EXISTS" => {
-                    details.version = ending(&version, &format!(" ({number})"), 40);
-                }
-                family => {
-                    family?;
-                    break;
-                }
-            }
-        }
         let done = self.install(
             &package.path,
             Some(package),

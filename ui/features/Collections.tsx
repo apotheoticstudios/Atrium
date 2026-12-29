@@ -412,12 +412,6 @@ function Panel({
   ]
   const warning = mismatch(here?.info.gameVersions ?? [], runtime)
   const notes = plan?.notes.length ?? 0
-  const failed =
-    nexus.failed &&
-    files.size &&
-    mods?.some(({ origin }) => {
-      return origin.type === 'nexus' && origin.modId === nexus.failed!.id
-    })
   /** The menu of a mod gets the newest state, while its row only draws again if it looks different. */
   const now = useRef((_at: number, _e: MouseEvent<HTMLElement>) => {})
   now.current = (at, e) => {
@@ -476,27 +470,11 @@ function Panel({
                 {run.problem.message}
               </p>
             )}
-            {failed && !run?.problem && (
-              <p className="t-small bad" role="alert">
-                {nexus.failed!.message}
-              </p>
-            )}
             {shelf.free && left > 0 && run?.mode === 'running' && (
               <>
-                <div className="at-ask">
-                  <p className="t-small" role="status">
-                    {count(left, 'page')} left. Press the download button on each one.
-                  </p>
-                  {shelf.walk?.id === plan?.id && (
-                    <button
-                      className="at-use t-small"
-                      {...hint('If you closed the page')}
-                      onClick={() => shelf.pages(own)}
-                    >
-                      Open again
-                    </button>
-                  )}
-                </div>
+                <p className="t-small" role="status">
+                  {count(left, 'page')} left. Press the download button on each one.
+                </p>
                 {nexus.links === false && <Links nexus={nexus} />}
               </>
             )}

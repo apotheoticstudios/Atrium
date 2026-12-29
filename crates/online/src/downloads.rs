@@ -17,9 +17,10 @@ use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
     io::{self, Read, Write},
+    ops::RangeInclusive,
     path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
         Arc, Mutex, MutexGuard, PoisonError,
     },
     thread,
@@ -27,7 +28,11 @@ use std::{
 };
 use url::Url;
 
-const AT_ONCE: usize = 2;
+/// How many downloads run at once until the user chooses another number of these.
+const AT_ONCE: usize = 5;
+const CHOICES: RangeInclusive<usize> = 1..=10;
+/// The file with that number.
+const LIMIT: &str = "limit.json";
 const TRIES: u32 = 3;
 const PAUSE: Duration = Duration::from_millis(if cfg!(test) { 5 } else { 1000 });
 const TICK: Duration = Duration::from_millis(100);
@@ -168,6 +173,8 @@ pub struct Downloads {
     folder: PathBuf,
     api: Arc<Api>,
     entries: Mutex<Vec<Entry>>,
+    /// The others wait.
+    at_once: AtomicUsize,
     /// Of all downloads together, in seconds since `began`.
     meter: Mutex<Meter>,
     began: Instant,
@@ -339,7 +346,11 @@ impl Downloads {
         folders.sort();
         let mut entries: Vec<_> = folders.iter().filter_map(|at| restore(at)).collect();
         entries.extend(log(&folder, &entries));
+        let limit = fs::read(folder.join(LIMIT)).ok();
+        let limit = limit.and_then(|text| serde_json::from_slice(&text).ok());
+        let limit = limit.filter(|limit| CHOICES.contains(limit));
         Ok(Arc::new(Self {
+            at_once: AtomicUsize::new(limit.unwrap_or(AT_ONCE)),
             entries: Mutex::new(entries),
             meter: Mutex::default(),
             began: Instant::now(),
@@ -376,6 +387,24 @@ impl Downloads {
                 details: entry.details.clone(),
             })
             .collect()
+    }
+
+    pub fn at_once(&self) -> usize {
+        self.at_once.load(Ordering::Relaxed)
+    }
+    /// Lets this many downloads run at once. Those that run already go on.
+    pub fn set_at_once(self: &Arc<Self>, limit: usize) -> Result<()> {
+        if !CHOICES.contains(&limit) {
+            return Err(Failure::new(
+                "INVALID_LIMIT",
+                "Choose a number from 1 to 10.",
+            ));
+        }
+        put(&self.folder, LIMIT, &limit)?;
+        self.at_once.store(limit, Ordering::Relaxed);
+        self.start();
+        self.changed();
+        Ok(())
     }
 
     fn second(&self) -> u64 {
@@ -650,7 +679,7 @@ impl Downloads {
     /// Starts as many waiting downloads as may run at once.
     fn start(self: &Arc<Self>) {
         let mut entries = self.entries();
-        while entries.iter().filter(|entry| entry.busy).count() < AT_ONCE {
+        while entries.iter().filter(|entry| entry.busy).count() < self.at_once() {
             let waiting = |entry: &&mut Entry| entry.state == State::Waiting && !entry.busy;
             let Some(entry) = entries.iter_mut().find(waiting) else {
                 return;

@@ -17,6 +17,7 @@ import {
   desk,
   dispatch,
   field,
+  installed,
   key,
   labelled,
   link,
@@ -438,6 +439,32 @@ test('A mod that fails says why, and one press tries it again', async () => {
   expect(await inProfile('Nights')).toEqual(['Oak', 'Moss'])
 })
 
+test('A mod that arrives while a collection goes into a profile is not lost', async () => {
+  const own = desktop()
+  own.publish('nights', 1, collection('Nights', [online('Oak', 1)]))
+  let go = () => {}
+  const gate = new Promise<void>((done) => (go = done))
+  const { finish } = own.api
+  own.api.finish = async (id) => gate.then(() => finish(id))
+  await browse(own)
+  await press('Install Nights')
+  await wait(60)
+  await act(async () => {
+    const to = query<HTMLSelectElement>('dialog select')
+    to.value = 'default'
+    to.dispatchEvent(new Event('change', { bubbles: true }))
+  })
+  await press('Install')
+  await own.arrive('nights', 1)
+  await own.change(1, { state: 'finished' })
+  await act(async () => app.drop({ Ok: [offerOf(3)] }))
+  await wait(300)
+  expect(await inProfile('Default')).toEqual([])
+  await act(async () => go())
+  await installed()
+  expect((await inProfile('Default')).sort()).toEqual(['Oak', 'Pines'])
+})
+
 test('What stops everything is said once, with the way on', async () => {
   const own = desktop()
   own.publish('nights', 1, collection('Nights', [online('Oak', 1), online('Moss', 2)]))
@@ -492,10 +519,13 @@ test('A free account opens one page after the other', async () => {
   expect(pages()).toEqual(['openPage 1 1', 'openPage 2 2'])
   expect(text('.far')).toContain('2 pages left.')
   expect(fetched(own)).toEqual(['collection-nights-1'])
-  // It can come back, and pausing stops the walk.
-  await press('Open again')
+  // The page can come back, and pausing stops the walk.
+  const corner = '[aria-label="Downloads from the website"]'
+  expect(text(corner)).toContain('2 of 3: Moss')
+  await press('Open page')
   expect(pages().at(-1)).toBe('openPage 2 2')
   await press('Pause')
+  expect(document.querySelector(corner)).toBeNull()
   await own.change(2, { state: 'finished' })
   expect(pages()).toHaveLength(3)
   await press('Continue')
@@ -662,12 +692,11 @@ test('Collections come from an address or a file, and ordinary mods stay mods', 
   await wait(50)
   expect(text('dialog [role=alert]')).toBe('This archive is not a collection.')
   await press('Import as a mod')
-  expect(text('dialog h2')).toContain('Import')
-  await press('Cancel')
-  await visit('collections')
+  await installed()
+  expect((await workspace()).variants).toHaveLength(1)
   await act(async () => app.drop({ Ok: [offerOf(3)] }))
-  await wait(50)
-  expect(text('dialog h2')).toContain('Import')
+  await installed()
+  expect((await workspace()).variants).toHaveLength(2)
 })
 
 test('Exporting asks which files to include, and says what others will miss', async () => {

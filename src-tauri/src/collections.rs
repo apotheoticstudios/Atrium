@@ -22,6 +22,8 @@ use tauri::{AppHandle, Emitter};
 
 /// Many downloads can change at once, and one look is enough for all of them.
 const PACE: Duration = Duration::from_millis(200);
+/// How long it waits after it could not read the library or the downloads.
+const RETRY: Duration = Duration::from_secs(3);
 
 static RUNS: Mutex<Runs> = Mutex::new(Runs::new());
 /// What ends the work on the mods of a plan, by its number.
@@ -63,19 +65,22 @@ fn wake(app: &AppHandle) {
     *driver = Some(false);
     let app = app.clone();
     thread::spawn(move || loop {
-        look(&app);
-        thread::sleep(PACE);
+        // Nothing else would go on with an installation that has no download on its way.
+        let again = !look(&app) && !lock(&RUNS).is_idle();
+        thread::sleep(if again { RETRY } else { PACE });
         let mut driver = lock(&DRIVER);
-        if *driver != Some(true) {
+        if !again && *driver != Some(true) {
             *driver = None;
             break;
         }
         *driver = Some(false);
     });
 }
-/// Passes on what there is to do now, and tells the page how far everything is.
-fn look(app: &AppHandle) {
+/// Passes on what there is to do now, and tells the page how far everything is. Says whether it
+/// could find that out.
+fn look(app: &AppHandle) -> bool {
     let found = beside(app).and_then(|store| Ok((store, downloads::loads(app)?)));
+    let read = found.is_ok();
     let jobs = match found {
         Ok((store, (loads, premium))) => lock(&RUNS).next(&store, &loads, premium),
         Err(failure) => {
@@ -111,6 +116,7 @@ fn look(app: &AppHandle) {
         }
     }
     tell(app);
+    read
 }
 fn tell(app: &AppHandle) {
     let state = lock(&RUNS).state();

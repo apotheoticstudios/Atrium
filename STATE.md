@@ -3,7 +3,7 @@
 The handoff between agents. Read it before you start and update it before you stop.
 Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT.md). Git has the history.
 
-**Updated:** 2026-12-29, at commit `94243f5`
+**Updated:** 2026-12-29, at commit `341ba89`
 
 ## How to use this file
 
@@ -16,11 +16,11 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-One list from the owner in three parts, which come together on `main`. Leave these files alone until then.
+One list from the owner in three parts, which come together on `main`. The first one, installing with one press, is there. Leave the files of the others alone until then.
 
-- **Installs:** one press to install a mod with what it needs, no import window, a limit for downloads at once, deleting mods that profiles use. `ImportDialog`, `Browse`, `BrowseMod`, `Library`, `Settings`, `nexus.ts`, `needs.rs`, `nexus.rs`, `crates/online`.
 - **Collections:** browsing them, and a simpler page and installation. `Collections`, `CollectionDialogs`, `collect.ts`, `crates/storage/src/collections`.
 - **Problems and deploy:** categories and fixes in one press, deploying on Launch. `Problems`, `health.ts`, `health.rs`, `deploy.ts`, `Sidebar`, `launcher.rs`.
+- **Question about changed files:** written and tested, not on `main`. It changes `deploy.ts` and `Sidebar`, so it waits for the row above. Also `MakeMod.tsx` and the `useDeploy` part of `App.tsx`.
 
 ## Hands-on queue for Codex
 
@@ -34,13 +34,16 @@ Each time that Codex checks this file:
 
 States: `ready`, `doing`, `passed`, `failed`, `blocked` (say by what), `waiting` (say for what). Codex does not try a `blocked` row again until somebody sets it back to `ready`. After a fix, the coding session sets a `failed` row back to `ready` with the new build. Remove `passed` rows once "Works" has the result.
 
-| ID  | Do                                                                                                                                                                              | Should happen                                                                                                                                                                    | Build                   | State          |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | -------------- |
-| H2  | Import the RAR of Nemesis v0.84-beta again. If it fails, open Logs and copy the lines that start with "Unpacking:" into the feedback. Say whether 7-Zip is installed in the VM. | It can be used, or the message says what helps and the log says why each program failed.                                                                                         | `94243f5`, from run 140 | ready          |
-| H4  | Purge. In Settings, Change version, 1.6.640, Download. If it says that this version is downloaded already, write "not tested" and stop.                                         | It counts the complete parts, such as "1 of 3 parts done", and says 14.3 GB in total.                                                                                            | `94243f5`, from run 140 | ready          |
-| H6  | Open Logs at the newest line and make the window smaller and larger. Look for IFrame Generator RE in Problems, and at "Deploy to" in Settings.                                  | The newest line stays in view. Problems does not call the mod missing. Settings says "Your Skyrim folder".                                                                       | `94243f5`, from run 140 | ready          |
-| H8  | With SkyHUD still on "None" in the profile, open Problems and press **Choose a preset**. Go through the installer up to "Example Presets", then close it without importing.     | Problems lists "SkyHUD has no settings file", and the sidebar is not red because of it. The button opens the installer of SkyHUD, which has the presets. Then set H9 to `ready`. | `94243f5`, from run 140 | ready          |
-| H9  | In Library, Reinstall SkyHUD and choose "SkyHUD Default". Deploy, start Skyrim and load into the game.                                                                          | No message about an incompatible SkyHUD config. With `94243f5` or newer, Problems also no longer lists SkyHUD.                                                                   | `8ab2699`               | waiting for H8 |
+| ID  | Do                                                                                                                                                                                                                                                                        | Should happen                                                                                                                                                                    | Build                   | State          |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | -------------- |
+| H2  | Import the RAR of Nemesis v0.84-beta again. If it fails, open Logs and copy the lines that start with "Unpacking:" into the feedback. Say whether 7-Zip is installed in the VM.                                                                                           | It can be used, or the message says what helps and the log says why each program failed.                                                                                         | `94243f5`, from run 140 | ready          |
+| H4  | Purge. In Settings, Change version, 1.6.640, Download. If it says that this version is downloaded already, write "not tested" and stop.                                                                                                                                   | It counts the complete parts, such as "1 of 3 parts done", and says 14.3 GB in total.                                                                                            | `94243f5`, from run 140 | ready          |
+| H6  | Open Logs at the newest line and make the window smaller and larger. Look for IFrame Generator RE in Problems, and at "Deploy to" in Settings.                                                                                                                            | The newest line stays in view. Problems does not call the mod missing. Settings says "Your Skyrim folder".                                                                       | `94243f5`, from run 140 | ready          |
+| H8  | With SkyHUD still on "None" in the profile, open Problems and press **Choose a preset**. Go through the installer up to "Example Presets", then close it without importing.                                                                                               | Problems lists "SkyHUD has no settings file", and the sidebar is not red because of it. The button opens the installer of SkyHUD, which has the presets. Then set H9 to `ready`. | `94243f5`, from run 140 | ready          |
+| H9  | In Library, Reinstall SkyHUD and choose "SkyHUD Default". Deploy, start Skyrim and load into the game.                                                                                                                                                                    | No message about an incompatible SkyHUD config. With `94243f5` or newer, Problems also no longer lists SkyHUD.                                                                   | `8ab2699`               | waiting for H8 |
+| H10 | On the spare copy, with the profile Stress deployed: change one value in an .ini in Data\\SKSE\\Plugins with Notepad and deploy. Deploy Real mods, then Stress again. Purge and deploy Stress again. Last, change the value back and deploy. Use only these two profiles. | No notice appears at any step, and the value is still there each time that Stress is deployed. Real mods does not get it.                                                        | `341ba89`, from run 144 | ready          |
+
+A library that a build with `341ba89` opened cannot be opened by older builds. So do H10 last, or go on with the new build.
 
 Builds: `8ab2699` is in the folder `build15` in the VM. Newer ones come from GitHub Actions, as the download that ends in `-optimized`, once the Windows job has passed.
 
@@ -67,10 +70,11 @@ For each row: its ID and build, what you did, what you expected, what happened, 
 - Windows VM, `8ab2699`: switching between profiles with 21 and 41 active mods and deploying them took at most 12 s each.
 - Windows VM: Launch says when the profile is not deployed and offers Deploy. Skyrim then starts with SKSE and the mods of the profile Stress, up to the main menu.
 - Windows VM, build `92d38fe`: the settings files of Keyword Item Distributor are in its own folder. Skyrim starts without the message, and the log lists both files of Legacy of the Dragonborn.
-- GitHub: all Windows tests passed for `8ab2699`, `ae2a229` and `94243f5`. For the last one, the Mac job passed as well.
+- GitHub: all Windows tests passed for `8ab2699`, `ae2a229`, `94243f5` and `341ba89`. For the last two, the Mac job passed as well.
 
 ## Not tested on Windows yet
 
+- Settings that change in the game and stay with their profile (`341ba89`), in the app itself. The automatic tests pass on Windows, and H10 is the hands-on test.
 - Settings files of Base Object Swapper 4, AnimObject Swapper 3 and Crafting Recipe Distributor 5 in their own folders, with the real plugins in the game. Tests with made-up plugins pass on the Mac.
 
 ## Known problems

@@ -424,7 +424,7 @@ impl NewVersion {
         progress: &mut unpack::Report<'_>,
     ) -> Result<(String, Published)> {
         let (id, details) = (self.id, &mut self.details);
-        let family = family(tx, details, &self.digest)?;
+        let family = family(tx, details)?;
         tx.execute(
             "INSERT INTO variants(id,mod_id,name,version,category,author) VALUES(?1,?2,?3,?4,?5,?6)",
             params![id,family,details.name,details.version,details.category,details.author],
@@ -685,8 +685,6 @@ pub(super) fn with_files(
     Ok(all)
 }
 
-/// The mod that a new version belongs to, if there is one with that name. Another installation of
-/// the same archive gets a version of its own if the user keeps the old one.
 /// The version, or one with a number behind it if the mod has it already.
 pub(crate) fn free_version(db: &Connection, name: &str, version: &str) -> Result<String> {
     let sql = "SELECT 1 FROM variants WHERE name=?1 COLLATE NOCASE AND version=?2 COLLATE NOCASE";
@@ -699,19 +697,18 @@ pub(crate) fn free_version(db: &Connection, name: &str, version: &str) -> Result
     Ok(free)
 }
 
-pub(super) fn family(db: &Connection, details: &mut Metadata, digest: &str) -> Result<String> {
+/// The mod that a new version belongs to, by its name. A version that the mod has already gets a
+/// number behind it, so that nobody has to be asked.
+pub(super) fn family(db: &Connection, details: &mut Metadata) -> Result<String> {
     let name_key = key(&details.name);
     let mut family = None;
-    let mut versions = HashMap::new();
-    let mut stmt = db.prepare(
-        "SELECT v.mod_id,v.name,v.version,a.digest FROM variants v
-         LEFT JOIN archives a ON a.variant_id=v.id",
-    )?;
+    let mut versions = HashSet::new();
+    let mut stmt = db.prepare("SELECT mod_id,name,version FROM variants")?;
     let mut rows = stmt.query([])?;
     while let Some(r) = rows.next()? {
         let name: String = r.get(1)?;
         if key(&name) == name_key {
-            versions.insert(key(&r.get::<_, String>(2)?), r.get::<_, Option<String>>(3)?);
+            versions.insert(key(&r.get::<_, String>(2)?));
             details.name = name;
             family = Some(r.get(0)?);
         }
@@ -719,22 +716,16 @@ pub(super) fn family(db: &Connection, details: &mut Metadata, digest: &str) -> R
     if family.is_none() {
         if let Some(name) = organize::renamed(db, &details.name)? {
             details.name = name;
-            return self::family(db, details, digest);
+            return self::family(db, details);
         }
     }
-    if let Some(other) = versions.get(&key(&details.version)) {
-        if other.as_deref() != Some(digest) {
-            return Err(Failure::new(
-                "VERSION_EXISTS",
-                "That name and version already refer to another archive. Choose a different version.",
-            ));
-        }
+    if versions.contains(&key(&details.version)) {
         let free = (2..).map(|n| {
             let end = format!(" ({n})");
             let start = details.version.chars().take(LONGEST_VERSION - end.len());
             start.collect::<String>() + &end
         });
-        let mut free = free.filter(|version| !versions.contains_key(&key(version)));
+        let mut free = free.filter(|version| !versions.contains(&key(version)));
         details.version = free.next().unwrap_or_default();
     }
     match family {

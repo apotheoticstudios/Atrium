@@ -1,7 +1,7 @@
 //! What a mod needs from other mods. The user says so, or its page on Nexus Mods does.
 //!
-//! Authors also list on their pages what only some people need, so those are hints. What the user
-//! says is a warning. Neither keeps Skyrim from starting.
+//! Authors also list on their pages what only some people need. Their notes tell those apart, and
+//! only what everybody needs is a problem. None of it keeps Skyrim from starting.
 use crate::{health::Problem, Failure, Result, Store};
 use rusqlite::{params, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
@@ -20,6 +20,8 @@ pub struct Need {
     /// A mod of the library always has the name that it has there.
     pub name: String,
     pub note: String,
+    /// What `is_optional` says about the note.
+    pub optional: bool,
 }
 
 /// The needs of one mod.
@@ -38,22 +40,99 @@ struct Lack {
     in_library: bool,
 }
 
-impl Need {
-    /// Whether its note says that the mod works without it. Nexus Mods has nothing else for that.
-    /// In "Required, with the optional file" the word is about something else.
-    fn is_optional(&self) -> bool {
-        let note = self.note.to_lowercase();
-        let Some((before, after)) = note.split_once("optional") else {
-            return false;
-        };
-        let before = before.trim_end_matches([' ', '-']);
-        let ends = ["not", "non", "n't", "n’t", "the"];
-        let needed = ["requir", "need", "must"];
-        !ends.iter().any(|word| before.ends_with(word))
-            && !needed.iter().any(|word| before.contains(word))
-            && !after.trim_start().starts_with("file")
+/// Whether a note says that not everybody needs the mod. Nexus Mods has nothing else for that, so
+/// this knows how authors write it. Without a sign of it, a mod is required.
+pub fn is_optional(note: &str) -> bool {
+    let note = note.trim().to_lowercase().replace('’', "'");
+    // What follows is often about something else, as in "Required. Not needed for the patch".
+    let end = note.find(['\n', ';']).into_iter();
+    let end = end.chain([". ", "! ", "? "].iter().filter_map(|end| note.find(end)));
+    let first = &note[..end.min().unwrap_or(note.len())];
+    let words: Vec<_> = first
+        .split(|c: char| !c.is_alphanumeric() && c != '\'')
+        .filter(|word| !word.is_empty())
+        .collect();
+    let words = format!(" {} ", words.join(" "));
+    let has = |some: &[&str]| some.iter().any(|some| words.contains(&format!(" {some} ")));
+    let starts = |some: &[&str]| {
+        some.iter()
+            .any(|some| words[1..].starts_with(&format!("{some} ")))
+    };
+
+    if has(&["not optional", "non optional", "isn't optional"]) {
+        return false;
     }
+    if has(&NOT_NEEDED) || has(&SOMETIMES) || starts(&["or", "if", "soft", "alternative"]) {
+        return true;
+    }
+    if has(&["vr"]) && !has(&["se", "sse", "ae", "special"]) {
+        return true;
+    }
+    let required = starts(&REQUIRED);
+    let patch = words.find(" patch ").or_else(|| words.find(" patches "));
+    // "Mandatory to get all patches" is not about one of them.
+    if patch.is_some_and(|at| !required || words[..=at].contains(" for ")) {
+        return true;
+    }
+    !required
+        && (starts(&["optional"])
+            || has(&[
+                "optional",
+                "optionally",
+                "recommended",
+                "suggested",
+                "credit",
+                "credits",
+            ]) && !has(&["optional file", "optional files"]))
 }
+const NOT_NEEDED: [&str; 15] = [
+    "not required",
+    "not needed",
+    "not necessary",
+    "isn't required",
+    "isn't needed",
+    "not technically required",
+    "not strictly required",
+    "technically not required",
+    "not a hard requirement",
+    "no longer needed",
+    "no longer required",
+    "no files needed",
+    "soft requirement",
+    "soft req",
+    "soft dependency",
+];
+const SOMETIMES: [&str; 16] = [
+    "if you",
+    "if using",
+    "if the",
+    "only if",
+    "only for",
+    "only when",
+    "when using",
+    "when you",
+    "only needed",
+    "only required",
+    "only necessary",
+    "for optional",
+    "for the optional",
+    "or earlier",
+    "or older",
+    "older version",
+];
+const REQUIRED: [&str; 11] = [
+    "required",
+    "requires",
+    "require",
+    "mandatory",
+    "hard",
+    "must",
+    "need",
+    "needed",
+    "necessary",
+    "always",
+    "100",
+];
 
 fn text(text: &str, most: usize) -> String {
     let text = text.chars().map(|c| if c.is_control() { ' ' } else { c });
@@ -99,11 +178,13 @@ impl Store {
             } else {
                 &mut needs.own
             };
+            let note: String = row.get(5)?;
             list.push(Need {
                 mod_id: row.get(2)?,
                 nexus_mod: row.get(3)?,
                 name: row.get(4)?,
-                note: row.get(5)?,
+                optional: is_optional(&note),
+                note,
             });
         }
         Ok(all)
@@ -207,7 +288,7 @@ impl Store {
                     (Some(id), _) => mods.contains(id.as_str()),
                     (_, page) => page.is_none_or(|page| pages.contains(&page)),
                 };
-                if met || need.is_optional() {
+                if met || need.optional {
                     continue;
                 }
                 let same = |lack: &&mut Lack| {
@@ -243,12 +324,8 @@ impl Store {
             let says = match (lack.own, lack.by.len()) {
                 (true, 1) => "needs it",
                 (true, _) => "need it",
-                (false, 1) => {
-                    "lists it as needed on Nexus Mods. Its page says if everybody needs it"
-                }
-                (false, _) => {
-                    "list it as needed on Nexus Mods. Their pages say if everybody needs it"
-                }
+                (false, 1) => "lists it as required on Nexus Mods",
+                (false, _) => "list it as required on Nexus Mods",
             };
             let place = match lack.in_library {
                 true => "It is in your library but not on in this profile.",
@@ -260,7 +337,7 @@ impl Store {
             };
             Problem {
                 key: format!("NEEDS:{thing}"),
-                level: if lack.own { "warning" } else { "hint" },
+                level: "warning",
                 title: format!("{} is missing", lack.need.name),
                 text: format!("{}{more} {says}. {place}", names.join(", ")),
                 mods: lack.by.into_iter().map(|(id, _)| id).collect(),
@@ -286,33 +363,52 @@ mod tests {
     use crate::{plugins::tests::World, runs::Places, Action};
 
     #[test]
-    fn only_a_note_that_calls_the_mod_optional_counts() {
-        let optional = |note: &str| {
-            let note = note.to_owned();
-            Need {
-                note,
-                ..Need::default()
-            }
-            .is_optional()
-        };
+    fn notes_tell_what_not_everybody_needs() {
+        // Most of these are from pages of the 500 most downloaded mods.
         for note in [
             "Optional",
             "(optional)",
             "OPTIONAL - only needed for the menu",
             "Recommended, but optional.",
+            "For the patch",
+            "(for the patch)",
+            "for its patch only",
+            "Patch for this lovely mod",
+            "Thieves Guild Requirements patches (Official Patch Hub)",
+            "Install for Optional Voices",
+            "Required if using the optional DBVO pack for this mod under the optional files section",
+            "required only if using this mod",
+            "Required, when using XPMS(S)E MCM",
+            "Needed if the patch is choosen during installation",
+            "Not Required, but highly reccomended!",
+            "Isn’t needed any more",
+            "soft req for matching visuals",
+            "Necessary if you want the MCM (v3.5)",
+            "Alternative to FNIS",
+            "or Nemesis or Pandora. This is required for animations added by other mods.",
+            "For Skyrim VR 1.4.15",
+            "Required for anyone running Skyrim v1.6.640 or earlier",
         ] {
-            assert!(optional(note), "{note}");
+            assert!(is_optional(note), "{note}");
         }
         for note in [
             "",
             "Required",
+            "Hard requirement.",
             "Not optional!",
             "This isn't optional",
             "non-optional",
             "Required, and get the optional patch",
             "Main file and optional files",
+            "Mandatory to get all official patches",
+            "Required for the MCM to work",
+            "Required. Not needed for the patch",
+            "For Skyrim Special Edition (choose the file for your game version)",
+            "SE 2.0.17 or VR 2.0.10 or AE 2.1.3",
+            "Solves an error in SKSE plugins",
+            "1.50.1 or later. XP32 skeleton is NOT required.",
         ] {
-            assert!(!optional(note), "{note}");
+            assert!(!is_optional(note), "{note}");
         }
     }
 
@@ -345,6 +441,7 @@ mod tests {
         world.store.set_nexus_source(&elm, Some((5, None))).unwrap();
         let mut optional = on_page(78);
         optional.note = "Optional, for the menu".into();
+        optional.optional = true;
         let listed = [
             on_page(77),
             on_page(5),
@@ -374,7 +471,7 @@ mod tests {
             all.collect::<Vec<_>>()
         };
         let page = ("Page 77 is missing".to_owned(), "warning", 2, None);
-        let skse = (format!("Page {SKSE} is missing"), "hint", 1, None);
+        let skse = (format!("Page {SKSE} is missing"), "warning", 1, None);
         assert_eq!(found(&mut world), [page.clone(), skse.clone()]);
 
         world.rows[1].enabled = false;

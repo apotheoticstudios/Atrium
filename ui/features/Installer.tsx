@@ -116,7 +116,6 @@ export function Installer({
   choices,
   setChoices,
   go,
-  back,
   close,
 }: {
   api: LibraryApi
@@ -129,7 +128,6 @@ export function Installer({
   choices: Choice[]
   setChoices: (choices: Choice[]) => void
   go: () => void
-  back: () => void
   close: () => void
 }) {
   const { pages } = wizard
@@ -216,7 +214,7 @@ export function Installer({
       title={title}
       beside={<span className="t-small muted">{version}</span>}
       className="at-inst"
-      close={() => (big ? setBig(false) : back())}
+      close={() => (big ? setBig(false) : close())}
     >
       <div className={'cols' + (many ? '' : ' one') + (page ? '' : ' end')}>
         {many && (
@@ -252,7 +250,7 @@ export function Installer({
             </p>
           )}
           {wizard.unmet && (at === 0 || !page) && (
-            <Said name="warning">This mod asks for {wizard.unmet}. You can import it anyway.</Said>
+            <Said name="warning">This mod asks for {wizard.unmet}. You can install it anyway.</Said>
           )}
           {page?.groups.map((group, g) => (
             <Group
@@ -331,7 +329,7 @@ export function Installer({
             ? `${count(wizard.files, 'file')}, ${bytes(wizard.bytes)}`
             : 'These choices install no files.'}
         </span>
-        <button className="at-btn t-strong back" onClick={() => (at ? turn(at - 1) : back())}>
+        <button className="at-btn t-strong back" disabled={!at} onClick={() => turn(at - 1)}>
           Back
         </button>
         <button
@@ -340,7 +338,7 @@ export function Installer({
           {...hint(end ? stop : undefined)}
           onClick={() => (end ? go() : turn(at + 1))}
         >
-          {end ? 'Import' : 'Next'}
+          {end ? 'Install' : 'Next'}
         </button>
       </footer>
     </Dialog>

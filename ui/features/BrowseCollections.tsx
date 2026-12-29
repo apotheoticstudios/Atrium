@@ -326,49 +326,67 @@ export function BrowseCollections({
                 const state = mark(set)
                 const said = plain(summary).join(' ')
                 const pressed = slug === open?.slug
+                const pick = () => setPicked({ slug, revision: null })
                 return (
-                  <button
-                    key={slug}
-                    className="hit"
-                    aria-pressed={pressed}
-                    tabIndex={pressed || (!inList && !i) ? 0 : -1}
-                    onClick={() => setPicked({ slug, revision: null })}
-                  >
-                    <span className="th">
-                      {thumbnail && (
-                        <img src={thumbnail} alt="" loading="lazy" referrerPolicy="no-referrer" />
-                      )}
-                      {state && <span className="tag t-small">{state}</span>}
-                    </span>
-                    <span className="w">
-                      <span className="name t-strong" data-hint={name}>
-                        {name}
-                      </span>
-                      <span className="sum t-small" data-hint={said}>
-                        {said}
-                      </span>
-                      <span className="au t-small muted">
-                        {[author, count(set.mods, 'mod'), bytes(set.bytes)]
-                          .filter(Boolean)
-                          .join(', ')}
-                      </span>
-                      <span className="nums t-small muted">
-                        <span className="num" data-hint={count(set.downloads, 'download')}>
-                          <Icon name="downloads" />
-                          {short(set.downloads)}
-                        </span>
-                        <span className="num" data-hint={count(set.endorsements, 'endorsement')}>
-                          <Icon name="endorse" />
-                          {short(set.endorsements)}
-                        </span>
-                        {rating !== null && (
-                          <span data-hint={`${count(set.ratings, 'rating')}, ${rating}% are good`}>
-                            {rating}%
-                          </span>
+                  <div key={slug} className="one">
+                    <button
+                      className="hit"
+                      aria-pressed={pressed}
+                      tabIndex={pressed || (!inList && !i) ? 0 : -1}
+                      onClick={pick}
+                    >
+                      <span className="th">
+                        {thumbnail && (
+                          <img src={thumbnail} alt="" loading="lazy" referrerPolicy="no-referrer" />
                         )}
+                        {state && <span className="tag t-small">{state}</span>}
                       </span>
-                    </span>
-                  </button>
+                      <span className="w">
+                        <span className="name t-strong" data-hint={name}>
+                          {name}
+                        </span>
+                        <span className="sum t-small" data-hint={said}>
+                          {said}
+                        </span>
+                        <span className="au t-small muted">
+                          {[author, count(set.mods, 'mod'), bytes(set.bytes)]
+                            .filter(Boolean)
+                            .join(', ')}
+                        </span>
+                        <span className="nums t-small muted">
+                          <span className="num" data-hint={count(set.downloads, 'download')}>
+                            <Icon name="downloads" />
+                            {short(set.downloads)}
+                          </span>
+                          <span className="num" data-hint={count(set.endorsements, 'endorsement')}>
+                            <Icon name="endorse" />
+                            {short(set.endorsements)}
+                          </span>
+                          {rating !== null && (
+                            <span
+                              data-hint={`${count(set.ratings, 'rating')}, ${rating}% are good`}
+                            >
+                              {rating}%
+                            </span>
+                          )}
+                        </span>
+                      </span>
+                    </button>
+                    {(!state || state === 'Update') && (
+                      <button
+                        className="at-use t-small"
+                        tabIndex={pressed ? 0 : -1}
+                        aria-label={`${state || 'Install'} ${name}`}
+                        disabled={!set.revision}
+                        onClick={() => {
+                          pick()
+                          shelf.ask({ name, slug, revision: set.revision, own: own(slug) })
+                        }}
+                      >
+                        {state || 'Install'}
+                      </button>
+                    )}
+                  </div>
                 )
               })}
               {failed && (

@@ -9,6 +9,7 @@ import {
   column,
   deployment,
   dispatch,
+  installed,
   key,
   labelled,
   launcher,
@@ -53,6 +54,7 @@ const page = (nexusMod: number, name = 'Page ' + nexusMod): Need => ({
   nexusMod,
   name,
   note: '',
+  optional: false,
 })
 /** A game folder, so that only the mods can have problems. */
 const demo = () => launcher(null, { type: 'demo' })
@@ -195,17 +197,14 @@ test('what is not in the library opens in Browse', async () => {
   expect(text('.at-page h2')).toBe('Firs')
 })
 
-test('Reinstall opens the stored files and says when they leave no choice', async () => {
+test('Reinstall installs the stored files again, and says when nothing was missing', async () => {
   await demo()
   await twoMods()
   await mount()
   await visit('problems')
   await pressIn('Nothing for Skyrim', 'Reinstall')
-  expect(text('dialog .left')).toBe('1 of 2')
-  expect(text('dialog')).toContain('leaves nothing to choose')
-  await press('Skip')
-  await press('Import')
-  expect(text('.at-note')).toContain('Already in the library')
+  await installed()
+  expect(text('.at-corner')).toContain('Nothing was missing')
   expect(link('problems').getAttribute('aria-current')).toBe('page')
   expect(await rows()).toEqual(['Oak', 'Snow'])
 
@@ -236,7 +235,8 @@ test('SkyHUD without settings leads to its presets, or to its page', async () =>
   expect(link('problems').textContent!.trim()).toBe('Problems')
   await pressIn(title, 'Choose a preset')
   expect(asked).toEqual([oak])
-  expect(document.querySelector<HTMLInputElement>('dialog input')!.value).toBe('Oak')
+  await installed()
+  expect(text('.at-corner')).toContain('Nothing was missingOak')
 
   const pages: number[] = []
   const { api } = nexus({
