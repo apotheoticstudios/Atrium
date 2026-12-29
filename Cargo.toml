@@ -8,3 +8,17 @@ serde_json = "1"
 
 [profile.dev]
 debug = 0
+
+# Reading an archive takes three times as long without these. The decoder for 7z is generic, so it
+# is compiled as a part of the crate that uses it.
+[profile.dev.package]
+atrium-storage.opt-level = 1
+crc32fast.opt-level = 3
+lzma-rust2.opt-level = 3
+md-5.opt-level = 3
+sha2.opt-level = 3
+zlib-rs.opt-level = 3
+
+# Its own tests have small archives, and would take longer to build than to run.
+[profile.test.package]
+atrium-storage.opt-level = 0

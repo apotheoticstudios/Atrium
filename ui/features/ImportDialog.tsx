@@ -26,6 +26,8 @@ const key = (text: string) => text.trim().normalize('NFKC').toLowerCase()
 const whole = ['SCRIPTED_INSTALLER', 'BAD_INSTALLER']
 /** An import does not wait longer than this for what Nexus Mods knows. */
 const PATIENCE = 4000
+/** Most archives are read before anyone could see how far that is. */
+const QUICK = 300
 
 /** Imports one ZIP file, with the pages of its installer if it has one. */
 export function ImportDialog({
@@ -81,15 +83,23 @@ export function ImportDialog({
   const [choices, setChoices] = useState<Choice[]>([])
   const [installing, setInstalling] = useState(false)
   const [progress, setProgress] = useState<Progress>()
+  /** How far Atrium is with reading the archive, if that takes longer. */
+  const [reading, setReading] = useState<Progress>()
   const [cancelling, setCancelling] = useState(false)
   const [error, setError] = useState('')
   const running = useRef(false)
 
   useEffect(() => {
     const sub = api.progress((update) => {
-      if (update.token === offer.token) setProgress((now) => now && update.progress)
+      if (update.token !== offer.token) return
+      setProgress((now) => now && update.progress)
+      setReading((now) => now && update.progress)
     })
-    return () => void sub.then((stop) => stop())
+    return () => {
+      void sub.then((stop) => stop())
+      // Without this window, nobody needs what Atrium may still be reading.
+      void api.cancel(offer.token)
+    }
   }, [api, offer.token])
 
   const library = useRef(data.variants)
@@ -140,6 +150,14 @@ export function ImportDialog({
     let wanted = true
     setPlan(undefined)
     setChoices([])
+    const slow = setTimeout(
+      () => setReading({ stage: 'Reading archive', done: 0, total: 0, cancellable: true }),
+      QUICK,
+    )
+    const stop = () => {
+      clearTimeout(slow)
+      setReading(undefined)
+    }
     void (async () => {
       const other = others.current.find((p) => p.id === to)
       const target = own ? await save() : other ? { id: to, revision: other.revision } : null
@@ -149,12 +167,16 @@ export function ImportDialog({
       const old = await api.pages(offer.token, offer.choices).catch(() => null)
       if (old && wanted) setChoices(offer.choices)
       return old ?? plan
-    })().then(
-      (plan) => wanted && setPlan(plan),
-      (err) => wanted && setPlan(failure(err)),
-    )
+    })()
+      .catch(failure)
+      .then((plan) => {
+        if (!wanted) return
+        stop()
+        setPlan(plan)
+      })
     return () => {
       wanted = false
+      stop()
     }
   }, [api, offer, to, own, save, tries])
 
@@ -186,6 +208,7 @@ export function ImportDialog({
   const script = refused && whole.includes(refused.code ?? '')
   const pages = !!wizard?.pages.length
   const ready = plan !== undefined && (!refused || script)
+  const work = progress ?? reading
   const allowed = ready && !asking && !!name.trim() && !!version.trim() && (!same || again)
 
   async function run(choices: Choice[] | null) {
@@ -353,7 +376,7 @@ export function ImportDialog({
             </p>
           )}
         </div>
-        {progress && <Bar {...progress} />}
+        {work && <Bar {...work} />}
         <footer>
           <button
             type="button"

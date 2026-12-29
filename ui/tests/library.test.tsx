@@ -149,6 +149,48 @@ test('an import shows how far it is, can be cancelled and keeps the window open'
   expect(await versions()).toEqual([])
 })
 
+test('a large archive shows how far the reading is, and closing the window ends it', async () => {
+  let notify!: Parameters<LibraryApi['progress']>[0]
+  const ends: (() => void)[] = []
+  const cancelled: number[] = []
+  await mount({
+    library: {
+      ...library,
+      progress: async (listener) => {
+        notify = listener
+        return () => {}
+      },
+      installer: () => new Promise((resolve) => ends.push(() => resolve(null))),
+      cancel: async (token) => void cancelled.push(token),
+    },
+  })
+  const bar = () => document.querySelector('dialog [role=status]')?.textContent
+  await drop(offerOf(1), offerOf(2), offerOf(3))
+  // A small one would be done by now.
+  expect(bar()).toBeUndefined()
+  await wait(350)
+  expect(bar()).toBe('Reading archive')
+  const progress = { stage: 'Reading installer', done: 3, total: 4, cancellable: true }
+  await act(async () => notify({ token: 1, progress }))
+  expect(bar()).toBe('Reading installer')
+  expect(query('dialog .at-track i').style.width).toBe('75%')
+  expect(button('Import')!.disabled).toBe(true)
+  expect(cancelled).toEqual([])
+  await press('Skip')
+  expect(cancelled).toEqual([1])
+
+  expect(text('dialog')).toContain('2 of 3')
+  await wait(350)
+  expect(bar()).toBe('Reading archive')
+  await act(async () => ends[1]())
+  expect(bar()).toBeUndefined()
+  expect(button('Import')!.disabled).toBe(false)
+  await press('Skip')
+  await press('Cancel')
+  expect(document.querySelector('dialog')).toBeNull()
+  expect(cancelled).toEqual([1, 2, 3])
+})
+
 test('the pages of an installer decide what is imported', async () => {
   const asked: Choice[][] = []
   const wizard = (choices: Choice[]): Wizard => {
