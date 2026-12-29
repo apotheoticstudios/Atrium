@@ -5,8 +5,10 @@
 //! - What Atrium changed itself is in the record already, and does not count.
 //! - Settings files that no mod supplies are kept as text, to show later which lines changed.
 //! - A folder that is missing or cannot be read keeps its last list. An unplugged drive is no change.
+//! - Atrium's own staging and unfinished files are never in a list.
 use crate::{
     events::{from_hex, now, today, Events, FileChange, Happened},
+    journal::STAGE,
     launcher::is_regular,
     logs,
     path_key::fold,
@@ -123,14 +125,22 @@ impl From<Saved> for Listing {
     }
 }
 
+/// Whether a file or folder is one that Atrium itself needs for a while.
+fn is_ours(path: &str) -> bool {
+    path.split('/').any(|part| part.starts_with(STAGE))
+}
+
 /// Adds to the record what the folder holds now, and returns what changed since the last look.
+/// Two looks at the same time would both find the same changes, so the caller holds `LOOKING`.
 /// `owned` has the digest and the mod of files that a deployment put there, by the key of their path.
 pub(crate) fn look(
     events: &Events,
     folder: &Folder,
     owned: &HashMap<String, (String, Option<String>)>,
 ) -> Vec<FileChange> {
-    let new = match atrium_scan::list(&folder.path, |_| false, |_| true) {
+    // Reading files can take minutes. Whatever Atrium does from here on is not in this list.
+    let started = now();
+    let mut new = match atrium_scan::list(&folder.path, |_| false, |_| true) {
         Ok(list) => list,
         Err(failure) => {
             // Not everybody has every folder.
@@ -138,7 +148,13 @@ pub(crate) fn look(
                 logs::error(format!("{}: {}", folder.path.display(), failure.message));
             } else if load(events, &folder.path).is_none() {
                 // All that is there later will be new.
-                save(events, folder, &Listing::default(), Settings::new());
+                save(
+                    events,
+                    folder,
+                    &Listing::default(),
+                    Settings::new(),
+                    started,
+                );
             }
             return Vec::new();
         }
@@ -147,16 +163,24 @@ pub(crate) fn look(
         let error = gap.error.as_deref().unwrap_or_default();
         logs::error(format!("Looking at {}: {error}", folder.file(&gap.path)));
     }
+    new.folders.retain(|name, _| !is_ours(name));
+    for files in new.folders.values_mut() {
+        files.retain(|file| !is_ours(&file.name));
+    }
     let keep = || {
-        save(
-            events,
-            folder,
-            &new,
-            keep_texts(events, folder, &new, owned),
-        )
+        let settings = keep_texts(events, folder, &new, owned);
+        save(events, folder, &new, settings, started)
+    };
+    // Atrium once listed its own files too. Such a list is from the middle of a deployment, which
+    // was undone since, so nothing can be compared with it.
+    let halfway = |list: &Listing| {
+        let mut folders = list.folders.iter();
+        folders.any(|(name, files)| is_ours(name) || files.iter().any(|file| is_ours(&file.name)))
     };
     let (old, settings, taken) = match load(events, &folder.path) {
-        Some((old, settings, taken)) if old.drive == new.drive || old.folders.is_empty() => {
+        Some((old, settings, taken))
+            if !halfway(&old) && (old.drive == new.drive || old.folders.is_empty()) =>
+        {
             (old, settings, taken)
         }
         _ => {
@@ -285,7 +309,7 @@ fn load(events: &Events, folder: &Path) -> Option<(Listing, Settings, i64)> {
     let settings = std::mem::take(&mut saved.settings);
     Some((saved.into(), settings, taken))
 }
-fn save(events: &Events, folder: &Folder, list: &Listing, settings: Settings) {
+fn save(events: &Events, folder: &Folder, list: &Listing, settings: Settings, taken: i64) {
     let mut out = BufWriter::new(ZlibEncoder::new(Vec::new(), Compression::fast()));
     let written = serde_json::to_writer(&mut out, &Saved::new(list, settings)).map_err(Into::into);
     let files = written
@@ -297,7 +321,7 @@ fn save(events: &Events, folder: &Folder, list: &Listing, settings: Settings) {
     };
     events.write(|db| {
         let sql = "INSERT OR REPLACE INTO listings VALUES(?1,?2,?3)";
-        db.execute(sql, params![folder.path.to_string_lossy(), now(), files])
+        db.execute(sql, params![folder.path.to_string_lossy(), taken, files])
     });
 }
 

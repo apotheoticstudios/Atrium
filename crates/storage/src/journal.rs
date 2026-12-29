@@ -79,7 +79,7 @@ pub struct Step {
 
 const VERSION: u32 = 1;
 const UPDATE: &str = "UPDATE file_journal SET payload=?2 WHERE id=?1";
-const STAGE: &str = ".atrium-";
+pub(crate) const STAGE: &str = ".atrium-";
 
 // Staged files are named by step and purpose, never after a mod's file.
 /// Waiting to be moved into place.

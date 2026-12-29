@@ -1,11 +1,16 @@
 use super::*;
 use crate::{
-    events::Happened,
+    events::{EventQuery, Happened},
     plugins::tests::{plugin, World},
     Row,
 };
 use atrium_run::Source as From;
-use std::{fs, time::Duration};
+use std::{
+    fs,
+    sync::{Arc, Barrier},
+    thread::{self, JoinHandle},
+    time::Duration,
+};
 
 const CRASH: &str = "Skyrim SSE v1.6.1170
 CrashLoggerSSE v1-15-0-0 Dec 24 2024 00:53:02
@@ -264,6 +269,145 @@ fn changes_from_outside_are_told_from_those_of_atrium() {
     assert_eq!(outside(&lab), None);
     fs::rename(&away, &game).unwrap();
     assert_eq!(outside(&lab), None);
+}
+
+/// What the record says changed from outside, over all looks.
+fn from_outside(lab: &Lab) -> Vec<(String, Happened)> {
+    let query = EventQuery {
+        kinds: vec!["outside".into()],
+        limit: 100,
+        ..EventQuery::default()
+    };
+    let events = lab.world.store.events().list(&query).unwrap();
+    events.iter().flat_map(|event| lab.files(event)).collect()
+}
+
+#[test]
+fn what_an_interrupted_deployment_leaves_is_no_change_from_outside() {
+    let mut lab = Lab::new();
+    lab.write("Skyrim Special Edition/Data/a.txt", "the original");
+    lab.world.add(
+        "Oak",
+        &[("a.txt", b"a"), ("b.txt", b"b"), ("oak/c.txt", b"c")],
+    );
+    lab.world.store.choose_game().unwrap();
+    let look = |lab: &Lab| lab.world.store.look_outside(&lab.places).unwrap();
+    assert_eq!(look(&lab), None);
+    let oak = lab.world.target();
+    for target in [Some(oak), None] {
+        let plan = |lab: &mut Lab| {
+            let store = &mut lab.world.store;
+            store.preview_deployment(target.clone(), |_| true).unwrap()
+        };
+        let id = plan(&mut lab).id;
+        let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+            lab.world.store.apply_deployment(&id, |progress| {
+                let moving = progress.stage == "Moving files into place";
+                assert!(!moving || progress.done < 2, "Atrium ends here");
+                true
+            })
+        }));
+        assert!(died.is_err());
+        lab.world.store = Store::open(&lab.world.dir.path().join("local.db")).unwrap();
+        let state = lab.world.store.deployment_state().unwrap();
+        look(&lab);
+        let recovery = state.recovery.unwrap().id;
+        let store = &mut lab.world.store;
+        store.recover_deployment(&recovery, |_| true).unwrap();
+        look(&lab);
+        let id = plan(&mut lab).id;
+        lab.world.store.apply_deployment(&id, |_| true).unwrap();
+        look(&lab);
+        assert_eq!(from_outside(&lab), []);
+    }
+    lab.write("Skyrim Special Edition/Data/New.txt", "new");
+    look(&lab);
+    let new = ("Data/New.txt".to_owned(), Happened::Added);
+    assert_eq!(from_outside(&lab), [new]);
+}
+
+#[test]
+fn an_older_record_with_files_of_atrium_reports_none_of_them() {
+    let lab = Lab::new();
+    let look = |lab: &Lab| lab.world.store.look_outside(&lab.places).unwrap();
+    assert_eq!(look(&lab), None);
+    // Atrium once listed its own staging too.
+    let events = lab.world.store.events();
+    let changed = events.write(|db| {
+        let sql = "SELECT folder,files FROM listings WHERE folder LIKE '%Skyrim Special Edition'
+                   AND folder NOT LIKE '%Documents%' AND folder NOT LIKE '%Local%'";
+        let (folder, files) = db.query_row(sql, [], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, Vec<u8>>(1)?))
+        })?;
+        let files = String::from_utf8(watch::unpack(&files).unwrap()).unwrap();
+        let start = "\"folders\":{";
+        let ours = format!("{start}\".atrium-1f\":[[\"0.old\",3,1,1,1,false]],");
+        let files = watch::pack(files.replacen(start, &ours, 1).as_bytes());
+        let sql = "UPDATE listings SET files=?2 WHERE folder=?1";
+        db.execute(sql, params![folder, files])
+    });
+    assert_eq!(changed, Some(1));
+    // The recovery put it back.
+    lab.write("Skyrim Special Edition/Data/a.txt", "a");
+    assert_eq!(look(&lab), None);
+    lab.write("Skyrim Special Edition/Data/b.txt", "b");
+    look(&lab);
+    let new = ("Data/b.txt".to_owned(), Happened::Added);
+    assert_eq!(from_outside(&lab), [new]);
+}
+
+/// Looks on a thread of its own, as Atrium does after its start.
+fn look_beside(lab: &Lab, wait: Arc<Barrier>) -> JoinHandle<()> {
+    let (catalogue, places) = (lab.world.dir.path().join("local.db"), lab.places.clone());
+    let store = Store::beside(&catalogue, &lab.world.store.events()).unwrap();
+    thread::spawn(move || {
+        wait.wait();
+        store.look_outside(&places).unwrap();
+    })
+}
+/// So large that a look takes a while to read it.
+fn slow_file(lab: &Lab) {
+    let text = "oak".repeat(16 << 20);
+    lab.write("Skyrim Special Edition/Data/Slow.bsa", &text);
+}
+
+#[test]
+fn looks_at_the_same_time_report_a_change_once() {
+    let lab = Lab::new();
+    lab.world.store.look_outside(&lab.places).unwrap();
+    slow_file(&lab);
+    let wait = Arc::new(Barrier::new(3));
+    let looks = [(); 2].map(|()| look_beside(&lab, wait.clone()));
+    wait.wait();
+    // The start of a run looks too, and what it finds is no part of the run.
+    let run = lab.begin();
+    looks.into_iter().for_each(|look| look.join().unwrap());
+    let run = lab.finish(run, 0);
+    assert_eq!(lab.files(&run), []);
+    let slow = ("Data/Slow.bsa".to_owned(), Happened::Added);
+    assert_eq!(from_outside(&lab), [slow]);
+}
+
+#[test]
+fn a_deployment_during_a_look_is_no_change_from_outside() {
+    let mut lab = Lab::new();
+    lab.world.add("Oak", &[("a.txt", b"a")]);
+    lab.world.store.choose_game().unwrap();
+    lab.world.store.look_outside(&lab.places).unwrap();
+    let target = Some(lab.world.target());
+    let store = &mut lab.world.store;
+    let plan = store.preview_deployment(target, |_| true).unwrap();
+    slow_file(&lab);
+    let wait = Arc::new(Barrier::new(2));
+    let look = look_beside(&lab, wait.clone());
+    wait.wait();
+    thread::sleep(Duration::from_millis(50));
+    let store = &mut lab.world.store;
+    store.apply_deployment(&plan.id, |_| true).unwrap();
+    look.join().unwrap();
+    lab.world.store.look_outside(&lab.places).unwrap();
+    let slow = ("Data/Slow.bsa".to_owned(), Happened::Added);
+    assert_eq!(from_outside(&lab), [slow]);
 }
 
 /// The deployed files that are not as Atrium left them. Fails if the library has any damage.

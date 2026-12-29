@@ -39,6 +39,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs::File,
     path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, PoisonError},
     time::{SystemTime, UNIX_EPOCH},
 };
 use watch::Folder;
@@ -49,6 +50,13 @@ const MOST_PROCESSES: usize = 50;
 const FAULT: u32 = 0xC000_0000;
 /// Shorter runs that end normally say nothing about the mods.
 const LONG_ENOUGH: i64 = 5 * 60 * 1000;
+
+/// Held from before a look until its changes are saved. A look that starts earlier would compare
+/// with the same old list and report everything again.
+static LOOKING: Mutex<()> = Mutex::new(());
+fn looking() -> MutexGuard<'static, ()> {
+    LOOKING.lock().unwrap_or_else(PoisonError::into_inner)
+}
 
 /// The user's Documents folder and %LOCALAPPDATA%.
 #[derive(Clone, Debug, Default)]
@@ -260,6 +268,7 @@ impl Store {
     /// Finds what changed while nothing ran that Atrium started, such as an update by Steam or a
     /// file that the user deleted. Returns that as an event of its own.
     pub fn look_outside(&self, places: &Places) -> Result<Option<Event>> {
+        let _looking = looking();
         // A run that still goes on, or that nobody finished, did this.
         if !self.open_runs()?.is_empty() {
             return Ok(None);
@@ -268,6 +277,11 @@ impl Store {
         self.outside(&folders)
     }
     fn outside(&self, folders: &[Folder]) -> Result<Option<Event>> {
+        // Halfway through a deployment the files are not as they will stay. The next look sees all.
+        let sql = "SELECT EXISTS(SELECT 1 FROM deployment_operation)";
+        if self.0.query_row(sql, [], |r| r.get(0))? {
+            return Ok(None);
+        }
         let changes = self.look(folders)?;
         if changes.is_empty() {
             return Ok(None);
@@ -310,6 +324,8 @@ impl Store {
                 path: path.to_owned(),
             });
         }
+        // Until the run is saved, so that no other look takes what it does for a change from outside.
+        let _looking = looking();
         if self.open_runs()?.is_empty() {
             self.outside(&folders)?;
         }
@@ -413,7 +429,10 @@ impl Store {
             steam_codes(&mut running.processes);
         }
 
-        let changes = self.look(&running.folders)?;
+        let changes = {
+            let _looking = looking();
+            self.look(&running.folders)?
+        };
         let count = changes.len();
         let event = self.2.get(id)?;
         let owners = match &event.profile_id {
