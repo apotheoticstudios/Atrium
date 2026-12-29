@@ -44,6 +44,9 @@ struct State {
     reads: Option<Arc<AtomicBool>>,
     /// Somebody went through the whole archive, so there are no more.
     over: bool,
+    /// Keeps the thread from reading, so that a test can stop it at a known place.
+    #[cfg(test)]
+    held: bool,
 }
 
 impl Pictures {
@@ -141,6 +144,10 @@ impl Reader {
             lock(&inner.state).ready.insert(at, name);
             inner.news.notify_all();
         };
+        #[cfg(test)]
+        while lock(&inner.state).held && !stop.load(Relaxed) {
+            thread::yield_now();
+        }
         contents.unpack(&left, &dir, "Reading installer", &ready, &mut go_on)
     }
 }
@@ -168,8 +175,7 @@ mod tests {
         format!("fomod/{at}.png")
     }
     fn picture(at: usize) -> Vec<u8> {
-        let noise =
-            (0..250_000u32).flat_map(|n| (n.wrapping_mul(2_654_435_761) >> 7).to_le_bytes());
+        let noise = (0..2_500u32).flat_map(|n| (n.wrapping_mul(2_654_435_761) >> 7).to_le_bytes());
         let start = b"\x89PNG\r\n\x1A\n".iter().copied().chain([at as u8]);
         start.chain(noise).collect()
     }
@@ -244,6 +250,7 @@ mod tests {
             assert!(state.reads.is_none());
             assert!(!state.over, "it went on to the end");
         };
+        super::lock(&inner.state).held = true;
         // One who waits keeps the others waiting only until the installer closes.
         let closed = package.image(&last, || {
             package.stop_pictures();
@@ -264,6 +271,7 @@ mod tests {
         let done = store.import_package(&package, details, &[], None, |_| true);
         assert!(!done.unwrap().already_imported);
         ended();
+        super::lock(&inner.state).held = false;
         // It starts again if somebody opens the installer again.
         let again = package.image(&last, || true).unwrap();
         assert!(again.bytes == picture(COUNT - 1));
