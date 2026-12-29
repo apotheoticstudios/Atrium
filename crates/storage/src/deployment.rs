@@ -470,26 +470,49 @@ impl Store {
                 q.execute(params![key, f.path, f.digest, f.original])?;
             }
         }
-        for dir in created {
-            tx.execute("INSERT OR IGNORE INTO created_dirs(path) VALUES(?1)", [dir])?;
-        }
-        let mut obsolete = vec![];
-        if next.is_none() {
-            let mut dirs =
-                tx.prepare("SELECT path FROM created_dirs ORDER BY length(path) DESC")?;
-            obsolete = dirs
-                .query_map([], |r| r.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            tx.execute("DELETE FROM created_dirs", [])?;
-        }
+        remember_folders(&tx, &created)?;
         clear_operation(&tx, &work.plan.id)?;
         let view = state(&tx)?;
         tx.commit()?;
+        self.clear_folders();
         self.note_outside();
-        if !obsolete.is_empty() && work.location.verify().is_ok() {
-            journal::cleanup(&work.location.path, &obsolete);
-        }
         Ok(view)
+    }
+
+    /// Removes the folders that Atrium made in the target and that no deployed file needs. Skyrim
+    /// crashes at the start if the path of one is too long, even if it is empty. Those that are
+    /// still there stay on the list, because something uses them or has a file in them, or because
+    /// Atrium ended before. For callers that hold the library lock.
+    pub(crate) fn clear_folders(&self) {
+        let clear = || -> Result<()> {
+            let mut find = self.0.prepare("SELECT path FROM created_dirs")?;
+            let dirs = find.query_map([], |r| r.get::<_, String>(0))?;
+            let dirs = dirs.collect::<rusqlite::Result<Vec<_>>>()?;
+            if dirs.is_empty() {
+                return Ok(());
+            }
+            idle(&self.0)?;
+            let location = Location::load(&self.0)?;
+            // All keys below a folder come between these two.
+            let sql = "SELECT 1 FROM managed_files WHERE path_key>?1||'/' AND path_key<?1||'0'";
+            let mut needed = self.0.prepare(sql)?;
+            let mut unused = Vec::new();
+            for dir in dirs {
+                let (_, key) = check_path(&dir, true).ok_or(INVALID)?;
+                if !needed.exists([key])? {
+                    unused.push(dir);
+                }
+            }
+            let gone = journal::cleanup(&location.path, &unused);
+            let tx = self.0.unchecked_transaction()?;
+            for dir in gone {
+                tx.execute("DELETE FROM created_dirs WHERE path=?1", [dir])?;
+            }
+            Ok(tx.commit()?)
+        };
+        if let Err(failure) = clear() {
+            logs::error(format!("Empty folders: {}", failure.code));
+        }
     }
 
     /// Cannot be stopped, so the answers of `progress` do not matter.
@@ -526,12 +549,14 @@ impl Store {
             self.heal(&journal::needed(&self.0, id)?, &mut |_| true)?;
             undone = undo();
         }
-        undone?;
+        let left = undone?;
         location.verify()?;
         let tx = self.0.transaction_with_behavior(Immediate)?;
+        remember_folders(&tx, &left)?;
         clear_operation(&tx, id)?;
         let view = state(&tx)?;
         tx.commit()?;
+        self.clear_folders();
         self.note_outside();
         Ok(view)
     }
@@ -556,6 +581,13 @@ impl From<&plan::Change> for FileChange {
     }
 }
 
+fn remember_folders(db: &Connection, dirs: &[String]) -> Result<()> {
+    let mut add = db.prepare("INSERT OR IGNORE INTO created_dirs(path) VALUES(?1)")?;
+    for dir in dirs {
+        add.execute([dir])?;
+    }
+    Ok(())
+}
 fn clear_operation(db: &Connection, id: &str) -> Result<()> {
     db.execute("DELETE FROM file_journal WHERE id=?1", [id])?;
     if db.execute("DELETE FROM deployment_operation WHERE id=?1", [id])? != 1 {

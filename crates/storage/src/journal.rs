@@ -201,16 +201,19 @@ pub fn execute(
 ///
 /// Paths the operation never reached are left alone even if they no longer match
 /// `before`. The next preview reports those as external changes.
+///
+/// Returns the folders that the operation created and that are still there, because something
+/// else is in them or uses them.
 pub fn rollback(
     db: &Connection,
     library: &Path,
     root: &Path,
     id: &str,
     progress: &mut Report<'_>,
-) -> Result<()> {
+) -> Result<Vec<String>> {
     check_idle(db)?;
     let Some(mut journal) = Journal::load(db, id)? else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let area = Area::open(library, root, &journal.stage)?;
     if journal.phase == Phase::Staging && area.has_moved(&journal)? {
@@ -218,12 +221,15 @@ pub fn rollback(
         journal.advance(db, id, Phase::Moving)?;
     }
     if matches!(journal.phase, Phase::Moving | Phase::Applied) {
-        area.undo_all(db, id, &mut journal, progress)?;
+        journal.dirs = area.undo_all(db, id, &mut journal, progress)?;
         journal.advance(db, id, Phase::Undone)?;
     }
     announce(progress, CLEARING, 0, 0);
     clear(&area.stage);
-    Ok(())
+    Ok(match journal.phase {
+        Phase::Undone => journal.dirs,
+        _ => Vec::new(),
+    })
 }
 
 /// The files of mods that `rollback` may need from the library.
@@ -246,10 +252,10 @@ pub fn unresolved(db: &Connection, id: &str) -> Vec<String> {
 }
 
 /// Removes the given folders if they are real and empty, innermost first. Anything
-/// else stays, and problems are only logged.
-pub fn cleanup(root: &Path, dirs: &[String]) {
+/// else stays, and problems are only logged. Returns the ones that are gone.
+pub fn cleanup(root: &Path, dirs: &[String]) -> Vec<String> {
     let Ok(Some(root)) = real_folder(root) else {
-        return;
+        return Vec::new();
     };
     let mut dirs: Vec<_> = dirs
         .iter()
@@ -257,11 +263,8 @@ pub fn cleanup(root: &Path, dirs: &[String]) {
         .collect();
     // A folder's path is always longer than its parent's.
     dirs.sort_by_key(|dir| std::cmp::Reverse(dir.len()));
-    for dir in dirs {
-        if let Err(failure) = remove_owned(&root, dir) {
-            logs::error(format!("Cleanup: {dir}: {}", failure.code));
-        }
-    }
+    dirs.retain(|dir| remove_owned(&root, dir));
+    dirs.into_iter().cloned().collect()
 }
 
 impl Journal {
@@ -585,7 +588,7 @@ impl Area {
         id: &str,
         journal: &mut Journal,
         progress: &mut Report<'_>,
-    ) -> Result<()> {
+    ) -> Result<Vec<String>> {
         match peek(&self.stage).map_err(fault)? {
             Some(meta) if is_folder(&meta) => remove_if_present(&self.stage.join(DONE))?,
             Some(_) => return Err(linked()),
@@ -617,16 +620,19 @@ impl Area {
                 Err(failure) => return at(&journal.steps[index], Err(failure)),
             }
         }
+        let mut left = Vec::new();
         for (index, dir) in journal.dirs.iter().enumerate().rev() {
             // A folder that is still staged never reached Data. Any there is not ours.
             if journal.phase == Phase::Applied || !exists(&self.staged(index, DIR))? {
-                remove_owned(&self.root, dir)?;
+                if !remove_owned(&self.root, dir) {
+                    left.push(dir.clone());
+                }
                 touch(&mut touched, &self.under(dir));
             }
         }
         self.flush_moves(&touched)?;
         let Some(failure) = problem else {
-            return Ok(());
+            return Ok(left);
         };
         if reported != journal.reported {
             journal.reported = reported;
@@ -852,13 +858,19 @@ fn is_digest(digest: &str) -> bool {
             .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f'))
 }
 
-fn remove_owned(root: &Path, dir: &str) -> Result<()> {
-    match place(root, dir) {
-        Ok(place) => remove_empty(&place.path).map_err(fault),
+/// Removes a folder if it is real and empty. Returns whether nothing of ours is there any more. A
+/// folder that something uses is no reason to stop.
+fn remove_owned(root: &Path, dir: &str) -> bool {
+    let removed = place(root, dir).and_then(|place| {
+        remove_empty(&place.path).map_err(fault)?;
+        let left = peek(&place.path).map_err(fault)?;
+        Ok(!left.is_some_and(|meta| is_folder(&meta)))
+    });
+    removed.unwrap_or_else(|failure| {
+        logs::error(format!("Folder {dir}: {}", failure.code));
         // Someone replaced a parent, so nothing beneath it is ours.
-        Err(failure) if is_obstacle(&failure) => Ok(()),
-        Err(failure) => Err(failure),
-    }
+        is_obstacle(&failure)
+    })
 }
 
 fn remove_if_present(path: &Path) -> Result<()> {

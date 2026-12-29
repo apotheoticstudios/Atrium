@@ -150,7 +150,7 @@ impl World {
         let (library, data) = (self.library(), self.data());
         execute(&self.db, &library, &data, ID, steps, &mut |_| true)
     }
-    fn rollback(&self) -> Result<()> {
+    fn rollback(&self) -> Result<Vec<String>> {
         let (library, data) = (self.library(), self.data());
         rollback(&self.db, &library, &data, ID, &mut |_| true)
     }
@@ -386,7 +386,7 @@ fn settle(world: &World, path: &str) -> bool {
     let mut seen = false;
     for _ in 0..4 {
         let done = match world.rollback() {
-            Ok(()) => true,
+            Ok(_) => true,
             // The edit went to the library too, which `Store::heal` repairs.
             Err(failure) if failure.code == "DAMAGED_BACKUP" => {
                 for text in ["TREE", "MOD MENU"] {
@@ -931,13 +931,52 @@ fn cleanup_removes_only_empty_folders() {
         ".",
         "../outside",
     ];
-    cleanup(&world.data(), &dirs.map(str::to_owned));
+    let mut gone = cleanup(&world.data(), &dirs.map(str::to_owned));
+    gone.sort();
+    // Where there is a file, no folder of Atrium is left either.
+    assert_eq!(gone, ["a", "a/b", "a/b/c", "d/e", "none", "notes.txt"]);
     let mut expected = World::new().tree();
     expected.insert("d".into(), None);
     expected.insert("d/keep.txt".into(), Some("keep".into()));
     assert_eq!(world.tree(), expected);
     assert!(world.dir.path().join("outside").exists());
-    cleanup(&world.data().join("none"), &["a".to_owned()]);
+    let gone = cleanup(&world.data().join("none"), &["a".to_owned()]);
+    assert!(
+        gone.is_empty(),
+        "nobody knows without the folder of the game"
+    );
+    // Something uses it.
+    fs::create_dir(world.data().join("a")).unwrap();
+    PROBE.set(Some(Box::new(|name| match name {
+        "remove folder" => Err(io::ErrorKind::PermissionDenied.into()),
+        _ => Ok(()),
+    })));
+    let gone = cleanup(&world.data(), &["a".to_owned()]);
+    PROBE.set(None);
+    assert!(gone.is_empty());
+    assert_eq!(cleanup(&world.data(), &["a".to_owned()]), ["a"]);
+}
+
+#[test]
+fn a_folder_that_cannot_go_does_not_stop_the_undoing() {
+    let original = World::new().tree();
+    let world = World::new();
+    world.execute(&plan()).unwrap();
+    PROBE.set(Some(Box::new(|name| match name {
+        "remove folder" => Err(io::ErrorKind::PermissionDenied.into()),
+        _ => Ok(()),
+    })));
+    let left = world.rollback();
+    PROBE.set(None);
+    let left = left.unwrap();
+    assert!(!left.is_empty());
+    // It knows them after an interruption too, and the caller can try again later.
+    assert_eq!(world.rollback().unwrap(), left);
+    assert_eq!(cleanup(&world.data(), &left).len(), left.len());
+    let staging = |path: &String| path.starts_with(STAGE);
+    let mut now = world.tree();
+    now.retain(|path, _| !staging(path));
+    assert_eq!(now, original);
 }
 
 #[test]

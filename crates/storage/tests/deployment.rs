@@ -1322,3 +1322,76 @@ fn no_file_moves_without_a_record_of_the_originals() {
     f.purge();
     assert_eq!(contents(&f.data), before);
 }
+
+/// Skyrim crashes at the start if a folder has too long a path, even if it is empty.
+#[test]
+fn a_deployment_takes_the_folders_away_that_nothing_needs_any_more() {
+    let mut f = Fixture::new();
+    let deep = format!("meshes/{}leaf.nif", "a folder with a long name/".repeat(12));
+    let leaf = archive(&mut f.store, f._dir.path(), "Leaf", &[(&deep, "LEAF")]);
+    let deep = f.data.join(&deep);
+    let target = profile(&f.b);
+    let rows = vec![leaf];
+    let policy = None;
+    let save = Action::Save {
+        target,
+        rows,
+        policy,
+    };
+    f.store.execute(save).unwrap();
+    // These were there before, so they stay.
+    fs::create_dir_all(f.data.join("sound/fx")).unwrap();
+    let before = contents(&f.data);
+    let deploy = |f: &mut Fixture, id: Option<&str>| {
+        let target = id.map(|id| Target {
+            revision: if id == f.b { 3 } else { 2 },
+            id: id.into(),
+        });
+        let plan = f.store.preview_deployment(target, |_| true).unwrap();
+        f.store.apply_deployment(&plan.id, |_| true).unwrap();
+    };
+    let [a, b] = [f.a.clone(), f.b.clone()];
+    f.deploy_a();
+    let with_a = contents(&f.data);
+    deploy(&mut f, Some(&b));
+    assert_eq!(fs::read(&deep).unwrap(), b"LEAF");
+    assert!(!f.tree().exists());
+    deploy(&mut f, Some(&a));
+    assert_eq!(contents(&f.data), with_a);
+    assert!(
+        f.data.join("meshes").exists() && !f.data.join("meshes/a folder with a long name").exists()
+    );
+
+    // What somebody else puts there stays, and the folder goes as soon as it can.
+    fs::write(f.data.join("meshes/mine.txt"), "MINE").unwrap();
+    deploy(&mut f, None);
+    assert!(f.data.join("meshes/mine.txt").exists());
+    f.reopen();
+    fs::remove_file(f.data.join("meshes/mine.txt")).unwrap();
+    f.deploy_a();
+    deploy(&mut f, None);
+    assert_eq!(contents(&f.data), before);
+
+    // Atrium ended between the last file and the folders, which a deployment without changes fixes.
+    deploy(&mut f, Some(&b));
+    deploy(&mut f, Some(&a));
+    fs::create_dir_all(deep.parent().unwrap()).unwrap();
+    let db = Connection::open(&f.db).unwrap();
+    let folders = deep
+        .parent()
+        .unwrap()
+        .strip_prefix(&f.data)
+        .unwrap()
+        .ancestors();
+    for folder in folders.filter(|folder| folder.components().count() > 1) {
+        let path = folder.to_str().unwrap().replace('\\', "/");
+        db.execute("INSERT INTO created_dirs VALUES(?1)", [path])
+            .unwrap();
+    }
+    drop(db);
+    f.reopen();
+    deploy(&mut f, Some(&a));
+    assert_eq!(contents(&f.data), with_a);
+    deploy(&mut f, None);
+    assert_eq!(contents(&f.data), before);
+}

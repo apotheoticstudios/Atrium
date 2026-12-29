@@ -9,6 +9,7 @@ use crate::{
     check, library,
     path_key::plain_path,
     plugins,
+    preview::{Analysis, ROOT},
     profile_data::{self, Group, ProfileData},
     Failure, Inspect, Result, Store, Target,
 };
@@ -189,6 +190,39 @@ pub(crate) fn steam_roots() -> Vec<PathBuf> {
     dirs
 }
 
+/// Files of mods that make Skyrim crash at the start. It looks at everything in Data, and the path
+/// with the folder of the game in front of it can have 259 characters. Measured with 1.6.1170.
+fn long_paths(data: &Path, analysis: &Analysis) -> Option<Check> {
+    const MOST: usize = 259;
+    let count = |text: &str| text.encode_utf16().count();
+    let before = count(&plain_path(&data.to_string_lossy())) + 1;
+    let files = analysis.files.iter();
+    let files = files.filter(|file| !file.key.starts_with(ROOT));
+    let long = files.filter_map(|file| {
+        let over = (before + count(&file.path)).checked_sub(MOST + 1)? + 1;
+        Some((over, file))
+    });
+    let mut long: Vec<_> = long.collect();
+    long.sort_by_key(|(over, _)| std::cmp::Reverse(*over));
+    let (over, worst) = long.first()?;
+    let owner = analysis.labels.get(&worst.winner_id);
+    let owner = owner.unwrap_or(&worst.winner_id);
+    let more = match long.len() {
+        1 => String::new(),
+        n => format!(" In all, {n} files are too long."),
+    };
+    let s = if *over == 1 { "" } else { "s" };
+    let detail = format!("Skyrim would crash at the start. {} from {owner} is {over} character{s} too long, counted with the folder of the game.{more} Disable the mod, or move the game to a folder with a shorter path.", worst.path);
+    Some(Check {
+        found: Some(Found {
+            code: "path_too_long",
+            count: long.len(),
+            files: long.iter().take(100).map(|(_, f)| f.path.clone()).collect(),
+        }),
+        ..Check::new("Path too long", "blocked", detail)
+    })
+}
+
 impl Store {
     pub(crate) fn selected_game(&self) -> Result<Option<Installation>> {
         let row = self
@@ -210,6 +244,10 @@ impl Store {
     /// `last` right before starting it. That also compares every file of the profile, which can
     /// take minutes the first time.
     pub fn game_path(&mut self, target: Option<Target>, skse: bool, last: bool) -> Result<PathBuf> {
+        if last {
+            let _guard = library::lock(&self.1)?;
+            self.clear_folders();
+        }
         let state = self.launch_state(target, last, false)?;
         if let Some(check) = state.checks.iter().find(|c| c.level == "blocked") {
             let mut message = format!("Skyrim was not started. {}: {}", check.label, check.detail);
@@ -455,6 +493,10 @@ impl Store {
                 let analysis = scan.analysis.ok_or_else(|| {
                     Failure::new("RULE_CYCLE", "Resolve priority cycles in Conflicts.")
                 })?;
+                if let Some(check) = long_paths(&folder, &analysis) {
+                    blockers += 1;
+                    checks.push(check);
+                }
                 let total = analysis.files.len();
                 let add = analysis
                     .files
@@ -615,6 +657,44 @@ mod tests {
         let state = state.unwrap();
         let listed = state.checks.iter().filter(|c| c.level == "blocked");
         assert_eq!((listed.count(), state.blockers), (21, 30));
+
+        // Skyrim crashes with one more, counted with its own folder.
+        let digest = "ca978112ca1bbdcafac231b39a23dc4da786eff8147c4e72b9807785afee48bb";
+        fs::write(store.1.join("blobs").join(digest), "a").unwrap();
+        let start = format!("{folder}/Data/").encode_utf16().count();
+        for (length, starts) in [(259, true), (260, false)] {
+            let path = format!(
+                "meshes/{}/{}",
+                "a".repeat(80),
+                "b".repeat(length - start - 88)
+            );
+            let sql = format!(
+                "DELETE FROM profile_mods; DELETE FROM archives;
+                 INSERT INTO archives(variant_id,digest,filename,bytes,expanded_bytes,file_count)
+                 VALUES('v0','{digest}','a.zip',1,1,2);
+                 INSERT INTO variant_files(variant_id,path_key,display_path,digest,bytes)
+                 VALUES('v0','{path}','{path}','{digest}',1),('v0','root/{path}{path}','Root/{path}{path}','{digest}',1);
+                 INSERT INTO profile_mods(profile_id,position,variant_id,enabled) VALUES('default',0,'v0',1);");
+            store.0.execute_batch(&sql).unwrap();
+            let result = store.game_path(target(1), false, true);
+            assert_eq!(result.is_ok(), starts, "{result:?}");
+            let state = store.launcher(target(1), LaunchAction::Check {}, None);
+            let found = state
+                .unwrap()
+                .checks
+                .into_iter()
+                .filter_map(|c| c.found.zip(Some(c.detail)));
+            let mut long = found.filter(|(found, _)| found.code == "path_too_long");
+            assert_eq!(
+                long.next().map(|(found, _)| found.files),
+                (!starts).then(|| vec![path.clone()])
+            );
+            if let Err(failure) = result {
+                assert!(failure
+                    .message
+                    .contains(&format!("{path} from Mod 0 1 is 1 character too long")));
+            }
+        }
 
         fs::write(root.join(install::GAME), "not a program").unwrap();
         let failure = store.game_path(target(1), false, false).unwrap_err();
