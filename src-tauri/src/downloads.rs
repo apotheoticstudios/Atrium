@@ -234,9 +234,9 @@ fn collect(app: &AppHandle, ready: &Ready) -> Result<bool, Failure> {
         return collections::awaits(app, &store, mod_id, file_id);
     };
     let added = store.add_collection(&ready.path, Some((&of.slug, of.revision)), |_| true);
-    if added.is_ok() {
+    if let Ok(added) = &added {
         imported(app, &ready.path);
-        let _ = app.emit("collected", ());
+        let _ = app.emit("collected", &added.id);
     }
     let result = added.map(drop);
     collections::added(app, &of.slug, of.revision, result.clone());

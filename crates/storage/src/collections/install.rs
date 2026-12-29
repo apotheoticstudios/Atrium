@@ -1,6 +1,7 @@
 //! What the user wants of a collection: which of its mods, and in which profile. The library keeps
 //! that from the first click on, so that an installation can stop at any moment and go on later.
 use super::{
+    left_to_user,
     manifest::{tidy, Entry, Manifest},
     related, Note, Place, State, Used, GONE,
 };
@@ -87,6 +88,14 @@ fn read<T: for<'a> Deserialize<'a>>(text: &str) -> Vec<T> {
 fn write<T: Serialize>(list: &[T]) -> String {
     serde_json::to_string(list).expect("plain data")
 }
+/// Notes about the collection itself, as the library keeps them.
+fn about_all(notes: &[String]) -> String {
+    let notes = notes.iter().map(|message| Note {
+        message: message.clone(),
+        names: Vec::new(),
+    });
+    write(&notes.collect::<Vec<_>>())
+}
 /// Joins what is said about several mods or profiles.
 fn join(notes: &mut Vec<Note>, more: Vec<Note>) {
     for note in more {
@@ -120,17 +129,13 @@ pub(super) fn link(
     };
     let left = positions(&manifest.mods, &read(&without));
     let left: Vec<_> = left.into_iter().map(Left::At).collect();
-    let notes = notes.iter().map(|message| Note {
-        message: message.clone(),
-        names: Vec::new(),
-    });
     db.execute(
         "DELETE FROM collection_installs WHERE collection_id=?1",
         [id],
     )?;
     db.execute(
         "UPDATE collection_installs SET collection_id=?2,without=?3,notes=?4 WHERE id=?1",
-        params![plan, id, write(&left), write(&notes.collect::<Vec<_>>())],
+        params![plan, id, write(&left), about_all(notes)],
     )?;
     Ok(())
 }
@@ -184,7 +189,11 @@ impl Store {
             _ => return Err(GONE),
         };
         let mut without = plan.without;
+        let mut notes = Vec::new();
         if let Some(id) = &id {
+            // Its archive can be damaged, and most collections do not need it any more.
+            let inside = self.inside(id, &mut |_| true);
+            notes = inside.map_or_else(|_| Vec::new(), |(files, _)| left_to_user(&files));
             let left = positions(&self.manifest(id)?.mods, &without);
             without = left.into_iter().map(Left::At).collect();
         }
@@ -195,8 +204,8 @@ impl Store {
             params![id, plan.slug, plan.revision],
         )?;
         tx.execute(
-            "INSERT INTO collection_installs(collection_id,name,slug,revision,profile_id,new_profile,without)
-             VALUES(?1,?2,?3,?4,?5,?6,?7)",
+            "INSERT INTO collection_installs(collection_id,name,slug,revision,profile_id,new_profile,without,notes)
+             VALUES(?1,?2,?3,?4,?5,?6,?7,?8)",
             params![
                 id,
                 tidy(&plan.name, 100, "Unnamed collection"),
@@ -204,7 +213,8 @@ impl Store {
                 plan.revision,
                 plan.profile,
                 plan.new_profile,
-                write(&without)
+                write(&without),
+                about_all(&notes)
             ],
         )?;
         let number = tx.last_insert_rowid();

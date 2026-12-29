@@ -94,13 +94,15 @@ fn a_plan_waits_for_its_collection_and_makes_the_profile_once() {
     world.store.finish_install(number).unwrap();
     assert_eq!(world.order("default 2").len(), 3);
 
-    // The same revision once more keeps nothing of the first plan.
+    // The same revision once more keeps nothing of the first plan, but says the same about itself.
     let again = world
         .store
         .plan_install(plan(json!({"profile": "default", "without": [0]})))
         .unwrap();
     assert_ne!(again, number);
-    assert_eq!(world.store.installs().unwrap().len(), 1);
+    let installs = world.store.installs().unwrap();
+    assert_eq!(installs.len(), 1);
+    assert!(installs[0].notes[0].message.contains("INI"));
     world.store.finish_install(again).unwrap();
     assert_eq!(world.order("Default"), ["Ash 1.0", "Elm 1.0"]);
 }

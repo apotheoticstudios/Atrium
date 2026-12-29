@@ -248,6 +248,13 @@ fn new_zip(
     Ok(())
 }
 
+/// What Atrium does not do for the archive of a collection.
+fn left_to_user(files: &[unpack::Member]) -> Vec<String> {
+    let changes = files.iter().any(|file| file.key.starts_with("ini tweaks/"));
+    let note = "This collection also changes the INI files of the game. Atrium leaves that to you. You find the changes in the folder “INI Tweaks” of its archive.";
+    changes.then(|| note.into()).into_iter().collect()
+}
+
 /// Whether two collections are revisions of one, by their names on Nexus Mods if both have one.
 fn related(one: (Option<&str>, &Info), other: (Option<&str>, &Info)) -> bool {
     match (one.0, other.0) {
@@ -385,10 +392,7 @@ impl Store {
         drop(contents);
         let content = String::from_utf8(content.ok_or(BAD)?).map_err(|_| BAD)?;
         let manifest = Manifest::read(content.as_bytes())?;
-        let mut notes = Vec::new();
-        if files.iter().any(|file| file.key.starts_with("ini tweaks/")) {
-            notes.push("This collection also changes the INI files of the game. Atrium leaves that to you. You find the changes in the folder “INI Tweaks” of its archive.".into());
-        }
+        let notes = left_to_user(&files);
 
         let (slug, revision) = page.unzip();
         let known = self.unchanged(&archive.digest, slug, &manifest)?;
