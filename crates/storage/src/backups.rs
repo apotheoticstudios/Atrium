@@ -184,10 +184,9 @@ pub(crate) fn note(db: &Connection) -> Result<()> {
         return Ok(());
     };
     let partial = catalogue.with_extension("deployed-partial");
-    match fs::remove_file(&partial) {
-        Err(error) if error.kind() != ErrorKind::NotFound => return Err(error.into()),
-        _ => (),
-    }
+    // `Store::beside` may not make files, and that goes for what it attaches too. An empty file is
+    // an empty database.
+    journal::retry(|| File::create(&partial))?;
     db.execute("ATTACH ?1 AS noted", [partial.to_string_lossy()])?;
     let copies = OUTSIDE
         .map(|table| format!("CREATE TABLE noted.{table} AS SELECT * FROM main.{table};"))

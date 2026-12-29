@@ -308,10 +308,9 @@ impl Store {
                 written: text.clone(),
                 original,
             })?;
-            if old.is_none_or(|old| old.profile != target.id || old.written != text) {
-                // Only the catalogue knows whose file this is and what was there, and it can break.
-                backups::note(&self.0)?;
-            }
+            // Only the catalogue knows whose file this is and what was there, and it can break. An
+            // earlier try may have failed here, so what it left is no reason to skip this.
+            backups::note(&self.0)?;
             if now.as_ref() != Some(&text) {
                 write(&path, &text)?;
                 changes.push(change(name, now.as_deref(), Some(&text)));

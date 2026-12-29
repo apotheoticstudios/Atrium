@@ -1202,3 +1202,24 @@ fn a_deployment_that_never_ended_can_be_undone_after_a_backup_came_back() {
         }
     }
 }
+
+#[test]
+fn no_file_moves_without_a_record_of_the_originals() {
+    let mut f = Fixture::new();
+    let before = contents(&f.data);
+    // Nothing can be written there.
+    let blocked = f.db.with_extension("deployed-partial");
+    fs::create_dir(&blocked).unwrap();
+    let target = profile(&f.a);
+    for _ in 0..2 {
+        let plan = f.store.preview_deployment(Some(target.clone()), |_| true);
+        let id = plan.unwrap().id;
+        assert!(f.store.apply_deployment(&id, |_| true).is_err());
+        assert_eq!(contents(&f.data), before);
+        assert!(f.store.deployment_state().unwrap().recovery.is_none());
+    }
+    fs::remove_dir(&blocked).unwrap();
+    f.deploy_a();
+    f.purge();
+    assert_eq!(contents(&f.data), before);
+}

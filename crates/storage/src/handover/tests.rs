@@ -1,6 +1,9 @@
 use super::*;
 use crate::plugins::tests::{plugin, World};
 
+/// The name of a file, what Atrium wrote into it, and what was there before.
+type Original = (String, Vec<u8>, Option<Vec<u8>>);
+
 struct Lab {
     world: World,
     places: Places,
@@ -38,9 +41,25 @@ impl Lab {
             .join("local.library/profiles/default")
             .join(name)
     }
+    /// Runs of the game have a connection of their own.
+    fn beside(&self) -> Store {
+        let store = &self.world.store;
+        Store::beside(&store.catalogue(), &store.events()).unwrap()
+    }
     fn hand_over(&mut self) {
         let target = self.world.target();
-        self.world.store.hand_over(&target, &self.places).unwrap();
+        self.beside().hand_over(&target, &self.places).unwrap();
+    }
+    /// The settings from before, in the catalogue and in the record next to it.
+    fn originals(&self) -> [Vec<Original>; 2] {
+        let catalogue = self.world.store.catalogue();
+        [catalogue.clone(), crate::backups::record(&catalogue)].map(|file| {
+            let db = rusqlite::Connection::open(file).unwrap();
+            let sql = "SELECT name,written,original FROM handed_over ORDER BY name";
+            let mut query = db.prepare(sql).unwrap();
+            let rows = query.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)));
+            rows.unwrap().map(|row| row.unwrap()).collect()
+        })
     }
 }
 
@@ -86,22 +105,22 @@ fn a_profile_brings_its_settings_and_gets_the_changes() {
         .store
         .set_ini(&target, &[change("Skyrim.ini", "two", Some("9"))])
         .unwrap();
-    lab.world.store.take_back().unwrap();
+    lab.beside().take_back().unwrap();
     let ini = fs::read_to_string(lab.mine("ini/Skyrim.ini")).unwrap();
     assert_eq!(ini, "[A]\r\nown=5\r\ntwo=9\r\n\r\n[New]\r\nx=1\r\n");
     let lines = lab.world.store.saved_lines("default").unwrap();
     let lines: Vec<_> = lines.iter().map(|l| (l.name.as_str(), l.enabled)).collect();
     assert_eq!(lines, [("Oak.esp", true), ("Ash.esp", false)]);
     // Taking back again changes nothing.
-    lab.world.store.take_back().unwrap();
+    lab.beside().take_back().unwrap();
     assert_eq!(fs::read_to_string(lab.mine("ini/Skyrim.ini")).unwrap(), ini);
 
     // A list that lost its plugins is damage.
     lab.write("Plugins.txt", "# nothing\n");
-    lab.world.store.take_back().unwrap();
+    lab.beside().take_back().unwrap();
     assert_eq!(lab.world.store.saved_lines("default").unwrap().len(), 2);
 
-    lab.world.store.give_back().unwrap();
+    lab.beside().give_back().unwrap();
     assert_eq!(lab.read("Skyrim.ini").unwrap(), "[A]\nshared=1\n");
     assert_eq!(lab.read("Plugins.txt").unwrap(), "*Old.esp\r\n");
     assert!(lab.world.store.handed().unwrap().is_empty());
@@ -130,14 +149,14 @@ fn a_stop_in_the_middle_loses_nothing() {
     lab.world.store.record(&handed).unwrap();
     fs::create_dir_all(lab.mine("ini")).unwrap();
     fs::write(lab.mine("ini/Skyrim.ini"), "[A]\nown=1\n").unwrap();
-    lab.world.store.take_back().unwrap();
+    lab.beside().take_back().unwrap();
     assert_eq!(
         fs::read_to_string(lab.mine("ini/Skyrim.ini")).unwrap(),
         "[A]\nown=1\n"
     );
     lab.hand_over();
     assert_eq!(lab.read("Skyrim.ini").unwrap(), "[A]\nown=1\n");
-    lab.world.store.give_back().unwrap();
+    lab.beside().give_back().unwrap();
     assert_eq!(lab.read("Skyrim.ini").unwrap(), "[A]\nshared=1\n");
 }
 
@@ -162,17 +181,17 @@ fn a_profile_can_keep_its_saves_for_itself() {
     fs::remove_file(lab.path(&save("Save2.ess"))).unwrap();
     // A setting that changed goes into the shared file, but not the place of the saves.
     lab.write("SkyrimCustom.ini", &custom.replace("ENGLISH", "GERMAN"));
-    lab.world.store.take_back().unwrap();
+    lab.beside().take_back().unwrap();
     assert!(lab.mine("saves/Auto1.ess").exists() && lab.mine("saves/Save1.ess").exists());
     assert!(!lab.mine("saves/Save2.ess").exists() && lab.mine("saves/removed/Save2.ess").exists());
 
     // All of them gone at once is no wish.
     fs::rename(lab.path("Saves"), lab.path("Away")).unwrap();
-    lab.world.store.take_back().unwrap();
+    lab.beside().take_back().unwrap();
     assert!(lab.mine("saves/Save1.ess").exists());
     fs::rename(lab.path("Away"), lab.path("Saves")).unwrap();
 
-    lab.world.store.give_back().unwrap();
+    lab.beside().give_back().unwrap();
     assert_eq!(
         lab.read("SkyrimCustom.ini").unwrap(),
         "[General]\nsLanguage=GERMAN\n"
@@ -211,7 +230,7 @@ fn saves_can_leave_a_profile_and_go_to_another() {
 
     store.remove_saves(&target, &first).unwrap();
     assert!(mine.join("removed/Save1.skse").exists());
-    lab.world.store.take_back().unwrap();
+    lab.beside().take_back().unwrap();
     let left: Vec<_> = saves(&mine).unwrap().into_keys().collect();
     assert_eq!(left, ["save2.ess"]);
     let gone = lab.world.store.remove_saves(&target, &first).unwrap_err();
@@ -239,7 +258,7 @@ fn a_purge_gives_the_settings_back() {
     };
     apply(&mut lab, Some(target));
     lab.hand_over();
-    lab.world.store.settle_settings().unwrap();
+    lab.beside().settle_settings().unwrap();
     assert!(lab.read("Skyrim.ini").unwrap().contains("own=1"));
 
     assert!(apply(&mut lab, None).deployed.is_none());
@@ -281,7 +300,7 @@ fn a_damaged_catalogue_does_not_take_the_settings_from_before_along() {
     };
     lab.world.store.set_ini(&other, &[theirs]).unwrap();
     lab.world.store.set_ini(&target, &[change]).unwrap();
-    assert!(lab.world.store.look_after().unwrap());
+    assert!(lab.beside().look_after().unwrap());
     lab.world.store.choose_game().unwrap();
     let deploy = |lab: &mut Lab, target| {
         let plan = lab.world.store.preview_deployment(target, |_| true);
@@ -296,13 +315,13 @@ fn a_damaged_catalogue_does_not_take_the_settings_from_before_along() {
         let name = &crate::backups::list(&catalogue)[0].name;
         crate::backups::restore_next_time(&catalogue, name).unwrap();
         lab.world.store = Store::open(&catalogue).unwrap();
-        lab.world.store.settle_settings().unwrap();
+        lab.beside().settle_settings().unwrap();
     };
     deploy(&mut lab, Some(target));
     lab.hand_over();
     assert!(lab.read("SkyrimPrefs.ini").unwrap().contains("own=1"));
     // What another profile brought is no change of the game, so the first one does not get it.
-    lab.world.store.hand_over(&other, &lab.places).unwrap();
+    lab.beside().hand_over(&other, &lab.places).unwrap();
     restart(&mut lab);
     assert!(lab.read("SkyrimPrefs.ini").unwrap().contains("theirs=1"));
     let mine = fs::read_to_string(lab.mine("ini/SkyrimPrefs.ini")).unwrap();
@@ -315,4 +334,63 @@ fn a_damaged_catalogue_does_not_take_the_settings_from_before_along() {
     lab.write("SkyrimPrefs.ini", "[A]\nmine=2\n");
     restart(&mut lab);
     assert_eq!(lab.read("SkyrimPrefs.ini").unwrap(), "[A]\nmine=2\n");
+}
+
+/// The app runs the game beside the open library, also when Skyrim itself is the target.
+#[test]
+fn everything_beside_the_library_keeps_the_record_up_to_date() {
+    let mut lab = Lab::new();
+    lab.world.add("Oak", &[("Oak.esp", &plugin(0, &[]))]);
+    lab.write("Plugins.txt", "*Old.esp\r\n");
+    lab.world.store.choose_game().unwrap();
+    let apply = |lab: &mut Lab, target| {
+        let mut store = lab.beside();
+        let id = store.preview_deployment(target, |_| true).unwrap().id;
+        store.apply_deployment(&id, |_| true).unwrap();
+    };
+    let target = lab.world.target();
+    apply(&mut lab, Some(target.clone()));
+    lab.hand_over();
+    assert_eq!(lab.read("Plugins.txt").unwrap(), "*Oak.esp\r\n");
+    let [now, noted] = lab.originals();
+    assert_eq!(now[0].2.as_deref(), Some(&b"*Old.esp\r\n"[..]));
+    assert_eq!(noted, now);
+
+    lab.write("Plugins.txt", "Oak.esp\r\n");
+    lab.beside().take_back().unwrap();
+    let [now, noted] = lab.originals();
+    assert_eq!(now[0].1, b"Oak.esp\r\n");
+    assert_eq!(noted, now);
+
+    // A purge gives everything back.
+    apply(&mut lab, None);
+    assert_eq!(lab.read("Plugins.txt").unwrap(), "*Old.esp\r\n");
+    assert_eq!(lab.originals(), [vec![], vec![]]);
+
+    lab.hand_over();
+    assert_eq!(lab.originals()[1].len(), 1);
+    lab.beside().give_back().unwrap();
+    assert_eq!(lab.originals(), [vec![], vec![]]);
+}
+
+#[test]
+fn no_settings_are_replaced_without_a_record_of_them() {
+    let mut lab = Lab::new();
+    lab.world.add("Oak", &[("Oak.esp", &plugin(0, &[]))]);
+    lab.write("Plugins.txt", "*Old.esp\r\n");
+    let target = lab.world.target();
+    // Nothing can be written there.
+    let blocked = lab.world.store.catalogue();
+    let blocked = blocked.with_extension("deployed-partial");
+    fs::create_dir(&blocked).unwrap();
+    for _ in 0..2 {
+        assert!(lab.beside().hand_over(&target, &lab.places).is_err());
+        assert_eq!(lab.read("Plugins.txt").unwrap(), "*Old.esp\r\n");
+    }
+    fs::remove_dir(&blocked).unwrap();
+    lab.hand_over();
+    assert_eq!(lab.read("Plugins.txt").unwrap(), "*Oak.esp\r\n");
+    let [now, noted] = lab.originals();
+    assert_eq!(now[0].2.as_deref(), Some(&b"*Old.esp\r\n"[..]));
+    assert_eq!(noted, now);
 }
