@@ -31,11 +31,16 @@ PROBABLE CALL STACK:
 \t[0] 0x7FFB25F41B2C      oakroots.dll+0001B2C
 `
 const documents = 'Documents/My Games/Skyrim Special Edition/'
-type Fake = { game?: boolean; files?: Record<string, string>; code?: number | null }
+type Fake = {
+  game?: boolean
+  files?: Record<string, string>
+  code?: number | null
+  program?: string
+}
 /** Something ran for an hour, wrote these files and ended with this code. */
-async function ran(subject: string, { game = false, files = {}, code = 0 }: Fake) {
+async function ran(subject: string, { game = false, files = {}, code = 0, ...more }: Fake) {
   const { id, revision } = (await load()).profiles[0]
-  const program = game ? 'library.demo/SkyrimSE.exe' : 'forge/Forge.exe'
+  const { program = game ? 'library.demo/SkyrimSE.exe' : 'forge/Forge.exe' } = more
   const run = { game, subject, program, files: Object.entries(files), code }
   return bridge({ run, target: { id, revision } }) as Event
 }
@@ -172,6 +177,85 @@ test('what a tool wrote becomes a mod', async () => {
   const files = bridge({ inspect: made.id }) as { path: string }[]
   expect(files.map(({ path }) => path)).toEqual(['Oak.esp', 'textures/a.dds'])
   expect(profiles[0].rows).toEqual([{ variantId: made.id, enabled: true }])
+})
+
+test('the output of a tool keeps its mod up to date by itself', async () => {
+  const program = 'Pandora Behaviour Engine+.exe'
+  writeFileSync(join(app.dir, program), '')
+  writeFileSync(join(app.dir, 'tool'), join(app.dir, program))
+  await launcher(null, { type: 'addTool' })
+  // Another mod with one of these files, which would win if it was up to the order.
+  const about = { name: 'Moves', version: '1', author: '', category: '' }
+  const moves = bridge({ fixture: 1, details: about, files: [['meshes/a.hkx', [1]]] })
+  const { variantId } = moves as { variantId: string }
+  const { news, ...props } = live()
+  await mount({ desk: props.desk })
+  const output = (text: string) => ({
+    'library.library/profiles/default/output/meshes/a.hkx': text,
+    'library.library/profiles/default/output/meshes/b.hkx': 'b',
+  })
+  const pandora = async (files: Record<string, string>, code: number | null = 0) =>
+    news(await ran('Pandora', { files, code, program }))
+  const names = async () => {
+    const { profiles, variants } = await load()
+    const name = (id: string) => variants.find((v) => v.id === id)!.name
+    return profiles[0].rows.map((row) => name(row.variantId))
+  }
+
+  await pandora(output('one'))
+  expect(text('.at-note')).toContain('Added Pandora Output')
+  expect(text('.at-note')).toContain('Deploy Default to use it.')
+  expect(await names()).toEqual(['Pandora Output'])
+  const [target] = (await load()).profiles
+  const rows = [...target.rows, { variantId, enabled: true }]
+  bridge({ type: 'save', target: { id: 'default', revision: target.revision }, rows })
+  await mount({ desk: props.desk })
+  await pandora(output('two'))
+  expect(text('.at-note')).toContain('Updated Pandora Output')
+  expect(await names()).toEqual(['Pandora Output', 'Moves'])
+
+  // It wins without a question, and nobody has to clear that.
+  await visit('conflicts')
+  expect(text('.at-pairs .at-mod')).toContain('Resolved')
+  expect(query('.at-pairs .at-side[aria-pressed=true]').textContent).toBe('Pandora Output')
+  expect(document.querySelector('.at-pairs .clear')).toBeNull()
+  expect(query('.at-court [aria-current]').className).not.toContain('alert')
+  await act(async () => query('.at-pairs .at-side[aria-pressed=false]').click())
+  expect(query('.at-pairs .at-side[aria-pressed=true]').textContent).toBe('Moves')
+  expect(document.querySelector('.at-pairs .clear')).not.toBeNull()
+  await wait(400)
+
+  const { revision } = (await load()).profiles[0]
+  await pandora(output('two'))
+  expect(text('.at-note')).toContain('Pandora Output is up to date')
+  await wait(50)
+  await pandora({})
+  expect(text('.at-note')).toContain('Pandora wrote nothing')
+  await pandora(output('three'), 1)
+  expect(text('.at-note')).toContain('Pandora: Ended with an error')
+  expect(text('.at-note')).toContain('Its output stays as it was.')
+  expect((await load()).profiles[0].revision).toBe(revision)
+})
+
+test('the last run of a tool opens from its row, and its files become a mod there', async () => {
+  writeFileSync(join(app.dir, 'Forge.exe'), '')
+  writeFileSync(join(app.dir, 'tool'), join(app.dir, 'Forge.exe'))
+  const { tools } = (await launcher(null, { type: 'addTool' }))!
+  await ran('Forge', { files: { 'library.demo/Data/scripts/oak.pex': 'd' } })
+  localStorage.setItem('atrium.runs', JSON.stringify({ default: { [tools[0].id]: Date.now() } }))
+  await mount()
+  await visit('tools')
+  await act(async () => query('.at-toollist .last button').click())
+  await wait(50)
+  expect(text('dialog')).toContain('Ran Forge')
+  await press('Files1')
+  await wait(50)
+  await press('Make a mod')
+  await wait(50)
+  await press('Make')
+  await wait(200)
+  expect(document.querySelector('dialog')).toBeNull()
+  expect((await load()).variants.map(({ name }) => name)).toEqual(['Forge output'])
 })
 
 test('the card of a profile counts the saves of a run as soon as it ended', async () => {

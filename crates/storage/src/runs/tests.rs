@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     events::{EventQuery, Happened},
+    launcher::LaunchAction,
     plugins::tests::{plugin, World},
     Row,
 };
@@ -666,4 +667,202 @@ fn a_tool_in_the_folder_of_the_game_is_not_looked_at_twice() {
             .unwrap();
         assert!(run.folders.iter().all(|folder| folder.name != "Tool"));
     }
+}
+
+const PANDORA: &str = "Tools/Pandora Behaviour Engine+.exe";
+impl Lab {
+    /// Pandora writes these files into the folder for its output and ends with this code.
+    fn pandora(&self, target: &Target, files: &[(&str, &str)], code: u32) -> Event {
+        let tool = self.world.dir.path().join(PANDORA);
+        let store = &self.world.store;
+        let run = store.begin_run(false, "Pandora", &tool, Some(target), &self.places);
+        let folder = format!("local.library/profiles/{}/output", target.id);
+        for (path, text) in files {
+            self.write(&format!("{folder}/{path}"), text);
+        }
+        self.finish(run.unwrap(), code)
+    }
+    fn output(&mut self, event: &Event, target: &Target) -> (String, Made) {
+        let store = &mut self.world.store;
+        let output = store.capture_output(event.id, target, &self.places, |_| true);
+        let output = output.unwrap();
+        (output.name, output.made)
+    }
+    fn profile(&mut self, id: &str) -> crate::Profile {
+        let view = self.world.store.execute(crate::Action::Load).unwrap();
+        view.profiles.into_iter().find(|p| p.id == id).unwrap()
+    }
+    fn paths(&self, id: &str) -> Vec<String> {
+        let files = self.world.store.list_files(id).unwrap();
+        files.into_iter().map(|file| file.path).collect()
+    }
+}
+fn target_of(profile: &crate::Profile) -> Target {
+    Target {
+        id: profile.id.clone(),
+        revision: profile.revision,
+    }
+}
+
+#[test]
+fn the_output_of_pandora_keeps_its_mod_up_to_date() {
+    let mut lab = Lab::new();
+    let oak = lab.world.add("Oak", &[("meshes/a.hkx", b"oak")]);
+    lab.write(PANDORA, "tool");
+    let tool = lab.world.dir.path().join(PANDORA);
+    let add = LaunchAction::AddTool {};
+    lab.world.store.launcher(None, add, Some(&tool)).unwrap();
+
+    let target = lab.world.target();
+    let files = [("meshes/a.hkx", "one"), ("meshes/b.hkx", "one")];
+    let event = lab.pandora(&target, &files, 0);
+    assert_eq!(event.details["output"], true);
+    assert_eq!(event.details["verdict"], "good");
+    // Both places of its settings lead to the folders of the profile.
+    let folder = lab
+        .world
+        .dir
+        .path()
+        .join("local.library/profiles/default/output");
+    let game = lab.world.store.selected_game().unwrap().unwrap().folder;
+    let data = crate::path_key::plain_path(Path::new(&game).join("Data").to_str().unwrap());
+    let beside = "Tools/Settings.json";
+    for path in [beside, "Local/Pandora Behaviour Engine/Settings.json"] {
+        let text = fs::read(lab.world.dir.path().join(path)).unwrap();
+        let settings: Value = serde_json::from_slice(&text).unwrap();
+        let own = &settings["games"]["SkyrimSE"];
+        assert_eq!(own["gameDataPath"], data);
+        let output = Path::new(own["outputPath"].as_str().unwrap());
+        assert_eq!(
+            output.canonicalize().unwrap(),
+            folder.canonicalize().unwrap()
+        );
+    }
+
+    let name = || "Pandora Output".to_owned();
+    assert_eq!(lab.output(&event, &target), (name(), Made::Added));
+    let profile = lab.profile("default");
+    let first = profile.rows[1].variant_id.clone();
+    assert_eq!(profile.rows[0].variant_id, oak);
+    assert_eq!(lab.paths(&first), ["meshes/a.hkx", "meshes/b.hkx"]);
+    lab.world.saved();
+
+    // It wins over a mod that comes later, and its place stays.
+    lab.world.rows = profile.rows;
+    let late = lab.world.add("Late", &[("meshes/a.hkx", b"late")]);
+    let owners = lab.world.store.owners("default").unwrap();
+    assert_eq!(owners["data/meshes/a.hkx"], owners["data/meshes/b.hkx"]);
+    // Somebody gave a file to this very version.
+    let target = lab.world.target();
+    let mut policy = priority::read(&lab.world.store.0, "default").unwrap();
+    policy
+        .overrides
+        .insert("meshes/a.hkx".into(), first.clone());
+    let save = crate::Action::Save {
+        target,
+        rows: lab.world.rows.clone(),
+        policy: Some(policy),
+    };
+    lab.world.store.execute(save).unwrap();
+    lab.world.saved();
+
+    // The same files again are no new version.
+    let target = lab.world.target();
+    let event = lab.pandora(&target, &files, 0);
+    assert_eq!(lab.output(&event, &target), (name(), Made::Same));
+    assert_eq!(lab.profile("default").revision, target.revision);
+
+    // A run that wrote nothing changes nothing, whatever another tool left there before.
+    lab.write("local.library/profiles/default/output/other.txt", "other");
+    std::thread::sleep(Duration::from_millis(100));
+    let event = lab.pandora(&target, &[], 0);
+    assert_eq!(lab.output(&event, &target), (name(), Made::Nothing));
+
+    std::thread::sleep(Duration::from_millis(100));
+    // A file that it did not write again still belongs to its output, and one that it took away
+    // does not.
+    let both = [("meshes/a.hkx", "two"), ("meshes/c.hkx", "two")];
+    let event = lab.pandora(&target, &both, 0);
+    fs::remove_file(folder.join("meshes/c.hkx")).unwrap();
+    assert_eq!(lab.output(&event, &target), (name(), Made::Updated));
+    let rows = lab.profile("default").rows;
+    let ids: Vec<_> = rows.iter().map(|row| &row.variant_id).collect();
+    assert_eq!((ids[0], ids[2], ids.len()), (&oak, &late, 3));
+    assert_ne!(ids[1], &first);
+    assert_eq!(lab.paths(ids[1]), ["meshes/a.hkx", "meshes/b.hkx"]);
+    let view = lab.world.store.execute(crate::Action::Load).unwrap();
+    let made = view.variants.iter().filter(|v| v.name == name());
+    let families: HashSet<_> = made.clone().map(|v| &v.mod_id).collect();
+    assert_eq!((made.count(), families.len()), (2, 1));
+}
+
+#[test]
+fn every_profile_has_its_own_output() {
+    let mut lab = Lab::new();
+    lab.write(PANDORA, "tool");
+    let tool = lab.world.dir.path().join(PANDORA);
+    let add = LaunchAction::AddTool {};
+    lab.world.store.launcher(None, add, Some(&tool)).unwrap();
+    let create = crate::Action::Create {
+        name: "Second".into(),
+        source: None,
+    };
+    let view = lab.world.store.execute(create).unwrap();
+    let second = view.selected_id.unwrap();
+    let own = target_of(&lab.profile("default"));
+    let other = target_of(&lab.profile(&second));
+
+    let event = lab.pandora(&own, &[("meshes/a.hkx", "first")], 0);
+    assert_eq!(lab.output(&event, &own).1, Made::Added);
+    // The other profile is still open.
+    let view = lab.world.store.execute(crate::Action::Load).unwrap();
+    assert_eq!(view.selected_id.as_ref(), Some(&second));
+    let event = lab.pandora(&other, &[("meshes/b.hkx", "second")], 0);
+    assert_eq!(lab.output(&event, &own).1, Made::Nothing);
+    assert_eq!(lab.output(&event, &other).1, Made::Added);
+    let made = |lab: &mut Lab, id: &str| {
+        let row = lab.profile(id).rows.remove(0);
+        lab.paths(&row.variant_id)
+    };
+    assert_eq!(made(&mut lab, "default"), ["meshes/a.hkx"]);
+    assert_eq!(made(&mut lab, &second), ["meshes/b.hkx"]);
+}
+
+#[test]
+fn pandora_does_not_start_without_its_settings() {
+    let lab = Lab::new();
+    lab.write(PANDORA, "tool");
+    lab.write("Tools/Settings.json", "{");
+    let tool = lab.world.dir.path().join(PANDORA);
+    let mut world = lab.world;
+    let add = LaunchAction::AddTool {};
+    let id = world.store.launcher(None, add, Some(&tool)).unwrap();
+    let id = id.tools[0].id.clone();
+    let target = world.target();
+    let begin = |world: &World| {
+        let store = &world.store;
+        store.begin_run(false, "Pandora", &tool, Some(&target), &lab.places)
+    };
+    assert_eq!(begin(&world).unwrap_err().code, "PANDORA_SETTINGS");
+    let runs = EventQuery {
+        kinds: vec!["tool".into()],
+        limit: 5,
+        ..EventQuery::default()
+    };
+    assert!(world.store.events().list(&runs).unwrap().is_empty());
+    // Somebody who took the folder out of the arguments wants it elsewhere.
+    let arguments = String::new();
+    let set = LaunchAction::SetArguments { id, arguments };
+    world.store.launcher(None, set, None).unwrap();
+    let run = begin(&world).unwrap();
+    assert_eq!(
+        world
+            .store
+            .events()
+            .get(run.id)
+            .unwrap()
+            .details
+            .get("output"),
+        None
+    );
 }

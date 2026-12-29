@@ -4,21 +4,23 @@ pub(crate) mod kept;
 mod pieces;
 mod pool;
 mod rar;
+mod room;
 mod seven;
 #[cfg(test)]
 mod tests;
 pub(crate) mod threads;
 
 use crate::{
-    deployment::free,
     journal::{hand_over, retry},
     library::Progress,
     path_key::check_path,
     sums::{seen, Seen},
-    Failure, Result, DISK_FULL,
+    Failure, Result,
 };
 use kept::Kept;
 use md5::Md5;
+use pool::{ARCHIVES, POOL};
+pub(crate) use room::Room;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
@@ -178,12 +180,17 @@ impl Copied {
     }
 }
 pub(crate) type Known<'a> = (&'a str, Seen);
-/// Fails before a long copy instead of after it, if the drive lacks the space.
-fn room(folder: &Path, bytes: u64) -> Result<()> {
-    match free(folder) {
-        Some(free) if free < bytes => Err(DISK_FULL),
-        _ => Ok(()),
-    }
+/// Does the work for one of several archives. There are never more than five at once, and fewer on a
+/// computer with little memory or few cores. The one with the lowest `turn` goes first, and gets
+/// memory and threads before the others too.
+pub fn several<T>(
+    turn: u64,
+    go_on: impl Fn() -> bool,
+    work: impl FnOnce() -> Result<T>,
+) -> Result<T> {
+    let go_on = || go_on().then_some(()).ok_or(CANCELLED);
+    let _place = ARCHIVES.share(0, turn, go_on)?;
+    threads::in_turn(turn, work)
 }
 
 /// Reads an archive once, into `dest` if there is one. Of a program that unpacks itself, only the
@@ -230,9 +237,8 @@ pub(crate) fn copy_archive(
         return Err(damaged());
     }
     let mut extension = "";
-    if let Some(folder) = dest.and_then(Path::parent) {
-        room(folder, size)?;
-    }
+    let folder = dest.and_then(Path::parent);
+    let _room = folder.map(|folder| Room::new(folder, size)).transpose()?;
     let mut out = dest.map(File::create_new).transpose()?;
     let mut hash = Sha256::new();
     let mut buf = vec![0; CHUNK];
@@ -468,7 +474,7 @@ pub(crate) fn open(path: &Path, f: &mut Report<'_>) -> Result<(Vec<Member>, Cont
     let mut copy;
     let mut path = path;
     if embedded(&mut file)? > 0 {
-        room(&std::env::temp_dir(), file.metadata()?.len())?;
+        let _room = Room::new(&std::env::temp_dir(), file.metadata()?.len())?;
         copy = tempfile::NamedTempFile::new()?;
         io::copy(&mut file, &mut copy)?;
         file = copy.reopen()?;
@@ -505,8 +511,7 @@ impl From<&Arc<Kept>> for Contents {
 }
 impl Contents {
     /// Unpacks everything into a new folder in `inside` if it takes about as long to only get to
-    /// these files. The import can do without it, so it goes on if this fails, such as on a drive
-    /// without the space for it beside a copy of the archive.
+    /// these files.
     pub fn keep(
         &mut self,
         wanted: &BTreeSet<usize>,
@@ -522,12 +527,29 @@ impl Contents {
             Reader::Unpacked(_) => true,
             Reader::Zip(..) | Reader::None => false,
         };
-        if !worth || self.kept.is_some() || room(inside, total + archive).is_err() {
+        match worth {
+            true => self.keep_all("Reading installer", inside, archive, f),
+            false => Ok(()),
+        }
+    }
+    /// Unpacks everything into a new folder in `inside`. The import can do without it, so it goes on
+    /// if this fails, such as on a drive without the space for it beside a copy of the archive.
+    pub fn keep_all(
+        &mut self,
+        stage: &'static str,
+        inside: &Path,
+        archive: u64,
+        f: &mut Report<'_>,
+    ) -> Result<()> {
+        if self.kept.is_some() {
             return Ok(());
         }
+        let Ok(copy) = Room::new(inside, archive) else {
+            return Ok(());
+        };
         let all = (0..self.sizes.len()).collect();
         let unpacked = kept::folder(inside).and_then(|folder| {
-            let digests = self.digests(&all, folder.1.path(), "Reading installer", f)?;
+            let digests = self.digests(&all, folder.1.path(), stage, f)?;
             Ok((folder, digests))
         });
         let (folder, mut digests) = match unpacked {
@@ -536,7 +558,7 @@ impl Contents {
         };
         let files = self.sizes.iter().enumerate();
         let files = files.map(|(i, bytes)| (digests.remove(&i).unwrap_or_default(), *bytes));
-        self.kept = Some(Arc::new(Kept::new(folder, files.collect())));
+        self.kept = Some(Arc::new(Kept::new(folder, files.collect(), copy)));
         Ok(())
     }
 
@@ -562,6 +584,7 @@ impl Contents {
             };
             Box::new(move |shared| {
                 while let Some(&i) = wanted.get(next.fetch_add(1, Relaxed)) {
+                    let _share = POOL.share(0, shared.turn, || shared.go_on())?;
                     let input: Box<dyn Read> = match (&self.reader, &mut zip, &self.kept) {
                         (_, _, Some(kept)) => Box::new(kept.open(i)?),
                         (Reader::Zip(_, places), Some(zip), _) => {
@@ -611,9 +634,10 @@ impl Contents {
         done: &(dyn Fn(usize, String) + Sync),
         f: &mut Report<'_>,
     ) -> Result<()> {
-        room(dir, wanted.iter().map(|&i| self.sizes[i]).sum())?;
+        let room = Room::new(dir, wanted.iter().map(|&i| self.sizes[i]).sum())?;
         let take = |i: usize, input: &mut dyn Read| {
             done(i, unpack(input, self.sizes[i], dir)?);
+            room.used(self.sizes[i]);
             Ok(())
         };
         self.read(wanted, stage, &take, f)

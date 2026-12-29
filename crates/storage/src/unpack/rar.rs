@@ -4,7 +4,10 @@
 //!
 //! That `tar` says nothing when an archive is cut short or a file does not fit its checksum. So
 //! what came out is compared with the sizes and checksums in the archive.
-use super::{bomb, damaged, limit, report, room, Listed, Names, Report, MAX_ENTRIES};
+use super::{
+    bomb, damaged, limit, pool::POOL, report, threads::Shared, Listed, Names, Report, Room,
+    MAX_ENTRIES,
+};
 use crate::{journal::is_link, logs, Failure, Result};
 use std::{
     fs::{self, File},
@@ -115,6 +118,10 @@ fn run(
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         std::os::windows::process::CommandExt::creation_flags(&mut program, CREATE_NO_WINDOW);
     }
+    // Most archives have a dictionary of 32 MB or less, and the program takes one thread.
+    let _share = POOL.share(64 << 20, Shared::default().turn, || {
+        report(f, "Unpacking archive", 0, bytes)
+    })?;
     let mut child = match program.spawn() {
         Ok(child) => Running(child),
         Err(error) => {
@@ -270,7 +277,7 @@ pub(super) fn unpack(
     if bomb(most, bytes) {
         return Err(limit());
     }
-    room(&std::env::temp_dir(), most)?;
+    let _room = Room::new(&std::env::temp_dir(), most)?;
     for program in programs(archive) {
         let dir = tempfile::Builder::new().prefix("atrium-rar-").tempdir()?;
         if !run(program, dir.path(), (bytes, most), f)? {

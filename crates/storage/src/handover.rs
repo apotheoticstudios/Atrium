@@ -72,7 +72,12 @@ pub struct IniChange {
     pub value: Option<String>,
 }
 
-fn read(path: &Path) -> Result<Option<Vec<u8>>> {
+pub(crate) const WRITE_PROTECTED: Failure = Failure::new(
+    "WRITE_PROTECTED",
+    "Atrium cannot write this file. Remove its write protection and close programs that use it, then try again.",
+);
+/// A small file, or None if there is none.
+pub(crate) fn read(path: &Path) -> Result<Option<Vec<u8>>> {
     if !path.try_exists()? {
         return Ok(None);
     }
@@ -87,7 +92,8 @@ fn read(path: &Path) -> Result<Option<Vec<u8>>> {
             failure.about(name)
         })
 }
-fn write(path: &Path, text: &[u8]) -> Result<()> {
+/// Puts a new file with this text there.
+pub(crate) fn write(path: &Path, text: &[u8]) -> Result<()> {
     let folder = path.parent().unwrap_or(path);
     let put = || {
         fs::create_dir_all(folder)?;
@@ -101,11 +107,7 @@ fn write(path: &Path, text: &[u8]) -> Result<()> {
     put().map_err(|error: std::io::Error| {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         logs::error(format!("Writing {name}: {error}"));
-        let failure = Failure::new(
-            "WRITE_PROTECTED",
-            "Atrium cannot write this file. Remove its write protection and close programs that use it, then try again.",
-        );
-        failure.about(name)
+        WRITE_PROTECTED.about(name)
     })
 }
 

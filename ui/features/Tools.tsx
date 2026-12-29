@@ -80,6 +80,7 @@ export function Tools({
   live,
   desk,
   runs,
+  show,
   run,
   purge,
   act,
@@ -96,6 +97,8 @@ export function Tools({
   desk: Desk | undefined
   /** When each tool ran last in this profile. */
   runs: Record<string, number>
+  /** Opens everything about the last run of a tool, from where its files can become a mod. */
+  show: ((tool: Program) => void) | undefined
   run: (id: string) => void
   purge: { go: () => void; off: string | undefined; busy: boolean }
   act: (action: LaunchAction) => Promise<LaunchState | null>
@@ -107,18 +110,18 @@ export function Tools({
   const items = useMemo(
     () =>
       tools.map((tool): Item => {
-        const busy = tool.id === PURGE ? purge.busy : running.includes(tool.id)
+        const live = open(tool)
         const status =
           tool.id === PURGE
             ? ''
-            : busy
-              ? open(tool)?.hung
+            : live
+              ? live.hung
                 ? 'Not responding'
                 : 'Running'
               : states[tool.status].label
         return { tool, status, last: runs[tool.id] }
       }),
-    [tools, running, live, runs, purge.busy],
+    [tools, live, runs],
   )
   const list = useList('tools', columns, items, text)
   const byId = new Map(list.shown.map((item) => [item.tool.id, item]))
@@ -190,6 +193,7 @@ export function Tools({
           const on = tool.pinned
           const state = states[tool.status]
           const busy = own ? purge.busy : running.includes(tool.id)
+          const runs = !!open(tool)
           const before = i > 0 && shown[i - 1].tool.pinned
           return (
             <div
@@ -248,7 +252,7 @@ export function Tools({
               </span>
               <span role="cell" className="status t-small">
                 {status && (
-                  <span className={busy ? '' : state.className} data-hint={busy ? '' : state.title}>
+                  <span className={runs ? '' : state.className} data-hint={runs ? '' : state.title}>
                     {status}
                   </span>
                 )}
@@ -257,7 +261,18 @@ export function Tools({
                 {uses(tool)}
               </span>
               <span role="cell" className="last t-small muted">
-                {last && when(last)}
+                {last && show ? (
+                  <button
+                    className="at-link t-small"
+                    aria-label={`Last run of ${tool.name}: ${when(last)}`}
+                    {...hint('What it wrote, and how it ended')}
+                    onClick={() => show(tool)}
+                  >
+                    {when(last)}
+                  </button>
+                ) : (
+                  last && when(last)
+                )}
               </span>
               <span role="cell" className="acts">
                 {own ? (

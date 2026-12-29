@@ -22,6 +22,8 @@ use std::{
         atomic::{AtomicBool, Ordering::Relaxed},
         Mutex,
     },
+    thread,
+    time::Duration,
 };
 use tempfile::TempDir;
 use unicode_normalization::UnicodeNormalization;
@@ -178,6 +180,20 @@ pub(super) fn lock(root: &Path) -> Result<File> {
         directory(&root.join(name))?
     }
     Ok(guard)
+}
+
+/// The lock for an import, which waits for it until the user cancels. Another import only has it for
+/// a moment, since most of its work is done before.
+pub(super) fn wait(root: &Path, progress: &mut unpack::Report<'_>) -> Result<File> {
+    loop {
+        match lock(root) {
+            Err(failure) if failure.code == "LIBRARY_BUSY" => {
+                unpack::report(progress, "Waiting for the library", 0, 0)?;
+                thread::sleep(Duration::from_millis(50));
+            }
+            locked => return locked,
+        }
+    }
 }
 
 /// A private folder for an import, which goes away when it is dropped.
@@ -720,7 +736,7 @@ impl Store {
     ) -> Result<ImportResult> {
         // Nobody chooses any more, and the import can use the threads.
         package.stop_pictures();
-        let _guard = lock(&self.1)?;
+        let _guard = wait(&self.1, &mut progress)?;
         let choices = Some(choices);
         self.record_import(
             &package.path,
@@ -772,6 +788,9 @@ impl Store {
         let stage = stage(root)?;
         let staged = stage.path().join("archive");
         let stored = package.is_some_and(|package| package.stored);
+        if let Some(package) = package {
+            package.importing();
+        }
         let opened;
         let (package, contents) = if let (true, Some(package)) = (stored, package) {
             (package, package.contents(source, progress)?)

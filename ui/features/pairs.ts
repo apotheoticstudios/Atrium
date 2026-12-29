@@ -88,21 +88,32 @@ export function conflictsOf(files: PreviewFile[], rows: Row[], variants: Variant
   return { files: shared, pairs: [...pairs.values()], byFile }
 }
 
+/** What a tool made from the other mods. */
+const isMade = (mod: Variant) => mod.id.startsWith('made-')
+
 /** Who wins, after what the person decided. */
 export function judge(policy: Policy) {
   const rules = new Set(policy.rules.map((rule) => rule.before + ' ' + rule.after))
-  const beats = (winner: string, loser: string) => rules.has(loser + ' ' + winner)
+  const losers = new Set(policy.rules.map((rule) => rule.before))
+  const ruled = (winner: Variant, loser: Variant) => rules.has(loser.modId + ' ' + winner.modId)
+  // The library puts the output of a tool behind the other mods, unless the rules lead elsewhere.
+  const beats = (winner: Variant, loser: Variant) =>
+    ruled(winner, loser) ||
+    (isMade(winner) &&
+      !isMade(loser) &&
+      !(losers.has(winner.modId) && chain(policy.rules, winner.modId, loser.modId)))
   return {
     /** 0 or 1 for the winner of a pair, or -1 while nobody chose. */
-    winner: ({ mods: [a, b] }: Pair) =>
-      beats(a.modId, b.modId) ? 0 : beats(b.modId, a.modId) ? 1 : -1,
+    winner: ({ mods: [a, b] }: Pair) => (beats(a, b) ? 0 : beats(b, a) ? 1 : -1),
+    /** Whether a rule decides about a pair. */
+    ruled: ({ mods: [a, b] }: Pair) => ruled(a, b) || ruled(b, a),
     /** The mod whose copy of a file counts, unless a pair of it is still open. */
     file(file: Shared): { mod?: Variant; picked: boolean } {
       const picked = Object.hasOwn(policy.overrides, file.key) && policy.overrides[file.key]
       const own = picked && file.mods.find((m) => m.variantId === picked)
       if (own) return { mod: own.mod, picked: true }
       const natural = file.mods.find((m) =>
-        file.mods.every((o) => o.digest === m.digest || beats(m.mod.modId, o.mod.modId)),
+        file.mods.every((o) => o.digest === m.digest || beats(m.mod, o.mod)),
       )
       return { mod: natural?.mod, picked: false }
     },

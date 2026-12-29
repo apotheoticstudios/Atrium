@@ -416,7 +416,7 @@ impl Seven {
                     } else {
                         let _together = turn.read();
                         let memory = dictionaries(&self.archive.blocks[job.index]);
-                        let _share = POOL.share(memory, || shared.go_on())?;
+                        let _share = POOL.share(memory, shared.turn, || shared.go_on())?;
                         self.unpack(job, names, &give, shared)?;
                     }
                 }
@@ -453,6 +453,7 @@ impl Seven {
                 memory_kb: DECODER_KB,
                 at_once: job.at_once,
                 left: job.pieces.iter().copied().collect(),
+                turn: shared.turn,
                 go_on: || shared.go_on(),
                 running: Default::default(),
                 now: None,

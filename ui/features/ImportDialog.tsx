@@ -11,6 +11,7 @@ import type {
   Workspace,
 } from '../types'
 import type { NexusApi } from '../nexus'
+import { AT_ONCE, useAhead } from './ahead'
 import { categories } from './categories'
 import { Bar, Dialog } from './Dialog'
 import { failure, type Failure } from './failure'
@@ -29,10 +30,36 @@ const PATIENCE = 4000
 /** Most archives are read before anyone could see how far that is. */
 const QUICK = 300
 
+/** Imports archives one after another. The next ones are unpacked in the meantime. */
+export function ImportQueue({
+  offers,
+  at,
+  ...props
+}: Omit<Parameters<typeof ImportDialog>[0], 'offer' | 'part' | 'after'> & {
+  offers: Offer[]
+  at: number
+}) {
+  const left = useMemo(() => offers.slice(at), [offers, at])
+  const states = useAhead(props.api, left)
+  return (
+    <ImportDialog
+      key={left[0].token}
+      offer={left[0]}
+      part={offers.length > 1 ? `${at + 1} of ${offers.length}` : ''}
+      after={left.slice(1, AT_ONCE).map(({ token, filename }) => ({
+        filename,
+        state: states.get(token) ?? 'Waiting',
+      }))}
+      {...props}
+    />
+  )
+}
+
 /** Imports one ZIP file, with the pages of its installer if it has one. */
-export function ImportDialog({
+function ImportDialog({
   offer,
   part,
+  after,
   api,
   nexus,
   data,
@@ -48,6 +75,8 @@ export function ImportDialog({
   offer: Offer
   /** Which one of several files this is, such as "1 of 2". */
   part: string
+  /** The next ones, and how far they are. */
+  after: { filename: string; state: string }[]
   api: LibraryApi
   nexus?: NexusApi
   data: Workspace
@@ -95,11 +124,7 @@ export function ImportDialog({
       setProgress((now) => now && update.progress)
       setReading((now) => now && update.progress)
     })
-    return () => {
-      void sub.then((stop) => stop())
-      // Without this window, nobody needs what Atrium may still be reading.
-      void api.cancel(offer.token)
-    }
+    return () => void sub.then((stop) => stop())
   }, [api, offer.token])
 
   const library = useRef(data.variants)
@@ -377,6 +402,16 @@ export function ImportDialog({
           )}
         </div>
         {work && <Bar {...work} />}
+        {after.length > 0 && (
+          <ul className="at-after t-small" aria-label="Next files">
+            {after.map(({ filename, state }, i) => (
+              <li key={i}>
+                <span className="t-path">{filename}</span>
+                <span>{state}</span>
+              </li>
+            ))}
+          </ul>
+        )}
         <footer>
           <button
             type="button"

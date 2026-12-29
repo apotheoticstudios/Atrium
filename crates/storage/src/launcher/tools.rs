@@ -496,8 +496,21 @@ impl Store {
             name,
         })
     }
+    /// The folder that a tool gets for its output, if its arguments ask for one.
+    pub(crate) fn output_for(&self, program: &Path, target: &Target) -> Result<Option<String>> {
+        let path = program.canonicalize().unwrap_or(program.to_owned());
+        let sql = "SELECT 1 FROM local_tools WHERE path=?1 AND instr(arguments,'{output}')";
+        if !self.0.prepare(sql)?.exists([path.to_str()])? {
+            return Ok(None);
+        }
+        self.folder_for(Some(target), "output")
+    }
     /// What a placeholder stands for, or nothing if it has not been chosen or saved yet.
-    fn folder_for(&self, target: Option<&Target>, placeholder: &str) -> Result<Option<String>> {
+    pub(super) fn folder_for(
+        &self,
+        target: Option<&Target>,
+        placeholder: &str,
+    ) -> Result<Option<String>> {
         let path = match placeholder {
             "game" | "data" => {
                 let Some(game) = self.selected_game()? else {

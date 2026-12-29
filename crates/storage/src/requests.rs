@@ -85,6 +85,11 @@ pub enum Request {
         id: i64,
         verdict: Option<Verdict>,
     },
+    /// Updates the mod with the output of a tool after a run of it.
+    CaptureOutput {
+        event: i64,
+        target: Target,
+    },
     /// Turns files that a tool wrote into a mod.
     Capture {
         capture: Capture,
@@ -261,6 +266,7 @@ impl Request {
             self,
             Self::Verify
                 | Self::Capture { .. }
+                | Self::CaptureOutput { .. }
                 | Self::MoveLibrary
                 | Self::BringOver { .. }
                 | Self::InstallCollected { .. }
@@ -331,6 +337,9 @@ impl Store {
             Request::RunText { id, file } => json!(self.run_text(id, &file)?),
             Request::TextChange { id, path } => json!(self.text_change(id, &path)?),
             Request::SetVerdict { id, verdict } => json!(self.set_verdict(id, verdict)?),
+            Request::CaptureOutput { event, target } => {
+                json!(self.capture_output(event, &target, places, progress)?)
+            }
             Request::Capture { capture, target } => {
                 json!(self.capture(&capture, target.as_ref(), places, progress)?)
             }

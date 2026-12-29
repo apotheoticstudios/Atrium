@@ -347,16 +347,16 @@ fn one_thread_that_fails_ends_the_others() {
         let (list, contents) = lab.open(&archive).unwrap();
         let wanted = (0..list.len()).collect();
         // All of them fail, small and large ones, as on a full drive.
-        let full = |_: usize, _: &mut dyn Read| Err(DISK_FULL);
+        let full = |_: usize, _: &mut dyn Read| Err(crate::DISK_FULL);
         let failure = contents.read(&wanted, "Test", &full, &mut |_| true);
-        assert_eq!(failure.unwrap_err().code, DISK_FULL.code);
+        assert_eq!(failure.unwrap_err().code, crate::DISK_FULL.code);
         // Only one does.
         let one = |i: usize, input: &mut dyn Read| match i {
-            20 => Err(DISK_FULL),
+            20 => Err(crate::DISK_FULL),
             _ => Ok(io::copy(input, &mut io::sink()).map(drop)?),
         };
         let failure = contents.read(&wanted, "Test", &one, &mut |_| true);
-        assert_eq!(failure.unwrap_err().code, DISK_FULL.code);
+        assert_eq!(failure.unwrap_err().code, crate::DISK_FULL.code);
         // The user cancels while a thread is busy.
         let slow = |_: usize, _: &mut dyn Read| {
             std::thread::sleep(std::time::Duration::from_millis(120));

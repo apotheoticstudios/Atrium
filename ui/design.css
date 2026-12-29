@@ -1960,6 +1960,29 @@ ol {
 .at-import [hidden] {
   display: none;
 }
+.at-after {
+  display: grid;
+  gap: 4px;
+  margin: var(--space-4) 0 0;
+  padding: var(--space-3) 0 0;
+  border-top: 1px solid var(--line);
+  color: var(--ink-muted);
+  list-style: none;
+}
+.at-after li {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+.at-after .t-path {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.at-after span + span {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+}
 .at-use {
   width: 64px;
   height: 22px;
@@ -2348,10 +2371,9 @@ ol {
 }
 @container (max-width:800px) {
   .at-toollist :is(.at-mod, .at-mod-head) {
-    grid-template-columns: 14px 26px 28px minmax(140px, 1fr) var(--w5, 80px) var(--w6, 180px) 98px;
+    grid-template-columns: 14px 26px 28px minmax(140px, 1fr) var(--w5, 80px) var(--w7, 120px) 98px;
   }
-  .at-toollist .at-mod > .last,
-  .at-toollist .at-mod-head > :nth-child(7) {
+  .at-toollist :is(.at-mod, .at-mod-head) > :nth-child(6) {
     display: none;
   }
 }
@@ -2578,6 +2600,9 @@ ol {
 @container (max-width:700px) {
   .at-toollist :is(.at-mod, .at-mod-head) {
     grid-template-columns: 14px 26px 28px minmax(0, 1fr) 68px 138px 90px;
+  }
+  .at-toollist :is(.at-mod, .at-mod-head) > :nth-child(7) {
+    display: block;
   }
 }
 @container (max-width:420px) {

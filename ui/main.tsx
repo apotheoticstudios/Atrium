@@ -75,6 +75,7 @@ const library: LibraryApi | undefined = desktop
         desktop.event.listen<Parameters<typeof cb>[0]>('zip-drop', (e) => cb(e.payload)),
       progress: (cb) =>
         desktop.event.listen<Parameters<typeof cb>[0]>('import-progress', (e) => cb(e.payload)),
+      prepare: (token) => desktop.core.invoke('prepare_import', { token }),
       importZip: (token, details, choices, nexus) =>
         invoke('import_zip', { token, details, choices, nexus }),
       installer: (token, target) => invoke('open_installer', { token, target }),
@@ -157,6 +158,7 @@ const alone = new Set<keyof Answers>([
   'useCollection',
   'removeCollection',
   'capture',
+  'captureOutput',
   'verify',
   'beginSearch',
   'answerSearch',

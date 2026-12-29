@@ -1,6 +1,6 @@
 //! Keep the user's manual order independent of constraints. Removing a rule
 //! restores the previous tie order. Disabled rows retain their original slots.
-use crate::{path_key::fold, Failure, Result, Row};
+use crate::{path_key::fold, runs::MADE, Failure, Result, Row};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -179,10 +179,17 @@ fn sort(rows: &[Row], index: &HashMap<String, usize>, rules: &[Rule]) -> Result<
         .iter()
         .enumerate()
         .filter_map(|(i, r)| r.enabled.then_some(i));
-    let mut ready: BTreeSet<_> = enabled.clone().filter(|&i| incoming[i] == 0).collect();
+    // What a tool made from the other mods comes after them, unless a rule says otherwise. One that
+    // has to lose to a mod goes first, so that this mod does not win over the others too.
+    let turn = |i: usize| {
+        let made = rows[i].variant_id.starts_with(MADE);
+        (made, made && graph[i].is_empty(), i)
+    };
+    let ready = enabled.clone().filter(|&i| incoming[i] == 0);
+    let mut ready: BTreeSet<_> = ready.map(turn).collect();
     let mut order = rows.to_vec();
     for slot in enabled {
-        let Some(next) = ready.pop_first() else {
+        let Some((_, _, next)) = ready.pop_first() else {
             let cycle = cycle_path(&graph, &incoming)
                 .into_iter()
                 .map(|i| rows[i].variant_id.clone())
@@ -196,7 +203,7 @@ fn sort(rows: &[Row], index: &HashMap<String, usize>, rules: &[Rule]) -> Result<
         for &to in &graph[next] {
             incoming[to] -= 1;
             if incoming[to] == 0 {
-                ready.insert(to);
+                ready.insert(turn(to));
             }
         }
     }
@@ -275,6 +282,20 @@ mod tests {
                 .collect::<Vec<_>>(),
             ["b", "off", "c", "a", "d"]
         );
+    }
+
+    #[test]
+    fn what_a_tool_made_comes_last_unless_a_rule_says_otherwise() {
+        let names = ["made-1", "a", "off", "made-2", "b", "c"];
+        let order = |rules: &[(&str, &str)]| {
+            let order = resolve_names(&names, rules).unwrap().order;
+            let ids: Vec<_> = order.into_iter().map(|row| row.variant_id).collect();
+            ids.join(" ")
+        };
+        assert_eq!(order(&[]), "a b off c made-1 made-2");
+        assert_eq!(order(&[("made-1", "a")]), "b c off made-1 a made-2");
+        assert_eq!(order(&[("made-2", "b")]), "a c off made-2 b made-1");
+        assert_eq!(order(&[("made-2", "made-1")]), "a b off c made-2 made-1");
     }
 
     #[test]

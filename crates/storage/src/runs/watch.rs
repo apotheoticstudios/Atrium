@@ -270,7 +270,7 @@ fn is_large(path: &str) -> bool {
         .any(|kind| end.eq_ignore_ascii_case(kind))
 }
 /// Turns steps of 100 nanoseconds since 1601 into milliseconds since 1970.
-fn since_1970(ticks: i64) -> i64 {
+pub(super) fn since_1970(ticks: i64) -> i64 {
     ticks / 10_000 - 11_644_473_600_000
 }
 

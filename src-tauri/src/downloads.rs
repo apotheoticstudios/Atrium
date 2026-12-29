@@ -2,7 +2,7 @@
 //! Requests run on worker threads and never while the library is locked.
 use super::{
     beside, browse, database, db,
-    imports::offer,
+    imports::{ahead, offer, turn},
     nexus::{needs, NEEDS_AT_ONCE},
     work,
 };
@@ -13,6 +13,7 @@ use atrium_online::{
 use atrium_storage::{
     collections::{Origin, State},
     nexus::{from_address, origin, Source, GAME},
+    several,
     sums::Sums,
     Failure, Store,
 };
@@ -228,7 +229,13 @@ fn collect(app: &AppHandle, ready: &Ready) -> Result<bool, Failure> {
         for (at, member) in store.collection(&collection.id)?.into_iter().enumerate() {
             let wanted = matches!(member.origin, Origin::Nexus { mod_id, file_id, .. } if (mod_id, file_id) == file);
             if wanted && member.state != State::Installed {
-                let archive = Some((&*ready.path, sums.as_ref()));
+                // Several downloads can arrive at once. Only this part of the work does not wait.
+                let package = several(
+                    turn(app),
+                    || true,
+                    || ahead(&store.staging()?, &ready.path, sums.as_ref(), |_| true),
+                )?;
+                let archive = Some((package, sums.as_ref()));
                 store.install_collected(&collection.id, at, archive, |_| true)?;
                 taken = true;
             }

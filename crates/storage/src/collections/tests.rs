@@ -69,8 +69,23 @@ impl World {
             .id
     }
     fn install(&mut self, id: &str, at: usize, archive: Option<&Path>) -> Result<ImportResult> {
-        let archive = archive.map(|path| (path, None));
-        self.store.install_collected(id, at, archive, |_| true)
+        self.install_while(id, at, archive, |_| true)
+    }
+    fn install_while(
+        &mut self,
+        id: &str,
+        at: usize,
+        archive: Option<&Path>,
+        mut go_on: impl FnMut(Progress) -> bool,
+    ) -> Result<ImportResult> {
+        let staging = self.store.staging()?;
+        let open = |path: &Path| -> Result<_> {
+            let package = Package::open_in(Some(&staging), path, None, &mut go_on)?;
+            package.unpack(&staging, false, &mut go_on)?;
+            Ok((package, None))
+        };
+        let archive = archive.map(open).transpose()?;
+        self.store.install_collected(id, at, archive, go_on)
     }
     /// Installs a mod that nothing is wrong with.
     fn put(&mut self, id: &str, at: usize, archive: &Path) -> String {
@@ -620,8 +635,7 @@ fn an_installation_goes_on_after_a_stop_at_any_point() {
         let archive = archives.get(at).map(PathBuf::as_path);
         loop {
             let mut steps = 0;
-            let archive = archive.map(|path| (path, None));
-            let done = world.store.install_collected(&id, at, archive, |_| {
+            let done = world.install_while(&id, at, archive, |_| {
                 steps += 1;
                 steps <= stops
             });

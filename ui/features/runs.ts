@@ -32,7 +32,7 @@ export function useRuns(
       latest.current.show({
         kind: 'cross',
         title: `${event.subject}: ${state ?? title}`,
-        text: String(cause),
+        text: cause + (event.details.output ? ' Its output stays as it was.' : ''),
         actions: [{ label: 'Show report', go: () => latest.current.open(event) }],
       })
     }

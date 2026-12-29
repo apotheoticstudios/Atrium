@@ -1,22 +1,32 @@
 //! Turns what a tool or the game wrote into a mod of the library, so that it can be turned off,
 //! compared and undone like any other.
-use super::watch::Folder;
+use super::watch::{since_1970, Folder};
 use crate::{
     deployment::is_reserved,
-    events::{now, Happened},
-    launcher::is_regular,
+    events::{now, Event, Happened},
+    launcher::{is_regular, kind_of},
     library::{self, ImportResult, Metadata, NewFile, NewVersion},
     mutate,
     path_key::fold,
     preview::data_path,
-    read_rows,
+    priority, read_rows, select,
     unpack::{self, hex},
     Action, Failure, Progress, Result, Row, Store, Target,
 };
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, fs::File, path::PathBuf};
+use std::{
+    collections::{BTreeMap, HashSet},
+    fs::File,
+    path::PathBuf,
+};
+
+/// How the ID of a version begins that Atrium made from files that something wrote.
+pub(crate) const MADE: &str = "made-";
+/// What the record calls the folder for the output of a profile.
+pub(super) const OUTPUT: &str = "Output";
 
 /// Which files of an event to take.
 #[derive(Clone, Debug, Deserialize)]
@@ -32,10 +42,33 @@ pub struct Capture {
     pub files: Option<Vec<String>>,
 }
 
+/// The mod with everything that a tool wrote to the folder for its output.
+#[derive(Debug, Serialize)]
+pub struct Output {
+    pub name: String,
+    pub made: Made,
+}
+#[derive(Debug, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub enum Made {
+    /// The profile did not have it before.
+    Added,
+    Updated,
+    /// It has the same files already.
+    Same,
+    /// The tool wrote nothing, so the mod stays as it is.
+    Nothing,
+}
+
+/// Milliseconds that the clock for files can be behind on Windows.
+const TICK: i64 = 16;
 const NOTHING: Failure = Failure::new(
     "NOTHING_TO_CAPTURE",
     "None of these files is there any more, or none of them belongs to Skyrim.",
 );
+fn made_by(run: &Event) -> String {
+    format!("Files that {} wrote", run.subject)
+}
 /// Saves and settings belong to a profile, not to a mod. Skyrim writes these beside its program.
 fn is_clutter(key: &str) -> bool {
     let end = key.rsplit('.').next().unwrap_or_default();
@@ -55,21 +88,122 @@ impl Store {
     ) -> Result<ImportResult> {
         let mut event = self.2.begin("capture", capture.name.trim(), target);
         event.detail("from", capture.event);
-        let result = self.take(capture, target, places, &mut progress);
+        let changes = self.2.all_files(capture.event).map(|changes| {
+            let there = changes.into_iter().filter(|c| c.kind != Happened::Removed);
+            there.map(|c| (c.path, c.kind == Happened::Added)).collect()
+        });
+        let result =
+            changes.and_then(|files| self.take(capture, files, target, places, &mut progress));
         if let Ok(done) = &result {
             event.detail("variantId", done.variant_id.as_str());
         }
         event.end(result)
     }
 
+    /// The same for a run of a tool that has a folder for its output, without asking anything.
+    /// Everything in there counts that this run wrote, or that the last version of the mod has.
+    pub fn capture_output(
+        &mut self,
+        event: i64,
+        target: &Target,
+        places: &super::Places,
+        mut progress: impl FnMut(Progress) -> bool,
+    ) -> Result<Output> {
+        let run = self.2.get(event)?;
+        let before = read_rows(&self.0, &target.id)?;
+        let mut last = None;
+        for row in &before {
+            let sql = "SELECT v.name FROM variants v JOIN archives a ON a.variant_id=v.id
+                       WHERE v.id=?1 AND a.filename=?2 AND v.id LIKE ?3||'%'";
+            let args = params![row.variant_id, made_by(&run), MADE];
+            let name = self.0.query_row(sql, args, |r| r.get::<_, String>(0));
+            last = name
+                .optional()?
+                .map(|name| (name, &row.variant_id))
+                .or(last);
+        }
+        let mut had = HashSet::new();
+        if let Some((_, id)) = &last {
+            let sql = "SELECT path_key FROM variant_files WHERE variant_id=?1";
+            let mut find = self.0.prepare(sql)?;
+            let keys = find.query_map([id], |r| r.get::<_, String>(0))?;
+            had = keys.collect::<rusqlite::Result<_>>()?;
+        }
+        let program = run.details.get("program").and_then(|v| v.as_str());
+        let name = match program.and_then(|name| kind_of(name.as_ref())) {
+            Some("pandora") => "Pandora Output".into(),
+            _ => format!("{} Output", run.subject),
+        };
+        let mut output = Output {
+            name: last.as_ref().map_or(name, |(name, _)| name.clone()),
+            made: Made::Nothing,
+        };
+
+        let changed = self.2.all_files(event)?;
+        let changed: HashSet<_> = changed.iter().map(|change| fold(&change.path)).collect();
+        let folders = self.folders_of(run.id, Some(&target.id), places)?;
+        let folder = folders.iter().find(|folder| folder.name == OUTPUT);
+        let Some(folder) = folder.filter(|_| run.profile_id.as_ref() == Some(&target.id)) else {
+            return Ok(output);
+        };
+        let list = atrium_scan::list(&folder.path, |_| false, |_| true);
+        let list = list.map_err(|failure| Failure {
+            code: failure.code,
+            message: failure.message,
+        })?;
+        let (mut files, mut wrote) = (Vec::new(), false);
+        for (inside, entries) in &list.folders {
+            for entry in entries.iter().filter(|entry| !entry.link) {
+                let path = match inside.as_str() {
+                    "" => entry.name.to_string(),
+                    inside => format!("{inside}/{}", entry.name),
+                };
+                // One that is the same as before did not change, but the tool wrote it.
+                let new = since_1970(entry.written) + TICK >= run.started
+                    || changed.contains(&fold(&folder.file(&path)));
+                if new || data_path(&path).is_some_and(|(_, key)| had.contains(&key)) {
+                    wrote |= new && !is_clutter(&fold(&path));
+                    files.push((folder.file(&path), false));
+                }
+            }
+        }
+        if !wrote {
+            return Ok(output);
+        }
+        let capture = Capture {
+            event,
+            name: output.name.clone(),
+            from: Some(OUTPUT.into()),
+            files: None,
+        };
+        let done = match self.take(&capture, files, Some(target), places, &mut progress) {
+            // None of it belongs to Skyrim.
+            Err(failure) if failure.code == NOTHING.code => return Ok(output),
+            done => done?,
+        };
+        output.made = if read_rows(&self.0, &target.id)? == before {
+            Made::Same
+        } else {
+            let details = json!({ "from": event, "variantId": done.variant_id });
+            self.2.add("capture", &output.name, Some(target), details);
+            match last {
+                Some(_) => Made::Updated,
+                None => Made::Added,
+            }
+        };
+        Ok(output)
+    }
+
+    /// `changes` are files as the event spells them, with whether each one is new.
     fn take(
         &mut self,
         capture: &Capture,
+        changes: Vec<(String, bool)>,
         target: Option<&Target>,
         places: &super::Places,
         progress: &mut unpack::Report<'_>,
     ) -> Result<ImportResult> {
-        let _guard = library::lock(&self.1)?;
+        let _guard = library::wait(&self.1, progress)?;
         let run = self.2.get(capture.event)?;
         let folders = self.folders_of(run.id, run.profile_id.as_deref(), places)?;
         let from = capture
@@ -80,22 +214,22 @@ impl Store {
         let wanted: Option<Vec<_>> = wanted.map(|files| files.iter().map(|f| fold(f)).collect());
 
         let mut files = BTreeMap::new();
-        for change in self.2.all_files(run.id)? {
-            let key = fold(&change.path);
+        for (spelled, added) in changes {
+            let key = fold(&spelled);
             let left_out = wanted.as_ref().is_some_and(|wanted| !wanted.contains(&key));
-            if change.kind == Happened::Removed || left_out || is_clutter(&key) {
+            if left_out || is_clutter(&key) {
                 continue;
             }
             let inside = match &from {
                 Some(from) => key.strip_prefix(&format!("{from}/")).map(str::len),
                 // Everything else that is not in the folder of the game has a folder of ours first.
-                None if folders.iter().any(|f| f.holds(&change.path)) => None,
+                None if folders.iter().any(|f| f.holds(&spelled)) => None,
                 None => Some(key.len()),
             };
             // Folding keeps the number of folders, but not always the number of letters.
             let Some(inside) = inside else { continue };
             let depth = key[key.len() - inside..].matches('/').count() + 1;
-            let parts: Vec<_> = change.path.split('/').collect();
+            let parts: Vec<_> = spelled.split('/').collect();
             let inside = parts[parts.len() - depth..].join("/");
             let path = match (&from, inside.split_once('/')) {
                 (None, Some((top, rest))) if top.eq_ignore_ascii_case("data") => rest.to_owned(),
@@ -106,12 +240,10 @@ impl Store {
             let Some((path, key)) = data_path(&path) else {
                 continue;
             };
-            let Some(source) = locate(&folders, &change.path).filter(|path| is_regular(path))
-            else {
+            let Some(source) = locate(&folders, &spelled).filter(|path| is_regular(path)) else {
                 continue;
             };
-            let added = change.kind == Happened::Added;
-            files.insert(key, (path, source, change.path, added));
+            files.insert(key, (path, source, spelled, added));
         }
         if files.is_empty() {
             return Err(NOTHING);
@@ -138,7 +270,7 @@ impl Store {
         }
         let digest = hex(hash);
         let bytes = new.iter().map(|file| file.bytes).sum();
-        let id = format!("made-{digest}");
+        let id = format!("{MADE}{digest}");
         let root = self.1.clone();
         let tx = self
             .0
@@ -160,7 +292,7 @@ impl Store {
                 id: id.clone(),
                 details: details.validate()?,
                 digest,
-                filename: format!("Files that {} wrote", run.subject),
+                filename: made_by(&run),
                 bytes,
                 choices: None,
                 files: new,
@@ -168,6 +300,7 @@ impl Store {
             published = version.add(&tx, &root, stage.path(), None, progress)?.1;
         }
 
+        let mut changed = false;
         if let Some(target) = target {
             let family = "SELECT mod_id FROM variants WHERE id=?1";
             let family: String = tx.query_row(family, [&id], |r| r.get(0))?;
@@ -186,19 +319,27 @@ impl Store {
                     at = Some(place);
                 }
             }
+            changed = at.is_none_or(|place| rows[place] != row);
             match at {
                 Some(place) => rows[place] = row,
                 None => rows.push(row),
             }
-            let target = target.clone();
-            mutate(
-                &tx,
-                Action::Save {
-                    target,
+            if changed {
+                let mut policy = priority::read(&tx, &target.id)?;
+                // Somebody can have given a file to the version that this one replaces.
+                let on = |id: &String| rows.iter().any(|row| row.enabled && row.variant_id == *id);
+                policy.overrides.retain(|_, id| on(id));
+                let sql = "SELECT selected_id FROM settings";
+                let open: Option<String> = tx.query_row(sql, [], |r| r.get(0))?;
+                let save = Action::Save {
+                    target: target.clone(),
                     rows,
-                    policy: None,
-                },
-            )?;
+                    policy: Some(policy),
+                };
+                mutate(&tx, save)?;
+                // Saving a profile opens it, but the user can be in another one.
+                select(&tx, open.as_ref().unwrap_or(&target.id))?;
+            }
         }
         // Only files that a deployment may take away again. A file that was there before the run
         // stays the user's own.
@@ -223,7 +364,7 @@ impl Store {
         }
         tx.commit()?;
         published.keep();
-        if let Some(target) = target {
+        if let Some(target) = target.filter(|_| changed) {
             self.remember_now(&target.id, "changed")?;
         }
         Ok(ImportResult {

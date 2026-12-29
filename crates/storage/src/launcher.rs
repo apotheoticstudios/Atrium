@@ -3,6 +3,7 @@
 //! The desktop starts programs, with what `tool_start` or `game_path` gives it.
 mod compat;
 mod install;
+mod pandora;
 mod tools;
 mod version;
 use crate::{

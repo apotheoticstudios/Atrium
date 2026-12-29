@@ -14,7 +14,7 @@ use crate::{
     plugins,
     preview::{at_top, forget, Analysis, Provider, Winners, PLUGINS},
     priority, read_rows,
-    runs::{Certainty, Places},
+    runs::{Certainty, Places, MADE},
     unpack::{self, hex},
     Failure, Inspect, Result, Store, Target,
 };
@@ -683,7 +683,7 @@ pub(crate) fn inputs<'a>(
     let mut hash = Sha256::new();
     let mut any = false;
     for (key, provider) in files {
-        if takes(key) && !provider.variant_id.starts_with("made-") {
+        if takes(key) && !provider.variant_id.starts_with(MADE) {
             hash.update(format!("{key}\n{}\n", provider.digest));
             any = true;
         }

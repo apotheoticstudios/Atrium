@@ -36,7 +36,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 use suggest::{Has, Masters, Names, Profile};
 
@@ -175,8 +175,8 @@ pub struct Package {
     /// Why the installer that the archive has cannot be used.
     refused: Option<Failure>,
     pub(crate) member: Option<Membership>,
-    /// Its files, if finding out the rest took unpacking all of them.
-    kept: Option<Arc<Kept>>,
+    /// Its files, if finding out the rest took unpacking all of them, or if somebody did it ahead.
+    kept: OnceLock<Arc<Kept>>,
     /// Those of the installer, if the archive has to be unpacked to get to them.
     pictures: Option<Pictures>,
 }
@@ -208,13 +208,45 @@ impl Package {
         Self::read(source, archive, files, contents, staging, &mut progress).map(|read| read.0)
     }
 
+    /// Unpacks the archive before its import, which then only has to move the files. Leaves it if
+    /// that could be more than the import needs: an installer often takes a part of a ZIP, and
+    /// nobody knows of what as long as somebody `chooses`.
+    pub fn unpack(
+        &self,
+        staging: &Path,
+        chooses: bool,
+        mut progress: impl FnMut(Progress) -> bool,
+    ) -> Result<()> {
+        let part = !self.config.steps.is_empty() && (chooses || self.archive.extension == "zip");
+        if part || self.kept.get().is_some() {
+            return Ok(());
+        }
+        let (files, mut contents) = unpack::open(&self.path, &mut progress)?;
+        let sizes = files.iter().map(|file| file.bytes);
+        if !sizes.eq(self.files.list.iter().map(|file| file.bytes)) {
+            return Err(unpack::CHANGED);
+        }
+        let bytes = self.archive.bytes;
+        contents.keep_all("Extracting files", staging, bytes, &mut progress)?;
+        if let Some(kept) = contents.kept {
+            let _ = self.kept.set(kept);
+        }
+        Ok(())
+    }
+    /// The import looks for the space for its files itself now.
+    pub(crate) fn importing(&self) {
+        if let Some(kept) = self.kept.get() {
+            kept.copying();
+        }
+    }
+
     /// The files of the archive, which is also at `path`.
     pub(crate) fn contents(
         &self,
         path: &Path,
         progress: &mut unpack::Report<'_>,
     ) -> Result<Contents> {
-        match self.kept.as_ref().filter(|kept| kept.is_whole()) {
+        match self.kept.get().filter(|kept| kept.is_whole()) {
             Some(kept) => Ok(kept.into()),
             None => Ok(unpack::open(path, progress)?.1),
         }
@@ -274,7 +306,11 @@ impl Package {
             notes: Vec::new(),
             refused: None,
             member: None,
-            kept: contents.kept.clone(),
+            kept: contents
+                .kept
+                .clone()
+                .map(OnceLock::from)
+                .unwrap_or_default(),
             pictures: None,
             files: Files::new(Vec::new(), HashSet::new()),
         };
@@ -288,7 +324,7 @@ impl Package {
                 });
                 let plugins = plugins.map(|(at, _)| at).collect();
                 package.masters = suggest::read_masters(&plugins, &contents, progress)?;
-                if package.kept.is_none() && package.archive.extension != "zip" {
+                if package.kept.get().is_none() && package.archive.extension != "zip" {
                     let images = config.images().filter_map(|path| files.place(path));
                     let images = images.filter(|&at| files.list[at].bytes <= MAX_IMAGE);
                     let staging = staging.map_or_else(std::env::temp_dir, Path::to_owned);
@@ -340,7 +376,7 @@ impl Package {
     /// Installs the files with these MD5s to the paths beside them, whatever the installer says.
     /// Also returns the paths whose files the archive does not have.
     pub(crate) fn exact(
-        mut self,
+        self,
         wanted: &[(String, String)],
         staging: &Path,
         progress: &mut unpack::Report<'_>,
@@ -348,7 +384,9 @@ impl Package {
         let mut contents = self.contents(&self.path, progress)?;
         let all = (0..self.files.list.len()).collect();
         contents.keep(&all, staging, self.archive.bytes, progress)?;
-        self.kept = contents.kept.clone();
+        if let Some(kept) = &contents.kept {
+            let _ = self.kept.set(kept.clone());
+        }
         let known = contents.by_md5(progress)?;
         let (mut found, mut lacking) = (Vec::new(), Vec::new());
         for (path, md5) in wanted {
@@ -396,12 +434,12 @@ impl Package {
         let at = at
             .filter(|&at| self.files.list[at].bytes <= MAX_IMAGE)
             .ok_or(NO_IMAGE)?;
-        let bytes = match (&self.kept, &self.pictures) {
+        let bytes = match (self.kept.get(), &self.pictures) {
             (_, Some(pictures)) => pictures.get(at, go_on)?,
             (kept, _) => {
                 let go_on = &mut |_: Progress| go_on();
                 // The import can have taken the files away.
-                let contents = match kept.as_ref().filter(|kept| kept.open(at).is_ok()) {
+                let contents = match kept.filter(|kept| kept.open(at).is_ok()) {
                     Some(kept) => kept.into(),
                     None => unpack::open(&self.path, go_on)?.1,
                 };
