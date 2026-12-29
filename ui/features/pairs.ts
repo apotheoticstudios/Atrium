@@ -4,6 +4,8 @@ import type { Policy, Row, Rule, Variant } from '../types'
 /** A file that several mods bring in different versions. */
 export type Shared = {
   key: string
+  /** The key in most mods, if the file goes elsewhere. A choice for it counts too. */
+  also?: string
   path: string
   /** Every mod that has it, in mod order. */
   mods: (Provider & { mod: Variant })[]
@@ -64,7 +66,7 @@ export function conflictsOf(files: PreviewFile[], rows: Row[], variants: Variant
       .filter((p) => mods.has(p.variantId) && place.has(p.variantId))
       .map((p) => ({ ...p, mod: mods.get(p.variantId)! }))
       .sort((a, b) => place.get(a.variantId)! - place.get(b.variantId)!)
-    const item = { key: file.key, path: file.path, mods: having }
+    const item = { key: file.key, also: file.also, path: file.path, mods: having }
     const own: Pair[] = []
     having.forEach((a, i) => {
       for (const b of having.slice(i + 1)) {
@@ -91,6 +93,9 @@ export function conflictsOf(files: PreviewFile[], rows: Row[], variants: Variant
 /** What a tool made from the other mods. */
 const isMade = (mod: Variant) => mod.id.startsWith('made-')
 
+/** The keys under which there can be a choice for a file. The first one counts. */
+const keysOf = ({ key, also }: Shared) => (also === undefined ? [key] : [key, also])
+
 /** Who wins, after what the person decided. */
 export function judge(policy: Policy) {
   const rules = new Set(policy.rules.map((rule) => rule.before + ' ' + rule.after))
@@ -109,8 +114,8 @@ export function judge(policy: Policy) {
     ruled: ({ mods: [a, b] }: Pair) => ruled(a, b) || ruled(b, a),
     /** The mod whose copy of a file counts, unless a pair of it is still open. */
     file(file: Shared): { mod?: Variant; picked: boolean } {
-      const picked = Object.hasOwn(policy.overrides, file.key) && policy.overrides[file.key]
-      const own = picked && file.mods.find((m) => m.variantId === picked)
+      const key = keysOf(file).find((key) => Object.hasOwn(policy.overrides, key))
+      const own = key && file.mods.find((m) => m.variantId === policy.overrides[key])
       if (own) return { mod: own.mod, picked: true }
       const natural = file.mods.find((m) =>
         file.mods.every((o) => o.digest === m.digest || beats(m.mod, o.mod)),
@@ -170,7 +175,9 @@ export function decide(policy: Policy, pair: Pair, winner: number, active: Set<s
   const loser = winner >= 0 ? pair.mods[1 - winner].id : undefined
   const overrides = { ...policy.overrides }
   for (const file of pair.files) {
-    if (file.mods.length < 3 || overrides[file.key] === loser) delete overrides[file.key]
+    for (const key of keysOf(file)) {
+      if (file.mods.length < 3 || overrides[key] === loser) delete overrides[key]
+    }
   }
   return { rules, overrides }
 }
@@ -178,7 +185,7 @@ export function decide(policy: Policy, pair: Pair, winner: number, active: Set<s
 /** Gives files to a mod by hand. Choosing the mod that wins them anyway takes the choice back. */
 export function pick(policy: Policy, files: Shared[], winner: Variant | null): Policy {
   const overrides = { ...policy.overrides }
-  for (const file of files) delete overrides[file.key]
+  for (const key of files.flatMap(keysOf)) delete overrides[key]
   const rest = judge({ rules: policy.rules, overrides })
   for (const file of files) {
     if (winner && rest.file(file).mod?.id !== winner.id) overrides[file.key] = winner.id

@@ -160,6 +160,16 @@ fn a_plain_mod_goes_into_data_whatever_is_wrapped_around_it() {
     );
     // Nothing but settings still is a mod.
     assert_eq!(installed(&["Oak 1.2/Oak_KID.ini"]).0, ["Oak_KID.ini"]);
+    // Newer versions of some plugins have a folder for theirs.
+    let own = [
+        "BaseObjectSwapper/Oak_SWAP.ini",
+        "KeywordItemDistributor/Oak_KID.ini",
+    ];
+    for wrap in ["", "Oak 1.2/"] {
+        let [swap, kid] = own.map(|path| format!("{wrap}{path}"));
+        assert_eq!(installed(&[&swap, &kid]).0, own, "{wrap}");
+        assert_eq!(installed(&[&kid]).0, own[1..], "{wrap}");
+    }
 }
 
 #[test]

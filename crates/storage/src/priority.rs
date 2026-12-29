@@ -1,6 +1,6 @@
 //! Keep the user's manual order independent of constraints. Removing a rule
 //! restores the previous tie order. Disabled rows retain their original slots.
-use crate::{path_key::fold, runs::MADE, Failure, Result, Row};
+use crate::{path_key::fold, preview, runs::MADE, Failure, Result, Row};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -55,13 +55,25 @@ pub(super) fn read(db: &Connection, id: &str) -> rusqlite::Result<Policy> {
     })
 }
 
-/// What a policy means that a client sent. It can leave out what it does not know.
+/// What a policy means that a client sent. It can leave out what it does not know. The page only
+/// knows where a settings file ends up, but a choice is for the file that the mod has, so that it
+/// also counts with another version of the plugin that reads it.
 pub(super) fn complete(db: &Connection, id: &str, policy: Option<Policy>) -> Result<Policy> {
     let saved = read(db, id)?;
     let Some(mut policy) = policy else {
         return Ok(saved);
     };
     policy.hidden = policy.hidden.or(saved.hidden);
+    let mut moved = Vec::new();
+    for (key, id) in &policy.overrides {
+        if let Some(own) = preview::own_key(db, id, key)? {
+            moved.push((key.clone(), own.to_owned(), id.clone()));
+        }
+    }
+    for (key, own, id) in moved {
+        policy.overrides.remove(&key);
+        policy.overrides.insert(own, id);
+    }
     Ok(policy)
 }
 
@@ -114,8 +126,7 @@ pub(super) fn validate_overrides(db: &Connection, rows: &[Row], policy: &Policy)
         let mut paths = lookup.query(params![id, key])?;
         while let Some(row) = paths.next()? {
             let display: String = row.get(0)?;
-            if crate::preview::data_path(&display).is_some_and(|(_, normalized)| normalized == *key)
-            {
+            if preview::data_path(&display).is_some_and(|(_, normalized)| normalized == *key) {
                 found += 1;
             }
         }

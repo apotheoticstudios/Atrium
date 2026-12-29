@@ -2,7 +2,7 @@
 use super::*;
 use crate::{
     journal::probe::{PROBE, SKIP_FLUSH},
-    launcher::{version::fixture, LaunchAction},
+    launcher::{version::fixture_of, LaunchAction},
     plugins::tests::World,
 };
 use std::{
@@ -20,11 +20,7 @@ const MANIFEST: &str = "\"AppState\"\n{\n\t\"appid\"\t\t\"489830\"\n\t\"StateFla
 const LIST: &str = "AppData/Skyrim Special Edition/ContentCatalog.txt";
 
 fn program(version: &str) -> Vec<u8> {
-    let mut file = fixture();
-    let parts = number(version);
-    file[688..692].copy_from_slice(&(parts[0] << 16 | parts[1]).to_le_bytes());
-    file[692..696].copy_from_slice(&(parts[2] << 16).to_le_bytes());
-    file
+    fixture_of(number(version)[..3].try_into().unwrap())
 }
 
 /// While a `steam.exe` ends, Windows does not say which one it is, so any test could take it for

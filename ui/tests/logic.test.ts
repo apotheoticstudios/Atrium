@@ -165,6 +165,23 @@ test('nobody wins a file until every pair of it has a winner', () => {
   expect(judge(decide(policy, ab, -1, all)).winner(ab)).toBe(-1)
 })
 
+test('a choice for a file that goes elsewhere counts under both of its paths', () => {
+  const variants = ['a', 'b'].map((name) => variant(name))
+  const rows = variants.map(({ name }) => row(name))
+  const moved = file('KeywordItemDistributor/Oak_KID.ini', { a: '1', b: '2' })
+  const shared = conflictsOf([{ ...moved, also: 'oak_kid.ini' }], rows, variants)
+  const [oak] = shared.files
+  const first = (policy: Policy) => judge(policy).file(oak)
+  // The library keeps a choice under the path that the mod itself has.
+  const saved = { ...nothing, overrides: { 'oak_kid.ini': 'a1' } }
+  expect(first(saved)).toMatchObject({ mod: { name: 'a' }, picked: true })
+  expect(pick(saved, [oak], variants[1]).overrides).toEqual({ [oak.key]: 'b1' })
+  expect(pick(saved, [oak], null).overrides).toEqual({})
+  expect(decide(saved, shared.pairs[0], 1, new Set(['a', 'b'])).overrides).toEqual({})
+  const both = { ...nothing, overrides: { 'oak_kid.ini': 'a1', [oak.key]: 'b1' } }
+  expect(first(both).mod?.name).toBe('b')
+})
+
 test('a plugin takes along what it needs or what needs it', () => {
   const plugin = (name: string, masters: string[] = [], fixed = false) =>
     ({ name, masters, fixed }) as Plugin

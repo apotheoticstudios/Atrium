@@ -323,10 +323,9 @@ impl Store {
             "This profile does not have this mod.",
         ))?;
         let deployment = self.deployment_state()?;
-        let current = deployment.deployed.as_ref().filter(|p| p.id == target.id);
         let mut story = ModStory {
             enabled: row.enabled,
-            deployed: current.is_some_and(|p| p.revision == target.revision),
+            deployed: deployment.has(target),
             ..ModStory::default()
         };
         let sql = "SELECT COUNT(*) FROM variant_files WHERE variant_id=?1";
@@ -715,7 +714,7 @@ impl Store {
         };
         let policy = priority::read(&self.0, profile)?;
         let order = priority::resolve(&self.0, &read_rows(&self.0, profile)?, &policy.rules)?;
-        let winners = Winners::read(&self.0, &order.order, &policy)?;
+        let winners = Winners::read(&self.0, &self.1, &order.order, &policy)?;
         let lines = self.saved_lines(profile)?;
         let lines: Vec<_> = lines
             .iter()

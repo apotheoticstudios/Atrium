@@ -124,7 +124,7 @@ impl Store {
         };
         let resolution = priority::resolve(&tx, &rows, &policy.rules)?;
         let winners = if resolution.cycle.is_empty() {
-            Some(Winners::read(&tx, &resolution.order, &policy)?)
+            Some(Winners::read(&tx, &self.1, &resolution.order, &policy)?)
         } else {
             None
         };

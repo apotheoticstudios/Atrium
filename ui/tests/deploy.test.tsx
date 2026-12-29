@@ -172,10 +172,32 @@ test('a deploy shows how far it is, and stops only while that still works', asyn
   expect(read()).toBe('2')
 })
 
+test('Deploy is ready again when files of the same revision belong elsewhere', async () => {
+  let outdated = false
+  const known = async (state: Promise<DeploymentState>) => ({ ...(await state), outdated })
+  const fake: DeploymentApi = {
+    ...api,
+    status: () => known(api.status()),
+    apply: async (id) => {
+      outdated = false
+      return api.apply(id)
+    },
+  }
+  await api.choose()
+  await mount({ deployment: fake })
+  await press('Deploy')
+  expect(deploy()).toBe('Deployed')
+  outdated = true
+  await mount({ deployment: fake })
+  expect(deploy()).toBe('Deploy')
+  await press('Deploy')
+  expect(deploy()).toBe('Deployed')
+})
+
 test('an interrupted deploy is undone at the next start, or says what is in the way', async () => {
   const idle: DeploymentState = {
     ...{ folder: '/test', missing: false, deployed: null },
-    ...{ managed: 0, game: false, released: [], recovery: null },
+    ...{ managed: 0, game: false, released: [], outdated: false, recovery: null },
   }
   const recovery = { id: 'op', paths: ['a.txt'], purge: false, review: false }
   let now: DeploymentState = { ...idle, recovery }

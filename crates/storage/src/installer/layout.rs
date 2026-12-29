@@ -11,12 +11,15 @@ use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 /// Folders that Skyrim, SKSE and common tools read in Data. No word that a folder of any other
 /// kind could have as well, such as tools or docs.
-const FOLDERS: [&str; 51] = [
+const FOLDERS: [&str; 55] = [
+    "animobjectswapper",
     "asi",
     "autobody",
+    "baseobjectswapper",
     "bash patches",
     "bashtags",
     "calientetools",
+    "craftingrecipedistributor",
     "dialogueviews",
     "distantland",
     "distantlod",
@@ -29,6 +32,7 @@ const FOLDERS: [&str; 51] = [
     "grass",
     "ini tweaks",
     "interface",
+    "keyworditemdistributor",
     "kiloader",
     "kreate",
     "lightplacer",

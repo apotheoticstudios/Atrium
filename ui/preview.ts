@@ -14,6 +14,8 @@ export type PreviewFile = {
   reason: 'single' | 'priority' | 'override'
   operation: 'add' | 'replace' | 'unchanged' | 'blocked' | null
   beforeDigest: string | null
+  /** The key that this file has in most mods, if it goes elsewhere. A choice for it counts too. */
+  also?: string
 }
 /** `file` is the key of the listed file that this is about, if there is one. */
 export type Blocker = { code: string; path: string; message: string; file: string | null }

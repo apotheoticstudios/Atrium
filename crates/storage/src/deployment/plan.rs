@@ -241,7 +241,7 @@ pub(super) fn prepare(
 ) -> Result<Prepared> {
     idle(db)?;
     let location = Location::load(db)?;
-    let state = state(db)?;
+    let state = state(db, library)?;
     let mut previous = owned(db)?;
     let next = if let Some(target) = target {
         check(db, target)?;
@@ -304,7 +304,7 @@ pub(super) fn prepare(
                 "Resolve the priority loop before deploying.",
             ));
         }
-        let mut winners = preview::Winners::read(db, &order.order, &policy)?;
+        let mut winners = preview::Winners::read(db, library, &order.order, &policy)?;
         if location.game {
             winners = winners.in_game();
         }

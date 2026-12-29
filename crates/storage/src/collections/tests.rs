@@ -1473,6 +1473,7 @@ fn an_export_comes_back_the_same() {
     // Three mods of the user: one from a page, one from nowhere, and one that they made.
     let mut sources = archives;
     let mut own = Vec::new();
+    let dll = crate::launcher::fixture_of([5, 0, 1]);
     for name in ["Paged", "Lost", "Mine"] {
         let plugin = plugin(0, &["Base.esp"]);
         let esp = format!("Data/{name}.esp");
@@ -1480,7 +1481,11 @@ fn an_export_comes_back_the_same() {
             (esp.as_str(), &plugin[..]),
             ("Data/textures/a.dds", name.as_bytes()),
         ];
-        if name != "Paged" {
+        // A deployment puts these into a folder, but the mods have them outside.
+        files.push(("Data/Elm_KID.ini", name.as_bytes()));
+        if name == "Paged" {
+            files.push(("Data/SKSE/Plugins/po3_KeywordItemDistributor.dll", &dll));
+        } else {
             files.push(("d3d11.dll", name.as_bytes()));
         }
         let files = &files[..];
@@ -1521,7 +1526,9 @@ fn an_export_comes_back_the_same() {
         enabled: false,
         ..row(&off)
     });
-    policy.overrides = [("textures/a.dds".to_owned(), own[1].clone())].into();
+    let kid = "keyworditemdistributor/elm_kid.ini";
+    let chosen = ["textures/a.dds", kid].map(|key| (key.to_owned(), own[1].clone()));
+    policy.overrides = chosen.into();
     world.save("Trees", rows, policy);
     let mut lines = world.lines("Trees");
     lines.insert(0, crate::plugins::tests::off("Lost.esp"));
@@ -1565,6 +1572,7 @@ fn an_export_comes_back_the_same() {
     assert_eq!(other.create(&id, "Copy"), []);
     assert_eq!(other.result("Copy"), world.result("Trees"));
     assert_eq!(other.result("Copy")["textures/a.dds"], b"Lost");
+    assert_eq!(other.result("Copy")[kid], b"Lost");
     assert_eq!(other.result("Copy")["root/d3d11.dll"], b"Mine");
     assert_eq!(other.order("Copy"), world.order("Trees"));
     let plugins = |world: &mut World, name: &str| {

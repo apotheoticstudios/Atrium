@@ -18,6 +18,8 @@ export type DeploymentState = {
   deployed: ProfileRef | null
   managed: number
   released: string[]
+  /** A new deployment of the same revision puts some files elsewhere. */
+  outdated: boolean
   recovery: Recovery | null
 }
 /** Whether mods are in the folder. Their profile can be gone, if a backup does not have it. */

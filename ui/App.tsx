@@ -745,7 +745,8 @@ export function App(props: AppProps) {
   const current = installed?.deployed?.id === saved.id
   const changes =
     current && deployed?.id === saved.id ? changesOf(profile.rows, variants, deployed) : undefined
-  const done = !!current && !draft && installed?.deployed?.revision === saved.revision
+  const done =
+    current && !draft && !installed.outdated && installed.deployed?.revision === saved.revision
   const purge = () => void deploy.start('purge')
   const nothing = hasFiles(installed) ? undefined : 'Nothing is deployed'
   const tools = sortTools(launch?.tools ?? [], pins.includes(PURGE))
@@ -946,7 +947,7 @@ export function App(props: AppProps) {
             unresolved={unresolved}
             launch={launch}
             installed={installed}
-            changes={done ? 0 : changes?.total}
+            changes={done ? 0 : changes?.total || undefined}
             perform={perform}
             act={act}
             onPlugins={again}

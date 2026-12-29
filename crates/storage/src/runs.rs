@@ -249,7 +249,7 @@ impl Store {
     fn owners(&self, profile: &str) -> Result<HashMap<String, String>> {
         let policy = priority::read(&self.0, profile)?;
         let order = priority::resolve(&self.0, &read_rows(&self.0, profile)?, &policy.rules)?;
-        let winners = Winners::read(&self.0, &order.order, &policy)?;
+        let winners = Winners::read(&self.0, &self.1, &order.order, &policy)?;
         Ok(winners.in_game().owners())
     }
 

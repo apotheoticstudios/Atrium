@@ -379,6 +379,7 @@ mod tests {
             deployed: None,
             managed: 0,
             released: Vec::new(),
+            outdated: false,
             recovery: None,
         };
         let id = || "plan".to_owned();

@@ -320,6 +320,7 @@ mod tests {
             reason: "priority".to_owned(),
             operation: None,
             before_digest: None,
+            also: None,
         }
     }
     fn analysis(files: Vec<PreviewFile>) -> Analysis {

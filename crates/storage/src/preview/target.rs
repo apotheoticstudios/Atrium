@@ -607,6 +607,7 @@ pub(super) fn observe_paths<'a>(
             reason: String::new(),
             operation: None,
             before_digest: None,
+            also: None,
         };
         let operation = if check_path(path, false).as_ref() != Some(&(path.clone(), key.clone())) {
             found.add(
@@ -792,6 +793,7 @@ mod tests {
                 reason: String::new(),
                 operation: None,
                 before_digest: None,
+                also: None,
             };
             let found = target.locate(&mut file, &mut report);
             (file.path, found)

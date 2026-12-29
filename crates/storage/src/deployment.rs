@@ -65,7 +65,17 @@ pub struct DeploymentState {
     pub deployed: Option<ProfileRef>,
     pub managed: usize,
     pub released: Vec<String>,
+    /// A new deployment of the same revision puts some files elsewhere.
+    pub outdated: bool,
     pub recovery: Option<Recovery>,
+}
+impl DeploymentState {
+    /// Whether the files of this profile are in the folder as they are now.
+    pub(crate) fn has(&self, target: &Target) -> bool {
+        let deployed = self.deployed.as_ref();
+        deployed.is_some_and(|p| p.id == target.id && p.revision == target.revision)
+            && !self.outdated
+    }
 }
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
@@ -118,7 +128,7 @@ pub(super) fn ended(db: &Connection, operation: &str) -> Option<bool> {
     db.query_row(sql, [operation], |r| r.get(0)).ok()
 }
 
-fn state(db: &Connection) -> Result<DeploymentState> {
+fn state(db: &Connection, library: &Path) -> Result<DeploymentState> {
     let target = db
         .query_row("SELECT folder,game FROM deployment", [], |r| {
             Ok((r.get::<_, String>(0)?, r.get(1)?))
@@ -165,9 +175,11 @@ fn state(db: &Connection) -> Result<DeploymentState> {
     } else {
         None
     };
+    let game = target.as_ref().is_some_and(|(_, game)| *game);
     Ok(DeploymentState {
         missing: target.is_some() && Location::load(db).is_err(),
-        game: target.as_ref().is_some_and(|(_, game)| *game),
+        game,
+        outdated: preview::misplaced(db, library, if game { "data/" } else { "" })?,
         folder: target.map(|(folder, _)| plain_path(&folder)),
         deployed,
         managed,
@@ -202,7 +214,7 @@ impl Store {
 
     pub fn deployment_state(&mut self) -> Result<DeploymentState> {
         let tx = self.0.transaction()?;
-        let view = state(&tx)?;
+        let view = state(&tx, &self.1)?;
         tx.commit()?;
         Ok(view)
     }
@@ -235,7 +247,7 @@ impl Store {
         let catalogue = self.catalogue();
         let tx = self.0.transaction_with_behavior(Immediate)?;
         idle(&tx)?;
-        let current = state(&tx)?;
+        let current = state(&tx, &self.1)?;
         if current.deployed.is_some() || current.managed > 0 {
             return Err(Failure::new(
                 "TARGET_IN_USE",
@@ -249,7 +261,7 @@ impl Store {
         )?;
         tx.execute("DELETE FROM deployment_plan", [])?;
         tx.execute("DELETE FROM created_dirs", [])?;
-        let view = state(&tx)?;
+        let view = state(&tx, &self.1)?;
         tx.commit()?;
         let folder = view.folder.as_deref().unwrap_or_default();
         self.2.add("target", folder, None, json!({ "game": game }));
@@ -271,13 +283,13 @@ impl Store {
                 ))
             }
         }
-        let old = state(&tx)?;
+        let old = state(&tx, &self.1)?;
         tx.execute_batch(
             "DELETE FROM file_journal; DELETE FROM deployment_operation;
              DELETE FROM deployment_plan; DELETE FROM managed_files;
              DELETE FROM created_dirs; DELETE FROM deployment;",
         )?;
-        let view = state(&tx)?;
+        let view = state(&tx, &self.1)?;
         tx.commit()?;
         let details = json!({ "managed": old.managed, "deployed": old.deployed });
         let folder = old.folder.unwrap_or_default();
@@ -358,7 +370,7 @@ impl Store {
             }
         }
         tx.execute("DELETE FROM deployment_plan", [])?;
-        let view = state(&tx)?;
+        let view = state(&tx, &self.1)?;
         tx.commit()?;
         let count = chosen.len();
         chosen.truncate(100);
@@ -472,7 +484,7 @@ impl Store {
         }
         remember_folders(&tx, &created)?;
         clear_operation(&tx, &work.plan.id)?;
-        let view = state(&tx)?;
+        let view = state(&tx, &self.1)?;
         tx.commit()?;
         self.clear_folders();
         self.note_outside();
@@ -554,7 +566,7 @@ impl Store {
         let tx = self.0.transaction_with_behavior(Immediate)?;
         remember_folders(&tx, &left)?;
         clear_operation(&tx, id)?;
-        let view = state(&tx)?;
+        let view = state(&tx, &self.1)?;
         tx.commit()?;
         self.clear_folders();
         self.note_outside();

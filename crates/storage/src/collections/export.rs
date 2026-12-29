@@ -11,7 +11,7 @@ use crate::{
     installer::saved_choices,
     library,
     nexus::GAME,
-    preview::{data_path, Analysis, ROOT},
+    preview::{data_path, own_key, Analysis, ROOT},
     unpack::{self, hex},
     Failure, LibraryFile, Progress, Result, Store, Target,
 };
@@ -173,12 +173,19 @@ impl Store {
                 };
                 pairs.extend(all[first..i].iter().map(|earlier| (*earlier, *later)));
             }
-            if file.reason == "override" {
-                let winner = places.get(file.winner_id.as_str());
-                let above = all.iter().skip_while(|at| Some(*at) != winner).skip(1);
-                for &at in above {
+            if file.reason == "override" && places.contains_key(file.winner_id.as_str()) {
+                let providers = file.providers.iter();
+                let above = providers.skip_while(|p| p.variant_id != file.winner_id);
+                for provider in above.skip(1) {
+                    let Some(&at) = places.get(provider.variant_id.as_str()) else {
+                        continue;
+                    };
                     let entry = &mut manifest.mods[at];
-                    let path = outside(&file.path, entry.beside_game());
+                    let own = match own_key(&self.0, &provider.variant_id, &file.key)? {
+                        Some(_) => file.path.rsplit('/').next().unwrap_or_default(),
+                        None => &file.path,
+                    };
+                    let path = outside(own, entry.beside_game());
                     entry.file_overrides.push(path.replace('/', "\\"));
                 }
             }

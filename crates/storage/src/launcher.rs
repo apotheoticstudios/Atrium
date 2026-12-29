@@ -27,8 +27,9 @@ pub(crate) use steam::{order, tail};
 pub(crate) use tools::kind_of;
 use tools::startable;
 pub use tools::{Tool, ToolStart};
+pub(crate) use version::version_of;
 #[cfg(test)]
-pub(crate) use version::fixture;
+pub(crate) use version::{fixture, fixture_of};
 
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
@@ -470,16 +471,14 @@ impl Store {
                     "blocked",
                     "The target folder moved or was replaced. Open Deployment to fix this.",
                 ),
-                Some(current) if current.id == t.id && current.revision == t.revision => {
-                    Check::new(
-                        "Deployment",
-                        "ok",
-                        match deployed.game {
-                            true => "This saved revision is deployed to Skyrim.",
-                            false => "This saved revision is deployed to a test folder.",
-                        },
-                    )
-                }
+                Some(_) if deployed.has(t) => Check::new(
+                    "Deployment",
+                    "ok",
+                    match deployed.game {
+                        true => "This saved revision is deployed to Skyrim.",
+                        false => "This saved revision is deployed to a test folder.",
+                    },
+                ),
                 // Skyrim would start with the files of something else.
                 _ if deployed.game => Check::new(
                     "Deployment",

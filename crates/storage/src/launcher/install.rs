@@ -74,9 +74,7 @@ pub(super) fn inspect(path: &Path, source: &str) -> Installation {
             false => is_game(path),
         };
     let runtime = if valid && !demo {
-        File::open(game)
-            .ok()
-            .and_then(|mut f| version::runtime(&mut f))
+        version::version_of(&game)
     } else {
         None
     };

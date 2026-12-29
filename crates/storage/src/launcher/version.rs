@@ -1,6 +1,10 @@
 //! Reads the version and the exports of a Windows program without loading it.
 //! Binary offsets are untrusted. Read only bounded header ranges.
-use std::io::{Read, Seek, SeekFrom};
+use std::{
+    fs::File,
+    io::{Read, Seek, SeekFrom},
+    path::Path,
+};
 
 fn word(data: &[u8], at: usize) -> Option<u16> {
     Some(u16::from_le_bytes(
@@ -136,6 +140,10 @@ impl Image {
     }
 }
 
+/// The version of a program or DLL. None if it has none that can be read.
+pub(crate) fn version_of(path: &Path) -> Option<String> {
+    runtime(&mut File::open(path).ok()?)
+}
 pub(super) fn runtime(file: &mut (impl Read + Seek)) -> Option<String> {
     let image = Image::open(file).filter(|image| image.is_64_bit)?;
     let (rva, length) = image.resources;
@@ -221,6 +229,13 @@ fn product_version(resource: &[u8]) -> Option<String> {
     is_version.then_some(text)
 }
 
+#[cfg(test)]
+pub(crate) fn fixture_of([major, minor, patch]: [u32; 3]) -> Vec<u8> {
+    let mut file = fixture();
+    file[688..692].copy_from_slice(&(major << 16 | minor).to_le_bytes());
+    file[692..696].copy_from_slice(&(patch << 16).to_le_bytes());
+    file
+}
 #[cfg(test)]
 pub(crate) fn fixture() -> Vec<u8> {
     let mut v = vec![0; 1024];
