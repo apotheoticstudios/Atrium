@@ -237,4 +237,8 @@ fn skyrims_own_files_are_compared_with_steams_list() {
     assert_eq!(files.missing, ["Data/Update.esm"]);
     assert_eq!(files.changed, ["SkyrimSE.exe"]);
     assert_eq!(files.same, 1);
+    // A whole program of another size is another version, which nothing should repair.
+    fs::write(game.join("SkyrimSE.exe"), crate::launcher::fixture()).unwrap();
+    let other = world.store.check_game_files().unwrap_err();
+    assert_eq!(other.code, "OTHER_VERSION");
 }

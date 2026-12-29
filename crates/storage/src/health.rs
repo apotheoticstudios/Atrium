@@ -473,6 +473,13 @@ impl Store {
             }
         }
         for found in compared.other_size {
+            // Atrium or another tool changed the version. A repair would bring the newest one back.
+            if game.runtime.is_some() && fold(&found.path) == "skyrimse.exe" {
+                return Err(Failure::new(
+                    "OTHER_VERSION",
+                    "The list of Steam is for another version of Skyrim than the one in this folder, so Atrium cannot compare them.",
+                ));
+            }
             if foreign(&found.path)? {
                 files.changed.push(found.path);
             }
