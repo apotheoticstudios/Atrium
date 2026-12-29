@@ -495,7 +495,7 @@ impl Store {
         let mut package = if entry.source.kind == BUNDLE {
             self.unbundle(id, position, entry, stage, progress)?
         } else if let Some(path) = archive {
-            let package = Package::open(path, &mut *progress)?;
+            let package = Package::open_in(Some(stage), path, &mut *progress)?;
             same = if entry.source.md5.is_some() {
                 md5 = Some(unpack::md5(path, progress)?);
                 md5 == entry.source.md5
@@ -530,7 +530,7 @@ impl Store {
             let wanted = files.map(|file| (entry.own_path(&file.path), file.md5.clone()));
             let wanted: Vec<_> = wanted.collect();
             let lacking;
-            (package, lacking) = package.exact(&wanted, progress)?;
+            (package, lacking) = package.exact(&wanted, stage, progress)?;
             if lacking.len() == wanted.len() {
                 return Err(OTHER_ARCHIVE);
             }

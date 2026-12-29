@@ -23,7 +23,7 @@ use crate::{
     path_key::fold,
     plugins::{Line, OFFICIAL},
     preview::{at_top, PLUGINS},
-    unpack::{self, Contents, Copied, Member},
+    unpack::{self, kept::Kept, Contents, Copied, Member},
     Failure, Progress, Result, Store,
 };
 use choose::{evaluate, Facts, Plan, State};
@@ -33,6 +33,7 @@ use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     path::{Path, PathBuf},
+    sync::Arc,
 };
 use suggest::{Has, Masters, Names, Profile};
 
@@ -163,6 +164,8 @@ pub struct Package {
     /// Why the installer that the archive has cannot be used.
     refused: Option<Failure>,
     pub(crate) member: Option<Membership>,
+    /// Its files, if finding out the rest took unpacking all of them.
+    kept: Option<Arc<Kept>>,
 }
 /// The collection that an archive is installed for. Its other mods answer the conditions of the
 /// installer then, instead of those in a profile.
@@ -174,19 +177,41 @@ pub(crate) struct Membership {
 
 impl Package {
     /// Looks into an archive anywhere on the computer. Reads the whole file once.
-    pub fn open(source: &Path, mut progress: impl FnMut(Progress) -> bool) -> Result<Self> {
+    pub fn open(source: &Path, progress: impl FnMut(Progress) -> bool) -> Result<Self> {
+        Self::open_in(None, source, progress)
+    }
+    /// Can leave unpacked files in a folder inside `staging` for as long as the package lives, so
+    /// that nothing has to unpack them again. See `Store::staging`.
+    pub fn open_in(
+        staging: Option<&Path>,
+        source: &Path,
+        mut progress: impl FnMut(Progress) -> bool,
+    ) -> Result<Self> {
         let archive = unpack::copy_archive(source, None, &mut progress)?;
-        let (files, mut contents) = unpack::open(source, &mut progress)?;
-        Self::read(source, archive, files, &mut contents, &mut progress)
+        let (files, contents) = unpack::open(source, &mut progress)?;
+        Self::read(source, archive, files, contents, staging, &mut progress).map(|read| read.0)
+    }
+
+    /// The files of the archive, which is also at `path`.
+    pub(crate) fn contents(
+        &self,
+        path: &Path,
+        progress: &mut unpack::Report<'_>,
+    ) -> Result<Contents> {
+        match self.kept.as_ref().filter(|kept| kept.is_whole()) {
+            Some(kept) => Ok(kept.into()),
+            None => Ok(unpack::open(path, progress)?.1),
+        }
     }
 
     pub(crate) fn read(
         source: &Path,
         archive: Copied,
         files: Vec<Member>,
-        contents: &mut Contents,
+        mut contents: Contents,
+        staging: Option<&Path>,
         progress: &mut unpack::Report<'_>,
-    ) -> Result<Self> {
+    ) -> Result<(Self, Contents)> {
         let mut files = Files::new(files, std::mem::take(&mut contents.folders));
         // Archives often have a folder around everything, so the ones nearest to the top count.
         let find = |name: &str| {
@@ -209,6 +234,9 @@ impl Package {
             .flatten()
             .filter(|&at| files.list[at].bytes <= MAX_XML)
             .collect();
+        if let Some(staging) = staging {
+            contents.keep(&wanted, staging, archive.bytes, progress)?;
+        }
         let loaded = contents.load(&wanted, progress)?;
         let get = |at: Option<usize>| at.and_then(|at| loaded.get(&at));
 
@@ -230,6 +258,7 @@ impl Package {
             notes: Vec::new(),
             refused: None,
             member: None,
+            kept: contents.kept.clone(),
             files: Files::new(Vec::new(), HashSet::new()),
         };
         if let Some(at) = config {
@@ -241,10 +270,10 @@ impl Package {
                     name.is_some_and(|name| at_top(name, &PLUGINS))
                 });
                 let plugins = plugins.map(|(at, _)| at).collect();
-                package.masters = suggest::read_masters(&plugins, contents, progress)?;
+                package.masters = suggest::read_masters(&plugins, &contents, progress)?;
                 package.config = config;
                 package.files = files;
-                return Ok(package);
+                return Ok((package, contents));
             }
             files.base.clear();
             package.refused = Some(wizard::UNREADABLE);
@@ -262,13 +291,14 @@ impl Package {
         if left_out.iter().any(|left| left.reason == layout::BESIDE) {
             package.notes.push("This archive has files that may belong beside SkyrimSE.exe. Copy them there yourself if the mod needs them.");
         }
-        Ok(Self {
+        let package = Self {
             kind,
             config,
             left_out,
             files,
             ..package
-        })
+        };
+        Ok((package, contents))
     }
 
     pub fn bytes(&self) -> u64 {
@@ -286,11 +316,16 @@ impl Package {
     /// Installs the files with these MD5s to the paths beside them, whatever the installer says.
     /// Also returns the paths whose files the archive does not have.
     pub(crate) fn exact(
-        self,
+        mut self,
         wanted: &[(String, String)],
+        staging: &Path,
         progress: &mut unpack::Report<'_>,
     ) -> Result<(Self, Vec<String>)> {
-        let known = unpack::open(&self.path, progress)?.1.by_md5(progress)?;
+        let mut contents = self.contents(&self.path, progress)?;
+        let all = (0..self.files.list.len()).collect();
+        contents.keep(&all, staging, self.archive.bytes, progress)?;
+        self.kept = contents.kept.clone();
+        let known = contents.by_md5(progress)?;
         let (mut found, mut lacking) = (Vec::new(), Vec::new());
         for (path, md5) in wanted {
             match known.get(&md5.to_ascii_lowercase()) {
@@ -320,13 +355,14 @@ impl Package {
     }
 
     /// One picture of the installer, by a path that `inspect_package` returned. In a 7z archive this can
-    /// mean unpacking everything before it.
+    /// mean unpacking everything before it, unless the package kept its files.
     pub fn image(&self, path: &str, mut progress: impl FnMut(Progress) -> bool) -> Result<Image> {
         const NO_IMAGE: Failure = Failure::new(
             "NO_IMAGE",
             "This picture is missing in the archive, too large or damaged.",
         );
-        let (files, contents) = unpack::open(&self.path, &mut progress)?;
+        let contents = self.contents(&self.path, &mut progress)?;
+        let files = &self.files.list;
         let key = fold(path);
         let at = files.iter().position(|file| file.key == key);
         let at = at
@@ -374,8 +410,10 @@ impl Store {
             bytes,
             extension,
         };
-        let (files, mut contents) = unpack::open(&path, &mut progress)?;
-        let package = Package::read(&path, archive, files, &mut contents, &mut progress)?;
+        let (files, contents) = unpack::open(&path, &mut progress)?;
+        let staging = self.staging()?;
+        let staging = Some(&*staging);
+        let (package, _) = Package::read(&path, archive, files, contents, staging, &mut progress)?;
         Ok(Package {
             stored: true,
             filename,

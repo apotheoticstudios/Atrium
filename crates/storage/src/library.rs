@@ -4,7 +4,7 @@ use crate::{
     logs, nexus, organize,
     preview::data_path,
     unpack::{
-        self,
+        self, kept,
         threads::{count, lock as held, unlock, Shared, FOLDER},
         Contents,
     },
@@ -208,7 +208,7 @@ pub(super) fn sweep(db: &Connection, root: &Path) {
         .flatten()
         .filter(|entry| {
             let name = entry.file_name();
-            ["import-", "profile-", "remove-", "loot-"]
+            ["import-", "profile-", "remove-", "loot-", kept::PREFIX]
                 .iter()
                 .any(|prefix| name.to_string_lossy().starts_with(prefix))
         })
@@ -216,7 +216,20 @@ pub(super) fn sweep(db: &Connection, root: &Path) {
     if stages.is_empty() {
         return;
     }
-    // Another window may be using these, and it holds the lock for as long as it does.
+    // Another window may be using these, and it holds the lock for as long as it does. An open
+    // archive has a lock of its own, since the user can take their time with an installer.
+    let (open, stages): (Vec<_>, Vec<_>) = stages.into_iter().partition(|entry| {
+        let name = entry.file_name();
+        name.to_string_lossy().starts_with(kept::PREFIX)
+    });
+    for stage in open {
+        if !kept::in_use(&stage.path()) {
+            log(fs::remove_dir_all(stage.path()).map_err(Failure::from));
+        }
+    }
+    if stages.is_empty() {
+        return;
+    }
     let _guard = match lock(root) {
         Ok(guard) => guard,
         Err(failure) => return log(Err(failure)),
@@ -661,6 +674,14 @@ pub(super) fn family(db: &Connection, details: &mut Metadata, digest: &str) -> R
 }
 
 impl Store {
+    /// Where an operation keeps its files until they are complete.
+    pub fn staging(&self) -> Result<PathBuf> {
+        directory(&self.1)?;
+        let staging = self.1.join("staging");
+        directory(&staging)?;
+        Ok(staging)
+    }
+
     pub fn list_files(&self, id: &str) -> Result<Vec<LibraryFile>> {
         let mut stmt = self.0.prepare(
             "SELECT display_path,bytes,digest FROM variant_files
@@ -751,24 +772,25 @@ impl Store {
         let stored = package.is_some_and(|package| package.stored);
         let opened;
         let (package, contents) = if let (true, Some(package)) = (stored, package) {
-            (package, unpack::open(source, progress)?.1)
+            (package, package.contents(source, progress)?)
         } else {
             let copy = unpack::copy_archive(source, Some(&staged), progress)?;
-            let (files, mut contents) = unpack::open(&staged, progress)?;
-            let package = match package {
+            match package {
                 Some(package) if package.archive.digest != copy.digest => {
                     return Err(Failure::new(
                         "ARCHIVE_CHANGED",
                         "This archive changed since you opened it. Open it again.",
                     ))
                 }
-                Some(package) => package,
+                Some(package) => (package, package.contents(&staged, progress)?),
                 None => {
-                    opened = Package::read(source, copy, files, &mut contents, progress)?;
-                    &opened
+                    let (files, contents) = unpack::open(&staged, progress)?;
+                    let inside = Some(stage.path());
+                    let read = Package::read(source, copy, files, contents, inside, progress)?;
+                    opened = read.0;
+                    (&opened, read.1)
                 }
-            };
-            (package, contents)
+            }
         };
         let archive = &package.archive;
         let digest = &archive.digest;

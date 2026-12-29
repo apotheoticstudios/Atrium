@@ -76,7 +76,7 @@ type Needs = BTreeMap<String, String>;
 /// What the plugins of an archive need, for each by its number. Nothing if that is too much to read.
 pub(super) fn read_masters(
     wanted: &BTreeSet<usize>,
-    contents: &mut Contents,
+    contents: &Contents,
     progress: &mut Report<'_>,
 ) -> Result<HashMap<usize, Masters>> {
     let mut left = LARGEST_HEADERS;

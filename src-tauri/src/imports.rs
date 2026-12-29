@@ -34,9 +34,7 @@ pub struct Entry {
     token: u64,
     pub path: PathBuf,
     cancel: Arc<AtomicBool>,
-    /// Set once somebody looked into it.
-    // shortcut: a skipped archive keeps its list of files until Atrium closes, drop it on skip if
-    // large ones add up.
+    /// Set once somebody looked into it. It can have a folder with everything in the archive.
     package: Option<Arc<Package>>,
     /// The profile that the open installer asks about.
     profile: Option<String>,
@@ -142,8 +140,11 @@ pub async fn reinstall(app: AppHandle, id: String) -> Result<Offer, Failure> {
 
 #[tauri::command]
 pub fn cancel_import(app: AppHandle, token: u64) {
-    if let Some(entry) = queue(&app).entries.iter().find(|e| e.token == token) {
-        entry.cancel.store(true, Ordering::Relaxed)
+    let mut queue = queue(&app);
+    let at = queue.entries.iter().position(|e| e.token == token);
+    if let Some(entry) = at.and_then(|at| queue.entries.remove(at)) {
+        entry.cancel.store(true, Ordering::Relaxed);
+        entry.forget();
     }
 }
 
@@ -155,12 +156,18 @@ impl Entry {
             let _ = app.emit("import-progress", Update { token, progress });
         })
     }
+    /// Deleting what is unpacked can take a moment, and nobody has to wait for that.
+    fn forget(self) {
+        std::thread::spawn(move || drop(self));
+    }
     /// Only the first question about an archive reads all of it.
     fn open(&self, app: &AppHandle) -> Result<Arc<Package>, Failure> {
         if let Some(package) = &self.package {
             return Ok(package.clone());
         }
-        let opened = Package::open(&self.path, self.progress(app)).map(Arc::new);
+        let staging = db(app).and_then(|store| store.staging()).ok();
+        let opened = Package::open_in(staging.as_deref(), &self.path, self.progress(app));
+        let opened = opened.map(Arc::new);
         if opened.is_err() {
             self.finish(app, &opened);
         }
@@ -292,7 +299,6 @@ pub async fn import_zip(
     let handle = app.clone();
     // The sentence about an import says more than its failure alone, so `named` is not for this.
     let result = super::work("Importing an archive", move || {
-        let progress = entry.progress(&handle);
         let mut store = db(&handle)?;
         let result = match &entry.package {
             Some(package) => store.import_package(
@@ -300,10 +306,10 @@ pub async fn import_zip(
                 details,
                 choices.as_deref().unwrap_or_default(),
                 profile.as_deref().or(entry.profile.as_deref()),
-                progress,
+                entry.progress(&handle),
             ),
             None if choices.is_some() => Err(expired()),
-            None => store.import_zip(&entry.path, details, progress),
+            None => store.import_zip(&entry.path, details, entry.progress(&handle)),
         };
         if let (Ok(done), Some(file)) = (&result, nexus) {
             // The import is done. Without this, the file name still says which mod it is.
@@ -317,6 +323,7 @@ pub async fn import_zip(
             nexus::imported(&handle, &entry.path);
         }
         entry.finish(&handle, &result);
+        entry.forget();
         result
     })
     .await;

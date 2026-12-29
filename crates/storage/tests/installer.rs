@@ -563,6 +563,10 @@ fn a_refused_or_cancelled_import_leaves_nothing_behind() {
     );
     let bytes = fs::read(&path).unwrap();
     fs::write(&path, &bytes[..bytes.len() - 1]).unwrap();
-    assert_eq!(import(&mut world, &[], never).unwrap_err(), "BAD_ZIP");
+    let cut = import(&mut world, &[], never).unwrap_err();
+    assert_eq!(
+        cut, "ARCHIVE_CHANGED",
+        "nobody has to read what is left of it"
+    );
     assert!(world.kept("staging").is_empty());
 }

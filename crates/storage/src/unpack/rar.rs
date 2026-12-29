@@ -4,8 +4,6 @@
 //!
 //! That `tar` says nothing when an archive is cut short or a file does not fit its checksum. So
 //! what came out is compared with the sizes and checksums in the archive.
-//!
-//! shortcut: an import unpacks them twice, once to look inside. Keep the folder if that annoys.
 use super::{bomb, damaged, limit, report, room, Listed, Names, Report, MAX_ENTRIES};
 use crate::{journal::is_link, logs, Failure, Result};
 use std::{

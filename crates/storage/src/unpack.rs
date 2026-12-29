@@ -1,5 +1,6 @@
 //! Archives are always unpacked into a fresh private directory. A member name is
 //! catalogue metadata, never a destination passed to the OS.
+pub(crate) mod kept;
 mod rar;
 mod seven;
 #[cfg(test)]
@@ -13,6 +14,7 @@ use crate::{
     path_key::check_path,
     Failure, Result, DISK_FULL,
 };
+use kept::Kept;
 use md5::Md5;
 use sha2::{Digest, Sha256};
 use std::{
@@ -331,8 +333,12 @@ pub(crate) struct Contents {
     /// The keys of the folders that it lists. Many archives only list the files in them.
     pub folders: HashSet<String>,
     reader: Reader,
+    /// All of its files, if somebody unpacked them already.
+    pub kept: Option<Arc<Kept>>,
 }
 enum Reader {
+    /// Everything is unpacked.
+    None,
     /// Where each file is in the ZIP.
     Zip(ZipArchive<Buffered>, Vec<usize>),
     Seven(Box<seven::Seven>),
@@ -442,11 +448,58 @@ pub(crate) fn open(path: &Path, f: &mut Report<'_>) -> Result<(Vec<Member>, Cont
         sizes: files.iter().map(|file| file.bytes).collect(),
         folders,
         reader,
+        kept: None,
     };
     Ok((files, contents))
 }
 
+impl From<&Arc<Kept>> for Contents {
+    fn from(kept: &Arc<Kept>) -> Self {
+        Self {
+            sizes: kept.sizes(),
+            folders: HashSet::new(),
+            reader: Reader::None,
+            kept: Some(kept.clone()),
+        }
+    }
+}
 impl Contents {
+    /// Unpacks everything into a new folder in `inside` if it takes about as long to only get to
+    /// these files. The import can do without it, so it goes on if this fails, such as on a drive
+    /// without the space for it beside a copy of the archive.
+    pub fn keep(
+        &mut self,
+        wanted: &BTreeSet<usize>,
+        inside: &Path,
+        archive: u64,
+        f: &mut Report<'_>,
+    ) -> Result<()> {
+        /// Unpacking this much again is hardly noticed.
+        const LEAST: u64 = 32 << 20;
+        let total = self.sizes.iter().sum::<u64>();
+        let worth = match &self.reader {
+            Reader::Seven(seven) => total >= LEAST && seven.work(wanted) >= total / 2,
+            Reader::Unpacked(_) => true,
+            Reader::Zip(..) | Reader::None => false,
+        };
+        if !worth || self.kept.is_some() || room(inside, total + archive).is_err() {
+            return Ok(());
+        }
+        let all = (0..self.sizes.len()).collect();
+        let unpacked = kept::folder(inside).and_then(|folder| {
+            let digests = self.unpack(&all, folder.1.path(), "Reading installer", f)?;
+            Ok((folder, digests))
+        });
+        let (folder, mut digests) = match unpacked {
+            Err(failure) if failure.code != CANCELLED.code => return Ok(()),
+            unpacked => unpacked?,
+        };
+        let files = self.sizes.iter().enumerate();
+        let files = files.map(|(i, bytes)| (digests.remove(&i).unwrap_or_default(), *bytes));
+        self.kept = Some(Arc::new(Kept::new(folder, files.collect())));
+        Ok(())
+    }
+
     /// Reads the wanted files, in any order.
     fn read(
         &self,
@@ -455,7 +508,7 @@ impl Contents {
         take: &Take<'_>,
         f: &mut Report<'_>,
     ) -> Result<()> {
-        if let Reader::Seven(seven) = &self.reader {
+        if let (Reader::Seven(seven), None) = (&self.reader, &self.kept) {
             return seven.read(wanted, stage, take, f);
         }
         let total = wanted.iter().map(|&i| self.sizes[i]).sum();
@@ -469,11 +522,12 @@ impl Contents {
             };
             Box::new(move |shared| {
                 while let Some(&i) = wanted.get(next.fetch_add(1, Relaxed)) {
-                    let input: Box<dyn Read> = match (&self.reader, &mut zip) {
-                        (Reader::Zip(_, places), Some(zip)) => {
+                    let input: Box<dyn Read> = match (&self.reader, &mut zip, &self.kept) {
+                        (_, _, Some(kept)) => Box::new(kept.open(i)?),
+                        (Reader::Zip(_, places), Some(zip), _) => {
                             Box::new(zip.by_index(places[i]).map_err(|_| damaged())?)
                         }
-                        (Reader::Unpacked(unpacked), _) => Box::new(unpacked.open(i)?),
+                        (Reader::Unpacked(unpacked), ..) => Box::new(unpacked.open(i)?),
                         _ => unreachable!("read above"),
                     };
                     take(i, &mut shared.watch(input))?;
@@ -491,6 +545,18 @@ impl Contents {
         dir: &Path,
         f: &mut Report<'_>,
     ) -> Result<HashMap<usize, String>> {
+        if let Some(kept) = &self.kept {
+            return kept.give(wanted, dir, f);
+        }
+        self.unpack(wanted, dir, "Extracting files", f)
+    }
+    fn unpack(
+        &self,
+        wanted: &BTreeSet<usize>,
+        dir: &Path,
+        stage: &'static str,
+        f: &mut Report<'_>,
+    ) -> Result<HashMap<usize, String>> {
         room(dir, wanted.iter().map(|&i| self.sizes[i]).sum())?;
         let digests = Mutex::new(HashMap::with_capacity(wanted.len()));
         let take = |i: usize, input: &mut dyn Read| {
@@ -498,7 +564,7 @@ impl Contents {
             lock(&digests).insert(i, digest);
             Ok(())
         };
-        self.read(wanted, "Extracting files", &take, f)?;
+        self.read(wanted, stage, &take, f)?;
         Ok(unlock(digests))
     }
 
