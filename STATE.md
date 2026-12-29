@@ -3,7 +3,7 @@
 The handoff between agents. Read it before you start and update it before you stop.
 Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT.md). Git has the history.
 
-**Updated:** 2026-12-29, at commit `ae2a229`
+**Updated:** 2026-12-29, at commit `fb581d8`
 
 ## How to use this file
 
@@ -30,16 +30,17 @@ Each time that Codex checks this file:
 
 States: `ready`, `doing`, `passed`, `failed`, `blocked` (say by what), `waiting` (say for what). Codex does not try a `blocked` row again until somebody sets it back to `ready`. After a fix, the coding session sets a `failed` row back to `ready` with the new build. Remove `passed` rows once "Works" has the result.
 
-| ID  | Do                                                                                                                                          | Should happen                                                                                                                                   | Build                   | State  |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------- | ------ |
-| H0  | Open Atrium in the VM and click, type and scroll in it. Try it from inside the VM first, since input through the UTM window was unreliable. | Every click and key arrives. Then set H1 to H6 to `ready`.                                                                                      | `8ab2699`               | passed |
-| H1  | Download one small mod in Browse, then restart Atrium.                                                                                      | Downloads is clear, the speed graph moves and the download is still listed.                                                                     | `8ab2699`               | passed |
-| H2  | Import three archives at once.                                                                                                              | The app stays responsive. Note when each mod can be used.                                                                                       | `8ab2699`               | failed |
-| H3  | Deploy another profile, then Stress again.                                                                                                  | Both work. Note both times.                                                                                                                     | `8ab2699`               | passed |
-| H4  | Purge. In Settings, Change version, 1.6.640, Download (11.5 GB, Steam open). Change to it, then back.                                       | The progress makes sense, and Settings shows the right version each time.                                                                       | `8ab2699`               | failed |
-| H5  | During a change of the version, end Atrium in Task Manager and start it again.                                                              | The game is one complete version. After changing back, no folder ending in `(kept by Atrium)` stays.                                            | `8ab2699`               | blocked |
-| H6  | Visit every page in a normal and a small window.                                                                                            | No cut off text, wrong alignment, unclear words or dead ends.                                                                                   | `8ab2699`               | failed |
-| H7  | Deploy Stress and start Skyrim.                                                                                                             | No message about files in the Data folder. The log of Keyword Item Distributor lists `LotD_Booksort_KID.ini` and `LotD_Keyword_Helper_KID.ini`. | `ae2a229`, from run 116 | passed |
+| ID  | Do                                                                                                                                                                          | Should happen                                                                                                                                                                    | Build     | State                              |
+| --- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ---------------------------------- |
+| H0  | Open Atrium in the VM and click, type and scroll in it. Try it from inside the VM first, since input through the UTM window was unreliable.                                 | Every click and key arrives. Then set H1 to H6 to `ready`.                                                                                                                       | `8ab2699` | passed                             |
+| H1  | Download one small mod in Browse, then restart Atrium.                                                                                                                      | Downloads is clear, the speed graph moves and the download is still listed.                                                                                                      | `8ab2699` | passed                             |
+| H2  | Import three archives at once.                                                                                                                                              | The app stays responsive. Note when each mod can be used.                                                                                                                        | `8ab2699` | failed                             |
+| H3  | Deploy another profile, then Stress again.                                                                                                                                  | Both work. Note both times.                                                                                                                                                      | `8ab2699` | passed                             |
+| H4  | Purge. In Settings, Change version, 1.6.640, Download (11.5 GB, Steam open). Change to it, then back.                                                                       | The progress makes sense, and Settings shows the right version each time.                                                                                                        | `8ab2699` | failed                             |
+| H5  | During a change of the version, end Atrium in Task Manager and start it again.                                                                                              | The game is one complete version. After changing back, no folder ending in `(kept by Atrium)` stays.                                                                             | `8ab2699` | blocked                            |
+| H6  | Visit every page in a normal and a small window.                                                                                                                            | No cut off text, wrong alignment, unclear words or dead ends.                                                                                                                    | `8ab2699` | failed                             |
+| H8  | With SkyHUD still on "None" in the profile, open Problems and press **Choose a preset**. Go through the installer up to "Example Presets", then close it without importing. | Problems lists "SkyHUD has no settings file", and the sidebar is not red because of it. The button opens the installer of SkyHUD, which has the presets. Then set H9 to `ready`. | `fb581d8` | waiting for the Windows test build |
+| H9  | In Library, Reinstall SkyHUD and choose "SkyHUD Default". Deploy, start Skyrim and load into the game.                                                                      | No message about an incompatible SkyHUD config. With `fb581d8` or newer, Problems also no longer lists SkyHUD.                                                                   | `8ab2699` | waiting for H8                     |
 
 Builds: `8ab2699` is in the folder `build15` in the VM. Newer ones come from GitHub Actions, as the download that ends in `-optimized`, once the Windows job has passed.
 
@@ -71,7 +72,7 @@ For each row: its ID and build, what you did, what you expected, what happened, 
 
 - H5 (`8ab2699`) blocked on timing. Started 1.6.1170 to 1.6.640 and used End task in Task Manager after seeing 529 MB/s disk activity. Expected one complete version. On restart Settings and the executable showed 1.6.640. Change back restored all 199 original paths and SHA-256 hashes and removed the kept folder. Cannot confirm whether End task landed during file moves. Blocks recovery verification.
 
-- H6 (`8ab2699`) failed (annoying). Visited all sidebar pages and Settings at 1282 x 850 and 882 x 650. Expected readable labels and stable navigation. Resizing Logs at the newest entry jumped back to older SKSE rows. Problems says IFrame Generator RE is missing while its note calls it optional. Settings says Skyrim deployment is unavailable despite the successful test deployment. Small: Library row 2 showed garbled accented text at both sizes. All pages reachable.
+- H6 (`8ab2699`) failed (annoying). Visited all sidebar pages and Settings at 1282 x 850 and 882 x 650. Expected readable labels and stable navigation. Resizing Logs at the newest entry jumped back to older SKSE rows. Problems says IFrame Generator RE is missing while its note calls it optional. Settings says Skyrim deployment is unavailable despite the successful test deployment. Small: Library row 2 showed garbled accented text at both sizes. All pages reachable. The words in Settings are corrected in `fb581d8`, the rest is open.
 
 - H7 (`92d38fe`, Windows run 116) passed. Deployed Stress and launched the spare Skyrim 1.6.1170 through SKSE. Reached the main menu without the Data folder warning. As expected, the fresh Keyword Item Distributor log listed `LotD_Booksort_KID.ini` and `LotD_Keyword_Helper_KID.ini`. Both files were under `Data\KeywordItemDistributor`. No issue.
 
@@ -79,13 +80,14 @@ For each row: its ID and build, what you did, what you expected, what happened, 
 
 - Windows VM, on a spare copy of Skyrim: changing 1.6.1170 to 1.6.640 and back restored every file.
 - Windows VM: Launch says when the profile is not deployed and offers Deploy. Skyrim then starts with SKSE and the mods of the profile Stress, up to the main menu.
+- Windows VM, build `92d38fe`: the settings files of Keyword Item Distributor are in its own folder. Skyrim starts without the message, and the log lists both files of Legacy of the Dragonborn.
 - GitHub: all Windows tests passed for `8ab2699` and `ae2a229`. The Mac job did not run, because no Mac was free.
 
 ## Not tested on Windows yet
 
 - The Download button for older Skyrim versions with the real Steam
 - The Downloads page
-- Settings files of Keyword Item Distributor 5, Base Object Swapper 4, AnimObject Swapper 3 and Crafting Recipe Distributor 5 in their own folders, with the real plugins in the game (H7). Tests with made-up plugins pass on the Mac.
+- Settings files of Base Object Swapper 4, AnimObject Swapper 3 and Crafting Recipe Distributor 5 in their own folders, with the real plugins in the game. Tests with made-up plugins pass on the Mac.
 - Killing Atrium while a version change moves files, and the clean-up at the next start
 - Importing several mods at once, and switching between large profiles
 
