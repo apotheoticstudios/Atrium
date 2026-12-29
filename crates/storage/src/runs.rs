@@ -130,8 +130,13 @@ impl Running {
     pub fn saw(&mut self, events: &Events, event: &atrium_run::Event) {
         match event {
             atrium_run::Event::Started(process) => {
-                if process.real || self.processes.len() < MOST_PROCESSES {
-                    self.processes.push(process.into());
+                let new = Seen::from(process);
+                // After a restart, Atrium meets a process again.
+                let known = |old: &Seen| old.pid == new.pid && old.started == new.started;
+                if self.processes.iter().any(known) {
+                    self.hung = false;
+                } else if process.real || self.processes.len() < MOST_PROCESSES {
+                    self.processes.push(new);
                 }
             }
             atrium_run::Event::Ended(process) => {
@@ -426,7 +431,8 @@ impl Store {
                 }
             }
         } else {
-            steam_codes(&mut running.processes);
+            let log = steam_log().unwrap_or_default();
+            self.steam_codes(&log, &mut running.processes);
         }
 
         let changes = {
@@ -527,6 +533,22 @@ impl Store {
             );
         }
         self.2.get(id)
+    }
+
+    /// Takes the exit codes of Skyrim from Steam's log, for a run that Atrium did not see the end
+    /// of. Windows uses the numbers of processes again, so the time has to fit as well.
+    fn steam_codes(&self, log: &[u8], processes: &mut [Seen]) {
+        let runs = atrium_traces::steam::game_runs(log);
+        for process in processes.iter_mut().filter(|process| process.real) {
+            let run = runs.iter().rfind(|run| {
+                // Steam writes local time, and only notices the game once that asks it something.
+                let sql = "SELECT unixepoch(?1,'utc')*1000-?2 BETWEEN -1000 AND 120000";
+                let args = params![run.started, process.started];
+                let fits = || self.0.query_row(sql, args, |r| r.get::<_, Option<bool>>(0));
+                run.pid == process.pid && fits() == Ok(Some(true))
+            });
+            process.code = process.code.or(run.and_then(|run| run.code));
+        }
     }
 
     /// Writes down what the user says about a run. None goes back to what Atrium thinks.
@@ -731,11 +753,9 @@ fn steam_build(folders: &[Folder]) -> Option<String> {
     atrium_traces::steam::manifest(&bytes)?.build
 }
 
-/// Takes the exit codes of Skyrim from Steam's log, for a run that Atrium did not see the end of.
-/// shortcut: Windows uses the numbers of processes again, so an old line can fit too. Compare the
-/// start times if that ever happens. Steam writes them in local time.
-fn steam_codes(processes: &mut [Seen]) {
-    let log = steam_roots().into_iter().find_map(|root| {
+/// The end of the log in which Steam writes how Skyrim ended.
+fn steam_log() -> Option<Vec<u8>> {
+    steam_roots().into_iter().find_map(|root| {
         let mut log = File::open(root.join("logs/gameprocess_log.txt")).ok()?;
         let mut bytes = Vec::new();
         use std::io::{Read, Seek, SeekFrom};
@@ -744,10 +764,5 @@ fn steam_codes(processes: &mut [Seen]) {
             .ok()?;
         log.take(512 << 10).read_to_end(&mut bytes).ok()?;
         Some(bytes)
-    });
-    let runs = atrium_traces::steam::game_runs(&log.unwrap_or_default());
-    for process in processes.iter_mut().filter(|process| process.real) {
-        let run = runs.iter().rfind(|run| run.pid == process.pid);
-        process.code = process.code.or(run.and_then(|run| run.code));
-    }
+    })
 }

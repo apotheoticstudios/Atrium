@@ -8,6 +8,7 @@ mod tests;
 
 use super::{install::Installation, small_text, version::Image, Check, Found};
 use crate::{
+    archives,
     deployment::InData,
     library,
     path_key::fold,
@@ -19,7 +20,7 @@ use crate::{
 use std::{
     collections::HashSet,
     fs::{self, File},
-    io::{Read, Seek},
+    io::{BufReader, Read, Seek},
     path::{Path, PathBuf},
 };
 
@@ -40,6 +41,34 @@ const OLD_LIBRARY_BUILDS: std::ops::Range<u32> = 520_128_000..1_748_217_600;
 /// A build of the game for GOG or Epic has another number in these bits. Which one this is does
 /// not matter here.
 const STORE_BITS: u32 = 0xF;
+
+/// The scripts that only SKSE has, the same in every version for this game. Without the first one,
+/// SkyUI says "Error code 1". SKSE also has newer ones of some that Skyrim keeps in its archives.
+const SCRIPTS: [&str; 23] = [
+    "SKSE.pex",
+    "ActorValueInfo.pex",
+    "ArmorAddon.pex",
+    "Art.pex",
+    "Camera.pex",
+    "ColorComponent.pex",
+    "ColorForm.pex",
+    "CombatStyle.pex",
+    "DefaultObjectManager.pex",
+    "EquipSlot.pex",
+    "FormType.pex",
+    "GameData.pex",
+    "HeadPart.pex",
+    "Input.pex",
+    "ModEvent.pex",
+    "NetImmerse.pex",
+    "SoundDescriptor.pex",
+    "SpawnerTask.pex",
+    "StringUtil.pex",
+    "TreeObject.pex",
+    "UI.pex",
+    "UICallback.pex",
+    "WornObject.pex",
+];
 
 /// Lets older versions of the game read plugins with version 1.71 in their header.
 const LONG_LIGHT_HELPER: &str = "backportedeslsupport.dll";
@@ -191,6 +220,11 @@ impl Store {
             ],
         ));
         let archives = self.files_in(analysis, &data, "", &[".bsa"]);
+        // One that is incomplete in another way has a warning already.
+        if game.skse && skse_problem(game).is_none() {
+            let scripts = self.files_in(analysis, &data, "Scripts", &[".pex"]);
+            checks.extend(skse_scripts(&scripts, &archives));
+        }
         checks.extend(self.archives(id, &on, archives));
         checks.extend(meshes(&self.1, analysis));
         checks
@@ -281,6 +315,37 @@ fn newer_plugins(version: Version, on: &[&Plugin]) -> Option<Check> {
                 "Skyrim {major}.{minor}.{build} cannot read plugins that need 1.6.1130 or newer"
             ),
             "Get versions of them for your game, or install Backported Extended ESL Support.",
+        ],
+    )
+}
+
+fn skse_scripts(loose: &[Candidate], archives: &[Candidate]) -> Option<Check> {
+    let mut missing: HashSet<_> = SCRIPTS.iter().map(|name| fold(name)).collect();
+    for script in loose {
+        missing.remove(&fold(&script.name));
+    }
+    // A mod can also pack them.
+    for archive in archives {
+        if missing.is_empty() {
+            break;
+        }
+        let open = || {
+            let file = File::open(&archive.path).ok()?;
+            let size = file.metadata().ok()?.len();
+            archives::list(BufReader::new(file), size)
+        };
+        for ((_, key), _) in open().unwrap_or_default() {
+            missing.remove(key.strip_prefix("scripts/").unwrap_or_default());
+        }
+    }
+    let missing = SCRIPTS.iter().filter(|name| missing.contains(&fold(name)));
+    warning(
+        "skse_scripts",
+        "SKSE scripts",
+        missing.map(|name| name.to_string()).collect(),
+        [
+            "Mods such as SkyUI report an error in the game, because Data\\Scripts lacks these files of SKSE",
+            "Copy the Data folder of SKSE into the game folder too. It is in the download from skse.silverlock.org.",
         ],
     )
 }

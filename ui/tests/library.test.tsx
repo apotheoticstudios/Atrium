@@ -18,6 +18,7 @@ import {
   press,
   profile,
   query,
+  rightClick,
   saved,
   text,
   twoMods,
@@ -48,6 +49,20 @@ test('the first start leads to an empty library, and a ZIP into the open profile
   expect((await profile()).rows).toHaveLength(1)
   await mount()
   expect(text('.at-first')).toBe('')
+})
+
+test('a mod has the same size in Mods, in Library and in its details', async () => {
+  await twoMods()
+  await mount()
+  const { variants } = await load()
+  const { bytes, expandedBytes } = variants.find((v) => v.name === 'Oak')!.archive!
+  const size = `${bytes + expandedBytes} B`
+  expect(column('> :last-child')[0]).toBe(size)
+  await rightClick(query('main .at-mod[data-i="0"]'))
+  await press('Details')
+  expect(text('.at-details')).toContain(`Size${size}, ${expandedBytes} B of it unpacked`)
+  await visit('library')
+  expect(column('> :last-child')[0]).toBe(size)
 })
 
 test('several ZIPs come one after another, and a new version replaces the old one', async () => {

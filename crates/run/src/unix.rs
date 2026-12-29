@@ -8,6 +8,7 @@ use std::{
     time::{Duration, SystemTime},
 };
 
+#[derive(Default)]
 pub struct Group {
     /// The numbers of processes of the real program that ran before.
     before: Vec<u32>,

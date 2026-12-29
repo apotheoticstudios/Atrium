@@ -1,5 +1,6 @@
 use super::*;
 use crate::{
+    archives::tests::bsa,
     launcher::{version::fixture, LaunchAction},
     plugins::tests::World,
 };
@@ -117,6 +118,7 @@ fn a_healthy_setup_has_no_findings() {
         ("Data/Loose.bsa", b"made up"),
         ("Data/SKSE/Plugins/In Game.dll", &new_dll(7, 0, &[])),
     ]);
+    world.add("Scripts of SKSE", &scripts(&SCRIPTS));
     world.add(
         "Healthy",
         &[
@@ -146,6 +148,63 @@ fn a_healthy_setup_has_no_findings() {
     assert_eq!(found(&mut world), []);
     let start = world.store.game_path(Some(world.target()), true, true);
     assert!(start.unwrap().ends_with("skse64_loader.exe"));
+}
+
+/// These files as a mod has them.
+fn scripts(names: &[&'static str]) -> Vec<(&'static str, &'static [u8])> {
+    let path = |name| &*format!("Scripts/{name}").leak();
+    names
+        .iter()
+        .map(|name| (path(name), &b"made up"[..]))
+        .collect()
+}
+
+#[test]
+fn skse_needs_its_scripts() {
+    let mut world = World::new();
+    world.choose_game(&[
+        ("SkyrimSE.exe", &fixture()),
+        ("Data/Skyrim.esm", b"made up"),
+        ("Data/Scripts/Other.pex", b"made up"),
+    ]);
+    world.add("Loose", &scripts(&SCRIPTS));
+    let packed = bsa(0x69, &[("scripts", &SCRIPTS)]);
+    world.add("Packed", &[("P.esp", &plugin(44, 1.7)), ("P.bsa", &packed)]);
+    let mut on = |world: &mut World, on: [bool; 2]| {
+        for (row, on) in world.rows.iter_mut().zip(on) {
+            row.enabled = on;
+        }
+        world.save();
+        found(world)
+    };
+    let data = world.dir.path().join("Skyrim Special Edition/Data");
+    let put = |path: &str| fs::write(data.join(path), "made up").unwrap();
+    let missing = |names: &[&str]| {
+        let names = names.iter().map(|name| name.to_string()).collect();
+        ("skse_scripts", names)
+    };
+    assert_eq!(on(&mut world, [false, false]), [], "without SKSE");
+    put("../skse64_loader.exe");
+    assert_eq!(
+        on(&mut world, [false, false]),
+        [],
+        "it has a warning already"
+    );
+
+    put("../skse64_1_6_1170.dll");
+    assert_eq!(on(&mut world, [false, false]), [missing(&SCRIPTS)]);
+    // Skyrim starts all the same.
+    let start = world.store.game_path(Some(world.target()), true, true);
+    assert!(start.unwrap().ends_with("skse64_loader.exe"));
+    assert_eq!(on(&mut world, [true, false]), []);
+    assert_eq!(on(&mut world, [false, true]), []);
+
+    put("Scripts/skse.PEX");
+    assert_eq!(on(&mut world, [false, false]), [missing(&SCRIPTS[1..])]);
+    for name in SCRIPTS {
+        put(&format!("Scripts/{name}"));
+    }
+    assert_eq!(on(&mut world, [false, false]), []);
 }
 
 #[test]
@@ -226,6 +285,7 @@ fn older_games_need_help_with_newer_files() {
         ("Data/SKSE/Plugins/New.dll", &new_dll(5, 0, &[])),
     ];
     world.choose_game(&game);
+    world.add("Scripts of SKSE", &scripts(&SCRIPTS));
     let files: [(&str, &[u8]); 2] = [
         ("New.esp", &plugin(44, 1.71)),
         ("Usual.esp", &plugin(44, 1.7)),

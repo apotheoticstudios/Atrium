@@ -187,7 +187,7 @@ The page does not offer the `mark` of a section, but it keeps what is there.
 
 `ui/features/HistoryPage.tsx` reads `events` in parts of 200, with the filters and the search in the query, and reads the newest part again when the workspace changes. `eventWords` in `ui/features/history.ts` has the words for every kind of event. A kind that it does not know shows its subject. "What it changed" compares the state after the event before with the state after this one, so the oldest recorded state has nothing to compare with and shows the message of the library.
 
-`useRuns` in `ui/features/runs.ts` holds the programs that run and reads them again with each event `run`. It shows a note when one ends badly. `openRuns` has no number of the tool, so Tools finds it by its name. `RunReport.tsx` is a tab in the window of an event. `MakeMod.tsx` guesses which folder stands for `Data` from the names in it, and takes all of its files. In tests, `run` of the bridge writes files and ends with a code, as if a program had run.
+`useRuns` in `ui/features/runs.ts` holds the programs that run and reads them again with each event `run`. It shows a note when one ends badly. The app then reads the launch state again, which has the number of saves. `openRuns` has no number of the tool, so Tools finds it by its name. `RunReport.tsx` is a tab in the window of an event. `MakeMod.tsx` guesses which folder stands for `Data` from the names in it, and takes all of its files. In tests, `run` of the bridge writes files and ends with a code, as if a program had run.
 
 ### Finding a broken mod
 
@@ -396,7 +396,7 @@ No archive or file is too large, as long as the drive has space: Nexus Mods has 
 
 ### Starting programs
 
-`crates/run` creates the process on Windows. Skyrim gets `SteamAppId`, so that Steam does not start its launcher instead. A tool that needs administrator rights goes through the question of Windows. Atrium never ends a program, and the game goes on when Atrium quits. Arguments of a tool are one text with `{game}`, `{data}`, `{plugins}` and `{output}`. Shells cannot be tools.
+`crates/run` creates the process on Windows. Skyrim gets `SteamAppId`, so that Steam does not start its launcher instead. A tool that needs administrator rights goes through the question of Windows. Atrium never ends a program, and the game goes on when Atrium quits. After a restart, `rejoin` opens the same process again by its number and start time, so Windows still tells its exit code. If it ended in between, only Steam's log or a crash report may say how, and otherwise the run is unclear. Arguments of a tool are one text with `{game}`, `{data}`, `{plugins}` and `{output}`. Shells cannot be tools.
 
 ### Real game folder
 

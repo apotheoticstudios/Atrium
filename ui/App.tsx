@@ -299,6 +299,8 @@ export function App(props: AppProps) {
       go('history', String(event.id))
     },
     (event) => {
+      // The card of the profile has the number of saves, which are back there by now.
+      void act({ type: 'status' }).catch(() => undefined)
       // The search on that page asks how it went.
       const tried = searches.some(({ trial }) => trial === event.profileId)
       if (tried && event.kind === 'game') go('problems')

@@ -3,7 +3,7 @@ import { Icon } from '../icons'
 import type { Action, LibraryApi, Profile, Variant, Workspace } from '../types'
 import { Confirm, Dialog, Menu, menuAt, type Item, type MenuAt } from './Dialog'
 import { failure } from './failure'
-import { bytes, nexusPage } from './format'
+import { bytes, nexusPage, space } from './format'
 import { useList, type Column } from './List'
 import { Copy } from './ModDetails'
 import type { Shown } from './Mods'
@@ -48,9 +48,6 @@ export function families(variants: Variant[], profiles: Profile[]): Family[] {
   return [...all.values()].sort((a, b) => a.name.localeCompare(b.name))
 }
 
-/** The library keeps the ZIP and its files. Files that several mods have only count once there. */
-const space = (versions: Variant[]) =>
-  versions.reduce((sum, { archive: a }) => sum + (a ? a.bytes + a.expandedBytes : 0), 0)
 const inUse = (mod: Family) => new Set(mod.used.values())
 /** Older versions that no profile has, of a mod that is in use. */
 const spare = (mod: Family) => {

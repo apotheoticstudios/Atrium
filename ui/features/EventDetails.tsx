@@ -280,6 +280,7 @@ function About({
   const { more } = eventWords(event)
   const { started, ended, details } = event
   const text = (name: string) => String(details[name] ?? '')
+  const unseen = details.verdict === 'unclear' && details.code === null
   const fact = (label: string, value: ReactNode) =>
     value && (
       <>
@@ -328,7 +329,7 @@ function About({
           </select>
         </>
       )}
-      {fact('End', text('meaning'))}
+      {fact('End', unseen ? 'Atrium did not see how it ended.' : text('meaning'))}
       {!hasReport(event) && fact(event.failure ? 'Why' : 'Details', more)}
       {fact('Time', moment(started))}
       {fact(

@@ -14,6 +14,11 @@ export function bytes(n: number): string {
   return `${unit > 1 && n < 99.95 ? Number(n.toFixed(1)) : Math.round(n)} ${UNITS[unit]}`
 }
 
+/** What versions take up in the library, which keeps the ZIP and its files. Files that several mods
+ *  have only count once there. */
+export const space = (versions: Variant[]) =>
+  versions.reduce((sum, { archive: a }) => sum + (a ? a.bytes + a.expandedBytes : 0), 0)
+
 // A bare trailing number may be a year or part of the title, so it needs a "v" prefix or a dot.
 const TRAILING_VERSION = /^(.*[^\s_-])[\s_-]+(?:v|(?=\d+\.\d))(\d+(?:\.\d+)*)$/i
 // Nexus Mods adds the mod ID, the version with dashes for dots, and the upload time.

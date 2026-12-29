@@ -230,6 +230,33 @@ fn a_release_ends_the_waiting_and_not_the_program() {
 }
 
 #[test]
+fn a_restarted_atrium_learns_how_the_game_ends() {
+    let (_temp, folder) = game();
+    let run = start(&plan(&folder, GAME, "wait 7")).unwrap();
+    let Process { pid, started, .. } = run.seen[0].0;
+    drop(run);
+    // The records of Atrium keep milliseconds.
+    let since = started.duration_since(UNIX_EPOCH).unwrap().as_millis() as u64;
+    let started = UNIX_EPOCH + Duration::from_millis(since);
+    let game = folder.join(GAME);
+    assert!(rejoin(&folder.join(LOADER), pid, started).is_none());
+    if cfg!(windows) {
+        let earlier = started - Duration::from_secs(1);
+        assert!(rejoin(&game, pid, earlier).is_none());
+    }
+    let run = rejoin(&game, pid, started).unwrap();
+    let outcome = follow(run, |event| {
+        if let Event::Started(process) = event {
+            assert_eq!(process.pid, pid);
+            fs::write(folder.join("stop"), "").unwrap();
+        }
+    });
+    assert_eq!(last(&outcome).code, code_of_the_game());
+    assert!(last(&outcome).ended.is_some() && !outcome.complete);
+    wait_for(|| rejoin(&game, pid, started).is_none());
+}
+
+#[test]
 fn two_runs_do_not_mix() {
     let ((_here, one), (_there, other)) = (game(), game());
     let runs = [(&one, 3), (&other, 4)].map(|(folder, code)| {

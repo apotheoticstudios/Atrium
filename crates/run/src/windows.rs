@@ -67,6 +67,7 @@ use windows_sys::{
 const LONGEST: usize = 32768;
 
 /// The job of a run, unless Windows gave none.
+#[derive(Default)]
 pub struct Group(Option<Job>);
 
 struct Job {

@@ -470,6 +470,65 @@ fn a_run_can_be_finished_after_a_restart() {
 }
 
 #[test]
+fn a_restarted_atrium_records_the_crash_that_it_sees() {
+    let lab = Lab::new();
+    let events = lab.world.store.events();
+    let mut run = lab.begin();
+    let ended = Lab::process(Some(0xC000_0005), 3600);
+    let game = Process {
+        ended: None,
+        code: None,
+        ..ended.clone()
+    };
+    run.saw(&events, &atrium_run::Event::Started(game.clone()));
+    run.saw(&events, &atrium_run::Event::Hung(true));
+
+    let mut run = lab.world.store.open_runs().unwrap().remove(0);
+    assert!(run.hung);
+    run.saw(&events, &atrium_run::Event::Started(game));
+    assert_eq!((run.processes.len(), run.hung), (1, false));
+    let outcome = Outcome {
+        end: End::Ended(ended.clone()),
+        at: SystemTime::now(),
+        processes: vec![ended],
+        complete: false,
+    };
+    let event = lab.world.store.finish_run(run, Some(&outcome)).unwrap();
+    assert_eq!(event.outcome.as_deref(), Some("done"));
+    assert_eq!(event.details["verdict"], "crashed");
+    assert_eq!(event.details["code"], 0xC000_0005_u32);
+}
+
+#[test]
+fn a_code_from_steam_has_to_be_of_the_same_start() {
+    let lab = Lab::new();
+    let store = &lab.world.store;
+    let mut process = Seen::from(&Lab::process(None, 3600));
+    // What Steam writes if it notices process 7 this many seconds after it started.
+    let log = |seconds: i64| {
+        let at = |seconds: i64| {
+            let sql = "SELECT datetime(?1,'unixepoch','localtime')";
+            let at = process.started / 1000 + seconds;
+            store.0.query_row(sql, [at], |r| r.get::<_, String>(0))
+        };
+        let (start, end) = (at(seconds).unwrap(), at(seconds + 60).unwrap());
+        format!(
+            "[{start}] AppID 489830 adding PID 7 as a tracked process \"\"C:\\SkyrimSE.exe\"\"\n\
+             [{end}] AppID 489830 no longer tracking PID 7, exit code -1073741819\n"
+        )
+    };
+    let (old, own) = (log(-86400), log(5));
+    let mut code = |log: &str| {
+        store.steam_codes(log.as_bytes(), std::slice::from_mut(&mut process));
+        process.code.take()
+    };
+    assert_eq!(code(&own), Some(0xC000_0005));
+    assert_eq!(code(&(old.clone() + &own)), Some(0xC000_0005));
+    // Another program had this number the day before, so nobody knows.
+    assert_eq!(code(&old), None);
+}
+
+#[test]
 fn what_a_tool_wrote_becomes_a_mod() {
     let mut lab = Lab::new();
     lab.world.add(

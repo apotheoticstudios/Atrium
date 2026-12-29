@@ -5,7 +5,7 @@ import type { LibraryApi, LibraryFile, Target, Variant } from '../types'
 import { judge } from './pairs'
 import { Dialog } from './Dialog'
 import { failure } from './failure'
-import { bytes, nexusPage } from './format'
+import { bytes, nexusPage, space } from './format'
 import { ModNeeds } from './ModNeeds'
 import { State, type Shown } from './Mods'
 import type { Nexus } from './nexus'
@@ -179,7 +179,7 @@ export function ModDetails({
             {mod.archive &&
               fact(
                 'Size',
-                `${bytes(mod.archive.bytes)}, ${bytes(mod.archive.expandedBytes)} unpacked`,
+                `${bytes(space([mod]))}, ${bytes(mod.archive.expandedBytes)} of it unpacked`,
               )}
             {fact('From', mod.archive?.filename, true)}
             {fact(

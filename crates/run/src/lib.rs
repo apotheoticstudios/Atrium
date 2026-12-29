@@ -175,6 +175,26 @@ pub fn start(start: &Start) -> Result<Run, Failure> {
     })
 }
 
+/// Follows this very process again after a restart of Atrium, unless it is gone. Windows tells how a
+/// process ended to whoever opened it before. `started` is exact to the millisecond.
+pub fn rejoin(program: &Path, pid: u32, started: SystemTime) -> Option<Run> {
+    let group = sys::Group::default();
+    let (mut process, handle) = group.open(pid)?;
+    // Windows uses the numbers again. Other systems do not say here when a process started.
+    let late = process.started.duration_since(started);
+    let other = cfg!(windows) && !late.is_ok_and(|late| late < Duration::from_millis(1));
+    if other || !same(program, &process.path) {
+        return None;
+    }
+    process.real = true;
+    Some(Run {
+        group,
+        real: Some(program.to_owned()),
+        seen: vec![(process, Some(handle))],
+        complete: false,
+    })
+}
+
 impl Run {
     /// Blocks until the run is over, so it belongs on a thread of its own. `report` hears of
     /// everything at once. The outcome of a game that ended within seconds comes a minute later,

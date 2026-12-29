@@ -174,6 +174,37 @@ test('what a tool wrote becomes a mod', async () => {
   expect(profiles[0].rows).toEqual([{ variantId: made.id, enabled: true }])
 })
 
+test('the card of a profile counts the saves of a run as soon as it ended', async () => {
+  const { news, ...props } = live()
+  await mount({ desk: props.desk })
+  await visit('profiles')
+  const saves = () =>
+    [...document.querySelectorAll('button')].find((b) => b.ariaLabel?.startsWith('Saves:'))
+      ?.textContent
+  expect(saves()).toContain('None')
+  const save = 'library.library/profiles/default/saves/Save1.ess'
+  await news(await ran('Skyrim', { game: true, files: { [save]: 'made up' } }))
+  expect(saves()).toContain('1 file, 7 B')
+})
+
+test('a run whose end nobody saw says so', async () => {
+  await ran('Skyrim', { game: true })
+  const unseen = { verdict: 'unclear', code: null, meaning: null }
+  const ask = (async (type: 'events', more: Record<string, unknown>) => {
+    const events = await desk.ask(type, more as never)
+    if (type !== 'events') return events
+    return events.map((e) => ({ ...e, details: { ...e.details, ...unseen } }))
+  }) as Desk['ask']
+  await mount({ desk: { ...desk, ask } })
+  await visit('history')
+  await press('Runs')
+  await wait(100)
+  await act(async () => query('.at-history .what > button').click())
+  await wait(50)
+  expect(field('Result').textContent).toContain('Unclear')
+  expect(text('.at-event .at-form')).toContain('EndAtrium did not see how it ended.')
+})
+
 test('a run that cannot be read says so', async () => {
   await ran('Skyrim', { game: true, code: 0xc0000005 })
   const ask = (async (type: 'events', more: object) => {

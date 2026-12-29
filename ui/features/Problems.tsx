@@ -57,6 +57,7 @@ const kindByKey: Partial<Record<string, Kind>> = {
   ONEDRIVE: 'Setup',
   NO_CRASH_LOGGER: 'Crashes',
   skse_missing: 'Requirements',
+  skse_scripts: 'Requirements',
   address_library: 'Requirements',
   plugin_old: 'Plugins',
   plugin_newer: 'Plugins',

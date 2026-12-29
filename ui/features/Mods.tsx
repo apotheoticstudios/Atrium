@@ -9,7 +9,7 @@ import type { Conflicts } from './pairs'
 import { Dialog, Menu, menuAt, type MenuAt } from './Dialog'
 import { land, useDrag, type Grip } from './drag'
 import { Empty } from './Empty'
-import { bytes } from './format'
+import { bytes, space } from './format'
 import { families, Next, type Assign } from './Library'
 import { useList, type Column } from './List'
 import { ModDetails } from './ModDetails'
@@ -68,7 +68,12 @@ const columns: Column<Item>[] = [
   { label: 'Category', grow: true, value: ({ mod }) => mod.category },
   { label: 'Author', grow: true, value: ({ mod }) => mod.author },
   { label: 'Version', grow: true, value: ({ mod }) => mod.version },
-  { label: 'Size', grow: true, value: ({ mod }) => mod.archive?.bytes },
+  {
+    label: 'Size',
+    tip: 'Sort by size. This version, with the file it came in',
+    grow: true,
+    value: ({ mod }) => (mod.archive ? space([mod]) : undefined),
+  },
 ]
 const text = ({ mod, plugins, mark, note }: Item) => [mod.name, plugins, mark, note].join(' ')
 
@@ -486,7 +491,7 @@ const ModRow = memo(function ModRow({
   grip: Grip
 }) {
   const names = plugins ? plugins.split('\n') : []
-  const size = mod.archive ? bytes(mod.archive.bytes) : ''
+  const size = mod.archive ? bytes(space([mod])) : ''
   return (
     <div
       role="row"

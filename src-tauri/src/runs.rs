@@ -15,7 +15,7 @@ use std::{
         Arc, Mutex, MutexGuard, PoisonError,
     },
     thread,
-    time::Duration,
+    time::{Duration, UNIX_EPOCH},
 };
 use tauri::{AppHandle, Emitter};
 
@@ -76,16 +76,20 @@ pub fn run(
             return Err(failure);
         }
     };
+    follow(app, run, running);
+    Ok(())
+}
+
+fn follow(app: &AppHandle, run: Run, running: Running) {
     let release = Arc::new(AtomicBool::new(false));
     followed().insert(running.id, release.clone());
     tell(app, running.id, None);
     let app = app.clone();
     // A worker of the runtime would keep Atrium from quitting.
-    thread::spawn(move || follow(&app, run, running, &release));
-    Ok(())
+    thread::spawn(move || wait(&app, run, running, &release));
 }
 
-fn follow(app: &AppHandle, run: Run, mut running: Running, release: &AtomicBool) {
+fn wait(app: &AppHandle, run: Run, mut running: Running, release: &AtomicBool) {
     let events = shared(app).map(|shared| shared.events.clone());
     let outcome = run.follow(release, |event| {
         if let Ok(events) = &events {
@@ -135,7 +139,16 @@ pub fn look_after(app: AppHandle) {
         match beside(&app).and_then(|store| store.open_runs()) {
             Ok(open) => {
                 for running in open {
-                    if atrium_run::running(&running.program) {
+                    let left = running.processes.iter().filter(|p| p.real);
+                    let mut left = left.filter(|p| p.ended.is_none());
+                    let again = left.find_map(|p| {
+                        let started = UNIX_EPOCH + Duration::from_millis(p.started as u64);
+                        atrium_run::rejoin(&running.program, p.pid, started)
+                    });
+                    if let Some(run) = again {
+                        follow(&app, run, running);
+                    // Windows may not let Atrium look at it, or it is not the one from before.
+                    } else if atrium_run::running(&running.program) {
                         let app = app.clone();
                         thread::spawn(move || {
                             while atrium_run::running(&running.program) {

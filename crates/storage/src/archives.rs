@@ -91,7 +91,7 @@ impl Store {
 
 /// The path, comparison key and packed size of each file in a BSA of Skyrim. None if it is
 /// damaged or something else. `size` is the size of the archive.
-fn list(mut archive: impl Read, size: u64) -> Option<Vec<((String, String), u64)>> {
+pub(crate) fn list(mut archive: impl Read, size: u64) -> Option<Vec<((String, String), u64)>> {
     const NAMES: u32 = 0b11;
     const BIG_ENDIAN: u32 = 0x40;
     let mut start = [0; 36];
@@ -144,7 +144,7 @@ fn list(mut archive: impl Read, size: u64) -> Option<Vec<((String, String), u64)
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use crate::{Action, Inspect, Metadata, Row};
     use std::io::Write;
@@ -152,7 +152,7 @@ mod tests {
     use zip::{write::SimpleFileOptions, ZipWriter};
 
     /// An archive without content.
-    fn bsa(version: u32, folders: &[(&str, &[&str])]) -> Vec<u8> {
+    pub fn bsa(version: u32, folders: &[(&str, &[&str])]) -> Vec<u8> {
         let [mut counts, mut records, mut names] = [const { Vec::new() }; 3];
         let (mut files, mut folder_names) = (0, 0);
         for (folder, inside) in folders {
