@@ -1891,3 +1891,50 @@ fn a_mod_brought_over_only_stands_for_what_it_surely_is() {
     assert_eq!(world.paths(&brought[0]).len(), 2);
     assert_eq!(world.profile("Old").rows, old);
 }
+
+#[test]
+fn a_mod_brought_over_goes_beside_the_game_only_if_its_files_are_there() {
+    let mut world = World::new();
+    let files: Files = &[("d3d11.dll", b"dll"), ("enbseries/a.fx", b"fx")];
+    let rooted: Files = &[("Root/d3d11.dll", b"dll"), ("Root/enbseries/a.fx", b"fx")];
+    let archive = world.pack("enb.zip", files);
+    let brought = bring(
+        &mut world,
+        &[
+            ("ENB", &meta(5, 50), files),
+            ("ENB in Root", &meta(6, 60), rooted),
+        ],
+    );
+    let list = json!([
+        {"path": "d3d11.dll", "md5": md5_of(b"dll")},
+        {"path": "enbseries\\a.fx", "md5": md5_of(b"fx")},
+    ]);
+    let kind = |page: u32, kind: &str, hashes: &Value| {
+        let more = json!({"details": {"type": kind}, "hashes": hashes});
+        with(member(kind, page, &archive), more)
+    };
+    let none = json!([]);
+    let id = world.add(
+        json!([
+            kind(5, "enb", &none),
+            kind(5, "dinput", &none),
+            kind(5, "enb", &list),
+            kind(6, "enb", &list),
+        ]),
+        json!({}),
+        &[],
+    );
+    for at in 0..3 {
+        assert_eq!(code(world.install(&id, at, None)), "NOT_DOWNLOADED", "{at}");
+    }
+    let mut states = [State::Missing; 4];
+    states[3] = State::Ready;
+    assert_eq!(world.states(&id), states);
+    assert_eq!(world.install(&id, 3, None).unwrap().variant_id, brought[1]);
+
+    for at in 0..2 {
+        let own = world.put(&id, at, &archive);
+        assert_ne!(own, brought[0]);
+        assert_eq!(world.paths(&own), ["Root/d3d11.dll", "Root/enbseries/a.fx"]);
+    }
+}

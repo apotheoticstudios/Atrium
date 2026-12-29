@@ -650,7 +650,8 @@ impl Store {
         }
         let mut unsure = Vec::new();
         if entry.hashes.is_empty() {
-            return Ok(Some(unsure));
+            // Another manager can have the files of an ENB in Data, where they do nothing.
+            return Ok((!entry.beside_game()).then_some(unsure));
         }
         let wanted = entry.hashes.iter().map(|file| {
             let (_, key) = data_path(&entry.own_path(&file.path))?;
