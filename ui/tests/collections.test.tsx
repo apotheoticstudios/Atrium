@@ -10,6 +10,7 @@ import {
   desk,
   dispatch,
   field,
+  installed,
   key,
   load as workspace,
   mount,
@@ -323,11 +324,11 @@ test('Collections come from an address or a file, and ordinary mods stay mods', 
   await wait(50)
   expect(text('dialog [role=alert]')).toBe('This archive is not a collection.')
   await press('Import as a mod')
-  expect(text('dialog h2')).toContain('Import')
-  await press('Cancel')
+  await installed()
+  expect((await workspace()).variants).toHaveLength(1)
   await act(async () => app.drop({ Ok: [offerOf(3)] }))
-  await wait(50)
-  expect(text('dialog h2')).toContain('Import')
+  await installed()
+  expect((await workspace()).variants).toHaveLength(2)
 })
 
 test('Exporting asks which files to include, and says what others will miss', async () => {

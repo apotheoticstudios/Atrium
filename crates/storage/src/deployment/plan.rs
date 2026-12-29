@@ -83,23 +83,29 @@ pub(super) struct Prepared {
     repairable: HashSet<String>,
     /// What the library may have lost, because it cannot be read or a deployed file changed.
     pub suspects: Vec<String>,
+    pub settings: Settings,
 }
 
 impl Prepared {
     pub fn steps(&self) -> Result<Vec<journal::Step>> {
         let same = self.plan.changes.iter().filter(|c| c.before == c.after);
         let mut linked: HashSet<_> = same.filter_map(|c| c.after.as_ref()).collect();
+        let own = |key: &str, after: &Option<String>| {
+            let profile = self.plan.next.as_ref();
+            profile.is_some_and(|p| self.settings.has(&p.id, key, after.as_ref()))
+        };
         self.plan
             .changes
             .iter()
             .filter(|c| c.before != c.after)
             .map(|c| {
-                let next = self.files.get(&key(&c.path)?);
+                let key = key(&c.path)?;
+                let next = self.files.get(&key);
                 Ok(journal::Step {
                     path: c.path.clone(),
                     before: c.before.clone(),
                     after: c.after.clone(),
-                    restore: c.operation == "restore",
+                    restore: c.operation == "restore" || own(&key, &c.after),
                     // Files that no mod supplies any more were managed and never hold an original.
                     from_mod: next.is_none_or(|file| file.original != c.before),
                     link: c.operation != "restore"
@@ -203,14 +209,9 @@ fn repairable(db: &Connection, library: &Path) -> Result<HashSet<String>> {
     }
     Ok(found)
 }
-/// Skyrim, SKSE plugins and ENB write to their settings and logs all the time, and copies of these
-/// are small.
+/// Skyrim, SKSE plugins and ENB write to their settings and logs all the time.
 fn is_copied(path: &str) -> bool {
-    let end = path.rsplit('.').next().unwrap_or_default();
-    ["ini", "json", "toml", "txt", "xml", "yaml"]
-        .iter()
-        .any(|settings| end.eq_ignore_ascii_case(settings))
-        || is_log(path)
+    is_text(path) || is_log(path)
 }
 /// SKSE plugins write these anew whenever Skyrim runs, so a change is nobody's work to protect.
 fn is_log(path: &str) -> bool {
@@ -243,6 +244,8 @@ pub(super) fn prepare(
     let location = Location::load(db)?;
     let state = state(db, library)?;
     let mut previous = owned(db)?;
+    let deployed = state.deployed.as_ref().map(|p| p.id.as_str());
+    let mut settings = Settings::read(db, deployed, target.map(|t| t.id.as_str()))?;
     let next = if let Some(target) = target {
         check(db, target)?;
         Some(ProfileRef {
@@ -364,7 +367,13 @@ pub(super) fn prepare(
                     action:Some(Resolution::Reclaim),
                     message:"You kept this external change. Manage the path again to use its current contents as the new original.".into()});
             }
-            if file.before_digest.as_ref() != Some(&winner.digest) {
+            let followed = old.as_ref().is_some_and(|old| {
+                settings.follow(&file.key, &path, old, file.before_digest.as_ref())
+            });
+            let before = file.before_digest.as_ref();
+            let own = settings.instead_of(library, &target.id, &file.key, &winner.digest, before);
+            let digest = own.unwrap_or_else(|| winner.digest.clone());
+            if before != Some(&digest) {
                 let there = fs::metadata(location.path.join(&path)).map_or(0, |meta| meta.len());
                 let linked = repairable.contains(&winner.digest) && !is_copied(&path);
                 need.add(if linked { 0 } else { winner.bytes }, there, old.is_none());
@@ -378,12 +387,13 @@ pub(super) fn prepare(
                         &old,
                         &path,
                         &file.before_digest,
+                        followed,
                     );
                     old.original
                 }
                 None => file.before_digest.clone(),
             };
-            let operation = if file.before_digest.as_ref() == Some(&winner.digest) {
+            let operation = if file.before_digest.as_ref() == Some(&digest) {
                 "unchanged"
             } else if file.before_digest.is_some() {
                 "replace"
@@ -394,14 +404,14 @@ pub(super) fn prepare(
                 path: path.clone(),
                 operation,
                 before: file.before_digest,
-                after: Some(winner.digest.clone()),
+                after: Some(digest.clone()),
                 source: labels.get(&file.winner_id).cloned(),
             });
             files.insert(
                 file.key,
                 Owned {
                     path,
-                    digest: winner.digest.clone(),
+                    digest,
                     original,
                 },
             );
@@ -424,6 +434,7 @@ pub(super) fn prepare(
             continue;
         }
         let old = previous.remove(&file.key).ok_or(INVALID)?;
+        let followed = settings.follow(&file.key, &file.path, &old, file.before_digest.as_ref());
         // Nothing is left to decide about a path that is how Atrium found it.
         if file.before_digest != old.original {
             check_old(
@@ -433,6 +444,7 @@ pub(super) fn prepare(
                 &old,
                 &file.path,
                 &file.before_digest,
+                followed,
             );
         }
         let operation = if file.before_digest == old.original {
@@ -460,6 +472,7 @@ pub(super) fn prepare(
         files,
         repairable,
         suspects,
+        settings,
     })
 }
 
@@ -547,8 +560,9 @@ fn check_old(
     old: &Owned,
     path: &str,
     actual: &Option<String>,
+    followed: bool,
 ) {
-    if actual.as_ref() != Some(&old.digest) && !is_log(path) {
+    if actual.as_ref() != Some(&old.digest) && !followed && !is_log(path) {
         plan.blockers.push(Issue {
             code: "EXTERNAL_CHANGE".into(),
             path: path.to_owned(),

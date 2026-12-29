@@ -2,15 +2,17 @@ import { useEffect, useState } from 'react'
 import type { Load } from '../nexus'
 import { bytes } from './format'
 import { hint } from './Hint'
+import { Icon } from '../icons'
 import { going, isOpen, type Nexus, type Wanted } from './nexus'
 
-/** Installs a file from Nexus Mods, stops its download, or imports it once it is here. */
+/** Installs a file from Nexus Mods, or stops its download. */
 export function Get({
   nexus,
   wanted,
   label = 'Install',
   said,
   off,
+  go,
   className = 'at-use t-small',
 }: {
   nexus: Nexus
@@ -20,25 +22,77 @@ export function Get({
   said?: string
   /** Why Atrium cannot import this file. */
   off?: string
+  /** Does something else than to download only this file. */
+  go?: () => void
   className?: string
 }) {
   const load = nexus.loads?.find((l) => l.modId === wanted.id && l.fileId === wanted.file)
   const active = !!load && going(load)
   const ready = load?.state === 'finished'
-  const word = active ? 'Cancel' : ready ? 'Import' : label
+  const installing = !!load && nexus.installing.has(load.id)
+  const starting = !!go && !load && nexus.starting.has(wanted.id)
+  const word = installing ? 'Installing' : active ? 'Cancel' : starting ? 'Starting' : label
   return (
     <button
       className={active ? className.replace(' primary', '') : className}
       aria-label={said && word + ' ' + said}
-      disabled={!!off && !load}
+      disabled={(!!off && !load) || installing || starting}
       {...hint(off)}
       onClick={() => {
         if (active) void nexus.act({ type: 'remove', id: load.id })
         else if (ready) void nexus.act(again(load))
+        else if (go) go()
         else void nexus.get(wanted)
       }}
     >
       {word}
+    </button>
+  )
+}
+
+/** How far Atrium is with a mod that it installs, if it does. */
+export function stageOf(nexus: Nexus, id: number) {
+  const loads = nexus.loads?.filter((load) => load.modId === id && !load.collection) ?? []
+  if (loads.some((load) => nexus.installing.has(load.id))) return 'Installing'
+  if (loads.some(going)) return 'Downloading'
+  return nexus.starting.has(id) ? 'Starting' : undefined
+}
+/** Installs a mod with everything that it requires. Says how far that is, and nothing once the
+ * newest version is in the library. */
+export function Quick({
+  nexus,
+  id,
+  name,
+  mark = '',
+  className = 'at-use t-small',
+  tabIndex,
+  before,
+}: {
+  nexus: Nexus
+  id: number
+  name: string
+  /** What the library has of it. */
+  mark?: '' | 'In library' | 'Update'
+  className?: string
+  tabIndex?: number
+  /** Called with the press. */
+  before?: () => void
+}) {
+  const word = stageOf(nexus, id)
+  if (!word && mark === 'In library') return null
+  const label = mark === 'Update' ? 'Update' : 'Install'
+  return (
+    <button
+      className={className}
+      tabIndex={tabIndex}
+      aria-label={`${word ?? label} ${name}`}
+      disabled={!!word}
+      onClick={() => {
+        before?.()
+        void nexus.install([id])
+      }}
+    >
+      {word ?? label}
     </button>
   )
 }
@@ -111,9 +165,64 @@ function On({ nexus, load }: { nexus: Nexus; load: Load }) {
   )
 }
 
+/** Leads a free account through the pages of the files that it wants, one after another. */
+export function Walk({
+  nexus,
+  walk,
+  offer,
+}: {
+  nexus: Nexus
+  walk: NonNullable<Nexus['walk']>
+  /** Asks for a file, and says whether there is one. */
+  offer: () => Promise<boolean>
+}) {
+  const { account, links } = nexus
+  const { files, at, again, next, stop } = walk
+  const name = files[at].about.name ?? 'Mod ' + files[at].id
+  const alone = account && links
+  const button = (label: string, go: () => void, tip?: string) => (
+    <button className="at-use t-small" {...hint(tip)} onClick={go}>
+      {label}
+    </button>
+  )
+  return (
+    <section className="at-note" aria-label="Downloads from the website">
+      <span>
+        <Icon name="browse" />
+      </span>
+      <div role="status">
+        <b className="t-strong">
+          {files.length > 1 ? `${at + 1} of ${files.length}: ${name}` : name}
+        </b>
+        <p className="t-body">
+          {alone
+            ? 'Press the download button on the page that opened. Atrium does the rest.'
+            : 'Only Premium accounts can download inside Atrium. Download the file on the page that opened, then choose it here.'}
+        </p>
+        <div className="row">
+          {!alone &&
+            button('Choose file', () => void offer().then((has) => (has ? next() : undefined)))}
+          {account &&
+            links === false &&
+            button(
+              'Open links in Atrium',
+              () => void nexus.act({ type: 'handleLinks', on: true }),
+              'Downloads from the website then start in Atrium',
+            )}
+          {button('Open page', () => void again())}
+          {at + 1 < files.length && button('Next page', () => void next())}
+        </div>
+      </div>
+      <button className="at-tool x" aria-label="Stop" {...hint('Stop')} onClick={stop}>
+        <Icon name="cross" />
+      </button>
+    </section>
+  )
+}
+
 /** The downloads of one mod, where it can be installed. */
-export function Download({ nexus, id, offer }: { nexus: Nexus; id: number; offer: () => void }) {
-  const { failed, sent, links, account } = nexus
+export function Download({ nexus, id }: { nexus: Nexus; id: number }) {
+  const { failed } = nexus
   const own = nexus.loads?.filter((load) => load.modId === id && isOpen(load)) ?? []
   return (
     <>
@@ -123,31 +232,6 @@ export function Download({ nexus, id, offer }: { nexus: Nexus; id: number; offer
       {failed?.id === id && (
         <div className="now" role="alert">
           <span className="t-small">{failed.message}</span>
-        </div>
-      )}
-      {sent === id && !own.length && (
-        <div className="now" role="status">
-          <span className="t-small">
-            {account && links
-              ? 'Press the download button on the page that opened. The file then arrives here.'
-              : 'Only Premium accounts can download inside Atrium. Download the file on the page that opened, then import it.'}
-          </span>
-          {!(account && links) && (
-            <div className="row">
-              <button className="at-use t-small" onClick={offer}>
-                Import
-              </button>
-              {account && links === false && (
-                <button
-                  className="at-use t-small"
-                  {...hint('Downloads from the website then start in Atrium')}
-                  onClick={() => void nexus.act({ type: 'handleLinks', on: true })}
-                >
-                  Open links in Atrium
-                </button>
-              )}
-            </div>
-          )}
         </div>
       )}
     </>

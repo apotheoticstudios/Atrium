@@ -14,7 +14,7 @@ import { useHealth } from './features/health'
 import { useLoot } from './features/loot'
 import { Empty } from './features/Empty'
 import { failure, type Failure } from './features/failure'
-import { newestFirst } from './features/format'
+import { newestFirst, nexusId } from './features/format'
 import { Hints } from './features/Hint'
 import { EventDetails } from './features/EventDetails'
 import { freeName, MakeMod } from './features/MakeMod'
@@ -22,7 +22,8 @@ import { writes } from './features/history'
 import { useRuns } from './features/runs'
 import { SearchPanel, useSearches } from './features/FindMod'
 import type { Event, Search } from './history'
-import { ImportQueue } from './features/ImportDialog'
+import { Imports, type Job } from './features/Imports'
+import { Walk } from './features/Downloads'
 import { EditMods } from './features/ModEdit'
 import { Library, type Shelf } from './features/Library'
 import { Logs } from './features/Logs'
@@ -160,7 +161,8 @@ export function App(props: AppProps) {
   const [shelf, setShelf] = useState<Shelf>('all')
   const [note, setNote] = useState<Note | null>(null)
   const [past, setPast] = useState<Step[]>([])
-  const [queue, setQueue] = useState<{ offers: Offer[]; at: number }>({ offers: [], at: 0 })
+  /** Archives on their way into the library. */
+  const [jobs, setJobs] = useState<Job[]>([])
   const [report, setReport] = useState<Report & { id: string }>()
   const [files, setFiles] = useState<PreviewFile[]>([])
   const [plugins, setPlugins] = useState<Plugin[]>()
@@ -184,9 +186,10 @@ export function App(props: AppProps) {
   const [pins, setPins] = useKept('pins', [PURGE])
   const [runs, setRuns] = useKept<Record<string, Record<string, number>>>('runs', {})
   const [deployed, setDeployed] = useKept<Deployed | null>('deployed', null)
-  const importing = useRef(false)
+  /** The game or the library are changing in Settings, and an import. */
+  const locked = useRef({ settings: false, import: false })
   const lock = (on: boolean) => {
-    importing.current = on
+    locked.current.settings = on
   }
 
   const go = useCallback((next: Page, item?: string) => {
@@ -200,13 +203,23 @@ export function App(props: AppProps) {
   }, [])
   const state = useProfile(dispatch, notSaved)
   const { draft, now, save, perform, reload } = state
-  // It asks for the pages of all versions, which would keep the library waiting.
-  const nexus = useNexus(
-    state.data ? props.nexus : undefined,
-    setNote,
-    () => go('downloads'),
-    state.data?.variants.length,
+  const installing = useMemo(
+    () =>
+      new Set(
+        jobs.flatMap(({ failed, nexus }) =>
+          nexus && !failed ? `${nexus.modId}-${nexus.fileId}` : [],
+        ),
+      ),
+    [jobs],
   )
+  const using = useRef<(pages: number[]) => void>(() => {})
+  // It asks for the pages of all versions, which would keep the library waiting.
+  const nexus = useNexus(state.data ? props.nexus : undefined, setNote, go, {
+    variants: state.data?.variants,
+    installing,
+    skse: !!launch?.game?.skse,
+    use: (pages) => using.current(pages),
+  })
   const data = useMemo(
     () => state.data && { ...state.data, variants: withPages(state.data.variants, nexus.sources) },
     [state.data, nexus.sources],
@@ -404,7 +417,7 @@ export function App(props: AppProps) {
     nexus,
     profile: saved,
     open: page === 'problems',
-    busy: busy || moving || starting.length > 0 || queue.offers.length > 0,
+    busy: busy || moving || starting.length > 0 || jobs.some((job) => !job.failed),
     playing: live.some((run) => run.game),
     since,
     save,
@@ -451,8 +464,10 @@ export function App(props: AppProps) {
       if (!wanted) return
       setPlugins(list)
       setFiles(shared)
-    })().catch((err) => {
-      if (!wanted) return
+    })().catch(async (err) => {
+      // A save can have changed the profile meanwhile, and then this runs again.
+      const latest = await save().catch(() => own)
+      if (!wanted || latest.revision !== revision) return
       const actions = [{ label: 'Try again', go: again }]
       const text = failure(err).message
       setNote({ kind: 'cross', title: 'Can’t check the mods', text, actions })
@@ -460,7 +475,7 @@ export function App(props: AppProps) {
     return () => {
       wanted = false
     }
-  }, [preview, id, revision, checks, again])
+  }, [preview, id, revision, checks, again, save])
   // Nothing of another profile may show up in this one.
   useEffect(() => {
     setFiles([])
@@ -568,17 +583,17 @@ export function App(props: AppProps) {
     }
   }, [])
 
-  // ZIP files that are dropped on the window.
-  const dropping = useRef(false)
-  dropping.current = queue.offers.length > 0
+  /** Installs these archives. One that failed before gets another try. */
   const receive = useCallback(
     (offers: Offer[]) => {
       if (!offers.length) return
       setStarted(true)
-      // One for the versions of a mod does not need another page.
-      if (!offers.some((offer) => offer.nexus) && !document.querySelector('.at-versions'))
-        setPage((page) => (page === 'browse' ? page : 'library'))
-      setQueue((queue) => ({ ...queue, offers: [...queue.offers, ...offers] }))
+      setJobs((jobs) => {
+        const same = (a: Offer) => (b: Offer) =>
+          !!a.nexus && a.nexus.modId === b.nexus?.modId && a.nexus.fileId === b.nexus.fileId
+        const news = offers.filter((offer) => !jobs.some((j) => !j.failed && same(offer)(j)))
+        return [...jobs.filter((job) => !job.failed || !news.some(same(job))), ...news]
+      })
     },
     [setStarted],
   )
@@ -597,12 +612,14 @@ export function App(props: AppProps) {
   useEffect(() => {
     if (!library) return
     const sub = library.drop((result) => {
-      // An open import takes more of them. Any other window has to close first.
-      if (document.querySelector('dialog[open]:not(.at-versions)') && !dropping.current) return
+      const offers =
+        'Ok' in result
+          ? result.Ok.map((offer) => knowing.current(offer, now.current.data?.variants ?? []))
+          : []
+      // Nothing can be dropped behind a window, but downloads end whenever they want.
+      const behind = document.querySelector('dialog[open]:not(.at-versions, .at-inst)')
+      if (behind && !offers.some((offer) => offer.nexus)) return
       if ('Ok' in result) {
-        const offers = result.Ok.map((offer) =>
-          knowing.current(offer, now.current.data?.variants ?? []),
-        )
         // Downloads that belong to a collection never come here.
         if (collecting.current && !offers.some((offer) => offer.nexus))
           void collecting.current(offers).then(({ mods, error }) => {
@@ -614,19 +631,23 @@ export function App(props: AppProps) {
     })
     return () => void sub.then((stop) => stop())
   }, [library, receive, now])
-  const offer = () =>
-    void library!
-      .choose()
-      .then(receive, (err) =>
-        setNote({ kind: 'cross', title: 'Can’t import this', text: failure(err).message }),
-      )
+  /** Asks for archives, and says whether there are any. */
+  async function offer() {
+    try {
+      const offers = await library!.choose()
+      receive(offers)
+      return offers.length > 0
+    } catch (err) {
+      setNote({ kind: 'cross', title: 'Can’t import this', text: failure(err).message })
+      return false
+    }
+  }
 
   // Nothing may be lost when the window closes.
   useEffect(
     () =>
       onCloseGuard?.((close) => {
-        if (importing.current) return true
-        if (busy) {
+        if (busy || locked.current.settings || locked.current.import) {
           const text = 'Wait until it is done, or cancel it. Then close Atrium.'
           setNote({ kind: 'warning', title: 'Atrium is still working', text })
           return true
@@ -640,7 +661,8 @@ export function App(props: AppProps) {
   // Windows reloads the page on F5 and from the right-click menu.
   useEffect(() => {
     const ask = (event: BeforeUnloadEvent) => {
-      if (now.current.draft || busy || importing.current) event.preventDefault()
+      const { settings, import: adding } = locked.current
+      if (now.current.draft || busy || settings || adding) event.preventDefault()
     }
     window.addEventListener('beforeunload', ask)
     return () => window.removeEventListener('beforeunload', ask)
@@ -690,6 +712,25 @@ export function App(props: AppProps) {
     )
   }
 
+  /** Turns on the mods from these pages in the open profile. */
+  using.current = (pages) => {
+    const variants = withPages(now.current.data!.variants, nexus.sources)
+    const family = new Map(variants.map((v) => [v.id, v.modId]))
+    const rows = [...latest().rows]
+    for (const page of pages) {
+      const own = [
+        ...new Set(variants.filter((v) => nexusId(v.archive) === page).map((v) => v.modId)),
+      ]
+      const at = rows.findIndex((row) => own.includes(family.get(row.variantId)!))
+      const on = rows.some((row) => row.enabled && own.includes(family.get(row.variantId)!))
+      // One page can have several mods. Problems says it if none of them is on.
+      if (on || own.length !== 1) continue
+      if (at >= 0) rows[at] = { ...rows[at], enabled: true }
+      else rows.push({ variantId: variants.find((v) => v.modId === own[0])!.id, enabled: true })
+    }
+    change({ rows })
+  }
+
   /** Offers the ZIPs that the library kept of these versions. */
   async function reinstall(ids: string[]) {
     const offers: Offer[] = []
@@ -703,7 +744,7 @@ export function App(props: AppProps) {
     } catch (err) {
       setNote({ kind: 'cross', title: 'Can’t reinstall this', text: failure(err).message })
     }
-    setQueue((queue) => ({ ...queue, offers: [...queue.offers, ...offers] }))
+    receive(offers)
   }
 
   const fixes = fixesOf({
@@ -888,7 +929,6 @@ export function App(props: AppProps) {
     if (stays) setEnding(trial)
   }
   const undoable = past.length > 0
-  const offered = queue.offers.length > 0
   const mods = {
     data,
     profile,
@@ -950,7 +990,6 @@ export function App(props: AppProps) {
             at={page === 'browse' ? at : undefined}
             nexus={nexus}
             variants={data.variants}
-            offer={offer}
             links={data.bookmarks}
             openLink={library?.open}
             perform={perform}
@@ -1091,7 +1130,6 @@ export function App(props: AppProps) {
               health={health}
               fixes={fixes}
               nexus={nexus}
-              offer={offer}
               undo={undoable ? undo : undefined}
               desk={props.desk}
               reaches={!!installed?.game}
@@ -1171,27 +1209,27 @@ export function App(props: AppProps) {
           close={() => setKept(undefined)}
         />
       )}
-      {note && <Notice note={note} close={() => setNote(null)} />}
-      {library && offered && (
-        <ImportQueue
-          {...queue}
-          api={library}
-          nexus={nexus.api}
-          data={data}
-          profile={profile}
-          save={save}
-          refresh={() => perform({ type: 'load' })}
-          assign={assign}
-          tell={setNote}
-          lock={lock}
-          next={() =>
-            setQueue(({ offers, at }) =>
-              at + 1 < offers.length ? { offers, at: at + 1 } : { offers: [], at: 0 },
-            )
-          }
-          close={() => setQueue({ offers: [], at: 0 })}
-        />
-      )}
+      <div className="at-corner">
+        {nexus.walk && <Walk nexus={nexus} walk={nexus.walk} offer={offer} />}
+        {library && (
+          <Imports
+            jobs={jobs}
+            setJobs={setJobs}
+            api={library}
+            nexus={nexus.api}
+            data={data}
+            profile={profile}
+            save={save}
+            refresh={() => perform({ type: 'load' })}
+            assign={assign}
+            tell={setNote}
+            lock={(on) => {
+              locked.current.import = on
+            }}
+          />
+        )}
+        {note && <Notice note={note} close={() => setNote(null)} />}
+      </div>
     </div>
   )
 }

@@ -13,8 +13,10 @@ import type {
 } from '../nexus'
 import type { Metadata, Offer, Variant } from '../types'
 import { failure } from './failure'
-import { fitting } from './format'
+import { fitting, nexusId } from './format'
 import type { Note } from './Notice'
+import type { Page } from './Sidebar'
+import { count, list } from './words'
 import { read, useKept } from '../kept'
 
 /** A file of a mod on Nexus Mods. */
@@ -35,14 +37,29 @@ function remember(api: NexusApi) {
     const own = kept.get(id)
     return own && Date.now() - own.at < FRESH ? own.details : undefined
   }
+  const asked = new Map<number, Promise<NexusDetails>>()
   async function details(id: number) {
-    const details = known(id) ?? (await api.details(id))
-    if (!known(id)) kept.set(id, { at: Date.now(), details })
+    const own = known(id) ?? asked.get(id)
+    if (own) return own
+    const next = api.details(id).finally(() => asked.delete(id))
+    asked.set(id, next)
+    const details = await next
+    kept.set(id, { at: Date.now(), details })
     return details
   }
   return { ...api, known, details }
 }
 export type NexusCache = ReturnType<typeof remember>
+
+/** What everybody needs who installs a mod. Others are for another game, or not on Nexus Mods. */
+export function required({ needs }: NexusDetails) {
+  const own = needs.filter((need) => !need.optional && need.gameId === '1704')
+  return [...new Set(own.map((need) => Number(need.modId)).filter((id) => id > 0))]
+}
+/** SKSE on Nexus Mods. It is in the game folder and usually no mod. */
+const SKSE = 30379
+/** Atrium asks before it installs more than these with a mod. */
+const MANY = 10
 
 /** Why Atrium cannot import a file. */
 export function unfit(file: NexusFile) {
@@ -112,10 +129,16 @@ export type Nexus = ReturnType<typeof useNexus>
 export function useNexus(
   desktop: NexusApi | undefined,
   show: (note: Note) => void,
-  /** Opens the list of downloads. */
-  open: () => void,
-  /** How many versions the library has. Only the desktop knows the pages of some new ones. */
-  versions: number | undefined,
+  go: (page: Page, item?: string) => void,
+  own: {
+    variants: Variant[] | undefined
+    /** The downloads that are on their way into the library, by their ID. */
+    installing: ReadonlySet<string>
+    /** Whether the game folder has SKSE. */
+    skse: boolean
+    /** Turns on what the library has of these pages. */
+    use: (pages: number[]) => void
+  },
 ) {
   const api = useMemo(() => desktop && remember(desktop), [desktop])
   /** Whether mods with adult content show up. */
@@ -130,8 +153,13 @@ export function useNexus(
   const [sources, setSources] = useState<Source[]>()
   const [checking, setChecking] = useState<{ done: number; total: number; stopping?: boolean }>()
   const [failed, setFailed] = useState<{ id: number; message: string }>()
-  /** The mod whose files are open in the browser, to be downloaded there. */
-  const [sent, setSent] = useState<number>()
+  /** Files that a free account can only start on the website, one page after another. */
+  const [walk, setWalk] = useState<{ files: Wanted[]; at: number }>()
+  /** Mods that Atrium is about to download, by their page. */
+  const [starting, setStarting] = useState<ReadonlySet<number>>(new Set())
+  /** The mod of which somebody has to choose a file. */
+  const [choosing, setChoosing] = useState<number>()
+  const [atOnce, setAtOnce] = useState<number>()
   /** The mods that the user follows, once something asked for them. */
   const [tracked, setTracked] = useState<Set<number>>()
   /** Nexus Mods only tells about one mod at a time, so this is what was endorsed here. */
@@ -139,8 +167,8 @@ export function useNexus(
   /** What the files were chosen for, by the ID of their download. */
   const wanted = useRef(new Map<string, Wanted>())
   const last = useRef<Loads>(undefined)
-  const showing = useRef({ show, open })
-  showing.current = { show, open }
+  const showing = useRef({ show, go, own })
+  showing.current = { show, go, own }
 
   const check = useCallback(async () => {
     setProblem('')
@@ -156,7 +184,7 @@ export function useNexus(
     const before = last.current
     last.current = next
     setLoads(next.downloads)
-    const { show, open } = showing.current
+    const { show, go } = showing.current
     const { problem } = next
     // Every message has the last problem. If a link fails again, nothing else is new in it.
     if (problem && (problem.message !== before?.problem?.message || look(before) === look(next)))
@@ -175,7 +203,7 @@ export function useNexus(
         const spots = [...document.querySelectorAll(`[data-load="${CSS.escape(load.id)}"]`)]
         if (spots.some((spot) => !spot.closest('[hidden]'))) continue
         const name = nameOf(load, wanted.current)
-        const actions = [{ label: 'Show downloads', go: open }]
+        const actions = [{ label: 'Show downloads', go: () => go('downloads') }]
         if (load.state === 'failed')
           show({
             kind: 'cross',
@@ -190,6 +218,7 @@ export function useNexus(
   const take = useCallback((state: NexusState) => {
     if (state.sources) setSources(state.sources)
     setLinks(state.handlesLinks)
+    setAtOnce(state.atOnce)
     return state.sources
   }, [])
   const start = useCallback(async () => {
@@ -213,7 +242,8 @@ export function useNexus(
     ]
     return () => subs.forEach((sub) => void sub.then((stop) => stop()))
   }, [api, hear])
-  useEffect(() => void start(), [start, versions])
+  // Only the desktop knows the pages of some new versions.
+  useEffect(() => void start(), [start, own.variants?.length])
 
   /** The version in the library that a download is an update of. */
   function replaces(load: Load, variants: Variant[]) {
@@ -228,32 +258,144 @@ export function useNexus(
   async function learn(action: NexusAction) {
     return take(await api!.act(action)) ?? take(await api!.act({ type: 'status' }))
   }
-  /** Downloads a file, or opens the page where a free account has to start that. */
+  /** Downloads files, or opens the pages where a free account has to start that. */
+  async function download(files: Wanted[]) {
+    const pages: Wanted[] = []
+    for (const own of files) {
+      const { id: modId, file: fileId } = own
+      const load = last.current?.downloads.find((l) => l.modId === modId && l.fileId === fileId)
+      wanted.current.set(`${modId}-${fileId}`, own)
+      if (load && ['waiting', 'running'].includes(load.state)) continue
+      // What is here already needs no page any more.
+      if ((account !== null && account?.premium !== false) || load?.state === 'finished')
+        await api!.act({ type: 'download', modId, fileId })
+      else pages.push(own)
+    }
+    if (!pages.length) return
+    // The pages from before come after these.
+    const rest = walk?.files.slice(walk.at) ?? []
+    const isNew = (old: Wanted) => !pages.some((p) => p.id === old.id && p.file === old.file)
+    await step([...pages, ...rest.filter(isNew)], 0)
+  }
+  async function step(files: Wanted[], at: number) {
+    setWalk(files[at] && { files, at })
+    if (files[at]) await openPage(files[at].id, files[at].file)
+  }
+  // The next page opens once Atrium has the download of this one.
+  useEffect(() => {
+    const own = walk?.files[walk.at]
+    const here = ['waiting', 'running', 'finished']
+    const load = loads?.find((l) => l.modId === own?.id && l.fileId === own.file)
+    if (!walk || !load || !here.includes(load.state)) return
+    step(walk.files, walk.at + 1).catch(complain)
+  }, [loads, walk])
+  const complain = (err: unknown) =>
+    show({ kind: 'cross', title: 'Can’t install this', text: failure(err).message })
   async function get(own: Wanted) {
-    const { id: modId, file: fileId } = own
     setFailed(undefined)
-    setSent(undefined)
-    wanted.current.set(`${modId}-${fileId}`, own)
     try {
-      if (account !== null && account?.premium !== false)
-        return void (await api!.act({ type: 'download', modId, fileId }))
-      await openPage(modId, fileId)
-      setSent(modId)
+      await download([own])
     } catch (err) {
-      setFailed({ id: modId, message: failure(err).message })
+      setFailed({ id: own.id, message: failure(err).message })
     }
   }
-  /** Downloads the main file of each of these mods. Without one, only the person can choose. */
-  async function install(ids: number[]) {
-    for (const id of ids) {
-      try {
-        const details = await api!.details(id)
-        const file = mainOf(details.files)
-        if (!file) throw Error(`${details.mod.name} has several files. Choose one in Browse.`)
-        await get({ id, file: file.fileId, about: aboutFile(details, file) })
-      } catch (err) {
-        show({ kind: 'cross', title: 'Can’t install this', text: failure(err).message })
+  /** Finds what these mods require and what that requires. Whatever is needed comes first. */
+  async function gather(ids: number[]) {
+    const { variants = [], skse } = showing.current.own
+    const known = sources?.map((source) => source.modId) ?? []
+    const pages = new Set([...known, ...variants.map((v) => nexusId(v.archive))])
+    const seen = new Set<number>()
+    const found = { mods: [] as NexusDetails[], here: [] as number[], lost: [] as string[] }
+    async function add(id: number, name?: string) {
+      if (seen.has(id)) return
+      seen.add(id)
+      if (name !== undefined && (pages.has(id) || (id === SKSE && skse))) {
+        if (pages.has(id)) found.here.push(id)
+        return
       }
+      let details: NexusDetails
+      try {
+        details = await api!.details(id)
+      } catch (err) {
+        // A mod can go on without one that its author still lists.
+        if (name === undefined) throw err
+        return void found.lost.push(name)
+      }
+      const others = required(details)
+      // They all arrive at once, and wait for their turn below.
+      for (const other of others)
+        if (!pages.has(other) && !seen.has(other)) api!.details(other).catch(() => undefined)
+      for (const other of others)
+        await add(
+          other,
+          details.needs.find((need) => Number(need.modId) === other)?.modName ?? 'Mod ' + other,
+        )
+      found.mods.push(details)
+    }
+    for (const id of ids) await add(id)
+    return found
+  }
+  /** Installs the main files of these mods with everything that they require. `alone` leaves that
+   * out. */
+  async function install(ids: number[], alone = false) {
+    const { show, go, own } = showing.current
+    setFailed(undefined)
+    setStarting((all) => new Set([...all, ...ids]))
+    try {
+      const all = alone
+        ? { mods: await Promise.all(ids.map((id) => api!.details(id))), here: [], lost: [] }
+        : await gather(ids)
+      const more = all.mods.length - ids.length
+      if (more > MANY) {
+        const names = all.mods.filter(({ mod }) => !ids.includes(mod.modId)).map(titleOf)
+        return show({
+          kind: 'warning',
+          title: `This needs ${count(more, 'more mod')}`,
+          text: list(names, 6) + '.',
+          actions: [
+            { label: `Install all ${all.mods.length}`, go: () => void put(all) },
+            { label: 'Only what I chose', go: () => void install(ids, true) },
+          ],
+        })
+      }
+      await put(all)
+    } catch (err) {
+      complain(err)
+    } finally {
+      setStarting((all) => new Set([...all].filter((id) => !ids.includes(id))))
+    }
+    async function put({ mods, here, lost }: Awaited<ReturnType<typeof gather>>) {
+      const clear = mods.flatMap((details) => {
+        const file = fit(details)
+        const { modId: id } = details.mod
+        return file ? { id, file: file.fileId, about: aboutFile(details, file) } : []
+      })
+      const open = mods.filter((details) => !fit(details))
+      const choose = () => {
+        setChoosing(open[0].mod.modId)
+        go('browse', String(open[0].mod.modId))
+      }
+      if (here.length) own.use(here)
+      try {
+        await download(clear)
+      } catch (err) {
+        return complain(err)
+      }
+      // Whoever asked for one mod has nothing else to see first.
+      if (open.length && mods.length === 1) choose()
+      else if (open.length)
+        show({
+          kind: 'warning',
+          title: `Choose a file of ${list(open.map(titleOf))}`,
+          text: 'There are several, and only you can know which one fits.',
+          actions: [{ label: 'Show files', go: choose }],
+        })
+      else if (lost.length)
+        show({
+          kind: 'warning',
+          title: `Can’t get ${list(lost)}`,
+          text: 'Nexus Mods does not have it any more, or did not answer.',
+        })
     }
   }
   /** The page of a file has the button that sends it to Atrium, if its links come here. */
@@ -274,7 +416,6 @@ export function useNexus(
     links,
     sources,
     failed,
-    sent,
     tracked,
     endorsed,
     learn,
@@ -290,7 +431,19 @@ export function useNexus(
       }
     },
     get,
+    getAll: (files: Wanted[]) => download(files).catch(complain),
     install,
+    installing: own.installing,
+    starting,
+    choosing,
+    atOnce,
+    /** The pages that a free account goes through, with the way to the next one. */
+    walk: walk && {
+      ...walk,
+      again: () => step(walk.files, walk.at).catch(complain),
+      next: () => step(walk.files, walk.at + 1).catch(complain),
+      stop: () => setWalk(undefined),
+    },
     /** Opens a mod or one of its files on the website. Says why if that does not work. */
     async visit(modId: number, fileId?: number) {
       try {
@@ -308,7 +461,8 @@ export function useNexus(
       if (!load || load.collection) return offer
       const own = wanted.current.get(load.id)
       const nexus = { modId: load.modId, fileId: load.fileId }
-      return { ...offer, nexus, about: own?.about, as: replaces(load, variants)?.modId }
+      const as = replaces(load, variants)?.modId
+      return { ...offer, nexus, about: own?.about, as, add: !!own && !own.as }
     },
     checking,
     async checkUpdates() {
@@ -370,6 +524,12 @@ export function useNexus(
   }
 }
 
+/** The file that Install takes, if Atrium can import it. */
+function fit({ files }: NexusDetails) {
+  const file = mainOf(files)
+  return file && !unfit(file) ? file : undefined
+}
+const titleOf = ({ mod }: NexusDetails) => mod.name ?? 'Mod ' + mod.modId
 const look = ({ downloads }: Loads) =>
   JSON.stringify(downloads.map(({ id, state, name }) => [id, state, name]))
 /** Nexus Mods needs a moment to say what a file is called. */

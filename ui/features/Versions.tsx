@@ -71,7 +71,6 @@ export function Versions({
   profiles,
   about,
   nexus,
-  offer,
   use,
   remove,
 }: {
@@ -81,8 +80,6 @@ export function Versions({
   profiles: Profile[]
   about: About
   nexus: Nexus
-  /** Asks for a ZIP to import. */
-  offer: () => void
   use: (version: Variant) => void
   remove?: (version: Variant) => void
 }) {
@@ -137,11 +134,7 @@ export function Versions({
                 </button>
               ))}
             {remove && several && (
-              <Tool
-                label={'Delete version ' + v.version}
-                off={names.length ? 'Used in ' + list(names, 6) : undefined}
-                onClick={() => remove(v)}
-              >
+              <Tool label={'Delete version ' + v.version} onClick={() => remove(v)}>
                 Delete
               </Tool>
             )}
@@ -177,7 +170,7 @@ export function Versions({
       )}
       {id && nexus.api && (
         <>
-          <Download nexus={nexus} id={id} offer={offer} />
+          <Download nexus={nexus} id={id} />
           {error ? (
             <div className="v" role="alert">
               <span className="t-small">{error}</span>

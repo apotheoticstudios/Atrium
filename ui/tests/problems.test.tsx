@@ -9,6 +9,7 @@ import {
   column,
   deployment,
   dispatch,
+  installed,
   key,
   labelled,
   launcher,
@@ -53,6 +54,7 @@ const page = (nexusMod: number, name = 'Page ' + nexusMod): Need => ({
   nexusMod,
   name,
   note: '',
+  optional: false,
 })
 /** A game folder, so that only the mods can have problems. */
 const demo = () => launcher(null, { type: 'demo' })
@@ -193,25 +195,26 @@ test('what is not in the library is installed in one press', async () => {
   const site = nexus({ details: async (id) => details(id, { mod: mod(id, { name: 'Firs' }) }) })
   await demo()
   await twoMods()
-  await problems.setNeeds(modOf(await load(), 'Oak').modId, [page(77, 'Firs')])
+  const optional = { ...page(78, 'Elms'), note: 'Optional' }
+  await problems.setNeeds(modOf(await load(), 'Oak').modId, [page(77, 'Firs'), optional])
   await mount({ nexus: site.api })
   await visit('problems')
   const title = 'Firs is missing'
+  // What only some people need is no problem.
+  expect(titles().join()).not.toContain('Elms')
   await pressIn(title, 'Install')
   expect(site.done).toContain('download 77 10')
   // The row says how far it is, so that nobody has to look elsewhere.
   await site.set('77-10', { state: 'running', done: 1024, total: 2048 })
   expect(row(title).textContent).toContain('1 KB of 2 KB')
   expect(link('problems').getAttribute('aria-current')).toBe('page')
-  await pressIn(title, 'Cancel')
-  expect(site.done).toContain('remove 77-10')
-  expect(row(title).textContent).not.toContain('KB')
-  await pressIn(title, 'Install')
+  expect(inRow(title, 'Downloading')!.disabled).toBe(true)
   await site.set('77-10', {
     state: 'failed',
     error: { code: 'OFFLINE', message: 'No connection.' },
   })
   expect(row(title).textContent).toContain('No connection.')
+  expect(inRow(title, 'Install')!.disabled).toBe(false)
 
   // Without the desktop app, nothing can be downloaded.
   await mount()
@@ -250,7 +253,7 @@ test('Fix all turns on and installs what is needed, and leaves out what needs a 
   await mount({ ...fake(async () => list), nexus: site.api })
   await visit('problems')
   expect(button('Fix all 4')!.dataset.hint).toBe(
-    'Enables 2 mods and installs 2 mods from Nexus Mods',
+    'Enables 2 mods and installs 2 mods from Nexus Mods, with what they require',
   )
   await pick('Setup')
   expect(inRow('SKSE', 'Show in Browse')).toBeDefined()
@@ -286,17 +289,14 @@ test('a mod with a file for another Skyrim is updated if there is a newer one', 
   expect(site.done).toContain('download 5 9')
 })
 
-test('Reinstall opens the stored files and says when they leave no choice', async () => {
+test('Reinstall installs the stored files again, and says when nothing was missing', async () => {
   await demo()
   await twoMods()
   await mount()
   await visit('problems')
   await pressIn('Nothing for Skyrim', 'Reinstall')
-  expect(text('dialog .left')).toBe('1 of 2')
-  expect(text('dialog')).toContain('leaves nothing to choose')
-  await press('Skip')
-  await press('Import')
-  expect(text('.at-note')).toContain('Already in the library')
+  await installed()
+  expect(text('.at-corner')).toContain('Nothing was missing')
   expect(link('problems').getAttribute('aria-current')).toBe('page')
   expect(await rows()).toEqual(['Oak', 'Snow'])
 
@@ -327,7 +327,8 @@ test('SkyHUD without settings leads to its presets, or to its page', async () =>
   expect(link('problems').textContent!.trim()).toBe('Problems')
   await pressIn(title, 'Choose a preset')
   expect(asked).toEqual([oak])
-  expect(document.querySelector<HTMLInputElement>('dialog input')!.value).toBe('Oak')
+  await installed()
+  expect(text('.at-corner')).toContain('Nothing was missingOak')
 
   const pages: number[] = []
   const { api } = nexus({

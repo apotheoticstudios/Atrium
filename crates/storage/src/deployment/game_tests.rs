@@ -467,3 +467,243 @@ fn a_deployment_of_an_older_atrium_has_to_be_done_again() {
         assert!(!inside.parent().unwrap().exists());
     }
 }
+
+const TUNED: &str = "Data/SKSE/Plugins/hcInteraction.ini";
+/// Two mods with settings, and the second profile, which has the same mods.
+fn tuned() -> (World, Target) {
+    let mut world = World::new();
+    world.choose_game(&GAME);
+    world.store.choose_game().unwrap();
+    let files: [(&str, &[u8]); 3] = [
+        ("SKSE/Plugins/hcInteraction.ini", b"depth=1"),
+        ("SKSE/Plugins/hcInteraction.dll", b"code"),
+        ("MCM/Settings/Oak.ini", b"oak=1"),
+    ];
+    world.add("Interaction", &files);
+    world.add("Stone", &[("textures/stone.dds", b"granite")]);
+    let copy = Action::Create {
+        name: "Other".into(),
+        source: Some(world.target()),
+    };
+    let id = world.store.execute(copy).unwrap().selected_id.unwrap();
+    (world, Target { id, revision: 1 })
+}
+fn deploy_to(world: &mut World, target: Option<&Target>) {
+    let plan = world
+        .store
+        .preview_deployment(target.cloned(), |_| true)
+        .unwrap();
+    assert!(plan.blockers.is_empty(), "{:?}", plan.blockers);
+    world.store.apply_deployment(&plan.id, |_| true).unwrap();
+}
+
+#[test]
+fn settings_that_change_in_the_game_stay_with_their_profile() {
+    let (mut world, other) = tuned();
+    let clean = {
+        let mut clean = World::new();
+        clean.choose_game(&GAME);
+        found(&clean)
+    };
+    let write = |world: &World, path: &str, text: &str| {
+        fs::write(root(world).join(path), text).unwrap();
+    };
+    let read = |world: &World| found(world).remove(TUNED).unwrap_or_default();
+    let mine = |world: &World| Some(world.target());
+    let target = mine(&world);
+    deploy_to(&mut world, target.as_ref());
+    write(&world, TUNED, "depth=2");
+    write(&world, "Data/MCM/Settings/Oak.ini", "oak=2");
+
+    // Another deployment, and one more change.
+    deploy_to(&mut world, target.as_ref());
+    assert_eq!(read(&world), "depth=2");
+    write(&world, TUNED, "depth=3");
+
+    // The other profile has the file of the mod, and settings of its own later.
+    deploy_to(&mut world, Some(&other));
+    assert_eq!(read(&world), "depth=1");
+    assert_eq!(found(&world)["Data/MCM/Settings/Oak.ini"], "oak=1");
+    write(&world, TUNED, "depth=9");
+    deploy_to(&mut world, target.as_ref());
+    assert_eq!(read(&world), "depth=3");
+    assert_eq!(found(&world)["Data/MCM/Settings/Oak.ini"], "oak=2");
+    deploy_to(&mut world, Some(&other));
+    assert_eq!(read(&world), "depth=9");
+
+    // A purge leaves nothing, not even what changed right before it.
+    write(&world, TUNED, "depth=10");
+    deploy_to(&mut world, None);
+    assert_eq!(found(&world), clean);
+    deploy_to(&mut world, Some(&other));
+    assert_eq!(read(&world), "depth=10");
+    deploy_to(&mut world, target.as_ref());
+
+    // A new version of the mod, and the mod being off for a while.
+    let new = [("SKSE/Plugins/hcInteraction.ini", b"depth=1.5".as_slice())];
+    world.add("New", &new);
+    let target = mine(&world);
+    deploy_to(&mut world, target.as_ref());
+    assert_eq!(read(&world), "depth=3");
+    for on in [false, true] {
+        for at in [0, 2] {
+            world.rows[at].enabled = on;
+        }
+        world.save();
+        let target = mine(&world);
+        deploy_to(&mut world, target.as_ref());
+        assert_eq!(read(&world), if on { "depth=3" } else { "" });
+    }
+
+    // Deleting the file is the way back, and so is writing what the mod has.
+    let target = mine(&world);
+    fs::remove_file(root(&world).join(TUNED)).unwrap();
+    deploy_to(&mut world, target.as_ref());
+    assert_eq!(read(&world), "depth=1.5");
+    let rows = |world: &World| {
+        let sql = "SELECT COUNT(*) FROM kept_settings WHERE profile_id='default'";
+        let count = world.store.0.query_row(sql, [], |r| r.get::<_, i64>(0));
+        count.unwrap()
+    };
+    assert_eq!(rows(&world), 1);
+    write(&world, "Data/MCM/Settings/Oak.ini", "oak=1");
+    deploy_to(&mut world, target.as_ref());
+    assert_eq!(rows(&world), 0);
+
+    deploy_to(&mut world, None);
+    assert_eq!(found(&world), clean);
+    let delete = Action::Delete { target: other };
+    world.store.execute(delete).unwrap();
+    let sql = "SELECT 1 FROM kept_settings";
+    assert!(!world.store.0.prepare(sql).unwrap().exists([]).unwrap());
+}
+
+#[test]
+fn settings_outlast_a_file_of_the_user_and_a_lost_copy() {
+    let (mut world, _) = tuned();
+    let file = root(&world).join(TUNED);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, "own").unwrap();
+    let target = Some(world.target());
+    deploy_to(&mut world, target.as_ref());
+    // The same as before Atrium, so a purge has nothing to move there.
+    fs::write(&file, "own").unwrap();
+    deploy_to(&mut world, None);
+    assert_eq!(fs::read(&file).unwrap(), b"own");
+    fs::write(&file, "own, later").unwrap();
+    deploy_to(&mut world, target.as_ref());
+    assert_eq!(fs::read(&file).unwrap(), b"own");
+    deploy_to(&mut world, None);
+    assert_eq!(fs::read(&file).unwrap(), b"own, later");
+
+    // Without the copy, the file of the mod is better than none.
+    for copy in fs::read_dir(world.store.1.join("backups")).unwrap() {
+        let copy = copy.unwrap().path();
+        if fs::read(&copy).unwrap() == b"own" {
+            fs::write(copy, "damaged").unwrap();
+        }
+    }
+    deploy_to(&mut world, target.as_ref());
+    assert_eq!(fs::read(&file).unwrap(), b"depth=1");
+    deploy_to(&mut world, None);
+    assert_eq!(fs::read(&file).unwrap(), b"own, later");
+}
+
+#[test]
+fn a_mod_made_of_changed_settings_counts_from_then_on() {
+    let (mut world, _) = tuned();
+    let target = Some(world.target());
+    deploy_to(&mut world, target.as_ref());
+    let file = root(&world).join(TUNED);
+    for text in ["depth=2", "depth=3"] {
+        fs::write(&file, text).unwrap();
+        deploy_to(&mut world, target.as_ref());
+    }
+    // As `capture` leaves it.
+    fs::write(&file, "depth=4").unwrap();
+    let new = [("SKSE/Plugins/hcInteraction.ini", b"depth=4".as_slice())];
+    world.add("Made", &new);
+    let sql = "UPDATE managed_files SET digest=(SELECT digest FROM variant_files f JOIN variants v
+        ON v.id=f.variant_id WHERE v.name='Made') WHERE path=?1";
+    assert_eq!(world.store.0.execute(sql, [TUNED]).unwrap(), 1);
+    let target = Some(world.target());
+    deploy_to(&mut world, target.as_ref());
+    assert_eq!(fs::read(&file).unwrap(), b"depth=4");
+}
+
+#[test]
+fn anything_else_that_changed_is_a_question() {
+    let mut world = World::new();
+    world.choose_game(&GAME);
+    world.store.choose_game().unwrap();
+    let paths = [
+        "SKSE/Plugins/oak.dll",
+        "meshes/oak.txt",
+        "Interface/oak.ini",
+    ];
+    world.add("Oak", &paths.map(|path| (path, b"oak".as_slice())));
+    let target = Some(world.target());
+    deploy_to(&mut world, target.as_ref());
+    for path in paths {
+        fs::write(root(&world).join("Data").join(path), "changed").unwrap();
+    }
+    for target in [target, None] {
+        let plan = world.store.preview_deployment(target, |_| true).unwrap();
+        let asked = plan.blockers.iter().filter(|b| b.code == "EXTERNAL_CHANGE");
+        assert_eq!(asked.count(), 3);
+    }
+}
+
+/// Stops at every step, as if Atrium was killed there or only this step failed.
+#[test]
+fn no_stop_loses_settings() {
+    use crate::journal::probe::{PROBE, SKIP_FLUSH};
+    use std::{cell::Cell, io, rc::Rc};
+    SKIP_FLUSH.set(true);
+    let (mut world, other) = tuned();
+    let mine = world.target();
+    let file = root(&world).join(TUNED);
+    let path = world.dir.path().join("local.db");
+    let mut stops = 0;
+    for dead in [true, false] {
+        // The same profile once more, the other one, and a purge.
+        for next in [Some(&mine), Some(&other), None] {
+            for step in 0.. {
+                deploy_to(&mut world, Some(&mine));
+                let text = format!("depth={step} {dead} {next:?}");
+                fs::write(&file, &text).unwrap();
+                let count = Rc::new(Cell::new(0));
+                let steps = count.clone();
+                let plan = world.store.preview_deployment(next.cloned(), |_| true);
+                PROBE.set(Some(Box::new(move |_| {
+                    let now = steps.replace(steps.get() + 1);
+                    match now == step || dead && now > step {
+                        true => Err(io::Error::other("stopped")),
+                        false => Ok(()),
+                    }
+                })));
+                let result = world.store.apply_deployment(&plan.unwrap().id, |_| true);
+                PROBE.set(None);
+                world.store = Store::open(&path).unwrap();
+                let state = world.store.deployment_state().unwrap();
+                if let Some(recovery) = state.recovery {
+                    let done = world.store.recover_deployment(&recovery.id, |_| true);
+                    done.unwrap();
+                }
+                if result.is_err() {
+                    assert_eq!(fs::read_to_string(&file).unwrap(), text, "step {step}");
+                    stops += 1;
+                }
+                deploy_to(&mut world, next);
+                deploy_to(&mut world, None);
+                deploy_to(&mut world, Some(&mine));
+                assert_eq!(fs::read_to_string(&file).unwrap(), text, "step {step}");
+                if count.get() <= step {
+                    assert!(result.is_ok());
+                    break;
+                }
+            }
+        }
+    }
+    assert!(stops > 60, "{stops}");
+}

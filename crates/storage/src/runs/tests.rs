@@ -3,7 +3,7 @@ use crate::{
     events::{EventQuery, Happened},
     launcher::LaunchAction,
     plugins::tests::{plugin, World},
-    Row,
+    Action, Policy, Row,
 };
 use atrium_run::Source as From;
 use std::{
@@ -649,6 +649,60 @@ fn what_a_tool_wrote_becomes_a_mod() {
         .store
         .capture(&capture, None, &lab.places, |_| true);
     assert_eq!(none.unwrap_err().code, "NOTHING_TO_CAPTURE");
+}
+
+/// What the page does for "Keep the change".
+#[test]
+fn a_changed_file_that_somebody_keeps_wins_from_then_on() {
+    let mut lab = Lab::new();
+    lab.world.store.choose_game().unwrap();
+    let oak = lab.world.add("Oak", &[("scripts/oak.pex", b"oak")]);
+    lab.world.add("Ash", &[("scripts/oak.pex", b"ash")]);
+    let overrides = [("scripts/oak.pex".to_owned(), oak)].into();
+    let save = Action::Save {
+        target: lab.world.target(),
+        rows: lab.world.rows.clone(),
+        policy: Some(Policy {
+            overrides,
+            ..Policy::default()
+        }),
+    };
+    lab.world.store.execute(save).unwrap();
+    lab.world.saved();
+    let deploy = |lab: &mut Lab| {
+        let target = Some(lab.world.target());
+        let store = &mut lab.world.store;
+        let plan = store.preview_deployment(target, |_| true).unwrap();
+        let blocked: Vec<_> = plan.blockers.into_iter().map(|b| b.path).collect();
+        if blocked.is_empty() {
+            store.apply_deployment(&plan.id, |_| true).unwrap();
+        }
+        blocked
+    };
+    let file = "Skyrim Special Edition/Data/scripts/oak.pex";
+    let read = |lab: &Lab| fs::read_to_string(lab.world.dir.path().join(file)).unwrap();
+    assert_eq!(deploy(&mut lab), [""; 0]);
+    assert_eq!(read(&lab), "oak");
+    lab.world.store.look_outside(&lab.places).unwrap();
+
+    lab.write(file, "cleaned");
+    let asked = deploy(&mut lab);
+    assert_eq!(asked, ["Data/scripts/oak.pex"]);
+    let event = lab.world.store.look_outside(&lab.places).unwrap().unwrap();
+    let capture = Capture {
+        event: event.id,
+        name: "Changed files".into(),
+        from: None,
+        files: Some(asked),
+    };
+    let target = lab.world.target();
+    let store = &mut lab.world.store;
+    store
+        .capture(&capture, Some(&target), &lab.places, |_| true)
+        .unwrap();
+    lab.world.saved();
+    assert_eq!(deploy(&mut lab), [""; 0]);
+    assert_eq!(read(&lab), "cleaned");
 }
 
 #[test]

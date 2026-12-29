@@ -87,7 +87,6 @@ export function Problems({
   health,
   fixes: { wayOf, together },
   nexus,
-  offer,
   undo,
   desk,
   reaches,
@@ -101,8 +100,6 @@ export function Problems({
   health: Health
   fixes: Fixes
   nexus: Nexus
-  /** Asks for files to import. */
-  offer: () => void
   undo: (() => void) | undefined
   desk: Desk | undefined
   /** Whether a deploy goes to Skyrim itself. */
@@ -223,13 +220,10 @@ export function Problems({
       />
     )
 
-  /** The downloads that belong to a problem and have something to say. */
+  /** The mods that belong to a problem and are on their way. */
   const loadsOf = (way: Way | undefined) =>
-    way?.pages?.filter(
-      (page) =>
-        nexus.failed?.id === page ||
-        nexus.sent === page ||
-        nexus.loads?.some((load) => load.modId === page && isOpen(load)),
+    way?.pages?.filter((page) =>
+      nexus.loads?.some((load) => load.modId === page && isOpen(load)),
     ) ?? []
   const line = (item: Item) => {
     const way = ways.get(item.id)
@@ -247,7 +241,7 @@ export function Problems({
         start={item.id === start}
         loads={
           loads.length
-            ? loads.map((page) => <Download key={page} nexus={nexus} id={page} offer={offer} />)
+            ? loads.map((page) => <Download key={page} nexus={nexus} id={page} />)
             : undefined
         }
       />

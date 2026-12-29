@@ -2,7 +2,14 @@ import type { Target } from './types'
 
 export type Level = 'blocked' | 'warning' | 'hint'
 /** Either a mod of the library or a page on Nexus Mods. */
-export type Need = { modId: string | null; nexusMod: number | null; name: string; note: string }
+export type Need = {
+  modId: string | null
+  nexusMod: number | null
+  name: string
+  note: string
+  /** Whether the note says that not everybody needs it. */
+  optional: boolean
+}
 export type Problem = {
   /** What hiding it goes by. Several problems can share one. */
   key: string

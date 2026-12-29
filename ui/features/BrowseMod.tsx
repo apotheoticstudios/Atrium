@@ -1,15 +1,25 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '../icons'
 import type { NexusFile, NexusMod } from '../nexus'
 import type { Variant } from '../types'
 import { date } from './BrowseFilters'
-import { Download, Get } from './Downloads'
+import { Download, Get, Quick } from './Downloads'
 import { failure } from './failure'
 import { bytes, isFile, nexusId, older, plain, short } from './format'
 import { hint } from './Hint'
-import { aboutFile, mainOf, unfit, type Nexus, type NexusCache, type Wanted } from './nexus'
+import {
+  aboutFile,
+  going,
+  mainOf,
+  required,
+  unfit,
+  type Nexus,
+  type NexusCache,
+  type Wanted,
+} from './nexus'
 import { Thanks } from './Thanks'
 import { useDetails } from './Versions'
+import { list } from './words'
 
 /** Versions in the library that came from Nexus Mods, by the number of their mod there. */
 export type Own = Map<number, Variant[]>
@@ -43,7 +53,6 @@ export function BrowseMod({
   nexus,
   own,
   open,
-  offer,
   settings,
 }: {
   id: number
@@ -53,8 +62,6 @@ export function BrowseMod({
   nexus: Nexus
   own: Own
   open: (id: number) => void
-  /** Asks for a ZIP to import. */
-  offer: () => void
   settings: () => void
 }) {
   const { details, error: lost, again } = useDetails(api, id)
@@ -64,9 +71,9 @@ export function BrowseMod({
   const body = useRef<HTMLDivElement>(null)
   useEffect(() => {
     setProblem('')
-    setTab('Details')
+    setTab(nexus.choosing === id ? 'Files' : 'Details')
     body.current?.scrollTo?.(0, 0)
-  }, [id])
+  }, [id, nexus.choosing])
   const ready = details
   const mod = ready?.mod ?? listed
   const text = useMemo(() => plain(ready?.description ?? ''), [ready])
@@ -85,6 +92,13 @@ export function BrowseMod({
       In library
     </span>
   )
+  // Without them, the mod does not work.
+  const missing = ready ? required(ready).filter((other) => !own.has(other)) : []
+  const coming = nexus.loads?.some(
+    (load) => load.modId === id && (going(load) || nexus.installing.has(load.id)),
+  )
+  const nameOf = (other: number) =>
+    ready!.needs.find((need) => Number(need.modId) === other)!.modName ?? 'Mod ' + other
   const label = mod && mark(mod, own) === 'Update' ? 'Update' : 'Install'
   const facts: [string, string | undefined][] = mod
     ? [
@@ -145,6 +159,7 @@ export function BrowseMod({
               wanted={wanted(main)}
               label={label}
               off={unfit(main)}
+              go={() => void nexus.install([id])}
               className="at-btn t-strong primary"
             />
           ) : (
@@ -163,7 +178,14 @@ export function BrowseMod({
           <span className="t-small">{unfit(main)}</span>
         </div>
       )}
-      <Download nexus={nexus} id={id} offer={offer} />
+      {main && !got(main) && !coming && missing.length > 0 && (
+        <div className="now">
+          <span className="t-small" data-hint={missing.map(nameOf).join('\n')}>
+            Also installs {list(missing.map(nameOf))}.
+          </span>
+        </div>
+      )}
+      <Download nexus={nexus} id={id} />
       <div className="body" role="tabpanel" aria-label={tab} tabIndex={0} ref={body}>
         {error && (
           <div className="need" role="alert">
@@ -246,37 +268,61 @@ export function BrowseMod({
                   ),
               )}
             </dl>
-            {!!ready?.needs.length && (
-              <>
-                <h3 className="t-small">Needs</h3>
-                {ready.needs.map((need, i) => {
-                  const other = Number(need.modId)
-                  // Others are for another game, or not on Nexus Mods at all.
-                  const here = need.gameId === '1704' && other > 0
-                  const name = need.modName ?? 'Mod ' + need.modId
-                  return (
-                    <div key={i} className="need">
-                      <span className="t-body" data-hint={need.notes ?? undefined}>
-                        {name}
-                      </span>
-                      {here && own.has(other) ? (
-                        have
-                      ) : here ? (
+            {ready &&
+              [false, true].map((optional) => {
+                const needs = ready.needs.filter((need) => need.optional === optional)
+                if (!needs.length) return null
+                return (
+                  <Fragment key={String(optional)}>
+                    <h3 className="t-small also">
+                      <span>{optional ? 'Optional' : 'Required'}</span>
+                      {!optional && missing.length > 1 && (
                         <button
-                          className="at-use t-small"
-                          aria-label={'Open ' + name}
-                          onClick={() => open(other)}
+                          className="at-tool t-small"
+                          onClick={() => void nexus.install(missing)}
                         >
-                          Open
+                          Install all {missing.length}
                         </button>
-                      ) : (
-                        <span className="t-small muted">On another site</span>
                       )}
-                    </div>
-                  )
-                })}
-              </>
-            )}
+                    </h3>
+                    {needs.map((need, i) => {
+                      const other = Number(need.modId)
+                      // Others are for another game, or not on Nexus Mods at all.
+                      const here = need.gameId === '1704' && other > 0
+                      const name = need.modName ?? 'Mod ' + need.modId
+                      return (
+                        <div key={i} className="need">
+                          <div className="w">
+                            {here ? (
+                              <button
+                                className="at-link t-body"
+                                {...hint('Open ' + name)}
+                                onClick={() => open(other)}
+                              >
+                                {name}
+                              </button>
+                            ) : (
+                              <span className="t-body">{name}</span>
+                            )}
+                            {need.notes && (
+                              <span className="t-small muted" data-hint={need.notes}>
+                                {need.notes}
+                              </span>
+                            )}
+                          </div>
+                          {here && own.has(other) ? (
+                            have
+                          ) : here ? (
+                            <Quick nexus={nexus} id={other} name={name} />
+                          ) : (
+                            <span className="t-small muted">On another site</span>
+                          )}
+                        </div>
+                      )
+                    })}
+                  </Fragment>
+                )
+              })}
             {(text.length > 0 || mod.summary) && <h3 className="t-small">Description</h3>}
             {(text.length ? text : plain(mod.summary ?? '')).map((part, i) => (
               <p key={i} className="t-body">

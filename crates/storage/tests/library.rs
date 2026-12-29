@@ -78,16 +78,16 @@ fn duplicate_zip_versions_and_profile_ownership() {
         .unwrap(),
         b"green"
     );
+    // Another archive with the name and version of the first one gets a number.
+    let other = make(dir.path(), &[("Data/leaf.dds", b"blue")]);
+    let other = store.import_zip(&other, details("1"), |_| true).unwrap();
+    let named = store.execute(Action::Load).unwrap();
+    let named = named.variants.iter().find(|v| v.id == other.variant_id);
+    assert_eq!(named.unwrap().version, "1 (2)");
+    store.remove_version(&other.variant_id).unwrap();
     let file = make(
         dir.path(),
         &[("Data/leaf.dds", b"red"), ("Data/bark.dds", b"brown")],
-    );
-    assert_eq!(
-        store
-            .import_zip(&file, details("1"), |_| true)
-            .unwrap_err()
-            .code,
-        "VERSION_EXISTS"
     );
     let second = store
         .import_zip(
@@ -772,7 +772,7 @@ fn upgrade(versions: &[&str]) {
 
     let new = rusqlite::Connection::open(&path).unwrap();
     let number = |sql: &str| new.query_row(sql, [], |row| row.get::<_, i64>(0));
-    assert_eq!(number("PRAGMA user_version").unwrap(), 9);
+    assert_eq!(number("PRAGMA user_version").unwrap(), 10);
     let mut broken = new.prepare("PRAGMA foreign_key_check").unwrap();
     assert!(!broken.exists([]).unwrap());
     // One archive can be there with several versions now.

@@ -352,7 +352,7 @@ mod tests {
             category: String::new(),
         };
         let mut next = details("9");
-        let id = crate::library::family(&world.store.0, &mut next, "other").unwrap();
+        let id = crate::library::family(&world.store.0, &mut next).unwrap();
         assert_eq!((id, next.name.as_str()), (oak.clone(), "Old oak"));
         // Unless another mod has it now.
         let new = ModEdit {
@@ -360,7 +360,7 @@ mod tests {
             ..edit(&ash)
         };
         world.store.edit_mods(&new).unwrap();
-        let id = crate::library::family(&world.store.0, &mut details("9"), "other").unwrap();
+        let id = crate::library::family(&world.store.0, &mut details("9")).unwrap();
         assert_eq!(id, ash);
     }
 

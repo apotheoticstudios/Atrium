@@ -3,7 +3,18 @@ import { expect, test } from 'vitest'
 import { updatesOf } from '../features/nexus'
 import type { NexusAction, Source } from '../nexus'
 import { ahead, queued } from '../queue'
-import { add, button, column, dispatch, field, key, labelled, library, link, mount } from './app'
+import {
+  add,
+  button,
+  column,
+  dispatch,
+  installed,
+  key,
+  labelled,
+  library,
+  link,
+  mount,
+} from './app'
 import {
   load as workspace,
   offerOf,
@@ -36,9 +47,14 @@ const open = async (name: string) => {
 }
 /** What the page asked for, apart from the mods that the user follows. */
 const sent = (own: ReturnType<typeof nexus>) => own.done.filter((what) => what !== 'tracked')
+let prepare = async (_: number) => {}
 /** The page Downloads. */
 async function downloads(own: ReturnType<typeof nexus>) {
-  await mount({ nexus: own.api })
+  prepare = async () => {}
+  await mount({
+    nexus: own.api,
+    library: { ...library, prepare: (token) => prepare(token) },
+  })
   await visit('downloads')
 }
 const paste = async (text: string) => {
@@ -149,7 +165,10 @@ test('past downloads say what they are now, and each has its one button', async 
     load(8, { name: 'Oak', version: '1.0', state: 'imported', at: before(9) }),
     load(10, { name: 'Oak', state: 'finished', total: 2048, at: before(1) }),
     load(11, { name: 'Snow', state: 'failed', error: OFFLINE, at: before(2) }),
-    load(12, { modId: 2, id: '2-12', name: 'Moss', state: 'finished', at: before(3) }),
+    load(12, {
+      ...{ modId: 2, id: '2-12', name: 'Moss', state: 'finished', at: before(3) },
+      filename: 'Moss-2-1-0-1600000012.zip',
+    }),
     load(13, { modId: 3, id: '3-13', name: 'Fern', state: 'imported', at: before(4) }),
     load(0, {
       ...{ id: 'collection-ab-3', name: 'Winter', state: 'imported', at: before(6) },
@@ -160,7 +179,7 @@ test('past downloads say what they are now, and each has its one button', async 
   expect(past()).toEqual([
     'Oak | Newer than 1.0 | Update',
     'Snow | Failed | Try again',
-    'Moss | New | Import',
+    'Moss | New | Install',
     'Fern | Not in library | Download',
     'Lake | Cancelled | Download',
     'Winter | Added | Download',
@@ -173,17 +192,17 @@ test('past downloads say what they are now, and each has its one button', async 
   await press('Download Winter')
   expect(sent(own).slice(0, 2)).toEqual(['resume 1-11', 'download 3 13'])
   expect(sent(own)[2]).toContain('/collections/ab/revisions/3')
-  await press('Import Moss')
-  expect(text('dialog h2')).toBe('Import mod')
-  await press('Cancel')
+  await press('Install Moss')
+  await installed()
+  expect(past()).toContain('Moss | In library | Reinstall')
 
   // The library has this one, so its row leads there.
-  const row = [...document.querySelectorAll('.at-dlist .at-mod')].at(-1)!
+  const row = query('.at-dlist .at-mod[data-load="1-8"]')
   await rightClick(row)
   expect(button('Show file')!.disabled).toBe(true)
   await press('Show in library')
   expect(link('library').getAttribute('aria-current')).toBe('page')
-  expect(query('main .at-mod[data-id]').getAttribute('aria-selected')).toBe('true')
+  expect(text('main .at-mod[aria-selected=true] .name')).toBe('Oak')
 })
 
 test('Reinstall takes the archive of the library', async () => {
@@ -198,7 +217,8 @@ test('Reinstall takes the archive of the library', async () => {
   await visit('downloads')
   await press('Reinstall Oak')
   expect(asked).toEqual([variantId])
-  expect(text('dialog h2')).toBe('Import mod')
+  await installed()
+  expect(text('.at-corner')).toContain('Nothing was missing')
   expect(own.done.filter((what) => what.startsWith('download'))).toEqual([])
 })
 
@@ -214,7 +234,7 @@ test('a free account downloads on the website', async () => {
   expect(sent(own)).toEqual(['open 1 1', 'open 1 2'])
 })
 
-test('all complete files are imported in a row, and Clear list never deletes a new one', async () => {
+test('all complete files are installed in a row, and Clear list never deletes a new one', async () => {
   const own = nexus()
   own.all.downloads = [
     load(1, { filename: 'Oak-1-1-0-1600000001.zip', state: 'finished', at: NOW }),
@@ -223,22 +243,24 @@ test('all complete files are imported in a row, and Clear list never deletes a n
     load(4, { name: 'Fern', state: 'cancelled', at: NOW - 3 }),
   ]
   await downloads(own)
-  await press('Import all 2')
-  expect(text('dialog h2')).toBe('Import mod')
-  expect(text('dialog')).toContain('1 of 2')
-  await press('Import')
-  await wait(100)
-  expect(text('dialog')).toContain('2 of 2')
-  await press('Cancel')
+  // The second one is still on its way when somebody stops it.
+  let end = () => {}
+  const wanted = new Promise<void>((done) => (end = done))
+  prepare = (token) => (token === 2 ? wanted : Promise.resolve())
+  await press('Install all 2')
+  while (!text('.at-adding').includes('Installing Snow')) await wait()
+  await press('Cancel Snow')
+  end()
+  await installed()
   const { variants } = await workspace()
   // The number of the file comes from the download, not from its name.
   expect(variants.map((v) => v.archive!.nexus)).toEqual([{ modId: 1, fileId: 1 }])
 
   await own.tell()
   expect(past()[0]).toBe('Pines | In library | Reinstall')
-  expect(button('Import all 1')).toBeUndefined()
+  expect(button('Install all 1')).toBeUndefined()
   await press('Clear list')
-  expect(past()).toEqual(['Pines | New | Import'])
+  expect(past()).toEqual(['Pines | New | Install'])
   expect(sent(own)).toEqual(['importAll', 'remove 1-1', 'clear'])
   expect(document.activeElement).toBe(labelled(LINK))
   expect(button('Clear list')!.disabled).toBe(true)
@@ -393,11 +415,7 @@ test('a check marks what is newer in Library and Mods, and Update downloads it',
   expect(own.done.at(-1)).toBe('download 1 10')
   await own.finish('1-10', { filename: 'Main file 1 2.0 2026-08-03T09-41Z aB3.zip' })
   // It goes to the mod that it updates, whatever its file is called.
-  expect(field('Name').value).toBe('Oak')
-  expect(field('Version').value).toBe('2.0')
-  expect(field('Add to').value).toBe('default')
-  await press('Import')
-  await saved()
+  await installed()
   expect(line('Updates').textContent).toBe('Updates')
   const { variants } = await workspace()
   expect(variants.filter((v) => v.name === 'Oak')).toHaveLength(2)
@@ -431,7 +449,7 @@ test('a check shows how far it is, can stop, and keeps what it found before an e
   expect(line('Updates').textContent).toBe('Updates1')
 })
 
-test('several updates at once need Premium, and nothing works without an account', async () => {
+test('Update all takes a free account through the pages, one after another', async () => {
   const [oak, snow] = [await add('Oak', 1), await add('Snow', 2)]
   const own = nexus({ account: async () => ({ name: 'Sam', premium: false }) })
   own.known.sources = [source(oak.variantId), source(snow.variantId, { modId: 2 })]
@@ -441,9 +459,23 @@ test('several updates at once need Premium, and nothing works without an account
   await act(async () => row.click())
   await key(row, 'a', { ctrlKey: true })
   await rightClick(row)
-  expect(button('Update')!.disabled).toBe(true)
-  expect(button('Update')!.dataset.hint).toBe('Only Premium accounts can download several at once')
+  await press('Update')
+  expect(sent(own)).toEqual(['open 1 10'])
+  expect(text('.at-corner')).toContain('1 of 2: Oak')
+  // The next page opens once the first download is here.
+  own.all.downloads = [load(10)]
+  await own.tell()
+  expect(sent(own)).toEqual(['open 1 10', 'open 2 10'])
+  expect(text('.at-corner')).toContain('2 of 2: Snow')
+  expect(button('Next page')).toBeUndefined()
+  await press('Stop')
+  expect(document.querySelector('.at-note')).toBeNull()
 
+  await open('Updates')
+  await press('Update all 2')
+  expect(sent(own).slice(2)).toEqual(['open 2 10'])
+
+  // Nothing works without an account.
   await mount({ nexus: nexus({ account: async () => null }).api })
   await visit('library')
   expect(button('Check for updates')!.disabled).toBe(true)

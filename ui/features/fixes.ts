@@ -3,8 +3,8 @@ import type { Draft, Plugin } from '../preview'
 import type { Problem } from '../problems'
 import type { Profile, Variant } from '../types'
 import { turnedOn } from './changes'
-import { again } from './Downloads'
-import { going, type Newer, type Nexus } from './nexus'
+import { stageOf } from './Downloads'
+import type { Newer, Nexus } from './nexus'
 import type { Page } from './Sidebar'
 import { count, list } from './words'
 
@@ -129,16 +129,14 @@ export function fixesOf({
         title: 'Nexus Mods has a newer version',
         pages: newer.map((one) => one!.page),
         go: () =>
-          mods.forEach((id, i) => {
-            const { modId, name, author, category } = variants.get(id)!
-            const { page, fileId, version } = newer[i]!
-            void nexus.get({
-              id: page,
-              file: fileId,
-              about: { name, version, author, category },
-              as: modId,
-            })
-          }),
+          nexus.getAll(
+            mods.map((id, i) => {
+              const { modId, name, author, category } = variants.get(id)!
+              const { page, fileId, version } = newer[i]!
+              const about = { name, version, author, category }
+              return { id: page, file: fileId, about, as: modId }
+            }),
+          ),
       }
     if (fix === 'disable') {
       const off = new Set(mods)
@@ -188,18 +186,14 @@ export function fixesOf({
     if (page && CHOICE.includes(page))
       return { label: 'Show in Browse', go: () => go('browse', String(page)) }
     if (page) {
-      const load = nexus.loads?.find(
-        (load) => load.modId === page && (going(load) || load.state === 'finished'),
-      )
       const pages = [page]
-      if (load?.state === 'finished')
-        return { label: 'Import', pages, go: () => nexus.act(again(load)) }
-      if (load)
-        return { label: 'Cancel', pages, go: () => nexus.act({ type: 'remove', id: load.id }) }
+      const stage = stageOf(nexus, page)
       return {
-        label: 'Install',
-        title: 'Downloads it from Nexus Mods',
-        off: nexus.api ? undefined : 'Open the desktop app to install mods',
+        label: stage ?? 'Install',
+        title: 'Downloads it from Nexus Mods, with what it requires',
+        off: !nexus.api
+          ? 'Open the desktop app to install mods'
+          : stage && 'Atrium is installing it',
         install: page,
         pages,
         go: () => nexus.install(pages),
@@ -233,7 +227,9 @@ export function fixesOf({
     const pages = [...new Set(ways.flatMap((way) => way.install ?? []))]
     const parts = [
       on.size ? `enables ${count(on.size, 'mod')}` : '',
-      pages.length ? `installs ${count(pages.length, 'mod')} from Nexus Mods` : '',
+      pages.length
+        ? `installs ${count(pages.length, 'mod')} from Nexus Mods, with what they require`
+        : '',
     ]
     const text = parts.filter(Boolean).join(' and ')
     return {

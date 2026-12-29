@@ -177,7 +177,7 @@ impl From<rusqlite::Error> for Failure {
 }
 type Result<T> = std::result::Result<T, Failure>;
 /// The version of the catalogue.
-const VERSION: i64 = 9;
+const VERSION: i64 = 10;
 /// The catalogue, the folder of the library and the record of events.
 pub struct Store(Connection, std::path::PathBuf, Events);
 
@@ -335,6 +335,9 @@ fn update(db: &mut Connection, sample: bool) -> Result<()> {
     if schema < 9 {
         tx.execute_batch(include_str!("needs.sql"))?;
     }
+    if schema < 10 {
+        tx.execute_batch(include_str!("kept_settings.sql"))?;
+    }
     tx.commit()?;
     Ok(())
 }
@@ -490,6 +493,10 @@ fn mutate(tx: &Transaction<'_>, action: Action) -> Result<()> {
         Action::Delete { target } => {
             check(tx, &target)?;
             tx.execute("DELETE FROM profiles WHERE id=?1", [&target.id])?;
+            tx.execute(
+                "DELETE FROM kept_settings WHERE profile_id=?1",
+                [&target.id],
+            )?;
             tx.execute("UPDATE settings SET selected_id=(SELECT id FROM profiles ORDER BY rowid LIMIT 1) WHERE selected_id IS NULL",[])?;
         }
         Action::Save {

@@ -163,7 +163,7 @@ fn restore(catalogue: &Path, name: &str) -> Result<()> {
 }
 
 /// The tables about files outside the library.
-const OUTSIDE: [&str; 7] = [
+const OUTSIDE: [&str; 8] = [
     "deployment",
     "managed_files",
     "created_dirs",
@@ -171,6 +171,7 @@ const OUTSIDE: [&str; 7] = [
     "deployment_operation",
     "file_journal",
     "handed_over",
+    "kept_settings",
 ];
 /// Where a copy of these tables is.
 pub(crate) fn record(catalogue: &Path) -> PathBuf {
@@ -229,9 +230,13 @@ pub(crate) fn adopt(db: &mut Connection, source: &Path) -> Result<()> {
         let sql = "SELECT operation FROM deployment";
         let known: Option<Option<String>> = tx.query_row(sql, [], |r| r.get(0)).optional()?;
         for table in OUTSIDE {
-            tx.execute_batch(&format!(
-                "DELETE FROM {table}; INSERT INTO {table} SELECT * FROM present.{table};"
-            ))?;
+            tx.execute(&format!("DELETE FROM {table}"), [])?;
+            // What an older Atrium left there does not have all of them.
+            let sql = "SELECT 1 FROM present.sqlite_master WHERE name=?1";
+            if tx.prepare(sql)?.exists([table])? {
+                let copy = format!("INSERT INTO {table} SELECT * FROM present.{table}");
+                tx.execute(&copy, [])?;
+            }
         }
         // The deployed profile can be newer than this catalogue. Its revision only means the same
         // mods if this catalogue already knew that deployment.
@@ -335,7 +340,8 @@ mod tests {
         let path = dir.path().join("test.sqlite3");
         let store = Store::open(&path).unwrap();
         let sql = "INSERT INTO managed_files VALUES('a.dds','a.dds','1','2');
-            INSERT INTO handed_over VALUES('Skyrim.ini','default','Skyrim.ini','new','old');";
+            INSERT INTO handed_over VALUES('Skyrim.ini','default','Skyrim.ini','new','old');
+            INSERT INTO kept_settings VALUES('default','a.ini','3');";
         store.0.execute_batch(sql).unwrap();
         drop(store);
         // The third version had no deployments yet.
@@ -352,8 +358,8 @@ mod tests {
         drop(old);
         restore_next_time(&path, "old-v3.sqlite3").unwrap();
         let store = Store::open(&path).unwrap();
-        let sql = "SELECT (SELECT COUNT(*) FROM profiles),m.original,h.original
-            FROM managed_files m,handed_over h";
+        let sql = "SELECT (SELECT COUNT(*) FROM profiles),m.original,h.original||s.digest
+            FROM managed_files m,handed_over h,kept_settings s";
         let found = store.0.query_row(sql, [], |r| {
             Ok((
                 r.get::<_, i64>(0)?,
@@ -361,7 +367,29 @@ mod tests {
                 r.get::<_, String>(2)?,
             ))
         });
-        assert_eq!(found.unwrap(), (2, "2".into(), "old".into()));
+        assert_eq!(found.unwrap(), (2, "2".into(), "old3".into()));
+
+        // The catalogue and the record next to it are from an Atrium that kept no settings yet.
+        make(&store.0, &path, None).unwrap();
+        drop(store);
+        for file in [path.clone(), record(&path)] {
+            let old = Connection::open(file).unwrap();
+            let sql = "DROP TABLE kept_settings; PRAGMA user_version=9;";
+            old.execute_batch(sql).unwrap();
+        }
+        let copy = list(&path).into_iter().find(|copy| !copy.update).unwrap();
+        restore_next_time(&path, &copy.name).unwrap();
+        let count = |store: Store| {
+            let sql = "SELECT (SELECT COUNT(*) FROM managed_files),COUNT(*) FROM kept_settings";
+            let count = store.0.query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?)));
+            count.unwrap()
+        };
+        assert_eq!(count(Store::open(&path).unwrap()), (1, 0));
+        let old = Connection::open(record(&path)).unwrap();
+        old.execute_batch("DROP TABLE kept_settings").unwrap();
+        drop(old);
+        fs::remove_file(&path).unwrap();
+        assert_eq!(count(Store::open(&path).unwrap()), (1, 0));
     }
 
     #[test]

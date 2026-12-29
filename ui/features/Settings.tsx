@@ -445,7 +445,25 @@ function Detailed({ desk }: { desk: Desk }) {
     />
   )
 }
-const Downloads = () => <Line label="Downloads" about="Atrium cannot watch a folder yet" />
+function Downloads({ nexus }: { nexus: NexusState }) {
+  const { api, atOnce, act } = nexus
+  if (!api) return <Line label="Downloads" about="Open the desktop app to download mods" />
+  return (
+    <Line label="Downloads" about="How many run at once. The others wait">
+      <select
+        className="t-small"
+        aria-label="Downloads at once"
+        disabled={!atOnce}
+        value={atOnce ?? 5}
+        onChange={(e) => void act({ type: 'atOnce', most: Number(e.currentTarget.value) })}
+      >
+        {Array.from({ length: 10 }, (_, i) => i + 1).map((n) => (
+          <option key={n}>{n}</option>
+        ))}
+      </select>
+    </Line>
+  )
+}
 function Nexus({ nexus }: { nexus: NexusState }) {
   const { api, account, problem } = nexus
   const [key, setKey] = useState('')
@@ -657,7 +675,7 @@ export function Settings({
           </button>
         )}
       </Line>
-      <Downloads />
+      <Downloads nexus={props.nexus} />
       {desk && (
         <Line label="Import" about="Mods and profiles of Mod Organizer 2 or Vortex">
           <button
@@ -710,7 +728,6 @@ export function FirstStart({ start, ...props }: SetupProps & { start: () => void
       </b>
       <section className="at-sheet at-set first" aria-label="Set up">
         <Game {...props} find />
-        <Downloads />
         <Nexus nexus={props.nexus} />
       </section>
       <button className="at-btn t-strong primary start" onClick={start}>

@@ -3,6 +3,7 @@ import { changesOf, moved } from '../features/changes'
 import { byVersion, bytes, inferMetadata, newestFirst } from '../features/format'
 import { isFile, nexusFile, nexusPage, older, plain, short } from '../features/format'
 import { active, ask, blank } from '../features/BrowseFilters'
+import { detailsOf } from '../features/Imports'
 import { families } from '../features/Library'
 import { move } from '../features/order'
 import { chain, conflictsOf, decide, judge, kindOf, Loop, pick } from '../features/pairs'
@@ -377,4 +378,35 @@ test('other versions of a mod go by the groups of Nexus Mods, not by the highest
   expect(ids([own(8)])).toEqual([[9, 4], [], true])
   expect(ids([own(1)], files.slice(0, 3).concat(file(9, 2, 'MAIN')))).toEqual([[9], [3], true])
   expect(ids([own(1)], [file(1, null, 'MAIN')])).toEqual([[], [], false])
+})
+
+test('a mod gets its name by itself, and never the one of another mod', () => {
+  const offer = (filename: string) => ({ token: 1, filename, bytes: 1 })
+  const own = (name: string, filename: string, more: Partial<Variant> = {}): Variant => ({
+    ...variant(name),
+    archive: archive(filename),
+    ...more,
+  })
+  const name = (filename: string, known: Parameters<typeof detailsOf>[1], ...all: Variant[]) =>
+    detailsOf(offer(filename), known, all)
+  // Without Nexus Mods, the name of the file has to do.
+  expect(name('Oak v2.1.zip', {})).toEqual({
+    ...{ name: 'Oak', version: '2.1', author: '', category: '' },
+  })
+  expect(name('.zip', {}).name).toBe('Unnamed mod')
+  expect(name('Oak.zip', { about: { name: 'Old Oak', author: 'Sam' } })).toEqual({
+    ...{ name: 'Old Oak', version: '1.0', author: 'Sam', category: '' },
+  })
+  // A new version belongs to the mod that is here, whatever that is called by now.
+  const mine = own('My oak', 'Oak-5-1-0-1600000000.zip', { category: 'Trees' })
+  const next = name('Oak-5-2-0-1700000000.zip', { about: { name: 'Oak', category: 'X' } }, mine)
+  expect(next).toMatchObject({ name: 'My oak', category: 'Trees' })
+  expect(name('Other.zip', { as: mine.modId }, mine).name).toBe('My oak')
+  // Two pages can both have a file with this name.
+  const patch = own('Patch', 'Patch-5-1-0-1600000000.zip')
+  const file = 'Patch-6-1-0-1600000000.zip'
+  const about = { name: 'Patch', author: 'Kim' }
+  expect(name(file, { about }, patch).name).toBe('Patch (Kim)')
+  const both = [patch, own('Patch (Kim)', 'Patch-7-1-0-1600000000.zip')]
+  expect(name(file, { about }, ...both).name).toBe('Patch (6)')
 })

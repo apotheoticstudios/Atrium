@@ -182,6 +182,12 @@ export const wait = (ms = 30) =>
   })
 /** Changes save themselves a moment after the last one. */
 export const saved = () => wait(400)
+/** Until all archives are in the library, and in the profile. */
+export async function installed() {
+  await wait()
+  for (let i = 0; i < 300 && document.querySelector('.at-adding'); i++) await wait()
+  await saved()
+}
 export const text = (css: string) => document.querySelector(css)?.textContent ?? ''
 export function query<T extends HTMLElement = HTMLElement>(css: string): T {
   const found = document.querySelector<T>(css)
