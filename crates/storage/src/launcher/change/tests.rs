@@ -5,7 +5,14 @@ use crate::{
     launcher::{version::fixture, LaunchAction},
     plugins::tests::World,
 };
-use std::{cell::Cell, io, process::Command, rc::Rc, time::Duration};
+use std::{
+    cell::Cell,
+    io,
+    process::Command,
+    rc::Rc,
+    sync::{PoisonError, RwLock, RwLockReadGuard},
+    time::Duration,
+};
 
 type Tree = BTreeMap<String, Vec<u8>>;
 
@@ -20,9 +27,14 @@ fn program(version: &str) -> Vec<u8> {
     file
 }
 
+/// While a `steam.exe` ends, Windows does not say which one it is, so any test could take it for
+/// its own. The test that starts one waits until it is alone.
+static STEAM: RwLock<()> = RwLock::new(());
+
 struct Lab {
     world: World,
     places: Places,
+    no_steam: Option<RwLockReadGuard<'static, ()>>,
 }
 impl Lab {
     /// Skyrim 1.6.1170, and the complete download of 1.5.97.
@@ -35,7 +47,12 @@ impl Lab {
             local: Some(root.join("AppData")),
             steam: vec![root.join("missing"), root.join("Steam")],
         };
-        let mut lab = Self { world, places };
+        let no_steam = STEAM.read().unwrap_or_else(PoisonError::into_inner);
+        let mut lab = Self {
+            world,
+            places,
+            no_steam: Some(no_steam),
+        };
         lab.fill();
         let game = lab.game();
         let action = LaunchAction::Choose {};
@@ -445,6 +462,8 @@ fn nothing_changes_while_something_is_in_the_way() {
         command.args(["--exact", "launcher::change::tests::waits", "--ignored"]);
         command.stdout(std::process::Stdio::null()).spawn().unwrap()
     };
+    lab.no_steam = None;
+    let alone = STEAM.write().unwrap_or_else(PoisonError::into_inner);
     let mut steam = start(&lab.path("Steam/steam.exe"));
     let state = lab.state();
     let results = [
@@ -454,6 +473,7 @@ fn nothing_changes_while_something_is_in_the_way() {
     ];
     steam.kill().unwrap();
     steam.wait().unwrap();
+    drop((steam, alone));
     assert!(state.steam);
     assert_eq!(results.map(code), ["STEAM_RUNNING"; 3]);
     let mut loader = start(&lab.game().join("skse64_loader.exe"));
