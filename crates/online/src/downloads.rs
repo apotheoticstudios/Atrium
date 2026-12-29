@@ -212,6 +212,29 @@ fn short(text: &str, limit: usize) -> String {
     text.trim().to_owned()
 }
 
+/// The MD5 of what arrives, so that nobody has to read the file again for it. Does not count if
+/// some of the file is from an earlier start.
+#[derive(Default)]
+struct Sum {
+    hash: Md5,
+    bytes: u64,
+}
+impl Sum {
+    /// These bytes are at this place in the file.
+    fn add(&mut self, at: u64, bytes: &[u8]) {
+        if at == 0 {
+            *self = Self::default();
+        }
+        if at == self.bytes {
+            self.hash.update(bytes);
+            self.bytes += bytes.len() as u64;
+        }
+    }
+}
+fn hex(hash: Md5) -> String {
+    hash.finalize().iter().map(|b| format!("{b:02x}")).collect()
+}
+
 /// Computes the MD5 of a file, which is how Nexus Mods finds one.
 pub fn md5(path: &Path, stop: &AtomicBool) -> Result<String> {
     let mut file = File::open(path)?;
@@ -227,7 +250,7 @@ pub fn md5(path: &Path, stop: &AtomicBool) -> Result<String> {
         }
         hash.update(&buffer[..n]);
     }
-    Ok(hash.finalize().iter().map(|b| format!("{b:02x}")).collect())
+    Ok(hex(hash))
 }
 
 /// Reads the start and the total of `bytes 100-199/200`.
@@ -504,9 +527,14 @@ impl Downloads {
         let part = folder.join(PART);
         let mut best = length(&part);
         let (mut tries, mut server) = (0, 0);
-        while let Err(failure) =
-            self.receive(&part, &mirrors[server % mirrors.len()], &mut details, stop)
-        {
+        let mut sum = Sum::default();
+        while let Err(failure) = self.receive(
+            &part,
+            &mirrors[server % mirrors.len()],
+            &mut details,
+            &mut sum,
+            stop,
+        ) {
             let expired = failure.code == LINK_EXPIRED.code;
             let passing = ["OFFLINE", "UNEXPECTED_ANSWER"].contains(&failure.code);
             let now = length(&part);
@@ -532,7 +560,7 @@ impl Downloads {
                 thread::sleep(PAUSE.min(TICK));
             }
         }
-        self.verify(&part, &details, stop)?;
+        self.verify(&part, &details, sum, stop)?;
         if collection.is_none() {
             // The import reads this file, which is the way Mod Organizer keeps the same facts.
             fs::write(
@@ -594,6 +622,7 @@ impl Downloads {
         part: &Path,
         server: &Url,
         details: &mut Details,
+        sum: &mut Sum,
         stop: &AtomicBool,
     ) -> Result<()> {
         let mut done = length(part);
@@ -666,6 +695,7 @@ impl Downloads {
                 Ok(n) if n as u64 > total - done => return Err(self.start_over(part)),
                 Ok(n) => {
                     file.write_all(&buffer[..n])?;
+                    sum.add(done, &buffer[..n]);
                     done += n as u64;
                 }
             }
@@ -685,12 +715,16 @@ impl Downloads {
         }
     }
 
-    fn verify(&self, part: &Path, details: &Details, stop: &AtomicBool) -> Result<()> {
+    fn verify(&self, part: &Path, details: &Details, sum: Sum, stop: &AtomicBool) -> Result<()> {
         let expected = details.listed.as_ref().and_then(|l| l.md5.as_deref());
         let Some(expected) = expected else {
             return Ok(());
         };
-        if !md5(part, stop)?.eq_ignore_ascii_case(expected) {
+        let found = match sum.bytes == length(part) {
+            true => hex(sum.hash),
+            false => md5(part, stop)?,
+        };
+        if !found.eq_ignore_ascii_case(expected) {
             File::create(part)?;
             self.with(&details.id(), |entry| entry.done = 0)?;
             return Err(damaged());

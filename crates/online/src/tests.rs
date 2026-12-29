@@ -769,6 +769,49 @@ fn wrong_contents_never_reach_the_import() {
 }
 
 #[test]
+fn the_checksum_covers_all_parts_of_a_download() {
+    const LISTED: &str = r#"{"file_id":8,"category_id":1,"file_name":"a.zip","size_in_bytes":600000,"md5":"a167e8209ef84d5be571a3ea756464ea"}"#;
+    // Where the connection ends, and whether the server sends something wrong after that.
+    for (cut, wrong) in [(SIZE, false), (200_000, false), (200_000, true)] {
+        let (_server, api) = shop(LISTED, &["cdn"], move |_, request| {
+            let mut whole = contents(SIZE);
+            whole[300_000] ^= u8::from(wrong);
+            let sent = file(request, &whole, "a");
+            let cut = sent.cut.min(cut);
+            Reply { cut, ..sent }
+        });
+        let setup = Setup::new(api);
+        setup.downloads.add(7, 8, None).unwrap();
+        if wrong {
+            assert_eq!(setup.failure(), "DAMAGED_DOWNLOAD");
+        } else {
+            assert_eq!(fs::read(setup.ready().path).unwrap(), contents(SIZE));
+        }
+    }
+    // The first part is from an earlier start, and a power cut can damage it.
+    for (length, wrong) in [(1000, false), (1000, true), (SIZE, false), (SIZE, true)] {
+        let (_server, api) = shop(LISTED, &["cdn"], |_, request| {
+            file(request, &contents(SIZE), "a")
+        });
+        let mut setup = Setup::new(api);
+        let folder = setup.dir.path().join("7-8");
+        fs::create_dir(&folder).unwrap();
+        let mut part = contents(length);
+        part[500] ^= u8::from(wrong);
+        fs::write(folder.join("part"), part).unwrap();
+        let details = r#"{"modId":7,"fileId":8,"filename":"a.zip","name":"a","version":"1","author":"","listed":{"bytes":600000,"md5":"a167e8209ef84d5be571a3ea756464ea"},"partial":{"total":600000,"validator":"\"a\""}}"#;
+        fs::write(folder.join("details.json"), details).unwrap();
+        setup.restart();
+        setup.downloads.resume("7-8").unwrap();
+        if wrong {
+            assert_eq!(setup.failure(), "DAMAGED_DOWNLOAD");
+        } else {
+            assert_eq!(fs::read(setup.ready().path).unwrap(), contents(SIZE));
+        }
+    }
+}
+
+#[test]
 fn hostile_names_stay_inside_their_folder() {
     for (given, used) in [
         (r"..\\..\\evil.zip", "7-8.zip"),

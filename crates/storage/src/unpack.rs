@@ -27,6 +27,7 @@ use std::{
         atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed},
         Arc, Mutex,
     },
+    time::SystemTime,
 };
 use threads::{lock, unlock, Shared, Work};
 use zip::{CompressionMethod, ZipArchive};
@@ -162,6 +163,13 @@ pub(crate) struct Copied {
     pub digest: String,
     pub bytes: u64,
     pub extension: &'static str,
+    /// What the file looked like before it was read.
+    pub seen: Option<Seen>,
+}
+/// The size of a file and when it was changed.
+type Seen = (u64, SystemTime);
+fn seen(info: &fs::Metadata) -> Option<Seen> {
+    Some((info.len(), info.modified().ok()?))
 }
 
 /// Fails before a long copy instead of after it, if the drive lacks the space.
@@ -241,7 +249,43 @@ pub(crate) fn copy_archive(
         digest: hex(hash),
         bytes: size,
         extension,
+        seen: seen(&info),
     })
+}
+
+/// Puts one of Atrium's own downloads into the library without a copy: the file gets a second name
+/// there, and keeps the first one until the import is done. Does not read it again if it is still
+/// the file that `known` is about. Returns nothing if the archive has to be copied after all, since
+/// it is only a part of the file or on another drive.
+pub(crate) fn link_archive(
+    source: &Path,
+    dest: &Path,
+    known: Option<&Copied>,
+    f: &mut Report<'_>,
+) -> Result<Option<Copied>> {
+    let info = source.symlink_metadata();
+    if !info.is_ok_and(|info| info.is_file() && !info.permissions().readonly())
+        || fs::hard_link(source, dest).is_err()
+    {
+        return Ok(None);
+    }
+    // The download was written to the drive already, unless Atrium was killed just before.
+    let saved = File::options().write(true).open(dest).and_then(|file| {
+        file.sync_all()?;
+        file.metadata()
+    });
+    if let Ok(info) = saved {
+        let same = known.filter(|known| known.seen.is_some() && known.seen == seen(&info));
+        let linked = match same {
+            Some(known) => known.clone(),
+            None => copy_archive(dest, None, f)?,
+        };
+        if linked.bytes == info.len() {
+            return Ok(Some(linked));
+        }
+    }
+    fs::remove_file(dest)?;
+    Ok(None)
 }
 
 /// The MD5 of a file, by which Nexus Mods and Vortex know it. Proves nothing about who made it.

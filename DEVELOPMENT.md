@@ -398,6 +398,8 @@ Before the import, `Package::open` reads the archive once for its checksum, unpa
 
 Up to eight threads unpack an archive: the files of a ZIP, the blocks of a 7z, and the pieces of a block. 7-Zip packs a large block with LZMA2 in pieces that do not need each other, and `unpack/pieces.rs` finds them. `sevenz-rust2` would unpack them side by side only without a limit on the memory, so it gets each piece as a small archive of its own, and all of them together take up to 1.5 GB. A solid 7z archive with 1 GB in it then takes 4 seconds instead of 16 on a Mac with a release build. A block with a filter for programs, with the older LZMA or in one piece still needs one thread for all of it.
 
+The library keeps a copy of every archive. One from Atrium's own `downloads` folder gets a second name in the library instead, and the first one goes away once the import is done. A file from anywhere else is always copied, and so is a download that has the archive in a program or lies on a drive without hard links. The import reads the download again only if its size or time changed since somebody looked into it. The MD5 for Nexus Mods is computed while the file arrives.
+
 `installer.rs` replaces `fomod.rs`. `installer/wizard.rs` gives the pages the same answers as before. An archive without a usable installer now gets its files placed by their folders, so a wrapper folder disappears and files for the folder of `SkyrimSE.exe` go into `Root`. Several folders like `00 Core` become packages to choose from. The library remembers the choices.
 
 ### Starting programs

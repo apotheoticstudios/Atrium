@@ -774,7 +774,17 @@ impl Store {
         let (package, contents) = if let (true, Some(package)) = (stored, package) {
             (package, package.contents(source, progress)?)
         } else {
-            let copy = unpack::copy_archive(source, Some(&staged), progress)?;
+            let known = package.map(|package| &package.archive);
+            // A file from anywhere else belongs to the user, so the library never shares it.
+            let own = source.parent().and_then(Path::parent) == Some(&root.join("downloads"));
+            let linked = match own {
+                true => unpack::link_archive(source, &staged, known, progress)?,
+                false => None,
+            };
+            let copy = match linked {
+                Some(linked) => linked,
+                None => unpack::copy_archive(source, Some(&staged), progress)?,
+            };
             match package {
                 Some(package) if package.archive.digest != copy.digest => {
                     return Err(Failure::new(

@@ -1,4 +1,4 @@
-use atrium_storage::{Action, Metadata, NexusFile, Progress, Store};
+use atrium_storage::{installer::Package, Action, Metadata, NexusFile, Progress, Store};
 use serde_json::json;
 use sevenz_rust2::{ArchiveEntry, ArchiveWriter, EncoderMethod};
 use sha2::{Digest, Sha256};
@@ -486,6 +486,125 @@ fn a_restart_clears_what_a_stopped_import_left_and_keeps_files_in_use() {
         assert_eq!(fs::read_to_string(blob).unwrap(), file.path);
     }
     store.import_zip(&next, details("2"), |_| true).unwrap();
+}
+/// Puts a file where Atrium has its downloads.
+fn download(store: &Store, file: &Path) -> PathBuf {
+    let folder = store.downloads_folder().unwrap().join("7-8");
+    fs::create_dir_all(&folder).unwrap();
+    let path = folder.join("Pines-7-1-0-1600000000.zip");
+    fs::copy(file, &path).unwrap();
+    path
+}
+fn names(dir: &Path, sub: &str) -> Vec<PathBuf> {
+    let entries = fs::read_dir(dir.join("local.library").join(sub)).unwrap();
+    let mut paths: Vec<_> = entries.map(|entry| entry.unwrap().path()).collect();
+    paths.sort();
+    paths
+}
+#[test]
+fn a_download_moves_into_the_library_and_a_file_of_the_user_is_copied() {
+    let outside = tempdir().unwrap();
+    let file = make(outside.path(), &[("leaf", b"green"), ("bark", b"brown")]);
+    let content = fs::read(&file).unwrap();
+    // Opened first or not, and from outside or from Atrium's own folder.
+    let results =
+        [(false, false), (false, true), (true, false), (true, true)].map(|(own, open)| {
+            let (dir, mut store) = setup();
+            let path = match own {
+                true => download(&store, &file),
+                false => file.with_file_name("Pines-7-1-0-1600000000.zip"),
+            };
+            fs::copy(&file, &path).unwrap();
+            let mut copied = false;
+            let watch = |progress: Progress| {
+                copied |= progress.stage == "Copying archive";
+                true
+            };
+            let id = if open {
+                let package = Package::open(&path, |_| true).unwrap();
+                store.import_package(&package, details("1"), &[], None, watch)
+            } else {
+                store.import_zip(&path, details("1"), watch)
+            };
+            let id = id.unwrap().variant_id;
+            assert_eq!(copied, !own);
+            let [archive] = &names(dir.path(), "archives")[..] else {
+                panic!("one archive");
+            };
+            assert_eq!(fs::read(&path).unwrap(), content);
+            // Whatever happens to that file now, the library keeps what it has.
+            match own {
+                true => fs::remove_file(&path).unwrap(),
+                false => fs::write(&path, "something else").unwrap(),
+            }
+            assert_eq!(fs::read(archive).unwrap(), content);
+            assert_eq!(store.verify(|_| true).unwrap().damaged, []);
+            assert_eq!(count(&dir, "staging"), 0);
+            let archive = archive.file_name().unwrap().to_owned();
+            let files = store.list_files(&id).unwrap().into_iter();
+            let files: Vec<_> = files.map(|file| (file.path, file.digest)).collect();
+            (id, archive, files)
+        });
+    assert!(results.iter().all(|result| *result == results[0]));
+}
+#[test]
+fn a_download_that_changed_since_it_was_opened_is_read_again() {
+    let (dir, mut store) = setup();
+    let path = download(&store, &make(dir.path(), &[("leaf", b"green")]));
+    let package = Package::open(&path, |_| true).unwrap();
+    let mut import = || store.import_package(&package, details("1"), &[], None, |_| true);
+    let old = fs::read(&path).unwrap();
+    let mut new = old.clone();
+    new[40] ^= 1;
+    fs::write(&path, new).unwrap();
+    assert_eq!(import().unwrap_err().code, "ARCHIVE_CHANGED");
+    assert_eq!((count(&dir, "archives"), count(&dir, "staging")), (0, 0));
+    // The same contents with another time.
+    fs::write(&path, old).unwrap();
+    assert!(!import().unwrap().already_imported);
+}
+#[test]
+fn a_kill_while_a_download_moves_into_the_library_loses_nothing() {
+    let (dir, mut store) = setup();
+    let file = make(dir.path(), &[("leaf", b"green"), ("bark", b"brown")]);
+    let content = fs::read(&file).unwrap();
+    let path = download(&store, &file);
+    let package = Package::open(&path, |_| true).unwrap();
+    let mut states = Vec::new();
+    let watch = |_: Progress| {
+        let state = tempdir().unwrap();
+        snapshot(dir.path(), state.path());
+        states.push(state);
+        true
+    };
+    store
+        .import_package(&package, details("1"), &[], None, watch)
+        .unwrap();
+    let mut linked = [0, 0];
+    for state in &states {
+        let at = |path: &Path| state.path().join(path.strip_prefix(dir.path()).unwrap());
+        // The copies are the same file again, as they were.
+        let stages = names(state.path(), "staging").into_iter();
+        let staged: Vec<_> = stages.map(|stage| stage.join("archive")).collect();
+        for (i, places) in [staged, names(state.path(), "archives")].iter().enumerate() {
+            for place in places.iter().filter(|place| place.exists()) {
+                fs::remove_file(place).unwrap();
+                fs::hard_link(at(&path), place).unwrap();
+                linked[i] += 1;
+            }
+        }
+        let mut store = Store::open(&state.path().join("local.db")).unwrap();
+        for sub in ["staging", "archives", "blobs"] {
+            assert_eq!(count(state, sub), 0, "{sub}");
+        }
+        assert_eq!(fs::read(at(&path)).unwrap(), content);
+        let done = store
+            .import_zip(&at(&path), details("1"), |_| true)
+            .unwrap();
+        assert!(!done.already_imported);
+        assert_eq!(store.list_files(&done.variant_id).unwrap().len(), 2);
+    }
+    assert!(linked.iter().all(|times| *times > 0), "{linked:?}");
 }
 #[test]
 fn a_restart_finishes_a_removal_that_could_not_delete_its_files() {

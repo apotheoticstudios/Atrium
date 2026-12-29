@@ -632,6 +632,45 @@ fn a_program_that_unpacks_itself_gives_its_archive() {
 }
 
 #[test]
+fn only_a_file_that_is_all_archive_gets_a_second_name() {
+    let dir = tempdir().unwrap();
+    let [source, dest] = ["source", "dest"].map(|name| dir.path().join(name));
+    let link = |known: Option<&Copied>| {
+        let mut read = 0;
+        let linked = link_archive(&source, &dest, known, &mut |progress| {
+            read += progress.done;
+            true
+        });
+        (linked, read)
+    };
+    let archive = solid(&[("a", b"one")], vec![EncoderMethod::LZMA2.into()]);
+    fs::write(&source, &archive).unwrap();
+    let copied = link(None).0.unwrap().unwrap();
+    assert_eq!(copied.digest, hex(Sha256::new_with_prefix(&archive)));
+    assert_eq!(
+        (copied.bytes, copied.extension),
+        (archive.len() as u64, "7z")
+    );
+    fs::remove_file(&dest).unwrap();
+    // What is known already is not read again.
+    let (linked, read) = link(Some(&copied));
+    assert_eq!((linked.unwrap().unwrap().digest, read), (copied.digest, 0));
+    fs::remove_file(&dest).unwrap();
+
+    fs::write(&source, program(&archive)).unwrap();
+    assert!(link(None).0.unwrap().is_none());
+    let mut quiet = |_: Progress| true;
+    let known = copy_archive(&source, None, &mut quiet).unwrap();
+    assert!(link(Some(&known)).0.unwrap().is_none());
+    assert!(!dest.exists());
+    fs::remove_file(&source).unwrap();
+    assert!(link(None).0.unwrap().is_none());
+    // A copy says what is wrong.
+    fs::write(&source, "no archive, but long enough to be one").unwrap();
+    assert_eq!(link(None).0.err().unwrap().code, "NOT_ZIP");
+}
+
+#[test]
 fn rare_compressions_open_too() {
     let lab = Lab::new();
     let expected = [

@@ -409,6 +409,7 @@ impl Store {
             digest,
             bytes,
             extension,
+            seen: None,
         };
         let (files, contents) = unpack::open(&path, &mut progress)?;
         let staging = self.staging()?;
