@@ -106,6 +106,14 @@ pub struct Found {
     /// No more than 100 of the names.
     pub files: Vec<String>,
     pub count: usize,
+    /// The versions of mods that have them.
+    #[serde(skip)]
+    pub mods: Vec<String>,
+}
+/// Each of them once, and no more than 100.
+pub(crate) fn distinct(ids: impl Iterator<Item = String>) -> Vec<String> {
+    let ids: std::collections::BTreeSet<_> = ids.collect();
+    ids.into_iter().take(100).collect()
 }
 impl Check {
     fn new(label: &str, level: &'static str, detail: impl Into<String>) -> Self {
@@ -230,6 +238,7 @@ fn long_paths(data: &Path, analysis: &Analysis) -> Option<Check> {
             code: "path_too_long",
             count: long.len(),
             files: long.iter().take(100).map(|(_, f)| f.path.clone()).collect(),
+            mods: distinct(long.iter().map(|(_, f)| f.winner_id.clone())),
         }),
         ..Check::new("Path too long", "blocked", detail)
     })
@@ -264,10 +273,7 @@ impl Store {
         if let Some(check) = state.checks.iter().find(|c| c.level == "blocked") {
             let mut message = format!("Skyrim was not started. {}: {}", check.label, check.detail);
             if state.blockers > 1 {
-                message += &format!(
-                    " Run the checks in Launcher to see all {} blockers.",
-                    state.blockers
-                );
+                message += &format!(" Open Problems to see all {}.", state.blockers);
             }
             return Err(Failure {
                 code: "LAUNCH_BLOCKED",
@@ -447,11 +453,18 @@ impl Store {
                     None => Check::new(
                         "Runtime",
                         "blocked",
-                        "Could not read a supported 64-bit executable version.",
+                        "Atrium could not read the version from SkyrimSE.exe. Repair the game in Steam, or choose another folder.",
                     ),
                 });
                 checks.push(match compat::skse_problem(g) {
-                    _ if !g.skse => Check::new("SKSE", "warning", "Optional loader not found."),
+                    _ if !g.skse => Check::new(
+                        "SKSE",
+                        "warning",
+                        match &g.runtime {
+                            Some(v) => format!("Many mods need it. Get the file for Skyrim {v} and unpack it next to SkyrimSE.exe."),
+                            None => "Many mods need it. It belongs next to SkyrimSE.exe.".into(),
+                        },
+                    ),
                     Some(problem) => Check::new("SKSE", "warning", problem),
                     None => Check::new("SKSE", "ok", "Installed for this version of Skyrim."),
                 });
@@ -677,7 +690,7 @@ mod tests {
         assert_eq!(failure.code, "LAUNCH_BLOCKED");
         assert_eq!(
             failure.message,
-            "Skyrim was not started. Files: Mod 0 1 has no file list in the library. Import its ZIP or disable it. Run the checks in Launcher to see all 30 blockers."
+            "Skyrim was not started. Files: Mod 0 1 has no file list in the library. Import its ZIP or disable it. Open Problems to see all 30."
         );
         let state = store.launcher(target(1), LaunchAction::Check {}, None);
         let state = state.unwrap();

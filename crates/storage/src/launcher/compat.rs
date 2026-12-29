@@ -6,7 +6,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::{install::Installation, small_text, version::Image, Check, Found};
+use super::{distinct, install::Installation, small_text, version::Image, Check, Found};
 use crate::{
     archives,
     deployment::InData,
@@ -96,8 +96,12 @@ pub(super) fn skse_problem(game: &Installation) -> Option<String> {
     Some(format!("The one in the game folder is incomplete or for another version. Get SKSE for Skyrim {major}.{minor}.{build} from skse.silverlock.org, which has the file {needed}."))
 }
 
+/// A file, and the version of a mod that has it. None if only the game folder does.
+type Owned = (String, Option<String>);
+
 /// What a warning says about a list of files.
-fn warning(code: &'static str, label: &str, files: Vec<String>, text: [&str; 2]) -> Option<Check> {
+fn warning(code: &'static str, label: &str, files: Vec<Owned>, text: [&str; 2]) -> Option<Check> {
+    let (files, owners): (Vec<_>, Vec<_>) = files.into_iter().unzip();
     let names = match &files[..] {
         [] => return None,
         [one] => one.clone(),
@@ -109,6 +113,7 @@ fn warning(code: &'static str, label: &str, files: Vec<String>, text: [&str; 2])
     Some(Check {
         found: Some(Found {
             code,
+            mods: distinct(owners.into_iter().flatten()),
             count: files.len(),
             files: files.into_iter().take(100).collect(),
         }),
@@ -223,8 +228,8 @@ impl Store {
             .filter(|p| !p.fixed && (1..44).contains(&p.form_version));
         checks.extend(warning(
             "plugin_old",
-            "Old plugins",
-            old.map(|plugin| plugin.name.clone()).collect(),
+            "Plugins for the old Skyrim",
+            old.map(|plugin| owned(plugin)).collect(),
             [
                 "These were saved for the old Skyrim, so that parts of them can be missing or crash the game",
                 "Get the version for Special Edition, or open and save the plugin in its Creation Kit.",
@@ -301,11 +306,11 @@ impl Store {
             let owner = stem.strip_suffix(" - textures").unwrap_or(stem);
             if stems.contains(stem) || stems.contains(owner) {
                 if File::open(&archive.path).is_ok_and(|file| !is_readable_archive(file)) {
-                    unreadable.push(archive.name);
+                    unreadable.push((archive.name, archive.owner));
                 }
             // Skyrim.ini lists the archives of the game, which some mods replace.
             } else if archive.owner.is_some() && !stem.starts_with("skyrim - ") {
-                unused.push(archive.name);
+                unused.push((archive.name, archive.owner));
             }
         }
         if !unused.is_empty() {
@@ -316,11 +321,11 @@ impl Store {
                 small_text(&path)
             });
             let listed = fold(&texts.collect::<String>());
-            unused.retain(|name| !listed.contains(&fold(name)));
+            unused.retain(|(name, _)| !listed.contains(&fold(name)));
         }
         let unreadable = warning(
             "archive_format",
-            "Archives",
+            "Archives that Skyrim can’t read",
             unreadable,
             [
                 "Skyrim Special Edition cannot read these archives, which are damaged or from the old Skyrim",
@@ -329,7 +334,7 @@ impl Store {
         );
         let unused = warning(
             "archive_unused",
-            "Archives",
+            "Archives that Skyrim ignores",
             unused,
             [
                 "Skyrim ignores these archives, because it only loads one along with a plugin of the same name",
@@ -351,8 +356,11 @@ fn meshes(library: &Path, analysis: &Analysis) -> Option<Check> {
     });
     warning(
         "mesh_strips",
-        "Meshes",
-        files.iter().map(|file| file.path.clone()).collect(),
+        "Meshes for the old Skyrim",
+        files
+            .iter()
+            .map(|file| (file.path.clone(), Some(file.winner_id.clone())))
+            .collect(),
         [
             "Skyrim Special Edition does not support the triangle strips in these old meshes, and can crash when it shows them",
             "Convert them with Cathedral Assets Optimizer, or get the version of the mod for Special Edition.",
@@ -360,6 +368,9 @@ fn meshes(library: &Path, analysis: &Analysis) -> Option<Check> {
     )
 }
 
+fn owned(plugin: &Plugin) -> Owned {
+    (plugin.name.clone(), plugin.variant_id.clone())
+}
 /// Whether a plugin has version 1.71 in its header.
 fn is_newer(plugin: &Plugin) -> bool {
     (1.705..1.715).contains(&plugin.header_version)
@@ -369,8 +380,8 @@ fn newer_plugins(version: Version, on: &[&Plugin]) -> Option<Check> {
     let newer = on.iter().filter(|plugin| is_newer(plugin));
     warning(
         "plugin_newer",
-        "Newer plugins",
-        newer.map(|plugin| plugin.name.clone()).collect(),
+        "Plugins for a newer Skyrim",
+        newer.map(|plugin| owned(plugin)).collect(),
         [
             &format!(
                 "Skyrim {major}.{minor}.{build} cannot read plugins that need 1.6.1130 or newer"
@@ -402,8 +413,8 @@ fn skse_scripts(loose: &[Candidate], archives: &[Candidate]) -> Option<Check> {
     let missing = SCRIPTS.iter().filter(|name| missing.contains(&fold(name)));
     warning(
         "skse_scripts",
-        "SKSE scripts",
-        missing.map(|name| name.to_string()).collect(),
+        "Scripts of SKSE are missing",
+        missing.map(|name| (name.to_string(), None)).collect(),
         [
             "Mods such as SkyUI report an error in the game, because Data\\Scripts lacks these files of SKSE",
             "Copy the Data folder of SKSE into the game folder too. It is in the download from skse.silverlock.org.",
@@ -465,13 +476,16 @@ fn skse_plugins(version: Version, installed: bool, files: Vec<Candidate>) -> Vec
     let (major, minor, build) = version;
     let library = library_for(version);
     let found = sort_out(version, installed, files);
-    let names = |files: Vec<Candidate>| files.into_iter().map(|file| file.name).collect();
+    let names = |files: Vec<Candidate>| {
+        let files = files.into_iter().map(|file| (file.name, file.owner));
+        files.collect()
+    };
     let game = format!("Skyrim {major}.{minor}.{build}");
     let update = "Get the version of the mod for your game, or disable it.";
     let checks = [
         warning(
             "skse_missing",
-            "SKSE plugins",
+            "Mods need SKSE",
             names(found.idle),
             [
                 "These do nothing without SKSE, which is not in the game folder",
@@ -480,7 +494,7 @@ fn skse_plugins(version: Version, installed: bool, files: Vec<Candidate>) -> Vec
         ),
         warning(
             "address_library",
-            "Address Library",
+            "Address Library is missing",
             names(found.unaided),
             [
                 &format!(
@@ -491,13 +505,13 @@ fn skse_plugins(version: Version, installed: bool, files: Vec<Candidate>) -> Vec
         ),
         warning(
             "skse_version",
-            "SKSE plugins",
+            "SKSE plugins for another Skyrim",
             names(found.refused),
             [&format!("SKSE does not load these on {game}"), update],
         ),
         warning(
             "skse_32_bit",
-            "SKSE plugins",
+            "SKSE plugins for the old Skyrim",
             names(found.old),
             [
                 "SKSE does not load these 32-bit files, which are for the old Skyrim",
@@ -506,7 +520,7 @@ fn skse_plugins(version: Version, installed: bool, files: Vec<Candidate>) -> Vec
         ),
         warning(
             "skse_damaged",
-            "SKSE plugins",
+            "Damaged SKSE plugins",
             names(found.damaged),
             [
                 "SKSE cannot load these files, because they are damaged",

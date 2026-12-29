@@ -145,20 +145,24 @@ impl Store {
         let save = saves.find(|save| save.file == file);
         let save = save.ok_or(Failure::new("MISSING_SAVE", "This save is gone."))?;
         let details = save.details.ok_or(Failure::new("DAMAGED_SAVE", DAMAGED))?;
-        let mut find = self.0.prepare(
-            "SELECT f.variant_id FROM variant_files f LEFT JOIN profile_mods p
-             ON p.variant_id=f.variant_id AND p.profile_id=?2
-             WHERE f.path_key IN (?1,'data/'||?1) ORDER BY p.variant_id IS NULL,f.variant_id",
-        )?;
         let mut needed = Vec::new();
         for plugin in details.missing {
-            let mods = find.query_map([&fold(&plugin.name), &target.id], |r| r.get(0))?;
             needed.push(Needed {
-                mods: mods.collect::<rusqlite::Result<_>>()?,
+                mods: self.mods_with(&target.id, &plugin.name)?,
                 plugin,
             });
         }
         Ok(needed)
+    }
+    /// The versions in the library that have a plugin, those of this profile first.
+    pub(crate) fn mods_with(&self, profile: &str, plugin: &str) -> Result<Vec<String>> {
+        let mut find = self.0.prepare_cached(
+            "SELECT f.variant_id FROM variant_files f LEFT JOIN profile_mods p
+             ON p.variant_id=f.variant_id AND p.profile_id=?2
+             WHERE f.path_key IN (?1,'data/'||?1) ORDER BY p.variant_id IS NULL,f.variant_id",
+        )?;
+        let mods = find.query_map([&fold(plugin), profile], |r| r.get(0))?;
+        Ok(mods.collect::<rusqlite::Result<_>>()?)
     }
 }
 
