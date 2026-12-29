@@ -18,6 +18,8 @@ use std::{
 use tauri::{AppHandle, Emitter, Manager};
 use ureq::{http::Response, Agent, Body};
 
+pub mod collections;
+
 const DOMAIN: &str = "skyrimspecialedition";
 /// The number of that game, which some questions need in place of its name.
 const GAME: u32 = 1704;

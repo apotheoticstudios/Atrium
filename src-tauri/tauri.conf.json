@@ -18,7 +18,7 @@
       "backgroundColor": "#141619", "dragDropEnabled": true
     }],
     "security": {
-      "csp": "default-src 'self'; img-src 'self' data: asset: https://staticdelivery.nexusmods.com https://images.nexusmods.com; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost"
+      "csp": "default-src 'self'; img-src 'self' data: asset: https://staticdelivery.nexusmods.com https://images.nexusmods.com https://media.nexusmods.com; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost"
     }
   },
   "bundle": {

@@ -1,20 +1,19 @@
 //! Downloads, links, updates and collections from Nexus Mods. `nexus` has the account and Browse.
 //! Requests run on worker threads and never while the library is locked.
 use super::{
-    beside, browse, database, db,
-    imports::{ahead, offer, turn},
+    beside, browse, collections, database, db,
+    imports::offer,
     launcher::open_local,
     nexus::{needs, NEEDS_AT_ONCE},
     work,
 };
 use atrium_online::{
     check_updates, handles_links, md5, parse_link, set_handles_links, Account, Api, Download,
-    Downloads, Event, Files, Limits, Link, ModPage, Ready, Speed,
+    Downloads, Event, Files, Limits, Link, ModPage, Ready, Speed, State,
 };
 use atrium_storage::{
-    collections::{Origin, State},
+    collections::{Load, LoadState, Problem, Wanted},
     nexus::{from_address, origin, Source, GAME},
-    several,
     sums::Sums,
     Failure, Store,
 };
@@ -220,38 +219,97 @@ fn changed(app: &AppHandle) {
         problem: problem().clone(),
     };
     let _ = app.emit("nexus-downloads", list);
+    collections::downloads_changed(app);
 }
 fn progress(app: &AppHandle, id: Option<String>, done: u64, total: u64) {
     let _ = app.emit("nexus-work", NexusProgress { id, done, total });
 }
 
-/// Adds a collection, or installs what a collection waited for. Answers whether it did.
+/// Adds a collection, or leaves a file to the installation that waits for it. Answers whether it
+/// did one of these.
 fn collect(app: &AppHandle, ready: &Ready) -> Result<bool, Failure> {
-    let sums = sums(app, &ready.path);
     let mut store = beside(app)?;
-    if let Some(of) = &ready.details.collection {
-        store.add_collection(&ready.path, Some((&of.slug, of.revision)), |_| true)?;
-        return Ok(true);
+    let Some(of) = &ready.details.collection else {
+        let (mod_id, file_id) = (ready.details.mod_id, ready.details.file_id);
+        return collections::awaits(app, &store, mod_id, file_id);
+    };
+    let added = store.add_collection(&ready.path, Some((&of.slug, of.revision)), |_| true);
+    if added.is_ok() {
+        imported(app, &ready.path);
+        let _ = app.emit("collected", ());
     }
-    let file = (ready.details.mod_id, ready.details.file_id);
-    let mut taken = false;
-    for collection in store.collections()? {
-        for (at, member) in store.collection(&collection.id)?.into_iter().enumerate() {
-            let wanted = matches!(member.origin, Origin::Nexus { mod_id, file_id, .. } if (mod_id, file_id) == file);
-            if wanted && member.state != State::Installed {
-                // Several downloads can arrive at once. Only this part of the work does not wait.
-                let package = several(
-                    turn(app),
-                    || true,
-                    || ahead(&store.staging()?, &ready.path, sums.as_ref(), |_| true),
-                )?;
-                let archive = Some((package, sums.as_ref()));
-                store.install_collected(&collection.id, at, archive, |_| true)?;
-                taken = true;
+    let result = added.map(drop);
+    collections::added(app, &of.slug, of.revision, result.clone());
+    result.map(|()| true)
+}
+
+/// The downloads as an installation of a collection sees them, and whether the account is
+/// Premium. Nobody is signed in without the latter.
+pub fn loads(app: &AppHandle) -> Result<(Vec<Load>, Option<bool>), Failure> {
+    let nexus = nexus(app)?;
+    let load = |download: Download| {
+        let details = download.details;
+        let wanted = match &details.collection {
+            Some(of) => Wanted::collection(&of.slug, of.revision),
+            None => Wanted::File {
+                mod_id: details.mod_id,
+                file_id: details.file_id,
+            },
+        };
+        let state = match download.state {
+            State::Waiting | State::Running => LoadState::Going,
+            State::Paused => LoadState::Paused,
+            State::Finished => LoadState::Here,
+            State::Cancelled => LoadState::Cancelled,
+            State::Imported => return None,
+            State::Failed => {
+                let (code, message) = details.error.map_or_else(
+                    || (String::new(), "This download failed.".into()),
+                    |why| (why.code, why.message),
+                );
+                LoadState::Failed(Problem { code, message })
             }
+        };
+        Some(Load { wanted, state })
+    };
+    let all = nexus.downloads.list().into_iter().filter_map(load);
+    Ok((all.collect(), nexus.api.account().map(|own| own.premium)))
+}
+fn id_of(app: &AppHandle, wanted: &Wanted) -> Option<String> {
+    let list = nexus(app).ok()?.downloads.list();
+    let own = |load: &Download| match (wanted, &load.details.collection) {
+        (Wanted::File { mod_id, file_id }, None) => {
+            (*mod_id, *file_id) == (load.details.mod_id, load.details.file_id)
         }
+        (_, Some(of)) => *wanted == Wanted::collection(&of.slug, of.revision),
+        _ => false,
+    };
+    list.into_iter().find(own).map(|load| load.id)
+}
+/// Begins a download or goes on with it.
+pub fn fetch(app: &AppHandle, wanted: &Wanted) -> Result<(), Failure> {
+    let downloads = &nexus(app)?.downloads;
+    match wanted {
+        Wanted::File { mod_id, file_id } => downloads.add(*mod_id, *file_id, None),
+        Wanted::Collection { slug, revision } => downloads.add_collection(slug, Some(*revision)),
     }
-    Ok(taken)
+}
+pub fn hold(app: &AppHandle, wanted: &Wanted) -> Result<(), Failure> {
+    let id = id_of(app, wanted);
+    id.map_or(Ok(()), |id| nexus(app)?.downloads.pause(&id))
+}
+/// Cancels a download and deletes its file.
+pub fn forget(app: &AppHandle, wanted: &Wanted) -> Result<(), Failure> {
+    let id = id_of(app, wanted);
+    id.map_or(Ok(()), |id| nexus(app)?.downloads.remove(&id))
+}
+/// The file of a complete download.
+pub fn ready(app: &AppHandle, wanted: &Wanted) -> Result<Ready, Failure> {
+    let id = id_of(app, wanted).ok_or(Failure::new(
+        "NOT_DOWNLOADED",
+        "Download this mod first. The library does not have it yet.",
+    ))?;
+    nexus(app)?.downloads.ready(&id)
 }
 
 /// Call this when the user signs in or out.
@@ -271,11 +329,7 @@ pub fn secrets(app: &AppHandle) -> Vec<String> {
 /// Offers a complete download for import, the way a dropped file is.
 fn announce(app: &AppHandle, ready: Ready) {
     match collect(app, &ready) {
-        Ok(true) => {
-            imported(app, &ready.path);
-            let _ = app.emit("collected", ());
-            return;
-        }
+        Ok(true) => return,
         Ok(false) => (),
         // It stays in the list of downloads, and an ordinary import is still possible.
         Err(failure) => {
