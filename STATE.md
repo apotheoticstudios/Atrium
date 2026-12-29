@@ -18,37 +18,44 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 None.
 
-## Test round 1 for Codex
+## Hands-on queue for Codex
 
-Use the app like a player would, in the Windows VM. Use the build of `8ab2699` in the folder `build15`, with its test library and the spare copy of Skyrim. Change no code.
+Codex does everything that needs a mouse and keyboard in the Windows VM. Other agents do not control the VM. They add a row here instead: what to do, what should happen, and the oldest build that has the change.
 
-1. **Downloads:** download one small mod in Browse. Is the page clear? Does the speed graph move? Is the download still listed after a restart?
-2. **Several mods:** import three archives at once. Note the time until each can be used, and whether the app stays responsive.
-3. **Profiles:** deploy another profile, then deploy Stress again. Note both times.
-4. **Older Skyrim:** purge, then Settings, Change version, 1.6.640, Download (11.5 GB, Steam open). Does the progress make sense? Change to it, then change back.
-5. **Kill:** during one of these changes, end Atrium in Task Manager and start it again. The game must be one complete version, and the folder ending in `(kept by Atrium)` must not stay after changing back.
-6. **Look:** visit every page at a normal and a small window size. Note cut off text, wrong alignment, unclear words and dead ends.
-7. **Settings files:** for this test, use a build of `ae2a229` or newer instead. Deploy Stress and start Skyrim. The message of Keyword Item Distributor about files in the Data folder must be gone, and its log must list both files of Legacy of the Dragonborn, `LotD_Booksort_KID.ini` and `LotD_Keyword_Helper_KID.ini`.
+Each time that Codex checks this file:
+
+1. Run `git fetch` and read this file from `origin/main`. Only rows there count.
+2. Take the first row that is `ready`, set it to `doing` and push. If there is none, stop and change nothing.
+3. Do it, set the state, write the result under "Feedback" and push. Then take the next row.
+
+States: `ready`, `doing`, `passed`, `failed`, `blocked` (say by what), `waiting` (say for what). Codex does not try a `blocked` row again until somebody sets it back to `ready`. After a fix, the coding session sets a `failed` row back to `ready` with the new build. Remove `passed` rows once "Works" has the result.
+
+| ID  | Do                                                                                                                                          | Should happen                                                                                                                                   | Build     | State                              |
+| --- | ------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- | --------- | ---------------------------------- |
+| H0  | Open Atrium in the VM and click, type and scroll in it. Try it from inside the VM first, since input through the UTM window was unreliable. | Every click and key arrives. Then set H1 to H6 to `ready`.                                                                                      | `8ab2699` | ready                              |
+| H1  | Download one small mod in Browse, then restart Atrium.                                                                                      | Downloads is clear, the speed graph moves and the download is still listed.                                                                     | `8ab2699` | blocked by H0                      |
+| H2  | Import three archives at once.                                                                                                              | The app stays responsive. Note when each mod can be used.                                                                                       | `8ab2699` | blocked by H0                      |
+| H3  | Deploy another profile, then Stress again.                                                                                                  | Both work. Note both times.                                                                                                                     | `8ab2699` | blocked by H0                      |
+| H4  | Purge. In Settings, Change version, 1.6.640, Download (11.5 GB, Steam open). Change to it, then back.                                       | The progress makes sense, and Settings shows the right version each time.                                                                       | `8ab2699` | blocked by H0                      |
+| H5  | During a change of the version, end Atrium in Task Manager and start it again.                                                              | The game is one complete version. After changing back, no folder ending in `(kept by Atrium)` stays.                                            | `8ab2699` | blocked by H0                      |
+| H6  | Visit every page in a normal and a small window.                                                                                            | No cut off text, wrong alignment, unclear words or dead ends.                                                                                   | `8ab2699` | blocked by H0                      |
+| H7  | Deploy Stress and start Skyrim.                                                                                                             | No message about files in the Data folder. The log of Keyword Item Distributor lists `LotD_Booksort_KID.ini` and `LotD_Keyword_Helper_KID.ini`. | `ae2a229` | waiting for the Windows test build |
+
+Builds: `8ab2699` is in the folder `build15` in the VM. Newer ones come from GitHub Actions, as the download that ends in `-optimized`, once the Windows job has passed.
 
 Limits:
 
-- Never change the Steam copy of Skyrim. Do not press Newest. If Settings names another folder than the spare copy, stop.
+- Use only the test library and the spare copy of Skyrim. If Settings names another folder, stop.
+- Never change the Steam copy of Skyrim. Do not press Newest.
 - Never type or read a Nexus key or a password. Do not sign out, endorse, track or post.
-- Leave Windows Defender on, install nothing, and delete only what a test made.
-
-Write each result under "Feedback": what you did, what you expected, what happened, and how bad it is (blocks, annoying, small). No screenshots in the repository. A test that you could not do is "not tested", with the reason. Then remove your row. The coding session fixes, Codex checks again.
+- Leave Windows Defender on, install nothing, delete only what a test made, and change no code.
 
 ## Feedback
 
-Windows VM, Codex, round 1 attempted with the existing test library. Settings named the spare copy for both Skyrim and deployment, and reported 1.6.1170. No code, game files or deployment state were changed.
+For each row: its ID and build, what you did, what you expected, what happened, and how bad it is (blocks, annoying, small). No screenshots in the repository.
 
-- **Environment blocker (blocks testing):** expected reliable mouse and keyboard input through UTM. Opened Settings and closed Atrium to relaunch the specified build. Explorer opened, but its address bar would not focus or accept the executable path reliably. Pointer capture, window focus and keyboard attempts did not resolve it. Atrium is closed; the VM remains running in Explorer. The executable path was not verified. This is a test-control blocker, not a confirmed Atrium defect.
-- **1. Downloads — not tested:** the existing Downloads page showed a paused entry and two archives awaiting import. No new Browse download was started; speed graph movement and persistence after restart remain unverified because of the input blocker.
-- **2. Several mods — not tested:** no three-archive import was started; usable times and responsiveness remain unverified because of the input blocker.
-- **3. Profiles — not tested:** no profile switch or deployment was started; both deployment times remain unverified because of the input blocker.
-- **4. Older Skyrim — not tested:** no purge, Steam download or version change was started because of the input blocker. Newest was not pressed.
-- **5. Kill — not tested:** no version change was interrupted; recovery, completeness and kept-folder cleanup remain unverified because test 4 could not start.
-- **6. Look — partial, otherwise not tested:** viewed Downloads and Settings at the existing window size; no complete page sweep or small-window check. **Small:** Settings describes deployment as a test folder and says Atrium cannot deploy to Skyrim itself, while this test build has the spare game copy selected. Expected wording that explains the test-build restriction without suggesting the selected target cannot work. No other layout defect was confirmed.
+- **H0, first try, `8ab2699` (blocks):** mouse and keyboard input through the UTM window from the Mac did not arrive reliably. Nothing in the app or the game was changed. H1 to H5 could not start.
+- **H6, partly, `8ab2699` (small):** Settings says that Atrium cannot deploy to Skyrim itself, also in the test build that has the spare copy selected. The words should explain the limit of normal builds without saying that the selected folder cannot work. Only Downloads and Settings were seen.
 
 ## Works
 
@@ -60,7 +67,7 @@ Windows VM, Codex, round 1 attempted with the existing test library. Settings na
 
 - The Download button for older Skyrim versions with the real Steam
 - The Downloads page
-- Settings files of Keyword Item Distributor 5, Base Object Swapper 4, AnimObject Swapper 3 and Crafting Recipe Distributor 5 in their own folders, with the real plugins in the game (test 7). Tests with made-up plugins pass on the Mac.
+- Settings files of Keyword Item Distributor 5, Base Object Swapper 4, AnimObject Swapper 3 and Crafting Recipe Distributor 5 in their own folders, with the real plugins in the game (H7). Tests with made-up plugins pass on the Mac.
 - Killing Atrium while a version change moves files, and the clean-up at the next start
 - Importing several mods at once, and switching between large profiles
 
@@ -71,7 +78,7 @@ Windows VM, Codex, round 1 attempted with the existing test library. Settings na
 
 ## Next
 
-1. Restore reliable UTM input, then Codex retries test round 1; the coding session fixes confirmed app defects.
+1. Codex works through the hands-on queue, and the coding session fixes what it finds.
 2. Register Atrium with Nexus Mods. The owner sends the email.
 
 ## Waiting for the owner
