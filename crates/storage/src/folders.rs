@@ -17,12 +17,16 @@ use std::{
 };
 use unicode_normalization::UnicodeNormalization;
 
+mod files;
+pub use files::Tidy;
+pub(crate) use files::{drop_links, links_of};
+
 const PROFILES: &str = "profiles";
 /// The longest name of a folder that Atrium makes, in the units that Windows counts.
 const LONGEST: usize = 100;
 
-/// Whether the library can do without this entry of its folder. `path` starts in the library.
-pub(crate) fn is_extra(path: &Path, is_link: bool) -> bool {
+/// Whether this is the name of a profile folder. `path` starts in the library.
+pub(crate) fn is_name(path: &Path, is_link: bool) -> bool {
     is_link && path.parent() == Some(Path::new(PROFILES))
 }
 

@@ -227,6 +227,15 @@ Both are windows of the active profile on Profiles. `Saves.tsx` asks the command
 
 `profiles/<name>` is a junction to `profiles/<id>`, or a symbolic link on a Mac. The ID folder stays the real one, so no save ever moves, and it is hidden while it has a name beside it. `Profiles` cannot be a folder of its own, because Windows takes that for `profiles`. `safe` makes one harmless name out of whatever a person, an archive or a website wrote, and `free` puts a number behind equal ones. Only a link that leads into a folder `profiles` counts as one of Atrium's. **Move library** leaves the links out, and they are made again at the new place. **An older Atrium says that the library has a link in it, and does not move it.** Everything else works there as before.
 
+`folders/files.rs` fills `Mods/<name and version>` with hard links to `blobs`, and `Mod archives` with links to `archives`. Windows takes `Archives` for `archives`, hence that name. `Store::tidy_folders` does this for a worker of the desktop every five seconds. It compares every folder once after each start, and later only what is new. It holds the library as a `Spare`, stops at the next file as soon as anything else wants it, and does not begin while an archive is being unpacked or a program runs. So an installation makes no links itself.
+
+- Writing to a link writes to the library. Files that no archive can restore are therefore read-only, and all archives are. **The mark belongs to the file and not to the name, so the one in `blobs` has it too.** What a deployment copies is written anew and never gets it. If an archive with the same file comes later, linking the file into the game takes the mark away.
+- A new name changes the time by which `known_files` recognises a file. `preview::keeping` carries the digest over, or the next preview would read the whole library.
+- `folders.json` remembers which folder is whose, so that a name stays the same and a renamed mod only renames its folder. It can be lost.
+- A path with more than 259 characters is left out, because Explorer could not open or delete it. Nothing is made through a link that somebody put in the way.
+- Deleting a version lists its links in the staging folder first, like its blobs, and deletes only what is still the same file. What the user added stays there, and **Move library** takes it along. The links themselves are left out of a move.
+- A drive without hard links has neither folder.
+
 ### Settings of the library
 
 `Backups.tsx` has the list of copies for Settings and for the screen of a library that does not open. If it does not have the deployed profile, files are in the folder without one (`hasFiles`), and **Purge** has to work anyway. `BringOver.tsx` imports from Mod Organizer 2 and Vortex. Another import after a stop skips the mods that are there already. The library cannot say whether the detailed log is on, so `Settings.tsx` remembers it until Atrium closes.

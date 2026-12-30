@@ -412,6 +412,26 @@ pub(crate) fn learn(file: &Path, digest: &str) {
     }
 }
 
+/// Does something to a file that changes what the system says about it, but not its contents, such
+/// as giving it another name. Without this, Atrium would read all of it again.
+pub(crate) fn keeping(file: &Path, change: impl FnOnce() -> io::Result<()>) -> io::Result<()> {
+    let written = || file.symlink_metadata()?.modified();
+    let (before, time) = (glance(file), written()?);
+    let digest = before.and_then(|stamp| known().get(&stamp));
+    change()?;
+    let after = glance(file);
+    if let (Some(before), Some(after), Some(digest)) = (before, after, digest) {
+        let same = (before.0, before.1, before.2) == (after.0, after.1, after.2);
+        // Something else can have written to it in the meantime.
+        if same && written()? == time {
+            let mut known = known();
+            known.files.remove(&before);
+            known.insert(after, &digest);
+        }
+    }
+    Ok(())
+}
+
 /// Has files read again next time. Programs can hide a change, for example by writing through
 /// a memory map, and then every preview would repeat the mistake.
 pub(crate) fn forget(events: &Events, files: impl Iterator<Item = PathBuf>) {

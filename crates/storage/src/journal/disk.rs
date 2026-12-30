@@ -158,11 +158,30 @@ pub(super) fn copy(source: &Path, dest: &Path, digest: &str) -> Result<bool> {
     Ok(write().map_err(fault)?.as_deref() == Some(digest))
 }
 
+/// Takes the read-only mark from a file, which all of its names have together.
+fn make_writable(path: &Path) -> io::Result<()> {
+    let mut permissions = path.symlink_metadata()?.permissions();
+    if !permissions.readonly() {
+        return Ok(());
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        permissions.set_mode(permissions.mode() | 0o200);
+    }
+    #[cfg(not(unix))]
+    permissions.set_readonly(false);
+    fs::set_permissions(path, permissions)
+}
+
 /// Gives a stored file a second name, which takes no space. Returns false like `copy`.
 pub(super) fn link(source: &Path, dest: &Path, digest: &str) -> Result<bool> {
     if preview::digest(source).as_deref() != Some(digest) {
         return Ok(false);
     }
+    // It was the only one with these contents, and now an archive has them too. Skyrim and tools
+    // have to be able to write to it.
+    preview::keeping(source, || make_writable(source)).map_err(fault)?;
     let linked = retry(|| {
         checkpoint("create")?;
         fs::hard_link(source, dest)
@@ -328,12 +347,7 @@ pub(crate) fn remove_file(path: &Path) -> io::Result<()> {
     #[cfg(windows)]
     {
         // Windows refuses to delete a read-only file.
-        let mut permissions = path.symlink_metadata()?.permissions();
-        if permissions.readonly() {
-            #[allow(clippy::permissions_set_readonly_false)]
-            permissions.set_readonly(false);
-            fs::set_permissions(path, permissions)?;
-        }
+        make_writable(path)?;
     }
     retry(|| {
         checkpoint("remove")?;

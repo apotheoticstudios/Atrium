@@ -168,7 +168,13 @@ impl Store {
                 "This folder already has an Atrium library in it. Choose another one.",
             ));
         }
-        let (folders, files) = walk_without(&self.1, folders::is_extra)?;
+        let (folders, files) = {
+            // They only are other names, and Atrium makes them again.
+            let named = self.named_files()?;
+            walk_without(&self.1, |path, link| {
+                folders::is_name(path, link) || named.contains(path)
+            })?
+        };
         let total: u64 = files.iter().map(|(_, bytes)| bytes).sum();
         let one_drive = on_one_drive(&self.1, &to)?;
         if !one_drive && free(&to).is_some_and(|free| free < total) {

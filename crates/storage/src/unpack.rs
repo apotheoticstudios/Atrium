@@ -202,6 +202,11 @@ pub fn several<T>(
     threads::in_turn(turn, work)
 }
 
+/// Whether an archive is being unpacked right now.
+pub(crate) fn is_busy() -> bool {
+    ARCHIVES.is_used()
+}
+
 /// Reads an archive once, into `dest` if there is one. Of a program that unpacks itself, only the
 /// archive counts. Does not compute the digest again if it is `known` for a file that looks the
 /// same, before and after this.

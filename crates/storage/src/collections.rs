@@ -464,7 +464,7 @@ impl Store {
             return Err(GONE);
         }
         let names = library::EXTENSIONS.map(|extension| format!("{id}.{extension}"));
-        let stage = library::give_up(&self.1, &names)?;
+        let stage = library::give_up(&self.1, &names, "")?;
         tx.commit()?;
         library::clear(&self.0, &self.1, &stage);
         Ok(())

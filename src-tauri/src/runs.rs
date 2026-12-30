@@ -3,6 +3,7 @@ use super::{beside, places, shared};
 use atrium_run::{Outcome, Run, Start};
 use atrium_storage::{
     events::Event,
+    folders::Tidy,
     logs::{self, Level, Source},
     runs::Running,
     Failure, Target,
@@ -129,6 +130,23 @@ pub fn release_run(id: i64) {
     }
 }
 
+/// Keeps the folders for people up to date for as long as Atrium runs. Everything else goes first.
+fn tidy_folders(app: &AppHandle) {
+    let mut tidy = Tidy::default();
+    let mut told = false;
+    loop {
+        let done = beside(app).and_then(|store| store.tidy_folders(&mut tidy));
+        if let Err(failure) = &done {
+            // This tries again and again, but one line about it is enough.
+            if !std::mem::replace(&mut told, true) {
+                let Failure { code, message, .. } = failure;
+                logs::error(format!("Folders with names: {code} {message}"));
+            }
+        }
+        thread::sleep(Duration::from_secs(if done.is_ok() { 5 } else { 60 }));
+    }
+}
+
 /// What Atrium does by itself after it opened the library: it finishes runs whose end it missed,
 /// looks for files that something else changed, names the folders of the profiles, deletes what a killed change of the version left,
 /// and makes a backup once a day.
@@ -180,6 +198,8 @@ pub fn look_after(app: AppHandle) {
         if let Ok(store) = beside(&app) {
             store.name_folders();
         }
+        let other = app.clone();
+        thread::spawn(move || tidy_folders(&other));
         loop {
             if let Err(failure) = beside(&app).and_then(|store| store.look_after()) {
                 failed("The daily backup", failure);

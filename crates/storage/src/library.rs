@@ -1,4 +1,5 @@
 use crate::{
+    folders,
     installer::{Choice, Package},
     journal::{hand_over_folder, retry},
     logs, nexus, organize,
@@ -236,6 +237,19 @@ pub(super) fn go_first() {
     WANTED.store(true, Relaxed);
 }
 
+/// The lock for work that nobody waits for, unless anything else has it.
+pub(super) fn spare_lock(root: &Path) -> Result<Option<File>> {
+    directory(&root.join("staging"))?;
+    let mut options = File::options();
+    let guard = options.read(true).write(true).create(true).truncate(false);
+    let guard = guard.open(root.join("writer.lock"))?;
+    match guard.try_lock() {
+        Ok(()) => Ok(Some(guard)),
+        Err(TryLockError::WouldBlock) => Ok(None),
+        Err(TryLockError::Error(error)) => Err(error.into()),
+    }
+}
+
 /// The lock for an import, which waits for it until the user cancels. Another import only has it for
 /// a moment, since most of its work is done before.
 pub(super) fn wait(root: &Path, progress: &mut unpack::Report<'_>) -> Result<File> {
@@ -259,6 +273,8 @@ pub(super) fn stage(root: &Path) -> Result<TempDir> {
 // Before it changes the library, an import lists the file names of the objects it adds in
 // its staging folder, and a removal lists the ones it deletes.
 const OBJECTS: &str = "objects";
+/// What a removal takes out of `Mods` and `Mod archives`.
+const LINKS: &str = "links";
 fn record(stage: &Path, names: &[String]) -> Result<()> {
     Ok(fs::write(stage.join(OBJECTS), names.join("\n"))?)
 }
@@ -313,12 +329,14 @@ pub(super) fn sweep(db: &Connection, root: &Path) {
     }
 }
 
-/// Lists objects that nothing uses any more once the caller commits.
-pub(super) fn give_up(root: &Path, names: &[String]) -> Result<PathBuf> {
+/// Lists objects that nothing uses any more once the caller commits, and `links`, which are the
+/// names for people that go with them.
+pub(super) fn give_up(root: &Path, names: &[String], links: &str) -> Result<PathBuf> {
     let stage = tempfile::Builder::new()
         .prefix("remove-")
         .tempdir_in(root.join("staging"))?
         .keep();
+    fs::write(stage.join(LINKS), links)?;
     record(&stage, names)?;
     Ok(stage)
 }
@@ -337,7 +355,9 @@ fn discard(db: &Connection, root: &Path, stage: &Path) -> Result<()> {
     )?;
     let mut files = db.prepare("SELECT 1 FROM variant_files WHERE digest=?1")?;
     let listed = fs::read_to_string(stage.join(OBJECTS)).unwrap_or_default();
-    let mut locked = None;
+    // As long as they are there, no space gets free.
+    let links = fs::read_to_string(stage.join(LINKS)).unwrap_or_default();
+    let mut locked = folders::drop_links(root, &links).err();
     for name in listed.lines() {
         let (digest, extension) = match name.split_once('.') {
             Some((digest, extension)) => (digest, Some(extension)),
@@ -1116,8 +1136,9 @@ impl Store {
                 names.push(item?)
             }
         }
+        let links = folders::links_of(&tx, &self.1, id)?;
         tx.execute("DELETE FROM variants WHERE id=?1", [id])?;
-        let stage = give_up(&self.1, &names)?;
+        let stage = give_up(&self.1, &names, &links)?;
         tx.commit()?;
         clear(&self.0, &self.1, &stage);
         Ok(())

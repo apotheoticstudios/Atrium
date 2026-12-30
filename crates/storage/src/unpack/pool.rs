@@ -124,6 +124,9 @@ impl Pool {
         share
     }
     /// Waits for a share. Nobody may have one while they wait, or all of them could wait forever.
+    pub fn is_used(&self) -> bool {
+        lock(&self.used).threads > 0
+    }
     pub fn share(
         &self,
         memory: u64,

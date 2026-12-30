@@ -5,7 +5,7 @@ pub mod backups;
 pub mod collections;
 mod deployment;
 pub mod events;
-mod folders;
+pub mod folders;
 pub mod history;
 mod journal;
 pub mod launcher;
