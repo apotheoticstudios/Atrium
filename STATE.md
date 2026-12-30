@@ -3,7 +3,7 @@
 The handoff between agents. Read it before you start and update it before you stop.
 Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT.md). Git has the history.
 
-**Updated:** 2026-12-30, at commit `b543b22`
+**Updated:** 2026-12-30, at commit `fa47c21`
 
 ## How to use this file
 
@@ -44,6 +44,7 @@ States: `ready`, `doing`, `passed`, `failed`, `blocked` (say by what), `waiting`
 | H14 | With Stress deployed on the spare copy, turn off one mod and look at Deploy and Problems. Press **Launch**.                                                                                                                                                                                                                                                                                            | Deploy has the number 1, and Problems says nothing about deploying. Launch deploys, then Skyrim starts without that mod and without a question.                                                                                                                                  | `bdd315a`, from run 148 | ready                         |
 | H15 | Import two small archives that you made for this test, and take both out of the profile. In Library, right-click a mod and choose **Delete all unused mods**. Clear the tick of every mod that you did not import for this test, then press Delete.                                                                                                                                                    | All of "In no profile" is ticked at first, and nothing of "Older versions". After that, the heading shows a dash and the button counts 2. Only these two mods are gone, and the total size at the bottom left is smaller.                                                        | `b543b22`               | waiting for its Windows build |
 | H16 | On the spare copy, with Stress deployed: add a line with Notepad to a .txt or .psc of a mod in Data, but not in SKSE\\Plugins or MCM. Turn off another mod and press **Launch**. Press **Keep the changed file**. Then do the same again with **Deploy** and **Use the original file**. Last, delete such a file and deploy. At the end, delete the mod Changed files and turn the other mod on again. | "A mod file was changed" asks which one you want, without red. Keeping it adds the mod Changed files, and Skyrim starts with the changed file. The original comes back with the other button. For the deleted file it says "A mod file is missing", and **Put it back** does so. | `b543b22`               | waiting for its Windows build |
+| H17 | In Library, take a mod from Nexus Mods out of the open profile, then find it in Browse and press **Enable**. Open a mod that requires SKSE. Start a small collection (as in H13), pause it, close Atrium and start it again.                                                                                                                                                                           | The mod is active again without a download. SKSE says "In the game folder". Collections in the sidebar has a dot until the collection is finished.                                                                                                                               | `fa47c21`               | waiting for its Windows build |
 
 `341ba89` and `43ddacf` each change the library, and older builds cannot open it afterwards. So go from top to bottom, or use the newest build for all rows.
 
@@ -60,7 +61,7 @@ Limits:
 
 For each row: its ID and build, what you did, what you expected, what happened, and how bad it is (blocks, annoying, small). No screenshots in the repository.
 
-- **H2, `8ab2699`:** the ZIP could be used after 20 s and the 7z after 43 s, and the app stayed responsive. The RAR of Nemesis v0.84-beta could not be opened. The log of that build does not say why. `94243f5` writes it down. Small and open: long file names clip the status in the import queue.
+- **H2, `8ab2699`:** the ZIP could be used after 20 s and the 7z after 43 s, and the app stayed responsive. The RAR of Nemesis v0.84-beta could not be opened. The log of that build does not say why. `94243f5` writes it down. Long file names clipped the status in the import queue. Corrected in `fa47c21`.
 - **H4, `8ab2699`:** the download stood at "14.3 GB, part 1 of 3". Steam gives its files their full size right away and takes all three parts at once. Corrected in `94243f5`. Steam also covers the window of Atrium at times, which Atrium does not control.
 - **H6, `8ab2699`:** Logs jumped to older lines when the window changed, Problems called an optional mod missing, and Settings said that Atrium cannot deploy to Skyrim. Corrected in `94243f5`. The garbled name in Library is no fault, since Atrium keeps the name that the file has.
 
@@ -76,7 +77,7 @@ For each row: its ID and build, what you did, what you expected, what happened, 
 
 ## Not tested on Windows yet
 
-- H15 and H16 in the app itself. Deleting 300 made-up mods took 5.5 s on the Mac, one by one.
+- H15 to H17 in the app itself. Deleting 300 made-up mods took 5.5 s on the Mac, one by one.
 - Everything in H11 to H14 with real downloads and a real start of Skyrim. The automatic tests use made-up mods and downloads.
 - Settings that change in the game and stay with their profile (`341ba89`), in the app itself. The automatic tests pass on Windows, and H10 is the hands-on test.
 - Settings files of Base Object Swapper 4, AnimObject Swapper 3 and Crafting Recipe Distributor 5 in their own folders, with the real plugins in the game. Tests with made-up plugins pass on the Mac.
