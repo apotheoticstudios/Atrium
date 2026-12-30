@@ -30,7 +30,9 @@ Many mods have a file for each version of Skyrim. Atrium reads the names and des
 
 Atrium does not install what a mod only requires for another Skyrim. Pages for Skyrim VR count as optional, and Backported Extended ESL Support is part of Skyrim since 1.6.1130. If a required mod only has files for other versions, Atrium leaves it out and says so.
 
-With a free account, or without one, **Install** opens the files of the mod in your browser. If it requires other mods, their pages open one after another. Choose **Manual download** there, then **Choose file** in the corner of Atrium. On Windows you can set **Nexus links** to **Atrium** in **Settings**. **Mod manager download** on the website then starts the download in Atrium, also with a free account that you are signed in with. Set it back to **Other**, and the links open in the program that had them before.
+With a free account, **Install** opens the page of the file in a window of Atrium, where you sign in to Nexus Mods once. Press the download button there and wait as always. Atrium installs the file, goes to the page of the next one and closes the window after the last. If you close it earlier, **Open page** in the corner of Atrium goes on.
+
+Without an account in Atrium, or after **Use my browser**, the pages open in your browser, one after another. Choose **Manual download** there, then **Choose file** in the corner of Atrium. On Windows you can set **Nexus links** to **Atrium** in **Settings**. **Mod manager download** on the website then starts the download in Atrium, also with a free account that you are signed in with. Set it back to **Other**, and the links open in the program that had them before.
 
 ### Downloads and updates
 
@@ -40,6 +42,10 @@ With a free account, or without one, **Install** opens the files of the mod in y
 - **Endorse** and **Track** do that on Nexus Mods with your account.
 
 A personal key is only for you and for testing. Do not share it.
+
+### Other websites
+
+**Settings** > **Downloads** > **Browse platforms** adds a website by its address. A menu in **Browse** then opens it in a window of its own. A zip, 7z or rar that you download there goes into the open profile, and **Open page** in **Library** leads back to where it came from. Links to other websites open in your browser. The windows stay signed in after a restart, until you choose **Sign out of all sites**. The websites have no access to Atrium, and Atrium never presses anything there.
 
 ### Collections
 

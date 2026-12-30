@@ -241,7 +241,7 @@ This is a test version for a personal API key. Signing in through the browser co
 - `useNexus` in `ui/features/nexus.ts` holds the downloads for all pages. The list only comes with the event `nexus-downloads`, since an answer can be older than the last event. `nexus-work` says how far a download is, and only the row that shows it listens.
 - `ui/features/DownloadsPage.tsx` is the page. `log.json` in `nexus-downloads` keeps the last 500 downloads whose file is gone, with their numbers, version, size, day and result, but no link. A failed one keeps its reason in the `details.json` of its folder. `speed.rs` counts the bytes of the last 300 seconds in memory, and the page asks for them with `nexus_speed` once a second.
 - A complete download arrives as a `zip-drop`. `know` finds it by its file name and adds its page, its file and the mod that it updates.
-- `install` in `useNexus` gathers what a mod requires and what that requires, and downloads whatever is needed first. It leaves out what the library has and turns that on, and SKSE if the game folder has it. `walk` leads a free account through the pages. `Quick` in `Downloads.tsx` is the install button for a mod by its page.
+- `install` in `useNexus` gathers what a mod requires and what that requires, and downloads whatever is needed first. It leaves out what the library has and turns that on, and SKSE if the game folder has it. `walk` leads a free account through the pages, in a window of Atrium (see Windows for websites) or in the browser. `Quick` in `Downloads.tsx` is the install button for a mod by its page.
 - `Imports.tsx` installs archives one after another. `detailsOf` chooses the name, so that files of different mods never become versions of one mod. A version number that the mod has already gets a number, such as `1 (2)`.
 - `online` in `ui/main.tsx` decides which calls wait for the library. Pausing and the like start at once and only hold up the calls after them, because each answer reads the pages of all versions.
 - `updatesOf` picks the mods with something newer from the last check. Only the newest version of a mod counts, and not if the library has the newer file already.
@@ -250,6 +250,20 @@ This is a test version for a personal API key. Signing in through the browser co
 - Adult mods are shown by default. The switch in Settings is kept in the page, like the theme. It is sent with every list, and it also hides the pictures in the Library.
 
 `src-tauri/src/nexus/tests.rs` runs against a small local server. `cargo test -p atrium -- --ignored` asks the real Nexus Mods, without a key, whether it still has the fields. Nobody has tried a real key or Windows yet.
+
+### Windows for websites
+
+`src-tauri/src/sites.rs` opens a website in a window of its own, for the sites that the user adds and for the files of a free account on Nexus Mods. Only the window `main` has commands: `may_ask` refuses every other label before the capability does. Tauri puts its own small scripts into each page, which nothing can turn off, but they get no answer.
+
+- `way` decides about each address. Only https opens, and `nxm:` only on Nexus Mods, where it goes to the code for links from Windows. An address cannot say whether it is a download, so another host may begin to load. If that is a page, `Place::leave` goes back and opens it in the browser. A page that leads away three times in ten seconds closes.
+- A pop-up with a size, such as one to sign in, shares the sign-in and the rules, but may go to other hosts. On a Mac it stays open if its page closes itself.
+- The title is the host and never the title of the page.
+- All of these windows share the folder `sites` in the local data of the app. It is no part of the library, a backup or an export. On a Mac, WebKit keeps the data itself. Windows checks downloads with SmartScreen, which wry turns off by default (`ARGUMENTS`).
+- `Downloads::catch` lists a download before the browser writes it, and `caught` looks at the contents afterwards. The framework reports no progress and cannot stop a download, so a cancelled one is dropped once the browser is done. A file of Nexus Mods keeps its numbers if its name is the one that was asked for (`EXPECTED`). Any other file is like one from a website.
+- Never log a full address, since it can have a key in it. `bare` takes the query off.
+- The list of sites is kept in the page, like the theme (`ui/sites.ts`).
+
+No test opens a real window. To try one, build with another `identifier` and start it with a temporary `HOME`.
 
 ## Load order
 
@@ -400,7 +414,7 @@ Events are `run`, `collected`, `nexus-downloads` and `nexus-work`, next to the o
 
 ### Database
 
-Migration 7 adds the Nexus Mods file of an archive. Migration 8 adds everything here and moves that file into `nexus_files`, which also keeps the last look for an update. Migration 9 adds what mods need. Migration 10 adds `kept_settings`, and migration 11 `collection_installs`. **An older Atrium cannot open the library afterwards.** Atrium copies the catalogue to `skyrim-se.backups` first, keeps a copy of each of the last seven days with changes, and can put one back. A copy holds no mods.
+Migration 7 adds the Nexus Mods file of an archive. Migration 8 adds everything here and moves that file into `nexus_files`, which also keeps the last look for an update. Migration 9 adds what mods need. Migration 10 adds `kept_settings`, migration 11 `collection_installs`, and migration 12 `pages`, the page of a website that an archive came from. **An older Atrium cannot open the library afterwards.** Atrium copies the catalogue to `skyrim-se.backups` first, keeps a copy of each of the last seven days with changes, and can put one back. A copy holds no mods.
 
 A folder does not go back in time with the catalogue. So the tables about files outside the library (`OUTSIDE` in `backups.rs`) always come from the present catalogue when a backup comes back: what is deployed, the originals, a deployment that did not end, the settings of Skyrim from before, and the settings of plugins that each profile keeps. They are also in `skyrim-se.deployed` next to it, for a catalogue that is damaged or gone. Atrium writes that file before a deployment moves its first file and before it first replaces a settings file, and again afterwards. A table that an older record does not have yet stays empty. **A new table of this kind belongs in that list, and a new command that replaces files has to call `backups::note` first. A migration that changes one of these tables has to bring an older record up to date too.** If neither can be read, the backup decides. The replaced files are then still in `backups` of the library, but nothing says where they belong.
 
