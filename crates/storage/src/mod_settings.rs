@@ -10,7 +10,9 @@ use crate::{
     preview::{self, Analysis, Provider},
     read_rows,
     runs::Gathered,
-    unpack, Failure, Inspect, Result, Store, Target,
+    unpack,
+    update::{Own, OWN},
+    Failure, Inspect, Result, Store, Target,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
@@ -44,6 +46,8 @@ const SAVED: &str = "Settings that were changed in Atrium";
 pub struct SettingsMod {
     name: String,
     files: usize,
+    /// The tools whose list is in it too.
+    lists: Vec<&'static str>,
     /// Files that are not in it, because others must not get what is in them.
     private: Vec<String>,
 }
@@ -184,6 +188,29 @@ impl Store {
                 }
             }
         }
+        let settings: Vec<_> = files.values().map(|(path, ..)| path.clone()).collect();
+        // What the user decided goes along, but never what the tools made of the mods of others.
+        let (folder, mut lists) = (tempfile::tempdir()?, Vec::new());
+        for own in &OWN {
+            let path = format!("Atrium lists/{}.json", own.kind);
+            let key = fold(&path);
+            let Some(list) = self.list_of(&target.id, own)? else {
+                continue;
+            };
+            let Some(mine) = decided(own, &list.text) else {
+                continue;
+            };
+            // One that is as another mod brought it stays with that mod, and with its updates.
+            let theirs = brought.get(&*key).map(|winner| &winner.digest);
+            let theirs = theirs.and_then(|of| fs::read(self.1.join("blobs").join(of)).ok());
+            if theirs.and_then(|text| decided(own, &text)).as_ref() == Some(&mine) {
+                continue;
+            }
+            let file = folder.path().join(own.kind);
+            fs::write(&file, Value::from(mine).to_string())?;
+            files.insert(key, (path.clone(), file, path, false));
+            lists.push(own.kind);
+        }
         if files.is_empty() {
             return Err(Failure::new(
                 "NO_CHANGED_SETTINGS",
@@ -200,7 +227,8 @@ impl Store {
         };
         let made = SettingsMod {
             name: name.clone(),
-            files: files.len(),
+            files: settings.len(),
+            lists,
             private,
         };
         let mut event = self.2.begin("capture", &name, Some(target));
@@ -215,6 +243,7 @@ impl Store {
         let done = self.make_version(from, files, Some(target), progress);
         if let Ok(done) = &done {
             event.detail("variantId", done.variant_id.as_str());
+            self.note_saved(&done.variant_id, settings.iter().map(|path| &**path))?;
         }
         event.end(done)?;
         Ok(made)
@@ -281,12 +310,13 @@ impl Store {
     }
 }
 
-/// Whether the page shows the settings in this file.
+/// Whether the page shows the settings in this file, or it is the list of a tool.
 fn is_settings(key: &str) -> bool {
     let (folder, name) = key.rsplit_once('/').unwrap_or_default();
     match folder {
         "mcm/settings" => name.ends_with(".ini") || name.ends_with(".json"),
         "skse/plugins" => name.ends_with(".ini") || name.ends_with(".toml"),
+        "atrium lists" => name.ends_with(".json"),
         _ => false,
     }
 }
@@ -310,6 +340,16 @@ fn brought<'a>(
         }
     }
     all
+}
+
+/// What the user decided, of the list of a tool. None if it is damaged, because no tool reads it.
+fn decided(own: &Own, text: &[u8]) -> Option<Map<String, Value>> {
+    let mut list: Map<String, Value> = serde_json::from_slice(text).ok()?;
+    if own.kind == "outfits" {
+        // The rest is about the mods on this PC.
+        list.retain(|name, _| name == "bodies" || name == "presets");
+    }
+    Some(list)
 }
 
 /// Whether a file has a key or a password, or a folder with the name of the user.
@@ -354,7 +394,7 @@ fn run<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{plugins::tests::World, Action};
+    use crate::{plugins::tests::World, runs::made_from, Action};
     use serde_json::json;
     use std::time::Instant;
 
@@ -518,7 +558,8 @@ mod tests {
         let other = world.store.execute(other).unwrap().selected_id.unwrap();
         set(&mut world, "Lamp.ini", "fSize", Some("9")).unwrap();
         let made = save(&mut world).unwrap();
-        let expected = json!({ "name": "Settings of Default", "files": 2, "private": [] });
+        let expected =
+            json!({ "name": "Settings of Default", "files": 2, "lists": [], "private": [] });
         assert_eq!(made, expected);
         let files = |world: &World| {
             let rows = read_rows(&world.store.0, "default").unwrap();
@@ -580,6 +621,153 @@ mod tests {
         assert_eq!(there(&world), ["bOn=1\nfSize=2", "bLeaves=3"]);
         deploy(&mut world, Some(target));
         assert_eq!(there(&world), ["bOn=1\nfSize=7", "bLeaves=6"]);
+    }
+
+    /// As a tool would, with its list in the mod.
+    fn decide(world: &mut World, at: usize, list: &str) {
+        let own = &OWN[at];
+        let file = world.dir.path().join("list.json");
+        fs::write(&file, list).unwrap();
+        let from = Gathered {
+            name: own.kind.into(),
+            filename: made_from(own.subject),
+            time: now(),
+            asked: false,
+            game: false,
+        };
+        let path = own.list.to_owned();
+        let mut files = BTreeMap::from([(fold(&path), (path.clone(), file.clone(), path, false))]);
+        let mesh = "meshes/made.nif".to_owned();
+        files.insert(mesh.clone(), (mesh.clone(), file, mesh, false));
+        let target = world.target();
+        let made = world
+            .store
+            .make_version(from, files, Some(&target), &mut |_| true);
+        made.unwrap();
+        world.saved();
+    }
+    #[test]
+    fn what_the_user_chose_in_the_other_tools_goes_along() {
+        let mut world = world();
+        fs::remove_file(data(&world).join("MCM/Settings/Ash.ini")).unwrap();
+        let again = |world: &mut World| {
+            let target = world.target();
+            deploy(world, Some(target));
+            save(world)
+        };
+        let theirs = r#"{ "rules": [ { "skin": "Theirs" } ] }"#;
+        world.add("Setup", &[("Atrium lists/looks.json", theirs.as_bytes())]);
+        // What another mod brought stays with that mod.
+        assert_eq!(again(&mut world).unwrap_err().code, "NO_CHANGED_SETTINGS");
+
+        let outfits =
+            r#"{"bodies":["3BA"],"noFiles":["meshes\\a"],"presets":["3BA=Mine"],"without":[]}"#;
+        decide(&mut world, 0, outfits);
+        let made = again(&mut world).unwrap();
+        let expected = json!({
+            "name": "Settings of Default", "files": 0, "lists": ["outfits"], "private": [],
+        });
+        assert_eq!(made, expected);
+        let files = |world: &World| {
+            let rows = read_rows(&world.store.0, "default").unwrap();
+            let files = &world.store.list_files(&rows.last().unwrap().variant_id);
+            let files = files.as_ref().unwrap().iter();
+            files.map(|file| file.path.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(files(&world), ["Atrium lists/outfits.json"]);
+        let target = world.target();
+        deploy(&mut world, Some(target));
+        let read = |world: &World, name: &str| {
+            let file = data(world).join("Atrium lists").join(name);
+            serde_json::from_slice::<Value>(&fs::read(file).unwrap()).unwrap()
+        };
+        let answers = json!({ "bodies": ["3BA"], "presets": ["3BA=Mine"] });
+        assert_eq!(read(&world, "outfits.json"), answers);
+
+        // Without the mods of the tools, a newer version still has what the last one had.
+        let mine = r#"{"rules":[],"people":{"never":["1@A.esp"],"followers":false}}"#;
+        decide(&mut world, 1, mine);
+        decide(&mut world, 2, mine);
+        set(&mut world, "Lamp.ini", "fSize", Some("9")).unwrap();
+        let made = again(&mut world).unwrap();
+        let all = json!(["outfits", "clothing", "looks"]);
+        assert_eq!((&made["files"], &made["lists"]), (&json!(1), &all));
+        world.rows = read_rows(&world.store.0, "default").unwrap();
+        for own in &OWN {
+            let made = world.store.last_made(&world.rows, own.subject).unwrap();
+            let id = made.unwrap().1.variant_id;
+            let row = world.rows.iter_mut().find(|row| row.variant_id == id);
+            row.unwrap().enabled = false;
+        }
+        world.save();
+        set(&mut world, "Lamp.ini", "fSize", Some("7")).unwrap();
+        assert_eq!(again(&mut world).unwrap()["lists"], all);
+        let target = world.target();
+        deploy(&mut world, Some(target));
+        let mine: Value = serde_json::from_str(mine).unwrap();
+        assert_eq!(read(&world, "looks.json"), mine);
+        assert_eq!(read(&world, "clothing.json"), mine);
+        assert!(!data(&world).join("meshes/made.nif").exists());
+    }
+
+    #[test]
+    fn a_damaged_list_does_not_go_along() {
+        let mut world = world();
+        decide(&mut world, 2, "{ odd");
+        let target = world.target();
+        deploy(&mut world, Some(target));
+        assert_eq!(save(&mut world).unwrap()["lists"], json!([]));
+    }
+
+    #[test]
+    fn a_change_after_saving_is_not_lost() {
+        // Later, somebody changes it once more, or back to what the mod brought.
+        for later in ["7", "2"] {
+            let mut world = world();
+            let other = Action::Create {
+                name: "Other".into(),
+                source: Some(world.target()),
+            };
+            let other = world.store.execute(other).unwrap().selected_id.unwrap();
+            let other = Target {
+                id: other,
+                revision: 1,
+            };
+            let ash = data(&world).join("MCM/Settings/Ash.ini");
+            let lamp = data(&world).join("SKSE/Plugins/Lamp.ini");
+            let read = || [&lamp, &ash].map(|file| fs::read_to_string(file).unwrap());
+            let go = |world: &mut World| {
+                let target = world.target();
+                deploy(world, Some(target));
+            };
+            set(&mut world, "Lamp.ini", "fSize", Some("9")).unwrap();
+            save(&mut world).unwrap();
+            set(&mut world, "Lamp.ini", "fSize", Some(later)).unwrap();
+            fs::write(&ash, "bLeaves=5").unwrap();
+            let now = [format!("bOn=1\nfSize={later}"), "bLeaves=5".into()];
+            // Another profile in between, which changes the same file, and one more deployment.
+            deploy(&mut world, Some(other));
+            fs::write(&ash, "bLeaves=3").unwrap();
+            for _ in 0..2 {
+                go(&mut world);
+                assert_eq!(read(), now);
+            }
+            // Without a change, it is the file of the mod, so a newer version of that counts.
+            save(&mut world).unwrap();
+            go(&mut world);
+            assert_eq!(read(), now);
+            let sql = "SELECT COUNT(*) FROM kept_settings WHERE path_key LIKE '%|%' AND
+                 path_key LIKE '%|'||(SELECT mod_id FROM variants WHERE id LIKE 'made-%' LIMIT 1)";
+            let kept = world.store.0.query_row(sql, [], |r| r.get::<_, u32>(0));
+            // The newer version does not have a file that is as its mod brought it.
+            assert_eq!(kept, Ok(u32::from(later == "2")));
+            // Deleting a file is still the way back to the one of the mod.
+            set(&mut world, "Lamp.ini", "fSize", Some("6")).unwrap();
+            save(&mut world).unwrap();
+            fs::remove_file(&lamp).unwrap();
+            go(&mut world);
+            assert_eq!(read()[0], "bOn=1\nfSize=6");
+        }
     }
 
     #[test]

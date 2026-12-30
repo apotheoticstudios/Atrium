@@ -11,7 +11,13 @@ import {
 import type { DeploymentState } from '../deployment'
 import { Icon } from '../icons'
 import { keep, read } from '../kept'
-import type { ModMenu, ModSetting, ModSettings as Found, Value } from '../modsettings'
+import {
+  TOOLS,
+  type ModMenu,
+  type ModSetting,
+  type ModSettings as Found,
+  type Value,
+} from '../modsettings'
 import type { Desk } from '../requests'
 import type { Profile, Target } from '../types'
 import { Dialog } from './Dialog'
@@ -204,7 +210,13 @@ function All({ at: place = '', profile, desk, off, save, refresh, tell, close }:
     try {
       const made = await desk.ask('saveModSettings', { target: await save() })
       await refresh()
-      const text = [`${count(made.files, 'file')} with changed settings, for a collection.`]
+      const tools = list(made.lists.map((kind) => TOOLS[kind]))
+      const what = [
+        made.files && `${count(made.files, 'file')} with changed settings`,
+        tools && `your choices in ${tools}`,
+      ]
+      const all = what.filter(Boolean).join(' and ')
+      const text = [`${all[0].toUpperCase()}${all.slice(1)}, for a collection.`]
       if (made.private.length)
         text.push(
           `Not in it: ${list(made.private)}, because of a key, a password or a folder with your name.`,
@@ -441,7 +453,7 @@ function All({ at: place = '', profile, desk, off, save, refresh, tell, close }:
           </p>
         )}
         <Tool
-          title="One mod with all changed settings, which a collection can bring along. This profile then has its own."
+          title="One mod with all changed settings, and your choices in the tools for outfits and NPCs. A collection can bring it along. This profile then has its own."
           disabled={!!off || state === 'Saving'}
           onClick={() => void makeMod()}
         >

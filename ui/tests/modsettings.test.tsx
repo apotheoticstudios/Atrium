@@ -388,7 +388,12 @@ test('the search looks through all mods', async () => {
 })
 
 test('changed settings can be saved as a mod', async () => {
-  let made = () => ({ name: 'Settings of Default', files: 2, private: [] as string[] })
+  let made: () => SettingsMod = () => ({
+    name: 'Settings of Default',
+    files: 2,
+    lists: [],
+    private: [],
+  })
   await open({ made: () => made() })
   await press('Save as a mod')
   expect(document.querySelector('.at-menus')).toBeNull()
@@ -396,16 +401,31 @@ test('changed settings can be saved as a mod', async () => {
   expect(text('body')).toContain('2 files with changed settings, for a collection.')
   expect(text('body')).not.toContain('Not in it')
   expect(button('Show files')).toBeUndefined()
-  made = () => ({ name: 'Mine', files: 1, private: ['SKSE/Plugins/Talk.ini'] })
+  made = () => ({ name: 'Mine', files: 1, lists: [], private: ['SKSE/Plugins/Talk.ini'] })
   await openMenus()
   await press('Save as a mod')
   expect(text('body')).toContain('Not in it: SKSE/Plugins/Talk.ini, because of a key')
   expect(button('Show files')).toBeUndefined()
-  made = () => ({ name: 'Mine', files: 1, private: ['1.ini', '2.ini', '3.ini', '4.ini'] })
+  made = () => ({
+    name: 'Mine',
+    files: 1,
+    lists: [],
+    private: ['1.ini', '2.ini', '3.ini', '4.ini'],
+  })
   await openMenus()
   await press('Save as a mod')
   expect(text('body')).toContain('Not in it: 1.ini, 2.ini and 2 more, because of a key')
   expect(button('Show files')).toBeTruthy()
+  made = () => ({ name: 'Mine', files: 0, lists: ['outfits', 'clothing', 'looks'], private: [] })
+  await openMenus()
+  await press('Save as a mod')
+  const three = 'Outfit builder, NPC clothing and NPC looks'
+  expect(text('body')).toContain(`Your choices in ${three}, for a collection.`)
+  expect(text('body')).not.toContain('0 files')
+  made = () => ({ name: 'Mine', files: 1, lists: ['looks'], private: [] })
+  await openMenus()
+  await press('Save as a mod')
+  expect(text('body')).toContain('1 file with changed settings and your choices in NPC looks, for')
   made = () => {
     throw { code: 'NO_CHANGED_SETTINGS', message: 'All settings are as the mods brought them.' }
   }

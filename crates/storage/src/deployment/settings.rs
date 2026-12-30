@@ -14,7 +14,8 @@ type Kept = BTreeMap<String, String>;
 fn name(key: &str, from: Option<&String>) -> String {
     from.map_or(key.to_owned(), |id| format!("{key}|{id}"))
 }
-/// Its rows for this profile have the mod that each deployed file is from, instead of a digest.
+/// Its rows for this profile have the mod that each deployed file is from, instead of a digest. If
+/// one has a `name` instead of a key, it is from `note_saved` and has the path of the file.
 const FROM: &str = "";
 
 pub(super) struct Settings {
@@ -27,6 +28,29 @@ pub(super) struct Settings {
     /// The mod that each file is from, by the key of its path: now, and after the deployment.
     from: BTreeMap<String, String>,
     next: BTreeMap<String, String>,
+}
+
+impl Store {
+    /// Notes that a mod has the files with these paths in Data now, as they are in the game folder.
+    /// What becomes of them until the next deployment is newer than that mod.
+    pub(crate) fn note_saved<'a>(
+        &self,
+        variant_id: &str,
+        paths: impl IntoIterator<Item = &'a str>,
+    ) -> Result<()> {
+        let data = match Location::load(&self.0)?.game {
+            true => "Data/",
+            false => "",
+        };
+        let sql = "INSERT OR REPLACE INTO kept_settings
+                   SELECT ?1,?2||'|'||mod_id,?3 FROM variants WHERE id=?4";
+        let mut add = self.0.prepare(sql)?;
+        for path in paths {
+            let path = format!("{data}{path}");
+            add.execute([FROM, &key(&path)?, &path, variant_id])?;
+        }
+        Ok(())
+    }
 }
 
 impl Settings {
@@ -51,6 +75,22 @@ impl Settings {
     pub fn now_from(&mut self, key: &str, id: &str) {
         if is_setting(key) {
             self.next.insert(key.to_owned(), id.to_owned());
+        }
+    }
+
+    /// Takes over what became of the files that went into a mod since the last deployment.
+    pub fn follow_saved(&mut self, folder: &Path) {
+        let own = self.deployed.as_ref().and_then(|id| self.all.get_mut(id));
+        let Some(own) = own else { return };
+        for (name, path) in self.from.iter().filter(|(name, _)| name.contains('|')) {
+            match preview::digest(&folder.join(path)) {
+                None => drop(own.remove(name)),
+                Some(now) => {
+                    if own.insert(name.clone(), now.clone()).as_ref() != Some(&now) {
+                        self.changed.insert(name.clone(), path.clone());
+                    }
+                }
+            }
         }
     }
 

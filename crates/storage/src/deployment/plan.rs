@@ -293,6 +293,7 @@ pub(super) fn prepare(
     let mut previous = owned(db)?;
     let deployed = state.deployed.as_ref().map(|p| p.id.as_str());
     let mut settings = Settings::read(db, deployed, target.map(|t| t.id.as_str()))?;
+    settings.follow_saved(&location.path);
     let next = if let Some(target) = target {
         check(db, target)?;
         Some(ProfileRef {
