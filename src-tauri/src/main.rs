@@ -8,6 +8,7 @@ mod logs;
 mod nexus;
 mod requests;
 mod runs;
+mod sites;
 
 use atrium_loot::Loot;
 use atrium_storage::{
@@ -33,8 +34,8 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri::{
-    App, AppHandle, DragDropEvent, Emitter, LogicalSize, Manager, PhysicalSize, RunEvent,
-    WindowEvent,
+    ipc::Invoke, App, AppHandle, DragDropEvent, Emitter, LogicalSize, Manager, PhysicalSize,
+    RunEvent, WindowEvent,
 };
 
 type Database = Mutex<Store>;
@@ -652,6 +653,66 @@ fn main() {
         technical::error(format!("Atrium has a bug: {panic}"));
         report(panic);
     }));
+    let commands: Box<dyn Fn(Invoke) -> bool + Send + Sync> = Box::new(tauri::generate_handler![
+        workspace,
+        launcher::launcher,
+        logs::logs,
+        requests::request,
+        requests::cancel_request,
+        requests::rescue_backups,
+        requests::rescue,
+        requests::find_library,
+        runs::release_run,
+        downloads::nexus_downloads,
+        downloads::nexus_speed,
+        inspect_profile,
+        inspect_archives,
+        preview_files,
+        related_mods,
+        plugins,
+        saves,
+        loot,
+        update_masterlist,
+        read_logs,
+        compare_folder,
+        choose_deployment_folder,
+        preview_deployment,
+        deployment,
+        cancel_deployment,
+        collections::collection_run,
+        collections::finish_collection,
+        collections::open_collection_page,
+        collections::add_collection,
+        collections::install_collected,
+        collections::export_collection,
+        imports::choose_zips,
+        imports::reinstall,
+        imports::inspect_package,
+        imports::open_installer,
+        imports::installer_pages,
+        imports::installer_image,
+        imports::close_installer,
+        imports::prepare_import,
+        imports::import_zip,
+        imports::cancel_import,
+        library_files,
+        remove_version,
+        open_bookmark,
+        nexus::nexus_account,
+        nexus::nexus_sign_in,
+        nexus::nexus_sign_out,
+        nexus::nexus_mods,
+        nexus::nexus_facets,
+        nexus::nexus_details,
+        nexus::collections::nexus_sets,
+        nexus::collections::nexus_set_facets,
+        nexus::collections::nexus_set,
+        nexus::nexus_learn,
+        nexus::nexus_open,
+        nexus::nexus_get,
+        nexus::nexus_cancel,
+        sites::site
+    ]);
     let app = tauri::Builder::default()
         // This one has to come first, so that a second start ends before it does anything else.
         .plugin(tauri_plugin_single_instance::init(|app, arguments, _| {
@@ -670,72 +731,26 @@ fn main() {
         .manage(imports::Queue::default())
         .manage(nexus::Nexus::default())
         .manage(Mutex::new(LastResult::default()))
-        .on_window_event(|window, event| {
-            if let WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. }) = event {
+        .on_window_event(|window, event| match event {
+            WindowEvent::DragDrop(DragDropEvent::Drop { paths, .. })
+                if sites::may_ask(window.label()) =>
+            {
                 let app = window.app_handle();
                 let offers = logs::check(app, Source::Library, None, offer(app, paths));
                 let _ = window.emit("zip-drop", offers);
             }
+            WindowEvent::CloseRequested { .. } => sites::closing(window),
+            WindowEvent::Destroyed => sites::closed(window),
+            _ => (),
         })
-        .invoke_handler(tauri::generate_handler![
-            workspace,
-            launcher::launcher,
-            logs::logs,
-            requests::request,
-            requests::cancel_request,
-            requests::rescue_backups,
-            requests::rescue,
-            requests::find_library,
-            runs::release_run,
-            downloads::nexus_downloads,
-            downloads::nexus_speed,
-            inspect_profile,
-            inspect_archives,
-            preview_files,
-            related_mods,
-            plugins,
-            saves,
-            loot,
-            update_masterlist,
-            read_logs,
-            compare_folder,
-            choose_deployment_folder,
-            preview_deployment,
-            deployment,
-            cancel_deployment,
-            collections::collection_run,
-            collections::finish_collection,
-            collections::open_collection_page,
-            collections::add_collection,
-            collections::install_collected,
-            collections::export_collection,
-            imports::choose_zips,
-            imports::reinstall,
-            imports::inspect_package,
-            imports::open_installer,
-            imports::installer_pages,
-            imports::installer_image,
-            imports::close_installer,
-            imports::prepare_import,
-            imports::import_zip,
-            imports::cancel_import,
-            library_files,
-            remove_version,
-            open_bookmark,
-            nexus::nexus_account,
-            nexus::nexus_sign_in,
-            nexus::nexus_sign_out,
-            nexus::nexus_mods,
-            nexus::nexus_facets,
-            nexus::nexus_details,
-            nexus::collections::nexus_sets,
-            nexus::collections::nexus_set_facets,
-            nexus::collections::nexus_set,
-            nexus::nexus_learn,
-            nexus::nexus_open,
-            nexus::nexus_get,
-            nexus::nexus_cancel
-        ])
+        .invoke_handler(move |invoke| {
+            // Tauri refuses a website already. This also holds for a page that is not one.
+            if !sites::may_ask(invoke.message.webview_ref().label()) {
+                invoke.resolver.reject("Not allowed.");
+                return true;
+            }
+            commands(invoke)
+        })
         .build(tauri::generate_context!())
         .expect("Unable to start Atrium");
     logs::start(app.handle());
