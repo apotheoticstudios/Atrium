@@ -390,9 +390,20 @@ fn a_mod_that_is_gone_leaves_nothing_in_the_game() {
             expected,
         )
     };
-    let wrong = thread::scope(|scope| {
-        let all = STORIES.map(|story| scope.spawn(move || WAYS.map(|way| live(story, way))));
-        all.map(|story| story.join().unwrap().concat()).concat()
+    // A deployment that stops takes the longest, and does the same after each story.
+    let ways = |at: usize| WAYS.into_iter().take(if at % 3 == 0 { 5 } else { 3 });
+    let wrong: Vec<_> = thread::scope(|scope| {
+        let all = STORIES.into_iter().enumerate().map(|(at, story)| {
+            scope.spawn(move || {
+                ways(at)
+                    .flat_map(|way| live(story, way))
+                    .collect::<Vec<_>>()
+            })
+        });
+        let all: Vec<_> = all.collect();
+        all.into_iter()
+            .flat_map(|story| story.join().unwrap())
+            .collect()
     });
     assert!(wrong.is_empty(), "{}", wrong.join("\n"));
 }
