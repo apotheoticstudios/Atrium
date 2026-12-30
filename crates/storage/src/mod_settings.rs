@@ -269,13 +269,15 @@ mod tests {
     use crate::{plugins::tests::World, Action};
     use serde_json::json;
 
-    /// `examples/atrium-settings.rs`, which `cargo test` builds too.
+    /// `examples/atrium-settings.rs`, which a whole `cargo test` builds too. How deep the tests are
+    /// below the folder with the examples depends on the version of Cargo.
     fn stand_in() -> Option<PathBuf> {
+        let name = format!("examples/atrium-settings{EXE_SUFFIX}");
         let tests = std::env::current_exe().unwrap();
-        let built = tests.parent().unwrap().parent().unwrap().join("examples");
-        let program = built.join(format!("atrium-settings{EXE_SUFFIX}"));
-        assert!(program.is_file(), "Build the examples first");
-        Some(program)
+        let mut places = tests.ancestors().map(|folder| folder.join(&name));
+        let program = places.find(|program| program.is_file());
+        assert!(program.is_some(), "Run `cargo build --examples` first");
+        program
     }
     fn deploy(world: &mut World, target: Option<Target>) {
         let plan = world.store.preview_deployment(target, |_| true).unwrap();
