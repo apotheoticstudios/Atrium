@@ -553,8 +553,8 @@ function Nexus({ nexus }: { nexus: NexusState }) {
 /** The websites whose downloads Atrium installs. It suggests none. */
 function Platforms({ nexus }: { nexus: NexusState }) {
   const { api, list, setList } = nexus.sites
-  const [adding, setAdding] = useState(false)
-  const [text, setText] = useState('')
+  /** The host of the site that gets another name, or nothing for a new one. */
+  const [edit, setEdit] = useState<string | null>()
   const [message, setMessage] = useState('')
   const [used, setUsed] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -566,18 +566,27 @@ function Platforms({ nexus }: { nexus: NexusState }) {
     )
   }, [api])
   if (!api) return null
-  function stop() {
-    setAdding(false)
-    setText('')
+  function start(what: string | null) {
     setMessage('')
+    setEdit(what)
+  }
+  function stop() {
+    setMessage('')
+    setEdit(undefined)
     // The button is back after the next draw.
     requestAnimationFrame(() => add.current?.focus())
   }
-  function save() {
+  function create(text: string) {
     const host = hostOf(text)
     if (!host) return setMessage('This isn’t a web address.')
     if (list.some((site) => site.host === host)) return setMessage('You already added this site.')
     setList([...list, { host, name: host }])
+    stop()
+  }
+  function rename(site: Site, text: string) {
+    const name = text.trim()
+    if (!name) return setMessage('Type a name.')
+    setList(list.map((own) => (own === site ? { ...own, name } : own)))
     stop()
   }
   async function signOut() {
@@ -585,120 +594,131 @@ function Platforms({ nexus }: { nexus: NexusState }) {
     setMessage('')
     try {
       setUsed((await api!({ type: 'signOut' })).used)
+      setMessage('You are signed out of all sites.')
     } catch (err) {
       setMessage(failure(err).message)
     }
     setBusy(false)
+    add.current?.focus()
   }
+  const changed = () => setMessage('')
   return (
-    <>
-      <Line
-        label="Browse platforms"
-        message={message}
-        field={
-          adding && (
-            <input
-              className="t-small"
-              type="text"
-              aria-label="Address of a site"
-              aria-invalid={!!message}
-              autoComplete="off"
-              autoFocus
-              spellCheck={false}
-              maxLength={1000}
-              value={text}
-              onChange={(e) => {
-                setText(e.currentTarget.value)
-                setMessage('')
-              }}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter') save()
-                else if (e.key === 'Escape') stop()
-              }}
-            />
-          )
-        }
-      >
-        {adding ? (
-          <>
-            <button className="at-tool t-small" onClick={stop}>
-              Cancel
-            </button>
-            <button className="at-tool t-small" disabled={!text.trim()} onClick={save}>
-              Add
-            </button>
-          </>
-        ) : (
-          <>
-            {(used || list.length > 0) && (
-              <button className="at-tool t-small" disabled={busy} onClick={() => void signOut()}>
-                Sign out of all sites
-              </button>
-            )}
-            <button
-              ref={add}
-              className="at-tool t-small"
-              aria-label="Add a site"
-              onClick={() => setAdding(true)}
-            >
-              Add
-            </button>
-          </>
+    <div className="row sites">
+      <span className="k t-small muted">Browse platforms</span>
+      <div className="v" />
+      <div className="acts">
+        {(used || list.length > 0) && (
+          <button className="at-tool t-small" disabled={busy} onClick={() => void signOut()}>
+            Sign out of all sites
+          </button>
         )}
-      </Line>
-      {list.map((site) => (
-        <Platform
-          key={site.host}
-          site={site}
-          rename={(name) => setList(list.map((own) => (own === site ? { ...own, name } : own)))}
-          remove={() => {
-            setList(list.filter((own) => own !== site))
-            add.current?.focus()
-          }}
-        />
-      ))}
-    </>
+        {edit !== null && (
+          <button
+            ref={add}
+            className="at-tool t-small"
+            aria-label="Add a site"
+            onClick={() => start(null)}
+          >
+            Add
+          </button>
+        )}
+      </div>
+      <div className="list">
+        {list.map((site) =>
+          edit === site.host ? (
+            <SiteField
+              key={site.host}
+              label={'Name of ' + site.host}
+              text={site.name}
+              save={(text) => rename(site, text)}
+              {...{ stop, changed }}
+            />
+          ) : (
+            <div key={site.host} className="site">
+              <span className="w">
+                <span className="t-body">{site.name}</span>
+                {site.name !== site.host && <span className="t-small muted">{site.host}</span>}
+              </span>
+              <button
+                className="at-tool t-small"
+                aria-label={'Rename ' + site.name}
+                onClick={() => start(site.host)}
+              >
+                Rename
+              </button>
+              <button
+                className="at-tool t-small"
+                aria-label={'Remove ' + site.name}
+                onClick={() => {
+                  setList(list.filter((own) => own !== site))
+                  stop()
+                }}
+              >
+                Remove
+              </button>
+            </div>
+          ),
+        )}
+        {edit === null && (
+          <SiteField label="Web address" text="" save={create} {...{ stop, changed }} />
+        )}
+      </div>
+      {message && (
+        <p className="msg t-small" role="alert">
+          {message}
+        </p>
+      )}
+    </div>
   )
 }
-function Platform({
-  site,
-  rename,
-  remove,
+function SiteField({
+  label,
+  text,
+  save,
+  stop,
+  changed,
 }: {
-  site: Site
-  rename: (name: string) => void
-  remove: () => void
+  label: string
+  text: string
+  save: (text: string) => void
+  stop: () => void
+  changed: () => void
 }) {
-  const [name, setName] = useState(site.name)
+  const [value, setValue] = useState(text)
+  const field = useRef<HTMLInputElement>(null)
+  useEffect(() => field.current?.select(), [])
   return (
-    <div className="row site">
-      <div className="v">
-        <input
-          className="t-small"
-          type="text"
-          aria-label={'Name of ' + site.host}
-          {...hint(site.host)}
-          autoComplete="off"
-          spellCheck={false}
-          maxLength={60}
-          value={name}
-          onChange={(e) => setName(e.currentTarget.value)}
-          onBlur={() => {
-            const next = name.trim() || site.host
-            setName(next)
-            if (next !== site.name) rename(next)
-          }}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter') e.currentTarget.blur()
-          }}
-        />
-      </div>
-      <div className="acts">
-        <button className="at-tool t-small" aria-label={'Remove ' + site.name} onClick={remove}>
-          Remove
-        </button>
-      </div>
-    </div>
+    <form
+      className="site"
+      onSubmit={(e) => {
+        e.preventDefault()
+        field.current?.focus()
+        save(value)
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') stop()
+      }}
+    >
+      <input
+        ref={field}
+        className="t-small"
+        type="text"
+        aria-label={label}
+        autoComplete="off"
+        autoFocus
+        spellCheck={false}
+        maxLength={1000}
+        value={value}
+        onChange={(e) => {
+          setValue(e.currentTarget.value)
+          changed()
+        }}
+      />
+      <button type="button" className="at-tool t-small" onClick={stop}>
+        Cancel
+      </button>
+      <button className="at-tool t-small">Save</button>
+    </form>
   )
 }
 

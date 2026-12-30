@@ -2928,9 +2928,53 @@ ol {
 .at-set .k {
   white-space: nowrap;
 }
-.at-set .row.site {
-  padding-left: 112px;
-  grid-template-columns: minmax(0, 1fr) auto;
+.at-set .sites {
+  align-items: start;
+}
+.at-set .sites > .k {
+  padding-top: 17px;
+}
+.at-set .sites > .acts {
+  padding-top: 12px;
+}
+.at-set .sites .list {
+  grid-column: 2/-1;
+  margin-right: -8px;
+}
+.at-set .sites .list:not(:empty) {
+  padding-bottom: 8px;
+}
+.at-set .site {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  min-height: 34px;
+}
+.at-set .site .w {
+  display: flex;
+  flex: 1;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+.at-set .site .w > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.at-set .site input {
+  box-sizing: border-box;
+  flex: 1;
+  min-width: 0;
+  max-width: 320px;
+  height: 28px;
+  margin-right: 6px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--well);
+  color: var(--ink);
+  font-family: inherit;
 }
 .at-set .v {
   display: grid;
@@ -3268,10 +3312,25 @@ ol {
 .at-nxbar .dir.up svg {
   transform: rotate(-90deg);
 }
-.at-nxbar .platform {
+.at-nxbar .from {
+  display: flex;
   flex: none;
+  align-items: center;
+  gap: 6px;
+  height: 30px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font-family: inherit;
+  font-weight: 600;
+  cursor: pointer;
 }
-.at-nxbar .platform svg {
+.at-nxbar .from:is(:hover, [aria-expanded='true']) {
+  background: var(--hover);
+}
+.at-nxbar .from svg {
   fill: currentColor;
   transform: rotate(90deg);
 }

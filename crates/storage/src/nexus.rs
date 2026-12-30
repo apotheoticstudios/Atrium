@@ -676,7 +676,7 @@ mod tests {
             "[General]\nmodID=0\nfileID=0",
             "[General]\nmodID=-3",
             "[General]\ngameName=Skyrim\nmodID=48213",
-            "[General]\nmodID=48213\nrepository=LoversLab",
+            "[General]\nmodID=48213\nrepository=Example",
         ] {
             assert_eq!(from_meta(text), None, "{text}");
         }

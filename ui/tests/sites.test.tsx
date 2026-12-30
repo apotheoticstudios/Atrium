@@ -8,6 +8,7 @@ import {
   bridge,
   button,
   installed,
+  key,
   labelled,
   library,
   load as workspace,
@@ -60,7 +61,7 @@ async function arrive(own: ReturnType<typeof nexus>, n: number) {
 
 test('the address of a site is only its host', () => {
   for (const [typed, host] of [
-    ['loverslab.com', 'loverslab.com'],
+    ['example.com', 'example.com'],
     [' https://www.Mods.example/files/?a=1#b ', 'mods.example'],
     ['http://files.mods.example', 'files.mods.example'],
     ['www.example', 'www.example'],
@@ -206,35 +207,44 @@ test('Settings adds, renames and removes sites, and suggests none', async () => 
   expect(row('Browse platforms')).toBe([...document.querySelectorAll('.at-set .row')].at(-1))
   expect(row('Browse platforms').textContent).toBe('Browse platformsAdd')
   await press('Add a site')
-  const field = () => labelled<HTMLInputElement>('Address of a site')
+  const field = () => labelled<HTMLInputElement>('Web address')
   expect(document.activeElement).toBe(field())
   expect(field().placeholder).toBe('')
   await type(field(), 'mods')
-  await enter(field())
+  await press('Save')
   expect(text('.at-set .msg')).toBe('This isn’t a web address.')
-  await type(field(), 'www.loverslab.com')
+  await type(field(), 'www.example.com')
   expect(document.querySelector('.at-set .msg')).toBeNull()
-  await enter(field())
-  expect(kept()).toEqual([{ host: 'loverslab.com', name: 'loverslab.com' }])
-  expect(document.querySelector('[aria-label="Address of a site"]')).toBeNull()
+  await press('Save')
+  expect(kept()).toEqual([{ host: 'example.com', name: 'example.com' }])
+  expect(document.querySelector('[aria-label="Web address"]')).toBeNull()
   await press('Add a site')
-  await type(field(), 'https://loverslab.com/files/')
-  await enter(field())
+  await type(field(), 'https://example.com/files/')
+  await press('Save')
   expect(text('.at-set .msg')).toBe('You already added this site.')
-  await type(field(), 'moddb.com')
-  await press('Add')
+  await type(field(), 'example.org')
+  await press('Save')
 
-  const name = labelled<HTMLInputElement>('Name of moddb.com')
-  await act(async () => name.focus())
-  await type(name, 'Mod DB')
-  await act(async () => name.blur())
-  expect(kept().map((site) => site.name)).toEqual(['loverslab.com', 'Mod DB'])
-  await press('Remove loverslab.com')
-  expect(kept()).toEqual([{ host: 'moddb.com', name: 'Mod DB' }])
+  await press('Rename example.org')
+  const name = () => labelled<HTMLInputElement>('Name of example.org')
+  expect(name().value).toBe('example.org')
+  await type(name(), ' ')
+  await press('Save')
+  expect(text('.at-set .msg')).toBe('Type a name.')
+  await type(name(), 'Mine')
+  await key(name(), 'Escape')
+  expect(kept().map((site) => site.name)).toEqual(['example.com', 'example.org'])
+  await press('Rename example.org')
+  await type(name(), ' Mine ')
+  await press('Save')
+  expect(kept().map((site) => site.name)).toEqual(['example.com', 'Mine'])
+  expect(texts('.at-set .site .w')).toEqual(['example.com', 'Mineexample.org'])
+  await press('Remove example.com')
+  expect(kept()).toEqual([{ host: 'example.org', name: 'Mine' }])
   await press('Sign out of all sites')
   expect(sites.asked.at(-1)).toEqual({ type: 'signOut' })
   // Without a site and a sign-in, there is nothing left to sign out of.
-  await press('Remove Mod DB')
+  await press('Remove Mine')
   expect(row('Browse platforms').textContent).toBe('Browse platformsAdd')
   expect(sites.opened()).toEqual([])
 })
@@ -243,16 +253,17 @@ test('a sign-in that is left can go without any site', async () => {
   await start(nexus(), {}, true)
   await visit('settings', 'Downloads')
   await press('Sign out of all sites')
-  expect(row('Browse platforms').textContent).toBe('Browse platformsAdd')
+  expect(text('.at-set .msg')).toBe('You are signed out of all sites.')
+  expect(button('Sign out of all sites')).toBeUndefined()
 })
 
 test('Browse has a menu of sites only once there is one', async () => {
   await start(nexus())
   await visit('browse')
-  expect(document.querySelector('.platform')).toBeNull()
+  expect(document.querySelector('.from')).toBeNull()
   localStorage.setItem(
     'atrium.sites',
-    JSON.stringify([{ host: 'moddb.com', name: 'Mod DB' }] satisfies Site[]),
+    JSON.stringify([{ host: 'example.org', name: 'Mine' }] satisfies Site[]),
   )
   const sites = await start(nexus())
   await visit('browse')
@@ -262,12 +273,12 @@ test('Browse has a menu of sites only once there is one', async () => {
     items().map((el) => [el.textContent, el.ariaChecked ?? el.getAttribute('aria-checked')]),
   ).toEqual([
     ['Nexus Mods', 'true'],
-    ['Mod DB', 'false'],
+    ['Mine', 'false'],
   ])
   await act(async () => items()[1].click())
-  expect(sites.opened()).toEqual([{ type: 'open', host: 'moddb.com' }])
+  expect(sites.opened()).toEqual([{ type: 'open', host: 'example.org' }])
   expect(document.querySelector('.at-menu')).toBeNull()
-  expect(text('.platform')).toBe('Nexus Mods')
+  expect(text('.from')).toBe('Nexus Mods')
 })
 
 /** Nexus Mods with a free account, and one failed download for each of these files. */

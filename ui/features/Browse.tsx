@@ -165,7 +165,7 @@ export function Browse({
     <>
       {sites.list.length > 0 && (
         <button
-          className="at-tool t-small platform"
+          className="from t-small"
           aria-haspopup="menu"
           aria-expanded={!!platforms}
           onClick={(e) => setPlatforms(platforms ? undefined : { anchor: e.currentTarget })}
@@ -177,7 +177,7 @@ export function Browse({
       {platforms && (
         <Menu
           at={platforms}
-          label="Platform"
+          label="Browse"
           items={[
             { label: 'Nexus Mods', checked: true, go: () => undefined },
             ...sites.list.map(({ host, name }) => ({
