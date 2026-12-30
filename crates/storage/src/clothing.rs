@@ -86,7 +86,7 @@ struct NotDressed {
     why: String,
 }
 
-type Files = BTreeMap<String, (String, PathBuf, String, bool)>;
+pub(crate) type Files = BTreeMap<String, (String, PathBuf, String, bool)>;
 
 impl Store {
     /// What the rules do with the mods that are deployed, and what they can name.
@@ -96,14 +96,33 @@ impl Store {
         target: &Target,
         rules: &Rules,
     ) -> Result<Clothing> {
-        let ready = self.ready_clothing(program, target, false)?;
+        let ready = self.ready_for(&PROGRAM, program.ok_or(MISSING)?, target, false)?;
         let (choices, written) = thread::scope(|scope| {
             let written = scope.spawn(|| ready.write(rules));
             let choices = ready.ask(ready.command("choices"));
             (choices, written.join())
         });
         let (plan, files) = written.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
-        let last = self.last_made(&read_rows(&self.0, &target.id)?, SUBJECT)?;
+        let (needed, saved) = self.compare_made(target, SUBJECT, files, LIST)?;
+        Ok(Clothing {
+            needed,
+            distributor: ready.data.join(DISTRIBUTOR).is_file(),
+            choices: PROGRAM.parse(&choices?)?,
+            plan,
+            saved,
+        })
+    }
+
+    /// Whether these files are not the ones in the mod with this subject that is on, and the rules
+    /// that this mod was made with.
+    pub(crate) fn compare_made<T: serde::de::DeserializeOwned>(
+        &self,
+        target: &Target,
+        subject: &str,
+        files: Files,
+        list: &str,
+    ) -> Result<(bool, Option<T>)> {
+        let last = self.last_made(&read_rows(&self.0, &target.id)?, subject)?;
         let mut deployed = BTreeMap::new();
         if let Some((_, row)) = last.filter(|(_, row)| row.enabled) {
             let sql = "SELECT path_key,digest FROM variant_files WHERE variant_id=?1";
@@ -111,17 +130,13 @@ impl Store {
             let all = find.query_map([row.variant_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
             deployed = all.collect::<rusqlite::Result<BTreeMap<String, String>>>()?;
         }
-        let list = data_path(LIST).and_then(|(_, key)| deployed.get(&key));
+        let list = data_path(list).and_then(|(_, key)| deployed.get(&key));
         let list = list.and_then(|digest| fs::read(self.1.join("blobs").join(digest)).ok());
         let new = files.into_iter();
         let new = new.map(|(key, (_, file, ..))| (key, digest(&file).unwrap_or_default()));
-        Ok(Clothing {
-            needed: new.collect::<BTreeMap<_, _>>() != deployed,
-            distributor: ready.data.join(DISTRIBUTOR).is_file(),
-            choices: PROGRAM.parse(&choices?)?,
-            plan,
-            saved: list.and_then(|text| serde_json::from_slice(&text).ok()),
-        })
+        let needed = new.collect::<BTreeMap<_, _>>() != deployed;
+        let saved = list.and_then(|text| serde_json::from_slice(&text).ok());
+        Ok((needed, saved))
     }
 
     /// Makes a mod of the files for these rules and turns it on in the profile, in place of the
@@ -134,7 +149,7 @@ impl Store {
         progress: &mut unpack::Report<'_>,
     ) -> Result<Kept> {
         crate::check(&self.0, target)?;
-        let ready = self.ready_clothing(program, target, true)?;
+        let ready = self.ready_for(&PROGRAM, program.ok_or(MISSING)?, target, true)?;
         let (_, files) = ready.write(rules)?;
         if !files.is_empty() && !ready.data.join(DISTRIBUTOR).is_file() {
             return Err(NO_DISTRIBUTOR);
@@ -144,13 +159,14 @@ impl Store {
         self.keep_files(target, SUBJECT, files, progress)
     }
 
-    fn ready_clothing(
+    /// For a program that reads Data and the load order.
+    pub(crate) fn ready_for(
         &mut self,
-        program: Option<PathBuf>,
+        helper: &'static Helper,
+        program: PathBuf,
         target: &Target,
         change: bool,
     ) -> Result<Ready> {
-        let program = program.ok_or(MISSING)?;
         let data = self.deployed_data(&target.id, change)?;
         // Only what is deployed counts, so the page does not need to know the latest revision.
         let sql = "SELECT revision FROM profiles WHERE id=?1";
@@ -170,6 +186,7 @@ impl Store {
         let lines: Vec<_> = lines.map(Line::from).collect();
         fs::write(folder.path().join("plugins.txt"), plugins::write(&lines))?;
         Ok(Ready {
+            helper,
             program,
             data,
             folder,
@@ -177,21 +194,26 @@ impl Store {
     }
 }
 
-struct Ready {
+pub(crate) struct Ready {
+    helper: &'static Helper,
     program: PathBuf,
-    data: PathBuf,
+    pub data: PathBuf,
     /// For the load order, the rules and what the program writes.
-    folder: TempDir,
+    pub folder: TempDir,
 }
 impl Ready {
-    fn command(&self, what: &str) -> Command {
+    pub fn command(&self, what: &str) -> Command {
         let mut command = Command::new(&self.program);
         let list = self.folder.path().join("plugins.txt");
         command.arg(what).arg(&self.data).arg(list);
         command
     }
-    fn ask(&self, mut command: Command) -> Result<Vec<u8>> {
-        PROGRAM.ask(&mut command, &[0], &self.data, PATIENCE)
+    pub fn ask(&self, mut command: Command) -> Result<Vec<u8>> {
+        self.ask_fine(&mut command, &[0])
+    }
+    /// What it says if it ends with one of these codes.
+    pub fn ask_fine(&self, command: &mut Command, fine: &[i32]) -> Result<Vec<u8>> {
+        self.helper.ask(command, fine, &self.data, PATIENCE)
     }
 
     /// Who gets what, and the files for it by their keys. None of these if nobody gets anything.

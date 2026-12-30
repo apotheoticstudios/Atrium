@@ -1,0 +1,99 @@
+// Test-only stand-in for the program with the rules for looks. Each active plugin brings a skin
+// with its name, and there is one shape. A rule is about the two people of its group.
+// A file `refuse` in Data makes it refuse.
+use serde_json::{json, Value};
+use std::{env, fs, path::Path, process::exit};
+
+const GROUPS: [&str; 2] = ["Guards", "Farmers"];
+
+fn main() {
+    let args: Vec<_> = env::args().skip(1).collect();
+    let data = Path::new(&args[1]);
+    let refuse = data.join("refuse");
+    if refuse.exists() {
+        eprintln!("There is a file {}.", refuse.display());
+        exit(1);
+    }
+    let list = fs::read_to_string(&args[2]).unwrap();
+    let active = list.lines().filter_map(|line| line.strip_prefix('*'));
+    let active = active.filter(|name| data.join(name).exists());
+    let skins: Vec<_> = active.map(|name| name.split_once('.').unwrap().0).collect();
+    match &*args[0] {
+        "choices" => {
+            let skin = |name| json!({ "name": name, "sexes": ["female"], "fits": true });
+            let group = |name| json!({ "name": name, "npcs": 2 });
+            let answer = json!({
+                "groups": GROUPS.map(group),
+                "presets": [
+                    { "name": "Slim", "sex": "female", "fits": true },
+                    { "name": "Old", "sex": "male", "fits": false }
+                ],
+                "skins": skins.iter().map(skin).collect::<Vec<_>>(),
+                "paints": [{ "name": "Leaf", "places": ["hands"] }]
+            });
+            println!("{answer}");
+        }
+        "write" if args[5] == "--json" => {
+            let rules = serde_json::from_slice(&fs::read(&args[3]).unwrap()).unwrap();
+            let plan = write(data, &skins, &rules, Path::new(&args[4]));
+            println!("{plan}");
+            // As the real one does it if something is not right.
+            exit(if plan["problems"] == json!([]) { 0 } else { 2 });
+        }
+        _ => exit(1),
+    }
+}
+
+fn write(data: &Path, skins: &[&str], rules: &Value, output: &Path) -> Value {
+    let all = |list: &Value, known: &[&str]| -> Option<String> {
+        let names = list.as_array()?.iter().map(|name| name.as_str().unwrap());
+        let names = names.flat_map(|name| match name {
+            "*" => known.to_vec(),
+            name => vec![name],
+        });
+        let names: Vec<_> = names.collect();
+        (!names.is_empty()).then(|| names.join(", "))
+    };
+    let (mut counts, mut npcs) = (Vec::new(), Vec::new());
+    let rules_of_user = rules["rules"].as_array().unwrap();
+    for group in GROUPS {
+        let rule = rules_of_user.iter().find(|r| r["name"] == group);
+        let everybody = rules["everybody"] == true;
+        let [shape, skin, paint] = match rule {
+            Some(rule) => [
+                all(&rule["presets"], &["Slim"]),
+                all(&rule["skins"], skins),
+                all(&rule["paints"], &["Leaf"]),
+            ],
+            None if everybody => [Some("Slim".into()), all(&json!(["*"]), skins), None],
+            None => [None, None, None],
+        };
+        let n = |look: &Option<String>| if look.is_some() { 2 } else { 0 };
+        if rule.is_some() {
+            counts.push(json!({
+                "name": group, "shapes": n(&shape), "skins": n(&skin), "paints": n(&paint)
+            }));
+        }
+        let by = if rule.is_some() || everybody {
+            "by a rule"
+        } else {
+            "no rule that fits has one"
+        };
+        for name in ["First", "Second"] {
+            npcs.push(json!({
+                "name": format!("{name} of the {group}"), "shape": shape, "shape_by": by,
+                "skin": skin, "skin_by": by, "paints": Vec::from_iter(&paint)
+            }));
+        }
+    }
+    let plugins = output.join("SKSE/Plugins");
+    fs::create_dir_all(&plugins).unwrap();
+    fs::write(plugins.join("AtriumLooks.txt"), json!(npcs).to_string()).unwrap();
+    let ready = data.join("SKSE/Plugins/skee64.dll").exists();
+    let needs = Vec::from_iter((!ready).then_some("RaceMenu, which Atrium looks needs"));
+    let problem = |need| json!({ "title": "Not there, so nobody gets it", "lines": [need] });
+    json!({
+        "rules": counts, "left_out": 1, "notes": [], "needs": needs,
+        "problems": needs.iter().map(problem).collect::<Vec<_>>(), "npcs": npcs
+    })
+}

@@ -1,7 +1,7 @@
 import type { Target } from './types'
 
 /** Tools that came with Atrium, by their kind. They open a window of Atrium. */
-export const BESIDE = { clothing: true, outfits: true }
+export const BESIDE = { clothing: true, outfits: true, looks: true }
 /** Whether Run only opens a window, which can be seen at any time. */
 export const isOwn = ({ kind }: Tool) => !!kind && kind in BESIDE
 

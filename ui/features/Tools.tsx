@@ -45,6 +45,7 @@ const known: { file: RegExp; icon?: IconName; use: string }[] = [
   { file: /^loot\b/i, use: 'Load order' },
   { file: /^atrium.clothing/i, icon: 'clothing', use: 'New clothes for people' },
   { file: /^atrium.outfits/i, icon: 'outfits', use: 'Clothing for your body' },
+  { file: /^atrium.looks/i, icon: 'looks', use: 'Shapes and skins for people' },
   { file: /wrye/i, use: 'Merging changes' },
   { file: /synthesis/i, use: 'Patches' },
 ]

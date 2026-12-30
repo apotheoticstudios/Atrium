@@ -7,7 +7,7 @@ use super::tools::{kind_of, name_of, recognise, tool_status, Known, UNAVAILABLE}
 use crate::{
     clothing,
     helper::Helper,
-    outfits,
+    looks, outfits,
     path_key::fold,
     preview::{data_path, ROOT},
     Failure, Result, Store, Target,
@@ -20,9 +20,10 @@ const IN_DATA: &str = "{data}/";
 /// The ones that belong into Data. SSEEdit and DynDOLOD must not be there.
 pub(super) const KINDS: [&str; 5] = ["pandora", "fnis", "nemesis", "bodyslide", "outfitstudio"];
 /// Programs beside Atrium by their kind. They have no window, so Tools opens one of Atrium.
-const BESIDE: [(&str, Helper); 2] = [
+const BESIDE: [(&str, Helper); 3] = [
     ("clothing", clothing::PROGRAM),
     ("outfits", outfits::PROGRAM),
+    ("looks", looks::PROGRAM),
 ];
 const UNDEPLOYED: Failure = Failure::new(
     "NOT_DEPLOYED",

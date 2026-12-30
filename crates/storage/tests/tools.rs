@@ -488,7 +488,7 @@ fn a_tool_that_moved_keeps_its_settings() {
 fn a_tool_of_atrium_is_only_there_with_its_program() {
     let temp = tempdir().unwrap();
     let mut store = Store::open(&temp.path().join("local.db")).unwrap();
-    let kinds = vec!["clothing".into(), "outfits".into()];
+    let kinds = vec!["clothing".into(), "outfits".into(), "looks".into()];
     let state = store.launcher(None, A::SetUpTools { kinds }, None).unwrap();
     assert!(state.tools.is_empty() && state.offers.is_empty());
     // One in another folder is not the one that Atrium asks.

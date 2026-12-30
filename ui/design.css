@@ -6422,6 +6422,7 @@ body {
 }
 .at-clothing {
   flex: 1;
+  align-self: stretch;
   width: auto;
   max-width: none;
   min-height: 0;
@@ -6431,6 +6432,12 @@ body {
   border-block: 1px solid var(--line);
   scrollbar-width: thin;
   scrollbar-color: var(--line-strong) transparent;
+}
+.at-clothing .at-facts {
+  margin-top: 0;
+}
+.at-clothing .at-facts > li {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
 .at-clothing .rules > li {
   grid-template-columns: minmax(0, 1fr) 200px 180px auto;
@@ -6456,6 +6463,29 @@ body {
   position: relative;
   width: 220px;
   margin-top: var(--space-4);
+}
+.at-looks .rules > li {
+  grid-template-columns: minmax(0, 1fr) 180px 180px 180px auto;
+}
+.at-looks .rules .all {
+  grid-column: 2 / 5;
+}
+.at-looks .rules .chance {
+  grid-column: 4;
+  margin-top: 4px;
+}
+.at-looks .rules .chance > select {
+  width: 100%;
+  margin: 0;
+}
+.at-looks .more {
+  display: flex;
+  gap: var(--space-2);
+  margin: var(--space-2) 0;
+}
+.at-looks .more > select {
+  width: 260px;
+  margin: 0;
 }
 /* With the page that needs a program, the 12 links share what the rest leaves of a low window. */
 .at-court:has([href='#menus']) a:not(.gear) {

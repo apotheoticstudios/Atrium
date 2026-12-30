@@ -1,31 +1,50 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Clothing, ClothingRules } from '../clothing'
 import { useKept } from '../kept'
-import type { Desk } from '../requests'
+import type { Looks, LooksRules } from '../looks'
+import type { Desk, MadeMod } from '../requests'
 import type { Target } from '../types'
 import { failure } from './failure'
 import type { Note } from './Notice'
 import { count } from './words'
 
-const NONE: ClothingRules = { rules: [], clothes: {} }
+/** What a program beside Atrium makes a mod of, by the rules of the user. */
+type Craft<Rules, Is> = {
+  /** Where the rules of all profiles are kept. */
+  key: string
+  none: Rules
+  look: (desk: Desk, of: { target: Target; rules: Rules }) => Promise<Is>
+  keep: (desk: Desk, of: { target: Target; rules: Rules }) => Promise<MadeMod>
+  words: { saved: string; failed: string; gone: string; used: string }
+}
+const CLOTHES: Craft<ClothingRules, Clothing> = {
+  key: 'clothing',
+  none: { rules: [], clothes: {} },
+  look: (desk, of) => desk.ask('clothing', of),
+  keep: (desk, of) => desk.ask('keepClothing', of),
+  words: {
+    saved: 'The clothes are saved',
+    failed: 'Can’t save the clothes',
+    gone: 'Everybody wears their own clothes again.',
+    used: 'People wear them from the next start of Skyrim. In an old save, some only change later.',
+  },
+}
+const LOOKS: Craft<LooksRules, Looks> = {
+  key: 'looks',
+  none: { everybody: false, rules: [], player: null },
+  look: (desk, of) => desk.ask('looks', of),
+  keep: (desk, of) => desk.ask('keepLooks', of),
+  words: {
+    saved: 'The looks are saved',
+    failed: 'Can’t save the looks',
+    gone: 'Everybody looks as before again.',
+    used: 'People have them from the next start of Skyrim.',
+  },
+}
 /** Somebody who changes several things does not wait for each of them. */
 const PAUSE = 250
 
-/** Dresses people by rules, with the program for that. */
-export function useClothing({
-  desk,
-  there,
-  profile,
-  deployed,
-  busy,
-  done,
-  save,
-  newest,
-  added,
-  turnOff,
-  deploy,
-  show,
-}: {
+type Maker = {
   desk: Desk | undefined
   /** It is one of the tools, and its program is where it should be. */
   there: boolean
@@ -39,20 +58,31 @@ export function useClothing({
   save: () => Promise<Target>
   /** Saves too, and says what the revision of this profile is, which may not be open any more. */
   newest: (id: string) => Promise<{ target: Target; open: boolean; name: string } | undefined>
-  /** The library has another version of the mod with the clothing. */
+  /** The library has another version of the mod that was made. */
   added: () => Promise<unknown>
   turnOff: (variantId: string) => void
   /** Deploys, and then does this. */
   deploy: (after: () => unknown) => Promise<unknown>
   show: (note: Note | null) => void
-}) {
-  const [now, setNow] = useState<{ profile: string; is: Clothing; rules: ClothingRules }>()
+}
+
+/** Dresses people by rules, with the program for that. */
+export const useClothing = (maker: Maker) => useCraft(CLOTHES, maker)
+/** The same for their shapes, skins and paints. */
+export const useLooks = (maker: Maker) => useCraft(LOOKS, maker)
+
+function useCraft<Rules, Is extends { saved: Rules | null }>(
+  craft: Craft<Rules, Is>,
+  { desk, there, profile, deployed, busy, done, save, newest, added, turnOff, deploy, show }: Maker,
+) {
+  const { none, words } = craft
+  const [now, setNow] = useState<{ profile: string; is: Is; rules: Rules }>()
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [turn, setTurn] = useState(0)
-  const [kept, setKept] = useKept<Record<string, ClothingRules>>('clothing', {})
-  const rules = (profile && kept[profile]) || NONE
-  const choose = (rules: ClothingRules) => setKept({ ...kept, [profile!]: rules })
+  const [kept, setKept] = useKept<Record<string, Rules>>(craft.key, {})
+  const rules = (profile && kept[profile]) || none
+  const choose = (rules: Rules) => setKept({ ...kept, [profile!]: rules })
   const works = useRef(false)
   const latest = useRef(rules)
   latest.current = rules
@@ -63,12 +93,12 @@ export function useClothing({
     let wanted = true
     const ask = () =>
       // It only looks at what is deployed, so no change has to be saved first.
-      desk.ask('clothing', { target: { id: profile, revision: 0 }, rules }).then(
+      craft.look(desk!, { target: { id: profile, revision: 0 }, rules }).then(
         (is) => {
           if (!wanted) return
           setError('')
           // A copy of a profile starts with the list of the first one.
-          if (rules === NONE && is.saved) return choose(is.saved)
+          if (rules === none && is.saved) return choose(is.saved)
           setNow({ profile, is, rules })
         },
         (err) => {
@@ -82,7 +112,7 @@ export function useClothing({
       wanted = false
       clearTimeout(timer)
     }
-  }, [desk, free, profile, deployed, rules, turn])
+  }, [craft, desk, free, profile, deployed, rules, turn])
 
   async function work() {
     if (works.current) return
@@ -92,27 +122,20 @@ export function useClothing({
     try {
       const target = await save()
       const rules = latest.current
-      const { name, made, id } = await desk!.ask('keepClothing', { target, rules })
+      const { name, made, id } = await craft.keep(desk!, { target, rules })
       const own = await newest(target.id)
       if (!own) return
-      const say = (text: string) => show({ kind: 'check', title: 'The clothes are saved', text })
+      const say = (text: string) => show({ kind: 'check', title: words.saved, text })
       if (made === 'same') return say('Nothing had to change.')
       if (made === 'nothing' && id && own.open) turnOff(id)
       if (made !== 'nothing') await added()
       if (!own.open) return say(`Deploy ${own.name} to use ${name}.`)
       works.current = false
       setSaving(false)
-      await deploy(() =>
-        say(
-          made === 'nothing'
-            ? 'Everybody wears their own clothes again.'
-            : 'People wear them from the next start of Skyrim. In an old save, some only change later.',
-        ),
-      )
+      await deploy(() => say(made === 'nothing' ? words.gone : words.used))
     } catch (err) {
       const { code, message } = failure(err)
-      if (code !== 'CANCELLED')
-        show({ kind: 'cross', title: 'Can’t save the clothes', text: message })
+      if (code !== 'CANCELLED') show({ kind: 'cross', title: words.failed, text: message })
     } finally {
       works.current = false
       setSaving(false)
@@ -132,5 +155,6 @@ export function useClothing({
   }
 }
 export type Wardrobe = ReturnType<typeof useClothing>
+export type Mirror = ReturnType<typeof useLooks>
 /** "412 people" */
 export const people = (n: number) => count(n, 'person', 'people')

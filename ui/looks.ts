@@ -1,0 +1,52 @@
+export type Sex = 'female' | 'male'
+/** In these three lists `*` is all that fit. */
+export type LooksRule = {
+  name: string
+  who: { groups: string[] }
+  /** Shapes of the body, by the names of their presets for BodySlide. */
+  presets: string[]
+  skins: string[]
+  paints: string[]
+  /** How many of 100 people get a paint. */
+  chance: number
+}
+/** What the user chose for a profile. The first rule that is about somebody counts. */
+export type LooksRules = {
+  /** Whoever gets nothing by a rule gets a shape and a skin that fit. */
+  everybody: boolean
+  rules: LooksRule[]
+  /** The shape of the own character. */
+  player: string | null
+}
+/** What the program for looks says about the deployed profile. */
+export type Looks = {
+  /** What is deployed is not what the rules give now. */
+  needed: boolean
+  /** In the order in which their rules have to stand. */
+  groups: { name: string; npcs: number }[]
+  /** Those that do not fit are for another body, going by their names. */
+  presets: { name: string; sex: Sex; fits: boolean }[]
+  skins: { name: string; sexes: Sex[]; fits: boolean }[]
+  paints: { name: string; places: string[] }[]
+  /** Null without rules. */
+  plan: {
+    /** How many people get something of each rule. */
+    rules: { name: string; shapes: number; skins: number; paints: number }[]
+    /** Mods without which the rules do nothing. */
+    needs: string[]
+    problems: { title: string; lines: string[] }[]
+    notes: string[]
+    /** All who are surely adults. */
+    npcs: {
+      name: string
+      shape: string | null
+      skin: string | null
+      paints: string[]
+      /** From where it is, or why there is none. */
+      shape_by: string
+      skin_by: string
+    }[]
+  } | null
+  /** The rules that the looks in the profile were made with. */
+  saved: LooksRules | null
+}

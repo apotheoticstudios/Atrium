@@ -15,6 +15,7 @@ import type {
 import type { ModSettings, SettingsMod } from './modsettings'
 import type { Outfits } from './outfits'
 import type { Clothing } from './clothing'
+import type { Looks } from './looks'
 import type { IniChange, IniFile, IniSetting, Needed, Save } from './saves'
 import type { Summary } from './preview'
 import type { Fits } from './problems'
@@ -227,6 +228,9 @@ export type Answers = {
   clothing: Clothing
   /** Makes a mod of the rules. If nobody gets anything, its last version is still in the profile. */
   keepClothing: MadeMod
+  looks: Looks
+  /** Makes a mod of the rules. If nobody gets anything, its last version is still in the profile. */
+  keepLooks: MadeMod
   /** Whether Skyrim only gets the saves of this profile. */
   ownSaves: boolean
   setOwnSaves: null

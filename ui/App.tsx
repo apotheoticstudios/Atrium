@@ -30,7 +30,8 @@ import { EditMods } from './features/ModEdit'
 import { Library, type Shelf } from './features/Library'
 import { Logs } from './features/Logs'
 import { Clothing } from './features/Clothing'
-import { useClothing } from './features/dress'
+import { useClothing, useLooks } from './features/dress'
+import { Looks } from './features/Looks'
 import { ModSettings } from './features/ModSettings'
 import { Outfits } from './features/Outfits'
 import { BUILDING, useOutfits } from './features/builds'
@@ -565,6 +566,7 @@ export function App(props: AppProps) {
     !!launch?.tools.some((tool) => tool.kind === kind && tool.status === 'ready')
   const outfits = useOutfits({ ...maker, there: has('outfits') })
   const clothing = useClothing({ ...maker, there: has('clothing') })
+  const looks = useLooks({ ...maker, there: has('looks') })
   const waits: Record<string, Waits | undefined> = {
     outfits: outfits.waits,
     clothing: clothing.is?.needed
@@ -572,6 +574,13 @@ export function App(props: AppProps) {
           status: 'Not saved yet',
           text: 'The list has changed, or the mods with the clothes',
           news: 'clothes not saved yet',
+        }
+      : undefined,
+    looks: looks.is?.needed
+      ? {
+          status: 'Not saved yet',
+          text: 'The list has changed, or the mods with the looks',
+          news: 'looks not saved yet',
         }
       : undefined,
   }
@@ -1152,6 +1161,18 @@ export function App(props: AppProps) {
                 : void run(tool.id),
           },
     )
+  /** What a window with rules for people needs. */
+  const frame = {
+    name: saved.name,
+    off: running.includes('game') ? 'Close Skyrim to save this.' : (held ?? off),
+    deploy: current
+      ? undefined
+      : () => {
+          setPopup(undefined)
+          void deploy.before(() => setPopup({ kind: popup!.kind, note: null }))
+        },
+    close: () => setPopup(undefined),
+  }
   const settings = {
     launch,
     installed,
@@ -1527,22 +1548,8 @@ export function App(props: AppProps) {
           {inside && notice}
         </Outfits>
       )}
-      {popup?.kind === 'clothing' && (
-        <Clothing
-          clothing={clothing}
-          name={saved.name}
-          off={running.includes('game') ? 'Close Skyrim to save the clothes.' : (held ?? off)}
-          deploy={
-            current
-              ? undefined
-              : () => {
-                  setPopup(undefined)
-                  void deploy.before(() => setPopup({ kind: 'clothing', note: null }))
-                }
-          }
-          close={() => setPopup(undefined)}
-        />
-      )}
+      {popup?.kind === 'clothing' && <Clothing clothing={clothing} {...frame} />}
+      {popup?.kind === 'looks' && <Looks looks={looks} {...frame} />}
       {shown && (
         <EventDetails
           first={shown}

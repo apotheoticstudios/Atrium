@@ -12,7 +12,7 @@ use crate::{
     launcher::{self, SteamPage},
     library,
     lists::Format,
-    logs, mod_settings,
+    logs, looks, mod_settings,
     needs::Need,
     organize::{ModEdit, Section},
     outfits,
@@ -229,6 +229,16 @@ pub enum Request {
         target: Target,
         rules: clothing::Rules,
     },
+    /// Who gets which shape, skin and paint with these rules. It changes nothing.
+    Looks {
+        target: Target,
+        rules: looks::Rules,
+    },
+    /// Makes a mod of the rules.
+    KeepLooks {
+        target: Target,
+        rules: looks::Rules,
+    },
     OwnSaves {
         profile_id: String,
     },
@@ -388,6 +398,7 @@ impl Request {
                 | Self::BuildOutfits { .. }
                 | Self::KeepOutfits { .. }
                 | Self::KeepClothing { .. }
+                | Self::KeepLooks { .. }
                 | Self::MoveLibrary
                 | Self::SetUpProgram { .. }
                 | Self::SettleEdited { .. }
@@ -580,6 +591,13 @@ impl Store {
             Request::KeepClothing { target, rules } => {
                 let program = clothing::PROGRAM.find();
                 json!(self.keep_clothing(program, &target, &rules, &mut progress)?)
+            }
+            Request::Looks { target, rules } => {
+                json!(self.looks(looks::PROGRAM.find(), &target, &rules)?)
+            }
+            Request::KeepLooks { target, rules } => {
+                let program = looks::PROGRAM.find();
+                json!(self.keep_looks(program, &target, &rules, &mut progress)?)
             }
             Request::OwnSaves { profile_id } => json!(self.has_own_saves(&profile_id)?),
             Request::SetOwnSaves { target, own } => json!(self.set_own_saves(&target, own)?),

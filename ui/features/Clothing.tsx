@@ -228,7 +228,20 @@ export function Clothing({
             </ul>
           </div>
         )}
-        {plan && <Everybody plan={plan} />}
+        {plan && (
+          <Everybody
+            lines={[
+              ...plan.npcs.map(({ name, rule, gets }): [string, string] => [
+                `${name} (${rule})`,
+                gets.name,
+              ]),
+              ...plan.not.map(({ name, rule, why }): [string, string] => [
+                `${name} (${rule})`,
+                'Keeps: ' + why,
+              ]),
+            ]}
+          />
+        )}
       </section>
       <footer>
         {rules.length > 0 && (
@@ -274,12 +287,9 @@ function about({ kinds: own, unsure, worn }: ClothingMod) {
   return [...texts, ...(worn ? [`${people(worn)} may wear it already.`] : [])].join(' ')
 }
 
-function Everybody({ plan: { npcs, not } }: { plan: NonNullable<Wardrobe['is']>['plan'] & {} }) {
+/** A long list of people, with a search. */
+export function Everybody({ lines }: { lines: [string, string][] }) {
   const [query, setQuery] = useState('')
-  const lines = [
-    ...npcs.map(({ name, rule, gets }): [string, string] => [`${name} (${rule})`, gets.name]),
-    ...not.map(({ name, rule, why }): [string, string] => [`${name} (${rule})`, 'Keeps: ' + why]),
-  ]
   const found = lines.filter((line) => line.join(' ').toLowerCase().includes(query.toLowerCase()))
   return (
     lines.length > 0 && (
@@ -308,7 +318,7 @@ function Everybody({ plan: { npcs, not } }: { plan: NonNullable<Wardrobe['is']>[
   )
 }
 
-function Select({
+export function Select({
   label,
   value,
   all,

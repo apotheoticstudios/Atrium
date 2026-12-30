@@ -169,6 +169,7 @@ const alone = new Set<keyof Answers>([
   'saveModSettings',
   'keepOutfits',
   'keepClothing',
+  'keepLooks',
   'neededBySave',
   'removeSaves',
   'copySaves',

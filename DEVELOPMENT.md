@@ -145,6 +145,14 @@ The tool **NPC clothing** gives people clothes from mods that nobody wears yet (
 - The program leaves out children. No rule can change that, and Atrium has no setting for it.
 - The tests use `crates/storage/examples/atrium-clothing.rs`, a small program with the same commands.
 
+The tool **NPC looks** gives adult NPCs a shape of the body, a skin and tattoos that the mods of the profile have (`crates/storage/src/looks.rs`, `ui/features/Looks.tsx`). Its separate program is `atrium-looks`, and it works like NPC clothing: a tool in `BESIDE`, the same hook in `ui/features/dress.ts`, the same check of what is saved, and the version `Looks Output` with the rules in `Atrium looks.json`. This is different:
+
+- The commands are `choices <Data> <plugins.txt>` and `write <Data> <plugins.txt> <rules> <output> --json` (`ui/looks.ts`). `write` ends with the exit code 2 if it made the files but something in the profile does not fit. The window shows that under "Good to know".
+- **Give everyone a look** is one switch in the rules (`everybody`) for all who get nothing by a rule for a group. The program chooses what fits their body.
+- In the game, a plugin for SKSE does the work. The program puts it into the files if it has it. If a mod is missing that the rules need, the window names it (`needs`) and nothing can be saved.
+- The program leaves out children, and whoever it cannot be sure about. No rule can change that, and Atrium has no setting for it.
+- The tests use `crates/storage/examples/atrium-looks.rs`.
+
 ### Reference notes
 
 [Vortex activation storage](https://github.com/Nexus-Mods/Vortex/blob/50655f6e3d8233a090ede6ba645646baf055f96d/src/renderer/src/extensions/mod_management/util/activationStore.ts) and [external changes](https://github.com/Nexus-Mods/Vortex/blob/50655f6e3d8233a090ede6ba645646baf055f96d/src/renderer/src/extensions/mod_management/util/externalChanges.ts), GPL v3. Vortex records the active file list, tracks leftovers after purge and classifies external changes before presenting decisions. Atrium stores its ownership records in SQLite and requires an explicit choice before taking back a released file. No source code was copied.
