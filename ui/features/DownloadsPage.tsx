@@ -231,6 +231,25 @@ export function Downloads({
           >
             Open folder
           </Tool>
+          {nexus.sites.list.length > 0 && (
+            <button
+              className="at-tool t-small"
+              aria-haspopup="menu"
+              onClick={(e) =>
+                setMenu({
+                  at: { anchor: e.currentTarget },
+                  label: 'Open site',
+                  items: nexus.sites.list.map(({ host, name }) => ({
+                    label: name,
+                    title: name === host ? undefined : host,
+                    go: () => void nexus.sites.open(host),
+                  })),
+                })
+              }
+            >
+              Open site
+            </button>
+          )}
         </div>
         <Link api={api} field={field} off={account === null ? SIGN_IN : undefined} />
       </div>

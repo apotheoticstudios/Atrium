@@ -257,28 +257,23 @@ test('a sign-in that is left can go without any site', async () => {
   expect(button('Sign out of all sites')).toBeUndefined()
 })
 
-test('Browse has a menu of sites only once there is one', async () => {
+test('Downloads opens the sites once there is one, and Browse stays on Nexus Mods', async () => {
   await start(nexus())
-  await visit('browse')
-  expect(document.querySelector('.from')).toBeNull()
+  await visit('downloads')
+  expect(button('Open site')).toBeUndefined()
   localStorage.setItem(
     'atrium.sites',
     JSON.stringify([{ host: 'example.org', name: 'Mine' }] satisfies Site[]),
   )
   const sites = await start(nexus())
   await visit('browse')
-  await press('Nexus Mods')
-  const items = () => [...document.querySelectorAll<HTMLElement>('.at-menu button')]
-  expect(
-    items().map((el) => [el.textContent, el.ariaChecked ?? el.getAttribute('aria-checked')]),
-  ).toEqual([
-    ['Nexus Mods', 'true'],
-    ['Mine', 'false'],
-  ])
-  await act(async () => items()[1].click())
+  expect(texts('.at-nxbar [aria-haspopup]')).toEqual([])
+  await visit('downloads')
+  await press('Open site')
+  expect(texts('.at-menu button')).toEqual(['Mine'])
+  await act(async () => query('.at-menu button').click())
   expect(sites.opened()).toEqual([{ type: 'open', host: 'example.org' }])
   expect(document.querySelector('.at-menu')).toBeNull()
-  expect(text('.from')).toBe('Nexus Mods')
 })
 
 /** Nexus Mods with a free account, and one failed download for each of these files. */

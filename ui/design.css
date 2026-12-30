@@ -3312,28 +3312,6 @@ ol {
 .at-nxbar .dir.up svg {
   transform: rotate(-90deg);
 }
-.at-nxbar .from {
-  display: flex;
-  flex: none;
-  align-items: center;
-  gap: 6px;
-  height: 30px;
-  padding: 0 10px;
-  border: 0;
-  border-radius: var(--radius-sm);
-  background: var(--sheet);
-  color: var(--ink);
-  font-family: inherit;
-  font-weight: 600;
-  cursor: pointer;
-}
-.at-nxbar .from:is(:hover, [aria-expanded='true']) {
-  background: var(--hover);
-}
-.at-nxbar .from svg {
-  fill: currentColor;
-  transform: rotate(90deg);
-}
 .at-nxs .chips {
   padding-top: 1px;
   display: flex;

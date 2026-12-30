@@ -5,7 +5,7 @@ import type { Action, Bookmark, Row, Variant } from '../types'
 import { active, ask, blank, BrowseFilters, date, type Filters } from './BrowseFilters'
 import { BrowseMod, idleOf, mark, newestOf, ownFiles } from './BrowseMod'
 import { BrowseCollections } from './BrowseCollections'
-import { Dialog, Menu, type MenuAt } from './Dialog'
+import { Dialog } from './Dialog'
 import { Quick } from './Downloads'
 import { Empty } from './Empty'
 import { failure, type Failure } from './failure'
@@ -77,7 +77,6 @@ export function Browse({
   const [loading, setLoading] = useState(false)
   const [tries, setTries] = useState(0)
   const [listing, setListing] = useState(false)
-  const [platforms, setPlatforms] = useState<MenuAt>()
   /** The mod that was picked, which a link can do for one that is not in the list. */
   const [picked, setPicked] = useState<{ id: number; linked: boolean }>()
   useEffect(() => {
@@ -160,50 +159,19 @@ export function Browse({
   }
 
   if (!api) return hidden ? null : <Empty text="Open the desktop app to browse Nexus Mods." />
-  const { sites } = nexus
-  const kinds = (
-    <>
-      {sites.list.length > 0 && (
+  const kinds = collections && (
+    <div className="tabs" role="group" aria-label="Browse">
+      {['Mods', 'Collections'].map((name) => (
         <button
-          className="from t-small"
-          aria-haspopup="menu"
-          aria-expanded={!!platforms}
-          onClick={(e) => setPlatforms(platforms ? undefined : { anchor: e.currentTarget })}
+          key={name}
+          className="at-tool t-small"
+          aria-pressed={kind === name}
+          onClick={() => setKind(name)}
         >
-          Nexus Mods
-          <Arrow />
+          {name}
         </button>
-      )}
-      {platforms && (
-        <Menu
-          at={platforms}
-          label="Browse"
-          items={[
-            { label: 'Nexus Mods', checked: true, go: () => undefined },
-            ...sites.list.map(({ host, name }) => ({
-              label: name,
-              checked: false,
-              go: () => void sites.open(host),
-            })),
-          ]}
-          close={() => setPlatforms(undefined)}
-        />
-      )}
-      {collections && (
-        <div className="tabs" role="group" aria-label="Browse">
-          {['Mods', 'Collections'].map((name) => (
-            <button
-              key={name}
-              className="at-tool t-small"
-              aria-pressed={kind === name}
-              onClick={() => setKind(name)}
-            >
-              {name}
-            </button>
-          ))}
-        </div>
-      )}
-    </>
+      ))}
+    </div>
   )
   if (collections && kind === 'Collections')
     return <BrowseCollections {...{ hidden, nexus, kinds, settings }} {...collections} />
