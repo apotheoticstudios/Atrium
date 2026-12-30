@@ -88,8 +88,8 @@ export function Browse({
   const own = useMemo(() => ownFiles(variants), [variants])
   const idle = useMemo(() => idleOf(own, rows, variants), [own, rows, variants])
   const newest = useMemo(
-    () => newestOf(nexus.sources, nexus.runtime, nexus.right),
-    [nexus.sources, nexus.runtime, nexus.right],
+    () => newestOf(nexus.sources, nexus.runtime, nexus.right, variants),
+    [nexus.sources, nexus.runtime, nexus.right, variants],
   )
 
   // An import must not change the list unless it depends on the library.

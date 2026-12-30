@@ -94,7 +94,7 @@ export function Quick({
       {...hint(enable ? 'It is in the library, but not on in this profile' : undefined)}
       onClick={() => {
         before?.()
-        if (enable) nexus.use([id])
+        if (enable) void nexus.enable(id)
         else void nexus.install([id])
       }}
     >

@@ -559,6 +559,20 @@ test('the file for this Skyrim is only chosen if it is clear which', () => {
   const skse = file(2, 'SKSE', 'Compatible with 1.7.104 from Steam', { primary: 1 })
   expect(at('1.7.99', skse, file(1, 'SKSE', 'Compatible with 1.7.99', old))).toBe(1)
   expect(at('1.7.99', skse, file(1, 'SKSE', 'For 1.7.x', old))).toBe(2)
+  // Another size or part is another file.
+  const [small, large] = [file(1, 'Oak 2K', 'For 1.6.1170'), file(2, 'Oak 4K', 'For 1.6.1170')]
+  expect(at('1.6.1170', small, large)).toBeUndefined()
+  const parts = [1, 2].map((part) => file(part, 'Oak part ' + part, 'For 1.6.1170'))
+  expect(at('1.6.1170', ...parts)).toBeUndefined()
+  // Without a first file, one that names this Skyrim is better than the same one that does not.
+  expect(at('1.6.1170', file(1, 'Oak', 'For 1.6.x'), file(2, 'Oak', ''))).toBe(1)
+  // What came out before the file for an older Skyrim is not for a newer one.
+  const [first, next] = [
+    file(1, 'Oak', '', { date: 1.6e9 }),
+    file(2, 'Oak for 1.6.xxx', '', { date: 1.65e9 }),
+  ]
+  expect([at('1.5.97', first, next), at('1.6.1170', first, next)]).toEqual([1, 2])
+  expect(at('1.7.104', first, next)).toBeUndefined()
   // An author who says nothing about the main file means everybody.
   expect(at('1.6.1170', file(2, 'Oak', '', { primary: 1 }), file(1, 'Oak', '1.6.1170'))).toBe(2)
 })
@@ -571,4 +585,9 @@ test('an update for another Skyrim is skipped for an older one that fits', () =>
   }
   const id = (runtime?: string) => newerOf(outcome, runtime)?.fileId
   expect([id(), id('1.7.104'), id('1.6.1170'), id('1.5.97')]).toEqual([3, 3, 2, undefined])
+  // The file for the other edition is no update either.
+  const other = { type: 'newer' as const, fileId: 5, name: 'Oak AE', about: null, ...at }
+  const own = (filename: string) => newerOf(other, '1.5.97', archive(filename))?.fileId
+  expect(own('Oak SE-5-1-0-1600000000.zip')).toBeUndefined()
+  expect(own('Oak-5-1-0-1600000000.zip')).toBe(5)
 })

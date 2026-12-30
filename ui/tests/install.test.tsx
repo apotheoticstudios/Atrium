@@ -1,6 +1,7 @@
 import { act } from 'react'
 import { expect, test } from 'vitest'
 import type { NexusDetails } from '../nexus'
+import type { Row } from '../types'
 import {
   add,
   button,
@@ -35,6 +36,8 @@ function site(needs: Record<number, NexusDetails['needs']>, more: Partial<NexusD
       }),
   })
 }
+const save = async (rows: Row[]) =>
+  dispatch({ type: 'save', target: { id: 'default', revision: (await profile()).revision }, rows })
 const downloads = (own: ReturnType<typeof nexus>) =>
   own.done.filter((what) => what.startsWith('download '))
 async function browse(own: ReturnType<typeof nexus>) {
@@ -368,4 +371,95 @@ test('what others only list for another Skyrim is left out', async () => {
   await browseWith(other, '1.5.97')
   await press('Install Mod 1')
   expect(downloads(other)).toEqual(['download 2 10', 'download 106441 10', 'download 1 10'])
+})
+
+test('a required mod that is here for another Skyrim is replaced by the right version', async () => {
+  const own = nexus({
+    details: async (id) =>
+      details(id, { needs: id === 1 ? [need(2)] : [], files: id === 2 ? twoFiles : [file(10)] }),
+  })
+  const wrong = await add('Oak', 1, '3.0', { modId: 2, fileId: 10 })
+  await save([wrong])
+  await browseWith(own, '1.6.1170')
+  await press('Install Mod 1')
+  expect(downloads(own)).toEqual(['download 2 12', 'download 1 10'])
+
+  // The library can have the right version already.
+  const right = await add('Oak', 2, '2.0', { modId: 2, fileId: 12 })
+  const other = nexus({ details: own.api.details })
+  await browseWith(other, '1.6.1170')
+  await press('Install Mod 1')
+  await saved()
+  expect(downloads(other)).toEqual(['download 1 10'])
+  expect((await profile()).rows).toEqual([right])
+})
+
+test('Enable turns on the version that is for this Skyrim', async () => {
+  const right = await add('Oak', 1, '2.0', { modId: 1, fileId: 12 })
+  await add('Oak', 2, '3.0', { modId: 1, fileId: 10 })
+  const own = nexus({ details: async (id) => details(id, { files: twoFiles }) })
+  await browseWith(own, '1.6.1170')
+  await press('Enable Mod 1')
+  await saved()
+  expect((await profile()).rows).toEqual([right])
+
+  // Without an answer from Nexus Mods, it is turned on all the same.
+  await save([])
+  own.api.details = async () => Promise.reject({ code: 'OFFLINE', message: 'No connection.' })
+  await browseWith(own, '1.6.1170')
+  await press('Enable Mod 1')
+  await saved()
+  expect((await profile()).rows.map(({ enabled }) => enabled)).toEqual([true])
+  expect(downloads(own)).toEqual([])
+})
+
+test('a file that needs a preloader brings it along', async () => {
+  const files = [
+    file(10, { name: 'Fixes', primary: 0, description: 'Requires the Preloader found below.' }),
+    file(11, { name: 'Fixes - Preloader', primary: 0, filename: 'Loader-1-1-0-1700000000.zip' }),
+  ]
+  const own = nexus({
+    details: async (id) =>
+      details(id, { needs: id === 2 ? [need(1)] : [], files: id === 1 ? files : [file(12)] }),
+  })
+  await browseWith(own, '1.6.1170')
+  expect(text('.at-page .now')).toBe('Also installs Fixes - Preloader.')
+  await press('Install Mod 1')
+  expect(downloads(own)).toEqual(['download 1 10', 'download 1 11'])
+
+  // Whoever has one of them gets the other.
+  const fixes = await add('Fixes', 1, '1.0', { modId: 1, fileId: 10 })
+  const other = nexus({ details: own.api.details })
+  await browseWith(other, '1.6.1170')
+  await press('Install Mod 2')
+  expect(downloads(other)).toEqual(['download 1 11', 'download 2 12'])
+
+  // Both are turned on for a mod that needs them.
+  const loader = await add('Preloader', 2, '1.0', { modId: 1, fileId: 11 })
+  await save([])
+  const last = nexus({ details: own.api.details })
+  await browseWith(last, '1.6.1170')
+  await press('Install Mod 2')
+  await saved()
+  expect(downloads(last)).toEqual(['download 2 12'])
+  expect((await profile()).rows).toEqual([fixes, loader])
+})
+
+test('a file and its preloader arrive as two mods', async () => {
+  const files = [
+    file(10, { name: 'Fixes - Main File', description: 'Requires the Preloader found below.' }),
+    file(11, { name: 'Fixes - Preloader', primary: 0, groupId: 2 }),
+  ]
+  const own = nexus({ details: async (id) => details(id, { files }) })
+  await browseWith(own, '1.6.1170')
+  await press('Install Mod 1')
+  await own.finish('1-10', { filename: 'Fixes - Main File-1-7-0-1700000000.zip' })
+  await own.finish('1-11', { filename: 'Fixes - Preloader-1-7-1600000000.zip' })
+  await installed()
+  await saved()
+  const { variants } = await load()
+  expect(variants.map(({ name }) => name).sort()).toEqual(['Fixes - Preloader', 'Mod 1'])
+  expect(new Set(variants.map(({ modId }) => modId)).size).toBe(2)
+  expect((await profile()).rows.map(({ enabled }) => enabled)).toEqual([true, true])
+  expect(text('.at-page .get')).toBe('In library')
 })

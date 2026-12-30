@@ -186,11 +186,15 @@ function remember<T>(work: (file: Named) => T) {
     return known.get(file)!
   }
 }
-/** What a file is called without anything about versions, to find the same one for another game. */
+/** What a file is called without anything about versions, to find the same one for another game.
+ * “4K” and “Part 2” are no versions. */
 const core = remember((file) =>
   nameOf(file)
     .replace(/(?<=[a-z])(?:AE|S?SE)\b/g, '')
-    .replace(/skse(?:64)? ?v?\d[\d.x]+|\bv?\d+(?:[._ ]\d+)*(?:\.x)?[a-z]?\b\+?/gi, ' ')
+    .replace(
+      /skse(?:64)? ?v?\d[\d.x]+|(?<!\bpart )\bv?\d+(?:[._ ]\d+)*(?:\.x+)?[a-jl-z]?\b\+?/gi,
+      ' ',
+    )
     .replace(
       /\b(?:[as]e|sse|vr|ng|gog|steam|special|anniversary|edition|skyrim|versions?|for|and|or|up|to|the|in|only|newer|later|above|higher|earlier|older|lower|below|runtime|beta)\b/gi,
       ' ',
@@ -246,15 +250,24 @@ export function fitOf(file: Named, files: Named[], runtime: string | null | unde
   return (mine === 'ae') === game >= 60000 ? 3 : 0
 }
 
+/** Engine Fixes and the like have a second file that loads them, which goes beside the game. */
+export const isLoader = (file: NexusFile | undefined) =>
+  !!file && /\bpreloader\b/i.test(nameOf(file))
+/** The main files, without one that only loads another. */
+function mainsOf(files: NexusFile[]) {
+  const all = files.filter((file) => file.category === 'MAIN')
+  const own = all.filter((file) => !isLoader(file))
+  return own.length ? own : all
+}
 /** The file that the author has put first. */
 export function mainOf(files: NexusFile[]) {
-  const main = files.filter((file) => file.category === 'MAIN')
+  const main = mainsOf(files)
   return main.find((file) => file.primary) ?? (main.length === 1 ? main[0] : undefined)
 }
 /** Whether a file is the main one of its page, for whichever Skyrim. */
 export function isMain(file: NexusFile, files: NexusFile[]) {
   const main = mainOf(files)
-  const mains = main ? [main] : files.filter((one) => one.category === 'MAIN')
+  const mains = main ? [main] : mainsOf(files)
   return file === main || (!!mains.length && mains.every((one) => core(one) === core(file)))
 }
 
@@ -264,17 +277,32 @@ function single(file: NexusFile) {
   const [{ from } = { from: 0 }] = fits
   return fits.every((range) => range.from === from && range.to === from) ? from : 0
 }
+/** Authors upload the files for each Skyrim together, in any order. */
+const WEEK = 7 * 24 * 60 * 60
+/** Whether a file is only for older versions of Skyrim than this one. */
+function isBefore(file: NexusFile, game: number) {
+  const { fits } = read(nameOf(file) + '\n' + plain(file.description), file.version, file.date)
+  return fits.length
+    ? fits.every(({ to }) => to >= 50000 && to < game)
+    : game >= 60000 && edition(file) === 'se'
+}
 /** Where the same file can be for another Skyrim. */
 const BESIDES = ['OPTIONAL', 'MISCELLANEOUS', 'OLD_VERSION', 'ARCHIVED']
+/** The other file that this one does not work without, if its author says so. */
+export const loaderOf = (file: NexusFile | undefined, files: NexusFile[]) =>
+  /\brequires? the preloader\b/i.test(plain(file?.description ?? ''))
+    ? files.find((one) => one.category === 'MAIN' && isLoader(one))
+    : undefined
 /** The newest main file for this Skyrim, if it is clear which. Another one with the same name has to
  * do if no main file is for it. */
 export function pick(files: NexusFile[], runtime: string | null | undefined) {
   const lead = mainOf(files)
-  if (!buildOf(runtime)) return lead
+  const game = buildOf(runtime)
+  if (!game) return lead
   const rank = new Map(files.map((file) => [file, fitOf(file, files, runtime)]))
   const best = (some: NexusFile[]) =>
     [...some].sort((a, b) => rank.get(b)! - rank.get(a)! || (b.date ?? 0) - (a.date ?? 0))[0]
-  const mains = files.filter((file) => file.category === 'MAIN')
+  const mains = mainsOf(files)
   const good = mains.filter((file) => rank.get(file))
   if (lead && rank.get(lead)) {
     // An author who says nothing about the first file usually means that it is for everybody.
@@ -284,15 +312,25 @@ export function pick(files: NexusFile[], runtime: string | null | undefined) {
     if (rank.get(first)! > 2) return first
     // SKSE and the like only work with the very build that they name.
     const besides = same.filter((file) => BESIDES.includes(file.category ?? ''))
-    const exact = single(lead) && best(besides.filter((file) => single(file) === buildOf(runtime)))
+    const exact = single(lead) && best(besides.filter((file) => single(file) === game))
     return exact || lead
   }
-  const bad = new Set(mains.filter((file) => !rank.get(file)).map(core))
+  const bad = mains.filter((file) => !rank.get(file))
+  /** Whether one that says nothing came out long before the one for an older Skyrim. */
+  const past = (file: NexusFile, one: NexusFile) =>
+    rank.get(file) === 2 &&
+    edition(file) !== 'ae' &&
+    isBefore(one, game) &&
+    (file.date ?? 0) < (one.date ?? 0) - WEEK
+  /** Whether it is the one for this Skyrim because the same file is there for another one. */
+  const rest = (file: NexusFile) => bad.some((one) => core(one) === core(file) && !past(file, one))
   const same = (some: NexusFile[]) => new Set(some.map(core)).size === 1
   if (good.length) {
-    const sure = good.filter((file) => rank.get(file)! > 2 || bad.has(core(file)))
+    const sure = good.filter((file) => rank.get(file)! > 2 || rest(file))
     // Without a first one, any other file could be needed as well.
-    return same(sure) && (lead || sure.length === good.length) ? best(sure) : undefined
+    return same(sure) && (lead || sure.length === good.length || same(good))
+      ? best(sure)
+      : undefined
   }
   const kin = lead ? core(lead) : same(mains) ? core(mains[0]) : undefined
   const old = files.filter(
@@ -303,7 +341,7 @@ export function pick(files: NexusFile[], runtime: string | null | undefined) {
 
 /** Whether the page only has main files for another Skyrim, as far as it says. */
 export function lacks(files: NexusFile[], runtime: string | null | undefined) {
-  const mains = files.filter((file) => file.category === 'MAIN')
+  const mains = mainsOf(files)
   return mains.length > 0 && mains.every((file) => !fitOf(file, files, runtime))
 }
 /** The newest file that can take the place of one that does not work with this Skyrim. */

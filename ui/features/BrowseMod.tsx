@@ -18,7 +18,7 @@ import {
   type NexusCache,
   type Wanted,
 } from './nexus'
-import { fitOf, lacks, mainOf, pick } from './skyrim'
+import { fitOf, lacks, loaderOf, mainOf, pick } from './skyrim'
 import { Thanks } from './Thanks'
 import { useDetails } from './Versions'
 import { list } from './words'
@@ -49,15 +49,19 @@ export const newestOf = (
   sources: Source[] | undefined,
   runtime?: string | null,
   right: Record<string, number> = {},
-) =>
-  new Map([
+  variants: Variant[] = [],
+) => {
+  const files = new Map(variants.map(({ id, archive }) => [id, archive]))
+  return new Map([
     ...Object.entries(right),
     ...(sources?.flatMap(({ variantId, outcome, checked }) =>
-      outcome?.type === 'current' || (outcome?.type === 'newer' && !newerOf(outcome, runtime))
+      outcome?.type === 'current' ||
+      (outcome?.type === 'newer' && !newerOf(outcome, runtime, files.get(variantId)))
         ? [[variantId, (checked ?? 0) * 1000] as const]
         : [],
     ) ?? []),
   ])
+}
 export function mark(
   mod: NexusMod,
   own: Own,
@@ -122,6 +126,7 @@ export function BrowseMod({
   // Whoever sees another version than the page's should know why.
   const other = main && main !== mainOf(files) && fitOf(main, files, nexus.runtime) > 2
   const none = lacks(files, nexus.runtime) && !main
+  const loader = loaderOf(main, files)
   const got = (file: NexusFile) => !!own.get(id)?.some((v) => isFile(v.archive, file))
   const wanted = (file: NexusFile): Wanted => ({
     id,
@@ -146,6 +151,10 @@ export function BrowseMod({
   )
   const nameOf = (other: number) =>
     ready!.needs.find((need) => Number(need.modId) === other)!.modName ?? 'Mod ' + other
+  const along = [
+    ...(loader && !got(loader) ? [loader.name ?? loader.filename] : []),
+    ...missing.map(nameOf),
+  ]
   const label = mod && mark(mod, own, newest) === 'Update' ? 'Update' : 'Install'
   const facts: [string, string | undefined][] = mod
     ? [
@@ -198,7 +207,7 @@ export function BrowseMod({
           Nexus page
         </button>
         <div className="get">
-          {main && got(main) ? (
+          {main && got(main) && (!loader || got(loader)) ? (
             idle.has(id) ? (
               <Quick
                 nexus={nexus}
@@ -245,10 +254,10 @@ export function BrowseMod({
           </span>
         </div>
       )}
-      {main && !got(main) && !coming && missing.length > 0 && (
+      {main && !got(main) && !coming && along.length > 0 && (
         <div className="now">
-          <span className="t-small" data-hint={missing.map(nameOf).join('\n')}>
-            Also installs {list(missing.map(nameOf))}.
+          <span className="t-small" data-hint={along.join('\n')}>
+            Also installs {list(along)}.
           </span>
         </div>
       )}
