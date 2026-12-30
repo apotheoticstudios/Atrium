@@ -16,12 +16,17 @@ import type { Profile, Target } from '../types'
 import { Empty } from './Empty'
 import { failure } from './failure'
 import { hint } from './Hint'
-import { codeOf, keyName } from './keys'
-import { RailLine } from './Rail'
+import { codeOf, gameUses, keyName } from './keys'
+import { RailLine, type Worst } from './Rail'
 import { Tool } from './Toolbar'
 import { count, list } from './words'
 
+/** What is chosen at the left for the keys of all mods. No mod has this name. */
+const KEYS = ''
+const TWICE: Worst = { icon: 'warning', name: 'A key does two things', color: 'warning' }
 const idOf = (menu: ModMenu, setting: ModSetting) => menu.name + '\n' + setting.id
+const order = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
+type Line = { menu: ModMenu; setting: ModSetting }
 /** Menus can have the tags for colours and sizes in a text that the game knows. */
 const plain = (text: string) => text.replace(/<\/?(font|b|i|u|p|br|img)\b[^>]*>/gi, '').trim()
 
@@ -142,6 +147,36 @@ export function ModSettings({
         }
     return keys
   }, [all, valueOf])
+  /**
+   * The keys of all mods, first those that are there twice. They stay in this order until the list
+   * comes again, so that none jumps away while somebody changes it.
+   */
+  const allKeys = useMemo(() => {
+    const twice = new Map<string, Line[]>()
+    const rest = new Map<string, Line[]>()
+    const lines = (all?.mods ?? []).flatMap((menu) =>
+      menu.pages
+        .flatMap(({ settings }) => settings)
+        .filter(({ kind, place, value }) => kind === 'key' && place !== 'game' && value !== null)
+        .map((setting) => ({ menu, setting })),
+    )
+    for (const line of lines) {
+      const { menu, setting } = line
+      const same = lines.filter((other) => other.setting.value === setting.value).length > 1
+      const [groups, title] =
+        same && Number(setting.value) > 0
+          ? [twice, keyName(Number(setting.value))]
+          : [rest, plain(menu.title)]
+      const help = [plain(menu.title), plain(setting.help)].filter(Boolean).join('\n')
+      const shown = groups === twice ? { menu, setting: { ...setting, help } } : line
+      groups.set(title, [...(groups.get(title) ?? []), shown])
+    }
+    const sorted = (groups: typeof rest) =>
+      [...groups]
+        .sort(([a], [b]) => order.compare(a, b))
+        .map(([title, lines]) => ({ title, lines }))
+    return { count: lines.length, twice: sorted(twice), rest: sorted(rest) }
+  }, [all])
   const wanted = query.trim().toLowerCase()
   /** The mods with what the search finds in each, and all of them without one. */
   const found = useMemo(() => {
@@ -153,7 +188,6 @@ export function ModSettings({
       const total = pages.reduce((sum, { settings }) => sum + settings.length, 0)
       return { menu, pages, total }
     })
-    const order = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
     return mods
       .filter(({ total }) => total)
       .sort((a, b) => order.compare(plain(a.menu.title), plain(b.menu.title)))
@@ -172,10 +206,31 @@ export function ModSettings({
     )
   if (!all.mods.length) return <Empty text="No mod of this profile has settings to change here." />
 
-  const open = found.find(({ menu }) => menu.name === chosen) ?? found[0]
+  const onKeys = chosen === KEYS && !wanted
+  const open = onKeys ? undefined : (found.find(({ menu }) => menu.name === chosen) ?? found[0])
   const pages = open?.pages.filter(({ settings }) => settings.length) ?? []
   const page = pages[at] ?? pages[0]
   const said = error || off
+  const rowOf = (menu: ModMenu, setting: ModSetting) => {
+    const id = idOf(menu, setting)
+    const value = valueOf(menu, setting)
+    const others = (setting.kind === 'key' ? (keys.get(value) ?? []) : [])
+      .filter((other) => other.id !== id)
+      .map(({ name }) => name)
+    const own = setting.kind === 'key' && gameUses.get(Number(value))
+    if (own) others.push(own + ' (default of Skyrim)')
+    return (
+      <Row
+        key={id}
+        {...{ setting, value }}
+        first={first.get(id)}
+        error={refused.get(id)}
+        also={others.length ? `Also ${list(others)}` : undefined}
+        disabled={!!off}
+        set={(value, reset) => void change(menu, setting, value, reset)}
+      />
+    )
+  }
   return (
     <div className="at-logs at-mcm">
       <nav className="at-librail at-lograil" aria-label="Mods with settings">
@@ -195,18 +250,28 @@ export function ModSettings({
           />
         </label>
         <div className="scroll">
+          {allKeys.count > 0 && !wanted && (
+            <RailLine
+              name="All keys"
+              about="The keys of all mods, first those that do more than one thing"
+              here={onKeys}
+              worst={allKeys.twice.length ? TWICE : undefined}
+              end={allKeys.count.toLocaleString('en-US')}
+              go={() => setChosen(KEYS)}
+            />
+          )}
           {found.map(({ menu, total }) => (
             <div key={menu.name}>
               <RailLine
                 name={plain(menu.title)}
-                here={menu === open.menu}
+                here={menu === open?.menu}
                 end={total.toLocaleString('en-US')}
                 go={() => {
                   setChosen(menu.name)
                   setAt(0)
                 }}
               />
-              {menu === open.menu && !wanted && pages.length > 1 && (
+              {menu === open?.menu && !wanted && pages.length > 1 && (
                 <div className="pages" role="group" aria-label={'Pages of ' + plain(menu.title)}>
                   {pages.map(({ title }, i) => (
                     <Tool
@@ -233,7 +298,7 @@ export function ModSettings({
       </nav>
       <div>
         <div className="at-tools at-logbar">
-          <h2 className="t-strong">{open && plain(open.menu.title)}</h2>
+          <h2 className="t-strong">{onKeys ? 'All keys' : open && plain(open.menu.title)}</h2>
           <span className="t-small muted" role="status">
             {state}
           </span>
@@ -243,28 +308,24 @@ export function ModSettings({
             </p>
           )}
         </div>
-        {open ? (
-          <section className="at-sheet at-set" aria-label={plain(open.menu.title)}>
+        {onKeys ? (
+          <section className="at-sheet at-set" aria-label="All keys">
+            {[...allKeys.twice, ...allKeys.rest].map(({ title, lines }, i) => (
+              <Group key={i} title={title}>
+                {lines.map(({ menu, setting }) => rowOf(menu, setting))}
+              </Group>
+            ))}
+          </section>
+        ) : open ? (
+          // A new one for each page, so that it starts at its top.
+          <section
+            key={open.menu.name + '\n' + pages.indexOf(page)}
+            className="at-sheet at-set"
+            aria-label={plain(open.menu.title)}
+          >
             {(wanted ? pages : [page]).map((page, i) => (
               <Settings key={i} settings={page.settings} above={wanted ? plain(page.title) : ''}>
-                {(setting) => {
-                  const id = idOf(open.menu, setting)
-                  const value = valueOf(open.menu, setting)
-                  const others = (setting.kind === 'key' ? (keys.get(value) ?? []) : [])
-                    .filter((other) => other.id !== id)
-                    .map(({ name }) => name)
-                  return (
-                    <Row
-                      key={id}
-                      {...{ setting, value }}
-                      first={first.get(id)}
-                      error={refused.get(id)}
-                      also={others.length ? `Also ${list(others)}` : undefined}
-                      disabled={!!off}
-                      set={(value, reset) => void change(open.menu, setting, value, reset)}
-                    />
-                  )
-                }}
+                {(setting) => rowOf(open.menu, setting)}
               </Settings>
             ))}
             {open.menu.shared && (
@@ -297,11 +358,18 @@ function Settings({
     groups.at(-1)!.settings.push(setting)
   }
   return groups.map(({ title, settings }, i) => (
-    <div key={i} role="group" aria-label={title || undefined}>
-      {title && <h3 className="t-small">{title}</h3>}
-      <ul className="at-facts">{settings.map(children)}</ul>
-    </div>
+    <Group key={i} title={title}>
+      {settings.map(children)}
+    </Group>
   ))
+}
+function Group({ title, children }: { title: string; children: ReactNode }) {
+  return (
+    <div role="group" aria-label={title || undefined}>
+      {title && <h3 className="t-small">{title}</h3>}
+      <ul className="at-facts">{children}</ul>
+    </div>
+  )
 }
 
 type Control = {

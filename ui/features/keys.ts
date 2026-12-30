@@ -50,3 +50,31 @@ const names = new Map([
 ])
 /** What people call the key with this number. */
 export const keyName = (code: number) => (code < 1 ? 'No key' : (names.get(code) ?? `Key ${code}`))
+
+const uses: Record<string, string> = {
+  ...{ KeyW: 'Forward', KeyS: 'Back', KeyA: 'Strafe left', KeyD: 'Strafe right', Space: 'Jump' },
+  ...{ ShiftLeft: 'Run', CapsLock: 'Always run', AltLeft: 'Sprint', ControlLeft: 'Sneak' },
+  ...{ KeyC: 'Auto-move', KeyE: 'Activate', KeyR: 'Ready weapon', KeyZ: 'Shout', KeyT: 'Wait' },
+  ...{ KeyF: 'Change view', Tab: 'Menu', KeyQ: 'Favorites', KeyI: 'Inventory', KeyP: 'Magic' },
+  ...{ Slash: 'Skills', KeyM: 'Map', KeyJ: 'Journal', Escape: 'Pause', Backquote: 'Console' },
+  ...{ F5: 'Quicksave', F9: 'Quickload', PrintScreen: 'Screenshot' },
+}
+const mouse: [number, string][] = [
+  [256, 'Attack'],
+  [257, 'Block'],
+  [264, 'Zoom in'],
+  [265, 'Zoom out'],
+]
+/**
+ * What a new Skyrim does with a key, from its controlmap.txt.
+ *
+ * shortcut: players and mods can change these keys. Read ControlMap_Custom.txt in the folder of the
+ * game if many do.
+ */
+export const gameUses = new Map([
+  ...mouse,
+  ...Object.entries(uses).map(([name, use]) => [codes.get(name)!, use] as const),
+  ...[1, 2, 3, 4, 5, 6, 7, 8].flatMap((n) =>
+    ['Digit', 'Numpad'].map((row) => [codes.get(row + n)!, `Hotkey ${n}`] as const),
+  ),
+])
