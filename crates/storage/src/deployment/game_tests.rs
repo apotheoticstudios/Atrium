@@ -497,22 +497,26 @@ fn deploy_to(world: &mut World, target: Option<&Target>) {
     world.store.apply_deployment(&plan.id, |_| true).unwrap();
 }
 
-/// Atrium writes the folder for the output there before each start, and BodySlide when it closes.
+/// Atrium writes folders there before each start, and the tools when they start or close.
 #[test]
-fn the_settings_of_bodyslide_are_no_question_at_the_next_deployment() {
-    const CONFIG: &str = "Data/CalienteTools/BodySlide/Config.xml";
-    let (mut world, other) = tuned();
-    world.add("Shapes", &[(&CONFIG[5..], b"<Config></Config>")]);
-    let target = Some(world.target());
-    deploy_to(&mut world, target.as_ref());
-    fs::write(root(&world).join(CONFIG), "<Config>one</Config>").unwrap();
-    deploy_to(&mut world, target.as_ref());
-    assert_eq!(found(&world)[CONFIG], "<Config>one</Config>");
-    // The other profile does not have this mod.
-    deploy_to(&mut world, Some(&other));
-    assert!(!found(&world).contains_key(CONFIG));
-    deploy_to(&mut world, target.as_ref());
-    assert_eq!(found(&world)[CONFIG], "<Config>one</Config>");
+fn the_settings_of_tools_are_no_question_at_the_next_deployment() {
+    for path in [
+        "Data/CalienteTools/BodySlide/Config.xml",
+        "Data/Nemesis_Engine/nemesis.ini",
+    ] {
+        let (mut world, other) = tuned();
+        world.add("Tool", &[(&path[5..], b"old")]);
+        let target = Some(world.target());
+        deploy_to(&mut world, target.as_ref());
+        fs::write(root(&world).join(path), "new").unwrap();
+        deploy_to(&mut world, target.as_ref());
+        assert_eq!(found(&world)[path], "new");
+        // The other profile does not have this mod.
+        deploy_to(&mut world, Some(&other));
+        assert!(!found(&world).contains_key(path));
+        deploy_to(&mut world, target.as_ref());
+        assert_eq!(found(&world)[path], "new");
+    }
 }
 
 #[test]

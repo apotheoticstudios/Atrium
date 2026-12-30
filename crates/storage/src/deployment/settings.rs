@@ -111,12 +111,16 @@ pub(super) fn is_text(path: &str) -> bool {
         .iter()
         .any(|settings| end.eq_ignore_ascii_case(settings))
 }
-/// Whether plugins write to this file while Skyrim runs, or BodySlide does. Elsewhere, such as in
-/// meshes, it can be the work of a tool.
+/// Whether plugins write to this file while Skyrim runs, or BodySlide or Nemesis does. Elsewhere,
+/// such as in meshes, it can be the work of a tool.
 fn is_setting(path: &str) -> bool {
     let path = path.to_ascii_lowercase();
     let in_data = path.strip_prefix("data/").unwrap_or(&path);
-    in_data == "calientetools/bodyslide/config.xml"
+    let tools = [
+        "calientetools/bodyslide/config.xml",
+        "nemesis_engine/nemesis.ini",
+    ];
+    tools.contains(&in_data)
         || is_text(in_data) && (in_data.starts_with("skse/plugins/") || in_data.starts_with("mcm/"))
 }
 
@@ -128,6 +132,7 @@ fn only_settings_of_plugins_and_mcm_are_followed() {
         "skse/plugins/a/b.JSON",
         "Data/MCM/Settings/Oak.ini",
         "Data/CalienteTools/BodySlide/Config.xml",
+        "Data/Nemesis_Engine/nemesis.ini",
     ] {
         assert!(is_setting(path), "{path}");
     }
@@ -137,6 +142,7 @@ fn only_settings_of_plugins_and_mcm_are_followed() {
         "Data/meshes/a.txt",
         "Data/CalienteTools/BodySlide/SliderPresets/a.xml",
         "Data/Interface/MCM/a.json",
+        "Data/Nemesis_Engine/mod/oak/info.ini",
         "enbseries.ini",
     ] {
         assert!(!is_setting(path), "{path}");

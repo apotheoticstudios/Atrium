@@ -759,6 +759,46 @@ fn target_of(profile: &crate::Profile) -> Target {
     }
 }
 
+/// Its own setting counts more than the folder that it is in, and it does not check that one.
+#[test]
+fn nemesis_works_in_the_game_that_atrium_uses() {
+    let lab = Lab::new();
+    let store = &lab.world.store;
+    let game = store.selected_game().unwrap().unwrap().folder;
+    let data = Path::new(&game).join("Data");
+    let folder = data.join("Nemesis_Engine");
+    fs::create_dir_all(&folder).unwrap();
+    let program = folder.join("Nemesis Unlimited Behavior Engine.exe");
+    fs::write(&program, "tool").unwrap();
+    let settings = folder.join("nemesis.ini");
+    fs::write(
+        &settings,
+        "SkyrimDataDirectory=Z:\\Other\\Data\\\r\nfirst=false\r\n",
+    )
+    .unwrap();
+
+    let target = lab.world.target();
+    let begin = |target| store.begin_run(false, "Nemesis", &program, target, &lab.places);
+    store.cancel_run(
+        &begin(Some(&target)).unwrap(),
+        &Failure::new("DECLINED", "No"),
+    );
+    let data = crate::path_key::plain_path(data.to_str().unwrap());
+    let expected = format!(
+        "SkyrimDataDirectory={data}{}\r\nfirst=false\r\n",
+        std::path::MAIN_SEPARATOR
+    );
+    assert_eq!(fs::read_to_string(&settings).unwrap(), expected);
+
+    // It must not start with a setting that nobody could correct.
+    fs::remove_file(&settings).unwrap();
+    fs::create_dir(&settings).unwrap();
+    for target in [Some(&target), None] {
+        assert_eq!(begin(target).err().unwrap().code, "UNREADABLE");
+    }
+    assert!(store.open_runs().unwrap().is_empty());
+}
+
 #[test]
 fn the_output_of_pandora_keeps_its_mod_up_to_date() {
     let mut lab = Lab::new();

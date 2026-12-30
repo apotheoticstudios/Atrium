@@ -6,6 +6,7 @@ mod change;
 mod compat;
 mod from_mods;
 mod install;
+mod nemesis;
 mod pandora;
 pub(crate) mod programs;
 mod steam;

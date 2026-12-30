@@ -364,6 +364,9 @@ impl Store {
                 _ => (),
             }
         }
+        if !game && kind_of(program) == Some("nemesis") {
+            self.settle_nemesis(program)?;
+        }
         let name = program.file_name().unwrap_or_default();
         let mut details = json!({ "program": name.to_string_lossy(), "folder": beside });
         if game {
