@@ -360,7 +360,9 @@ function Card({
         <span className="name t-strong" data-hint={name}>
           {name}
         </span>
-        <span className="au t-small muted">{author || 'Collection'}</span>
+        <span className="au t-small muted" data-hint={author}>
+          {author || 'Collection'}
+        </span>
         <span className="st t-small">{state}</span>
       </button>
       <Next step={next} className="at-use t-small" said={name} />

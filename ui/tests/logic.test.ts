@@ -7,7 +7,7 @@ import { active, ask, blank } from '../features/BrowseFilters'
 import { detailsOf } from '../features/Imports'
 import { families } from '../features/Library'
 import { move } from '../features/order'
-import { chain, conflictsOf, decide, judge, kindOf, Loop, pick } from '../features/pairs'
+import { chain, conflictsOf, decide, decideAll, judge, kindOf, Loop, pick } from '../features/pairs'
 import { turner } from '../features/Plugins'
 import { copyName } from '../features/Profiles'
 import { PURGE, sortTools } from '../features/Tools'
@@ -167,6 +167,15 @@ test('nobody wins a file until every pair of it has a winner', () => {
   // A new winner for the pair ends a choice against it.
   expect(decide(picked, ab, 0, all).overrides).toEqual({})
   expect(judge(decide(policy, ab, -1, all)).winner(ab)).toBe(-1)
+
+  // All at once, the last mod wins, but a winner that somebody picked stays.
+  const last = decideAll(picked, [bc], () => 1, all)
+  expect(judge(last).winner(bc)).toBe(1)
+  expect(last.overrides).toEqual({})
+  const own = decide(nothing, ac, 0, all)
+  const rest = judge(decideAll(own, [ab, bc], () => 1, all))
+  // a beats c and b beats a, so c cannot beat b. That pair stays open.
+  expect([ab, ac, bc].map((pair) => rest.winner(pair))).toEqual([1, 0, -1])
 })
 
 test('the folders of a list of paths become a tree', () => {

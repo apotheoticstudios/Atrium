@@ -632,8 +632,8 @@ ol {
 .at-mod-head {
   display: grid;
   grid-template-columns:
-    14px 64px 34px minmax(140px, 1fr) var(--w5, 146px) var(--w6, 72px) var(--w7, 156px)
-    var(--w8, 92px) var(--w9, 64px) var(--w10, 66px);
+    14px 64px 34px minmax(140px, 1fr) var(--w5, 146px) var(--w6, 72px) var(--w7, 136px)
+    var(--w8, 92px) var(--w9, 84px) var(--w10, 66px);
   align-items: center;
   column-gap: var(--space-3);
   padding: 0 10px;
@@ -1188,8 +1188,20 @@ ol {
 .at-librail .upd .ln > i.new {
   margin-right: -3px;
 }
+/* Without room for both, the old version gives way to the new one. */
+.at-mod .ver {
+  display: flex;
+  gap: 4px;
+}
+.at-mod .ver > * {
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.at-mod .ver > :first-child {
+  flex-shrink: 9999;
+}
 .at-mod .next {
-  margin-left: 4px;
   color: var(--ink);
   font-weight: 600;
 }
@@ -1381,8 +1393,9 @@ ol {
   display: flex;
   justify-content: space-between;
 }
+/* Half of a fifth line says that there are more. */
 .at-active {
-  max-height: 148px;
+  max-height: 166px;
   margin: 10px -8px 0;
   padding: 0 8px;
   overflow: hidden auto;
@@ -2745,7 +2758,7 @@ ol {
     display: none;
   }
   .at-modlist :is(.at-mod, .at-mod-head) {
-    grid-template-columns: 14px 64px 34px minmax(140px, 1fr) 146px 72px 164px 64px;
+    grid-template-columns: 14px 64px 34px minmax(140px, 1fr) 146px 72px 140px 88px;
   }
   .at-modlist :is(.at-mod, .at-mod-head) > :is(:nth-child(8), :nth-child(10)) {
     display: none;
@@ -2790,7 +2803,7 @@ ol {
 }
 @container (max-width:830px) {
   .at-modlist :is(.at-mod, .at-mod-head) {
-    grid-template-columns: 14px 64px 34px minmax(0, 1fr) 136px 64px 56px;
+    grid-template-columns: 14px 64px 34px minmax(0, 1fr) 120px 64px 84px;
   }
   .at-modlist :is(.at-mod, .at-mod-head) > :nth-child(7) {
     display: none;
@@ -4766,6 +4779,18 @@ ol {
   gap: 8px;
   max-height: calc(100% - 32px);
   overflow-y: auto;
+}
+/* What stands there would hide the end of a list that scrolls. */
+.at-app:has(> .at-corner > *) {
+  --corner: 160px;
+}
+main :is(.at-mods, .at-hits, .at-cards) {
+  container-type: inline-size scroll-state;
+}
+@container scroll-state(scrollable: y) {
+  :is(.at-mods, .at-hits, .at-cards) > :last-child {
+    margin-bottom: var(--corner);
+  }
 }
 .at-corner .at-use {
   width: auto;

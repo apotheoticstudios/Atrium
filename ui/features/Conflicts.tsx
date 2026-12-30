@@ -7,6 +7,7 @@ import {
   type KeyboardEvent,
   type ReactNode,
 } from 'react'
+import { flushSync } from 'react-dom'
 import { Arrow, Icon } from '../icons'
 import { Confirm, Menu, type MenuAt } from './Dialog'
 import { Empty } from './Empty'
@@ -15,7 +16,16 @@ import { Lines, type LinesApi, type Placed } from './Lines'
 import { useList, type Column } from './List'
 import type { Shown } from './Mods'
 import type { PreviewApi } from '../preview'
-import { decide, judge, Loop, pick, type Conflicts as Found, type Pair, type Shared } from './pairs'
+import {
+  decide,
+  decideAll,
+  judge,
+  Loop,
+  pick,
+  type Conflicts as Found,
+  type Pair,
+  type Shared,
+} from './pairs'
 import { Tool } from './Toolbar'
 import { allOpen, isOpen, linesOf, treeOf, type Branch, type Line, type Ways } from './tree'
 import { hint } from './Hint'
@@ -61,6 +71,11 @@ export function Conflicts({
     [rows, variants],
   )
 
+  const open = useMemo(
+    () => conflicts.pairs.filter((pair) => judged.winner(pair) < 0),
+    [conflicts, judged],
+  )
+
   if (report?.cycle.length) {
     const loop = report.cycle.map((id) => variants.get(id)!.modId)
     const steps = new Set(loop.slice(1).map((id, i) => loop[i] + ' ' + id))
@@ -92,20 +107,11 @@ export function Conflicts({
       setError(`${listed(mods, 8)} would each have to win over the next. Change one of them first.`)
     }
   }
-  const open = conflicts.pairs.filter((pair) => judged.winner(pair) < 0)
   function orderWins() {
     const place = new Map((report?.order ?? rows).map((row, i) => [row.variantId, i]))
-    settle(() =>
-      open.reduce((policy, pair) => {
-        const [a, b] = pair.mods.map((mod) => place.get(mod.id) ?? 0)
-        try {
-          return decide(policy, pair, a > b ? 0 : 1, active)
-        } catch {
-          // The rules want it the other way round, and the person has to say so.
-          return policy
-        }
-      }, policy),
-    )
+    const later = ({ mods: [a, b] }: Pair) =>
+      (place.get(a.id) ?? 0) > (place.get(b.id) ?? 0) ? 0 : 1
+    settle(() => decideAll(policy, open, later, active))
   }
   function turn(to: typeof view) {
     turned.current = to !== view
@@ -192,6 +198,7 @@ export function Conflicts({
           )
         }
         pairs={conflicts.pairs}
+        left={open.length}
         judged={judged}
         goal={goal}
         start={at && names.get(at)}
@@ -263,6 +270,7 @@ function Pairs({
   shown,
   bar,
   pairs,
+  left,
   judged,
   goal,
   start,
@@ -272,6 +280,8 @@ function Pairs({
   shown: boolean
   bar: (filters: ReactNode) => ReactNode
   pairs: Pair[]
+  /** How many of them have no winner. */
+  left: number
   judged: Judge
   /** The pair to go to. */
   goal: { pair: string } | null
@@ -281,6 +291,7 @@ function Pairs({
   files: (pair: Pair) => void
 }) {
   const table = useRef<HTMLDivElement>(null)
+  const drawn = useRef<LinesApi>(null)
   const [filter, setFilter] = useState<{ open: boolean }>({ open: false })
   const latest = useRef(judged)
   latest.current = judged
@@ -302,6 +313,9 @@ function Pairs({
   }, [pairs, judged, still, filter])
   const list = useList('pairs', pairColumns, items, pairText)
   const { setQuery } = list
+  const heights = useMemo(() => list.shown.map(() => 32), [list.shown])
+  const there = useRef(list.shown)
+  there.current = list.shown
   useEffect(() => {
     if (start) setQuery(start)
   }, [start, setQuery])
@@ -310,14 +324,71 @@ function Pairs({
     setQuery('')
     setFilter({ open: false })
     requestAnimationFrame(() => {
-      const row = table.current?.querySelector(`[data-pair="${CSS.escape(goal.pair)}"]`)
-      row?.scrollIntoView?.({ block: 'center' })
-      row?.querySelector<HTMLElement>('.at-side')?.focus()
+      const at = there.current.findIndex(({ pair }) => pair.id === goal.pair)
+      // Only the lines in view are there to take the focus.
+      flushSync(() => drawn.current?.show(at))
+      table.current
+        ?.querySelector<HTMLElement>(`[data-line="${at}"] .at-side`)
+        ?.focus({ preventScroll: true })
     })
   }, [goal, setQuery])
   if (!shown) return null
 
-  const left = pairs.filter((pair) => judged.winner(pair) < 0).length
+  function row(at: number, placed: Placed) {
+    const { pair, winner } = list.shown[at]
+    return (
+      <div
+        key={pair.id}
+        role="row"
+        aria-rowindex={at + 2}
+        className={'at-mod' + (winner < 0 ? ' todo' : '')}
+        data-pair={pair.id}
+        {...placed}
+      >
+        <Status text={winner < 0 ? 'Unresolved' : 'Resolved'} />
+        {pair.mods.map((mod, i) => (
+          <span key={mod.id} role="cell" className={'side ' + 'ab'[i]}>
+            <button
+              className="at-side t-body"
+              aria-pressed={winner === i}
+              {...hint(`Let ${mod.name} win`)}
+              onClick={() => winner !== i && decide(pair, i)}
+            >
+              <span className={i ? '' : 'name'}>{mod.name}</span>
+            </button>
+          </span>
+        ))}
+        <span role="cell">
+          <button
+            className="at-link files t-num"
+            {...hint('Show these files')}
+            onClick={() => files(pair)}
+          >
+            {pair.files.length.toLocaleString('en-US')}
+            <Arrow />
+          </button>
+        </span>
+        <span role="cell" className="t-small muted" data-hint={pair.kinds}>
+          {pair.kinds}
+        </span>
+        <span role="cell">
+          {judged.ruled(pair) && (
+            <button
+              className="clear"
+              {...hint('Clear winner')}
+              aria-label={`Clear the winner of ${pair.mods[0].name} and ${pair.mods[1].name}`}
+              onClick={(e) => {
+                e.currentTarget.closest('.at-mod')!.querySelector<HTMLElement>('.at-side')!.focus()
+                decide(pair, -1)
+              }}
+            >
+              <Icon name="restore" />
+            </button>
+          )}
+        </span>
+      </div>
+    )
+  }
   return (
     <>
       {bar(
@@ -338,63 +409,14 @@ function Pairs({
         ref={table}
         role="table"
         aria-label="Mods in conflict"
+        aria-rowcount={list.shown.length + 1}
         className="at-sheet table at-mods at-pairs"
         style={list.style}
       >
         {list.head}
-        {list.shown.map(({ pair, winner }) => (
-          <div
-            key={pair.id}
-            role="row"
-            className={'at-mod' + (winner < 0 ? ' todo' : '')}
-            data-pair={pair.id}
-          >
-            <Status text={winner < 0 ? 'Unresolved' : 'Resolved'} />
-            {pair.mods.map((mod, i) => (
-              <span key={mod.id} role="cell" className={'side ' + 'ab'[i]}>
-                <button
-                  className="at-side t-body"
-                  aria-pressed={winner === i}
-                  {...hint(`Let ${mod.name} win`)}
-                  onClick={() => winner !== i && decide(pair, i)}
-                >
-                  <span className={i ? '' : 'name'}>{mod.name}</span>
-                </button>
-              </span>
-            ))}
-            <span role="cell">
-              <button
-                className="at-link files t-num"
-                {...hint('Show these files')}
-                onClick={() => files(pair)}
-              >
-                {pair.files.length.toLocaleString('en-US')}
-                <Arrow />
-              </button>
-            </span>
-            <span role="cell" className="t-small muted" data-hint={pair.kinds}>
-              {pair.kinds}
-            </span>
-            <span role="cell">
-              {judged.ruled(pair) && (
-                <button
-                  className="clear"
-                  {...hint('Clear winner')}
-                  aria-label={`Clear the winner of ${pair.mods[0].name} and ${pair.mods[1].name}`}
-                  onClick={(e) => {
-                    e.currentTarget
-                      .closest('.at-mod')!
-                      .querySelector<HTMLElement>('.at-side')!
-                      .focus()
-                    decide(pair, -1)
-                  }}
-                >
-                  <Icon name="restore" />
-                </button>
-              )}
-            </span>
-          </div>
-        ))}
+        <Lines heights={heights} api={drawn}>
+          {row}
+        </Lines>
         {!list.shown.length && (
           <p className="at-none t-small">
             {list.query

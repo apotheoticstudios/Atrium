@@ -126,13 +126,20 @@ export function judge(policy: Policy) {
 }
 
 /** The mods that lead from one to another through the rules, or null if none do. */
-export function chain(rules: Rule[], from: string, to: string): string[] | null {
+export const chain = (rules: Rule[], from: string, to: string) => lead(linked(rules), from, to)
+
+/** The mods that win over each one. */
+function linked(rules: Rule[]) {
   const after = new Map<string, string[]>()
-  for (const rule of rules) {
-    const next = after.get(rule.before)
-    if (next) next.push(rule.after)
-    else after.set(rule.before, [rule.after])
-  }
+  for (const rule of rules) link(after, rule)
+  return after
+}
+function link(after: Map<string, string[]>, rule: Rule) {
+  const next = after.get(rule.before)
+  if (next) next.push(rule.after)
+  else after.set(rule.before, [rule.after])
+}
+function lead(after: Map<string, string[]>, from: string, to: string): string[] | null {
   const came = new Map<string, string | null>([[from, null]])
   const waiting = [from]
   for (const at of waiting) {
@@ -157,6 +164,36 @@ export class Loop extends Error {
   }
 }
 
+/** Decides about pairs that have no winner yet. Those that the rules want otherwise stay open. */
+export function decideAll(
+  policy: Policy,
+  pairs: Pair[],
+  winner: (pair: Pair) => 0 | 1,
+  active: Set<string>,
+): Policy {
+  const rules = [...policy.rules]
+  const overrides = { ...policy.overrides }
+  const after = linked(rules.filter((rule) => active.has(rule.before) && active.has(rule.after)))
+  for (const pair of pairs) {
+    const won = winner(pair)
+    const rule = { before: pair.mods[1 - won].modId, after: pair.mods[won].modId }
+    if (lead(after, rule.after, rule.before)) continue
+    rules.push(rule)
+    link(after, rule)
+    release(overrides, pair, pair.mods[1 - won].id)
+  }
+  return { rules, overrides }
+}
+/** Takes back what was picked by hand for files of a pair that has a winner now. */
+function release(overrides: Policy['overrides'], { files }: Pair, loser: string | undefined) {
+  for (const file of files) {
+    for (const key of keysOf(file)) {
+      // With a third mod in it, a choice against this winner goes and any other one stays.
+      if (file.mods.length < 3 || overrides[key] === loser) delete overrides[key]
+    }
+  }
+}
+
 /** Makes one mod of a pair win all files that both have, or nobody for -1. */
 export function decide(policy: Policy, pair: Pair, winner: number, active: Set<string>): Policy {
   const ids = pair.mods.map((mod) => mod.modId)
@@ -171,14 +208,8 @@ export function decide(policy: Policy, pair: Pair, winner: number, active: Set<s
     if (loop) throw new Loop(loop.reverse())
     rules.push({ before, after })
   }
-  // With a third mod in it, a choice against this winner goes and any other one stays.
-  const loser = winner >= 0 ? pair.mods[1 - winner].id : undefined
   const overrides = { ...policy.overrides }
-  for (const file of pair.files) {
-    for (const key of keysOf(file)) {
-      if (file.mods.length < 3 || overrides[key] === loser) delete overrides[key]
-    }
-  }
+  release(overrides, pair, winner >= 0 ? pair.mods[1 - winner].id : undefined)
   return { rules, overrides }
 }
 

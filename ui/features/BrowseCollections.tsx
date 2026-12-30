@@ -352,7 +352,7 @@ export function BrowseCollections({
                         <span className="sum t-small" data-hint={said}>
                           {said}
                         </span>
-                        <span className="au t-small muted">
+                        <span className="au t-small muted" data-hint={author}>
                           {[author, count(set.mods, 'mod'), bytes(set.bytes)]
                             .filter(Boolean)
                             .join(', ')}

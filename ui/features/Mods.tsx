@@ -11,7 +11,7 @@ import { land, useDrag, type Grip } from './drag'
 import { Empty } from './Empty'
 import { failure } from './failure'
 import { bytes, nexusId, space } from './format'
-import { families, Next, type Assign } from './Library'
+import { families, Version, type Assign } from './Library'
 import { useList, type Column } from './List'
 import { ModDetails } from './ModDetails'
 import type { Notes } from './notes'
@@ -155,7 +155,6 @@ export function Mods({
   nexus: Nexus
   /** What Nexus Mods has newer, by the `modId` of the mod. */
   updates: Map<string, Newer>
-  /** Asks for a ZIP to import. */
   assign: Assign
   /** Opens the stored files of these versions again. */
   reinstall: (ids: string[]) => Promise<void>
@@ -629,8 +628,7 @@ const ModRow = memo(function ModRow({
         {mod.author}
       </span>
       <span role="cell" className="t-small muted" data-hint={mod.version}>
-        {mod.version}
-        <Next version={newer} />
+        <Version own={mod.version} next={newer} />
       </span>
       <span role="cell" className="t-small muted" data-hint={size}>
         {size}

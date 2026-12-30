@@ -378,7 +378,9 @@ export function Browse({
                         <span className="sum t-small" data-hint={summary}>
                           {summary}
                         </span>
-                        <span className="au t-small muted">{mod.author}</span>
+                        <span className="au t-small muted" data-hint={mod.author}>
+                          {mod.author}
+                        </span>
                         <span className="nums t-small muted">
                           <span className="num" data-hint={count(mod.downloads ?? 0, 'download')}>
                             <Icon name="downloads" />

@@ -471,8 +471,7 @@ export function Library({
                 className="t-small muted"
                 data-hint={mod.versions.map((v) => v.version).join('\n')}
               >
-                {mod.versions[0].version}
-                <Next version={updates.get(mod.id)?.version} />
+                <Version own={mod.versions[0].version} next={updates.get(mod.id)?.version} />
               </span>
               <span role="gridcell" className="t-small muted">
                 {bytes(space(mod.versions))}
@@ -658,13 +657,18 @@ const update = ({ id, name, versions }: Family, updates: Map<string, Newer>): Wa
   const { author, category } = versions[0]
   return { id: page, file: fileId, about: { name, version, author, category }, as: id }
 }
-/** The version that Nexus Mods has, beside the one that is here. */
-export const Next = ({ version }: { version: string | undefined }) =>
-  version ? (
-    <b className="next" data-hint={'Nexus Mods has ' + version}>
-      → {version}
-    </b>
-  ) : null
+/** The version that is here, and beside it the one that Nexus Mods has. */
+export const Version = ({ own, next }: { own: string; next: string | undefined }) =>
+  next ? (
+    <span className="ver">
+      <span>{own}</span>
+      <b className="next" data-hint={'Nexus Mods has ' + next}>
+        → {next}
+      </b>
+    </span>
+  ) : (
+    own
+  )
 const pageOf = (mod: Family) => mod.versions.map((v) => nexusPage(v.archive)).find((page) => page)
 /** The page of another site. */
 const siteOf = (mod: Family) => mod.versions.find((v) => v.page)?.page
