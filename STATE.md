@@ -16,7 +16,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-Nothing.
+- A copy of a profile keeps the list of its page NPC clothing: `crates/storage/src/clothing.rs`, `ui/clothing.ts`, `ui/features/dress.ts`, with their tests.
 
 ## Hands-on queue for Codex
 
