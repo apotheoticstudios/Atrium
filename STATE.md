@@ -3,7 +3,7 @@
 The handoff between agents. Read it before you start and update it before you stop.
 Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT.md). Git has the history.
 
-**Updated:** 2026-12-30, at commit `9199142`
+**Updated:** 2026-12-30, at commit `338b1dc`
 
 ## How to use this file
 
@@ -16,7 +16,8 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-- A copy of a profile keeps the list of its page NPC clothing: `crates/storage/src/clothing.rs`, `ui/clothing.ts`, `ui/features/dress.ts`, with their tests.
+Nothing.
+
 
 ## Hands-on queue for Codex
 
@@ -127,7 +128,7 @@ For each row: its ID and build, what you did, what you expected, what happened, 
 - A mod that is gone leaves the game, in the app itself: H49. The tests compare a game that had a mod with one that never did, on the Mac and on GitHub. That includes Launch, which has to take the files out before Skyrim starts.
 - The page Mod settings (`1b4d30f`): H47. Atrium only shows it with a program beside it that no release has. The tests pass on Windows and on the Mac with a stand-in for that program (`a8ba8a7`). On the Mac, the page was also used in a browser with the real one and made-up mods. All keys, Save as a mod and Changed (`bc925a1`) pass on Windows too.
 - The page Outfits (`f51ffa2`): H48. Atrium only shows it with a program beside it that no release has. The tests pass on Windows and on the Mac with a stand-in for that program. On the Mac, the page was also used in a browser with the real one, made-up mods and a script in place of BodySlide. The question before BodySlide starts was never seen: its code compiles, and a test shows that nothing starts without a yes.
-- The page NPC clothing (`9199142`): H51, after H39. Atrium only shows it with a program beside it that no release has. The tests pass on the Mac with a stand-in for that program. On the Mac, the page was also used in a browser with the real one, a made-up game with 572 people and made-up mods. It was never used on Windows or with the real Spell Perk Item Distributor.
+- The page NPC clothing (`338b1dc`): H51, after H39. Atrium only shows it with a program beside it that no release has. The tests pass on the Mac with a stand-in for that program. On the Mac, the page was also used in a browser with the real one, a made-up game with 572 people and made-up mods. It was never used on Windows or with the real Spell Perk Item Distributor.
 - The screen for a switch of profile, Launch and tools that wait for a deploy, the bar above websites, the page of a collection, the folders in Conflicts, and one of several requirements, all in the app itself: H40 to H46. The tests pass on the Mac. There, the pages were also looked at in a browser with made-up data. The bar is only on Windows and was never seen: its code compiles there, and nothing more is known.
 - H15 to H18 in the app itself. Deleting 300 made-up mods took 5.5 s on the Mac, one by one.
 - Windows for websites and for a free account, and the card with their progress (`5f57fab`), in the app itself: H19 to H21. On the Mac, the built app passed with made-up pages: no commands, other pages go to the browser, downloads, refused files, a pop-up, the sign-in after a restart, and the card while the window moved, shrank and closed. Two real websites and the sign-in page of Nexus Mods open. No real download, no sign-in and no nxm link was tried in a window.
