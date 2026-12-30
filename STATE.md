@@ -18,6 +18,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 - Outfit builder: whose results count for "should run again", and Update behind Deploy. `health.rs`, `outfits.rs`, `runs.rs` (one line), new `update.rs` and `update.sql`, `lib.rs`, `requests.rs`, `deploy.ts`, `fixes.ts`, `builds.ts`, `App.tsx` (Launch and Deploy).
 - NPC looks: a press on a name says who decides what somebody wears and how they look. `people.rs`, `requests.rs`, `lib.rs`, new `ui/features/Person.tsx`, `dress.ts`, `Looks.tsx`, `design.css`, and in `Clothing.tsx` only the list of names.
+- New windows for NPC clothing, NPC looks and the Outfit builder, all in one frame: new `Bench.tsx`, `Clothing.tsx`, `Looks.tsx`, `Outfits.tsx`, `Person.tsx`, `Rail.tsx`, their tests, and the end of `design.css`.
 - Night work on the pages, until 06:00: `Conflicts.tsx`, `pairs.ts`, `Lines.tsx`, `List.tsx`, `Mods.tsx`, `Downloads.tsx`, `DownloadsPage.tsx`, `Tools.tsx`, `Problems.tsx`, `Library.tsx`, `Notice.tsx`, with small and quick changes in `App.tsx` and `design.css`.
 - Night work on import, installers, downloads, Browse and Collections: `crates/storage/src/unpack*`, `installer*`, `collections*`, `library.rs`, `nexus.rs`, `crates/online`, `src-tauri/src/{imports,downloads,nexus,collections,sites,bar,progress}*`, `ui/tests/{app,bridge,collections,downloads,install,nexus}*`, `phase1.yml`.
 
