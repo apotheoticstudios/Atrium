@@ -736,7 +736,14 @@ fn a_file_from_the_window_of_a_site_is_checked_and_kept() {
         thread::sleep(Duration::from_millis(20));
     }
     let own = find(&setup, "site-2");
-    assert_eq!((own.state, own.outside), (State::Running, true));
+    assert_eq!(
+        (own.state, own.outside, own.total),
+        (State::Running, true, None)
+    );
+    // Windows says how large it will be. What it has is never less than before.
+    assert!(setup.downloads.received("site-2", 5, Some(13)));
+    let own = find(&setup, "site-2");
+    assert_eq!((own.done, own.total), (13, Some(13)));
     assert_eq!(setup.downloads.speed().running.len(), 2);
     // It counts once that second is over.
     while setup.downloads.speed().seconds.iter().sum::<u64>() != 13 {
@@ -746,6 +753,7 @@ fn a_file_from_the_window_of_a_site_is_checked_and_kept() {
 
     setup.downloads.caught(&path, true);
     let ready = setup.ready();
+    assert!(!setup.downloads.received("site-2", 99, Some(99)));
     assert_eq!(fs::read(&ready.path).unwrap(), zip);
     assert!(ready.path.ends_with("site-2/Oak (1).ZIP") && !path.exists());
     assert_eq!(setup.downloads.site(&ready.path).unwrap().page, PAGE);

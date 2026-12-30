@@ -421,6 +421,13 @@ pub fn caught(app: &AppHandle, path: &Path, whole: bool) {
         nexus.downloads.caught(path, whole);
     }
 }
+/// How much of a file a window has, and how large it will be if somebody knows that.
+#[cfg(windows)]
+pub fn received(app: &AppHandle, id: &str, done: u64, total: Option<u64>) {
+    if let Some(nexus) = app.try_state::<Nexus>() {
+        nexus.downloads.received(id, done, total);
+    }
+}
 /// Tells the page why a click on a website did not start a download.
 pub fn refuse(app: &AppHandle, failure: Failure) {
     *problem() = Some(failure);
@@ -656,7 +663,11 @@ fn act(app: &AppHandle, action: NexusAction) -> Result<NexusState, Failure> {
         NexusAction::Pause { id } => nexus.downloads.pause(&id)?,
         NexusAction::Resume { id } => nexus.downloads.resume(&id)?,
         NexusAction::PauseAll { on } => nexus.downloads.pause_all(on),
-        NexusAction::Remove { id } => nexus.downloads.remove(&id)?,
+        NexusAction::Remove { id } => {
+            nexus.downloads.remove(&id)?;
+            #[cfg(windows)]
+            super::webview2::stop(app, &id);
+        }
         NexusAction::AtOnce { most } => nexus.downloads.set_at_once(most)?,
         NexusAction::Offer { id } => announce(app, nexus.downloads.ready(&id)?),
         NexusAction::ImportAll => {

@@ -24,3 +24,7 @@ serde_json.workspace = true
 tauri-plugin-single-instance = "2"
 ureq = { version = "3.6.1", features = ["json"] }
 keyring = "4.2.0"
+
+[target.'cfg(windows)'.dependencies]
+# The same one that Tauri has, for the size of a download and to stop it.
+webview2-com = "0.39.1"

@@ -941,16 +941,25 @@ impl Downloads {
         });
         Ok(folder.join(PART))
     }
-    /// Notes how much of a file a window has, which only the folder knows. Says whether it still
-    /// works on it.
+    /// Looks how much of a file a window has, and says whether it still works on it.
     fn measure(&self, id: &str) -> bool {
         let done = parts(&self.folder.join(id)).map(|part| length(&part)).sum();
+        self.received(id, done, None)
+    }
+    /// Notes how much of a file a window has, and how large it will be if somebody knows that.
+    /// Says whether the window still works on it.
+    pub fn received(&self, id: &str, done: u64, total: Option<u64>) -> bool {
         let now = self.second();
         let more = self.with(id, |entry| {
-            let more = u64::saturating_sub(done, entry.done);
+            let more = done.saturating_sub(entry.done);
             entry.outside.then(|| {
-                entry.done = done;
+                // Of the folder and the browser, one can be behind the other.
+                entry.done += more;
                 entry.meter.add(now, more);
+                if total.is_some() && entry.total().is_none() {
+                    let md5 = entry.details.listed.take().and_then(|listed| listed.md5);
+                    entry.details.listed = Some(Listed { bytes: total, md5 });
+                }
                 more
             })
         });

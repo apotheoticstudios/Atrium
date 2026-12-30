@@ -304,6 +304,7 @@ dependencies = [
  "tauri-build",
  "tauri-plugin-single-instance",
  "ureq",
+ "webview2-com",
 ]
 
 [[package]]

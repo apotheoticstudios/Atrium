@@ -235,6 +235,10 @@ fn ended(app: &AppHandle, files: Vec<Coming>, whole: bool) {
     if files.is_empty() {
         return;
     }
+    #[cfg(windows)]
+    for id in files.iter().filter_map(|file| progress::id_of(&file.path)) {
+        super::webview2::forget(&id);
+    }
     let app = app.clone();
     // Reading a large file takes a moment.
     thread::spawn(move || {
@@ -455,7 +459,10 @@ fn build(
         }
         NewWindowResponse::Deny
     });
-    builder.build()
+    let window = builder.build()?;
+    #[cfg(windows)]
+    super::webview2::watch(&window);
+    Ok(window)
 }
 /// Opens an address in a window, but not from inside one of its events.
 fn go(app: &AppHandle, label: &str, url: Url) {

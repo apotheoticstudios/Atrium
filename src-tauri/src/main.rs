@@ -10,6 +10,8 @@ mod progress;
 mod requests;
 mod runs;
 mod sites;
+#[cfg(windows)]
+mod webview2;
 
 use atrium_loot::Loot;
 use atrium_storage::{
