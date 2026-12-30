@@ -16,6 +16,8 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
+- Files of mods that are off or deleted are gone by the next launch, without anything new on screen: `crates/storage/src/deployment.rs` and `deployment/`, `health.rs`, `requests.rs`, `launcher.rs` and `launcher/`, `src-tauri/src/launcher.rs` and `runs.rs`, `ui/App.tsx`, `ui/features/deploy.ts`, `Library.tsx`, `fixes.ts` and `runs.ts`, with their tests.
+
 ## Hands-on queue for Codex
 
 Codex does everything that needs a mouse and keyboard in the Windows VM. Other agents do not control the VM. They add a row here instead: what to do, what should happen, and the oldest build that has the change.
