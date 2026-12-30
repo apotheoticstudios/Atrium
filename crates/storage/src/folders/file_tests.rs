@@ -287,7 +287,7 @@ fn everything_else_goes_first() {
     let left = std::cell::RefCell::new(&mut left);
     let go_on = || std::mem::replace(&mut **left.borrow_mut(), 0) > 0;
     let mut edited = Vec::new();
-    let filled = world.store.fill(&oak, &folder, &go_on, &mut edited);
+    let filled = world.store.fill(&oak, &folder, false, &go_on, &mut edited);
     assert_eq!(filled.unwrap(), Filled::Stopped);
     assert_eq!(below(&folder).len(), 1);
     finish(&world, &mut state);
@@ -621,4 +621,259 @@ fn how_long_the_folders_take() {
             );
         }
     });
+}
+
+fn rename(world: &World, id: &str, name: &str) {
+    let sql = "UPDATE variants SET name=?2 WHERE id=?1";
+    world.store.0.execute(sql, [id, name]).unwrap();
+}
+fn found(state: &Tidy) -> Vec<Edited> {
+    state.edited().into_iter().cloned().collect()
+}
+fn file_in(id: &str, path: &str) -> Edited {
+    Edited {
+        variant_id: id.into(),
+        path: path.into(),
+    }
+}
+
+#[test]
+fn mods_can_swap_their_names_while_a_change_waits() {
+    let mut world = World::new();
+    let oak = world.add("Oak", &[("a.txt", b"one"), ("oak.txt", b"o")]);
+    let ash = world.add("Ash", &[("a.txt", b"two"), ("ash.txt", b"a")]);
+    let mut state = tidy(&world);
+    let root = world.store.1.join(MODS);
+    edit(&root.join("Oak 1/a.txt"), "mine", false);
+    fs::write(root.join("Ash 1/notes.txt"), "notes").unwrap();
+    rename(&world, &oak, "Ash");
+    rename(&world, &ash, "Oak");
+    finish(&world, &mut state);
+    // The change still belongs to the same mod, and so does what the user put there.
+    assert_eq!(found(&state), [file_in(&oak, "a.txt")]);
+    let folder = |id| PathBuf::from(world.store.mod_folder(id).unwrap());
+    assert_eq!(read(&folder(&oak).join("a.txt")), "mine");
+    assert_eq!(below(&folder(&oak)), ["a.txt", "oak.txt"]);
+    assert_eq!(below(&folder(&ash)), ["a.txt", "ash.txt", "notes.txt"]);
+
+    // Windows takes both spellings for one folder.
+    let before = folder(&ash);
+    let name = before.file_name().unwrap().to_str().unwrap().to_owned();
+    assert_eq!(name, "Oak 1");
+    rename(&world, &ash, "OAK");
+    finish(&world, &mut state);
+    assert_eq!(folder(&ash).file_name().unwrap(), "OAK 1");
+    assert_eq!(below(&folder(&ash)), ["a.txt", "ash.txt", "notes.txt"]);
+    assert_eq!(fs::read_dir(&root).unwrap().count(), 2);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_folder_that_is_in_use_keeps_its_name_for_now() {
+    use std::os::unix::fs::PermissionsExt;
+    let mut world = World::new();
+    let oak = world.add("Oak", &[("a.txt", b"one")]);
+    let ash = world.add("Ash", &[("a.txt", b"two")]);
+    let mut state = tidy(&world);
+    let root = world.store.1.join(MODS);
+    let mode = |mode| fs::set_permissions(&root, fs::Permissions::from_mode(mode)).unwrap();
+    rename(&world, &oak, "Elm");
+    edit(&root.join("Ash 1/a.txt"), "mine", false);
+    state.checked.remove(&ash);
+    mode(0o555);
+    for _ in 0..20 {
+        world.store.tidy_folders(&mut state).unwrap();
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    // Everything else goes on.
+    assert_eq!(found(&state), [file_in(&ash, "a.txt")]);
+    assert!(world.store.mod_folder(&oak).unwrap().ends_with("Oak 1"));
+    mode(0o755);
+    finish(&world, &mut state);
+    assert_eq!(below(&root), ["Ash 1/a.txt", "Elm 1/a.txt"]);
+}
+
+#[test]
+fn an_import_does_not_look_at_everything_again() {
+    let mut world = World::new();
+    world.add("Oak", &[("a.txt", b"one")]);
+    let mut state = tidy(&world);
+    let link = world.store.1.join("Mods/Oak 1/a.txt");
+    fs::remove_file(&link).unwrap();
+    world.add("Ash", &[("b.txt", b"two")]);
+    finish(&world, &mut state);
+    assert!(world.store.1.join("Mods/Ash 1/b.txt").exists());
+    assert!(!link.exists());
+}
+
+#[test]
+fn an_archive_with_another_name_has_only_that_one() {
+    let mut world = World::new();
+    let oak = world.add("Oak", &[("a.txt", b"one")]);
+    let mut state = tidy(&world);
+    let sql = "UPDATE archives SET filename='Other.zip'";
+    world.store.0.execute(sql, []).unwrap();
+    finish(&world, &mut state);
+    let archives = world.store.1.join(ARCHIVES);
+    assert_eq!(below(&archives), ["Other.zip"]);
+    world.rows.clear();
+    world.save();
+    world.store.remove_version(&oak).unwrap();
+    assert_eq!(below(&archives), [""; 0]);
+}
+
+#[test]
+fn a_change_with_an_old_date_is_found_too() {
+    let mut world = World::new();
+    let oak = world.add("Oak", &[("a.txt", b"one"), ("b.txt", b"two")]);
+    let mut state = tidy(&world);
+    let root = world.store.1.clone();
+    let old = |path: &str, text: &str| {
+        // Explorer writes into the file that is there, and gives it the date of the other one.
+        let path = root.join("Mods/Oak 1").join(path);
+        fs::write(&path, text).unwrap();
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(UNIX_EPOCH + Duration::from_secs(9999))
+            .unwrap();
+    };
+    old("a.txt", "longer");
+    assert_eq!(found(&tidy(&world)), [file_in(&oak, "a.txt")]);
+
+    // The same size as before. Whatever repairs the library then finds it.
+    old("b.txt", "owt");
+    let data = world.dir.path().canonicalize().unwrap().join("Data");
+    fs::create_dir(&data).unwrap();
+    world.store.choose_target(&data).unwrap();
+    let target = Some(world.target());
+    let plan = world.store.preview_deployment(target, |_| true).unwrap();
+    world.store.apply_deployment(&plan.id, |_| true).unwrap();
+    assert_eq!(read(&data.join("b.txt")), "two");
+    assert_eq!(read(&root.join("Mods/Oak 1/b.txt")), "owt");
+    assert_eq!(read(&blob(&world, "two")), "two");
+    finish(&world, &mut state);
+    let both = [file_in(&oak, "a.txt"), file_in(&oak, "b.txt")];
+    assert_eq!(found(&state), both);
+}
+
+#[test]
+fn a_change_that_was_taken_back_is_no_question() {
+    let mut world = World::new();
+    let oak = world.add("Oak", &[("a.txt", b"one")]);
+    let mut state = tidy(&world);
+    let name = world.store.1.join("Mods/Oak 1/a.txt");
+    edit(&name, "mine", false);
+    let mut state = {
+        state.checked.clear();
+        state.again = true;
+        finish(&world, &mut state);
+        state
+    };
+    let files = found(&state);
+    assert_eq!(files, [file_in(&oak, "a.txt")]);
+    edit(&name, "one", false);
+    let wanted = keep(&world, "Changed files");
+    let left = world
+        .store
+        .settle_edited(&files, Some(&wanted), &mut |_| true);
+    assert_eq!(left.unwrap(), []);
+    assert_eq!(texts(&world, "Changed files"), [""; 0]);
+    finish(&world, &mut state);
+    assert!(state.edited().is_empty());
+}
+
+#[test]
+fn a_change_outlives_its_mod_and_the_place_of_the_library() {
+    let mut world = World::new();
+    let oak = world.add("Oak", &[("a.txt", b"one"), ("b.txt", b"two")]);
+    world.add("Ash", &[("c.txt", b"three")]);
+    age(&world);
+    tidy(&world);
+    let to = world.dir.path().join("New");
+    fs::create_dir(&to).unwrap();
+    // Nobody looked at Atrium since then.
+    edit(&world.store.1.join("Mods/Ash 1/c.txt"), "mine", true);
+    world.store.move_library(&to, |_| true).unwrap();
+    assert_eq!(tidy(&world).edited().len(), 1);
+    assert_eq!(read(&blob(&world, "three")), "three");
+
+    edit(&world.store.1.join("Mods/Oak 1/a.txt"), "mine", true);
+    world.rows.clear();
+    world.save();
+    world.store.remove_version(&oak).unwrap();
+    let folder = world.store.1.join("Mods/Oak 1");
+    assert_eq!(below(&folder), ["a.txt"]);
+    assert_eq!(read(&folder.join("a.txt")), "mine");
+    assert!(!blob(&world, "one").exists());
+}
+
+#[test]
+fn folders_that_a_restored_catalogue_does_not_know_are_no_changes() {
+    let mut world = World::new();
+    world.add("Oak", &[("a.txt", b"one"), ("b.txt", b"two")]);
+    tidy(&world);
+    let folder = world.store.1.join("Mods/Oak 1");
+    // One change was made before that, which nobody decided about.
+    edit(&folder.join("b.txt"), "mine", false);
+    fs::remove_file(world.store.1.join(NAMES)).unwrap();
+    world.rows.clear();
+    world.save();
+    let sql = "DELETE FROM variants";
+    world.store.0.execute(sql, []).unwrap();
+    let oak = world.add("Oak", &[("a.txt", b"new"), ("b.txt", b"other")]);
+    let state = tidy(&world);
+    assert_eq!(read(&folder.join("a.txt")), "new");
+    assert_eq!(found(&state), [file_in(&oak, "b.txt")]);
+    assert_eq!(read(&blob(&world, "one")), "one");
+}
+
+#[test]
+fn the_folder_of_a_mod_opens_while_something_else_needs_the_library() {
+    let mut world = World::new();
+    let oak = world.add("Oak", &[("a.txt", b"one")]);
+    let guard = library::lock(&world.store.1).unwrap();
+    let busy = world.store.mod_folder(&oak).unwrap_err();
+    assert_eq!(busy.code, "LIBRARY_BUSY");
+    drop(guard);
+    tidy(&world);
+    // Nothing more fits on the drive, or a file is in the way.
+    let folder = world.store.1.join("Mods/Oak 1");
+    fs::remove_dir_all(&folder).unwrap();
+    fs::create_dir(&folder).unwrap();
+    let _guard = library::lock(&world.store.1).unwrap();
+    assert!(world.store.mod_folder(&oak).unwrap().ends_with("Oak 1"));
+}
+
+#[test]
+fn what_is_only_half_done_can_be_deleted_and_moved() {
+    let mut world = World::new();
+    let files = [
+        ("a.txt", b"one".as_slice()),
+        ("b.txt", b"two"),
+        ("c.txt", b"six"),
+    ];
+    let oak = world.add("Oak", &files);
+    let names = Names {
+        mods: BTreeMap::from([(oak.clone(), "Oak 1".into())]),
+        archives: BTreeMap::new(),
+    };
+    names.write(&world.store.1).unwrap();
+    let half = |world: &World| {
+        let left = std::cell::Cell::new(2);
+        let go_on = || left.replace(left.get().max(1) - 1) > 0;
+        let folder = world.store.1.join("Mods/Oak 1");
+        let mut edited = Vec::new();
+        let filled = world.store.fill(&oak, &folder, false, &go_on, &mut edited);
+        assert_eq!(filled.unwrap(), Filled::Stopped);
+        assert!(below(&folder).len() < 3);
+    };
+    half(&world);
+    let to = world.dir.path().join("New");
+    fs::create_dir(&to).unwrap();
+    world.store.move_library(&to, |_| true).unwrap();
+    half(&world);
+    world.rows.clear();
+    world.save();
+    world.store.remove_version(&oak).unwrap();
+    assert_eq!(below(&world.store.1.join(MODS)), [""; 0]);
+    assert_eq!(below(&world.store.1.join("blobs")), [""; 0]);
 }

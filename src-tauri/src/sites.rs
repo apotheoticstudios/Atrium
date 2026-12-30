@@ -195,6 +195,8 @@ fn which(all: &[Coming], label: &str, url: &Url, path: Option<&Path>) -> Option<
 fn download(app: &AppHandle, label: &str, place: &Place, event: DownloadEvent) -> bool {
     match event {
         DownloadEvent::Requested { url, destination } => {
+            // An address that is a file never becomes a page.
+            progress::opened(label);
             let name = destination
                 .file_name()
                 .unwrap_or_default()

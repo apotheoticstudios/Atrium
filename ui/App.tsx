@@ -549,23 +549,28 @@ export function App(props: AppProps) {
       // The screens that need it say what is missing.
     })
   }, [launcher, id, revision, installed, still, act])
-  /** Asks once for each tool and profile, when nothing else is said or done. */
+  /** Asks once for each tool and profile, when nothing else is said or done. Only an answer counts. */
   useEffect(() => {
-    if (!still || note || !id || launch?.profile !== id) return
+    if (!still || !id || launch?.profile !== id) return
     const known = asked[id] ?? []
     const offers = launch.offers?.filter(({ kind }) => !known.includes(kind)) ?? []
-    if (!offers.length) return
+    // Its mod can go while the question is there.
+    if (!offers.length) return setNote((note) => (note === asking.current ? null : note))
+    if (note) return
     const kinds = offers.map(({ kind }) => kind)
-    setAsked({ ...asked, [id]: [...known, ...kinds] })
+    const answer = () => {
+      setAsked({ ...asked, [id]: [...known, ...kinds] })
+      setNote(null)
+    }
     asking.current = setUpNote(
       offers,
       () => {
-        setNote(null)
+        answer()
         act({ type: 'setUpTools', kinds }).catch((err) =>
           setNote({ kind: 'cross', title: 'Can’t set this up', text: failure(err).message }),
         )
       },
-      () => setNote(null),
+      answer,
     )
     setNote(asking.current)
   }, [still, note, id, launch, asked, setAsked, act])
@@ -1330,7 +1335,13 @@ export function App(props: AppProps) {
             }}
           />
         )}
-        {note && <Notice note={note} close={() => setNote(null)} />}
+        {note && (
+          <Notice
+            note={note}
+            // Closing the question about a tool is a "Not now".
+            close={note === asking.current ? note.actions![1].go : () => setNote(null)}
+          />
+        )}
       </div>
       {collections.asked && (
         <InstallCollection

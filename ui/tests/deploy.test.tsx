@@ -818,6 +818,10 @@ test('a tool from a mod asks once, and is there while its mod is on', async () =
   }
   await give(pandora)
   expect(text('.at-note b')).toBe('Set up Pandora?')
+  // Atrium was closed, or something else was more important. That is no answer.
+  await mount({ launcher: spy })
+  await wait(200)
+  expect(text('.at-note b')).toBe('Set up Pandora?')
   expect(text('.at-note p')).toBe(
     'Atrium adds it to Tools and gives it the folders of this profile.',
   )
@@ -836,7 +840,9 @@ test('a tool from a mod asks once, and is there while its mod is on', async () =
   await give(pandora, slide)
   expect(text('.at-note b')).toBe('Set up 2 tools?')
   expect(text('.at-note p')).toContain('adds BodySlide and Outfit Studio to Tools')
-  await press('Not now')
+  await act(async () => query('.at-note .x').click())
+  await wait(100)
+  expect(document.querySelector('.at-note')).toBeNull()
   await mount({ launcher: spy })
   await wait(200)
   expect(document.querySelector('.at-note')).toBeNull()

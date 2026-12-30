@@ -29,6 +29,7 @@ use std::{
     fs,
     io::{self, ErrorKind, Write},
     path::{Path, PathBuf},
+    sync::{Mutex, MutexGuard, Once, PoisonError},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -82,6 +83,9 @@ pub struct Tidy {
     unfit: bool,
     /// Some folders have to be compared again.
     again: bool,
+    /// Versions whose folder got its name since then and is not full yet. What is in there can be from
+    /// a version that the catalogue has forgotten.
+    fresh: HashSet<String>,
     /// When somebody last looked for changed files.
     looked: Option<SystemTime>,
     /// By version.
@@ -122,25 +126,31 @@ enum Look {
     Again,
     Edited,
 }
+/// Versions whose folder has a change that a repair of the library came upon.
+static FOUND: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+fn found() -> MutexGuard<'static, BTreeSet<String>> {
+    FOUND.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// How long nobody may have written to a file before it counts as finished.
 const CALM: Duration = Duration::from_secs(5);
 /// Whatever is this much newer than its version was not written by the installation.
 const INSTALLED: Duration = Duration::from_secs(60);
 
-/// Names for all of these. Whoever has one that still fits keeps it.
+/// Whether this is the name `base`, with or without a number.
+fn suits(name: &str, base: &str) -> bool {
+    name.strip_prefix(base).is_some_and(|rest| {
+        let inner = rest
+            .strip_prefix(" (")
+            .and_then(|rest| rest.strip_suffix(')'));
+        rest.is_empty() || inner.is_some_and(|n| n.parse::<u32>().is_ok())
+    })
+}
+/// Names for all of these. Whoever has one that still suits keeps it.
 fn assign(all: &[(String, String)], old: &BTreeMap<String, String>) -> BTreeMap<String, String> {
     let (mut taken, mut names) = (HashSet::new(), BTreeMap::new());
     for (id, base) in all {
-        let fits = |name: &&String| {
-            let number = name.strip_prefix(base.as_str());
-            number.is_some_and(|rest| {
-                let inner = rest
-                    .strip_prefix(" (")
-                    .and_then(|rest| rest.strip_suffix(')'));
-                rest.is_empty() || inner.is_some_and(|n| n.parse::<u32>().is_ok())
-            })
-        };
-        if let Some(name) = old.get(id).filter(fits) {
+        if let Some(name) = old.get(id).filter(|name| suits(name, base)) {
             if taken.insert(super::key(name)) {
                 names.insert(id.clone(), name.clone());
             }
@@ -201,6 +211,17 @@ fn set_read_only(file: &Path) -> io::Result<()> {
     mark.set_readonly(true);
     fs::set_permissions(file, mark)
 }
+/// Whether a file does not look as the installation left it, by its size and by when that was. This
+/// does not read it.
+fn is_touched(file: &Path, bytes: u64, added: Option<i64>) -> bool {
+    let Ok(meta) = file.symlink_metadata() else {
+        return false;
+    };
+    let added = added.and_then(|at| u64::try_from(at).ok());
+    let added = added.map(|at| UNIX_EPOCH + Duration::from_millis(at) + INSTALLED);
+    let written = meta.modified().ok().zip(added);
+    meta.is_file() && (meta.len() != bytes || written.is_some_and(|(at, end)| at > end))
+}
 /// Where the library keeps a file, which has an extension if it is an archive.
 fn home(library: &Path, file: &str) -> PathBuf {
     let folder = if file.contains('.') {
@@ -212,16 +233,24 @@ fn home(library: &Path, file: &str) -> PathBuf {
 }
 
 /// The links of a version that is about to go, for `library::give_up`: the file that each one
-/// belongs to, and its place in the library.
+/// belongs to, and its place in the library. One that somebody has changed is not in the list, so
+/// that it stays.
 pub(crate) fn links_of(db: &Connection, library: &Path, id: &str) -> Result<String> {
     let names = Names::read(library);
     let mut lines = String::new();
     if let Some(folder) = names.mods.get(id) {
-        let sql = "SELECT digest,display_path FROM variant_files WHERE variant_id=?1";
+        let sql = "SELECT f.digest,f.display_path,f.bytes,a.added FROM variant_files f
+                   LEFT JOIN archives a USING(variant_id) WHERE f.variant_id=?1";
         let mut find = db.prepare(sql)?;
         let mut rows = find.query([id])?;
         while let Some(r) = rows.next()? {
             let (digest, path): (String, String) = (r.get(0)?, r.get(1)?);
+            let name = library.join(MODS).join(folder).join(&path);
+            if is_touched(&name, r.get(2)?, r.get(3)?)
+                && preview::digest(&name).is_some_and(|holds| holds != digest)
+            {
+                continue;
+            }
             let _ = writeln!(lines, "{digest}\t{MODS}/{folder}/{path}");
         }
     }
@@ -313,6 +342,11 @@ impl Store {
             files.retain(|file| self.is_edited(folder.as_deref(), file).unwrap_or(true));
             there.contains(&**id) && !files.is_empty()
         });
+        found().retain(|id| {
+            let own = tidy.checked.remove(id);
+            tidy.again |= own;
+            !own
+        });
         if tidy.done.as_ref() == Some(&listed) && !tidy.again {
             return Ok(true);
         }
@@ -333,14 +367,20 @@ impl Store {
             tidy.unfit = true;
             return Ok(true);
         }
-        // An archive that comes or goes can change which files of other versions can be restored.
-        let archives = |all: &[Listed]| all.iter().filter(|one| one.archive.is_some()).count();
-        if tidy
-            .done
-            .as_ref()
-            .is_some_and(|done| archives(done) != archives(&listed))
+        // Without its archive, files of other versions can become the only ones there are.
+        let archives: HashSet<_> = listed
+            .iter()
+            .filter_map(|one| one.archive.as_ref())
+            .collect();
+        let done = tidy.done.iter().flatten();
+        if done
+            .filter_map(|one| one.archive.as_ref())
+            .any(|a| !archives.contains(a))
         {
-            tidy.checked.clear();
+            let open = listed.iter().filter(|one| one.archive.is_none());
+            for one in open {
+                tidy.checked.remove(&one.id);
+            }
         }
         preview::recall(&self.2);
         let filled = self.fill_all(&listed, tidy)?;
@@ -366,8 +406,9 @@ impl Store {
         }
     }
 
-    /// Finds a name for everything, and gives those folders new names that need one.
-    fn name_all(&self, listed: &[Listed], tidy: &mut Tidy) -> Result<Names> {
+    /// Finds a name for everything, and gives those folders new names that need one. Answers false if
+    /// a program has one of them open, which then keeps its old name for now.
+    fn name_all(&self, listed: &[Listed], tidy: &mut Tidy) -> Result<(Names, bool)> {
         let (mut mods, mut archives) = (Vec::new(), Vec::new());
         for one in listed {
             mods.push((one.id.clone(), one.name.clone()));
@@ -379,36 +420,70 @@ impl Store {
             }
         }
         let old = Names::read(&self.1);
-        let names = Names {
-            mods: assign(&mods, &old.mods),
-            archives: assign(&archives, &old.archives),
-        };
-        let top = self.1.join(MODS);
-        for (id, name) in &names.mods {
-            let (from, to) = match old.mods.get(id) {
-                Some(before) if before != name => (top.join(before), top.join(name)),
-                _ => continue,
+        let mut now = old.clone();
+        let there: HashSet<_> = listed.iter().map(|one| &*one.id).collect();
+        now.mods.retain(|id, _| there.contains(&**id));
+        let (top, mut all) = (self.1.join(MODS), true);
+        for (id, base) in &mut mods {
+            let before = now.mods.get(id).filter(|name| !suits(name, base));
+            let Some(before) = before.cloned() else {
+                continue;
             };
-            tidy.checked.remove(id);
+            let from = top.join(&before);
             if !preview::real_directory(&from) {
+                now.mods.remove(id);
+                tidy.checked.remove(id);
                 continue;
             }
-            // Two mods can also swap their names.
-            if to.symlink_metadata().is_ok() {
-                drop_links(&self.1, &links_of(&self.0, &self.1, id)?)?;
+            let others = now.mods.iter().filter(|(other, _)| *other != id);
+            let mut taken = others.map(|(_, name)| super::key(name)).collect();
+            // Two mods can swap their names, and a folder of the user can have this one. The files
+            // of one mod must never get among those of another.
+            let to = loop {
+                let name = free(base, &mut taken);
+                let own = super::key(&name) == super::key(&before);
+                if own || top.join(&name).symlink_metadata().is_err() {
+                    break name;
+                }
+            };
+            if fs::rename(&from, top.join(&to)).is_ok() {
+                now.mods.insert(id.clone(), to);
+                now.write(&self.1)?;
+                // Another length of the path can matter.
+                tidy.checked.remove(id);
             } else {
-                fs::rename(from, to)?;
+                *base = before;
+                all = false;
             }
         }
+        let names = Names {
+            mods: assign(&mods, &now.mods),
+            archives: assign(&archives, &old.archives),
+        };
+        for (digest, name) in &names.archives {
+            let before = old.archives.get(digest).filter(|before| *before != name);
+            let Some((path, extension)) =
+                library::stored(&self.1, digest)?.filter(|_| before.is_some())
+            else {
+                continue;
+            };
+            tidy.checked.remove(digest);
+            let link = before.map(|name| self.1.join(ARCHIVES).join(format!("{name}.{extension}")));
+            if let Some(link) = link.filter(|link| preview::is_linked(&path, link)) {
+                retry(|| fs::remove_file(&link))?;
+            }
+        }
+        let new = names.mods.keys().filter(|id| !now.mods.contains_key(*id));
+        tidy.fresh.extend(new.cloned());
         if names != old {
             names.write(&self.1)?;
         }
-        Ok(names)
+        Ok((names, all))
     }
 
     fn fill_all(&self, listed: &[Listed], tidy: &mut Tidy) -> Result<Filled> {
         let go_on = || library::is_idle() && !unpack::is_busy();
-        let names = self.name_all(listed, tidy)?;
+        let (names, named) = self.name_all(listed, tidy)?;
         let mut seen = HashSet::new();
         for (digest, name) in &names.archives {
             if tidy.checked.contains(digest) {
@@ -425,17 +500,21 @@ impl Store {
             }
             tidy.checked.insert(digest.clone());
         }
-        let mut all = Filled::Done;
+        let mut all = if named { Filled::Done } else { Filled::Again };
         for one in listed {
             if tidy.checked.contains(&one.id) {
                 continue;
             }
             let folder = self.1.join(MODS).join(&names.mods[&one.id]);
             let mut edited = Vec::new();
-            match self.fill(&one.id, &folder, &go_on, &mut edited)? {
+            let fresh = tidy.fresh.contains(&one.id);
+            match self.fill(&one.id, &folder, fresh, &go_on, &mut edited)? {
                 Filled::Stopped => return Ok(Filled::Stopped),
                 Filled::Again => all = Filled::Again,
-                Filled::Done => drop(tidy.checked.insert(one.id.clone())),
+                Filled::Done => {
+                    tidy.checked.insert(one.id.clone());
+                    tidy.fresh.remove(&one.id);
+                }
             }
             // Not when it has to stop, because this takes a moment.
             preview::remember(&self.2);
@@ -461,17 +540,20 @@ impl Store {
             Err(error) if error.kind() == ErrorKind::StorageFull => Err(error.into()),
             // The library lost this file, or it has 1024 names already. The others still count.
             Err(error) => {
-                logs::error(format!("Folders with names: {error}"));
+                static LOGGED: Once = Once::new();
+                LOGGED.call_once(|| logs::error(format!("Folders with names: {error}")));
                 Ok(())
             }
             Ok(()) => Ok(()),
         }
     }
 
+    /// `fresh` folders were not known before, so files of the library in them are only left over.
     fn fill(
         &self,
         id: &str,
         folder: &Path,
+        fresh: bool,
         go_on: &dyn Fn() -> bool,
         edited: &mut Vec<Edited>,
     ) -> Result<Filled> {
@@ -482,15 +564,14 @@ impl Store {
             Some((digest, added)) => (library::stored(&self.1, &digest)?.is_some(), added),
             None => (false, None),
         };
-        let added = added.and_then(|at| u64::try_from(at).ok());
-        let added = added.map(|at| UNIX_EPOCH + Duration::from_millis(at) + INSTALLED);
-        let sql = "SELECT digest,path_key,display_path FROM variant_files WHERE variant_id=?1";
+        let sql =
+            "SELECT digest,path_key,display_path,bytes FROM variant_files WHERE variant_id=?1";
         let mut find = self.0.prepare_cached(sql)?;
-        let files = find.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?;
-        let files: Vec<(String, String, String)> = files.collect::<rusqlite::Result<_>>()?;
+        let files = find.query_map([id], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
+        let files: Vec<(String, String, String, u64)> = files.collect::<rusqlite::Result<_>>()?;
         let mut seen = HashSet::new();
         let mut all = Filled::Done;
-        for (digest, key, path) in files {
+        for (digest, key, path, bytes) in files {
             if !go_on() {
                 return Ok(Filled::Stopped);
             }
@@ -503,12 +584,14 @@ impl Store {
             let restorable = archived || self.is_restorable(&digest)?;
             let look = match name.symlink_metadata() {
                 Ok(there) if there.is_file() && !is_link(&there) => {
-                    let new = there
-                        .modified()
-                        .ok()
-                        .zip(added)
-                        .is_some_and(|(at, end)| at > end);
-                    self.compare((&blob, &digest, &key), &name, new, restorable, go_on)?
+                    let new = is_touched(&name, bytes, added);
+                    match self.compare((&blob, &digest, &key), &name, new, restorable, go_on)? {
+                        Look::Edited if fresh && self.is_stored(&name)? => {
+                            self.replace((&blob, &digest), &name, !restorable)?;
+                            Look::Fine
+                        }
+                        look => look,
+                    }
                 }
                 _ => Look::Fine,
             };
@@ -575,6 +658,14 @@ impl Store {
         Ok(Look::Edited)
     }
 
+    /// Whether this is also a file of the library, by whatever name.
+    fn is_stored(&self, name: &Path) -> Result<bool> {
+        Ok(match preview::digest(name) {
+            Some(found) => preview::is_linked(&library::object(&self.1, &found, false)?, name),
+            None => false,
+        })
+    }
+
     /// Whether this is also the file in the game. Then the next deployment asks about the change.
     fn is_in_game(&self, digest: &str, name: &Path) -> Result<bool> {
         let sql = "SELECT folder FROM deployment";
@@ -627,8 +718,13 @@ impl Store {
                     continue;
                 };
                 let name = self.1.join(MODS).join(folder).join(path);
-                if !preview::is_linked(&blob, &name) && self.is_in_game(digest, &name)? {
+                if !name.is_file() || preview::is_linked(&blob, &name) {
+                    continue;
+                }
+                if self.is_in_game(digest, &name)? {
                     self.replace((&blob, digest), &name, false)?;
+                } else {
+                    found().insert(id);
                 }
             }
         }
@@ -648,7 +744,9 @@ impl Store {
         };
         let name = folder.join(&file.path);
         let blob = library::object(&self.1, &digest, false)?;
-        Ok(name.is_file() && !preview::is_linked(&blob, &name))
+        Ok(name.is_file()
+            && !preview::is_linked(&blob, &name)
+            && preview::digest(&name).as_ref() != Some(&digest))
     }
 
     /// What the user wants with changed files in `Mods`: a mod of their own, or not to have them.
@@ -731,7 +829,6 @@ impl Store {
 
     /// The folder with the files of a version, which is made right away if it is not there yet.
     pub(crate) fn mod_folder(&self, id: &str) -> Result<String> {
-        let top = self.1.join(MODS);
         let guard = library::lock(&self.1);
         let listed = self.listed()?;
         if !listed.iter().any(|one| one.id == id) {
@@ -740,22 +837,30 @@ impl Store {
                 "This version is no longer available.",
             ));
         }
-        let folder = match (Names::read(&self.1).mods.get(id), guard.is_ok()) {
-            // The worker gives it another name, if it needs one.
-            (Some(name), _) => top.join(name),
-            (None, true) => {
-                let names = self.name_all(&listed, &mut Tidy::default())?;
-                top.join(&names.mods[id])
+        // If it needs another name, the worker gives it that one.
+        let known = Names::read(&self.1).mods.remove(id);
+        let known = known.map(|name| self.1.join(MODS).join(name));
+        let there = known.clone().filter(|folder| folder.is_dir());
+        let make = || -> Result<PathBuf> {
+            // Everything else goes first, and the worker makes the rest.
+            let _spare = library::Spare::begin();
+            let _guard = guard?;
+            let mut tidy = Tidy::default();
+            let folder = match known {
+                Some(folder) => folder,
+                None => {
+                    let (names, _) = self.name_all(&listed, &mut tidy)?;
+                    self.1.join(MODS).join(&names.mods[id])
+                }
+            };
+            if has_links(&self.1)? {
+                let fresh = tidy.fresh.contains(id);
+                self.fill(id, &folder, fresh, &library::is_idle, &mut Vec::new())?;
             }
-            (None, false) => top,
+            Ok(folder)
         };
         // What is there can be shown while something else needs the library.
-        if guard.is_ok() || !folder.is_dir() {
-            guard.as_ref().map_err(Failure::clone)?;
-        }
-        if guard.is_ok() && has_links(&self.1)? {
-            self.fill(id, &folder, &|| true, &mut Vec::new())?;
-        }
+        let folder = make().or_else(|failure| there.ok_or(failure))?;
         if !folder.is_dir() {
             return Err(Failure::new(
                 "NO_FOLDER",

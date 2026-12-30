@@ -113,3 +113,25 @@ test('the menus of a mod open the folder of its version', async () => {
   expect(readFileSync(pine('Oak'), 'utf8')).toBe('1')
   expect(document.querySelector('.at-note')).toBeNull()
 })
+
+test('a question about a changed file goes once the original is back', async () => {
+  await twoMods()
+  await look()
+  edit('Oak', 'mine')
+  await mount({ desk: watched })
+  await tell()
+  expect(text('.at-note')).toContain('A mod file was changed')
+  edit('Oak', '1')
+  await tell()
+  expect(document.querySelector('.at-note')).toBeNull()
+  // The next change is a new question, and another message stays where it is.
+  edit('Oak', 'mine')
+  await tell()
+  expect(text('.at-note')).toContain('A mod file was changed')
+  // It is changed back right before the click.
+  edit('Oak', '1')
+  await press('Keep the changed file')
+  await wait(300)
+  expect(document.querySelector('.at-note')).toBeNull()
+  expect((await load()).variants.map(({ name }) => name)).not.toContain('Changed files')
+})

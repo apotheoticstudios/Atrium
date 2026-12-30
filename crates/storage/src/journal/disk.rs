@@ -181,7 +181,9 @@ pub(super) fn link(source: &Path, dest: &Path, digest: &str) -> Result<bool> {
     }
     // It was the only one with these contents, and now an archive has them too. Skyrim and tools
     // have to be able to write to it.
-    preview::keeping(source, || make_writable(source)).map_err(fault)?;
+    if source.metadata().map_err(fault)?.permissions().readonly() {
+        preview::keeping(source, || make_writable(source)).map_err(fault)?;
+    }
     let linked = retry(|| {
         checkpoint("create")?;
         fs::hard_link(source, dest)

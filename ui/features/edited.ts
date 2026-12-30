@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import type { Desk, Edited } from '../requests'
 import type { Target, Variant } from '../types'
 import { failure } from './failure'
@@ -25,12 +25,13 @@ export function useEdited({
   free: boolean
   variants: () => Variant[]
   save: () => Promise<Target>
-  reload: () => Promise<unknown>
-  show: (note: Note | null) => void
+  reload: () => Promise<{ variants: Variant[] }>
+  show: Dispatch<SetStateAction<Note | null>>
 }) {
   const [files, setFiles] = useState<Edited[]>([])
   const asked = useRef(new Set<string>())
   const settling = useRef(false)
+  const question = useRef<Note | null>(null)
 
   useEffect(() => {
     const sub = desk?.edited((next) => {
@@ -44,6 +45,8 @@ export function useEdited({
   }, [desk])
 
   useEffect(() => {
+    // Somebody put the original back.
+    if (!files.length) return show((note) => (note === question.current ? null : note))
     if (!free || files.every((file) => asked.current.has(keyOf(file)))) return
     asked.current = new Set(files.map(keyOf))
     const one = files.length === 1
@@ -57,10 +60,10 @@ export function useEdited({
           files,
           keep: keep ? { name, target } : null,
         })
-        await reload()
+        const next = await reload()
         asked.current = new Set()
         setFiles(rest)
-        if (keep && rest.length < files.length)
+        if (keep && next.variants.some((variant) => variant.name === name))
           show({
             kind: 'check',
             title: 'Added ' + name,
@@ -80,7 +83,7 @@ export function useEdited({
     const mods = new Map(variants().map((variant) => [variant.id, variant.name]))
     const names = [...new Set(files.map((file) => mods.get(file.variantId) ?? ''))].filter(Boolean)
     const word = one ? 'file' : 'files'
-    show({
+    question.current = {
       kind: 'warning',
       title: `${one ? 'A mod file was' : count(files.length, 'mod file') + ' were'} changed`,
       text: `${list(files.map(({ path }) => fileName(path)))} in the ${
@@ -91,6 +94,7 @@ export function useEdited({
         { label: `Use the original ${word}`, go: () => void settle(false) },
       ],
       files: files.length > 3 ? files.map(({ path }) => path) : undefined,
-    })
+    }
+    show(question.current)
   }, [free, files, desk, save, reload, show, variants])
 }
