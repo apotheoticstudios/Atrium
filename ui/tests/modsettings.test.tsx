@@ -1,11 +1,11 @@
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act, type ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, test } from 'vitest'
 import { codeOf, keyName } from '../features/keys'
 import { ModSettings as ModSettingsWindow, nameOf } from '../features/ModSettings'
-import type { ModSetting, ModSettings, SettingsMod } from '../modsettings'
+import type { InSaves, ModMenu, ModSetting, ModSettings, Saves, SettingsMod } from '../modsettings'
 import type { Desk } from '../requests'
 import {
   app,
@@ -82,6 +82,40 @@ const MODS: ModSettings = {
 }
 
 type Sent = { name: string; id: string; value: string | null; missing?: true }
+/** These keep their settings in the save. */
+const FROST: ModMenu = {
+  ...{ name: 'FrostMenu', title: 'Frost', shared: false },
+  pages: [
+    {
+      title: '',
+      settings: [
+        own({
+          ...{
+            id: 'a\tb\tCold',
+            kind: 'toggle',
+            title: 'Cold hurts',
+            place: 'save',
+            group: 'Rules',
+          },
+          ...{ value: true, default: false, kept: true },
+        }),
+        own({
+          ...{ id: 'a\tb\tIce', kind: 'toggle', title: 'Ice', place: 'save', group: 'Rules' },
+          ...{ value: true, default: false, kept: true, failed: 'The menu did not take it.' },
+        }),
+        own({
+          ...{ id: 'a\tb\tSnow', kind: 'toggle', title: 'Snow', place: 'save', group: 'Rules' },
+          ...{ value: false, default: false },
+        }),
+        own({
+          ...{ id: 'a\tb\tTwin', kind: 'toggle', title: 'Twin', place: 'game', value: null },
+          why: 'The menu has two settings with this name.',
+        }),
+      ],
+    },
+  ],
+}
+const SAVES: Saves = { engine: 'on', on: true, take: false, seen: true, others: [] }
 /** A deployed profile whose mods have these settings. A change takes until `answer` is called. */
 async function open(
   more: {
@@ -100,6 +134,7 @@ async function open(
   }) as { id: string }
   bridge({ deployment: { type: 'apply', id } })
   const sent: Sent[] = []
+  const saves: InSaves[] = []
   const waiting: (() => void)[] = []
   let lists = 0
   const ask = (async (type: string, body: Sent) => {
@@ -108,6 +143,8 @@ async function open(
       return structuredClone(more.mods ?? MODS)
     }
     if (type === 'saveModSettings') return more.made!()
+    if (type === 'setInSaves')
+      return void saves.push((body as unknown as { change: InSaves }).change)
     if (type !== 'setModSetting') return desk.ask(type as never, body)
     const { name, id, value, missing } = body
     sent.push({ name, id, value, missing })
@@ -119,7 +156,7 @@ async function open(
   await wait(200)
   await openMenus()
   await wait(100)
-  return { sent, answer: () => act(async () => waiting.shift()!()), lists: () => lists }
+  return { sent, saves, answer: () => act(async () => waiting.shift()!()), lists: () => lists }
 }
 async function openMenus() {
   await visit('tools')
@@ -133,12 +170,13 @@ const row = (name: string) =>
 /** The lines at the left for the mods. */
 const lines = () =>
   [...document.querySelectorAll<HTMLElement>('.at-bench .ln')].filter(
-    (ln) => !/^(All keys|Changed|Earlier)/.test(ln.textContent!),
+    (ln) => !/^(All keys|In every save|Changed|Earlier)/.test(ln.textContent!),
   )
-const changed = () =>
+const lineOf = (name: string) =>
   [...document.querySelectorAll<HTMLElement>('.at-bench .ln')].find((ln) =>
-    ln.textContent!.startsWith('Changed'),
+    ln.textContent!.startsWith(name),
   )
+const changed = () => lineOf('Changed')
 const mods = () => lines().map((ln) => ln.textContent)
 /** The headlines at the right, each with its settings. */
 const groups = () =>
@@ -664,6 +702,17 @@ test('it works with the library and a program, from the file and back into it', 
   await press('Reset Drops')
   await wait(300)
   expect(readFileSync(file, 'utf8')).toBe('iDrops=3')
+
+  // One press puts the part for the game into the profile, deploys it and comes back to its page.
+  await act(async () => lineOf('In every save')!.click())
+  await press('Turn on')
+  await until(() => say().includes('Start Skyrim and load a save.'))
+  expect(lineOf('In every save')!.textContent).toBe('In every save0')
+  expect(existsSync(join(folder, 'SKSE', 'Plugins', 'InGame.dll'))).toBe(true)
+  await press('Use the next save I load')
+  await wait(300)
+  const wishes = join(folder, 'SKSE', 'Plugins', 'AtriumSettings.txt')
+  expect(readFileSync(wishes, 'utf8')).toBe('take true\n')
 })
 
 test('names from files become words, and all others stay as they are', () => {
@@ -700,4 +749,73 @@ test('each key of the keyboard has one number and one name', () => {
     ...['No key', 'Escape', 'Left Ctrl', 'L', 'Num 0', 'Up arrow', 'Left mouse button'],
     ...['Wheel down', 'D-pad up', 'A button', 'RT', 'Key 300'],
   ])
+})
+
+const facts = () =>
+  [...document.querySelectorAll<HTMLElement>('.at-mcm .part')].map((part) => [
+    part.querySelector('h3')!.textContent,
+    ...[...part.querySelectorAll('li label')].map((label) => label.textContent),
+  ])
+const say = () => text('.at-mcm')
+
+test('one page has what is set in every save, and what was not', async () => {
+  const mods = { ...MODS, mods: [...MODS.mods, FROST], saves: { ...SAVES } }
+  const { saves, sent, lists } = await open({ mods })
+  const line = lineOf('In every save')!
+  expect(line.textContent).toBe('In every saveSomething is not set2')
+  await act(async () => line.click())
+  expect(facts()).toEqual([
+    ['Not set the last time', 'Ice'],
+    ['From one save to all others'],
+    ['Frost · Rules', 'Cold hurts'],
+  ])
+  expect(row('Ice').textContent).toContain('Not set. The menu did not take it.')
+
+  // One setting, one save for all, and everything at once.
+  await press('Cold hurts in every save')
+  await press('Use the next save I load')
+  await press('In every save')
+  const cold = { kind: 'keep', name: 'FrostMenu', id: 'a\tb\tCold', on: false }
+  const none = { kind: 'keep', name: '', id: '', on: false }
+  expect(saves).toEqual([cold, { kind: 'take', on: true }, none])
+  expect(lists()).toBe(4)
+
+  // The mod has its own switch, and what is changed there is set in every save.
+  await act(async () => lineOf('Frost')!.click())
+  expect(button('Snow in every save')).toBeUndefined()
+  await act(async () => labelled('Snow').click())
+  await until(() => sent.length)
+  expect(sent).toEqual([{ name: 'FrostMenu', id: 'a\tb\tSnow', value: 'true' }])
+  await until(() => lists() === 5)
+  await press('Frost in every save')
+  expect(saves.at(-1)).toEqual({ kind: 'keep', name: 'FrostMenu', id: '', on: false })
+  expect(row('Twin').textContent).toContain('Only in the game')
+  expect(say()).toContain('from the save that you played last')
+})
+
+test('settings in saves say what is missing', async () => {
+  const mods: ModSettings = { ...MODS, saves: { ...SAVES, engine: 'ready', seen: false } }
+  await open({ mods, list: async () => {} })
+  await act(async () => lineOf('In every save')!.click())
+  expect(lineOf('In every save')!.textContent).toContain('Off')
+  expect(say()).toContain('A new character starts without them')
+  expect(button('Turn on')).toBeDefined()
+  expect(document.querySelector('.at-bench [role=switch][aria-label="In every save"]')).toBeNull()
+  const show = async (saves: Partial<Saves>, menu?: Partial<ModMenu>) => {
+    mods.saves = { ...SAVES, ...saves }
+    mods.mods = menu ? [{ ...FROST, pages: [], ...menu }] : MODS.mods
+    await act(async () => dispatchEvent(new Event('focus')))
+    await wait(50)
+  }
+  await show({ on: false })
+  expect(say()).toContain('Off. All settings stay as each save has them.')
+  await show({ seen: false })
+  expect(say()).toContain('Start Skyrim and load a save.')
+  await show({ take: true, others: ['MCM Memory'] }, { silent: true })
+  expect(say()).toContain('MCM Memory also sets settings when you load a save')
+  expect(say()).toContain('Start Skyrim and load that save.')
+  expect(say()).toContain('nothing was set there: Frost')
+  await show({ engine: 'old' }, { leftOut: true })
+  expect(button('Update')).toBeDefined()
+  expect(say()).toContain('Stay as each save has them: Frost')
 })

@@ -2,6 +2,7 @@
 //! Atrium. Without it, the page for them is not there.
 use crate::{
     check,
+    clothing::Files,
     events::now,
     helper::{inside, Helper},
     launcher::is_regular,
@@ -38,8 +39,13 @@ const MISSING: Failure = Failure::new(
 );
 /// A list of 27,000 settings takes it half a second.
 const PATIENCE: Duration = Duration::from_secs(30);
+/// The mod with the part of the program that runs in the game has files that this wrote.
+const SUBJECT: &str = "Mod settings";
 /// What the record calls the files of a mod with settings, however somebody names the mod.
 const SAVED: &str = "Settings that were changed in Atrium";
+
+/// What the user wants in every save.
+const IN_SAVES: &str = "skse/plugins/atriumsettings.txt";
 
 /// A mod with changed settings.
 #[derive(Debug, Serialize)]
@@ -60,6 +66,20 @@ pub struct ModSettings {
     game: Vec<Use>,
     /// Files that cannot be read, and why.
     problems: Vec<String>,
+    /// How it stands with settings that are set in every save. Only the page needs to know it.
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    saves: Value,
+}
+/// A change to what is set in every save.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum InSaves {
+    /// Puts the part that does it into the profile, as a mod.
+    Add,
+    /// The next save that is loaded gives all its settings to the others.
+    Take { on: bool },
+    /// One setting, all of a mod if there is no ID, or everything if there is no name.
+    Keep { name: String, id: String, on: bool },
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Use {
@@ -74,6 +94,9 @@ struct Mod {
     /// No mod brought the file with the settings, so a deployment leaves it where it is.
     #[serde(default)]
     shared: bool,
+    /// Only the page needs to know these.
+    #[serde(flatten)]
+    rest: Map<String, Value>,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Page {
@@ -91,16 +114,20 @@ struct Setting {
     rest: Map<String, Value>,
 }
 impl Mod {
+    fn has(&self, place: &str) -> bool {
+        let mut all = self.pages.iter().flat_map(|page| &page.settings);
+        all.any(|setting| setting.place == place)
+    }
     /// Whether these are from the file of an SKSE plugin, which has no menu that names them.
     fn is_plugin(&self) -> bool {
-        let mut all = self.pages.iter().flat_map(|page| &page.settings);
-        all.next().is_some_and(|setting| setting.place == "plugin")
+        self.has("plugin")
     }
     fn file(&self) -> String {
         let name = self.name.to_lowercase();
-        match self.is_plugin() {
-            true => format!("skse/plugins/{name}"),
-            false => format!("mcm/settings/{name}.ini"),
+        match () {
+            () if self.is_plugin() => format!("skse/plugins/{name}"),
+            () if self.has("save") => IN_SAVES.into(),
+            () => format!("mcm/settings/{name}.ini"),
         }
     }
 }
@@ -148,6 +175,40 @@ impl Store {
         let rest = [name, id].into_iter().chain(value).map(OsStr::new);
         let rest = rest.chain(first.iter().map(|first| first.path().as_os_str()));
         run(&program, &what, &data, rest, PATIENCE).map(drop)
+    }
+
+    /// Changes what is set in every save.
+    pub(crate) fn set_in_saves(
+        &mut self,
+        program: Option<PathBuf>,
+        target: &Target,
+        change: &InSaves,
+        progress: &mut unpack::Report<'_>,
+    ) -> Result<()> {
+        let program = program.ok_or(MISSING)?;
+        let word = |on: &bool| if *on { "true" } else { "false" };
+        let (what, rest) = match change {
+            InSaves::Add => {
+                let folder = tempfile::tempdir()?;
+                run(&program, &["make"], folder.path(), [], PATIENCE)?;
+                let plugins = "SKSE/Plugins";
+                let mut files = Files::new();
+                for file in fs::read_dir(folder.path().join(plugins))? {
+                    let file = file?;
+                    let path = format!("{plugins}/{}", file.file_name().to_string_lossy());
+                    files.insert(fold(&path), (path.clone(), file.path(), path, false));
+                }
+                let _guard = library::wait(&self.1, progress)?;
+                check(&self.0, target)?;
+                return self.keep_files(target, SUBJECT, files, progress).map(drop);
+            }
+            InSaves::Take { on } => ("take", vec![word(on)]),
+            InSaves::Keep { name, id, on } => ("keep", vec![&**name, id, word(on)]),
+        };
+        let _guard = library::lock(&self.1)?;
+        let data = self.deployed_data(&target.id, true)?;
+        let rest = rest.into_iter().map(OsStr::new);
+        run(&program, &[what], &data, rest, PATIENCE).map(drop)
     }
 
     /// Makes a mod of all settings that are not as the mods brought them, so that a collection can
@@ -315,7 +376,7 @@ fn is_settings(key: &str) -> bool {
     let (folder, name) = key.rsplit_once('/').unwrap_or_default();
     match folder {
         "mcm/settings" => name.ends_with(".ini") || name.ends_with(".json"),
-        "skse/plugins" => name.ends_with(".ini") || name.ends_with(".toml"),
+        "skse/plugins" => name.ends_with(".ini") || name.ends_with(".toml") || key == IN_SAVES,
         "atrium lists" => name.ends_with(".json"),
         _ => false,
     }
@@ -621,6 +682,52 @@ mod tests {
         assert_eq!(there(&world), ["bOn=1\nfSize=2", "bLeaves=3"]);
         deploy(&mut world, Some(target));
         assert_eq!(there(&world), ["bOn=1\nfSize=7", "bLeaves=6"]);
+    }
+
+    #[test]
+    fn what_is_set_in_every_save_belongs_to_the_profile() {
+        let mut world = world();
+        let change = |world: &mut World, change: Value| {
+            let target = world.target();
+            let change: InSaves = serde_json::from_value(change).unwrap();
+            let store = &mut world.store;
+            store.set_in_saves(stand_in(), &target, &change, &mut |_| true)
+        };
+        let saves = |world: &mut World| {
+            let saves = &ask(world)["saves"];
+            json!([saves["engine"], saves["text"]])
+        };
+        assert_eq!(saves(&mut world), json!(["ready", ""]));
+        change(&mut world, json!({ "kind": "add" })).unwrap();
+        world.saved();
+        change(&mut world, json!({ "kind": "add" })).unwrap();
+        let mods = read_rows(&world.store.0, "default").unwrap();
+        assert_eq!(mods.len(), 4);
+        let deploy_own = |world: &mut World| {
+            let target = world.target();
+            deploy(world, Some(target));
+        };
+        deploy_own(&mut world);
+        assert_eq!(saves(&mut world), json!(["on", ""]));
+        let keep = json!({ "kind": "keep", "name": "Oak", "id": "a\tb", "on": false });
+        change(&mut world, keep).unwrap();
+        change(&mut world, json!({ "kind": "take", "on": true })).unwrap();
+        let all = json!(["on", "keep Oak a\tb false\ntake true\n"]);
+        assert_eq!(saves(&mut world), all);
+        // It is in no folder that all profiles share, and goes along in a mod of settings.
+        deploy(&mut world, None);
+        assert!(!data(&world).join(IN_SAVES).exists());
+        deploy_own(&mut world);
+        assert_eq!(saves(&mut world), all);
+        assert_eq!(save(&mut world).unwrap()["files"], 2);
+        deploy_own(&mut world);
+        assert_eq!(saves(&mut world), all);
+        // The part for the game stays with the mod that brought it.
+        let rows = read_rows(&world.store.0, "default").unwrap();
+        let files = world.store.list_files(&rows.last().unwrap().variant_id);
+        let files: Vec<_> = files.unwrap().into_iter().map(|file| file.path).collect();
+        let settings = ["MCM/Settings/Ash.ini", "SKSE/Plugins/AtriumSettings.txt"];
+        assert_eq!(files, settings);
     }
 
     /// As a tool would, with its list in the mod.

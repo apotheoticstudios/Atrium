@@ -6338,6 +6338,30 @@ body {
   font: inherit;
   text-align: center;
 }
+.at-mcm:has(.kept) li {
+  grid-template-columns: minmax(0, 1fr) 220px 98px 56px;
+}
+.at-mcm li > .at-tool:not(.kept) {
+  grid-column: -2;
+}
+.at-mcm > .first {
+  display: grid;
+  justify-items: start;
+  gap: var(--space-3);
+  max-width: 60ch;
+}
+.at-mcm > .warning {
+  color: var(--warning);
+}
+.at-bench .at-logbar > h2:has(+ .every) {
+  grid-column: 1;
+}
+.at-bench .at-logbar > .every {
+  grid-column: 2;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
 .at-mcm li > p {
   grid-column: 2/-1;
   white-space: normal;
@@ -6398,6 +6422,9 @@ body {
   }
   .at-mcm li > :is(div:first-child, p) {
     grid-column: 1/-1;
+  }
+  .at-mcm:has(.kept) li {
+    grid-template-columns: 220px minmax(0, 1fr) auto;
   }
 }
 /* The window of a tool: what there is at the left, the chosen one beside it. */

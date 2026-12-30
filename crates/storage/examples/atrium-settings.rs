@@ -7,6 +7,18 @@ fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
     let args: Vec<_> = args.iter().map(String::as_str).collect();
     let (what, data) = (args[0], Path::new(args[1]));
+    // The part that runs in the game, and what is set in every save.
+    let part = data.join("SKSE/Plugins/InGame.dll");
+    let saves = data.join("SKSE/Plugins/AtriumSettings.txt");
+    if what == "make" {
+        fs::create_dir_all(part.parent().unwrap()).unwrap();
+        fs::write(part, "code").unwrap();
+        return fs::write(saves, "").unwrap();
+    }
+    if ["keep", "take"].contains(&what) {
+        let text = format!("{}{what} {}\n", read(&saves).unwrap(), args[2..].join(" "));
+        return fs::write(saves, text).unwrap();
+    }
     if what == "list" {
         let mut problems = Vec::new();
         let mut mods = |folder, place| mods(&data.join(folder), place, &mut problems);
@@ -27,9 +39,14 @@ fn main() {
         }
         all.extend(plugins);
         let game = json!([{ "title": "Sneak", "key": 29 }]);
+        let engine = if part.exists() { "on" } else { "ready" };
+        let saves = json!({
+            "engine": engine, "on": true, "take": false, "seen": false, "others": [],
+            "text": read(&saves).unwrap_or_default(),
+        });
         return println!(
             "{}",
-            json!({ "mods": all, "game": game, "problems": problems })
+            json!({ "mods": all, "game": game, "problems": problems, "saves": saves })
         );
     }
     let (name, id) = (args[2], args[3]);

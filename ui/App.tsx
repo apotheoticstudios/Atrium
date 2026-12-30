@@ -1588,9 +1588,9 @@ export function App(props: AppProps) {
           off={running.includes('game') ? 'Close Skyrim to change settings.' : held}
           deploy={{
             off: held ?? off,
-            go: () => {
+            go: (at = popup.at) => {
               setPopup(undefined)
-              void deploy.before(() => setPopup({ ...popup, note: null }))
+              void deploy.before(() => setPopup({ ...popup, at, note: null }))
             },
           }}
           save={save}

@@ -217,6 +217,7 @@ export type Answers = {
   modSettings: ModSettings
   /** Goes back to the default of the mod if there is no value. */
   setModSetting: null
+  setInSaves: null
   saveModSettings: SettingsMod
   outfits: Outfits
   /** Builds what has changed and then says the same as `outfits`. The desktop first asks whether

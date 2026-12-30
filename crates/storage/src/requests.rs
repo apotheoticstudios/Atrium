@@ -12,7 +12,8 @@ use crate::{
     launcher::{self, SteamPage},
     library,
     lists::Format,
-    logs, looks, mod_settings,
+    logs, looks,
+    mod_settings::{self, InSaves},
     needs::Need,
     organize::{ModEdit, Section},
     outfits,
@@ -203,6 +204,10 @@ pub enum Request {
         /// Whether the file does not have it yet, such as after an update of the mod.
         #[serde(default)]
         missing: bool,
+    },
+    SetInSaves {
+        target: Target,
+        change: InSaves,
     },
     /// Makes a mod of the changed settings.
     SaveModSettings {
@@ -594,6 +599,10 @@ impl Store {
                 let place = [name.as_str(), &id];
                 let program = mod_settings::PROGRAM.find();
                 json!(self.set_mod_setting(program, &target, place, value.as_deref(), missing)?)
+            }
+            Request::SetInSaves { target, change } => {
+                let program = mod_settings::PROGRAM.find();
+                json!(self.set_in_saves(program, &target, &change, &mut progress)?)
             }
             Request::SaveModSettings { target } => {
                 json!(self.save_mod_settings(&target, &mut progress)?)

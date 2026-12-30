@@ -12,14 +12,16 @@ import type { DeploymentState } from '../deployment'
 import { keep, read } from '../kept'
 import {
   TOOLS,
+  type InSaves,
   type ModMenu,
   type ModSetting,
   type ModSettings as Found,
+  type Saves,
   type Value,
 } from '../modsettings'
 import type { Desk } from '../requests'
 import type { Profile, Target } from '../types'
-import { Bench, Find, Part } from './Bench'
+import { Bench, Find, Part, Switch } from './Bench'
 import { failure } from './failure'
 import { hint } from './Hint'
 import { codeOf, keyName } from './keys'
@@ -32,11 +34,14 @@ import { count, list, moment } from './words'
 const KEYS = ''
 const CHANGED = '\n'
 const EARLIER = '\t'
+/** The page for what is set in every save. The window can open there too. */
+const SAVES = '\r'
 /** What a setting was until a change here, kept for the next time that the window opens. */
 type Before = { at: number; profile: string; id: string; value: Value }
 const LOG = 'changed-settings'
 const LATEST = 500
 const TWICE: Worst = { icon: 'warning', name: 'A key does two things', color: 'warning' }
+const NOT_SET: Worst = { icon: 'warning', name: 'Something is not set', color: 'warning' }
 const idOf = (menu: ModMenu, setting: ModSetting) => menu.name + '\n' + setting.id
 const order = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 type Line = { menu: ModMenu; setting: ModSetting }
@@ -64,7 +69,8 @@ type Props = {
   refresh: () => Promise<unknown>
   tell: (note: Note) => void
   close: () => void
-  deploy: { off?: string; go: () => void }
+  /** Opens this window again afterwards, at another place if there is one. */
+  deploy: { off?: string; go: (at?: string) => void }
 }
 /** Files have names such as `bShowNumbers` or `max_size`, with a letter for the kind before them. */
 export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
@@ -97,9 +103,9 @@ export function ModSettings({
   const [all, setAll] = useState<Found>()
   const [error, setError] = useState('')
   const [turn, setTurn] = useState(0)
-  const [chosen, setChosen] = useState<string>()
+  const [chosen, setChosen] = useState(place === SAVES ? SAVES : undefined)
   const [at, setAt] = useState(0)
-  const [query, setQuery] = useState(place)
+  const [query, setQuery] = useState(place === SAVES ? '' : place)
   /** What changed since the list came. */
   const [values, setValues] = useState(new Map<string, Value>())
   /** What each setting was before its first change here. */
@@ -192,8 +198,23 @@ export function ModSettings({
     }
     next.current.delete(key)
     writes.current++
-    // The other new ones of this mod are in its file now as well.
-    if (setting.missing) setTurn((n) => n + 1)
+    // The other new ones of this mod are in its file now as well, and one in a save is in all now.
+    if (setting.missing || (setting.place === 'save' && !setting.kept)) setTurn((n) => n + 1)
+  }
+
+  async function inSaves(change: InSaves) {
+    setState('Saving')
+    try {
+      await desk.ask('setInSaves', { target: await save(), change })
+      if (change.kind === 'add') {
+        await refresh()
+        deploy.go(SAVES)
+      }
+      setTurn((n) => n + 1)
+    } catch (err) {
+      setError(failure(err).message)
+    }
+    setState('')
   }
 
   async function makeMod() {
@@ -330,8 +351,8 @@ export function ModSettings({
       })
   }, [all, log, profile.id, first, valueOf])
 
-  if (!there || !all || !all.mods.length) {
-    const go = there ? () => setTurn((n) => n + 1) : deploy.go
+  if (!there || !all || !(all.mods.length || all.saves)) {
+    const go = there ? () => setTurn((n) => n + 1) : () => deploy.go()
     return (
       <Bench
         title="Mod settings"
@@ -362,8 +383,10 @@ export function ModSettings({
   const onKeys = chosen === KEYS && !wanted
   const onChanged = chosen === CHANGED && !wanted && changed.mods.length > 0
   const onEarlier = chosen === EARLIER && !wanted && earlier.length > 0
+  const { saves } = all
+  const onSaves = !!saves && !wanted && (chosen === SAVES || !all.mods.length)
   const open =
-    onKeys || onChanged || onEarlier
+    onKeys || onChanged || onEarlier || onSaves
       ? undefined
       : (found.find(({ menu }) => menu.name === chosen) ?? found[0])
   const pages = open?.pages.filter(({ settings }) => settings.length) ?? []
@@ -396,17 +419,35 @@ export function ModSettings({
         also={others.length ? `Also ${list(others)}` : undefined}
         disabled={!!off}
         set={(value, reset) => void change(menu, setting, value, reset)}
+        keep={(on) => void inSaves({ kind: 'keep', name: menu.name, id: setting.id, on })}
       />
     )
   }
   const sum = changedOf(all.mods)
+  const kept = all.mods.flatMap(({ pages }) =>
+    pages.flatMap(({ settings }) => settings.filter(({ kept }) => kept)),
+  )
+  const running = saves?.engine !== 'ready' && saves?.on
+  const troubled =
+    running &&
+    (saves.others.length > 0 || kept.some(({ failed }) => failed) || saves.engine === 'old')
+  /** The switch in the head: for everything, or for the open mod. */
+  const every = onSaves
+    ? saves.engine === 'ready'
+      ? undefined
+      : { name: '', on: saves.on }
+    : running && open && (open.menu.leftOut || inASave(open.menu))
+      ? { name: open.menu.name, on: !open.menu.leftOut }
+      : undefined
   const title = onKeys
     ? 'All keys'
     : onChanged
       ? 'Changed'
       : onEarlier
         ? 'Earlier changes'
-        : open && plain(open.menu.title)
+        : onSaves
+          ? 'In every save'
+          : open && plain(open.menu.title)
   return (
     <Bench
       title="Mod settings"
@@ -472,6 +513,16 @@ export function ModSettings({
                 go={() => setChosen(KEYS)}
               />
             )}
+            {saves && !wanted && (
+              <RailLine
+                name="In every save"
+                about="Settings that a mod keeps in the save, set in all your saves"
+                here={onSaves}
+                worst={troubled ? NOT_SET : undefined}
+                end={running ? kept.length.toLocaleString('en-US') : 'Off'}
+                go={() => setChosen(SAVES)}
+              />
+            )}
             {changed.mods.length > 0 && !wanted && (
               <RailLine
                 name="Changed"
@@ -528,14 +579,31 @@ export function ModSettings({
           )}
         </>
       }
-      head={<h2 className="t-strong">{title ?? 'Settings'}</h2>}
+      head={
+        <>
+          <h2 className="t-strong">{title ?? 'Settings'}</h2>
+          {every && (
+            <div className="every">
+              {!onSaves && <span className="t-small muted">In every save</span>}
+              <Switch
+                label={onSaves ? 'In every save' : title + ' in every save'}
+                on={every.on}
+                disabled={!!off || state === 'Saving'}
+                set={(on) => void inSaves({ kind: 'keep', name: every.name, id: '', on })}
+              />
+            </div>
+          )}
+        </>
+      }
     >
       {/* A new one for each page, so that it starts at its top. */}
       <section
         className="at-pane at-mcm"
         aria-label={title}
         key={
-          onKeys || onChanged || onEarlier ? chosen : open?.menu.name + '\n' + pages.indexOf(page!)
+          onKeys || onChanged || onEarlier || onSaves
+            ? chosen
+            : open?.menu.name + '\n' + pages.indexOf(page!)
         }
       >
         {onChanged ? (
@@ -561,6 +629,13 @@ export function ModSettings({
               })}
             </Group>
           ))
+        ) : onSaves ? (
+          <EverySave
+            {...{ saves, mods: all.mods, rowOf }}
+            off={off ?? (state === 'Saving' ? 'Saving' : undefined)}
+            held={deploy.off}
+            change={(change) => void inSaves(change)}
+          />
         ) : open ? (
           <>
             {(wanted ? pages : [page!]).map((page, i) => (
@@ -571,12 +646,152 @@ export function ModSettings({
             {open.menu.shared && (
               <p className="t-small muted">These settings are the same in all profiles.</p>
             )}
+            {running && !open.menu.leftOut && inASave(open.menu) && (
+              <p className="t-small muted">
+                What stands here is from the save that you played last. What you change is set in
+                every save.
+              </p>
+            )}
+            {open.menu.leftOut && (
+              <p className="t-small muted">These settings stay as each save has them.</p>
+            )}
           </>
         ) : (
           <p className="t-body">No settings match.</p>
         )}
       </section>
     </Bench>
+  )
+}
+
+const inASave = ({ pages }: ModMenu) =>
+  pages.some(({ settings }) => settings.some(({ place, kept }) => place === 'save' || kept))
+
+/** What is set in every save, and what could not be. */
+function EverySave({
+  saves,
+  mods,
+  rowOf,
+  off,
+  held,
+  change,
+}: {
+  saves: Saves
+  mods: ModMenu[]
+  rowOf: (menu: ModMenu, setting: ModSetting) => ReactNode
+  off?: string
+  /** Why nothing can be deployed now. */
+  held?: string
+  change: (change: InSaves) => void
+}) {
+  const add = (label: string) => (
+    <button
+      className="at-btn t-strong primary"
+      disabled={!!(off ?? held)}
+      {...hint(off ?? held ?? 'Adds a small mod to this profile and deploys it')}
+      onClick={() => change({ kind: 'add' })}
+    >
+      {label}
+    </button>
+  )
+  if (saves.engine === 'ready')
+    return (
+      <div className="first">
+        <p className="t-body">
+          Many mods keep their settings in the save. A new character starts without them, and you
+          set everything again.
+        </p>
+        <p className="t-body">
+          Turn this on, and Atrium remembers what you change in the menus in the game. It sets that
+          in all your saves, also for a new character.
+        </p>
+        {add('Turn on')}
+      </div>
+    )
+  if (!saves.on)
+    return (
+      <p className="t-body">
+        Off. All settings stay as each save has them. Atrium still knows what you chose.
+      </p>
+    )
+  const rows = mods.flatMap((menu) => {
+    const settings = menu.pages.flatMap(({ settings }) => settings)
+    const kept = settings.filter(({ kept }) => kept !== undefined)
+    return kept.length ? [{ menu, kept }] : []
+  })
+  const failed = rows.flatMap(({ menu, kept }) =>
+    kept.filter(({ failed }) => failed).map((setting) => ({ menu, setting })),
+  )
+  const names = (some: ModMenu[]) => list(some.map(({ title }) => plain(title)))
+  const silent = mods.filter(({ silent, leftOut }) => silent && !leftOut)
+  const leftOut = mods.filter(({ leftOut }) => leftOut)
+  return (
+    <>
+      {saves.engine === 'old' && (
+        <div className="first">
+          <p className="t-body">A newer version of the part in the game is here.</p>
+          {add('Update')}
+        </div>
+      )}
+      {saves.others.length > 0 && (
+        <p className="t-body warning">
+          {list(saves.others)} also sets settings when you load a save, so Atrium sets none. Turn
+          off one of them.
+        </p>
+      )}
+      {!saves.seen && (
+        <p className="t-body">
+          Start Skyrim and load a save. Atrium then knows the menus and shows their settings here.
+        </p>
+      )}
+      {failed.length > 0 && (
+        <Group title="Not set the last time">
+          {failed.map(({ menu, setting }) =>
+            rowOf(menu, { ...setting, help: [plain(menu.title), setting.help].join('\n').trim() }),
+          )}
+        </Group>
+      )}
+      <Part
+        title="From one save to all others"
+        about={
+          saves.take
+            ? 'Start Skyrim and load that save. All its settings then count in the others too.'
+            : 'Does one save have everything as you like it? Its settings can count in all others.'
+        }
+        aside={
+          <Tool
+            pressed={saves.take}
+            disabled={!!off}
+            onClick={() => change({ kind: 'take', on: !saves.take })}
+          >
+            Use the next save I load
+          </Tool>
+        }
+      />
+      {rows.map(({ menu, kept }) => {
+        const fine = kept.filter(({ failed }) => !failed)
+        return (
+          fine.length > 0 && (
+            <Settings key={menu.name} settings={fine} above={plain(menu.title)}>
+              {(setting) => rowOf(menu, setting)}
+            </Settings>
+          )
+        )
+      })}
+      {saves.seen && !rows.length && (
+        <p className="t-body">
+          Nothing yet. Change a setting in the game or here, and it is set in all your saves.
+        </p>
+      )}
+      {silent.length > 0 && (
+        <p className="t-small muted">
+          Did not answer in the game, so nothing was set there: {names(silent)}
+        </p>
+      )}
+      {leftOut.length > 0 && (
+        <p className="t-small muted">Stay as each save has them: {names(leftOut)}</p>
+      )}
+    </>
   )
 }
 
@@ -620,6 +835,7 @@ function Row({
   error,
   also,
   set,
+  keep,
   ...control
 }: Omit<Control, 'id' | 'set'> & {
   /** What it was before it changed here. */
@@ -628,6 +844,8 @@ function Row({
   /** What else the same key does. */
   also?: string
   set: (value: Value, reset?: boolean) => void
+  /** Whether it is set in every save. */
+  keep: (on: boolean) => void
 }) {
   const { setting, value, disabled } = control
   const id = useId()
@@ -642,7 +860,11 @@ function Row({
         <label
           className="t-body"
           htmlFor={fixed ? undefined : id}
-          {...hint(name === plain(setting.title) ? undefined : `In its file: ${setting.id}`)}
+          {...hint(
+            setting.place === 'save' || name === plain(setting.title)
+              ? undefined
+              : `In its file: ${setting.id}`,
+          )}
         >
           {name}
         </label>
@@ -656,14 +878,38 @@ function Row({
         )}
       </div>
       {fixed ? (
-        <span className="t-small muted">Only in the game</span>
+        <span
+          className="t-small muted"
+          tabIndex={setting.why ? 0 : undefined}
+          {...hint(setting.why)}
+        >
+          Only in the game
+        </span>
       ) : (
         <Field {...control} {...{ id, set }} />
+      )}
+      {setting.kept !== undefined && (
+        <Tool
+          className="kept"
+          label={`${name} in every save`}
+          title={setting.kept ? 'Press to leave it as each save has it' : undefined}
+          pressed={setting.kept}
+          disabled={disabled}
+          onClick={() => keep(!setting.kept)}
+        >
+          In every save
+        </Tool>
       )}
       {!fixed && (changed || other) && (
         <Tool
           label={(changed ? 'Undo ' : 'Reset ') + name}
-          title={changed ? undefined : 'Back to the default of the mod'}
+          title={
+            changed
+              ? undefined
+              : setting.place === 'save'
+                ? 'Back to what it was before'
+                : 'Back to the default of the mod'
+          }
           disabled={disabled}
           onClick={() => (changed ? set(first) : set(setting.default, true))}
         >
@@ -671,6 +917,7 @@ function Row({
         </Tool>
       )}
       {also && <p className="t-small warning">{also}</p>}
+      {setting.failed && <p className="t-small warning">Not set. {setting.failed}</p>}
       {error && (
         <p className="t-small blocked" role="alert">
           {error}
