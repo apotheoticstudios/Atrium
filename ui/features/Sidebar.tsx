@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from 'react'
 import type { OpenRun } from '../history'
 import { Icon, Logo, type IconName } from '../icons'
-import type { Run } from './deploy'
+import { HOLDS, type Run } from './deploy'
 import type { Note } from './Notice'
 import { hint } from './Hint'
 import { count } from './words'
@@ -166,11 +166,13 @@ function LaunchButton({
       ? 'Atrium stops the deploy first'
       : busy || first
         ? 'Skyrim starts after that'
-        : title
+        : run
+          ? HOLDS[run.kind]
+          : title
   return (
     <button
       className={`at-launch ${first ? 'busy' : ''} t-strong`}
-      disabled={busy || !!first || !!run?.cancelling}
+      disabled={busy || !!run}
       {...hint(said)}
       style={first && filled(first)}
       onClick={go}

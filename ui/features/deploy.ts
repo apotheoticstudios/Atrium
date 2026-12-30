@@ -20,6 +20,13 @@ export type Run = {
   before: boolean
 }
 
+/** Why no program can start meanwhile. */
+export const HOLDS = {
+  deploy: 'Wait until the deploy is done',
+  purge: 'Wait until the purge is done',
+  recover: 'Wait until the last deploy is undone',
+}
+
 type Stages = Record<string, [number, number]>
 /** Atrium checks all this for the preview, and once more before it changes anything. */
 const checks: Stages = {
@@ -319,13 +326,8 @@ export function useDeploy({
       if (!(await check())) await start('deploy')
       else if (!running.current) setRun(null)
     },
-    /** Does this after what runs now. Answers whether anything does. */
-    after(go: Next) {
-      if (!running.current) return false
-      next.current = go
-      setRun((now) => now && { ...now, before: true })
-      return true
-    },
+    /** Whether it works right now, also before the page shows it. */
+    works: () => running.current,
     /** A change to the profile may have solved it. */
     forgive: useCallback(() => setStopped(null), []),
     cancel: () => {

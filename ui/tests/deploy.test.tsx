@@ -511,18 +511,60 @@ test('Launch shows how far the deploy is, and ends with it when that is cancelle
   await wait()
   expect(deploy()).toBe('Deployed')
   expect(sent).toEqual([])
+})
 
-  // While a deploy runs, Launch waits for that one.
-  await press('Oak')
+test('neither Skyrim nor a tool can start while Atrium deploys or purges', async () => {
+  let go!: () => void
+  await api.choose()
+  const { sent, real } = intoSkyrim()
+  const tool = {
+    ...{ id: 'edit', name: 'Editor', path: '/Editor.exe', pinned: true },
+    ...{ status: 'ready' as const, arguments: '', suggested: '' },
+  }
+  await mount({
+    launcher: async (target, action) => {
+      const now = await real(target, action.type === 'runTool' ? { type: 'status' } : action)
+      if (action.type === 'runTool') sent.push(action.type)
+      return now && { ...now, tools: [tool] }
+    },
+    deployment: {
+      ...api,
+      apply: async (id) => {
+        await new Promise<void>((resolve) => (go = resolve))
+        return api.apply(id)
+      },
+    },
+  })
+  await visit('tools')
+  const all = () => [
+    launch(),
+    ...document.querySelectorAll<HTMLButtonElement>('.at-pins button'),
+    ...['Run Editor', 'Purge'].map((name) => button(name)!),
+  ]
+  const off = (why: string) => {
+    expect(all()).toHaveLength(5)
+    for (const one of all()) {
+      expect(one.disabled).toBe(true)
+      expect(one.dataset.hint).toBe(why)
+      act(() => one.click())
+    }
+  }
   await press('Deploy')
-  await report(false)
-  await press('Launch')
-  expect(launch().textContent).toBe('Deploying 40%')
-  expect(deploy()).toBe('Deploying')
+  off('Wait until the deploy is done')
+  // The one that works keeps its own words.
+  expect(deploy()).toBe('Checking files')
   await act(async () => go())
-  await wait(100)
-  expect(sent).toEqual(['check', 'runGame'])
-  expect(deploys).toBe(3)
+  await wait()
+  expect(all().map((one) => one.disabled)).toEqual([false, false, false, false, false])
+
+  await press('Purge mods')
+  off('Wait until the purge is done')
+  await act(async () => go())
+  await wait()
+  expect(read()).toBe('BASE')
+  expect(sent).toEqual([])
+  await press('Run Editor')
+  expect(sent).toEqual(['runTool'])
 })
 
 test('a decision holds up the launch, and Skyrim starts after it', async () => {

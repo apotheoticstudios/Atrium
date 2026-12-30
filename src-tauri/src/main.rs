@@ -478,7 +478,9 @@ async fn preview_deployment(
         profile.clone(),
         move |app| {
             logs::planning(app, profile.as_deref());
-            let plan = db(app)?.preview_deployment(target, deployment_progress(app))?;
+            let mut store = db(app)?;
+            let _none = launcher::none_starts()?;
+            let plan = store.preview_deployment(target, deployment_progress(app))?;
             logs::planned(app, &plan);
             Ok(plan)
         },
@@ -531,6 +533,8 @@ async fn deployment(app: AppHandle, request: DeploymentAction) -> Result<Deploym
     let plan = logs::plan(&request);
     logs::named(app, "Deploying", Source::Deploy, plan, move |app| {
         let mut store = db(app)?;
+        let changes = !matches!(request, DeploymentAction::Status);
+        let _none = changes.then(launcher::none_starts).transpose()?;
         let _deploying = DEPLOYING.lock();
         logs::deploying(app, &request);
         let state = match &request {

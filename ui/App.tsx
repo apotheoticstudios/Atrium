@@ -9,7 +9,7 @@ import { InstallCollection } from './features/InstallCollection'
 import { Conflicts, type View } from './features/Conflicts'
 import { Downloads } from './features/DownloadsPage'
 import { conflictFiles, conflictsOf, judge, none } from './features/pairs'
-import { useDeploy } from './features/deploy'
+import { HOLDS, useDeploy } from './features/deploy'
 import { fixesOf, PLUGIN, tellSolved } from './features/fixes'
 import { useHealth } from './features/health'
 import { useLoot } from './features/loot'
@@ -451,6 +451,8 @@ export function App(props: AppProps) {
   const all = state.data?.variants
   const since = useMemo(() => ({}), [all, sorted, checks, installed])
   const working = !!deploy.run
+  /** Why Skyrim and the tools cannot start now. */
+  const held = deploy.run ? HOLDS[deploy.run.kind] : undefined
   const busy = working || !!collections.work
   const health = useHealth({
     api: props.problems,
@@ -881,6 +883,7 @@ export function App(props: AppProps) {
     ...{ variants, plugins, nexus, updates, latest, change, go, reinstall },
     tools: launch?.tools ?? [],
     running,
+    held,
     run: (id) => void run(id),
     recover: () => void deploy.check(),
     find: () => void findGame(),
@@ -888,7 +891,7 @@ export function App(props: AppProps) {
   })
   /** Shows a tool, or Skyrim as `game`, as starting until this is done. */
   async function attempt(tool: string, task: () => Promise<unknown>) {
-    if (running.includes(tool) || begun.current.has(tool)) return
+    if (running.includes(tool) || begun.current.has(tool) || deploy.works()) return
     begun.current.add(tool)
     setStarting((all) => [...all, tool])
     setNote(null)
@@ -910,7 +913,6 @@ export function App(props: AppProps) {
   const run = (id: string) => programs.run(id)
   /** Starts Skyrim, once it has the files of the profile, or `bare` without them. */
   async function play(bare = false) {
-    if (deploy.after(play)) return
     const launchIt = async (state: LaunchState) => {
       setLaunching(true)
       try {
@@ -994,12 +996,13 @@ export function App(props: AppProps) {
             mark: <Icon name="purge" />,
             busy: deploy.run?.kind === 'purge',
             go: purge,
-            off: nothing,
+            off: held ?? nothing,
           }
         : {
             ...tool,
             mark: <Mark tool={tool} />,
             busy: running.includes(tool.id),
+            off: held,
             go: () =>
               ['missing', 'undeployed'].includes(tool.status)
                 ? go('tools', tool.id)
@@ -1300,6 +1303,7 @@ export function App(props: AppProps) {
             pinPurge={(on) => setPins(on ? [PURGE] : [])}
             sort={sortList}
             running={running}
+            held={held}
             live={live}
             desk={props.desk}
             runs={runs[saved.id] ?? {}}

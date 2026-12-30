@@ -58,6 +58,7 @@ export function fixesOf({
   plugins,
   tools,
   running,
+  held,
   nexus,
   updates,
   latest,
@@ -75,6 +76,8 @@ export function fixesOf({
   tools: Tool[]
   /** The tools that are starting. */
   running: string[]
+  /** Why none can start now. */
+  held: string | undefined
   nexus: Nexus
   updates: Map<string, Newer>
   /** The profile with every change so far. */
@@ -200,7 +203,7 @@ export function fixesOf({
               ? tool.name + ' does not run on this PC'
               : running.includes(tool.id)
                 ? tool.name + ' is starting'
-                : undefined,
+                : held,
           go: () => run(tool.id),
         }
       return {

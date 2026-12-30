@@ -4,7 +4,11 @@ use atrium_storage::{
     launcher::{LaunchAction, LaunchState},
     Failure, Store, Target,
 };
-use std::{path::Path, process::Command};
+use std::{
+    path::Path,
+    process::Command,
+    sync::{PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard, TryLockError},
+};
 use tauri::{AppHandle, Manager};
 
 pub fn open_local(path: &Path) -> Result<(), Failure> {
@@ -33,6 +37,26 @@ pub fn open_local(path: &Path) -> Result<(), Failure> {
         let _ = child.wait();
     });
     Ok(())
+}
+
+/// Read while a program starts, when nobody holds the library, and written by a deployment.
+static STARTING: RwLock<()> = RwLock::new(());
+
+/// Keeps a deployment from changing the files of a program that starts. Take it with the library
+/// held, so that none runs.
+fn starting() -> RwLockReadGuard<'static, ()> {
+    STARTING.read().unwrap_or_else(PoisonError::into_inner)
+}
+/// Refuses a deployment while a program starts.
+pub fn none_starts() -> Result<RwLockWriteGuard<'static, ()>, Failure> {
+    match STARTING.try_write() {
+        Ok(guard) => Ok(guard),
+        Err(TryLockError::Poisoned(guard)) => Ok(guard.into_inner()),
+        Err(TryLockError::WouldBlock) => Err(Failure::new(
+            "STARTING",
+            "A program is still starting. If Windows asks about it, answer that first. Then try again.",
+        )),
+    }
 }
 
 /// What a request to run something means, with the name that the user knows. `last` is right
@@ -186,9 +210,11 @@ async fn launch(
                     ));
                 }
                 current.window = window(&app);
+                let starting = starting();
                 // The question about administrator rights can stay open for minutes.
                 drop(store);
                 runs::run(&app, &current, &name, game, target.as_ref())?;
+                drop(starting);
                 logs::started(&app, target.as_ref(), &action, &current.program);
                 store = db(&app)?;
                 LaunchAction::Status {}
@@ -208,4 +234,27 @@ async fn launch(
         Ok(Some(state))
     })
     .await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_deployment_runs_while_a_program_starts() {
+        let (skyrim, tool) = (starting(), starting());
+        assert_eq!(none_starts().unwrap_err().code, "STARTING");
+        drop(skyrim);
+        assert_eq!(none_starts().unwrap_err().code, "STARTING");
+        drop(tool);
+        drop(none_starts().unwrap());
+        drop(starting());
+        // A start that panics does not lock deploying forever.
+        let _ = std::thread::spawn(|| {
+            let _deploying = none_starts();
+            panic!("stops during a deployment");
+        })
+        .join();
+        assert!(none_starts().is_ok());
+    }
 }

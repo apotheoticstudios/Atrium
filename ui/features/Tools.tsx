@@ -106,6 +106,7 @@ export function Tools({
   pinPurge,
   sort,
   running,
+  held,
   live,
   desk,
   runs,
@@ -125,6 +126,8 @@ export function Tools({
   sort: (ids: string[]) => Promise<unknown>
   /** The tools that start or run. */
   running: string[]
+  /** Why none can start now. */
+  held: string | undefined
   /** The programs that run, by their names. */
   live: OpenRun[]
   desk: Desk | undefined
@@ -324,7 +327,7 @@ export function Tools({
                 {own ? (
                   <Tool
                     title="Take the mods out of the folder. Deploy puts them back."
-                    off={purge.off}
+                    off={held ?? purge.off}
                     disabled={busy}
                     onClick={purge.go}
                   >
@@ -346,6 +349,7 @@ export function Tools({
                       tool.status === 'ready' && (
                         <Tool
                           label={'Run ' + tool.name}
+                          off={held}
                           disabled={busy}
                           onClick={() => run(tool.id)}
                         >
