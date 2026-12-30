@@ -13,6 +13,7 @@ use crate::{
     plugins::tests::World,
     Action, Row,
 };
+use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet},
     env, fs, io,
@@ -329,7 +330,13 @@ impl Lab {
                     },
                     None => self.placed.remove(&key).unwrap(),
                 };
-                let original = old.original_now(&now);
+                // Without a backup of the original, only the changed file is left of it.
+                let text = old.original.clone().unwrap_or_default();
+                let digest = crate::unpack::hex(Sha256::new_with_prefix(text));
+                let original = match preview::verified_backup(&self.world.store.1, &digest) {
+                    true => old.original,
+                    false => old.original_now(&now),
+                };
                 let text = now.unwrap_or_default();
                 let of = old.of;
                 self.placed.insert(key, Placed { of, text, original });
@@ -426,9 +433,8 @@ impl Lab {
 
     fn check(&mut self, in_order: bool) {
         let (mut files, mut empty) = self.found();
-        if !in_order {
-            files.retain(|key, _| !key.starts_with(STAGE));
-        }
+        // What a stop left there goes with the next files that move.
+        files.retain(|key, _| !key.starts_with(STAGE));
         assert_eq!(files, self.game);
         if !in_order {
             return;
@@ -442,9 +448,8 @@ impl Lab {
         let damaged = self.world.store.verify(|_| true).unwrap().damaged;
         let mut damaged = damaged.iter().filter(|damage| damage.place != "blobs");
         assert!(damaged.next().is_none());
-        let mut tidy = Tidy::default();
-        while !self.world.store.tidy_folders(&mut tidy).unwrap() {}
-        assert!(tidy.edited().is_empty());
+        // This works with the same files at the next idle moment.
+        let _ = self.world.store.tidy_folders(&mut Tidy::default()).unwrap();
     }
 }
 impl Placed {

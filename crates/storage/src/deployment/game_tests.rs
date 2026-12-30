@@ -681,6 +681,31 @@ fn anything_else_that_changed_is_a_question() {
     }
 }
 
+/// Somebody deletes a file of a mod, wants it back, and stops that. Then something writes the file.
+#[test]
+fn a_deleted_file_can_be_written_again_before_it_is_back() {
+    let mut world = World::new();
+    world.choose_game(&GAME);
+    world.store.choose_game().unwrap();
+    world.add("Oak", &[("meshes/oak.nif", b"oak")]);
+    let target = Some(world.target());
+    deploy_to(&mut world, target.as_ref());
+    let file = root(&world).join("Data/meshes/oak.nif");
+    fs::remove_file(&file).unwrap();
+    let plan = world.store.preview_deployment(target.clone(), |_| true);
+    let settled = plan.map(|plan| {
+        let store = &mut world.store;
+        store.resolve_deployment(&plan.id, None, Resolution::Reclaim, |_| true)
+    });
+    settled.unwrap().unwrap();
+    fs::write(&file, "written").unwrap();
+    for target in [None, target] {
+        let plan = world.store.preview_deployment(target, |_| true).unwrap();
+        assert_eq!(plan.blockers.len(), 1);
+        assert_eq!(plan.blockers[0].code, "EXTERNAL_CHANGE");
+    }
+}
+
 /// Stops at every step, as if Atrium was killed there or only this step failed.
 #[test]
 fn no_stop_loses_settings() {

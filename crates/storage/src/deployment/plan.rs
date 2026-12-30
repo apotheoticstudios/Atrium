@@ -621,7 +621,7 @@ fn check_old(
         plan.blockers.push(Issue {
             code: "EXTERNAL_CHANGE".into(),
             path: path.to_owned(),
-            expected: Some(old.digest.clone()),
+            expected: Some(old.digest.clone()).filter(|digest| !digest.is_empty()),
             actual: actual.clone(),
             action: Some(match plan.kind {
                 "purge" => Resolution::Keep,
