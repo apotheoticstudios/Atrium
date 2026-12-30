@@ -140,7 +140,8 @@ export function Library({
     /** The profiles that lose them. */
     used: string[]
   } | null>(null)
-  const [tidying, setTidying] = useState(false)
+  /** What **Clean up** starts with. */
+  const [tidying, setTidying] = useState<'old' | 'free' | null>(null)
   // What is on screen can be ahead of what is saved.
   const profiles = useMemo(
     () => data.profiles.map((p) => (p.id === profile.id ? profile : p)),
@@ -350,7 +351,7 @@ export function Library({
                 <button
                   className="at-btn t-strong"
                   {...hint(`No profile uses ${bytes(wasted)} of it`)}
-                  onClick={() => setTidying(true)}
+                  onClick={() => setTidying('old')}
                 >
                   Clean up
                 </button>
@@ -417,6 +418,9 @@ export function Library({
                   go: () => toggle(profile.id, about),
                 },
                 { label: 'Delete', go: () => askDelete(about) },
+                ...(mods.some(views.free.has)
+                  ? [{ label: 'Delete all unused mods', go: () => setTidying('free') }]
+                  : []),
               ],
             })
           }}
@@ -597,7 +601,9 @@ export function Library({
           {deleting.versions.length > 1 ? 'them' : 'it'} again.
         </Delete>
       )}
-      {tidying && <CleanUp mods={mods} erase={erase} close={() => setTidying(false)} />}
+      {tidying && (
+        <CleanUp mods={mods} first={tidying} erase={erase} close={() => setTidying(null)} />
+      )}
     </div>
   )
 }
@@ -715,46 +721,79 @@ function Delete({
   )
 }
 
-function CleanUp({ mods, erase, close }: { mods: Family[]; erase: Erase; close: () => void }) {
+function CleanUp({
+  mods,
+  first,
+  erase,
+  close,
+}: {
+  mods: Family[]
+  /** The group that is ticked at the start. */
+  first: 'old' | 'free'
+  erase: Erase
+  close: () => void
+}) {
   const { busy, error, go } = useErase(erase, close)
+  const old = mods.flatMap(spare)
+  const free = mods.filter(views.free.has)
   const groups = [
-    { label: 'Older versions', versions: mods.flatMap(spare) },
+    { key: 'old', label: 'Older versions', versions: old, n: count(old.length, 'version') },
     {
+      key: 'free',
       label: 'In no profile',
-      versions: mods.filter((mod) => !mod.used.size).flatMap((mod) => mod.versions),
+      versions: free.flatMap((mod) => mod.versions),
+      n: count(free.length, 'mod'),
     },
   ].filter(({ versions }) => versions.length)
-  const [on, setOn] = useState(() => new Set(mods.flatMap(spare).map((v) => v.id)))
+  const [on, setOn] = useState(
+    () => new Set(groups.find(({ key }) => key === first)?.versions.map((v) => v.id)),
+  )
+  const tick = (versions: Variant[], ticked: boolean) => {
+    const next = new Set(on)
+    for (const { id } of versions) ticked ? next.add(id) : next.delete(id)
+    setOn(next)
+  }
   const chosen = groups.flatMap(({ versions }) => versions).filter((v) => on.has(v.id))
   return (
     <Dialog title="Clean up" className="at-prof at-clean" locked={busy} close={close}>
       <div className="list">
-        {groups.map(({ label, versions }) => [
-          <h3 key={label} className="t-small">
-            {label}
-          </h3>,
-          ...[...versions]
-            .sort((a, b) => space([b]) - space([a]))
-            .map((v) => (
-              <button
-                key={v.id}
-                className="pickrow"
-                role="checkbox"
-                aria-checked={on.has(v.id)}
-                disabled={busy}
-                onClick={() => {
-                  const next = new Set(on)
-                  if (!next.delete(v.id)) next.add(v.id)
-                  setOn(next)
-                }}
-              >
-                <span className="tick">{on.has(v.id) && <Icon name="check" />}</span>
-                <span className="t-strong">{v.name}</span>
-                <span className="t-small muted">{v.version}</span>
-                <span className="t-small muted">{bytes(space([v]))}</span>
-              </button>
-            )),
-        ])}
+        {groups.map(({ key, label, versions, n }) => {
+          const ticked = versions.filter((v) => on.has(v.id)).length
+          const all = ticked === versions.length
+          return [
+            <button
+              key={key}
+              className="pickrow all"
+              role="checkbox"
+              aria-checked={all || (ticked > 0 && 'mixed')}
+              disabled={busy}
+              onClick={() => tick(versions, !all)}
+            >
+              <span className="tick">{all && <Icon name="check" />}</span>
+              <span className="t-small">{label}</span>
+              <span className="t-small muted">
+                {n}, {bytes(space(versions))}
+              </span>
+            </button>,
+            ...[...versions]
+              .sort((a, b) => space([b]) - space([a]))
+              .map((v) => (
+                <button
+                  key={v.id}
+                  className="pickrow"
+                  role="checkbox"
+                  aria-checked={on.has(v.id)}
+                  disabled={busy}
+                  onClick={() => tick([v], !on.has(v.id))}
+                >
+                  <span className="tick">{on.has(v.id) && <Icon name="check" />}</span>
+                  <span className="t-strong">{v.name}</span>
+                  <span className="t-small muted">{v.version}</span>
+                  <span className="t-small muted">{bytes(space([v]))}</span>
+                </button>
+              )),
+          ]
+        })}
       </div>
       {error && (
         <p className="at-fail2 t-small" role="alert">

@@ -392,6 +392,93 @@ test('mods go in and out of any profile, and deleting one takes it out of all of
   expect(text('.at-none')).toBe('No mods match.')
 })
 
+/** Rows of Clean up: what they say, and whether they are ticked. */
+const ticks = () =>
+  [...document.querySelectorAll('.at-clean [role=checkbox]')].map((row) => [
+    [...row.children]
+      .slice(1, 3)
+      .map((part) => part.textContent!.split(',')[0])
+      .join(' '),
+    row.getAttribute('aria-checked'),
+  ])
+const tick = (name: string) =>
+  act(async () =>
+    [...document.querySelectorAll<HTMLElement>('.at-clean [role=checkbox]')]
+      .find((row) => row.textContent!.startsWith(name))!
+      .click(),
+  )
+/** Oak is in use with an older version, Snow only in another profile, and Fir and Elm nowhere. */
+async function unusedMods() {
+  await add('Oak', 1)
+  const rows = [await add('Oak', 2, '2.0'), await add('Snow', 3)]
+  await dispatch({ type: 'save', target: { id: 'default', revision: 1 }, rows })
+  await dispatch({ type: 'create', name: 'Other', source: { id: 'default', revision: 2 } } as never)
+  await dispatch({ type: 'select', id: 'default' })
+  const { revision } = await profile()
+  await dispatch({ type: 'save', target: { id: 'default', revision }, rows: rows.slice(0, 1) })
+  await add('Fir', 4)
+  await add('Elm', 5)
+}
+
+test('Clean up ticks whole groups, and never lists what any profile has', async () => {
+  await unusedMods()
+  await mount()
+  await visit('library')
+  await press('Clean up')
+  expect(ticks()).toEqual([
+    ['Older versions 1 version', 'true'],
+    ['Oak 1.0', 'true'],
+    ['In no profile 2 mods', 'false'],
+    ['Elm 1.0', 'false'],
+    ['Fir 1.0', 'false'],
+  ])
+  const group = () => ticks()[2][1]
+  await tick('Elm')
+  expect(group()).toBe('mixed')
+  await tick('In no profile')
+  expect(group()).toBe('true')
+  expect(text('.at-clean .primary')).toMatch(/^Delete 3, /)
+  await tick('In no profile')
+  expect(group()).toBe('false')
+  await tick('Older versions')
+  expect(document.querySelector<HTMLButtonElement>('.at-clean .primary')!.disabled).toBe(true)
+})
+
+test('all unused mods go in one go, and a stop on the way lists what is left', async () => {
+  await unusedMods()
+  let broken = true
+  const remove: LibraryApi['remove'] = async (id) => {
+    const { name } = (await load()).variants.find((v) => v.id === id)!
+    if (name === 'Fir' && broken) throw { code: 'IO', message: 'The drive is gone.' }
+    await library.remove(id)
+  }
+  await mount({ library: { ...library, remove } })
+  await visit('library')
+  await rightClick(document.querySelector('main .at-mod[data-id]')!)
+  const items = [...document.querySelectorAll('#at-libmenu button')].map((b) => b.textContent)
+  expect(items.at(-1)).toBe('Delete all unused mods')
+  await press('Delete all unused mods')
+  expect(ticks().map(([, ticked]) => ticked)).toEqual(['false', 'false', 'true', 'true', 'true'])
+  await act(async () => query('.at-clean .primary').click())
+  await wait(200)
+  expect(text('.at-clean [role=alert]')).toBe('The drive is gone.')
+  expect(ticks().slice(2)).toEqual([
+    ['In no profile 1 mod', 'true'],
+    ['Fir 1.0', 'true'],
+  ])
+  expect(await versions()).toEqual(['Fir 1.0', 'Oak 1.0', 'Oak 2.0', 'Snow 1.0'])
+
+  broken = false
+  await act(async () => query('.at-clean .primary').click())
+  await wait(200)
+  expect(document.querySelector('.at-clean')).toBeNull()
+  expect(await versions()).toEqual(['Oak 1.0', 'Oak 2.0', 'Snow 1.0'])
+  expect((await profile()).rows).toHaveLength(1)
+  expect((await profile('Other')).rows).toHaveLength(2)
+  await rightClick(document.querySelector('main .at-mod[data-id]')!)
+  expect(button('Delete all unused mods')).toBeUndefined()
+})
+
 test('a column keeps the width it was given, and a double click takes it back', async () => {
   await twoMods()
   // jsdom lays nothing out.
