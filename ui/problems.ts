@@ -32,7 +32,7 @@ export type Problem = {
   /** The versions of mods that it is about. */
   mods: string[]
   /** What would help. */
-  fix: 'enable' | 'disable' | 'reinstall' | 'run' | 'takeOut' | null
+  fix: 'enable' | 'disable' | 'reinstall' | 'run' | null
   /** The page on Nexus Mods of a mod that would help. */
   page?: number
   /** What is missing, if it is about something that mods need. */

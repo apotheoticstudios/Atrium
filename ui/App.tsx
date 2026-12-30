@@ -10,7 +10,7 @@ import { Conflicts, type View } from './features/Conflicts'
 import { Downloads } from './features/DownloadsPage'
 import { useBodies } from './features/advice'
 import { conflictFiles, conflictsOf, judge, none } from './features/pairs'
-import { HOLDS, inGame, useDeploy, type Leaving } from './features/deploy'
+import { HOLDS, useDeploy } from './features/deploy'
 import { fixesOf, PLUGIN, tellSolved } from './features/fixes'
 import { useHealth } from './features/health'
 import { useLoot } from './features/loot'
@@ -21,7 +21,7 @@ import { Hints } from './features/Hint'
 import { EventDetails } from './features/EventDetails'
 import { useEdited } from './features/edited'
 import { freeName, writersOf } from './features/MakeMod'
-import { useOutside, useRuns } from './features/runs'
+import { useRuns } from './features/runs'
 import { SearchPanel, useSearches } from './features/FindMod'
 import type { Event, OpenRun, Search } from './history'
 import { Imports, type Job } from './features/Imports'
@@ -498,17 +498,6 @@ export function App(props: AppProps) {
     show: setNote,
   })
 
-  // Not when Atrium starts Skyrim, because it deploys first unless the person says no.
-  const lingering = useMemo(() => {
-    const id = installed?.game && installed.deployed?.id
-    if (!profile || id !== profile.id || deployed?.id !== id || running.includes('game')) return 0
-    const has = new Set(
-      profile.rows.flatMap((row) => (row.enabled ? variants.get(row.variantId)!.modId : [])),
-    )
-    return deployed.rows.filter((row) => row.enabled && !has.has(row.modId)).length
-  }, [installed, deployed, profile, variants, running])
-  useOutside(props.desk, lingering, setNote)
-
   const [turning, during] = useSwitch()
   // A notice can open a profile long after it came.
   const there = useRef(installed)
@@ -566,16 +555,6 @@ export function App(props: AppProps) {
   })
   /** Why Skyrim and the tools cannot start now. */
   const held = deploy.run ? HOLDS[deploy.run.kind] : outfits.building ? BUILDING : undefined
-  /** Deleted mods leave the game right away. Those that go during a deploy share
-   * the next one, and those that go during a build wait for its end. */
-  const [leaving, setLeaving] = useState<Leaving>()
-  useEffect(() => {
-    if (!leaving || held) return
-    setLeaving(undefined)
-    const others =
-      deployed?.id === profile!.id && changesOf(profile!.rows, variants, deployed).changes.size > 0
-    void deploy.without(leaving, !!draft || others)
-  }, [leaving, held])
   const busy = working || !!collections.work
   const health = useHealth({
     api: props.problems,
@@ -1011,17 +990,6 @@ export function App(props: AppProps) {
     run: (id) => void run(id),
     recover: () => void deploy.check(),
     find: () => void findGame(),
-    takeOut: async (files) => {
-      try {
-        const { id, revision } = await save()
-        await props.desk!.ask('takeOut', { target: { id, revision }, files })
-        const own = new Set(files.map(inGame))
-        setLeaving({ names: files, what: 'file', files: own })
-      } catch (err) {
-        const { message } = failure(err)
-        setNote({ kind: 'cross', title: 'Can’t move these files', text: message })
-      }
-    },
     report: () => void showRun(),
   })
   /** Shows a tool, or Skyrim as `game`, as starting until this is done. */
@@ -1110,12 +1078,6 @@ export function App(props: AppProps) {
     }
   }
 
-  /** What is deployed, as far as Atrium knows. */
-  const placed = () => {
-    const id = installed?.deployed?.id
-    const { rows } = (deployed?.id === id ? deployed : data.profiles.find((p) => p.id === id)) ?? {}
-    return new Map(id ? rows?.map((row) => [row.variantId, row.enabled]) : [])
-  }
   const changes =
     current && deployed?.id === saved.id ? changesOf(profile.rows, variants, deployed) : undefined
   const purge = () => void deploy.purge()
@@ -1283,13 +1245,6 @@ export function App(props: AppProps) {
             onGone={(ids) => {
               setPast((all) => all.filter((s) => !s.rows.some((r) => ids.includes(r.variantId))))
             }}
-            placed={placed()}
-            onLeft={({ names, files }) =>
-              setLeaving((all) => ({
-                names: [...(all?.names ?? []), ...names],
-                files: new Set([...(all?.files ?? []), ...files]),
-              }))
-            }
             perform={perform}
             {...{ nexus, updates, shelf, setShelf, reinstall }}
           />

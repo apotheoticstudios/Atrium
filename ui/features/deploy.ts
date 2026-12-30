@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import {
   hasFiles,
-  type Change,
   type DeploymentApi,
   type DeploymentPlan,
   type DeploymentState,
@@ -52,17 +51,6 @@ function percent({ stage, done, total }: Progress, again: boolean) {
   const before = again && stage in checks ? 12 : 0
   return Math.floor(before + from + (total ? (done / total) * size : 0))
 }
-
-/** Deleted mods that can still be in the game, or files that a mod left there. */
-export type Leaving = {
-  /** Those that were on at the last deploy, or the files. */
-  names: string[]
-  what?: 'mod' | 'file'
-  /** Their files, by `inGame`. */
-  files: Set<string>
-}
-/** The path of a file without the folders that only some mods name. */
-export const inGame = (path: string) => path.toLowerCase().replace(/^(root\/)?(data\/)?/, '')
 
 /** Goes on after a deploy, or `bare` without one. */
 type Next = (bare?: boolean) => unknown
@@ -176,23 +164,12 @@ export function useDeploy({
     await go()
   }
 
-  /** `settled` has the changed files that the person already decided about. `first` comes before.
-   * With `leaving`, it only takes these mods out, or says that they are still there. */
-  const start = (
-    kind: Kind,
-    settled?: Set<string>,
-    first?: () => Promise<Note>,
-    leaving?: Leaving,
-  ) =>
+  /** `settled` has the changed files that the person already decided about. `first` comes before. */
+  const start = (kind: Kind, settled?: Set<string>, first?: () => Promise<Note>) =>
     work(kind, async () => {
       const did = await first?.()
       const target = kind === 'deploy' ? await save() : null
       let plan = await api!.preview(target)
-      const other = (c: Change) => c.before !== c.after && !leaving!.files.has(inGame(c.path))
-      if (leaving && plan.changes.some(other)) {
-        stays(leaving)
-        return false
-      }
       while (plan.blockers.length && plan.blockers.every((b) => b.action && settled?.has(b.path))) {
         onState(await api!.resolve(plan.id, null, plan.blockers[0].action!))
         plan = await api!.preview(target)
@@ -202,31 +179,12 @@ export function useDeploy({
         return false
       }
       applying.current = true
-      const now = await api!.apply(plan.id).catch((err) => {
-        if (!leaving || failure(err).code !== 'GAME_RUNNING') throw err
-      })
-      if (!now) {
-        stays(leaving!, true)
-        return false
-      }
+      const now = await api!.apply(plan.id)
       onState(now)
       onDone(now)
       if (did) show(did)
     })
 
-  function stays({ names, what = 'mod' }: Leaving, playing = false) {
-    const one = names.length === 1
-    const [is, them] = one ? ['is', 'it'] : ['are', 'them']
-    if (!names.length) return
-    show({
-      kind: 'warning',
-      title: `${one ? names[0] : count(names.length, what)} ${is} still in the game`,
-      text: playing
-        ? `Skyrim is running. The next Deploy or Launch takes ${them} out.`
-        : `Deploy takes ${them} out, together with your other changes.`,
-      actions: playing ? [] : [{ label: 'Deploy', go: () => void start('deploy') }],
-    })
-  }
   async function blocked(kind: Kind, { blockers, changes }: DeploymentPlan): Promise<Note> {
     const problems = blockers.filter((b) => !b.action)
     if (problems.length) {
@@ -375,10 +333,6 @@ export function useDeploy({
     folder: state?.folder,
     press: alone(() => (stopped ? show(stopped) : start('deploy'))),
     purge: alone(() => start('purge')),
-    /** Takes deleted mods out of the game, but deploys no other changes that wait. */
-    without: alone((leaving: Leaving, others: boolean) =>
-      others ? stays(leaving) : start('deploy', undefined, undefined, leaving),
-    ),
     check: alone(check),
     /** Deploys, and then does this. A notice in between only holds it up. */
     async before(go: Next) {

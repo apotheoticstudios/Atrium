@@ -697,7 +697,6 @@ fn main() {
         requests::rescue,
         requests::find_library,
         runs::release_run,
-        runs::is_playing,
         downloads::nexus_downloads,
         downloads::nexus_speed,
         inspect_profile,

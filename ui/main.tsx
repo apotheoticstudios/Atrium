@@ -192,7 +192,6 @@ const desk: Desk | undefined = desktop
         desktop.event.listen<Parameters<typeof cb>[0]>('edited', (e) => cb(e.payload)),
       inbox: (action) => desktop.core.invoke('inbox_action', { action }),
       release: (id) => desktop.core.invoke('release_run', { id }),
-      playing: () => desktop.core.invoke('is_playing'),
       saves: (id, target) => invoke('saves', { id, target }),
       backups: () => desktop.core.invoke('rescue_backups'),
       restore: (name) => desktop.core.invoke('rescue', { name }),

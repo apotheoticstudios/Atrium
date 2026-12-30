@@ -310,68 +310,6 @@ fn compare(what: &str, found: &State, expected: &State) -> Vec<String> {
 }
 
 #[test]
-fn what_an_older_atrium_left_there_can_go_to_the_backups() {
-    let mut never = birch();
-    deploy(&mut never, false).unwrap();
-    let expected = everything(&mut never);
-    let mut world = ash("1");
-    deploy(&mut world, false).unwrap();
-    // "Use the original file" let go of a file for good.
-    for path in [STONE, TREE, "d3d11.dll"] {
-        write(&world, path, "changed");
-        let db = &world.store.0;
-        let of = params![path.to_lowercase(), path];
-        db.execute("INSERT INTO releases SELECT identity,path_key,?2,original FROM managed_files,deployment WHERE path_key=?1", of).unwrap();
-        db.execute(
-            "DELETE FROM managed_files WHERE path_key=?1",
-            [path.to_lowercase()],
-        )
-        .unwrap();
-    }
-    let left = |world: &mut World| {
-        let target = world.target();
-        let places = Places::default();
-        let all = world.store.problems(&target, &places, &mut |_| true);
-        let found = all.unwrap().into_iter().find(|p| p.key == "LEFT_OVER");
-        found.map_or(vec![], |problem| problem.files)
-    };
-    // The deployment asks about those that a mod has.
-    assert_eq!(left(&mut world), [""; 0]);
-    world.rows[1].enabled = false;
-    world.save();
-    deploy(&mut world, false).unwrap();
-    assert_eq!(left(&mut world), [TREE, "d3d11.dll"]);
-
-    // Only these, and not while they change.
-    let target = world.target();
-    let mut take = |paths: &[&str]| {
-        let paths: Vec<_> = paths.iter().map(|path| (*path).to_owned()).collect();
-        world.store.take_out(&target, &paths)
-    };
-    for wrong in [
-        "Data/Skyrim.esm",
-        "../a",
-        STONE,
-        "Data/meshes/ash/deep/tree.nif",
-    ] {
-        assert_eq!(take(&[TREE, wrong]).unwrap_err().code, "STALE_PLAN");
-    }
-    take(&[TREE, "d3d11.dll"]).unwrap();
-    assert_eq!(left(&mut world), [""; 0]);
-    deploy(&mut world, false).unwrap();
-    assert_eq!(
-        compare("left over", &everything(&mut world), &expected),
-        [""; 0]
-    );
-    let backup = world.store.1.join("backups").join(hex_of("changed"));
-    assert_eq!(fs::read(backup).unwrap(), b"changed");
-}
-fn hex_of(text: &str) -> String {
-    use sha2::{Digest, Sha256};
-    crate::unpack::hex(Sha256::new_with_prefix(text))
-}
-
-#[test]
 fn a_mod_that_is_gone_leaves_nothing_in_the_game() {
     let mut never = birch();
     deploy(&mut never, false).unwrap();

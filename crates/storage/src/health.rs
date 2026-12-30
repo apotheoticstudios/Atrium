@@ -50,7 +50,7 @@ pub struct Problem {
     pub files: Vec<String>,
     /// The versions of mods that it is about.
     pub mods: Vec<String>,
-    /// What would help: enable, disable, reinstall, run, takeOut, or nothing that Atrium can do.
+    /// What would help: enable, disable, reinstall, run, or nothing that Atrium can do.
     pub fix: Option<&'static str>,
     /// The page on Nexus Mods of a mod that would help.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -141,18 +141,6 @@ impl Store {
             all.extend(self.odd_mods(&analysis)?);
             all.extend(self.outdated(&target.id, &analysis)?);
             all.extend(self.skyhud(&analysis)?);
-            let left = self.left_over(&target.id, &analysis.files, progress)?;
-            if !left.is_empty() {
-                all.push(Problem {
-                    key: "LEFT_OVER".into(),
-                    level: "warning",
-                    title: "Files of mods that are gone".into(),
-                    text: "Mods that are off or deleted put these files into the game. They stayed because something else changed them.".into(),
-                    files: left.into_keys().collect(),
-                    fix: Some("takeOut"),
-                    ..Problem::default()
-                });
-            }
             let has = |name: &str| analysis.files.iter().any(|file| file.key == name);
             let loggers = ["crashlogger.dll", "crashloggersse.dll", "trainwreck.dll"];
             let logger = loggers
@@ -329,9 +317,13 @@ impl Store {
 
     /// Tools that ran before something changed that their output depends on.
     fn outdated(&self, profile: &str, analysis: &Analysis) -> Result<Vec<Problem>> {
+        let lines = self.saved_lines(profile)?;
+        let lines: Vec<_> = lines
+            .iter()
+            .filter(|line| line.enabled)
+            .map(|line| line.key())
+            .collect();
         let files = || analysis.files.iter().map(|f| (f.key.as_str(), winner(f)));
-        let lines = self.lines_on(profile)?;
-        let from_mods = without_made(&lines, files());
         let mut last: BTreeMap<String, (String, Option<String>)> = BTreeMap::new();
         {
             let sql = "SELECT json_extract(details,'$.tool'),subject,json_extract(details,'$.inputs')
@@ -347,35 +339,17 @@ impl Store {
         }
         let mut all = Vec::new();
         for (kind, (name, then)) in &last {
-            let Some(then) = then else { continue };
-            let now = inputs(kind, files(), &from_mods);
-            // Older versions of Atrium noted the plugins of tools as well.
-            let same = |now: &Option<String>| !is_outdated(then, now.as_deref());
-            if same(&now) || same(&inputs(kind, files(), &lines)) {
-                continue;
+            let now = inputs(kind, files(), &lines);
+            if now.is_some() && then.is_some() && now != *then {
+                all.push(Problem {
+                    key: format!("OUTDATED_OUTPUT:{kind}"),
+                    level: "warning",
+                    title: format!("{name} should run again"),
+                    text: format!("Mods changed that {name} works with, so what it made may not fit any more."),
+                    fix: Some("run"),
+                    ..Problem::default()
+                });
             }
-            let mut problem = Problem {
-                key: format!("OUTDATED_OUTPUT:{kind}"),
-                level: "warning",
-                ..Problem::default()
-            };
-            if now.is_some() {
-                problem.title = format!("{name} should run again");
-                problem.text = format!(
-                    "Mods changed that {name} works with, so what it made may not fit any more."
-                );
-                problem.fix = Some("run");
-            } else {
-                // It would make nothing now, and then its last output stays as it is.
-                let Some((made, true)) = self.output_of(profile, kind)? else {
-                    continue;
-                };
-                problem.mods.push(made);
-                problem.title = format!("{name} has nothing left to work with");
-                problem.text = "The mods that it made its files from are off or deleted, but those files are still on.".into();
-                problem.fix = Some("disable");
-            }
-            all.push(problem);
         }
         let behaviour = ["pandora", "nemesis", "fnis"];
         let animations = files().any(|(key, _)| {
@@ -840,49 +814,8 @@ fn folder_problems(game: &str, places: &Places) -> Vec<Problem> {
     all
 }
 
-/// Whether a tool worked with something that is different or gone now.
-fn is_outdated(then: &str, now: Option<&str>) -> bool {
-    let (mut then, mut now) = (then.split('+'), now.unwrap_or_default().split('+'));
-    let changed = then.next() != now.next();
-    let now: HashSet<_> = now.collect();
-    changed || then.any(|id| !now.contains(id))
-}
-/// TexGen makes its pictures from the textures and models of the landscape and of buildings, and
-/// DynDOLOD puts both together. Nobody has to run them for each new texture, but what they made
-/// keeps showing a mod that is gone. <https://dyndolod.info/Updating>
-fn is_far_away(key: &str) -> bool {
-    const NEAR: [&str; 6] = [
-        "actors",
-        "armor",
-        "clothes",
-        "effects",
-        "interface",
-        "weapons",
-    ];
-    let Some((top, rest)) = key.split_once('/') else {
-        return false;
-    };
-    match top {
-        "textures" => !NEAR.contains(&rest.split('/').next().unwrap_or_default()),
-        "meshes" => ["landscape/", "lod/", "dyndolod/"]
-            .iter()
-            .any(|f| rest.starts_with(f)),
-        _ => top == "dyndolod",
-    }
-}
-/// The same plugins without those that tools made, so that none is out of date because it ran.
-fn without_made<'a>(
-    plugins: &[String],
-    files: impl Iterator<Item = (&'a str, &'a Provider)>,
-) -> Vec<String> {
-    let made = files.filter(|(_, provider)| provider.variant_id.starts_with(MADE));
-    let made: HashSet<_> = made.map(|(key, _)| key).collect();
-    let others = plugins.iter().filter(|key| !made.contains(key.as_str()));
-    others.cloned().collect()
-}
-/// A digest of everything that a kind of tool works with, and after that the versions of mods whose
-/// files it can have used, each after a plus sign. None if its output does not depend on mods, or
-/// if there is nothing for it. What tools themselves made does not count.
+/// A digest of everything that a kind of tool works with. None if its output does not depend on
+/// mods, or if there is nothing for it. What tools themselves made does not count.
 pub(crate) fn inputs<'a>(
     kind: &str,
     files: impl Iterator<Item = (&'a str, &'a Provider)>,
@@ -904,23 +837,16 @@ pub(crate) fn inputs<'a>(
     };
     let mut hash = Sha256::new();
     let mut any = false;
-    let mut uses = BTreeSet::new();
     for (key, provider) in files {
-        if provider.variant_id.starts_with(MADE) {
-            continue;
-        }
-        if takes(key) {
+        if takes(key) && !provider.variant_id.starts_with(MADE) {
             hash.update(format!("{key}\n{}\n", provider.digest));
             any = true;
-        } else if matches!(kind, "dyndolod" | "texgen") && is_far_away(key) {
-            uses.insert(&provider.variant_id);
         }
     }
     if takes("a.esp") {
         hash.update(plugins.join("\n"));
     }
-    any |= !uses.is_empty();
-    any.then(|| uses.iter().fold(hex(hash), |all, id| all + "+" + id))
+    any.then(|| hex(hash))
 }
 
 impl Store {
@@ -936,13 +862,12 @@ impl Store {
         let policy = priority::read(&self.0, profile)?;
         let order = priority::resolve(&self.0, &read_rows(&self.0, profile)?, &policy.rules)?;
         let winners = Winners::read(&self.0, &self.1, &order.order, &policy)?;
-        let lines = without_made(&self.lines_on(profile)?, winners.files());
+        let lines = self.saved_lines(profile)?;
+        let lines: Vec<_> = lines
+            .iter()
+            .filter(|line| line.enabled)
+            .map(plugins::Line::key)
+            .collect();
         Ok((Some(kind), inputs(kind, winners.files(), &lines)))
-    }
-    /// The keys of the plugins that are on, in their order.
-    fn lines_on(&self, profile: &str) -> Result<Vec<String>> {
-        let lines = self.saved_lines(profile)?.into_iter();
-        let on = lines.filter(|line| line.enabled);
-        Ok(on.map(|line| line.key()).collect())
     }
 }

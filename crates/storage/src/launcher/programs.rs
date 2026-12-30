@@ -482,7 +482,7 @@ impl Store {
         Ok(self.0.query_row(sql, args, |r| r.get(0))?)
     }
     /// The version in a profile that a kind of tool made there, and whether it is on.
-    pub(crate) fn output_of(&self, profile: &str, kind: &str) -> Result<Option<(String, bool)>> {
+    fn output_of(&self, profile: &str, kind: &str) -> Result<Option<(String, bool)>> {
         let mut names: HashSet<String> = {
             let db = self.2.db();
             let sql = "SELECT DISTINCT subject FROM events WHERE kind='tool' AND profile_id=?1

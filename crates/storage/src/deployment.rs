@@ -13,7 +13,7 @@ use crate::{
     path_key::{check_path, plain_path},
     preview,
     unpack::Report,
-    Failure, Inspect, Progress, Result, Store, Target,
+    Failure, Progress, Result, Store, Target,
 };
 pub(crate) use location::on_one_drive;
 use location::Location;
@@ -27,10 +27,7 @@ use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior::Immed
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use settings::{is_text, Settings};
-use std::{
-    collections::BTreeMap,
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 const INVALID: Failure = Failure::new(
     "DEPLOYMENT_DATA",
@@ -129,32 +126,6 @@ pub(super) fn protect(db: &Connection, id: &str, delete: bool) -> Result<()> {
     Ok(())
 }
 
-/// A deployment manages this path again, whatever is `there` now. That goes to the backups like any
-/// file of a mod that is not in the library. The original stays the one from before the first mod,
-/// unless it is lost.
-fn reclaim(
-    tx: &Connection,
-    library: &Path,
-    identity: &str,
-    key: &str,
-    there: Option<&String>,
-) -> Result<usize> {
-    let of = params![identity, key];
-    tx.execute("INSERT OR IGNORE INTO managed_files(path_key,path,digest,original) SELECT path_key,path,'',original FROM releases WHERE identity=?1 AND path_key=?2", of)?;
-    tx.execute("DELETE FROM releases WHERE identity=?1 AND path_key=?2", of)?;
-    let sql = "SELECT original FROM managed_files WHERE path_key=?1";
-    let mut original: Option<String> = tx.query_row(sql, [key], |r| r.get(0))?;
-    if original
-        .as_ref()
-        .is_some_and(|o| !preview::verified_backup(library, o))
-    {
-        original = there.cloned();
-    }
-    let sql = "UPDATE managed_files SET digest=?2,original=?3 WHERE path_key=?1";
-    let there = there.map(String::as_str).unwrap_or_default();
-    Ok(tx.execute(sql, params![key, there, original])?)
-}
-
 /// Whether the files of a deployment are in place. None if it still waits for recovery.
 pub(super) fn ended(db: &Connection, operation: &str) -> Option<bool> {
     let sql = "SELECT EXISTS(SELECT 1 FROM deployment WHERE operation=?1)
@@ -244,15 +215,6 @@ impl Store {
                 InData::Placed(original.map(|digest| backups.join(digest)))
             }
         })
-    }
-
-    /// The program of Skyrim, if the mods are in its folder.
-    pub fn deployed_game(&self) -> Result<Option<PathBuf>> {
-        let sql = "SELECT folder FROM deployment WHERE game AND profile_id IS NOT NULL";
-        let folder = self.0.query_row(sql, [], |r| r.get::<_, String>(0));
-        Ok(folder
-            .optional()?
-            .map(|f| Path::new(&f).join(GAME_FILES[0])))
     }
 
     pub fn deployment_state(&mut self) -> Result<DeploymentState> {
@@ -402,8 +364,24 @@ impl Store {
                     tx.execute("INSERT INTO releases(identity,path_key,path,original) SELECT ?1,path_key,?2,original FROM managed_files WHERE path_key=?3",params![identity,path,key])?;
                     tx.execute("DELETE FROM managed_files WHERE path_key=?1", [&key])?
                 }
+                // What is there now goes to the backups, like any file of a mod that is not in the
+                // library. The original stays the one from before the first mod, unless it is lost.
                 Resolution::Reclaim => {
-                    reclaim(&tx, &self.1, identity, &key, issue.actual.as_ref())?
+                    let of = params![identity, key];
+                    tx.execute("INSERT OR IGNORE INTO managed_files(path_key,path,digest,original) SELECT path_key,path,'',original FROM releases WHERE identity=?1 AND path_key=?2", of)?;
+                    tx.execute("DELETE FROM releases WHERE identity=?1 AND path_key=?2", of)?;
+                    let sql = "SELECT original FROM managed_files WHERE path_key=?1";
+                    let mut original: Option<String> = tx.query_row(sql, [&key], |r| r.get(0))?;
+                    let there = &issue.actual;
+                    if original
+                        .as_ref()
+                        .is_some_and(|o| !preview::verified_backup(&self.1, o))
+                    {
+                        original.clone_from(there);
+                    }
+                    let sql = "UPDATE managed_files SET digest=?2,original=?3 WHERE path_key=?1";
+                    let there = there.as_deref().unwrap_or_default();
+                    tx.execute(sql, params![key, there, original])?
                 }
             };
             if changed != 1 {
@@ -418,75 +396,6 @@ impl Store {
         let folder = view.folder.as_deref().unwrap_or_default();
         self.2.add("resolve", folder, None, details);
         Ok(view)
-    }
-
-    /// Files that a purge or an older version of Atrium left in the game because something had
-    /// changed them, and that no mod of the deployed profile has. Each with what it is now.
-    pub(crate) fn left_over(
-        &self,
-        profile: &str,
-        files: &[preview::PreviewFile],
-        progress: &mut Report<'_>,
-    ) -> Result<BTreeMap<String, String>> {
-        let sql = "SELECT r.path_key,r.path,r.original FROM releases r JOIN deployment d
-            USING(identity) WHERE d.profile_id=?1";
-        let mut find = self.0.prepare(sql)?;
-        let rows = find.query_map([profile], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?;
-        let mut rows =
-            rows.collect::<rusqlite::Result<BTreeMap<String, (String, Option<String>)>>>()?;
-        let Some(location) = Location::load(&self.0).ok().filter(|_| !rows.is_empty()) else {
-            return Ok(BTreeMap::new());
-        };
-        for file in files {
-            rows.remove(&match file.key.strip_prefix(preview::ROOT) {
-                Some(beside) if location.game => beside.to_owned(),
-                None if location.game => format!("data/{}", file.key),
-                _ => file.key.clone(),
-            });
-        }
-        // Without its backup, nobody can say what was there before.
-        rows.retain(|_, (_, original)| {
-            let original = original.as_ref();
-            original.is_none_or(|digest| preview::verified_backup(&self.1, digest))
-        });
-        let paths = rows.iter().map(|(key, (path, _))| (key, path));
-        let now = preview::observe_paths(&location.path, paths, progress)?.files;
-        let now = now.into_iter().filter_map(|file| {
-            let (path, original) = rows.remove(&file.key)?;
-            let there = file
-                .before_digest
-                .filter(|now| Some(now) != original.as_ref())?;
-            Some((path, there))
-        });
-        Ok(now.collect())
-    }
-
-    /// Lets the next deployment move such files to the backups and give back what was there.
-    pub fn take_out(&mut self, target: &Target, paths: &[String]) -> Result<()> {
-        let request = Inspect {
-            target: target.clone(),
-            draft: None,
-        };
-        let analysis = self.inspect(request, None)?.analysis;
-        let files = analysis.map(|analysis| analysis.files).unwrap_or_default();
-        let _guard = library::lock(&self.1)?;
-        idle(&self.0)?;
-        let location = Location::load(&self.0)?;
-        location.check_idle()?;
-        let now = self.left_over(&target.id, &files, &mut |_| true)?;
-        let tx = self.0.transaction_with_behavior(Immediate)?;
-        for path in paths {
-            let there = now.get(path).ok_or(STALE)?;
-            reclaim(&tx, &self.1, &location.identity, &key(path)?, Some(there))?;
-        }
-        tx.execute("DELETE FROM deployment_plan", [])?;
-        tx.commit()?;
-        let named = &paths[..paths.len().min(100)];
-        let details =
-            json!({ "action": Resolution::Reclaim, "count": paths.len(), "paths": named });
-        let folder = plain_path(&location.path.to_string_lossy());
-        self.2.add("resolve", &folder, Some(target), details);
-        Ok(())
     }
 
     pub fn apply_deployment(

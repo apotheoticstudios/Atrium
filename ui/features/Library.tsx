@@ -1,7 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Icon } from '../icons'
 import type { Action, LibraryApi, Profile, Variant, Workspace } from '../types'
-import { inGame, type Leaving } from './deploy'
 import { Confirm, Dialog, Menu, menuAt, type Item, type MenuAt } from './Dialog'
 import { failure } from './failure'
 import { bytes, nexusPage, space } from './format'
@@ -106,8 +105,6 @@ export function Library({
   assign,
   perform,
   onGone,
-  placed,
-  onLeft,
   nexus,
   updates,
   shelf,
@@ -128,9 +125,6 @@ export function Library({
   perform: (...actions: Action[]) => Promise<Workspace>
   /** Versions that are not in the library any more. */
   onGone: (ids: string[]) => void
-  /** The versions of the last deploy, and whether they were on. */
-  placed: Map<string, boolean>
-  onLeft: (leaving: Leaving) => void
   nexus: Nexus
   /** What Nexus Mods has newer, by the `modId` of the mod. */
   updates: Map<string, Newer>
@@ -192,11 +186,8 @@ export function Library({
 
   async function erase(versions: Variant[]) {
     const gone: string[] = []
-    const files = new Set<string>()
     let error = ''
     try {
-      for (const { id } of versions)
-        if (placed.get(id)) for (const { path } of await api.files(id)) files.add(inGame(path))
       const ids = new Set(versions.map((v) => v.id))
       for (const { id } of profiles) {
         const own = mods.filter((mod) => ids.has(mod.used.get(id)?.id ?? ''))
@@ -220,9 +211,6 @@ export function Library({
       onGone(gone)
       await perform({ type: 'load' }).catch((err) => (error ||= failure(err).message))
     }
-    const left = versions.filter(({ id }) => gone.includes(id) && placed.has(id))
-    const names = left.filter(({ id }) => placed.get(id)).map(({ name }) => name)
-    if (left.length) onLeft({ names, files })
     return error
   }
   const users = (mods: Family[]) =>

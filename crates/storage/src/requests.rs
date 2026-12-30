@@ -105,11 +105,6 @@ pub enum Request {
     Problems {
         target: Target,
     },
-    /// Files on the page Problems that a mod left in the game.
-    TakeOut {
-        target: Target,
-        files: Vec<String>,
-    },
     Silence {
         target: Target,
         key: String,
@@ -495,7 +490,6 @@ impl Store {
                 self.note_problems(&target.id, &problems);
                 json!(problems)
             }
-            Request::TakeOut { target, files } => json!(self.take_out(&target, &files)?),
             Request::Silence {
                 target,
                 key,
