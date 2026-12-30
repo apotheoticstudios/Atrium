@@ -16,7 +16,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-Nothing.
+- Files of mods that are off or deleted leave the game: `crates/storage/src/deployment.rs` and `deployment/`, `health.rs`, `requests.rs`, `src-tauri/src/runs.rs`, `ui/App.tsx`, `ui/features/deploy.ts`, `Library.tsx`, `fixes.ts` and `Problems.tsx`, with their tests.
 
 ## Hands-on queue for Codex
 
