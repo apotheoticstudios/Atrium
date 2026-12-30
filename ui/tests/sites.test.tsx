@@ -1,12 +1,13 @@
 import { act } from 'react'
 import { expect, test } from 'vitest'
 import type { Load } from '../nexus'
-import { hostOf, type SiteAction, type SitesApi } from '../sites'
+import { hostOf, type Site, type SiteAction, type SitesApi } from '../sites'
 import type { LibraryApi, Wizard } from '../types'
 import {
   app,
   bridge,
   installed,
+  labelled,
   library,
   load as workspace,
   mount,
@@ -15,6 +16,7 @@ import {
   query,
   rightClick,
   text,
+  type,
   visit,
   wait,
 } from './app'
@@ -183,4 +185,86 @@ test('an installer of a file from a site brings Atrium to the front', async () =
   await arrive(own, 1)
   await wait(100)
   expect(sites.asked).toEqual([{ type: 'front' }])
+})
+
+const row = (label: string) =>
+  [...document.querySelectorAll<HTMLElement>('.at-set .row')].find(
+    (el) => el.querySelector('.k')?.textContent === label,
+  )!
+const kept = (): Site[] => JSON.parse(localStorage.getItem('atrium.sites') ?? '[]')
+const enter = (el: HTMLElement) =>
+  act(
+    async () =>
+      void el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true })),
+  )
+
+test('Settings adds, renames and removes sites, and suggests none', async () => {
+  const sites = await start(nexus())
+  await visit('settings')
+  // The last line says no more than its name.
+  expect(row('Browse platforms')).toBe([...document.querySelectorAll('.at-set .row')].at(-1))
+  expect(row('Browse platforms').textContent).toBe('Browse platformsAdd')
+  await press('Add a site')
+  const field = () => labelled<HTMLInputElement>('Address of a site')
+  expect(document.activeElement).toBe(field())
+  expect(field().placeholder).toBe('')
+  await type(field(), 'mods')
+  await enter(field())
+  expect(text('.at-set .msg')).toBe('This isn’t a web address.')
+  await type(field(), 'www.loverslab.com')
+  expect(document.querySelector('.at-set .msg')).toBeNull()
+  await enter(field())
+  expect(kept()).toEqual([{ host: 'loverslab.com', name: 'loverslab.com' }])
+  expect(document.querySelector('[aria-label="Address of a site"]')).toBeNull()
+  await press('Add a site')
+  await type(field(), 'https://loverslab.com/files/')
+  await enter(field())
+  expect(text('.at-set .msg')).toBe('You already added this site.')
+  await type(field(), 'moddb.com')
+  await press('Add')
+
+  const name = labelled<HTMLInputElement>('Name of moddb.com')
+  await act(async () => name.focus())
+  await type(name, 'Mod DB')
+  await act(async () => name.blur())
+  expect(kept().map((site) => site.name)).toEqual(['loverslab.com', 'Mod DB'])
+  await press('Remove loverslab.com')
+  expect(kept()).toEqual([{ host: 'moddb.com', name: 'Mod DB' }])
+  await press('Sign out of all sites')
+  expect(sites.asked.at(-1)).toEqual({ type: 'signOut' })
+  // Without a site and a sign-in, there is nothing left to sign out of.
+  await press('Remove Mod DB')
+  expect(row('Browse platforms').textContent).toBe('Browse platformsAdd')
+  expect(sites.opened()).toEqual([])
+})
+
+test('a sign-in that is left can go without any site', async () => {
+  await start(nexus(), {}, true)
+  await visit('settings')
+  await press('Sign out of all sites')
+  expect(row('Browse platforms').textContent).toBe('Browse platformsAdd')
+})
+
+test('Browse has a menu of sites only once there is one', async () => {
+  await start(nexus())
+  await visit('browse')
+  expect(document.querySelector('.platform')).toBeNull()
+  localStorage.setItem(
+    'atrium.sites',
+    JSON.stringify([{ host: 'moddb.com', name: 'Mod DB' }] satisfies Site[]),
+  )
+  const sites = await start(nexus())
+  await visit('browse')
+  await press('Nexus Mods')
+  const items = () => [...document.querySelectorAll<HTMLElement>('.at-menu button')]
+  expect(
+    items().map((el) => [el.textContent, el.ariaChecked ?? el.getAttribute('aria-checked')]),
+  ).toEqual([
+    ['Nexus Mods', 'true'],
+    ['Mod DB', 'false'],
+  ])
+  await act(async () => items()[1].click())
+  expect(sites.opened()).toEqual([{ type: 'open', host: 'moddb.com' }])
+  expect(document.querySelector('.at-menu')).toBeNull()
+  expect(text('.platform')).toBe('Nexus Mods')
 })

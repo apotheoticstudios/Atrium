@@ -2925,6 +2925,13 @@ ol {
 .at-set .row + .row {
   border-top: 1px solid var(--line);
 }
+.at-set .k {
+  white-space: nowrap;
+}
+.at-set .row.site {
+  padding-left: 112px;
+  grid-template-columns: minmax(0, 1fr) auto;
+}
 .at-set .v {
   display: grid;
   min-width: 0;
@@ -3260,6 +3267,13 @@ ol {
 }
 .at-nxbar .dir.up svg {
   transform: rotate(-90deg);
+}
+.at-nxbar .platform {
+  flex: none;
+}
+.at-nxbar .platform svg {
+  fill: currentColor;
+  transform: rotate(90deg);
 }
 .at-nxs .chips {
   padding-top: 1px;

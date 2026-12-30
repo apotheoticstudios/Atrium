@@ -3,6 +3,7 @@ import { hasFiles, type DeploymentState } from '../deployment'
 import { Logo } from '../icons'
 import type { LaunchAction, LaunchState } from '../launcher'
 import type { Backup, Brought, Desk, VersionState } from '../requests'
+import { hostOf, type Site } from '../sites'
 import type { Target, Variant } from '../types'
 import { Copies } from './Backups'
 import { BringOver } from './BringOver'
@@ -548,6 +549,158 @@ function Nexus({ nexus }: { nexus: NexusState }) {
   )
 }
 
+/** The websites whose downloads Atrium installs. It suggests none. */
+function Platforms({ nexus }: { nexus: NexusState }) {
+  const { api, list, setList } = nexus.sites
+  const [adding, setAdding] = useState(false)
+  const [text, setText] = useState('')
+  const [message, setMessage] = useState('')
+  const [used, setUsed] = useState(false)
+  const [busy, setBusy] = useState(false)
+  const add = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    api?.({ type: 'status' }).then(
+      ({ used }) => setUsed(used),
+      () => undefined,
+    )
+  }, [api])
+  if (!api) return null
+  function stop() {
+    setAdding(false)
+    setText('')
+    setMessage('')
+    // The button is back after the next draw.
+    requestAnimationFrame(() => add.current?.focus())
+  }
+  function save() {
+    const host = hostOf(text)
+    if (!host) return setMessage('This isn’t a web address.')
+    if (list.some((site) => site.host === host)) return setMessage('You already added this site.')
+    setList([...list, { host, name: host }])
+    stop()
+  }
+  async function signOut() {
+    setBusy(true)
+    setMessage('')
+    try {
+      setUsed((await api!({ type: 'signOut' })).used)
+    } catch (err) {
+      setMessage(failure(err).message)
+    }
+    setBusy(false)
+  }
+  return (
+    <>
+      <Line
+        label="Browse platforms"
+        message={message}
+        field={
+          adding && (
+            <input
+              className="t-small"
+              type="text"
+              aria-label="Address of a site"
+              aria-invalid={!!message}
+              autoComplete="off"
+              autoFocus
+              spellCheck={false}
+              maxLength={1000}
+              value={text}
+              onChange={(e) => {
+                setText(e.currentTarget.value)
+                setMessage('')
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') save()
+                else if (e.key === 'Escape') stop()
+              }}
+            />
+          )
+        }
+      >
+        {adding ? (
+          <>
+            <button className="at-tool t-small" onClick={stop}>
+              Cancel
+            </button>
+            <button className="at-tool t-small" disabled={!text.trim()} onClick={save}>
+              Add
+            </button>
+          </>
+        ) : (
+          <>
+            {(used || list.length > 0) && (
+              <button className="at-tool t-small" disabled={busy} onClick={() => void signOut()}>
+                Sign out of all sites
+              </button>
+            )}
+            <button
+              ref={add}
+              className="at-tool t-small"
+              aria-label="Add a site"
+              onClick={() => setAdding(true)}
+            >
+              Add
+            </button>
+          </>
+        )}
+      </Line>
+      {list.map((site) => (
+        <Platform
+          key={site.host}
+          site={site}
+          rename={(name) => setList(list.map((own) => (own === site ? { ...own, name } : own)))}
+          remove={() => {
+            setList(list.filter((own) => own !== site))
+            add.current?.focus()
+          }}
+        />
+      ))}
+    </>
+  )
+}
+function Platform({
+  site,
+  rename,
+  remove,
+}: {
+  site: Site
+  rename: (name: string) => void
+  remove: () => void
+}) {
+  const [name, setName] = useState(site.name)
+  return (
+    <div className="row site">
+      <div className="v">
+        <input
+          className="t-small"
+          type="text"
+          aria-label={'Name of ' + site.host}
+          {...hint(site.host)}
+          autoComplete="off"
+          spellCheck={false}
+          maxLength={60}
+          value={name}
+          onChange={(e) => setName(e.currentTarget.value)}
+          onBlur={() => {
+            const next = name.trim() || site.host
+            setName(next)
+            if (next !== site.name) rename(next)
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter') e.currentTarget.blur()
+          }}
+        />
+      </div>
+      <div className="acts">
+        <button className="at-tool t-small" aria-label={'Remove ' + site.name} onClick={remove}>
+          Remove
+        </button>
+      </div>
+    </div>
+  )
+}
+
 /** Two choices, of which one is on. */
 export function Two<T extends string>({
   label,
@@ -707,6 +860,7 @@ export function Settings({
       />
       <Pair label="Theme" options={{ dark: 'Dark', light: 'Light' }} value={theme} set={setTheme} />
       {desk && <Detailed desk={desk} />}
+      <Platforms nexus={props.nexus} />
       {bringing && (
         <BringOver
           {...{ desk: desk!, save, refresh, lock }}
