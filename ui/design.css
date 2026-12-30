@@ -5850,7 +5850,7 @@ body {
 }
 
 .at-app > main > .at-set {
-  grid-row: 1/-1;
+  grid-row: 2;
   max-height: 100%;
   overflow: hidden auto;
   scrollbar-width: thin;

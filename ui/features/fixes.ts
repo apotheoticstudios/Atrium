@@ -223,7 +223,7 @@ export function fixesOf({
     if (key === 'Game folder')
       return { label: 'Find Skyrim', title: 'Look in the Steam libraries', go: find }
     if (key === 'Runtime' || key === 'Skyrim version')
-      return { label: 'Open Settings', go: () => go('settings') }
+      return { label: 'Open Settings', go: () => go('settings', 'Game') }
     if (key.startsWith(LAST_RUN)) return { label: 'Show report', go: report }
     if (key === 'Plugins' || key === 'plugin_old' || PLUGIN.test(key)) {
       const own = mods[0] ?? plugins?.find((plugin) => plugin.name === key)?.variantId

@@ -200,7 +200,7 @@ const enter = (el: HTMLElement) =>
 
 test('Settings adds, renames and removes sites, and suggests none', async () => {
   const sites = await start(nexus())
-  await visit('settings')
+  await visit('settings', 'Downloads')
   // The last line says no more than its name.
   expect(row('Browse platforms')).toBe([...document.querySelectorAll('.at-set .row')].at(-1))
   expect(row('Browse platforms').textContent).toBe('Browse platformsAdd')
@@ -240,7 +240,7 @@ test('Settings adds, renames and removes sites, and suggests none', async () => 
 
 test('a sign-in that is left can go without any site', async () => {
   await start(nexus(), {}, true)
-  await visit('settings')
+  await visit('settings', 'Downloads')
   await press('Sign out of all sites')
   expect(row('Browse platforms').textContent).toBe('Browse platformsAdd')
 })

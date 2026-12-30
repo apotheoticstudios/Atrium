@@ -209,8 +209,12 @@ export async function press(label: string) {
 }
 /** Opens a page from the sidebar. */
 export const link = (page: Page) => query(`nav a[href="#${page}"]`)
-export async function visit(page: Page) {
+export async function visit(page: Page, category?: string) {
   await act(async () => link(page).click())
+  await wait()
+  if (!category) return
+  const tabs = [...document.querySelectorAll<HTMLElement>('main [role=tab]')]
+  await act(async () => tabs.find((tab) => tab.textContent === category)!.click())
   await wait()
 }
 export async function type(el: HTMLElement, value: string) {

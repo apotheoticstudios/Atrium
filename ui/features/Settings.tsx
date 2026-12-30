@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { hasFiles, type DeploymentState } from '../deployment'
 import { Logo } from '../icons'
+import { useKept } from '../kept'
 import type { LaunchAction, LaunchState } from '../launcher'
 import type { Backup, Brought, Desk, VersionState } from '../requests'
 import { hostOf, type Site } from '../sites'
@@ -757,7 +758,9 @@ const Pair = <T extends string>({
   </div>
 )
 
+const CATEGORIES = ['Game', 'Library', 'Downloads', 'App'] as const
 export function Settings({
+  at,
   theme,
   setTheme,
   save,
@@ -767,6 +770,8 @@ export function Settings({
   variants,
   ...props
 }: SetupProps & {
+  /** The category that another screen leads to. */
+  at: string | undefined
   theme: Theme
   setTheme: (theme: Theme) => void
   /** Every version of a mod in the library. */
@@ -782,6 +787,12 @@ export function Settings({
   const { installed, choose, purge, working, desk, move } = props
   const [message, setMessage] = useState<ReactNode>()
   const [bringing, setBringing] = useState(false)
+  const [category, setCategory] = useKept<string>('settings', 'Game')
+  useEffect(() => {
+    if (at) setCategory(at)
+  }, [at, setCategory])
+  const all = CATEGORIES.filter((name) => desk || name !== 'Library')
+  const open = all.find((name) => name === category) ?? 'Game'
   const deployed = hasFiles(installed)
   useEffect(() => {
     if (!deployed) setMessage(undefined)
@@ -799,68 +810,120 @@ export function Settings({
     setMessage(undefined)
     choose!().catch((err) => setMessage(trouble(err, move)))
   }
+  const deploy = (
+    <Line
+      label="Deploy to"
+      path={installed?.folder ?? undefined}
+      about={
+        installed?.game
+          ? 'Your Skyrim folder. Only test builds of Atrium can deploy there'
+          : installed?.folder
+            ? 'A test folder on the drive of the library. Only test builds of Atrium can deploy to Skyrim itself'
+            : 'Choose an empty test folder on the drive of the library. Only test builds of Atrium can deploy to Skyrim itself'
+      }
+      message={message}
+    >
+      {choose && (
+        <button
+          className="at-tool t-small"
+          aria-label="Change the deploy folder"
+          disabled={working}
+          onClick={change}
+        >
+          {installed?.folder ? 'Change' : 'Choose'}
+        </button>
+      )}
+    </Line>
+  )
   return (
-    <section className="at-sheet at-set" aria-label="Settings">
-      <Game {...props} />
-      {desk && <Version {...props} {...{ desk, variants, save, lock }} />}
-      {desk && <Place {...{ desk, move, working }} />}
-      {desk && <Backups {...{ desk, save }} />}
-      <Line
-        label="Deploy to"
-        path={installed?.folder ?? undefined}
-        about={
-          installed?.game
-            ? 'Your Skyrim folder. Only test builds of Atrium can deploy there'
-            : installed?.folder
-              ? 'A test folder on the drive of the library. Only test builds of Atrium can deploy to Skyrim itself'
-              : 'Choose an empty test folder on the drive of the library. Only test builds of Atrium can deploy to Skyrim itself'
-        }
-        message={message}
-      >
-        {choose && (
-          <button
-            className="at-tool t-small"
-            aria-label="Change the deploy folder"
-            disabled={working}
-            onClick={change}
+    <>
+      <div className="at-tools at-logbar">
+        <div>
+          <div
+            className="at-switch t-small"
+            role="tablist"
+            aria-label="Settings"
+            onKeyDown={(e: KeyboardEvent<HTMLElement>) => {
+              const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]
+              if (!step) return
+              const next = (all.indexOf(open) + step + all.length) % all.length
+              setCategory(all[next])
+              ;(e.currentTarget.children[next] as HTMLElement).focus()
+            }}
           >
-            {installed?.folder ? 'Change' : 'Choose'}
-          </button>
+            {all.map((name) => (
+              <button
+                key={name}
+                role="tab"
+                aria-selected={name === open}
+                tabIndex={name === open ? 0 : -1}
+                onClick={() => setCategory(name)}
+              >
+                {name}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+      <section className="at-sheet at-set" role="tabpanel" aria-label={open}>
+        {open === 'Game' && (
+          <>
+            <Game {...props} />
+            {desk && <Version {...props} {...{ desk, variants, save, lock }} />}
+            {deploy}
+          </>
         )}
-      </Line>
-      <Downloads nexus={props.nexus} />
-      {desk && (
-        <Line label="Import" about="Mods and profiles of Mod Organizer 2 or Vortex">
-          <button
-            className="at-tool t-small"
-            aria-label="Import from another manager"
-            disabled={working}
-            onClick={() => setBringing(true)}
-          >
-            Import
-          </button>
-        </Line>
-      )}
-      <Nexus nexus={props.nexus} />
-      {props.nexus.links === null ? (
-        <Line label="Nexus links" about="Atrium can only open them on Windows" />
-      ) : (
-        <Pair
-          label="Nexus links"
-          options={{ on: 'Atrium', off: 'Other' }}
-          value={props.nexus.links ? 'on' : 'off'}
-          set={(value) => void props.nexus.act({ type: 'handleLinks', on: value === 'on' })}
-        />
-      )}
-      <Pair
-        label="Adult mods"
-        options={{ show: 'Show', hide: 'Hide' }}
-        value={props.nexus.adult ? 'show' : 'hide'}
-        set={(value) => props.nexus.setAdult(value === 'show')}
-      />
-      <Pair label="Theme" options={{ dark: 'Dark', light: 'Light' }} value={theme} set={setTheme} />
-      {desk && <Detailed desk={desk} />}
-      <Platforms nexus={props.nexus} />
+        {open === 'Library' && desk && (
+          <>
+            <Place {...{ desk, move, working }} />
+            <Backups {...{ desk, save }} />
+            <Line label="Import" about="Mods and profiles of Mod Organizer 2 or Vortex">
+              <button
+                className="at-tool t-small"
+                aria-label="Import from another manager"
+                disabled={working}
+                onClick={() => setBringing(true)}
+              >
+                Import
+              </button>
+            </Line>
+          </>
+        )}
+        {open === 'Downloads' && (
+          <>
+            <Nexus nexus={props.nexus} />
+            {props.nexus.links === null ? (
+              <Line label="Nexus links" about="Atrium can only open them on Windows" />
+            ) : (
+              <Pair
+                label="Nexus links"
+                options={{ on: 'Atrium', off: 'Other' }}
+                value={props.nexus.links ? 'on' : 'off'}
+                set={(value) => void props.nexus.act({ type: 'handleLinks', on: value === 'on' })}
+              />
+            )}
+            <Pair
+              label="Adult mods"
+              options={{ show: 'Show', hide: 'Hide' }}
+              value={props.nexus.adult ? 'show' : 'hide'}
+              set={(value) => props.nexus.setAdult(value === 'show')}
+            />
+            <Downloads nexus={props.nexus} />
+            <Platforms nexus={props.nexus} />
+          </>
+        )}
+        {open === 'App' && (
+          <>
+            <Pair
+              label="Theme"
+              options={{ dark: 'Dark', light: 'Light' }}
+              value={theme}
+              set={setTheme}
+            />
+            {desk && <Detailed desk={desk} />}
+          </>
+        )}
+      </section>
       {bringing && (
         <BringOver
           {...{ desk: desk!, save, refresh, lock }}
@@ -868,7 +931,7 @@ export function Settings({
           close={() => setBringing(false)}
         />
       )}
-    </section>
+    </>
   )
 }
 

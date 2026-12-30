@@ -863,7 +863,7 @@ export function App(props: AppProps) {
     }
   }
   async function findGame() {
-    const actions = [{ label: 'Open Settings', go: () => go('settings') }]
+    const actions = [{ label: 'Open Settings', go: () => go('settings', 'Game') }]
     const title = 'Can’t find Skyrim'
     try {
       const state = await act({ type: 'detect' })
@@ -1029,7 +1029,7 @@ export function App(props: AppProps) {
             links={data.bookmarks}
             openLink={library?.open}
             perform={perform}
-            settings={() => go('settings')}
+            settings={() => go('settings', 'Downloads')}
             collections={
               props.collections && {
                 api: props.collections,
@@ -1201,6 +1201,7 @@ export function App(props: AppProps) {
         )}
         {page === 'settings' && (
           <Settings
+            at={at}
             {...{ ...settings, theme, setTheme, save, replace, lock }}
             variants={data.variants}
             refresh={() => perform({ type: 'load' })}
@@ -1267,7 +1268,7 @@ export function App(props: AppProps) {
           nexus={nexus}
           profiles={data.profiles}
           runtime={game?.runtime}
-          settings={() => go('settings')}
+          settings={() => go('settings', 'Downloads')}
         />
       )}
     </div>

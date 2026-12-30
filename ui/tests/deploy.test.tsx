@@ -339,6 +339,7 @@ test('Settings sets up the demo, and its folder is only changed after a purge', 
   expect(document.querySelector('.at-set [role=alert]')).toBeNull()
   await press('Change the deploy folder')
   expect((await api.status()).folder).toBe(join(app.dir, 'test-data'))
+  await visit('settings', 'App')
   await press('Light')
   expect(document.documentElement.dataset.theme).toBe('light')
 })

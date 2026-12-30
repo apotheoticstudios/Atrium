@@ -38,7 +38,7 @@ test('a key signs in once, stays out of the page, and signing out deletes it', a
     },
   })
   await mount({ nexus: own.api })
-  await visit('settings')
+  await visit('settings', 'Downloads')
   const input = labelled<HTMLInputElement>('Personal API key')
   expect(input.type).toBe('password')
   expect(button('Sign in')!.disabled).toBe(true)
@@ -66,7 +66,7 @@ test('without a connection, the account says so and can still sign out', async (
     },
   })
   await mount({ nexus: own.api })
-  await visit('settings')
+  await visit('settings', 'Downloads')
   expect(text('.at-set')).toContain('Can’t reach Nexus Mods.')
   expect(button('Sign out')).toBeDefined()
   online = true
@@ -332,7 +332,7 @@ test('on Windows, a free account can let the website start downloads in Atrium',
   expect(text('.at-corner')).toContain('Atrium does the rest')
   await press('Install')
   expect(own.done.at(-1)).toBe('openPage 1 10')
-  await visit('settings')
+  await visit('settings', 'Downloads')
   expect(query('[aria-label="Nexus links"] [aria-checked=true]').textContent).toBe('Atrium')
   await act(async () => query('[aria-label="Nexus links"] [value=off]').click())
   expect(own.done.at(-1)).toBe('handleLinks false')
@@ -487,7 +487,7 @@ test('Library shows the picture of a mod once it is there, and Settings hide adu
   await act(async () => query('.at-libinfo img').dispatchEvent(new Event('load')))
   expect(picture()!.className).toBe('pic on')
 
-  await visit('settings')
+  await visit('settings', 'Downloads')
   await act(async () => query('[aria-label="Adult mods"] [value=hide]').click())
   await visit('library')
   await act(async () => query('main .at-mod[data-id]').click())
@@ -502,7 +502,7 @@ test('Library shows the picture of a mod once it is there, and Settings hide adu
   expect(text('.at-page')).toContain('you have chosen to hide that')
   await press('Open Settings')
   await mount({ nexus: own.api })
-  await visit('settings')
+  await visit('settings', 'Downloads')
   const chosen = query('[aria-label="Adult mods"] [aria-checked=true]')
   expect(chosen.textContent).toBe('Hide')
 })

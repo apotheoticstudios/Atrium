@@ -31,7 +31,7 @@ test('Settings shows where the library is and moves it', async () => {
   await twoMods()
   mkdirSync(join(app.dir, 'picked'))
   await mount()
-  await visit('settings')
+  await visit('settings', 'Library')
   const old = join(app.dir, 'library.library')
   expect(text('.at-set')).toContain(old)
   await press('Move the library')
@@ -64,7 +64,7 @@ test('a move says how far it is, can stop, and says why it did not work', async 
       cancel: async () => void stopped++,
     },
   })
-  await visit('settings')
+  await visit('settings', 'Library')
   await press('Move the library')
   await press('Choose folder')
   await act(async () =>
@@ -194,7 +194,7 @@ test('Settings makes backups and restores one', async () => {
     return null
   }) as Desk['ask']
   await mount({ desk: { ...desk, ask } })
-  await visit('settings')
+  await visit('settings', 'Library')
   await wait(100)
   const row = () =>
     [...document.querySelectorAll('.at-set .row')].find((row) =>
@@ -257,7 +257,7 @@ test('mods and profiles of Mod Organizer 2 come into the library', async () => {
     return desk.ask(type, more)
   }) as Desk['ask']
   await mount({ desk: { ...desk, ask } })
-  await visit('settings')
+  await visit('settings', 'Library')
   await press('Import from another manager')
   await press('Choose folder')
   await wait(200)
@@ -284,13 +284,13 @@ test('the detailed log stays on while Atrium is open', async () => {
     return desk.ask(type, more)
   }) as Desk['ask']
   await mount({ desk: { ...desk, ask } })
-  await visit('settings')
+  await visit('settings', 'App')
   const on = () => query('[aria-label="Detailed log"] [aria-checked=true]').textContent
   expect(on()).toBe('Off')
   await act(async () => query('[aria-label="Detailed log"] [value=on]').click())
   await wait(50)
   await visit('mods')
-  await visit('settings')
+  await visit('settings', 'App')
   expect(on()).toBe('On')
   expect(asked).toEqual([{ on: true }])
 })

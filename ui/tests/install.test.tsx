@@ -1,7 +1,18 @@
 import { act } from 'react'
 import { expect, test } from 'vitest'
 import type { NexusDetails } from '../nexus'
-import { add, button, dispatch, installed, labelled, launcher, load, mount, press } from './app'
+import {
+  add,
+  button,
+  dispatch,
+  installed,
+  key,
+  labelled,
+  launcher,
+  load,
+  mount,
+  press,
+} from './app'
 import { profile, query, saved, text, type, visit, wait } from './app'
 import { details, file, load as download, nexus, NOW } from './site'
 
@@ -125,10 +136,31 @@ test('a free account goes through the pages of all that is needed', async () => 
   expect(button('Stop')).toBeUndefined()
 })
 
+test('Settings has categories, and opens the one that was used last', async () => {
+  const own = nexus({ account: async () => null })
+  await mount({ nexus: own.api })
+  await visit('settings')
+  const tabs = () => [...document.querySelectorAll<HTMLElement>('main [role=tab]')]
+  const open = () => query('main [aria-selected=true]').textContent
+  const labels = () => [...document.querySelectorAll('.at-set .k')].map((el) => el.textContent)
+  expect(tabs().map((tab) => tab.textContent)).toEqual(['Game', 'Library', 'Downloads', 'App'])
+  expect(labels()).toEqual(['Skyrim', 'Version', 'Deploy to'])
+  tabs()[0].focus()
+  await key(tabs()[0], 'ArrowLeft')
+  expect(open()).toBe('App')
+  expect(document.activeElement).toBe(tabs()[3])
+  expect(labels()).toEqual(['Theme', 'Detailed log'])
+  await visit('mods')
+  await visit('settings')
+  expect(open()).toBe('App')
+  await visit('settings', 'Library')
+  expect(labels()).toEqual(['Library', 'Backups', 'Import'])
+})
+
 test('Settings say how many downloads run at once', async () => {
   const own = nexus()
   await mount({ nexus: own.api })
-  await visit('settings')
+  await visit('settings', 'Downloads')
   const most = labelled<HTMLSelectElement>('Downloads at once')
   expect(most.value).toBe('5')
   await type(most, '2')

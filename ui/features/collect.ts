@@ -247,7 +247,7 @@ export function useCollections({
   library: LibraryApi | undefined
   nexus: Nexus
   page: Page
-  go: (page: Page) => void
+  go: (page: Page, item?: string) => void
   /** Whenever it is loaded again, the collections can be others too. */
   data: Workspace | undefined
   save: () => Promise<unknown>
@@ -591,7 +591,7 @@ export function useCollections({
         if (run?.mode === 'settled')
           return { label: 'Pause', off: 'It is almost done', go: () => undefined }
         if (run?.problem?.code === 'NO_KEY' && !nexus.account)
-          return { label: 'Open Settings', go: () => go('settings') }
+          return { label: 'Open Settings', go: () => go('settings', 'Downloads') }
         return { label: 'Continue', go: () => void resume(own) }
       }
       if (!here!.profiles.length) return { label: 'Install', go: () => ask({ name, own }) }
