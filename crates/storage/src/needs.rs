@@ -2,7 +2,7 @@
 //!
 //! Authors also list on their pages what only some people need. Their notes tell those apart, and
 //! only what everybody needs is a problem. None of it keeps Skyrim from starting.
-use crate::{health::Problem, Failure, Result, Store};
+use crate::{health::Problem, library::PROGRAM, Failure, Result, Store};
 use rusqlite::{params, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashSet};
@@ -283,8 +283,17 @@ impl Store {
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         })?;
         let on = on.collect::<rusqlite::Result<Vec<On>>>()?;
-        let mods: HashSet<_> = on.iter().map(|(_, id, ..)| id.as_str()).collect();
+        // A program is never on in a profile.
+        let mut programs = self.0.prepare(
+            "SELECT v.mod_id,n.mod_id FROM variants v LEFT JOIN nexus_files n ON n.variant_id=v.id
+             WHERE v.id LIKE ?1||'%'",
+        )?;
+        let programs = programs.query_map([PROGRAM], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        let programs = programs.collect::<rusqlite::Result<Vec<(String, Option<u32>)>>>()?;
+        let mut mods: HashSet<_> = on.iter().map(|(_, id, ..)| id.as_str()).collect();
+        mods.extend(programs.iter().map(|(id, _)| id.as_str()));
         let mut pages: HashSet<_> = on.iter().filter_map(|(.., page)| *page).collect();
+        pages.extend(programs.iter().filter_map(|(_, page)| *page));
         if let Some(game) = self.selected_game()? {
             if game.skse {
                 pages.insert(SKSE);

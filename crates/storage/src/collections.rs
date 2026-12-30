@@ -578,7 +578,9 @@ impl Store {
 
         let mut choices = Vec::new();
         let wanted = entry.choices.as_ref().filter(|all| all.kind == "fomod");
-        if !entry.hashes.is_empty() {
+        if package.program.is_some() {
+            // It gets a folder of its own with all its files, whatever was in the mod of the author.
+        } else if !entry.hashes.is_empty() {
             let files = entry.hashes.iter();
             let wanted = files.map(|file| (entry.own_path(&file.path), file.md5.clone()));
             let wanted: Vec<_> = wanted.collect();
@@ -620,7 +622,10 @@ impl Store {
             self.know_md5(&package.archive.digest, &md5)?;
         }
         let version = &result.variant_id;
-        let changes = self.change(id, position, entry, version, stage, &mut notes, progress)?;
+        let changes = match package.program {
+            Some(_) => None,
+            None => self.change(id, position, entry, version, stage, &mut notes, progress)?,
+        };
         self.collect(id, position, version, changes.as_deref())?;
         self.note_installed(id, &entry.title, &notes)?;
         result.notes.extend(notes);

@@ -51,6 +51,10 @@ const words: Record<string, (event: Event) => [done: string, doing: string, more
     `Importing ${subject}`,
     details.repaired ? 'Repaired its files' : undefined,
   ],
+  setup: ({ subject, details }) =>
+    details.deleted
+      ? ['Deleted the folder of a tool', 'Deleting the folder of a tool']
+      : [`Set up ${subject}`, `Setting up ${subject}`],
   remove: ({ subject }) => [`Deleted ${subject}`, `Deleting ${subject}`],
   bring: ({ details }) => [
     'Brought over the mods of another manager',

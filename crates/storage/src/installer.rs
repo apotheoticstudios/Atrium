@@ -175,6 +175,8 @@ pub struct Package {
     /// Why the installer that the archive has cannot be used.
     refused: Option<Failure>,
     pub(crate) member: Option<Membership>,
+    /// Which program it is, if it must not go into Data. Its files are those of its folder then.
+    pub(crate) program: Option<&'static str>,
     /// Its files, if finding out the rest took unpacking all of them, or if somebody did it ahead.
     kept: OnceLock<Arc<Kept>>,
     /// Those of the installer, if the archive has to be unpacked to get to them.
@@ -318,6 +320,7 @@ impl Package {
             notes: Vec::new(),
             refused: None,
             member: None,
+            program: None,
             kept: contents
                 .kept
                 .clone()
@@ -355,6 +358,13 @@ impl Package {
         } else if script {
             package.refused = Some(wizard::SCRIPTED);
             package.notes.push("This mod has an installer script, which Atrium does not run. It chose the files by their folders. Check them before you use this mod.");
+        }
+        // Whatever has an installer is a mod.
+        let program = layout::program(&files).filter(|_| package.notes.is_empty());
+        if let Some((program, own)) = program {
+            package.program = Some(program);
+            package.files = files;
+            return Ok((package.with_files("plain", own), contents));
         }
         let (kind, config, left_out, unknown) = layout::guess(&files);
         if unknown {

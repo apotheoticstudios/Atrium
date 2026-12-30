@@ -2409,7 +2409,7 @@ ol {
 .at-toollist .at-mod,
 .at-toollist .at-mod-head {
   grid-template-columns:
-    14px 26px 28px minmax(140px, 1fr) var(--w5, 96px) var(--w6, 200px) var(--w7, 120px)
+    14px 26px 28px minmax(140px, 1fr) var(--w5, 124px) var(--w6, 200px) var(--w7, 120px)
     104px;
 }
 .at-app .at-toollist {

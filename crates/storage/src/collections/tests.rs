@@ -720,6 +720,30 @@ fn the_archive_of_a_collection_stays_as_long_as_something_needs_it() {
 }
 
 #[test]
+fn a_program_of_a_collection_stays_out_of_the_profile() {
+    let mut world = World::new();
+    let files: Files = &[
+        ("SSEEdit/SSEEdit64.exe", b"64"),
+        ("SSEEdit/Edit Scripts/a.pas", b"script"),
+    ];
+    let archive = world.pack("tool.zip", files);
+    // The author only had its scripts.
+    let hashes = json!([{"path": "Edit Scripts/a.pas", "md5": md5_of(b"script")}]);
+    let tool = with(member("SSEEdit", 1, &archive), json!({ "hashes": hashes }));
+    let oak = world.pack("oak.zip", &[("meshes/oak.nif", b"oak")]);
+    let id = world.add(json!([tool, member("Oak", 2, &oak)]), json!({}), &[]);
+    let tool = world.put(&id, 0, &archive);
+    let oak = world.put(&id, 1, &oak);
+    assert!(tool.starts_with("tool-"));
+    assert_eq!(world.paths(&tool), ["Edit Scripts/a.pas", "SSEEdit64.exe"]);
+    assert_eq!(world.states(&id), [State::Installed, State::Installed]);
+    world.create(&id, "Trees");
+    let rows = world.profile("Trees").rows;
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].variant_id, oak);
+}
+
+#[test]
 fn one_archive_can_be_several_mods() {
     let mut world = World::new();
     let archive = world.pack(

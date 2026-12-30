@@ -275,6 +275,13 @@ fn main() {
         documents: Some(dir.join("Documents")),
         local: Some(dir.join("AppData")),
         steam: vec![dir.join("Steam")],
+        programs: Some(dir.join("Atrium Tools")),
+        // What a test wants this computer to lack.
+        lacks: ["visual", "dotnet"]
+            .into_iter()
+            .filter(|name| dir.join(format!("no-{name}")).exists())
+            .collect(),
+        ..Places::default()
     };
     let result = match request {
         Request::Launcher { launcher, target } => {

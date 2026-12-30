@@ -8,6 +8,7 @@ import { useDrag, land } from './drag'
 import { useList, type Column } from './List'
 import type { Note } from './Notice'
 import { move } from './order'
+import type { ProgramsShelf } from './programs'
 import { Release } from './RunReport'
 import { below, Tool } from './Toolbar'
 import type { Desk } from '../requests'
@@ -55,7 +56,7 @@ const first = (tools: Program[]) => [
 export const sortTools = (tools: Program[], pinned: boolean) =>
   first([{ ...purge, pinned }, ...tools])
 
-type Item = { tool: Program; status: string; last: number | undefined }
+type Item = { tool: Program; status: string; lack?: string; last: number | undefined }
 const states = {
   ready: { label: 'Ready', title: 'The program is where it should be', className: 'muted' },
   missing: { label: 'Not found', title: 'The program was moved or deleted', className: 'cross' },
@@ -92,6 +93,7 @@ export function setUpNote(offers: ToolOffer[], setUp: () => void, close: () => v
       { label: 'Set up', go: setUp },
       { label: 'Not now', go: close },
     ],
+    close,
   }
 }
 const text = ({ tool }: Item) => tool.name + ' ' + uses(tool)
@@ -99,6 +101,7 @@ const text = ({ tool }: Item) => tool.name + ' ' + uses(tool)
 export function Tools({
   tools,
   offers,
+  programs,
   at,
   pinPurge,
   sort,
@@ -114,6 +117,8 @@ export function Tools({
   tools: Program[]
   /** What the mods of the profile have besides. */
   offers: ToolOffer[]
+  /** Those with a folder of their own. */
+  programs: ProgramsShelf
   /** The tool that the sidebar wants to show here. */
   at: string | undefined
   pinPurge: (on: boolean) => void
@@ -141,6 +146,9 @@ export function Tools({
     () =>
       tools.map((tool): Item => {
         const live = open(tool)
+        const lack = ['missing', 'undeployed'].includes(tool.status)
+          ? undefined
+          : programs.lackOf(tool.id)
         const status =
           tool.id === PURGE
             ? ''
@@ -148,10 +156,10 @@ export function Tools({
               ? live.hung
                 ? 'Not responding'
                 : 'Running'
-              : states[tool.status].label
-        return { tool, status, last: runs[tool.id] }
+              : (lack?.status ?? states[tool.status].label)
+        return { tool, status, lack: live ? undefined : lack?.text, last: runs[tool.id] }
       }),
-    [tools, live, runs],
+    [tools, live, runs, programs],
   )
   const rows = useList('tools', columns, items, text)
   const byId = new Map(rows.shown.map((item) => [item.tool.id, item]))
@@ -182,6 +190,7 @@ export function Tools({
       setError(failure(err).message)
     }
   }
+  const extra = offers.length + programs.offers.length > 0
   const adder = () => table.current?.previousElementSibling?.querySelector('button')
   async function add() {
     const next = await act({ type: 'addTool' })
@@ -194,10 +203,8 @@ export function Tools({
         <div>
           <Tool
             className="primary"
-            menu={offers.length ? !!menu : undefined}
-            onClick={(e) =>
-              offers.length ? setMenu(menu ? undefined : below(e)) : void attempt(add)
-            }
+            menu={extra ? !!menu : undefined}
+            onClick={(e) => (extra ? setMenu(menu ? undefined : below(e)) : void attempt(add))}
           >
             Add tool
           </Tool>
@@ -224,7 +231,7 @@ export function Tools({
         style={rows.style}
       >
         {rows.head}
-        {shown.map(({ tool, status, last }, i) => {
+        {shown.map(({ tool, status, lack, last }, i) => {
           const own = tool.id === PURGE
           const on = tool.pinned
           const state = states[tool.status]
@@ -288,7 +295,10 @@ export function Tools({
               </span>
               <span role="cell" className="status t-small">
                 {status && (
-                  <span className={runs ? '' : state.className} data-hint={runs ? '' : state.title}>
+                  <span
+                    className={runs ? '' : lack ? 'warning' : state.className}
+                    data-hint={runs ? '' : (lack ?? state.title)}
+                  >
                     {status}
                   </span>
                 )}
@@ -368,6 +378,11 @@ export function Tools({
               title: 'One of your mods has it',
               go: () => void attempt(() => act({ type: 'setUpTools', kinds: [kind] })),
             })),
+            ...programs.offers.map((offer) => ({
+              label: offer.from ? 'Update ' + offer.name : offer.name,
+              title: 'Your library has it',
+              go: () => void programs.setUp(offer),
+            })),
             null,
             { label: 'Other program', go: () => void attempt(add) },
           ]}
@@ -380,7 +395,7 @@ export function Tools({
           tool={editing}
           act={act}
           remove={async () => {
-            await act({ type: 'removeTool', id: editing.id })
+            await programs.remove(editing)
             // Its own button is gone.
             requestAnimationFrame(() => adder()?.focus())
           }}

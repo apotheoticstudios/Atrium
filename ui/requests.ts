@@ -88,6 +88,26 @@ export type VersionFit = {
   /** Those that would work if Address Library had its file for this version. */
   unaided: string[]
 }
+/** A tool in the library that gets a folder of its own, such as SSEEdit. */
+export type Program = {
+  /** Its version in the library. */
+  id: string
+  kind: 'xedit' | 'dyndolod'
+  name: string
+  version: string
+  /** Where it goes, or null if the person has to choose. */
+  folder: string | null
+  /** The version that is set up now. */
+  from: string | null
+}
+export type Lack = 'visual' | 'dotnet' | 'resources' | 'dll' | 'texgen' | 'deploy'
+export type Programs = {
+  offers: Program[]
+  /** What each tool lacks, by its ID. The most important one comes first. */
+  lacks: Record<string, Lack[]>
+  /** The output that has to be off while a tool runs again, by the ID of the tool. */
+  old: Record<string, string>
+}
 export type VersionDownload = {
   /** One line for the console of Steam each. */
   parts: { command: string; state: 'waiting' | 'downloading' | 'done' }[]
@@ -193,6 +213,14 @@ export type Answers = {
   updateVersion: string
   /** Opens Steam, or closes it. */
   openSteam: string
+
+  programs: Programs
+  /** Null if the person closed the dialog of the system. */
+  setUpProgram: { name: string; folder: string; left: string[] } | null
+  toolFolders: { kind: Program['kind']; folders: string[]; files: string[] } | null
+  deleteToolFolders: null
+  /** Opens a page of Microsoft in the browser. */
+  runtimePage: string
 
   /** Deletes the copy and opens the profile again. */
   endSearch: Workspace

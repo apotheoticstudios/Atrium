@@ -22,6 +22,7 @@ import { Installer } from './Installer'
 import type { Assign } from './Library'
 import { aboutFile } from './nexus'
 import type { Note } from './Notice'
+import { isProgram } from './programs'
 import { count } from './words'
 
 /** An archive on its way into the library. */
@@ -223,7 +224,7 @@ export function Imports(props: {
       const result = await api.importZip(token, details, choices, known.source)
       const next = await latest.current.refresh()
       const mod = next.variants.find((v) => v.id === result.variantId)
-      if (to && mod) await latest.current.assign([to.id], [mod.modId], mod.id)
+      if (to && mod && !isProgram(mod)) await latest.current.assign([to.id], [mod.modId], mod.id)
       const label = mod ? `${mod.name} ${mod.version}` : job.filename
       drop(token)
       const { tell } = latest.current

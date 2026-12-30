@@ -59,12 +59,36 @@ fn data_folder(app: &AppHandle) -> Result<PathBuf, Failure> {
 fn catalogue(app: &AppHandle) -> Result<PathBuf, Failure> {
     Ok(data_folder(app)?.join(CATALOGUE))
 }
-/// The folders of the user where Skyrim keeps its settings.
+/// The folders of the user where Skyrim keeps its settings, and what tools have to know.
 fn places(app: &AppHandle) -> Places {
+    let paths = app.path();
+    let of = |name: &str| std::env::var_os(name).map(PathBuf::from);
+    // The user can have moved the first ones out of their own folder.
+    let refused = [
+        (paths.document_dir().ok(), "Documents"),
+        (paths.desktop_dir().ok(), "Desktop"),
+        (paths.download_dir().ok(), "Downloads"),
+        (of("OneDrive"), "OneDrive"),
+        (of("OneDriveCommercial"), "OneDrive"),
+        (paths.home_dir().ok(), "your user folder"),
+        (of("ProgramFiles(x86)"), "Program Files (x86)"),
+        (of("ProgramFiles"), "Program Files"),
+        (of("SystemRoot"), "the folder of Windows"),
+    ];
+    let refused = refused
+        .into_iter()
+        .filter_map(|(path, name)| Some((path?, name)));
+    let arm = std::env::var("PROCESSOR_IDENTIFIER").is_ok_and(|name| name.contains("ARM"));
+    let lacks = of("SystemRoot").zip(of("ProgramFiles"));
+    let lacks =
+        lacks.map(|(windows, files)| atrium_storage::launcher::runtimes(&windows, &files, arm));
     Places {
-        documents: app.path().document_dir().ok(),
-        local: app.path().local_data_dir().ok(),
+        documents: paths.document_dir().ok(),
+        local: paths.local_data_dir().ok(),
         steam: atrium_storage::launcher::steam_roots(),
+        programs: None,
+        refused: refused.collect(),
+        lacks: lacks.unwrap_or_default(),
     }
 }
 

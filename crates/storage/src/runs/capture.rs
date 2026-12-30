@@ -8,7 +8,7 @@ use crate::{
     library::{self, ImportResult, Metadata, NewFile, NewVersion},
     mutate,
     path_key::fold,
-    preview::data_path,
+    preview::{data_path, real_directory},
     priority, read_rows, select,
     unpack::{self, hex},
     Action, Failure, Progress, Result, Row, Store, Target,
@@ -20,7 +20,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, HashSet},
     fs::File,
-    path::PathBuf,
+    path::{Path, PathBuf},
 };
 
 /// How the ID of a version begins that Atrium made from files that something wrote.
@@ -79,7 +79,27 @@ const NOTHING: Failure = Failure::new(
     "None of these files is there any more, or none of them belongs to Skyrim.",
 );
 fn made_by(run: &Event) -> String {
-    format!("Files that {} wrote", run.subject)
+    made_from(&run.subject)
+}
+pub(crate) fn made_from(subject: &str) -> String {
+    format!("Files that {subject} wrote")
+}
+/// Says where the output of a profile is, for a tool that does not write into the library.
+pub(super) fn redirect(folders: &mut Vec<Folder>, output: PathBuf) {
+    folders.retain(|folder| folder.name != OUTPUT);
+    folders.push(Folder {
+        name: OUTPUT.into(),
+        path: output,
+    });
+}
+/// The folder that DynDOLOD and TexGen can make in the one that they get.
+fn own_folder(folder: &Path) -> Option<String> {
+    let entries = std::fs::read_dir(folder).ok()?.flatten();
+    let mut names = entries.map(|entry| entry.file_name().to_string_lossy().into_owned());
+    names.find(|name| {
+        let known = ["texgen_output", "dyndolod_output"];
+        known.contains(&&*fold(name)) && real_directory(&folder.join(name))
+    })
 }
 /// Saves and settings belong to a profile, not to a mod. Skyrim writes these beside its program.
 fn is_clutter(key: &str) -> bool {
@@ -157,21 +177,27 @@ impl Store {
         let folder = folders.iter().find(|folder| folder.name == OUTPUT);
         // All tools of a profile used to share one folder.
         let own = run.details.get("output").and_then(|v| v.as_str());
-        let own = own.unwrap_or_default();
+        let mut own = own.unwrap_or_default().to_owned();
+        let lods = kind_of(program.unwrap_or_default().as_ref());
+        let lods = matches!(lods, Some("dyndolod" | "texgen"));
         let folder = folder.filter(|folder| {
-            run.profile_id.as_ref() == Some(&target.id) && folder.path.join(own).is_dir()
+            run.profile_id.as_ref() == Some(&target.id) && folder.path.join(&own).is_dir()
         });
         let Some(folder) = folder else {
             return Ok(output);
         };
-        let from = folder.file(own);
+        if let Some(inner) = own_folder(&folder.path.join(&own)).filter(|_| lods) {
+            own = format!("{own}/{inner}");
+        }
+        let from = folder.file(&own);
         let from = from.trim_end_matches('/');
-        let list = atrium_scan::list(&folder.path.join(own), |_| false, |_| true);
+        let list = atrium_scan::list(&folder.path.join(&own), |_| false, |_| true);
         let list = list.map_err(|failure| Failure {
             code: failure.code,
             message: failure.message,
         })?;
         let (mut files, mut wrote) = (Vec::new(), false);
+        let mut packed = None;
         for (inside, entries) in &list.folders {
             for entry in entries.iter().filter(|entry| !entry.link) {
                 let path = match inside.as_str() {
@@ -182,13 +208,19 @@ impl Store {
                 let spelled = format!("{from}/{path}");
                 let new = since_1970(entry.written) + TICK >= run.started
                     || changed.contains(&fold(&spelled));
+                // “Zip & Exit” leaves nothing but an archive of all files.
+                if lods && inside.is_empty() && fold(&path).ends_with(".zip") {
+                    packed = packed.max(new.then_some((entry.written, path)));
+                    continue;
+                }
                 if new || data_path(&path).is_some_and(|(_, key)| had.contains(&key)) {
                     wrote |= new && !is_clutter(&fold(&path));
                     files.push((spelled, false));
                 }
             }
         }
-        if !wrote {
+        let packed = packed.filter(|_| !wrote);
+        if !wrote && packed.is_none() {
             return Ok(output);
         }
         let capture = Capture {
@@ -197,7 +229,14 @@ impl Store {
             from: Some(from.into()),
             files: None,
         };
-        let done = match self.take(&capture, files, Some(target), places, &mut progress) {
+        let done = match packed {
+            Some((_, name)) => {
+                let archive = folder.path.join(&own).join(name);
+                self.take_packed(&capture, &archive, target, &mut progress)
+            }
+            None => self.take(&capture, files, Some(target), places, &mut progress),
+        };
+        let done = match done {
             // None of it belongs to Skyrim.
             Err(failure) if failure.code == NOTHING.code => return Ok(output),
             done => done?,
@@ -213,6 +252,45 @@ impl Store {
             }
         };
         Ok(output)
+    }
+
+    /// Takes all files of an archive that a tool made of its output.
+    fn take_packed(
+        &mut self,
+        capture: &Capture,
+        archive: &Path,
+        target: &Target,
+        progress: &mut unpack::Report<'_>,
+    ) -> Result<ImportResult> {
+        let _guard = library::wait(&self.1, progress)?;
+        let run = self.2.get(capture.event)?;
+        let stage = library::stage(&self.1)?;
+        let (list, contents) = unpack::open(archive, progress)?;
+        let digests = contents.extract(&(0..list.len()).collect(), stage.path(), progress)?;
+        let mut files = BTreeMap::new();
+        for (at, member) in list.into_iter().enumerate() {
+            let inner = member
+                .path
+                .split_once('/')
+                .filter(|(top, _)| ["texgen_output", "dyndolod_output"].contains(&&*fold(top)));
+            let path = inner.map_or(&*member.path, |(_, path)| path);
+            let Some((path, key)) = data_path(path).filter(|(_, key)| !is_clutter(key)) else {
+                continue;
+            };
+            let source = stage.path().join(&digests[&at]);
+            files.insert(key, (path, source, member.path, false));
+        }
+        if files.is_empty() {
+            return Err(NOTHING);
+        }
+        let from = Gathered {
+            name: capture.name.clone(),
+            filename: made_by(&run),
+            time: run.ended.unwrap_or(now()),
+            asked: false,
+            game: false,
+        };
+        self.make_version(from, files, Some(target), progress)
     }
 
     /// `changes` are files as the event spells them, with whether each one is new.
@@ -442,6 +520,16 @@ impl Store {
             name: "Tool".into(),
             path: PathBuf::from(path),
         }));
+        let sql = "SELECT json_extract(details,'$.outputs') FROM events WHERE id=?1";
+        let outputs: Option<String> = self
+            .2
+            .db()
+            .query_row(sql, [id], |r| r.get(0))
+            .optional()?
+            .flatten();
+        if let Some(outputs) = outputs {
+            redirect(&mut folders, outputs.into());
+        }
         Ok(folders)
     }
 }

@@ -34,7 +34,7 @@ fn problems_name_the_mods_and_can_be_silenced() {
     let places = Places {
         documents: Some("C:\\Users\\me\\OneDrive - Work\\Documents".into()),
         local: None,
-        steam: Vec::new(),
+        ..Places::default()
     };
     let target = world.target();
     let problems = world
@@ -361,7 +361,7 @@ fn skyhud_without_a_preset_leads_to_its_installer() {
         let places = Places {
             documents: None,
             local: None,
-            steam: Vec::new(),
+            ..Places::default()
         };
         let all = world.store.problems(&target, &places, &mut |_| true);
         let mut all = all.unwrap().into_iter();

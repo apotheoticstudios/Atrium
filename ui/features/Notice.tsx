@@ -13,6 +13,8 @@ export type Note = {
   actions?: { label: string; go: () => void }[]
   /** All files that the text is about, when it cannot name them all. */
   files?: string[]
+  /** What closing it means, if that is an answer. */
+  close?: () => void
 }
 
 const color = { cross: 'blocked', warning: 'warning', check: '' }

@@ -32,7 +32,7 @@ pub(crate) fn is_name(path: &Path, is_link: bool) -> bool {
 
 /// A name for a file or folder that every program on Windows can use. It never has a separator in
 /// it and is never `..`, whatever `name` is.
-fn safe(name: &str) -> String {
+pub(crate) fn safe(name: &str) -> String {
     let forbidden = |c: char| {
         // Some letters only turn into forbidden ones when a program normalizes them.
         let hidden =
@@ -70,12 +70,12 @@ fn safe(name: &str) -> String {
 }
 
 /// How Windows compares names of one folder.
-fn key(name: &str) -> String {
+pub(crate) fn key(name: &str) -> String {
     check_path(name, false).map_or_else(|| name.to_lowercase(), |(_, key)| key)
 }
 
 /// The first of `name`, `name (2)` and so on that nothing has yet.
-fn free(name: &str, taken: &mut HashSet<String>) -> String {
+pub(crate) fn free(name: &str, taken: &mut HashSet<String>) -> String {
     let mut names = (2..).map(|n| format!("{name} ({n})"));
     let mut name = name.to_owned();
     while !taken.insert(key(&name)) {

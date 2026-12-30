@@ -93,7 +93,11 @@ export function ToolEdit({
               spellCheck={false}
               placeholder="None"
               value={command}
-              {...hint('Atrium fills in the folders for {game}, {data}, {plugins} and {output}')}
+              {...hint(
+                tool.suggested.includes('{backups}')
+                  ? 'Atrium fills in the folders for {game}, {data}, {plugins}, {output} and {backups}'
+                  : 'Atrium fills in the folders for {game}, {data}, {plugins} and {output}',
+              )}
               onChange={(e) => setCommand(e.currentTarget.value)}
             />
             {tool.suggested && command.trim() !== tool.suggested && (

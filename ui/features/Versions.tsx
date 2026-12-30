@@ -11,6 +11,7 @@ import type { Family } from './Library'
 import { aboutFile, SIGN_IN, unfit, type Nexus, type NexusCache } from './nexus'
 import { fitOf } from './skyrim'
 import { Tool } from './Toolbar'
+import { isProgram } from './programs'
 import { list } from './words'
 
 /** Asks for a mod once it stays open for a moment, because the arrow keys can pass many. */
@@ -254,7 +255,8 @@ export function Versions({
                   In use
                 </span>
               ) : (
-                several && (
+                several &&
+                !isProgram(v) && (
                   <button
                     className="at-use t-small"
                     aria-label={'Use version ' + v.version}

@@ -42,6 +42,7 @@ impl Lab {
             documents: None,
             local: Some(root.join("AppData")),
             steam: vec![root.join("missing"), root.join("Steam")],
+            ..Places::default()
         };
         let no_steam = STEAM.read().unwrap_or_else(PoisonError::into_inner);
         let mut lab = Self {

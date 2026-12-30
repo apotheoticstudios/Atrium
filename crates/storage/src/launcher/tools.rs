@@ -132,6 +132,8 @@ const fn known(
     }
 }
 const XEDIT: &str = r#"-SSE -D:"{data}" -P:"{plugins}""#;
+/// For one that Atrium set up. Without the last one it keeps its backups in Data.
+const OWN_XEDIT: &str = r#"-SSE -D:"{data}\" -P:"{plugins}" -B:"{backups}\""#;
 /// These end their folders with a backslash, and only take the plugins.txt that the game uses.
 const DYNDOLOD: &str = r#"-sse -d:"{data}\" -o:"{output}\""#;
 const KNOWN: [Known; 17] = [
@@ -239,6 +241,21 @@ fn output_name(path: &Path) -> String {
     recognise(path).map_or_else(|| stem(path), |known| known.kind.into()) + "_output"
 }
 
+/// What the first program of a kind is called.
+pub(super) fn name_of(kind: &str) -> Option<&'static str> {
+    KNOWN
+        .iter()
+        .find(|tool| tool.kind == kind)
+        .map(|tool| tool.name)
+}
+/// The arguments of a tool that Atrium gave a folder of its own.
+pub(super) fn own_arguments(tool: &Known) -> &'static str {
+    match tool.kind {
+        "xedit" => OWN_XEDIT,
+        _ => tool.arguments,
+    }
+}
+
 /// Which known tool a program is.
 pub(crate) fn kind_of(path: &Path) -> Option<&'static str> {
     recognise(path).map(|known| known.kind)
@@ -328,7 +345,7 @@ fn place(
     let mut rest = argument;
     while let Some((before, after)) = rest.split_once('{') {
         filled += before;
-        let name = ["game", "data", "plugins", "output"]
+        let name = ["game", "data", "plugins", "output", "backups"]
             .into_iter()
             .find(|name| after.strip_prefix(name).is_some_and(|v| v.starts_with('}')));
         let Some(name) = name else {
@@ -369,6 +386,7 @@ impl Store {
     /// The list for a profile, without tools from mods that are not on in it.
     pub(super) fn tools(&self, in_mods: &[InMod]) -> Result<Vec<Tool>> {
         let data = self.data_folder()?;
+        let made = self.made_programs();
         let mut query = self.0.prepare(
             "SELECT id,name,path,arguments,pinned FROM local_tools ORDER BY position,id",
         )?;
@@ -385,7 +403,10 @@ impl Store {
                     status,
                     kind: known.map_or("other", |tool| tool.kind),
                     arguments: r.get(3)?,
-                    suggested: known.map_or("", |tool| tool.arguments),
+                    suggested: known.map_or("", |tool| match made(&path) {
+                        true => own_arguments(tool),
+                        false => tool.arguments,
+                    }),
                     needs_deployment: known.is_some_and(|tool| tool.needs_deployment),
                     pinned: r.get(4)?,
                     path: plain_path(&path.to_string_lossy()),
@@ -603,12 +624,20 @@ impl Store {
                     folder.join("Data")
                 }
             }
+            "backups" => match self.program_folder(program, None)? {
+                Some(folder) => folder,
+                None => return Ok(None),
+            },
             _ => {
                 let Some(target) = target else {
                     return Ok(None);
                 };
                 if placeholder == "output" {
-                    let all = profile_data::folder(&self.1, &target.id, Group::Output)?;
+                    let own = self.program_folder(program, Some(&target.id))?;
+                    let all = match own {
+                        Some(folder) => folder,
+                        None => profile_data::folder(&self.1, &target.id, Group::Output)?,
+                    };
                     let own = all.join(output_name(program));
                     profile_data::ensure(&own)?;
                     own

@@ -9,13 +9,13 @@ use crate::{
     preview::{data_path, ROOT},
     Failure, Result, Store, Target,
 };
-use rusqlite::params;
+use rusqlite::{params, Connection};
 use serde::Serialize;
 use std::path::{Path, PathBuf};
 
 const IN_DATA: &str = "{data}/";
 /// The ones that belong into Data. SSEEdit and DynDOLOD must not be there.
-const KINDS: [&str; 5] = ["pandora", "fnis", "nemesis", "bodyslide", "outfitstudio"];
+pub(super) const KINDS: [&str; 5] = ["pandora", "fnis", "nemesis", "bodyslide", "outfitstudio"];
 const UNDEPLOYED: Failure = Failure::new(
     "NOT_DEPLOYED",
     "The mod with this tool is not in the game folder yet. Deploy first, then try again.",
@@ -146,12 +146,15 @@ pub(super) fn unavailable(status: &str) -> Failure {
 
 impl Store {
     pub(super) fn insert_tool(&self, name: &str, path: &str, arguments: &str) -> Result<()> {
-        self.0.execute(
-            "INSERT INTO local_tools(id,name,path,arguments,position)
-             VALUES(lower(hex(randomblob(16))),?1,?2,?3,(SELECT COUNT(*) FROM local_tools))
-             ON CONFLICT(path) DO NOTHING",
-            params![name, path, arguments],
-        )?;
-        Ok(())
+        add_row(&self.0, name, path, arguments)
     }
+}
+pub(super) fn add_row(db: &Connection, name: &str, path: &str, arguments: &str) -> Result<()> {
+    db.execute(
+        "INSERT INTO local_tools(id,name,path,arguments,position)
+         VALUES(lower(hex(randomblob(16))),?1,?2,?3,(SELECT COUNT(*) FROM local_tools))
+         ON CONFLICT(path) DO NOTHING",
+        params![name, path, arguments],
+    )?;
+    Ok(())
 }

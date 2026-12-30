@@ -209,6 +209,30 @@ pub enum Request {
         files: Vec<Edited>,
         keep: Option<Keep>,
     },
+
+    // Tools that are not in Data, such as SSEEdit.
+    /// What can be set up, and what these tools lack in a profile.
+    Programs {
+        target: Target,
+    },
+    /// Gives one a folder of its own. With `choose`, the user says where.
+    SetUpProgram {
+        id: String,
+        choose: bool,
+    },
+    /// The folders that Atrium made for a tool in the list, if it is the last that needs them.
+    ToolFolders {
+        id: String,
+    },
+    /// `files` are those that the user knows about.
+    DeleteToolFolders {
+        folders: Vec<String>,
+        files: Vec<String>,
+    },
+    /// The desktop opens the page of Microsoft that this answers.
+    RuntimePage {
+        dotnet: bool,
+    },
     /// Atrium has to start again afterwards.
     MoveLibrary,
     Backups,
@@ -288,6 +312,9 @@ impl Request {
             Self::LookAtManager => Some(Pick::Folder(
                 "Select the folder of a Mod Organizer 2 instance, or the staging folder of Vortex",
             )),
+            Self::SetUpProgram { choose: true, .. } => {
+                Some(Pick::Folder("Choose where the folder “Atrium Tools” goes"))
+            }
             Self::SaveReport { .. } => Some(Pick::NewFile("Atrium report.zip")),
             Self::SaveList { format, .. } => Some(Pick::NewFile(format.file())),
             _ => None,
@@ -301,6 +328,7 @@ impl Request {
                 | Self::Capture { .. }
                 | Self::CaptureOutput { .. }
                 | Self::MoveLibrary
+                | Self::SetUpProgram { .. }
                 | Self::SettleEdited { .. }
                 | Self::BringOver { .. }
                 | Self::ChangeVersion { .. }
@@ -311,9 +339,12 @@ impl Request {
     pub fn opens_folder(&self) -> bool {
         matches!(self, Self::ProfileFolder { .. } | Self::ModFolder { .. })
     }
-    /// The answer is a link into Steam.
-    pub fn opens_steam(&self) -> bool {
-        matches!(self, Self::UpdateVersion | Self::OpenSteam { .. })
+    /// The answer is a link into Steam or to a page of Microsoft.
+    pub fn opens_link(&self) -> bool {
+        matches!(
+            self,
+            Self::UpdateVersion | Self::OpenSteam { .. } | Self::RuntimePage { .. }
+        )
     }
 }
 
@@ -455,6 +486,18 @@ impl Store {
             Request::SettleEdited { files, keep } => {
                 json!(self.settle_edited(&files, keep.as_ref(), &mut progress)?)
             }
+            Request::Programs { target } => json!(self.programs(&target, places)?),
+            Request::SetUpProgram { id, .. } => {
+                json!(self.set_up_program(&id, context.picked, places, progress)?)
+            }
+            Request::ToolFolders { id } => json!(self.tool_folders(&id)?),
+            Request::DeleteToolFolders { folders, files } => {
+                json!(self.delete_tool_folders(&folders, &files)?)
+            }
+            Request::RuntimePage { dotnet } => json!(match dotnet {
+                true => "https://dotnet.microsoft.com/en-us/download/dotnet/10.0",
+                false => "https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist",
+            }),
             Request::MoveLibrary => json!(self.move_library(picked()?, progress)?),
             Request::Backups => json!(backups::list(&self.catalogue())),
             Request::MakeBackup => json!(backups::make(&self.0, &self.catalogue(), None)?),

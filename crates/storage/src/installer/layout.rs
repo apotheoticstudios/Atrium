@@ -6,8 +6,11 @@ use super::{
     config::{Choosable, Config, Group, Item, Rule, Step},
     Files, LeftOut,
 };
-use crate::{deployment::is_reserved, path_key::fold};
-use std::collections::{BTreeMap, BTreeSet, HashSet};
+use crate::{deployment::is_reserved, launcher::programs, path_key::fold};
+use std::{
+    collections::{BTreeMap, BTreeSet, HashSet},
+    path::Path,
+};
 
 /// Folders that Skyrim, SKSE and common tools read in Data. No word that a folder of any other
 /// kind could have as well, such as tools or docs.
@@ -182,6 +185,63 @@ fn nearest(files: &Files, is: impl Fn(&str, bool) -> bool) -> BTreeSet<&str> {
         }
     }
     roots
+}
+
+/// Which program an archive is that must not be in Data, such as SSEEdit, with its files as they are
+/// in its own folder. None if anything beside the program belongs into Data.
+pub(super) fn program(files: &Files) -> Option<(&'static str, Vec<(usize, String)>)> {
+    let mut found = BTreeSet::new();
+    for file in files.list.iter().filter(|file| file.key.ends_with(".exe")) {
+        match programs::kind(Path::new(&file.key)) {
+            Some(kind) => {
+                let folder = file.key.rfind('/').map_or(0, |end| end + 1);
+                let folder = &file.key[..folder];
+                found.insert((folder.matches('/').count(), folder, kind));
+            }
+            // Pandora and its like only work in there.
+            None if programs::is_for_data(Path::new(&file.key)) => return None,
+            None => (),
+        }
+    }
+    let &(depth, own, kind) = found.first()?;
+    if found
+        .iter()
+        .any(|(at, folder, _)| *at == depth && *folder != own)
+    {
+        return None;
+    }
+    let for_data = |name: &str, folder: bool| match folder {
+        // The programs have folders with these names themselves.
+        true => {
+            matches!(name, "data" | "root")
+                || known(name, true) && !matches!(name, "edit scripts" | "dyndolod")
+        }
+        false => known(name, false),
+    };
+    for file in &files.list {
+        let mut start = 0;
+        // What is deeper in the folder of the program is a part of it.
+        while !(start > own.len() && file.key[..start].starts_with(own)) {
+            let (name, folder) = top(&file.key, &file.key[..start]);
+            if for_data(name, folder) {
+                return None;
+            }
+            if !folder {
+                break;
+            }
+            start += name.len() + 1;
+        }
+    }
+    let below = files.below(own.trim_end_matches('/'));
+    let inside = |at: usize| {
+        let path = files.list[at].path.splitn(depth + 1, '/').last();
+        (at, path.unwrap_or_default().to_owned())
+    };
+    let own = below.map(inside).filter(|(_, path)| {
+        let (name, folder) = top(path, "");
+        !leftover(&name.to_lowercase(), folder)
+    });
+    Some((kind, own.collect()))
 }
 
 /// What a folder of the archive has for Data, and for the folder of SkyrimSE.exe.

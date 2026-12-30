@@ -16,8 +16,8 @@ mod evidence;
 mod tests;
 pub(crate) mod watch;
 
+pub(crate) use capture::{made_from, Gathered, MADE};
 pub use capture::{Capture, Made, Output};
-pub(crate) use capture::{Gathered, MADE};
 pub use causes::{Cause, Certainty};
 pub use evidence::Finding;
 
@@ -65,6 +65,12 @@ pub struct Places {
     pub documents: Option<PathBuf>,
     pub local: Option<PathBuf>,
     pub steam: Vec<PathBuf>,
+    /// Where tools such as SSEEdit get their folders, unless the user chose another place.
+    pub programs: Option<PathBuf>,
+    /// Folders where such tools do not work, with what the user knows them as.
+    pub refused: Vec<(PathBuf, &'static str)>,
+    /// What DynDOLOD needs of Windows and does not find: "visual" and "dotnet".
+    pub lacks: Vec<&'static str>,
 }
 
 /// How a run went.
@@ -326,6 +332,14 @@ impl Store {
         let output = tool.map(|target| self.output_for(program, target));
         let output = output.transpose()?.flatten();
         let mut folders = self.folders(places, target.map(|target| target.id.as_str()))?;
+        // Some tools cannot write into the library, which is in AppData.
+        let real = program.canonicalize().unwrap_or(program.to_owned());
+        let outputs = tool.filter(|_| output.is_some());
+        let outputs = outputs.map(|target| self.program_folder(&real, Some(&target.id)));
+        let outputs = outputs.transpose()?.flatten();
+        if let Some(outputs) = &outputs {
+            capture::redirect(&mut folders, outputs.clone());
+        }
         // A tool keeps its logs and settings beside itself. Windows has two spellings of a path, and
         // the folder of the game has the other one.
         let real = |path: &Path| path.canonicalize().unwrap_or(path.to_owned());
@@ -359,6 +373,9 @@ impl Store {
         }
         if let Some(output) = output.as_deref().map(Path::new) {
             details["output"] = json!(output.file_name().map(|name| name.to_string_lossy()));
+        }
+        if let Some(outputs) = &outputs {
+            details["outputs"] = json!(outputs);
         }
         if let Some(target) = tool {
             // Its output is out of date once that changes.

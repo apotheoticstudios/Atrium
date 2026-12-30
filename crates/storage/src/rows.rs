@@ -1,4 +1,4 @@
-use crate::Row;
+use crate::{library::PROGRAM, Row};
 use rusqlite::{params, Connection, Transaction};
 
 /// Returns the profile's rows in load order. An unknown profile yields an empty list.
@@ -18,6 +18,7 @@ pub(crate) fn read_rows(db: &Connection, id: &str) -> rusqlite::Result<Vec<Row>>
 /// Replaces every row of the profile, numbering positions from zero in slice order.
 /// The caller checks revision, duplicate mod families and profile existence, and must
 /// roll back on error because the old rows are deleted before the new ones are inserted.
+/// Leaves out programs, which must not get into Data.
 pub(crate) fn replace_rows(tx: &Transaction<'_>, id: &str, rows: &[Row]) -> rusqlite::Result<()> {
     let mut delete = tx.prepare("DELETE FROM profile_mods WHERE profile_id = ?1")?;
     delete.execute([id])?;
@@ -26,7 +27,10 @@ pub(crate) fn replace_rows(tx: &Transaction<'_>, id: &str, rows: &[Row]) -> rusq
         "INSERT INTO profile_mods (profile_id, position, variant_id, enabled)
          VALUES (?1, ?2, ?3, ?4)",
     )?;
-    for (position, row) in (0_i64..).zip(rows) {
+    let mods = rows
+        .iter()
+        .filter(|row| !row.variant_id.starts_with(PROGRAM));
+    for (position, row) in (0_i64..).zip(mods) {
         insert.execute(params![id, position, row.variant_id, row.enabled])?;
     }
     Ok(())

@@ -16,7 +16,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-- **Review of Browse, tools and folders, then SSEEdit, DynDOLOD and TexGen** (Claude): `crates/storage/src/folders*`, `crates/storage/src/launcher*`, `crates/storage/src/library.rs`, `crates/storage/src/place.rs`, `crates/storage/src/runs/capture.rs`, `src-tauri/src/launcher.rs`, `src-tauri/src/sites.rs`, `src-tauri/src/runs.rs`, `ui/App.tsx`, `ui/sites.ts`, `ui/features/`. H22 to H28 wait for the build after the review.
+Nothing.
 
 ## Hands-on queue for Codex
 
@@ -103,6 +103,7 @@ For each row: its ID and build, what you did, what you expected, what happened, 
 - Windows for websites and for a free account, and the card with their progress (`5f57fab`), in the app itself: H19 to H21. On the Mac, the built app passed with made-up pages: no commands, other pages go to the browser, downloads, refused files, a pop-up, the sign-in after a restart, and the card while the window moved, shrank and closed. Two real websites and the sign-in page of Nexus Mods open. No real download, no sign-in and no nxm link was tried in a window.
 - Everything in H11 to H14 with real downloads and a real start of Skyrim. The automatic tests use made-up mods and downloads.
 - Folders with names in the library, editing in `Mods`, and the question about it (`eb5a803`), in the app itself: H25 to H28. On the Mac, the tests pass, and the first run took 11 s for 30,000 small files. An import takes about 30 ms longer if it begins in the middle of that. Not measured on Windows.
+- SSEEdit, DynDOLOD and TexGen with a folder of their own: H29 to H33. The tests use made-up archives. None of the real programs was downloaded or started, so the layout of the real archives, the check of the runtimes, and what TexGen and DynDOLOD do with their arguments are not confirmed.
 - The adult mark, requirements on another website and setting up a tool after its mod: H22 to H24.
 - Settings that change in the game and stay with their profile (`341ba89`), in the app itself. The automatic tests pass on Windows, and H10 is the hands-on test.
 - Settings files of Base Object Swapper 4, AnimObject Swapper 3 and Crafting Recipe Distributor 5 in their own folders, with the real plugins in the game. Tests with made-up plugins pass on the Mac.
@@ -113,6 +114,9 @@ For each row: its ID and build, what you did, what you expected, what happened, 
 - If Atrium is killed right after a version change succeeds, the download folder of Steam can stay behind.
 - The import cannot tell that a mod is for the original Skyrim. Only Problems says so, after it is installed.
 - Builds before `03ef7f3` open a library with folders for the profiles, but cannot move it: "The library has a link in it". The catalogue is the same.
+- Builds without the setup of SSEEdit and DynDOLOD show these in Library as mods that a profile can have. Do not turn them on there. The catalogue is the same.
+- SSEEdit or DynDOLOD that was imported by an older build stays in the library as a mod with only its scripts. **Reinstall** in Library makes a tool of it, and the old version can be deleted.
+- The folder for the output of TexGen and DynDOLOD is not emptied before they run again. Files that a new run does not write stay in their mod.
 - `folder_arguments_and_environment_arrive_as_they_are` in `crates/run` failed once on a busy Mac and passed afterwards.
 
 ## Next

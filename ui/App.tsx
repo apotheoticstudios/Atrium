@@ -33,6 +33,7 @@ import { useNotes } from './features/notes'
 import { Notice, type Note } from './features/Notice'
 import { sameRows } from './features/order'
 import { Plugins } from './features/Plugins'
+import { isProgram, SettingUp, usePrograms } from './features/programs'
 import { policyForRows, samePolicy } from './features/policy'
 import { Problems } from './features/Problems'
 import { Profiles } from './features/Profiles'
@@ -84,6 +85,7 @@ type Step = Draft & { sections?: Section[]; page: Page; view: View }
 /** Unsaved changes, and the profile that they belong to. */
 type Own = Draft & { id: string }
 
+const NONE: never[] = []
 /** The checks before a launch that a deploy puts right. */
 const FOLDER = ['Recovery', 'Deployment']
 const target = ({ id, revision }: Profile) => ({ id, revision })
@@ -584,6 +586,33 @@ export function App(props: AppProps) {
     show: setNote,
   })
 
+  const programs = usePrograms({
+    desk: props.desk,
+    launch: launch?.profile === id ? launch : undefined,
+    profile: saved && target(saved),
+    variants: data?.variants ?? NONE,
+    free: still && !!id && !live.length && !starting.length && !deploy.run,
+    note,
+    asked: asked.programs ?? NONE,
+    answer: useCallback(
+      (id) => setAsked({ ...asked, programs: [...(asked.programs ?? []), id] }),
+      [asked, setAsked],
+    ),
+    show: setNote,
+    act,
+    start: (id) => attempt(id, () => start(id, { type: 'runTool', id })),
+    rows: () => latest().rows,
+    turnOff: (off) =>
+      change({
+        rows: latest().rows.map((r) => (r.variantId === off ? { ...r, enabled: false } : r)),
+      }),
+    deploy: (after) => deploy.before(after),
+    browse: (page) => {
+      setNote(null)
+      go('browse', String(page))
+    },
+  })
+
   const sorts = useRef(0)
   /** Shows the new order at once. Only the answer to the last one counts. */
   async function sortList(ids: string[]) {
@@ -793,7 +822,8 @@ export function App(props: AppProps) {
         const own = (row: Row) => family.get(row.variantId) === modId
         if (version === null) return rows.filter((row) => !own(row))
         // The newest version comes first.
-        const variantId = version ?? variants.find((v) => v.modId === modId)!.id
+        const variantId = version ?? variants.find((v) => v.modId === modId && !isProgram(v))?.id
+        if (!variantId || isProgram({ id: variantId })) return rows
         if (!rows.some(own)) return [...rows, { variantId, enabled: true }]
         return rows.map((row) => (own(row) ? { ...row, variantId } : row))
       }, rows),
@@ -802,7 +832,8 @@ export function App(props: AppProps) {
 
   /** Turns on the mods from these pages in the open profile, and one version of each of the others. */
   using.current = (pages, versions = []) => {
-    const variants = withPages(now.current.data!.variants, nexus.sources)
+    const all = withPages(now.current.data!.variants, nexus.sources)
+    const variants = all.filter((v) => !isProgram(v))
     const family = new Map(variants.map((v) => [v.id, v.modId]))
     const rows = [...latest().rows]
     for (const page of pages) {
@@ -816,7 +847,9 @@ export function App(props: AppProps) {
       if (at >= 0) rows[at] = { ...rows[at], enabled: true }
       else rows.push({ variantId: variants.find((v) => v.modId === own[0])!.id, enabled: true })
     }
-    for (const same of versions) {
+    for (const found of versions) {
+      const same = found.filter((v) => !isProgram(v))
+      if (!same.length) continue
       const [{ id, modId }] = same
       // Only the person knows which one of several mods is meant.
       if (same.some((v) => v.modId !== modId)) continue
@@ -874,7 +907,7 @@ export function App(props: AppProps) {
     if (await act(action))
       setRuns({ ...runs, [profile!.id]: { ...runs[profile!.id], [tool]: Date.now() } })
   }
-  const run = (id: string) => attempt(id, () => start(id, { type: 'runTool', id }))
+  const run = (id: string) => programs.run(id)
   /** Starts Skyrim, once it has the files of the profile, or `bare` without them. */
   async function play(bare = false) {
     if (deploy.after(play)) return
@@ -1261,6 +1294,7 @@ export function App(props: AppProps) {
           <Tools
             tools={tools}
             offers={launch?.offers ?? []}
+            programs={programs}
             at={at}
             pinPurge={(on) => setPins(on ? [PURGE] : [])}
             sort={sortList}
@@ -1335,13 +1369,8 @@ export function App(props: AppProps) {
             }}
           />
         )}
-        {note && (
-          <Notice
-            note={note}
-            // Closing the question about a tool is a "Not now".
-            close={note === asking.current ? note.actions![1].go : () => setNote(null)}
-          />
-        )}
+        <SettingUp task={programs.task} />
+        {note && <Notice note={note} close={note.close ?? (() => setNote(null))} />}
       </div>
       {collections.asked && (
         <InstallCollection

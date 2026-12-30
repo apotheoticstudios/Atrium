@@ -96,6 +96,8 @@ impl From<std::io::Error> for Failure {
     }
 }
 
+/// How the ID of a version begins that is a program, such as SSEEdit. No profile ever has one.
+pub(crate) const PROGRAM: &str = "tool-";
 const LONGEST_VERSION: usize = 40;
 impl Metadata {
     pub(super) fn validate(self) -> Result<Self> {
@@ -887,11 +889,14 @@ impl Store {
             hash.update(format!("{key}\n{}\n", package.files.list[*at].key));
         }
         let mut id = format!("zip-{digest}");
-        let special = format!("{id}-{}", &unpack::hex(hash)[..16]);
+        let mut special = format!("{id}-{}", &unpack::hex(hash)[..16]);
         // Atrium used to import archives just as they are packed.
         let old = self.list_files(&id)?.into_iter();
         let old: HashSet<_> = old.filter_map(|f| Some(data_path(&f.path)?.1)).collect();
-        if asks || !(old.is_empty() || plan.files.keys().all(|key| old.contains(key))) {
+        if package.program.is_some() {
+            id = format!("{PROGRAM}{digest}");
+            special = id.clone();
+        } else if asks || !(old.is_empty() || plan.files.keys().all(|key| old.contains(key))) {
             id = special.clone();
         }
         let query = "SELECT id FROM variants WHERE id IN (?1,?2)";
@@ -955,7 +960,7 @@ impl Store {
             })
             .collect();
         let website = package.info.website.as_deref();
-        if !crate::collections::is_change(&package.filename) {
+        if package.program.is_none() && !crate::collections::is_change(&package.filename) {
             // The same mod from another archive.
             let page = nexus::named(&named, website).map(|origin| origin.mod_id);
             let same = with_files(&self.0, &files, page)?;

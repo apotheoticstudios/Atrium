@@ -17,6 +17,7 @@ import { failure } from './failure'
 import type { Note } from './Notice'
 import { isOpen, type Nexus, type Wanted } from './nexus'
 import type { Page } from './Sidebar'
+import { isProgram } from './programs'
 import { count, list as listed } from './words'
 
 /** A collection as the person sees it: one revision, and what goes on with it. */
@@ -73,6 +74,8 @@ export type Has = 'on' | 'off' | 'other' | 'none'
 export function reader({ rows }: Profile, variants: Map<string, Variant>) {
   const own = new Map(rows.map((row) => [variants.get(row.variantId)?.modId, row]))
   return ({ versions }: Member): Has => {
+    // A tool has a folder of its own.
+    if (versions.some((id) => isProgram({ id }))) return 'on'
     const row = own.get(variants.get(versions[0])?.modId)
     if (!row) return 'none'
     return row.variantId !== versions[0] ? 'other' : row.enabled ? 'on' : 'off'
@@ -82,6 +85,7 @@ export function reader({ rows }: Profile, variants: Map<string, Variant>) {
 export const restored = (rows: Row[], mods: Member[], variants: Map<string, Variant>) =>
   mods
     .flatMap(({ versions }) => versions)
+    .filter((id) => !isProgram({ id }))
     .reduce((rows, variantId) => {
       const family = variants.get(variantId)?.modId
       const at = rows.findIndex((row) => variants.get(row.variantId)?.modId === family)

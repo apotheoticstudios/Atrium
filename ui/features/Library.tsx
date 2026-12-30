@@ -8,6 +8,7 @@ import { useList, type Column } from './List'
 import { Copy } from './ModDetails'
 import type { Shown } from './Mods'
 import { judge } from './pairs'
+import { isProgram } from './programs'
 import { useSelect } from './select'
 import { SIGN_IN, type Newer, type Nexus, type Wanted } from './nexus'
 import { Thanks } from './Thanks'
@@ -53,7 +54,10 @@ const spare = (mod: Family) => {
   const used = inUse(mod)
   return used.size ? mod.versions.slice(1).filter((v) => !used.has(v)) : []
 }
-const unused = (mods: Family[]) => mods.flatMap((m) => (m.used.size ? spare(m) : m.versions))
+/** A tool such as SSEEdit, which no profile can have. */
+const isTool = (mod: Family) => mod.versions.every(isProgram)
+const idle = (mod: Family) => !mod.used.size && !isTool(mod)
+const unused = (mods: Family[]) => mods.flatMap((m) => (idle(m) ? m.versions : spare(m)))
 const nowhere = 'No category'
 const category = (mod: Family) => mod.category || nowhere
 
@@ -79,7 +83,7 @@ const views: Record<
   free: {
     label: 'Not used',
     title: 'Mods that no profile has',
-    has: (mod) => !mod.used.size,
+    has: idle,
   },
   old: {
     label: 'Older versions',
@@ -176,6 +180,7 @@ export function Library({
     setOpen(true)
   }, [at])
   const own = list.shown.filter((mod) => chosen.has(mod.id))
+  const fit = own.filter((mod) => !isTool(mod))
   const free = unused(mods)
   const [total, wasted] = [space(data.variants), space(free)]
 
@@ -219,7 +224,7 @@ export function Library({
   const ids = (mods: Family[]) => mods.map((mod) => mod.id)
   /** Keeps the version where a profile has one already. */
   const toggle = (id: string, mods: Family[]) => {
-    const missing = mods.filter((mod) => !mod.used.has(id))
+    const missing = mods.filter((mod) => !mod.used.has(id) && !isTool(mod))
     void (missing.length ? assign([id], ids(missing)) : assign([id], ids(mods), null))
   }
 
@@ -384,7 +389,7 @@ export function Library({
             const about = chosen.has(id) ? own : mods.filter((mod) => mod.id === id)
             const page = about.length === 1 ? pageOf(about[0]) : undefined
             const site = about.length === 1 && !page ? siteOf(about[0]) : undefined
-            const full = about.every((mod) => mod.used.has(profile.id))
+            const full = about.every((mod) => isTool(mod) || mod.used.has(profile.id))
             const newer = about.filter((mod) => updates.has(mod.id))
             const stored = about
               .map((mod) => mod.used.get(profile.id) ?? mod.versions[0])
@@ -431,11 +436,15 @@ export function Library({
                   go: () => void reinstall(stored.map((v) => v.id)),
                 },
                 null,
-                {
-                  label: full ? 'Remove from profile' : 'Add to profile',
-                  title: profile.name,
-                  go: () => toggle(profile.id, about),
-                },
+                ...(about.every(isTool)
+                  ? []
+                  : [
+                      {
+                        label: full ? 'Remove from profile' : 'Add to profile',
+                        title: profile.name,
+                        go: () => toggle(profile.id, about),
+                      },
+                    ]),
                 { label: 'Delete', go: () => askDelete(about) },
                 ...(mods.some(views.free.has)
                   ? [{ label: 'Delete all unused mods', go: () => setTidying('free') }]
@@ -515,10 +524,16 @@ export function Library({
                     version={only.versions[0].version}
                   />
                 )}
-                <h3 className="t-small">Profiles</h3>
-                {profiles.map(({ id, name }) => {
-                  const having = own.filter((mod) => mod.used.has(id)).length
-                  const full = having === own.length
+                {fit.length ? (
+                  <h3 className="t-small">Profiles</h3>
+                ) : (
+                  <p className="t-body">
+                    A program with a folder of its own. You find it in Tools.
+                  </p>
+                )}
+                {(fit.length ? profiles : []).map(({ id, name }) => {
+                  const having = fit.filter((mod) => mod.used.has(id)).length
+                  const full = having === fit.length
                   const version = only?.used.get(id)
                   return (
                     <div key={id} className="p">
@@ -537,11 +552,13 @@ export function Library({
                             setMenu({
                               at: { anchor: e.currentTarget },
                               label: 'Version in ' + name,
-                              items: only.versions.map((v) => ({
-                                label: v.version,
-                                checked: v === version,
-                                go: () => void (v !== version && assign([id], [only.id], v.id)),
-                              })),
+                              items: only.versions
+                                .filter((v) => !isProgram(v))
+                                .map((v) => ({
+                                  label: v.version,
+                                  checked: v === version,
+                                  go: () => void (v !== version && assign([id], [only.id], v.id)),
+                                })),
                             })
                           }
                         >
@@ -549,7 +566,7 @@ export function Library({
                         </button>
                       ) : (
                         <span className="t-small muted">
-                          {having > 0 && !full && `${having} of ${own.length}`}
+                          {having > 0 && !full && `${having} of ${fit.length}`}
                         </span>
                       )}
                       <button
@@ -558,7 +575,7 @@ export function Library({
                         aria-checked={full}
                         aria-label={name}
                         {...hint((full ? 'Remove from ' : 'Add to ') + name)}
-                        onClick={() => toggle(id, own)}
+                        onClick={() => toggle(id, fit)}
                       >
                         {full ? 'Added' : 'Add'}
                       </button>

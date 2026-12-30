@@ -467,7 +467,7 @@ The library keeps a copy of every archive. Its SHA-256 is its name there, and Ne
 
 ### Starting programs
 
-`crates/run` creates the process on Windows. Skyrim gets `SteamAppId`, so that Steam does not start its launcher instead. A tool that needs administrator rights goes through the question of Windows. Atrium never ends a program, and the game goes on when Atrium quits. After a restart, `rejoin` opens the same process again by its number and start time, so Windows still tells its exit code. If it ended in between, only Steam's log or a crash report may say how, and otherwise the run is unclear. Arguments of a tool are one text with `{game}`, `{data}`, `{plugins}` and `{output}`. Shells cannot be tools.
+`crates/run` creates the process on Windows. Skyrim gets `SteamAppId`, so that Steam does not start its launcher instead. A tool that needs administrator rights goes through the question of Windows. Atrium never ends a program, and the game goes on when Atrium quits. After a restart, `rejoin` opens the same process again by its number and start time, so Windows still tells its exit code. If it ended in between, only Steam's log or a crash report may say how, and otherwise the run is unclear. Arguments of a tool are one text with `{game}`, `{data}`, `{plugins}`, `{output}` and `{backups}`. Shells cannot be tools.
 
 A tool with `{output}` in its arguments writes into its own folder below `output` of the profile, such as `xlodgen_output`. What older versions left in `output` itself stays there. Once it ended well, the page asks for `captureOutput`, which makes a new version of the mod "Pandora Output", or of the same for another tool. It takes the files that this run wrote and those of the last version that are still there. The mod keeps its place, and the same files again are no new version. Pandora ignores `--output` since 4.2, so `launcher/pandora.rs` writes the folders of the profile into its `Settings.json` before every start. If that fails, Pandora does not start, because it would write into the game. BodySlide only takes `--targetdir` together with an outfit to build, so `launcher/bodyslide.rs` does the same with its `Config.xml`. For tools without such a folder, **Make a mod** is under **Files** of their last run, which opens from the page Tools. The question about files that changed since the last deploy does the same with one press, for a plugin that SSEEdit cleaned.
 
@@ -479,7 +479,23 @@ What the tools ask for, and where that is written:
 - **BodySlide and Outfit Studio**: a mod, started from the real Data folder of the game. [Installation and settings, command line](https://github.com/ousnius/BodySlide-and-Outfit-Studio/wiki). Only BodySlide has an output folder.
 - **FNIS**: `RedirectFiles="…"` for its output. Its own page does not open without a browser, so this is from [the FNIS plugin for MO2](https://github.com/ModOrganizer2/modorganizer-fnistool).
 - **Nemesis**: it takes the Data folder above its own and writes there. It has no setting for its output, only `nemesis.ini` for that folder. [Source](https://github.com/ShikyoKira/Project-New-Reign---Nemesis-Main), `src/nemesisinfo.cpp`.
-- **SSEEdit, DynDOLOD and TexGen** are not offered. [xEdit](https://tes5edit.github.io/docs/2-overview.html) must not be in Data, and [DynDOLOD](https://dyndolod.info/Installation-Instructions) neither in the game nor in the folders of a mod manager.
+- **SSEEdit**: neither in Data nor in the folder of the game. Without `-B:`, its backups go to `Data\SSEEdit Backups`. Folders end with a backslash. It keeps its settings in AppData, for all versions. [Overview](https://tes5edit.github.io/docs/2-overview.html).
+- **DynDOLOD and TexGen**: not in Program Files, the folders of the user, SteamApps, the game, Data or the folders of a mod manager, and the same goes for their output. [Installation](https://dyndolod.info/Installation-Instructions), [order](https://dyndolod.info/Generation-Instructions), [arguments](https://dyndolod.info/Help/Command-Line-Argument), [new versions](https://dyndolod.info/Updating), [files](https://dyndolod.info/Downloads).
+
+#### Tools with a folder of their own
+
+`launcher/programs.rs` sets up SSEEdit, and DynDOLOD with TexGen. It needs no new version of the database.
+
+- `layout::program` recognises an archive by the names of its programs. It is a mod if it has an installer, a tool that works in Data, or anything else for Data.
+- Such a version has an ID that begins with `tool-`. `replace_rows` leaves it out of every profile, so nothing deploys it. Its mod counts as there for the mods that require it.
+- Setting up copies the files to `<base>/<name>/<version>`. The base is `Atrium Tools` at the top of the drive of the library, or in a folder that the user chose. `refusal` and `refused_here` know the places where these tools do not work. A copy is called `.atrium-…` until all of it is on the drive.
+- `tools.json` in the library lists the folders that Atrium made, the digest of each file in them, and copies that are not complete. Without it, Atrium treats these folders like any other and never deletes one.
+- `{backups}` is `<base>/SSEEdit/Backups`. The output is in `<base>/Output/<profile>`, and the run notes that folder as `outputs`. Neither is ever deleted, also not with the profile.
+- A new version gets a new folder, and the tools in the list keep their name, place, pin and arguments. Presets of DynDOLOD that the user made come along. Its INI files do so only if the old and the new version ship the same one.
+- `-p:`, `-m:` and `-t:` are left out. DynDOLOD then finds the plugins.txt and the INI files that the game uses, which are the ones of the deployed profile.
+- `programs` says what a tool lacks. The runtimes are looked for in System32 and in `dotnet/shared`, or `dotnet/x64/shared` on ARM. Atrium only opens the page of Microsoft.
+- The output of TexGen is turned off and deployed away before TexGen runs again. “Zip & Exit” leaves only a ZIP, and `captureOutput` then takes the files from it.
+- A program of these kinds that the user added stays as it is, and nothing is asked about it.
 
 ### Real game folder
 

@@ -60,7 +60,7 @@ pub async fn request(app: AppHandle, request: Request) -> Result<Value, Failure>
         });
         let looks = matches!(request, Request::LookAtManager);
         let moves = matches!(request, Request::MoveLibrary);
-        let opens = request.opens_steam();
+        let opens = request.opens_link();
         let shows = request.opens_folder();
         let restarts = moves || matches!(request, Request::RestoreBackup { .. });
         let manager = || MANAGER.lock().unwrap_or_else(PoisonError::into_inner);
@@ -86,7 +86,7 @@ pub async fn request(app: AppHandle, request: Request) -> Result<Value, Failure>
             *manager() = picked;
         }
         if let Some(link) = answer.as_str().filter(|_| opens) {
-            browse(link).map_err(|_| Failure::new("OPEN", "Could not open Steam."))?;
+            browse(link).map_err(|_| Failure::new("OPEN", "Could not open this link."))?;
         }
         if let Some(folder) = answer.as_str().filter(|_| shows) {
             open_local(Path::new(folder))?;

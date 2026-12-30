@@ -22,6 +22,7 @@ import {
 import { fitOf, lacks, loaderOf, mainOf, pick } from './skyrim'
 import { Thanks } from './Thanks'
 import { useDetails } from './Versions'
+import { isProgram } from './programs'
 import { list } from './words'
 
 /** Versions in the library that came from Nexus Mods, by the number of their mod there. */
@@ -40,7 +41,8 @@ export function idleOf(own: Own, rows: Row[], variants: Variant[]): Set<number> 
   const used = new Set(rows.flatMap((row) => (row.enabled ? row.variantId : [])))
   const on = new Set(variants.flatMap((v) => (used.has(v.id) ? v.modId : [])))
   const idle = [...own].filter(
-    ([, all]) => all.every((v) => v.modId === all[0].modId) && !on.has(all[0].modId),
+    ([, all]) =>
+      all.every((v) => v.modId === all[0].modId) && !on.has(all[0].modId) && !all.every(isProgram),
   )
   return new Set(idle.map(([page]) => page))
 }
