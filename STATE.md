@@ -17,6 +17,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 ## In progress
 
 - Files of mods that are off or deleted are gone by the next launch, without anything new on screen: `crates/storage/src/deployment.rs` and `deployment/`, `health.rs`, `requests.rs`, `launcher.rs` and `launcher/`, `src-tauri/src/launcher.rs` and `runs.rs`, `ui/App.tsx`, `ui/features/deploy.ts`, `Library.tsx`, `fixes.ts` and `runs.ts`, with their tests.
+- A page that dresses NPCs in the clothes of mods, hidden without a program beside Atrium, as Outfits is: `crates/storage/src/clothing.rs`, `outfits.rs` (one function split), `ui/clothing.ts`, `ui/features/Clothing.tsx`, `dress.ts`, `Sidebar.tsx`, `ui/icons.tsx`, `ui/design.css`, with their tests. It also adds a few lines to `requests.rs` and `ui/App.tsx`, but only after the row above is gone.
 
 ## Hands-on queue for Codex
 
