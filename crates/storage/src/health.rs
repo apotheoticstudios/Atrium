@@ -634,7 +634,7 @@ impl Store {
         )?;
         list(
             "backups",
-            "SELECT DISTINCT original,path,0 FROM managed_files WHERE original IS NOT NULL",
+            "SELECT DISTINCT original,path,0 FROM managed_files WHERE original!=digest",
         )?;
         let folder = self.0.query_row("SELECT folder FROM deployment", [], |r| {
             r.get::<_, String>(0)

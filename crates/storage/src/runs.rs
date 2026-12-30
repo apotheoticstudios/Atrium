@@ -365,10 +365,14 @@ impl Store {
         }
         // Until the run is saved, so that no other look takes what it does for a change from outside.
         let _looking = looking();
-        if self.open_runs()?.is_empty() {
+        let open = self.open_runs()?;
+        if open.is_empty() {
             self.outside(&folders)?;
         }
         if let (Some(target), Some(output)) = (tool, &output) {
+            if open.iter().all(|run| run.program != program) {
+                self.make_room(program, target, Path::new(output))?;
+            }
             match kind_of(program) {
                 Some("pandora") => self.settle_pandora(program, target, output, places)?,
                 Some("bodyslide") => self.settle_bodyslide(program, target, output)?,

@@ -3,7 +3,8 @@
 use super::watch::{since_1970, Folder};
 use crate::{
     deployment::is_reserved,
-    events::{now, Event, Happened},
+    events::{now, Event, FileChange, Happened},
+    journal::retry,
     launcher::{is_regular, kind_of},
     library::{self, ImportResult, Metadata, NewFile, NewVersion},
     mutate,
@@ -18,8 +19,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{BTreeMap, HashSet},
-    fs::File,
+    collections::{BTreeMap, HashMap, HashSet},
+    fs::{self, File},
     path::{Path, PathBuf},
 };
 
@@ -94,7 +95,7 @@ pub(super) fn redirect(folders: &mut Vec<Folder>, output: PathBuf) {
 }
 /// The folder that DynDOLOD and TexGen can make in the one that they get.
 fn own_folder(folder: &Path) -> Option<String> {
-    let entries = std::fs::read_dir(folder).ok()?.flatten();
+    let entries = fs::read_dir(folder).ok()?.flatten();
     let mut names = entries.map(|entry| entry.file_name().to_string_lossy().into_owned());
     names.find(|name| {
         let known = ["texgen_output", "dyndolod_output"];
@@ -108,6 +109,59 @@ pub(crate) fn is_clutter(key: &str) -> bool {
 }
 
 impl Store {
+    /// Empties the folder for the output of a tool that has to start without its last one.
+    /// - TexGen leaves what it does not make any more, and its documentation has people delete that.
+    /// - xLODGen skips each terrain texture that is there already, whatever its settings are now.
+    ///   It can take hours, so everything stays while a run is not in the mod yet.
+    pub(super) fn make_room(&self, program: &Path, target: &Target, output: &Path) -> Result<()> {
+        let name = output.file_name().unwrap_or_default().to_string_lossy();
+        match kind_of(program) {
+            Some("texgen") => (),
+            Some("xlodgen") if self.is_saved(&target.id, &name)? => (),
+            _ => return Ok(()),
+        }
+        for entry in fs::read_dir(output)? {
+            let path = entry?.path();
+            retry(|| match real_directory(&path) {
+                true => fs::remove_dir_all(&path),
+                false => fs::remove_file(&path),
+            })?;
+        }
+        Ok(())
+    }
+    /// Whether the mod has all that good runs wrote into this folder.
+    fn is_saved(&self, profile: &str, output: &str) -> Result<bool> {
+        let runs = {
+            let db = self.2.db();
+            let mut find = db.prepare(
+                "SELECT id,json_extract(details,'$.captured') IS NOT NULL OR EXISTS(
+                     SELECT 1 FROM events c WHERE c.kind='capture'
+                     AND json_extract(c.details,'$.from')=e.id AND c.outcome='done'),
+                 COALESCE(json_extract(details,'$.said'),json_extract(details,'$.verdict'),'unclear')
+                 FROM events e WHERE kind='tool' AND profile_id=?1
+                 AND json_extract(details,'$.output')=?2 ORDER BY id DESC",
+            )?;
+            let runs = find.query_map([profile, output], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?))
+            })?;
+            runs.collect::<rusqlite::Result<Vec<(i64, bool, String)>>>()?
+        };
+        let folder = format!("{OUTPUT}/{output}/");
+        for (id, captured, verdict) in runs {
+            if captured {
+                break;
+            }
+            let wrote = |change: &FileChange| {
+                change.kind != Happened::Removed && change.path.starts_with(&folder)
+            };
+            let worked = matches!(&*verdict, "good" | "unclear");
+            if worked && self.2.all_files(id)?.iter().any(wrote) {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// Adds the files as a new version of a mod with this name and turns it on in the profile, in
     /// place of an older version. The files stay where they are. In the folder of the game they
     /// belong to the deployment from then on, so the next one takes them away if the mod is off.
@@ -125,7 +179,7 @@ impl Store {
             there.map(|c| (c.path, c.kind == Happened::Added)).collect()
         });
         let result =
-            changes.and_then(|files| self.take(capture, files, target, places, &mut progress));
+            changes.and_then(|files| self.take(capture, files, &[], target, places, &mut progress));
         if let Ok(done) = &result {
             event.detail("variantId", done.variant_id.as_str());
         }
@@ -144,15 +198,17 @@ impl Store {
         let run = self.2.get(event)?;
         let before = read_rows(&self.0, &target.id)?;
         let last = self.last_made(&before, &run.subject)?;
-        let mut had = HashSet::new();
-        if let Some((_, Row { variant_id: id, .. })) = &last {
-            let sql = "SELECT path_key FROM variant_files WHERE variant_id=?1";
-            let mut find = self.0.prepare(sql)?;
-            let keys = find.query_map([id], |r| r.get::<_, String>(0))?;
-            had = keys.collect::<rusqlite::Result<_>>()?;
-        }
         let program = run.details.get("program").and_then(|v| v.as_str());
-        let name = match program.and_then(|name| kind_of(name.as_ref())) {
+        let kind = kind_of(program.unwrap_or_default().as_ref());
+        let mut had = HashMap::new();
+        let old = last.as_ref().filter(|_| kind != Some("texgen"));
+        if let Some((_, Row { variant_id: id, .. })) = old {
+            let sql = "SELECT path_key,display_path,digest FROM variant_files WHERE variant_id=?1";
+            let mut find = self.0.prepare(sql)?;
+            let files = find.query_map([id], |r| Ok((r.get(0)?, (r.get(1)?, r.get(2)?))))?;
+            had = files.collect::<rusqlite::Result<HashMap<String, (String, String)>>>()?;
+        }
+        let name = match kind {
             Some("pandora") => "Pandora Output".into(),
             _ => format!("{} Output", run.subject),
         };
@@ -168,8 +224,7 @@ impl Store {
         // All tools of a profile used to share one folder.
         let own = run.details.get("output").and_then(|v| v.as_str());
         let mut own = own.unwrap_or_default().to_owned();
-        let lods = kind_of(program.unwrap_or_default().as_ref());
-        let lods = matches!(lods, Some("dyndolod" | "texgen"));
+        let lods = matches!(kind, Some("dyndolod" | "texgen"));
         let folder = folder.filter(|folder| {
             run.profile_id.as_ref() == Some(&target.id) && folder.path.join(&own).is_dir()
         });
@@ -203,7 +258,9 @@ impl Store {
                     packed = packed.max(new.then_some((entry.written, path)));
                     continue;
                 }
-                if new || data_path(&path).is_some_and(|(_, key)| had.contains(&key)) {
+                let old = || data_path(&path).is_some_and(|(_, key)| had.contains_key(&key));
+                // `make_room` left only what is not in the mod yet.
+                if new || kind == Some("xlodgen") || old() {
                     wrote |= new && !is_clutter(&fold(&path));
                     files.push((spelled, false));
                 }
@@ -219,18 +276,25 @@ impl Store {
             from: Some(from.into()),
             files: None,
         };
+        // It makes one worldspace at a time. `make_room` took the others out of its folder.
+        had.retain(|_, _| kind == Some("xlodgen"));
+        let kept: Vec<_> = had.into_iter().collect();
         let done = match packed {
             Some((_, name)) => {
                 let archive = folder.path.join(&own).join(name);
                 self.take_packed(&capture, &archive, target, &mut progress)
             }
-            None => self.take(&capture, files, Some(target), places, &mut progress),
+            None => self.take(&capture, files, &kept, Some(target), places, &mut progress),
         };
         let done = match done {
             // None of it belongs to Skyrim.
             Err(failure) if failure.code == NOTHING.code => return Ok(output),
             done => done?,
         };
+        self.2.write(|db| {
+            let sql = "UPDATE events SET details=json_set(details,'$.captured',1) WHERE id=?1";
+            db.execute(sql, [event])
+        });
         output.made = if read_rows(&self.0, &target.id)? == before {
             Made::Same
         } else {
@@ -296,11 +360,13 @@ impl Store {
         self.make_version(from, files, Some(target), progress)
     }
 
-    /// `changes` are files as the event spells them, with whether each one is new.
+    /// `changes` are files as the event spells them, with whether each one is new. Those of `kept`
+    /// come from the library, by key, path and digest, unless there is a new one.
     fn take(
         &mut self,
         capture: &Capture,
         changes: Vec<(String, bool)>,
+        kept: &[(String, (String, String))],
         target: Option<&Target>,
         places: &super::Places,
         progress: &mut unpack::Report<'_>,
@@ -349,6 +415,11 @@ impl Store {
         }
         if files.is_empty() {
             return Err(NOTHING);
+        }
+        for (key, (path, digest)) in kept {
+            let blob = library::object(&self.1, digest, false)?;
+            let old = (path.clone(), blob, path.clone(), false);
+            files.entry(key.clone()).or_insert(old);
         }
 
         let from = Gathered {

@@ -7,7 +7,8 @@
 //! 3. Write down all of them. Then, for each one, move the old file into `old` and the new one
 //!    into its place. A move is a single rename that never replaces anything.
 //! 4. Move the list of Creations away and have Steam update the game only when it starts it.
-//! 5. Write down that everything is in place, and delete the download.
+//! 5. Write down that everything is in place, and delete the download. If that fails, the next
+//!    start of Atrium tries it again.
 //!
 //! What is in `old` and `new` shows how far each file got, so `undo` needs nothing else. It is the
 //! same after an error, after Atrium was killed, and when the user wants the old version back. So
@@ -19,7 +20,7 @@ use super::{
     compat::Fit,
     install::{self, Installation},
     small_text,
-    steam::{self, Arrival, Part, Release, Updates},
+    steam::{self, Arrival, Part, Release, Updates, DOWNLOADS},
     INVALID_VERSION,
 };
 use crate::{
@@ -92,6 +93,9 @@ struct Record {
     dirs: Vec<String>,
     /// How Steam updated the game before.
     updates: Option<Updates>,
+    /// The folders of Steam that this version came from, until they are deleted.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    downloads: Vec<PathBuf>,
 }
 /// Paths are relative to the game and use `/`.
 #[derive(Debug, Serialize, Deserialize)]
@@ -319,6 +323,25 @@ impl Shelf {
         journal::cleanup(&self.game, &record.dirs);
         sync_folder(&self.game).map_err(fault)?;
         record.phase = Phase::Idle;
+        self.save(record)
+    }
+
+    /// Deletes the download of a complete change, unless Steam put something new there since. Its
+    /// files can be the ones of the game under a second name, so Steam must never write to them.
+    fn clear_download(&self, record: &mut Record) -> Result<()> {
+        let complete = matches!(record.phase, Phase::Done | Phase::Outdated);
+        if !complete || record.downloads.is_empty() {
+            return Ok(());
+        }
+        let done = written(&self.folder.join(RECORD)).map(|(_, time)| time);
+        for folder in &record.downloads {
+            let ours = folder.parent().is_some_and(|up| up.ends_with(DOWNLOADS));
+            if ours && real_directory(folder) && steam::touched(folder) <= done {
+                checkpoint("clear").map_err(fault)?;
+                retry(|| fs::remove_dir_all(folder)).map_err(fault)?;
+            }
+        }
+        record.downloads.clear();
         self.save(record)
     }
 
@@ -667,6 +690,12 @@ impl Store {
         let game = self.selected_game()?.ok_or(install::INVALID)?;
         changeable(&game)?;
         let release = release(version)?;
+        let shelf = Shelf::of(Path::new(&game.folder)).ok_or(install::INVALID)?;
+        let left = shelf.load()?.filter(|old| !old.downloads.is_empty());
+        if let Some(mut record) = left {
+            let _guard = library::lock(&self.1)?;
+            shelf.clear_download(&mut record)?;
+        }
         let (program, since) = steam::running(&places.steam)
             .ok_or(Failure::new("STEAM_CLOSED", "Steam has to be open first"))?;
         for part in steam::parts(&self.0, &places.steam, Some(since), release) {
@@ -794,6 +823,7 @@ impl Store {
             files: Vec::new(),
             dirs,
             updates: manifest.as_deref().map(steam::updates).transpose()?,
+            downloads: parts.iter().map(|part| part.folder.clone()).collect(),
         };
         create_folder(&shelf.folder).map_err(fault)?;
         let mut run = || {
@@ -851,10 +881,8 @@ impl Store {
         told(format!("Skyrim changed from {} to {version}", record.from));
         // Nothing depends on any of this.
         let _ = fs::remove_dir_all(shelf.folder.join(NEW));
-        for part in &parts {
-            if let Err(error) = retry(|| fs::remove_dir_all(&part.folder)) {
-                logs::error(format!("Version: the download stays: {error}"));
-            }
+        if let Err(failure) = shelf.clear_download(&mut record) {
+            logs::error(format!("Version: the download stays: {}", failure.message));
         }
         Ok(())
     }
@@ -902,8 +930,9 @@ impl Store {
         Ok(())
     }
 
-    /// Deletes what is left if Atrium was killed right before or after the files moved. The page
-    /// says nothing about it, since the game has all of its files.
+    /// Deletes what is left if Atrium was killed right before or after the files moved, or if a
+    /// program had the download open. The page says nothing about it, since the game has all of its
+    /// files.
     pub fn finish_change(&mut self) -> Result<()> {
         let _guard = library::lock(&self.1)?;
         let Some(game) = self.selected_game()?.filter(|game| refusal(game).is_none()) else {
@@ -911,7 +940,10 @@ impl Store {
         };
         let shelf = Shelf::of(Path::new(&game.folder)).ok_or(install::INVALID)?;
         let over = match shelf.record()? {
-            Some(record) => record.phase == Phase::Idle,
+            Some(mut record) => {
+                shelf.clear_download(&mut record)?;
+                record.phase == Phase::Idle
+            }
             // The record goes last, so only next to nothing is left without one. Whatever else is
             // there may be the old files, whose record somebody lost.
             None => !exists(&shelf.folder.join(OLD))? && !exists(&shelf.folder.join(NEW))?,

@@ -922,6 +922,93 @@ fn the_output_of_pandora_keeps_its_mod_up_to_date() {
     assert_eq!((made.count(), families.len()), (2, 1));
 }
 
+const XLODGEN: &str = "local.library/profiles/default/output/xlodgen_output/textures";
+
+/// xLODGen skips every terrain texture that is there already, and TexGen has to start without the
+/// old ones.
+#[test]
+fn old_output_is_out_of_the_way_before_textures_are_made_again() {
+    let mut lab = Lab::new();
+    for (name, program) in [("xLODGen", "xLODGenx64.exe"), ("TexGen", "TexGenx64.exe")] {
+        let tool = lab.world.dir.path().join("Tools").join(program);
+        lab.write(&format!("Tools/{program}"), "tool");
+        let add = LaunchAction::AddTool {};
+        lab.world.store.launcher(None, add, Some(&tool)).unwrap();
+        let folder = format!(
+            "local.library/profiles/default/output/{}_output/textures",
+            name.to_lowercase()
+        );
+        let mut run = |files: &[(&str, &str)], code| {
+            let target = target_of(&lab.profile("default"));
+            let store = &lab.world.store;
+            let run = store.begin_run(false, name, &tool, Some(&target), &lab.places);
+            for (path, text) in files {
+                let path = format!("{folder}/{path}");
+                if !lab.world.dir.path().join(&path).exists() {
+                    lab.write(&path, &format!("{name} {text}"));
+                }
+            }
+            let event = lab.finish(run.unwrap(), code);
+            (code == 0).then(|| lab.output(&event, &target).1)
+        };
+        assert_eq!(run(&[("a.dds", "1"), ("b.dds", "1")], 0), Some(Made::Added));
+        std::thread::sleep(Duration::from_millis(100));
+        // What a run left that failed is no output, and must not be in the way either.
+        run(&[("a.dds", "broken")], 1);
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(run(&[], 0), Some(Made::Nothing));
+        assert_eq!(run(&[("a.dds", "2")], 0), Some(Made::Updated));
+        let rows = lab.profile("default").rows;
+        let made = &rows.last().unwrap().variant_id;
+        let files = lab.world.store.list_files(made).unwrap();
+        let read = |file: &crate::LibraryFile| {
+            let blob = lab.world.store.1.join("blobs").join(&file.digest);
+            (file.path.clone(), fs::read_to_string(blob).unwrap())
+        };
+        let files: Vec<_> = files.iter().map(read).collect();
+        let file = |path: &str, text: &str| (format!("textures/{path}"), format!("{name} {text}"));
+        // xLODGen makes one worldspace at a time, so the other ones stay in its mod.
+        let others = (name == "xLODGen").then(|| file("b.dds", "1"));
+        let expected: Vec<_> = [file("a.dds", "2")].into_iter().chain(others).collect();
+        assert_eq!(files, expected, "{name}");
+    }
+}
+
+/// It can take hours, so what is not in the mod yet stays, such as after a full drive.
+#[test]
+fn xlodgen_loses_nothing_that_is_not_in_its_mod() {
+    let mut lab = Lab::new();
+    lab.write("Tools/xLODGenx64.exe", "tool");
+    let tool = lab.world.dir.path().join("Tools/xLODGenx64.exe");
+    let add = LaunchAction::AddTool {};
+    lab.world.store.launcher(None, add, Some(&tool)).unwrap();
+    let mut run = |file: &str, code| {
+        let target = target_of(&lab.profile("default"));
+        let store = &lab.world.store;
+        let run = store.begin_run(false, "xLODGen", &tool, Some(&target), &lab.places);
+        lab.write(&format!("{XLODGEN}/{file}"), file);
+        let event = lab.finish(run.unwrap(), code);
+        std::thread::sleep(Duration::from_millis(100));
+        event
+    };
+    run("a.dds", 0);
+    run("broken.dds", 1);
+    let event = run("b.dds", 0);
+    let target = target_of(&lab.profile("default"));
+    assert_eq!(lab.output(&event, &target).1, Made::Added);
+    let made = lab
+        .profile("default")
+        .rows
+        .last()
+        .unwrap()
+        .variant_id
+        .clone();
+    let files = lab.world.store.list_files(&made).unwrap();
+    let files: Vec<_> = files.into_iter().map(|file| file.path).collect();
+    let all = ["a.dds", "b.dds", "broken.dds"].map(|file| format!("textures/{file}"));
+    assert_eq!(files, all);
+}
+
 #[test]
 fn the_output_of_a_tool_does_not_wait_for_the_look_at_the_game() {
     let mut lab = Lab::new();

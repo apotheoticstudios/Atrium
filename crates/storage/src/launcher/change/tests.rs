@@ -325,7 +325,13 @@ fn a_stop_at_any_step_ends_in_one_of_the_two_versions() {
                     let files = lab.tree();
                     lab.world.store.finish_change().unwrap();
                     assert_eq!(lab.path(SHELF).exists(), kept, "{what}");
-                    assert!(!kept || lab.tree() == files, "{what}");
+                    let old = |tree: &Tree| {
+                        let mut tree = tree.clone();
+                        tree.retain(|path, _| path.contains("/old/"));
+                        tree
+                    };
+                    assert_eq!(old(&lab.tree()), old(&files), "{what}");
+                    assert!(!kept || is_empty(&lab.path(CONTENT)), "{what}");
                     assert_eq!(only_game(&lab.tree()), only_game(&files), "{what}");
                 }
                 // The next change does not mind what a stop left.
@@ -637,6 +643,49 @@ fn a_new_start_keeps_the_old_files_whose_record_is_lost() {
     let before = lab.tree();
     lab.world.store.finish_change().unwrap();
     assert_eq!(lab.tree(), before);
+}
+
+/// Another program can have a file of the download open. The game has the same files, so they have
+/// to be gone before Steam writes into that folder again.
+#[test]
+fn a_download_that_stayed_goes_before_the_next_one() {
+    let mut lab = Lab::new();
+    let stay = |lab: &mut Lab| {
+        PROBE.set(Some(Box::new(|name| match name {
+            "clear" => Err(io::Error::other("open")),
+            _ => Ok(()),
+        })));
+        let changed = lab.change("1.5.97");
+        PROBE.set(None);
+        changed.unwrap();
+        assert!(!is_empty(&lab.path(CONTENT)));
+        assert!(lab.state().kept.unwrap().fits);
+    };
+    // At the next start of Atrium.
+    stay(&mut lab);
+    lab.world.store.finish_change().unwrap();
+    assert!(is_empty(&lab.path(CONTENT)));
+
+    // Before Steam gets the next order.
+    lab.fill();
+    stay(&mut lab);
+    let places = lab.places.clone();
+    let order = |_: &Path, _: &Part| Ok(());
+    let asked = lab.world.store.download_version("1.6.640", &places, order);
+    assert_eq!(code(asked), "STEAM_CLOSED");
+    assert!(is_empty(&lab.path(CONTENT)));
+
+    // Somebody made room and downloaded another version without Atrium.
+    lab.fill();
+    stay(&mut lab);
+    fs::remove_dir_all(lab.path(CONTENT)).unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    lab.fetch("1.6.640");
+    lab.world.store.finish_change().unwrap();
+    assert!(!is_empty(&lab.path(CONTENT)));
+}
+fn is_empty(folder: &Path) -> bool {
+    walk(folder).map_or(true, |(_, files)| files.is_empty())
 }
 
 #[test]

@@ -121,7 +121,7 @@ fn said(log: &str) -> [Option<Said>; 3] {
 }
 
 /// When something was last written into a folder that Steam fills.
-fn touched(folder: &Path) -> Option<SystemTime> {
+pub(super) fn touched(folder: &Path) -> Option<SystemTime> {
     let mut last = folder.metadata().ok()?.created().ok();
     let (_, files) = crate::place::walk(folder).ok()?;
     for (path, _) in files {
@@ -130,6 +130,9 @@ fn touched(folder: &Path) -> Option<SystemTime> {
     }
     last
 }
+
+/// Where the console of Steam puts what it downloads.
+pub(super) const DOWNLOADS: &str = "steamapps/content/app_489830";
 
 /// How far Steam is with the parts of a version. `steam` has the folders where it may be, and
 /// `since` is when it started, if it runs. What it did before that has ended with it.
@@ -155,7 +158,7 @@ pub(super) fn parts(
     };
     let parts = DEPOTS.iter().zip(release.manifests).zip(said(&log));
     let parts = parts.map(|((depot, manifest), said)| {
-        let content = root.map(|root| root.join("steamapps/content/app_489830"));
+        let content = root.map(|root| root.join(DOWNLOADS));
         let folder = content.unwrap_or_default().join(format!("depot_{depot}"));
         let state = match said {
             Some(Said::Started(time)) if since.is_some_and(|since| utc(&time) >= Some(since)) => {
