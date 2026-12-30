@@ -60,7 +60,7 @@ export function SaveReport({
     setBusy(false)
   }
   return (
-    <Dialog title="Save a report" className="at-report at-clean" locked={busy} close={close}>
+    <Dialog title="Save report" className="at-report at-clean" locked={busy} close={close}>
       <div className="body" aria-busy={!parts && !error}>
         <div role="group" aria-label="Parts">
           {parts?.map(({ name }) => {

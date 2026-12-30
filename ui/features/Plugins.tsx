@@ -387,7 +387,7 @@ export function Plugins({
             <hr />
             <Tool
               className="late2"
-              title="Give the present state of this profile a name"
+              title="Keep the mods, rules and load order of now under a name"
               disabled={!desk}
               onClick={() => setDialog('backup')}
             >

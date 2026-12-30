@@ -400,7 +400,7 @@ export function Share({
             <h3
               className="t-small"
               {...hint(
-                'Atrium does not know which files on Nexus Mods these are. Others have to find the ones that you do not include',
+                'Atrium does not know where these are from. Others have to find those that you leave out',
               )}
             >
               Files to include
@@ -425,9 +425,10 @@ export function Share({
                   }
                 >
                   <span className="tick">{on && <Icon name="check" />}</span>
-                  <span className="t-strong">{name}</span>
+                  <span className="t-strong" data-hint={name}>
+                    {name}
+                  </span>
                   <span className="t-small muted">{version}</span>
-                  <span />
                 </button>
               )
             })}

@@ -213,7 +213,7 @@ export function Downloads({
             {stopped ? 'Resume all' : 'Pause all'}
           </Tool>
           <Tool
-            title="Takes off all that need nothing. Files that are not in the library yet stay"
+            title="Removes all downloads that are done. Files that are not in the library yet stay"
             disabled={past.length === fresh}
             onClick={() => void clear()}
           >

@@ -667,7 +667,7 @@ function Edit({
           >
             Delete
           </button>
-          <button type="button" className="at-btn t-strong cancel" onClick={close}>
+          <button type="button" className="at-btn t-strong quiet cancel" onClick={close}>
             Cancel
           </button>
           <button className="at-btn t-strong primary" disabled={busy || !name.trim() || !!wrong}>
@@ -773,7 +773,7 @@ function New({
           <PhotoField photo={photo} name={name} setPhoto={(photo) => setChosen({ photo })} />
         </div>
         <footer>
-          <button type="button" className="at-btn t-strong cancel" onClick={close}>
+          <button type="button" className="at-btn t-strong quiet cancel" onClick={close}>
             Cancel
           </button>
           <button className="at-btn t-strong primary" disabled={busy || !name.trim() || !!wrong}>

@@ -118,7 +118,7 @@ test('without a clear sign, the person picks one of several', async () => {
   expect(text('.at-page .pickone')).not.toContain('Recommended')
   const install = () => query<HTMLButtonElement>('.at-page .get button')
   expect(install().disabled).toBe(true)
-  expect(install().dataset.hint).toBe('Pick one of the mods first that it needs')
+  expect(install().dataset.hint).toBe('First pick one of the mods that it needs')
   // The arrow keys go through them.
   await key(query('.at-page [role=radio]'), 'ArrowDown')
   await key(document.activeElement!, 'ArrowDown')

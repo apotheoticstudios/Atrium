@@ -120,7 +120,12 @@ export function EditMods({
           </p>
         )}
         <footer>
-          <button type="button" className="at-btn t-strong cancel" disabled={busy} onClick={close}>
+          <button
+            type="button"
+            className="at-btn t-strong quiet cancel"
+            disabled={busy}
+            onClick={close}
+          >
             Cancel
           </button>
           <button

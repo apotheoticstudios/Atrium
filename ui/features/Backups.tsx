@@ -61,8 +61,7 @@ export function Copies({
           close={() => setChosen(undefined)}
         >
           Atrium restarts with your mods and profiles as they were on {moment(chosen.time)}. What
-          changed after that is lost. The present catalogue stays next to it. Deployed files stay in
-          the folder until you deploy again or purge.
+          changed after that is lost. The game folder stays as it is until you deploy or purge.
         </Confirm>
       )}
     </>

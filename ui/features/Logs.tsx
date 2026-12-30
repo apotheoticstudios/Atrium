@@ -56,7 +56,7 @@ const files = {
   Papyrus: {
     from: ['papyrus'],
     about: 'The scripts of Skyrim and of mods',
-    none: 'Skyrim only writes this log if bEnableLogging is 1 under [Papyrus] in Skyrim.ini.',
+    none: 'Skyrim only writes this log if it is on in Skyrim.ini.',
   },
   'Crash logs': {
     from: ['crash'],

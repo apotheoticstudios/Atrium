@@ -211,7 +211,7 @@ function About({
             id="at-verdict"
             className="t-body"
             {...hint(
-              'Atrium guesses this. Correct it, since later runs are compared with good ones.',
+              'This is a guess. Correct it if it is wrong, because Atrium compares later runs with good ones.',
             )}
             value={text('said')}
             disabled={busy}
@@ -225,7 +225,7 @@ function About({
               .filter(([key]) => key !== details.verdict)
               .map(([key, label]) => (
                 <option key={key} value={key}>
-                  {label}, I say
+                  {label}
                 </option>
               ))}
           </select>
@@ -251,7 +251,7 @@ function About({
           className="t-body"
           rows={3}
           maxLength={1000}
-          {...hint('An entry with a note stays. The others go after 180 days.')}
+          {...hint('Atrium keeps entries with a note. It deletes the others after 180 days.')}
           value={note}
           disabled={busy}
           onChange={(e) => setNote(e.currentTarget.value)}

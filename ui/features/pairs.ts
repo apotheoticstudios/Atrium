@@ -16,8 +16,8 @@ export type Conflicts = { files: Shared[]; pairs: Pair[]; byFile: Map<string, Pa
 
 export const none: Conflicts = { files: [], pairs: [], byFile: new Map() }
 
-// shortcut: asks for all conflicts in parts of 200, have the backend work out the pairs once
-// profiles with a hundred thousand of them get slow
+// shortcut: asks for all conflicts in parts, have the backend work out the pairs once profiles with
+// a hundred thousand of them get slow
 export async function conflictFiles(
   api: Pick<PreviewApi, 'files'>,
   id: number,
@@ -27,9 +27,12 @@ export async function conflictFiles(
 ): Promise<PreviewFile[]> {
   const all: PreviewFile[] = []
   let total = 1
+  // The backend decides how large a part is, and it puts the asked line in the middle.
+  let half = 0
   while (all.length < total && wanted()) {
     const query = { text: '', filters: ['conflict' as const], selected: null }
-    const page = await api.files(id, { ...query, around: all.length + 100 }, archives)
+    const page = await api.files(id, { ...query, around: all.length + half }, archives)
+    half ||= page.files.length >> 1
     const fresh = page.files.slice(all.length - page.offset)
     if (!fresh.length) break
     all.push(...fresh)

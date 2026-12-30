@@ -43,7 +43,7 @@ export function CheckEvery({ desk, close }: { desk: Desk; close: () => void }) {
   }
   return (
     <Dialog
-      title="Check every file"
+      title="Check library files"
       className="at-prof at-checked"
       locked={!!progress}
       close={close}
@@ -136,7 +136,7 @@ export function CheckGame({ desk, close }: { desk: Desk; close: () => void }) {
   }, [desk])
   const wrong = found && found.missing.length + found.changed.length
   return (
-    <Dialog title="Files of Skyrim" className="at-prof at-checked" close={close}>
+    <Dialog title="Check Skyrim’s folder" className="at-prof at-checked" close={close}>
       {error ? (
         <p className="t-body" role="alert">
           {error}

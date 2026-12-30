@@ -321,7 +321,7 @@ export function Installer({
         )}
       </div>
       <footer>
-        <button className="at-btn t-strong cancel" onClick={close}>
+        <button className="at-btn t-strong quiet cancel" onClick={close}>
           Cancel
         </button>
         <span className="sum t-small muted" role="status">

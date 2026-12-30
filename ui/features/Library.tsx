@@ -852,7 +852,7 @@ function CleanUp({
         </p>
       )}
       <footer>
-        <button className="at-btn t-strong cancel" disabled={busy} onClick={close}>
+        <button className="at-btn t-strong quiet cancel" disabled={busy} onClick={close}>
           Cancel
         </button>
         <button

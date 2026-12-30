@@ -18,7 +18,11 @@ import { count } from './words'
 const ORDER = ['missing', 'changed', 'going', 'optional', 'on'] as const
 type Kind = (typeof ORDER)[number]
 const GOES: Partial<Record<Mod['is'], string>> = { busy: 'Installing', loads: 'Downloading' }
-const HAS: Record<Exclude<Has, 'other'>, string> = { on: 'On', off: 'Off', none: 'Removed' }
+const HAS: Record<Exclude<Has, 'other'>, string> = {
+  on: 'Active',
+  off: 'Disabled',
+  none: 'Removed',
+}
 
 export function CollectionPage({
   own,
@@ -126,7 +130,7 @@ export function CollectionPage({
     if (!has || !versions.length) return ['on', { word: 'Installed', tone: 'muted' }]
     const { is: now, version: other } = has(mod)
     if (now === 'on') return ['on', { word: HAS.on, tone: 'muted' }]
-    const label = { off: 'Turn on', none: 'Add', other: 'Use ' + (version || 'its version') }[now]
+    const label = { off: 'Enable', none: 'Add', other: 'Use ' + (version || 'its version') }[now]
     const word = now === 'other' ? other || 'Another version' : HAS[now]
     return ['changed', { word, tone: '', step: { label, go: () => put([mod]) } }]
   }
@@ -230,7 +234,7 @@ export function CollectionPage({
             </button>
           )}
           <button className="at-btn t-strong" onClick={remove}>
-            {live ? 'Cancel' : 'Remove'}
+            {live ? 'Stop installing' : 'Remove'}
           </button>
           <button
             className="at-btn t-strong quiet"

@@ -229,7 +229,7 @@ test('the lines of all logs are mixed by time, and each log can be read alone', 
   await view('Crash logs')
   expect(lines()).toEqual(['Unhandled exception'])
   await view('Papyrus')
-  expect(text('.at-nolines')).toContain('bEnableLogging')
+  expect(text('.at-nolines')).toContain('only writes this log if it is on')
   await view('SKSE')
   await type(labelled('Search the log'), 'LOADED')
   await wait()

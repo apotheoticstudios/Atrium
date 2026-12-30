@@ -224,7 +224,7 @@ export function SearchPanel({
             disabled={busy}
             onClick={() => void run(() => end(search, suspects[0]))}
           >
-            Turn it off
+            Disable it
           </button>
         ) : here ? (
           <>

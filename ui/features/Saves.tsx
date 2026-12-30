@@ -251,7 +251,7 @@ export function Saves({
           go={remove}
           close={() => setRemoving(false)}
         >
-          They go to the folder “removed” of this profile, which only keeps the last files.
+          They move to the folder “removed” of this profile, which only keeps the last ones.
         </Confirm>
       )}
     </Dialog>
@@ -361,7 +361,7 @@ function Missing({
         )}
         {off.length > 0 && (
           <button className="at-use t-small" onClick={turnOn}>
-            Turn on {count(mods.size, 'mod')}
+            Enable {count(mods.size, 'mod')}
           </button>
         )}
       </div>

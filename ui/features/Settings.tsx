@@ -391,7 +391,9 @@ function Backups({ desk, save }: { desk: Desk; save: () => Promise<unknown> }) {
     >
       <button
         className="at-tool t-small"
-        {...hint('Copies the catalogue, but not the files of mods. Atrium does it once a day')}
+        {...hint(
+          'Keeps the lists and choices, but not the files of mods. Atrium does it once a day',
+        )}
         disabled={busy}
         onClick={() => void make()}
       >
@@ -1051,6 +1053,7 @@ export function Settings({
             ) : (
               <Pair
                 label="Nexus links"
+                about="What opens after “Mod manager download” on the website"
                 options={{ on: 'Atrium', off: 'Other' }}
                 value={props.nexus.links ? 'on' : 'off'}
                 set={(value) => void props.nexus.act({ type: 'handleLinks', on: value === 'on' })}

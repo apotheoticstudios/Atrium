@@ -135,7 +135,7 @@ export function Collections(props: CollectionsProps) {
         ? [
             null,
             {
-              label: isLive(own) ? 'Cancel the installation' : 'Remove',
+              label: isLive(own) ? 'Stop installing' : 'Remove',
               go: () => setDialog({ kind: 'remove', own }),
             },
           ]

@@ -109,7 +109,7 @@ test('the saves of a profile show what they miss, and turn that on', async () =>
     'Snow.espIn Snow 1.0',
     'Gone.espNot in your library',
   ])
-  await press('Turn on 2 mods')
+  await press('Enable 2 mods')
   await wait(1500)
   expect((await load()).profiles[0].rows.map((row) => row.enabled)).toEqual([true, true])
   expect(rows().find((row) => row.textContent!.includes('Lydia'))!.textContent).toContain(

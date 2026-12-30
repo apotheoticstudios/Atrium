@@ -94,7 +94,7 @@ export function Conflicts({
   }
   const archives = preview && !!report?.analysis?.archives.length
   if (!conflicts.pairs.length && !archives)
-    return plugins ? <Empty text="No conflicts" /> : <Empty text="" />
+    return <Empty text={plugins ? 'No conflicts.' : 'The mods are not checked yet.'} />
 
   /** Everything in one press is one step back. */
   function settle(next: () => typeof policy) {

@@ -209,7 +209,7 @@ test('Settings makes backups and restores one', async () => {
   const [{ name, time }] = await desk.ask('backups')
   await press('Restore ' + moment(time))
   expect(text('dialog:last-of-type')).toContain('What changed after that is lost.')
-  expect(text('dialog:last-of-type')).toContain('Deployed files stay in the folder')
+  expect(text('dialog:last-of-type')).toContain('The game folder stays as it is')
   await press('Restore')
   await wait(100)
   expect(asked).toEqual({ name })

@@ -153,7 +153,7 @@ export function BrowseMod({
     const pick = pickOf(choice)
     return pick && pick !== choice.on ? pick.id : []
   })
-  const waits = choices.every(pickOf) ? undefined : 'Pick one of the mods first that it needs'
+  const waits = choices.every(pickOf) ? undefined : 'First pick one of the mods that it needs'
   /** Those that are not on their way. */
   const left = missing.filter((other) => !stageOf(nexus, other))
   const coming = nexus.loads?.some(

@@ -133,7 +133,12 @@ export function ToolEdit({
           >
             Remove
           </button>
-          <button type="button" className="at-btn t-strong cancel" disabled={busy} onClick={close}>
+          <button
+            type="button"
+            className="at-btn t-strong quiet cancel"
+            disabled={busy}
+            onClick={close}
+          >
             Cancel
           </button>
           <button className="at-btn t-strong primary" disabled={busy || !name.trim()}>

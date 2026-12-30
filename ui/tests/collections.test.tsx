@@ -379,7 +379,12 @@ test('A collection from Browse installs itself into a new profile', async () => 
   expect((await profile()).rows).toEqual([])
 
   // One that was left out is one press away.
-  expect(mods()).toEqual(['Fern | Optional | Install', 'Oak | On', 'Moss | On', 'Snow | On'])
+  expect(mods()).toEqual([
+    'Fern | Optional | Install',
+    'Oak | Active',
+    'Moss | Active',
+    'Snow | Active',
+  ])
   await press('Install Fern')
   await own.change(3, { state: 'finished' })
   await wait(100)
@@ -513,7 +518,7 @@ test('What stops everything is said once, with the way on', async () => {
   expect(text('.far [role=alert]')).toBe('No connection.')
 
   // Cancel leaves nothing behind but the mods that are installed.
-  await press('Cancel')
+  await press('Stop installing')
   expect(text('dialog h2')).toBe('Stop installing Nights?')
   await press('Stop installing')
   await wait(60)
@@ -687,7 +692,7 @@ test('Files of other websites, and own mods, take the place of a mod', async () 
   expect(mods()).toEqual([
     'Oak | Missing: Ask. | Open site',
     'Snow | Missing: Ask. | Open site',
-    'Fern | On',
+    'Fern | Active',
   ])
   expect(text('.at-colpage .who')).toContain('3 mods, 2 from other websites, 1 inside the coll')
   await press('Open site Oak')
@@ -718,17 +723,17 @@ test('Files of other websites, and own mods, take the place of a mod', async () 
   expect(mods()).toHaveLength(3)
   await press('Changed 3')
   expect(mods().sort()).toEqual([
-    'Fern | Off | Turn on',
+    'Fern | Disabled | Enable',
     'Oak | Removed | Add',
-    'Snow | Off | Turn on',
+    'Snow | Disabled | Enable',
   ])
-  await press('Turn on Snow')
+  await press('Enable Snow')
   await saved()
   expect((await profile()).rows.filter((row) => row.enabled)).toHaveLength(1)
   await press('Undo all')
   await saved()
   expect((await profile()).rows.filter((row) => row.enabled)).toHaveLength(3)
-  expect(mods()).toEqual(['Oak | On', 'Snow | On', 'Fern | On'])
+  expect(mods()).toEqual(['Oak | Active', 'Snow | Active', 'Fern | Active'])
 
   // The menu of a card can do the same.
   const now = await profile()
