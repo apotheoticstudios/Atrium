@@ -4,6 +4,7 @@ import {
   readdirSync,
   readFileSync,
   renameSync,
+  rmSync,
   writeFileSync,
 } from 'node:fs'
 import { join } from 'node:path'
@@ -19,12 +20,14 @@ import {
   app,
   button,
   deployment as api,
+  desk,
   dispatch,
   field,
   key,
   labelled,
   launcher,
   link,
+  load,
   mount,
   press,
   problems,
@@ -91,30 +94,93 @@ test('the button counts what changed since the last deploy', async () => {
   expect(text('.at-card .more')).toContain('Up to date')
 })
 
-test('an outside change is only replaced when asked, and comes back with the purge', async () => {
+test('a changed file is a question, and the one of the mod only replaces it when asked', async () => {
   await api.choose()
   await mount()
   await press('Deploy')
   write('pine.txt', 'MINE')
   await press('Oak')
   await press('Deploy')
-  expect(text('.at-note')).toContain('1 file changed outside Atrium')
-  expect(deploy()).toBe('Can’t deploy')
+  expect(text('.at-note')).toContain('A mod file was changed')
+  expect(text('.at-note')).toContain(
+    'pine.txt is different from when you last deployed. Atrium can put the original file back and keep a copy of the change.',
+  )
+  // Atrium does not see what happens in a test folder, so it cannot make a mod of it.
+  expect(button('Keep the changed file')).toBeUndefined()
+  expect(document.querySelector('.at-note .blocked')).toBeNull()
+  expect(deploy()).toBe('Deploy')
+  expect(query('.at-deploy').className).not.toContain('stop')
+  await act(async () => query('.at-note .x').click())
+  await press('Deploy')
   expect(read()).toBe('MINE')
-  await press('Replace them')
+  await press('Use the original file')
   expect(read()).toBe('2')
+  expect(deploy()).toBe('Deployed')
   await press('Purge mods')
   expect(read()).toBe('MINE')
 })
 
-test('a purge can leave an outside change where it is', async () => {
+test('a deleted file has only one answer', async () => {
+  await api.choose()
+  await mount()
+  await press('Deploy')
+  rmSync(at('pine.txt'))
+  await press('Oak')
+  await press('Deploy')
+  expect(text('.at-note')).toContain('A mod file is missing')
+  expect(text('.at-note')).toContain(
+    'pine.txt was deleted from the game folder. Atrium can put it back.',
+  )
+  expect(document.querySelectorAll('.at-note .at-btn')).toHaveLength(1)
+  await press('Put it back')
+  expect(read()).toBe('2')
+})
+
+test('the question about several files says which ones, and what is missing', async () => {
+  await api.choose()
+  let there: boolean[] = []
+  const names = ['oak.nif', 'ash.dds', 'elm.esp', 'fir.pex']
+  const preview: DeploymentApi['preview'] = async (target) => ({
+    ...(await api.preview(target)),
+    blockers: there.map((there, i) => ({
+      code: 'EXTERNAL_CHANGE',
+      path: `Data/${names[i]}`,
+      message: 'It changed.',
+      expected: 'a',
+      actual: there ? 'b' : null,
+      action: 'keep' as const,
+    })),
+  })
+  const asks = async (...files: boolean[]) => {
+    there = files
+    await mount({ deployment: { ...api, preview } })
+    await press('Deploy')
+    await wait(50)
+    const buttons = [...document.querySelectorAll('.at-note .at-btn')].map((b) => b.textContent)
+    return [text('.at-note'), buttons] as const
+  }
+  let [note, buttons] = await asks(true, false)
+  expect(note).toContain('2 mod files were changed')
+  expect(note).toContain('oak.nif and ash.dds are different from when you last deployed.')
+  expect(buttons).toEqual(['Use the original files'])
+  ;[note, buttons] = await asks(false, false, false, false)
+  expect(note).toContain('4 mod files are missing')
+  expect(note).toContain('oak.nif, ash.dds and 2 more were deleted from the game folder.')
+  expect(note).toContain('Atrium can put them back.')
+  expect(buttons).toEqual(['Put them back', 'Show files'])
+})
+
+test('a purge can leave a changed file as it is', async () => {
   await api.choose()
   await mount()
   await press('Deploy')
   write('pine.txt', 'MINE')
   await press('Purge mods')
   expect(read()).toBe('MINE')
-  await press('Keep the changes')
+  expect(text('.at-note')).toContain(
+    'pine.txt is different from when you last deployed. Atrium will leave it in the game folder and remove the rest.',
+  )
+  await press('Purge the rest')
   expect(read()).toBe('MINE')
   expect((await api.status()).deployed).toBeNull()
 })
@@ -473,9 +539,9 @@ test('a decision holds up the launch, and Skyrim starts after it', async () => {
   write('pine.txt', 'MINE')
   await press('Oak')
   await press('Launch')
-  expect(text('.at-note')).toContain('1 file changed outside Atrium')
+  expect(text('.at-note')).toContain('A mod file was changed')
   expect(sent.splice(0)).toEqual(['check'])
-  await press('Replace them')
+  await press('Use the original file')
   await wait(100)
   expect(sent.splice(0)).toEqual(['runGame'])
 
@@ -484,12 +550,38 @@ test('a decision holds up the launch, and Skyrim starts after it', async () => {
   await press('Oak')
   await press('Launch')
   await press('Close')
-  expect(deploy()).toBe('Can’t deploy')
-  await press('Can’t deploy')
-  await press('Replace them')
+  await press('Deploy')
+  await press('Use the original file')
   await wait(100)
   expect(deploy()).toBe('Deployed')
   expect(sent).toEqual(['check'])
+})
+
+test('Launch goes on once a changed file is kept', async () => {
+  await launcher(null, { type: 'demo' })
+  // Atrium has seen the folder before.
+  await desk.ask('lookOutside')
+  await api.choose()
+  const path = 'Data/Oak.esp'
+  const preview: DeploymentApi['preview'] = async (target) => {
+    const known = (await load()).variants.some(({ name }) => name === 'Changed files')
+    const changed = { path, code: 'CHANGED', message: 'It changed.', expected: 'a', actual: 'b' }
+    const blockers = known ? [] : [{ ...changed, action: 'keep' as const }]
+    return { ...(await api.preview(target)), blockers }
+  }
+  const { sent, real } = intoSkyrim()
+  await mount({ launcher: real, deployment: { ...api, preview } })
+  mkdirSync(join(app.dir, 'library.demo/Data'), { recursive: true })
+  writeFileSync(join(app.dir, 'library.demo', path), 'cleaned')
+  await press('Launch')
+  await wait(100)
+  expect(text('.at-note')).toContain('Which one do you want in the game?')
+  expect(sent.splice(0)).toEqual(['check'])
+  await press('Keep the changed file')
+  await wait(300)
+  expect(sent).toEqual(['runGame'])
+  expect((await profile()).rows).toHaveLength(3)
+  expect(deploy()).toBe('Deployed')
 })
 
 test('without a folder to deploy to, Skyrim starts without mods if the person wants that', async () => {

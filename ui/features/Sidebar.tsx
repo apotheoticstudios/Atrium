@@ -2,6 +2,7 @@ import type { CSSProperties, ReactNode } from 'react'
 import type { OpenRun } from '../history'
 import { Icon, Logo, type IconName } from '../icons'
 import type { Run } from './deploy'
+import type { Note } from './Notice'
 import { hint } from './Hint'
 import { count } from './words'
 
@@ -50,7 +51,8 @@ export function Sidebar({
   stopping: number
   deploy: {
     run: Run | null
-    stopped: boolean
+    /** What kind of note says why. A warning only has a question. */
+    stopped?: Note['kind']
     /** The folder matches the profile. */
     done: boolean
     /** Why there is nothing to deploy. */
@@ -230,6 +232,8 @@ function DeployButton({
       },
     )
   }
+  if (stopped === 'warning')
+    return button('warning', 'Deploy', 'Atrium has a question first', { state: 'ask' })
   if (stopped) return button('cross', 'Can’t deploy', 'Show why', { state: 'stop' })
   if (done)
     return button('check', 'Deployed', 'The folder matches this profile', { disabled: true })

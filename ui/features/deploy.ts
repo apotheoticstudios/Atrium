@@ -65,8 +65,8 @@ export function useDeploy({
   show: (note: Note | null) => void
   /** Offers to move the library. */
   move: () => void
-  /** How to make a mod of these changed files, if that is possible. */
-  keep: (paths: string[]) => Promise<(() => void) | undefined>
+  /** How to make mods of these changed files, if that is possible. It answers with what it did. */
+  keep: (paths: string[]) => Promise<(() => Promise<Note>) | undefined>
 }) {
   const [run, setRun] = useState<Run | null>(null)
   const [stopped, setStopped] = useState<Note | null>(null)
@@ -154,9 +154,10 @@ export function useDeploy({
     await go()
   }
 
-  /** `settled` has the changed files that the person already decided about. */
-  const start = (kind: Kind, settled?: Set<string>) =>
+  /** `settled` has the changed files that the person already decided about. `first` comes before. */
+  const start = (kind: Kind, settled?: Set<string>, first?: () => Promise<Note>) =>
     work(kind, async () => {
+      const did = await first?.()
       const target = kind === 'deploy' ? await save() : null
       let plan = await api!.preview(target)
       // Kept files are then managed again, since a mod of this profile has them too.
@@ -173,6 +174,7 @@ export function useDeploy({
       const now = await api!.apply(plan.id)
       onState(now)
       onDone(now)
+      if (did) show(did)
     })
 
   async function blocked(kind: Kind, { blockers }: DeploymentPlan): Promise<Note> {
@@ -188,20 +190,42 @@ export function useDeploy({
       }
     }
     const paths = blockers.map((b) => b.path)
-    const what =
-      kind === 'deploy'
-        ? 'Atrium can put the files of your mods back. It keeps the changed ones and returns them when you purge.'
-        : 'Purge can leave them as they are.'
+    const one = paths.length === 1
+    const gone = blockers.filter((b) => b.action === 'keep' && !b.actual).length
+    const make = kind === 'deploy' && !gone ? await keep(paths) : undefined
     const go = () => void start(kind, new Set(paths))
-    const make = kind === 'deploy' && (await keep(paths))
+    // The user left these in the folder with a purge, so the deploy has to manage them again.
+    const left = blockers.filter((b) => b.action === 'reclaim').map((b) => b.path)
+    const lost = gone === paths.length
+    const names = list(paths.map(fileName))
+    const [is, them] = one ? ['is', 'it'] : ['are', 'them']
+    const files = one ? 'file' : 'files'
+    const what = lost
+      ? `${names} ${one ? 'was' : 'were'} deleted from the game folder.`
+      : `${names} ${is} different from when you last deployed.`
+    const then =
+      kind === 'purge'
+        ? `Atrium will ${lost ? '' : `leave ${them} in the game folder and `}remove the rest.`
+        : lost
+          ? `Atrium can put ${them} back.`
+          : make
+            ? `Which ${one ? 'one' : 'ones'} do you want in the game?`
+            : `Atrium can put the original ${files} back and keep a copy of the change.`
+    const original = { label: lost ? `Put ${them} back` : `Use the original ${files}`, go }
+    const changed = {
+      label: `Keep the changed ${files}`,
+      go: () => void start(kind, new Set(left), make),
+    }
     return {
-      kind: 'cross',
-      title: count(paths.length, 'file') + ' changed outside Atrium',
-      text: `${list(paths.map(fileName))}, since the last deploy. ${what}`,
-      actions: [
-        { label: kind === 'deploy' ? 'Replace them' : 'Keep the changes', go },
-        ...(make ? [{ label: 'Make a mod', go: make }] : []),
-      ],
+      kind: 'warning',
+      title: `${one ? 'A mod file' : count(paths.length, 'mod file')} ${lost ? is : one ? 'was' : 'were'} ${lost ? 'missing' : 'changed'}`,
+      text: `${what} ${then}`,
+      actions:
+        kind === 'purge'
+          ? [{ label: 'Purge the rest', go }]
+          : make
+            ? [changed, original]
+            : [original],
       files: paths.length > 3 ? paths : undefined,
     }
   }
@@ -283,7 +307,7 @@ export function useDeploy({
   return {
     run,
     /** A notice says why, and `press` shows it again. */
-    stopped: !!stopped,
+    stopped,
     folder: state?.folder,
     press: alone(() => (stopped ? show(stopped) : start('deploy'))),
     purge: alone(() => start('purge')),
@@ -302,8 +326,6 @@ export function useDeploy({
       setRun((now) => now && { ...now, before: true })
       return true
     },
-    /** Goes on with what waits, once something else solved what a notice was about. */
-    resume: () => next.current && void start('deploy'),
     /** A change to the profile may have solved it. */
     forgive: useCallback(() => setStopped(null), []),
     cancel: () => {

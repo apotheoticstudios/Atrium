@@ -1,9 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import type { Event } from '../history'
+import type { Event, Past } from '../history'
 import type { Desk } from '../requests'
 import type { Target } from '../types'
 import { Bar, Dialog } from './Dialog'
 import { failure } from './failure'
+import { writes } from './history'
 import type { Note } from './Notice'
 import { useTask } from './task'
 import { count } from './words'
@@ -36,6 +37,48 @@ export function placesOf(paths: string[]) {
   return [...found.values()].sort((a, b) => b.files - a.files)
 }
 
+/** The paths of the files that an event left behind. */
+async function pathsOf(desk: Desk, id: number, wanted = () => true) {
+  const paths: string[] = []
+  for (let total = 1; wanted() && paths.length < Math.min(total, MOST);) {
+    const page = await desk.ask('eventFiles', { id, search: '', offset: paths.length, limit: 1000 })
+    if (!page.files.length) break
+    // Those that are gone still count for the next page.
+    paths.push(...page.files.map(({ kind, path }) => (kind === 'removed' ? '' : path)))
+    total = page.total
+  }
+  return paths.filter(Boolean)
+}
+
+/** The library takes none of these into a mod. */
+const clutter = /(\.(log|tmp|bak|dmp|ess)|thumbs\.db)$/i
+/** What wrote these files, with those of each. Undefined if a mod cannot have all of them. */
+export async function writersOf(desk: Desk, files: string[]) {
+  if (files.some((path) => clutter.test(path))) return
+  const left = new Map(files.map((path) => [path.toLowerCase(), path]))
+  const writer = async (path: string) => {
+    const [last] = await desk.ask('fileHistory', { path }).catch((): Past[] => [])
+    return last && last.change.kind !== 'removed' && writes(last.event) ? last.event : undefined
+  }
+  let looked = false
+  const found: { event: Event; files: string[] }[] = []
+  for (const [key, path] of left) {
+    let event = await writer(path)
+    if (!event && !looked) {
+      // By itself Atrium only looks at its start and before a run.
+      looked = true
+      await desk.ask('lookOutside').catch(() => null)
+      event = await writer(path)
+    }
+    if (!event) return
+    const own = (await pathsOf(desk, event.id)).filter((path) => left.has(path.toLowerCase()))
+    for (const path of own) left.delete(path.toLowerCase())
+    if (left.has(key)) return
+    found.push({ event, files: own })
+  }
+  return found
+}
+
 /** A name that no mod has yet, since a new version takes the place of the last one. */
 export function freeName({ kind, subject }: Event, mods: { name: string }[]) {
   const name = kind === 'outside' ? 'Changed files' : subject + ' output'
@@ -50,8 +93,6 @@ export function freeName({ kind, subject }: Event, mods: { name: string }[]) {
 export function MakeMod({
   desk,
   event,
-  first = event.subject + ' output',
-  files,
   target,
   profile,
   refresh,
@@ -60,10 +101,6 @@ export function MakeMod({
 }: {
   desk: Desk
   event: Event
-  /** What it is called unless the person changes that. */
-  first?: string
-  /** Only these of its files. */
-  files?: string[]
   target: () => Promise<Target>
   /** The profile that gets the mod. */
   profile: string
@@ -72,30 +109,19 @@ export function MakeMod({
   close: (done: boolean) => void
 }) {
   const task = useTask(desk)
-  const [name, setName] = useState(first)
+  const [name, setName] = useState(event.subject + ' output')
   const [places, setPlaces] = useState<Place[]>()
   const [chosen, setChosen] = useState(0)
   const [error, setError] = useState('')
   useEffect(() => {
     let wanted = true
-    const only = files && new Set(files.map((path) => path.toLowerCase()))
-    void (async () => {
-      const paths: string[] = []
-      for (let total = 1; wanted && paths.length < Math.min(total, MOST);) {
-        const query = { id: event.id, search: '', offset: paths.length, limit: 1000 }
-        const page = await desk.ask('eventFiles', query)
-        if (!page.files.length) break
-        // Those that are gone still count for the next page.
-        paths.push(...page.files.map(({ kind, path }) => (kind === 'removed' ? '' : path)))
-        total = page.total
-      }
-      const fits = (path: string) => path && (!only || only.has(path.toLowerCase()))
-      if (wanted) setPlaces(placesOf(paths.filter(fits)))
-    })().catch((err) => wanted && setError(failure(err).message))
+    pathsOf(desk, event.id, () => wanted)
+      .then((paths) => wanted && setPlaces(placesOf(paths)))
+      .catch((err) => wanted && setError(failure(err).message))
     return () => {
       wanted = false
     }
-  }, [desk, event.id, files])
+  }, [desk, event.id])
   async function go(e: FormEvent) {
     e.preventDefault()
     setError('')
@@ -103,7 +129,7 @@ export function MakeMod({
     try {
       await task.run(async () =>
         desk.ask('capture', {
-          capture: { ...capture, files: files ?? null },
+          capture: { ...capture, files: null },
           target: await target(),
         }),
       )

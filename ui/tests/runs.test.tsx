@@ -263,11 +263,18 @@ const CHANGED = {
   path: 'Data/Oak.esp',
   code: 'CHANGED',
   message: 'It changed.',
-  expected: null,
-  actual: null,
-  action: 'reclaim' as const,
+  expected: 'a',
+  actual: 'b',
+  action: 'keep' as const,
 }
-test('what a tool changed in deployed files can become a mod instead of being replaced', async () => {
+/** As if this file was in the way until a mod with this name has it. */
+const until =
+  (name: () => string): typeof deployment.preview =>
+  async (target) => {
+    const known = (await load()).variants.some((variant) => variant.name === name())
+    return { ...(await deployment.preview(target)), blockers: known ? [] : [CHANGED] }
+  }
+test('what a tool changed in deployed files stays with one press', async () => {
   const run = (text: string) =>
     ran('SSEEdit', {
       files: { 'library.demo/Data/Oak.esp': text, 'library.demo/Data/Backups/Oak.esp': 'old' },
@@ -275,28 +282,30 @@ test('what a tool changed in deployed files can become a mod instead of being re
   await run('cleaned')
   await deployment.choose()
   await twoMods()
-  const preview: typeof deployment.preview = async (target) => ({
-    ...(await deployment.preview(target)),
-    blockers: [CHANGED],
-  })
-  await mount({ deployment: { ...deployment, preview } })
+  let name = 'SSEEdit output'
+  await mount({ deployment: { ...deployment, preview: until(() => name) } })
   await press('Deploy')
-  expect(text('.at-note')).toContain('1 file changed outside Atrium')
-  await press('Make a mod')
   await wait(50)
-  expect(query('dialog select').textContent).toBe('Folder of Skyrim, 1 file')
-  await press('Make')
+  expect(text('.at-note')).toContain('A mod file was changed')
+  expect(text('.at-note')).toContain(
+    'Oak.esp is different from when you last deployed. Which one do you want in the game?',
+  )
+  expect(button('Use the original file')).toBeDefined()
+  await press('Keep the changed file')
   await wait(200)
   expect(text('.at-note')).toContain('Added SSEEdit output')
+  expect(text('.at-deploy')).toBe('Deployed')
   const first = (await load()).variants.find(({ name }) => name === 'SSEEdit output')!
   expect((await library.files(first.id)).map(({ path }) => path)).toEqual(['Oak.esp'])
 
   // The next one does not take its place.
   await run('cleaned again')
+  name = 'SSEEdit output 2'
+  await mount({ deployment: { ...deployment, preview: until(() => name) } })
+  await press('Oak')
   await press('Deploy')
-  await press('Make a mod')
   await wait(50)
-  await press('Make')
+  await press('Keep the changed file')
   await wait(200)
   const { variants, profiles } = await load()
   const names = variants.map(({ name }) => name).sort()
@@ -304,28 +313,21 @@ test('what a tool changed in deployed files can become a mod instead of being re
   expect(profiles[0].rows.length).toBe(4)
 })
 
-test('a file that something else changed while Atrium is open can become a mod', async () => {
+test('a file that something else changed while Atrium is open stays with one press', async () => {
   // Atrium has seen the folder before.
   await desk.ask('lookOutside')
   await deployment.choose()
   await twoMods()
-  let changed = false
-  const preview: typeof deployment.preview = async (target) => ({
-    ...(await deployment.preview(target)),
-    blockers: changed ? [CHANGED] : [],
-  })
+  const preview = until(() => 'Changed files')
   await mount({ deployment: { ...deployment, preview } })
   mkdirSync(join(app.dir, 'library.demo/Data'), { recursive: true })
   writeFileSync(join(app.dir, 'library.demo', CHANGED.path), 'cleaned')
-  changed = true
   await press('Deploy')
   await wait(100)
-  expect(text('.at-note')).toContain('1 file changed outside Atrium')
-  await press('Make a mod')
-  await wait(50)
-  await press('Make')
+  await press('Keep the changed file')
   await wait(200)
   expect(text('.at-note')).toContain('Added Changed files')
+  expect(text('.at-deploy')).toBe('Deployed')
 })
 
 test('the card of a profile counts the saves of a run as soon as it ended', async () => {

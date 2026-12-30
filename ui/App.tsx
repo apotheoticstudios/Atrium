@@ -18,8 +18,7 @@ import { failure, type Failure } from './features/failure'
 import { newestFirst, nexusId } from './features/format'
 import { Hints } from './features/Hint'
 import { EventDetails } from './features/EventDetails'
-import { freeName, MakeMod } from './features/MakeMod'
-import { writes } from './features/history'
+import { freeName, writersOf } from './features/MakeMod'
 import { useRuns } from './features/runs'
 import { SearchPanel, useSearches } from './features/FindMod'
 import type { Event, Search } from './history'
@@ -41,7 +40,7 @@ import { useSections } from './features/sections'
 import { FirstStart, Settings, type Theme } from './features/Settings'
 import { Sidebar, type Page } from './features/Sidebar'
 import { Mark, PURGE, sortTools, Tools } from './features/Tools'
-import { count } from './features/words'
+import { count, list } from './features/words'
 import { Icon } from './icons'
 import { useKept } from './kept'
 import { updatesOf, useNexus, withPages } from './features/nexus'
@@ -259,8 +258,6 @@ export function App(props: AppProps) {
     return conflicts.pairs.filter((pair) => winner(pair) < 0).length
   }, [conflicts, profile?.policy])
 
-  /** Files that something changed after the last deploy, to make a mod of. */
-  const [kept, setKept] = useState<{ event: Event; files: string[] }>()
   const sent = useRef<Row[]>([])
   const deploy = useDeploy({
     api: deployment,
@@ -273,19 +270,25 @@ export function App(props: AppProps) {
     },
     show: setNote,
     move,
-    keep: async (files) => {
-      const find = async () => {
-        // Files that another event changed stay blocked, so the next deploy asks about them.
-        for (const path of files.slice(0, 20)) {
-          const past = await props.desk?.ask('fileHistory', { path }).catch(() => [])
-          const last = past?.[0]
-          if (last && last.change.kind !== 'removed' && writes(last.event))
-            return () => setKept({ event: last.event, files })
+    keep: async (paths) => {
+      const { desk } = props
+      const found = desk && (await writersOf(desk, paths))
+      if (!found) return
+      return async () => {
+        const names: string[] = []
+        for (const { event, files } of found) {
+          const target = await save()
+          const name = freeName(event, now.current.data!.variants)
+          await desk.ask('capture', {
+            capture: { event: event.id, name, from: null, files },
+            target,
+          })
+          await perform({ type: 'load' })
+          names.push(name)
         }
+        const text = `${paths.length === 1 ? 'The change is a mod' : 'The changes are mods'} now, which you can turn off.`
+        return { kind: 'check', title: 'Added ' + list(names), text }
       }
-      // By itself Atrium only looks at its start and before a run.
-      const look = () => props.desk?.ask('lookOutside').catch(() => null)
-      return (await find()) ?? ((await look()) ? find() : undefined)
     },
     onDone: ({ deployed: own }) => {
       const mods = new Map(now.current.data!.variants.map((v) => [v.id, v.modId]))
@@ -966,7 +969,7 @@ export function App(props: AppProps) {
         stopping={health.stopping}
         deploy={{
           run: deploy.run,
-          stopped: deploy.stopped,
+          stopped: deploy.stopped?.kind,
           done,
           off,
           changes: installed && (changes?.total ?? 0),
@@ -1211,23 +1214,6 @@ export function App(props: AppProps) {
           save={save}
           tell={setNote}
           close={() => setShown(undefined)}
-        />
-      )}
-      {kept && (
-        <MakeMod
-          desk={props.desk!}
-          event={kept.event}
-          first={freeName(kept.event, data.variants)}
-          files={kept.files}
-          profile={saved.name}
-          target={save}
-          refresh={async () => {
-            deploy.forgive()
-            await perform({ type: 'load' })
-            deploy.resume()
-          }}
-          tell={setNote}
-          close={() => setKept(undefined)}
         />
       )}
       <div className="at-corner">
