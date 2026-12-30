@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { act } from 'react'
 import { expect, test } from 'vitest'
 import { codeOf, gameUses, keyName } from '../features/keys'
-import type { ModSetting, ModSettings } from '../modsettings'
+import type { ModSetting, ModSettings, SettingsMod } from '../modsettings'
 import type { Desk } from '../requests'
 import {
   app,
@@ -75,7 +75,13 @@ const MODS: ModSettings = {
 type Sent = { name: string; id: string; value: string | null }
 /** A deployed profile whose mods have these settings. A change takes until `answer` is called. */
 async function open(
-  more: { slow?: boolean; refuse?: string; list?: () => Promise<void>; mods?: ModSettings } = {},
+  more: {
+    slow?: boolean
+    refuse?: string
+    list?: () => Promise<void>
+    mods?: ModSettings
+    made?: () => SettingsMod
+  } = {},
 ) {
   await dispatch({ type: 'load' })
   bridge({ deployment: { type: 'choose' } })
@@ -93,6 +99,7 @@ async function open(
       if (lists++) await more.list?.()
       return structuredClone(more.mods ?? MODS)
     }
+    if (type === 'saveModSettings') return more.made!()
     if (type !== 'setModSetting') return desk.ask(type as never, body)
     const { name, id, value } = body
     sent.push({ name, id, value })
@@ -325,6 +332,24 @@ test('the search looks through all mods', async () => {
   expect(text('.at-mcm .at-set')).toContain('These settings are the same in all profiles.')
 })
 
+test('changed settings can be saved as a mod', async () => {
+  let made = () => ({ name: 'Settings of Default', files: 2, private: [] as string[] })
+  await open({ made: () => made() })
+  await press('Save as a mod')
+  expect(text('body')).toContain('Saved Settings of Default')
+  expect(text('body')).toContain('2 files with changed settings, for a collection.')
+  expect(text('body')).not.toContain('Not in it')
+  made = () => ({ name: 'Mine', files: 1, private: ['SKSE/Plugins/Talk.ini'] })
+  await press('Save as a mod')
+  expect(text('body')).toContain('Not in it: SKSE/Plugins/Talk.ini, because of a key')
+  made = () => {
+    throw { code: 'NO_CHANGED_SETTINGS', message: 'All settings are as the mods brought them.' }
+  }
+  await press('Save as a mod')
+  expect(text('body')).toContain('All settings are as the mods brought them.')
+  expect(button('Save as a mod')!.disabled).toBe(false)
+})
+
 test('nothing changes while Skyrim runs, and the page needs its program and a deploy', async () => {
   await open()
   const live = { id: 1, game: true, subject: 'Skyrim', hung: false, processes: [] }
@@ -379,6 +404,14 @@ test('it works with the library and a program, from the file and back into it', 
   await wait(300)
   const file = join(folder, 'SKSE', 'Plugins', 'Rain.ini')
   expect(readFileSync(file, 'utf8')).toBe('iDrops=9')
+  await press('Save as a mod')
+  await wait(300)
+  expect(text('body')).toContain('2 files with changed settings')
+  const { variants } = await dispatch({ type: 'load' })
+  expect(variants.map(({ name }) => name).sort()).toEqual(['Quiet Rain', 'Settings of Default'])
+  expect((await profile()).rows.at(-1)!.enabled).toBe(true)
+  // The page goes on with the profile as it is now.
+  expect(row('iDrops').querySelector('input')!.value).toBe('9')
   await enter(row('iDrops').querySelector('input')!, 'refuse')
   await wait(300)
   expect(row('iDrops').textContent).toContain('Not this value.')

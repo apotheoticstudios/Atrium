@@ -208,6 +208,10 @@ pub enum Request {
         /// None for the default of the mod.
         value: Option<String>,
     },
+    /// Makes a mod of the changed settings.
+    SaveModSettings {
+        target: Target,
+    },
     /// Whether the program that builds outfits is there.
     HasOutfits,
     Outfits {
@@ -552,6 +556,9 @@ impl Store {
                 let place = [name.as_str(), &id];
                 let program = mod_settings::PROGRAM.find();
                 json!(self.set_mod_setting(program, &target, place, value.as_deref())?)
+            }
+            Request::SaveModSettings { target } => {
+                json!(self.save_mod_settings(&target, &mut progress)?)
             }
             Request::HasOutfits => json!(outfits::PROGRAM.find().is_some()),
             Request::Outfits { target, answers } => {

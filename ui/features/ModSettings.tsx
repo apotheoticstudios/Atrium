@@ -17,6 +17,7 @@ import { Empty } from './Empty'
 import { failure } from './failure'
 import { hint } from './Hint'
 import { codeOf, gameUses, keyName } from './keys'
+import type { Note } from './Notice'
 import { RailLine, type Worst } from './Rail'
 import { Tool } from './Toolbar'
 import { count, list } from './words'
@@ -37,6 +38,8 @@ export function ModSettings({
   installed,
   off,
   save,
+  refresh,
+  tell,
 }: {
   desk: Desk
   profile: Profile
@@ -45,6 +48,9 @@ export function ModSettings({
   off?: string
   /** Saves what is open and says what the revision of this profile is. */
   save: () => Promise<Target>
+  /** For a new mod in the library. */
+  refresh: () => Promise<unknown>
+  tell: (note: Note) => void
 }) {
   const [all, setAll] = useState<All>()
   const [error, setError] = useState('')
@@ -128,6 +134,24 @@ export function ModSettings({
     }
     next.current.delete(key)
     writes.current++
+  }
+
+  async function makeMod() {
+    setState('Saving')
+    try {
+      const made = await desk.ask('saveModSettings', { target: await save() })
+      await refresh()
+      const text = [`${count(made.files, 'file')} with changed settings, for a collection.`]
+      if (made.private.length)
+        text.push(
+          `Not in it: ${list(made.private)}, because of a key, a password or a folder with your name.`,
+        )
+      const note = { title: 'Saved ' + made.name, text: text.join(' '), files: made.private }
+      tell({ kind: made.private.length ? 'warning' : 'check', ...note })
+    } catch (err) {
+      tell({ kind: 'cross', title: 'Can’t save the settings as a mod', text: failure(err).message })
+    }
+    setState('')
   }
 
   const valueOf = useCallback(
@@ -295,6 +319,13 @@ export function ModSettings({
             {count(all.problems.length, 'file')} cannot be read
           </p>
         )}
+        <Tool
+          title="One mod with all changed settings, which a collection can bring along. This profile then has its own."
+          disabled={!!off || state === 'Saving'}
+          onClick={() => void makeMod()}
+        >
+          Save as a mod
+        </Tool>
       </nav>
       <div>
         <div className="at-tools at-logbar">

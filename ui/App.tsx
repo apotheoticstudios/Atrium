@@ -1392,6 +1392,8 @@ export function App(props: AppProps) {
             installed={installed}
             off={running.includes('game') ? 'Close Skyrim to change settings.' : held}
             save={save}
+            refresh={() => perform({ type: 'load' })}
+            tell={setNote}
           />
         )}
         {page === 'outfits' && (

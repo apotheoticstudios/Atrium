@@ -32,3 +32,10 @@ export type ModSettings = {
   /** Files that cannot be read, and why. */
   problems: string[]
 }
+/** A mod that Atrium made of all changed settings. */
+export type SettingsMod = {
+  name: string
+  files: number
+  /** Files that are not in it, because others must not get what is in them. */
+  private: string[]
+}

@@ -166,6 +166,7 @@ const alone = new Set<keyof Answers>([
   'iniSettings',
   'setIni',
   'setModSetting',
+  'saveModSettings',
   'keepOutfits',
   'neededBySave',
   'removeSaves',

@@ -12,7 +12,7 @@ import type {
   TextChange,
   Verified,
 } from './history'
-import type { ModSettings } from './modsettings'
+import type { ModSettings, SettingsMod } from './modsettings'
 import type { Outfits } from './outfits'
 import type { IniChange, IniFile, IniSetting, Needed, Save } from './saves'
 import type { Summary } from './preview'
@@ -210,6 +210,7 @@ export type Answers = {
   modSettings: ModSettings
   /** Goes back to the default of the mod if there is no value. */
   setModSetting: null
+  saveModSettings: SettingsMod
   /** Whether the program that builds outfits is there. */
   hasOutfits: boolean
   outfits: Outfits
