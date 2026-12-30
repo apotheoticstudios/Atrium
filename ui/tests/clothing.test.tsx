@@ -100,8 +100,13 @@ test('one press dresses everyone, and nothing changes before the second one', as
   expect(button('Save and deploy')).toBeUndefined()
   expect(news()).toBeNull()
 
-  // The list is still there after a restart. Each line can be changed or removed.
+  // A copy of the profile or another PC has the same list, and so has a restart.
+  localStorage.removeItem('atrium.clothing')
   await show()
+  await until(() => status().endsWith('it is saved.'))
+  await show()
+  expect(lines('Who gets what').map(([name]) => name!.split(' ')[0])).toEqual(['Guards', 'Farmers'])
+  // Each line can be changed or removed.
   await press('Remove Farmers')
   await type(select('Clothes for Guards'), 'heavy,light')
   await type(select('Mod for Guards'), 'Wool.esp')
@@ -212,6 +217,7 @@ const PLAN: Clothing = {
     })),
     not: [],
   },
+  saved: null,
 }
 /** The page with this answer, and the rules that it sent. */
 async function made(plan: (rules: ClothingRules) => Clothing | string) {

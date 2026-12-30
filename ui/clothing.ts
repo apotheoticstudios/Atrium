@@ -41,4 +41,6 @@ export type Clothing = {
     npcs: { name: string; rule: string; gets: { name: string } }[]
     not: { name: string; rule: string; why: string }[]
   } | null
+  /** The rules that the clothing in the profile was made with. */
+  saved: ClothingRules | null
 }

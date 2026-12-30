@@ -29,6 +29,8 @@ const NO_DISTRIBUTOR: Failure = Failure::new(
 /// Usually it takes a few seconds, but a slow drive with thousands of plugins needs more.
 const PATIENCE: Duration = Duration::from_secs(120);
 const SUBJECT: &str = "Clothing";
+/// The rules, in the mod with the clothing. So a copy of a profile has them too.
+const LIST: &str = "Atrium clothing.json";
 const DISTRIBUTOR: &str = "SKSE/Plugins/po3_SpellPerkItemDistributor.dll";
 
 /// The rules of the user, from top to bottom, and what they say about the clothes of single mods.
@@ -51,6 +53,8 @@ pub struct Clothing {
     choices: Choices,
     /// None without rules.
     plan: Option<Plan>,
+    /// The rules that the clothing in the profile was made with.
+    saved: Option<Rules>,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Choices {
@@ -107,6 +111,8 @@ impl Store {
             let all = find.query_map([row.variant_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
             deployed = all.collect::<rusqlite::Result<BTreeMap<String, String>>>()?;
         }
+        let list = data_path(LIST).and_then(|(_, key)| deployed.get(&key));
+        let list = list.and_then(|digest| fs::read(self.1.join("blobs").join(digest)).ok());
         let new = files.into_iter();
         let new = new.map(|(key, (_, file, ..))| (key, digest(&file).unwrap_or_default()));
         Ok(Clothing {
@@ -114,6 +120,7 @@ impl Store {
             distributor: ready.data.join(DISTRIBUTOR).is_file(),
             choices: PROGRAM.parse(&choices?)?,
             plan,
+            saved: list.and_then(|text| serde_json::from_slice(&text).ok()),
         })
     }
 
@@ -192,7 +199,7 @@ impl Ready {
         if rules.rules.is_empty() {
             return Ok(Default::default());
         }
-        let [list, output] = ["rules.json", "output"].map(|name| self.folder.path().join(name));
+        let [list, output] = [LIST, "output"].map(|name| self.folder.path().join(name));
         let text = serde_json::to_vec(rules).map_err(|e| PROGRAM.failed(e.to_string()))?;
         fs::write(&list, text)?;
         let mut command = self.command("write");
@@ -200,11 +207,14 @@ impl Ready {
         let plan: Plan = PROGRAM.parse(&self.ask(command)?)?;
         let mut files = Files::new();
         if !plan.npcs.is_empty() {
-            for file in fs::read_dir(&output)? {
-                let file = file?;
-                let name = file.file_name().to_string_lossy().into_owned();
+            let made = fs::read_dir(&output)?.map(|file| file.map(|file| file.path()));
+            let mut made = made.collect::<std::io::Result<Vec<_>>>()?;
+            made.push(list);
+            for file in made {
+                let name = file.file_name().unwrap_or_default();
+                let name = name.to_string_lossy().into_owned();
                 if let Some((path, key)) = data_path(&name) {
-                    files.insert(key, (path, file.path(), name, false));
+                    files.insert(key, (path, file, name, false));
                 }
             }
         }
@@ -307,6 +317,13 @@ mod tests {
         let order = world.plugins(None).unwrap();
         let own = order.last().unwrap();
         assert_eq!((&*own.name, own.enabled), (ESP, true));
+        // A copy of the profile has no rules on its page yet, but the mod knows them.
+        assert_eq!(
+            (&none["saved"], &all["saved"]),
+            (&Value::Null, &Value::Null)
+        );
+        let copy = ask(&mut world, &Rules::default()).unwrap();
+        assert_eq!(copy["saved"], json!(guards));
         // Its own files are there now, and that is no reason to do it again.
         assert_eq!(ask(&mut world, &guards).unwrap()["needed"], false);
         assert_eq!(keep(&mut world, &guards).unwrap().made, Made::Same);
@@ -360,7 +377,10 @@ mod tests {
         world.rows.last_mut().unwrap().enabled = false;
         world.save();
         let none = ask(&mut world, &Rules::default()).unwrap();
-        assert_eq!(none["needed"], false);
+        assert_eq!(
+            (&none["needed"], &none["saved"]),
+            (&json!(false), &Value::Null)
+        );
     }
 
     #[test]

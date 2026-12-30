@@ -50,6 +50,7 @@ export function useClothing({
   const [turn, setTurn] = useState(0)
   const [kept, setKept] = useKept<Record<string, ClothingRules>>('clothing', {})
   const rules = (profile && kept[profile]) || NONE
+  const choose = (rules: ClothingRules) => setKept({ ...kept, [profile!]: rules })
   const works = useRef(false)
   const latest = useRef(rules)
   latest.current = rules
@@ -67,6 +68,8 @@ export function useClothing({
         (is) => {
           if (!wanted) return
           setError('')
+          // A copy of a profile starts with the list of the first one.
+          if (rules === NONE && is.saved) return choose(is.saved)
           setNow({ profile, is, rules })
         },
         (err) => {
@@ -126,7 +129,7 @@ export function useClothing({
     error,
     saving,
     rules,
-    choose: (rules: ClothingRules) => setKept({ ...kept, [profile!]: rules }),
+    choose,
     again: () => setTurn((n) => n + 1),
     save: () => void (done ? work() : deploy(work)),
   }
