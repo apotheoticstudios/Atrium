@@ -117,12 +117,22 @@ const row = (name: string) =>
   [...document.querySelectorAll<HTMLElement>('.at-mcm li')].find(
     (li) => li.querySelector('label')!.textContent === name,
   )!
-/** The lines at the left, without the one for all keys. */
+/** The lines at the left for the mods. */
 const lines = () =>
   [...document.querySelectorAll<HTMLElement>('.at-mcm .ln')].filter(
-    (ln) => !ln.textContent!.startsWith('All keys'),
+    (ln) => !/^(All keys|Changed)/.test(ln.textContent!),
+  )
+const changed = () =>
+  [...document.querySelectorAll<HTMLElement>('.at-mcm .ln')].find((ln) =>
+    ln.textContent!.startsWith('Changed'),
   )
 const mods = () => lines().map((ln) => ln.textContent)
+/** The headlines at the right, each with its settings. */
+const groups = () =>
+  [...document.querySelectorAll('.at-mcm [role=group]')].map((group) => [
+    group.querySelector('h3')!.textContent,
+    ...[...group.querySelectorAll('label')].map((label) => label.textContent),
+  ])
 /** Types into a field and leaves it. */
 async function enter(el: HTMLElement, value: string) {
   await act(async () => el.focus())
@@ -187,6 +197,43 @@ test('a change can be undone, and an older one goes back to the default', async 
     ['fSize', null],
     ['iDrops:Main', '5'],
   ])
+})
+
+test('all settings that are not as the mods brought them are on one page', async () => {
+  const { sent } = await open()
+  // A setting without a known default is not one of them.
+  expect(changed()!.textContent).toBe('Changed2')
+  await press('Lamp burns')
+  expect(changed()!.textContent).toBe('Changed3')
+  await act(async () => changed()!.click())
+  expect(text('.at-mcm h2')).toBe('Changed')
+  const all = [
+    ['Magic Lamp', 'Lamp burns'],
+    ['Magic Lamp · Light', 'Size'],
+    ['Quiet Rain', 'iDrops'],
+  ]
+  expect(groups()).toEqual(all)
+  await press('Reset iDrops')
+  await press('Undo Lamp burns')
+  // Both stay below the mouse, but they do not count any more.
+  expect(groups()).toEqual(all)
+  expect(changed()!.textContent).toBe('Changed1')
+  expect(sent.map(({ name, value }) => [name, value])).toEqual([
+    ['Lamp', 'false'],
+    ['Rain.ini', '5'],
+    ['Lamp', 'true'],
+  ])
+  await type(query<HTMLInputElement>('.at-mcm [type=search]'), 'rain')
+  expect(changed()).toBeUndefined()
+  expect(text('.at-mcm h2')).toBe('Quiet Rain')
+})
+
+test('without a change there is no line for it', async () => {
+  const mods = structuredClone(MODS)
+  for (const { pages } of mods.mods)
+    for (const setting of pages.flatMap(({ settings }) => settings)) setting.default = setting.value
+  await open({ mods })
+  expect(changed()).toBeUndefined()
 })
 
 test('a refused value says why, and the old one is back', async () => {
@@ -283,11 +330,6 @@ test('all keys are on one page, and those that do two things come first', async 
   // Another page starts at its top.
   expect(query('.at-mcm .at-set')).not.toBe(sheet)
   expect(text('.at-mcm h2')).toBe('All keys')
-  const groups = () =>
-    [...document.querySelectorAll('.at-mcm [role=group]')].map((group) => [
-      group.querySelector('h3')!.textContent,
-      ...[...group.querySelectorAll('label')].map((label) => label.textContent),
-    ])
   const before = [
     ['P', 'Other key', 'Rain key'],
     ['Magic Lamp', 'Lamp key', 'No key yet'],

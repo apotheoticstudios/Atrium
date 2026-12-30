@@ -22,8 +22,9 @@ import { RailLine, type Worst } from './Rail'
 import { Tool } from './Toolbar'
 import { count, list } from './words'
 
-/** What is chosen at the left for the keys of all mods. No mod has this name. */
+/** What is chosen at the left for the keys of all mods, and for all that changed. No mod has these names. */
 const KEYS = ''
+const CHANGED = '\n'
 const TWICE: Worst = { icon: 'warning', name: 'A key does two things', color: 'warning' }
 const idOf = (menu: ModMenu, setting: ModSetting) => menu.name + '\n' + setting.id
 const order = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
@@ -218,6 +219,22 @@ export function ModSettings({
       .sort((a, b) => order.compare(plain(a.menu.title), plain(b.menu.title)))
   }, [all, wanted])
 
+  /** What is not as the mods brought it. One that was undone here stays, so that no line jumps. */
+  const changed = useMemo(() => {
+    let total = 0
+    const mods = found.flatMap(({ menu, pages }) => {
+      const settings = pages.flatMap(({ settings }) =>
+        settings.filter((setting) => {
+          const differs = setting.default !== null && valueOf(menu, setting) !== setting.default
+          if (differs) total++
+          return differs || first.has(idOf(menu, setting))
+        }),
+      )
+      return settings.length ? [{ menu, settings }] : []
+    })
+    return { total, mods }
+  }, [found, first, valueOf])
+
   if (!there) return <Empty text={`Deploy ${profile.name} to see the settings of its mods here.`} />
   if (!all)
     return error ? (
@@ -232,7 +249,9 @@ export function ModSettings({
   if (!all.mods.length) return <Empty text="No mod of this profile has settings to change here." />
 
   const onKeys = chosen === KEYS && !wanted
-  const open = onKeys ? undefined : (found.find(({ menu }) => menu.name === chosen) ?? found[0])
+  const onChanged = chosen === CHANGED && !wanted && changed.mods.length > 0
+  const open =
+    onKeys || onChanged ? undefined : (found.find(({ menu }) => menu.name === chosen) ?? found[0])
   const pages = open?.pages.filter(({ settings }) => settings.length) ?? []
   const page = pages[at] ?? pages[0]
   const said = error || off
@@ -285,6 +304,15 @@ export function ModSettings({
               go={() => setChosen(KEYS)}
             />
           )}
+          {changed.mods.length > 0 && !wanted && (
+            <RailLine
+              name="Changed"
+              about="All settings that are not as their mods brought them"
+              here={onChanged}
+              end={changed.total.toLocaleString('en-US')}
+              go={() => setChosen(CHANGED)}
+            />
+          )}
           {found.map(({ menu, total }) => (
             <div key={menu.name}>
               <RailLine
@@ -330,7 +358,9 @@ export function ModSettings({
       </nav>
       <div>
         <div className="at-tools at-logbar">
-          <h2 className="t-strong">{onKeys ? 'All keys' : open && plain(open.menu.title)}</h2>
+          <h2 className="t-strong">
+            {onKeys ? 'All keys' : onChanged ? 'Changed' : open && plain(open.menu.title)}
+          </h2>
           <span className="t-small muted" role="status">
             {state}
           </span>
@@ -340,7 +370,15 @@ export function ModSettings({
             </p>
           )}
         </div>
-        {onKeys ? (
+        {onChanged ? (
+          <section key={CHANGED} className="at-sheet at-set" aria-label="Changed">
+            {changed.mods.map(({ menu, settings }) => (
+              <Settings key={menu.name} settings={settings} above={plain(menu.title)}>
+                {(setting) => rowOf(menu, setting)}
+              </Settings>
+            ))}
+          </section>
+        ) : onKeys ? (
           <section className="at-sheet at-set" aria-label="All keys">
             {[...allKeys.twice, ...allKeys.rest].map(({ title, lines }, i) => (
               <Group key={i} title={title}>
