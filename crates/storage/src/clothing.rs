@@ -5,6 +5,7 @@ use crate::{
     helper::Helper,
     library,
     outfits::Kept,
+    people::People,
     plugins::{self, Line},
     preview::{data_path, digest, Analysis},
     read_rows, unpack, Failure, Inspect, Result, Row, Store, Target,
@@ -47,12 +48,24 @@ const DISTRIBUTOR: &str = "SKSE/Plugins/po3_SpellPerkItemDistributor.dll";
 
 /// The rules of the user, from top to bottom, and what they say about the clothes of single mods.
 /// Only the program knows what else is in them.
-#[derive(Debug, Default, Deserialize, Serialize)]
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rules {
     rules: Vec<Value>,
     #[serde(default)]
     clothes: BTreeMap<String, Value>,
+    /// The record of the profile, only for the program and in the list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    people: Option<People>,
+}
+
+impl Rules {
+    fn with(&self, people: &People) -> Self {
+        Self {
+            people: Some(people.clone()),
+            ..self.clone()
+        }
+    }
 }
 
 #[derive(Debug, Serialize)]
@@ -67,6 +80,7 @@ pub struct Clothing {
     plan: Option<Plan>,
     /// The rules that the clothing in the profile was made with.
     saved: Option<Rules>,
+    people: People,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Choices {
@@ -83,9 +97,18 @@ struct Plan {
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Dressed {
-    name: String,
+    #[serde(flatten)]
+    who: Who,
     rule: String,
     gets: Named,
+}
+#[derive(Debug, Deserialize, Serialize)]
+struct Who {
+    id: String,
+    /// Of the same person, for a battle and so on.
+    #[serde(default)]
+    other_records: Vec<String>,
+    name: String,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Named {
@@ -93,7 +116,8 @@ struct Named {
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct NotDressed {
-    name: String,
+    #[serde(flatten)]
+    who: Who,
     rule: String,
     why: String,
 }
@@ -108,6 +132,8 @@ impl Store {
         target: &Target,
         rules: &Rules,
     ) -> Result<Clothing> {
+        let people = self.people(&target.id)?;
+        let rules = &rules.with(&people);
         let ready = self.ready_for(&PROGRAM, program.ok_or(MISSING)?, target, false)?;
         let (choices, written) = thread::scope(|scope| {
             let written = scope.spawn(|| ready.write(rules));
@@ -116,12 +142,17 @@ impl Store {
         });
         let (plan, files) = written.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
         let (needed, saved) = self.compare_made(target, SUBJECT, files, LIST)?;
+        let saved = saved.map(|rules: Rules| Rules {
+            people: None,
+            ..rules
+        });
         Ok(Clothing {
             needed,
             distributor: ready.data.join(DISTRIBUTOR).is_file(),
             choices: PROGRAM.parse(&choices?)?,
             plan,
             saved,
+            people,
         })
     }
 
@@ -178,6 +209,7 @@ impl Store {
         progress: &mut unpack::Report<'_>,
     ) -> Result<Kept> {
         crate::check(&self.0, target)?;
+        let rules = &rules.with(&self.people(&target.id)?);
         let ready = self.ready_for(&PROGRAM, program.ok_or(MISSING)?, target, true)?;
         let (_, files) = ready.write(rules)?;
         if !files.is_empty() && !ready.data.join(DISTRIBUTOR).is_file() {
@@ -388,10 +420,11 @@ mod tests {
         let all = ask(&mut world, &guards).unwrap();
         assert_eq!(all["needed"], true);
         let first = json!({
+            "id": "0xFirst~Guards.esp", "other_records": ["0xSecond~Guards.esp"],
             "name": "First of the Guards", "rule": "Guards", "gets": { "name": "Silk.esp, Wool.esp" }
         });
         assert_eq!(all["plan"]["npcs"], json!([first]));
-        assert_eq!(all["plan"]["not"][0]["why"], "Another mod dresses them.");
+        assert_eq!(all["plan"]["not"][0]["why"], "They can follow you.");
         // Only looking changes nothing.
         assert_eq!(read_rows(&world.store.0, "default").unwrap(), world.rows);
 
@@ -471,6 +504,46 @@ mod tests {
         deploy(&mut world);
         assert_eq!(list(&mut world), [""; 0]);
         assert_eq!(ask(&mut world, &guards).unwrap()["needed"], false);
+    }
+
+    #[test]
+    fn who_never_changes_belongs_to_the_profile() {
+        let mut world = world();
+        let guards = rules(&["Guards"], json!({}));
+        let nobody = json!({ "never": [], "followers": false });
+        assert_eq!(ask(&mut world, &guards).unwrap()["people"], nobody);
+        keep(&mut world, &guards).unwrap();
+        deploy(&mut world);
+        assert_eq!(ask(&mut world, &guards).unwrap()["needed"], false);
+
+        let first = "0xFirst~Guards.esp";
+        let id = world.target().id;
+        world
+            .store
+            .never_change(&id, vec![first.into()], true)
+            .unwrap();
+        world.store.followers_too(&id, true).unwrap();
+        let people = json!({ "never": [first], "followers": true });
+        let now = ask(&mut world, &guards).unwrap();
+        assert_eq!((&now["people"], &now["needed"]), (&people, &json!(true)));
+        // The other one is a follower.
+        assert_eq!(
+            now["plan"]["npcs"][0]["name"],
+            json!("Second of the Guards")
+        );
+        assert_eq!(now["plan"]["not"][0]["id"], first);
+
+        // The list has it for another PC, and the window does not get it as a rule.
+        keep(&mut world, &guards).unwrap();
+        deploy(&mut world);
+        let now = ask(&mut world, &guards).unwrap();
+        assert_eq!(now["needed"], false);
+        assert_eq!(now["saved"], json!(guards));
+        let list: Value =
+            serde_json::from_slice(&fs::read(data(&world).join(LIST)).unwrap()).unwrap();
+        assert_eq!(list["people"], people);
+        world.store.0.execute("DELETE FROM people", []).unwrap();
+        assert_eq!(ask(&mut world, &guards).unwrap()["people"], people);
     }
 
     #[test]

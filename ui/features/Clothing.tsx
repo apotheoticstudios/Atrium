@@ -1,5 +1,5 @@
 import { useState, type ReactNode } from 'react'
-import type { ClothingMod, ClothingRule, ClothingRules, Kind } from '../clothing'
+import type { ClothingMod, ClothingPerson, ClothingRule, ClothingRules, Kind } from '../clothing'
 import { Icon } from '../icons'
 import { Dialog } from './Dialog'
 import { hint } from './Hint'
@@ -32,7 +32,18 @@ const hasClothes = (mod: ClothingMod) => Object.keys(mod.kinds).length > 0
 
 /** The window of the tool: one button that gives everybody clothes of the mods, and its rules. */
 export function Clothing({
-  clothing: { is, looking, error, saving, rules: all, choose, again, save },
+  clothing: {
+    is,
+    looking,
+    error,
+    saving,
+    rules: all,
+    choose,
+    neverChange,
+    followersToo,
+    again,
+    save,
+  },
   name,
   off,
   deploy,
@@ -53,6 +64,17 @@ export function Clothing({
       Close
     </button>
   )
+  const clear = all.rules.length > 0 && (
+    <button
+      key="clear"
+      className="at-btn t-strong"
+      disabled={saving}
+      // The program can refuse either of them, and without an answer this is all there is.
+      onClick={() => choose({ rules: [], clothes: is ? all.clothes : {} })}
+    >
+      Clear the list
+    </button>
+  )
   if (deploy || !is)
     return (
       <Dialog {...frame}>
@@ -61,6 +83,7 @@ export function Clothing({
         </p>
         <section className="at-clothing" />
         <footer>
+          {!deploy && error && clear}
           {leave}
           {(deploy || error) && (
             <button
@@ -119,6 +142,28 @@ export function Clothing({
       Dress everyone
     </button>
   )
+  const isNever = ({ id }: ClothingPerson) => is.people.never.includes(id)
+  // Somebody who never changes stays in their place in the list.
+  const row = (one: ClothingPerson) => rules.findIndex(({ name }) => name === one.rule)
+  const first = [...(plan?.npcs ?? []), ...(plan?.not.filter(isNever) ?? [])].sort(
+    (a, b) => row(a) - row(b) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
+  )
+  const others = plan?.not.filter((one) => !isNever(one)) ?? []
+  const line = (one: (typeof first | typeof others)[number]): [string, string, ReactNode] => {
+    const text = isNever(one) ? 'Can change again' : 'Never change'
+    return [
+      `${one.name} (${one.rule})`,
+      'gets' in one ? one.gets.name : 'Keeps: ' + one.why,
+      <button
+        className="at-btn t-small quiet"
+        aria-label={`${text}: ${one.name}`}
+        disabled={saving}
+        onClick={() => neverChange([one.id, ...one.other_records], !isNever(one))}
+      >
+        {text}
+      </button>,
+    ]
+  }
   const from = mods.filter(hasClothes).map((mod): [string, string] => [mod.name, title(mod.name)])
   return (
     <Dialog {...frame}>
@@ -198,10 +243,22 @@ export function Clothing({
           />
         )}
         {rules.length > 0 && (
-          <p className="t-small muted">
-            Children never get anything. People with clothes of their own, such as quest characters,
-            keep them.
-          </p>
+          <>
+            <Select
+              label="Followers"
+              value={is.people.followers ? 'too' : ''}
+              all={[
+                ['', 'Followers keep their gear'],
+                ['too', 'Followers get clothes too'],
+              ]}
+              disabled={saving}
+              set={(value) => followersToo(!!value)}
+            />
+            <p className="t-small muted">
+              Children never get anything. People with clothes of their own, such as quest
+              characters, keep them.
+            </p>
+          </>
         )}
         <Facts title="Good to know" lines={(plan?.problems ?? []).map((text) => [text, ''])} />
         {mods.length > 0 && (
@@ -228,32 +285,10 @@ export function Clothing({
             </ul>
           </div>
         )}
-        {plan && (
-          <Everybody
-            lines={[
-              ...plan.npcs.map(({ name, rule, gets }): [string, string] => [
-                `${name} (${rule})`,
-                gets.name,
-              ]),
-              ...plan.not.map(({ name, rule, why }): [string, string] => [
-                `${name} (${rule})`,
-                'Keeps: ' + why,
-              ]),
-            ]}
-          />
-        )}
+        {plan && <Everybody lines={[...first, ...others].map(line)} />}
       </section>
       <footer>
-        {rules.length > 0 && (
-          <button
-            key="clear"
-            className="at-btn t-strong"
-            disabled={saving}
-            onClick={() => setRules([])}
-          >
-            Clear the list
-          </button>
-        )}
+        {clear}
         {!rules.length && needed && dress}
         {leave}
         {needed ? (

@@ -1,5 +1,6 @@
 // Test-only stand-in for the program with the rules for clothing. Each active plugin is a mod with
-// fine clothes. A rule dresses the two people of its group, and one of them has something else.
+// fine clothes. A rule is about the two people of its group. The first gets clothes, and the second
+// is a follower. Whoever never changes keeps the own ones.
 // A file `refuse` in Data makes it refuse. The files in the list behind `--over` count as deployed.
 use serde_json::{json, Value};
 use std::{collections::HashMap, env, fs, path::Path, process::exit};
@@ -63,14 +64,23 @@ fn write(active: &[&str], rules: &str, output: &Path) -> Value {
                 .iter()
                 .map(|k| k.as_str().unwrap()),
         );
-        let one = |name: &str| json!({ "name": format!("{name} of the {group}"), "rule": group });
-        let (mut first, mut second) = (one("First"), one("Second"));
-        first["gets"] = json!({ "id": "0x800", "name": gets.join(", ") });
-        second["why"] = json!("Another mod dresses them.");
-        if !mods.is_empty() {
-            npcs.push(first);
+        let people = &rules["people"];
+        let id = |name: &str| format!("0x{name}~{group}.esp");
+        for (name, other) in [("First", "Second"), ("Second", "First")] {
+            let mut one = json!({
+                "id": id(name), "other_records": [id(other)],
+                "name": format!("{name} of the {group}"), "rule": group
+            });
+            let never = people["never"].as_array().unwrap().contains(&one["id"]);
+            if never || (name == "Second" && people["followers"] != true) {
+                let why = ["They can follow you.", "You chose it."][usize::from(never)];
+                one["why"] = json!(why);
+                not.push(one);
+            } else if !mods.is_empty() {
+                one["gets"] = json!({ "id": "0x800", "name": gets.join(", ") });
+                npcs.push(one);
+            }
         }
-        not.push(second);
     }
     fs::create_dir_all(output).unwrap();
     for name in ["!Atrium clothing_DISTR.ini", "~Atrium clothing_DISTR.ini"] {

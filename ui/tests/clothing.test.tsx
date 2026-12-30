@@ -101,8 +101,8 @@ test('one press dresses everyone, and nothing changes before the second one', as
   expect(lines('Everybody')).toEqual([
     ['First of the Guards (Guards)', 'Silk.esp, Wool.esp'],
     ['First of the Farmers (Farmers)', 'Silk.esp, Wool.esp'],
-    ['Second of the Guards (Guards)', 'Keeps: Another mod dresses them.'],
-    ['Second of the Farmers (Farmers)', 'Keeps: Another mod dresses them.'],
+    ['Second of the Guards (Guards)', 'Keeps: They can follow you.'],
+    ['Second of the Farmers (Farmers)', 'Keeps: They can follow you.'],
   ])
   expect(existsSync(data(INI))).toBe(false)
 
@@ -151,6 +151,39 @@ test('one press dresses everyone, and nothing changes before the second one', as
   expect((await profile()).rows.map(({ enabled }) => enabled)).toEqual([true, true, true, false])
   await until(() => status() === '2 mods have clothes that nobody wears yet.')
   expect(status()).toBe('2 mods have clothes that nobody wears yet.')
+})
+
+test('one press leaves somebody alone, in the next deploy too', async () => {
+  await open()
+  const followers = () => select('Followers').selectedOptions[0]!.text
+  await press('Dress everyone')
+  await until(() => status().startsWith('2 people'))
+  await press('Never change: First of the Guards')
+  await until(() => status().startsWith('Looking'))
+  expect(status()).toBe('Looking at who gets what')
+  await until(() => status().startsWith('1 person'))
+  // It counts for all records of this person, and nobody else moves to this place.
+  expect(lines('Everybody')).toEqual([
+    ['First of the Guards (Guards)', 'Keeps: You chose it.'],
+    ['Second of the Guards (Guards)', 'Keeps: You chose it.'],
+    ['First of the Farmers (Farmers)', 'Silk.esp, Wool.esp'],
+    ['Second of the Farmers (Farmers)', 'Keeps: They can follow you.'],
+  ])
+  expect(followers()).toBe('Followers keep their gear')
+  await type(select('Followers'), 'too')
+  await until(() => followers() === 'Followers get clothes too')
+  await until(() => status().startsWith('2 people'))
+  await press('Save and deploy')
+  await until(() => document.querySelector('.at-note'))
+  const list = JSON.parse(readFileSync(data('Atrium clothing.json'), 'utf8')) as { people: object }
+  const never = ['0xFirst~Guards.esp', '0xSecond~Guards.esp']
+  expect(list.people).toEqual({ never, followers: true })
+
+  await run()
+  await until(() => status().endsWith('it is saved.'))
+  await press('Can change again: Second of the Guards')
+  await until(() => status() === '4 people get new clothes once you save.')
+  expect(button('Never change: First of the Guards')).toBeDefined()
 })
 
 test('a group comes to its place, and a mod can be for nobody', async () => {
@@ -231,6 +264,8 @@ const PLAN: Clothing = {
   plan: {
     problems: [],
     npcs: Array.from({ length: 150 }, (_, i) => ({
+      id: `0x${i}`,
+      other_records: [],
       name: `Guard ${i}`,
       rule: 'Guards',
       gets: { name: 'Plate' },
@@ -238,6 +273,7 @@ const PLAN: Clothing = {
     not: [],
   },
   saved: null,
+  people: { never: [], followers: false },
 }
 /** The page with this answer, and the rules that it sent. */
 async function made(plan: (rules: ClothingRules) => Clothing | string) {
@@ -300,6 +336,17 @@ test('a failure is in the window, and can be tried again', async () => {
   expect(status()).toBe('Data is damaged.')
   expect(button('Try again')).toBeDefined()
   expect(state()).toBe('Ready')
+})
+
+test('a list that the program refuses can be cleared', async () => {
+  const sent = await made(({ rules }) => (rules.length ? 'Kind "fine" is unknown.' : PLAN))
+  await type(select('What Odd is'), 'fine')
+  await press('Dress everyone')
+  await until(() => status() === 'Kind "fine" is unknown.')
+  await press('Clear the list')
+  await until(() => button('Dress everyone'))
+  // What it refuses can also be what is said about a mod.
+  expect(sent.at(-1)).toEqual({ rules: [], clothes: {} })
 })
 
 test('it does not look at a folder without the profile', async () => {

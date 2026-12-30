@@ -25,6 +25,14 @@ export type ClothingMod = {
   /** Why other clothes are of no kind, and how many. Nobody gets these. */
   unsure: Record<string, number>
 }
+/** Somebody a rule is about. */
+export type ClothingPerson = {
+  id: string
+  /** Of the same person, for a battle and so on. */
+  other_records: string[]
+  name: string
+  rule: string
+}
 /** What the program for clothing says about the deployed profile. */
 export type Clothing = {
   /** What is deployed is not what the rules give now. */
@@ -38,9 +46,11 @@ export type Clothing = {
   /** Null without rules. */
   plan: {
     problems: string[]
-    npcs: { name: string; rule: string; gets: { name: string } }[]
-    not: { name: string; rule: string; why: string }[]
+    npcs: (ClothingPerson & { gets: { name: string } })[]
+    not: (ClothingPerson & { why: string })[]
   } | null
   /** The rules that the clothing in the profile was made with. */
   saved: ClothingRules | null
+  /** Which NPCs stay as they are, by their IDs, and whether the rules are also about followers. */
+  people: { never: string[]; followers: boolean }
 }
