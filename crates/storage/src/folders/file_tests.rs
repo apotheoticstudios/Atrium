@@ -725,7 +725,8 @@ fn an_archive_with_another_name_has_only_that_one() {
 #[test]
 fn a_change_with_an_old_date_is_found_too() {
     let mut world = World::new();
-    let oak = world.add("Oak", &[("a.txt", b"one"), ("b.txt", b"two")]);
+    // All tests share the list of what a repair finds, so no other one has the same mod.
+    let oak = world.add("Oak", &[("a.txt", b"first"), ("b.txt", b"two")]);
     let mut state = tidy(&world);
     let root = world.store.1.clone();
     let old = |path: &str, text: &str| {
