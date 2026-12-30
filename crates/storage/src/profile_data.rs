@@ -123,6 +123,11 @@ pub fn folder(library: &Path, id: &str, group: Group) -> Result<PathBuf> {
     Ok(Vault::open(library, id)?.folder(group))
 }
 
+/// The folder with all groups of a profile.
+pub(crate) fn root(library: &Path, id: &str) -> Result<PathBuf> {
+    Ok(Vault::open(library, id)?.root)
+}
+
 /// Copies a group's files from `source` into the profile. Adds all of them or none,
 /// and never changes `source` or a file that the profile already has.
 pub fn import(library: &Path, id: &str, group: Group, source: &Path) -> Result<ProfileData> {

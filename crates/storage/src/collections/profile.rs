@@ -817,6 +817,7 @@ impl Store {
         // If the commit fails after this, the same update puts everything right.
         profile_data::save_plugin_list(&self.1, &profile, &plugins::write(&state.lines))?;
         tx.commit()?;
+        self.name_folders();
         Ok(Used { workspace, notes })
     }
 

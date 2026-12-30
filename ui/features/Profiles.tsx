@@ -81,6 +81,10 @@ export function Profiles({
     setError('')
     perform({ type: 'select', id }).catch((err) => setError(failure(err).message))
   }
+  const openFolder = ({ id }: Profile) => {
+    setError('')
+    desk!.ask('profileFolder', { id }).catch((err) => setError(failure(err).message))
+  }
   const others = data.profiles.filter((p) => p.id !== profile.id)
   const targetOf = ({ id }: Profile) => (id === profile.id ? save() : latest(perform, id))
   const on = profile.rows.filter((row) => row.enabled).length
@@ -242,6 +246,12 @@ export function Profiles({
               go: () => open(menu.profile.id),
             },
             { label: 'Edit', go: () => setAsked({ kind: 'edit', profile: menu.profile }) },
+            {
+              label: 'Open folder',
+              disabled: !desk,
+              title: 'Its saves, settings and the files of its tools',
+              go: () => openFolder(menu.profile),
+            },
             { label: 'Duplicate', go: () => setAsked({ kind: 'new', profile: menu.profile }) },
             {
               label: 'Export mod list',

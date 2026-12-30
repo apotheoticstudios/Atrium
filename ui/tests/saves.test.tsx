@@ -65,6 +65,19 @@ async function open(label: string) {
   await wait(200)
 }
 
+test('the menu of a profile opens its folder', async () => {
+  const asked: unknown[] = []
+  const ask: typeof desk.ask = (type, more) => (asked.push([type, more]), desk.ask(type, more))
+  await mount({ desk: { ...desk, ask } })
+  await visit('profiles')
+  await act(async () => {
+    query('.at-card').dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+  })
+  await press('Open folder')
+  expect(asked).toContainEqual(['profileFolder', { id: 'default' }])
+  expect(document.querySelector('main [role=alert]')).toBeNull()
+})
+
 test('the saves of a profile show what they miss, and turn that on', async () => {
   const own = (name: string, fixture: number) => {
     const details = { name, version: '1.0', category: '', author: '' }

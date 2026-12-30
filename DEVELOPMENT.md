@@ -221,6 +221,12 @@ No page lists all events. **Runs** in Logs has the last 30 of the kinds that hav
 
 Both are windows of the active profile on Profiles. `Saves.tsx` asks the command `saves`, which needs the ID of the last check, so it reads again after each check. "Turn on" enables the first mod that `neededBySave` names for each plugin. A plugin that is off although its mod is on is left to Plugins. `IniSettings.tsx` collects the changes to all three files and sends them at once. `setIni` starts a missing file empty, and Skyrim then no longer uses the shared one. The page therefore only adds settings to a new `SkyrimCustom.ini`, and offers to import the others.
 
+### Folders with names
+
+`folders.rs` makes folders for people in the library. Atrium never reads through them, so they can be deleted at any time and come back: after each new, renamed or deleted profile, and at every start.
+
+`profiles/<name>` is a junction to `profiles/<id>`, or a symbolic link on a Mac. The ID folder stays the real one, so no save ever moves, and it is hidden while it has a name beside it. `Profiles` cannot be a folder of its own, because Windows takes that for `profiles`. `safe` makes one harmless name out of whatever a person, an archive or a website wrote, and `free` puts a number behind equal ones. Only a link that leads into a folder `profiles` counts as one of Atrium's. **Move library** leaves the links out, and they are made again at the new place. **An older Atrium says that the library has a link in it, and does not move it.** Everything else works there as before.
+
 ### Settings of the library
 
 `Backups.tsx` has the list of copies for Settings and for the screen of a library that does not open. If it does not have the deployed profile, files are in the folder without one (`hasFiles`), and **Purge** has to work anyway. `BringOver.tsx` imports from Mod Organizer 2 and Vortex. Another import after a stop skips the mods that are there already. The library cannot say whether the detailed log is on, so `Settings.tsx` remembers it until Atrium closes.

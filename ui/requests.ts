@@ -101,6 +101,8 @@ export type VersionDownload = {
 /** What the command `request` answers. Each one is described in `crates/storage/src/requests.rs`. */
 export type Answers = {
   libraryFolder: string
+  /** Opens the folder of a profile. */
+  profileFolder: string
   /** The same if the user closes the dialog of the system. */
   moveLibrary: null
 

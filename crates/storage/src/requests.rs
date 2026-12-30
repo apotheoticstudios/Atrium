@@ -195,6 +195,10 @@ pub enum Request {
 
     // The library itself.
     LibraryFolder,
+    /// The desktop opens the folder that this answers.
+    ProfileFolder {
+        id: String,
+    },
     /// Atrium has to start again afterwards.
     MoveLibrary,
     Backups,
@@ -291,6 +295,10 @@ impl Request {
                 | Self::ChangeVersion { .. }
                 | Self::ChangeBack { .. }
         )
+    }
+    /// The answer is a folder to show in Explorer or Finder.
+    pub fn opens_folder(&self) -> bool {
+        matches!(self, Self::ProfileFolder { .. })
     }
     /// The answer is a link into Steam.
     pub fn opens_steam(&self) -> bool {
@@ -431,6 +439,7 @@ impl Store {
             Request::CopySaves { from, files, to } => json!(self.copy_saves(&from, &files, &to)?),
 
             Request::LibraryFolder => json!(plain_path(&self.library_folder().to_string_lossy())),
+            Request::ProfileFolder { id } => json!(self.profile_folder(&id)?),
             Request::MoveLibrary => json!(self.move_library(picked()?, progress)?),
             Request::Backups => json!(backups::list(&self.catalogue())),
             Request::MakeBackup => json!(backups::make(&self.0, &self.catalogue(), None)?),

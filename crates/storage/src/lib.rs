@@ -5,6 +5,7 @@ pub mod backups;
 pub mod collections;
 mod deployment;
 pub mod events;
+mod folders;
 pub mod history;
 mod journal;
 pub mod launcher;
@@ -254,6 +255,10 @@ impl Store {
             Action::Create { source, .. } => source.as_ref().map(|source| source.id.clone()),
             _ => None,
         };
+        let renames = matches!(
+            action,
+            Action::Create { .. } | Action::Rename { .. } | Action::Delete { .. }
+        );
         let tx = self.0.transaction_with_behavior(mode)?;
         let note = history::Note::before(&tx, &action)?;
         mutate(&tx, action)?;
@@ -274,6 +279,9 @@ impl Store {
             tx.execute(own, [clone, &source])?;
         }
         tx.commit()?;
+        if renames {
+            self.name_folders();
+        }
         if let Some(note) = note {
             self.note(note, &view);
         }

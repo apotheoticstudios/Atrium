@@ -1,6 +1,8 @@
 //! Answers `Request`s of the page. Each one has its own connection to the catalogue, so that a
 //! long one keeps nothing else waiting.
-use super::{acquire, beside, browse, database, db, dialog, places, reporter, work};
+use super::{
+    acquire, beside, browse, database, db, dialog, launcher::open_local, places, reporter, work,
+};
 use atrium_storage::{
     backups::{self, Backup},
     place,
@@ -9,7 +11,7 @@ use atrium_storage::{
 };
 use serde_json::Value;
 use std::{
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         Mutex, PoisonError,
@@ -59,6 +61,7 @@ pub async fn request(app: AppHandle, request: Request) -> Result<Value, Failure>
         let looks = matches!(request, Request::LookAtManager);
         let moves = matches!(request, Request::MoveLibrary);
         let opens = request.opens_steam();
+        let shows = request.opens_folder();
         let restarts = moves || matches!(request, Request::RestoreBackup { .. });
         let manager = || MANAGER.lock().unwrap_or_else(PoisonError::into_inner);
         let picked = picked.map(|picked| picked.path().to_owned());
@@ -84,6 +87,9 @@ pub async fn request(app: AppHandle, request: Request) -> Result<Value, Failure>
         }
         if let Some(link) = answer.as_str().filter(|_| opens) {
             browse(link).map_err(|_| Failure::new("OPEN", "Could not open Steam."))?;
+        }
+        if let Some(folder) = answer.as_str().filter(|_| shows) {
+            open_local(Path::new(folder))?;
         }
         if restarts {
             app.request_restart();

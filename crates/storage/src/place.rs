@@ -5,7 +5,8 @@
 //! instead of starting with an empty library.
 use crate::{
     deployment::{free, on_one_drive},
-    journal::retry,
+    folders,
+    journal::{is_link, retry},
     library::{self, Progress},
     preview::real_directory,
     unpack::{hex, report},
@@ -81,6 +82,13 @@ pub fn find(catalogue: &Path, folder: &Path) -> Result<()> {
 
 /// Every folder and file inside, folders first.
 pub(crate) fn walk(root: &Path) -> Result<(Vec<PathBuf>, Vec<(PathBuf, u64)>)> {
+    walk_without(root, |_, _| false)
+}
+/// The same without what `skip` answers true for, by its path and whether it is a link.
+fn walk_without(
+    root: &Path,
+    skip: impl Fn(&Path, bool) -> bool,
+) -> Result<(Vec<PathBuf>, Vec<(PathBuf, u64)>)> {
     let (mut folders, mut files) = (vec![PathBuf::new()], Vec::new());
     let mut at = 0;
     while let Some(folder) = folders.get(at).cloned() {
@@ -89,6 +97,9 @@ pub(crate) fn walk(root: &Path) -> Result<(Vec<PathBuf>, Vec<(PathBuf, u64)>)> {
             let entry = entry?;
             let path = folder.join(entry.file_name());
             let meta = entry.metadata()?;
+            if skip(&path, is_link(&meta)) {
+                continue;
+            }
             if meta.is_dir() {
                 folders.push(path);
             } else if meta.is_file() {
@@ -157,7 +168,7 @@ impl Store {
                 "This folder already has an Atrium library in it. Choose another one.",
             ));
         }
-        let (folders, files) = walk(&self.1)?;
+        let (folders, files) = walk_without(&self.1, folders::is_extra)?;
         let total: u64 = files.iter().map(|(_, bytes)| bytes).sum();
         let one_drive = on_one_drive(&self.1, &to)?;
         if !one_drive && free(&to).is_some_and(|free| free < total) {
