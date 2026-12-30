@@ -16,7 +16,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-Nothing.
+- **Files for solved crashes and problems, and sending them to the knowledge base** (Claude): `crates/storage/src/solved*`, `crates/storage/src/runs.rs`, `crates/storage/src/health.rs`, `crates/storage/src/requests.rs`, `crates/online/src/`, `src-tauri/src/`, `ui/features/Settings.tsx`, `ui/features/Problems.tsx`, `ui/requests.ts`.
 
 ## Hands-on queue for Codex
 
