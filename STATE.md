@@ -18,7 +18,6 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 Nothing.
 
-
 ## Hands-on queue for Codex
 
 Codex does everything that needs a mouse and keyboard in the Windows VM. Other agents do not control the VM. They add a row here instead: what to do, what should happen, and the oldest build that has the change.
