@@ -80,7 +80,10 @@ export async function writersOf(desk: Desk, files: string[]) {
 }
 
 /** A name that no mod has yet, since a new version takes the place of the last one. */
-export function freeName({ kind, subject }: Event, mods: { name: string }[]) {
+export function freeName(
+  { kind, subject }: Pick<Event, 'kind' | 'subject'>,
+  mods: { name: string }[],
+) {
   const name = kind === 'outside' ? 'Changed files' : subject + ' output'
   const taken = new Set(mods.map((mod) => mod.name.toLowerCase()))
   for (let n = 1; ; n++) {

@@ -1,10 +1,12 @@
 import { useState } from 'react'
-import { Icon } from '../icons'
+import { Icon, type IconName } from '../icons'
 import { Dialog } from './Dialog'
 
 export type Note = {
   /** Nothing was done, it can go on anyway, or Atrium put it right by itself. */
   kind: 'cross' | 'warning' | 'check'
+  /** What it is about, in place of the mark for its kind. */
+  icon?: IconName
   title: string
   text: string
   /** The first is the way on. Never more than two. */
@@ -28,7 +30,7 @@ export function Notice({ note, close }: { note: Note; close: () => void }) {
       }}
     >
       <span className={color[note.kind]}>
-        <Icon name={note.kind} />
+        <Icon name={note.icon ?? note.kind} />
       </span>
       <div>
         <b className="t-strong">{note.title}</b>

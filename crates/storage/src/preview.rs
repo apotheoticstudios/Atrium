@@ -526,8 +526,8 @@ fn is_digest(digest: &str) -> bool {
 }
 
 pub(crate) use target::{
-    digest, forget, is_linked, keeping, learn, real_directory, recall, recalled, remember,
-    verified_backup,
+    digest, forget, is_linked, keeping, learn, real_directory, recall, recalled, recognised,
+    remember, verified_backup,
 };
 pub(crate) fn observe_paths<'a>(
     root: &Path,

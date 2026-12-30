@@ -26,6 +26,9 @@ export type Backup = {
   update: boolean
 }
 
+/** A file that somebody changed in the folder of a mod. */
+export type Edited = { variantId: string; path: string }
+
 /** What another mod manager has in its folder. */
 export type Found = { manager: 'mo2' | 'vortex'; mods: number; bytes: number; profiles: string[] }
 /** What came over, and in words what did not. */
@@ -103,6 +106,10 @@ export type Answers = {
   libraryFolder: string
   /** Opens the folder of a profile. */
   profileFolder: string
+  /** The same for a version of a mod. */
+  modFolder: string
+  /** Answers with those that still need a decision. */
+  settleEdited: Edited[]
   /** The same if the user closes the dialog of the system. */
   moveLibrary: null
 
@@ -212,6 +219,8 @@ export type Desk = {
   cancel: () => Promise<void>
   /** Calls back when a run changes, with its event once it is over. */
   runs: (cb: (finished: Event | null) => void) => Promise<() => void>
+  /** Calls back again and again while files in the folders of the mods are not the original ones. */
+  edited: (cb: (files: Edited[]) => void) => Promise<() => void>
   /** Stops waiting for a program, which goes on by itself. */
   release: (id: number) => Promise<void>
   /** The saves of a profile, newest first. `id` is its last check. */

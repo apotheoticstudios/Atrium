@@ -18,8 +18,8 @@ use std::{
 use unicode_normalization::UnicodeNormalization;
 
 mod files;
-pub use files::Tidy;
 pub(crate) use files::{drop_links, links_of};
+pub use files::{Edited, Keep, Tidy};
 
 const PROFILES: &str = "profiles";
 /// The longest name of a folder that Atrium makes, in the units that Windows counts.

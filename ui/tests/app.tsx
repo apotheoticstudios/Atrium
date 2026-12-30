@@ -93,6 +93,7 @@ export const desk: Desk = {
   progress: async () => () => {},
   cancel: async () => {},
   runs: async () => () => {},
+  edited: async () => () => {},
   release: async () => {},
   saves: async (_, target) => bridge({ saves: target }),
   backups: async () => [],

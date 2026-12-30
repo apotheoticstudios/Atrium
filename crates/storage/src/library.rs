@@ -1079,6 +1079,11 @@ impl Store {
                 }
             }
         }
+        if healed {
+            if let Err(failure) = self.follow_repair(digests) {
+                logs::error(format!("Folders with names: {}", failure.message));
+            }
+        }
         Ok(healed)
     }
 

@@ -6,6 +6,7 @@
 use crate::{
     backups,
     events::EventQuery,
+    folders::{Edited, Keep},
     handover::IniChange,
     history::Moment,
     launcher::{self, SteamPage},
@@ -199,6 +200,15 @@ pub enum Request {
     ProfileFolder {
         id: String,
     },
+    /// The same for a version of a mod.
+    ModFolder {
+        id: String,
+    },
+    /// Turns changed files in the folder `Mods` into a mod, or puts the original ones back.
+    SettleEdited {
+        files: Vec<Edited>,
+        keep: Option<Keep>,
+    },
     /// Atrium has to start again afterwards.
     MoveLibrary,
     Backups,
@@ -291,6 +301,7 @@ impl Request {
                 | Self::Capture { .. }
                 | Self::CaptureOutput { .. }
                 | Self::MoveLibrary
+                | Self::SettleEdited { .. }
                 | Self::BringOver { .. }
                 | Self::ChangeVersion { .. }
                 | Self::ChangeBack { .. }
@@ -298,7 +309,7 @@ impl Request {
     }
     /// The answer is a folder to show in Explorer or Finder.
     pub fn opens_folder(&self) -> bool {
-        matches!(self, Self::ProfileFolder { .. })
+        matches!(self, Self::ProfileFolder { .. } | Self::ModFolder { .. })
     }
     /// The answer is a link into Steam.
     pub fn opens_steam(&self) -> bool {
@@ -440,6 +451,10 @@ impl Store {
 
             Request::LibraryFolder => json!(plain_path(&self.library_folder().to_string_lossy())),
             Request::ProfileFolder { id } => json!(self.profile_folder(&id)?),
+            Request::ModFolder { id } => json!(self.mod_folder(&id)?),
+            Request::SettleEdited { files, keep } => {
+                json!(self.settle_edited(&files, keep.as_ref(), &mut progress)?)
+            }
             Request::MoveLibrary => json!(self.move_library(picked()?, progress)?),
             Request::Backups => json!(backups::list(&self.catalogue())),
             Request::MakeBackup => json!(backups::make(&self.0, &self.catalogue(), None)?),

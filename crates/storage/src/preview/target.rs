@@ -384,6 +384,11 @@ pub(crate) fn remember(events: &Events) {
 pub(crate) fn digest(path: &Path) -> Option<String> {
     fingerprint(path, 256 << 10).ok()
 }
+/// The same without reading it.
+pub(crate) fn recognised(path: &Path) -> Option<String> {
+    let stamp = glance(path)?;
+    known().get(&stamp)
+}
 /// What a file held that has changed or gone since. `changed` is in steps of 100 nanoseconds since
 /// 1601, as Windows counts.
 pub(crate) fn recalled(drive: u64, number: u128, bytes: u64, changed: i64) -> Option<String> {

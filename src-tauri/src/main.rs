@@ -742,6 +742,9 @@ fn main() {
                 let offers = logs::check(app, Source::Library, None, offer(app, paths));
                 let _ = window.emit("zip-drop", offers);
             }
+            WindowEvent::Focused(true) if sites::may_ask(window.label()) => {
+                runs::LOOK_AGAIN.store(true, std::sync::atomic::Ordering::Relaxed)
+            }
             WindowEvent::CloseRequested { .. } => sites::closing(window),
             WindowEvent::Destroyed => sites::closed(window),
             WindowEvent::Moved(_) | WindowEvent::Resized(_) => {

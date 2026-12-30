@@ -1,10 +1,21 @@
 use super::*;
-use crate::{plugins::tests::World, preview::is_linked, Inspect};
+use crate::{plugins::tests::World, preview::is_linked, read_rows, Inspect};
 
 fn tidy(world: &World) -> Tidy {
     let mut tidy = Tidy::default();
-    assert!(world.store.tidy_folders(&mut tidy).unwrap());
+    finish(world, &mut tidy);
     tidy
+}
+/// Calls it again and again like the worker, because the other tests also count as something that
+/// goes first.
+fn finish(world: &World, tidy: &mut Tidy) {
+    for _ in 0..2000 {
+        if world.store.tidy_folders(tidy).unwrap() {
+            return;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    panic!("the folders are never done");
 }
 /// What a tool made or another manager had never had an archive.
 fn lose_archive(world: &World, id: &str) {
@@ -132,7 +143,7 @@ fn files_that_nothing_can_restore_are_shown_read_only() {
     fs::remove_file(folder.join("a.dds")).unwrap();
     fs::remove_dir_all(&archives).unwrap();
     fs::write(folder.join("mine.txt"), "mine").unwrap();
-    assert!(world.store.tidy_folders(&mut state).unwrap());
+    finish(&world, &mut state);
     assert!(
         !folder.join("a.dds").exists(),
         "it only looks at everything after a start"
@@ -149,7 +160,7 @@ fn files_that_nothing_can_restore_are_shown_read_only() {
     // The folder takes the new name, with what the user has in it.
     let sql = "UPDATE variants SET name='CON/..' WHERE id=?1";
     world.store.0.execute(sql, [&oak]).unwrap();
-    assert!(world.store.tidy_folders(&mut state).unwrap());
+    finish(&world, &mut state);
     assert!(!folder.exists());
     let folder = root.join("Mods/CON_.. 1");
     assert_eq!(below(&folder), [ini, "a.dds", "both.dds", "mine.txt"]);
@@ -172,7 +183,10 @@ fn files_that_nothing_can_restore_are_shown_read_only() {
     world.save();
     world.store.remove_version(&oak).unwrap();
     assert!(!blob(&world, "one").exists() && blob(&world, "both").exists());
-    assert_eq!(below(&root.join("Mods")), ["CON_.. 1/mine.txt"]);
+    assert_eq!(
+        below(&root.join("Mods")),
+        ["Ash 1/b.dds", "Ash 1/both.dds", "CON_.. 1/mine.txt"]
+    );
     world.store.remove_version(&ash).unwrap();
     assert_eq!(below(&root.join("Mod archives")), [""; 0]);
     assert_eq!(below(&root.join("blobs")), [""; 0]);
@@ -209,7 +223,7 @@ fn a_file_that_an_archive_has_again_is_not_read_only_in_the_game() {
     for name in ["a.dds", "b.dds", "c.dds"] {
         assert!(!is_read_only(&data.join(name)), "{name}");
     }
-    assert!(world.store.tidy_folders(&mut state).unwrap());
+    finish(&world, &mut state);
     assert!(!is_read_only(&blob(&world, "one")));
 }
 
@@ -272,9 +286,11 @@ fn everything_else_goes_first() {
     let folder = world.store.1.join("Mods/Oak 1");
     let left = std::cell::RefCell::new(&mut left);
     let go_on = || std::mem::replace(&mut **left.borrow_mut(), 0) > 0;
-    assert!(!world.store.fill(&oak, &folder, &go_on).unwrap());
+    let mut edited = Vec::new();
+    let filled = world.store.fill(&oak, &folder, &go_on, &mut edited);
+    assert_eq!(filled.unwrap(), Filled::Stopped);
     assert_eq!(below(&folder).len(), 1);
-    assert!(world.store.tidy_folders(&mut state).unwrap());
+    finish(&world, &mut state);
     assert_eq!(below(&folder).len(), 2);
     let target = world.target();
     let request = Inspect {
@@ -282,4 +298,327 @@ fn everything_else_goes_first() {
         draft: None,
     };
     assert!(world.store.inspect(request, None).is_ok());
+}
+
+/// Somebody saves this text long enough ago, into the same file or as a new one in its place.
+fn edit(file: &Path, text: &str, in_place: bool) {
+    if !in_place {
+        fs::remove_file(file).unwrap();
+    }
+    fs::write(file, text).unwrap();
+    let file = fs::File::options().write(true).open(file).unwrap();
+    file.set_modified(SystemTime::now() - Duration::from_secs(20))
+        .unwrap();
+}
+fn read(path: &Path) -> String {
+    fs::read_to_string(path).unwrap()
+}
+/// As if everything was installed long ago.
+fn age(world: &World) {
+    let sql = "UPDATE archives SET added=1000";
+    world.store.0.execute(sql, []).unwrap();
+}
+fn keep(world: &World, name: &str) -> Keep {
+    let mut target = world.target();
+    let sql = "SELECT revision FROM profiles WHERE id=?1";
+    let revision = world.store.0.query_row(sql, [&target.id], |r| r.get(0));
+    target.revision = revision.unwrap();
+    Keep {
+        name: name.into(),
+        target,
+    }
+}
+fn texts(world: &World, name: &str) -> Vec<String> {
+    let sql = "SELECT f.display_path||' '||f.digest FROM variant_files f JOIN variants v
+               ON v.id=f.variant_id WHERE v.name=?1 ORDER BY 1";
+    let mut find = world.store.0.prepare(sql).unwrap();
+    let all = find.query_map([name], |r| r.get::<_, String>(0)).unwrap();
+    let text = |line: String| {
+        let (path, digest) = line.rsplit_once(' ').unwrap();
+        let file = library::object(&world.store.1, digest, false).unwrap();
+        format!("{path}={}", read(&file))
+    };
+    all.map(|line| text(line.unwrap())).collect()
+}
+
+#[test]
+fn a_changed_file_waits_for_a_decision() {
+    for in_place in [true, false] {
+        let mut world = World::new();
+        let oak = world.add("Oak", &[("a.txt", b"one"), ("b.txt", b"two")]);
+        // Both mods have this file, which is one file on the drive.
+        let ash = world.add("Ash", &[("a.txt", b"one"), ("c.txt", b"three")]);
+        age(&world);
+        let mut state = tidy(&world);
+        assert!(state.edited().is_empty());
+        let root = world.store.1.clone();
+        let (first, second) = (root.join("Mods/Oak 1/a.txt"), root.join("Mods/Ash 1/a.txt"));
+        assert!(!is_read_only(&first) && is_linked(&first, &second));
+
+        // A program that saved something a moment ago may not be done.
+        edit(&first, "new", in_place);
+        fs::File::options()
+            .append(true)
+            .open(&first)
+            .unwrap()
+            .set_modified(SystemTime::now())
+            .unwrap();
+        state.looked = Some(SystemTime::now() - Duration::from_secs(60));
+        world.store.look_again(&mut state);
+        assert!(!world.store.tidy_folders(&mut state).unwrap());
+        assert!(state.edited().is_empty());
+        edit(&first, "new", true);
+
+        // Whatever repairs the library first, the change is still there.
+        let request = Inspect {
+            target: world.target(),
+            draft: None,
+        };
+        world.store.inspect(request, None).unwrap();
+        world.store.verify(|_| true).unwrap();
+        finish(&world, &mut state);
+        let of = |id: &String| Edited {
+            variant_id: id.clone(),
+            path: "a.txt".into(),
+        };
+        let both = if in_place {
+            vec![of(&ash), of(&oak)]
+        } else {
+            vec![of(&oak)]
+        };
+        let mut found: Vec<_> = state.edited().into_iter().cloned().collect();
+        found.sort_by_key(|file| file.variant_id != ash);
+        assert_eq!(found, both);
+        assert_eq!(
+            (read(&blob(&world, "one")), read(&first)),
+            ("one".into(), "new".into())
+        );
+        // The next start finds it as well.
+        assert_eq!(tidy(&world).edited().len(), both.len());
+
+        // Stopping leaves everything as it was.
+        let wanted = keep(&world, "Changed files");
+        let stopped = world
+            .store
+            .settle_edited(&both, Some(&wanted), &mut |_| false);
+        assert_eq!(stopped.unwrap_err().code, "CANCELLED");
+        assert_eq!(read(&first), "new");
+        assert_eq!(texts(&world, "Changed files"), [""; 0]);
+
+        let left = world
+            .store
+            .settle_edited(&both, Some(&wanted), &mut |_| true);
+        assert_eq!(left.unwrap(), []);
+        assert_eq!(texts(&world, "Changed files"), ["a.txt=new"]);
+        assert_eq!((read(&first), read(&second)), ("one".into(), "one".into()));
+        assert!(is_linked(&first, &blob(&world, "one")));
+        let rows = read_rows(&world.store.0, "default").unwrap();
+        assert!(
+            rows.last().unwrap().enabled
+                && rows
+                    .last()
+                    .unwrap()
+                    .variant_id
+                    .starts_with(crate::runs::MADE)
+        );
+        finish(&world, &mut state);
+        assert!(state.edited().is_empty());
+        // Nothing can restore that one, so it is read-only.
+        let made = below(&root.join("Mods"));
+        let made = made
+            .iter()
+            .find(|path| path.starts_with("Changed"))
+            .unwrap();
+        assert!(is_read_only(&root.join("Mods").join(made)));
+
+        // Atrium was killed after the new mod was there, and before the original was back.
+        edit(&first, "new", false);
+        assert!(tidy(&world).edited().is_empty());
+        assert_eq!(read(&first), "one");
+
+        // The user wants the original.
+        edit(&first, "bad", false);
+        assert_eq!(tidy(&world).edited(), [&of(&oak)]);
+        assert_eq!(
+            world
+                .store
+                .settle_edited(&[of(&oak)], None, &mut |_| true)
+                .unwrap(),
+            []
+        );
+        assert_eq!(read(&first), "one");
+        assert!(!blob(&world, "bad").exists());
+    }
+}
+
+#[test]
+fn two_changes_of_one_path_are_two_questions() {
+    let mut world = World::new();
+    let oak = world.add("Oak", &[("a.txt", b"one")]);
+    let ash = world.add("Ash", &[("a.txt", b"two")]);
+    tidy(&world);
+    let root = world.store.1.clone();
+    edit(&root.join("Mods/Oak 1/a.txt"), "red", false);
+    edit(&root.join("Mods/Ash 1/a.txt"), "blue", false);
+    let state = tidy(&world);
+    let files: Vec<_> = state.edited().into_iter().cloned().collect();
+    assert_eq!(files.len(), 2);
+    let wanted = keep(&world, "First");
+    let left = world
+        .store
+        .settle_edited(&files, Some(&wanted), &mut |_| true)
+        .unwrap();
+    assert_eq!(left, files[1..]);
+    let wanted = keep(&world, "Second");
+    assert_eq!(
+        world
+            .store
+            .settle_edited(&left, Some(&wanted), &mut |_| true)
+            .unwrap(),
+        []
+    );
+    let mut both = [texts(&world, "First"), texts(&world, "Second")].concat();
+    both.sort();
+    assert_eq!(both, ["a.txt=blue", "a.txt=red"]);
+    for (id, text) in [(oak, "one"), (ash, "two")] {
+        let folder = plain_path(&world.store.mod_folder(&id).unwrap());
+        assert_eq!(read(&Path::new(&folder).join("a.txt")), text);
+    }
+}
+
+#[test]
+fn a_change_that_is_in_the_game_is_only_asked_about_there() {
+    let mut world = World::new();
+    world.add("Oak", &[("a.dds", b"one"), ("a.ini", b"set")]);
+    age(&world);
+    tidy(&world);
+    let data = world.dir.path().canonicalize().unwrap().join("Data");
+    fs::create_dir(&data).unwrap();
+    world.store.choose_target(&data).unwrap();
+    let target = Some(world.target());
+    let plan = world
+        .store
+        .preview_deployment(target.clone(), |_| true)
+        .unwrap();
+    world.store.apply_deployment(&plan.id, |_| true).unwrap();
+    let folder = world.store.1.join("Mods/Oak 1");
+    assert!(is_linked(&data.join("a.dds"), &folder.join("a.dds")));
+
+    // Before and after something else repaired the library.
+    for repair in [false, true] {
+        edit(&folder.join("a.dds"), "new", true);
+        if repair {
+            let plan = world
+                .store
+                .preview_deployment(target.clone(), |_| true)
+                .unwrap();
+            assert_eq!(plan.blockers.len(), 1);
+        }
+        assert!(tidy(&world).edited().is_empty());
+        assert_eq!(read(&folder.join("a.dds")), "one");
+        assert_eq!(read(&data.join("a.dds")), "new");
+        let plan = world
+            .store
+            .preview_deployment(target.clone(), |_| true)
+            .unwrap();
+        assert_eq!(plan.blockers.len(), 1);
+        let mut plan = plan;
+        while let Some(action) = plan.blockers.first().map(|issue| issue.action.unwrap()) {
+            let store = &mut world.store;
+            store
+                .resolve_deployment(&plan.id, None, action, |_| true)
+                .unwrap();
+            plan = store.preview_deployment(target.clone(), |_| true).unwrap();
+        }
+        world.store.apply_deployment(&plan.id, |_| true).unwrap();
+        assert_eq!(read(&data.join("a.dds")), "one");
+    }
+
+    // The game has a copy of this one, so nothing else would notice.
+    edit(&folder.join("a.ini"), "changed", true);
+    assert_eq!(tidy(&world).edited().len(), 1);
+    assert_eq!(read(&data.join("a.ini")), "set");
+}
+
+/// Prints how long the folders take. `ATRIUM_FILES` is the number of files for each of 10 mods.
+#[test]
+#[ignore = "a measurement"]
+fn how_long_the_folders_take() {
+    use std::io::Write;
+    let files: usize = std::env::var("ATRIUM_FILES").unwrap().parse().unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = Store::open(&dir.path().join("library.sqlite3")).unwrap();
+    let import = |store: &mut Store, name: &str| {
+        let path = dir.path().join(format!("{name}.zip"));
+        let mut zip = zip::ZipWriter::new(fs::File::create(&path).unwrap());
+        for i in 0..files {
+            let options = zip::write::SimpleFileOptions::default();
+            zip.start_file(format!("textures/{}/{i}.dds", i % 50), options)
+                .unwrap();
+            zip.write_all(format!("{name}{i}").repeat(100).as_bytes())
+                .unwrap();
+        }
+        zip.finish().unwrap();
+        let details = crate::Metadata {
+            name: name.into(),
+            version: "1".into(),
+            category: String::new(),
+            author: String::new(),
+        };
+        let start = std::time::Instant::now();
+        store.import_zip(&path, details, |_| true).unwrap();
+        start.elapsed()
+    };
+    let mut times: Vec<_> = (0..10)
+        .map(|n| import(&mut store, &format!("Mod{n}")))
+        .collect();
+    times.sort();
+    eprintln!("import into an empty library: median {:?}", times[5]);
+    let mut tidy = Tidy::default();
+    for what in ["first run", "nothing new"] {
+        let start = std::time::Instant::now();
+        assert!(store.tidy_folders(&mut tidy).unwrap());
+        eprintln!("{what}: {:?} for {} files", start.elapsed(), files * 10);
+    }
+    let start = std::time::Instant::now();
+    store.look_again(&mut tidy);
+    eprintln!("coming back to Atrium: {:?}", start.elapsed());
+    let mut tidy = Tidy::default();
+    let start = std::time::Instant::now();
+    assert!(store.tidy_folders(&mut tidy).unwrap());
+    eprintln!("next start: {:?}", start.elapsed());
+
+    // The worker has something large to do while the user installs more. Taking turns keeps the size
+    // of the library the same for both.
+    let path = dir.path().join("library.sqlite3");
+    let on = std::sync::atomic::AtomicU8::new(0);
+    let relaxed = std::sync::atomic::Ordering::Relaxed;
+    std::thread::scope(|scope| {
+        scope.spawn(|| {
+            let other = Store::open(&path).unwrap();
+            while on.load(relaxed) < 2 {
+                if on.load(relaxed) == 1 {
+                    other.tidy_folders(&mut Tidy::default()).unwrap();
+                }
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        });
+        let mut times = [Vec::new(), Vec::new()];
+        for n in 10..30 {
+            on.store(n % 2, relaxed);
+            if n % 2 == 1 {
+                fs::remove_dir_all(store.1.join(MODS)).ok();
+            }
+            std::thread::sleep(Duration::from_millis(500));
+            times[usize::from(n % 2)].push(import(&mut store, &format!("Mod{n}")));
+        }
+        on.store(2, relaxed);
+        for (mut times, what) in times.into_iter().zip(["without", "with"]) {
+            times.sort();
+            eprintln!(
+                "import {what} the worker: median {:?}, longest {:?}",
+                times[5], times[9]
+            );
+        }
+    });
 }

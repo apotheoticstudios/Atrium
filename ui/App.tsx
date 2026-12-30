@@ -18,6 +18,7 @@ import { failure, type Failure } from './features/failure'
 import { newestFirst, nexusId } from './features/format'
 import { Hints } from './features/Hint'
 import { EventDetails } from './features/EventDetails'
+import { useEdited } from './features/edited'
 import { freeName, writersOf } from './features/MakeMod'
 import { useRuns } from './features/runs'
 import { SearchPanel, useSearches } from './features/FindMod'
@@ -569,6 +570,15 @@ export function App(props: AppProps) {
     setNote(asking.current)
   }, [still, note, id, launch, asked, setAsked, act])
 
+  useEdited({
+    desk: props.desk,
+    free: still && !note && !!id && !live.length && !starting.length,
+    variants: () => now.current.data!.variants,
+    save,
+    reload: () => perform({ type: 'load' }),
+    show: setNote,
+  })
+
   const sorts = useRef(0)
   /** Shows the new order at once. Only the answer to the last one counts. */
   async function sortList(ids: string[]) {
@@ -1013,6 +1023,13 @@ export function App(props: AppProps) {
     }
     if (stays) setEnding(trial)
   }
+  function openFolder(id: string) {
+    props
+      .desk!.ask('modFolder', { id })
+      .catch((err) =>
+        setNote({ kind: 'cross', title: 'Can’t open the folder', text: failure(err).message }),
+      )
+  }
   const undoable = past.length > 0
   const mods = {
     data,
@@ -1026,6 +1043,7 @@ export function App(props: AppProps) {
     change,
     notes,
     editMods: props.desk && setEditing,
+    openFolder: props.desk && openFolder,
   }
   return (
     <div className="at-app">

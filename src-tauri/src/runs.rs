@@ -24,6 +24,9 @@ use tauri::{AppHandle, Emitter};
 const HANDS_OVER: bool = cfg!(feature = "game-folder");
 const HOUR: Duration = Duration::from_secs(60 * 60);
 
+/// Set when the user comes back to Atrium, maybe from an editor.
+pub static LOOK_AGAIN: AtomicBool = AtomicBool::new(false);
+
 /// Ends the waiting for a run, by the number of its event.
 static FOLLOWED: Mutex<BTreeMap<i64, Arc<AtomicBool>>> = Mutex::new(BTreeMap::new());
 fn followed() -> MutexGuard<'static, BTreeMap<i64, Arc<AtomicBool>>> {
@@ -133,9 +136,20 @@ pub fn release_run(id: i64) {
 /// Keeps the folders for people up to date for as long as Atrium runs. Everything else goes first.
 fn tidy_folders(app: &AppHandle) {
     let mut tidy = Tidy::default();
-    let mut told = false;
+    let (mut told, mut asked) = (false, false);
     loop {
-        let done = beside(app).and_then(|store| store.tidy_folders(&mut tidy));
+        let done = beside(app).and_then(|store| {
+            if LOOK_AGAIN.swap(false, Ordering::Relaxed) {
+                store.look_again(&mut tidy);
+            }
+            store.tidy_folders(&mut tidy)
+        });
+        let edited = tidy.edited();
+        // The page can start again at any time, so it hears about them until somebody decided.
+        if asked || !edited.is_empty() {
+            asked = !edited.is_empty();
+            let _ = app.emit("edited", edited);
+        }
         if let Err(failure) = &done {
             // This tries again and again, but one line about it is enough.
             if !std::mem::replace(&mut told, true) {

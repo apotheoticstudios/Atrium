@@ -41,6 +41,8 @@ export type Shown = {
   notes: Notes
   /** Asks for the names, notes and so on of these mods. Missing without the desktop app. */
   editMods: ((modIds: string[]) => void) | undefined
+  /** Shows the files of a version in Explorer. */
+  openFolder: ((variantId: string) => void) | undefined
 }
 
 type Item = {
@@ -154,7 +156,7 @@ export function Mods({
   /** Keeps other headings without a step for Undo. */
   arrange: (sections: Section[]) => void
 }) {
-  const { profile, variants, plugins, at, go, change, notes, editMods } = shown
+  const { profile, variants, plugins, at, go, change, notes, editMods, openFolder } = shown
   const { rows } = profile
   const table = useRef<HTMLDivElement>(null)
   const [menu, setMenu] = useState<{ at: MenuAt; id: string } | null>(null)
@@ -386,6 +388,15 @@ export function Mods({
           items={[
             { label: 'Details', go: () => setDetailed(menu.id) },
             { label: 'Versions', go: () => setChoosing(chosen.mod.modId) },
+            ...(openFolder
+              ? [
+                  {
+                    label: 'Open folder',
+                    title: 'The files of this version',
+                    go: () => openFolder(menu.id),
+                  },
+                ]
+              : []),
             ...(editMods ? [{ label: 'Edit', go: () => editMods([chosen.mod.modId]) }] : []),
             {
               label: 'Reinstall',

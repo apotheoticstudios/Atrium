@@ -112,6 +112,7 @@ export function Library({
   plugins,
   notes,
   editMods,
+  openFolder,
   at,
 }: Shown & {
   api: LibraryApi
@@ -404,6 +405,16 @@ export function Library({
                       disabled: !page,
                       go: () => void navigator.clipboard.writeText(page!),
                     },
+                ...(openFolder && about.length === 1
+                  ? [
+                      {
+                        label: 'Open folder',
+                        title: 'The files of this version',
+                        go: () =>
+                          openFolder((about[0].used.get(profile.id) ?? about[0].versions[0]).id),
+                      },
+                    ]
+                  : []),
                 {
                   label: 'Update',
                   title: newer.length ? undefined : 'Nothing newer is known',

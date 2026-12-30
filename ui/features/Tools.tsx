@@ -85,6 +85,7 @@ export function setUpNote(offers: ToolOffer[], setUp: () => void, close: () => v
   const gives = ` and gives ${one ? 'it' : 'them'} the folders of this profile`
   return {
     kind: 'check',
+    icon: one ? known.find(({ file }) => file.test(names[0]))?.icon : 'tools',
     title: `Set up ${one ? names[0] : count(names.length, 'tool')}?`,
     text: `Atrium adds ${one ? 'it' : list(names, 5)} to Tools${folders ? gives : ''}.`,
     actions: [

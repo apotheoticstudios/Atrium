@@ -80,6 +80,10 @@ enum Request {
     Remove {
         remove: String,
     },
+    /// Brings the folders with names up to date and answers with the changed files.
+    Tidy {
+        tidy: (),
+    },
 }
 
 /// Runs for an hour, writes these files and ends with this code. Without one, it still runs.
@@ -373,6 +377,11 @@ fn main() {
             json!(drive(&mut store, &dir, work))
         }
         Request::Files { inspect } => json!(store.list_files(&inspect)),
+        Request::Tidy { tidy: () } => {
+            let mut tidy = atrium_storage::folders::Tidy::default();
+            let done = store.tidy_folders(&mut tidy);
+            json!(done.map(|_| tidy.edited()))
+        }
         Request::Remove { remove } => json!(store.remove_version(&remove)),
         Request::Import {
             fixture,

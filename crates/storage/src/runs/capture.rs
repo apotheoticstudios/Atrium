@@ -60,6 +60,18 @@ pub enum Made {
     Nothing,
 }
 
+/// Where the files of a new version come from.
+pub(crate) struct Gathered {
+    pub name: String,
+    pub filename: String,
+    /// Its version, in milliseconds since 1970.
+    pub time: i64,
+    /// Somebody chose these files one by one.
+    pub asked: bool,
+    /// They are in the folder of the game.
+    pub game: bool,
+}
+
 /// Milliseconds that the clock for files can be behind on Windows.
 const TICK: i64 = 16;
 const NOTHING: Failure = Failure::new(
@@ -258,8 +270,28 @@ impl Store {
             return Err(NOTHING);
         }
 
+        let from = Gathered {
+            name: capture.name.clone(),
+            filename: made_by(&run),
+            time: run.ended.unwrap_or(now()),
+            asked: wanted.is_some(),
+            game: from.is_none(),
+        };
+        self.make_version(from, files, target, progress)
+    }
+
+    /// Makes a version of these files, by their keys, and turns it on in the profile. For callers
+    /// that hold the library lock.
+    pub(crate) fn make_version(
+        &mut self,
+        from: Gathered,
+        files: BTreeMap<String, (String, PathBuf, String, bool)>,
+        target: Option<&Target>,
+        progress: &mut unpack::Report<'_>,
+    ) -> Result<ImportResult> {
         // Somebody wants these files, whichever mod was chosen for them before.
-        let asked = wanted.map_or_else(HashSet::new, |_| files.keys().cloned().collect());
+        let asked = files.keys().filter(|_| from.asked).cloned();
+        let asked: HashSet<_> = asked.collect();
         let stage = library::stage(&self.1)?;
         let (mut new, mut placed) = (Vec::new(), Vec::new());
         let mut hash = Sha256::new();
@@ -291,10 +323,10 @@ impl Store {
         let mut published = library::Published::default();
         if !known {
             let sql = "SELECT strftime('%Y-%m-%d %H.%M',?1/1000,'unixepoch','localtime')";
-            let time: String = tx.query_row(sql, [run.ended.unwrap_or(now())], |r| r.get(0))?;
-            let version = library::free_version(&tx, capture.name.trim(), &time)?;
+            let time: String = tx.query_row(sql, [from.time], |r| r.get(0))?;
+            let version = library::free_version(&tx, from.name.trim(), &time)?;
             let details = Metadata {
-                name: capture.name.clone(),
+                name: from.name,
                 version,
                 author: "You".into(),
                 category: "Output".into(),
@@ -303,7 +335,7 @@ impl Store {
                 id: id.clone(),
                 details: details.validate()?,
                 digest,
-                filename: made_by(&run),
+                filename: from.filename,
                 bytes,
                 choices: None,
                 files: new,
@@ -356,7 +388,7 @@ impl Store {
         }
         // Only files that a deployment may take away again. A file that was there before the run
         // stays the user's own.
-        let game = from.is_none() && {
+        let game = from.game && {
             let sql = "SELECT 1 FROM deployment WHERE game=1 AND profile_id IS NOT NULL";
             tx.prepare(sql)?.exists([])?
         };

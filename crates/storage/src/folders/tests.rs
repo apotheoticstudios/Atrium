@@ -115,6 +115,7 @@ fn every_profile_has_a_folder_with_its_name() {
         use std::os::windows::fs::MetadataExt;
         let hidden = |name: &str| fs::metadata(folder.join(name)).unwrap().file_attributes() & 2;
         assert_ne!(hidden(&winter), 0);
+        profile_data::root(&world.store.1, "default").unwrap();
         assert_eq!(hidden("default"), 0);
         assert_eq!(
             fs::symlink_metadata(folder.join("Winter"))
@@ -186,7 +187,7 @@ fn links_come_back_and_nothing_follows_them() {
 
     // One that leads to the place of the library before it moved.
     unlink(&link).unwrap();
-    let old = world.dir.path().join("old/profiles");
+    let old = world.dir.path().join("old").join("profiles");
     fs::create_dir_all(old.join(&winter)).unwrap();
     super::link(&link, &plain(old.to_str().unwrap(), &winter)).unwrap();
     // This one belongs to the user.
