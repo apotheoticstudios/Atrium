@@ -5,19 +5,30 @@
 //! That `tar` says nothing when an archive is cut short or a file does not fit its checksum. So
 //! what came out is compared with the sizes and checksums in the archive.
 use super::{
-    bomb, damaged, limit, pool::POOL, report, threads::Shared, unsafe_file, Listed, Names, Report,
-    Room, LINK, MAX_ENTRIES,
+    bomb, damaged, hex,
+    kept::{self, Kept},
+    limit,
+    pool::POOL,
+    report,
+    threads::{count, lock, unlock, Shared},
+    unsafe_file, Listed, Names, Reader, Report, Room, CHUNK, LINK, MAX_ENTRIES, NAME,
 };
-use crate::{journal::is_link, logs, Failure, Result};
+use crate::{
+    journal::{hand_over, is_link, retry},
+    logs,
+    path_key::plain_path,
+    Failure, Result,
+};
+use sha2::{Digest, Sha256};
 use std::{
-    collections::HashMap,
+    collections::{HashMap, HashSet},
     fs::{self, File},
     io::{self, BufReader, ErrorKind, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
-    time::Duration,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant, SystemTime},
 };
-use tempfile::TempDir;
 
 const NEEDS_SEVEN: Failure = Failure::new(
     "RAR",
@@ -27,6 +38,7 @@ const FAILED: Failure = Failure::new(
     "RAR",
     "Neither 7-Zip nor Windows can open this archive. Download it again, or extract it with another program and pack the files as a ZIP.",
 );
+const UNPACKING: &str = "Unpacking archive";
 /// How much of what a program says goes into the log.
 const SAID: u64 = 1000;
 
@@ -34,17 +46,6 @@ const PARTS: Failure = Failure::new(
     "RAR",
     "This RAR archive needs a password or has several parts. Extract it with 7-Zip or WinRAR and pack the files as a ZIP.",
 );
-
-/// An unpacked archive. The folder goes away with it.
-pub(super) struct Unpacked {
-    dir: TempDir,
-    files: Vec<PathBuf>,
-}
-impl Unpacked {
-    pub fn open(&self, at: usize) -> Result<File> {
-        Ok(File::open(self.dir.path().join(&self.files[at]))?)
-    }
-}
 
 /// The programs to try, each ready to unpack into its current folder.
 fn programs(archive: &Path) -> Vec<Command> {
@@ -75,6 +76,12 @@ fn tar(archive: File) -> Command {
     tar
 }
 
+/// A file that came out, with its size.
+type Found = (PathBuf, u64);
+fn size(files: &[Found]) -> u64 {
+    files.iter().map(|(_, bytes)| bytes).sum()
+}
+
 struct Running(Child);
 impl Drop for Running {
     fn drop(&mut self) {
@@ -84,7 +91,7 @@ impl Drop for Running {
 }
 
 /// Lists what is in the folder now, and refuses more than `most` bytes.
-fn list(root: &Path, most: u64) -> Result<(Vec<(PathBuf, u64)>, Vec<PathBuf>)> {
+fn list(root: &Path, most: u64) -> Result<(Vec<Found>, Vec<PathBuf>)> {
     let (mut files, mut folders) = (Vec::new(), vec![PathBuf::new()]);
     let (mut at, mut total) = (0, 0u64);
     while let Some(folder) = folders.get(at).cloned() {
@@ -114,13 +121,15 @@ fn list(root: &Path, most: u64) -> Result<(Vec<(PathBuf, u64)>, Vec<PathBuf>)> {
 fn run(
     mut program: Command,
     dir: &Path,
-    (bytes, most): (u64, u64),
+    (most, room): (u64, &Room),
     f: &mut Report<'_>,
 ) -> Result<std::result::Result<(), String>> {
     // A pipe could fill up while nobody reads it.
     let mut said = tempfile::tempfile()?;
+    // A program cannot start in the long form of a path, which a moved library has.
+    let folder = dir.to_str().map(plain_path);
     program
-        .current_dir(dir)
+        .current_dir(folder.as_ref().map_or(dir, Path::new))
         .stdout(Stdio::null())
         .stderr(said.try_clone()?);
     #[cfg(windows)]
@@ -130,14 +139,14 @@ fn run(
     }
     // Most archives have a dictionary of 32 MB or less, and the program takes one thread.
     let _share = POOL.share(64 << 20, Shared::default().turn, || {
-        report(f, "Unpacking archive", 0, bytes)
+        report(f, UNPACKING, 0, most)
     })?;
     let name = program.get_program().to_string_lossy().into_owned();
     let mut child = match program.spawn() {
         Ok(child) => Running(child),
         Err(error) => return Ok(Err(format!("{name}: {error}"))),
     };
-    let mut tick = 0u32;
+    let (mut looked, mut took, mut done) = (Instant::now(), Duration::ZERO, 0);
     loop {
         if let Some(status) = child.0.try_wait()? {
             if status.success() {
@@ -150,15 +159,22 @@ fn run(
             let words: Vec<_> = text.split_whitespace().collect();
             return Ok(Err(format!("{name}: {status}: {}", words.join(" "))));
         }
-        report(f, "Unpacking archive", 0, bytes)?;
-        // A small archive can claim to hold more than any drive has.
-        tick = tick.wrapping_add(1);
-        if tick % 20 == 0 {
+        report(f, UNPACKING, done, most)?;
+        // A small archive can claim to hold more than any drive has. Looking at many files takes a
+        // while itself.
+        if looked.elapsed() > Duration::from_secs(1).max(took * 10) {
+            let start = Instant::now();
             match list(dir, most) {
+                Ok((files, _)) => {
+                    let now = size(&files);
+                    room.used(now.saturating_sub(done));
+                    done = now;
+                }
                 // Files come and go while they are written.
-                Err(failure) if failure.code != "IO" => return Err(failure),
-                _ => (),
+                Err(failure) if failure.code == "IO" => (),
+                Err(failure) => return Err(failure),
             }
+            (looked, took) = (Instant::now(), start.elapsed());
         }
         std::thread::sleep(Duration::from_millis(50));
     }
@@ -223,8 +239,12 @@ fn old_name(raw: &[u8]) -> Option<String> {
 }
 /// A copy whose foreign names are plain numbers, as long as the names were, so that everything stays
 /// in its place. Also returns which name each number stands for.
-fn numbered(archive: &Path, foreign: &[Foreign]) -> Result<(File, HashMap<PathBuf, String>)> {
-    let mut copy = tempfile::tempfile()?;
+fn numbered(
+    archive: &Path,
+    foreign: &[Foreign],
+    inside: &Path,
+) -> Result<(File, HashMap<PathBuf, String>)> {
+    let mut copy = tempfile::tempfile_in(inside)?;
     io::copy(&mut File::open(archive)?, &mut copy)?;
     copy.rewind()?;
     let new = bytes::<7>(&mut copy)?[6] == 1;
@@ -271,10 +291,16 @@ fn promised(archive: &Path) -> Result<(Promised, Vec<Foreign>)> {
         }
         from.take(bytes).read_to_end(&mut raw)?;
         let name = match new {
-            _ if raw.is_ascii() => None,
             true => String::from_utf8(raw).ok(),
             false => old_name(&raw).map(|name| name.replace('\\', "/")),
         };
+        // The programs leave such a file out, but they do not get to try it inside the library.
+        if let Some(name) = name
+            .as_ref()
+            .filter(|name| name.split('/').any(|part| part == ".."))
+        {
+            return Err(unsafe_file(name, NAME));
+        }
         let place = (at, at + bytes);
         foreign.extend(name.filter(|name| !name.is_ascii()).map(|name| Foreign {
             name,
@@ -370,46 +396,83 @@ fn promised(archive: &Path) -> Result<(Promised, Vec<Foreign>)> {
         from.seek(SeekFrom::Start(next.ok_or_else(damaged)?))?;
     }
 }
-fn crc(path: &Path) -> Result<u32> {
-    let (mut file, mut buffer) = (File::open(path)?, vec![0; 1 << 17]);
-    let mut hash = crc32fast::Hasher::new();
+/// The CRC-32 and the digest of a file that a program unpacked.
+fn sums(path: &Path, shared: &Shared) -> Result<(u32, String)> {
+    let (mut file, mut buffer) = (shared.watch(retry(|| File::open(path))?), vec![0; CHUNK]);
+    let (mut crc, mut hash) = (crc32fast::Hasher::new(), Sha256::new());
     loop {
         match file.read(&mut buffer) {
-            Ok(0) => return Ok(hash.finalize()),
-            Ok(n) => hash.update(&buffer[..n]),
+            Ok(0) => return Ok((crc.finalize(), hex(hash))),
+            Ok(n) => {
+                crc.update(&buffer[..n]);
+                hash.update(&buffer[..n]);
+            }
             Err(error) if error.kind() == ErrorKind::Interrupted => (),
             Err(error) => return Err(error.into()),
         }
     }
 }
+/// Moves these files out of `from`, each to its digest, as if Atrium had unpacked them itself.
+/// Returns the CRC-32 and digest of each.
+fn take(
+    from: &Path,
+    files: &[Found],
+    (lock_file, to): (&File, &Path),
+    f: &mut Report<'_>,
+) -> Result<Vec<(u32, String)>> {
+    // An archive can say that a file is hidden or cannot be changed.
+    let usual = lock_file.metadata()?.permissions();
+    let known = Mutex::new(HashSet::new());
+    let all = Mutex::new(vec![(0, String::new()); files.len()]);
+    let work = |shared: &Shared, &at: &usize| {
+        let _share = POOL.share(0, shared.turn, || shared.go_on())?;
+        let path = from.join(&files[at].0);
+        let (crc, digest) = sums(&path, shared)?;
+        if lock(&known).insert(digest.clone()) {
+            let to = to.join(&digest);
+            retry(|| fs::rename(&path, &to))?;
+            fs::set_permissions(&to, usual.clone())?;
+            let file = retry(|| File::options().write(true).open(&to))?;
+            file.set_modified(SystemTime::now())?;
+            hand_over(&file)?;
+        }
+        lock(&all)[at] = (crc, digest);
+        Ok(())
+    };
+    let places: Vec<_> = (0..files.len()).collect();
+    Shared::default().each(count(), &places, work, "Checking files", size(files), f)?;
+    Ok(unlock(all))
+}
 
-pub(super) fn open(archive: &Path, f: &mut Report<'_>) -> Result<(Listed, Unpacked)> {
+pub(super) fn open(archive: &Path, inside: &Path, f: &mut Report<'_>) -> Result<(Listed, Reader)> {
     let (promised, foreign) = promised(archive)?;
-    unpack_by(programs(archive), archive, promised, &foreign, f)
+    unpack_by(programs(archive), archive, promised, &foreign, inside, f)
 }
 
 /// Unpacks an archive whose files have to come out with these sizes and checksums.
 pub(super) fn unpack(
     archive: &Path,
     promised: Promised,
+    inside: &Path,
     f: &mut Report<'_>,
-) -> Result<(Listed, Unpacked)> {
-    unpack_by(programs(archive), archive, promised, &[], f)
+) -> Result<(Listed, Reader)> {
+    unpack_by(programs(archive), archive, promised, &[], inside, f)
 }
 fn unpack_by(
     programs: Vec<Command>,
     archive: &Path,
     mut promised: Promised,
     foreign: &[Foreign],
+    inside: &Path,
     f: &mut Report<'_>,
-) -> Result<(Listed, Unpacked)> {
+) -> Result<(Listed, Reader)> {
     let bytes = archive.metadata()?.len();
     let sizes = promised.iter().map(|(size, _)| *size);
     let most = sizes.fold(0, u64::saturating_add);
     if bomb(most, bytes) {
         return Err(limit());
     }
-    let _room = Room::new(&std::env::temp_dir(), most)?;
+    let mut room = Room::new(inside, most)?;
     let failed = match programs.len() {
         0 | 1 => NEEDS_SEVEN,
         _ => FAILED,
@@ -424,27 +487,35 @@ fn unpack_by(
             (None, None) => return Err(failed),
             (None, Some(names)) => {
                 foreign = None;
-                _copied = Some(Room::new(&std::env::temp_dir(), bytes)?);
-                let (copy, names) = numbered(archive, names)?;
+                _copied = Some(Room::new(inside, bytes)?);
+                let (copy, names) = numbered(archive, names, inside)?;
                 real = names;
                 tar(copy)
             }
         };
-        let dir = tempfile::Builder::new().prefix("atrium-rar-").tempdir()?;
-        if let Err(said) = run(program, dir.path(), (bytes, most), f)? {
+        let folder = kept::folder(inside)?;
+        let out = folder.1.path().join("files");
+        fs::create_dir(&out)?;
+        if let Err(said) = run(program, &out, (most, &room), f)? {
             logs::error(format!("Unpacking: {said}"));
+            // The drive can be full by now, and then no program can do it. Small files take more than
+            // their size, so this is not about the last byte.
+            drop(room);
+            let missing = most.saturating_sub(size(&list(&out, most)?.0));
+            Room::new(inside, missing.saturating_add(64 << 20))?;
+            drop(folder);
+            room = Room::new(inside, most)?;
             continue;
         }
-        let (mut found, folders) = list(dir.path(), most)?;
+        let (mut found, folders) = list(&out, most)?;
         // Drives list them in any order.
         found.sort_unstable();
         // Names can come out in another encoding, so they are not compared.
         let exact = promised.iter().all(|(_, crc)| crc.is_some());
-        let mut came = Vec::new();
-        for (path, bytes) in &found {
-            let crc = exact.then(|| crc(&dir.path().join(path))).transpose()?;
-            came.push((*bytes, crc));
-        }
+        let sums = take(&out, &found, (&folder.0, folder.1.path()), f)?;
+        let sizes = found.iter().map(|(_, bytes)| *bytes);
+        let crcs = sums.iter().map(|(crc, _)| exact.then_some(*crc));
+        let mut came: Vec<_> = sizes.clone().zip(crcs).collect();
         if !exact {
             promised.iter_mut().for_each(|file| file.1 = None);
         }
@@ -470,8 +541,9 @@ fn unpack_by(
         for (path, bytes) in &found {
             names.add(&[&slashes(path)], false, *bytes)?;
         }
-        let files = found.into_iter().map(|(path, _)| path).collect();
-        return Ok((names.finish()?, Unpacked { dir, files }));
+        let files = sums.into_iter().map(|(_, digest)| digest).zip(sizes);
+        let kept = Kept::new(folder, files.collect(), None);
+        return Ok((names.finish()?, Reader::Unpacked(Arc::new(kept))));
     }
 }
 
@@ -572,8 +644,10 @@ mod tests {
             let (promised, foreign) = promised(&path).unwrap();
             let names: Vec<_> = foreign.iter().map(|foreign| &*foreign.name).collect();
             assert_eq!(names, [files[1].0, files[2].0, files[3].0]);
-            let unpacked = unpack_by(vec![], &path, promised, &foreign, &mut |_| true);
-            let ((members, _), unpacked) = unpacked.unwrap();
+            let unpacked = unpack_by(vec![], &path, promised, &foreign, dir.path(), &mut |_| true);
+            let ((members, _), Reader::Unpacked(unpacked)) = unpacked.unwrap() else {
+                panic!("another program unpacks it");
+            };
             let mut came: Vec<_> = (0..members.len())
                 .map(|at| {
                     let mut data = Vec::new();
@@ -611,6 +685,24 @@ mod tests {
                 .already_imported
         );
 
+        // Opened first, it is unpacked once, and the import takes the files from there.
+        let staging = store.staging().unwrap();
+        let staged = || fs::read_dir(&staging).unwrap().count();
+        let package =
+            crate::installer::Package::open_in(Some(&staging), &path, None, |_| true).unwrap();
+        assert_eq!(staged(), 1);
+        store.remove_version(&done.variant_id).unwrap();
+        let mut stages = std::collections::BTreeSet::new();
+        let again = store.import_package(&package, details(), &[], None, |step| {
+            stages.insert(step.stage);
+            true
+        });
+        assert_eq!(again.unwrap().variant_id, done.variant_id);
+        assert_eq!(store.verify(|_| true).unwrap().damaged, []);
+        assert!(!stages.contains(UNPACKING), "{stages:?}");
+        drop(package);
+        assert_eq!(staged(), 0);
+
         // Cut anywhere, or with another letter in a file.
         let whole = rar(&files);
         let mut broken: Vec<_> = (22..whole.len())
@@ -634,13 +726,49 @@ mod tests {
             let failure = store.import_zip(&path, details(), |_| true).unwrap_err();
             assert_eq!(failure.code, "BAD_ZIP");
         }
+        assert_eq!(staged(), 0);
+    }
+
+    #[test]
+    fn no_file_can_leave_the_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Oak.rar");
+        for name in ["../Oak.esp", "textures/../../Oak.esp"] {
+            for bytes in [rar(&[(name, b"plugin")]), old_rar(&[(name, b"plugin")])] {
+                fs::write(&path, bytes).unwrap();
+                assert_eq!(promised(&path).unwrap_err().code, "UNSAFE_ENTRY");
+            }
+        }
+    }
+
+    #[test]
+    fn files_are_as_if_they_were_new() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut files = Vec::new();
+        for name in ["a.dds", "b.dds"] {
+            let file = File::create(dir.path().join(name)).unwrap();
+            (&file).write_all(b"same").unwrap();
+            file.set_modified(SystemTime::UNIX_EPOCH).unwrap();
+            let mut permissions = file.metadata().unwrap().permissions();
+            permissions.set_readonly(true);
+            file.set_permissions(permissions).unwrap();
+            files.push((name.into(), 4));
+        }
+        let (file, to) = kept::folder(dir.path()).unwrap();
+        let sums = take(dir.path(), &files, (&file, to.path()), &mut |_| true).unwrap();
+        assert_eq!(sums[0], sums[1]);
+        assert_eq!(sums[0].0, crc32fast::hash(b"same"));
+        let meta = to.path().join(&sums[0].1).metadata().unwrap();
+        assert!(!meta.permissions().readonly());
+        assert!(meta.modified().unwrap().elapsed().unwrap() < Duration::from_secs(60));
     }
 
     #[test]
     fn a_program_that_fails_says_why() {
         let dir = tempfile::tempdir().unwrap();
+        let room = Room::new(dir.path(), 1).unwrap();
         let fails = |program: Command| {
-            let result = run(program, dir.path(), (1, 1), &mut |_| true);
+            let result = run(program, dir.path(), (1, &room), &mut |_| true);
             result.unwrap().unwrap_err()
         };
         // The tests themselves refuse an option that they do not know.

@@ -404,13 +404,11 @@ pub(crate) struct Contents {
     pub kept: Option<Arc<Kept>>,
 }
 enum Reader {
-    /// Everything is unpacked.
-    None,
     /// Where each file is in the ZIP.
     Zip(ZipArchive<Buffered>, Vec<usize>),
     Seven(Box<seven::Seven>),
-    /// By another program.
-    Unpacked(rar::Unpacked),
+    /// All of it is unpacked, maybe by another program.
+    Unpacked(Arc<Kept>),
 }
 /// Gets the number of a file and its data. Several threads do this at once.
 type Take<'a> = dyn Fn(usize, &mut dyn Read) -> Result<()> + Sync + 'a;
@@ -489,8 +487,13 @@ impl Read for Watched<'_, '_> {
     }
 }
 
-/// Checks an archive and lists its files. Nothing is unpacked yet.
-pub(crate) fn open(path: &Path, f: &mut Report<'_>) -> Result<(Vec<Member>, Contents)> {
+/// Checks an archive and lists its files. Only one that needs another program is unpacked then, into
+/// a new folder in `inside`.
+pub(crate) fn open(
+    path: &Path,
+    inside: &Path,
+    f: &mut Report<'_>,
+) -> Result<(Vec<Member>, Contents)> {
     let mut file = File::open(path)?;
     let mut copy;
     let mut path = path;
@@ -504,18 +507,19 @@ pub(crate) fn open(path: &Path, f: &mut Report<'_>) -> Result<(Vec<Member>, Cont
     let mut start = Vec::new();
     (&mut file).take(8).read_to_end(&mut start)?;
     let ((files, folders), reader) = match kind(&start)? {
-        "7z" => seven::open(file, path, f)?,
-        "rar" => {
-            let (listed, unpacked) = rar::open(path, f)?;
-            (listed, Reader::Unpacked(unpacked))
-        }
-        _ => open_zip(file, path, f)?,
+        "7z" => seven::open(file, path, inside, f)?,
+        "rar" => rar::open(path, inside, f)?,
+        _ => open_zip(file, path, inside, f)?,
+    };
+    let kept = match &reader {
+        Reader::Unpacked(kept) => Some(kept.clone()),
+        _ => None,
     };
     let contents = Contents {
         sizes: files.iter().map(|file| file.bytes).collect(),
         folders,
         reader,
-        kept: None,
+        kept,
     };
     Ok((files, contents))
 }
@@ -525,7 +529,7 @@ impl From<&Arc<Kept>> for Contents {
         Self {
             sizes: kept.sizes(),
             folders: HashSet::new(),
-            reader: Reader::None,
+            reader: Reader::Unpacked(kept.clone()),
             kept: Some(kept.clone()),
         }
     }
@@ -545,8 +549,7 @@ impl Contents {
         let total = self.sizes.iter().sum::<u64>();
         let worth = match &self.reader {
             Reader::Seven(seven) => total >= LEAST && seven.work(wanted) >= total / 2,
-            Reader::Unpacked(_) => true,
-            Reader::Zip(..) | Reader::None => false,
+            Reader::Zip(..) | Reader::Unpacked(_) => false,
         };
         match worth {
             true => self.keep_all("Reading installer", inside, archive, f),
@@ -579,7 +582,7 @@ impl Contents {
         };
         let files = self.sizes.iter().enumerate();
         let files = files.map(|(i, bytes)| (digests.remove(&i).unwrap_or_default(), *bytes));
-        self.kept = Some(Arc::new(Kept::new(folder, files.collect(), copy)));
+        self.kept = Some(Arc::new(Kept::new(folder, files.collect(), Some(copy))));
         Ok(())
     }
 
@@ -611,7 +614,6 @@ impl Contents {
                         (Reader::Zip(_, places), Some(zip), _) => {
                             Box::new(zip.by_index(places[i]).map_err(|_| damaged())?)
                         }
-                        (Reader::Unpacked(unpacked), ..) => Box::new(unpacked.open(i)?),
                         _ => unreachable!("read above"),
                     };
                     take(i, &mut shared.watch(input))?;
@@ -875,7 +877,12 @@ fn zip64(input: &mut Buffered, end: u64) -> Result<Option<(u64, [u64; 3])>> {
 }
 
 type Listed = (Vec<Member>, HashSet<String>);
-fn open_zip(file: File, path: &Path, f: &mut Report<'_>) -> Result<(Listed, Reader)> {
+fn open_zip(
+    file: File,
+    path: &Path,
+    inside: &Path,
+    f: &mut Report<'_>,
+) -> Result<(Listed, Reader)> {
     let mut reader = Buffered(BufReader::new(Part::new(file)?));
     let (count, offset) = directory(&mut reader)?;
     let mut zip = ZipArchive::new(reader).map_err(|_| damaged())?;
@@ -933,8 +940,7 @@ fn open_zip(file: File, path: &Path, f: &mut Report<'_>) -> Result<(Listed, Read
     }
     let listed = names.finish()?;
     if foreign {
-        let (listed, unpacked) = rar::unpack(path, promised, f)?;
-        return Ok((listed, Reader::Unpacked(unpacked)));
+        return rar::unpack(path, promised, inside, f);
     }
     Ok((listed, Reader::Zip(zip, places)))
 }

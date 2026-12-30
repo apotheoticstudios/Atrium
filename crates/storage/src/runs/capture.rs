@@ -332,7 +332,7 @@ impl Store {
         let _guard = library::wait(&self.1, progress)?;
         let run = self.2.get(capture.event)?;
         let stage = library::stage(&self.1)?;
-        let (list, contents) = unpack::open(archive, progress)?;
+        let (list, contents) = unpack::open(archive, stage.path(), progress)?;
         let digests = contents.extract(&(0..list.len()).collect(), stage.path(), progress)?;
         let mut files = BTreeMap::new();
         for (at, member) in list.into_iter().enumerate() {

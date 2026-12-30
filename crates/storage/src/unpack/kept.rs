@@ -6,12 +6,13 @@
 //! long as somebody needs them. After Atrium was killed, the next start deletes the folder.
 use super::{
     threads::{lock, Shared, FOLDER},
-    Report, Room,
+    unpack, Report, Room,
 };
 use crate::{journal::retry, Result};
 use std::{
     collections::{BTreeSet, HashMap, HashSet},
     fs::{self, File},
+    io::ErrorKind,
     path::Path,
     sync::Mutex,
 };
@@ -44,10 +45,14 @@ pub(crate) fn folder(inside: &Path) -> Result<(File, TempDir)> {
 }
 
 impl Kept {
-    pub(super) fn new((file, dir): (File, TempDir), files: Vec<(String, u64)>, copy: Room) -> Self {
+    pub(super) fn new(
+        (file, dir): (File, TempDir),
+        files: Vec<(String, u64)>,
+        copy: Option<Room>,
+    ) -> Self {
         Self {
             files,
-            copy: Mutex::new(Some(copy)),
+            copy: Mutex::new(copy),
             _lock: file,
             dir,
         }
@@ -83,7 +88,14 @@ impl Kept {
         let files: Vec<_> = files.into_iter().collect();
         let total = files.iter().map(|(_, bytes)| *bytes).sum();
         let work = |shared: &Shared, (digest, bytes): &&(String, u64)| {
-            retry(|| fs::rename(self.dir.path().join(digest), dir.join(digest)))?;
+            let from = self.dir.path().join(digest);
+            match retry(|| fs::rename(&from, dir.join(digest))) {
+                // Without a library, they are in the folder of the system.
+                Err(error) if error.kind() == ErrorKind::CrossesDevices => {
+                    unpack(&mut File::open(from)?, *bytes, dir)?;
+                }
+                moved => moved?,
+            }
             shared.add(*bytes);
             Ok(())
         };

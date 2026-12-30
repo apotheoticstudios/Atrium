@@ -121,7 +121,7 @@ impl Reader {
     fn read(&self) -> Result<()> {
         let Self(inner, stop) = self;
         let mut go_on = |_| !stop.load(Relaxed);
-        let (files, contents) = unpack::open(&inner.archive, &mut go_on)?;
+        let (files, contents) = unpack::open(&inner.archive, &inner.staging, &mut go_on)?;
         let mut left = inner.wanted.clone();
         let dir = {
             let mut state = lock(&inner.state);

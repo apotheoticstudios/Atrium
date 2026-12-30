@@ -47,7 +47,7 @@ impl Lab {
     fn open(&self, bytes: &[u8]) -> Result<(Vec<Member>, Contents)> {
         let path = self.0.path().join("archive");
         fs::write(&path, bytes).unwrap();
-        open(&path, &mut |_| true)
+        open(&path, self.0.path(), &mut |_| true)
     }
     /// Unpacks everything and returns names with contents.
     fn all(&self, bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>> {

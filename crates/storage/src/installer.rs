@@ -206,7 +206,9 @@ impl Package {
     ) -> Result<Self> {
         let known = sums.map(Sums::known);
         let archive = unpack::copy_archive(source, None, known, &mut progress)?;
-        let (files, contents) = unpack::open(source, &mut progress)?;
+        let system = std::env::temp_dir();
+        let inside = staging.unwrap_or(&system);
+        let (files, contents) = unpack::open(source, inside, &mut progress)?;
         Self::read(source, archive, files, contents, staging, &mut progress).map(|read| read.0)
     }
 
@@ -235,7 +237,7 @@ impl Package {
         if part || self.kept.get().is_some() {
             return Ok(());
         }
-        let (files, mut contents) = unpack::open(&self.path, &mut progress)?;
+        let (files, mut contents) = unpack::open(&self.path, staging, &mut progress)?;
         let sizes = files.iter().map(|file| file.bytes);
         if !sizes.eq(self.files.list.iter().map(|file| file.bytes)) {
             return Err(unpack::CHANGED);
@@ -258,11 +260,12 @@ impl Package {
     pub(crate) fn contents(
         &self,
         path: &Path,
+        inside: &Path,
         progress: &mut unpack::Report<'_>,
     ) -> Result<Contents> {
         match self.kept.get().filter(|kept| kept.is_whole()) {
             Some(kept) => Ok(kept.into()),
-            None => Ok(unpack::open(path, progress)?.1),
+            None => Ok(unpack::open(path, inside, progress)?.1),
         }
     }
 
@@ -403,7 +406,7 @@ impl Package {
         staging: &Path,
         progress: &mut unpack::Report<'_>,
     ) -> Result<(Self, Vec<String>)> {
-        let mut contents = self.contents(&self.path, progress)?;
+        let mut contents = self.contents(&self.path, staging, progress)?;
         let all = (0..self.files.list.len()).collect();
         contents.keep(&all, staging, self.archive.bytes, progress)?;
         if let Some(kept) = &contents.kept {
@@ -463,7 +466,7 @@ impl Package {
                 // The import can have taken the files away.
                 let contents = match kept.filter(|kept| kept.open(at).is_ok()) {
                     Some(kept) => kept.into(),
-                    None => unpack::open(&self.path, go_on)?.1,
+                    None => unpack::open(&self.path, &std::env::temp_dir(), go_on)?.1,
                 };
                 contents.load(&BTreeSet::from([at]), go_on)?.remove(&at)
             }
@@ -508,8 +511,8 @@ impl Store {
             extension,
             seen: None,
         };
-        let (files, contents) = unpack::open(&path, &mut progress)?;
         let staging = self.staging()?;
+        let (files, contents) = unpack::open(&path, &staging, &mut progress)?;
         let staging = Some(&*staging);
         let (package, _) = Package::read(&path, archive, files, contents, staging, &mut progress)?;
         Ok(Package {

@@ -380,7 +380,7 @@ impl Store {
         let stage = library::stage(&self.1)?;
         let staged = stage.path().join("archive");
         let archive = unpack::copy_archive(source, Some(&staged), None, progress)?;
-        let (files, contents) = unpack::open(&staged, progress)?;
+        let (files, contents) = unpack::open(&staged, stage.path(), progress)?;
         let at = files.iter().position(|file| file.key == manifest::FILE);
         let at = at.ok_or(Failure::new(
             "NOT_COLLECTION",
@@ -777,7 +777,7 @@ impl Store {
             "MISSING_ARCHIVE",
             "The library has lost the archive of this collection. Add the collection again to repair it.",
         ))?;
-        unpack::open(&path, progress)
+        unpack::open(&path, &self.staging()?, progress)
     }
 
     /// Makes an archive of the files that a collection has for one of its mods, and opens it.
@@ -808,7 +808,7 @@ impl Store {
         let dest = stage.join(format!("{MADE}{position}.zip"));
         if let Some(packed) = packed {
             retry(|| fs::rename(stage.join(&digests[&packed]), &dest))?;
-            return Package::open(&dest, progress);
+            return Package::open_in(Some(&self.staging()?), &dest, None, progress);
         }
         let depth = start.matches('/').count();
         let inner = wanted.iter().filter_map(|at| {

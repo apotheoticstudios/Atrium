@@ -860,7 +860,7 @@ impl Store {
         }
         let opened;
         let (package, contents) = if let (true, Some(package)) = (stored, package) {
-            (package, package.contents(source, progress)?)
+            (package, package.contents(source, stage.path(), progress)?)
         } else {
             let known = package.and_then(|package| package.archive.known());
             let copy = unpack::copy_archive(source, Some(&staged), known, progress)?;
@@ -868,9 +868,9 @@ impl Store {
                 Some(package) if package.archive.digest != copy.digest => {
                     return Err(unpack::CHANGED)
                 }
-                Some(package) => (package, package.contents(&staged, progress)?),
+                Some(package) => (package, package.contents(&staged, stage.path(), progress)?),
                 None => {
-                    let (files, contents) = unpack::open(&staged, progress)?;
+                    let (files, contents) = unpack::open(&staged, stage.path(), progress)?;
                     let inside = Some(stage.path());
                     let read = Package::read(source, copy, files, contents, inside, progress)?;
                     opened = read.0;
@@ -1073,9 +1073,10 @@ impl Store {
                     continue;
                 }
                 let stage = stage(&self.1)?;
-                let result = unpack::open(&path, progress).and_then(|(files, contents)| {
-                    self.repair(&archive, &contents, files.len(), stage.path(), progress)
-                });
+                let result =
+                    unpack::open(&path, stage.path(), progress).and_then(|(files, contents)| {
+                        self.repair(&archive, &contents, files.len(), stage.path(), progress)
+                    });
                 match result {
                     Err(failure) if failure.code == "CANCELLED" => return Err(failure),
                     // The caller still finds the damage, and says what to do.

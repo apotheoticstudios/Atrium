@@ -116,7 +116,12 @@ fn unsupported() -> Failure {
     )
 }
 
-pub(super) fn open(mut file: File, path: &Path, f: &mut Report<'_>) -> Result<(Listed, Reader)> {
+pub(super) fn open(
+    mut file: File,
+    path: &Path,
+    inside: &Path,
+    f: &mut Report<'_>,
+) -> Result<(Listed, Reader)> {
     report(f, "Checking files", 0, 0)?;
     file.rewind()?;
     let packed = file.metadata()?.len();
@@ -165,8 +170,7 @@ pub(super) fn open(mut file: File, path: &Path, f: &mut Report<'_>) -> Result<(L
             let known = file.has_crc || file.size == 0;
             (file.size, known.then_some(file.crc as u32))
         });
-        let (listed, unpacked) = rar::unpack(path, promised.collect(), f)?;
-        return Ok((listed, Reader::Unpacked(unpacked)));
+        return rar::unpack(path, promised.collect(), inside, f);
     }
     let seven = Seven {
         file: Part::new(file)?,
