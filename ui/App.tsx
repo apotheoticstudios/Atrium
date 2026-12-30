@@ -11,6 +11,7 @@ import type { CollectionsApi } from './collections'
 import { hasFiles, type DeploymentApi, type DeploymentState } from './deployment'
 import { changesOf, type Deployed } from './features/changes'
 import { Browse } from './features/Browse'
+import { ownFiles } from './features/BrowseMod'
 import { useCollections } from './features/collect'
 import { Collections } from './features/Collections'
 import { InstallCollection } from './features/InstallCollection'
@@ -25,7 +26,7 @@ import { useLoot } from './features/loot'
 import { Empty } from './features/Empty'
 import { failure, type Failure } from './features/failure'
 import { newestFirst, nexusId } from './features/format'
-import { Hints } from './features/Hint'
+import { hint, Hints } from './features/Hint'
 import { EventDetails } from './features/EventDetails'
 import { useEdited } from './features/edited'
 import { freeName, writersOf } from './features/MakeMod'
@@ -33,7 +34,7 @@ import { useRuns } from './features/runs'
 import { SearchPanel, useSearches } from './features/FindMod'
 import type { Event, OpenRun, Search } from './history'
 import { Imports, type Job } from './features/Imports'
-import { Walk } from './features/Downloads'
+import { Quick, Walk } from './features/Downloads'
 import { EditMods } from './features/ModEdit'
 import { Library, type Shelf } from './features/Library'
 import { Logs } from './features/Logs'
@@ -227,9 +228,9 @@ export function App(props: AppProps) {
     locked.current.settings = on
   }
 
-  /** The window of a tool from `BESIDE` that is open, at which place, and what stood in the corner before. */
   /** How often it changed who never changes. */
   const [told, tell] = useReducer((n: number) => n + 1, 0)
+  /** The window of a tool from `BESIDE` that is open, at which place, and what stood in the corner before. */
   const [popup, setPopup] = useState<{ kind: string; at?: string; note: Note | null }>()
   const go = useCallback((next: Page, item?: string) => {
     setPage(next)
@@ -1177,12 +1178,31 @@ export function App(props: AppProps) {
   const frame = {
     name: saved.name,
     off: running.includes('game') ? 'Close Skyrim to save this.' : (held ?? off),
-    deploy: current
-      ? undefined
-      : () => {
-          setPopup(undefined)
-          void deploy.before(() => setPopup({ ...popup!, note: null }))
-        },
+    deploy: current ? undefined : () => void deploy.press(),
+    supply: (page: number, name: string) => {
+      const files = ownFiles(data.variants).get(page) ?? []
+      if (!files.some(({ id }) => on.has(id)))
+        return (
+          <Quick
+            {...{ nexus, name, id: page }}
+            mark={files.length ? 'In library' : ''}
+            idle
+            className="at-btn t-strong primary"
+          />
+        )
+      // It is in the game and still does nothing, such as one for another version of Skyrim.
+      const why = done ? undefined : (held ?? off)
+      return (
+        <button
+          className="at-btn t-strong primary"
+          disabled={!!why}
+          {...hint(why)}
+          onClick={() => (done ? go('browse', String(page)) : void deploy.press())}
+        >
+          {done ? `Look at ${name}` : `Deploy ${name}`}
+        </button>
+      )
+    },
     close: () => setPopup(undefined),
   }
   const settings = {
@@ -1273,7 +1293,8 @@ export function App(props: AppProps) {
   }
   // Behind a window nothing can be pressed, and a deploy can have a question. The offer to set up
   // tools can wait.
-  const inside = popup?.kind === 'outfits' && popup.note !== note && note !== asking.current
+  const inside =
+    popup && popup.kind !== 'settings' && popup.note !== note && note !== asking.current
   const notice = note && <Notice note={note} close={note.close ?? (() => setNote(null))} />
   return (
     <div className="at-app">
@@ -1547,8 +1568,16 @@ export function App(props: AppProps) {
           {inside && notice}
         </Outfits>
       )}
-      {popup?.kind === 'clothing' && <Clothing clothing={clothing} {...frame} />}
-      {popup?.kind === 'looks' && <Looks looks={looks} open={opener} {...frame} />}
+      {popup?.kind === 'clothing' && (
+        <Clothing clothing={clothing} {...frame}>
+          {inside && notice}
+        </Clothing>
+      )}
+      {popup?.kind === 'looks' && (
+        <Looks looks={looks} open={opener} {...frame}>
+          {inside && notice}
+        </Looks>
+      )}
       {popup?.kind === 'settings' && props.desk && (
         <ModSettings
           key={saved.id}

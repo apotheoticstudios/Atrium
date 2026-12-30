@@ -101,6 +101,8 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
     if (!free || !profile) return
     asked.current = version
     let wanted = true
+    // It can be about another profile.
+    setError('')
     const ask = () =>
       craft.look(desk!, { target: { id: profile, revision: 0 }, rules }).then(
         (is) => {
@@ -172,6 +174,8 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
     looking: !!is && (now!.rules !== rules || now!.turn !== turn),
     error,
     saving,
+    /** A deploy or purge goes on. */
+    busy,
     rules,
     choose,
     neverChange: (ids: string[], on: boolean) => void tell('neverChange', { ids, on }),

@@ -4,6 +4,7 @@ import { act } from 'react'
 import { expect, test } from 'vitest'
 import type { Clothing, ClothingRules } from '../clothing'
 import type { Desk } from '../requests'
+import type { NexusSource } from '../types'
 import {
   app,
   bridge,
@@ -76,10 +77,10 @@ const PLUGIN = [
   ...[18, 0, 0, 0, 44].flatMap((n) => [n, 0, 0, 0]),
   ...[...Buffer.from('HEDR'), 12, 0, ...Array<number>(12).fill(0)],
 ]
-function mod(fixture: number, name: string, file: string) {
+function mod(fixture: number, name: string, file: string, nexus?: NexusSource) {
   const details = { name, version: '1', category: '', author: '' }
   const files = [[file, PLUGIN]]
-  const { variantId } = bridge({ fixture, details, files }) as { variantId: string }
+  const { variantId } = bridge({ fixture, details, files, nexus }) as { variantId: string }
   return { variantId, enabled: true }
 }
 /** Puts the profile into the folder of the game, which is chosen before the first time. */
@@ -137,11 +138,10 @@ test('one press dresses everyone, and nothing changes before the second one', as
 
   await press('Save and deploy')
   await until(() => document.querySelector('.at-note'))
-  expect(text('.at-note')).toContain('The clothes are saved')
+  // The window stays, and says it itself.
+  expect(text('.at-bench .at-note')).toContain('The clothes are saved')
+  expect(document.querySelectorAll('.at-note')).toHaveLength(1)
   expect(read()).toContain('Guards')
-  // Notes are behind a window, so it went away before.
-  expect(document.querySelector('.at-bench')).toBeNull()
-  await run()
   await until(() => status().endsWith('it is saved.'))
   expect(status()).toBe('2 people get new clothes, and it is saved.')
   expect(button('Save and deploy')).toBeUndefined()
@@ -357,7 +357,7 @@ async function made(plan: (rules: ClothingRules) => Clothing | string) {
       sent.push(body.rules)
       const is = plan(body.rules)
       if (typeof is === 'string') throw { code: 'CLOTHING', message: is }
-      return body.rules.rules.length ? is : { ...is, plan: null, needed: false }
+      return body.rules.rules.length ? is : { ...is, plan: null, needed: !!is.saved }
     }
     if (type === 'keepClothing') throw { code: 'CLOTHING', message: 'The disk is full.' }
     return desk.ask(type as never, body as never)
@@ -388,7 +388,7 @@ test('it only offers groups that are in the game, and finds somebody in a long l
   expect(lines()).toEqual([['Guard 149 (Guards)', 'Plate']])
   expect(text('.at-pane')).not.toContain('more. Search')
   await find('Lydia')
-  expect(text('.at-pane')).toBe('Nobody in the groups that are on has this name.')
+  expect(text('.at-pane')).toBe('No adult in the groups that are on has this name.')
   await open('Your mods')
   await type(select('What Odd is'), 'fine')
   await type(select('What Odd is'), '')
@@ -405,7 +405,87 @@ test('without the mod that dresses people, nothing can be saved', async () => {
   expect(status()).toContain('Spell Perk Item Distributor')
   await press('Dress everyone')
   await looked()
-  expect((button('Save and deploy') as HTMLButtonElement).disabled).toBe(true)
+  expect(button('Save and deploy')).toBeUndefined()
+  expect(button('Install SPID')).toBeDefined()
+})
+
+test('that mod comes into the game from this window', async () => {
+  await dispatch({ type: 'load' })
+  const source = { modId: 36869, fileId: 1 }
+  const rows = [mod(1, 'Distributor', DISTRIBUTOR, source), mod(2, 'Silk', 'Silk.esp')]
+  const save = async (enabled: boolean) => {
+    const { id, revision } = await profile()
+    const now = [{ ...rows[0]!, enabled }, rows[1]!]
+    await dispatch({ type: 'save', target: { id, revision }, rows: now })
+  }
+  await save(false)
+  await deployed()
+  await show()
+  expect(status()).toContain('is missing')
+  expect(button('Enable SPID')).toBeDefined()
+  await save(true)
+  await show()
+  await press('Deploy SPID')
+  await until(() => status() === '1 mod has clothes that nobody wears yet.')
+  await press('Dress everyone')
+  await until(() => status().startsWith('2 people'))
+  await press('Save and deploy')
+  await until(() => status().endsWith('it is saved.'))
+})
+
+test('without that mod, people still get their own clothes back', async () => {
+  const saved = { rules: PLAN.everyone, clothes: {} }
+  await made(() => ({
+    ...PLAN,
+    distributor: false,
+    saved,
+    needed: false,
+  }))
+  await until(() => labelled('New clothes for everyone').textContent === 'On')
+  expect(button('Install SPID')).toBeDefined()
+  await press('New clothes for everyone')
+  await looked()
+  expect(status()).toBe('Everybody gets their own clothes back once you save.')
+  expect((button('Save and deploy') as HTMLButtonElement).disabled).toBe(false)
+})
+
+test('what is turned off and on again is as it was, and the others can follow', async () => {
+  const groups = ['Jarls', 'Guards'].map((name) => ({ name, npcs: 150 }))
+  const sent = await made(() => ({ ...PLAN, groups }))
+  const rules = async () => {
+    await looked()
+    return sent.at(-1)!.rules.map(({ name, kinds }) => [name, ...kinds])
+  }
+  await open('Guards')
+  await press('New clothes for Guards')
+  await choose('Clothes for Guards', 'Robes')
+  await press('New clothes for Guards')
+  expect(await rules()).toEqual([])
+  await press('New clothes for Guards')
+  expect(await rules()).toEqual([['Guards', 'robes']])
+  await open('Everyone')
+  await press('New clothes for everyone')
+  expect(await rules()).toEqual([])
+  await press('Dress everyone')
+  expect(await rules()).toEqual([['Jarls'], ['Guards', 'robes']])
+  await open('Jarls')
+  await press('New clothes for Jarls')
+  await open('Everyone')
+  await press('New clothes for everyone')
+  await press('New clothes for everyone')
+  expect(await rules()).toEqual([['Guards', 'robes']])
+  await press('Dress the others too')
+  expect(await rules()).toEqual([['Jarls'], ['Guards', 'robes']])
+  expect(button('Dress the others too')).toBeUndefined()
+
+  // A mod that Atrium is not sure about can be chosen as soon as somebody says what it is.
+  await open('Your mods')
+  await type(select('What Odd is'), 'fine')
+  await press('Clothes of Odd')
+  await press('Clothes of Odd')
+  expect(select('What Odd is').value).toBe('fine')
+  await open('Guards')
+  expect(tile('Mods for Guards', 'Odd').textContent).toContain('3 fine clothes')
 })
 
 test('a failure is in the window, and can be tried again', async () => {

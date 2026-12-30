@@ -6399,6 +6399,10 @@ body {
   flex: 1;
   grid-template-columns: 216px minmax(0, 1fr);
 }
+/* It only has the focus so that the keyboard goes on from there. */
+.at-bench > .body > div:focus {
+  outline: none;
+}
 .at-bench > .body.alone {
   grid-template-columns: minmax(0, 1fr);
 }

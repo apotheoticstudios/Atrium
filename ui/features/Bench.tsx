@@ -1,6 +1,7 @@
-import { useId, useState, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Icon } from '../icons'
 import { Dialog } from './Dialog'
+import { same } from './dress'
 import { hint } from './Hint'
 
 /** The window of a tool: what there is at the left, the chosen one beside it, and one main button. */
@@ -29,42 +30,134 @@ export function Bench({
   /** Without this, there is only the line and what can be done about it. */
   children?: ReactNode
 }) {
-  const leave = (
-    <button className="at-btn t-strong quiet" onClick={close}>
-      Close
-    </button>
+  const main = useRef<HTMLDivElement>(null)
+  const last = useRef<Element>(null)
+  useEffect(() => {
+    const keep = (e: FocusEvent) => (last.current = e.target as Element)
+    document.addEventListener('focusin', keep)
+    return () => document.removeEventListener('focusin', keep)
+  }, [])
+  useEffect(() => {
+    // A press can take its own button away. The keyboard then goes on beside the list.
+    if (document.activeElement === document.body && last.current?.isConnected === false)
+      main.current?.focus({ preventScroll: true })
+  })
+  const line = (
+    <p className="t-body" role="status">
+      {state}
+    </p>
   )
-  if (!children)
-    return (
-      <Dialog title={title} className="at-bench" close={close}>
-        <div className="none">
-          <p className="t-body" role="status">
-            {state}
-          </p>
-          {buttons && <div className="row">{buttons}</div>}
-        </div>
-        {note}
-        <footer>{leave}</footer>
-      </Dialog>
-    )
   return (
     <Dialog title={title} className="at-bench" close={close}>
-      <div className={'at-logs body' + (rail ? '' : ' alone')}>
-        {rail && <nav className="at-librail at-lograil">{rail}</nav>}
-        <div>
-          {head && <div className="at-tools at-logbar">{head}</div>}
-          {children}
+      {children ? (
+        <div className={'at-logs body' + (rail ? '' : ' alone')}>
+          {rail && <nav className="at-librail at-lograil">{rail}</nav>}
+          <div ref={main} tabIndex={-1}>
+            {head && <div className="at-tools at-logbar">{head}</div>}
+            {children}
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="none">
+          {line}
+          {buttons && <div className="row">{buttons}</div>}
+        </div>
+      )}
       {note}
       <footer>
-        <p className="t-body" role="status">
-          {state}
-        </p>
-        {leave}
-        {buttons}
+        {children && line}
+        <button className="at-btn t-strong quiet" onClick={close}>
+          Close
+        </button>
+        {children && buttons}
       </footer>
     </Dialog>
+  )
+}
+
+/** The buttons of a window that makes a mod by the rules of the user. */
+export function Acts<Rules>({
+  maker: { is, looking, error, saving, rules, choose, again, save },
+  none,
+  off,
+  deploy,
+  supply,
+  first,
+}: {
+  maker: {
+    is?: { needed: boolean; saved: Rules | null }
+    looking: boolean
+    error: string
+    saving: boolean
+    rules: Rules
+    choose: (rules: Rules) => void
+    again: () => void
+    save: () => void
+  }
+  none: Rules
+  /** Why nothing can be saved or deployed now. */
+  off?: string
+  /** Puts the profile into the game first. It is there already without this. */
+  deploy?: () => void
+  /** The way to a mod without which nothing would change in the game. */
+  supply?: ReactNode
+  /** The one press that is enough for most, as long as there are no rules. */
+  first?: { name: string; off: boolean; go: () => void }
+}) {
+  if (deploy)
+    return (
+      <button className="at-btn t-strong primary" disabled={!!off} {...hint(off)} onClick={deploy}>
+        Deploy
+      </button>
+    )
+  if (!is)
+    return (
+      error && (
+        <>
+          {/* The list itself can be what the program refuses. */}
+          {!same(rules, none) && (
+            <button className="at-btn t-strong" onClick={() => choose(none)}>
+              Clear the list
+            </button>
+          )}
+          <button className="at-btn t-strong primary" onClick={again}>
+            Try again
+          </button>
+        </>
+      )
+    )
+  return (
+    <>
+      {!same(rules, is.saved ?? none) && (
+        <button
+          className="at-btn t-strong"
+          disabled={saving}
+          onClick={() => choose(is.saved ?? none)}
+        >
+          Undo changes
+        </button>
+      )}
+      {!is.needed && first && (
+        <button
+          className={'at-btn t-strong' + (supply ? '' : ' primary')}
+          disabled={saving || first.off}
+          onClick={first.go}
+        >
+          {first.name}
+        </button>
+      )}
+      {supply ||
+        (is.needed && (
+          <button
+            className="at-btn t-strong primary"
+            disabled={saving || looking || !!off}
+            {...hint(off)}
+            onClick={save}
+          >
+            Save and deploy
+          </button>
+        ))}
+    </>
   )
 }
 
@@ -196,18 +289,28 @@ export function Choices({
   find: string
 }) {
   const [query, setQuery] = useState('')
-  const { all, chosen } = tiles
+  const { all, chosen, press } = tiles
+  // What is or was chosen can always be seen, so nothing moves when it is pressed.
+  const [stay, setStay] = useState(() => all.map(({ value }) => value).filter(chosen))
   const wanted = query.trim().toLowerCase()
   const found = all.filter(({ name }) => name.toLowerCase().includes(wanted))
-  // What is chosen can always be seen, and nothing moves when it is pressed.
-  const some = found.filter((tile, i) => i < FEW || chosen(tile.value))
+  const some = found.filter(({ value }, i) => i < FEW || chosen(value) || stay.includes(value))
   return (
     <Part
       title={title}
       about={about}
       aside={all.length > FEW && <Find text={find} value={query} set={setQuery} />}
     >
-      {some.length > 0 && <Tiles {...tiles} all={some} />}
+      {some.length > 0 && (
+        <Tiles
+          {...tiles}
+          all={some}
+          press={(value) => {
+            setStay([...stay, value])
+            press(value)
+          }}
+        />
+      )}
       {(wanted || found.length > some.length) && (
         <p className="t-small muted more" aria-live="polite">
           {!some.length

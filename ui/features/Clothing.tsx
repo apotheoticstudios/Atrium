@@ -1,7 +1,13 @@
-import { useState } from 'react'
-import type { ClothingMod, ClothingPerson, ClothingRule, ClothingRules, Kind } from '../clothing'
-import { Bench, Choices, FEW, Find, Part, Switch, Tiles, type Tile } from './Bench'
-import { hint } from './Hint'
+import { useMemo, useRef, useState, type ReactNode } from 'react'
+import type {
+  Clothing as Answer,
+  ClothingMod,
+  ClothingPerson,
+  ClothingRule,
+  ClothingRules,
+  Kind,
+} from '../clothing'
+import { Acts, Bench, Choices, FEW, Find, Part, Switch, Tiles, type Tile } from './Bench'
 import { Everybody } from './Person'
 import { RailLine } from './Rail'
 import { people, same, type Wardrobe } from './dress'
@@ -26,6 +32,7 @@ const WEAR: [Kind[], string][] = [
 const NONE: ClothingRules = { rules: [], clothes: {} }
 const NEW = '*'
 const AUTOMATIC = 'automatic'
+const SPID = { name: 'SPID', page: 36869 }
 /** What the window shows apart from the groups. */
 const EVERYONE = ''
 const MODS = '*'
@@ -36,23 +43,13 @@ const wear = (own: Kind[]) =>
 
 /** The window of the tool: one button that gives everybody clothes of the mods, and its rules. */
 export function Clothing({
-  clothing: {
-    is,
-    looking,
-    error,
-    saving,
-    rules: all,
-    choose,
-    neverChange,
-    person,
-    followersToo,
-    again,
-    save,
-  },
+  clothing: maker,
   name,
   off,
   deploy,
+  supply,
   close,
+  children,
 }: {
   clothing: Wardrobe
   /** Of the profile. */
@@ -61,50 +58,50 @@ export function Clothing({
   off?: string
   /** Puts the profile into the game first. It is there already without this. */
   deploy?: () => void
+  /** The button that brings a mod from Nexus Mods into the game. */
+  supply: (page: number, name: string) => ReactNode
   close: () => void
+  /** What Atrium says or asks meanwhile. */
+  children: ReactNode
 }) {
+  const { is, looking, error, saving, busy, rules: all, choose } = maker
+  const { neverChange, person, followersToo } = maker
   const [at, setAt] = useState(EVERYONE)
   const [query, setQuery] = useState('')
   const [wanted, setWanted] = useState('')
-  const frame = { title: 'NPC clothing', close }
+  const frame = { title: 'NPC clothing', close, note: children }
+  const acts = { maker, none: NONE, off, deploy }
   const { rules, clothes } = all
+  /** What was turned off in this window. Turned on again, it is as it was. */
+  const past = useRef({
+    all: [] as ClothingRule[],
+    rules: {} as Record<string, ClothingRule>,
+    kinds: {} as Record<string, Kind | undefined>,
+  })
+  const everybody = useMemo(() => (is ? inOrder(is) : []), [is])
   if (deploy || !is)
     return (
       <Bench
         {...frame}
         state={
-          deploy ? `Deploy ${name} to dress its people here.` : error || 'Looking at the clothes'
+          deploy
+            ? (off ?? `Deploy ${name} to dress its people here.`)
+            : error || 'Looking at the clothes'
         }
-        buttons={
-          <>
-            {!deploy && error && !same(all, NONE) && (
-              <button className="at-btn t-strong" onClick={() => choose(NONE)}>
-                Clear the list
-              </button>
-            )}
-            {(deploy || error) && (
-              <button
-                className="at-btn t-strong primary"
-                disabled={!!deploy && !!off}
-                {...hint(deploy && off)}
-                onClick={deploy ?? again}
-              >
-                {deploy ? 'Deploy' : 'Try again'}
-              </button>
-            )}
-          </>
-        }
+        buttons={<Acts {...acts} />}
       />
     )
 
-  const { plan, everyone, distributor, needed, saved } = is
+  const { plan, everyone, distributor, needed } = is
   const mods = is.mods.filter(
     (mod) => !mod.game && (hasClothes(mod) || Object.keys(mod.unsure).length > 0),
   )
   // The new ones come first, and those without anything to give last.
   const order = (mod: ClothingMod) => (hasClothes(mod) ? +!!mod.worn : 2)
   mods.sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name))
-  const fresh = mods.filter((mod) => !mod.worn && hasClothes(mod) && clothes[mod.name] !== null)
+  // What the user says about a mod counts too.
+  const offers = (mod: ClothingMod) => hasClothes(mod) || !!clothes[mod.name]
+  const fresh = mods.filter((mod) => !mod.worn && offers(mod) && clothes[mod.name] !== null)
   const size = (group: string) => is.groups.find(({ name }) => name === group)?.npcs ?? 0
   // Skyrim does not have all groups if it is another version.
   const usual = everyone.filter(({ name }) => size(name) > 0)
@@ -113,52 +110,64 @@ export function Clothing({
     ...usual,
     ...rules.filter((rule) => !usual.some(({ name }) => name === rule.name)),
   ]
+  // One that is gone stays there as long as it is open, so that turning it off can be taken back.
+  if (at !== EVERYONE && at !== MODS && !groups.some(({ name }) => name === at))
+    groups.push(
+      past.current.rules[at] ?? { name: at, who: { groups: [at] }, mods: [NEW], kinds: [] },
+    )
   const rule = rules.find((one) => one.name === at)
   const group = groups.find((one) => one.name === at)
 
   const dressed = plan?.npcs.length ?? 0
+  // Without it, people can still get their own clothes back.
+  const missing = !distributor && (dressed > 0 || !needed)
   const state = saving
     ? 'Making a mod of it'
-    : looking
-      ? 'Looking at who gets what'
-      : !distributor
-        ? 'Install the mod Spell Perk Item Distributor (SPID) first. It dresses people in the game.'
-        : rules.length
-          ? dressed
-            ? `${people(dressed)} ${dressed === 1 ? 'gets' : 'get'} new clothes${needed ? ' once you save.' : ', and it is saved.'}`
-            : 'Nobody gets new clothes with this list.'
-          : needed
-            ? 'Everybody gets their own clothes back once you save.'
-            : fresh.length
-              ? `${count(fresh.length, 'mod')} ${fresh.length === 1 ? 'has' : 'have'} clothes that nobody wears yet.`
-              : 'No mod has clothes that nobody wears yet. Install one, then deploy.'
-  const why = off ?? (dressed && !distributor ? 'Install SPID first' : undefined)
+    : busy
+      ? 'Putting it into the game'
+      : looking
+        ? 'Looking at who gets what'
+        : missing
+          ? 'Spell Perk Item Distributor (SPID) is missing. It dresses people in the game.'
+          : rules.length
+            ? dressed
+              ? `${people(dressed)} ${dressed === 1 ? 'gets' : 'get'} new clothes${needed ? ' once you save.' : ', and it is saved.'}`
+              : 'Nobody gets new clothes with this list.'
+            : needed
+              ? 'Everybody gets their own clothes back once you save.'
+              : fresh.length
+                ? `${count(fresh.length, 'mod')} ${fresh.length === 1 ? 'has' : 'have'} clothes that nobody wears yet.`
+                : 'No mod has clothes that nobody wears yet. Install one, then deploy.'
   const setRules = (rules: ClothingRules['rules']) => choose({ ...all, rules })
-  const turn = (group: ClothingRule, on: boolean) =>
-    setRules(
-      on
-        ? // The first rule counts, so special people come before the townspeople.
-          [...rules, group].sort((a, b) => place(a) - place(b))
-        : rules.filter(({ name }) => name !== group.name),
-    )
+  const turn = (group: ClothingRule, on: boolean) => {
+    const { rules: old } = past.current
+    if (on)
+      // The first rule counts, so special people come before the townspeople.
+      return setRules([...rules, old[group.name] ?? group].sort((a, b) => place(a) - place(b)))
+    old[group.name] = rules.find(({ name }) => name === group.name)!
+    setRules(rules.filter(({ name }) => name !== group.name))
+  }
   const change = (now: Partial<ClothingRule>) =>
     setRules(rules.map((one) => (one === rule ? { ...one, ...now } : one)))
-  const dress = () =>
-    setRules(usual.map((one) => rules.find(({ name }) => name === one.name) ?? one))
+  /** All groups get something, and those with a choice of their own keep it. */
+  const dress = () => {
+    const old = [...rules, ...Object.values(past.current.rules)]
+    setRules([
+      ...usual.map((one) => old.find(({ name }) => name === one.name) ?? one),
+      ...rules.filter((rule) => !usual.some(({ name }) => name === rule.name)),
+    ])
+  }
+  const turnAll = (on: boolean) => {
+    if (on) return past.current.all.length ? setRules(past.current.all) : dress()
+    past.current.all = rules
+    for (const rule of rules) past.current.rules[rule.name] = rule
+    setRules([])
+  }
   const isOwn = (rule?: ClothingRule) => {
     const usual = everyone.find(({ name }) => name === rule?.name)
     return !!rule && (!same(rule.kinds, usual?.kinds) || !same(rule.mods, usual?.mods))
   }
 
-  const isNever = ({ id }: ClothingPerson) => is.people.never.includes(id)
-  // Somebody who never changes stays in their place in the list.
-  const first = [...(plan?.npcs ?? []), ...(plan?.not.filter(isNever) ?? [])].sort(
-    (a, b) =>
-      place({ name: a.rule }) - place({ name: b.rule }) ||
-      a.name.localeCompare(b.name) ||
-      a.id.localeCompare(b.id),
-  )
-  const everybody = [...first, ...(plan?.not.filter((one) => !isNever(one)) ?? [])]
   const lines = (all: typeof everybody, group: boolean) =>
     all.map((one): [ClothingPerson, string, string] => [
       one,
@@ -214,7 +223,7 @@ export function Clothing({
     const sources: Tile[] = [
       { value: NEW, name: 'All new clothes', about: count(fresh.length, 'mod') },
       ...mods
-        .filter((mod) => hasClothes(mod))
+        .filter(offers)
         .sort((a, b) => +fits(b) - +fits(a))
         .map((mod) => ({
           value: mod.name,
@@ -323,52 +332,33 @@ export function Clothing({
               label={`New clothes for ${group?.name ?? 'everyone'}`}
               on={group ? !!rule : rules.length > 0}
               disabled={saving}
-              set={(on) => (group ? turn(group, on) : on ? dress() : setRules([]))}
+              set={(on) => (group ? turn(group, on) : turnAll(on))}
             />
           )}
         </>
       }
       buttons={
-        <>
-          {!same(all, saved ?? NONE) && (
-            <button
-              className="at-btn t-strong"
-              disabled={saving}
-              onClick={() => choose(saved ?? NONE)}
-            >
-              Undo changes
-            </button>
-          )}
-          {needed ? (
-            <button
-              className="at-btn t-strong primary"
-              disabled={saving || looking || !!why}
-              {...hint(why)}
-              onClick={() => {
-                // What a deploy has to ask or say would be behind this window.
-                close()
-                save()
-              }}
-            >
-              Save and deploy
-            </button>
-          ) : (
-            zero && (
-              <button
-                className="at-btn t-strong primary"
-                disabled={saving || !fresh.length}
-                onClick={dress}
-              >
-                Dress everyone
-              </button>
-            )
-          )}
-        </>
+        <Acts
+          {...acts}
+          supply={missing && supply(SPID.page, SPID.name)}
+          first={
+            rules.length ? undefined : { name: 'Dress everyone', off: !fresh.length, go: dress }
+          }
+        />
       }
     >
       <section className="at-pane" key={found ? 'found' : at}>
         {found ? (
-          <Everybody lines={lines(everybody, true)} query={found} craft={craft} />
+          <Everybody
+            lines={lines(everybody, true)}
+            query={found}
+            none={
+              plan
+                ? 'No adult in the groups that are on has this name.'
+                : 'Dress everyone first. Then you find people here.'
+            }
+            craft={craft}
+          />
         ) : at === MODS ? (
           <ul className="at-facts mods" aria-label="Clothes of your mods">
             {named.map((mod) => (
@@ -388,7 +378,11 @@ export function Clothing({
                   label={`Clothes of ${title(mod.name)}`}
                   on={clothes[mod.name] !== null}
                   disabled={saving}
-                  set={(on) => setMod(mod, on ? undefined : null)}
+                  set={(on) => {
+                    const { kinds } = past.current
+                    if (!on) kinds[mod.name] = clothes[mod.name] ?? undefined
+                    setMod(mod, on ? kinds[mod.name] : null)
+                  }}
                 />
               </li>
             ))}
@@ -431,15 +425,16 @@ export function Clothing({
                 </ul>
               </Part>
             )}
-            {zero ? (
+            {zero && (
               <p className="t-body">
-                Atrium can give each group what suits them. Children, followers and people with
-                clothes of their own, such as quest characters, stay as they are.
+                Atrium can give each group what suits them. Children and people with clothes of
+                their own, such as quest characters, stay as they are.
               </p>
-            ) : (
+            )}
+            {(!zero || is.people.followers) && (
               <Part
                 title="Followers"
-                about="They would take off what you gave them each time the game starts."
+                about="They would take off what you gave them each time the game starts. This switch is also the one for NPC looks."
                 aside={
                   <Switch
                     label="New clothes for followers"
@@ -450,7 +445,17 @@ export function Clothing({
                 }
               />
             )}
-            <Part title="Groups">
+            <Part
+              title="Groups"
+              aside={
+                rules.length > 0 &&
+                usual.some((one) => !rules.some(({ name }) => name === one.name)) && (
+                  <button className="at-btn t-small" disabled={saving} onClick={dress}>
+                    Dress the others too
+                  </button>
+                )
+              }
+            >
               <ul className="at-facts groups">
                 {groups.map((group) => {
                   const rule = rules.find(({ name }) => name === group.name)
@@ -481,6 +486,22 @@ export function Clothing({
     const { [mod.name]: _, ...others } = clothes
     choose({ rules, clothes: to === undefined ? others : { ...others, [mod.name]: to } })
   }
+}
+
+/** Those who get something come first, by their groups. Whoever never changes stays in their place. */
+function inOrder({ plan, everyone, people }: Answer) {
+  const place = new Map(everyone.map(({ name }, i) => [name, i]))
+  const never = new Set(people.never)
+  const [stay, others] = [true, false].map((is) =>
+    (plan?.not ?? []).filter(({ id }) => never.has(id) === is),
+  )
+  const first = [...(plan?.npcs ?? []), ...stay!].sort(
+    (a, b) =>
+      (place.get(a.rule) ?? -1) - (place.get(b.rule) ?? -1) ||
+      a.name.localeCompare(b.name) ||
+      a.id.localeCompare(b.id),
+  )
+  return [...first, ...others!]
 }
 
 /** What a mod has of each kind, with what the user says about it. */

@@ -383,7 +383,7 @@ test('a long list of shapes has a search', async () => {
 })
 
 test.each([
-  ['NPC looks gives each person a shape in the game', []],
+  ['Each person has their own shape in the game', []],
   ['No mod has a shape for this body', [{ set: '3BA', why: 'no preset fits this body' }]],
 ])('without a shape to choose, it says: %s', async (says, guessed) => {
   const builds = [{ ...PLAN.builds[0]!, preset: 'Plain body', presets: ['Plain body'] }]

@@ -21,21 +21,30 @@ type Line = [one: Person, name: string, more: string]
 export function Everybody({
   lines,
   query,
+  none = 'Nobody has this name.',
   craft: { is, saving, neverChange, person },
 }: {
   lines: Line[]
   query: string
+  /** What it says if the search finds nobody. */
+  none?: string
   craft: Craft
 }) {
   const [card, setCard] = useState<{ id: string; is?: Card; error?: string }>()
-  const found = new Map<string, Line[]>()
+  const named = new Map<string, Line[]>()
   for (const line of lines) {
-    const [, name, more] = line
-    if (!`${name} ${more}`.toLowerCase().includes(query.toLowerCase())) continue
-    const same = found.get(name)
+    const same = named.get(line[1])
     if (same) same.push(line)
-    else found.set(name, [line])
+    else named.set(line[1], [line])
   }
+  // All with a name stay together, because a press counts for all of them.
+  const wanted = query.toLowerCase()
+  const found = [...named].filter(
+    ([name, all]) =>
+      name.toLowerCase().includes(wanted) ||
+      all.some(([, , more]) => more.toLowerCase().includes(wanted)),
+  )
+  const never = new Set(is.people.never)
   async function open(id: string) {
     const next = { id }
     setCard(next)
@@ -49,13 +58,14 @@ export function Everybody({
   if (!lines.length && !query) return null
   return (
     <>
-      {found.size > 0 && (
+      {found.length > 0 && (
         <ul className="at-facts people" aria-label="People">
-          {[...found].slice(0, MOST).map(([name, all]) => {
+          {found.slice(0, MOST).map(([name, all]) => {
             const [one] = all[0]!
-            const many = all.length > 1
-            const isOpen = card?.id === one.id
-            const stays = all.every(([{ id }]) => is.people.never.includes(id))
+            const size = new Set(all.map(whose)).size
+            const many = size > 1
+            const own = all.some(([{ id }]) => id === card?.id) ? card : undefined
+            const stays = all.every(([{ id }]) => never.has(id))
             const text = stays ? 'Can change again' : 'Never change'
             const gets = often(all.map(([, , more]) => more))
             const rest = gets.slice(FEW).reduce((sum, [, n]) => sum + n, 0)
@@ -63,10 +73,10 @@ export function Everybody({
               <li key={name}>
                 <button
                   className="at-link t-body"
-                  aria-expanded={isOpen}
+                  aria-expanded={!!own}
                   disabled={saving}
                   onClick={() =>
-                    isOpen ? setCard(undefined) : many ? setCard({ id: one.id }) : void open(one.id)
+                    own ? setCard(undefined) : many ? setCard({ id: one.id }) : void open(one.id)
                   }
                 >
                   <span>{name}</span>
@@ -74,10 +84,10 @@ export function Everybody({
                 <span className="t-small muted">{list(gets.map(([more]) => more))}</span>
                 {(stays || many) && (
                   <span className={'t-small' + (stays ? '' : ' muted')}>
-                    {stays ? 'Never change' + (many ? '' : 's') : people(all.length)}
+                    {stays ? 'Never change' + (many ? '' : 's') : people(size)}
                   </span>
                 )}
-                {isOpen && (
+                {own && (
                   <div className="card t-small" role="group" aria-label={`About ${one.name}`}>
                     {many ? (
                       <dl className="gets">
@@ -91,9 +101,9 @@ export function Everybody({
                           </div>
                         ))}
                       </dl>
-                    ) : card.is ? (
+                    ) : own.is ? (
                       <dl>
-                        {about(card.is).map(([what, text], i) => (
+                        {about(own.is).map(([what, text], i) => (
                           <div key={i}>
                             <dt className="muted">{what}</dt>
                             <dd>{text}</dd>
@@ -101,9 +111,9 @@ export function Everybody({
                         ))}
                       </dl>
                     ) : (
-                      <p role="status">{card.error ?? 'Looking at who decides it'}</p>
+                      <p role="status">{own.error ?? 'Looking at who decides it'}</p>
                     )}
-                    {!card.error && (
+                    {!own.error && (
                       <button
                         className="at-btn t-small"
                         aria-label={`${text}: ${one.name}`}
@@ -118,7 +128,7 @@ export function Everybody({
                         {text}
                       </button>
                     )}
-                    {card.is && is.needed && (
+                    {own.is && is.needed && (
                       <p className="muted">
                         What you changed in this list is not in here before you save.
                       </p>
@@ -131,14 +141,17 @@ export function Everybody({
         </ul>
       )}
       <p className="t-small muted" aria-live="polite">
-        {!found.size
-          ? 'Nobody in the groups that are on has this name.'
-          : found.size > MOST &&
-            `And ${(found.size - MOST).toLocaleString('en-US')} more. Search for a name to see them.`}
+        {!found.length
+          ? none
+          : found.length > MOST &&
+            `And ${(found.length - MOST).toLocaleString('en-US')} more. Search for a name to see them.`}
       </p>
     </>
   )
 }
+
+/** The same for all records of one person. Ulfric has one for each place where he is. */
+const whose = ([{ id, other_records }]: Line) => [id, ...other_records].sort()[0]
 
 /** Each text once, with how often it is there. The most common one comes first. */
 function often(texts: string[]) {

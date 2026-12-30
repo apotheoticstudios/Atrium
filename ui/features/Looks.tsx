@@ -1,7 +1,6 @@
-import { useState } from 'react'
+import { useMemo, useState, type ReactNode } from 'react'
 import type { Looks as Answer, LooksRule, LooksRules, Sex } from '../looks'
-import { Bench, Choices, Find, Part, Switch, Tiles, type Tile } from './Bench'
-import { hint } from './Hint'
+import { Acts, Bench, Choices, Find, Part, Switch, Tiles, type Tile } from './Bench'
 import { Everybody } from './Person'
 import { RailLine } from './Rail'
 import { people, same, type Mirror } from './dress'
@@ -21,28 +20,19 @@ const CHANCES: [chance: number, text: string][] = [
   [100, 'All of them'],
 ]
 const OPEN = { outfits: 'Open Outfit builder', settings: 'Open Mod settings' }
+const RACEMENU = { name: 'RaceMenu', page: 19080 }
 const SEXES: Record<Sex, string> = { female: 'women', male: 'men' }
 
 /** One button that gives everybody a shape and a skin, and the rules behind it. */
 export function Looks({
-  looks: {
-    is,
-    looking,
-    error,
-    saving,
-    rules: all,
-    choose,
-    neverChange,
-    person,
-    followersToo,
-    again,
-    save,
-  },
+  looks: maker,
   name,
   off,
   deploy,
   open,
+  supply,
   close,
+  children,
 }: {
   looks: Mirror
   /** Of the profile. */
@@ -53,79 +43,74 @@ export function Looks({
   deploy?: () => void
   /** Opens the window of another tool, maybe at one place. Nothing if that tool is not there. */
   open: (kind: string, at?: string) => (() => void) | undefined
+  /** The button that brings a mod from Nexus Mods into the game. */
+  supply: (page: number, name: string) => ReactNode
   close: () => void
+  /** What Atrium says or asks meanwhile. */
+  children: ReactNode
 }) {
+  const { is, looking, error, saving, busy, rules: all, choose } = maker
+  const { neverChange, person, followersToo } = maker
   const [at, setAt] = useState(EVERYONE)
   const [query, setQuery] = useState('')
-  const frame = { title: 'NPC looks', close }
+  const frame = { title: 'NPC looks', close, note: children }
+  const acts = { maker, none: NONE, off, deploy }
+  const { lines, dressed } = useMemo(() => inOrder(is), [is])
   if (deploy || !is)
     return (
       <Bench
         {...frame}
         state={
           deploy
-            ? `Deploy ${name} to choose the looks of its people here.`
+            ? (off ?? `Deploy ${name} to choose the looks of its people here.`)
             : error || 'Looking at the shapes and skins'
         }
-        buttons={
-          <>
-            {/* The list itself can be what the program refuses. */}
-            {!deploy && error && !same(all, NONE) && (
-              <button className="at-btn t-strong" onClick={() => choose(NONE)}>
-                Clear the list
-              </button>
-            )}
-            {(deploy || error) && (
-              <button
-                className="at-btn t-strong primary"
-                disabled={!!deploy && !!off}
-                {...hint(deploy && off)}
-                onClick={deploy ?? again}
-              >
-                {deploy ? 'Deploy' : 'Try again'}
-              </button>
-            )}
-          </>
-        }
+        buttons={<Acts {...acts} />}
       />
     )
 
   const { everybody, rules, player } = all
   const empty = !everybody && !rules.length && player === null
-  const { plan, needed, saved } = is
-  const [shapes, skins] = [is.presets, is.skins].map(
+  const { plan, needed } = is
+  const [shapes, skins] = [merge(is.presets), is.skins].map(
     (list) => list.filter(({ fits }) => fits).length,
   )
-  const gets = plan?.npcs.filter(({ shape, skin, paints }) => shape || skin || paints.length) ?? []
-  const never = plan?.npcs.filter(({ id }) => is.people.never.includes(id)) ?? []
-  // Somebody who never changes stays in their place in the list.
-  const first = plan?.npcs.filter((one) => gets.includes(one) || never.includes(one)) ?? []
-  const lines = [...new Set([...first, ...(plan?.npcs ?? [])])]
-  const needs = plan?.needs ?? []
+  // Without it, everybody can still look as before again.
+  const needs = empty && needed ? [] : (plan?.needs ?? [])
+  const missing = needs.some((need) => need.startsWith(RACEMENU.name))
   const done = needed ? ' once you save.' : ', and it is saved.'
   const state = saving
     ? 'Making a mod of it'
-    : looking
-      ? 'Looking at who gets what'
-      : needs.length
-        ? `Not there yet: ${needs.join('. ')}. Install it, then deploy.`
-        : gets.length
-          ? `${people(gets.length)} ${gets.length === 1 ? 'gets' : 'get'} a look${done}`
-          : player !== null
-            ? `Only your character gets a shape${done}`
-            : !empty
-              ? 'Nobody gets a look with this list.'
-              : needed
-                ? 'Everybody looks as before again once you save.'
-                : shapes || skins
-                  ? `${count(shapes!, 'shape')} and ${count(skins!, 'skin')} fit the bodies of this profile.`
-                  : 'No shape or skin fits the bodies of this profile. Install one, then deploy.'
+    : busy
+      ? 'Putting it into the game'
+      : looking
+        ? 'Looking at who gets what'
+        : missing
+          ? 'RaceMenu is missing. It shows the shapes and skins in the game.'
+          : needs.length
+            ? `Not there yet: ${needs.join('. ')}. Install it, then deploy.`
+            : dressed
+              ? `${people(dressed)} ${dressed === 1 ? 'gets' : 'get'} a look${done}`
+              : player !== null
+                ? is.presets.some(({ name }) => name === player)
+                  ? `Only your character gets a shape${done}`
+                  : 'The shape of your character is not in this profile any more.'
+                : !empty
+                  ? 'Nobody gets a look with this list.'
+                  : needed
+                    ? 'Everybody looks as before again once you save.'
+                    : shapes || skins
+                      ? `${count(shapes!, 'shape')} and ${count(skins!, 'skin')} fit the bodies of this profile.`
+                      : 'No shape or skin fits the bodies of this profile. Install one, then deploy.'
   const why = off ?? (needs.length ? 'Install what is missing first' : undefined)
 
   const place = ({ name }: { name: string }) => is.groups.findIndex((one) => one.name === name)
   const usual = is.groups.filter(({ npcs }) => npcs > 0)
   const gone = rules.filter(({ name }) => !usual.some((group) => group.name === name))
   const groups = [...usual, ...gone.map(({ name }) => ({ name, npcs: 0 }))]
+  // One that is gone stays there as long as it is open.
+  if (at !== EVERYONE && at !== YOU && !groups.some(({ name }) => name === at))
+    groups.push({ name: at, npcs: 0 })
   const group = groups.find(({ name }) => name === at)
   const rule = rules.find(({ name }) => name === at)
   /** Without anything of its own, a group gets what everybody gets. */
@@ -142,28 +127,22 @@ export function Looks({
       rules: [...others, ...(own ? [next] : [])].sort((a, b) => place(a) - place(b)),
     })
   }
-  /** The tiles for one of the three lists of a rule. */
-  const pick = (key: 'presets' | 'skins' | 'paints', known: Tile[], first: Tile[]) => {
+  /** The tiles for the skins or the tattoos of a group. */
+  const pick = (key: 'skins' | 'paints', known: Tile[], first: Tile[]) => {
     const now = rule?.[key] ?? []
     const own = now.filter((name) => name !== ALL)
     // Then automatic means the same.
-    const hasAny = everybody && key !== 'paints'
+    const hasAny = everybody && key === 'skins'
     const lost = own.filter((name) => !known.some(({ value }) => value === name))
-    // Only those that this part shows, such as the shapes of women.
-    const here = own.filter((name) => known.some(({ value }) => value === name))
     return {
       many: true,
       all: [
         ...first.filter(({ value }) => value !== ALL || !hasAny),
         ...known,
-        ...(key === 'presets'
-          ? []
-          : lost.map((name) => ({ value: name, name, about: 'Not in this profile' }))),
+        ...lost.map((name) => ({ value: name, name, about: 'Not in this profile' })),
       ],
       chosen: (value: string) =>
-        value === AUTOMATIC
-          ? !here.length && (hasAny || !now.includes(ALL)) && (key === 'presets' || !lost.length)
-          : now.includes(value),
+        value === AUTOMATIC ? !own.length && (hasAny || !now.includes(ALL)) : now.includes(value),
       disabled: saving,
       press: (value: string) =>
         change({
@@ -171,13 +150,62 @@ export function Looks({
             value === ALL
               ? [ALL]
               : value === AUTOMATIC
-                ? key === 'presets'
-                  ? own.filter((name) => !here.includes(name))
-                  : []
-                : now.includes(value)
-                  ? own.filter((name) => name !== value)
+                ? []
+                : own.includes(value)
+                  ? without(own, value)
                   : [...own, value],
         }),
+    }
+  }
+  /** The same for the shapes of the women or the men, which are one list in the rule. */
+  const pickShape = (sex: Sex) => {
+    const now = rule?.presets ?? []
+    const mine = is.presets.filter((one) => one.sex === sex)
+    const others = is.presets.filter((one) => one.sex !== sex)
+    const fitting = (all: Answer['presets']) =>
+      all.filter(({ fits }) => fits).map(({ name }) => name)
+    const isAny = (all: Answer['presets']) =>
+      now.includes(ALL) ||
+      (fitting(all).length > 1 && fitting(all).every((name) => now.includes(name)))
+    const own = now.filter((name) => mine.some((one) => one.name === name))
+    const any = isAny(mine)
+    return {
+      many: true,
+      all: [
+        ...automatic('shape').filter(
+          ({ value }) => value !== ALL || (!everybody && fitting(mine).length > 0),
+        ),
+        ...byFit(mine),
+      ],
+      chosen: (value: string) =>
+        value === ALL
+          ? any
+          : value === AUTOMATIC
+            ? any
+              ? everybody
+              : !own.length
+            : !any && own.includes(value),
+      disabled: saving,
+      press: (value: string) => {
+        const next =
+          value === AUTOMATIC
+            ? []
+            : value === ALL
+              ? fitting(mine)
+              : any
+                ? [value]
+                : own.includes(value)
+                  ? without(own, value)
+                  : [...own, value]
+        // `*` is about both, so the other ones keep theirs by name. If all get one, they need none.
+        const rest = isAny(others)
+          ? everybody
+            ? []
+            : fitting(others)
+          : now.filter((name) => name !== ALL && !own.includes(name))
+        const both = value === ALL && (isAny(others) || (!rest.length && !fitting(others).length))
+        change({ presets: both ? [ALL] : [...new Set([...rest, ...next])] })
+      },
     }
   }
   const automatic = (what: string): Tile[] => [
@@ -188,7 +216,6 @@ export function Looks({
     },
     { value: ALL, name: `Any ${what}`, about: 'Atrium takes those that fit' },
   ]
-  const shapesOf = (sex: Sex) => byFit(is.presets.filter((one) => one.sex === sex))
   const lost = rule?.presets.filter(
     (name) => name !== ALL && !is.presets.some((one) => one.name === name),
   )
@@ -213,7 +240,7 @@ export function Looks({
             <RailLine
               name="Everyone"
               here={!found && at === EVERYONE}
-              end={gets.length && !looking ? gets.length.toLocaleString('en-US') : undefined}
+              end={dressed && !looking ? dressed.toLocaleString('en-US') : undefined}
               go={() => go(EVERYONE)}
             />
             <RailLine
@@ -258,41 +285,20 @@ export function Looks({
         </>
       }
       buttons={
-        <>
-          {!same(all, saved ?? NONE) && (
-            <button
-              className="at-btn t-strong"
-              disabled={saving}
-              onClick={() => choose(saved ?? NONE)}
-            >
-              Undo changes
-            </button>
-          )}
-          {needed ? (
-            <button
-              className="at-btn t-strong primary"
-              disabled={saving || looking || !!why}
-              {...hint(why)}
-              onClick={() => {
-                // What a deploy has to ask or say would be behind this window.
-                close()
-                save()
-              }}
-            >
-              Save and deploy
-            </button>
-          ) : (
-            zero && (
-              <button
-                className="at-btn t-strong primary"
-                disabled={saving || !(shapes || skins)}
-                onClick={() => choose({ ...all, everybody: true })}
-              >
-                Give everyone a look
-              </button>
-            )
-          )}
-        </>
+        <Acts
+          {...acts}
+          off={why}
+          supply={missing && supply(RACEMENU.page, RACEMENU.name)}
+          first={
+            empty
+              ? {
+                  name: 'Give everyone a look',
+                  off: !(shapes || skins),
+                  go: () => choose({ ...all, everybody: true }),
+                }
+              : undefined
+          }
+        />
       }
     >
       <section className="at-pane" key={found ? 'found' : at}>
@@ -300,6 +306,11 @@ export function Looks({
           <Everybody
             lines={lines.map((one) => [one, one.name, about(one)])}
             query={found}
+            none={
+              plan
+                ? 'No adult has this name.'
+                : 'Give everyone a look first. Then you find people here.'
+            }
             craft={craft}
           />
         ) : at === YOU ? (
@@ -333,7 +344,7 @@ export function Looks({
                     title={`Shape of the ${SEXES[sex]}`}
                     label={`Shape of ${SEXES[sex]} for ${at}`}
                     find="Find a shape"
-                    {...pick('presets', shapesOf(sex), automatic('shape'))}
+                    {...pickShape(sex)}
                   />
                 ),
             )}
@@ -418,15 +429,14 @@ export function Looks({
             {zero && (
               <p className="t-body">
                 Atrium can give each adult a shape and a skin that fit their body, so people do not
-                all look the same. Children, followers and people with a skin of their own stay as
-                they are.
+                all look the same. Children and people with a skin of their own stay as they are.
               </p>
             )}
             <Problems plan={plan} disabled={saving} open={open} />
-            {!zero && (
+            {(!zero || is.people.followers) && (
               <Part
                 title="Followers"
-                about="They can get a look too."
+                about="They can get a look too. This switch is also the one for NPC clothing."
                 aside={
                   <Switch
                     label="A look for followers"
@@ -497,7 +507,11 @@ function Problems({
   disabled: boolean
   open: (kind: string, at?: string) => (() => void) | undefined
 }) {
-  const { problems = [], notes = [] } = plan ?? {}
+  const { needs = [], notes = [] } = plan ?? {}
+  // What is missing stands at the bottom of the window.
+  const problems = (plan?.problems ?? [])
+    .map((one) => ({ ...one, lines: one.lines.filter((line) => !needs.includes(line)) }))
+    .filter(({ lines }) => lines.length)
   return (
     problems.length + notes.length > 0 && (
       <Part title="Good to know">
@@ -533,6 +547,18 @@ function Problems({
       </Part>
     )
   )
+}
+
+const without = (all: string[], name: string) => all.filter((one) => one !== name)
+
+/** Those who get something come first. Whoever never changes stays in their place in the list. */
+function inOrder(is?: Answer) {
+  const all = is?.plan?.npcs ?? []
+  const never = new Set(is?.people.never)
+  const gets = (one: (typeof all)[number]) => !!(one.shape || one.skin || one.paints.length)
+  const isFirst = all.map((one) => gets(one) || never.has(one.id))
+  const lines = [...all.filter((_, i) => isFirst[i]), ...all.filter((_, i) => !isFirst[i])]
+  return { lines, dressed: all.filter(gets).length }
 }
 
 /** Those for another body come last. */

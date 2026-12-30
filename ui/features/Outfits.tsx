@@ -81,7 +81,12 @@ export function Outfits({
       <button
         className={'at-btn t-strong' + (needed ? ' primary' : '')}
         disabled={!!off || questions.length > 0}
-        {...hint(off ?? (questions.length ? 'Choose a shape first' : undefined))}
+        {...hint(
+          off ??
+            (questions.length
+              ? `Choose a ${questions.some((q) => q.answer === '--body') ? 'body' : 'shape'} first`
+              : undefined),
+        )}
         onClick={build}
       >
         {needed === false
@@ -209,12 +214,13 @@ export function Outfits({
                   all={who.bodies.map((body) => ({ value: body, name: body }))}
                   chosen={(body) => body === who.body}
                   disabled={building}
-                  press={(body) =>
+                  press={(body) => {
+                    setAt(who.name)
                     choose({
                       ...choice,
                       bodies: [...choice.bodies.filter((b) => !who.bodies.includes(b)), body],
                     })
-                  }
+                  }}
                 />
               </Part>
             )}
@@ -224,7 +230,7 @@ export function Outfits({
                 about={
                   plan.guessed.some(({ set }) => set === who.body)
                     ? 'No mod has a shape for this body, so it stays as it was made. A preset from Nexus Mods can change it.'
-                    : 'NPC looks gives each person a shape in the game, and these outfits follow it.'
+                    : 'Each person has their own shape in the game, by NPC looks or a mod such as OBody NG. These outfits follow it.'
                 }
               />
             )}
@@ -235,16 +241,17 @@ export function Outfits({
                 about={
                   who.shapes.length
                     ? undefined
-                    : 'No mod has a shape for this body. Install one, then deploy.'
+                    : 'Choose the other body too, then its shapes are here.'
                 }
                 label={`Shape for ${who.body}`}
                 find="Find a shape"
                 all={who.shapes.map((name) => ({ value: name, name }))}
                 chosen={(name) => name === who.build?.preset}
                 disabled={building}
-                press={(preset) =>
+                press={(preset) => {
+                  setAt(who.name)
                   choose({ ...choice, presets: { ...choice.presets, [who.body!]: preset } })
-                }
+                }}
               />
             )}
           </>
@@ -262,22 +269,3 @@ const SEXES = ['Women', 'Men']
 const NOT_BUILT = 'Not built'
 /** The program calls it that if nothing else can be chosen. */
 const PLAIN = 'Plain body'
-
-function Facts({ title, lines }: { title: string; lines: [string, string, ReactNode?][] }) {
-  return (
-    lines.length > 0 && (
-      <div role="group" aria-label={title}>
-        <h3 className="t-small">{title}</h3>
-        <ul className="at-facts">
-          {lines.map(([name, more, act], i) => (
-            <li key={i}>
-              <span className="t-body">{name}</span>
-              <span className="t-small muted">{more}</span>
-              {act}
-            </li>
-          ))}
-        </ul>
-      </div>
-    )
-  )
-}
