@@ -30,6 +30,7 @@ const dialog = () => document.querySelector('.at-looks')
 /** What Tools says about it. */
 const state = () => text('.at-toollist [data-id]:has([aria-label="Edit NPC looks"]) .status')
 const select = (label: string) => labelled<HTMLSelectElement>(label)
+/** Without the button of each. */
 const lines = (group: string) =>
   [...document.querySelectorAll(`.at-looks [role=group][aria-label="${group}"] li`)].map((li) =>
     [...li.querySelectorAll(':scope > span')].map((child) => child.textContent!.trim()),
@@ -170,8 +171,49 @@ test('a group has its own look, and stands in its place', async () => {
   expect(button('Clear the list')).toBeUndefined()
 })
 
+test('one press leaves somebody alone, in the next deploy too', async () => {
+  await open()
+  const followers = () => select('Followers').selectedOptions[0]!.text
+  // Without a list nobody gets anything, so there is nobody to leave alone.
+  expect(lines('Everybody')).toEqual([])
+  await press('Give everyone a look')
+  await until(() => status().startsWith('4 people'))
+  await press('Never change: Second of the Guards')
+  await until(() => status().startsWith('Looking'))
+  expect(status()).toBe('Looking at who gets what')
+  await until(() => status().startsWith('2 people'))
+  // It counts for all records of this person, and nobody else moves to this place.
+  expect(lines('Everybody').slice(0, 3)).toEqual([
+    ['First of the Guards', 'Nothing: you chose it'],
+    ['Second of the Guards', 'Nothing: you chose it'],
+    ['First of the Farmers', 'Shape: Slim. Skin: Fair, Rough'],
+  ])
+  expect(followers()).toBe('Followers stay as they are')
+  await type(select('Followers'), 'too')
+  await until(() => followers() === 'Followers get a look too')
+  await press('Save and deploy')
+  await until(() => document.querySelector('.at-note'))
+  const list = JSON.parse(readFileSync(data('Atrium looks.json'), 'utf8')) as { people: object }
+  const never = ['0xFirst~Guards.esp', '0xSecond~Guards.esp']
+  expect(list.people).toEqual({ never, followers: true })
+
+  await press('Run NPC looks')
+  await until(() => status().endsWith('it is saved.'))
+  await press('Can change again: First of the Guards')
+  await until(() => status() === '4 people get a look once you save.')
+  expect(button('Never change: Second of the Guards')).toBeDefined()
+})
+
 const person = (name: string) => ({
-  ...{ name, shape: 'one of A, B', shape_by: 'by a rule', skin: null, skin_by: 'no rule' },
+  ...{
+    id: `0x${name}`,
+    other_records: [],
+    name,
+    shape: 'one of A, B',
+    shape_by: 'by a rule',
+    skin: null,
+    skin_by: 'no rule',
+  },
   paints: [],
 })
 const IS: Looks = {
@@ -199,6 +241,7 @@ const IS: Looks = {
     ],
   },
   saved: null,
+  people: { never: [], followers: false },
 }
 /** The window with this answer, and the rules that it sent. */
 async function made(answer: (rules: LooksRules) => Looks | string, first = true) {

@@ -6455,6 +6455,12 @@ body {
 .at-clothing .at-facts > li {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
 }
+.at-clothing .at-facts > li:has(> .at-btn) {
+  grid-template-columns: minmax(0, 0.6fr) minmax(0, 1fr) 130px;
+}
+.at-clothing .at-facts > li > .at-btn {
+  justify-self: end;
+}
 .at-clothing .rules > li {
   grid-template-columns: minmax(0, 1fr) 200px 180px auto;
 }

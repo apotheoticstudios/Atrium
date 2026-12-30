@@ -20,7 +20,7 @@ const SEXES: Record<Sex, string> = { female: 'women', male: 'men' }
 
 /** One button that gives everybody a shape and a skin, and the rules behind it. */
 export function Looks({
-  looks: { is, looking, error, saving, rules: all, choose, again, save },
+  looks: { is, looking, error, saving, rules: all, choose, neverChange, followersToo, again, save },
   name,
   off,
   deploy,
@@ -89,6 +89,9 @@ export function Looks({
   const paints = is.paints.map(({ name }): Option => [name, name])
   const [shape, skin] = [is.presets, is.skins].map((list) => list.some(({ fits }) => fits))
   const gets = plan?.npcs.filter(({ shape, skin, paints }) => shape || skin || paints.length) ?? []
+  const never = plan?.npcs.filter(({ id }) => is.people.never.includes(id)) ?? []
+  // Somebody who never changes stays in their place in the list.
+  const first = plan?.npcs.filter((one) => gets.includes(one) || never.includes(one)) ?? []
   const done = needed ? ' once you save.' : ', and it is saved.'
   const state = saving
     ? 'Making a mod of it'
@@ -223,10 +226,20 @@ export function Looks({
             set={(value) => choose({ ...all, player: value || null })}
           />
         )}
+        <Select
+          label="Followers"
+          value={is.people.followers ? 'too' : ''}
+          all={[
+            ['', 'Followers stay as they are'],
+            ['too', 'Followers get a look too'],
+          ]}
+          disabled={saving}
+          set={(value) => followersToo(!!value)}
+        />
       </div>
       {!empty && (
         <p className="t-small muted">
-          Children never get anything. People with a skin of their own, such as followers, keep it.
+          Children never get anything. People with a skin of their own keep it.
         </p>
       )}
       <Facts
@@ -238,10 +251,22 @@ export function Looks({
       />
       {plan && (
         <Everybody
-          lines={[...gets, ...plan.npcs.filter((one) => !gets.includes(one))].map((one) => [
-            one.name,
-            about(one),
-          ])}
+          lines={[...new Set([...first, ...plan.npcs])].map((one) => {
+            const stays = never.includes(one)
+            const text = stays ? 'Can change again' : 'Never change'
+            return [
+              one.name,
+              about(one),
+              <button
+                className="at-btn t-small quiet"
+                aria-label={`${text}: ${one.name}`}
+                disabled={saving}
+                onClick={() => neverChange([one.id, ...one.other_records], !stays)}
+              >
+                {text}
+              </button>,
+            ]
+          })}
         />
       )}
     </>,

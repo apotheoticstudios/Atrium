@@ -1,5 +1,6 @@
 // Test-only stand-in for the program with the rules for looks. Each active plugin brings a skin
 // with its name, and there is one shape. A rule is about the two people of its group.
+// Both are left alone if one of them never changes, since the second is the first in a battle.
 // A file `refuse` in Data makes it refuse.
 use serde_json::{json, Value};
 use std::{env, fs, path::Path, process::exit};
@@ -79,10 +80,17 @@ fn write(data: &Path, skins: &[&str], rules: &Value, output: &Path) -> Value {
         } else {
             "no rule that fits has one"
         };
-        for name in ["First", "Second"] {
+        let ids = ["First", "Second"].map(|name| format!("0x{name}~{group}.esp"));
+        for (at, name) in ["First", "Second"].into_iter().enumerate() {
+            let never = rules["people"]["never"].as_array().unwrap();
+            let gets = !never.contains(&json!(ids[at]));
+            let by = if gets { by } else { "you chose it" };
             npcs.push(json!({
-                "name": format!("{name} of the {group}"), "shape": shape, "shape_by": by,
-                "skin": skin, "skin_by": by, "paints": Vec::from_iter(&paint)
+                "id": ids[at], "other_records": [ids[1 - at]],
+                "name": format!("{name} of the {group}"),
+                "shape": shape.as_ref().filter(|_| gets), "shape_by": by,
+                "skin": skin.as_ref().filter(|_| gets), "skin_by": by,
+                "paints": Vec::from_iter(paint.as_ref().filter(|_| gets))
             }));
         }
     }

@@ -229,6 +229,10 @@ export type Answers = {
   looks: Looks
   /** Makes a mod of the rules. If nobody gets anything, its last version is still in the profile. */
   keepLooks: MadeMod
+  /** These NPCs stay as they are, whatever the rules for clothes and looks say. */
+  neverChange: null
+  /** The rules are also about those who can follow the player. */
+  followersToo: null
   /** Whether Skyrim only gets the saves of this profile. */
   ownSaves: boolean
   setOwnSaves: null

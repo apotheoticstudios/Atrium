@@ -38,6 +38,9 @@ export type Looks = {
     notes: string[]
     /** All who are surely adults. */
     npcs: {
+      id: string
+      /** Of the same person, for a battle and so on. */
+      other_records: string[]
       name: string
       shape: string | null
       skin: string | null
@@ -49,4 +52,6 @@ export type Looks = {
   } | null
   /** The rules that the looks in the profile were made with. */
   saved: LooksRules | null
+  /** Which NPCs stay as they are, by their IDs, and whether the rules are also about followers. */
+  people: { never: string[]; followers: boolean }
 }

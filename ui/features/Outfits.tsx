@@ -220,16 +220,17 @@ function Choose({
   )
 }
 
-export function Facts({ title, lines }: { title: string; lines: [string, string][] }) {
+export function Facts({ title, lines }: { title: string; lines: [string, string, ReactNode?][] }) {
   return (
     lines.length > 0 && (
       <div role="group" aria-label={title}>
         <h3 className="t-small">{title}</h3>
         <ul className="at-facts">
-          {lines.map(([name, more], i) => (
+          {lines.map(([name, more, act], i) => (
             <li key={i}>
               <span className="t-body">{name}</span>
               <span className="t-small muted">{more}</span>
+              {act}
             </li>
           ))}
         </ul>

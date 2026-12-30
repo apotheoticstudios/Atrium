@@ -152,6 +152,7 @@ The tool **NPC looks** gives adult NPCs a shape of the body, a skin and tattoos 
 - **Give everyone a look** is one switch in the rules (`everybody`) for all who get nothing by a rule for a group. The program chooses what fits their body.
 - In the game, a plugin for SKSE does the work. The program puts it into the files if it has it. If a mod is missing that the rules need, the window names it (`needs`) and nothing can be saved.
 - The program leaves out children, and whoever it cannot be sure about. No rule can change that, and Atrium has no setting for it.
+- **Never change** beside a name leaves this person alone, with all their records (`other_records`). Followers only get something with **Followers get a look too**. Both are kept for the profile in the table `people` as soon as they are pressed (`crates/storage/src/people.rs`), and Atrium adds them to the rules as `people`. So they are in the list of the mod too, and a profile without a record takes them from there.
 - The tests use `crates/storage/examples/atrium-looks.rs`.
 
 ### Reference notes

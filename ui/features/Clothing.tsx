@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import type { ClothingMod, ClothingRule, ClothingRules, Kind } from '../clothing'
 import { Icon } from '../icons'
 import { Dialog } from './Dialog'
@@ -288,9 +288,11 @@ function about({ kinds: own, unsure, worn }: ClothingMod) {
 }
 
 /** A long list of people, with a search. */
-export function Everybody({ lines }: { lines: [string, string][] }) {
+export function Everybody({ lines }: { lines: [string, string, ReactNode?][] }) {
   const [query, setQuery] = useState('')
-  const found = lines.filter((line) => line.join(' ').toLowerCase().includes(query.toLowerCase()))
+  const found = lines.filter(([name, more]) =>
+    `${name} ${more}`.toLowerCase().includes(query.toLowerCase()),
+  )
   return (
     lines.length > 0 && (
       <>

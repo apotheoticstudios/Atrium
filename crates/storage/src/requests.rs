@@ -240,6 +240,17 @@ pub enum Request {
         target: Target,
         rules: looks::Rules,
     },
+    /// These NPCs stay as they are, whatever the rules for clothes and looks say.
+    NeverChange {
+        profile_id: String,
+        ids: Vec<String>,
+        on: bool,
+    },
+    /// The rules are also about those who can follow the player.
+    FollowersToo {
+        profile_id: String,
+        on: bool,
+    },
     OwnSaves {
         profile_id: String,
     },
@@ -594,11 +605,19 @@ impl Store {
                 json!(self.keep_clothing(program, &target, &rules, &mut progress)?)
             }
             Request::Looks { target, rules } => {
-                json!(self.looks(looks::PROGRAM.find(), &target, &rules)?)
+                json!(self.looks(looks::PROGRAM.find(), &target, rules)?)
             }
             Request::KeepLooks { target, rules } => {
                 let program = looks::PROGRAM.find();
-                json!(self.keep_looks(program, &target, &rules, &mut progress)?)
+                json!(self.keep_looks(program, &target, rules, &mut progress)?)
+            }
+            Request::NeverChange {
+                profile_id,
+                ids,
+                on,
+            } => json!(self.never_change(&profile_id, ids, on)?),
+            Request::FollowersToo { profile_id, on } => {
+                json!(self.followers_too(&profile_id, on)?)
             }
             Request::OwnSaves { profile_id } => json!(self.has_own_saves(&profile_id)?),
             Request::SetOwnSaves { target, own } => json!(self.set_own_saves(&target, own)?),

@@ -76,7 +76,7 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
   { desk, there, profile, deployed, busy, done, save, newest, added, turnOff, deploy, show }: Maker,
 ) {
   const { none, words } = craft
-  const [now, setNow] = useState<{ profile: string; is: Is; rules: Rules }>()
+  const [now, setNow] = useState<{ profile: string; is: Is; rules: Rules; turn: number }>()
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [turn, setTurn] = useState(0)
@@ -99,7 +99,7 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
           setError('')
           // A copy of a profile starts with the list of the first one.
           if (rules === none && is.saved) return choose(is.saved)
-          setNow({ profile, is, rules })
+          setNow({ profile, is, rules, turn })
         },
         (err) => {
           if (!wanted) return
@@ -141,15 +141,27 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
       setSaving(false)
     }
   }
+  /** Keeps something that Atrium adds to the rules itself, so the program has to look again. */
+  async function tell(what: 'neverChange' | 'followersToo', of: object) {
+    try {
+      await desk!.ask(what, { profileId: profile!, ...of })
+      setTurn((n) => n + 1)
+    } catch (err) {
+      setNow(undefined)
+      setError(failure(err).message)
+    }
+  }
   const is = deployed && now?.profile === profile ? now?.is : undefined
   return {
     is,
     /** The rules have changed since the program looked at them. */
-    looking: !!is && now!.rules !== rules,
+    looking: !!is && (now!.rules !== rules || now!.turn !== turn),
     error,
     saving,
     rules,
     choose,
+    neverChange: (ids: string[], on: boolean) => void tell('neverChange', { ids, on }),
+    followersToo: (on: boolean) => void tell('followersToo', { on }),
     again: () => setTurn((n) => n + 1),
     save: () => void (done ? work() : deploy(work)),
   }

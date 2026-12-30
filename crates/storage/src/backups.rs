@@ -377,7 +377,7 @@ mod tests {
         for file in [path.clone(), record(&path)] {
             let old = Connection::open(file).unwrap();
             let sql = "DROP TABLE kept_settings; DROP TABLE IF EXISTS collection_installs;
-                DROP TABLE IF EXISTS pages;
+                DROP TABLE IF EXISTS pages; DROP TABLE IF EXISTS people;
                 PRAGMA user_version=9;";
             old.execute_batch(sql).unwrap();
         }

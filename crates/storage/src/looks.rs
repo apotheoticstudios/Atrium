@@ -6,6 +6,7 @@ use crate::{
     helper::Helper,
     library,
     outfits::Kept,
+    people::People,
     preview::data_path,
     unpack, Failure, Result, Store, Target,
 };
@@ -22,9 +23,9 @@ const MISSING: Failure = Failure::new(
     "NO_LOOKS_PROGRAM",
     "The program for the looks of NPCs is not beside Atrium.",
 );
-const SUBJECT: &str = "Looks";
+pub(crate) const SUBJECT: &str = "Looks";
 /// The rules, in the mod with the looks. So a copy of a profile has them too.
-const LIST: &str = "Atrium looks.json";
+pub(crate) const LIST: &str = "Atrium looks.json";
 
 /// Only the program knows what is in the rules of the user, which count from top to bottom.
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -37,6 +38,9 @@ pub struct Rules {
     /// The shape of the own character.
     #[serde(default)]
     player: Option<String>,
+    /// The record of the profile, only for the program and in the list.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    people: Option<People>,
 }
 impl Rules {
     fn is_empty(&self) -> bool {
@@ -54,6 +58,7 @@ pub struct Looks {
     plan: Option<Plan>,
     /// The rules that the looks in the profile were made with.
     saved: Option<Rules>,
+    people: People,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Choices {
@@ -73,6 +78,10 @@ struct Plan {
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Person {
+    id: String,
+    /// Of the same person, for a battle and so on.
+    #[serde(default)]
+    other_records: Vec<String>,
     name: String,
     shape: Option<String>,
     skin: Option<String>,
@@ -88,21 +97,28 @@ impl Store {
         &mut self,
         program: Option<PathBuf>,
         target: &Target,
-        rules: &Rules,
+        mut rules: Rules,
     ) -> Result<Looks> {
+        let people = self.people(&target.id)?;
+        rules.people = Some(people.clone());
         let ready = self.ready_for(&PROGRAM, program.ok_or(MISSING)?, target, false)?;
         let (choices, written) = thread::scope(|scope| {
-            let written = scope.spawn(|| write(&ready, rules));
+            let written = scope.spawn(|| write(&ready, &rules));
             let choices = ready.ask(ready.command("choices"));
             (choices, written.join())
         });
         let (plan, files) = written.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
         let (needed, saved) = self.compare_made(target, SUBJECT, files, LIST)?;
+        let saved = saved.map(|rules: Rules| Rules {
+            people: None,
+            ..rules
+        });
         Ok(Looks {
             needed,
             choices: PROGRAM.parse(&choices?)?,
             plan,
             saved,
+            people,
         })
     }
 
@@ -112,12 +128,13 @@ impl Store {
         &mut self,
         program: Option<PathBuf>,
         target: &Target,
-        rules: &Rules,
+        mut rules: Rules,
         progress: &mut unpack::Report<'_>,
     ) -> Result<Kept> {
         crate::check(&self.0, target)?;
+        rules.people = Some(self.people(&target.id)?);
         let ready = self.ready_for(&PROGRAM, program.ok_or(MISSING)?, target, true)?;
-        let (plan, files) = write(&ready, rules)?;
+        let (plan, files) = write(&ready, &rules)?;
         let needs = plan.map(|plan| plan.needs.join(". ")).unwrap_or_default();
         if !needs.is_empty() {
             return Err(Failure {
@@ -210,6 +227,9 @@ mod tests {
     fn rules(rules: Value) -> Rules {
         serde_json::from_value(rules).unwrap()
     }
+    fn copy(of: &Rules) -> Rules {
+        rules(json!(of))
+    }
     fn guards() -> Rules {
         let guards = json!({ "name": "Guards", "presets": ["Slim"], "skins": ["*"], "paints": [] });
         rules(json!({ "rules": [guards] }))
@@ -220,12 +240,16 @@ mod tests {
             revision: 0,
             ..world.target()
         };
-        Ok(json!(world.store.looks(stand_in(), &target, rules)?))
+        Ok(json!(world.store.looks(
+            stand_in(),
+            &target,
+            copy(rules)
+        )?))
     }
     fn keep(world: &mut World, rules: &Rules) -> Result<Kept> {
         let target = world.target();
         let store = &mut world.store;
-        let kept = store.keep_looks(stand_in(), &target, rules, &mut |_| true)?;
+        let kept = store.keep_looks(stand_in(), &target, copy(rules), &mut |_| true)?;
         if matches!(kept.made, Made::Added | Made::Updated) {
             world.rows = read_rows(&world.store.0, &target.id).unwrap();
             world.saved();
@@ -247,6 +271,7 @@ mod tests {
         let all = ask(&mut world, &guards()).unwrap();
         assert_eq!(all["needed"], true);
         let first = json!({
+            "id": "0xFirst~Guards.esp", "other_records": ["0xSecond~Guards.esp"],
             "name": "First of the Guards", "shape": "Slim", "shape_by": "by a rule",
             "skin": "Fair, Rough", "skin_by": "by a rule", "paints": []
         });
@@ -278,6 +303,57 @@ mod tests {
     }
 
     #[test]
+    fn who_never_changes_belongs_to_the_profile() {
+        let mut world = world();
+        let nobody = json!({ "never": [], "followers": false });
+        assert_eq!(ask(&mut world, &guards()).unwrap()["people"], nobody);
+        keep(&mut world, &guards()).unwrap();
+        deploy(&mut world);
+        assert_eq!(ask(&mut world, &guards()).unwrap()["needed"], false);
+
+        let first = "0xFirst~Guards.esp";
+        let both = || vec![first.to_owned(), "0xSecond~Guards.esp".to_owned()];
+        let id = world.target().id;
+        world.store.never_change(&id, both(), true).unwrap();
+        world.store.followers_too(&id, true).unwrap();
+        world
+            .store
+            .never_change(&id, both()[1..].to_vec(), false)
+            .unwrap();
+        let now = ask(&mut world, &guards()).unwrap();
+        let people = json!({ "never": [first], "followers": true });
+        assert_eq!((&now["people"], &now["needed"]), (&people, &json!(true)));
+        let npcs = &now["plan"]["npcs"];
+        assert_eq!(npcs[0]["shape"], Value::Null);
+        assert_eq!(npcs[1]["shape"], "Slim");
+
+        // The list has it for another PC, and the window does not get it as a rule.
+        keep(&mut world, &guards()).unwrap();
+        deploy(&mut world);
+        let now = ask(&mut world, &guards()).unwrap();
+        assert_eq!(now["needed"], false);
+        assert_eq!(now["saved"], json!(guards()));
+        let text = fs::read_to_string(data(&world).join(LIST)).unwrap();
+        assert_eq!(
+            serde_json::from_str::<Value>(&text).unwrap()["people"],
+            people
+        );
+        world.store.0.execute("DELETE FROM people", []).unwrap();
+        assert_eq!(ask(&mut world, &guards()).unwrap()["people"], people);
+
+        // A copy of the profile has a record of its own.
+        world.store.never_change(&id, both(), true).unwrap();
+        let action = crate::Action::Create {
+            name: "Copy".into(),
+            source: Some(world.target()),
+        };
+        let copy = world.store.execute(action).unwrap().selected_id.unwrap();
+        world.store.never_change(&id, both(), false).unwrap();
+        assert_eq!(world.store.people(&copy).unwrap().never.len(), 2);
+        assert_eq!(world.store.people(&id).unwrap().never.len(), 0);
+    }
+
+    #[test]
     fn without_anybody_it_says_which_mod_to_turn_off() {
         let mut world = world();
         let player = rules(json!({ "rules": [], "player": "Slim" }));
@@ -300,7 +376,7 @@ mod tests {
     fn it_says_why_nobody_can_have_a_look() {
         let mut world = world();
         let target = world.target();
-        let gone = world.store.looks(None, &target, &guards()).unwrap_err();
+        let gone = world.store.looks(None, &target, guards()).unwrap_err();
         assert_eq!(gone.code, "NO_LOOKS_PROGRAM");
         let refuse = data(&world).join("refuse");
         fs::write(&refuse, "").unwrap();
@@ -329,7 +405,7 @@ mod tests {
         let old = world.target();
         world.save();
         let store = &mut world.store;
-        let stale = store.keep_looks(stand_in(), &old, &guards(), &mut |_| true);
+        let stale = store.keep_looks(stand_in(), &old, guards(), &mut |_| true);
         assert_eq!(stale.unwrap_err().code, "STALE_PROFILE");
     }
 }

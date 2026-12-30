@@ -32,6 +32,7 @@ pub mod nexus;
 pub mod organize;
 mod outfits;
 mod path_key;
+mod people;
 pub mod place;
 pub mod plugins;
 mod priority;
@@ -187,7 +188,7 @@ impl From<rusqlite::Error> for Failure {
 }
 type Result<T> = std::result::Result<T, Failure>;
 /// The version of the catalogue.
-const VERSION: i64 = 12;
+const VERSION: i64 = 13;
 /// The catalogue, the folder of the library and the record of events.
 pub struct Store(Connection, std::path::PathBuf, Events);
 
@@ -283,6 +284,8 @@ impl Store {
             // Its saves stay apart if those of the original do, but it starts without any.
             let own = "INSERT INTO own_saves SELECT ?1 FROM own_saves WHERE profile_id=?2";
             tx.execute(own, [clone, &source])?;
+            let own = "INSERT INTO people SELECT ?1,choices FROM people WHERE profile_id=?2";
+            tx.execute(own, [clone, &source])?;
         }
         tx.commit()?;
         if renames {
@@ -360,6 +363,9 @@ fn update(db: &mut Connection, sample: bool) -> Result<()> {
     }
     if schema < 12 {
         tx.execute_batch(include_str!("pages.sql"))?;
+    }
+    if schema < 13 {
+        tx.execute_batch(include_str!("people.sql"))?;
     }
     tx.commit()?;
     Ok(())

@@ -7,8 +7,9 @@ use crate::{
     outfits::Kept,
     plugins::{self, Line},
     preview::{data_path, digest, Analysis},
-    read_rows, unpack, Failure, Inspect, Result, Store, Target,
+    read_rows, unpack, Failure, Inspect, Result, Row, Store, Target,
 };
+use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
@@ -37,9 +38,9 @@ const NO_DISTRIBUTOR: Failure = Failure::new(
 );
 /// Usually it takes a few seconds, but a slow drive with thousands of plugins needs more.
 const PATIENCE: Duration = Duration::from_secs(120);
-const SUBJECT: &str = "Clothing";
+pub(crate) const SUBJECT: &str = "Clothing";
 /// The rules, in the mod with the clothing. So a copy of a profile has them too.
-const LIST: &str = "Atrium clothing.json";
+pub(crate) const LIST: &str = "Atrium clothing.json";
 /// The files that are not deployed yet.
 const OVER: &str = "over.txt";
 const DISTRIBUTOR: &str = "SKSE/Plugins/po3_SpellPerkItemDistributor.dll";
@@ -133,7 +134,8 @@ impl Store {
         files: Files,
         list: &str,
     ) -> Result<(bool, Option<T>)> {
-        let last = self.last_made(&read_rows(&self.0, &target.id)?, subject)?;
+        let rows = read_rows(&self.0, &target.id)?;
+        let last = self.last_made(&rows, subject)?;
         let mut deployed = BTreeMap::new();
         if let Some((_, row)) = last.filter(|(_, row)| row.enabled) {
             let sql = "SELECT path_key,digest FROM variant_files WHERE variant_id=?1";
@@ -141,13 +143,29 @@ impl Store {
             let all = find.query_map([row.variant_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
             deployed = all.collect::<rusqlite::Result<BTreeMap<String, String>>>()?;
         }
-        let list = data_path(list).and_then(|(_, key)| deployed.get(&key));
-        let list = list.and_then(|digest| fs::read(self.1.join("blobs").join(digest)).ok());
         let new = files.into_iter();
         let new = new.map(|(key, (_, file, ..))| (key, digest(&file).unwrap_or_default()));
         let needed = new.collect::<BTreeMap<_, _>>() != deployed;
-        let saved = list.and_then(|text| serde_json::from_slice(&text).ok());
-        Ok((needed, saved))
+        Ok((needed, self.made_list(&rows, subject, list)?))
+    }
+
+    /// The list of rules in the mod with this subject, if it is on.
+    pub(crate) fn made_list<T: serde::de::DeserializeOwned>(
+        &self,
+        rows: &[Row],
+        subject: &str,
+        list: &str,
+    ) -> Result<Option<T>> {
+        let last = self.last_made(rows, subject)?;
+        let Some((_, row)) = last.filter(|(_, row)| row.enabled) else {
+            return Ok(None);
+        };
+        let key = data_path(list).map(|(_, key)| key);
+        let sql = "SELECT digest FROM variant_files WHERE variant_id=?1 AND path_key=?2";
+        let args = params![row.variant_id, key];
+        let digest: Option<String> = self.0.query_row(sql, args, |r| r.get(0)).optional()?;
+        let text = digest.and_then(|digest| fs::read(self.1.join("blobs").join(digest)).ok());
+        Ok(text.and_then(|text| serde_json::from_slice(&text).ok()))
     }
 
     /// Makes a mod of the files for these rules and turns it on in the profile, in place of the
