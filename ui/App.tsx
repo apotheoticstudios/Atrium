@@ -1,4 +1,12 @@
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useReducer,
+  useRef,
+  useState,
+} from 'react'
 import type { CollectionsApi } from './collections'
 import { hasFiles, type DeploymentApi, type DeploymentState } from './deployment'
 import { changesOf, type Deployed } from './features/changes'
@@ -220,6 +228,8 @@ export function App(props: AppProps) {
   }
 
   /** The window of a tool from `BESIDE` that is open, at which place, and what stood in the corner before. */
+  /** How often it changed who never changes. */
+  const [told, tell] = useReducer((n: number) => n + 1, 0)
   const [popup, setPopup] = useState<{ kind: string; at?: string; note: Note | null }>()
   const go = useCallback((next: Page, item?: string) => {
     setPage(next)
@@ -539,6 +549,8 @@ export function App(props: AppProps) {
     desk: props.desk,
     profile: saved?.id,
     deployed: current ? installed : undefined,
+    version: `${saved?.revision} ${told}`,
+    told: tell,
     busy: working,
     done,
     save,
@@ -560,8 +572,8 @@ export function App(props: AppProps) {
   const has = (kind: string) =>
     !!launch?.tools.some((tool) => tool.kind === kind && tool.status === 'ready')
   const outfits = useOutfits({ ...maker, there: has('outfits') })
-  const clothing = useClothing({ ...maker, there: has('clothing') })
-  const looks = useLooks({ ...maker, there: has('looks') })
+  const clothing = useClothing({ ...maker, there: has('clothing') }, popup?.kind === 'clothing')
+  const looks = useLooks({ ...maker, there: has('looks') }, popup?.kind === 'looks')
   const waits: Record<string, Waits | undefined> = {
     outfits: outfits.waits,
     clothing: clothing.is?.needed

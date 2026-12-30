@@ -546,3 +546,24 @@ test('people with the same name are one line', async () => {
   await press('Never change: Bandit')
   expect(never).toEqual(['1', '2', '3'])
 })
+
+test('its window looks again after a change of the profile, deployed or not', async () => {
+  await open()
+  await press('Give everyone a look')
+  await until(() => status().startsWith('4 people'))
+  await find('of the')
+  const first = () => lines()[0]?.[1]
+  expect(first()).toBe('Shape: Slim. Skin: Fair, Rough')
+  await press('Close')
+  await visit('mods')
+  const row = [...document.querySelectorAll('.at-mod')].find((row) =>
+    row.textContent!.includes('Rough'),
+  )!
+  await act(async () => row.querySelector<HTMLElement>('[role=switch]')!.click())
+  await wait(400)
+  await visit('tools')
+  await press('Run NPC looks')
+  await find('of the')
+  await until(() => first() === 'Shape: Slim. Skin: Fair')
+  expect(status()).toBe('4 people get a look once you save.')
+})

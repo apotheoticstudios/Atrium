@@ -51,6 +51,10 @@ type Maker = {
   profile: string | undefined
   /** Another object after each deploy, and nothing if another profile is deployed. */
   deployed: object | undefined
+  /** Another one after each change of the profile, and of who never changes. */
+  version: string
+  /** Who never changes is not the same any more, for both programs. */
+  told: () => void
   /** A deploy or purge goes on. */
   busy: boolean
   /** The folder of the game matches the profile. */
@@ -67,15 +71,19 @@ type Maker = {
 }
 
 /** Dresses people by rules, with the program for that. */
-export const useClothing = (maker: Maker) => useCraft(CLOTHES, maker)
+export const useClothing = (maker: Maker, open: boolean) => useCraft(CLOTHES, maker, open)
 /** The same for their shapes, skins and paints. */
-export const useLooks = (maker: Maker) => useCraft(LOOKS, maker)
+export const useLooks = (maker: Maker, open: boolean) => useCraft(LOOKS, maker, open)
 
 function useCraft<Rules, Is extends { saved: Rules | null }>(
   craft: Craft<Rules, Is>,
-  { desk, there, profile, deployed, busy, done, save, newest, added, turnOff, deploy, show }: Maker,
+  maker: Maker,
+  /** Its window is open. */
+  open: boolean,
 ) {
   const { none, words } = craft
+  const { desk, there, profile, deployed, version, told, busy, done } = maker
+  const { save, newest, added, turnOff, deploy, show } = maker
   const [now, setNow] = useState<{ profile: string; is: Is; rules: Rules; turn: number }>()
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -86,13 +94,14 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
   const works = useRef(false)
   const latest = useRef(rules)
   latest.current = rules
+  const asked = useRef('')
 
   const free = there && !!desk && !!deployed && !busy && !saving
   useEffect(() => {
     if (!free || !profile) return
+    asked.current = version
     let wanted = true
     const ask = () =>
-      // It only looks at what is deployed, so no change has to be saved first.
       craft.look(desk!, { target: { id: profile, revision: 0 }, rules }).then(
         (is) => {
           if (!wanted) return
@@ -113,6 +122,11 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
       clearTimeout(timer)
     }
   }, [craft, desk, free, profile, deployed, rules, turn])
+  // The programs see mods that are not deployed yet. They can take seconds, so they only look again
+  // for somebody who looks at the window.
+  useEffect(() => {
+    if (open && asked.current !== version) setTurn((n) => n + 1)
+  }, [open, version])
 
   async function work() {
     if (works.current) return
@@ -145,7 +159,7 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
   async function tell(what: 'neverChange' | 'followersToo', of: object) {
     try {
       await desk!.ask(what, { profileId: profile!, ...of })
-      setTurn((n) => n + 1)
+      told()
     } catch (err) {
       setNow(undefined)
       setError(failure(err).message)
