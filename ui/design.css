@@ -2231,7 +2231,7 @@ ol {
 .at-prof .at-facts > li > .t-num {
   text-align: left;
 }
-:is(.at-prof, .at-set) select {
+:is(.at-prof, .at-set, .at-pane) select {
   appearance: none;
   box-sizing: border-box;
   width: 100%;
@@ -2254,7 +2254,7 @@ ol {
   /* The row makes room for buttons without an edge. */
   margin-right: 8px;
 }
-:is(.at-prof, .at-set) select option {
+:is(.at-prof, .at-set, .at-pane) select option {
   background: var(--sheet);
   color: var(--ink);
 }
@@ -6419,157 +6419,242 @@ body {
     grid-column: 1/-1;
   }
 }
-.at-outfits {
-  padding-bottom: var(--space-3);
-}
-.at-outfits h3 {
-  margin: var(--space-3) 0 2px;
-  color: var(--ink-muted);
-}
-.at-outfits li {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-  padding: 4px 0;
-}
-.at-outfits li > span {
-  overflow-wrap: anywhere;
-  white-space: normal;
-}
-/* Without a second text, a long name has the whole line. */
-.at-outfits li > span:has(+ :empty) {
-  grid-column: 1/-1;
-}
-.at-outfits li > :empty {
-  display: none;
-}
-.at-outfits li > select {
-  width: 100%;
-  margin: 0;
-}
-.at-dialog.at-wardrobe[open] {
+/* The window of a tool: what there is at the left, the chosen one beside it. */
+.at-dialog.at-bench[open] {
   display: flex;
   flex-direction: column;
-  width: min(860px, 100% - 32px);
+  width: min(1080px, 100% - 32px);
   max-width: none;
-  height: min(720px, 100% - 32px);
+  height: min(760px, 100% - 32px);
+  max-height: none;
+  overflow: hidden;
 }
-.at-dialog.at-wardrobe h2 {
-  margin-bottom: var(--space-1);
-}
-.at-wardrobe > p {
-  margin: 0 0 var(--space-3);
-}
-.at-wardrobe > footer {
-  margin-top: var(--space-4);
-}
-.at-clothing {
+.at-bench > .body {
   flex: 1;
-  align-self: stretch;
-  width: auto;
-  max-width: none;
-  min-height: 0;
-  margin: 0 -20px;
-  padding: 0 20px;
-  overflow: hidden auto;
-  border-block: 1px solid var(--line);
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
+  grid-template-columns: 216px minmax(0, 1fr);
 }
-.at-clothing .at-facts {
-  margin-top: 0;
+.at-bench > .body.alone {
+  grid-template-columns: minmax(0, 1fr);
 }
-.at-clothing .at-facts > li {
-  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+.at-bench > .body > div {
+  grid-template-rows: auto minmax(0, 1fr);
 }
-.at-clothing .at-facts > li:has(> .at-btn) {
-  grid-template-columns: minmax(0, 0.6fr) minmax(0, 1fr) 130px;
-}
-.at-clothing .at-facts > li > .at-btn {
-  justify-self: end;
-}
-.at-clothing .at-facts > li > .at-link {
-  justify-self: start;
-}
-.at-clothing .at-facts > li > .card {
-  grid-column: 1 / -1;
-  padding-bottom: var(--space-3);
-  white-space: normal;
-}
-.at-clothing .card :is(dl, dd, p) {
-  margin: 0;
-}
-.at-clothing .card dl > div {
+.at-bench > .none {
+  flex: 1;
   display: grid;
-  grid-template-columns: 72px minmax(0, 1fr);
+  align-content: center;
+  justify-items: center;
+  gap: var(--space-3);
 }
-.at-clothing .rules > li {
-  grid-template-columns: minmax(0, 1fr) 200px 180px auto;
+.at-bench > .none > p {
+  max-width: 60ch;
+  text-align: center;
 }
-.at-clothing .rules .muted {
-  white-space: nowrap;
-}
-.at-clothing .mods > li {
-  grid-template-columns: minmax(0, 0.7fr) minmax(0, 1fr) 150px;
-}
-.at-clothing > select {
-  width: 220px;
-  margin: var(--space-2) 0;
-}
-.at-clothing > p.muted {
-  margin: var(--space-2) 0;
-}
-.at-clothing > .need {
-  margin: var(--space-2) 0;
-  color: var(--warning);
-}
-.at-clothing > .at-find {
-  position: relative;
-  width: 220px;
-  margin-top: var(--space-4);
-}
-.at-looks .rules > li {
-  grid-template-columns: minmax(0, 1fr) 180px 180px 180px auto;
-}
-.at-looks .rules .all {
-  grid-column: 2 / 5;
-}
-.at-looks .rules .chance {
-  grid-column: 4;
-  margin-top: 4px;
-}
-.at-looks .rules .chance > select {
-  width: 100%;
-  margin: 0;
-}
-.at-looks .more {
+.at-bench > .none > .row {
   display: flex;
   gap: var(--space-2);
-  margin: var(--space-2) 0;
 }
-.at-looks .more > select {
-  width: 260px;
-  margin: 0;
-}
-/* Only the lists scroll, so its buttons can always be seen. */
-.at-dialog.at-builder[open] {
-  display: flex;
-  flex-direction: column;
-}
-.at-builder > p {
-  margin: 0 0 var(--space-3);
-}
-.at-builder > .at-set {
-  flex: 0 1 auto;
-  align-self: stretch;
-  width: auto;
-  min-height: 80px;
-  margin: 0 -20px;
-  padding: 0 20px;
-  overflow: hidden auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
-}
-.at-builder > .at-note {
+.at-bench > .at-note {
   flex: none;
   width: 100%;
   margin-top: var(--space-3);
+}
+.at-bench > footer {
+  align-items: center;
+}
+.at-bench > footer > p {
+  min-width: 0;
+  margin: 0;
+}
+.at-bench nav > .find {
+  flex: none;
+}
+.at-bench :is(h2, h3, p) {
+  margin: 0;
+}
+.at-bench > h2 {
+  margin-bottom: var(--space-4);
+}
+.at-bench .at-logbar {
+  margin: 0;
+  min-height: 28px;
+  padding: 0;
+}
+.at-bench .at-logbar > h2 {
+  padding-left: 8px;
+  overflow-wrap: anywhere;
+}
+.at-librail .ln.own {
+  position: relative;
+}
+.at-librail .ln.own::before {
+  content: '';
+  position: absolute;
+  inset: 6px auto 6px 3px;
+  width: 2px;
+  background: var(--ink);
+}
+.at-pane {
+  grid-row: 2;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  min-height: 0;
+  padding: var(--space-4) var(--space-4) var(--space-6);
+  overflow: hidden auto;
+  border-radius: var(--radius-lg);
+  background: var(--ground);
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
+.at-pane > * {
+  flex: none;
+}
+.at-pane .part > header:only-child {
+  margin: 0;
+}
+.at-pane .part > header {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 2px var(--space-3);
+  align-items: center;
+  margin-bottom: var(--space-2);
+}
+.at-pane .part > header > p {
+  grid-column: 1;
+}
+:is(.at-pane .part > header, .at-bench .at-logbar) > .find {
+  position: relative;
+  width: 200px;
+}
+.at-bench > .body > div .find .i {
+  position: absolute;
+  left: 8px;
+  top: 7px;
+  width: 14px;
+  height: 14px;
+  color: var(--ink-muted);
+  pointer-events: none;
+}
+.at-bench > .body > div .find input {
+  box-sizing: border-box;
+  width: 100%;
+  height: 28px;
+  padding: 0 8px 0 28px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font-family: inherit;
+}
+.at-pane .part > .more {
+  margin-top: var(--space-2);
+}
+.at-pane .at-facts {
+  margin: 0;
+}
+.at-pane .muted {
+  color: var(--ink-muted);
+}
+.at-pane .people > li {
+  grid-template-columns: minmax(0, 0.7fr) minmax(0, 1fr) 100px;
+}
+.at-pane .people > li > .at-link {
+  justify-self: start;
+  text-align: left;
+}
+.at-pane .people > li > .card {
+  display: grid;
+  grid-column: 1 / -1;
+  justify-items: start;
+  gap: var(--space-2);
+  margin-bottom: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-md);
+  background: var(--sheet);
+  white-space: normal;
+}
+.at-pane .card :is(dl, dd, p) {
+  margin: 0;
+}
+.at-pane .card dl > div {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+}
+.at-pane .groups > li {
+  grid-template-columns: minmax(0, 0.7fr) minmax(0, 1fr) 130px;
+}
+.at-pane :is(.groups, .people) > li > span:nth-child(3) {
+  text-align: right;
+}
+.at-pane .groups > li > .at-link {
+  justify-self: start;
+}
+.at-pane .mods > li {
+  grid-template-columns: minmax(0, 1fr) 150px 64px;
+  padding: 6px 0;
+}
+.at-pane .mods > li > div > * {
+  display: block;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.tiles {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  gap: var(--space-2);
+}
+.tiles > button {
+  position: relative;
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-height: 38px;
+  padding: 8px 32px 8px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--sheet);
+  color: var(--ink);
+  font-family: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+.tiles > button:hover {
+  background: var(--hover);
+}
+.tiles > button[aria-checked='true'] {
+  border-color: var(--ink);
+  box-shadow: inset 0 0 0 1px var(--ink);
+}
+.tiles > button > .i {
+  position: absolute;
+  top: 10px;
+  right: 10px;
+  width: 14px;
+  height: 14px;
+}
+.tiles > button:disabled {
+  border-style: dashed;
+  background: none;
+  color: var(--ink-muted);
+  cursor: default;
+}
+.at-pane .results > li {
+  grid-template-columns: minmax(0, 0.7fr) minmax(0, 1fr);
+  padding: 4px 0;
+}
+.at-pane :is(.results, .groups, .people) > li > :is(span, .at-link),
+.at-pane .people > li > .at-link > span {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.at-pane .problems > li {
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 6px 0;
+}
+.at-pane .problems > li > div > * {
+  display: block;
+  overflow-wrap: anywhere;
+  white-space: normal;
 }

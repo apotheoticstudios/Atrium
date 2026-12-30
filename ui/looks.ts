@@ -51,6 +51,8 @@ export type Looks = {
       /** From where it is, or why there is none. */
       shape_by: string
       skin_by: string
+      /** The first group that they are in. */
+      group?: string | null
     })[]
   } | null
   /** The rules that the looks in the profile were made with. */

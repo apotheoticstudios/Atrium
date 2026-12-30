@@ -172,3 +172,13 @@ export type Wardrobe = ReturnType<typeof useClothing>
 export type Mirror = ReturnType<typeof useLooks>
 /** "412 people" */
 export const people = (n: number) => count(n, 'person', 'people')
+
+/** Whether two lists of rules say the same. What Atrium saved has its parts in another order. */
+export function same(a: unknown, b: unknown): boolean {
+  if (typeof a !== 'object' || typeof b !== 'object' || !a || !b) return a === b
+  const [mine, others] = [Object.entries(a), Object.entries(b)]
+  return (
+    mine.length === others.length &&
+    mine.every(([key, value]) => key in b && same(value, (b as Record<string, unknown>)[key]))
+  )
+}

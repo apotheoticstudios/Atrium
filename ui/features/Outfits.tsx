@@ -1,6 +1,8 @@
-import { useEffect, useId, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import type { Outfits as Plan } from '../outfits'
-import { Dialog } from './Dialog'
+import { Bench, Choices, Part, Tiles } from './Bench'
+import { hint } from './Hint'
+import { RailLine } from './Rail'
 import type { OutfitShelf } from './builds'
 import { count } from './words'
 
@@ -40,6 +42,7 @@ export function Outfits({
     addEventListener('focus', again)
     return () => removeEventListener('focus', again)
   }, [again])
+  const [at, setAt] = useState<string>()
   const { builds = [], questions = [], failed = [], needed } = plan ?? {}
   const changed = builds.reduce((sum, build) => sum + (build.changed ?? 0), 0)
   const total = builds.reduce((sum, { sets }) => sum + sets, 0)
@@ -59,168 +62,208 @@ export function Outfits({
             : total
               ? `${count(total - failed.length, 'outfit')} ${total - failed.length === 1 ? 'is' : 'are'} up to date.`
               : 'There is nothing to build.'
-  const setBody = (group: string[], body: string) =>
-    choose({ ...choice, bodies: [...choice.bodies.filter((b) => !group.includes(b)), body] })
-  const setPreset = (body: string, preset: string) =>
-    choose({ ...choice, presets: { ...choice.presets, [body]: preset } })
-  const notBuilt = (plan: Plan): [string, string][] => [
-    ...plan.unknownBodies.map((set): [string, string] => [set, 'Atrium does not know this body.']),
-    ...failed.map(({ set, why }): [string, string] => [set, why ?? NO_REASON]),
-    ...plan.twice.map((set): [string, string] => [set, 'Another outfit has the same name.']),
-    ...plan.unreadable.map((set): [string, string] => [set, 'Its file is damaged.']),
+  const buttons = deploy ? (
+    <button className="at-btn t-strong primary" disabled={!!off} onClick={deploy}>
+      Deploy
+    </button>
+  ) : building ? (
+    <button className="at-btn t-strong" onClick={stop}>
+      Stop
+    </button>
+  ) : !plan ? (
+    error && (
+      <button className="at-btn t-strong" onClick={again}>
+        Try again
+      </button>
+    )
+  ) : (
+    (needed !== false || failed.length > 0) && (
+      <button
+        className={'at-btn t-strong' + (needed ? ' primary' : '')}
+        disabled={!!off || questions.length > 0}
+        {...hint(off ?? (questions.length ? 'Choose a shape first' : undefined))}
+        onClick={build}
+      >
+        {needed === false
+          ? 'Try the rest again'
+          : changed
+            ? `Build ${count(changed, 'outfit')}`
+            : 'Build outfits'}
+      </button>
+    )
+  )
+  const frame = { title: 'Outfit builder', state, note: children, buttons, close }
+  if (!plan) return <Bench {...frame} />
+
+  const people = plan.installed.flatMap((bodies, i) => {
+    const asks = questions.find((q) => q.answer === '--body' && bodies.includes(q.choices[0]!))
+    const now = bodies.find((body) => [...builds, ...questions].some((b) => b.body === body))
+    const body = asks ? undefined : (now ?? bodies.find((body) => choice.bodies.includes(body)))
+    const build = builds.find((one) => one.body === body)
+    const asked = questions.find((q) => q.answer === '--preset' && q.body === body)
+    const shapes = [...new Set(build?.presets ?? asked?.choices ?? [])]
+    return bodies.length
+      ? { name: SEXES[i]!, bodies, body, build, shapes, open: !!asks || !!asked }
+      : []
+  })
+  const results: [string, string, [string, string][]][] = [
+    [
+      NOT_BUILT,
+      'Everything else is in the game all the same.',
+      [
+        ...plan.unknownBodies.map((set): [string, string] => [
+          set,
+          'Atrium does not know this body.',
+        ]),
+        ...failed.map(({ set, why }): [string, string] => [set, why ?? NO_REASON]),
+        ...plan.twice.map((set): [string, string] => [set, 'Another outfit has the same name.']),
+        ...plan.unreadable.map((set): [string, string] => [set, 'Its file is damaged.']),
+      ],
+    ],
+    [
+      'For another body',
+      'These mods have no version for your body, so there can be gaps at the neck, hands or feet.',
+      byMod(
+        plan,
+        plan.without.map(({ mesh }) => mesh),
+      ),
+    ],
+    [
+      'Keep their shape',
+      'These mods have no files for BodySlide. Their clothes fit, but do not follow the shape.',
+      byMod(plan, plan.noFiles ?? []),
+    ],
+    [
+      'Look at them',
+      'These were built, but look at them in the game once.',
+      plan.guessed.map(({ set, why }) => [set, why]),
+    ],
   ]
+  const lists = results.filter(([, , lines]) => lines.length)
+  const list = lists.find(([title]) => title === at)
+  // What has to be chosen comes first.
+  const who = people.find(({ name }) => name === at) ?? people.find(({ open }) => open) ?? people[0]
   return (
-    <Dialog title="Outfit builder" className="at-builder" close={close}>
-      <p className="t-body" role="status">
-        {state}
-      </p>
-      {plan && (
-        <div className="at-set at-outfits">
-          <ul className="at-facts">
-            {plan.installed.map((group, i) => {
-              const now = group.find((body) =>
-                [...builds, ...questions].some((b) => b.body === body),
-              )
-              const asks = questions.some((q) => q.answer === '--body' && q.choices[0] === group[0])
-              const chosen = now ?? group.find((body) => choice.bodies.includes(body))
-              return (
-                (group.length > 1 || now) && (
-                  <Choose
-                    key={i}
-                    label={plan.installed.every(({ length }) => length) ? SEXES[i] : 'Body'}
-                    value={asks ? undefined : chosen}
-                    all={group}
-                    disabled={building}
-                    set={(body) => setBody(group, body)}
-                  />
-                )
-              )
-            })}
-            {questions.map(
-              ({ body, choices }) =>
-                body && (
-                  <Choose
-                    key={body}
-                    label={`Preset for ${body}`}
-                    all={choices}
-                    disabled={building}
-                    set={(preset) => setPreset(body, preset)}
-                  />
-                ),
-            )}
-            {builds.map(({ body, preset, presets }) => (
-              <Choose
-                key={body}
-                label={`Preset for ${body}`}
-                value={preset}
-                all={presets}
-                disabled={building}
-                set={(preset) => setPreset(body, preset)}
-              />
-            ))}
-          </ul>
-          <Facts title="Not built" lines={notBuilt(plan)} />
-          <Facts
-            title="Without a version for your body"
-            lines={byMod(
-              plan,
-              plan.without.map(({ mesh }) => mesh),
-            )}
-          />
-          <Facts
-            title="Without files for BodySlide, so they keep their shape"
-            lines={byMod(plan, plan.noFiles ?? [])}
-          />
-          <Facts
-            title="Built, but look at them in the game"
-            lines={plan.guessed.map(({ set, why }) => [set, why])}
-          />
-        </div>
-      )}
-      {children}
-      <footer>
-        <button className="at-btn t-strong quiet cancel" onClick={close}>
-          Close
-        </button>
-        {deploy ? (
-          <button className="at-btn t-strong primary" disabled={!!off} onClick={deploy}>
-            Deploy
-          </button>
-        ) : building ? (
-          <button className="at-btn t-strong" onClick={stop}>
-            Stop
-          </button>
-        ) : !plan ? (
-          error && (
-            <button className="at-btn t-strong" onClick={again}>
-              Try again
-            </button>
-          )
-        ) : (
-          (needed !== false || failed.length > 0) && (
-            <button
-              className={'at-btn t-strong' + (needed ? ' primary' : '')}
-              disabled={!!off || questions.length > 0}
-              data-hint={off}
-              onClick={build}
-            >
-              {needed === false ? 'Try the rest again' : 'Build outfits'}
-            </button>
-          )
-        )}
-      </footer>
-    </Dialog>
-  )
-}
-const SEXES = ['Body of women', 'Body of men']
-
-/** A text if there is nothing to choose. */
-function Choose({
-  label,
-  value,
-  all,
-  disabled,
-  set,
-}: {
-  label: string
-  /** Nothing if it is a question. */
-  value?: string
-  all: string[]
-  disabled: boolean
-  set: (value: string) => void
-}) {
-  const id = useId()
-  const fixed = value !== undefined && all.length < 2
-  return (
-    <li>
-      <label className="t-body" htmlFor={fixed ? undefined : id}>
-        {label}
-      </label>
-      {fixed ? (
-        <span className="t-body">{value}</span>
-      ) : (
-        <select
-          id={id}
-          className="t-body"
-          value={value ?? ''}
-          disabled={disabled}
-          onChange={(e) => set(e.currentTarget.value)}
-        >
-          {value === undefined && (
-            <option value="" disabled>
-              Choose
-            </option>
-          )}
-          {[...new Set(all)].map((name) => (
-            <option key={name}>{name}</option>
+    <Bench
+      {...frame}
+      rail={
+        <div className="scroll">
+          {people.map(({ name, body, open }) => (
+            <RailLine
+              key={name}
+              name={name}
+              here={!list && who?.name === name}
+              worst={open ? { icon: 'warning', name: 'Choose first', color: 'warning' } : undefined}
+              end={body}
+              go={() => setAt(name)}
+            />
           ))}
-        </select>
-      )}
-    </li>
+          {lists.length > 0 && (
+            <div className={people.length ? 'cats' : undefined}>
+              {lists.map(([title, , lines]) => (
+                <RailLine
+                  key={title}
+                  name={title}
+                  here={list?.[0] === title}
+                  worst={
+                    title === NOT_BUILT
+                      ? { icon: 'warning', name: 'Look at this', color: 'warning' }
+                      : undefined
+                  }
+                  end={lines.length.toLocaleString('en-US')}
+                  go={() => setAt(title)}
+                />
+              ))}
+            </div>
+          )}
+        </div>
+      }
+      head={
+        <>
+          <h2 className="t-strong">{list?.[0] ?? who?.name ?? 'No body'}</h2>
+          {!list && who?.build && (
+            <span className="t-small muted">{count(who.build.sets, 'outfit')}</span>
+          )}
+        </>
+      }
+    >
+      <section className="at-pane" key={list?.[0] ?? who?.name}>
+        {list ? (
+          <>
+            <p className="t-body">{list[1]}</p>
+            <ul className="at-facts results" aria-label={list[0]}>
+              {list[2].map(([name, more], i) => (
+                <li key={i}>
+                  <span className="t-body">{name}</span>
+                  <span className="t-small muted">{more}</span>
+                </li>
+              ))}
+            </ul>
+          </>
+        ) : who ? (
+          <>
+            {(who.bodies.length > 1 || !who.body) && (
+              <Part title="Body">
+                <Tiles
+                  label={`Body of ${who.name.toLowerCase()}`}
+                  all={who.bodies.map((body) => ({ value: body, name: body }))}
+                  chosen={(body) => body === who.body}
+                  disabled={building}
+                  press={(body) =>
+                    choose({
+                      ...choice,
+                      bodies: [...choice.bodies.filter((b) => !who.bodies.includes(b)), body],
+                    })
+                  }
+                />
+              </Part>
+            )}
+            {who.body && who.shapes[0] === PLAIN && (
+              <Part
+                title="Shape"
+                about={
+                  plan.guessed.some(({ set }) => set === who.body)
+                    ? 'No mod has a shape for this body, so it stays as it was made. A preset from Nexus Mods can change it.'
+                    : 'NPC looks gives each person a shape in the game, and these outfits follow it.'
+                }
+              />
+            )}
+            {who.body && who.shapes[0] !== PLAIN && (
+              <Choices
+                key={who.body}
+                title="Shape"
+                about={
+                  who.shapes.length
+                    ? undefined
+                    : 'No mod has a shape for this body. Install one, then deploy.'
+                }
+                label={`Shape for ${who.body}`}
+                find="Find a shape"
+                all={who.shapes.map((name) => ({ value: name, name }))}
+                chosen={(name) => name === who.build?.preset}
+                disabled={building}
+                press={(preset) =>
+                  choose({ ...choice, presets: { ...choice.presets, [who.body!]: preset } })
+                }
+              />
+            )}
+          </>
+        ) : (
+          <p className="t-body muted">
+            No mod with a body is on. Install one, such as CBBE 3BA for women or HIMBO for men, then
+            deploy.
+          </p>
+        )}
+      </section>
+    </Bench>
   )
 }
+const SEXES = ['Women', 'Men']
+const NOT_BUILT = 'Not built'
+/** The program calls it that if nothing else can be chosen. */
+const PLAIN = 'Plain body'
 
-export function Facts({ title, lines }: { title: string; lines: [string, string, ReactNode?][] }) {
+function Facts({ title, lines }: { title: string; lines: [string, string, ReactNode?][] }) {
   return (
     lines.length > 0 && (
       <div role="group" aria-label={title}>

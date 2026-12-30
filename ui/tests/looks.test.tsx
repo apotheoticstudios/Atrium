@@ -27,19 +27,41 @@ app.own = true
 const data = (file: string) => join(app.dir, 'test-data', file)
 const LIST = data.bind(null, 'SKSE/Plugins/AtriumLooks.txt')
 const read = () => readFileSync(LIST(), 'utf8')
-const status = () => text('.at-wardrobe > [role=status]')
-const dialog = () => document.querySelector('.at-looks')
+const status = () => text('.at-bench :is(footer, .none) > [role=status]')
+const dialog = () => document.querySelector('.at-bench')
 /** What Tools says about it. */
 const state = () => text('.at-toollist [data-id]:has([aria-label="Edit NPC looks"]) .status')
-const select = (label: string) => labelled<HTMLSelectElement>(label)
-/** Without the buttons of each. */
-const lines = (group: string) =>
-  [...document.querySelectorAll(`.at-looks [role=group][aria-label="${group}"] li`)].map((li) =>
-    [...li.querySelectorAll(':scope > :is(span, .at-link)')].map((child) =>
+/** Opens one of the lines at the left. */
+const go = (name: string) =>
+  act(async () =>
+    [...document.querySelectorAll<HTMLElement>('.at-bench nav .ln')]
+      .find((line) => line.querySelector('span')!.textContent === name)!
+      .click(),
+  )
+/** What is in the list below this title, or of people. Without the buttons of each. */
+const lines = (title?: string) => {
+  const parts = [...document.querySelectorAll('.at-pane .part')]
+  const part = title && parts.find((part) => part.querySelector('h3')!.textContent === title)
+  const all = part ? [...part.querySelectorAll('li')] : document.querySelectorAll('.people > li')
+  return [...all].map((li) =>
+    [...li.querySelectorAll(':scope > :is(span, .at-link), :scope > div > span')].map((child) =>
       child.textContent!.trim(),
     ),
   )
-const choices = (label: string) => [...select(label).options].map((option) => option.text)
+}
+const tiles = (label: string) => [...labelled(label).querySelectorAll('button')]
+const choices = (label: string) => tiles(label).map((tile) => tile.textContent)
+const choose = (label: string, name: string) =>
+  act(async () =>
+    tiles(label)
+      .find((tile) => tile.querySelector('span')!.textContent === name)!
+      .click(),
+  )
+const chosen = (label: string) =>
+  tiles(label)
+    .filter((tile) => tile.getAttribute('aria-checked') === 'true')
+    .map((tile) => tile.querySelector('span')!.textContent)
+const find = (name: string) => type(labelled('Find somebody'), name)
 const off = (label: string) => (button(label) as HTMLButtonElement).disabled
 const looked = () => until(() => dialog() && !status().startsWith('Looking'))
 
@@ -92,8 +114,9 @@ test('one press gives everyone a look, and nothing changes before the second one
   expect(status()).toBe('4 people get a look once you save.')
   expect(state()).toBe('Not saved yet')
   expect(document.querySelector('[aria-label="Tools, looks not saved yet"]')).not.toBeNull()
-  expect(lines('Who gets what')).toEqual([['Everyone', 'Any shape and any skin that fit']])
-  expect(lines('Everybody')[0]).toEqual(['First of the Guards', 'Shape: Slim. Skin: Fair, Rough'])
+  expect(button('A look for everyone')!.textContent).toBe('On')
+  await find('of the')
+  expect(lines()[0]).toEqual(['First of the Guards', 'Shape: Slim. Skin: Fair, Rough'])
   expect(existsSync(LIST())).toBe(false)
 
   // The window makes room for what the deploy shows.
@@ -108,17 +131,32 @@ test('one press gives everyone a look, and nothing changes before the second one
   await press('Run NPC looks')
   await until(() => status().endsWith('it is saved.'))
   expect(button('Save and deploy')).toBeUndefined()
+  // What was saved comes back in another order, and is the same all the same.
+  expect(button('Undo changes')).toBeUndefined()
 
   // A copy of the profile or another PC has the same list.
   localStorage.removeItem('atrium.looks')
   await show()
   await until(() => status().endsWith('it is saved.'))
-  expect(lines('Who gets what')).toHaveLength(1)
+  expect(button('A look for everyone')!.textContent).toBe('On')
+})
 
-  // Without a list, people look as before.
-  await press('Clear the list')
+test('without a list, people look as before', async () => {
+  await open()
+  await press('Give everyone a look')
+  await until(() => status().startsWith('4 people'))
+  await press('Save and deploy')
+  await until(() => document.querySelector('.at-note'))
+  await press('Run NPC looks')
+  await until(() => status().endsWith('it is saved.'))
+  await press('A look for everyone')
   await until(() => button('Save and deploy'))
-  expect(status()).toBe('The list is empty, so everybody looks as before again.')
+  expect(status()).toBe('Everybody looks as before again once you save.')
+  // It can be taken back until then.
+  await press('Undo changes')
+  await until(() => status().endsWith('it is saved.'))
+  await press('A look for everyone')
+  await until(() => button('Save and deploy'))
   await press('Save and deploy')
   await until(() => !existsSync(LIST()))
   await until(() => document.querySelector('.at-note'))
@@ -128,73 +166,99 @@ test('one press gives everyone a look, and nothing changes before the second one
 
 test('a group has its own look, and stands in its place', async () => {
   await open()
-  await type(select('Add a group'), 'Farmers')
-  await type(select('Add a group'), 'Guards')
-  await looked()
-  // Guards come first, whenever somebody adds them.
-  expect(lines('Who gets what')).toEqual([['Guards 2 people'], ['Farmers 2 people']])
-  expect(document.querySelector('[aria-label="Add a group"]')).toBeNull()
-  expect(choices('Shape for Guards')).toEqual([
-    'No shape',
-    'Any shape that fits',
-    'Slim (women)',
-    'Old (men, for another body)',
+  await go('Farmers')
+  expect(chosen('Shape of women for Farmers')).toEqual(['Automatic'])
+  await choose('Shape of women for Farmers', 'Any shape')
+  await go('Guards')
+  // The names say who they are for.
+  expect(choices('Shape of men for Guards')).toEqual([
+    'AutomaticAs they are now',
+    'Any shapeAtrium takes those that fit',
+    'OldMade for another body',
   ])
-  await type(select('Shape for Farmers'), '')
-  await type(select('Skin for Farmers'), 'Rough')
-  // Who gets a tattoo is a second question.
-  expect(document.querySelector('.chance')).toBeNull()
-  await type(select('Tattoo for Farmers'), 'Leaf')
-  expect(select('How many of Farmers get a tattoo').value).toBe('25')
-  await type(select('How many of Farmers get a tattoo'), '100')
-  expect(select('How many of Farmers get a tattoo').value).toBe('100')
+  await choose('Shape of women for Guards', 'Slim')
+  await choose('Skin for Guards', 'Fair')
   await looked()
-  expect(select('Shape for Guards').value).toBe('*')
-  expect(lines('Everybody')[2]).toEqual(['First of the Farmers', 'Skin: Rough. Tattoo: Leaf'])
-  await press('Remove Farmers')
+  await go('Everyone')
+  // Guards come first, whenever somebody gives them a look.
+  expect(lines('Groups')).toEqual([
+    ['Guards', 'Slim. Fair', '2 people'],
+    ['Farmers', 'Any shape', '2 people'],
+  ])
+  expect(lines('What your mods bring')).toEqual([
+    ['1 shape', 'Slim'],
+    ['2 skins', 'Fair and Rough'],
+    ['1 tattoo', 'Leaf'],
+  ])
+  await go('Farmers')
+  await choose('Shape of women for Farmers', 'Automatic')
+  await choose('Skin for Farmers', 'Rough')
+  // Who gets a tattoo is a second question.
+  expect(document.querySelector('[aria-label="How many of Farmers get a tattoo"]')).toBeNull()
+  await choose('Tattoos for Farmers', 'Leaf')
+  expect(chosen('How many of Farmers get a tattoo')).toEqual(['One in four'])
+  await choose('How many of Farmers get a tattoo', 'All of them')
+  expect(chosen('How many of Farmers get a tattoo')).toEqual(['All of them'])
+  await looked()
+  await find('of the')
+  expect(lines()[2]).toEqual(['First of the Farmers', 'Skin: Rough. Tattoo: Leaf'])
+  // Several can count, and without any it is as before.
+  await go('Farmers')
+  await choose('Skin for Farmers', 'Fair')
+  expect(chosen('Skin for Farmers')).toEqual(['Fair', 'Rough'])
+  await choose('Skin for Farmers', 'Automatic')
+  await choose('Tattoos for Farmers', 'None')
   await looked()
   expect(status()).toBe('2 people get a look once you save.')
+  expect(document.querySelectorAll('nav .ln.own')).toHaveLength(1)
   // Those with a look come first.
-  expect(lines('Everybody').at(-1)).toEqual([
-    'Second of the Farmers',
-    'Nothing: no rule that fits has one',
-  ])
-  await press('Give everyone a look')
+  await find('of the')
+  expect(lines().at(-1)).toEqual(['Second of the Farmers', 'Nothing: no rule that fits has one'])
+  await go('Everyone')
+  await press('A look for everyone')
   await looked()
-  expect(lines('Who gets what')[1]).toEqual(['Everyone else', 'Any shape and any skin that fit'])
-  await press('Remove everyone')
-  await press('Remove Guards')
-  await type(select('Shape of your character'), 'Slim')
+  await go('Guards')
+  // Now automatic is any shape, so this is not there twice.
+  expect(choices('Shape of men for Guards')).toEqual([
+    'AutomaticAny shape that fits',
+    'OldMade for another body',
+  ])
+  await go('Everyone')
+  await press('A look for everyone')
+  await go('Guards')
+  await choose('Shape of women for Guards', 'Slim')
+  await choose('Skin for Guards', 'Fair')
+  await go('Your character')
+  await choose('Shape of your character', 'Slim')
   await looked()
   expect(status()).toBe('Only your character gets a shape once you save.')
-  expect(select('Shape of your character').selectedOptions[0]!.text).toBe('You: Slim (women)')
-  expect(button('Clear the list')).toBeDefined()
-  await type(select('Shape of your character'), '')
+  await choose('Shape of your character', 'As it is')
   await looked()
   expect(button('Save and deploy')).toBeUndefined()
-  expect(button('Clear the list')).toBeUndefined()
+  expect(button('Undo changes')).toBeUndefined()
 })
 
 test('one press leaves somebody alone, in the next deploy too', async () => {
   await open()
-  const followers = () => select('Followers').selectedOptions[0]!.text
-  // Without a list nobody gets anything, so there is nobody to leave alone.
-  expect(lines('Everybody')).toEqual([])
+  const followers = () => button('A look for followers')!.textContent
   await press('Give everyone a look')
   await until(() => status().startsWith('4 people'))
+  await find('of the')
+  await press('Second of the Guards')
   await press('Never change: Second of the Guards')
   await until(() => status().startsWith('Looking'))
   expect(status()).toBe('Looking at who gets what')
   await until(() => status().startsWith('2 people'))
   // It counts for all records of this person, and nobody else moves to this place.
-  expect(lines('Everybody').slice(0, 3)).toEqual([
-    ['First of the Guards', 'Nothing: you chose it'],
-    ['Second of the Guards', 'Nothing: you chose it'],
+  expect(lines().slice(0, 3)).toEqual([
+    ['First of the Guards', 'Nothing: you chose it', 'Never changes'],
+    ['Second of the Guards', 'Nothing: you chose it', 'Never changes'],
     ['First of the Farmers', 'Shape: Slim. Skin: Fair, Rough'],
   ])
-  expect(followers()).toBe('Followers stay as they are')
-  await type(select('Followers'), 'too')
-  await until(() => followers() === 'Followers get a look too')
+  await go('Everyone')
+  expect(followers()).toBe('Off')
+  await press('A look for followers')
+  await until(() => followers() === 'On')
   await press('Save and deploy')
   await until(() => document.querySelector('.at-note'))
   const list = JSON.parse(readFileSync(data('Atrium looks.json'), 'utf8')) as { people: object }
@@ -203,8 +267,11 @@ test('one press leaves somebody alone, in the next deploy too', async () => {
 
   await press('Run NPC looks')
   await until(() => status().endsWith('it is saved.'))
+  await find('of the')
+  await press('First of the Guards')
   await press('Can change again: First of the Guards')
   await until(() => status() === '4 people get a look once you save.')
+  await press('Second of the Guards')
   expect(button('Never change: Second of the Guards')).toBeDefined()
 })
 
@@ -247,6 +314,8 @@ const IS: Looks = {
   saved: null,
   people: { never: [], followers: false },
 }
+/** Who was asked never to change. */
+let never: string[]
 /** The window with this answer, and the rules that it sent. */
 async function made(
   answer: (rules: LooksRules) => Looks | string,
@@ -254,7 +323,8 @@ async function made(
   about?: (id: string) => Promise<Card>,
 ) {
   const sent: LooksRules[] = []
-  const ask = (async (type: string, body: { rules: LooksRules; id: string }) => {
+  const ask = (async (type: string, body: { rules: LooksRules; id: string; ids: string[] }) => {
+    if (type === 'neverChange') never = body.ids
     if (type === 'person' && about) return about(body.id)
     if (type === 'looks') {
       sent.push(body.rules)
@@ -274,15 +344,18 @@ async function made(
 
 test('it offers only what is there, and finds somebody in a long list', async () => {
   const sent = await made(() => IS)
-  expect(choices('Add a group')).toEqual(['Add a group', 'Guards (150)'])
+  const groups = [...document.querySelectorAll('.at-bench .cats .ln')]
+  expect(groups.map(({ textContent }) => textContent)).toEqual(['Guards150'])
+  await go('Your character')
   expect(choices('Shape of your character')).toEqual([
-    'No shape for your character',
-    'You: Both (women and men)',
-    'You: Lean (men, for another body)',
+    'As it is',
+    'BothFor women and men',
+    'LeanFor men, made for another body',
   ])
-  await type(select('Add a group'), 'Guards')
+  await go('Guards')
+  expect(document.querySelector('[aria-label="Skin for Guards"]')).toBeNull()
+  await choose('Shape of men for Guards', 'Any shape')
   await looked()
-  // There is no skin, so the rule does not ask for one.
   expect(sent.at(-1)).toEqual({
     everybody: false,
     player: null,
@@ -293,17 +366,16 @@ test('it offers only what is there, and finds somebody in a long list', async ()
       },
     ],
   })
-  expect(lines('Who gets what')).toEqual([['Guards 150 people']])
-  expect(lines('Good to know')).toEqual([
-    ['Does not fit', 'One. Two'],
-    ['A note', ''],
-  ])
+  await go('Everyone')
+  expect(lines('Groups')).toEqual([['Guards', 'Any shape', '150 people']])
+  expect(lines('Good to know')).toEqual([['Does not fit', 'One. Two'], ['A note']])
   expect(status()).toBe('151 people get a look once you save.')
   // Whoever gets nothing is at the end.
-  expect(lines('Everybody')).toHaveLength(100)
-  expect(lines('Everybody')[0]![0]).toBe('Guard 0')
-  await type(labelled('Find somebody'), 'guard 149')
-  expect(lines('Everybody')).toEqual([['Guard 149', 'Shape: one of A, B']])
+  await find('u')
+  expect(lines()).toHaveLength(100)
+  expect(lines()[0]![0]).toBe('Guard 0')
+  await find('guard 149')
+  expect(lines()).toEqual([['Guard 149', 'Shape: one of A, B']])
   await press('Save and deploy')
   await until(() => document.querySelector('.at-note'))
   expect(text('.at-note')).toContain('Can’t save the looksThe disk is full.')
@@ -312,15 +384,20 @@ test('it offers only what is there, and finds somebody in a long list', async ()
 test('what is chosen can be gone, and what is missing has to come first', async () => {
   const needs = ['RaceMenu, which Atrium looks needs']
   await made(() => ({ ...IS, plan: { ...IS.plan!, needs } }))
-  await type(select('Add a group'), 'Guards')
-  await type(select('Shape for Guards'), 'Lean')
+  await go('Guards')
+  await choose('Shape of men for Guards', 'Lean')
   await looked()
-  expect(text('.at-looks .need')).toContain('Not there yet: RaceMenu')
+  expect(status()).toBe(
+    'Not there yet: RaceMenu, which Atrium looks needs. Install it, then deploy.',
+  )
   expect(off('Save and deploy')).toBe(true)
   await made(() => ({ ...IS, presets: [] }), false)
-  expect(select('Shape for Guards').selectedOptions[0]!.text).toBe('Lean (gone)')
-  expect(off('Give everyone a look')).toBe(true)
+  expect(off('A look for everyone')).toBe(true)
+  await go('Guards')
+  expect(text('.at-pane')).toContain('Lean is not in this profile.')
   expect(off('Save and deploy')).toBe(false)
+  await press('Leave out')
+  expect(document.querySelector('nav .ln.own')).toBeNull()
 })
 
 test('a failure is in the window, and can be tried again', async () => {
@@ -333,7 +410,8 @@ test('a failure is in the window, and can be tried again', async () => {
 
 test('a list that the program refuses can be cleared', async () => {
   await made(({ rules }) => (rules.length ? 'This rule is damaged.' : IS))
-  await type(select('Add a group'), 'Guards')
+  await go('Guards')
+  await choose('Shape of men for Guards', 'Lean')
   await until(() => status() === 'This rule is damaged.')
   await press('Clear the list')
   await until(() => button('Give everyone a look'))
@@ -371,8 +449,8 @@ test('a pinned one opens its own window from every page', async () => {
   await press('Close')
   await visit('tools')
   await press('Run NPC clothing')
-  expect(document.querySelectorAll('.at-wardrobe')).toHaveLength(1)
-  expect(dialog()).toBeNull()
+  expect(document.querySelectorAll('.at-bench')).toHaveLength(1)
+  expect(text('.at-bench h2')).toBe('NPC clothing')
 })
 
 test('a problem that another tool can repair opens that tool', async () => {
@@ -387,7 +465,7 @@ test('a problem that another tool can repair opens that tool', async () => {
   writeFileSync(data('SKSE/Plugins/skee64.ini'), '[Overlays/Hands]\niNumOverlays=0\n')
   await press('Give everyone a look')
   await looked()
-  const buttons = document.querySelectorAll('[aria-label="Good to know"] button')
+  const buttons = document.querySelectorAll('.problems button')
   expect(buttons).toHaveLength(2)
   await press('Open Mod settings: No paints on hands')
   expect(dialog()).toBeNull()
@@ -404,10 +482,13 @@ test('a press on a name says who decides how somebody looks', async () => {
   await until(() => document.querySelector('.at-note'))
   await press('Run NPC looks')
   await until(() => status().endsWith('it is saved.'))
+  await find('of the')
   await press('First of the Guards')
   const card = () => text('[aria-label="About First of the Guards"]')
   await until(() => card().startsWith('Clothes'))
-  expect(card()).toBe('ClothesRags, their ownShapeSlim, by a ruleSkinFair, Rough, by a rule')
+  expect(card()).toBe(
+    'ClothesRags, their ownShapeSlim, by a ruleSkinFair, Rough, by a ruleNever change',
+  )
   // One card is open at a time, and what is not saved is not in it.
   await press('Second of the Guards')
   expect(document.querySelectorAll('.card')).toHaveLength(1)
@@ -422,6 +503,7 @@ test('about a child the card only says that there is nothing', async () => {
   await made(() => ({ ...IS, plan: { ...IS.plan!, npcs: [child] } }))
   await press('Give everyone a look')
   await looked()
+  await find('child')
   await press('Child')
   await until(() => !text('.card').startsWith('Looking'))
   expect(text('.card')).toBe(refuses)
@@ -437,10 +519,30 @@ test('a late answer does not take the place of the open card', async () => {
   await made(() => IS, true, about)
   await press('Give everyone a look')
   await looked()
+  await find('guard')
   await press('Guard 1')
   await press('Guard 2')
   await act(async () => ends.get('0xGuard 1')!())
-  expect(text('.card')).toBe('Looking at who decides it')
+  expect(text('.card')).toContain('Looking at who decides it')
   await act(async () => ends.get('0xGuard 2')!())
   expect(text('.card')).toContain('Shape0xGuard 2, xSkinNone, yTattooOak, z')
+})
+
+test('people with the same name are one line', async () => {
+  const bandit = (id: string, shape: string) => ({ ...person('Bandit'), id, shape })
+  const npcs = [bandit('1', 'Slim'), bandit('2', 'Lean'), bandit('3', 'Slim'), person('Lydia')]
+  await made(() => ({ ...IS, plan: { ...IS.plan!, npcs } }))
+  await press('Give everyone a look')
+  await looked()
+  await find('i')
+  expect(lines()).toEqual([
+    ['Bandit', 'Shape: Slim and Shape: Lean', '3 people'],
+    ['Lydia', expect.any(String)],
+  ])
+  await press('Bandit')
+  // The most common one comes first.
+  expect(text('.card')).toBe('2 peopleShape: Slim1 personShape: LeanNever change')
+  // It counts for all of them.
+  await press('Never change: Bandit')
+  expect(never).toEqual(['1', '2', '3'])
 })

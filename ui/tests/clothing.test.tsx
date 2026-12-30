@@ -1,5 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { act } from 'react'
 import { expect, test } from 'vitest'
 import type { Clothing, ClothingRules } from '../clothing'
 import type { Desk } from '../requests'
@@ -28,16 +29,43 @@ const DISTRIBUTOR = 'SKSE/Plugins/po3_SpellPerkItemDistributor.dll'
 const INI = '~Atrium clothing_DISTR.ini'
 const data = (file: string) => join(app.dir, 'test-data', file)
 const read = () => readFileSync(data(INI), 'utf8')
-const status = () => text('.at-wardrobe > [role=status]')
+const status = () => text('.at-bench :is(footer, .none) > [role=status]')
 /** What Tools says about it. */
 const state = () => text('.at-toollist [data-id]:has([aria-label="Edit NPC clothing"]) .status')
 const select = (label: string) => labelled<HTMLSelectElement>(label)
-const lines = (group: string) =>
-  [...document.querySelectorAll(`[role=group][aria-label="${group}"] li`)].map((li) =>
+/** What is in the list below this title, or of people. */
+const lines = (title?: string) => {
+  const parts = [...document.querySelectorAll('.at-pane .part')]
+  const part = title && parts.find((part) => part.querySelector('h3')!.textContent === title)
+  const all = part ? [...part.querySelectorAll('li')] : document.querySelectorAll('.people > li')
+  return [...all].map((li) =>
     [...li.querySelectorAll(':scope > :is(span, .at-link)')].map((child) =>
       child.textContent!.trim(),
     ),
   )
+}
+/** Opens one of the lines at the left. */
+const open = async (name: string) =>
+  act(async () =>
+    [...document.querySelectorAll<HTMLElement>('.at-bench nav .ln')]
+      .find((line) => line.querySelector('span')!.textContent === name)!
+      .click(),
+  )
+const tile = (label: string, name: string) =>
+  [...labelled(label).querySelectorAll<HTMLButtonElement>('button')].find(
+    (tile) => tile.querySelector('span')!.textContent === name,
+  )!
+const choose = async (label: string, name: string) => act(async () => tile(label, name).click())
+const chosen = (label: string) =>
+  [...labelled(label).querySelectorAll('[aria-checked=true] > span:first-child')].map(
+    (name) => name.textContent,
+  )
+/** The clothes of the mods, on their own page. */
+const wardrobe = () =>
+  [...labelled('Clothes of your mods').querySelectorAll('li > div')].map((mod) =>
+    [...mod.children].map((child) => child.textContent),
+  )
+const find = (name: string) => type(labelled('Find somebody'), name)
 /** The program has looked at the last change. */
 const looked = () => until(() => !status().startsWith('Looking'))
 
@@ -68,16 +96,10 @@ async function show(props: { desk?: Desk } = {}) {
   await visit('tools')
   await until(() => button('Run NPC clothing'))
   await run()
-  await until(
-    () =>
-      button('Dress everyone') ??
-      button('Clear the list') ??
-      button('Deploy') ??
-      button('Try again'),
-  )
+  await until(() => button('Close') && status() !== 'Looking at the clothes')
 }
 /** A deployed profile with two mods. The program is the stand-in beside the bridge. */
-async function open() {
+async function start() {
   await dispatch({ type: 'load' })
   const rows = [
     mod(1, 'Distributor', DISTRIBUTOR),
@@ -91,7 +113,7 @@ async function open() {
 }
 
 test('one press dresses everyone, and nothing changes before the second one', async () => {
-  await open()
+  await start()
   expect(status()).toBe('2 mods have clothes that nobody wears yet.')
   expect(state()).toBe('Ready')
   await press('Dress everyone')
@@ -99,8 +121,12 @@ test('one press dresses everyone, and nothing changes before the second one', as
   expect(status()).toBe('2 people get new clothes once you save.')
   expect(state()).toBe('Not saved yet')
   expect(document.querySelector('[aria-label="Tools, clothes not saved yet"]')).not.toBeNull()
-  expect(lines('Who gets what')).toEqual([['Guards 1 person'], ['Farmers 1 person']])
-  expect(lines('Everybody')).toEqual([
+  expect(lines('Groups')).toEqual([
+    ['Guards', 'Same kind as now', '1 of 2 people'],
+    ['Farmers', 'Same kind as now', '1 of 2 people'],
+  ])
+  await find('of the')
+  expect(lines()).toEqual([
     ['First of the Guards (Guards)', 'Silk.esp, Wool.esp'],
     ['First of the Farmers (Farmers)', 'Silk.esp, Wool.esp'],
     ['Second of the Guards (Guards)', 'Keeps: They can follow you.'],
@@ -113,7 +139,7 @@ test('one press dresses everyone, and nothing changes before the second one', as
   expect(text('.at-note')).toContain('The clothes are saved')
   expect(read()).toContain('Guards')
   // Notes are behind a window, so it went away before.
-  expect(document.querySelector('.at-wardrobe')).toBeNull()
+  expect(document.querySelector('.at-bench')).toBeNull()
   await run()
   await until(() => status().endsWith('it is saved.'))
   expect(status()).toBe('2 people get new clothes, and it is saved.')
@@ -125,28 +151,51 @@ test('one press dresses everyone, and nothing changes before the second one', as
   await show()
   await until(() => status().endsWith('it is saved.'))
   await show()
-  expect(lines('Who gets what').map(([name]) => name!.split(' ')[0])).toEqual(['Guards', 'Farmers'])
-  // Each line can be changed or removed.
-  await press('Remove Farmers')
-  await type(select('Clothes for Guards'), 'heavy,light')
-  await type(select('Mod for Guards'), 'Wool.esp')
+  expect(button('Undo changes')).toBeUndefined()
+})
+
+test('each group can have something else, or nothing', async () => {
+  await start()
+  await press('Dress everyone')
+  await until(() => status().startsWith('2 people'))
+  await open('Farmers')
+  await press('New clothes for Farmers')
+  expect(text('.at-pane')).toBe('They keep the clothes that they wear now.')
+  await open('Guards')
+  expect(chosen('Clothes for Guards')).toEqual(['Automatic'])
+  expect(chosen('Mods for Guards')).toEqual(['All new clothes'])
+  await choose('Clothes for Guards', 'Fine clothes')
+  await choose('Mods for Guards', 'Wool')
   // What is on the page is still about the old list.
   expect(status()).toBe('Looking at who gets what')
   expect((button('Save and deploy') as HTMLButtonElement | undefined)?.disabled).not.toBe(false)
   await until(() => status().startsWith('1 person'))
   expect(status()).toBe('1 person gets new clothes once you save.')
-  expect(lines('Everybody')[0]).toEqual(['First of the Guards (Guards)', 'Wool.esp, heavy, light'])
+  expect(lines()[0]).toEqual(['First of the Guards', 'Wool.esp, fine'])
+  expect(document.querySelectorAll('nav .ln.own')).toHaveLength(1)
   await press('Save and deploy')
   await until(() => document.querySelector('.at-note'))
+  expect(read()).toContain('Guards')
   expect(read()).not.toContain('Farmers')
   expect((await profile()).rows).toHaveLength(4)
+})
 
-  // Without a list, people get their own clothes back.
+test('without a list, people get their own clothes back', async () => {
+  await start()
+  await press('Dress everyone')
+  await until(() => status().startsWith('2 people'))
+  await press('Save and deploy')
+  await until(() => document.querySelector('.at-note'))
   await run()
   await until(() => status().endsWith('it is saved.'))
-  await press('Clear the list')
+  await press('New clothes for everyone')
   await until(() => button('Save and deploy'))
-  expect(status()).toBe('The list is empty, so everybody gets their own clothes back.')
+  expect(status()).toBe('Everybody gets their own clothes back once you save.')
+  // It can be taken back until then.
+  await press('Undo changes')
+  await until(() => status().endsWith('it is saved.'))
+  await press('New clothes for everyone')
+  await until(() => button('Save and deploy'))
   await press('Save and deploy')
   await until(() => !existsSync(data(INI)))
   await run()
@@ -156,24 +205,27 @@ test('one press dresses everyone, and nothing changes before the second one', as
 })
 
 test('one press leaves somebody alone, in the next deploy too', async () => {
-  await open()
-  const followers = () => select('Followers').selectedOptions[0]!.text
+  await start()
+  const followers = () => button('New clothes for followers')!.textContent
   await press('Dress everyone')
   await until(() => status().startsWith('2 people'))
+  await find('of the')
+  await press('First of the Guards (Guards)')
   await press('Never change: First of the Guards')
   await until(() => status().startsWith('Looking'))
   expect(status()).toBe('Looking at who gets what')
   await until(() => status().startsWith('1 person'))
   // It counts for all records of this person, and nobody else moves to this place.
-  expect(lines('Everybody')).toEqual([
-    ['First of the Guards (Guards)', 'Keeps: You chose it.'],
-    ['Second of the Guards (Guards)', 'Keeps: You chose it.'],
+  expect(lines()).toEqual([
+    ['First of the Guards (Guards)', 'Keeps: You chose it.', 'Never changes'],
+    ['Second of the Guards (Guards)', 'Keeps: You chose it.', 'Never changes'],
     ['First of the Farmers (Farmers)', 'Silk.esp, Wool.esp'],
     ['Second of the Farmers (Farmers)', 'Keeps: They can follow you.'],
   ])
-  expect(followers()).toBe('Followers keep their gear')
-  await type(select('Followers'), 'too')
-  await until(() => followers() === 'Followers get clothes too')
+  await open('Everyone')
+  expect(followers()).toBe('Off')
+  await press('New clothes for followers')
+  await until(() => followers() === 'On')
   await until(() => status().startsWith('2 people'))
   await press('Save and deploy')
   await until(() => document.querySelector('.at-note'))
@@ -183,49 +235,63 @@ test('one press leaves somebody alone, in the next deploy too', async () => {
 
   await run()
   await until(() => status().endsWith('it is saved.'))
+  await open('Guards')
+  await press('Second of the Guards')
   await press('Can change again: Second of the Guards')
   await until(() => status() === '4 people get new clothes once you save.')
+  await press('First of the Guards')
   expect(button('Never change: First of the Guards')).toBeDefined()
 })
 
 test('a group comes to its place, and a mod can be for nobody', async () => {
-  await open()
-  await type(select('Add a group'), 'Farmers')
-  await type(select('Add a group'), 'Guards')
+  await start()
+  await open('Farmers')
+  await press('New clothes for Farmers')
+  await open('Guards')
+  await press('New clothes for Guards')
   await until(() => status().startsWith('2 people'))
-  // Guards come first, whenever somebody adds them.
-  expect(lines('Who gets what').map(([name]) => name)).toEqual([
-    'Guards 1 person',
-    'Farmers 1 person',
-  ])
-  expect(document.querySelector('[aria-label="Add a group"]')).toBeNull()
-  await type(select('Clothes for Guards'), 'light')
-  expect(select('Clothes for Farmers').value).not.toBe('light')
-  expect(lines('Clothes of your mods')[0]).toEqual([
+  // Guards come first, whenever somebody turns them on.
+  const kept = JSON.parse(localStorage.getItem('atrium.clothing')!) as Record<string, ClothingRules>
+  expect(kept.default!.rules.map(({ name }) => name)).toEqual(['Guards', 'Farmers'])
+  expect(tile('Clothes for Guards', 'Robes').disabled).toBe(true)
+  expect(tile('Clothes for Guards', 'Robes').dataset.hint).toBe('None of these mods has robes')
+  await open('Your mods')
+  expect(wardrobe()[0]).toEqual([
     'Silk',
     '2 fine clothes. Not sure about 1: its name says fine and simple.',
   ])
-  await type(select('What Silk is'), 'nobody')
+  await press('Clothes of Silk')
+  expect(select('What Silk is').disabled).toBe(true)
   await looked()
-  expect(lines('Everybody')[0]![1]).toBe('Wool.esp, light')
-  await type(select('What Wool is'), 'nobody')
+  await open('Guards')
+  expect(lines()[0]![1]).toBe('Wool.esp')
+  expect(tile('Mods for Guards', 'Silk').disabled).toBe(true)
+  await open('Your mods')
+  await press('Clothes of Wool')
   await looked()
   expect(status()).toBe('Nobody gets new clothes with this list.')
-  expect(lines('Good to know')).toEqual([['There is no mod with clothes.', '']])
+  await open('Everyone')
+  expect(text('.at-pane .part li')).toBe('There is no mod with clothes.')
   // Nothing was saved, so there is nothing to take back.
   expect(button('Save and deploy')).toBeUndefined()
-  await press('Clear the list')
+  await press('New clothes for everyone')
   await looked()
   expect(status()).toBe('No mod has clothes that nobody wears yet. Install one, then deploy.')
   expect((button('Dress everyone') as HTMLButtonElement).disabled).toBe(true)
-  await type(select('What Silk is'), '')
-  await type(select('Add a group'), 'Guards')
+  await open('Your mods')
+  await press('Clothes of Silk')
+  await type(select('What Silk is'), 'robes')
+  await open('Guards')
+  await press('New clothes for Guards')
   await looked()
-  expect(lines('Everybody')[0]![1]).toBe('Silk.esp')
+  expect(lines()[0]![1]).toBe('Silk.esp')
+  // What the user says about a mod counts for all of it.
+  expect(tile('Clothes for Guards', 'Robes').textContent).toContain('3 outfits')
+  expect(tile('Clothes for Guards', 'Fine clothes').disabled).toBe(true)
 })
 
 test('changes of the profile are deployed first', async () => {
-  await open()
+  await start()
   const turn = async (enabled: boolean) => {
     const { id, revision, rows } = await profile()
     const now = rows.map((row, i) => (i === 1 ? { ...row, enabled } : row))
@@ -236,7 +302,8 @@ test('changes of the profile are deployed first', async () => {
   await show()
   await press('Dress everyone')
   await looked()
-  expect(lines('Everybody')[0]![1]).toBe('Wool.esp')
+  await open('Guards')
+  expect(lines()[0]![1]).toBe('Wool.esp')
   await turn(true)
   await show()
   await until(() => button('Save and deploy'))
@@ -299,8 +366,9 @@ async function made(plan: (rules: ClothingRules) => Clothing | string) {
 test('it only offers groups that are in the game, and finds somebody in a long list', async () => {
   const sent = await made(() => PLAN)
   expect(status()).toBe('1 mod has clothes that nobody wears yet.')
-  expect(lines('Clothes of your mods')).toEqual([
-    ['New', '1 strong armour, 2 robes.'],
+  await open('Your mods')
+  expect(wardrobe()).toEqual([
+    ['New', '1 strong armour, 2 robes'],
     ['Worn', '1,200 heavy armour. 1 person may wear it already.'],
     ['Odd', 'Not sure about 3: it is a hat.'],
   ])
@@ -308,13 +376,15 @@ test('it only offers groups that are in the game, and finds somebody in a long l
   await looked()
   expect(sent.at(-1)!.rules.map(({ name }) => name)).toEqual(['Guards'])
   expect(status()).toBe('150 people get new clothes once you save.')
-  expect(lines('Everybody')).toHaveLength(100)
-  expect(text('.at-clothing')).toContain('And 50 more.')
-  await type(labelled('Find somebody'), 'guard 149')
-  expect(lines('Everybody')).toEqual([['Guard 149 (Guards)', 'Plate']])
-  expect(text('.at-clothing')).not.toContain('more. Search')
-  await type(labelled('Find somebody'), 'Lydia')
-  expect(text('.at-clothing')).toContain('Nobody has this name.')
+  await open('Guards')
+  expect(lines()).toHaveLength(100)
+  expect(text('.at-pane')).toContain('And 50 more.')
+  await find('guard 149')
+  expect(lines()).toEqual([['Guard 149 (Guards)', 'Plate']])
+  expect(text('.at-pane')).not.toContain('more. Search')
+  await find('Lydia')
+  expect(text('.at-pane')).toBe('Nobody in the groups that are on has this name.')
+  await open('Your mods')
   await type(select('What Odd is'), 'fine')
   await type(select('What Odd is'), '')
   await looked()
@@ -327,7 +397,7 @@ test('it only offers groups that are in the game, and finds somebody in a long l
 
 test('without the mod that dresses people, nothing can be saved', async () => {
   await made(() => ({ ...PLAN, distributor: false }))
-  expect(text('.at-clothing')).toContain('Spell Perk Item Distributor')
+  expect(status()).toContain('Spell Perk Item Distributor')
   await press('Dress everyone')
   await looked()
   expect((button('Save and deploy') as HTMLButtonElement).disabled).toBe(true)
@@ -342,6 +412,7 @@ test('a failure is in the window, and can be tried again', async () => {
 
 test('a list that the program refuses can be cleared', async () => {
   const sent = await made(({ rules }) => (rules.length ? 'Kind "fine" is unknown.' : PLAN))
+  await open('Your mods')
   await type(select('What Odd is'), 'fine')
   await press('Dress everyone')
   await until(() => status() === 'Kind "fine" is unknown.')
@@ -380,9 +451,9 @@ test('Deploy in the window opens it again with an answer', async () => {
 })
 
 test('it is a tool like the others, and stays away once it is removed', async () => {
-  await open()
+  await start()
   await press('Close')
-  expect(document.querySelector('.at-wardrobe')).toBeNull()
+  expect(document.querySelector('.at-bench')).toBeNull()
   // A pinned one opens the same window from every page.
   await press('Pin NPC clothing')
   await visit('mods')
@@ -410,24 +481,26 @@ test('it is a tool like the others, and stays away once it is removed', async ()
 })
 
 test('a press on a name says who decides what somebody wears', async () => {
-  await open()
+  await start()
   await press('Dress everyone')
   await until(() => status().startsWith('2 people'))
   const card = () => text('[aria-label="About First of the Guards"]')
-  const name = 'First of the Guards (Guards)'
+  const name = 'First of the Guards'
+  await open('Guards')
   await press(name)
   await until(() => card().startsWith('Clothes'))
   const later = 'What you changed in this list is not in here before you save.'
-  expect(card()).toBe('ClothesRags, their own' + later)
+  expect(card()).toBe('ClothesRags, their own' + 'Never change' + later)
   await press('Save and deploy')
   await until(() => document.querySelector('.at-note'))
 
   await run()
   await until(() => status().endsWith('it is saved.'))
+  await open('Guards')
   await press(name)
   await until(() => card().startsWith('Clothes'))
   const own = 'Silk.esp, Wool.esp, by your list, with a chance of 49%'
-  expect(card()).toBe(`Clothes${own}. Else Rags, their own`)
+  expect(card()).toBe(`Clothes${own}. Else Rags, their ownNever change`)
   await press(name)
   expect(document.querySelector('.card')).toBeNull()
 })

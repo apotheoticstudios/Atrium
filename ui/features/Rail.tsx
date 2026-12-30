@@ -9,6 +9,7 @@ export function RailLine({
   about,
   here,
   quiet = false,
+  own = false,
   worst,
   end,
   go,
@@ -18,6 +19,8 @@ export function RailLine({
   /** The list shows this one. */
   here: boolean
   quiet?: boolean
+  /** The user has changed something in it. */
+  own?: boolean
   /** The sign of the worst thing in it. */
   worst?: Worst
   /** What stands at its end, such as a number. */
@@ -26,7 +29,7 @@ export function RailLine({
 }) {
   return (
     <button
-      className={'ln' + (quiet ? ' quiet' : '')}
+      className={'ln' + (quiet ? ' quiet' : '') + (own ? ' own' : '')}
       {...hint(about)}
       aria-current={here}
       onClick={go}

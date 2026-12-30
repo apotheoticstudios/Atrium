@@ -1,28 +1,41 @@
 import { useState } from 'react'
-import { Icon } from '../icons'
 import type { Card, Person, Reason } from '../people'
-import type { Mirror, Wardrobe } from './dress'
+import { people, type Mirror, type Wardrobe } from './dress'
 import { failure } from './failure'
+import { list } from './words'
 
-/** How many people the list shows at once. */
+/** How many lines there are at once. */
 const MOST = 100
+/** How many different things a card names. */
+const FEW = 12
 type Craft = Pick<Wardrobe | Mirror, 'saving' | 'neverChange' | 'person'> & {
   is: { needed: boolean; people: { never: string[] } }
 }
 
-/** A long list of people, with a search. A press on a name says who decides how they look. */
+type Line = [one: Person, name: string, more: string]
+
+/**
+ * A long list of people. A press on a name says who decides how they look.
+ * Those with the same name, such as bandits, are one line, and a press says what they get.
+ */
 export function Everybody({
   lines,
+  query,
   craft: { is, saving, neverChange, person },
 }: {
-  lines: [one: Person, name: string, more: string][]
+  lines: Line[]
+  query: string
   craft: Craft
 }) {
-  const [query, setQuery] = useState('')
   const [card, setCard] = useState<{ id: string; is?: Card; error?: string }>()
-  const found = lines.filter(([, name, more]) =>
-    `${name} ${more}`.toLowerCase().includes(query.toLowerCase()),
-  )
+  const found = new Map<string, Line[]>()
+  for (const line of lines) {
+    const [, name, more] = line
+    if (!`${name} ${more}`.toLowerCase().includes(query.toLowerCase())) continue
+    const same = found.get(name)
+    if (same) same.push(line)
+    else found.set(name, [line])
+  }
   async function open(id: string) {
     const next = { id }
     setCard(next)
@@ -33,83 +46,105 @@ export function Everybody({
     // Somebody else can be open by now.
     setCard((now) => (now === next ? done : now))
   }
-  if (!lines.length) return null
+  if (!lines.length && !query) return null
   return (
     <>
-      <label className="at-find">
-        <Icon name="search" />
-        <input
-          className="t-small"
-          type="search"
-          placeholder="Find somebody"
-          aria-label="Find somebody"
-          spellCheck={false}
-          value={query}
-          onChange={(e) => setQuery(e.currentTarget.value)}
-        />
-      </label>
-      {found.length > 0 && (
-        <div role="group" aria-label="Everybody">
-          <h3 className="t-small">Everybody</h3>
-          <ul className="at-facts">
-            {found.slice(0, MOST).map(([one, name, more], i) => {
-              const isOpen = card?.id === one.id
-              const stays = is.people.never.includes(one.id)
-              const text = stays ? 'Can change again' : 'Never change'
-              return (
-                <li key={i}>
-                  <button
-                    className="at-link t-body"
-                    aria-expanded={isOpen}
-                    disabled={saving}
-                    onClick={() => (isOpen ? setCard(undefined) : void open(one.id))}
-                  >
-                    <span>{name}</span>
-                  </button>
-                  <span className="t-small muted">{more}</span>
-                  <button
-                    className="at-btn t-small quiet"
-                    aria-label={`${text}: ${one.name}`}
-                    disabled={saving}
-                    onClick={() => neverChange([one.id, ...one.other_records], !stays)}
-                  >
-                    {text}
-                  </button>
-                  {isOpen && (
-                    <div className="card t-small" role="group" aria-label={`About ${one.name}`}>
-                      {card.is ? (
-                        <dl>
-                          {about(card.is).map(([what, text], i) => (
-                            <div key={i}>
-                              <dt className="muted">{what}</dt>
-                              <dd>{text}</dd>
-                            </div>
-                          ))}
-                        </dl>
-                      ) : (
-                        <p role="status">{card.error ?? 'Looking at who decides it'}</p>
-                      )}
-                      {card.is && is.needed && (
-                        <p className="muted">
-                          What you changed in this list is not in here before you save.
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </li>
-              )
-            })}
-          </ul>
-        </div>
+      {found.size > 0 && (
+        <ul className="at-facts people" aria-label="People">
+          {[...found].slice(0, MOST).map(([name, all]) => {
+            const [one] = all[0]!
+            const many = all.length > 1
+            const isOpen = card?.id === one.id
+            const stays = all.every(([{ id }]) => is.people.never.includes(id))
+            const text = stays ? 'Can change again' : 'Never change'
+            const gets = often(all.map(([, , more]) => more))
+            const rest = gets.slice(FEW).reduce((sum, [, n]) => sum + n, 0)
+            return (
+              <li key={name}>
+                <button
+                  className="at-link t-body"
+                  aria-expanded={isOpen}
+                  disabled={saving}
+                  onClick={() =>
+                    isOpen ? setCard(undefined) : many ? setCard({ id: one.id }) : void open(one.id)
+                  }
+                >
+                  <span>{name}</span>
+                </button>
+                <span className="t-small muted">{list(gets.map(([more]) => more))}</span>
+                {(stays || many) && (
+                  <span className={'t-small' + (stays ? '' : ' muted')}>
+                    {stays ? 'Never change' + (many ? '' : 's') : people(all.length)}
+                  </span>
+                )}
+                {isOpen && (
+                  <div className="card t-small" role="group" aria-label={`About ${one.name}`}>
+                    {many ? (
+                      <dl className="gets">
+                        {[
+                          ...gets.slice(0, FEW),
+                          ...(rest ? [['Something else', rest] as const] : []),
+                        ].map(([more, n]) => (
+                          <div key={more}>
+                            <dt className="muted">{people(n)}</dt>
+                            <dd>{more}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    ) : card.is ? (
+                      <dl>
+                        {about(card.is).map(([what, text], i) => (
+                          <div key={i}>
+                            <dt className="muted">{what}</dt>
+                            <dd>{text}</dd>
+                          </div>
+                        ))}
+                      </dl>
+                    ) : (
+                      <p role="status">{card.error ?? 'Looking at who decides it'}</p>
+                    )}
+                    {!card.error && (
+                      <button
+                        className="at-btn t-small"
+                        aria-label={`${text}: ${one.name}`}
+                        disabled={saving}
+                        onClick={() =>
+                          neverChange(
+                            all.flatMap(([{ id, other_records }]) => [id, ...other_records]),
+                            !stays,
+                          )
+                        }
+                      >
+                        {text}
+                      </button>
+                    )}
+                    {card.is && is.needed && (
+                      <p className="muted">
+                        What you changed in this list is not in here before you save.
+                      </p>
+                    )}
+                  </div>
+                )}
+              </li>
+            )
+          })}
+        </ul>
       )}
       <p className="t-small muted" aria-live="polite">
-        {!found.length
-          ? 'Nobody has this name.'
-          : found.length > MOST &&
-            `And ${(found.length - MOST).toLocaleString('en-US')} more. Search for a name to see them.`}
+        {!found.size
+          ? 'Nobody in the groups that are on has this name.'
+          : found.size > MOST &&
+            `And ${(found.size - MOST).toLocaleString('en-US')} more. Search for a name to see them.`}
       </p>
     </>
   )
+}
+
+/** Each text once, with how often it is there. The most common one comes first. */
+function often(texts: string[]) {
+  const found = new Map<string, number>()
+  for (const text of texts) found.set(text, (found.get(text) ?? 0) + 1)
+  return [...found].sort(([, a], [, b]) => b - a)
 }
 
 /** Who decides what, with the one that counts most first. */
