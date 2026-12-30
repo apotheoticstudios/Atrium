@@ -17,6 +17,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 ## In progress
 
 - **Loading screen for a switch of profile, Launch and tools locked while Atrium deploys, back/forward/reload for the windows of websites, a page for each collection, a folder tree in Conflicts, and only mandatory requirements** (Claude): `ui/App.tsx`, `ui/design.css`, `ui/features/` (`deploy`, `Profiles`, `Tools`, `Sidebar`, `BrowseMod`, `nexus`, `Collections`, `BrowseCollections`, `collect`, `Conflicts`, `Problems`, `fixes`), `ui/tests/`, `src-tauri/src/sites.rs`, `src-tauri/src/main.rs`, `src-tauri/src/nexus.rs`, `crates/storage/src/preview/`, `crates/storage/src/needs.rs`, `crates/storage/src/health.rs`, `crates/storage/src/deployment.rs`, `crates/storage/src/launcher.rs`.
+- **A page for the settings of mods** (Claude): `crates/storage/src/mod_settings.rs`, `crates/storage/src/requests.rs`, `crates/storage/src/lib.rs`, `crates/storage/src/deployment/location.rs`, `crates/storage/examples/atrium-settings.rs`, `ui/features/ModSettings.tsx`, `ui/features/keys.ts`, `ui/modsettings.ts`, `ui/requests.ts`, `ui/main.tsx`, `ui/icons.tsx`, `package.json`. A few lines in `ui/App.tsx`, `ui/features/Sidebar.tsx` and `ui/design.css` follow once those are free.
 
 ## Hands-on queue for Codex
 
