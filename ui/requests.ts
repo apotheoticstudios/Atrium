@@ -13,6 +13,7 @@ import type {
   Verified,
 } from './history'
 import type { ModSettings } from './modsettings'
+import type { Outfits } from './outfits'
 import type { IniChange, IniFile, IniSetting, Needed, Save } from './saves'
 import type { Summary } from './preview'
 import type { Fits } from './problems'
@@ -209,6 +210,18 @@ export type Answers = {
   modSettings: ModSettings
   /** Goes back to the default of the mod if there is no value. */
   setModSetting: null
+  /** Whether the program that builds outfits is there. */
+  hasOutfits: boolean
+  outfits: Outfits
+  /** Builds what has changed and then says the same as `outfits`. The desktop first asks whether
+   * BodySlide may start, and nothing comes back after a no. */
+  buildOutfits: Outfits | null
+  /** Makes a mod of what was built. If nothing was, its last version is still in the profile. */
+  keepOutfits: {
+    name: string
+    made: 'added' | 'updated' | 'same' | 'nothing'
+    id: string | null
+  }
   /** Whether Skyrim only gets the saves of this profile. */
   ownSaves: boolean
   setOwnSaves: null

@@ -16,7 +16,7 @@ mod evidence;
 mod tests;
 pub(crate) mod watch;
 
-pub(crate) use capture::{made_from, Gathered, MADE};
+pub(crate) use capture::{is_clutter, made_from, Gathered, MADE};
 pub use capture::{Capture, Made, Output};
 pub use causes::{Cause, Certainty};
 pub use evidence::Finding;

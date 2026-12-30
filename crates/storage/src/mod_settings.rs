@@ -1,26 +1,32 @@
 //! The settings of mods, which the program `atrium-settings` reads and writes. It is not a part of
 //! Atrium. Without it, the page for them is not there.
-use crate::{library, preview::Provider, Failure, Inspect, Result, Store, Target};
+use crate::{
+    helper::{inside, Helper},
+    library,
+    preview::Provider,
+    Failure, Inspect, Result, Store, Target,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
     collections::HashMap,
-    env::consts::EXE_SUFFIX,
     fs,
-    io::{Read, Seek},
-    path::{Path, PathBuf, MAIN_SEPARATOR},
-    process::{Child, Command, Stdio},
-    time::{Duration, Instant},
+    path::{Path, PathBuf},
+    process::Command,
+    time::Duration,
 };
 
+pub(crate) const PROGRAM: Helper = Helper {
+    file: "atrium-settings",
+    called: "The settings program",
+    code: "MOD_SETTINGS",
+};
 const MISSING: Failure = Failure::new(
     "NO_SETTINGS_PROGRAM",
     "The program for the settings of mods is not beside Atrium.",
 );
 /// A list of 27,000 settings takes it half a second.
 const PATIENCE: Duration = Duration::from_secs(30);
-/// How much of a refusal is shown.
-const SAID: u64 = 2000;
 
 #[derive(Debug, Deserialize, Serialize)]
 pub struct ModSettings {
@@ -65,13 +71,6 @@ impl Mod {
             false => format!("mcm/settings/{name}.ini"),
         }
     }
-}
-
-/// Where the program is, if it is there.
-pub(crate) fn program() -> Option<PathBuf> {
-    let program = format!("atrium-settings{EXE_SUFFIX}");
-    let program = std::env::current_exe().ok()?.with_file_name(program);
-    program.is_file().then_some(program)
 }
 
 impl Store {
@@ -179,35 +178,11 @@ impl Store {
 
 fn list(program: &Path, data: &Path) -> Result<ModSettings> {
     let text = run(program, &["list"], data, [], PATIENCE)?;
-    let odd = |error| failed(format!("Its answer is odd: {error}"));
-    let mut all: ModSettings = serde_json::from_slice(&text).map_err(odd)?;
+    let mut all: ModSettings = PROGRAM.parse(&text)?;
     for problem in &mut all.problems {
         *problem = inside(data, problem);
     }
     Ok(all)
-}
-
-/// Names the files in Data without the folders above it.
-fn inside(data: &Path, text: &str) -> String {
-    let data = data.to_string_lossy();
-    let data = data.trim_end_matches(MAIN_SEPARATOR);
-    text.replace(&format!("{data}{MAIN_SEPARATOR}"), "")
-}
-
-fn failed(why: String) -> Failure {
-    Failure {
-        code: "MOD_SETTINGS",
-        message: why.into(),
-    }
-}
-
-/// Stopped when nobody waits for it any more.
-struct Running(Child);
-impl Drop for Running {
-    fn drop(&mut self) {
-        let _ = self.0.kill();
-        let _ = self.0.wait();
-    }
 }
 
 /// What the program says. If it refuses, the failure has its reason.
@@ -218,49 +193,9 @@ fn run<'a>(
     rest: impl IntoIterator<Item = &'a str>,
     patience: Duration,
 ) -> Result<Vec<u8>> {
-    // A pipe could fill up while nobody reads it.
-    let (mut out, mut said) = (tempfile::tempfile()?, tempfile::tempfile()?);
     let mut command = Command::new(program);
-    command
-        .args(what)
-        .arg(data)
-        .args(rest)
-        .stdin(Stdio::null())
-        .stdout(out.try_clone()?)
-        .stderr(said.try_clone()?);
-    #[cfg(windows)]
-    {
-        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        std::os::windows::process::CommandExt::creation_flags(&mut command, CREATE_NO_WINDOW);
-    }
-    let start = Instant::now();
-    let child = command.spawn();
-    let child = child.map_err(|error| failed(format!("The settings program: {error}")));
-    let mut child = Running(child?);
-    let status = loop {
-        if let Some(status) = child.0.try_wait()? {
-            break status;
-        }
-        if start.elapsed() > patience {
-            return Err(failed(
-                "The settings program did not finish, so Atrium stopped it.".into(),
-            ));
-        }
-        std::thread::sleep(Duration::from_millis(5));
-    };
-    let mut text = Vec::new();
-    if status.success() {
-        out.rewind()?;
-        out.read_to_end(&mut text)?;
-        return Ok(text);
-    }
-    said.rewind()?;
-    said.take(SAID).read_to_end(&mut text)?;
-    let text = inside(data, String::from_utf8_lossy(&text).trim());
-    Err(failed(match text.is_empty() {
-        true => format!("The settings program stopped: {status}"),
-        false => text,
-    }))
+    command.args(what).arg(data).args(rest);
+    PROGRAM.ask(&mut command, &[0], data, patience)
 }
 
 #[cfg(test)]
@@ -268,16 +203,11 @@ mod tests {
     use super::*;
     use crate::{plugins::tests::World, Action};
     use serde_json::json;
+    use std::time::Instant;
 
-    /// `examples/atrium-settings.rs`, which a whole `cargo test` builds too. How deep the tests are
-    /// below the folder with the examples depends on the version of Cargo.
+    /// `examples/atrium-settings.rs`
     fn stand_in() -> Option<PathBuf> {
-        let name = format!("examples/atrium-settings{EXE_SUFFIX}");
-        let tests = std::env::current_exe().unwrap();
-        let mut places = tests.ancestors().map(|folder| folder.join(&name));
-        let program = places.find(|program| program.is_file());
-        assert!(program.is_some(), "Run `cargo build --examples` first");
-        program
+        crate::helper::stand_in("atrium-settings")
     }
     fn deploy(world: &mut World, target: Option<Target>) {
         let plan = world.store.preview_deployment(target, |_| true).unwrap();

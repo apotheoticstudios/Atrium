@@ -102,7 +102,7 @@ fn own_folder(folder: &Path) -> Option<String> {
     })
 }
 /// Saves and settings belong to a profile, not to a mod. Skyrim writes these beside its program.
-fn is_clutter(key: &str) -> bool {
+pub(crate) fn is_clutter(key: &str) -> bool {
     let end = key.rsplit('.').next().unwrap_or_default();
     matches!(end, "log" | "tmp" | "bak" | "dmp" | "ess") || key.ends_with("thumbs.db")
 }
@@ -143,19 +143,9 @@ impl Store {
     ) -> Result<Output> {
         let run = self.2.get(event)?;
         let before = read_rows(&self.0, &target.id)?;
-        let mut last = None;
-        for row in &before {
-            let sql = "SELECT v.name FROM variants v JOIN archives a ON a.variant_id=v.id
-                       WHERE v.id=?1 AND a.filename=?2 AND v.id LIKE ?3||'%'";
-            let args = params![row.variant_id, made_by(&run), MADE];
-            let name = self.0.query_row(sql, args, |r| r.get::<_, String>(0));
-            last = name
-                .optional()?
-                .map(|name| (name, &row.variant_id))
-                .or(last);
-        }
+        let last = self.last_made(&before, &run.subject)?;
         let mut had = HashSet::new();
-        if let Some((_, id)) = &last {
+        if let Some((_, Row { variant_id: id, .. })) = &last {
             let sql = "SELECT path_key FROM variant_files WHERE variant_id=?1";
             let mut find = self.0.prepare(sql)?;
             let keys = find.query_map([id], |r| r.get::<_, String>(0))?;
@@ -252,6 +242,19 @@ impl Store {
             }
         };
         Ok(output)
+    }
+
+    /// The version in a profile that Atrium made from what this tool wrote, with its name.
+    pub(crate) fn last_made(&self, rows: &[Row], subject: &str) -> Result<Option<(String, Row)>> {
+        let mut last = None;
+        for row in rows {
+            let sql = "SELECT v.name FROM variants v JOIN archives a ON a.variant_id=v.id
+                       WHERE v.id=?1 AND a.filename=?2 AND v.id LIKE ?3||'%'";
+            let args = params![row.variant_id, made_from(subject), MADE];
+            let name = self.0.query_row(sql, args, |r| r.get::<_, String>(0));
+            last = name.optional()?.map(|name| (name, row.clone())).or(last);
+        }
+        Ok(last)
     }
 
     /// Takes all files of an archive that a tool made of its output.

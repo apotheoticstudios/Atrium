@@ -15,6 +15,7 @@ use crate::{
     logs, mod_settings,
     needs::Need,
     organize::{ModEdit, Section},
+    outfits,
     path_key::plain_path,
     report::{self, Part},
     runs::{Capture, Places, Seen, Verdict},
@@ -23,7 +24,10 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{io::Write, path::Path};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+};
 
 #[derive(Debug, Deserialize)]
 #[serde(
@@ -204,6 +208,20 @@ pub enum Request {
         /// None for the default of the mod.
         value: Option<String>,
     },
+    /// Whether the program that builds outfits is there.
+    HasOutfits,
+    Outfits {
+        target: Target,
+        answers: outfits::Answers,
+    },
+    /// Builds what has changed. `KeepOutfits` then makes a mod of it.
+    BuildOutfits {
+        target: Target,
+        answers: outfits::Answers,
+    },
+    KeepOutfits {
+        target: Target,
+    },
     OwnSaves {
         profile_id: String,
     },
@@ -360,6 +378,8 @@ impl Request {
             Self::Verify
                 | Self::Capture { .. }
                 | Self::CaptureOutput { .. }
+                | Self::BuildOutfits { .. }
+                | Self::KeepOutfits { .. }
                 | Self::MoveLibrary
                 | Self::SetUpProgram { .. }
                 | Self::SettleEdited { .. }
@@ -402,6 +422,14 @@ struct OpenRun {
 }
 
 impl Store {
+    /// The program from a mod that a request starts. The desktop asks the user about it first and
+    /// hands it back as `picked`.
+    pub fn program_of(&self, request: &Request) -> Result<Option<PathBuf>> {
+        match request {
+            Request::BuildOutfits { target, .. } => self.outfits_start(target).map(Some),
+            _ => Ok(None),
+        }
+    }
     pub fn answer(
         &mut self,
         request: Request,
@@ -511,9 +539,9 @@ impl Store {
 
             Request::IniSettings { target } => json!(self.ini_settings(&target)?),
             Request::SetIni { target, changes } => json!(self.set_ini(&target, &changes)?),
-            Request::HasModSettings => json!(mod_settings::program().is_some()),
+            Request::HasModSettings => json!(mod_settings::PROGRAM.find().is_some()),
             Request::ModSettings { target } => {
-                json!(self.mod_settings(mod_settings::program(), &target)?)
+                json!(self.mod_settings(mod_settings::PROGRAM.find(), &target)?)
             }
             Request::SetModSetting {
                 target,
@@ -522,9 +550,19 @@ impl Store {
                 value,
             } => {
                 let place = [name.as_str(), &id];
-                let program = mod_settings::program();
+                let program = mod_settings::PROGRAM.find();
                 json!(self.set_mod_setting(program, &target, place, value.as_deref())?)
             }
+            Request::HasOutfits => json!(outfits::PROGRAM.find().is_some()),
+            Request::Outfits { target, answers } => {
+                json!(self.outfits(outfits::PROGRAM.find(), &target, &answers)?)
+            }
+            Request::BuildOutfits { target, answers } => {
+                let program = outfits::PROGRAM.find();
+                let confirmed = context.picked;
+                json!(self.build_outfits(program, confirmed, &target, &answers, &mut progress)?)
+            }
+            Request::KeepOutfits { target } => json!(self.keep_outfits(&target, progress)?),
             Request::OwnSaves { profile_id } => json!(self.has_own_saves(&profile_id)?),
             Request::SetOwnSaves { target, own } => json!(self.set_own_saves(&target, own)?),
             Request::NeededBySave { target, file } => {

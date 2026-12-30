@@ -151,6 +151,8 @@ fn is_setting(path: &str) -> bool {
     let in_data = path.strip_prefix("data/").unwrap_or(&path);
     let tools = [
         "calientetools/bodyslide/config.xml",
+        "calientetools/bodyslide/bodyslide.xml",
+        "calientetools/bodyslide/buildselection.xml",
         "nemesis_engine/nemesis.ini",
     ];
     tools.contains(&in_data)
@@ -165,6 +167,8 @@ fn only_settings_of_plugins_and_mcm_are_followed() {
         "skse/plugins/a/b.JSON",
         "Data/MCM/Settings/Oak.ini",
         "Data/CalienteTools/BodySlide/Config.xml",
+        "Data/CalienteTools/BodySlide/BodySlide.xml",
+        "Data/CalienteTools/BodySlide/BuildSelection.xml",
         "Data/Nemesis_Engine/nemesis.ini",
     ] {
         assert!(is_setting(path), "{path}");

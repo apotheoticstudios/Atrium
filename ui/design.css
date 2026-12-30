@@ -6378,8 +6378,36 @@ body {
     grid-column: 1/-1;
   }
 }
-@media (max-height: 660px) {
-  .at-court:has([href='#menus']) a:not(.gear) {
-    min-height: 25px;
-  }
+.at-outbar {
+  max-width: 860px;
+}
+.at-outbar > p {
+  grid-column: 1;
+  align-self: center;
+}
+.at-outbar > div {
+  grid-column: 2;
+}
+.at-outfits {
+  padding-bottom: var(--space-3);
+}
+.at-outfits h3 {
+  margin: var(--space-3) 0 2px;
+  color: var(--ink-muted);
+}
+.at-outfits li {
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  padding: 4px 0;
+}
+.at-outfits li > span {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.at-outfits li > select {
+  width: 100%;
+  margin: 0;
+}
+/* With the pages that need a program, the 13 links share what the rest leaves of a low window. */
+.at-court:has([href='#menus'], [href='#outfits']) a:not(.gear) {
+  min-height: clamp(23px, calc((100vh - 317px) / 13), 34px);
 }

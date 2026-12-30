@@ -30,6 +30,8 @@ import { EditMods } from './features/ModEdit'
 import { Library, type Shelf } from './features/Library'
 import { Logs } from './features/Logs'
 import { ModSettings } from './features/ModSettings'
+import { Outfits } from './features/Outfits'
+import { BUILDING, useOutfits } from './features/builds'
 import { Mods } from './features/Mods'
 import { useNotes } from './features/notes'
 import { Notice, type Note } from './features/Notice'
@@ -468,16 +470,6 @@ export function App(props: AppProps) {
     show: setNote,
   })
 
-  /** Deleted mods leave the game right away. Those that go during a deploy share the next one. */
-  const [leaving, setLeaving] = useState<Leaving>()
-  useEffect(() => {
-    if (!leaving || deploy.run) return
-    setLeaving(undefined)
-    const others =
-      deployed?.id === profile!.id && changesOf(profile!.rows, variants, deployed).changes.size > 0
-    void deploy.without(leaving, !!draft || others)
-  }, [leaving, deploy.run])
-
   // Not when Atrium starts Skyrim, because it deploys first unless the person says no.
   const lingering = useMemo(() => {
     const id = installed?.game && installed.deployed?.id
@@ -520,8 +512,42 @@ export function App(props: AppProps) {
   const all = state.data?.variants
   const since = useMemo(() => ({}), [all, sorted, checks, installed])
   const working = !!deploy.run
+  const current = !!saved && installed?.deployed?.id === saved.id
+  const done =
+    current && !draft && !installed.outdated && installed.deployed?.revision === saved.revision
+  const outfits = useOutfits({
+    desk: props.desk,
+    profile: saved?.id,
+    deployed: current ? installed : undefined,
+    busy: working,
+    done,
+    save,
+    newest: async (id) => {
+      await save()
+      const { profiles, selectedId } = now.current.data!
+      const own = profiles.find((p) => p.id === id)
+      return own && { target: target(own), open: id === selectedId, name: own.name }
+    },
+    added: async () => {
+      await perform({ type: 'load' })
+      deploy.forgive()
+    },
+    turnOff,
+    deploy: (after) => deploy.before(after),
+    show: setNote,
+  })
   /** Why Skyrim and the tools cannot start now. */
-  const held = deploy.run ? HOLDS[deploy.run.kind] : undefined
+  const held = deploy.run ? HOLDS[deploy.run.kind] : outfits.building ? BUILDING : undefined
+  /** Deleted mods leave the game right away. Those that go during a deploy share
+   * the next one, and those that go during a build wait for its end. */
+  const [leaving, setLeaving] = useState<Leaving>()
+  useEffect(() => {
+    if (!leaving || held) return
+    setLeaving(undefined)
+    const others =
+      deployed?.id === profile!.id && changesOf(profile!.rows, variants, deployed).changes.size > 0
+    void deploy.without(leaving, !!draft || others)
+  }, [leaving, held])
   const busy = working || !!collections.work
   const health = useHealth({
     api: props.problems,
@@ -673,10 +699,7 @@ export function App(props: AppProps) {
     act,
     start: (id) => attempt(id, () => start(id, { type: 'runTool', id })),
     rows: () => latest().rows,
-    turnOff: (off) =>
-      change({
-        rows: latest().rows.map((r) => (r.variantId === off ? { ...r, enabled: false } : r)),
-      }),
+    turnOff,
     deploy: (after) => deploy.before(after),
     browse: (page) => {
       setNote(null)
@@ -705,6 +728,10 @@ export function App(props: AppProps) {
     const own = pick(now.current.data!)!
     const { draft } = now.current
     return draft?.id === own.id ? { ...own, ...draft } : own
+  }
+  function turnOff(id: string) {
+    const rows = latest().rows.map((r) => (r.variantId === id ? { ...r, enabled: false } : r))
+    change({ rows })
   }
   function change({ sections, ...next }: Partial<Draft> & { sections?: Section[] }) {
     const old = latest()
@@ -1054,7 +1081,6 @@ export function App(props: AppProps) {
     }
   }
 
-  const current = installed?.deployed?.id === saved.id
   /** What is deployed, as far as Atrium knows. */
   const placed = () => {
     const id = installed?.deployed?.id
@@ -1063,8 +1089,6 @@ export function App(props: AppProps) {
   }
   const changes =
     current && deployed?.id === saved.id ? changesOf(profile.rows, variants, deployed) : undefined
-  const done =
-    current && !draft && !installed.outdated && installed.deployed?.revision === saved.revision
   const purge = () => void deploy.purge()
   const nothing = hasFiles(installed) ? undefined : 'Nothing is deployed'
   const tools = sortTools(launch?.tools ?? [], pins.includes(PURGE))
@@ -1072,7 +1096,9 @@ export function App(props: AppProps) {
     ? 'Open the desktop app to deploy.'
     : !profile.rows.length && !hasFiles(installed)
       ? 'This profile has no mods.'
-      : undefined
+      : outfits.building
+        ? BUILDING
+        : undefined
   const beside = tools
     .filter((tool) => tool.pinned)
     .map((tool) =>
@@ -1193,6 +1219,7 @@ export function App(props: AppProps) {
         profile={turning?.profile.name ?? profile.name}
         covered={covered}
         menus={menus}
+        outfits={outfits.there ? !!outfits.plan && outfits.plan.needed !== false : undefined}
         unresolved={unresolved}
         stopping={health.stopping}
         halted={collections.halted}
@@ -1365,6 +1392,14 @@ export function App(props: AppProps) {
             installed={installed}
             off={running.includes('game') ? 'Close Skyrim to change settings.' : held}
             save={save}
+          />
+        )}
+        {page === 'outfits' && (
+          <Outfits
+            outfits={outfits}
+            name={saved.name}
+            deployed={current}
+            off={running.includes('game') ? 'Close Skyrim to build outfits.' : held}
           />
         )}
         {page === 'conflicts' && (

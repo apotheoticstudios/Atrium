@@ -1,8 +1,11 @@
 //! Answers `Request`s of the page. Each one has its own connection to the catalogue, so that a
 //! long one keeps nothing else waiting.
 use super::{
-    acquire, beside, browse, database, db, dialog, launcher::open_local, places, reporter, work,
+    acquire, beside, browse, database, db, dialog,
+    launcher::{confirm, open_local, starting},
+    places, reporter, work,
 };
+use atrium_run::Start;
 use atrium_storage::{
     backups::{self, Backup},
     place,
@@ -48,6 +51,19 @@ pub async fn request(app: AppHandle, request: Request) -> Result<Value, Failure>
     if picked.is_none() && request.pick().is_some() {
         return Ok(Value::Null);
     }
+    let mut program = None;
+    if matches!(request, Request::BuildOutfits { .. }) {
+        program = beside(&app)?.program_of(&request)?;
+    }
+    if let Some(program) = program.clone() {
+        let start = Start {
+            program,
+            ..Start::default()
+        };
+        if !confirm(&app, &start).await {
+            return Ok(Value::Null);
+        }
+    }
     let text = format!("{request:?}");
     let name = text.split([' ', '{']).next().unwrap_or_default().to_owned();
     work(name, move || {
@@ -58,13 +74,18 @@ pub async fn request(app: AppHandle, request: Request) -> Result<Value, Failure>
         let progress = reporter(&CANCEL, |progress| {
             let _ = app.emit("request-progress", progress);
         });
+        // BodySlide reads the files of a deployment for minutes, and nothing else has to wait.
+        let builds = matches!(request, Request::BuildOutfits { .. });
+        let _deployed = builds
+            .then(|| db(&app).map(|_library| starting()))
+            .transpose()?;
         let looks = matches!(request, Request::LookAtManager);
         let moves = matches!(request, Request::MoveLibrary);
         let opens = request.opens_link();
         let shows = request.opens_folder();
         let restarts = moves || matches!(request, Request::RestoreBackup { .. });
         let manager = || MANAGER.lock().unwrap_or_else(PoisonError::into_inner);
-        let picked = picked.map(|picked| picked.path().to_owned());
+        let picked = picked.map(|picked| picked.path().to_owned()).or(program);
         let picked = match request {
             Request::BringOver { .. } => manager().clone(),
             _ => picked,

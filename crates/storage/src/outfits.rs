@@ -1,0 +1,556 @@
+//! Clothing in the shape of the body, which the program `atrium-outfits` builds with the BodySlide
+//! of the profile. It is not a part of Atrium. Without it, the page for that is not there.
+use crate::{
+    check,
+    helper::Helper,
+    library,
+    path_key::{fold, plain_path},
+    preview::{data_path, Winners},
+    priority,
+    profile_data::{self, Group},
+    read_rows,
+    runs::{is_clutter, made_from, Gathered, Made},
+    unpack, Failure, Progress, Result, Row, Store, Target,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Map, Value};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt::Write,
+    fs,
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::Duration,
+};
+
+pub(crate) const PROGRAM: Helper = Helper {
+    file: "atrium-outfits",
+    called: "The outfit builder",
+    code: "OUTFITS",
+};
+const MISSING: Failure = Failure::new(
+    "NO_OUTFITS_PROGRAM",
+    "The program that builds outfits is not beside Atrium.",
+);
+const NO_SETS: Failure = Failure::new(
+    "NO_SETS",
+    "No mod of this profile has files for BodySlide, so there is nothing to build.",
+);
+const NO_BODYSLIDE: Failure = Failure::new(
+    "NO_BODYSLIDE",
+    "BodySlide is not in the game folder. Turn its mod on in this profile, then try again.",
+);
+const NOT_CONFIRMED: Failure = Failure::new(
+    "STALE_TOOL",
+    "BodySlide only starts after you confirm it, and if it is still the same one. Try again.",
+);
+/// Usually it takes a second, but a slow drive with thousands of outfits needs more.
+const PATIENCE: Duration = Duration::from_secs(120);
+/// It is done, it could not build everything, or it has a question.
+const FINE: [i32; 3] = [0, 2, 3];
+const SUBJECT: &str = "Outfits";
+/// The program notes here what it built from what.
+const RECORD: &str = "atrium build.txt";
+/// The version that Atrium made of the last build. A new build takes it away first.
+const KEPT: &str = "Atrium mod.txt";
+
+/// What the user decided. Old answers can name what is not there any more.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Answers {
+    bodies: Vec<String>,
+    presets: Vec<String>,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Outfits {
+    /// Not known as long as there is a question.
+    needed: Option<bool>,
+    /// Meshes that only have files for other bodies.
+    without: Vec<Without>,
+    /// Meshes that have none for BodySlide at all, if there was a build already.
+    no_files: Option<Vec<String>>,
+    /// The mods that these meshes are from.
+    #[serde(default)]
+    mods: BTreeMap<String, String>,
+    /// Only the page needs to know these.
+    #[serde(flatten)]
+    rest: Map<String, Value>,
+}
+#[derive(Debug, Deserialize, Serialize)]
+struct Without {
+    mesh: String,
+    sets: Vec<String>,
+}
+
+/// The mod with everything that was built.
+#[derive(Debug, Serialize)]
+pub struct Kept {
+    pub name: String,
+    pub made: Made,
+    /// The version in the profile, also if nothing is left to be in it.
+    pub id: Option<String>,
+}
+
+impl Store {
+    /// What can be built for the deployed profile, and whether that is needed.
+    pub(crate) fn outfits(
+        &self,
+        program: Option<PathBuf>,
+        target: &Target,
+        answers: &Answers,
+    ) -> Result<Outfits> {
+        let ready = self.ready_outfits(program, target, false)?;
+        let mut command = ready.command("plan", answers);
+        let answer = PROGRAM.ask(&mut command, &FINE, &ready.data, PATIENCE)?;
+        let mut all = ready.read(&answer)?;
+        // A build that is not in the profile, or another version of it, does not count.
+        let kept = fs::read_to_string(ready.output.join(KEPT)).ok();
+        let built = ready.output.join(RECORD).exists();
+        if built && kept.as_deref() != Some(ready.on.as_deref().unwrap_or_default()) {
+            all.needed = all.needed.map(|_| true);
+        }
+        Ok(all)
+    }
+
+    /// The BodySlide of the profile, which a build starts. It is from a mod, so the desktop asks the
+    /// user first, as for every tool.
+    pub(crate) fn outfits_start(&self, target: &Target) -> Result<PathBuf> {
+        check(&self.0, target)?;
+        let data = plain(&self.deployed_data(&target.id, true)?);
+        let folder = data.join("CalienteTools").join("BodySlide");
+        // Up to 5.x it came with one for 32 and one for 64 bits.
+        let own = ["BodySlide x64.exe", "BodySlide.exe"].map(|name| folder.join(name));
+        let own = own.into_iter().find(|program| program.is_file());
+        own.ok_or(NO_BODYSLIDE)
+    }
+
+    /// Lets BodySlide build what has changed, if it is the one that the user confirmed. This can take minutes, so it holds nothing back but
+    /// a deployment, which the caller has to do. Closing Atrium stops it.
+    pub(crate) fn build_outfits(
+        &self,
+        program: Option<PathBuf>,
+        confirmed: Option<&Path>,
+        target: &Target,
+        answers: &Answers,
+        progress: &mut unpack::Report<'_>,
+    ) -> Result<Outfits> {
+        check(&self.0, target)?;
+        let ready = self.ready_outfits(program, target, true)?;
+        let bodyslide = self.outfits_start(target)?;
+        if confirmed != Some(&bodyslide) {
+            return Err(NOT_CONFIRMED);
+        }
+        match fs::remove_file(ready.output.join(KEPT)) {
+            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
+            _ => (),
+        }
+        let mut command = ready.command("build", answers);
+        command.arg("--bodyslide").arg(bodyslide);
+        command.arg("--until-closed").stdin(Stdio::piped());
+        let answer = PROGRAM.run(&mut command, &FINE, &ready.data, || {
+            unpack::report(progress, "Building outfits", 0, 0)
+        })?;
+        ready.read(&answer)
+    }
+
+    /// Makes a mod of everything that was built and turns it on in the profile, in place of the
+    /// last one. Without anything, the caller has to turn that one off.
+    pub(crate) fn keep_outfits(
+        &mut self,
+        target: &Target,
+        mut progress: impl FnMut(Progress) -> bool,
+    ) -> Result<Kept> {
+        let _guard = library::wait(&self.1, &mut progress)?;
+        let folder = self.outfits_folder(target)?;
+        let before = read_rows(&self.0, &target.id)?;
+        let last = self.last_made(&before, SUBJECT)?;
+        let list = atrium_scan::list(&folder, |_| false, |_| true);
+        let list = list.map_err(|failure| Failure {
+            code: failure.code,
+            message: failure.message,
+        })?;
+        let mut files = BTreeMap::new();
+        for (inside, entries) in &list.folders {
+            // Notes of the program and of Atrium are not in a folder.
+            for entry in entries.iter().filter(|e| !e.link && !inside.is_empty()) {
+                let file = format!("{inside}/{}", entry.name);
+                if let Some((path, key)) = data_path(&file).filter(|(_, key)| !is_clutter(key)) {
+                    files.insert(key, (path, folder.join(&file), file, false));
+                }
+            }
+        }
+        let mut kept = Kept {
+            name: last
+                .as_ref()
+                .map_or("Outfits Output", |(name, _)| name)
+                .to_owned(),
+            made: Made::Nothing,
+            id: last.as_ref().map(|(_, row)| row.variant_id.clone()),
+        };
+        if !files.is_empty() {
+            let from = Gathered {
+                name: kept.name.clone(),
+                filename: made_from(SUBJECT),
+                time: crate::events::now(),
+                asked: false,
+                game: false,
+            };
+            let done = self.make_version(from, files, Some(target), &mut progress)?;
+            kept.made = match last {
+                _ if read_rows(&self.0, &target.id)? == before => Made::Same,
+                Some(_) => Made::Updated,
+                None => Made::Added,
+            };
+            if kept.made != Made::Same {
+                let details = json!({ "variantId": done.variant_id });
+                self.2.add("capture", &kept.name, Some(target), details);
+            }
+            kept.id = Some(done.variant_id);
+        }
+        let on = kept.id.as_ref().filter(|_| kept.made != Made::Nothing);
+        fs::write(folder.join(KEPT), on.map_or("", |id| id))?;
+        Ok(kept)
+    }
+
+    /// The program builds only what has changed since the last time, so this stays.
+    fn outfits_folder(&self, target: &Target) -> Result<PathBuf> {
+        let folder = profile_data::folder(&self.1, &target.id, Group::Output)?;
+        let folder = folder.join("outfits_output");
+        profile_data::ensure(&folder)?;
+        Ok(plain(&folder))
+    }
+
+    fn ready_outfits(
+        &self,
+        program: Option<PathBuf>,
+        target: &Target,
+        change: bool,
+    ) -> Result<Ready> {
+        let program = program.ok_or(MISSING)?;
+        let data = plain(&self.deployed_data(&target.id, change)?);
+        if !data.join("CalienteTools/BodySlide/SliderSets").is_dir() {
+            return Err(NO_SETS);
+        }
+        let mut rows = read_rows(&self.0, &target.id)?;
+        let last = self.last_made(&rows, SUBJECT)?;
+        let on = last.map(|(_, row)| row).filter(|row| row.enabled);
+        let on = on.map(|Row { variant_id, .. }| variant_id);
+        for row in &mut rows {
+            row.enabled &= Some(&row.variant_id) != on.as_ref();
+        }
+        let policy = priority::read(&self.0, &target.id)?;
+        let order = priority::resolve(&self.0, &rows, &policy.rules)?;
+        let winners = Winners::read(&self.0, &self.1, &order.order, &policy)?;
+        // Data has the meshes of the last build where the program looks for those of the mods.
+        let below: HashMap<_, _> = winners.files().map(|(key, p)| (key, &p.digest)).collect();
+        let mut list = String::new();
+        if let Some(on) = &on {
+            let blobs = plain(&self.1.join("blobs"));
+            let sql = "SELECT path_key FROM variant_files WHERE variant_id=?1 ORDER BY path_key";
+            let mut find = self.0.prepare(sql)?;
+            let keys = find.query_map([on], |r| r.get::<_, String>(0))?;
+            for key in keys {
+                let key = key?;
+                let file = below.get(key.as_str()).map(|digest| blobs.join(digest));
+                let file = file.unwrap_or_default();
+                let _ = writeln!(list, "{key}\t{}", file.display());
+            }
+        }
+        let beneath = tempfile::NamedTempFile::new()?.into_temp_path();
+        fs::write(&beneath, list)?;
+        Ok(Ready {
+            program,
+            data,
+            output: self.outfits_folder(target)?,
+            on,
+            beneath,
+            owners: winners.owners(),
+        })
+    }
+}
+
+/// Everything that the program needs to know.
+struct Ready {
+    program: PathBuf,
+    data: PathBuf,
+    output: PathBuf,
+    /// The version of the last build that the profile has on.
+    on: Option<String>,
+    beneath: tempfile::TempPath,
+    /// The mod of each file, without the last build.
+    owners: HashMap<String, String>,
+}
+impl Ready {
+    fn command(&self, what: &str, answers: &Answers) -> Command {
+        let mut command = Command::new(&self.program);
+        command.arg(what).arg(&self.data).arg(&self.output);
+        command.arg("--json").arg("--beneath").arg(&self.beneath);
+        for body in &answers.bodies {
+            command.args(["--body", body]);
+        }
+        for preset in &answers.presets {
+            command.args(["--preset", preset]);
+        }
+        command
+    }
+
+    fn read(&self, answer: &[u8]) -> Result<Outfits> {
+        let mut all: Outfits = PROGRAM.parse(answer)?;
+        let without = all.without.iter().map(|one| &one.mesh);
+        for mesh in without.chain(all.no_files.iter().flatten()) {
+            let ends = ["_1.nif", ".nif", "_0.nif"];
+            let mut keys = ends.iter().map(|end| fold(&format!("{mesh}{end}")));
+            if let Some(owner) = keys.find_map(|key| self.owners.get(&key)) {
+                all.mods.insert(mesh.clone(), owner.clone());
+            }
+        }
+        Ok(all)
+    }
+}
+
+/// BodySlide does not know the long form of a path on Windows.
+fn plain(path: &Path) -> PathBuf {
+    plain_path(&path.to_string_lossy()).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{plugins::tests::World, Action};
+    use std::time::Instant;
+
+    const IRON: &str = "meshes/iron/robe_1.nif";
+    const SILK: &str = "meshes/silk/robe_1.nif";
+    const SETS: &str = "CalienteTools/BodySlide/SliderSets";
+    const BODYSLIDE: &str = "CalienteTools/BodySlide/BodySlide x64.exe";
+
+    fn stand_in() -> Option<PathBuf> {
+        crate::helper::stand_in("atrium-outfits")
+    }
+    fn deploy(world: &mut World) {
+        let target = Some(world.target());
+        let plan = world.store.preview_deployment(target, |_| true).unwrap();
+        assert_eq!(plan.blockers.len(), 0, "{:?}", plan.blockers);
+        world.store.apply_deployment(&plan.id, |_| true).unwrap();
+    }
+    fn data(world: &World) -> PathBuf {
+        world.dir.path().join("Skyrim Special Edition/Data")
+    }
+    /// Two mods with clothing. Only one of them has files for BodySlide, for both.
+    fn world() -> World {
+        let mut world = World::new();
+        world.choose_game(&[("Data/Skyrim.esm", b"made up")]);
+        world.store.choose_game().unwrap();
+        world.add("Iron", &[(IRON, b"iron")]);
+        let sets = [("iron.osp", IRON), ("silk.osp", SILK)];
+        let sets = sets.map(|(name, mesh)| (format!("{SETS}/{name}"), mesh.as_bytes()));
+        let sets = sets.each_ref().map(|(name, mesh)| (&**name, *mesh));
+        let own: [(&str, &[u8]); 2] = [(SILK, b"silk"), (BODYSLIDE, b"made up")];
+        world.add("Shapes", &[&sets[..], &own].concat());
+        deploy(&mut world);
+        world
+    }
+    fn answers(presets: &[&str]) -> Answers {
+        Answers {
+            bodies: vec!["3BA".into()],
+            presets: presets.iter().map(|name| format!("3BA={name}")).collect(),
+        }
+    }
+    fn ask(world: &World, presets: &[&str]) -> Result<Value> {
+        let all = world
+            .store
+            .outfits(stand_in(), &world.target(), &answers(presets));
+        Ok(json!(all?))
+    }
+    fn build(world: &World, presets: &[&str]) -> Result<Value> {
+        let target = world.target();
+        let bodyslide = world.store.outfits_start(&target)?;
+        let (yes, answers) = (Some(&*bodyslide), answers(presets));
+        let store = &world.store;
+        let all = store.build_outfits(stand_in(), yes, &target, &answers, &mut |_| true);
+        Ok(json!(all?))
+    }
+    fn keep(world: &mut World) -> Kept {
+        let target = world.target();
+        let kept = world.store.keep_outfits(&target, |_| true).unwrap();
+        if matches!(kept.made, Made::Added | Made::Updated) {
+            world.rows = read_rows(&world.store.0, &target.id).unwrap();
+            world.saved();
+        }
+        kept
+    }
+    fn read(world: &World, file: &str) -> String {
+        fs::read_to_string(data(world).join(file)).unwrap()
+    }
+
+    #[test]
+    fn what_was_built_is_a_mod_that_wins() {
+        let mut world = world();
+        let first = ask(&world, &["Mine"]).unwrap();
+        assert_eq!(first["needed"], true);
+        assert_eq!(
+            first["answers"],
+            json!(["--body", "3BA", "--preset", "3BA=Mine"])
+        );
+        assert_eq!(first["beneath"], "");
+        assert_eq!(build(&world, &["Mine"]).unwrap()["needed"], false);
+        // The build alone changes nothing in the profile.
+        assert_eq!(ask(&world, &["Mine"]).unwrap()["needed"], true);
+        let kept = keep(&mut world);
+        assert_eq!((&*kept.name, kept.made), ("Outfits Output", Made::Added));
+        assert_eq!(ask(&world, &["Mine"]).unwrap()["needed"], false);
+        deploy(&mut world);
+        assert_eq!(read(&world, IRON), "Mine: iron");
+        assert_eq!(read(&world, SILK), "Mine: silk");
+        assert!(!data(&world).join("Atrium build.txt").exists());
+
+        // Now Data has the meshes of the build, but the program learns what is below them.
+        let again = ask(&world, &["Mine"]).unwrap();
+        assert_eq!(again["needed"], false);
+        let below: Vec<_> = again["beneath"].as_str().unwrap().lines().collect();
+        assert_eq!(below.len(), 2);
+        for (line, (mesh, text)) in below.iter().zip([(IRON, "iron"), (SILK, "silk")]) {
+            let (key, file) = line.split_once('\t').unwrap();
+            assert_eq!((key, &*fs::read_to_string(file).unwrap()), (mesh, text));
+        }
+        // A build that changes nothing makes no other version.
+        build(&world, &["Mine"]).unwrap();
+        assert_eq!(keep(&mut world).made, Made::Same);
+
+        assert_eq!(ask(&world, &["Other"]).unwrap()["needed"], true);
+        build(&world, &["Other"]).unwrap();
+        assert_eq!(keep(&mut world).made, Made::Updated);
+        assert_eq!(world.rows.len(), 3);
+        deploy(&mut world);
+        assert_eq!(read(&world, IRON), "Other: iron");
+
+        // Whoever turns it off can have it back.
+        world.rows.last_mut().unwrap().enabled = false;
+        world.save();
+        deploy(&mut world);
+        assert_eq!(read(&world, IRON), "iron");
+        assert_eq!(ask(&world, &["Other"]).unwrap()["needed"], true);
+        build(&world, &["Other"]).unwrap();
+        assert_eq!(keep(&mut world).made, Made::Updated);
+        assert_eq!(ask(&world, &["Other"]).unwrap()["needed"], false);
+    }
+
+    #[test]
+    fn a_build_that_leaves_nothing_says_which_mod_to_turn_off() {
+        let mut world = world();
+        build(&world, &["Mine"]).unwrap();
+        let id = keep(&mut world).id;
+        deploy(&mut world);
+        for name in ["iron.osp", "silk.osp"] {
+            fs::write(data(&world).join(SETS).join(name), "").unwrap();
+        }
+        build(&world, &["Mine"]).unwrap();
+        let kept = keep(&mut world);
+        assert_eq!((kept.made, &kept.id), (Made::Nothing, &id));
+        assert_eq!(ask(&world, &["Mine"]).unwrap()["needed"], true);
+        world.rows.last_mut().unwrap().enabled = false;
+        world.save();
+        assert_eq!(ask(&world, &["Mine"]).unwrap()["needed"], false);
+    }
+
+    #[test]
+    fn meshes_have_the_name_of_their_mod() {
+        let world = world();
+        let list = "meshes\\iron\\Robe\nmeshes\\nobody";
+        fs::write(data(&world).join(SETS).join("without"), list).unwrap();
+        let all = ask(&world, &["Mine"]).unwrap();
+        assert_eq!(
+            all["noFiles"],
+            json!(["meshes\\iron\\Robe", "meshes\\nobody"])
+        );
+        assert_eq!(all["mods"], json!({ "meshes\\iron\\Robe": "Iron 1" }));
+    }
+
+    #[test]
+    fn a_question_comes_before_a_build() {
+        let world = world();
+        let all = ask(&world, &[]).unwrap();
+        assert_eq!(all["needed"], Value::Null);
+        assert_eq!(all["questions"][0]["choices"], json!(["Mine", "Other"]));
+    }
+
+    #[test]
+    fn a_build_can_be_stopped() {
+        let world = world();
+        fs::write(data(&world).join(SETS).join("hang"), "").unwrap();
+        let (start, target) = (Instant::now(), world.target());
+        let bodyslide = world.store.outfits_start(&target).unwrap();
+        let (yes, answers) = (Some(&*bodyslide), answers(&["Mine"]));
+        let mut asked = 0;
+        let stopped = world
+            .store
+            .build_outfits(stand_in(), yes, &target, &answers, &mut |now| {
+                assert_eq!(now.stage, "Building outfits");
+                asked += 1;
+                // It needs a moment to begin.
+                asked < 100 && !data(&world).join(SETS).join("begun").exists()
+            });
+        assert_eq!(stopped.unwrap_err().code, "CANCELLED");
+        assert!(start.elapsed() < Duration::from_secs(20));
+        // It ended by itself, so it could end BodySlide too.
+        assert!(data(&world).join(SETS).join("ended").exists());
+    }
+
+    #[test]
+    fn bodyslide_only_starts_after_a_yes_to_that_very_program() {
+        let world = world();
+        let (target, answers) = (world.target(), answers(&["Mine"]));
+        let build = |yes: Option<&Path>| {
+            let store = &world.store;
+            let built = store.build_outfits(stand_in(), yes, &target, &answers, &mut |_| true);
+            built.map(|_| ()).map_err(|failure| failure.code)
+        };
+        let own = world.store.outfits_start(&target).unwrap();
+        assert!(own.ends_with(BODYSLIDE));
+        let other = own.with_file_name("Other.exe");
+        assert_eq!(build(None), Err("STALE_TOOL"));
+        assert_eq!(build(Some(&other)), Err("STALE_TOOL"));
+        let written = world.store.outfits_folder(&target).unwrap();
+        assert_eq!(fs::read_dir(written).unwrap().count(), 0);
+        assert_eq!(build(Some(&own)), Ok(()));
+        // It is another one by the time of the yes.
+        let old = own.with_file_name("BodySlide.exe");
+        fs::rename(&own, &old).unwrap();
+        assert_eq!(build(Some(&own)), Err("STALE_TOOL"));
+        fs::remove_file(old).unwrap();
+        assert_eq!(build(Some(&own)), Err("NO_BODYSLIDE"));
+    }
+
+    #[test]
+    fn it_says_why_nothing_can_be_built() {
+        let mut world = world();
+        let gone = world.store.outfits(None, &world.target(), &answers(&[]));
+        assert_eq!(gone.unwrap_err().code, "NO_OUTFITS_PROGRAM");
+        let refuse = data(&world).join(SETS).join("refuse");
+        fs::write(&refuse, "").unwrap();
+        let refused = build(&world, &["Mine"]).unwrap_err();
+        let said = Path::new(SETS).join("refuse");
+        let said = format!("There is a file {}.", said.display());
+        assert_eq!((refused.code, &*refused.message), ("OUTFITS", &*said));
+        fs::remove_file(refuse).unwrap();
+
+        // The files of the open profile have to be the ones in the game.
+        let copy = Action::Create {
+            name: "Other".into(),
+            source: Some(world.target()),
+        };
+        let id = world.store.execute(copy).unwrap().selected_id.unwrap();
+        let other = Target { id, revision: 1 };
+        let refused = world.store.outfits(stand_in(), &other, &answers(&[]));
+        assert_eq!(refused.unwrap_err().code, "NOT_DEPLOYED");
+        world.rows.truncate(1);
+        let old = world.target();
+        world.save();
+        let refused = world.store.outfits_start(&old).unwrap_err();
+        assert_eq!(refused.code, "STALE_PROFILE");
+        deploy(&mut world);
+        assert_eq!(ask(&world, &[]).unwrap_err().code, "NO_SETS");
+    }
+}

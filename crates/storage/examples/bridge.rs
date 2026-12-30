@@ -328,12 +328,15 @@ fn main() {
         Request::Ask { request } => {
             let bring = matches!(request, requests::Request::BringOver { .. });
             let picked = (bring || request.pick().is_some()).then(|| dir.join("picked"));
-            let context = requests::Context {
-                places,
-                picked: picked.as_deref(),
-                secrets: &[],
-            };
-            json!(store.answer(request, &context, |_| true))
+            // The user always says yes to a program.
+            json!(store.program_of(&request).and_then(|program| {
+                let context = requests::Context {
+                    places,
+                    picked: picked.as_deref().or(program.as_deref()),
+                    secrets: &[],
+                };
+                store.answer(request, &context, |_| true)
+            }))
         }
         Request::Preview {
             preview,

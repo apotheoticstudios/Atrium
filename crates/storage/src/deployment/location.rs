@@ -124,7 +124,7 @@ impl Store {
         if !self.0.query_row(sql, [profile], |r| r.get(0))? {
             return Err(Failure::new(
                 "NOT_DEPLOYED",
-                "Deploy this profile first. Its mods have no settings before that.",
+                "Deploy this profile first. This needs its mods in the game folder.",
             ));
         }
         if change {

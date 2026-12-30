@@ -42,9 +42,9 @@ pub fn open_local(path: &Path) -> Result<(), Failure> {
 /// Read while a program starts, when nobody holds the library, and written by a deployment.
 static STARTING: RwLock<()> = RwLock::new(());
 
-/// Keeps a deployment from changing the files of a program that starts. Take it with the library
-/// held, so that none runs.
-fn starting() -> RwLockReadGuard<'static, ()> {
+/// Keeps a deployment from changing the files of a program that starts, or that builds outfits.
+/// Take it with the library held, so that none runs.
+pub fn starting() -> RwLockReadGuard<'static, ()> {
     STARTING.read().unwrap_or_else(PoisonError::into_inner)
 }
 /// Refuses a deployment while a program starts.
@@ -54,7 +54,7 @@ pub fn none_starts() -> Result<RwLockWriteGuard<'static, ()>, Failure> {
         Err(TryLockError::Poisoned(guard)) => Ok(guard.into_inner()),
         Err(TryLockError::WouldBlock) => Err(Failure::new(
             "STARTING",
-            "A program is still starting. If Windows asks about it, answer that first. Then try again.",
+            "A program is still starting, or outfits are being built. If Windows asks about it, answer that first. Then try again.",
         )),
     }
 }
@@ -106,7 +106,7 @@ fn is_downloaded(program: &Path) -> bool {
 }
 
 /// Asks before a tool starts with the permissions of the user. Skyrim starts without a question.
-async fn confirm(app: &AppHandle, start: &Start) -> bool {
+pub async fn confirm(app: &AppHandle, start: &Start) -> bool {
     let text = "Atrium will start it in its own folder, with your account’s permissions.";
     let warning = if is_downloaded(&start.program) {
         "\n\nThis program was downloaded from the internet. Only open it if you trust where it is from."
