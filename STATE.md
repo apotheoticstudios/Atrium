@@ -3,7 +3,7 @@
 The handoff between agents. Read it before you start and update it before you stop.
 Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT.md). Git has the history.
 
-**Updated:** 2026-12-30, at commit `e3f544d`
+**Updated:** 2026-12-30, at commit `96d44e0`
 
 ## How to use this file
 
@@ -16,7 +16,6 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-- The outfit builder becomes a tool in Tools too, with notes inside of its window and a dot on Tools: `crates/storage/src/launcher/from_mods.rs` and `tools.rs`, `requests.rs`, `ui/App.tsx`, `ui/launcher.ts`, `ui/requests.ts`, `ui/features/Outfits.tsx`, `builds.ts`, `Tools.tsx`, `Sidebar.tsx`, `ui/design.css`, with their tests. It is nearly done.
 - A pop-up window that gives NPCs shapes, skins and paints, opened from the page Tools and hidden without a program beside Atrium: `crates/storage/src/looks.rs`, `clothing.rs` (a part of it shared), `ui/looks.ts`, `ui/features/Looks.tsx`, `ui/features/looks.ts`, `Tools.tsx`, `ui/icons.tsx`, `ui/design.css`, with their tests, and a few lines in `requests.rs`, `ui/requests.ts`, `ui/main.tsx`, `ui/App.tsx` and `package.json`.
 - Mod settings opens as a dialog from Tools, not as a page: `ui/App.tsx`, `ui/features/ModSettings.tsx`, `Tools.tsx`, `Sidebar.tsx`, `ui/design.css`, `ui/requests.ts`, `crates/storage/src/mod_settings.rs`, `requests.rs`, with their tests.
 
@@ -128,7 +127,7 @@ For each row: its ID and build, what you did, what you expected, what happened, 
 - The output of a tool can be deployed before Atrium has looked through the game (`47e1d9c`): H50. The tests pass on Windows and on the Mac. On the Mac with 104,000 made-up files, the page heard of it after 0.04 s and not after 0.45 s. Nobody measured what took up to 15 s on Windows. If it is still slow, the program itself may take long to end, or the copy into the library does.
 - A mod that is gone leaves the game, in the app itself: H49. The tests compare a game that had a mod with one that never did, on the Mac and on GitHub. That includes Launch, which has to take the files out before Skyrim starts.
 - The page Mod settings (`1b4d30f`): H47. Atrium only shows it with a program beside it that no release has. The tests pass on Windows and on the Mac with a stand-in for that program (`a8ba8a7`). On the Mac, the page was also used in a browser with the real one and made-up mods. All keys, Save as a mod and Changed (`bc925a1`) pass on Windows too.
-- The page Outfits (`f51ffa2`): H48. Atrium only shows it with a program beside it that no release has. The tests pass on Windows and on the Mac with a stand-in for that program. On the Mac, the page was also used in a browser with the real one, made-up mods and a script in place of BodySlide. The question before BodySlide starts was never seen: its code compiles, and a test shows that nothing starts without a yes.
+- The tool Outfit builder (`96d44e0`): H48. It is in Tools and opens a window. Atrium only has it with a program beside it that no release has. The tests pass on the Mac with a stand-in for that program, and the window was also used there in a browser with the stand-in. While it was still a page (`f51ffa2`), it was used in the same way with the real program, made-up mods and a script in place of BodySlide. It was never used on Windows. The question before BodySlide starts was never seen: its code compiles, and a test shows that nothing starts without a yes.
 - The tool NPC clothing (`e3f544d`): H51, after H39. It is in Tools and opens a window. Atrium only has it with a program beside it that no release has. The tests pass on the Mac with a stand-in for that program. On the Mac, the window was also used in a browser with the real one, a made-up game with 572 people and made-up mods. It was never used on Windows or with the real Spell Perk Item Distributor.
 - The screen for a switch of profile, Launch and tools that wait for a deploy, the bar above websites, the page of a collection, the folders in Conflicts, and one of several requirements, all in the app itself: H40 to H46. The tests pass on the Mac. There, the pages were also looked at in a browser with made-up data. The bar is only on Windows and was never seen: its code compiles there, and nothing more is known.
 - H15 to H18 in the app itself. Deleting 300 made-up mods took 5.5 s on the Mac, one by one.
