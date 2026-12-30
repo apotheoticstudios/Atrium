@@ -146,7 +146,8 @@ export function ModSettings({
         text.push(
           `Not in it: ${list(made.private)}, because of a key, a password or a folder with your name.`,
         )
-      const note = { title: 'Saved ' + made.name, text: text.join(' '), files: made.private }
+      const files = made.private.length > 3 ? made.private : undefined
+      const note = { title: 'Saved ' + made.name, text: text.join(' '), files }
       tell({ kind: made.private.length ? 'warning' : 'check', ...note })
     } catch (err) {
       tell({ kind: 'cross', title: 'Can’t save the settings as a mod', text: failure(err).message })

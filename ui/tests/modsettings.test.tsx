@@ -339,9 +339,15 @@ test('changed settings can be saved as a mod', async () => {
   expect(text('body')).toContain('Saved Settings of Default')
   expect(text('body')).toContain('2 files with changed settings, for a collection.')
   expect(text('body')).not.toContain('Not in it')
+  expect(button('Show files')).toBeUndefined()
   made = () => ({ name: 'Mine', files: 1, private: ['SKSE/Plugins/Talk.ini'] })
   await press('Save as a mod')
   expect(text('body')).toContain('Not in it: SKSE/Plugins/Talk.ini, because of a key')
+  expect(button('Show files')).toBeUndefined()
+  made = () => ({ name: 'Mine', files: 1, private: ['1.ini', '2.ini', '3.ini', '4.ini'] })
+  await press('Save as a mod')
+  expect(text('body')).toContain('Not in it: 1.ini, 2.ini and 2 more, because of a key')
+  expect(button('Show files')).toBeTruthy()
   made = () => {
     throw { code: 'NO_CHANGED_SETTINGS', message: 'All settings are as the mods brought them.' }
   }
