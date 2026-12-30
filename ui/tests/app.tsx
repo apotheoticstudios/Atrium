@@ -94,6 +94,7 @@ export const desk: Desk = {
   cancel: async () => {},
   runs: async () => () => {},
   edited: async () => () => {},
+  inbox: async () => ({ repository: null, problem: null }),
   release: async () => {},
   saves: async (_, target) => bridge({ saves: target }),
   backups: async () => [],

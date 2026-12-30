@@ -10,7 +10,7 @@ import { Conflicts, type View } from './features/Conflicts'
 import { Downloads } from './features/DownloadsPage'
 import { conflictFiles, conflictsOf, judge, none } from './features/pairs'
 import { useDeploy } from './features/deploy'
-import { fixesOf, PLUGIN } from './features/fixes'
+import { fixesOf, PLUGIN, tellSolved } from './features/fixes'
 import { useHealth } from './features/health'
 import { useLoot } from './features/loot'
 import { Empty } from './features/Empty'
@@ -942,9 +942,10 @@ export function App(props: AppProps) {
     }
     const way = fixes.wayOf(problem)
     const help = way && !way.off && !way.choices ? way : undefined
-    const solve = () => {
+    const solve = async () => {
       setNote(null)
-      void help!.go()
+      await tellSolved(props.desk, profile!.id, [[problem, help!]])
+      await help!.go()
     }
     const all = { label: blockers > 1 ? 'Show all' : 'Open Problems', go: () => go('problems') }
     const named = PLUGIN.test(label) || label.includes('/')

@@ -4854,6 +4854,9 @@ body {
   color: var(--ink);
   font-family: inherit;
 }
+.at-set .v > * + input {
+  margin-top: 5px;
+}
 .at-set .v > input::placeholder {
   color: var(--ink-muted);
   opacity: 1;

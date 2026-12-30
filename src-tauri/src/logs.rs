@@ -63,7 +63,7 @@ pub fn done(app: &AppHandle, source: Source, profile: Option<&str>, message: &st
 fn level(failure: &Failure) -> Level {
     match failure.code {
         "CANCELLED" | "BUSY" | "LIBRARY_BUSY" | "EXPIRED" | "OFFLINE" | "NEXUS_LIMIT"
-        | "NEXUS_FREE" => Level::Warning,
+        | "GITHUB_LIMIT" | "NEXUS_FREE" => Level::Warning,
         code if code.starts_with("STALE_") => Level::Warning,
         _ => Level::Error,
     }

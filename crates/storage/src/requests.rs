@@ -124,6 +124,18 @@ pub enum Request {
     EndSearch {
         trial: String,
     },
+    /// Whether Atrium writes a file about each solved problem, and how many wait.
+    Solved,
+    CollectSolved {
+        on: bool,
+    },
+    /// The desktop opens the folder that this answers.
+    SolvedFolder,
+    /// The user pressed the buttons of these entries of the page Problems.
+    Helped {
+        id: String,
+        keys: Vec<String>,
+    },
     /// Without a run, the report is about the last start of Skyrim.
     Report {
         target: Target,
@@ -337,7 +349,10 @@ impl Request {
     }
     /// The answer is a folder to show in Explorer or Finder.
     pub fn opens_folder(&self) -> bool {
-        matches!(self, Self::ProfileFolder { .. } | Self::ModFolder { .. })
+        matches!(
+            self,
+            Self::ProfileFolder { .. } | Self::ModFolder { .. } | Self::SolvedFolder
+        )
     }
     /// The answer is a link into Steam or to a page of Microsoft.
     pub fn opens_link(&self) -> bool {
@@ -421,7 +436,9 @@ impl Store {
             Request::Problems { target } => {
                 // Atrium asks for them by itself, so everything else goes first.
                 let mut go_on = |now| library::is_idle() && progress(now);
-                json!(self.problems(&target, places, &mut go_on)?)
+                let problems = self.problems(&target, places, &mut go_on)?;
+                self.note_problems(&target.id, &problems);
+                json!(problems)
             }
             Request::Silence {
                 target,
@@ -439,6 +456,10 @@ impl Store {
             Request::Searches => json!(self.searches()?),
             Request::AnswerSearch { trial, answer } => json!(self.answer_search(&trial, answer)?),
             Request::EndSearch { trial } => json!(self.end_search(&trial)?),
+            Request::Solved => json!(self.solved()),
+            Request::CollectSolved { on } => json!(self.collect_solved(on)?),
+            Request::SolvedFolder => json!(plain_path(&self.open_solved()?.to_string_lossy())),
+            Request::Helped { id, keys } => json!(self.helped(&id, &keys)),
             Request::Report { target, run } => {
                 json!(self.report(&target, places, run, context.secrets)?)
             }

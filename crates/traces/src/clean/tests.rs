@@ -166,3 +166,26 @@ fn works_without_private_data() {
     };
     assert_eq!(Cleaner::new(&empty).clean("a b\\c"), "a b\\c");
 }
+
+#[test]
+fn a_path_that_is_left_is_found() {
+    for text in [
+        r"in D:\Mods",
+        "in d:/Mods",
+        r"\\server\mods",
+        "(~/Mods",
+        "\"/Users/x",
+        "/home/x",
+    ] {
+        assert!(has_path(text), "{text}");
+    }
+    for text in [
+        "https://example.com/home/a",
+        "Data/Oak.esp and/or ~5",
+        "Skyrim.ini [General] sA: from a to b",
+        "oak.dll+0001B2C",
+        "<game>/Data/oak.dll",
+    ] {
+        assert!(!has_path(text), "{text}");
+    }
+}

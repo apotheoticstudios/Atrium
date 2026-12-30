@@ -25,6 +25,7 @@ patterns! {
     IPV6 = r"\b[0-9A-Fa-f]{1,4}(?::[0-9A-Fa-f]{0,4}){2,7}";
     // Of local accounts and of those of a company.
     SID = r"\bS-1-(?:5-21|12-1)(?:-\d+)+";
+    PATH = r"(?i)\b[a-z]:[\\/]|\\\\[\w.-]+\\|\B~[\\/]|\B/(?:users|home)/";
 }
 
 /// What only the caller knows about this computer and its user.
@@ -115,6 +116,11 @@ impl Cleaner {
         text
     }
 }
+/// Whether a text still names a folder of a PC, after cleaning it.
+pub fn has_path(text: &str) -> bool {
+    PATH.is_match(text)
+}
+
 fn replace(text: &mut String, pattern: &Regex, with: impl Replacer) {
     if let std::borrow::Cow::Owned(new) = pattern.replace_all(text, with) {
         *text = new;

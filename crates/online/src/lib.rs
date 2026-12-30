@@ -4,6 +4,7 @@ mod downloads;
 #[cfg(any(windows, test))]
 mod handler;
 mod http;
+mod issues;
 mod key;
 mod links;
 mod speed;
@@ -16,6 +17,7 @@ pub use api::{
 };
 pub use downloads::{md5, Details, Download, Downloads, Event, Ready, Speed, State, NO_MOD};
 pub use http::fetch;
+pub use issues::{Inbox, Refused};
 pub use links::{handles_links, parse_link, set_handles_links, Link, Pass};
 pub use updates::check_updates;
 

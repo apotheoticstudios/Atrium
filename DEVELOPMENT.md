@@ -412,7 +412,7 @@ Everything below is built and tested on a Mac. What still has no page is listed 
 | ---------------- | ---------------------------------------------------------------------------------------------------------- |
 | `crates/storage` | The library, profiles, deployment, installers, the record of events, and `requests.rs` for the page        |
 | `crates/loot`    | LOOT's sorting and advice through `libloot`. LOOT only reads, and its order counts once `plugins` saves it |
-| `crates/online`  | Nexus Mods downloads, links, updates and collections, and the newest list for LOOT                         |
+| `crates/online`  | Nexus Mods downloads, links, updates and collections, the newest list for LOOT, and issues on GitHub       |
 | `crates/run`     | Starts a program, follows it until the game or tool has really ended, and says how it ended                |
 | `crates/scan`    | Lists the game folder, compares two lists, and reads what Steam says about its files                       |
 | `crates/traces`  | Reads logs of Skyrim, SKSE, crash loggers, Windows and tools. It opens no files itself                     |
@@ -448,6 +448,36 @@ A folder does not go back in time with the catalogue. So the tables about files 
 Records stay for 180 days and checksums for 90. The record takes at most 400 MB.
 
 `log.rs` and `logs.rs` are two logs on purpose. `log.rs` has sentences for the Logs page. `logs.rs` has every failure with its code and how long the work took, in `atrium.log` next to the library, up to 8 MB before it starts a new file. Lines with a number such as `#12` belong to that event. `detailedLog` adds every step until Atrium quits. A report for somebody who helps leaves out names, folders, keys and saves. The user sees each part before it is saved, and Atrium sends it nowhere.
+
+### Solved problems
+
+`solved.rs` writes a file for each crash and each entry of the page Problems that the user solved, for a knowledge base. It is off until somebody turns it on in Settings, App, and only looks at what goes wrong from then on. `solved.json` beside the catalogue has what is still open, so a restart loses nothing. Losing that file only turns it off.
+
+- **When a crash is over.** The same crash is the same module and error, or else the same end of a run. It is over after as many good runs in the same profile as make luck unlikely: three divided by the share of runs that crashed, so three if every one did and nine if one in three did. Good runs are those of the record, so a very short one does not count unless the user says that it was good. Something must have changed since the last bad run.
+- **When an entry is over.** The check no longer finds it, and the profile, the game or its settings changed. An entry that was there for less than a minute does not count, nor one that only says that a tool should run. If all that happened is that something was turned off, there is only a file if Atrium suggests that itself, and the file says that nothing was repaired.
+- **What Atrium solved gets no file.** The page sends `helped` before a button of Problems does something. `leads` in `fixes.ts` marks the buttons that only open a page. What changes in the hour after such a press counts as Atrium's. Copies of a profile from **Find a broken mod** are left out.
+- **If a crash comes back,** a file says that the solution did not hold. If it comes back because the user undid the solution, the file says that this confirms it.
+
+The files are in the folder `solved` beside the catalogue, `<date> <ID>.md`, written under another name first:
+
+```
+# Solved: Skyrim crashed in oak.dll
+
+- ID: 0123456789ab
+- Kind, Place, Error, Exit code, SKSE says, Files: what is known
+- Skyrim, SKSE, Atrium: versions
+- Bad runs, Good runs since, Found: numbers and dates
+- Certainty: likely with one change, unconfirmed with several, confirmed if undoing it brought the crash back
+- Earlier solution: the ID of the file before, if there is one
+
+## What Atrium said
+## What solved it
+## Note
+```
+
+The title starts with `Solved:`, `Not solved:` or `Confirmed:`. The solution lists mods with version and Nexus number, plugins, order, settings, files and versions of the game, and tools that ran. `Cleaner` takes out names, folders, keys and characters, and a line that still has a path is left out.
+
+`crates/online/src/issues.rs` sends each file as an issue with the label `finding` to a repository on GitHub, and `src-tauri/src/solved.rs` looks once a minute whether one waits. The user enters the repository and a fine-grained token that may only read and write its issues. Both are together in the password store of the system, and in no file, log or message. A file is cleaned again before it goes, and stays if something private is left. It is deleted once GitHub answers 201 with a number. Before anything is sent, Atrium looks for the ID in the newest hundred issues, so an answer that got lost makes no second one. A wrong token, a missing repository or one without issues stops it until the user does something. Limits, errors of the server and a missing connection wait, longer each time. Turning it off stops both the notes and the sending, and leaves the files that wait.
 
 ### Archives and installers
 

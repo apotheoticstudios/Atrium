@@ -121,6 +121,14 @@ export type VersionDownload = {
   needs: number
 }
 
+/** The files about what the person solved. */
+export type Solved = { on: boolean; files: number }
+/** Where Atrium sends them. */
+export type Inbox = { repository: string | null; problem: string | null }
+export type InboxAction =
+  | { type: 'status' | 'disconnect' | 'send' | 'newToken' }
+  | { type: 'connect'; repository: string; token: string }
+
 /** What the command `request` answers. Each one is described in `crates/storage/src/requests.rs`. */
 export type Answers = {
   libraryFolder: string
@@ -225,6 +233,13 @@ export type Answers = {
   /** Deletes the copy and opens the profile again. */
   endSearch: Workspace
 
+  solved: Solved
+  collectSolved: Solved
+  /** Opens the folder with these files. */
+  solvedFolder: string
+  /** Has to know before a button on the page Problems does something. */
+  helped: null
+
   /** The newest one first. */
   collections: Collection[]
   collection: Member[]
@@ -249,6 +264,7 @@ export type Desk = {
   runs: (cb: (finished: Event | null) => void) => Promise<() => void>
   /** Calls back again and again while files in the folders of the mods are not the original ones. */
   edited: (cb: (files: Edited[]) => void) => Promise<() => void>
+  inbox: (action: InboxAction) => Promise<Inbox>
   /** Stops waiting for a program, which goes on by itself. */
   release: (id: number) => Promise<void>
   /** The saves of a profile, newest first. `id` is its last check. */

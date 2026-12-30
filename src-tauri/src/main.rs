@@ -10,6 +10,7 @@ mod progress;
 mod requests;
 mod runs;
 mod sites;
+mod solved;
 #[cfg(windows)]
 mod webview2;
 
@@ -108,6 +109,7 @@ fn database(app: &AppHandle) -> Result<&Database, Failure> {
         app.manage(Shared { catalogue, events });
         app.manage(Mutex::new(store));
         runs::look_after(app.clone());
+        solved::look_after(app.clone());
     }
     drop(opening);
     Ok(app.state::<Database>().inner())
@@ -738,7 +740,8 @@ fn main() {
         nexus::nexus_open,
         nexus::nexus_get,
         nexus::nexus_cancel,
-        sites::site
+        sites::site,
+        solved::inbox_action
     ]);
     let app = tauri::Builder::default()
         // This one has to come first, so that a second start ends before it does anything else.

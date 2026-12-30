@@ -3,7 +3,7 @@ import { hasFiles, type DeploymentState } from '../deployment'
 import { Logo } from '../icons'
 import { useKept } from '../kept'
 import type { LaunchAction, LaunchState } from '../launcher'
-import type { Backup, Brought, Desk, VersionState } from '../requests'
+import type { Backup, Brought, Desk, Inbox, Solved as Files, VersionState } from '../requests'
 import { hostOf, type Site } from '../sites'
 import type { Target, Variant } from '../types'
 import { Copies } from './Backups'
@@ -445,6 +445,140 @@ function Detailed({ desk }: { desk: Desk }) {
         )
       }}
     />
+  )
+}
+/** Files about what the person solved, and the repository on GitHub that gets them. */
+function Solved({ desk }: { desk: Desk }) {
+  const [files, setFiles] = useState<Files>()
+  const [inbox, setInbox] = useState<Inbox>()
+  const [repository, setRepository] = useState('')
+  const [token, setToken] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  async function attempt(task: () => Promise<unknown>) {
+    setBusy(true)
+    setMessage('')
+    try {
+      await task()
+    } catch (err) {
+      setMessage(failure(err).message)
+    }
+    setBusy(false)
+  }
+  const look = useCallback(async () => {
+    setFiles(await desk.ask('solved'))
+    setInbox(await desk.inbox({ type: 'status' }))
+  }, [desk])
+  useEffect(() => void look().catch((err) => setMessage(failure(err).message)), [look])
+  const tell = (type: 'disconnect' | 'send' | 'newToken') =>
+    void attempt(async () => {
+      setInbox(await desk.inbox({ type }))
+      setFiles(await desk.ask('solved'))
+    })
+  const connect = () =>
+    void attempt(async () => {
+      setInbox(await desk.inbox({ type: 'connect', repository, token }))
+      setToken('')
+    })
+  const input = (label: string, value: string, set: (value: string) => void, type = 'text') => (
+    <input
+      className="t-small"
+      type={type}
+      placeholder={label}
+      aria-label={label}
+      autoComplete="off"
+      spellCheck={false}
+      maxLength={1000}
+      disabled={busy}
+      value={value}
+      onChange={(e) => set(e.currentTarget.value)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' && repository.trim() && token.trim()) connect()
+      }}
+    />
+  )
+  const waiting = files?.files ? count(files.files, 'file') + ' waiting' : 'No files waiting'
+  const to = inbox?.repository
+  return (
+    <>
+      <Pair
+        label="Solved problems"
+        about="Notes how you solved a crash or problem: the error, your changes and the versions"
+        options={{ on: 'On', off: 'Off' }}
+        value={files?.on ? 'on' : 'off'}
+        disabled={!files || busy}
+        set={(value) =>
+          void attempt(async () =>
+            setFiles(await desk.ask('collectSolved', { on: value === 'on' })),
+          )
+        }
+      />
+      {files && (files.on || files.files > 0 || to) && (
+        <Line
+          label="Send to GitHub"
+          about={
+            to
+              ? `Each note becomes an issue in ${to}. ${waiting}`
+              : `Each note becomes an issue in your repository. ${waiting}`
+          }
+          field={
+            inbox &&
+            !to && (
+              <>
+                {input('Owner/repository', repository, setRepository)}
+                {input('Access token', token, setToken, 'password')}
+              </>
+            )
+          }
+          message={message || inbox?.problem}
+        >
+          {files.files > 0 && (
+            <button
+              className="at-tool t-small"
+              disabled={busy}
+              onClick={() => void attempt(() => desk.ask('solvedFolder'))}
+            >
+              Show files
+            </button>
+          )}
+          {to ? (
+            <>
+              {inbox.problem && (
+                <button className="at-tool t-small" disabled={busy} onClick={() => tell('send')}>
+                  Try again
+                </button>
+              )}
+              <button
+                className="at-tool t-small"
+                {...hint('Deletes the token from this computer')}
+                disabled={busy}
+                onClick={() => tell('disconnect')}
+              >
+                Disconnect
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                className="at-tool t-small"
+                {...hint('On GitHub, select only this repository. It needs Issues: Read and write')}
+                disabled={busy}
+                onClick={() => tell('newToken')}
+              >
+                Get a token
+              </button>
+              <button
+                className="at-tool t-small"
+                disabled={busy || !repository.trim() || !token.trim()}
+                onClick={connect}
+              >
+                Connect
+              </button>
+            </>
+          )}
+        </Line>
+      )}
+    </>
   )
 }
 function Downloads({ nexus }: { nexus: NexusState }) {
@@ -941,6 +1075,7 @@ export function Settings({
               set={setTheme}
             />
             {desk && <Detailed desk={desk} />}
+            {desk && <Solved desk={desk} />}
           </>
         )}
       </section>

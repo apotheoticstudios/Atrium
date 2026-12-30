@@ -373,6 +373,7 @@ impl Store {
             let installed = self.selected_game()?;
             details["version"] = json!(installed.and_then(|game| game.runtime));
             details["build"] = json!(steam_build(&folders));
+            details["skse"] = json!(self.skse_version());
         }
         if let Some(output) = output.as_deref().map(Path::new) {
             details["output"] = json!(output.file_name().map(|name| name.to_string_lossy()));
@@ -571,7 +572,9 @@ impl Store {
                 format!("{:?}: {}", cause.certainty, cause.text),
             );
         }
-        self.2.get(id)
+        let event = self.2.get(id)?;
+        self.note_runs(&event, true);
+        Ok(event)
     }
 
     /// Takes the exit codes of Skyrim from Steam's log, for a run that Atrium did not see the end
@@ -597,7 +600,9 @@ impl Store {
             "UPDATE events SET details=json_set(details,'$.said',json(?2)) WHERE id=?1",
             params![id, json!(verdict).to_string()],
         )?;
-        self.2.get(id)
+        let event = self.2.get(id)?;
+        self.note_runs(&event, false);
+        Ok(event)
     }
     fn run(&self, id: i64) -> Result<Event> {
         let event = self.2.get(id)?;
@@ -680,7 +685,7 @@ impl Store {
         })
     }
 
-    fn findings(&self, id: i64) -> Result<Vec<Finding>> {
+    pub(crate) fn findings(&self, id: i64) -> Result<Vec<Finding>> {
         let db = self.2.db();
         let mut find = db.prepare_cached(
             "SELECT kind,file,key,data FROM findings WHERE event_id=?1 ORDER BY id",

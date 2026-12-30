@@ -42,6 +42,7 @@ mod rows;
 pub mod runs;
 pub mod saves;
 pub mod search;
+pub mod solved;
 pub mod sums;
 
 use events::Events;

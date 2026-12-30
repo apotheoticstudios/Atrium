@@ -335,7 +335,8 @@ pub fn key_changed(app: &AppHandle) {
 pub fn secrets(app: &AppHandle) -> Vec<String> {
     let nexus = app.try_state::<Nexus>();
     let account = nexus.and_then(|nexus| nexus.api.account());
-    account.map(|account| account.name).into_iter().collect()
+    let name = account.map(|account| account.name);
+    name.into_iter().chain(super::solved::secrets()).collect()
 }
 
 /// Offers a complete download for import, the way a dropped file is.

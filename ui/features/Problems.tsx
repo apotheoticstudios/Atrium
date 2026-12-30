@@ -19,7 +19,7 @@ import { Menu, type Item as MenuItem, type MenuAt } from './Dialog'
 import { Download } from './Downloads'
 import { Empty } from './Empty'
 import { FindMod } from './FindMod'
-import { LAST_RUN, OUTDATED, PLUGIN, type Fixes, type Way } from './fixes'
+import { LAST_RUN, OUTDATED, PLUGIN, tellSolved, type Fixes, type Way } from './fixes'
 import type { Health } from './health'
 import { useList, type Column } from './List'
 import { Sign, type Shown } from './Mods'
@@ -168,6 +168,12 @@ export function Problems({
   /** Their buttons are off until it is done, or until a new check if it changes the profile. */
   async function solve(ids: string[], go: () => unknown) {
     setWaiting((all) => new Set([...all, ...ids]))
+    const own = items.filter(({ id }) => ids.includes(id))
+    await tellSolved(
+      desk,
+      profile.id,
+      own.map(({ id, problem }) => [problem, ways.get(id)!]),
+    )
     await go()
     const done = new Set(ids.filter((id) => !ways.get(id)!.changes))
     setWaiting((all) => new Set([...all].filter((id) => !done.has(id))))

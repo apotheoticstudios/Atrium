@@ -23,15 +23,15 @@ use std::{
 };
 use tempfile::{tempdir, TempDir};
 
-struct Reply {
-    head: String,
-    body: Vec<u8>,
+pub(crate) struct Reply {
+    pub head: String,
+    pub body: Vec<u8>,
     /// Ends the connection after this many bytes of the body.
-    cut: usize,
+    pub cut: usize,
     /// Waits this long before each piece of the body.
-    pause: Duration,
+    pub pause: Duration,
 }
-fn reply(status: u16, headers: &str, body: impl Into<Vec<u8>>) -> Reply {
+pub(crate) fn reply(status: u16, headers: &str, body: impl Into<Vec<u8>>) -> Reply {
     let body = body.into();
     Reply {
         head: format!(
@@ -57,19 +57,19 @@ fn file(request: &str, body: &[u8], tag: &str) -> Reply {
         None => reply(200, &tagged, body),
     }
 }
-fn field<'a>(request: &'a str, name: &str) -> Option<&'a str> {
+pub(crate) fn field<'a>(request: &'a str, name: &str) -> Option<&'a str> {
     request.lines().find_map(|line| {
         let (key, value) = line.split_once(": ")?;
         key.eq_ignore_ascii_case(name).then_some(value)
     })
 }
 
-struct Server {
-    base: String,
-    requests: Arc<Mutex<Vec<String>>>,
+pub(crate) struct Server {
+    pub base: String,
+    pub requests: Arc<Mutex<Vec<String>>>,
 }
 impl Server {
-    fn start(answer: impl Fn(&str) -> Reply + Send + Sync + 'static) -> Self {
+    pub fn start(answer: impl Fn(&str) -> Reply + Send + Sync + 'static) -> Self {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let base = format!("http://{}", listener.local_addr().unwrap());
         let requests = Arc::new(Mutex::new(Vec::new()));
@@ -83,7 +83,7 @@ impl Server {
         Self { base, requests }
     }
     /// The paths that were asked for since the last call.
-    fn paths(&self) -> Vec<String> {
+    pub fn paths(&self) -> Vec<String> {
         let requests = std::mem::take(&mut *self.requests.lock().unwrap());
         let path = |request: String| request.split(' ').nth(1).unwrap().to_owned();
         requests.into_iter().map(path).collect()

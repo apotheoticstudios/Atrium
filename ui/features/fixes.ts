@@ -1,6 +1,7 @@
 import type { Tool } from '../launcher'
 import type { Draft, Plugin } from '../preview'
 import type { Problem } from '../problems'
+import type { Desk } from '../requests'
 import type { Profile, Variant } from '../types'
 import { turnedOn } from './changes'
 import { stageOf } from './Downloads'
@@ -30,6 +31,8 @@ export type Way = {
   off?: string
   /** It changes the profile, so a new check follows. */
   changes?: boolean
+  /** It only opens the place where the person can solve it. */
+  leads?: boolean
   /** The versions of a mod to turn on, the page to install or the newer files to get. None of
    * these needs a question. */
   enable?: string[]
@@ -40,6 +43,13 @@ export type Way = {
   /** Several would do, and only the person knows which one is meant. */
   choices?: { label: string; go: () => void }[]
   go: () => unknown
+}
+
+/** Tells the library which problems a button of Atrium solves. What is left is what the person
+ * found out. */
+export async function tellSolved(desk: Desk | undefined, id: string, all: [Problem, Way][]) {
+  const keys = all.filter(([, way]) => !way.leads).map(([problem]) => problem.key)
+  if (keys.length) await desk?.ask('helped', { id, keys }).catch(() => undefined)
 }
 
 /** Works out what solves a problem in one press, or where the person can solve it. */
@@ -195,6 +205,7 @@ export function fixesOf({
         }
       return {
         label: 'Open Tools',
+        leads: true,
         title: !tool
           ? 'Add the tool there first'
           : tool.status === 'undeployed'
@@ -207,7 +218,7 @@ export function fixesOf({
     const page = problem.page ?? need?.nexusMod
     // Without its version, nobody but the person knows which SKSE is right.
     if (page && (page === CHOICE || (page === SKSE && !nexus.runtime)))
-      return { label: 'Show in Browse', go: () => go('browse', String(page)) }
+      return { label: 'Show in Browse', leads: true, go: () => go('browse', String(page)) }
     if (page) {
       const pages = [page]
       const stage = stageOf(nexus, page)
@@ -227,17 +238,22 @@ export function fixesOf({
     if (key === 'Game folder')
       return { label: 'Find Skyrim', title: 'Look in the Steam libraries', go: find }
     if (key === 'Runtime' || key === 'Skyrim version')
-      return { label: 'Open Settings', go: () => go('settings', 'Game') }
-    if (key.startsWith(LAST_RUN)) return { label: 'Show report', go: report }
+      return { label: 'Open Settings', leads: true, go: () => go('settings', 'Game') }
+    if (key.startsWith(LAST_RUN)) return { label: 'Show report', leads: true, go: report }
     if (key === 'Plugins' || key === 'plugin_old' || PLUGIN.test(key)) {
       const own = mods[0] ?? plugins?.find((plugin) => plugin.name === key)?.variantId
-      return { label: 'Show in Plugins', go: () => go('plugins', own ?? undefined) }
+      return { label: 'Show in Plugins', leads: true, go: () => go('plugins', own ?? undefined) }
     }
     // A mod that is needed can have left the library, so the one that needs it has to say
     // something else.
     if (mods.length || key === 'Files')
-      return { label: 'Show in Mods', go: () => go('mods', variants.get(mods[0])?.modId) }
-    if (level === 'blocked') return { label: 'Open Conflicts', go: () => go('conflicts') }
+      return {
+        label: 'Show in Mods',
+        leads: true,
+        go: () => go('mods', variants.get(mods[0])?.modId),
+      }
+    if (level === 'blocked')
+      return { label: 'Open Conflicts', leads: true, go: () => go('conflicts') }
   }
 
   /** Everything that these ways do, each mod once. They are those that need no question. */

@@ -152,7 +152,7 @@ test('Settings has categories, and opens the one that was used last', async () =
   await key(tabs()[0], 'ArrowLeft')
   expect(open()).toBe('App')
   expect(document.activeElement).toBe(tabs()[3])
-  expect(labels()).toEqual(['Theme', 'Detailed log'])
+  expect(labels()).toEqual(['Theme', 'Detailed log', 'Solved problems'])
   await visit('mods')
   await visit('settings')
   expect(open()).toBe('App')

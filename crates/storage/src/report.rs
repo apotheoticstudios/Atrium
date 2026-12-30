@@ -99,24 +99,10 @@ impl Store {
             .saves(target, &analysis)
             .unwrap_or_default()
             .into_iter();
-        let mut names: Vec<_> = saves
+        let names = saves
             .filter_map(|save| Some(save.details?.character))
             .collect();
-        names.extend(variable(["USERNAME", "USER"]));
-        names.extend(variable(["COMPUTERNAME", "HOSTNAME"]));
-        let names: Vec<_> = names.iter().map(String::as_str).collect();
-        let home = variable(["USERPROFILE", "HOME"]);
-        let game = self
-            .selected_game()?
-            .map(|game| plain_path(&game.folder))
-            .unwrap_or_default();
-        let library = plain_path(&self.1.to_string_lossy());
-        let cleaner = Cleaner::new(&Private {
-            secrets,
-            home: home.as_deref(),
-            names: &names,
-            folders: &[(&library, "<library>"), (&game, "<game>")],
-        });
+        let cleaner = self.cleaner(secrets, names)?;
         let parts = parts
             .into_iter()
             .filter(|(_, text)| !text.trim().is_empty());
@@ -126,6 +112,24 @@ impl Store {
                 text: cleaner.clean(&text),
             })
             .collect())
+    }
+    /// Knows the folders and the user of this PC. `names` are other private ones.
+    pub(crate) fn cleaner(&self, secrets: &[&str], mut names: Vec<String>) -> Result<Cleaner> {
+        names.extend(variable(["USERNAME", "USER"]));
+        names.extend(variable(["COMPUTERNAME", "HOSTNAME"]));
+        let names: Vec<_> = names.iter().map(String::as_str).collect();
+        let home = variable(["USERPROFILE", "HOME"]);
+        let game = self
+            .selected_game()?
+            .map(|game| plain_path(&game.folder))
+            .unwrap_or_default();
+        let library = plain_path(&self.1.to_string_lossy());
+        Ok(Cleaner::new(&Private {
+            secrets,
+            home: home.as_deref(),
+            names: &names,
+            folders: &[(&library, "<library>"), (&game, "<game>")],
+        }))
     }
 
     fn summary(&self, problems: &[Problem]) -> Result<String> {

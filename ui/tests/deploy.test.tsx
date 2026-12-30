@@ -623,7 +623,13 @@ test('Launch does not deploy if something else keeps Skyrim from starting', asyn
     ...{ key: 'Gone.esm', level: 'blocked', title: 'Gone.esm is missing', text: detail },
     ...{ files: [], mods: [oak.variantId], fix: 'disable', silenced: false },
   }
-  await mount({ launcher: real, problems: { ...problems, list: async () => [lost] } })
+  const solved: unknown[] = []
+  const ask = (async (type: 'solved', more?: Record<string, unknown>) => {
+    if (String(type) === 'helped') solved.push(more)
+    return desk.ask(type, more)
+  }) as typeof desk.ask
+  const list = async () => [lost]
+  await mount({ launcher: real, problems: { ...problems, list }, desk: { ...desk, ask } })
   await visit('problems')
   await press('Launch')
   // What a deploy solves does not count.
@@ -636,6 +642,7 @@ test('Launch does not deploy if something else keeps Skyrim from starting', asyn
   await saved()
   expect((await profile()).rows.map((row) => row.enabled)).toEqual([false, true])
   expect(document.querySelector('.at-note')).toBeNull()
+  expect(solved).toEqual([{ id: 'default', keys: ['Gone.esm'] }])
 })
 
 test('Deploy has a sign as long as the folder does not match the profile', async () => {

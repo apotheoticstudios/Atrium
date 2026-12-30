@@ -21,6 +21,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
     io::{BufReader, Read, Seek, SeekFrom},
+    path::Path,
     time::UNIX_EPOCH,
 };
 
@@ -121,6 +122,23 @@ impl Store {
         });
         Ok(saves)
     }
+}
+
+/// The names of the characters in the saves of a profile. They are private.
+pub(crate) fn characters(library: &Path, profile: &str) -> Vec<String> {
+    let folder = library.join("profiles").join(profile).join("saves");
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    let files = entries.filter_map(|entry| File::open(entry.path()).ok());
+    let names: HashSet<_> = files
+        .filter_map(|file| name(&mut BufReader::new(file)))
+        .collect();
+    names.into_iter().collect()
+}
+fn name(file: &mut impl Read) -> Option<String> {
+    let magic = number(file)? == *MAGIC;
+    // The size of the header, the version and the number of the save.
+    number::<12>(file)?;
+    text(file).filter(|_| magic)
 }
 
 /// A plugin that a save needs and the profile does not load, and what has it.

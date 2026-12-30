@@ -107,6 +107,25 @@ fn look(bytes: &[u8], has: &[(&str, bool)]) -> Option<Details> {
 }
 
 #[test]
+fn the_names_of_characters_are_known() {
+    let library = tempfile::tempdir().unwrap();
+    let folder = library.path().join("profiles/default/saves");
+    assert!(characters(library.path(), "default").is_empty());
+    fs::create_dir_all(&folder).unwrap();
+    for number in 1..3 {
+        let file = folder.join(format!("Save{number}.ess"));
+        fs::write(file, save(&USUAL, number, &["Skyrim.esm"], &[])).unwrap();
+    }
+    fs::write(
+        folder.join("Save1.skse"),
+        "something else that is long enough",
+    )
+    .unwrap();
+    fs::write(folder.join("Save3.ess"), MAGIC).unwrap();
+    assert_eq!(characters(library.path(), "default"), ["Lydia"]);
+}
+
+#[test]
 fn reads_every_kind_of_save() {
     let has = [("skyrim.esm", true), ("Off.esp", false)];
     let regular = ["Skyrim.esm", "OFF.esp", "Gone.esp"];
