@@ -2,7 +2,7 @@
 //! kept apart from the library. A page in it can ask Atrium for nothing. Atrium takes the archives
 //! that people download there, and never presses anything itself.
 use super::{browse, downloads, work};
-use atrium_online::NO_MOD;
+use atrium_online::{Details, NO_MOD};
 use atrium_storage::Failure;
 use serde::{Deserialize, Serialize};
 use std::{
@@ -65,6 +65,14 @@ fn label(site: &str) -> String {
     format!("site:{}", plain(site).replace('.', "_"))
 }
 
+/// The site where a free account has to begin its downloads.
+const NEXUS: &str = "nexusmods.com";
+/// The file that its window is open for.
+static EXPECTED: Mutex<Option<Details>> = Mutex::new(None);
+fn expected() -> MutexGuard<'static, Option<Details>> {
+    EXPECTED.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
 /// What happens with an address that a page wants to open.
 #[derive(Debug, PartialEq)]
 enum Way {
@@ -72,6 +80,8 @@ enum Way {
     /// The same page, but encrypted.
     Safer(Url),
     Browser,
+    /// It hands a download to Atrium, as it also can from the browser.
+    Link,
     Nowhere,
 }
 /// Another site may load at first, since a download can come from there. If it turns out to be a
@@ -89,6 +99,7 @@ fn way(site: &str, url: &Url) -> Way {
                 Way::Browser
             }
         }
+        "nxm" if plain(site) == NEXUS => Way::Link,
         _ => Way::Nowhere,
     }
 }
@@ -110,6 +121,13 @@ struct Place {
     left: Mutex<Vec<Instant>>,
 }
 impl Place {
+    /// Takes a link of Nexus Mods, but not from the page of somebody else.
+    fn follow(&self, app: &AppHandle, link: &Url) {
+        let page = self.page.lock().unwrap_or_else(PoisonError::into_inner);
+        if page.as_ref().is_some_and(|page| is_inside(NEXUS, page)) {
+            downloads::open_from(app, &[link.to_string()]);
+        }
+    }
     /// A page of another site begins to load. That one belongs into the browser.
     fn leave(&self, window: WebviewWindow, url: Url) {
         let page = self.page.lock().unwrap_or_else(PoisonError::into_inner);
@@ -173,7 +191,10 @@ fn download(app: &AppHandle, label: &str, place: &Place, event: DownloadEvent) -
             let page = page.clone().or_else(|| address(&place.site).ok());
             let page = page.as_ref().map(bare).unwrap_or_default();
             let path = match url.scheme() {
-                "https" => downloads::catch(app, &name, &page, None),
+                "https" => {
+                    let expected = expected().clone().filter(|_| plain(&place.site) == NEXUS);
+                    downloads::catch(app, &name, &page, expected.as_ref())
+                }
                 _ => Err(NO_MOD),
             };
             match path {
@@ -288,6 +309,26 @@ fn open(app: &AppHandle, host: &str, page: Option<&str>) -> Result<(), Failure> 
     })?;
     Ok(())
 }
+/// Opens the page where a free account begins the download of a file.
+fn open_file(app: &AppHandle, mod_id: u32, file_id: u32) -> Result<(), Failure> {
+    downloads::prepare(app)?;
+    // Without an answer, a file that the browser downloads is one like from any other site.
+    let details = downloads::expect(app, mod_id, file_id);
+    *expected() = details;
+    let page = downloads::page_of(mod_id, Some(file_id));
+    open(app, NEXUS, Some(&page))
+}
+/// Closes that window, unless it still downloads something else.
+fn close_file(app: &AppHandle) {
+    expected().take();
+    let label = label(NEXUS);
+    if !coming().iter().any(|one| one.label == label) {
+        if let Some(window) = app.get_webview_window(&label) {
+            closing(&window.as_ref().window());
+            let _ = window.destroy();
+        }
+    }
+}
 /// Makes a window for a site, or with `features` one that the site itself opens.
 fn build(
     app: &AppHandle,
@@ -334,6 +375,10 @@ fn build(
             outside(url);
             false
         }
+        Way::Link => {
+            here.follow(&handle, url);
+            false
+        }
         Way::Nowhere => false,
     });
     let (handle, name, here) = (app.clone(), label.clone(), place.clone());
@@ -369,6 +414,7 @@ fn build(
             }
             Way::Safer(url) => go(&handle, &name, url),
             Way::Here | Way::Browser => outside(&url),
+            Way::Link => place.follow(&handle, &url),
             Way::Nowhere => (),
         }
         NewWindowResponse::Deny
@@ -451,6 +497,13 @@ pub enum SiteAction {
         /// One of its pages instead of the first.
         page: Option<String>,
     },
+    /// Opens the page of a file on Nexus Mods, where a free account begins its download.
+    File {
+        mod_id: u32,
+        file_id: u32,
+    },
+    /// No page of a file is needed any more.
+    Done,
     /// Brings Atrium to the front if one of these windows is there, since it has something to say.
     Front,
     SignOut,
@@ -466,6 +519,8 @@ pub async fn site(app: AppHandle, action: SiteAction) -> Result<SiteState, Failu
         match action {
             SiteAction::Status => (),
             SiteAction::Open { host, page } => open(&app, &host, page.as_deref())?,
+            SiteAction::File { mod_id, file_id } => open_file(&app, mod_id, file_id)?,
+            SiteAction::Done => close_file(&app),
             SiteAction::Front => {
                 let windows = app.webview_windows();
                 let other = |(label, window): (&String, &WebviewWindow)| {
@@ -576,6 +631,13 @@ mod tests {
             "ipc://localhost/workspace",
         ] {
             assert_eq!(way(no), Way::Nowhere, "{no}");
+        }
+        // Only the windows of Nexus Mods hand over its links.
+        let link = url("nxm://skyrimspecialedition/mods/1/files/2?key=a&expires=3&user_id=4");
+        assert_eq!(super::way("nexusmods.com", &link), Way::Link);
+        assert_eq!(super::way("www.nexusmods.com", &link), Way::Link);
+        for site in ["mods.example", "notnexusmods.com", "nexusmods.com.example"] {
+            assert_eq!(super::way(site, &link), Way::Nowhere, "{site}");
         }
         assert!(is_archive(&url("https://other.org/Mod.ZIP?key=1")));
         assert!(!is_archive(&url("https://other.org/page?file=mod.zip")));

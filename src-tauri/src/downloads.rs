@@ -258,6 +258,9 @@ pub fn loads(app: &AppHandle) -> Result<(Vec<Load>, Option<bool>), Failure> {
     let nexus = nexus(app)?;
     let load = |download: Download| {
         let details = download.details;
+        if details.site.is_some() {
+            return None;
+        }
         let wanted = match &details.collection {
             Some(of) => Wanted::collection(&of.slug, of.revision),
             None => Wanted::File {
@@ -337,6 +340,18 @@ pub fn secrets(app: &AppHandle) -> Vec<String> {
 
 /// Offers a complete download for import, the way a dropped file is.
 fn announce(app: &AppHandle, ready: Ready) {
+    if ready.details.site.is_some() {
+        let id = ready.path.parent().and_then(Path::file_name);
+        let id = id.map(|id| id.to_string_lossy().into_owned());
+        let offers = offer(app, &[ready.path]).map(|mut offers| {
+            for offer in &mut offers {
+                offer.site.clone_from(&id);
+            }
+            offers
+        });
+        let _ = app.emit("zip-drop", offers);
+        return;
+    }
     match collect(app, &ready) {
         Ok(true) => return,
         Ok(false) => (),
@@ -350,18 +365,6 @@ fn announce(app: &AppHandle, ready: Ready) {
         }
     }
     let details = ready.details;
-    if details.site.is_some() {
-        let id = ready.path.parent().and_then(Path::file_name);
-        let id = id.map(|id| id.to_string_lossy().into_owned());
-        let offers = offer(app, &[ready.path]).map(|mut offers| {
-            for offer in &mut offers {
-                offer.site.clone_from(&id);
-            }
-            offers
-        });
-        let _ = app.emit("zip-drop", offers);
-        return;
-    }
     let updated =
         library(app).and_then(|store| store.updated_name(details.mod_id, details.file_id));
     let suggestion = Suggestion {
@@ -390,6 +393,15 @@ pub fn imported(app: &AppHandle, archive: &Path) {
     }
 }
 
+/// The page of a mod on Nexus Mods. With a file, it has the button that makes an nxm link.
+pub fn page_of(mod_id: u32, file_id: Option<u32>) -> String {
+    let file = file_id.map_or(String::new(), |id| format!("&file_id={id}&nmm=1"));
+    format!("https://www.nexusmods.com/{GAME}/mods/{mod_id}?tab=files{file}")
+}
+/// What a file on Nexus Mods is, if it says so.
+pub fn expect(app: &AppHandle, mod_id: u32, file_id: u32) -> Option<Details> {
+    nexus(app).ok()?.downloads.expect(mod_id, file_id).ok()
+}
 /// Opens the list of downloads, so that `catch` never has to wait for the library.
 pub fn prepare(app: &AppHandle) -> Result<(), Failure> {
     nexus(app).map(drop)
@@ -621,12 +633,7 @@ fn act(app: &AppHandle, action: NexusAction) -> Result<NexusState, Failure> {
             *problem() = None;
         }
         NexusAction::OpenPage { mod_id, file_id } => {
-            // The page of a file has the button that makes an nxm link.
-            let file = file_id.map_or(String::new(), |id| format!("&file_id={id}&nmm=1"));
-            browse(&format!(
-                "https://www.nexusmods.com/{GAME}/mods/{mod_id}?tab=files{file}"
-            ))
-            .map_err(|_| {
+            browse(&page_of(mod_id, file_id)).map_err(|_| {
                 Failure::new(
                     "OPEN",
                     "Could not open the browser. Open it yourself, then go to the page of the mod.",

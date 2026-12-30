@@ -9,6 +9,7 @@ import type {
   SetQuery,
 } from '../collections'
 import type { Load, Loads } from '../nexus'
+import type { SiteAction } from '../sites'
 import {
   add,
   app,
@@ -206,8 +207,8 @@ async function open(own: Desktop, more: Partial<Parameters<typeof mount>[0]> = {
   await visit('collections')
   await wait(60)
 }
-async function browse(own: Desktop) {
-  await mount({ collections: own.api, nexus: own.nexus })
+async function browse(own: Desktop, more: Parameters<typeof mount>[0] = {}) {
+  await mount({ collections: own.api, nexus: own.nexus, ...more })
   await visit('browse')
   await press('Collections')
   await wait(200)
@@ -539,6 +540,32 @@ test('A free account opens one page after the other', async () => {
   await own.change(1, { state: 'finished' })
   await own.change(3, { state: 'finished' })
   await wait(100)
+  expect(cards()).toEqual(['Nights | Ready | Open profile'])
+})
+
+test('The window for a free account goes from page to page of a collection', async () => {
+  const own = desktop({}, false)
+  own.publish('nights', 1, collection('Nights', [online('Oak', 1), online('Moss', 2)]))
+  // It needs no links from the website.
+  own.own.known.links = false
+  const asked: SiteAction[] = []
+  await browse(own, { sites: async (action) => (asked.push(action), { used: false }) })
+  await press('Install')
+  await wait(60)
+  expect(text('dialog')).toContain('Your account is free')
+  await press('Install')
+  await wait(60)
+  await own.arrive('nights', 1)
+  const oak = { type: 'file', modId: 1, fileId: 1 }
+  const moss = { type: 'file', modId: 2, fileId: 2 }
+  expect(asked).toEqual([oak])
+  await own.change(1, { state: 'running', outside: true })
+  expect(asked).toEqual([oak])
+  await own.change(1, { state: 'finished', outside: false })
+  expect(asked).toEqual([oak, moss])
+  await own.change(2, { state: 'finished' })
+  await wait(100)
+  expect(asked).toEqual([oak, moss, { type: 'done' }])
   expect(cards()).toEqual(['Nights | Ready | Open profile'])
 })
 

@@ -6,6 +6,7 @@ import type { LibraryApi, Wizard } from '../types'
 import {
   app,
   bridge,
+  button,
   installed,
   labelled,
   library,
@@ -267,4 +268,91 @@ test('Browse has a menu of sites only once there is one', async () => {
   expect(sites.opened()).toEqual([{ type: 'open', host: 'moddb.com' }])
   expect(document.querySelector('.at-menu')).toBeNull()
   expect(text('.platform')).toBe('Nexus Mods')
+})
+
+/** Nexus Mods with a free account, and one failed download for each of these files. */
+function free(...files: number[]) {
+  const own = nexus({ account: async () => ({ name: 'Sam', premium: false }) })
+  const error = { code: 'LINK_EXPIRED', message: 'The link is too old.' }
+  own.all.downloads = files.map((n) =>
+    load(n, { name: 'Mod ' + n, state: 'failed', error, at: NOW - n }),
+  )
+  return own
+}
+const pages = ({ asked }: ReturnType<typeof windows>) =>
+  asked.flatMap((action): (number | string)[] =>
+    action.type === 'file' ? [action.fileId] : action.type === 'done' ? ['done'] : [],
+  )
+
+test('a free account downloads in a window, which stays until the last file is there', async () => {
+  const own = free(1, 2)
+  const sites = await start(own)
+  await visit('downloads')
+  await press('Try again Mod 2')
+  await press('Try again Mod 1')
+  expect(pages(sites)).toEqual([2, 1])
+  expect(text('.at-corner')).toContain('1 of 2: Mod 1')
+  expect(text('.at-corner')).toContain('in the window that opened')
+  // The browser part of the window downloads this one, so it has to stay.
+  await own.set('1-1', { state: 'running', outside: true, error: null })
+  await wait()
+  expect(pages(sites)).toEqual([2, 1])
+  await own.set('1-1', { state: 'finished', outside: false })
+  await wait()
+  expect(pages(sites)).toEqual([2, 1, 2])
+  // Atrium downloads this one itself, after a link.
+  await own.set('1-2', { state: 'running', error: null })
+  await wait()
+  expect(pages(sites)).toEqual([2, 1, 2, 'done'])
+  expect(button('Use my browser')).toBeUndefined()
+  // The normal browser had no part in it.
+  expect(own.done.filter((what) => what.startsWith('open'))).toEqual([])
+})
+
+test('a file that nobody asked for does not lead on, and the window can be opened again', async () => {
+  const own = free(1)
+  const sites = await start(own)
+  await visit('downloads')
+  await press('Try again Mod 1')
+  own.all.downloads = [...own.all.downloads, load(9, { name: 'Other', state: 'running' })]
+  await own.tell()
+  await wait()
+  // Somebody closed the window in the middle.
+  const error = { code: 'STOPPED', message: 'The download stopped. Try again.' }
+  await own.set('1-1', { state: 'failed', error })
+  await wait()
+  expect(pages(sites)).toEqual([1])
+  expect(text('.at-corner')).toContain('Mod 1')
+  await press('Open page')
+  expect(pages(sites)).toEqual([1, 1])
+  await press('Stop')
+  expect(pages(sites)).toEqual([1, 1, 'done'])
+})
+
+test('a free account can use its own browser instead', async () => {
+  const own = free(1, 2)
+  own.known.links = true
+  const sites = await start(own)
+  await visit('downloads')
+  await press('Try again Mod 2')
+  await press('Try again Mod 1')
+  await press('Use my browser')
+  expect(pages(sites)).toEqual([2, 1, 'done'])
+  expect(own.done).toContain('openPage 1 1')
+  expect(button('Use my browser')).toBeUndefined()
+  // It stays that way for the pages that are left.
+  await own.set('1-1', { state: 'running', error: null })
+  await wait()
+  expect(own.done).toContain('openPage 1 2')
+  expect(pages(sites)).toEqual([2, 1, 'done'])
+})
+
+test('Premium never needs the window', async () => {
+  const own = nexus()
+  own.all.downloads = [load(1, { name: 'Lake', state: 'cancelled', at: NOW })]
+  const sites = await start(own)
+  await visit('downloads')
+  await press('Download Lake')
+  expect(own.done).toContain('download 1 1')
+  expect(pages(sites)).toEqual([])
 })

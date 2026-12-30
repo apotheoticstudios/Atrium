@@ -25,7 +25,7 @@ const GENERAL: [&str; 9] = [
     "DAMAGED_DATABASE",
 ];
 /// Without Premium, these only mean that the website has to give another link.
-const NEW_LINK: [&str; 3] = ["PREMIUM_NEEDED", "LINK_EXPIRED", "LINK_REFUSED"];
+const NEW_LINK: [&str; 4] = ["PREMIUM_NEEDED", "LINK_EXPIRED", "LINK_REFUSED", "STOPPED"];
 
 #[derive(Debug, Deserialize)]
 #[serde(

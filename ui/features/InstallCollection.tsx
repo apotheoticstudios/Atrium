@@ -250,7 +250,7 @@ export function InstallCollection({
           shelf.free &&
           choice &&
           loads > 0 &&
-          (nexus.links === false ? (
+          (nexus.arrives === false ? (
             <Links nexus={nexus} />
           ) : (
             <p className="t-small muted">

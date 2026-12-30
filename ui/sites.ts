@@ -12,6 +12,10 @@ export type SiteAction =
   | { type: 'front' }
   /** Opens the window of a site, or brings it to the front. */
   | { type: 'open'; host: string; page?: string }
+  /** Opens the page of a file on Nexus Mods, where a free account begins its download. */
+  | { type: 'file'; modId: number; fileId: number }
+  /** No page of a file is needed any more. */
+  | { type: 'done' }
 /** Says whether these windows saved anything, such as a sign-in. */
 export type SitesApi = (action: SiteAction) => Promise<{ used: boolean }>
 

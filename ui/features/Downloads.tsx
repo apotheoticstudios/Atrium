@@ -157,10 +157,11 @@ export const Track = ({ at, name }: { at: number; name: string }) => (
 )
 
 /** Whether a download needs a new link from the website to go on. */
-export const siteOnly = ({ state, collection, error }: Load) =>
+export const siteOnly = ({ state, collection, site, error }: Load) =>
   state === 'failed' &&
   !collection &&
-  ['PREMIUM_NEEDED', 'LINK_EXPIRED', 'LINK_REFUSED'].includes(error?.code ?? '')
+  !site &&
+  ['PREMIUM_NEEDED', 'LINK_EXPIRED', 'LINK_REFUSED', 'STOPPED'].includes(error?.code ?? '')
 /** Goes on with a download that stopped, or leads to the page where that has to begin. */
 function On({ nexus, load }: { nexus: Nexus; load: Load }) {
   const { id, modId, fileId, state } = load
@@ -169,7 +170,9 @@ function On({ nexus, load }: { nexus: Nexus; load: Load }) {
     <button
       className="at-use t-small"
       onClick={() =>
-        void nexus.act(site ? { type: 'openPage', modId, fileId } : { type: 'resume', id })
+        void (site && nexus.account?.premium === false
+          ? nexus.visit(modId, fileId)
+          : nexus.act(site ? { type: 'openPage', modId, fileId } : { type: 'resume', id }))
       }
     >
       {state === 'paused' ? 'Resume' : site ? 'Open page' : 'Try again'}
@@ -189,9 +192,9 @@ export function Walk({
   offer: () => Promise<boolean>
 }) {
   const { account, links } = nexus
-  const { files, at, again, next, stop } = walk
+  const { files, at, again, next, stop, windowed, browse } = walk
   const name = files[at].about.name ?? 'Mod ' + files[at].id
-  const alone = account && links
+  const alone = windowed || (account && links)
   const button = (label: string, go: () => void, tip?: string) => (
     <button className="at-use t-small" {...hint(tip)} onClick={go}>
       {label}
@@ -207,14 +210,17 @@ export function Walk({
           {files.length > 1 ? `${at + 1} of ${files.length}: ${name}` : name}
         </b>
         <p className="t-body">
-          {alone
-            ? 'Press the download button on the page that opened. Atrium does the rest.'
-            : 'Only Premium accounts can download inside Atrium. Download the file on the page that opened, then choose it here.'}
+          {windowed
+            ? 'Press the download button in the window that opened. Atrium does the rest.'
+            : alone
+              ? 'Press the download button on the page that opened. Atrium does the rest.'
+              : 'Only Premium accounts can download inside Atrium. Download the file on the page that opened, then choose it here.'}
         </p>
         <div className="row">
           {!alone &&
             button('Choose file', () => void offer().then((has) => (has ? next() : undefined)))}
           {account &&
+            !windowed &&
             links === false &&
             button(
               'Open links in Atrium',
@@ -222,6 +228,7 @@ export function Walk({
               'Downloads from the website then start in Atrium',
             )}
           {button('Open page', () => void again())}
+          {windowed && button('Use my browser', browse)}
           {at + 1 < files.length && button('Next page', () => void next())}
         </div>
       </div>

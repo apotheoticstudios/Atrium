@@ -164,7 +164,13 @@ export function useNexus(
   const [checking, setChecking] = useState<{ done: number; total: number; stopping?: boolean }>()
   const [failed, setFailed] = useState<{ id: number; message: string }>()
   /** Files that a free account can only start on the website, one page after another. */
-  type Pages = { files: Wanted[]; at: number; before?: number | null }
+  type Pages = {
+    files: Wanted[]
+    at: number
+    before?: number | null
+    /** The user wants the pages in the browser instead of a window of Atrium. */
+    browser?: boolean
+  }
   const [walk, setWalk] = useState<Pages>()
   /** The newest one. Another installation can have changed it since the last draw. */
   const walking = useRef<Pages>(undefined)
@@ -293,17 +299,26 @@ export function useNexus(
         await api!.act({ type: 'download', modId, fileId })
       else pages.push(own)
     }
-    if (!pages.length) return
+    if (pages.length) await queue(pages)
+  }
+  /** Opens these pages before the ones that are left. */
+  async function queue(pages: Wanted[]) {
     // The pages from before come after these.
     const rest = walking.current?.files.slice(walking.current.at) ?? []
     const isNew = (old: Wanted) => !pages.some((p) => p.id === old.id && p.file === old.file)
-    await step([...pages, ...rest.filter(isNew)], 0)
+    await step([...pages, ...rest.filter(isNew)], 0, walking.current?.browser)
   }
-  async function step(files: Wanted[], at: number) {
+  /** A free account begins its downloads in a window of Atrium, which every account can have. */
+  const windowed = account?.premium === false && !!own.sites.api
+  const close = () => {
+    if (windowed) own.sites.api!({ type: 'done' }).catch(() => undefined)
+  }
+  async function step(files: Wanted[], at: number, browser?: boolean) {
     // When this file came the last time, if it did.
     const load = last.current?.downloads.find((l) => isOf(l, files[at]))
-    lead(files[at] && { files, at, before: load?.at })
-    if (files[at]) await openPage(files[at].id, files[at].file)
+    lead(files[at] && { files, at, before: load?.at, browser })
+    if (files[at]) await openPage(files[at].id, files[at].file, browser)
+    else close()
   }
   // The next page opens once Atrium has the download of this one.
   useEffect(() => {
@@ -314,7 +329,9 @@ export function useNexus(
     // A small one can be in the library before this window draws again.
     const past = load.state === 'imported' && load.at !== walk.before
     if (!past && !here.includes(load.state)) return
-    step(walk.files, walk.at + 1).catch(complain)
+    // Its window has to stay until the file is there.
+    if (load.outside) return
+    step(walk.files, walk.at + 1, walk.browser).catch(complain)
   }, [loads, walk])
   const complain = (err: unknown) =>
     show({ kind: 'cross', title: 'Can’t install this', text: failure(err).message })
@@ -487,8 +504,9 @@ export function useNexus(
       },
     )
   /** The page of a file has the button that sends it to Atrium, if its links come here. */
-  const openPage = async (modId: number, fileId?: number) => {
-    if (fileId && account && links) await api!.act({ type: 'openPage', modId, fileId })
+  const openPage = async (modId: number, fileId?: number, browser?: boolean) => {
+    if (fileId && windowed && !browser) await own.sites.api!({ type: 'file', modId, fileId })
+    else if (fileId && account && links) await api!.act({ type: 'openPage', modId, fileId })
     else await api!.open(modId, fileId)
   }
   return {
@@ -502,6 +520,8 @@ export function useNexus(
     lost,
     start,
     links,
+    /** Whether downloads from the website arrive in Atrium. */
+    arrives: windowed || links,
     sources,
     failed,
     tracked,
@@ -536,14 +556,25 @@ export function useNexus(
     /** The pages that a free account goes through, with the way to the next one. */
     walk: walk && {
       ...walk,
-      again: () => step(walk.files, walk.at).catch(complain),
-      next: () => step(walk.files, walk.at + 1).catch(complain),
-      stop: () => lead(undefined),
+      windowed: windowed && !walk.browser,
+      again: () => step(walk.files, walk.at, walk.browser).catch(complain),
+      next: () => step(walk.files, walk.at + 1, walk.browser).catch(complain),
+      stop: () => {
+        lead(undefined)
+        close()
+      },
+      browse: () => {
+        close()
+        step(walk.files, walk.at, true).catch(complain)
+      },
     },
     /** Opens a mod or one of its files on the website. Says why if that does not work. */
     async visit(modId: number, fileId?: number) {
       try {
-        await openPage(modId, fileId)
+        const load = last.current?.downloads.find((l) => l.modId === modId && l.fileId === fileId)
+        const known = wanted.current.get(`${modId}-${fileId}`)
+        if (!fileId || !windowed) await openPage(modId, fileId)
+        else await queue([known ?? { id: modId, file: fileId, about: { name: load?.name } }])
       } catch (err) {
         show({ kind: 'cross', title: 'That did not work', text: failure(err).message })
       }

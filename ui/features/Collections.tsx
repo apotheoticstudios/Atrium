@@ -475,7 +475,7 @@ function Panel({
                 <p className="t-small" role="status">
                   {count(left, 'page')} left. Press the download button on each one.
                 </p>
-                {nexus.links === false && <Links nexus={nexus} />}
+                {nexus.arrives === false && <Links nexus={nexus} />}
               </>
             )}
             {loads?.slice(0, 3).map((load) => (

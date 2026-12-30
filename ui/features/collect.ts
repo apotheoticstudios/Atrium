@@ -491,7 +491,7 @@ export function useCollections({
     else await begin(own, members.get(own.here!.id)!)
     const wanted = mod && wantedOf(mod)
     if (free && wanted && !loadOf(nexus.loads, wanted)) await nexus.getAll([wanted])
-    if (free && !mod && own.plan && nexus.links) pages(own)
+    if (free && !mod && own.plan && nexus.arrives) pages(own)
   }
   /** For one that is in profiles since before there were plans. */
   const begin = ({ here, slug, revision, name }: Own, mods: Member[]) =>
@@ -583,7 +583,7 @@ export function useCollections({
         if (run?.mode === 'running' && free && left(own) && !walks(own))
           return {
             label: 'Open next page',
-            off: nexus.links ? undefined : 'Links of Nexus Mods do not open in Atrium',
+            off: nexus.arrives ? undefined : 'Links of Nexus Mods do not open in Atrium',
             go: () => pages(own),
           }
         if (run?.mode === 'running')
@@ -659,7 +659,7 @@ export function useCollections({
           : own && slug?.toLowerCase() === plan.slug!.toLowerCase() && revision === plan.revision,
       )
       choose(own?.key)
-      if (free && own?.plan && nexus.links) pages(own)
+      if (free && own?.plan && nexus.arrives) pages(own)
       if (page === 'collections') return
       // Every page of a mod is a step there.
       if (free) return go('collections')

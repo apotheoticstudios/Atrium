@@ -318,8 +318,13 @@ fn a_free_account_brings_the_files_itself() {
     let (mut runs, id, _) = begin(&mut world, json!({}));
     assert_eq!(runs.next(&world.store, &[], Some(false)), []);
     assert_eq!(mode(&runs), Mode::Running);
-    // The link for Elm ran out, which only the website can change.
-    let some = [(1, LoadState::Here), (3, failed("LINK_EXPIRED"))];
+    // The link for Elm ran out, and somebody closed the window that downloaded the other one. Only
+    // the website can change that.
+    let some = [
+        (1, LoadState::Here),
+        (2, failed("STOPPED")),
+        (3, failed("LINK_EXPIRED")),
+    ];
     let next = runs.next(&world.store, &loads(&some), Some(false));
     assert_eq!(work(&next), (vec![0], vec![]));
     assert!(runs.state()[0].errors.is_empty());
