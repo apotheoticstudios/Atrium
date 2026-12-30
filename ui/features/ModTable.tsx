@@ -25,6 +25,7 @@ export function ModTable({
   label,
   column,
   tabs,
+  none = 'No mods.',
   children,
 }: {
   label: string
@@ -32,6 +33,8 @@ export function ModTable({
   column: string
   /** The first one has all mods. The others are only there if they have some. */
   tabs: [string, ModLine[]][]
+  /** Stands there without any mods. */
+  none?: string
   /** Stands behind the filters. */
   children?: ReactNode
 }) {
@@ -125,7 +128,7 @@ export function ModTable({
             )
           }}
         </Lines>
-        {!lines.length && <p className="none t-small">{wanted ? 'No mods match.' : 'No mods.'}</p>}
+        {!lines.length && <p className="none t-small">{wanted ? 'No mods match.' : none}</p>}
       </div>
     </>
   )

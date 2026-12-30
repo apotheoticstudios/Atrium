@@ -149,6 +149,12 @@ test('a choice further down is a question, and the list leads to the one of a mo
   await press('Show mod')
   await wait(250)
   expect(query('.at-page').getAttribute('aria-label')).toBe('Mod 6')
+  // What another mod brings along later answers it.
+  const later = site({ 1: [need(6), need(7)], 6: skins, 7: [need(3)] })
+  await browse(later)
+  await press('Install Mod 1')
+  expect(downloads(later)).toContain('download 3 10')
+  expect(document.querySelector('.at-corner')?.textContent ?? '').not.toContain('needs one of')
   // Nothing starts before that where the button has no room for the question.
   const other = site({ 1: [need(6)], 6: skins })
   await browse(other)

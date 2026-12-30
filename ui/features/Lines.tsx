@@ -58,9 +58,10 @@ export function Lines({
     const height = Math.ceil(clientHeight / STEP) * STEP
     setView((old) => (old.top === top && old.height === height ? old : { top, height }))
   }, [])
+  // Something else can have changed the room for them.
+  useEffect(look)
   useEffect(() => {
     const box = own.current!.parentElement!
-    look()
     box.addEventListener('scroll', look, { passive: true })
     window.addEventListener('resize', look)
     return () => {

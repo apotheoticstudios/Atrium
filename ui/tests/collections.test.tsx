@@ -847,6 +847,19 @@ test('A collection takes its mods out of a profile, but none that another one ha
   await wait(60)
   expect(await inProfile('Winter')).toEqual([])
   expect(cards()).toEqual(['Days | Ready | Open profile'])
+
+  // The page of one that is gone does not open by itself when it comes back.
+  await put(
+    collection(
+      'Nights',
+      names.Nights.map((n) => mod(n)),
+    ),
+  )
+  await visit('mods')
+  await visit('collections')
+  await wait(60)
+  expect(cards()).toHaveLength(2)
+  expect(isCards()).toBe(true)
 })
 
 test('A notice opens no other profile during a switch, which keeps its screen', async () => {
@@ -883,6 +896,70 @@ test('A notice opens no other profile during a switch, which keeps its screen', 
   await until(() => !document.querySelector('.at-turn'))
   expect(document.querySelector('.at-turn')).toBeNull()
   expect(text('.at-who')).toContain('Survival')
+})
+
+test('A mod that the person left out of a collection does not leave with it', async () => {
+  const nights = (revision: number) =>
+    collection('Nights', [
+      online('Oak', 1),
+      online('Moss', 2, { optional: true }),
+      ...(revision > 1 ? [online('Fern', 3)] : []),
+    ])
+  const own = desktop()
+  own.publish('nights', 1, nights(1))
+  await browse(own)
+  await press('Install')
+  await wait(60)
+  await act(async () => query('dialog [role=checkbox]').click())
+  await press('Install')
+  await own.arrive('nights', 1)
+  for (const file of [1, 2]) await own.change(file, { state: 'finished' })
+  await wait(100)
+  const [, moss] = (await profile('Nights')).rows
+
+  // The library still has it when the person does without it in the next revision.
+  const later = desktop()
+  later.publish('nights', 2, nights(2))
+  await open(later)
+  await press('Update Nights')
+  await wait(60)
+  await act(async () => query('dialog [role=checkbox]').click())
+  await press('Update')
+  await later.arrive('nights', 2)
+  await later.change(3, { state: 'finished' })
+  await wait(100)
+  const { id, revision, rows } = await profile('Nights')
+  const others = rows.filter(({ variantId }) => variantId !== moss.variantId)
+  await dispatch({ type: 'save', target: { id, revision }, rows: [...others, moss] })
+  await open(later)
+  await look()
+  await press('Remove')
+  await wait(60)
+  expect(text('dialog p')).toContain('2 mods leave Nights.')
+  await press('Remove')
+  await wait(60)
+  await saved()
+  expect(await inProfile('Nights')).toEqual(['Moss'])
+})
+
+test('The page of a collection waits for its mods, and says why there are none', async () => {
+  const own = desktop()
+  own.publish('nights', 1, collection('Nights', [online('Oak', 1)]))
+  await browse(own)
+  await press('Install')
+  await wait(60)
+  await press('Install')
+  let answer = { go: (_: SetDetails) => {}, fail: (_: unknown) => {} }
+  own.api.details = () =>
+    new Promise((go, fail) => {
+      answer = { go, fail }
+    })
+  await open(own)
+  await look()
+  expect(document.querySelector('.at-colmods .none')?.textContent ?? '').toBe('')
+  await act(async () => answer.fail({ code: 'OFFLINE', message: 'Nexus Mods does not answer.' }))
+  expect(text('.at-colmods .none')).toBe('Nexus Mods does not answer.')
+  expect(text('.at-colmods')).not.toContain('In this profile')
 })
 
 test('Only the lines in view of a large collection are drawn', async () => {

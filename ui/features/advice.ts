@@ -106,6 +106,8 @@ export function choicesOf({ needs }: NexusDetails, taste: Taste): Choice[] {
 export function useBodies(desk: Desk | undefined, variants: Variant[] | undefined) {
   const [bodies, setBodies] = useState<Record<string, Fits>>({})
   const size = variants?.length
+  // The newest is first, so this also sees one that takes the place of another.
+  const newest = variants?.[0]?.id
   useEffect(() => {
     if (!desk || !size) return
     let wanted = true
@@ -115,6 +117,6 @@ export function useBodies(desk: Desk | undefined, variants: Variant[] | undefine
       () => undefined,
     )
     return () => void (wanted = false)
-  }, [desk, size])
+  }, [desk, size, newest])
   return bodies
 }

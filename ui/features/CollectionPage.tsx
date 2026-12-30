@@ -6,6 +6,7 @@ import { described } from './BrowseCollections'
 import { isLive, reader, restored, type Has, type Mod, type Own, type Shelf } from './collect'
 import { Bar, menuAt, type Item, type MenuAt } from './Dialog'
 import { Running } from './Downloads'
+import { failure } from './failure'
 import { hint } from './Hint'
 import { Links, mismatch } from './InstallCollection'
 import { listed, ModTable, type ModLine } from './ModTable'
@@ -83,12 +84,13 @@ export function CollectionPage({
 
   /** What the page on Nexus Mods lists, until the file of the collection is here. */
   const [coming, setComing] = useState<SetMod[]>()
+  const [missed, setMissed] = useState('')
   useEffect(() => {
     if (here || !slug) return
     let wanted = true
     shelf.details(slug, revision).then(
       ({ mods }) => wanted && setComing(mods),
-      () => undefined,
+      (err) => wanted && setMissed(failure(err).message),
     )
     return () => {
       wanted = false
@@ -161,6 +163,7 @@ export function CollectionPage({
   const next = shelf.next(own)
   const there = shelf.newer(own)
   const profiles = here?.profiles.length ?? 0
+  const size = here?.mods ?? coming?.length ?? set?.mods
   const about = [
     author,
     revision && 'revision ' + revision,
@@ -169,7 +172,7 @@ export function CollectionPage({
   ]
   const from = (type: Mod['origin']['type']) => mods?.filter((m) => m.origin.type === type).length
   const facts = [
-    count(here?.mods ?? coming?.length ?? set?.mods ?? 0, 'mod'),
+    size !== undefined && count(size, 'mod'),
     from('page') && `${from('page')!.toLocaleString('en-US')} from other websites`,
     from('bundled') && `${from('bundled')!.toLocaleString('en-US')} inside the collection`,
     here?.pluginRules && 'rules for LOOT',
@@ -264,7 +267,12 @@ export function CollectionPage({
           ))}
         </div>
       )}
-      <ModTable label={'Mods of ' + name} column="In this profile" tabs={tabs}>
+      <ModTable
+        label={'Mods of ' + name}
+        column={place ? 'In this profile' : 'Status'}
+        tabs={tabs}
+        none={mods || coming ? undefined : missed}
+      >
         {changed.length > 1 && (
           <>
             <hr />

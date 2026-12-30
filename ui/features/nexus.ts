@@ -466,7 +466,7 @@ export function useNexus(
       lost: [] as string[],
       /** Where only the person knows which one is right, and what may not be needed at all. */
       asks: [] as { of: NexusDetails; options: Option[] }[],
-      checks: [] as { of: NexusDetails; name: string }[],
+      checks: [] as { of: NexusDetails; id: number; name: string }[],
     }
     const own = taste()
     function chosen(of: NexusDetails) {
@@ -497,7 +497,7 @@ export function useNexus(
       const others = alone ? [] : [...required(details), ...chosen(details)]
       if (!alone)
         for (const id of unclear(details))
-          if (!own.on(id)) found.checks.push({ of: details, name: nameIn(details, id) })
+          if (!own.on(id)) found.checks.push({ of: details, id, name: nameIn(details, id) })
       // They all arrive at once, and wait for their turn below.
       for (const other of others)
         if (!pages.has(other) && !seen.has(other)) api!.details(other).catch(() => undefined)
@@ -506,7 +506,10 @@ export function useNexus(
     }
     for (const id of ids) await add(id)
     if (!found.mods.length) throw why
-    return { ...found, ids }
+    // What another one brought along later is no question any more.
+    const asks = found.asks.filter(({ options }) => !options.some(({ id }) => seen.has(id)))
+    const checks = found.checks.filter(({ id }) => !seen.has(id))
+    return { ...found, asks, checks, ids }
   }
   /** Shows these mods as starting until this is done. */
   async function begin(ids: number[], task: () => Promise<void>) {

@@ -699,7 +699,9 @@ export function useCollections({
     ): Promise<Leaving> {
       const families = async ({ here }: Own) => {
         const mods = await desk!.ask('collection', { id: here!.id })
-        return mods.flatMap(({ versions }) => versions.map((id) => variants.get(id)?.modId))
+        // One that the person left out can still be there, but then the collection did not bring it.
+        const own = mods.filter(({ wanted }) => wanted)
+        return own.flatMap(({ versions }) => versions.map((id) => variants.get(id)?.modId))
       }
       const mine = new Set(await families(own))
       const others = new Set<string | undefined>()
@@ -724,7 +726,9 @@ export function useCollections({
       if (plan && !stays) setRuns(await api!.run({ type: 'cancel', id: plan.id }))
       if (here && !(isLive(own) && here.profiles.length))
         await desk!.ask('removeCollection', { id: here.id, profile: profile ?? null })
-      await read()
+      const all = await read()
+      // Or its page would open by itself once somebody installs it again.
+      if (!all.some(({ key }) => key === own.key)) choose(undefined)
     },
     /** A collection arrived that somebody downloaded on the website. */
     async arrived(id: string) {
