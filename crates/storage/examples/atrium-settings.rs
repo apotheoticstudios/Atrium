@@ -26,7 +26,11 @@ fn main() {
             }
         }
         all.extend(plugins);
-        return println!("{}", json!({ "mods": all, "problems": problems }));
+        let game = json!([{ "title": "Sneak", "key": 29 }]);
+        return println!(
+            "{}",
+            json!({ "mods": all, "game": game, "problems": problems })
+        );
     }
     let (name, id) = (args[2], args[3]);
     let value = args.get(4).copied().unwrap_or("1");

@@ -31,6 +31,8 @@ export type ModMenu = {
 }
 export type ModSettings = {
   mods: ModMenu[]
+  /** What Skyrim itself does with a key, also after the player changed it in the game. */
+  game: { title: string; key: number }[]
   /** Files that cannot be read, and why. */
   problems: string[]
 }

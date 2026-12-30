@@ -219,8 +219,8 @@ export function App(props: AppProps) {
     locked.current.settings = on
   }
 
-  /** The window of a tool from `BESIDE` that is open, and what stood in the corner before. */
-  const [popup, setPopup] = useState<{ kind: string; note: Note | null }>()
+  /** The window of a tool from `BESIDE` that is open, at which place, and what stood in the corner before. */
+  const [popup, setPopup] = useState<{ kind: string; at?: string; note: Note | null }>()
   const go = useCallback((next: Page, item?: string) => {
     setPage(next)
     setAt(item)
@@ -1052,11 +1052,16 @@ export function App(props: AppProps) {
   }
   const ran = (tool: string) =>
     setRuns({ ...runs, [profile!.id]: { ...runs[profile!.id], [tool]: Date.now() } })
+  /** What a button does that opens the window of a tool, maybe at one place. Without the tool, nothing. */
+  const opener = (kind: string, at?: string) =>
+    launch?.tools.some((tool) => tool.kind === kind && tool.status === 'ready')
+      ? () => setPopup({ kind, at, note })
+      : undefined
   const run = (id: string) => {
     const tool = launch?.tools.find((tool) => tool.id === id)
     if (!tool || !isOwn(tool)) return programs.run(id)
     ran(id)
-    setPopup({ kind: tool.kind!, note })
+    opener(tool.kind!)?.()
   }
   /** Starts Skyrim, once it has the files of the profile, or `bare` without them. */
   async function play(bare = false) {
@@ -1164,7 +1169,7 @@ export function App(props: AppProps) {
       ? undefined
       : () => {
           setPopup(undefined)
-          void deploy.before(() => setPopup({ kind: popup!.kind, note: null }))
+          void deploy.before(() => setPopup({ ...popup!, note: null }))
         },
     close: () => setPopup(undefined),
   }
@@ -1535,6 +1540,7 @@ export function App(props: AppProps) {
       {popup?.kind === 'settings' && props.desk && (
         <ModSettings
           key={saved.id}
+          at={popup.at}
           desk={props.desk}
           profile={saved}
           installed={installed}
@@ -1543,7 +1549,7 @@ export function App(props: AppProps) {
             off: held ?? off,
             go: () => {
               setPopup(undefined)
-              void deploy.before(() => setPopup({ kind: 'settings', note: null }))
+              void deploy.before(() => setPopup({ ...popup, note: null }))
             },
           }}
           save={save}

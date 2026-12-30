@@ -10,6 +10,7 @@ import {
 } from 'react'
 import type { DeploymentState } from '../deployment'
 import { Icon } from '../icons'
+import { keep, read } from '../kept'
 import type { ModMenu, ModSetting, ModSettings as Found, Value } from '../modsettings'
 import type { Desk } from '../requests'
 import type { Profile, Target } from '../types'
@@ -17,19 +18,31 @@ import { Dialog } from './Dialog'
 import { Empty } from './Empty'
 import { failure } from './failure'
 import { hint } from './Hint'
-import { codeOf, gameUses, keyName } from './keys'
+import { codeOf, keyName } from './keys'
 import type { Note } from './Notice'
 import { RailLine, type Worst } from './Rail'
 import { Tool } from './Toolbar'
-import { count, list } from './words'
+import { count, list, moment } from './words'
 
 /** What is chosen at the left for the keys of all mods, and for all that changed. No mod has these names. */
 const KEYS = ''
 const CHANGED = '\n'
+const EARLIER = '\t'
+/** What a setting was until a change here, kept for the next time that the window opens. */
+type Before = { at: number; profile: string; id: string; value: Value }
+const LOG = 'changed-settings'
+const LATEST = 500
 const TWICE: Worst = { icon: 'warning', name: 'A key does two things', color: 'warning' }
 const idOf = (menu: ModMenu, setting: ModSetting) => menu.name + '\n' + setting.id
 const order = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 type Line = { menu: ModMenu; setting: ModSetting }
+const inWords = (setting: ModSetting, value: Value) => {
+  if (setting.kind === 'toggle') return value ? 'On' : 'Off'
+  if (setting.kind === 'key') return keyName(Number(value))
+  if (setting.kind !== 'list') return String(value)
+  const at = typeof value === 'number' ? value : setting.options.indexOf(String(value))
+  return plain(setting.labels[at] ?? String(value))
+}
 /** Menus can have the tags for colours and sizes in a text that the game knows. */
 const plain = (text: string) => text.replace(/<\/?(font|b|i|u|p|br|img)\b[^>]*>/gi, '').trim()
 
@@ -70,6 +83,8 @@ export function ModSettings({
 }
 
 type Props = {
+  /** What the search has from the start, such as the name of one setting. */
+  at?: string
   desk: Desk
   profile: Profile
   installed: DeploymentState | undefined
@@ -82,17 +97,20 @@ type Props = {
   tell: (note: Note) => void
   close: () => void
 }
-function All({ desk, off, save, refresh, tell, close }: Props) {
+function All({ at: place = '', profile, desk, off, save, refresh, tell, close }: Props) {
   const [all, setAll] = useState<Found>()
   const [error, setError] = useState('')
   const [turn, setTurn] = useState(0)
   const [chosen, setChosen] = useState<string>()
   const [at, setAt] = useState(0)
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(place)
   /** What changed since the list came. */
   const [values, setValues] = useState(new Map<string, Value>())
   /** What each setting was before its first change here. */
   const [first, setFirst] = useState(new Map<string, Value>())
+  /** Changes from before this window opened. The new ones do not get in between. */
+  const [log] = useState(() => read<Before[]>(LOG, []))
+  const logged = useRef(new Set<string>())
   const [refused, setRefused] = useState(new Map<string, string>())
   const [state, setState] = useState('')
   const writes = useRef(0)
@@ -158,6 +176,11 @@ function All({ desk, off, save, refresh, tell, close }: Props) {
           value: own ? null : String(sent.value),
           missing: setting.missing,
         })
+        if (!logged.current.has(key)) {
+          logged.current.add(key)
+          const before = { at: Date.now(), profile: profile.id, id: key, value: saved }
+          keep(LOG, [...read<Before[]>(LOG, []), before].slice(-LATEST))
+        }
         saved = sent.value
       }
       setState('Saved')
@@ -274,6 +297,22 @@ function All({ desk, off, save, refresh, tell, close }: Props) {
     })
     return { total, mods }
   }, [found, first, valueOf])
+  /** The newest first, as long as there is something to undo. */
+  const earlier = useMemo(() => {
+    const lines = (all?.mods ?? []).flatMap((menu) =>
+      menu.pages.flatMap(({ settings }) => settings.map((setting) => ({ menu, setting }))),
+    )
+    const byId = new Map(lines.map((line) => [idOf(line.menu, line.setting), line]))
+    return log
+      .filter((before) => before.profile === profile.id)
+      .reverse()
+      .flatMap((before) => {
+        const line = byId.get(before.id)
+        if (!line || line.setting.place === 'game') return []
+        const differs = valueOf(line.menu, line.setting) !== before.value
+        return differs || first.has(before.id) ? [{ ...line, before, differs }] : []
+      })
+  }, [all, log, profile.id, first, valueOf])
 
   if (!all)
     return error ? (
@@ -289,24 +328,29 @@ function All({ desk, off, save, refresh, tell, close }: Props) {
 
   const onKeys = chosen === KEYS && !wanted
   const onChanged = chosen === CHANGED && !wanted && changed.mods.length > 0
+  const onEarlier = chosen === EARLIER && !wanted && earlier.length > 0
   const open =
-    onKeys || onChanged ? undefined : (found.find(({ menu }) => menu.name === chosen) ?? found[0])
+    onKeys || onChanged || onEarlier
+      ? undefined
+      : (found.find(({ menu }) => menu.name === chosen) ?? found[0])
   const pages = open?.pages.filter(({ settings }) => settings.length) ?? []
   const page = pages[at] ?? pages[0]
   const said = error || off
-  const rowOf = (menu: ModMenu, setting: ModSetting) => {
+  const rowOf = (menu: ModMenu, setting: ModSetting, before?: Before) => {
     const id = idOf(menu, setting)
     const value = valueOf(menu, setting)
-    const others = (setting.kind === 'key' ? (keys.get(value) ?? []) : [])
-      .filter((other) => other.id !== id)
-      .map(({ name }) => name)
-    const own = setting.kind === 'key' && gameUses.get(Number(value))
-    if (own) others.push(own + ' (default of Skyrim)')
+    const others: string[] = []
+    if (setting.kind === 'key') {
+      const same = (keys.get(value) ?? []).filter((other) => other.id !== id)
+      // Only the first ones have room.
+      for (const { title, key } of all.game) if (key === value) others.push(title + ' (Skyrim)')
+      others.push(...same.map(({ name }) => name))
+    }
     return (
       <Row
-        key={id}
+        key={before ? id + before.at : id}
         {...{ setting, value }}
-        first={first.get(id)}
+        first={before ? before.value : first.get(id)}
         error={refused.get(id)}
         also={others.length ? `Also ${list(others)}` : undefined}
         disabled={!!off}
@@ -350,6 +394,15 @@ function All({ desk, off, save, refresh, tell, close }: Props) {
               here={onChanged}
               end={changed.total.toLocaleString('en-US')}
               go={() => setChosen(CHANGED)}
+            />
+          )}
+          {earlier.length > 0 && !wanted && (
+            <RailLine
+              name="Earlier changes"
+              about="What you changed here before, the newest first"
+              here={onEarlier}
+              end={earlier.filter(({ differs }) => differs).length.toLocaleString('en-US')}
+              go={() => setChosen(EARLIER)}
             />
           )}
           {found.map(({ menu, total }) => (
@@ -398,7 +451,13 @@ function All({ desk, off, save, refresh, tell, close }: Props) {
       <div>
         <div className="at-tools at-logbar">
           <h2 className="t-strong">
-            {onKeys ? 'All keys' : onChanged ? 'Changed' : open && plain(open.menu.title)}
+            {onKeys
+              ? 'All keys'
+              : onChanged
+                ? 'Changed'
+                : onEarlier
+                  ? 'Earlier changes'
+                  : open && plain(open.menu.title)}
           </h2>
           <span className="t-small muted" role="status">
             {state}
@@ -416,6 +475,16 @@ function All({ desk, off, save, refresh, tell, close }: Props) {
                 {(setting) => rowOf(menu, setting)}
               </Settings>
             ))}
+          </section>
+        ) : onEarlier ? (
+          <section key={EARLIER} className="at-sheet at-set" aria-label="Earlier changes">
+            <Group title="">
+              {earlier.map(({ menu, setting, before }) => {
+                const was = `Was ${inWords(setting, before.value)} until ${moment(before.at)}`
+                const help = plain(menu.title) + '\n' + was
+                return rowOf(menu, { ...setting, help }, before)
+              })}
+            </Group>
           </section>
         ) : onKeys ? (
           <section className="at-sheet at-set" aria-label="All keys">

@@ -1,8 +1,10 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { act } from 'react'
+import { act, type ComponentProps } from 'react'
+import { createRoot } from 'react-dom/client'
 import { expect, test } from 'vitest'
-import { codeOf, gameUses, keyName } from '../features/keys'
+import { codeOf, keyName } from '../features/keys'
+import { ModSettings as ModSettingsWindow } from '../features/ModSettings'
 import type { ModSetting, ModSettings, SettingsMod } from '../modsettings'
 import type { Desk } from '../requests'
 import {
@@ -29,6 +31,10 @@ const own = (more: Partial<ModSetting> & Pick<ModSetting, 'id' | 'kind'>) =>
   ({ group: '', title: more.id, help: '', place: 'file', default: null, ...more }) as ModSetting
 const MODS: ModSettings = {
   problems: ['Odd.toml: It is not UTF-8.'],
+  game: [
+    { title: 'Magic', key: 25 },
+    { title: 'Sneak', key: 29 },
+  ],
   mods: [
     {
       name: 'Lamp',
@@ -127,7 +133,7 @@ const row = (name: string) =>
 /** The lines at the left for the mods. */
 const lines = () =>
   [...document.querySelectorAll<HTMLElement>('.at-mcm .ln')].filter(
-    (ln) => !/^(All keys|Changed)/.test(ln.textContent!),
+    (ln) => !/^(All keys|Changed|Earlier)/.test(ln.textContent!),
   )
 const changed = () =>
   [...document.querySelectorAll<HTMLElement>('.at-mcm .ln')].find((ln) =>
@@ -137,7 +143,7 @@ const mods = () => lines().map((ln) => ln.textContent)
 /** The headlines at the right, each with its settings. */
 const groups = () =>
   [...document.querySelectorAll('.at-mcm [role=group]')].map((group) => [
-    group.querySelector('h3')!.textContent,
+    group.querySelector('h3')?.textContent,
     ...[...group.querySelectorAll('label')].map((label) => label.textContent),
   ])
 /** Types into a field and leaves it. */
@@ -318,7 +324,7 @@ test('a key is pressed, and says what else it does', async () => {
   await wait()
   expect(sent).toEqual([{ name: 'Lamp', id: 'iKey', value: '25' }])
   expect(says()).toBe('P')
-  const also = 'Also Rain key (Quiet Rain) and Magic (default of Skyrim)'
+  const also = 'Also Magic (Skyrim) and Rain key (Quiet Rain)'
   expect(row('Lamp key').textContent).toContain(also)
 })
 
@@ -356,10 +362,10 @@ test('all keys are on one page, and those that do two things come first', async 
   // It stays where it is, so that Undo is still below the mouse.
   expect(groups()).toEqual(before)
   expect(row('Rain key').textContent).not.toContain('Also')
-  expect(row('Other key').textContent).toContain('Also Magic (default of Skyrim)')
+  expect(row('Other key').textContent).toContain('Also Magic (Skyrim)')
   await press('Undo Rain key')
   await wait()
-  expect(row('Rain key').textContent).toContain('Also Other key (Magic Lamp)')
+  expect(row('Rain key').textContent).toContain('Also Magic (Skyrim) and Other key (Magic Lamp)')
   await type(labelled('Search all settings'), 'key')
   expect(text('.at-mcm h2')).toBe('Magic Lamp')
 })
@@ -439,6 +445,83 @@ test('it is a window that Tools and its pin open, and that closes without losing
   await visit('tools')
   await press('Pin Purge mods')
   expect(pins()).toEqual(['Run Mod settings'])
+})
+
+test('what was changed before can still be undone after the window was closed', async () => {
+  const mods = structuredClone(MODS)
+  const [lamp, rain] = mods.mods.map(({ pages }) => pages[0].settings)
+  const { sent } = await open({ mods })
+  const early = () =>
+    [...document.querySelectorAll<HTMLElement>('.at-mcm .ln')].find((ln) =>
+      ln.textContent!.startsWith('Earlier changes'),
+    )
+  const again = async () => {
+    await press('Done')
+    await openMenus()
+    await wait(100)
+  }
+  await act(async () => lines()[1].click())
+  await enter(row('iDrops').querySelector('input')!, '4')
+  await enter(row('iDrops').querySelector('input')!, '6')
+  await act(async () => lines()[0].click())
+  await act(async () => row('Shape').querySelector('select')!.focus())
+  await press('Lamp burns')
+  // The window itself still has Undo for these.
+  expect(early()).toBeUndefined()
+  Object.assign(rain[0], { value: 6 })
+  Object.assign(lamp[0], { value: false })
+  await again()
+  expect(early()!.textContent).toBe('Earlier changes2')
+  await act(async () => early()!.click())
+  expect(text('.at-mcm h2')).toBe('Earlier changes')
+  expect(groups()).toEqual([[undefined, 'Lamp burns', 'iDrops']])
+  expect(row('Lamp burns').textContent).toMatch(/Magic Lamp\s*Was On until \d+ \w+, \d\d:\d\d/)
+  // What it was before the first of both changes.
+  expect(row('iDrops').textContent).toContain('Was 3 until')
+  sent.length = 0
+  await press('Undo iDrops')
+  await wait()
+  expect(sent).toEqual([{ name: 'Rain.ini', id: 'iDrops:Main', value: '3' }])
+  // It stays below the mouse, but there is nothing left to undo.
+  expect(row('iDrops').querySelector('input')!.value).toBe('3')
+  expect(button('Undo iDrops')).toBeUndefined()
+  expect(early()!.textContent).toBe('Earlier changes1')
+  Object.assign(rain[0], { value: 3 })
+  // One whose mod is gone, and one of another profile, cannot be undone here.
+  lamp.shift()
+  const kept = JSON.parse(localStorage.getItem('atrium.changed-settings')!) as object[]
+  kept.push({ ...kept[0], profile: 'other', value: 8 })
+  localStorage.setItem('atrium.changed-settings', JSON.stringify(kept))
+  await again()
+  await act(async () => early()!.click())
+  expect(groups()).toEqual([[undefined, 'iDrops']])
+  expect(row('iDrops').textContent).toContain('Was 6 until')
+})
+
+test('it opens with the search for one setting', async () => {
+  await open()
+  const host = document.body.appendChild(document.createElement('div'))
+  const ask = (async () => structuredClone(MODS)) as Desk['ask']
+  const nothing = () => {}
+  const at = async () => ({ id: 'default', revision: 0 })
+  const shown = { profile: await profile(), installed: { deployed: { id: 'default' } } }
+  const window = (
+    <ModSettingsWindow
+      {...(shown as unknown as Pick<
+        ComponentProps<typeof ModSettingsWindow>,
+        'profile' | 'installed'
+      >)}
+      {...{ save: at, refresh: at, tell: nothing, close: nothing, deploy: { go: nothing } }}
+      desk={{ ...desk, ask }}
+      at="iDrops:Main"
+    />
+  )
+  await act(async () => createRoot(host).render(window))
+  await wait(100)
+  expect(host.querySelector<HTMLInputElement>('input[type=search]')!.value).toBe('iDrops:Main')
+  const names = [...host.querySelectorAll('.at-mcm li label')].map((label) => label.textContent)
+  expect(names).toEqual(['iDrops'])
+  host.remove()
 })
 
 test('new settings of an update are marked, and go into the file with the first change', async () => {
@@ -549,13 +632,6 @@ test('each key of the keyboard has one number and one name', () => {
   }
   for (const [key, code] of Object.entries(known)) expect([key, codeOf(key)]).toEqual([key, code])
   expect(codeOf('BrowserBack')).toBeUndefined()
-  // The numbers are those of controlmap.txt.
-  const uses = [0x11, 0x12, 0x10, 0x38, 0x1d, 0x02, 0x4f, 0x09, 0x48, 0x3f, 0x43, 0x35, 0xb7, 0x100]
-  expect(uses.map((code) => gameUses.get(code))).toEqual([
-    ...['Forward', 'Activate', 'Favorites', 'Sprint', 'Sneak', 'Hotkey 1', 'Hotkey 1', 'Hotkey 8'],
-    ...['Hotkey 8', 'Quicksave', 'Quickload', 'Skills', 'Screenshot', 'Attack'],
-  ])
-  expect([...gameUses.keys()].filter((code) => !Number.isInteger(code))).toEqual([])
   const names = Array.from({ length: 282 }, (_, code) => keyName(code))
   const real = names.slice(1).filter((name) => !/^Key \d+$/.test(name))
   expect(new Set(real).size).toBe(real.length)

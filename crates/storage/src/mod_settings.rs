@@ -51,8 +51,16 @@ pub struct SettingsMod {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct ModSettings {
     mods: Vec<Mod>,
+    /// The keys that Skyrim uses itself.
+    #[serde(default)]
+    game: Vec<Use>,
     /// Files that cannot be read, and why.
     problems: Vec<String>,
+}
+#[derive(Debug, Deserialize, Serialize)]
+struct Use {
+    title: String,
+    key: u32,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Mod {
