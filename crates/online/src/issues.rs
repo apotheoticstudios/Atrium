@@ -462,7 +462,9 @@ mod tests {
             ("PRIVATE", Some(HOUR))
         );
         assert_eq!(numbers, [1]);
-        assert_eq!(lab.store.solved_files(), [own]);
+        // A Mac has two names for its temporary folder.
+        let left = lab.store.solved_files();
+        assert_eq!((left.len(), left[0].file_name()), (1, own.file_name()));
     }
 
     #[test]
