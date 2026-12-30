@@ -16,7 +16,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-Nothing.
+- **Loading screen for a switch of profile, Launch and tools locked while Atrium deploys, back/forward/reload for the windows of websites, a page for each collection, a folder tree in Conflicts, and only mandatory requirements** (Claude): `ui/App.tsx`, `ui/design.css`, `ui/features/` (`deploy`, `Profiles`, `Tools`, `Sidebar`, `BrowseMod`, `nexus`, `Collections`, `BrowseCollections`, `collect`, `Conflicts`, `Problems`, `fixes`), `ui/tests/`, `src-tauri/src/sites.rs`, `src-tauri/src/main.rs`, `src-tauri/src/nexus.rs`, `crates/storage/src/preview/`, `crates/storage/src/needs.rs`, `crates/storage/src/health.rs`, `crates/storage/src/deployment.rs`, `crates/storage/src/launcher.rs`.
 
 ## Hands-on queue for Codex
 
