@@ -10,7 +10,7 @@ import {
 import { join } from 'node:path'
 import { act } from 'react'
 import { beforeEach, expect, test } from 'vitest'
-import type { DeploymentApi, DeploymentState } from '../deployment'
+import type { Change, DeploymentApi, DeploymentState } from '../deployment'
 import type { LaunchAction, LauncherApi, LaunchState } from '../launcher'
 import type { Problem } from '../problems'
 import { queued } from '../queue'
@@ -119,7 +119,7 @@ test('a changed file is a question, and the one of the mod only replaces it when
   expect(read()).toBe('2')
   expect(deploy()).toBe('Deployed')
   await press('Purge mods')
-  expect(read()).toBe('MINE')
+  expect(read()).toBe('BASE')
 })
 
 test('a deleted file has only one answer', async () => {
@@ -141,6 +141,7 @@ test('a deleted file has only one answer', async () => {
 test('the question about several files says which ones, and what is missing', async () => {
   await api.choose()
   let there: boolean[] = []
+  let operation: Change['operation'] = 'replace'
   const names = ['oak.nif', 'ash.dds', 'elm.esp', 'fir.pex']
   const preview: DeploymentApi['preview'] = async (target) => ({
     ...(await api.preview(target)),
@@ -150,7 +151,11 @@ test('the question about several files says which ones, and what is missing', as
       message: 'It changed.',
       expected: 'a',
       actual: there ? 'b' : null,
-      action: 'keep' as const,
+      action: 'reclaim' as const,
+    })),
+    changes: names.map((name) => ({
+      ...{ path: `Data/${name}`, operation },
+      ...{ before: 'b', after: null, source: null },
     })),
   })
   const asks = async (...files: boolean[]) => {
@@ -170,6 +175,12 @@ test('the question about several files says which ones, and what is missing', as
   expect(note).toContain('oak.nif, ash.dds and 2 more were deleted from the game folder.')
   expect(note).toContain('Atrium can put them back.')
   expect(buttons).toEqual(['Put them back', 'Show files'])
+  // Nothing is left to put there once their mod is gone.
+  operation = 'remove'
+  ;[note, buttons] = await asks(true)
+  expect(note).toContain('oak.nif is different from when you last deployed.')
+  expect(note).toContain('Atrium can remove it and keep a copy.')
+  expect(buttons).toEqual(['Remove it'])
 })
 
 test('a purge can leave a changed file as it is', async () => {
@@ -611,7 +622,7 @@ test('Launch goes on once a changed file is kept', async () => {
   const preview: DeploymentApi['preview'] = async (target) => {
     const known = (await load()).variants.some(({ name }) => name === 'Changed files')
     const changed = { path, code: 'CHANGED', message: 'It changed.', expected: 'a', actual: 'b' }
-    const blockers = known ? [] : [{ ...changed, action: 'keep' as const }]
+    const blockers = known ? [] : [{ ...changed, action: 'reclaim' as const }]
     return { ...(await api.preview(target)), blockers }
   }
   const { sent, real } = intoSkyrim()

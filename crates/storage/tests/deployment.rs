@@ -261,16 +261,11 @@ fn a_mac_folder_is_still_known_after_its_drive_was_reconnected() {
 }
 
 #[test]
-fn an_emptied_folder_only_asks_about_files_that_had_an_original() {
+fn an_emptied_folder_gets_its_originals_back() {
     let mut f = Fixture::new();
     f.deploy_a();
     fs::remove_file(f.tree()).unwrap();
     fs::remove_file(f.texture()).unwrap();
-    // Purging would remove the tree anyway. The texture had an original, so that is a choice.
-    let p = f.store.preview_deployment(None, |_| true).unwrap();
-    let asked: Vec<_> = p.blockers.iter().map(|b| (&*b.code, &*b.path)).collect();
-    assert_eq!(asked, [("EXTERNAL_CHANGE", "textures/stone.dds")]);
-    fs::write(f.texture(), "BASE").unwrap();
     let p = f.store.preview_deployment(None, |_| true).unwrap();
     f.store.apply_deployment(&p.id, |_| true).unwrap();
     assert_eq!(f.store.deployment_state().unwrap().managed, 0);
@@ -279,15 +274,39 @@ fn an_emptied_folder_only_asks_about_files_that_had_an_original() {
 }
 
 #[test]
-fn an_edited_file_is_one_problem_even_if_its_original_was_never_replaced() {
+fn an_edit_of_a_file_that_was_never_replaced_stays() {
     let mut f = Fixture::new();
     // The folder already has what the mod supplies, so nothing is backed up.
     fs::write(f.texture(), "SNOW").unwrap();
     f.deploy_a();
     fs::write(f.texture(), "MY FILE").unwrap();
-    let p = f.store.preview_deployment(None, |_| true).unwrap();
-    let codes: Vec<_> = p.blockers.iter().map(|b| &*b.code).collect();
-    assert_eq!(codes, ["EXTERNAL_CHANGE"]);
+    for deploy in [false, true] {
+        if deploy {
+            let p = f.store.preview_deployment(Some(profile(&f.a)), |_| true);
+            let p = p.unwrap();
+            let codes: Vec<_> = p.blockers.iter().map(|b| &*b.code).collect();
+            assert_eq!(codes, ["EXTERNAL_CHANGE"]);
+            let done = f
+                .store
+                .resolve_deployment(&p.id, None, Resolution::Reclaim, |_| true);
+            done.unwrap();
+            f.deploy_a();
+            assert_eq!(fs::read(f.texture()).unwrap(), b"SNOW");
+        }
+        let p = f.store.preview_deployment(None, |_| true).unwrap();
+        f.store.apply_deployment(&p.id, |_| true).unwrap();
+        assert_eq!(fs::read(f.texture()).unwrap(), b"MY FILE");
+        fs::write(f.texture(), "SNOW").unwrap();
+        f.deploy_a();
+        fs::write(f.texture(), "MY FILE").unwrap();
+    }
+}
+
+/// Whether the library has a copy of a file that was in the folder.
+fn has_backup(f: &Fixture, text: &str) -> bool {
+    let folder = f.db.with_extension("library").join("backups");
+    let mut files = fs::read_dir(folder).unwrap();
+    files.any(|file| fs::read(file.unwrap().path()).unwrap() == text.as_bytes())
 }
 
 /// Every file of the library, by its contents. A damaged one has no name that fits.
@@ -320,21 +339,16 @@ fn a_tool_that_writes_to_a_linked_file_does_not_damage_the_mod() {
     assert!(!blobs(&f).contains_key("EDIT"));
     assert_eq!(fs::read(f.tree()).unwrap(), b"EDIT");
 
-    // The edit is safe while the mod's own file takes its place, and comes back after that.
-    for action in [Resolution::Keep, Resolution::Reclaim] {
-        let p = f
-            .store
-            .preview_deployment(Some(profile(&f.a)), |_| true)
-            .unwrap();
-        f.store
-            .resolve_deployment(&p.id, None, action, |_| true)
-            .unwrap();
-    }
+    // The mod's own file takes its place, and the edit is in the backups.
+    f.store
+        .resolve_deployment(&p.id, None, Resolution::Reclaim, |_| true)
+        .unwrap();
     f.deploy_a();
+    assert!(has_backup(&f, "EDIT"));
     assert_eq!(fs::read(f.tree()).unwrap(), b"TREE");
     let p = f.store.preview_deployment(None, |_| true).unwrap();
     f.store.apply_deployment(&p.id, |_| true).unwrap();
-    assert_eq!(fs::read(f.tree()).unwrap(), b"EDIT");
+    assert!(!f.tree().exists());
     assert!(blobs(&f).values().all(|good| *good));
 }
 
@@ -515,7 +529,7 @@ fn external_change_must_be_fresh_and_explicitly_kept_then_reclaimed() {
     assert_eq!(fs::read(f.tree()).unwrap(), b"TREE");
     let p = f.store.preview_deployment(None, |_| true).unwrap();
     f.store.apply_deployment(&p.id, |_| true).unwrap();
-    assert_eq!(fs::read(f.tree()).unwrap(), b"UPDATED");
+    assert!(!f.tree().exists() && has_backup(&f, "UPDATED"));
 }
 
 #[test]
@@ -561,8 +575,9 @@ fn every_outside_change_can_be_kept_or_managed_again_at_once() {
     f.deploy_a();
     let purge = f.store.preview_deployment(None, |_| true).unwrap();
     f.store.apply_deployment(&purge.id, |_| true).unwrap();
-    assert_eq!(fs::read(f.tree()).unwrap(), b"NEWER");
-    assert_eq!(fs::read(f.texture()).unwrap(), b"MY STONE");
+    assert!(!f.tree().exists());
+    assert_eq!(fs::read(f.texture()).unwrap(), b"BASE");
+    assert!(has_backup(&f, "NEWER") && has_backup(&f, "MY STONE"));
 }
 
 #[test]

@@ -32,6 +32,16 @@ pub(super) struct Owned {
     pub digest: String,
     pub original: Option<String>,
 }
+impl Owned {
+    /// A file that already was like the one of the mod has no backup, because nothing replaced it.
+    /// So what became of it since then is the original.
+    fn untouched(mut self, now: &Option<String>) -> Self {
+        if self.original.as_ref() == Some(&self.digest) {
+            self.original.clone_from(now);
+        }
+        self
+    }
+}
 
 #[derive(Debug, Serialize)]
 pub struct DeploymentPlan {
@@ -317,13 +327,11 @@ pub(super) fn prepare(
             .extend(analysis.blockers.into_iter().map(Issue::from));
         let supplied = analysis.files.iter().map(|file| &file.key).collect();
         rest = Some(observe(&previous, &supplied, progress)?);
-        let mut names = db.prepare("SELECT id,name,version FROM variants")?;
+        let mut names = db.prepare("SELECT id,name,version,mod_id FROM variants")?;
         let labels = names
             .query_map([], |r| {
-                Ok((
-                    r.get::<_, String>(0)?,
-                    format!("{} {}", r.get::<_, String>(1)?, r.get::<_, String>(2)?),
-                ))
+                let label = format!("{} {}", r.get::<_, String>(1)?, r.get::<_, String>(2)?);
+                Ok((r.get::<_, String>(0)?, (label, r.get::<_, String>(3)?)))
             })?
             .collect::<rusqlite::Result<HashMap<_, _>>>()?;
         let total = analysis.files.len() as u64;
@@ -360,17 +368,23 @@ pub(super) fn prepare(
                 .ok_or(INVALID)?;
             if released.contains(&file.key) {
                 plan.blockers.push(Issue {
-                    code:"RELEASED".into(),
-                    path:path.clone(),
-                    expected:None,
-                    actual:file.before_digest.clone(),
-                    action:Some(Resolution::Reclaim),
-                    message:"You kept this external change. Manage the path again to use its current contents as the new original.".into()});
+                    code: "RELEASED".into(),
+                    path: path.clone(),
+                    expected: None,
+                    actual: file.before_digest.clone(),
+                    action: Some(Resolution::Reclaim),
+                    message: "You kept this external change. Manage the path again to replace it."
+                        .into(),
+                });
             }
             let followed = old.as_ref().is_some_and(|old| {
                 settings.follow(&file.key, &path, old, file.before_digest.as_ref())
             });
             let before = file.before_digest.as_ref();
+            let label = labels.get(&file.winner_id);
+            if let Some((_, from)) = label {
+                settings.now_from(&file.key, from);
+            }
             let own = settings.instead_of(library, &target.id, &file.key, &winner.digest, before);
             let digest = own.unwrap_or_else(|| winner.digest.clone());
             if before != Some(&digest) {
@@ -380,6 +394,7 @@ pub(super) fn prepare(
             }
             let original = match old {
                 Some(old) => {
+                    let old = old.untouched(&file.before_digest);
                     check_old(
                         library,
                         &mut verified,
@@ -405,7 +420,7 @@ pub(super) fn prepare(
                 operation,
                 before: file.before_digest,
                 after: Some(digest.clone()),
-                source: labels.get(&file.winner_id).cloned(),
+                source: label.map(|(label, _)| label.clone()),
             });
             files.insert(
                 file.key,
@@ -435,7 +450,8 @@ pub(super) fn prepare(
         }
         let old = previous.remove(&file.key).ok_or(INVALID)?;
         let followed = settings.follow(&file.key, &file.path, &old, file.before_digest.as_ref());
-        // Nothing is left to decide about a path that is how Atrium found it.
+        let old = old.untouched(&file.before_digest);
+        // Nothing is left to decide about a path that is how Atrium found it, or without a file.
         if file.before_digest != old.original {
             check_old(
                 library,
@@ -444,7 +460,7 @@ pub(super) fn prepare(
                 &old,
                 &file.path,
                 &file.before_digest,
-                followed,
+                followed || file.before_digest.is_none(),
             );
         }
         let operation = if file.before_digest == old.original {
@@ -562,13 +578,17 @@ fn check_old(
     actual: &Option<String>,
     followed: bool,
 ) {
-    if actual.as_ref() != Some(&old.digest) && !followed && !is_log(path) {
+    // The digest is empty once somebody decided to have a deleted file back.
+    if actual.as_deref().unwrap_or_default() != old.digest && !followed && !is_log(path) {
         plan.blockers.push(Issue {
             code: "EXTERNAL_CHANGE".into(),
             path: path.to_owned(),
             expected: Some(old.digest.clone()),
             actual: actual.clone(),
-            action: Some(Resolution::Keep),
+            action: Some(match plan.kind {
+                "purge" => Resolution::Keep,
+                _ => Resolution::Reclaim,
+            }),
             message: if actual.is_none() {
                 "A managed file was deleted outside Atrium."
             } else {

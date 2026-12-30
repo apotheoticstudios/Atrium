@@ -170,10 +170,8 @@ export function useDeploy({
       const did = await first?.()
       const target = kind === 'deploy' ? await save() : null
       let plan = await api!.preview(target)
-      // Kept files are then managed again, since a mod of this profile has them too.
       while (plan.blockers.length && plan.blockers.every((b) => b.action && settled?.has(b.path))) {
-        const action = plan.blockers.some((b) => b.action === 'keep') ? 'keep' : 'reclaim'
-        onState(await api!.resolve(plan.id, null, action))
+        onState(await api!.resolve(plan.id, null, plan.blockers[0].action!))
         plan = await api!.preview(target)
       }
       if (plan.blockers.length) {
@@ -187,7 +185,7 @@ export function useDeploy({
       if (did) show(did)
     })
 
-  async function blocked(kind: Kind, { blockers }: DeploymentPlan): Promise<Note> {
+  async function blocked(kind: Kind, { blockers, changes }: DeploymentPlan): Promise<Note> {
     const problems = blockers.filter((b) => !b.action)
     if (problems.length) {
       const [{ path, message }] = problems
@@ -201,12 +199,15 @@ export function useDeploy({
     }
     const paths = blockers.map((b) => b.path)
     const one = paths.length === 1
-    const gone = blockers.filter((b) => b.action === 'keep' && !b.actual).length
+    // The person left these in the folder with a purge, so the deploy has to manage them again.
+    const left = blockers.filter((b) => b.code === 'RELEASED').map((b) => b.path)
+    const gone = blockers.filter((b) => !b.actual && !left.includes(b.path)).length
     const make = kind === 'deploy' && !gone ? await keep(paths) : undefined
     const go = () => void start(kind, new Set(paths))
-    // The user left these in the folder with a purge, so the deploy has to manage them again.
-    const left = blockers.filter((b) => b.action === 'reclaim').map((b) => b.path)
     const lost = gone === paths.length
+    // Their mod is off or deleted, and nothing was there before it.
+    const over = changes.filter((c) => c.operation === 'remove').map((c) => c.path)
+    const unused = paths.every((path) => over.includes(path))
     const names = list(paths.map(fileName))
     const [is, them] = one ? ['is', 'it'] : ['are', 'them']
     const files = one ? 'file' : 'files'
@@ -219,9 +220,18 @@ export function useDeploy({
         : lost
           ? `Atrium can put ${them} back.`
           : make
-            ? `Which ${one ? 'one' : 'ones'} do you want in the game?`
-            : `Atrium can put the original ${files} back and keep a copy of the change.`
-    const original = { label: lost ? `Put ${them} back` : `Use the original ${files}`, go }
+            ? unused
+              ? `Do you still want ${them} in the game?`
+              : `Which ${one ? 'one' : 'ones'} do you want in the game?`
+            : unused
+              ? `Atrium can remove ${them} and keep a copy.`
+              : `Atrium can put the original ${files} back and keep a copy of the change.`
+    const label = lost
+      ? `Put ${them} back`
+      : unused
+        ? `Remove ${them}`
+        : `Use the original ${files}`
+    const original = { label, go }
     const changed = {
       label: `Keep the changed ${files}`,
       go: () => void start(kind, new Set(left), make),
@@ -233,9 +243,11 @@ export function useDeploy({
       actions:
         kind === 'purge'
           ? [{ label: 'Purge the rest', go }]
-          : make
-            ? [changed, original]
-            : [original],
+          : !make
+            ? [original]
+            : unused
+              ? [original, changed]
+              : [changed, original],
       files: paths.length > 3 ? paths : undefined,
     }
   }

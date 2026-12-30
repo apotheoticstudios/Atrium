@@ -562,15 +562,20 @@ fn settings_that_change_in_the_game_stay_with_their_profile() {
     deploy_to(&mut world, target.as_ref());
 
     // A new version of the mod, and the mod being off for a while.
-    let new = [("SKSE/Plugins/hcInteraction.ini", b"depth=1.5".as_slice())];
-    world.add("New", &new);
+    let new: [(&str, &[u8]); 2] = [
+        ("SKSE/Plugins/hcInteraction.ini", b"depth=1.5"),
+        ("MCM/Settings/Oak.ini", b"oak=1"),
+    ];
+    let zip = world.zip("New", &new);
+    let details = World::details("Interaction", "2");
+    let new = world.store.import_zip(&zip, details, |_| true).unwrap();
+    world.rows[0].variant_id = new.variant_id;
+    world.save();
     let target = mine(&world);
     deploy_to(&mut world, target.as_ref());
     assert_eq!(read(&world), "depth=3");
     for on in [false, true] {
-        for at in [0, 2] {
-            world.rows[at].enabled = on;
-        }
+        world.rows[0].enabled = on;
         world.save();
         let target = mine(&world);
         deploy_to(&mut world, target.as_ref());

@@ -83,7 +83,9 @@ impl DeploymentState {
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum Resolution {
+    /// A purge leaves the changed file there.
     Keep,
+    /// A deployment replaces or removes it.
     Reclaim,
 }
 
@@ -348,25 +350,39 @@ impl Store {
             .blockers
             .iter()
             .filter(|b| b.action == Some(action));
-        let mut chosen: Vec<_> = offered
-            .map(|b| b.path.as_str())
-            .filter(|offered| path.is_none_or(|path| path == *offered))
+        let chosen: Vec<_> = offered
+            .filter(|b| path.is_none_or(|path| path == b.path))
             .collect();
         if chosen.is_empty() {
             return Err(STALE);
         }
         let identity = &work.location.identity;
-        for path in &chosen {
-            let key = key(path)?;
+        for issue in &chosen {
+            let (path, key) = (&issue.path, key(&issue.path)?);
             let changed = match action {
                 Resolution::Keep => {
                     tx.execute("INSERT INTO releases(identity,path_key,path,original) SELECT ?1,path_key,?2,original FROM managed_files WHERE path_key=?3",params![identity,path,key])?;
                     tx.execute("DELETE FROM managed_files WHERE path_key=?1", [&key])?
                 }
-                Resolution::Reclaim => tx.execute(
-                    "DELETE FROM releases WHERE identity=?1 AND path_key=?2",
-                    params![identity, key],
-                )?,
+                // What is there now goes to the backups, like any file of a mod that is not in the
+                // library. The original stays the one from before the first mod, unless it is lost.
+                Resolution::Reclaim => {
+                    let of = params![identity, key];
+                    tx.execute("INSERT OR IGNORE INTO managed_files(path_key,path,digest,original) SELECT path_key,path,'',original FROM releases WHERE identity=?1 AND path_key=?2", of)?;
+                    tx.execute("DELETE FROM releases WHERE identity=?1 AND path_key=?2", of)?;
+                    let sql = "SELECT original FROM managed_files WHERE path_key=?1";
+                    let mut original: Option<String> = tx.query_row(sql, [&key], |r| r.get(0))?;
+                    let there = &issue.actual;
+                    if original
+                        .as_ref()
+                        .is_some_and(|o| !preview::verified_backup(&self.1, o))
+                    {
+                        original.clone_from(there);
+                    }
+                    let sql = "UPDATE managed_files SET digest=?2,original=?3 WHERE path_key=?1";
+                    let there = there.as_deref().unwrap_or_default();
+                    tx.execute(sql, params![key, there, original])?
+                }
             };
             if changed != 1 {
                 return Err(STALE);
@@ -375,9 +391,8 @@ impl Store {
         tx.execute("DELETE FROM deployment_plan", [])?;
         let view = state(&tx, &self.1)?;
         tx.commit()?;
-        let count = chosen.len();
-        chosen.truncate(100);
-        let details = json!({ "action": action, "count": count, "paths": chosen });
+        let paths: Vec<_> = chosen.iter().take(100).map(|b| &b.path).collect();
+        let details = json!({ "action": action, "count": chosen.len(), "paths": paths });
         let folder = view.folder.as_deref().unwrap_or_default();
         self.2.add("resolve", folder, None, details);
         Ok(view)
@@ -622,6 +637,8 @@ fn clear_operation(db: &Connection, id: &str) -> Result<()> {
 
 #[cfg(test)]
 mod game_tests;
+#[cfg(test)]
+mod gone_tests;
 #[cfg(test)]
 mod restart {
     use super::*;

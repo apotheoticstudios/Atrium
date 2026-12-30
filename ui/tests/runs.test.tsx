@@ -265,7 +265,7 @@ const CHANGED = {
   message: 'It changed.',
   expected: 'a',
   actual: 'b',
-  action: 'keep' as const,
+  action: 'reclaim' as const,
 }
 /** As if this file was in the way until a mod with this name has it. */
 const until =
