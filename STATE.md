@@ -20,6 +20,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 - Night work on the windows of NPC clothing, NPC looks and the Outfit builder, until 06:00: `Bench.tsx`, `Clothing.tsx`, `Looks.tsx`, `Outfits.tsx`, `Person.tsx`, `Rail.tsx`, their tests, and the end of `design.css`.
 - Night work on Mod settings, until 06:00: `ModSettings.tsx`, `modsettings.ts`, `keys.ts`, their test, `mod_settings.rs`, `deployment/settings.rs`, the example `atrium-settings.rs`, its requests in `requests.rs`, and the rules for `.at-mcm` in `design.css`.
 - Night work on the pages, until 06:00: all pages and dialogs in `ui/features` except the windows of the tools and what other rows name, with single words in the tests of these pages, and small and quick changes in `App.tsx` and `design.css`.
+- Night work on deploying, runs of tools, Problems and the library, until 06:00: `crates/storage/src/{deployment*,folders*,journal*,runs*,preview*,launcher*,needs*,profile_data*,handover*,backups*,solved*}`, `crates/run`, `crates/scan`, `crates/loot`, `crates/traces`, `src-tauri/src/runs.rs`, and one line of SQL in `health.rs`.
 - Night work on import, installers, downloads, Browse and Collections: `crates/storage/src/unpack*`, `installer*`, `collections*`, `library.rs`, `nexus.rs`, `crates/online`, `src-tauri/src/{imports,downloads,nexus,collections,sites,bar,progress}*`, `ui/tests/{app,bridge,collections,downloads,install,nexus}*`, `phase1.yml`.
 
 ## Hands-on queue for Codex
@@ -151,13 +152,12 @@ For each row: its ID and build, what you did, what you expected, what happened, 
 
 - In builds before `9a1ae5b`, a mod file that something else had changed could stay in the game after **Use the original file**, also when the mod was off or deleted, and the file of the game from before the mod did not come back. The first Deploy or Launch after an update to `342f68e` asks about what is left of that. An original that such a build lost sight of is still in the `backups` folder of the library, by its digest.
 - In builds before `35a13fc`, Skyrim shows a message at the start that Keyword Item Distributor or Base Object Swapper found settings files in the Data folder. Do not report it for those builds. A newer build offers Deploy again, which moves the files.
-- If Atrium is killed right after a version change succeeds, the download folder of Steam can stay behind.
 - The import cannot tell that a mod is for the original Skyrim. Only Problems says so, after it is installed.
 - Builds before `03ef7f3` open a library with folders for the profiles, but cannot move it: "The library has a link in it". The catalogue is the same.
 - Builds without the setup of SSEEdit and DynDOLOD show these in Library as mods that a profile can have. Do not turn them on there. The catalogue is the same.
 - SSEEdit or DynDOLOD that was imported by an older build stays in the library as a mod with only its scripts. **Reinstall** in Library makes a tool of it, and the old version can be deleted.
-- The folder for the output of TexGen and DynDOLOD is not emptied before they run again. Files that a new run does not write stay in their mod.
-- `folder_arguments_and_environment_arrive_as_they_are` in `crates/run` failed once on a busy Mac and passed afterwards.
+- DynDOLOD keeps the files of its last output, as its documentation wants for updates. Whoever wants none of the old ones empties its folder first.
+- `folder_arguments_and_environment_arrive_as_they_are` in `crates/run` failed once on a busy Mac and passed afterwards, also 120 times in a row on a busy one.
 
 ## Next
 
