@@ -6270,78 +6270,28 @@ body {
   overflow-wrap: anywhere;
 }
 
-.at-dialog.at-menus[open] {
-  display: flex;
-  flex-direction: column;
-  width: min(1080px, 100% - 32px);
-  max-width: none;
-  height: min(760px, 100% - 32px);
-  max-height: none;
-  overflow: hidden;
-}
-.at-menus > :is(.at-logs, .at-zero) {
-  flex: 1;
-}
-.at-mcm {
-  grid-template-columns: 216px minmax(0, 1fr);
-}
-.at-mcm > nav > .find {
-  flex: none;
-}
-.at-mcm > nav > p {
-  margin: 0;
+/* The settings of one mod. */
+.at-bench nav > p {
   padding: 0 10px;
 }
-.at-mcm .pages {
+.at-bench nav .pages {
   display: grid;
   gap: 1px;
   margin: 2px 0 6px 10px;
 }
-.at-mcm .pages .at-tool {
+.at-bench nav .pages .at-tool {
   display: block;
   overflow: hidden;
   text-align: left;
   text-overflow: ellipsis;
 }
-.at-mcm h2,
-.at-mcm li p {
-  margin: 0;
-}
-.at-mcm .at-logbar > h2 {
-  padding-left: 8px;
-  overflow-wrap: anywhere;
-}
-.at-mcm .at-logbar > .muted {
-  padding-right: 8px;
-}
-.at-mcm > div > .at-set {
-  max-width: none;
-  max-height: 100%;
-  padding-bottom: var(--space-3);
-  overflow: hidden auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
-}
-.at-mcm .at-set [role='group'] {
-  /* It cuts off what is outside, such as the frame of a button with the focus. */
-  margin: 0 -6px;
-  padding: 0 6px;
+.at-mcm > * {
   content-visibility: auto;
   contain-intrinsic-height: auto 300px;
 }
-.at-mcm .warning {
-  color: var(--warning);
-}
-.at-mcm .blocked {
-  color: var(--blocked);
-}
-.at-mcm h3 {
-  margin: var(--space-3) 0 2px;
-  color: var(--ink-muted);
-}
 .at-mcm li {
   grid-template-columns: minmax(0, 1fr) 220px 56px;
-  padding: 4px 0;
+  padding: 6px 0;
 }
 .at-mcm li > div:first-child > * {
   display: block;
@@ -6359,13 +6309,29 @@ body {
 }
 .at-mcm li > .key {
   width: auto;
-  min-width: 64px;
-  height: 26px;
-  padding: 0 10px;
+  height: 28px;
+  padding: 0 10px 0 4px;
+}
+.at-mcm .key kbd {
+  display: inline-block;
+  min-width: 20px;
+  margin-right: 6px;
+  padding: 1px 6px;
+  border-radius: var(--radius-xs);
+  background: var(--well);
+  color: var(--ink);
+  font: inherit;
+  text-align: center;
 }
 .at-mcm li > p {
   grid-column: 2/-1;
   white-space: normal;
+}
+.at-mcm li > .warning {
+  color: var(--warning);
+}
+.at-mcm li > .blocked {
+  color: var(--blocked);
 }
 .at-mcm li input {
   box-sizing: border-box;

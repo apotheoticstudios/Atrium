@@ -4,7 +4,7 @@ import { act, type ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, test } from 'vitest'
 import { codeOf, keyName } from '../features/keys'
-import { ModSettings as ModSettingsWindow } from '../features/ModSettings'
+import { ModSettings as ModSettingsWindow, nameOf } from '../features/ModSettings'
 import type { ModSetting, ModSettings, SettingsMod } from '../modsettings'
 import type { Desk } from '../requests'
 import {
@@ -132,17 +132,17 @@ const row = (name: string) =>
   )!
 /** The lines at the left for the mods. */
 const lines = () =>
-  [...document.querySelectorAll<HTMLElement>('.at-mcm .ln')].filter(
+  [...document.querySelectorAll<HTMLElement>('.at-bench .ln')].filter(
     (ln) => !/^(All keys|Changed|Earlier)/.test(ln.textContent!),
   )
 const changed = () =>
-  [...document.querySelectorAll<HTMLElement>('.at-mcm .ln')].find((ln) =>
+  [...document.querySelectorAll<HTMLElement>('.at-bench .ln')].find((ln) =>
     ln.textContent!.startsWith('Changed'),
   )
 const mods = () => lines().map((ln) => ln.textContent)
 /** The headlines at the right, each with its settings. */
 const groups = () =>
-  [...document.querySelectorAll('.at-mcm [role=group]')].map((group) => [
+  [...document.querySelectorAll('.at-mcm > *')].map((group) => [
     group.querySelector('h3')?.textContent,
     ...[...group.querySelectorAll('label')].map((label) => label.textContent),
   ])
@@ -162,7 +162,7 @@ const settle = async (el: HTMLElement, value: string) => {
 test('every kind of setting saves itself, as the program takes it', async () => {
   const { sent } = await open()
   expect(mods()).toEqual(['Magic Lamp7', 'Quiet Rain2'])
-  expect(text('.at-mcm h2')).toBe('Magic Lamp')
+  expect(text('.at-logbar h2')).toBe('Magic Lamp')
   expect(text('.at-mcm h3')).toBe('Light')
   const said = labelled('Size, as a number').getAttribute('aria-describedby')!
   expect(document.getElementById(said)!.textContent).toBe('Of the light')
@@ -176,7 +176,7 @@ test('every kind of setting saves itself, as the program takes it', async () => 
   await type(row('Shape').querySelector('select')!, '0')
   await settle(row('Glow').querySelector('[type=color]')!, '#00ff00')
   await press('Names')
-  await enter(row('sName').querySelector('input')!, 'a = "b"')
+  await enter(row('Name').querySelector('input')!, 'a = "b"')
   expect(sent.map(({ id, value }) => [id, value])).toEqual([
     ['bOn', 'false'],
     ['fSize', '2'],
@@ -185,9 +185,9 @@ test('every kind of setting saves itself, as the program takes it', async () => 
     ['iGlow', '#00ff00'],
     ['sName', 'a = "b"'],
   ])
-  expect(text('.at-mcm [role=status]')).toBe('Saved')
+  expect(text('.at-bench [role=status]')).toBe('6 settings changed, all saved.')
   // Leaving a field as it was saves nothing.
-  await enter(row('sName').querySelector('input')!, 'a = "b"')
+  await enter(row('Name').querySelector('input')!, 'a = "b"')
   expect(sent).toHaveLength(6)
 })
 
@@ -203,7 +203,7 @@ test('a change can be undone, and an older one goes back to the default', async 
   expect(labelled<HTMLInputElement>('Size, as a number').value).toBe('1')
   await act(async () => lines()[1].click())
   // Only Atrium knows what the file of a plugin had at first.
-  await press('Reset iDrops')
+  await press('Reset Drops')
   expect(sent.map(({ id, value }) => [id, value])).toEqual([
     ['bOn', 'false'],
     ['bOn', 'true'],
@@ -219,14 +219,14 @@ test('all settings that are not as the mods brought them are on one page', async
   await press('Lamp burns')
   expect(changed()!.textContent).toBe('Changed3')
   await act(async () => changed()!.click())
-  expect(text('.at-mcm h2')).toBe('Changed')
+  expect(text('.at-logbar h2')).toBe('Changed')
   const all = [
     ['Magic Lamp', 'Lamp burns'],
     ['Magic Lamp · Light', 'Size'],
-    ['Quiet Rain', 'iDrops'],
+    ['Quiet Rain', 'Drops'],
   ]
   expect(groups()).toEqual(all)
-  await press('Reset iDrops')
+  await press('Reset Drops')
   await press('Undo Lamp burns')
   // Both stay below the mouse, but they do not count any more.
   expect(groups()).toEqual(all)
@@ -236,9 +236,33 @@ test('all settings that are not as the mods brought them are on one page', async
     ['Rain.ini', '5'],
     ['Lamp', 'true'],
   ])
-  await type(query<HTMLInputElement>('.at-mcm [type=search]'), 'rain')
+  await type(query<HTMLInputElement>('.at-bench [type=search]'), 'rain')
   expect(changed()).toBeUndefined()
-  expect(text('.at-mcm h2')).toBe('Quiet Rain')
+  expect(text('.at-logbar h2')).toBe('Quiet Rain')
+})
+
+test('everything that changed since the window opened can go back at once', async () => {
+  const { sent } = await open()
+  const marks = () => lines().map((ln) => ln.classList.contains('own'))
+  expect(marks()).toEqual([true, true])
+  expect(button('Undo changes')).toBeUndefined()
+  await press('Reset Size')
+  expect(marks()).toEqual([false, true])
+  await type(row('Shape').querySelector('select')!, '0')
+  await act(async () => lines()[1].click())
+  await enter(row('Drops').querySelector('input')!, '9')
+  sent.length = 0
+  await press('Undo changes')
+  await wait()
+  expect(sent.map(({ id, value }) => [id, value])).toEqual([
+    ['fSize', '1.5'],
+    ['iShape', '1'],
+    ['iDrops:Main', '3'],
+  ])
+  expect(row('Drops').querySelector('input')!.value).toBe('3')
+  expect(button('Undo changes')).toBeUndefined()
+  expect(marks()).toEqual([true, true])
+  expect(text('.at-bench [role=status]')).toBe('2 settings changed, all saved.')
 })
 
 test('without a change there is no line for it', async () => {
@@ -247,6 +271,7 @@ test('without a change there is no line for it', async () => {
     for (const setting of pages.flatMap(({ settings }) => settings)) setting.default = setting.value
   await open({ mods })
   expect(changed()).toBeUndefined()
+  expect(text('.at-bench [role=status]')).toBe('Nothing is changed. A change here saves itself.')
 })
 
 test('a refused value says why, and the old one is back', async () => {
@@ -258,7 +283,7 @@ test('a refused value says why, and the old one is back', async () => {
   )
   expect(labelled<HTMLInputElement>('Size, as a number').value).toBe('1.5')
   expect(row('Size').dataset.changed).toBeUndefined()
-  expect(text('.at-mcm [role=status]')).toBe('')
+  expect(text('.at-bench [role=status]')).toBe('2 settings changed, all saved.')
 })
 
 test('only the last of many quick changes follows the one on its way', async () => {
@@ -266,7 +291,7 @@ test('only the last of many quick changes follows the one on its way', async () 
   for (const value of ['0', '0.5', '2', '2.5'])
     await settle(row('Size').querySelector('[type=range]')!, value)
   expect(sent.map(({ value }) => value)).toEqual(['0'])
-  expect(text('.at-mcm [role=status]')).toBe('Saving')
+  expect(text('.at-bench [role=status]')).toBe('Saving')
   // A list that is older than the change does not take it back.
   const before = lists()
   await act(async () => window.dispatchEvent(new Event('focus')))
@@ -276,7 +301,7 @@ test('only the last of many quick changes follows the one on its way', async () 
   expect(sent.map(({ value }) => value)).toEqual(['0', '2.5'])
   await answer()
   await wait()
-  expect(text('.at-mcm [role=status]')).toBe('Saved')
+  expect(text('.at-bench [role=status]')).toBe('2 settings changed, all saved.')
   expect(labelled<HTMLInputElement>('Size, as a number').value).toBe('2.5')
   await press('Undo Size')
   await answer()
@@ -289,7 +314,7 @@ test('a list from before a change does not take it back', async () => {
   await act(async () => window.dispatchEvent(new Event('focus')))
   await press('Lamp burns')
   expect(sent).toHaveLength(1)
-  expect(text('.at-mcm [role=status]')).toBe('Saved')
+  expect(text('.at-bench [role=status]')).toBe('3 settings changed, all saved.')
   await act(async () => arrive())
   expect(labelled('Lamp burns').getAttribute('aria-checked')).toBe('false')
   // The next one is newer, and what Skyrim wrote counts.
@@ -305,7 +330,10 @@ test('a key is pressed, and says what else it does', async () => {
       const event = new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true })
       row('Lamp key').querySelector('button')!.dispatchEvent(event)
     })
-  const says = () => row('Lamp key').querySelector('button')!.textContent
+  const says = () => {
+    const key = row('Lamp key').querySelector('button')!
+    return (key.querySelector('kbd') ?? key).textContent
+  }
   expect(says()).toBe('L')
   await press('KeyP')
   expect(sent).toEqual([])
@@ -334,22 +362,23 @@ test('all keys are on one page, and those that do two things come first', async 
   lamp.push(own({ id: 'iOther', kind: 'key', title: 'Other key', value: 25 }))
   lamp.push(own({ id: 'iNone', kind: 'key', title: 'No key yet', value: 0 }))
   lamp.push(own({ id: 'iGame', kind: 'key', title: 'In the game', value: null, place: 'game' }))
-  rain.push(own({ id: 'iNo', kind: 'key', title: 'None either', value: 0 }))
+  rain.push(own({ id: 'iNo', kind: 'key', title: 'None either', value: -1 }))
+  rain.push(own({ id: 'iEarly', kind: 'key', title: 'Early key', value: 30 }))
   const { sent } = await open({ mods })
-  const line = [...document.querySelectorAll<HTMLElement>('.at-mcm .ln')][0]
-  expect(line.textContent).toBe('All keysA key does two things5')
-  const sheet = query('.at-mcm .at-set')
+  const line = [...document.querySelectorAll<HTMLElement>('.at-bench .ln')][0]
+  expect(line.textContent).toBe('All keysA key does two things6')
+  const sheet = query('.at-mcm')
   await act(async () => line.click())
   // Another page starts at its top.
-  expect(query('.at-mcm .at-set')).not.toBe(sheet)
-  expect(text('.at-mcm h2')).toBe('All keys')
+  expect(query('.at-mcm')).not.toBe(sheet)
+  expect(text('.at-logbar h2')).toBe('All keys')
   const before = [
-    ['P', 'Other key', 'Rain key'],
-    ['Magic Lamp', 'Lamp key', 'No key yet'],
-    ['Quiet Rain', 'None either'],
+    ['Keys that do more than one thing', 'Other key', 'Rain key'],
+    ['Other keys', 'Early key', 'Lamp key'],
+    ['Without a key', 'No key yet', 'None either'],
   ]
   expect(groups()).toEqual(before)
-  // Below a key, each line says which mod it is from.
+  // Each line says which mod it is from.
   expect(row('Rain key').textContent).toContain('Quiet Rain')
   expect(row('No key yet').textContent).not.toContain('Also')
   await act(async () => row('Rain key').querySelector('button')!.click())
@@ -367,7 +396,7 @@ test('all keys are on one page, and those that do two things come first', async 
   await wait()
   expect(row('Rain key').textContent).toContain('Also Magic (Skyrim) and Other key (Magic Lamp)')
   await type(labelled('Search all settings'), 'key')
-  expect(text('.at-mcm h2')).toBe('Magic Lamp')
+  expect(text('.at-logbar h2')).toBe('Magic Lamp')
 })
 
 test('the search looks through all mods', async () => {
@@ -380,11 +409,11 @@ test('the search looks through all mods', async () => {
   expect(mods()).toEqual(['Magic Lamp7'])
   expect(document.querySelectorAll('.at-mcm li')).toHaveLength(7)
   await type(labelled('Search all settings'), 'nothing has this')
-  expect(text('.at-menus')).toContain('No settings match.')
+  expect(text('.at-bench')).toContain('No settings match.')
   await type(labelled('Search all settings'), '')
   expect(mods()).toHaveLength(2)
-  expect(text('.at-mcm nav > p')).toBe('1 file cannot be read')
-  expect(text('.at-mcm .at-set')).toContain('These settings are the same in all profiles.')
+  expect(text('.at-bench nav > p')).toBe('1 file cannot be read')
+  expect(text('.at-mcm')).toContain('These settings are the same in all profiles.')
 })
 
 test('changed settings can be saved as a mod', async () => {
@@ -396,7 +425,7 @@ test('changed settings can be saved as a mod', async () => {
   })
   await open({ made: () => made() })
   await press('Save as a mod')
-  expect(document.querySelector('.at-menus')).toBeNull()
+  expect(document.querySelector('.at-bench')).toBeNull()
   expect(text('body')).toContain('Saved Settings of Default')
   expect(text('body')).toContain('2 files with changed settings, for a collection.')
   expect(text('body')).not.toContain('Not in it')
@@ -431,14 +460,14 @@ test('changed settings can be saved as a mod', async () => {
   }
   await openMenus()
   await press('Save as a mod')
-  expect(text('.at-menus')).toContain('All settings are as the mods brought them.')
+  expect(text('.at-bench')).toContain('All settings are as the mods brought them.')
   expect(button('Save as a mod')!.disabled).toBe(false)
 })
 
 test('it is a window that Tools and its pin open, and that closes without losing anything', async () => {
   const { sent, answer } = await open({ slow: true, refuse: 'iDrops: From 0 to 9.' })
   await act(async () => lines()[1].click())
-  const field = row('iDrops').querySelector('input')!
+  const field = row('Drops').querySelector('input')!
   await act(async () => field.focus())
   await type(field, '99')
   const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
@@ -446,13 +475,13 @@ test('it is a window that Tools and its pin open, and that closes without losing
   // The dialog stays, and only the text goes back.
   expect([escape.defaultPrevented, field.value]).toEqual([true, '3'])
   await enter(field, '99')
-  await press('Done')
-  expect(document.querySelector('.at-menus')).toBeNull()
+  await press('Close')
+  expect(document.querySelector('.at-bench')).toBeNull()
   expect(sent).toHaveLength(1)
   await answer()
   await wait()
-  expect(text('.at-note')).toContain('Can’t change iDrops')
-  expect(text('.at-note')).toContain('iDrops: From 0 to 9.')
+  expect(text('.at-note')).toContain('Can’t change Drops')
+  expect(text('.at-note')).toContain('From 0 to 9.')
 
   await press('Pin Mod settings')
   const pins = () =>
@@ -461,7 +490,7 @@ test('it is a window that Tools and its pin open, and that closes without losing
   await visit('mods')
   await press('Run Mod settings')
   expect(row('Lamp burns')).toBeTruthy()
-  await press('Done')
+  await press('Close')
   await visit('tools')
   await press('Pin Purge mods')
   expect(pins()).toEqual(['Run Mod settings'])
@@ -472,17 +501,17 @@ test('what was changed before can still be undone after the window was closed', 
   const [lamp, rain] = mods.mods.map(({ pages }) => pages[0].settings)
   const { sent } = await open({ mods })
   const early = () =>
-    [...document.querySelectorAll<HTMLElement>('.at-mcm .ln')].find((ln) =>
+    [...document.querySelectorAll<HTMLElement>('.at-bench .ln')].find((ln) =>
       ln.textContent!.startsWith('Earlier changes'),
     )
   const again = async () => {
-    await press('Done')
+    await press('Close')
     await openMenus()
     await wait(100)
   }
   await act(async () => lines()[1].click())
-  await enter(row('iDrops').querySelector('input')!, '4')
-  await enter(row('iDrops').querySelector('input')!, '6')
+  await enter(row('Drops').querySelector('input')!, '4')
+  await enter(row('Drops').querySelector('input')!, '6')
   await act(async () => lines()[0].click())
   await act(async () => row('Shape').querySelector('select')!.focus())
   await press('Lamp burns')
@@ -493,18 +522,18 @@ test('what was changed before can still be undone after the window was closed', 
   await again()
   expect(early()!.textContent).toBe('Earlier changes2')
   await act(async () => early()!.click())
-  expect(text('.at-mcm h2')).toBe('Earlier changes')
-  expect(groups()).toEqual([[undefined, 'Lamp burns', 'iDrops']])
+  expect(text('.at-logbar h2')).toBe('Earlier changes')
+  expect(groups()).toEqual([[undefined, 'Lamp burns', 'Drops']])
   expect(row('Lamp burns').textContent).toMatch(/Magic Lamp\s*Was On until \d+ \w+, \d\d:\d\d/)
   // What it was before the first of both changes.
-  expect(row('iDrops').textContent).toContain('Was 3 until')
+  expect(row('Drops').textContent).toContain('Was 3 until')
   sent.length = 0
-  await press('Undo iDrops')
+  await press('Undo Drops')
   await wait()
   expect(sent).toEqual([{ name: 'Rain.ini', id: 'iDrops:Main', value: '3' }])
   // It stays below the mouse, but there is nothing left to undo.
-  expect(row('iDrops').querySelector('input')!.value).toBe('3')
-  expect(button('Undo iDrops')).toBeUndefined()
+  expect(row('Drops').querySelector('input')!.value).toBe('3')
+  expect(button('Undo Drops')).toBeUndefined()
   expect(early()!.textContent).toBe('Earlier changes1')
   Object.assign(rain[0], { value: 3 })
   // One whose mod is gone, and one of another profile, cannot be undone here.
@@ -514,8 +543,8 @@ test('what was changed before can still be undone after the window was closed', 
   localStorage.setItem('atrium.changed-settings', JSON.stringify(kept))
   await again()
   await act(async () => early()!.click())
-  expect(groups()).toEqual([[undefined, 'iDrops']])
-  expect(row('iDrops').textContent).toContain('Was 6 until')
+  expect(groups()).toEqual([[undefined, 'Drops']])
+  expect(row('Drops').textContent).toContain('Was 6 until')
 })
 
 test('it opens with the search for one setting', async () => {
@@ -540,7 +569,7 @@ test('it opens with the search for one setting', async () => {
   await wait(100)
   expect(host.querySelector<HTMLInputElement>('input[type=search]')!.value).toBe('iDrops:Main')
   const names = [...host.querySelectorAll('.at-mcm li label')].map((label) => label.textContent)
-  expect(names).toEqual(['iDrops'])
+  expect(names).toEqual(['Drops'])
   host.remove()
 })
 
@@ -556,11 +585,11 @@ test('new settings of an update are marked, and go into the file with the first 
   })
   await act(async () => lines()[1].click())
   const marked = () =>
-    ['iDrops', 'iWind', 'iFog'].map((name) => row(name).textContent!.includes('New from the mod'))
+    ['Drops', 'Wind', 'Fog'].map((name) => row(name).textContent!.includes('New from the mod'))
   expect(marked()).toEqual([false, true, true])
-  await enter(row('iDrops').querySelector('input')!, '4')
+  await enter(row('Drops').querySelector('input')!, '4')
   expect(lists()).toBe(1)
-  await enter(row('iWind').querySelector('input')!, '7')
+  await enter(row('Wind').querySelector('input')!, '7')
   expect(sent.map(({ id, missing }) => [id, missing])).toEqual([
     ['iDrops:Main', undefined],
     ['iWind', true],
@@ -581,7 +610,7 @@ test('nothing changes while Skyrim runs, and the window needs a deploy', async (
   await wait(200)
   await openMenus()
   await wait(100)
-  expect(text('.at-menus')).toContain('Close Skyrim to change settings.')
+  expect(text('.at-bench')).toContain('Close Skyrim to change settings.')
   const controls = document.querySelectorAll<HTMLInputElement>('.at-mcm li :is(input, button)')
   expect(controls.length).toBeGreaterThan(5)
   expect([...controls].every((control) => control.disabled)).toBe(true)
@@ -590,7 +619,7 @@ test('nothing changes while Skyrim runs, and the window needs a deploy', async (
   bridge({ deployment: { type: 'apply', id } })
   await mount({ desk: { ...desk, ask } })
   await openMenus()
-  expect(text('.at-menus')).toContain('Deploy Default to see the settings of its mods here.')
+  expect(text('.at-bench')).toContain('Deploy Default to see the settings of its mods here.')
   expect(button('Deploy')!.disabled).toBe(true)
 })
 
@@ -614,7 +643,7 @@ test('it works with the library and a program, from the file and back into it', 
   await until(() => document.querySelector('.at-mcm'))
   expect(mods()).toEqual(['Oak1', 'Quiet Rain1'])
   await act(async () => lines()[1].click())
-  await enter(row('iDrops').querySelector('input')!, '9')
+  await enter(row('Drops').querySelector('input')!, '9')
   await wait(300)
   const file = join(folder, 'SKSE', 'Plugins', 'Rain.ini')
   expect(readFileSync(file, 'utf8')).toBe('iDrops=9')
@@ -628,13 +657,25 @@ test('it works with the library and a program, from the file and back into it', 
   await openMenus()
   await wait(300)
   await act(async () => lines()[1].click())
-  expect(row('iDrops').querySelector('input')!.value).toBe('9')
-  await enter(row('iDrops').querySelector('input')!, 'refuse')
+  expect(row('Drops').querySelector('input')!.value).toBe('9')
+  await enter(row('Drops').querySelector('input')!, 'refuse')
   await wait(300)
-  expect(row('iDrops').textContent).toContain('Not this value.')
-  await press('Reset iDrops')
+  expect(row('Drops').textContent).toContain('Not this value.')
+  await press('Reset Drops')
   await wait(300)
   expect(readFileSync(file, 'utf8')).toBe('iDrops=3')
+})
+
+test('names from files become words, and all others stay as they are', () => {
+  const words = {
+    ...{ bShowNumbers: 'Show numbers', fMaxHP: 'Max HP', uHotkeyDXScanCode: 'Hotkey DX scan code' },
+    ...{ max_size: 'Max size', MaxSize: 'Max size', strName: 'Name', enableAE: 'Enable AE' },
+  }
+  for (const [name, shown] of Object.entries(words))
+    expect(nameOf({ title: name, id: 'x' })).toBe(shown)
+  for (const name of ['Lamp burns', 'Size', 'xp', 'HP', '$KEY', 'Größe', 'iDrops:Main'])
+    expect(nameOf({ title: name, id: 'x' })).toBe(name)
+  expect(nameOf({ title: '', id: 'bOn' })).toBe('On')
 })
 
 test('each key of the keyboard has one number and one name', () => {
