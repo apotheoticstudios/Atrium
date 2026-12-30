@@ -125,7 +125,7 @@ export function ModTable({
             )
           }}
         </Lines>
-        {!lines.length && <p className="none t-small">No mods match.</p>}
+        {!lines.length && <p className="none t-small">{wanted ? 'No mods match.' : 'No mods.'}</p>}
       </div>
     </>
   )
