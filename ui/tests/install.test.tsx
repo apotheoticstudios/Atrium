@@ -324,3 +324,48 @@ test('several mods without a clear file are chosen one after another', async () 
   expect(shown()).toBe('Mod 3')
   expect(downloads(own)).toEqual(['download 1 10', 'download 2 11', 'download 3 11'])
 })
+
+/** A mod with a file for the newest Skyrim and an older one for 1.6.1170. */
+const twoFiles = [
+  file(10, { name: 'Oak', version: '3.0', description: 'For Skyrim 1.7.104', date: 9 }),
+  file(12, {
+    ...{ name: 'Oak', version: '2.0', description: 'For Skyrim 1.6.1170', date: 2 },
+    ...{ category: 'OLD_VERSION', primary: 0 },
+  }),
+]
+
+test('an older file that is right for this Skyrim is no update afterwards', async () => {
+  const own = nexus({
+    details: async (id) => details(id, { files: id === 1 ? twoFiles : [file(10)] }),
+  })
+  own.known.zip = 4
+  await browseWith(own, '1.6.1170')
+  await press('Install Mod 1')
+  expect(downloads(own)).toEqual(['download 1 12'])
+  await own.finish('1-12', { filename: 'Mod-1-2-0-1600000000.zip' })
+  await installed()
+  expect(text('.hit .tag')).toBe('In library')
+})
+
+test('what others only list for another Skyrim is left out', async () => {
+  const own = nexus({
+    details: async (id) =>
+      details(id, {
+        needs: id === 1 ? [need(2), need(106441, { modName: 'BEES' })] : [],
+        files: [file(10, id === 2 ? { description: 'For Skyrim 1.5.97 only' } : {})],
+      }),
+  })
+  await browseWith(own, '1.6.1170')
+  expect(text('.at-page')).toContain('BEESPart of your Skyrim')
+  await press('Install Mod 1')
+  expect(downloads(own)).toEqual(['download 1 10'])
+  expect(text('.at-corner')).toContain('Left out Mod 2')
+  await press('Show files')
+  expect(query('.at-page').getAttribute('aria-label')).toBe('Mod 2')
+
+  // Older ones need both.
+  const other = nexus({ details: own.api.details })
+  await browseWith(other, '1.5.97')
+  await press('Install Mod 1')
+  expect(downloads(other)).toEqual(['download 2 10', 'download 106441 10', 'download 1 10'])
+})

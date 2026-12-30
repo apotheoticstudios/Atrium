@@ -592,7 +592,10 @@ impl Client {
             .and_then(|r| r.nexus_requirements);
         let mut needs = needs.map_or(Vec::new(), |needs| needs.nodes);
         for need in &mut needs {
-            need.optional = is_optional(need.notes.as_deref().unwrap_or_default());
+            need.optional = is_optional(
+                need.mod_name.as_deref().unwrap_or_default(),
+                need.notes.as_deref().unwrap_or_default(),
+            );
         }
         let mut files = data.mod_files;
         for file in &mut files {

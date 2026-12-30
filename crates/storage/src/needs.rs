@@ -9,6 +9,8 @@ use std::collections::{BTreeMap, HashSet};
 
 /// SKSE on Nexus Mods. It is in the game folder and usually no mod.
 const SKSE: u32 = 30379;
+/// Backported Extended ESL Support, which Skyrim has itself since 1.6.1130.
+const BEES: u32 = 106441;
 const MOST: usize = 100;
 
 /// Either a mod of the library or a page on Nexus Mods.
@@ -20,7 +22,7 @@ pub struct Need {
     /// A mod of the library always has the name that it has there.
     pub name: String,
     pub note: String,
-    /// What `is_optional` says about the note.
+    /// What `is_optional` says about it.
     pub optional: bool,
 }
 
@@ -40,9 +42,16 @@ struct Lack {
     in_library: bool,
 }
 
-/// Whether a note says that not everybody needs the mod. Nexus Mods has nothing else for that, so
-/// this knows how authors write it. Without a sign of it, a mod is required.
-pub fn is_optional(note: &str) -> bool {
+/// Whether the note of a mod says that not everybody needs it. Nexus Mods has nothing else for that,
+/// so this knows how authors write it. Without a sign of it, a mod is required, unless its name says
+/// that it is for Skyrim VR.
+pub fn is_optional(name: &str, note: &str) -> bool {
+    let name = name.to_lowercase();
+    let mut words = name.split(|c: char| !c.is_alphanumeric());
+    let others = ["se", "sse", "ae", "ng", "supports"];
+    if words.clone().any(|word| word == "vr") && !words.any(|word| others.contains(&word)) {
+        return true;
+    }
     let note = note.trim().to_lowercase().replace('’', "'");
     // What follows is often about something else, as in "Required. Not needed for the patch".
     let end = note.find(['\n', ';']).into_iter();
@@ -161,6 +170,12 @@ fn replace(tx: &Transaction<'_>, id: &str, page: bool, needs: &[Need]) -> Result
     Ok(())
 }
 
+fn has_bees(runtime: Option<&str>) -> bool {
+    let mut parts = runtime.unwrap_or_default().split('.').map(str::parse);
+    let mut next = || parts.next().and_then(|part| part.ok()).unwrap_or(0u32);
+    (next(), next(), next()) >= (1, 6, 1130)
+}
+
 impl Store {
     /// The needs of all mods that have any, by mod.
     pub fn needs(&self) -> Result<BTreeMap<String, Needs>> {
@@ -178,12 +193,12 @@ impl Store {
             } else {
                 &mut needs.own
             };
-            let note: String = row.get(5)?;
+            let (name, note): (String, String) = (row.get(4)?, row.get(5)?);
             list.push(Need {
                 mod_id: row.get(2)?,
                 nexus_mod: row.get(3)?,
-                name: row.get(4)?,
-                optional: is_optional(&note),
+                optional: is_optional(&name, &note),
+                name,
                 note,
             });
         }
@@ -270,8 +285,13 @@ impl Store {
         let on = on.collect::<rusqlite::Result<Vec<On>>>()?;
         let mods: HashSet<_> = on.iter().map(|(_, id, ..)| id.as_str()).collect();
         let mut pages: HashSet<_> = on.iter().filter_map(|(.., page)| *page).collect();
-        if self.selected_game()?.is_some_and(|game| game.skse) {
-            pages.insert(SKSE);
+        if let Some(game) = self.selected_game()? {
+            if game.skse {
+                pages.insert(SKSE);
+            }
+            if has_bees(game.runtime.as_deref()) {
+                pages.insert(BEES);
+            }
         }
         let mut owned = self.0.prepare(
             "SELECT 1 FROM variants v LEFT JOIN nexus_files n ON n.variant_id=v.id
@@ -389,7 +409,7 @@ mod tests {
             "For Skyrim VR 1.4.15",
             "Required for anyone running Skyrim v1.6.640 or earlier",
         ] {
-            assert!(is_optional(note), "{note}");
+            assert!(is_optional("Oak", note), "{note}");
         }
         for note in [
             "",
@@ -408,7 +428,31 @@ mod tests {
             "Solves an error in SKSE plugins",
             "1.50.1 or later. XP32 skeleton is NOT required.",
         ] {
-            assert!(!is_optional(note), "{note}");
+            assert!(!is_optional("Oak", note), "{note}");
+        }
+        for name in [
+            "VR Address Library for SKSEVR",
+            "Skyrim Script Extender for VR (SKSEVR)",
+            "Spell Wheel VR",
+        ] {
+            assert!(is_optional(name, ""), "{name}");
+        }
+        for name in [
+            "CBPC - Physics with Collisions for SSE and VR",
+            "Campfire - Complete Camping System (Supports Skyrim VR)",
+            "Crash Logger SSE AE VR - PDB support",
+            "VRIK Player Avatar",
+        ] {
+            assert!(!is_optional(name, ""), "{name}");
+        }
+        for (runtime, has) in [
+            (Some("1.5.97"), false),
+            (Some("1.6.659"), false),
+            (Some("1.6.1130"), true),
+            (Some("1.7.104"), true),
+            (None, false),
+        ] {
+            assert_eq!(has_bees(runtime), has, "{runtime:?}");
         }
     }
 

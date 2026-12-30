@@ -52,7 +52,17 @@ import type { Check, LaunchAction, LauncherApi, LaunchState } from './launcher'
 import type { LogsApi } from './logs'
 import type { LootApi } from './loot'
 import type { Draft, Plugin, PluginLine, PreviewApi, PreviewFile, Report } from './preview'
-import type { Action, Dispatch, LibraryApi, Offer, Profile, Row, Target, Workspace } from './types'
+import type {
+  Action,
+  Dispatch,
+  LibraryApi,
+  Offer,
+  Profile,
+  Row,
+  Target,
+  Variant,
+  Workspace,
+} from './types'
 
 export type AppProps = {
   dispatch: Dispatch
@@ -214,7 +224,7 @@ export function App(props: AppProps) {
       ),
     [jobs],
   )
-  const using = useRef<(pages: number[]) => void>(() => {})
+  const using = useRef<(pages: number[], versions?: Variant[][]) => void>(() => {})
   const sites = useSites(props.sites, (err) =>
     setNote({ kind: 'cross', title: 'Can’t open this', text: failure(err).message }),
   )
@@ -231,7 +241,7 @@ export function App(props: AppProps) {
     installing,
     skse: !!launch?.game?.skse,
     runtime: launch?.game?.runtime,
-    use: (pages) => using.current(pages),
+    use: (...what) => using.current(...what),
     sites,
   })
   const data = useMemo(
@@ -746,8 +756,8 @@ export function App(props: AppProps) {
     )
   }
 
-  /** Turns on the mods from these pages in the open profile. */
-  using.current = (pages) => {
+  /** Turns on the mods from these pages in the open profile, and one version of each of the others. */
+  using.current = (pages, versions = []) => {
     const variants = withPages(now.current.data!.variants, nexus.sources)
     const family = new Map(variants.map((v) => [v.id, v.modId]))
     const rows = [...latest().rows]
@@ -761,6 +771,15 @@ export function App(props: AppProps) {
       if (on || own.length !== 1) continue
       if (at >= 0) rows[at] = { ...rows[at], enabled: true }
       else rows.push({ variantId: variants.find((v) => v.modId === own[0])!.id, enabled: true })
+    }
+    for (const same of versions) {
+      const [{ id, modId }] = same
+      // Only the person knows which one of several mods is meant.
+      if (same.some((v) => v.modId !== modId)) continue
+      const at = rows.findIndex((row) => family.get(row.variantId) === modId)
+      const now = same.find((v) => v.id === rows[at]?.variantId)?.id ?? id
+      if (at < 0) rows.push({ variantId: now, enabled: true })
+      else rows[at] = { ...rows[at], variantId: now, enabled: true }
     }
     change({ rows })
   }

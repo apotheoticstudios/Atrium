@@ -12,6 +12,7 @@ import {
   going,
   newerOf,
   required,
+  SKSE,
   unfit,
   type Nexus,
   type NexusCache,
@@ -42,15 +43,21 @@ export function idleOf(own: Own, rows: Row[], variants: Variant[]): Set<number> 
   )
   return new Set(idle.map(([page]) => page))
 }
-/** When Atrium found out that these versions are the newest, in milliseconds. */
-export const newestOf = (sources: Source[] | undefined, runtime?: string | null) =>
-  new Map(
-    sources?.flatMap(({ variantId, outcome, checked }) =>
+/** When Atrium found out that these versions are the newest, in milliseconds. Those that an
+ * installation found have the number of their page and file. */
+export const newestOf = (
+  sources: Source[] | undefined,
+  runtime?: string | null,
+  right: Record<string, number> = {},
+) =>
+  new Map([
+    ...Object.entries(right),
+    ...(sources?.flatMap(({ variantId, outcome, checked }) =>
       outcome?.type === 'current' || (outcome?.type === 'newer' && !newerOf(outcome, runtime))
         ? [[variantId, (checked ?? 0) * 1000] as const]
         : [],
-    ),
-  )
+    ) ?? []),
+  ])
 export function mark(
   mod: NexusMod,
   own: Own,
@@ -60,7 +67,9 @@ export function mark(
   if (!files) return ''
   // The number of a page is often not the one of its file.
   const changed = Date.parse(mod.updatedAt ?? '')
-  if (files.some(({ id }) => newest.get(id)! >= changed)) return 'In library'
+  const isNewest = ({ id, archive }: Variant) =>
+    newest.get(id)! >= changed || newest.get(`${mod.modId}-${archive?.nexus?.fileId}`)! >= changed
+  if (files.some(isNewest)) return 'In library'
   return files.every(({ version }) => older(version, mod.version ?? '')) ? 'Update' : 'In library'
 }
 
@@ -111,7 +120,7 @@ export function BrowseMod({
   const files = ready?.files ?? []
   const main = pick(files, nexus.runtime)
   // Whoever sees another version than the page's should know why.
-  const other = main && main !== mainOf(files) && fitOf(main, files, nexus.runtime) > 1
+  const other = main && main !== mainOf(files) && fitOf(main, files, nexus.runtime) > 2
   const none = lacks(files, nexus.runtime) && !main
   const got = (file: NexusFile) => !!own.get(id)?.some((v) => isFile(v.archive, file))
   const wanted = (file: NexusFile): Wanted => ({
@@ -373,7 +382,7 @@ export function BrowseMod({
                           {here && nexus.inGame(other) && !own.has(other) ? (
                             <span className="have t-small muted">
                               <Icon name="check" />
-                              In the game folder
+                              {other === SKSE ? 'In the game folder' : 'Part of your Skyrim'}
                             </span>
                           ) : here && own.has(other) && !idle.has(other) ? (
                             have

@@ -462,47 +462,74 @@ test('a mod gets its name by itself, and never the one of another mod', () => {
 })
 
 test('what an author says decides whether a file is for this Skyrim', () => {
-  const one = (name: string, description = '') => ({ name, description })
+  type One = { name: string; description: string; version?: string; date?: number }
+  const one = (name: string, description = '', more = {}): One => ({ name, description, ...more })
   /** For 1.5.97, 1.6.640, 1.6.1170 and 1.7.104. */
-  const fits = (own: { name: string; description: string }, others: (typeof own)[] = []) =>
+  const fits = (own: One, others: One[] = []) =>
     ['1.5.97', '1.6.640', '1.6.1170', '1.7.104']
       .map((runtime) => fitOf(own, [own, ...others], runtime))
       .join('')
   // All of these are how authors on Nexus Mods write it.
   const said: [string, string][] = [
-    ['For SSE 1.5.97 only.', '3000'],
-    ['Compatible with Skyrim Special Edition 1.6.1170 from Steam', '0130'],
-    ['AE 1.6.629 and newer', '0333'],
-    ['Skyrim SE 1.6.629+  No sleepwear', '0333'],
-    ['Special Edition (1.5.97.0 and earlier)', '3000'],
-    ['SE 1.5.39 - 1.5.97<br>AE up to 1.6.353', '3000'],
-    ['For Skyrim 1.6.640 - 1.7.104.', '0333'],
-    ['For game versions v1.5.x / v1.6.x', '3330'],
-    ['For AE(1.6+) users', '0333'],
-    ['Supports SE 1.5.97 Supports AE 1.6.640 and higher', '3333'],
-    ['For game version &gt; 1.5.39', '3333'],
-    ['For Skyrim SE versions before 1.7.99 and VR', '3330'],
-    ['Skyrim SE, AE (1.6.1170+) &amp; VR', '3133'],
-    ['Supports 1.5.97 and 1.6.1170. Does not work with 1.7.x', '3130'],
-    ['DON\u2019T use with 1.6.1130+', '1100'],
+    ['For SSE 1.5.97 only.', '4000'],
+    ['Compatible with Skyrim Special Edition 1.6.1170 from Steam', '0140'],
+    ['AE 1.6.629 and newer', '0444'],
+    ['Skyrim SE 1.6.629+  No sleepwear', '0444'],
+    ['Special Edition (1.5.97.0 and earlier)', '4000'],
+    ['SE 1.5.39 - 1.5.97<br>AE up to 1.6.353', '4000'],
+    ['For Skyrim 1.6.640 - 1.7.104.', '0444'],
+    ['For game versions v1.5.x / v1.6.x', '4440'],
+    ['1.5.97, 1.6.117x, 1.7.x and VR', '4144'],
+    ['For AE(1.6+) users', '0444'],
+    ['Steam (1.5+)', '4444'],
+    ['For SE and AE (1.5.97, 1.6 and 1.7, Steam and GOG)', '4444'],
+    ['Supports SE 1.5.97 Supports AE 1.6.640 and higher', '4444'],
+    ['For game version &gt; 1.5.39', '4444'],
+    ['For Skyrim SE versions before 1.7.99 and VR', '4440'],
+    ['Skyrim SE, AE (1.6.1170+) &amp; VR', '4144'],
+    ['For the latest versions (1.6.1130+, 1.7.104+)', '0144'],
+    ['Special Edition and Anniversary Edition 1.7.104 (Steam) and 1.6.1179 (GOG)', '0004'],
+    ['Supports 1.5.97 and 1.6.1170. Does not work with 1.7.x', '4140'],
+    ['Supports Special Edition 1.6.629–1.6.659 and Skyrim VR 1.4.15.1.', '0410'],
+    ['Solo para la versión 1.7.104.0.8.', '0004'],
+    ['Use this version if you are on GOG, or on Steam 1.6.1170', '0140'],
+    ['DON\u2019T use with 1.6.1130+', '2200'],
+    ['Test for versions other than 1.6.1170', '2202'],
+    // What is on another page says nothing about this one.
+    ['Supports only v1.5.97 game runtime version, get the v1.6+ version here: https://a.b', '4000'],
+    ['For 1.6.1170. Backported DLL for 1.5.97 is available from Sam', '0140'],
     // These leave open whether others work.
-    ['Added support for Skyrim 1.7.99, previous versions are still compatible', '1111'],
-    ['Includes All SSE/AE versions (including 1.6.1170)', '3131'],
-    ['Tested with 1.6.640', '1311'],
-    ['The preloader is no longer required for 1.7.99', '1111'],
+    ['Added support for Skyrim 1.7.99, previous versions are still compatible', '2222'],
+    ['Includes All SSE/AE versions (including 1.6.1170)', '4242'],
+    ['Tested with 1.6.640', '2422'],
+    ['NOT retested in-game on Skyrim 1.6.1170.0', '2222'],
+    ['The preloader is no longer required for 1.7.99', '2222'],
+    ['If you’re still using the 1.5.97 masterfiles, use version 2.0 under Old files.', '2222'],
+    ['For both the Special Edition and Anniversary Edition', '2222'],
     // Numbers of mods and of SKSE are no versions of Skyrim.
-    ['Version 1.6.2 of the mod. Requires SKSE 2.2.6', '1111'],
-    ['', '1111'],
+    ['Version 1.6.2 of the mod. Requires SKSE 2.2.6', '2222'],
+    ['', '2222'],
   ]
   for (const [text, all] of said) expect([text, fits(one('Oak', text))]).toEqual([text, all])
-  expect(fits(one('Oak SE for 1_5_97'))).toBe('3000')
+  expect(fits(one('Oak SE for 1_5_97'))).toBe('4000')
   expect(fits(one('Oak VR'))).toBe('0000')
   expect(fits(one('Oak GOG'))).toBe('0000')
   // An edition only counts if the other one has a file of its own.
-  expect(fits(one('Oak SE'))).toBe('1111')
-  expect(fits(one('Oak SE'), [one('Oak AE')])).toBe('2000')
-  expect(fits(one('Oak AE'), [one('Oak SE'), one('Snow')])).toBe('0222')
-  expect(fitOf(one('Oak', 'For 1.5.97'), [], null)).toBe(1)
+  expect(fits(one('Oak SE'))).toBe('2222')
+  expect(fits(one('Oak SE'), [one('Oak AE')])).toBe('3000')
+  expect(fits(one('Oak AE'), [one('Oak SE'), one('Snow')])).toBe('0333')
+  const both = 'Requires Skyrim Special Edition or Skyrim Anniversary Edition'
+  expect(fits(one('Oak SE', both), [one('Oak AE')])).toBe('2222')
+  expect(fitOf(one('Oak', 'For 1.5.97'), [], null)).toBe(2)
+  // “And newer” does not promise what came out later and broke SKSE plugins.
+  const since = (year: number) => ({ date: Date.UTC(year, 0) / 1000 })
+  const newer = 'For Skyrim SE 1.5.39 and newer'
+  expect(fits(one('Oak', newer, since(2020)))).toBe('4222')
+  expect(fits(one('Oak', newer, since(2023)))).toBe('4442')
+  expect(fits(one('Oak', 'For Skyrim 1.6.640 and later', since(2023)))).toBe('0442')
+  // Some mods have versions like those of Skyrim.
+  const mine = 'Version 1.6.x may be installed on a game in progress'
+  expect(fits(one('Oak', mine, { version: '1.6.1' }))).toBe('2222')
 })
 
 test('the file for this Skyrim is only chosen if it is clear which', () => {
@@ -523,6 +550,17 @@ test('the file for this Skyrim is only chosen if it is clear which', () => {
   expect(pick97(file(1, 'Oak', 'For 1.5.97'), file(2, 'Loader', ''))).toBeUndefined()
   expect(pick97(file(1, 'Oak', '', { primary: 1 }), file(2, 'Snow', '1.5.97'))).toBe(1)
   expect(pickFile([newer, file(2, 'Oak', 'For 1.5.97')], null)?.fileId).toBe(1)
+  // The file for another Skyrim can be an optional one.
+  expect(pick97(newer, file(3, 'Oak for 1.5.97', '', { category: 'OPTIONAL' }))).toBe(3)
+
+  // SKSE has a file for each build. Whoever names more than one means that others work as well.
+  const at = (runtime: string, ...files: ReturnType<typeof file>[]) =>
+    pickFile(files, runtime)?.fileId
+  const skse = file(2, 'SKSE', 'Compatible with 1.7.104 from Steam', { primary: 1 })
+  expect(at('1.7.99', skse, file(1, 'SKSE', 'Compatible with 1.7.99', old))).toBe(1)
+  expect(at('1.7.99', skse, file(1, 'SKSE', 'For 1.7.x', old))).toBe(2)
+  // An author who says nothing about the main file means everybody.
+  expect(at('1.6.1170', file(2, 'Oak', '', { primary: 1 }), file(1, 'Oak', '1.6.1170'))).toBe(2)
 })
 
 test('an update for another Skyrim is skipped for an older one that fits', () => {

@@ -14,10 +14,10 @@ import type {
 } from '../nexus'
 import type { Metadata, Offer, Variant } from '../types'
 import { failure } from './failure'
-import { fitting, inferMetadata, isFile, nexusId } from './format'
+import { fitting, inferMetadata, isFile, nexusId, older } from './format'
 import type { Note } from './Notice'
 import type { Page } from './Sidebar'
-import { fitOf, instead, isMain, lacks, pick } from './skyrim'
+import { fitOf, hasBees, instead, isMain, lacks, pick } from './skyrim'
 import { count, list } from './words'
 import { read, useKept } from '../kept'
 import type { Sites } from '../sites'
@@ -60,7 +60,9 @@ export function required({ needs }: NexusDetails) {
   return [...new Set(own.map((need) => Number(need.modId)).filter((id) => id > 0))]
 }
 /** SKSE on Nexus Mods. It is in the game folder and usually no mod. */
-const SKSE = 30379
+export const SKSE = 30379
+/** Backported Extended ESL Support, which newer versions of Skyrim have themselves. */
+const BEES = 106441
 /** Atrium asks before it installs more than these with a mod. */
 const MANY = 10
 
@@ -101,7 +103,13 @@ export type Newer = NewerFile & { page: number }
 export function newerOf(outcome: Outcome | null, runtime: Runtime) {
   if (outcome?.type !== 'newer') return undefined
   const all = [outcome, ...(outcome.before ?? [])]
-  const files = all.map((file) => ({ file, name: file.name, description: file.about ?? null }))
+  const files = all.map((file) => ({
+    file,
+    name: file.name,
+    description: file.about ?? null,
+    version: file.version,
+    date: file.uploaded,
+  }))
   return files.find((one) => fitOf(one, files, runtime))?.file
 }
 /** The files that replace the newest version of a mod, by its `modId`. That one comes first. */
@@ -145,8 +153,8 @@ export function useNexus(
     skse: boolean
     /** The version of Skyrim, such as 1.6.1170. */
     runtime: Runtime
-    /** Turns on what the library has of these pages. */
-    use: (pages: number[]) => void
+    /** Turns on what the library has of these pages, and one version of each of the others. */
+    use: (pages: number[], versions?: Variant[][]) => void
     sites: Sites
   },
 ) {
@@ -187,6 +195,12 @@ export function useNexus(
   const [tracked, setTracked] = useState<Set<number>>()
   /** Nexus Mods only tells about one mod at a time, so this is what was endorsed here. */
   const [endorsed, setEndorsed] = useKept<number[]>('endorsed', [])
+  /** When a file was the right one for a Skyrim, though its page has a newer number. */
+  const [right, setRight] = useKept<Record<string, number>>('right', {})
+  function settle({ mod }: NexusDetails, { fileId, version }: NexusFile) {
+    if (older(version ?? '', mod.version ?? ''))
+      setRight({ ...read('right', right), [`${mod.modId}-${fileId}`]: Date.now() })
+  }
   /** What the files were chosen for, by the ID of their download. */
   const wanted = useRef(new Map<string, Wanted>())
   const last = useRef<Loads>(undefined)
@@ -347,10 +361,12 @@ export function useNexus(
     setChoosing(rest)
     showing.current.go('browse', String(rest[0]))
   }
+  /** Whether the game folder has what is on this page, which is no mod of the library then. */
+  const inGame = (id: number) => (id === SKSE && own.skse) || (id === BEES && hasBees(own.runtime))
   /** Finds what these mods require and what that requires. Whatever is needed comes first. `alone`
    * leaves that out. */
   async function gather(ids: number[], alone: boolean) {
-    const { variants = [], skse } = showing.current.own
+    const { variants = [] } = showing.current.own
     const known = sources?.map((source) => source.modId) ?? []
     const pages = new Set([...known, ...variants.map((v) => nexusId(v.archive))])
     const seen = new Set<number>()
@@ -359,7 +375,7 @@ export function useNexus(
     async function add(id: number, name?: string) {
       if (seen.has(id)) return
       seen.add(id)
-      if (name !== undefined && (pages.has(id) || (id === SKSE && skse))) {
+      if (name !== undefined && (pages.has(id) || inGame(id))) {
         if (pages.has(id)) found.here.push(id)
         return
       }
@@ -384,7 +400,7 @@ export function useNexus(
     }
     for (const id of ids) await add(id)
     if (!found.mods.length) throw why
-    return found
+    return { ...found, ids }
   }
   /** Shows these mods as starting until this is done. */
   async function begin(ids: number[], task: () => Promise<void>) {
@@ -419,24 +435,33 @@ export function useNexus(
         ],
       })
     })
-  async function put({ mods, here, lost }: Awaited<ReturnType<typeof gather>>) {
+  async function put({ mods, here, lost, ids }: Awaited<ReturnType<typeof gather>>) {
     const { show, go, own } = showing.current
-    const has = (id: number, file: NexusFile) =>
-      own.variants?.some(({ archive }) => nexusId(archive) === id && isFile(archive, file))
     const clear: Wanted[] = []
-    const use = [...here]
+    const use: Variant[][] = []
     const open: NexusDetails[] = []
+    /** What others list as required, but not for this Skyrim. */
+    const left: NexusDetails[] = []
     for (const details of mods) {
       const file = fit(details, own.runtime)
       const { modId: id } = details.mod
-      if (!file) open.push(details)
+      if (!file) {
+        const other = !ids.includes(id) && lacks(details.files, own.runtime)
+        ;(other ? left : open).push(details)
+        continue
+      }
+      settle(details, file)
       // Its page can have a newer number than its file.
-      else if (has(id, file)) use.push(id)
+      const known = own.variants?.filter(
+        ({ archive }) => nexusId(archive) === id && isFile(archive, file),
+      )
+      if (known?.length) use.push(known)
       else clear.push({ id, file: file.fileId, about: aboutFile(details, file) })
     }
-    if (use.length) own.use(use)
+    if (here.length || use.length) own.use(here, use)
     await download(clear)
     const names = lost.length ? `Can’t get ${list(lost)}` : ''
+    const without = left.length ? `Left out ${list(left.map(titleOf))}` : ''
     const choose = () => {
       const ids = open.map(({ mod }) => mod.modId)
       show(null)
@@ -453,14 +478,32 @@ export function useNexus(
           (open.every(({ files }) => lacks(files, own.runtime))
             ? `The authors only name other versions than your Skyrim ${own.runtime}.`
             : 'Atrium cannot tell which one is right for you.') +
-          (names && ` ${names} from Nexus Mods.`),
+          (names && ` ${names} from Nexus Mods.`) +
+          (without && ` ${without}, which is for other versions of Skyrim.`),
         actions: [{ label: 'Show files', go: choose }],
       })
     if (names)
       show({
         kind: 'warning',
         title: names,
-        text: 'Nexus Mods does not have it any more, or did not answer.',
+        text:
+          'Nexus Mods does not have it any more, or did not answer.' +
+          (without && ` ${without}, which is for other versions of Skyrim.`),
+      })
+    else if (left.length)
+      show({
+        kind: 'warning',
+        title: without,
+        text: `The authors only name other versions than your Skyrim ${own.runtime}, so you may not need it.`,
+        actions: [
+          {
+            label: 'Show files',
+            go: () => {
+              show(null)
+              go('browse', String(left[0].mod.modId))
+            },
+          },
+        ],
       })
     else if (!clear.length && !open.length)
       show({ kind: 'check', title: 'Already in the library', text: list(mods.map(titleOf)) })
@@ -473,20 +516,39 @@ export function useNexus(
         const { show, own } = showing.current
         const found: Wanted[] = []
         const none: Variant[] = []
+        const use: Variant[][] = []
+        let why: unknown
         for (const v of mods) {
           const id = nexusId(v.archive)
-          const details = id ? await api!.details(id) : undefined
+          let details: NexusDetails | undefined
+          try {
+            details = id ? await api!.details(id) : undefined
+          } catch (err) {
+            // The others can go on without it.
+            why = err
+            continue
+          }
           const here = details?.files.find((file) => isFile(v.archive, file))
           const file = details && instead(here, details.files, own.runtime ?? null)
-          if (!file || unfit(file)) none.push(v)
+          const known = own.variants?.filter(
+            (one) => file && one.modId === v.modId && isFile(one.archive, file),
+          )
+          if (!file || unfit(file) || known?.some((one) => one.id === v.id)) {
+            none.push(v)
+            continue
+          }
+          settle(details!, file)
+          if (known?.length) use.push(known)
           else
             found.push({
               ...{ id: id!, file: file.fileId, as: v.modId },
-              about: { ...aboutFile(details, file), name: v.name },
+              about: { ...aboutFile(details!, file), name: v.name },
             })
         }
+        if (use.length) own.use([], use)
         await download(found)
-        if (none.length)
+        if (why) complain(why)
+        else if (none.length)
           show({
             kind: 'warning',
             title: `Found no file for Skyrim ${own.runtime}`,
@@ -549,8 +611,8 @@ export function useNexus(
     /** Turns on what the library has of these pages. */
     use: own.use,
     sites: own.sites,
-    /** Whether the game folder has what is on this page, which is no mod of the library then. */
-    inGame: (id: number) => id === SKSE && own.skse,
+    inGame,
+    right,
     choosing: choosing[0],
     atOnce,
     /** The pages that a free account goes through, with the way to the next one. */

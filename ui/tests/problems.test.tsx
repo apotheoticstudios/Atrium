@@ -333,6 +333,41 @@ test('a mod for another Skyrim gets the file for this one, or can be turned off'
   expect(await rows()).toEqual(['Oak off'])
 })
 
+test('the right file is only downloaded if the library does not have it', async () => {
+  const about = (version: string) => ({ name: 'Oak', version, category: '', author: '' })
+  const right = await library.importZip(1, about('2.0'), null, { modId: 5, fileId: 2 })
+  const oak = await library.importZip(2, about('3.0'), null, { modId: 5, fileId: 1 })
+  const more = [await add('Snow', 3, '1.0', { modId: 6, fileId: 1 })]
+  more.push(await add('Elm', 4, '1.0', { modId: 7, fileId: 1 }))
+  const used = [{ variantId: oak.variantId, enabled: true }, ...more]
+  await dispatch({ type: 'save', target: { id: 'default', revision: 1 }, rows: used })
+  const mods = used.map((row) => row.variantId)
+  const own = problem({ key: 'skse_version', fix: 'disable', mods })
+  const old = { description: 'For 1.6.1170', category: 'OLD_VERSION', primary: 0 }
+  const files = [file(1, { description: 'For 1.7.104' }), file(2, old)]
+  const site = nexus({
+    details: async (id) => {
+      if (id === 6) throw { code: 'OFFLINE', message: 'Nexus Mods did not answer.' }
+      return details(id, { files })
+    },
+  })
+  const game = { folder: 'C:\\Skyrim', runtime: '1.6.1170', skse: true, valid: true }
+  await mount({
+    ...fake(async () => [own]),
+    nexus: site.api,
+    launcher: async (target, action) =>
+      ({ ...(await launcher(target, action))!, game }) as Awaited<ReturnType<typeof launcher>>,
+  })
+  await visit('problems')
+  await pressIn('X', 'Get the right file')
+  await saved()
+  const now = (await load()).profiles[0].rows
+  expect(now.map((row) => row.variantId)).toEqual([right.variantId, mods[1], mods[2]])
+  // One page that does not answer does not keep the others from arriving.
+  expect(site.done.filter((what) => what.startsWith('download'))).toEqual(['download 7 2'])
+  expect(text('.at-corner')).toContain('Nexus Mods did not answer.')
+})
+
 test('Reinstall installs the stored files again, and says when nothing was missing', async () => {
   await demo()
   await twoMods()
