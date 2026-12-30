@@ -223,6 +223,7 @@ export function useNexus(
   }, [api])
   useEffect(() => void check(), [check])
 
+  const timers = useRef(new Set<ReturnType<typeof setTimeout>>())
   const hear = useCallback((next: Loads) => {
     const before = last.current
     last.current = next
@@ -241,8 +242,10 @@ export function useNexus(
       if (state === 'failed') return old.has(id) && old.get(id) !== state
       return !isPast(load) && !old.has(id) && !wanted.current.has(id)
     })
+    if (!news.length) return
     // Whatever shows a download says these things already, once it is drawn.
-    setTimeout(() => {
+    const timer = setTimeout(() => {
+      timers.current.delete(timer)
       for (const load of news) {
         const spots = [...document.querySelectorAll(`[data-load="${CSS.escape(load.id)}"]`)]
         // The window of a site hides them.
@@ -260,6 +263,11 @@ export function useNexus(
         else show({ kind: 'check', title: 'Downloading', text: name, actions })
       }
     }, 50)
+    timers.current.add(timer)
+  }, [])
+  useEffect(() => {
+    const all = timers.current
+    return () => all.forEach((timer) => clearTimeout(timer))
   }, [])
   const take = useCallback((state: NexusState) => {
     if (state.sources) setSources(state.sources)
