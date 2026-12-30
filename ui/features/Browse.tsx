@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { Arrow, Icon } from '../icons'
 import type { NexusMod, Sort } from '../nexus'
-import type { Action, Bookmark, Variant } from '../types'
+import type { Action, Bookmark, Row, Variant } from '../types'
 import { active, ask, blank, BrowseFilters, date, type Filters } from './BrowseFilters'
-import { BrowseMod, mark, ownFiles } from './BrowseMod'
+import { BrowseMod, idleOf, mark, newestOf, ownFiles } from './BrowseMod'
 import { BrowseCollections } from './BrowseCollections'
 import { Dialog } from './Dialog'
 import { Quick } from './Downloads'
@@ -40,6 +40,7 @@ export function Browse({
   at,
   nexus,
   variants,
+  rows,
   links,
   openLink,
   perform,
@@ -51,6 +52,8 @@ export function Browse({
   at: string | undefined
   nexus: Nexus
   variants: Variant[]
+  /** The mods of the open profile. */
+  rows: Row[]
   links: Bookmark[]
   openLink?: (id: string) => Promise<void>
   perform: (action: Action) => Promise<unknown>
@@ -83,6 +86,8 @@ export function Browse({
   const list = useRef<HTMLDivElement>(null)
   const filterButton = useRef<HTMLButtonElement>(null)
   const own = useMemo(() => ownFiles(variants), [variants])
+  const idle = useMemo(() => idleOf(own, rows, variants), [own, rows, variants])
+  const newest = useMemo(() => newestOf(nexus.sources), [nexus.sources])
 
   // An import must not change the list unless it depends on the library.
   const missing = filters.missing ? [...own.keys()].join() : ''
@@ -342,7 +347,7 @@ export function Browse({
               }}
             >
               {mods.map((mod, i) => {
-                const state = mark(mod, own)
+                const state = mark(mod, own, newest)
                 const picture = mod.thumbnailLargeUrl ?? mod.pictureUrl
                 const name = mod.name ?? 'Mod ' + mod.modId
                 const summary = plain(mod.summary ?? '').join(' ')
@@ -391,6 +396,7 @@ export function Browse({
                       id={mod.modId}
                       name={name}
                       mark={state}
+                      idle={idle.has(mod.modId)}
                       tabIndex={mod.modId === open ? 0 : -1}
                       before={() => setPicked({ id: mod.modId, linked: false })}
                     />
@@ -440,7 +446,7 @@ export function Browse({
                 listed={mods.find((mod) => mod.modId === open)}
                 api={api}
                 nexus={nexus}
-                own={own}
+                {...{ own, idle, newest }}
                 open={(id) => setPicked({ id, linked: true })}
                 settings={settings}
               />

@@ -251,7 +251,8 @@ export function Problems({
     view === 'Hidden'
       ? []
       : [...ways].filter(
-          ([id, way]) => way && (way.enable || way.install) && !way.off && !waiting.has(id),
+          ([id, way]) =>
+            way && (way.enable || way.install || way.update) && !way.off && !waiting.has(id),
         )
   const every = together(easy.map(([, way]) => way!))
   const percent = learning?.total ? Math.floor((learning.done / learning.total) * 100) : 0

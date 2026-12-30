@@ -392,7 +392,12 @@ test('An installation stops at any moment, and goes on after a restart', async (
   // Nothing but the library and the files are left after a restart.
   own = desktop()
   own.publish('nights', 1, nights)
-  await open(own)
+  await mount({ collections: own.api, nexus: own.nexus })
+  await wait(60)
+  // The sidebar says it, whatever page is open.
+  expect(link('collections').getAttribute('aria-label')).toBe('Collections, 1 not finished')
+  await visit('collections')
+  await wait(60)
   expect(cards()).toEqual(['Nights | Paused, 1 of 3 | Continue'])
   expect(fetched(own)).toEqual([])
   await press('Continue')
@@ -400,6 +405,7 @@ test('An installation stops at any moment, and goes on after a restart', async (
   await own.change(2, { state: 'finished' })
   await own.change(3, { state: 'finished' })
   await wait(100)
+  expect(link('collections').getAttribute('aria-label')).toBeNull()
   expect(cards()).toEqual(['Nights | Ready | Open profile'])
   expect(await inProfile('Nights')).toEqual(['Oak', 'Moss', 'Fern'])
 

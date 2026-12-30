@@ -4,7 +4,7 @@ import type { Problem } from '../problems'
 import type { Profile, Variant } from '../types'
 import { turnedOn } from './changes'
 import { stageOf } from './Downloads'
-import type { Newer, Nexus } from './nexus'
+import type { Newer, Nexus, Wanted } from './nexus'
 import type { Page } from './Sidebar'
 import { count, list } from './words'
 
@@ -26,9 +26,11 @@ export type Way = {
   off?: string
   /** It changes the profile, so a new check follows. */
   changes?: boolean
-  /** The versions of a mod to turn on, or the page to install, which needs no question. */
+  /** The versions of a mod to turn on, the page to install or the newer files to get. None of
+   * these needs a question. */
   enable?: string[]
   install?: number
+  update?: Wanted[]
   /** The pages on Nexus Mods whose downloads belong to the problem. */
   pages?: number[]
   /** Several would do, and only the person knows which one is meant. */
@@ -123,21 +125,20 @@ export function fixesOf({
     const newer = UPDATES.includes(key)
       ? mods.map((id) => updates.get(variants.get(id)?.modId ?? ''))
       : []
-    if (newer.length && newer.every((one) => one))
+    if (newer.length && newer.every((one) => one)) {
+      const update = mods.map((id, i): Wanted => {
+        const { modId, name, author, category } = variants.get(id)!
+        const { page, fileId, version } = newer[i]!
+        return { id: page, file: fileId, about: { name, version, author, category }, as: modId }
+      })
       return {
         label: 'Update',
         title: 'Nexus Mods has a newer version',
         pages: newer.map((one) => one!.page),
-        go: () =>
-          nexus.getAll(
-            mods.map((id, i) => {
-              const { modId, name, author, category } = variants.get(id)!
-              const { page, fileId, version } = newer[i]!
-              const about = { name, version, author, category }
-              return { id: page, file: fileId, about, as: modId }
-            }),
-          ),
+        update,
+        go: () => nexus.getAll(update),
       }
+    }
     if (fix === 'disable') {
       const off = new Set(mods)
       const names = mods.map((id) => variants.get(id)?.name ?? id)
@@ -225,18 +226,21 @@ export function fixesOf({
       ),
     )
     const pages = [...new Set(ways.flatMap((way) => way.install ?? []))]
+    const news = new Map(ways.flatMap(({ update = [] }) => update.map((own) => [own.file, own])))
     const parts = [
       on.size ? `enables ${count(on.size, 'mod')}` : '',
+      news.size ? `updates ${count(news.size, 'mod')}` : '',
       pages.length
         ? `installs ${count(pages.length, 'mod')} from Nexus Mods, with what they require`
         : '',
     ]
-    const text = parts.filter(Boolean).join(' and ')
+    const text = list(parts.filter(Boolean))
     return {
-      count: on.size + pages.length,
+      count: on.size + news.size + pages.length,
       title: text && text[0].toUpperCase() + text.slice(1),
       go: async () => {
         if (on.size) enable([...on.values()])
+        if (news.size) await nexus.getAll([...news.values()])
         if (pages.length) await nexus.install(pages)
       },
     }

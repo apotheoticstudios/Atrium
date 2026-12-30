@@ -4415,6 +4415,13 @@ ol {
   background: var(--court-open);
   color: var(--on-court);
 }
+.at-court a > .news {
+  width: 8px;
+  height: 8px;
+  margin-left: auto;
+  border-radius: 4px;
+  background: var(--on-court);
+}
 .at-court a.alert {
   background: var(--court-alert);
 }
@@ -4453,6 +4460,10 @@ ol {
 }
 .at-note b {
   display: block;
+}
+/* The name of a file can be one long word. */
+.at-note > div {
+  overflow-wrap: anywhere;
 }
 .at-note p {
   margin: 2px 0 0;

@@ -57,13 +57,14 @@ export function stageOf(nexus: Nexus, id: number) {
   if (loads.some(going)) return 'Downloading'
   return nexus.starting.has(id) ? 'Starting' : undefined
 }
-/** Installs a mod with everything that it requires. Says how far that is, and nothing once the
- * newest version is in the library. */
+/** Installs a mod with everything that it requires, or turns on what the library has. Says how far
+ * that is, and nothing once the profile uses the newest version. */
 export function Quick({
   nexus,
   id,
   name,
   mark = '',
+  idle = false,
   className = 'at-use t-small',
   tabIndex,
   before,
@@ -73,23 +74,28 @@ export function Quick({
   name: string
   /** What the library has of it. */
   mark?: '' | 'In library' | 'Update'
+  /** The open profile does not use it. */
+  idle?: boolean
   className?: string
   tabIndex?: number
   /** Called with the press. */
   before?: () => void
 }) {
   const word = stageOf(nexus, id)
-  if (!word && mark === 'In library') return null
-  const label = mark === 'Update' ? 'Update' : 'Install'
+  const enable = mark === 'In library' && idle
+  if (!word && mark === 'In library' && !enable) return null
+  const label = enable ? 'Enable' : mark === 'Update' ? 'Update' : 'Install'
   return (
     <button
       className={className}
       tabIndex={tabIndex}
       aria-label={`${word ?? label} ${name}`}
       disabled={!!word}
+      {...hint(enable ? 'It is in the library, but not on in this profile' : undefined)}
       onClick={() => {
         before?.()
-        void nexus.install([id])
+        if (enable) nexus.use([id])
+        else void nexus.install([id])
       }}
     >
       {word ?? label}

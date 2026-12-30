@@ -967,6 +967,7 @@ export function App(props: AppProps) {
         profile={profile.name}
         unresolved={unresolved}
         stopping={health.stopping}
+        halted={collections.halted}
         deploy={{
           run: deploy.run,
           stopped: deploy.stopped?.kind,
@@ -1007,6 +1008,7 @@ export function App(props: AppProps) {
             at={page === 'browse' ? at : undefined}
             nexus={nexus}
             variants={data.variants}
+            rows={profile.rows}
             links={data.bookmarks}
             openLink={library?.open}
             perform={perform}

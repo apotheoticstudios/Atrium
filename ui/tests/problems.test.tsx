@@ -287,6 +287,21 @@ test('a mod with a file for another Skyrim is updated if there is a newer one', 
   await visit('problems')
   await pressIn('X', 'Update')
   expect(site.done).toContain('download 5 9')
+
+  // Fix all does that too.
+  const other = problem({ key: 'a', title: 'a', need: page(77) })
+  const again = nexus()
+  again.known.sources = site.known.sources
+  await mount({ ...fake(async () => [own, other]), nexus: again.api })
+  await visit('problems')
+  expect(button('Fix all 2')!.dataset.hint).toBe(
+    'Updates 1 mod and installs 1 mod from Nexus Mods, with what they require',
+  )
+  await press('Fix all 2')
+  expect(again.done.filter((what) => what.startsWith('download'))).toEqual([
+    'download 5 9',
+    'download 77 10',
+  ])
 })
 
 test('Reinstall installs the stored files again, and says when nothing was missing', async () => {

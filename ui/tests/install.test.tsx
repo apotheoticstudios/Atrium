@@ -1,9 +1,9 @@
 import { act } from 'react'
 import { expect, test } from 'vitest'
 import type { NexusDetails } from '../nexus'
-import { add, button, dispatch, installed, labelled, load, mount, press } from './app'
-import { profile, query, text, type, visit, wait } from './app'
-import { details, file, load as download, nexus } from './site'
+import { add, button, dispatch, installed, labelled, launcher, load, mount, press } from './app'
+import { profile, query, saved, text, type, visit, wait } from './app'
+import { details, file, load as download, nexus, NOW } from './site'
 
 const need = (id: number, more: Partial<NexusDetails['needs'][number]> = {}) => ({
   modId: String(id),
@@ -149,4 +149,111 @@ test('a mod whose requirements cannot be found is installed anyway', async () =>
   await wait()
   expect(downloads(own)).toEqual(['download 1 10'])
   expect(text('.at-corner')).toContain('Can’t get Mod 2')
+})
+
+test('two installations of a free account at the same time keep all of their pages', async () => {
+  const own = site({})
+  own.api.account = async () => ({ name: 'Sam', premium: false })
+  own.known.links = true
+  const { details: works } = own.api
+  const answers = new Map<number, () => void>()
+  own.api.details = async (id) => {
+    if (id !== 1) await new Promise<void>((resolve) => answers.set(id, resolve))
+    return works(id)
+  }
+  await browse(own)
+  await press('Install Mod 2')
+  await press('Install Mod 3')
+  // Both were on their way before the first page opened.
+  await act(async () => [...answers.values()].forEach((go) => go()))
+  await wait()
+  expect(text('.at-corner')).toContain('1 of 2: Mod 3')
+  await press('Next page')
+  expect(text('.at-corner')).toContain('2 of 2: Mod 2')
+})
+
+test('one mod that is gone does not keep the others from arriving', async () => {
+  const own = site({ 1: [need(2), need(3)] })
+  const { details: works } = own.api
+  own.api.details = async (id) => {
+    if (id === 2) throw { code: 'NOT_FOUND', message: 'This mod is gone.' }
+    return works(id)
+  }
+  await browse(own)
+  await press('Install all 2')
+  expect(downloads(own)).toEqual(['download 3 10'])
+  expect(text('.at-corner')).toContain('Can’t get Mod 2')
+})
+
+test('SKSE in the game folder is not missing', async () => {
+  const own = site({ 1: [need(30379, { modName: 'SKSE' })] })
+  const game = { folder: 'C:\\Skyrim', runtime: '1.6.1170', skse: true, valid: true }
+  await mount({
+    nexus: own.api,
+    launcher: async (target, action) =>
+      ({ ...(await launcher(target, action))!, game }) as Awaited<ReturnType<typeof launcher>>,
+  })
+  await visit('browse')
+  await wait(420)
+  expect(document.querySelector('.at-page .now')).toBeNull()
+  expect(text('.at-page .need')).toBe('SKSEIn the game folder')
+})
+
+test('a mod of the library that the profile does not use is turned on, not downloaded', async () => {
+  await add('Oak', 1, '2.0', { modId: 1, fileId: 10 })
+  await add('Snow', 2, '2.0', { modId: 2, fileId: 10 })
+  const own = site({ 1: [need(2)] })
+  await browse(own)
+  expect(text('.at-page .get')).toBe('Enable')
+  await press('Enable Mod 1')
+  await press('Enable Mod 2')
+  await saved()
+  expect((await profile()).rows.map(({ enabled }) => enabled)).toEqual([true, true])
+  expect(text('.at-page .get')).toBe('In library')
+  expect(button('Enable Mod 2')).toBeUndefined()
+  expect(downloads(own)).toEqual([])
+})
+
+test('a page with a newer number than its file offers no update, and loads nothing twice', async () => {
+  const { variantId } = await add('Oak', 1, '1.9', { modId: 1, fileId: 10 })
+  const own = site({})
+  await browse(own)
+  // Without a check, only the numbers can say it.
+  expect(text('.hit .tag')).toBe('Update')
+  await press('Update Mod 1')
+  expect(downloads(own)).toEqual([])
+  expect(text('.at-corner')).toContain('Already in the library')
+
+  const source = { variantId, modId: 1, fileId: 10, checked: NOW }
+  own.known.sources = [{ ...source, outcome: { type: 'current' } }]
+  await browse(own)
+  expect(text('.hit .tag')).toBe('In library')
+  // The page changed after that check.
+  own.known.sources = [{ ...source, checked: 1, outcome: { type: 'current' } }]
+  await browse(own)
+  expect(text('.hit .tag')).toBe('Update')
+})
+
+test('several mods without a clear file are chosen one after another', async () => {
+  const files = [file(10, { primary: 0 }), file(11, { primary: 0, name: 'Other' })]
+  const own = site({ 1: [need(2), need(3), need(4)] }, { files })
+  const { details: works } = own.api
+  own.api.details = async (id) => {
+    if (id === 4) throw { code: 'NOT_FOUND', message: 'This mod is gone.' }
+    return works(id)
+  }
+  await browse(own)
+  await press('Install Mod 1')
+  expect(text('.at-corner')).toContain('Choose a file of Mod 2 and Mod 3')
+  expect(text('.at-corner')).toContain('Can’t get Mod 4 from Nexus Mods.')
+  await press('Show files')
+  const shown = () => query('.at-page').getAttribute('aria-label')
+  expect(shown()).toBe('Mod 2')
+  expect(text('.at-corner')).not.toContain('Choose a file')
+  await press('Install Other')
+  await wait()
+  expect(shown()).toBe('Mod 3')
+  await press('Install Other')
+  expect(shown()).toBe('Mod 3')
+  expect(downloads(own)).toEqual(['download 1 10', 'download 2 11', 'download 3 11'])
 })

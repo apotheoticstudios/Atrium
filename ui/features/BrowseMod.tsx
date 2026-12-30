@@ -1,9 +1,9 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '../icons'
-import type { NexusFile, NexusMod } from '../nexus'
-import type { Variant } from '../types'
+import type { NexusFile, NexusMod, Source } from '../nexus'
+import type { Row, Variant } from '../types'
 import { date } from './BrowseFilters'
-import { Download, Get, Quick } from './Downloads'
+import { Download, Get, Quick, stageOf } from './Downloads'
 import { failure } from './failure'
 import { bytes, isFile, nexusId, older, plain, short } from './format'
 import { hint } from './Hint'
@@ -31,9 +31,33 @@ export function ownFiles(variants: Variant[]): Own {
   }
   return own
 }
-export function mark(mod: NexusMod, own: Own): '' | 'In library' | 'Update' {
+/** The pages whose mod is in the library, but not on in a profile. If one has several mods, only
+ * the person knows which one is meant. */
+export function idleOf(own: Own, rows: Row[], variants: Variant[]): Set<number> {
+  const used = new Set(rows.flatMap((row) => (row.enabled ? row.variantId : [])))
+  const on = new Set(variants.flatMap((v) => (used.has(v.id) ? v.modId : [])))
+  const idle = [...own].filter(
+    ([, all]) => all.every((v) => v.modId === all[0].modId) && !on.has(all[0].modId),
+  )
+  return new Set(idle.map(([page]) => page))
+}
+/** When Atrium found out that these versions are the newest, in milliseconds. */
+export const newestOf = (sources: Source[] | undefined) =>
+  new Map(
+    sources?.flatMap(({ variantId, outcome, checked }) =>
+      outcome?.type === 'current' ? [[variantId, (checked ?? 0) * 1000] as const] : [],
+    ),
+  )
+export function mark(
+  mod: NexusMod,
+  own: Own,
+  newest: Map<string, number>,
+): '' | 'In library' | 'Update' {
   const files = own.get(mod.modId)
   if (!files) return ''
+  // The number of a page is often not the one of its file.
+  const changed = Date.parse(mod.updatedAt ?? '')
+  if (files.some(({ id }) => newest.get(id)! >= changed)) return 'In library'
   return files.every(({ version }) => older(version, mod.version ?? '')) ? 'Update' : 'In library'
 }
 
@@ -41,7 +65,7 @@ const groups = [
   { label: 'Main files', has: ['MAIN'] },
   { label: 'Updates', has: ['UPDATE'] },
   { label: 'Optional files', has: ['OPTIONAL', 'MISCELLANEOUS'] },
-  { label: 'Old files', has: ['OLD_VERSION'] },
+  { label: 'Old files', has: ['OLD_VERSION', 'ARCHIVED'] },
 ]
 /** Nexus Mods sends numbers of this size as text. */
 const sizeOf = (file: NexusFile) => bytes(Number(file.sizeInBytes))
@@ -52,6 +76,8 @@ export function BrowseMod({
   api,
   nexus,
   own,
+  idle,
+  newest,
   open,
   settings,
 }: {
@@ -61,6 +87,8 @@ export function BrowseMod({
   api: NexusCache
   nexus: Nexus
   own: Own
+  idle: Set<number>
+  newest: Map<string, number>
   open: (id: number) => void
   settings: () => void
 }) {
@@ -93,13 +121,17 @@ export function BrowseMod({
     </span>
   )
   // Without them, the mod does not work.
-  const missing = ready ? required(ready).filter((other) => !own.has(other)) : []
+  const missing = ready
+    ? required(ready).filter((other) => !own.has(other) && !nexus.inGame(other))
+    : []
+  /** Those that are not on their way. */
+  const left = missing.filter((other) => !stageOf(nexus, other))
   const coming = nexus.loads?.some(
     (load) => load.modId === id && (going(load) || nexus.installing.has(load.id)),
   )
   const nameOf = (other: number) =>
     ready!.needs.find((need) => Number(need.modId) === other)!.modName ?? 'Mod ' + other
-  const label = mod && mark(mod, own) === 'Update' ? 'Update' : 'Install'
+  const label = mod && mark(mod, own, newest) === 'Update' ? 'Update' : 'Install'
   const facts: [string, string | undefined][] = mod
     ? [
         ['Endorsements', short(mod.endorsements ?? 0)],
@@ -152,7 +184,18 @@ export function BrowseMod({
         </button>
         <div className="get">
           {main && got(main) ? (
-            have
+            idle.has(id) ? (
+              <Quick
+                nexus={nexus}
+                id={id}
+                name={mod?.name ?? 'Mod ' + id}
+                mark="In library"
+                idle
+                className="at-btn t-strong primary"
+              />
+            ) : (
+              have
+            )
           ) : main ? (
             <Get
               nexus={nexus}
@@ -276,12 +319,12 @@ export function BrowseMod({
                   <Fragment key={String(optional)}>
                     <h3 className="t-small also">
                       <span>{optional ? 'Optional' : 'Required'}</span>
-                      {!optional && missing.length > 1 && (
+                      {!optional && left.length > 1 && (
                         <button
                           className="at-tool t-small"
-                          onClick={() => void nexus.install(missing)}
+                          onClick={() => void nexus.install(left)}
                         >
-                          Install all {missing.length}
+                          Install all {left.length}
                         </button>
                       )}
                     </h3>
@@ -310,10 +353,21 @@ export function BrowseMod({
                               </span>
                             )}
                           </div>
-                          {here && own.has(other) ? (
+                          {here && nexus.inGame(other) && !own.has(other) ? (
+                            <span className="have t-small muted">
+                              <Icon name="check" />
+                              In the game folder
+                            </span>
+                          ) : here && own.has(other) && !idle.has(other) ? (
                             have
                           ) : here ? (
-                            <Quick nexus={nexus} id={other} name={name} />
+                            <Quick
+                              nexus={nexus}
+                              id={other}
+                              name={name}
+                              mark={own.has(other) ? 'In library' : ''}
+                              idle={idle.has(other)}
+                            />
                           ) : (
                             <span className="t-small muted">On another site</span>
                           )}

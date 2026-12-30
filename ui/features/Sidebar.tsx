@@ -39,6 +39,7 @@ export function Sidebar({
   profile,
   unresolved,
   stopping,
+  halted,
   deploy,
   pins,
   launch,
@@ -49,6 +50,8 @@ export function Sidebar({
   unresolved: number
   /** How many problems keep Skyrim from starting. */
   stopping: number
+  /** How many collections are not installed completely, and wait. */
+  halted: number
   deploy: {
     run: Run | null
     /** What kind of note says why. A warning only has a question. */
@@ -73,15 +76,20 @@ export function Sidebar({
   }
 }) {
   const link = (key: Page) => {
-    const number = { conflicts: unresolved, problems: stopping }[key as string]
-    const words = key === 'conflicts' ? 'to resolve' : `stop${number === 1 ? 's' : ''} Skyrim`
+    const waits = key === 'collections'
+    const number = { conflicts: unresolved, problems: stopping, collections: halted }[key as string]
+    const words = waits
+      ? 'not finished'
+      : key === 'conflicts'
+        ? 'to resolve'
+        : `stop${number === 1 ? 's' : ''} Skyrim`
     const left = number ? `${number.toLocaleString('en-US')} ${words}` : undefined
     const gear = key === 'settings'
     return (
       <a
         key={key}
         href={'#' + key}
-        className={gear ? 'gear' : 't-strong' + (left ? ' alert' : '')}
+        className={gear ? 'gear' : 't-strong' + (left && !waits ? ' alert' : '')}
         aria-current={key === page ? 'page' : undefined}
         aria-label={gear ? 'Settings' : left && `${pages[key]}, ${left}`}
         {...hint(gear ? 'Settings' : left)}
@@ -92,6 +100,7 @@ export function Sidebar({
       >
         <Icon name={key === 'problems' ? 'warning' : key} />
         {!gear && ' ' + pages[key]}
+        {waits && left && <i className="news" />}
       </a>
     )
   }

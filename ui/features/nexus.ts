@@ -13,7 +13,7 @@ import type {
 } from '../nexus'
 import type { Metadata, Offer, Variant } from '../types'
 import { failure } from './failure'
-import { fitting, nexusId } from './format'
+import { fitting, isFile, nexusId } from './format'
 import type { Note } from './Notice'
 import type { Page } from './Sidebar'
 import { count, list } from './words'
@@ -128,7 +128,8 @@ export type Nexus = ReturnType<typeof useNexus>
 /** The account and the downloads, which both go on while other pages are open. */
 export function useNexus(
   desktop: NexusApi | undefined,
-  show: (note: Note) => void,
+  /** Shows a note, or takes the last one away. */
+  show: (note: Note | null) => void,
   go: (page: Page, item?: string) => void,
   own: {
     variants: Variant[] | undefined
@@ -154,11 +155,18 @@ export function useNexus(
   const [checking, setChecking] = useState<{ done: number; total: number; stopping?: boolean }>()
   const [failed, setFailed] = useState<{ id: number; message: string }>()
   /** Files that a free account can only start on the website, one page after another. */
-  const [walk, setWalk] = useState<{ files: Wanted[]; at: number; before?: number | null }>()
+  type Pages = { files: Wanted[]; at: number; before?: number | null }
+  const [walk, setWalk] = useState<Pages>()
+  /** The newest one. Another installation can have changed it since the last draw. */
+  const walking = useRef<Pages>(undefined)
+  const lead = (next: Pages | undefined) => {
+    walking.current = next
+    setWalk(next)
+  }
   /** Mods that Atrium is about to download, by their page. */
   const [starting, setStarting] = useState<ReadonlySet<number>>(new Set())
-  /** The mod of which somebody has to choose a file. */
-  const [choosing, setChoosing] = useState<number>()
+  /** The mods of which somebody has to choose a file, one after another. */
+  const [choosing, setChoosing] = useState<number[]>([])
   const [atOnce, setAtOnce] = useState<number>()
   /** The mods that the user follows, once something asked for them. */
   const [tracked, setTracked] = useState<Set<number>>()
@@ -276,14 +284,14 @@ export function useNexus(
     }
     if (!pages.length) return
     // The pages from before come after these.
-    const rest = walk?.files.slice(walk.at) ?? []
+    const rest = walking.current?.files.slice(walking.current.at) ?? []
     const isNew = (old: Wanted) => !pages.some((p) => p.id === old.id && p.file === old.file)
     await step([...pages, ...rest.filter(isNew)], 0)
   }
   async function step(files: Wanted[], at: number) {
     // When this file came the last time, if it did.
     const load = last.current?.downloads.find((l) => isOf(l, files[at]))
-    setWalk(files[at] && { files, at, before: load?.at })
+    lead(files[at] && { files, at, before: load?.at })
     if (files[at]) await openPage(files[at].id, files[at].file)
   }
   // The next page opens once Atrium has the download of this one.
@@ -304,16 +312,22 @@ export function useNexus(
     try {
       await download([own])
     } catch (err) {
-      setFailed({ id: own.id, message: failure(err).message })
+      return setFailed({ id: own.id, message: failure(err).message })
     }
+    const [now, ...rest] = choosing
+    if (now !== own.id || !rest.length) return
+    setChoosing(rest)
+    showing.current.go('browse', String(rest[0]))
   }
-  /** Finds what these mods require and what that requires. Whatever is needed comes first. */
-  async function gather(ids: number[]) {
+  /** Finds what these mods require and what that requires. Whatever is needed comes first. `alone`
+   * leaves that out. */
+  async function gather(ids: number[], alone: boolean) {
     const { variants = [], skse } = showing.current.own
     const known = sources?.map((source) => source.modId) ?? []
     const pages = new Set([...known, ...variants.map((v) => nexusId(v.archive))])
     const seen = new Set<number>()
     const found = { mods: [] as NexusDetails[], here: [] as number[], lost: [] as string[] }
+    let why: unknown
     async function add(id: number, name?: string) {
       if (seen.has(id)) return
       seen.add(id)
@@ -325,11 +339,11 @@ export function useNexus(
       try {
         details = await api!.details(id)
       } catch (err) {
-        // A mod can go on without one that its author still lists.
-        if (name === undefined) throw err
-        return void found.lost.push(name)
+        // The others can go on without it, also if it is one that an author still lists.
+        why = err
+        return void found.lost.push(name ?? 'Mod ' + id)
       }
-      const others = required(details)
+      const others = alone ? [] : required(details)
       // They all arrive at once, and wait for their turn below.
       for (const other of others)
         if (!pages.has(other) && !seen.has(other)) api!.details(other).catch(() => undefined)
@@ -341,70 +355,85 @@ export function useNexus(
       found.mods.push(details)
     }
     for (const id of ids) await add(id)
+    if (!found.mods.length) throw why
     return found
   }
-  /** Installs the main files of these mods with everything that they require. `alone` leaves that
-   * out. */
-  async function install(ids: number[], alone = false) {
-    const { show, go, own } = showing.current
+  /** Shows these mods as starting until this is done. */
+  async function begin(ids: number[], task: () => Promise<void>) {
     setFailed(undefined)
     setStarting((all) => new Set([...all, ...ids]))
     try {
-      const all = alone
-        ? { mods: await Promise.all(ids.map((id) => api!.details(id))), here: [], lost: [] }
-        : await gather(ids)
-      const more = all.mods.length - ids.length
-      if (more > MANY) {
-        const names = all.mods.filter(({ mod }) => !ids.includes(mod.modId)).map(titleOf)
-        return show({
-          kind: 'warning',
-          title: `This needs ${count(more, 'more mod')}`,
-          text: list(names, 6) + '.',
-          actions: [
-            { label: `Install all ${all.mods.length}`, go: () => void put(all) },
-            { label: 'Only what I chose', go: () => void install(ids, true) },
-          ],
-        })
-      }
-      await put(all)
+      await task()
     } catch (err) {
       complain(err)
     } finally {
       setStarting((all) => new Set([...all].filter((id) => !ids.includes(id))))
     }
-    async function put({ mods, here, lost }: Awaited<ReturnType<typeof gather>>) {
-      const clear = mods.flatMap((details) => {
-        const file = fit(details)
-        const { modId: id } = details.mod
-        return file ? { id, file: file.fileId, about: aboutFile(details, file) } : []
+  }
+  /** Installs the main files of these mods with everything that they require, or `alone`. */
+  const install = (ids: number[], alone = false) =>
+    begin(ids, async () => {
+      const all = await gather(ids, alone)
+      const others = all.mods.filter(({ mod }) => !ids.includes(mod.modId))
+      if (others.length <= MANY) return put(all)
+      const { show } = showing.current
+      const go = (task: () => unknown) => () => {
+        show(null)
+        void task()
+      }
+      show({
+        kind: 'warning',
+        title: `This needs ${count(others.length, 'more mod')}`,
+        text: list(others.map(titleOf), 6) + '.',
+        actions: [
+          { label: `Install all ${all.mods.length}`, go: go(() => begin(ids, () => put(all))) },
+          { label: 'Only what I chose', go: go(() => install(ids, true)) },
+        ],
       })
-      const open = mods.filter((details) => !fit(details))
-      const choose = () => {
-        setChoosing(open[0].mod.modId)
-        go('browse', String(open[0].mod.modId))
-      }
-      if (here.length) own.use(here)
-      try {
-        await download(clear)
-      } catch (err) {
-        return complain(err)
-      }
-      // Whoever asked for one mod has nothing else to see first.
-      if (open.length && mods.length === 1) choose()
-      else if (open.length)
-        show({
-          kind: 'warning',
-          title: `Choose a file of ${list(open.map(titleOf))}`,
-          text: 'There are several, and only you can know which one fits.',
-          actions: [{ label: 'Show files', go: choose }],
-        })
-      else if (lost.length)
-        show({
-          kind: 'warning',
-          title: `Can’t get ${list(lost)}`,
-          text: 'Nexus Mods does not have it any more, or did not answer.',
-        })
+    })
+  async function put({ mods, here, lost }: Awaited<ReturnType<typeof gather>>) {
+    const { show, go, own } = showing.current
+    const has = (id: number, file: NexusFile) =>
+      own.variants?.some(({ archive }) => nexusId(archive) === id && isFile(archive, file))
+    const clear: Wanted[] = []
+    const use = [...here]
+    const open: NexusDetails[] = []
+    for (const details of mods) {
+      const file = fit(details)
+      const { modId: id } = details.mod
+      if (!file) open.push(details)
+      // Its page can have a newer number than its file.
+      else if (has(id, file)) use.push(id)
+      else clear.push({ id, file: file.fileId, about: aboutFile(details, file) })
     }
+    if (use.length) own.use(use)
+    await download(clear)
+    const names = lost.length ? `Can’t get ${list(lost)}` : ''
+    const choose = () => {
+      const ids = open.map(({ mod }) => mod.modId)
+      show(null)
+      setChoosing(ids)
+      go('browse', String(ids[0]))
+    }
+    // Whoever asked for one mod has nothing else to see first.
+    if (open.length && mods.length === 1) choose()
+    else if (open.length)
+      return show({
+        kind: 'warning',
+        title: `Choose a file of ${list(open.map(titleOf))}`,
+        text:
+          'There are several, and only you can know which one fits.' +
+          (names && ` ${names} from Nexus Mods.`),
+        actions: [{ label: 'Show files', go: choose }],
+      })
+    if (names)
+      show({
+        kind: 'warning',
+        title: names,
+        text: 'Nexus Mods does not have it any more, or did not answer.',
+      })
+    else if (!clear.length && !open.length)
+      show({ kind: 'check', title: 'Already in the library', text: list(mods.map(titleOf)) })
   }
   /** The page of a file has the button that sends it to Atrium, if its links come here. */
   const openPage = async (modId: number, fileId?: number) => {
@@ -444,14 +473,18 @@ export function useNexus(
     install,
     installing: own.installing,
     starting,
-    choosing,
+    /** Turns on what the library has of these pages. */
+    use: own.use,
+    /** Whether the game folder has what is on this page, which is no mod of the library then. */
+    inGame: (id: number) => id === SKSE && own.skse,
+    choosing: choosing[0],
     atOnce,
     /** The pages that a free account goes through, with the way to the next one. */
     walk: walk && {
       ...walk,
       again: () => step(walk.files, walk.at).catch(complain),
       next: () => step(walk.files, walk.at + 1).catch(complain),
-      stop: () => setWalk(undefined),
+      stop: () => lead(undefined),
     },
     /** Opens a mod or one of its files on the website. Says why if that does not work. */
     async visit(modId: number, fileId?: number) {

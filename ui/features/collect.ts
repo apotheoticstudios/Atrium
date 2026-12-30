@@ -280,7 +280,8 @@ export function useCollections({
   const turn = useRef(0)
   const ready = !!desk && !!api && !!library
   const running = runs.some(({ mode }) => mode === 'running' || mode === 'settled')
-  const watching = page === 'collections' || page === 'browse' || running
+  // Once at the start, to find what an earlier session did not finish.
+  const watching = page === 'collections' || page === 'browse' || running || !found
 
   const read = useCallback(async () => {
     const own = ++turn.current
@@ -551,6 +552,9 @@ export function useCollections({
   return {
     ready,
     list,
+    /** How many installations wait for the person to go on. */
+    halted:
+      list?.filter((own) => isLive(own) && (own.run?.mode ?? 'paused') === 'paused').length ?? 0,
     failed,
     again: () => setTries((n) => n + 1),
     at,
