@@ -219,7 +219,9 @@ export type Tile = {
   name: string
   /** What there is of it. */
   about?: string
-  /** A picture above the name. */
+  /** What else the search finds it by. */
+  words?: string
+  /** A picture beside the name, or above it if they are large. */
   picture?: ReactNode
   /** Why it cannot be chosen. */
   off?: string
@@ -230,6 +232,7 @@ export function Tiles({
   all,
   chosen,
   many = false,
+  large = false,
   disabled,
   press,
 }: {
@@ -237,6 +240,8 @@ export function Tiles({
   all: Tile[]
   chosen: (value: string) => boolean
   many?: boolean
+  /** They are chosen by their pictures. */
+  large?: boolean
   disabled?: boolean
   press: (value: string) => void
 }) {
@@ -250,7 +255,7 @@ export function Tiles({
   }
   return (
     <div
-      className="tiles"
+      className={'tiles' + (large ? ' large' : '')}
       role={many ? 'group' : 'radiogroup'}
       aria-label={label}
       onKeyDown={onKeyDown}
@@ -265,7 +270,7 @@ export function Tiles({
           onClick={() => press(value)}
         >
           {picture}
-          <span className="t-strong">{name}</span>
+          <span className="t-strong name">{name}</span>
           {about && <span className="t-small muted">{about}</span>}
           {chosen(value) && <Icon name="check" />}
         </button>
@@ -281,25 +286,38 @@ export function Choices({
   title,
   about,
   find,
+  tools,
   ...tiles
 }: Parameters<typeof Tiles>[0] & {
   title: string
   about?: ReactNode
   /** What the search says that it finds. */
   find: string
+  /** What else limits the tiles, before the search. */
+  tools?: ReactNode
 }) {
   const [query, setQuery] = useState('')
+  const [most, setMost] = useState(FEW)
   const { all, chosen, press } = tiles
   // What is or was chosen can always be seen, so nothing moves when it is pressed.
   const [stay, setStay] = useState(() => all.map(({ value }) => value).filter(chosen))
   const wanted = query.trim().toLowerCase()
-  const found = all.filter(({ name }) => name.toLowerCase().includes(wanted))
-  const some = found.filter(({ value }, i) => i < FEW || chosen(value) || stay.includes(value))
+  const found = all.filter(({ name, about, words }) =>
+    [name, words, tiles.large && about].join('\n').toLowerCase().includes(wanted),
+  )
+  const some = found.filter(({ value }, i) => i < most || chosen(value) || stay.includes(value))
   return (
     <Part
       title={title}
       about={about}
-      aside={all.length > FEW && <Find text={find} value={query} set={setQuery} />}
+      aside={
+        (tools || all.length > FEW) && (
+          <>
+            {tools}
+            {all.length > FEW && <Find text={find} value={query} set={setQuery} />}
+          </>
+        )
+      }
     >
       {some.length > 0 && (
         <Tiles
@@ -311,13 +329,15 @@ export function Choices({
           }}
         />
       )}
-      {(wanted || found.length > some.length) && (
-        <p className="t-small muted more" aria-live="polite">
-          {!some.length
-            ? 'Nothing has this name.'
-            : found.length > some.length &&
-              `And ${(found.length - some.length).toLocaleString('en-US')} more. Search for a name to see them.`}
+      {wanted && !some.length && (
+        <p className="t-small muted more" role="status">
+          Nothing has this name.
         </p>
+      )}
+      {found.length > some.length && (
+        <button className="at-btn t-small more" onClick={() => setMost(most + FEW)}>
+          Show more ({(found.length - some.length).toLocaleString('en-US')})
+        </button>
       )}
     </Part>
   )
@@ -346,5 +366,36 @@ export function Switch({
     >
       {on ? 'On' : 'Off'}
     </button>
+  )
+}
+
+/** One of a few words, where tiles would take too much room. */
+export function Select({
+  label,
+  value,
+  all,
+  disabled,
+  set,
+}: {
+  label: string
+  value: string
+  all: [string, string][]
+  disabled?: boolean
+  set: (value: string) => void
+}) {
+  return (
+    <select
+      className="t-small"
+      aria-label={label}
+      value={value}
+      disabled={disabled}
+      onChange={(e) => set(e.currentTarget.value)}
+    >
+      {all.map(([value, text]) => (
+        <option key={value} value={value}>
+          {text}
+        </option>
+      ))}
+    </select>
   )
 }

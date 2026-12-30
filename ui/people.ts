@@ -4,6 +4,8 @@ export type Person = {
   /** Of the same person, for a battle and so on. */
   other_records: string[]
   name: string
+  /** Nothing if the game decides it, as for many bandits, or if it does not matter. */
+  woman?: boolean | null
 }
 
 /** Something that gives clothes to somebody. */

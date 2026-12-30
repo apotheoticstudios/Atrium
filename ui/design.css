@@ -6533,7 +6533,14 @@ body {
   font-family: inherit;
 }
 .at-pane .part > .more {
-  margin-top: var(--space-2);
+  margin-top: var(--space-3);
+}
+.at-pane .part > header:has(> .find ~ .find, > select) {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+.at-pane .part > header > select {
+  width: 140px;
+  height: 28px;
 }
 .at-pane .at-facts {
   margin: 0;
@@ -6562,6 +6569,30 @@ body {
 .at-pane .card :is(dl, dd, p) {
   margin: 0;
 }
+.at-pane .card {
+  grid-template-columns: minmax(0, 1fr);
+}
+.at-pane .card > .tiles {
+  width: 100%;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.at-pane .card > .tiles > li {
+  background: var(--ground);
+}
+.at-pane .card > .picture {
+  width: 132px;
+  height: 132px;
+}
+/* Many pictures would push the buttons away. */
+.at-pane .card:has(> .tiles) > .row {
+  order: -1;
+}
+.at-pane .card > .row {
+  display: flex;
+  gap: var(--space-2);
+}
 .at-pane .card dl > div {
   display: grid;
   grid-template-columns: 72px minmax(0, 1fr);
@@ -6576,7 +6607,7 @@ body {
   justify-self: start;
 }
 .at-pane .mods > li {
-  grid-template-columns: minmax(0, 1fr) 150px 64px;
+  grid-template-columns: 48px minmax(0, 1fr) 64px;
   padding: 6px 0;
 }
 .at-pane .mods > li > div > * {
@@ -6624,6 +6655,99 @@ body {
   background: none;
   color: var(--ink-muted);
   cursor: default;
+}
+/* Clothes without anybody in them. Each stands on the same well, so it is easy to compare them. */
+.picture {
+  display: grid;
+  place-items: center;
+  width: 48px;
+  height: 48px;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: var(--well);
+}
+.picture > img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
+.picture > .i {
+  width: 18px;
+  height: 18px;
+  color: var(--line-strong);
+}
+.tiles:not(.large):has(> button > .picture) {
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+}
+.tiles:not(.large) > button:has(> .picture) {
+  grid-template-columns: 48px minmax(0, 1fr);
+  grid-template-rows: auto 1fr;
+  column-gap: var(--space-3);
+  padding: 6px 32px 6px 6px;
+}
+.tiles:not(.large) > button > .picture {
+  grid-row: 1 / span 2;
+}
+.tiles:not(.large) > button > .picture + .name {
+  align-self: end;
+}
+.tiles:not(.large) > button > .picture + .name:nth-last-child(1),
+.tiles:not(.large) > button > .picture + .name:has(+ .i) {
+  grid-row: 1 / span 2;
+  align-self: center;
+}
+.tiles.large {
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+}
+.tiles.large > :is(li, button) {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  padding: 6px 6px 10px;
+}
+.tiles.large > li {
+  border: 1px solid var(--line);
+  border-radius: var(--radius-md);
+  background: var(--sheet);
+  overflow-wrap: anywhere;
+}
+.tiles.large .picture {
+  width: 100%;
+  height: 132px;
+  margin-bottom: 4px;
+}
+.tiles.large > * > span:not(.picture) {
+  padding: 0 4px;
+}
+.tiles.large > li > select {
+  width: auto;
+  margin: 4px 4px 0;
+}
+.tiles.large > button > .i {
+  top: 10px;
+  right: 10px;
+  border: 4px solid var(--action);
+  border-radius: var(--radius-xs);
+  background: var(--action);
+  color: var(--on-action);
+}
+/* People wear nearly all of these, so only those that nobody wears look different. */
+.closet .tiles.large > button[aria-checked='true'] {
+  border-color: var(--line);
+  box-shadow: none;
+}
+.closet .tiles.large > button[aria-checked='true'] > .i {
+  display: none;
+}
+.closet .tiles.large > button[aria-checked='false'] {
+  border-style: dashed;
+  background: none;
+  color: var(--ink-muted);
+}
+.closet .tiles.large > button[aria-checked='false'] > .picture > img {
+  opacity: 0.3;
 }
 .at-pane .results > li {
   grid-template-columns: minmax(0, 0.7fr) minmax(0, 1fr);

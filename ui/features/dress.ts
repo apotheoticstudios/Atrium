@@ -182,6 +182,8 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
     followersToo: (on: boolean) => void tell('followersToo', { on }),
     /** Who decides the clothes, the shape and so on of somebody. */
     person: (id: string) => desk!.ask('person', { target: { id: profile!, revision: 0 }, id }),
+    pictures: (things: string[]) =>
+      desk!.ask('clothingPictures', { target: { id: profile!, revision: 0 }, things }),
     again: () => setTurn((n) => n + 1),
     save: () => void (done ? work() : deploy(work)),
   }

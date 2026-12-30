@@ -113,6 +113,9 @@ struct Who {
     #[serde(default)]
     other_records: Vec<String>,
     name: String,
+    /// None if the game decides it.
+    #[serde(default)]
+    woman: Option<bool>,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Named {

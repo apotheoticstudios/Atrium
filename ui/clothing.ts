@@ -4,16 +4,19 @@ export type Kind = 'strong' | 'heavy' | 'light' | 'robes' | 'fine' | 'simple'
 /** The first rule that is about somebody counts. */
 export type ClothingRule = {
   name: string
-  who: { groups: string[] }
+  /** Rules that only name people come before all others. */
+  who: { groups?: string[]; npcs?: string[] }
   /** `*` is all mods with clothes that nobody wears yet. */
   mods: string[]
   /** The first of these that the mods have. Without any, the kind that a person wears now. */
   kinds: Kind[]
+  /** Exactly these, by their IDs. Each person always gets the same one. Then the other two are empty. */
+  outfits?: string[]
 }
 /** What the user chose for a profile. */
 export type ClothingRules = {
   rules: ClothingRule[]
-  /** What the clothes of a mod are if the user knows better. Null is for nobody. */
+  /** What a mod, or one thing by its ID, is if the user knows better. Null is for nobody. */
   clothes: Record<string, Kind | null>
 }
 export type ClothingMod = {

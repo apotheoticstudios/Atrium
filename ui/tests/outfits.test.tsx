@@ -375,7 +375,9 @@ test('a long list of shapes has a search', async () => {
   const builds = [{ ...PLAN.builds[0]!, preset: 'Shape 1', presets }]
   await show({ ...PLAN, builds })
   expect(labelled('Shape for 3BA').querySelectorAll('button')).toHaveLength(24)
-  expect(text('.at-pane')).toContain('And 6 more. Search for a name to see them.')
+  await press('Show more (6)')
+  expect(labelled('Shape for 3BA').querySelectorAll('button')).toHaveLength(30)
+  expect(button('Show more (6)')).toBeUndefined()
   await type(labelled('Find a shape'), 'shape 2')
   expect(labelled('Shape for 3BA').querySelectorAll('button')).toHaveLength(11)
   await type(labelled('Find a shape'), 'nothing')

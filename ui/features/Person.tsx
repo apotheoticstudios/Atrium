@@ -1,7 +1,8 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Card, Person, Reason } from '../people'
 import { people, type Mirror, type Wardrobe } from './dress'
 import { failure } from './failure'
+import { nameOf, Picture, type Pictures } from './Garments'
 import { list } from './words'
 
 /** How many lines there are at once. */
@@ -12,7 +13,10 @@ type Craft = Pick<Wardrobe | Mirror, 'saving' | 'neverChange' | 'person'> & {
   is: { needed: boolean; people: { never: string[] } }
 }
 
-type Line = [one: Person, name: string, more: string]
+/** `thing` is the ID of what somebody gets, for a picture. */
+type Line = [one: Person, name: string, more: string, thing?: string]
+/** Everybody with one name in the list. */
+export type Chosen = { name: string; ids: string[]; woman?: boolean | null }
 
 /**
  * A long list of people. A press on a name says who decides how they look.
@@ -22,12 +26,18 @@ export function Everybody({
   lines,
   query,
   none = 'Nobody has this name.',
+  pictures,
+  give,
   craft: { is, saving, neverChange, person },
 }: {
   lines: Line[]
   query: string
   /** What it says if the search finds nobody. */
   none?: string
+  /** Of what they get. */
+  pictures?: Pictures
+  /** The button that chooses something for these people alone. */
+  give?: { name: string; go: (who: Chosen) => void }
   craft: Craft
 }) {
   const [card, setCard] = useState<{ id: string; is?: Card; error?: string }>()
@@ -55,6 +65,17 @@ export function Everybody({
     // Somebody else can be open by now.
     setCard((now) => (now === next ? done : now))
   }
+  // After a save, somebody else can decide it.
+  const answer = useRef(is)
+  useEffect(() => {
+    if (answer.current === is) return
+    answer.current = is
+    if (!card?.is) return
+    void person(card.id).then(
+      (is) => setCard((now) => (now === card ? { id: card.id, is } : now)),
+      () => {},
+    )
+  }, [is])
   if (!lines.length && !query) return null
   return (
     <>
@@ -67,8 +88,11 @@ export function Everybody({
             const own = all.some(([{ id }]) => id === card?.id) ? card : undefined
             const stays = all.every(([{ id }]) => never.has(id))
             const text = stays ? 'Can change again' : 'Never change'
-            const gets = often(all.map(([, , more]) => more))
-            const rest = gets.slice(FEW).reduce((sum, [, n]) => sum + n, 0)
+            const gets = often(all)
+            const rest = gets.slice(FEW).reduce((sum, [, all]) => sum + all.length, 0)
+            const women = new Set(all.map(([{ woman }]) => woman))
+            const woman = women.size === 1 ? one.woman : undefined
+            const [, , , thing] = all[0]!
             return (
               <li key={name}>
                 <button
@@ -90,17 +114,28 @@ export function Everybody({
                 {own && (
                   <div className="card t-small" role="group" aria-label={`About ${one.name}`}>
                     {many ? (
-                      <dl className="gets">
-                        {[
-                          ...gets.slice(0, FEW),
-                          ...(rest ? [['Something else', rest] as const] : []),
-                        ].map(([more, n]) => (
-                          <div key={more}>
-                            <dt className="muted">{people(n)}</dt>
-                            <dd>{more}</dd>
-                          </div>
+                      <ul className={'gets' + (pictures ? ' tiles large' : '')}>
+                        {gets.slice(0, FEW).map(([more, own]) => (
+                          <li key={more}>
+                            {pictures && (
+                              <Picture
+                                of={own[0]![3]}
+                                woman={own[0]![0].woman}
+                                pictures={pictures}
+                              />
+                            )}
+                            <span className="name">{more}</span>
+                            <span className="muted">{people(own.length)}</span>
+                          </li>
                         ))}
-                      </dl>
+                        {rest > 0 && (
+                          <li>
+                            {pictures && <Picture pictures={pictures} />}
+                            <span className="name">Something else</span>
+                            <span className="muted">{people(rest)}</span>
+                          </li>
+                        )}
+                      </ul>
                     ) : own.is ? (
                       <dl>
                         {about(own.is).map(([what, text], i) => (
@@ -113,21 +148,31 @@ export function Everybody({
                     ) : (
                       <p role="status">{own.error ?? 'Looking at who decides it'}</p>
                     )}
-                    {!own.error && (
-                      <button
-                        className="at-btn t-small"
-                        aria-label={`${text}: ${one.name}`}
-                        disabled={saving}
-                        onClick={() =>
-                          neverChange(
-                            all.flatMap(([{ id, other_records }]) => [id, ...other_records]),
-                            !stays,
-                          )
-                        }
-                      >
-                        {text}
-                      </button>
+                    {!many && pictures && thing && (
+                      <Picture of={thing} woman={woman} pictures={pictures} />
                     )}
+                    <div className="row">
+                      {give && !stays && (
+                        <button
+                          className="at-btn t-small"
+                          aria-label={`${give.name}: ${one.name}`}
+                          disabled={saving}
+                          onClick={() => give.go({ name: one.name, ids: ids(all), woman })}
+                        >
+                          {give.name}
+                        </button>
+                      )}
+                      {!own.error && (
+                        <button
+                          className="at-btn t-small"
+                          aria-label={`${text}: ${one.name}`}
+                          disabled={saving}
+                          onClick={() => neverChange(ids(all), !stays)}
+                        >
+                          {text}
+                        </button>
+                      )}
+                    </div>
                     {own.is && is.needed && (
                       <p className="muted">
                         What you changed in this list is not in here before you save.
@@ -153,11 +198,17 @@ export function Everybody({
 /** The same for all records of one person. Ulfric has one for each place where he is. */
 const whose = ([{ id, other_records }]: Line) => [id, ...other_records].sort()[0]
 
-/** Each text once, with how often it is there. The most common one comes first. */
-function often(texts: string[]) {
-  const found = new Map<string, number>()
-  for (const text of texts) found.set(text, (found.get(text) ?? 0) + 1)
-  return [...found].sort(([, a], [, b]) => b - a)
+const ids = (all: Line[]) => all.flatMap(([{ id, other_records }]) => [id, ...other_records])
+
+/** What they get, each once, with those who get it. The most common one comes first. */
+function often(all: Line[]) {
+  const found = new Map<string, Line[]>()
+  for (const line of all) {
+    const same = found.get(line[2])
+    if (same) same.push(line)
+    else found.set(line[2], [line])
+  }
+  return [...found].sort(([, a], [, b]) => b.length - a.length)
 }
 
 /** Who decides what, with the one that counts most first. */
@@ -188,5 +239,5 @@ function reason({ gives, place, sure, chance }: Reason) {
     : chance === undefined
       ? ', only in some games or places'
       : `, with a chance of ${+chance.toFixed(1)}%`
-  return `${gives.name || 'Clothes without a name'}, ${by}${when}`
+  return `${nameOf(gives.name) || 'Clothes without a name'}, ${by}${when}`
 }

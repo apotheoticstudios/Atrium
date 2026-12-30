@@ -572,7 +572,7 @@ test('people with the same name are one line', async () => {
   ])
   await press('Bandit')
   // The most common one comes first.
-  expect(text('.card')).toBe('2 peopleShape: Slim1 personShape: LeanNever change')
+  expect(text('.card')).toBe('Shape: Slim2 peopleShape: Lean1 personNever change')
   // It counts for all of them, whatever was searched for, and in NPC clothing too.
   await find('lean')
   expect(lines()).toHaveLength(1)
