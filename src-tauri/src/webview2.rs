@@ -5,7 +5,16 @@ use super::{
     bar::{self, Press},
     downloads, progress,
 };
-use std::{cell::RefCell, collections::HashMap, ffi::c_void, mem, path::Path, ptr, thread};
+use std::{
+    cell::{Cell, RefCell},
+    collections::HashMap,
+    ffi::c_void,
+    mem,
+    path::Path,
+    ptr,
+    rc::Rc,
+    thread,
+};
 use tauri::{AppHandle, Manager, Url, WebviewWindow};
 use webview2_com::{
     take_pwstr, BytesReceivedChangedEventHandler, DownloadStartingEventHandler,
@@ -79,14 +88,21 @@ pub fn follow(window: &WebviewWindow) {
         let Ok(webview) = (unsafe { webview.controller().CoreWebView2() }) else {
             return;
         };
+        // The page that loads. It can take the place of one that is not done, which then ends too.
+        let newest = Rc::new(Cell::new(None));
+        let latest = newest.clone();
         let (handle, name) = (app.clone(), label.clone());
         let starting = NavigationStartingEventHandler::create(Box::new(move |_, event| {
             let Some(event) = event else { return Ok(()) };
-            let mut is_refused = Default::default();
-            // SAFETY: The call only writes to the variable that it gets.
-            unsafe { event.Cancel(&mut is_refused)? };
+            let (mut is_refused, mut id) = (Default::default(), 0);
+            // SAFETY: Each call only writes to the variable that it gets.
+            unsafe {
+                event.Cancel(&mut is_refused)?;
+                event.NavigationId(&mut id)?;
+            }
             // The rules for addresses were asked first. What they refuse never loads.
             if !is_refused.as_bool() {
+                newest.set(Some(id));
                 bar::tell(&handle, &name, |one| one.loading = true);
             }
             Ok(())
@@ -102,9 +118,16 @@ pub fn follow(window: &WebviewWindow) {
             let Some((webview, event)) = webview.zip(event) else {
                 return Ok(());
             };
-            let mut status = Default::default();
+            let (mut status, mut id) = (Default::default(), 0);
             // SAFETY: As above.
-            unsafe { event.WebErrorStatus(&mut status)? };
+            unsafe {
+                event.WebErrorStatus(&mut status)?;
+                event.NavigationId(&mut id)?;
+            }
+            // The first page can begin before anybody listens.
+            if latest.get().is_some_and(|latest| latest != id) {
+                return Ok(());
+            }
             let place = look(&webview);
             bar::tell(&app, &label, |one| {
                 place(one);

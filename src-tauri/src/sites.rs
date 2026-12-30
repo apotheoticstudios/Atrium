@@ -456,11 +456,6 @@ fn build(
     let here = place.clone();
     builder = builder.on_page_load(move |window, load| {
         let url = load.url();
-        if load.event() == PageLoadEvent::Finished {
-            bar::tell(window.app_handle(), window.label(), |one| {
-                one.loading = false
-            });
-        }
         if load.event() != PageLoadEvent::Started || url.scheme() == "about" {
             return;
         }

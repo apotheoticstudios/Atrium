@@ -112,14 +112,15 @@ fn draw(app: &AppHandle, label: &str) {
 }
 
 /// The room of the bar and that of the website, from the top, in a window with this height.
-fn split(height: u32, scale: f64, failed: bool) -> (u32, u32) {
-    let bar = ((HEIGHT * scale).round() as u32).min(height);
-    // The bar says in the place of the website that it cannot be reached.
-    if failed {
-        (height, 0)
-    } else {
-        (bar, height - bar)
-    }
+fn split(height: u32, scale: f64, failed: bool, full: bool) -> (u32, u32) {
+    let bar = match (failed, full) {
+        // The bar says in the place of the website that it cannot be reached.
+        (true, _) => height,
+        // A video that fills the screen needs all of it.
+        (_, true) => 0,
+        _ => ((HEIGHT * scale).round() as u32).min(height),
+    };
+    (bar, height - bar)
 }
 /// The window of a site has another size. Windows then gives all of it to the website first. This
 /// has to run on the thread of the windows, so that the last size counts.
@@ -140,7 +141,8 @@ pub fn moved(app: &AppHandle, label: &str) {
 }
 fn place(window: &WebviewWindow, bar: &WebviewWindow, failed: bool) -> tauri::Result<()> {
     let PhysicalSize { width, height } = window.inner_size()?;
-    let (above, below) = split(height, window.scale_factor()?, failed);
+    let full = window.is_fullscreen()?;
+    let (above, below) = split(height, window.scale_factor()?, failed, full);
     bar.set_position(PhysicalPosition::new(0, 0))?;
     bar.set_size(PhysicalSize::new(width, above))?;
     page(window).set_bounds(Rect {
@@ -234,11 +236,13 @@ mod tests {
 
     #[test]
     fn the_bar_and_the_website_share_the_window_without_a_gap() {
-        assert_eq!(split(800, 1.0, false), (36, 764));
-        assert_eq!(split(1200, 1.5, false), (54, 1146));
-        assert_eq!(split(1000, 1.75, false), (63, 937));
-        assert_eq!(split(800, 1.0, true), (800, 0));
-        assert_eq!(split(20, 1.0, false), (20, 0));
+        assert_eq!(split(800, 1.0, false, false), (36, 764));
+        assert_eq!(split(1200, 1.5, false, false), (54, 1146));
+        assert_eq!(split(1000, 1.75, false, false), (63, 937));
+        assert_eq!(split(800, 1.0, true, false), (800, 0));
+        assert_eq!(split(20, 1.0, false, false), (20, 0));
+        assert_eq!(split(800, 1.5, false, true), (0, 800));
+        assert_eq!(split(800, 1.5, true, true), (800, 0));
     }
 
     #[test]
