@@ -16,7 +16,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-Nothing.
+- **Browse, tools and folders** (Claude): the adult mark, requirements on other sites, tools that are not installed, setting up a tool after its mod, folders with readable names. Files: `ui/features/Browse*.tsx`, `ui/features/Tools.tsx`, `ui/App.tsx`, `ui/sites.ts`, `src-tauri/src/sites.rs`, `src-tauri/src/launcher.rs`, `crates/storage/src/launcher/`, `crates/storage/src/library.rs` and a new `crates/storage/src/folders.rs`.
 
 ## Hands-on queue for Codex
 

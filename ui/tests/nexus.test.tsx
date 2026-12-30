@@ -74,6 +74,21 @@ test('without a connection, the account says so and can still sign out', async (
   expect(text('.at-set')).toContain('Sam, Premium')
 })
 
+test('only an adult mod has the mark of one, also beside In library', async () => {
+  await add('Oak', 1, '1.0', { modId: 1, fileId: 10 })
+  const list = [
+    mod(1, { adultContent: true, version: '1.0' }),
+    mod(2),
+    mod(3, { adultContent: true }),
+  ]
+  await browse(nexus({ mods: async () => ({ total: 3, mods: list }) }))
+  const marks = [...document.querySelectorAll('.hit')].map((hit) =>
+    hit.querySelector('[role=img]')?.getAttribute('aria-label'),
+  )
+  expect(marks).toEqual(['Adult mod', undefined, 'Adult mod'])
+  expect(text('.hit .tag')).toBe('In library')
+})
+
 test('Browse lists mods, loads more near the end and opens the one that is picked', async () => {
   const own = nexus()
   await browse(own)

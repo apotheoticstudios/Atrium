@@ -1,7 +1,15 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { Facets, NexusApi, NexusQuery, Range, Sort } from '../nexus'
+import { Icon } from '../icons'
 import { hint } from './Hint'
 import { failure } from './failure'
+
+/** The mark on the picture of something with adult content. */
+export const Adult = ({ what }: { what: 'mod' | 'collection' }) => (
+  <span className="adult" role="img" aria-label={`Adult ${what}`} data-hint={`Adult ${what}`}>
+    <Icon name="adult" />
+  </span>
+)
 
 /** What the person typed or chose. Numbers stay text, and sizes are in MB. */
 export type Filters = {

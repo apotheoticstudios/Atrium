@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent }
 import { Arrow, Icon } from '../icons'
 import type { NexusMod, Sort } from '../nexus'
 import type { Action, Bookmark, Row, Variant } from '../types'
-import { active, ask, blank, BrowseFilters, date, type Filters } from './BrowseFilters'
+import { active, Adult, ask, blank, BrowseFilters, date, type Filters } from './BrowseFilters'
 import { BrowseMod, idleOf, mark, newestOf, ownFiles } from './BrowseMod'
 import { BrowseCollections } from './BrowseCollections'
 import { Dialog } from './Dialog'
@@ -368,6 +368,7 @@ export function Browse({
                         {picture && (
                           <img src={picture} alt="" loading="lazy" referrerPolicy="no-referrer" />
                         )}
+                        {mod.adultContent && <Adult what="mod" />}
                         {state && <span className="tag t-small">{state}</span>}
                       </span>
                       <span className="w">

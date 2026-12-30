@@ -17,7 +17,7 @@ import type {
   SetSort,
 } from '../collections'
 import { Arrow, Icon } from '../icons'
-import { date } from './BrowseFilters'
+import { Adult, date } from './BrowseFilters'
 import { isLive, setOf, type Shelf } from './collect'
 import { Empty } from './Empty'
 import { failure, type Failure } from './failure'
@@ -339,6 +339,7 @@ export function BrowseCollections({
                         {thumbnail && (
                           <img src={thumbnail} alt="" loading="lazy" referrerPolicy="no-referrer" />
                         )}
+                        {set.adult && <Adult what="collection" />}
                         {state && <span className="tag t-small">{state}</span>}
                       </span>
                       <span className="w">
