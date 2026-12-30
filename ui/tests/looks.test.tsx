@@ -11,6 +11,7 @@ import {
   button,
   desk,
   dispatch,
+  hold,
   labelled,
   mount,
   press,
@@ -245,9 +246,11 @@ test('one press leaves somebody alone, in the next deploy too', async () => {
   await until(() => status().startsWith('4 people'))
   await find('of the')
   await press('Second of the Guards')
+  const answer = hold('looks')
   await press('Never change: Second of the Guards')
   await until(() => status().startsWith('Looking'))
   expect(status()).toBe('Looking at who gets what')
+  answer()
   await until(() => status().startsWith('2 people'))
   // It counts for all records of this person, and nobody else moves to this place.
   expect(lines().slice(0, 3)).toEqual([

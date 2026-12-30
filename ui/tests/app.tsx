@@ -97,9 +97,21 @@ export const launcher: LauncherApi = async (target, action) => {
 }
 
 const answer = async (request: unknown) => bridge({ request })
+let held: { type: string; end: Promise<void> } | undefined
+/** Keeps back the answers to these requests until the function that it returns is called. A slow
+ * computer could otherwise miss what the page shows in between. */
+export function hold(type: string) {
+  let go = () => {}
+  held = { type, end: new Promise((resolve) => (go = resolve)) }
+  return () => go()
+}
 /** The bridge answers every dialog of the system with the folder or file `picked`. */
 export const desk: Desk = {
-  ask: async (type, more) => bridge({ request: { type, ...more } }),
+  ask: async (type, more) => {
+    const found = bridge({ request: { type, ...more } })
+    if (type === held?.type) await held.end
+    return found
+  },
   progress: async () => () => {},
   cancel: async () => {},
   runs: async () => () => {},
@@ -176,6 +188,7 @@ export async function mount(props: Partial<AppProps> = {}) {
 }
 beforeEach(() => {
   over = false
+  held = undefined
   localStorage.clear()
   localStorage.setItem('atrium.started', 'true')
   // Windows may give a shortened path here, such as C:\Users\RUNNER~1. Atrium shows the full one.

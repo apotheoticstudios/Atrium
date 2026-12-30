@@ -10,6 +10,7 @@ import {
   button,
   desk,
   dispatch,
+  hold,
   labelled,
   launcher,
   mount,
@@ -164,11 +165,13 @@ test('each group can have something else, or nothing', async () => {
   await open('Guards')
   expect(chosen('Clothes for Guards')).toEqual(['Automatic'])
   expect(chosen('Mods for Guards')).toEqual(['All new clothes'])
+  const go = hold('clothing')
   await choose('Clothes for Guards', 'Fine clothes')
   await choose('Mods for Guards', 'Wool')
   // What is on the page is still about the old list.
   expect(status()).toBe('Looking at who gets what')
   expect((button('Save and deploy') as HTMLButtonElement | undefined)?.disabled).not.toBe(false)
+  go()
   await until(() => status().startsWith('1 person'))
   expect(status()).toBe('1 person gets new clothes once you save.')
   expect(lines()[0]).toEqual(['First of the Guards', 'Wool.esp, fine'])
@@ -211,9 +214,11 @@ test('one press leaves somebody alone, in the next deploy too', async () => {
   await until(() => status().startsWith('2 people'))
   await find('of the')
   await press('First of the Guards (Guards)')
+  const go = hold('clothing')
   await press('Never change: First of the Guards')
   await until(() => status().startsWith('Looking'))
   expect(status()).toBe('Looking at who gets what')
+  go()
   await until(() => status().startsWith('1 person'))
   // It counts for all records of this person, and nobody else moves to this place.
   expect(lines()).toEqual([
