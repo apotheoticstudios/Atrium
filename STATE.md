@@ -17,6 +17,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 ## In progress
 
 - Outfit builder: whose results count for "should run again", and Update behind Deploy. `health.rs`, `outfits.rs`, `runs.rs` (one line), new `update.rs` and `update.sql`, `lib.rs`, `requests.rs`, `deploy.ts`, `fixes.ts`, `builds.ts`, `App.tsx` (Launch and Deploy).
+- NPC looks: a press on a name says who decides what somebody wears and how they look. `people.rs`, `requests.rs`, `lib.rs`, new `ui/features/Person.tsx`, `dress.ts`, `Looks.tsx`, `design.css`, and in `Clothing.tsx` only the list of names.
 
 ## Hands-on queue for Codex
 
