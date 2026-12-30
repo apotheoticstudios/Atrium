@@ -481,8 +481,9 @@ impl Store {
         }
         tx.execute("DELETE FROM deployment_plan", [])?;
         tx.commit()?;
+        let named = &paths[..paths.len().min(100)];
         let details =
-            json!({ "action": Resolution::Reclaim, "count": paths.len(), "paths": paths });
+            json!({ "action": Resolution::Reclaim, "count": paths.len(), "paths": named });
         let folder = plain_path(&location.path.to_string_lossy());
         self.2.add("resolve", &folder, Some(target), details);
         Ok(())
