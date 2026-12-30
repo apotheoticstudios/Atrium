@@ -1,6 +1,6 @@
 use super::*;
 use std::{
-    io::{BufRead, BufReader},
+    io::{BufRead, BufReader, Read, Write},
     net::{TcpListener, TcpStream},
     sync::Arc,
 };
@@ -10,39 +10,13 @@ const SECRET: &str = "s3cret-key==";
 /// Answers each request with what `reply` writes, and keeps the requests.
 pub(super) struct Server {
     pub client: Client,
-    base: String,
     pub seen: Arc<Mutex<Vec<String>>>,
-    _dir: tempdir::Dir,
-    folder: PathBuf,
-}
-/// A folder that goes away with the test, without another dependency for it.
-mod tempdir {
-    use std::{
-        path::PathBuf,
-        sync::atomic::{AtomicU32, Ordering},
-    };
-    pub struct Dir(pub PathBuf);
-    impl Dir {
-        pub fn new() -> Self {
-            static NEXT: AtomicU32 = AtomicU32::new(0);
-            let n = NEXT.fetch_add(1, Ordering::Relaxed);
-            let name = format!("atrium-nexus-{}-{n}", std::process::id());
-            let path = std::env::temp_dir().join(name);
-            std::fs::create_dir_all(&path).unwrap();
-            Self(path)
-        }
-    }
-    impl Drop for Dir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
 }
 pub(super) fn serve(reply: impl Fn(&str, &str) -> Vec<u8> + Send + 'static) -> Server {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let seen = Arc::new(Mutex::new(Vec::new()));
-    let (requests, own) = (seen.clone(), base.clone());
+    let (requests, client) = (seen.clone(), Client::new(&base, false));
     std::thread::spawn(move || {
         for stream in listener.incoming() {
             let mut stream: TcpStream = stream.unwrap();
@@ -57,19 +31,12 @@ pub(super) fn serve(reply: impl Fn(&str, &str) -> Vec<u8> + Send + 'static) -> S
             let mut body = vec![0; length.unwrap_or(0)];
             reader.read_exact(&mut body).unwrap();
             text += &String::from_utf8(body).unwrap();
-            let answer = reply(&text, &own);
+            let answer = reply(&text, &base);
             requests.lock().unwrap().push(text);
             let _ = stream.write_all(&answer);
         }
     });
-    let dir = tempdir::Dir::new();
-    Server {
-        client: Client::new(&base, "http://127.0.0.1"),
-        base,
-        seen,
-        folder: dir.0.join("downloads"),
-        _dir: dir,
-    }
+    Server { client, seen }
 }
 fn http(status: u16, headers: &str, body: &str) -> Vec<u8> {
     let length = body.len();
@@ -78,31 +45,6 @@ fn http(status: u16, headers: &str, body: &str) -> Vec<u8> {
 }
 pub(super) fn ok(body: &str) -> Vec<u8> {
     http(200, "", body)
-}
-/// A mod with one file of this name and size, whose bytes are "0123456789".
-fn site(name: &'static str, size: &'static str, file: Vec<u8>) -> Server {
-    serve(move |request, base| {
-        if request.starts_with("POST /v2/graphql") {
-            ok(&format!(
-                r#"{{"data":{{"modFiles":[{{"fileId":7,"uri":"{name}","sizeInBytes":{size}}}]}}}}"#
-            ))
-        } else if request.contains("/download_link.json") {
-            ok(&format!(
-                r#"[{{"name":"Old","URI":"ftp://x/y"}},{{"name":"CDN","URI":"{base}/cdn/Oak Mod.zip?md5=t0ken"}}]"#
-            ))
-        } else {
-            file.clone()
-        }
-    })
-}
-impl Server {
-    fn get(&self, progress: impl FnMut(Progress) -> bool) -> Result<PathBuf, Failure> {
-        let key = Key::parse(SECRET).unwrap();
-        self.client.download(&key, &self.folder, (3, 7), progress)
-    }
-    fn left(&self) -> usize {
-        fs::read_dir(&self.folder).map_or(0, |files| files.count())
-    }
 }
 fn query() -> Query {
     Query {
@@ -184,7 +126,7 @@ fn failures_say_what_to_do_and_never_the_key() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     drop(listener);
-    let client = Client::new(&base, "http://127.0.0.1");
+    let client = Client::new(&base, false);
     let failure = client.account(&Key::parse(SECRET).unwrap()).err().unwrap();
     assert_eq!(failure.code, "OFFLINE");
     assert!(!format!("{failure:?}").contains("s3cret"));
@@ -310,84 +252,9 @@ fn the_page_of_a_mod_tells_required_from_optional_needs() {
 }
 
 #[test]
-fn a_download_arrives_whole_under_a_safe_name() {
-    let server = site("../Oak-3-1-0-1600000000.zip", "\"10\"", ok("0123456789"));
-    let mut last = 0;
-    let zip = server.get(|p| {
-        assert!(p.total == 10 && p.done >= last);
-        last = p.done;
-        true
-    });
-    let zip = zip.unwrap();
-    assert_eq!(zip, server.folder.join("Oak-3-1-0-1600000000.zip"));
-    assert_eq!(fs::read(&zip).unwrap(), b"0123456789");
-    assert_eq!((last, server.left()), (10, 1));
-    {
-        let seen = server.seen.lock().unwrap();
-        let link = "GET /v1/games/skyrimspecialedition/mods/3/files/7/download_link.json ";
-        assert!(seen[1].starts_with(link));
-        // The server with the files is another one, which must not get the key.
-        assert!(seen[2].starts_with("GET /cdn/Oak%20Mod.zip?md5=t0ken "));
-        assert!(!seen[2].contains("s3cret"));
-    }
-    // It is there already, so only its size is asked for.
-    assert_eq!(server.get(|_| true).unwrap(), zip);
-    assert_eq!(server.seen.lock().unwrap().len(), 4);
-}
-
-#[test]
-fn nothing_is_left_of_a_download_that_fails() {
-    let short = b"HTTP/1.1 200 X\r\nContent-Length: 10\r\nConnection: close\r\n\r\n01234".to_vec();
-    let open = b"HTTP/1.1 200 X\r\nConnection: close\r\n\r\n".to_vec();
-    for (size, file, code) in [
-        ("\"10\"", short.clone(), "INCOMPLETE"),
-        ("null", short, "INCOMPLETE"),
-        ("\"10\"", [&open[..], b"0123"].concat(), "INCOMPLETE"),
-        ("\"10\"", [&open[..], b"0123456789ab"].concat(), "NEXUS"),
-        ("null", open, "INCOMPLETE"),
-        ("\"11\"", ok("0123456789"), "NEXUS"),
-        ("\"10\"", http(410, "", "0123456789"), "NEXUS"),
-    ] {
-        let server = site("Oak.zip", size, file);
-        let failure = server.get(|_| true).unwrap_err();
-        assert_eq!((failure.code, server.left()), (code, 0), "{size}");
-        assert!(!format!("{failure:?}").contains(&server.base));
-    }
-    // Trying again works, and clears what a crash left.
-    let server = site("Oak.zip", "\"10\"", ok("0123456789"));
-    fs::create_dir_all(&server.folder).unwrap();
-    fs::write(server.folder.join("Old.zip.part"), "x").unwrap();
-    for stop in [0, 10] {
-        let failure = server.get(|p| p.done != stop).unwrap_err();
-        assert_eq!((failure.code, server.left()), ("CANCELLED", 0));
-    }
-    server.get(|_| true).unwrap();
-    assert_eq!(server.left(), 1);
-}
-
-#[test]
-fn only_archives_from_safe_addresses_and_for_premium() {
-    let server = site("Oak.pdf", "\"10\"", ok("0123456789"));
-    assert_eq!(server.get(|_| true).unwrap_err().code, "NOT_ZIP");
-    assert_eq!(server.seen.lock().unwrap().len(), 1);
-
-    let files = r#"{"data":{"modFiles":[{"fileId":7,"uri":"Oak.zip"}]}}"#;
-    for (status, body, code) in [
-        (403, "", "NEXUS_FREE"),
-        (200, r#"[{"URI":"file:///etc/passwd"}]"#, "NEXUS"),
-        (200, "[]", "NEXUS"),
-    ] {
-        let server = serve(move |request, _| match request.starts_with("POST") {
-            true => ok(files),
-            false => http(status, "", body),
-        });
-        assert_eq!(server.get(|_| true).unwrap_err().code, code);
-        assert_eq!(server.left(), 0);
-    }
-    // The real one refuses anything without encryption, also after a redirect.
-    let client = Nexus::default().client;
-    assert_eq!(client.links, "https://");
-    let error = client.files.get("http://127.0.0.1:9/").call().unwrap_err();
+fn nothing_goes_out_without_encryption() {
+    let api = Nexus::default().client.api;
+    let error = api.get("http://127.0.0.1:9/").call().unwrap_err();
     assert!(matches!(error, ureq::Error::RequireHttpsOnly(_)));
 }
 

@@ -2,7 +2,7 @@
 //!
 //! The page names them by a token and never passes a path on, so that it can only import what the
 //! user picked in the dialog of the system or dropped on the window.
-use super::{beside, db, dialog, downloads, logs, nexus, progress, reporter};
+use super::{beside, db, dialog, downloads, logs, progress, reporter};
 use atrium_storage::{
     installer::{Choice, Inspection, Package},
     log::Source,
@@ -405,7 +405,6 @@ pub async fn import_zip(
         drop(store);
         if result.is_ok() {
             downloads::imported(&handle, &entry.path);
-            nexus::imported(&handle, &entry.path);
         }
         entry.finish(&handle, &result);
         drop(alone);

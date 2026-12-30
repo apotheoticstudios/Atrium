@@ -1,26 +1,19 @@
-//! Skyrim Special Edition on Nexus Mods: the account, the lists of Browse, and downloads.
+//! Skyrim Special Edition on Nexus Mods: the account and the lists of Browse.
 //! The key of the person is only in memory and in the password store of the system. It goes to
 //! Nexus Mods as a header, and never to the page, into a message, an address or a file.
-use super::{beside, browse, imports::ARCHIVES, logs, offer, reporter, Offer};
+use super::{beside, browse, imports::ARCHIVES, logs};
 use atrium_storage::{
     log::Source,
     needs::{self, Fits, Need},
-    nexus::patient,
-    Failure, Progress,
+    Failure,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, HashMap},
-    fs::{self, File},
-    io::{Read, Write},
-    path::{Path, PathBuf},
-    sync::{
-        atomic::{AtomicBool, Ordering},
-        Mutex, MutexGuard, PoisonError,
-    },
+    sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
-use tauri::{AppHandle, Emitter, Manager};
+use tauri::{AppHandle, Manager};
 use ureq::{http::Response, Agent, Body};
 
 pub mod collections;
@@ -36,11 +29,6 @@ const OFFLINE: Failure = Failure::new("OFFLINE", "Can’t reach Nexus Mods.");
 const BAD_KEY: Failure = Failure::new(
     "NEXUS_KEY",
     "Nexus Mods does not accept this key. Copy it again from your account page.",
-);
-const SIGNED_OUT: Failure = Failure::new("NEXUS_FREE", "Sign in to Nexus Mods in Settings first.");
-const FREE: Failure = Failure::new(
-    "NEXUS_FREE",
-    "Nexus Mods only lets Premium accounts download inside Atrium.",
 );
 const DENIED: Failure = Failure::new("NEXUS_DENIED", "Nexus Mods refused this request.");
 const GONE: Failure = Failure::new("NEXUS_GONE", "Nexus Mods does not have this any more.");
@@ -60,11 +48,6 @@ const NOT_ZIP: Failure = Failure::new(
     "NOT_ZIP",
     "Atrium can only import ZIP, 7z, RAR and self-extracting EXE files.",
 );
-const CUT_OFF: Failure = Failure::new(
-    "INCOMPLETE",
-    "The download stopped before the file was complete. Try again.",
-);
-const CANCELLED: Failure = Failure::new("CANCELLED", "The download was cancelled.");
 
 /// Has no `Debug`, so that it cannot end up in a message by accident.
 #[derive(Clone)]
@@ -393,10 +376,7 @@ pub struct Details {
 
 struct Client {
     base: String,
-    /// What the address of a download has to start with.
-    links: &'static str,
     api: Agent,
-    files: Agent,
     /// No requests until then, because Nexus Mods said so.
     pause: Mutex<Option<Instant>>,
 }
@@ -409,27 +389,20 @@ fn connection(_: ureq::Error) -> Failure {
 }
 
 impl Client {
-    fn new(base: &str, links: &'static str) -> Self {
-        let agent = |redirects| {
-            Agent::config_builder()
-                .https_only(links == "https://")
-                .http_status_as_error(false)
-                .user_agent(concat!("Atrium/", env!("CARGO_PKG_VERSION")))
-                .max_redirects(redirects)
-                .timeout_connect(Some(Duration::from_secs(15)))
-                .timeout_recv_response(Some(Duration::from_secs(30)))
-                .timeout_per_read(Some(Duration::from_secs(20)))
-        };
+    fn new(base: &str, secure: bool) -> Self {
+        let api = Agent::config_builder()
+            .https_only(secure)
+            .http_status_as_error(false)
+            .user_agent(concat!("Atrium/", env!("CARGO_PKG_VERSION")))
+            // One could carry the key to another server.
+            .max_redirects(0)
+            .timeout_connect(Some(Duration::from_secs(15)))
+            .timeout_recv_response(Some(Duration::from_secs(30)))
+            .timeout_per_read(Some(Duration::from_secs(20)))
+            .timeout_global(Some(Duration::from_secs(60)));
         Self {
             base: base.into(),
-            links,
-            // A redirect could carry the key to another server.
-            api: agent(0)
-                .timeout_global(Some(Duration::from_secs(60)))
-                .build()
-                .into(),
-            // Unpacking would change the size.
-            files: agent(5).accept_encoding("identity").build().into(),
+            api: api.build().into(),
             pause: Mutex::default(),
         }
     }
@@ -686,112 +659,6 @@ impl Client {
         });
         Ok(pages.collect())
     }
-
-    /// Downloads a file into `folder`, where it only gets its name once it is complete. One that
-    /// is there already is not downloaded again.
-    fn download(
-        &self,
-        key: &Key,
-        folder: &Path,
-        (id, file_id): (u32, u32),
-        progress: impl FnMut(Progress) -> bool,
-    ) -> Result<PathBuf, Failure> {
-        #[derive(Deserialize)]
-        #[serde(rename_all = "camelCase")]
-        struct Data {
-            mod_files: Vec<ModFile>,
-        }
-        #[derive(Deserialize)]
-        struct Link {
-            #[serde(rename = "URI")]
-            address: String,
-        }
-        let text = format!("{{modFiles(gameId:{GAME},modId:{id}){{{FILE}}}}}");
-        let data: Data = self.ask(text, ())?;
-        let mut files = data.mod_files.into_iter();
-        let file = files.find(|file| file.file_id == file_id).ok_or(GONE)?;
-        let name = safe_name(&file.filename(id))?;
-        let size = file.size_in_bytes.and_then(|size| size.parse().ok());
-
-        fs::create_dir_all(folder)?;
-        // Atrium was closed during these.
-        for entry in fs::read_dir(folder)?.flatten() {
-            if entry.path().extension().is_some_and(|end| end == "part") {
-                let _ = fs::remove_file(entry.path());
-            }
-        }
-        let path = folder.join(&name);
-        if size.is_some() && fs::metadata(&path).ok().map(|meta| meta.len()) == size {
-            return Ok(path);
-        }
-        let place = format!("games/{DOMAIN}/mods/{id}/files/{file_id}/download_link.json");
-        let links = self.rest::<Vec<Link>>(&place, key);
-        let links = links.map_err(|failure| match failure.code {
-            "NEXUS_DENIED" => FREE,
-            _ => failure,
-        })?;
-        let link = links.iter().find(|l| l.address.starts_with(self.links));
-        let address = encoded(&link.ok_or(TROUBLE)?.address);
-
-        let part = folder.join(name + ".part");
-        let saved = self.save(&address, &part, size, progress);
-        let saved = saved.and_then(|()| Ok(patient(|| fs::rename(&part, &path))?));
-        if saved.is_err() {
-            let _ = fs::remove_file(&part);
-        }
-        saved.map(|()| path)
-    }
-    fn save(
-        &self,
-        address: &str,
-        part: &Path,
-        size: Option<u64>,
-        mut progress: impl FnMut(Progress) -> bool,
-    ) -> Result<(), Failure> {
-        let mut report = |done, total| {
-            let going = progress(Progress {
-                stage: "Downloading",
-                done,
-                total,
-                cancellable: true,
-            });
-            going.then_some(()).ok_or(CANCELLED)
-        };
-        report(0, size.unwrap_or(0))?;
-        // Without the key, because this is another server.
-        let mut response = self.files.get(address).call().map_err(connection)?;
-        if !response.status().is_success() {
-            return Err(TROUBLE);
-        }
-        let sent = response.body().content_length();
-        if size.is_some() && sent.is_some() && size != sent {
-            return Err(TROUBLE);
-        }
-        let expected = size.or(sent);
-        let mut file = File::create(part)?;
-        // Windows reserves the space at once, so a full drive shows now.
-        file.set_len(expected.unwrap_or(0))?;
-        let mut body = response.body_mut().as_reader();
-        let mut buffer = vec![0; 128 * 1024];
-        let mut done = 0;
-        loop {
-            let n = body.read(&mut buffer).map_err(|_| CUT_OFF)?;
-            if n == 0 {
-                break;
-            }
-            done += n as u64;
-            if expected.is_some_and(|expected| done > expected) {
-                return Err(TROUBLE);
-            }
-            file.write_all(&buffer[..n])?;
-            report(done, expected.unwrap_or(0))?;
-        }
-        if done == 0 || expected.is_some_and(|expected| expected != done) {
-            return Err(CUT_OFF);
-        }
-        file.sync_all()?;
-        Ok(())
-    }
 }
 
 /// How many seconds to wait after too many requests. `reset` is a time like
@@ -836,33 +703,16 @@ fn safe_name(name: &str) -> Result<String, Failure> {
         || numbered("LPT");
     Ok(format!("{}{stem}.{end}", if reserved { "_" } else { "" }))
 }
-/// Nexus Mods leaves spaces and the like in its addresses.
-fn encoded(address: &str) -> String {
-    let mut text = String::new();
-    for byte in address.bytes() {
-        if byte.is_ascii_graphic() && !br#""<>\^`{|}"#.contains(&byte) {
-            text.push(byte.into());
-        } else {
-            text.push_str(&format!("%{byte:02X}"));
-        }
-    }
-    text
-}
-
 pub struct Nexus {
     client: Client,
     /// The key once it was looked up, or nothing if there is none.
     key: Mutex<Option<Option<Key>>>,
-    downloading: Mutex<()>,
-    cancel: AtomicBool,
 }
 impl Default for Nexus {
     fn default() -> Self {
         Self {
-            client: Client::new("https://api.nexusmods.com", "https://"),
+            client: Client::new("https://api.nexusmods.com", true),
             key: Mutex::default(),
-            downloading: Mutex::default(),
-            cancel: AtomicBool::default(),
         }
     }
 }
@@ -894,20 +744,6 @@ fn state(app: &AppHandle) -> &Nexus {
 pub fn needs(app: &AppHandle, ids: &[u32]) -> Result<Vec<(u32, Vec<Need>)>, Failure> {
     state(app).client.needs(ids)
 }
-fn folder(app: &AppHandle) -> Result<PathBuf, Failure> {
-    let local = app.path().app_local_data_dir();
-    Ok(local
-        .map_err(std::io::Error::other)?
-        .join("nexus-downloads"))
-}
-/// The library has its own copy now, so a ZIP that Atrium downloaded can go.
-// shortcut: one that is never imported stays, list them under Downloads once that exists
-pub fn imported(app: &AppHandle, zip: &Path) {
-    if folder(app).is_ok_and(|folder| zip.parent() == Some(&folder)) {
-        let _ = fs::remove_file(zip);
-    }
-}
-
 /// Who is signed in, or nothing if nobody is. Fails if somebody is but Nexus Mods cannot say who.
 #[tauri::command]
 pub async fn nexus_account(app: AppHandle) -> Result<Option<Account>, Failure> {
@@ -998,38 +834,5 @@ pub fn nexus_open(app: AppHandle, id: Option<u32>, file: Option<u32>) -> Result<
     let opened = browse(&url).map_err(|_| Failure::new("OPEN", "Could not open the browser."));
     logs::check(&app, Source::Library, None, opened)
 }
-/// Downloads an archive and offers it for import, as if it had been chosen in the dialog.
-#[tauri::command]
-pub async fn nexus_get(app: AppHandle, id: u32, file: u32) -> Result<Vec<Offer>, Failure> {
-    logs::run(app, Source::Library, None, move |app| {
-        let nexus = state(app);
-        let Ok(_downloading) = nexus.downloading.try_lock() else {
-            return Err(Failure::new("BUSY", "Atrium is still downloading a file."));
-        };
-        nexus.cancel.store(false, Ordering::Relaxed);
-        let key = nexus.key()?.ok_or(SIGNED_OUT)?;
-        let progress = reporter(&nexus.cancel, |progress| {
-            let _ = app.emit("nexus-progress", progress);
-        });
-        let folder = folder(app)?;
-        logs::done(
-            app,
-            Source::Library,
-            None,
-            "Started a download from Nexus Mods.",
-        );
-        let zip = nexus.client.download(&key, &folder, (id, file), progress)?;
-        let offers = offer(app, &[zip])?;
-        let message = format!("Downloaded {}.", offers[0].filename);
-        logs::done(app, Source::Library, None, &message);
-        Ok(offers)
-    })
-    .await
-}
-#[tauri::command]
-pub fn nexus_cancel(app: AppHandle) {
-    state(&app).cancel.store(true, Ordering::Relaxed);
-}
-
 #[cfg(test)]
 mod tests;

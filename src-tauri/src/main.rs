@@ -27,7 +27,7 @@ use atrium_storage::{
     Action, DeploymentPlan, DeploymentState, Failure, Inspect, LastResult, LibraryFile, Progress,
     Report, Resolution, Store, Target, Workspace,
 };
-use imports::{offer, Offer};
+use imports::offer;
 use rfd::AsyncFileDialog;
 use std::{
     collections::HashMap,
@@ -743,8 +743,6 @@ fn main() {
         nexus::collections::nexus_set,
         nexus::nexus_learn,
         nexus::nexus_open,
-        nexus::nexus_get,
-        nexus::nexus_cancel,
         sites::site,
         solved::inbox_action
     ]);
