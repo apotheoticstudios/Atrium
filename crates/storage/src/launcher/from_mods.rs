@@ -3,8 +3,10 @@
 //! The program of such a tool is in the Data folder of the game while its mod is deployed.
 //! `local_tools` has it as `{data}/` and its path in there, so the list shows it only for profiles
 //! that have the mod on, and it is still right after the game moved.
-use super::tools::{recognise, tool_status, Known, UNAVAILABLE};
+use super::tools::{kind_of, name_of, recognise, tool_status, Known, UNAVAILABLE};
 use crate::{
+    clothing,
+    helper::Helper,
     path_key::fold,
     preview::{data_path, ROOT},
     Failure, Result, Store, Target,
@@ -16,6 +18,8 @@ use std::path::{Path, PathBuf};
 const IN_DATA: &str = "{data}/";
 /// The ones that belong into Data. SSEEdit and DynDOLOD must not be there.
 pub(super) const KINDS: [&str; 5] = ["pandora", "fnis", "nemesis", "bodyslide", "outfitstudio"];
+/// Programs beside Atrium by their kind. They have no window, so Tools opens one of Atrium.
+const BESIDE: [(&str, Helper); 1] = [("clothing", clothing::PROGRAM)];
 const UNDEPLOYED: Failure = Failure::new(
     "NOT_DEPLOYED",
     "The mod with this tool is not in the game folder yet. Deploy first, then try again.",
@@ -75,12 +79,19 @@ impl Store {
     pub(super) fn offers(&self, in_mods: &[InMod]) -> Result<Vec<Offer>> {
         let kinds = self.kinds()?;
         let new = in_mods.iter().filter(|t| !kinds.contains(&t.known.kind));
-        Ok(new
+        let mut offers: Vec<_> = new
             .map(|tool| Offer {
                 kind: tool.known.kind,
                 name: tool.known.name,
             })
-            .collect())
+            .collect();
+        for (kind, program) in &BESIDE {
+            if !kinds.contains(kind) && program.find().is_some() {
+                let name = name_of(kind).unwrap_or(kind);
+                offers.push(Offer { kind, name });
+            }
+        }
+        Ok(offers)
     }
     fn kinds(&self) -> Result<Vec<&'static str>> {
         let mut query = self.0.prepare("SELECT path FROM local_tools")?;
@@ -104,6 +115,12 @@ impl Store {
                 tool.known.arguments,
             )?;
         }
+        for (kind, program) in &BESIDE {
+            let wanted = kinds.iter().any(|wanted| wanted == kind) && !there.contains(kind);
+            if let Some(path) = program.find().filter(|_| wanted) {
+                self.insert_tool(name_of(kind).unwrap_or(kind), &path.to_string_lossy(), "")?;
+            }
+        }
         Ok(())
     }
 }
@@ -117,6 +134,12 @@ pub(super) fn find(
 ) -> Option<(PathBuf, &'static str)> {
     let Some(old) = saved.strip_prefix(IN_DATA) else {
         let path = PathBuf::from(saved);
+        // These are always beside Atrium, which can move.
+        let beside = |(kind, _): &&(&str, Helper)| kind_of(&path) == Some(*kind);
+        if let Some((_, program)) = BESIDE.iter().find(beside) {
+            let there = program.find().map(|path| (path, "ready"));
+            return Some(there.unwrap_or((path, "missing")));
+        }
         let status = tool_status(&path);
         return Some((path, status));
     };

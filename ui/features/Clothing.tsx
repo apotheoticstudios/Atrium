@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { ClothingMod, ClothingRule, ClothingRules, Kind } from '../clothing'
 import { Icon } from '../icons'
-import { Empty } from './Empty'
+import { Dialog } from './Dialog'
 import { hint } from './Hint'
 import { Facts } from './Outfits'
 import { people, type Wardrobe } from './dress'
@@ -30,30 +30,50 @@ const MOST = 100
 const title = (plugin: string) => plugin.replace(/\.es[mpl]$/i, '')
 const hasClothes = (mod: ClothingMod) => Object.keys(mod.kinds).length > 0
 
-/** One button that gives everybody clothes of the mods, and the rules behind it. */
+/** The window of the tool: one button that gives everybody clothes of the mods, and its rules. */
 export function Clothing({
   clothing: { is, looking, error, saving, rules: all, choose, again, save },
   name,
-  deployed,
   off,
+  deploy,
+  close,
 }: {
   clothing: Wardrobe
   /** Of the profile. */
   name: string
-  deployed: boolean
   /** Why nothing can be saved now. */
   off?: string
+  /** Puts the profile into the game first. It is there already without this. */
+  deploy?: () => void
+  close: () => void
 }) {
-  if (!deployed) return <Empty text={`Deploy ${name} to dress its people here.`} />
-  if (!is)
-    return error ? (
-      <Empty text={error}>
-        <button className="at-btn t-strong" onClick={again}>
-          Try again
-        </button>
-      </Empty>
-    ) : (
-      <Empty text="Looking at the clothes" />
+  const frame = { title: 'NPC clothing', className: 'at-prof at-wardrobe', close }
+  const leave = (
+    <button key="close" className="at-btn t-strong quiet cancel" onClick={close}>
+      Close
+    </button>
+  )
+  if (deploy || !is)
+    return (
+      <Dialog {...frame}>
+        <p className="t-body" role="status">
+          {deploy ? `Deploy ${name} to dress its people here.` : error || 'Looking at the clothes'}
+        </p>
+        <section className="at-clothing" />
+        <footer>
+          {leave}
+          {(deploy || error) && (
+            <button
+              className="at-btn t-strong primary"
+              disabled={!!deploy && !!off}
+              {...hint(deploy && off)}
+              onClick={deploy ?? again}
+            >
+              {deploy ? 'Deploy' : 'Try again'}
+            </button>
+          )}
+        </footer>
+      </Dialog>
     )
 
   const { plan, everyone, groups, distributor, needed } = is
@@ -88,42 +108,24 @@ export function Clothing({
   const rest = everyone.filter(
     ({ name }) => size(name) > 0 && !rules.some((rule) => rule.name === name),
   )
+  const dress = (
+    <button
+      key="dress"
+      className={'at-btn t-strong' + (needed ? '' : ' primary')}
+      disabled={saving || !fresh.length}
+      // Skyrim does not have all groups if it is another version.
+      onClick={() => setRules(everyone.filter(({ name }) => size(name) > 0))}
+    >
+      Dress everyone
+    </button>
+  )
   const from = mods.filter(hasClothes).map((mod): [string, string] => [mod.name, title(mod.name)])
   return (
-    <>
-      <div className="at-tools at-logbar at-outbar">
-        <p className="t-body" role="status">
-          {state}
-        </p>
-        <div>
-          {rules.length > 0 && (
-            <button className="at-btn t-strong" disabled={saving} onClick={() => setRules([])}>
-              Clear the list
-            </button>
-          )}
-          {!rules.length && !saving && (
-            <button
-              className={'at-btn t-strong' + (needed ? '' : ' primary')}
-              disabled={!fresh.length}
-              // Skyrim does not have all groups if it is another version.
-              onClick={() => setRules(everyone.filter(({ name }) => size(name) > 0))}
-            >
-              Dress everyone
-            </button>
-          )}
-          {needed && (
-            <button
-              className="at-btn t-strong primary"
-              disabled={saving || looking || !!why}
-              {...hint(why)}
-              onClick={save}
-            >
-              Save and deploy
-            </button>
-          )}
-        </div>
-      </div>
-      <section className="at-sheet at-set at-outfits at-clothing" aria-label="NPC clothing">
+    <Dialog {...frame}>
+      <p className="t-body" role="status">
+        {state}
+      </p>
+      <section className="at-set at-outfits at-clothing">
         {!distributor && (
           <p className="t-body need">
             This needs the mod Spell Perk Item Distributor (SPID), which dresses people in the game.
@@ -184,7 +186,7 @@ export function Clothing({
             label="Add a group"
             value=""
             all={[
-              ['', rules.length ? 'Add a group' : 'Or start with one group'],
+              ['', rules.length ? 'Add a group' : 'Start with one group'],
               ...rest.map(({ name }): [string, string] => [name, `${name} (${size(name)})`]),
             ]}
             disabled={saving}
@@ -228,7 +230,37 @@ export function Clothing({
         )}
         {plan && <Everybody plan={plan} />}
       </section>
-    </>
+      <footer>
+        {rules.length > 0 && (
+          <button
+            key="clear"
+            className="at-btn t-strong"
+            disabled={saving}
+            onClick={() => setRules([])}
+          >
+            Clear the list
+          </button>
+        )}
+        {!rules.length && needed && dress}
+        {leave}
+        {needed ? (
+          <button
+            className="at-btn t-strong primary"
+            disabled={saving || looking || !!why}
+            {...hint(why)}
+            onClick={() => {
+              // What a deploy has to ask or say would be behind this window.
+              close()
+              save()
+            }}
+          >
+            Save and deploy
+          </button>
+        ) : (
+          !rules.length && dress
+        )}
+      </footer>
+    </Dialog>
   )
 }
 

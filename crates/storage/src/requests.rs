@@ -221,8 +221,6 @@ pub enum Request {
     KeepOutfits {
         target: Target,
     },
-    /// Whether the program for the clothing of NPCs is there.
-    HasClothing,
     /// Who wears what with these rules. It changes nothing.
     Clothing {
         target: Target,
@@ -579,7 +577,6 @@ impl Store {
                 json!(self.build_outfits(program, confirmed, &target, &answers, &mut progress)?)
             }
             Request::KeepOutfits { target } => json!(self.keep_outfits(&target, progress)?),
-            Request::HasClothing => json!(clothing::PROGRAM.find().is_some()),
             Request::Clothing { target, rules } => {
                 json!(self.clothing(clothing::PROGRAM.find(), &target, &rules)?)
             }

@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Icon, type IconName } from '../icons'
 import type { OpenRun } from '../history'
-import type { LaunchAction, LaunchState, Tool as Program, ToolOffer } from '../launcher'
+import { BESIDE, type LaunchAction, type LaunchState } from '../launcher'
+import type { Tool as Program, ToolOffer } from '../launcher'
 import { Menu, type MenuAt } from './Dialog'
 import { failure } from './failure'
 import { useDrag, land } from './drag'
@@ -35,6 +36,7 @@ const known: { file: RegExp; icon?: IconName; use: string }[] = [
   { file: /texgen/i, use: 'Textures for DynDOLOD' },
   { file: /xlodgen/i, use: 'Distant terrain' },
   { file: /^loot\b/i, use: 'Load order' },
+  { file: /^atrium.clothing/i, icon: 'clothing', use: 'New clothes for people' },
   { file: /wrye/i, use: 'Merging changes' },
   { file: /synthesis/i, use: 'Patches' },
 ]
@@ -114,6 +116,7 @@ export function Tools({
   run,
   purge,
   act,
+  unsaved,
 }: {
   tools: Program[]
   /** What the mods of the profile have besides. */
@@ -138,6 +141,8 @@ export function Tools({
   run: (id: string) => void
   purge: { go: () => void; off: string | undefined; busy: boolean }
   act: (action: LaunchAction) => Promise<LaunchState | null>
+  /** People do not wear what the list for them says now. */
+  unsaved: boolean
 }) {
   const table = useRef<HTMLDivElement>(null)
   const [error, setError] = useState('')
@@ -151,7 +156,12 @@ export function Tools({
         const live = open(tool)
         const lack = ['missing', 'undeployed'].includes(tool.status)
           ? undefined
-          : programs.lackOf(tool.id)
+          : tool.kind === 'clothing' && unsaved
+            ? {
+                status: 'Not saved yet',
+                text: 'The list has changed, or the mods with the clothes',
+              }
+            : programs.lackOf(tool.id)
         const status =
           tool.id === PURGE
             ? ''
@@ -162,7 +172,7 @@ export function Tools({
               : (lack?.status ?? states[tool.status].label)
         return { tool, status, lack: live ? undefined : lack?.text, last: runs[tool.id] }
       }),
-    [tools, live, runs, programs],
+    [tools, live, runs, programs, unsaved],
   )
   const rows = useList('tools', columns, items, text)
   const byId = new Map(rows.shown.map((item) => [item.tool.id, item]))
@@ -379,7 +389,7 @@ export function Tools({
           items={[
             ...offers.map(({ kind, name }) => ({
               label: name,
-              title: 'One of your mods has it',
+              title: kind in BESIDE ? 'It came with Atrium' : 'One of your mods has it',
               go: () => void attempt(() => act({ type: 'setUpTools', kinds: [kind] })),
             })),
             ...programs.offers.map((offer) => ({

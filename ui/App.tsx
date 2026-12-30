@@ -57,6 +57,7 @@ import type { NexusApi } from './nexus'
 import type { ProblemsApi } from './problems'
 import type { Desk, Section } from './requests'
 import { useSites, type SitesApi } from './sites'
+import { BESIDE } from './launcher'
 import type { Check, LaunchAction, LauncherApi, LaunchState } from './launcher'
 import type { LogsApi } from './logs'
 import type { LootApi } from './loot'
@@ -557,7 +558,10 @@ export function App(props: AppProps) {
     show: setNote,
   }
   const outfits = useOutfits(maker)
-  const clothing = useClothing(maker)
+  /** Its program is beside Atrium, and it is one of the tools. */
+  const dresser = launch?.tools.find((tool) => tool.kind === 'clothing')
+  const clothing = useClothing({ ...maker, there: dresser?.status === 'ready' })
+  const [dressing, setDressing] = useState(false)
   /** Why Skyrim and the tools cannot start now. */
   const held = deploy.run ? HOLDS[deploy.run.kind] : outfits.building ? BUILDING : undefined
   const busy = working || !!collections.work
@@ -660,11 +664,23 @@ export function App(props: AppProps) {
       // The screens that need it say what is missing.
     })
   }, [launcher, id, revision, installed, still, act])
+  // Tools that came with Atrium are in the list from the start. Whoever removes one keeps it off.
+  useEffect(() => {
+    const given = asked.programs ?? []
+    const mine = (launch?.offers ?? []).map(({ kind }) => kind).filter((kind) => kind in BESIDE)
+    const kinds = mine.filter((kind) => !given.includes(kind))
+    if (!still || !kinds.length) return
+    setAsked({ ...asked, programs: [...given, ...kinds] })
+    act({ type: 'setUpTools', kinds }).catch(() => {
+      // They are still behind the button Add tool.
+    })
+  }, [still, launch, asked, setAsked, act])
   /** Asks once for each tool and profile, when nothing else is said or done. Only an answer counts. */
   useEffect(() => {
     if (!still || !id || launch?.profile !== id) return
     const known = asked[id] ?? []
-    const offers = launch.offers?.filter(({ kind }) => !known.includes(kind)) ?? []
+    const others = launch.offers?.filter(({ kind }) => !(kind in BESIDE)) ?? []
+    const offers = others.filter(({ kind }) => !known.includes(kind))
     // Its mod can go while the question is there.
     if (!offers.length) return setNote((note) => (note === asking.current ? null : note))
     if (note) return
@@ -1015,10 +1031,16 @@ export function App(props: AppProps) {
     }
   }
   async function start(tool: string, action: LaunchAction) {
-    if (await act(action))
-      setRuns({ ...runs, [profile!.id]: { ...runs[profile!.id], [tool]: Date.now() } })
+    if (await act(action)) ran(tool)
   }
-  const run = (id: string) => programs.run(id)
+  const ran = (tool: string) =>
+    setRuns({ ...runs, [profile!.id]: { ...runs[profile!.id], [tool]: Date.now() } })
+  const run = (id: string) => {
+    const kind = launch?.tools.find((tool) => tool.id === id)?.kind
+    if (kind !== 'clothing') return programs.run(id)
+    ran(id)
+    setDressing(true)
+  }
   /** Starts Skyrim, once it has the files of the profile, or `bare` without them. */
   async function play(bare = false) {
     const launchIt = async (state: LaunchState) => {
@@ -1216,7 +1238,6 @@ export function App(props: AppProps) {
         covered={covered}
         menus={menus}
         outfits={outfits.there ? !!outfits.plan && outfits.plan.needed !== false : undefined}
-        clothing={clothing.there ? !!clothing.is?.needed : undefined}
         unresolved={unresolved}
         stopping={health.stopping}
         halted={collections.halted}
@@ -1394,14 +1415,6 @@ export function App(props: AppProps) {
             off={running.includes('game') ? 'Close Skyrim to build outfits.' : held}
           />
         )}
-        {page === 'clothing' && (
-          <Clothing
-            clothing={clothing}
-            name={saved.name}
-            deployed={current}
-            off={running.includes('game') ? 'Close Skyrim to save the clothes.' : held}
-          />
-        )}
         {page === 'conflicts' && (
           <Conflicts
             key={saved.id}
@@ -1465,6 +1478,7 @@ export function App(props: AppProps) {
             run={(id) => void run(id)}
             purge={{ go: purge, off: nothing, busy: working }}
             act={act}
+            unsaved={!!clothing.is?.needed}
           />
         )}
         {page === 'settings' && (
@@ -1489,6 +1503,22 @@ export function App(props: AppProps) {
               await perform({ type: 'load' })
           }}
           close={() => setEditing(null)}
+        />
+      )}
+      {dressing && dresser && (
+        <Clothing
+          clothing={clothing}
+          name={saved.name}
+          off={running.includes('game') ? 'Close Skyrim to save the clothes.' : (held ?? off)}
+          deploy={
+            current
+              ? undefined
+              : () => {
+                  setDressing(false)
+                  void deploy.before(() => setDressing(true))
+                }
+          }
+          close={() => setDressing(false)}
         />
       )}
       {shown && (

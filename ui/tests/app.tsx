@@ -6,7 +6,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach } from 'vitest'
 import { App, type AppProps } from '../App'
 import type { DeploymentApi } from '../deployment'
-import type { LauncherApi } from '../launcher'
+import { BESIDE, type LauncherApi, type LaunchState } from '../launcher'
 import type { LogsApi } from '../logs'
 import type { Page } from '../features/Sidebar'
 import type { ProblemsApi } from '../problems'
@@ -32,6 +32,8 @@ globalThis.CSS ??= { escape: (text: string) => text.replace(/["\\]/g, '\\$&') } 
 /** The whole app on a real library in a temporary folder. */
 export const app = {
   dir: '',
+  /** Whether it has the tools that came with Atrium. */
+  own: false,
   guard: undefined as ((close: () => void) => boolean) | undefined,
   drop: (_: DropResult) => {},
 }
@@ -84,7 +86,12 @@ export const deployment: DeploymentApi = {
   progress: async () => () => {},
   cancel: async () => {},
 }
-export const launcher: LauncherApi = async (target, launcher) => bridge({ target, launcher })
+/** Atrium adds its own tools by itself, so most tests do not have them. */
+export const launcher: LauncherApi = async (target, action) => {
+  const state = bridge({ target, launcher: action }) as LaunchState | null
+  if (app.own || !state) return state
+  return { ...state, offers: state.offers?.filter(({ kind }) => !(kind in BESIDE)) }
+}
 
 const answer = async (request: unknown) => bridge({ request })
 /** The bridge answers every dialog of the system with the folder or file `picked`. */

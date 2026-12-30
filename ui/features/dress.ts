@@ -11,9 +11,10 @@ const NONE: ClothingRules = { rules: [], clothes: {} }
 /** Somebody who changes several things does not wait for each of them. */
 const PAUSE = 250
 
-/** Dresses people by rules, with the program for that, if it is beside Atrium. */
+/** Dresses people by rules, with the program for that. */
 export function useClothing({
   desk,
+  there,
   profile,
   deployed,
   busy,
@@ -26,6 +27,8 @@ export function useClothing({
   show,
 }: {
   desk: Desk | undefined
+  /** It is one of the tools, and its program is where it should be. */
+  there: boolean
   profile: string | undefined
   /** Another object after each deploy, and nothing if another profile is deployed. */
   deployed: object | undefined
@@ -43,7 +46,6 @@ export function useClothing({
   deploy: (after: () => unknown) => Promise<unknown>
   show: (note: Note | null) => void
 }) {
-  const [there, setThere] = useState(false)
   const [now, setNow] = useState<{ profile: string; is: Clothing; rules: ClothingRules }>()
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
@@ -54,17 +56,14 @@ export function useClothing({
   const works = useRef(false)
   const latest = useRef(rules)
   latest.current = rules
-  useEffect(() => {
-    void desk?.ask('hasClothing').then(setThere, () => {})
-  }, [desk])
 
-  const free = there && !!deployed && !busy && !saving
+  const free = there && !!desk && !!deployed && !busy && !saving
   useEffect(() => {
     if (!free || !profile) return
     let wanted = true
     const ask = () =>
       // It only looks at what is deployed, so no change has to be saved first.
-      desk!.ask('clothing', { target: { id: profile, revision: 0 }, rules }).then(
+      desk.ask('clothing', { target: { id: profile, revision: 0 }, rules }).then(
         (is) => {
           if (!wanted) return
           setError('')
@@ -121,8 +120,6 @@ export function useClothing({
   }
   const is = deployed && now?.profile === profile ? now?.is : undefined
   return {
-    /** The program is beside Atrium. */
-    there,
     is,
     /** The rules have changed since the program looked at them. */
     looking: !!is && now!.rules !== rules,

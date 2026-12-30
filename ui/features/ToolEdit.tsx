@@ -1,5 +1,5 @@
 import { useId, useState, type FormEvent } from 'react'
-import type { LaunchAction, Tool as Program } from '../launcher'
+import { BESIDE, type LaunchAction, type Tool as Program } from '../launcher'
 import { Dialog } from './Dialog'
 import { failure } from './failure'
 import { hint } from './Hint'
@@ -48,6 +48,8 @@ export function ToolEdit({
         await act({ type: 'setArguments', id: tool.id, arguments: command })
     })
   }
+  /** It is a part of Atrium, so there is nothing to choose about its program. */
+  const own = !!tool.kind && tool.kind in BESIDE
   const folder = tool.path.replace(/[\\/][^\\/]*$/, '')
   return (
     <Dialog title={'Edit ' + tool.name} className="at-tooledit" locked={busy} close={close}>
@@ -65,52 +67,56 @@ export function ToolEdit({
             value={name}
             onChange={(e) => setName(e.currentTarget.value)}
           />
-          <span className="label t-small">Program</span>
-          <div className="at-pick" role="group" aria-label="Program">
-            <output className="t-path">{tool.path}</output>
-            <Tool off={again}>Auto-find</Tool>
-            <Tool
-              off={tool.status === 'missing' ? undefined : again}
-              onClick={() => void attempt(() => act({ type: 'findTool', id: tool.id }))}
-            >
-              Browse
-            </Tool>
-          </div>
-          {tool.status === 'missing' && (
-            <p className="at-fail2 t-small">
-              This program was moved or deleted. Browse for where it is now.
-            </p>
-          )}
-          <label className="t-small" htmlFor={id + 'command'}>
-            Command line
-          </label>
-          <div className="at-pick">
-            <input
-              className="t-path"
-              id={id + 'command'}
-              maxLength={COMMAND}
-              autoComplete="off"
-              spellCheck={false}
-              placeholder="None"
-              value={command}
-              {...hint(
-                tool.suggested.includes('{backups}')
-                  ? 'Atrium fills in the folders for {game}, {data}, {plugins}, {output} and {backups}'
-                  : 'Atrium fills in the folders for {game}, {data}, {plugins} and {output}',
+          {!own && (
+            <>
+              <span className="label t-small">Program</span>
+              <div className="at-pick" role="group" aria-label="Program">
+                <output className="t-path">{tool.path}</output>
+                <Tool off={again}>Auto-find</Tool>
+                <Tool
+                  off={tool.status === 'missing' ? undefined : again}
+                  onClick={() => void attempt(() => act({ type: 'findTool', id: tool.id }))}
+                >
+                  Browse
+                </Tool>
+              </div>
+              {tool.status === 'missing' && (
+                <p className="at-fail2 t-small">
+                  This program was moved or deleted. Browse for where it is now.
+                </p>
               )}
-              onChange={(e) => setCommand(e.currentTarget.value)}
-            />
-            {tool.suggested && command.trim() !== tool.suggested && (
-              <Tool title={tool.suggested} onClick={() => setCommand(tool.suggested)}>
-                Use suggested
-              </Tool>
-            )}
-          </div>
-          <span className="label t-small">Start in</span>
-          <div className="at-pick" role="group" aria-label="Start in">
-            <output className="t-path none">{folder}</output>
-            <Tool off="Not possible yet. Tools start in their own folder.">Browse</Tool>
-          </div>
+              <label className="t-small" htmlFor={id + 'command'}>
+                Command line
+              </label>
+              <div className="at-pick">
+                <input
+                  className="t-path"
+                  id={id + 'command'}
+                  maxLength={COMMAND}
+                  autoComplete="off"
+                  spellCheck={false}
+                  placeholder="None"
+                  value={command}
+                  {...hint(
+                    tool.suggested.includes('{backups}')
+                      ? 'Atrium fills in the folders for {game}, {data}, {plugins}, {output} and {backups}'
+                      : 'Atrium fills in the folders for {game}, {data}, {plugins} and {output}',
+                  )}
+                  onChange={(e) => setCommand(e.currentTarget.value)}
+                />
+                {tool.suggested && command.trim() !== tool.suggested && (
+                  <Tool title={tool.suggested} onClick={() => setCommand(tool.suggested)}>
+                    Use suggested
+                  </Tool>
+                )}
+              </div>
+              <span className="label t-small">Start in</span>
+              <div className="at-pick" role="group" aria-label="Start in">
+                <output className="t-path none">{folder}</output>
+                <Tool off="Not possible yet. Tools start in their own folder.">Browse</Tool>
+              </div>
+            </>
+          )}
         </div>
         {error && (
           <p className="at-fail2 t-small" role="alert">

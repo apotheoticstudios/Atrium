@@ -226,8 +226,6 @@ export type Answers = {
   buildOutfits: Outfits | null
   /** Makes a mod of what was built. If nothing was, its last version is still in the profile. */
   keepOutfits: MadeMod
-  /** Whether the program for the clothing of NPCs is there. */
-  hasClothing: boolean
   clothing: Clothing
   /** Makes a mod of the rules. If nobody gets anything, its last version is still in the profile. */
   keepClothing: MadeMod

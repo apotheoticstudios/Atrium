@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import type { Clothing, ClothingRules } from '../clothing'
@@ -10,6 +10,7 @@ import {
   desk,
   dispatch,
   labelled,
+  launcher,
   mount,
   press,
   profile,
@@ -21,12 +22,15 @@ import {
   wait,
 } from './app'
 
+app.own = true
+
 const DISTRIBUTOR = 'SKSE/Plugins/po3_SpellPerkItemDistributor.dll'
 const INI = '~Atrium clothing_DISTR.ini'
 const data = (file: string) => join(app.dir, 'test-data', file)
 const read = () => readFileSync(data(INI), 'utf8')
-const status = () => text('.at-outbar [role=status]')
-const news = () => document.querySelector('[aria-label="NPC clothing, not saved yet"]')
+const status = () => text('.at-wardrobe > [role=status]')
+/** What Tools says about it. */
+const state = () => text('.at-toollist [data-id]:has([aria-label="Edit NPC clothing"]) .status')
 const select = (label: string) => labelled<HTMLSelectElement>(label)
 const lines = (group: string) =>
   [...document.querySelectorAll(`[role=group][aria-label="${group}"] li`)].map((li) =>
@@ -54,11 +58,21 @@ async function deployed(first = true) {
   const plan = bridge({ deployment: { type: 'preview', target: { id, revision } } })
   bridge({ deployment: { type: 'apply', id: (plan as { id: string }).id } })
 }
+/** Runs the tool, which opens its window. */
+const run = () => press('Run NPC clothing')
+/** The page Tools of a new Atrium, with this window. */
 async function show(props: { desk?: Desk } = {}) {
   await mount(props)
-  await until(() => document.querySelector('[href="#clothing"]'))
-  await visit('clothing')
-  await until(() => document.querySelector('.at-outbar'))
+  await visit('tools')
+  await until(() => button('Run NPC clothing'))
+  await run()
+  await until(
+    () =>
+      button('Dress everyone') ??
+      button('Clear the list') ??
+      button('Deploy') ??
+      button('Try again'),
+  )
 }
 /** A deployed profile with two mods. The program is the stand-in beside the bridge. */
 async function open() {
@@ -77,11 +91,11 @@ async function open() {
 test('one press dresses everyone, and nothing changes before the second one', async () => {
   await open()
   expect(status()).toBe('2 mods have clothes that nobody wears yet.')
-  expect(news()).toBeNull()
+  expect(state()).toBe('Ready')
   await press('Dress everyone')
   await until(() => status().startsWith('2 people'))
   expect(status()).toBe('2 people get new clothes once you save.')
-  expect(news()).not.toBeNull()
+  expect(state()).toBe('Not saved yet')
   expect(lines('Who gets what')).toEqual([['Guards 1 person'], ['Farmers 1 person']])
   expect(lines('Everybody')).toEqual([
     ['First of the Guards (Guards)', 'Silk.esp, Wool.esp'],
@@ -95,10 +109,13 @@ test('one press dresses everyone, and nothing changes before the second one', as
   await until(() => document.querySelector('.at-note'))
   expect(text('.at-note')).toContain('The clothes are saved')
   expect(read()).toContain('Guards')
+  // Notes are behind a window, so it went away before.
+  expect(document.querySelector('.at-wardrobe')).toBeNull()
+  await run()
   await until(() => status().endsWith('it is saved.'))
   expect(status()).toBe('2 people get new clothes, and it is saved.')
   expect(button('Save and deploy')).toBeUndefined()
-  expect(news()).toBeNull()
+  expect(state()).toBe('Ready')
 
   // A copy of the profile or another PC has the same list, and so has a restart.
   localStorage.removeItem('atrium.clothing')
@@ -122,12 +139,14 @@ test('one press dresses everyone, and nothing changes before the second one', as
   expect((await profile()).rows).toHaveLength(4)
 
   // Without a list, people get their own clothes back.
+  await run()
   await until(() => status().endsWith('it is saved.'))
   await press('Clear the list')
   await until(() => button('Save and deploy'))
   expect(status()).toBe('The list is empty, so everybody gets their own clothes back.')
   await press('Save and deploy')
   await until(() => !existsSync(data(INI)))
+  await run()
   expect((await profile()).rows.map(({ enabled }) => enabled)).toEqual([true, true, true, false])
   await until(() => status() === '2 mods have clothes that nobody wears yet.')
   expect(status()).toBe('2 mods have clothes that nobody wears yet.')
@@ -234,9 +253,7 @@ async function made(plan: (rules: ClothingRules) => Clothing | string) {
   }) as Desk['ask']
   await dispatch({ type: 'load' })
   await deployed()
-  await mount({ desk: { ...desk, ask } })
-  await visit('clothing')
-  await until(() => document.querySelector('.at-outbar') ?? button('Try again'))
+  await show({ desk: { ...desk, ask } })
   return sent
 }
 
@@ -265,6 +282,7 @@ test('it only offers groups that are in the game, and finds somebody in a long l
   expect(sent.at(-1)!.clothes).toEqual({})
   await press('Save and deploy')
   expect(text('.at-note')).toContain('Can’t save the clothesThe disk is full.')
+  await run()
   expect((button('Save and deploy') as HTMLButtonElement).disabled).toBe(false)
 })
 
@@ -276,16 +294,11 @@ test('without the mod that dresses people, nothing can be saved', async () => {
   expect((button('Save and deploy') as HTMLButtonElement).disabled).toBe(true)
 })
 
-test('without the program or a deployed profile, there is nothing to press', async () => {
+test('a failure is in the window, and can be tried again', async () => {
   await made(() => 'Data is damaged.')
-  expect(query('main').textContent).toContain('Data is damaged.')
+  expect(status()).toBe('Data is damaged.')
   expect(button('Try again')).toBeDefined()
-  expect(news()).toBeNull()
-  const ask = (async (type: string, body: unknown) =>
-    type === 'hasClothing' ? false : desk.ask(type as never, body as never)) as Desk['ask']
-  await mount({ desk: { ...desk, ask } })
-  expect(document.querySelector('[href="#clothing"]')).toBeNull()
-  expect(document.querySelector('[href="#outfits"]')).not.toBeNull()
+  expect(state()).toBe('Ready')
 })
 
 test('it does not look at a folder without the profile', async () => {
@@ -295,11 +308,53 @@ test('it does not look at a folder without the profile', async () => {
     return desk.ask(type as never, body as never)
   }) as Desk['ask']
   await dispatch({ type: 'load' })
-  await mount({ desk: { ...desk, ask } })
-  await until(() => document.querySelector('[href="#clothing"]'))
-  await visit('clothing')
+  await show({ desk: { ...desk, ask } })
   // Longer than the page waits before it asks.
   await wait(400)
-  expect(query('main').textContent).toBe('Deploy Default to dress its people here.')
+  expect(status()).toBe('Deploy Default to dress its people here.')
   expect(asked).not.toContain('clothing')
+})
+
+test('Deploy in the window opens it again with an answer', async () => {
+  await dispatch({ type: 'load' })
+  const rows = [mod(1, 'Distributor', DISTRIBUTOR), mod(2, 'Silk', 'Silk.esp')]
+  const { id, revision } = await profile()
+  await dispatch({ type: 'save', target: { id, revision }, rows })
+  bridge({ deployment: { type: 'choose' } })
+  await show()
+  expect(status()).toBe('Deploy Default to dress its people here.')
+  await press('Deploy')
+  await until(() => button('Dress everyone'))
+  expect(status()).toBe('1 mod has clothes that nobody wears yet.')
+  expect(existsSync(data('Silk.esp'))).toBe(true)
+})
+
+test('it is a tool like the others, and stays away once it is removed', async () => {
+  await open()
+  await press('Close')
+  expect(document.querySelector('.at-wardrobe')).toBeNull()
+  // A pinned one opens the same window from every page.
+  await press('Pin NPC clothing')
+  await visit('mods')
+  await press('Run NPC clothing')
+  expect(status()).toBe('2 mods have clothes that nobody wears yet.')
+  await press('Close')
+  await visit('tools')
+  expect(text('.at-toollist [data-id]:has([aria-label="Edit NPC clothing"])')).toMatch(/\d:\d\d/)
+  await press('Edit NPC clothing')
+  expect(document.querySelector('.at-tooledit [aria-label="Program"]')).toBeNull()
+  await press('Remove')
+  await until(() => !button('Run NPC clothing'))
+  await mount()
+  await visit('tools')
+  await wait(100)
+  expect(button('Run NPC clothing')).toBeUndefined()
+  expect(document.querySelector('.at-note')).toBeNull()
+  // Atrium can move after that. The program is beside it all the same.
+  const old = join(app.dir, 'atrium-clothing.exe')
+  writeFileSync(old, '')
+  writeFileSync(join(app.dir, 'tool'), old)
+  await launcher(null, { type: 'addTool' })
+  await show()
+  expect(state()).toBe('Ready')
 })

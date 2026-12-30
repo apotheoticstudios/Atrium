@@ -6407,6 +6407,34 @@ body {
   width: 100%;
   margin: 0;
 }
+.at-dialog.at-wardrobe[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(860px, 100% - 32px);
+  max-width: none;
+  height: min(720px, 100% - 32px);
+}
+.at-dialog.at-wardrobe h2 {
+  margin-bottom: var(--space-1);
+}
+.at-wardrobe > p {
+  margin: 0 0 var(--space-3);
+}
+.at-wardrobe > footer {
+  margin-top: var(--space-4);
+}
+.at-clothing {
+  flex: 1;
+  width: auto;
+  max-width: none;
+  min-height: 0;
+  margin: 0 -20px;
+  padding: 0 20px;
+  overflow: hidden auto;
+  border-block: 1px solid var(--line);
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
+}
 .at-clothing .rules > li {
   grid-template-columns: minmax(0, 1fr) 200px 180px auto;
 }
@@ -6432,14 +6460,7 @@ body {
   width: 220px;
   margin-top: var(--space-4);
 }
-.at-outbar > div {
-  display: flex;
-  gap: var(--space-2);
-}
 /* With the pages that need a program, the 13 links share what the rest leaves of a low window. */
 .at-court:has([href='#menus'], [href='#outfits']) a:not(.gear) {
   min-height: clamp(23px, calc((100vh - 317px) / 13), 34px);
-}
-.at-court:has([href='#clothing']) a:not(.gear) {
-  min-height: clamp(21px, calc((100vh - 321px) / 14), 34px);
 }

@@ -136,7 +136,7 @@ const XEDIT: &str = r#"-SSE -D:"{data}" -P:"{plugins}""#;
 const OWN_XEDIT: &str = r#"-SSE -D:"{data}\" -P:"{plugins}" -B:"{backups}\""#;
 /// These end their folders with a backslash, and only take the plugins.txt that the game uses.
 const DYNDOLOD: &str = r#"-sse -d:"{data}\" -o:"{output}\""#;
-const KNOWN: [Known; 17] = [
+const KNOWN: [Known; 18] = [
     known(
         "xedit",
         "SSEEdit",
@@ -204,6 +204,11 @@ const KNOWN: [Known; 17] = [
     known("pgpatcher", "PGPatcher", &["pgpatcher", "parallaxgen"], ""),
     known("creationkit", "Creation Kit", &["creationkit"], ""),
     known("synthesis", "Synthesis", &["synthesis"], ""),
+    // One of `BESIDE`.
+    Known {
+        needs_deployment: false,
+        ..known("clothing", "NPC clothing", &["atriumclothing"], "")
+    },
     Known {
         needs_deployment: false,
         ..known("nifskope", "NifSkope", &["nifskope"], "")
