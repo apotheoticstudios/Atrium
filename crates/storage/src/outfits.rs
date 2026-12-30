@@ -120,8 +120,8 @@ impl Store {
         check(&self.0, target)?;
         let data = plain(&self.deployed_data(&target.id, true)?);
         let folder = data.join("CalienteTools").join("BodySlide");
-        // Up to 5.x it came with one for 32 and one for 64 bits.
-        let own = ["BodySlide x64.exe", "BodySlide.exe"].map(|name| folder.join(name));
+        // Only up to 5.x there was one for 64 bits beside it. It can be left from then.
+        let own = ["BodySlide.exe", "BodySlide x64.exe"].map(|name| folder.join(name));
         let own = own.into_iter().find(|program| program.is_file());
         own.ok_or(NO_BODYSLIDE)
     }
@@ -516,10 +516,12 @@ mod tests {
         assert_eq!(fs::read_dir(written).unwrap().count(), 0);
         assert_eq!(build(Some(&own)), Ok(()));
         // It is another one by the time of the yes.
-        let old = own.with_file_name("BodySlide.exe");
-        fs::rename(&own, &old).unwrap();
+        let new = own.with_file_name("BodySlide.exe");
+        fs::copy(&own, &new).unwrap();
         assert_eq!(build(Some(&own)), Err("STALE_TOOL"));
-        fs::remove_file(old).unwrap();
+        assert_eq!(build(Some(&new)), Ok(()));
+        fs::remove_file(new).unwrap();
+        fs::remove_file(&own).unwrap();
         assert_eq!(build(Some(&own)), Err("NO_BODYSLIDE"));
     }
 

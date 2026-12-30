@@ -25,8 +25,6 @@ export type Outfits = {
   /** The mods that these two kinds of meshes are from, as far as Atrium knows. */
   mods: Record<string, string>
   unknownBodies: string[]
-  /** Bodies without a preset. */
-  noPreset: string[]
   /** Outfits with the name of another one, which BodySlide does not see. */
   twice: string[]
   unreadable: string[]

@@ -68,7 +68,7 @@ fn main() {
         "builds": if asks { json!([]) } else { json!([build]) },
         "questions": if asks { json!([question]) } else { json!([]) },
         "failed": [], "guessed": [], "without": [], "unknownBodies": [], "noFiles": without,
-        "noPreset": [], "children": [], "twice": [], "unreadable": [],
+        "children": [], "twice": [], "unreadable": [],
         // For the tests of the library.
         "beneath": beneath,
         "answers": args[3..].iter().filter(|arg| {

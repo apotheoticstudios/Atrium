@@ -187,7 +187,6 @@ const PLAN: Outfits = {
   noFiles: ['meshes\\a\\one', 'meshes\\a\\two', 'meshes\\odd'],
   mods: { 'meshes\\a\\one': 'Old Robes 1.0', 'meshes\\a\\two': 'Old Robes 1.0' },
   unknownBodies: ['Oak Nude'],
-  noPreset: ['UBE'],
   twice: ['Twin'],
   unreadable: ['Odd'],
 }
@@ -235,7 +234,6 @@ test('the page says what does not fit, and names the mods', async () => {
   await show(PLAN)
   expect(status()).toBe('1,199 outfits are up to date.')
   expect(lines('Not built')).toEqual([
-    ['UBE', 'No preset fits this body. Make one in BodySlide.'],
     ['Oak Nude', 'Atrium does not know this body.'],
     ['Silk 3BA', 'Unable to load input nif'],
     ['Wool 3BA', 'BodySlide does not say why. It must be version 6.1 or newer.'],

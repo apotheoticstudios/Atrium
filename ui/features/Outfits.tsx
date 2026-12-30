@@ -65,10 +65,6 @@ export function Outfits({
   const setPreset = (body: string, preset: string) =>
     choose({ ...choice, presets: { ...choice.presets, [body]: preset } })
   const notBuilt: [string, string][] = [
-    ...plan.noPreset.map((body): [string, string] => [
-      body,
-      'No preset fits this body. Make one in BodySlide.',
-    ]),
     ...plan.unknownBodies.map((set): [string, string] => [set, 'Atrium does not know this body.']),
     ...failed.map(({ set, why }): [string, string] => [set, why ?? NO_REASON]),
     ...plan.twice.map((set): [string, string] => [set, 'Another outfit has the same name.']),
