@@ -39,23 +39,31 @@ jobs:
           path: target/debug/atrium.exe
           if-no-files-found: error
           retention-days: 5
-      # Never part of a push. It replaces the exe of the build above.
-      - run: npm run tauri -- build --debug --no-bundle --ci --features game-folder
-        if: matrix.os == 'windows-latest' && github.event_name == 'workflow_dispatch' && inputs.game-folder
-      - uses: actions/upload-artifact@v7
-        if: matrix.os == 'windows-latest' && github.event_name == 'workflow_dispatch' && inputs.game-folder
+  # Never part of a push. It runs beside the tests, so its files are there before those are done.
+  test-build:
+    if: github.event_name == 'workflow_dispatch' && inputs.game-folder
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
         with:
-          name: atrium-only-for-tests-with-a-spare-copy-of-skyrim
-          path: target/debug/atrium.exe
-          if-no-files-found: error
-          retention-days: 5
+          node-version: 24
+          cache: npm
+      - run: rustup toolchain install stable --profile minimal
+      - run: rustup default stable
+      - run: npm ci
       # As fast as Atrium gets, for measuring. It has no console, which the tests of a deployment need.
       - run: npm run tauri -- build --no-bundle --ci --features game-folder
-        if: matrix.os == 'windows-latest' && github.event_name == 'workflow_dispatch' && inputs.game-folder
       - uses: actions/upload-artifact@v7
-        if: matrix.os == 'windows-latest' && github.event_name == 'workflow_dispatch' && inputs.game-folder
         with:
           name: atrium-only-for-tests-with-a-spare-copy-of-skyrim-optimized
           path: target/release/atrium.exe
+          if-no-files-found: error
+          retention-days: 5
+      - run: npm run tauri -- build --debug --no-bundle --ci --features game-folder
+      - uses: actions/upload-artifact@v7
+        with:
+          name: atrium-only-for-tests-with-a-spare-copy-of-skyrim
+          path: target/debug/atrium.exe
           if-no-files-found: error
           retention-days: 5

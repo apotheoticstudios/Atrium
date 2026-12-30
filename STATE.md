@@ -52,7 +52,7 @@ States: `ready`, `doing`, `passed`, `failed`, `blocked` (say by what), `waiting`
 
 `341ba89`, `43ddacf` and `b0fdda8` each change the library, and older builds cannot open it afterwards. So go from top to bottom, or use the newest build for all rows.
 
-Builds: `8ab2699` is in the folder `build15` in the VM. Newer ones come from GitHub Actions, as the download that ends in `-optimized`, once the Windows job has passed.
+Builds: `8ab2699` is in the folder `build15` in the VM. Newer ones come from GitHub Actions, as the download that ends in `-optimized`. That one is there before the tests of the same run are done, so wait until `verify (windows-latest)` has passed.
 
 Limits:
 

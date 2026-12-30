@@ -461,7 +461,7 @@ Deploying into Skyrim's own folder is built and switched off. Without the featur
 npm run tauri -- build --debug --no-bundle --features game-folder
 ```
 
-On GitHub, **Actions** > **Atrium desktop** > **Run workflow** builds it for Windows if you tick the box there. Its download is `atrium-only-for-tests-with-a-spare-copy-of-skyrim`. The one with `-optimized` at its end is a release build of the same, for measuring how fast Atrium is. It has no console. A push never builds either of them. No page chooses Skyrim as the target yet, so call `chooseGame` in the console of the window: `__TAURI__.core.invoke('deployment', { request: { type: 'chooseGame' } })`.
+On GitHub, **Actions** > **Atrium desktop** > **Run workflow** builds it for Windows if you tick the box there. Its download is `atrium-only-for-tests-with-a-spare-copy-of-skyrim`. The one with `-optimized` at its end is a release build of the same, for measuring how fast Atrium is. It has no console. Both come from the job `test-build`, which runs beside the tests, so wait for `verify (windows-latest)` before you rely on them. A push never builds either of them. No page chooses Skyrim as the target yet, so call `chooseGame` in the console of the window: `__TAURI__.core.invoke('deployment', { request: { type: 'chooseGame' } })`.
 
 A deployment then also places plugins, INI files and, if the profile has its own, saves. A copy of such a profile has its own too, and starts without any. What was there before comes back after a purge. Settings are compared one by one and load orders by plugin, so changes that the game made go into the profile.
 
