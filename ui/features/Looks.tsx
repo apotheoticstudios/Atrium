@@ -49,6 +49,17 @@ export function Looks({
       </footer>
     </Dialog>
   )
+  const { everybody, rules, player } = all
+  const empty = !everybody && !rules.length && player === null
+  const clear = !empty && (
+    <button
+      className="at-btn t-strong"
+      disabled={saving}
+      onClick={() => choose({ everybody: false, rules: [], player: null })}
+    >
+      Clear the list
+    </button>
+  )
   if (deploy)
     return shell(
       `Deploy ${name} to choose the looks of its people here.`,
@@ -62,19 +73,21 @@ export function Looks({
       ? shell(
           error,
           undefined,
-          <button className="at-btn t-strong primary" onClick={again}>
-            Try again
-          </button>,
+          <>
+            {/* The list itself can be what the program refuses. */}
+            {clear}
+            <button className="at-btn t-strong primary" onClick={again}>
+              Try again
+            </button>
+          </>,
         )
       : shell('Looking at the shapes and skins')
 
   const { plan, groups, needed } = is
-  const { everybody, rules, player } = all
   const shapes = merge(is.presets.map(({ sex, ...one }) => ({ ...one, sexes: [sex] })))
   const skins = merge(is.skins)
   const paints = is.paints.map(({ name }): Option => [name, name])
   const [shape, skin] = [is.presets, is.skins].map((list) => list.some(({ fits }) => fits))
-  const empty = !everybody && !rules.length && player === null
   const gets = plan?.npcs.filter(({ shape, skin, paints }) => shape || skin || paints.length) ?? []
   const done = needed ? ' once you save.' : ', and it is saved.'
   const state = saving
@@ -233,15 +246,7 @@ export function Looks({
       )}
     </>,
     <>
-      {!empty && (
-        <button
-          className="at-btn t-strong"
-          disabled={saving}
-          onClick={() => choose({ everybody: false, rules: [], player: null })}
-        >
-          Clear the list
-        </button>
-      )}
+      {clear}
       {!everybody && (
         <button
           className={'at-btn t-strong' + (needed || !empty ? '' : ' primary')}

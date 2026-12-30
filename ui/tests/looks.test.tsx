@@ -279,6 +279,15 @@ test('a failure is in the window, and can be tried again', async () => {
   expect(dialog()).toBeNull()
 })
 
+test('a list that the program refuses can be cleared', async () => {
+  await made(({ rules }) => (rules.length ? 'This rule is damaged.' : IS))
+  await type(select('Add a group'), 'Guards')
+  await until(() => status() === 'This rule is damaged.')
+  await press('Clear the list')
+  await until(() => button('Give everyone a look'))
+  expect(button('Clear the list')).toBeUndefined()
+})
+
 test('Deploy in the window opens it again with an answer', async () => {
   const asked: string[] = []
   const ask = (async (type: string, body: unknown) => {
