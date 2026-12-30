@@ -16,6 +16,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
+- NPC clothing becomes a tool in Tools that opens a pop-up, and leaves the sidebar: `crates/storage/src/clothing.rs`, `requests.rs`, `launcher/tools.rs` and `from_mods.rs`, `ui/App.tsx`, `ui/features/Clothing.tsx`, `dress.ts`, `Tools.tsx`, `ToolEdit.tsx`, `Sidebar.tsx`, `ui/design.css`, with their tests.
 - A pop-up window that gives NPCs shapes, skins and paints, opened from the page Tools and hidden without a program beside Atrium: `crates/storage/src/looks.rs`, `clothing.rs` (a part of it shared), `ui/looks.ts`, `ui/features/Looks.tsx`, `ui/features/looks.ts`, `Tools.tsx`, `ui/icons.tsx`, `ui/design.css`, with their tests, and a few lines in `requests.rs`, `ui/requests.ts`, `ui/main.tsx`, `ui/App.tsx` and `package.json`.
 - Mod settings opens as a dialog from Tools, not as a page: `ui/App.tsx`, `ui/features/ModSettings.tsx`, `Tools.tsx`, `Sidebar.tsx`, `ui/design.css`, `ui/requests.ts`, `crates/storage/src/mod_settings.rs`, `requests.rs`, with their tests.
 
