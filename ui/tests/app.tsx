@@ -22,6 +22,14 @@ HTMLDialogElement.prototype.showModal = function () {
 HTMLDialogElement.prototype.close = function () {
   this.open = false
 }
+/** All that is there is on the screen. */
+globalThis.IntersectionObserver ??= class {
+  constructor(private seen: (all: { isIntersecting: boolean }[]) => void) {}
+  observe() {
+    this.seen([{ isIntersecting: true }])
+  }
+  disconnect() {}
+} as never
 // Newer versions of Node have an empty one of their own, which hides the one of jsdom.
 Object.defineProperty(globalThis, 'localStorage', {
   configurable: true,

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import type { Clothing, ClothingPicture, ClothingRules, Garment, Kind } from '../clothing'
+import type { ClothingMod, ClothingPicture, ClothingRules, Garment, Kind } from '../clothing'
 import { Icon } from '../icons'
 import { Choices, Select, type Tile } from './Bench'
 
@@ -32,37 +32,68 @@ export function nameOf(name: string) {
 }
 
 /** A mod often has a coat as a piece and as an outfit. Both have one name, and look the same. */
-export function alike(all: Garment[]) {
-  const found = new Map<string, Garment[]>()
+export function alike<One extends Garment>(all: One[]) {
+  const found: { name: string; all: One[] }[] = []
+  const named = new Map<string, typeof found>()
   for (const one of all) {
-    const same = found.get(nameOf(one.name))
-    if (same) same.push(one)
-    else found.set(nameOf(one.name), [one])
+    const name = nameOf(one.name)
+    const own = named.get(name) ?? []
+    named.set(name, own)
+    // Two that are written the same are two things, such as a "Fur Armor" with and without sleeves.
+    const same = own.find(({ all }) => !all.some((other) => other.name === one.name))
+    if (same) {
+      same.all.push(one)
+      continue
+    }
+    const first = { name, all: [one] }
+    own.push(first)
+    found.push(first)
   }
-  return [...found].map(([name, all]) => ({ name, ids: all.map(({ id }) => id) }))
+  return found
 }
 
-type Own = Garment & { mod: string; game: boolean; kind?: Kind }
+type Own = Garment & {
+  mod: string
+  game: boolean
+  kind?: Kind
+  /** Why the program does not know its kind. */
+  why?: string
+  /** The user said that it is for nobody. */
+  left: boolean
+}
+/** What the clothes of a mod are, with what the user says about each and about the whole mod. */
+export function sorted(
+  { name: mod, game, clothes: own = {}, unsorted = {} }: ClothingMod,
+  clothes: ClothingRules['clothes'],
+): Own[] {
+  const whole = clothes[mod]
+  const all: (Garment & { kind?: Kind; why?: string })[] = [
+    ...kinds.flatMap(([kind]) => (own[kind] ?? []).map((one) => ({ ...one, kind }))),
+    ...Object.entries(unsorted).flatMap(([why, all]) => all.map((one) => ({ ...one, why }))),
+  ]
+  return all.map(({ kind, ...one }) => {
+    const said = clothes[one.id]
+    // Whoever calls a whole mod fine does not mean its underwear.
+    const usual = !one.why || WEARABLE.includes(one.why) ? (whole ?? kind) : undefined
+    return { ...one, mod, game, kind: said ?? usual, left: whole === null || said === null }
+  })
+}
+/** Whether its place is with those that the user said the kind of, all together. */
+export const isPlaced = ({ why, mod }: Own, clothes: ClothingRules['clothes']) =>
+  !why || (!!clothes[mod] && WEARABLE.includes(why))
 /** All that somebody can wear for the day. What is in the game already comes last. */
-export function garments({ mods }: Clothing, clothes: ClothingRules['clothes']): Own[] {
-  const all = mods.flatMap(({ name: mod, game, clothes: own = {}, unsorted = {} }) => [
-    ...kinds.flatMap(([kind]) => (own[kind] ?? []).map((one) => ({ ...one, mod, game, kind }))),
-    ...WEARABLE.flatMap((why) => (unsorted[why] ?? []).map((one) => ({ ...one, mod, game }))),
-  ])
-  const seen = new Set<string>()
-  return all
-    .filter(({ id, name, mod }) => {
-      if (clothes[id] === null || (!clothes[id] && clothes[mod] === null)) return false
-      const same = mod + '\n' + nameOf(name)
-      return !seen.has(same) && seen.add(same)
+export const garments = (all: Own[][]) =>
+  all
+    .flatMap((own) => {
+      const can = ({ left, kind, why = '' }: Own) => !left && (!!kind || WEARABLE.includes(why))
+      return alike(own.filter(can)).map(({ all }) => all[0]!)
     })
     .sort((a, b) => +a.game - +b.game)
-}
 
 /** How many pictures one question is about. Each has to be drawn the first time. */
 const AT_ONCE = 12
-/** Pictures of the clothes that are on the screen. */
-export function usePictures(ask: (things: string[]) => Promise<ClothingPicture[]>) {
+/** Pictures of the clothes that are on the screen. While the game folder changes, there are none. */
+export function usePictures(ask: (things: string[]) => Promise<ClothingPicture[]>, busy: boolean) {
   const [all, setAll] = useState(() => new Map<string, ClothingPicture | null>())
   const known = useRef(new Set<string>())
   const wanted = useRef<string[]>([])
@@ -72,6 +103,9 @@ export function usePictures(ask: (things: string[]) => Promise<ClothingPicture[]
     here.current = true
     return () => void (here.current = false)
   }, [])
+  useEffect(() => {
+    if (!busy && wanted.current.length && !works.current) void work()
+  }, [busy])
   async function work() {
     works.current = true
     // All that came to the screen together goes into one question.
@@ -79,8 +113,12 @@ export function usePictures(ask: (things: string[]) => Promise<ClothingPicture[]
     while (wanted.current.length && here.current) {
       // What came last is what somebody looks at now.
       const some = wanted.current.splice(-AT_ONCE)
-      const got = await ask(some).catch(() => [])
-      setAll((old) => new Map([...old, ...some.map((id, i) => [id, got[i] ?? null] as const)]))
+      const got = await ask(some).catch(() => undefined)
+      setAll((old) => new Map([...old, ...some.map((id, i) => [id, got?.[i] ?? null] as const)]))
+      if (got) continue
+      // It asks again with the next one that somebody looks at, or once the game is ready.
+      wanted.current.push(...some)
+      break
     }
     works.current = false
   }
@@ -90,7 +128,13 @@ export function usePictures(ask: (things: string[]) => Promise<ClothingPicture[]
       if (known.current.has(id)) return
       known.current.add(id)
       wanted.current.push(id)
-      if (!works.current) void work()
+      if (!works.current && !busy) void work()
+    },
+    /** It is not on the screen any more. */
+    drop: (id: string) => {
+      if (!wanted.current.includes(id)) return
+      wanted.current = wanted.current.filter((one) => one !== id)
+      known.current.delete(id)
     },
   }
 }
@@ -100,7 +144,7 @@ export type Pictures = ReturnType<typeof usePictures>
 export function Picture({
   of,
   woman,
-  pictures: { all, want },
+  pictures: { all, want, drop },
 }: {
   /** Nothing if there is no single thing to show. */
   of?: string
@@ -108,13 +152,22 @@ export function Picture({
   woman?: boolean | null
   pictures: Pictures
 }) {
+  const box = useRef<HTMLSpanElement>(null)
   useEffect(() => {
-    if (of) want(of)
+    if (!of) return
+    const watch = new IntersectionObserver((seen) =>
+      seen.at(-1)!.isIntersecting ? want(of) : drop(of),
+    )
+    watch.observe(box.current!)
+    return () => {
+      watch.disconnect()
+      drop(of)
+    }
   }, [of])
   const one = of ? all.get(of) : null
   const src = woman === false ? (one?.men ?? one?.women) : (one?.women ?? one?.men)
   return (
-    <span className={'picture' + (one === undefined ? ' waits' : '')} aria-hidden="true">
+    <span ref={box} className={'picture' + (one === undefined ? ' waits' : '')} aria-hidden="true">
       {src ? <img src={src} alt="" /> : one === null || one ? <Icon name="clothing" /> : null}
     </span>
   )
@@ -124,6 +177,7 @@ export function Picture({
 export function Pick({
   label,
   all,
+  known,
   chosen,
   first,
   woman,
@@ -132,6 +186,8 @@ export function Pick({
 }: {
   label: string
   all: Own[]
+  /** What there is of all mods, also what nobody can have. */
+  known: Own[][]
   chosen: string[]
   /** What stands before the clothes. */
   first?: Tile
@@ -143,7 +199,11 @@ export function Pick({
 }) {
   const [kind, setKind] = useState('')
   const there = kinds.filter(([kind]) => all.some((one) => one.kind === kind))
-  const tiles = all
+  // One that is chosen can be the other one of two that look the same.
+  const others = chosen
+    .filter((id) => !all.some((one) => one.id === id))
+    .map((id) => [id, known.flat().find((one) => one.id === id)] as const)
+  const tiles = [...others.flatMap(([, one]) => (one && !one.left ? [one] : [])), ...all]
     .filter((one) => !kind || one.kind === kind || chosen.includes(one.id))
     .map(({ id, name, mod, game, kind }) => {
       const is = pictures.all.get(id)
@@ -154,21 +214,25 @@ export function Pick({
         about: from,
         words: `${name} ${kind ? KINDS[kind] : ''}`,
         picture: <Picture of={id} woman={woman} pictures={pictures} />,
-        off:
-          woman === false && is?.women && !is.men
+        off: is?.why
+          ? undefined
+          : woman === false && is?.women && !is.men
             ? 'It is only made for women'
             : woman && is?.men && !is.women
               ? 'It is only made for men'
               : undefined,
       }
     })
-  const gone = chosen
-    .filter((id) => !all.some((one) => one.id === id))
-    .map((id) => ({ value: id, name: 'Not there any more', about: id.split('~')[1] }))
+  const gone = others.flatMap(([id, one]) =>
+    one?.left
+      ? [{ value: id, name: nameOf(one.name), about: 'You left it out' }]
+      : one
+        ? []
+        : [{ value: id, name: 'Not there any more', about: id.split('~')[1] }],
+  )
   return (
     <Choices
       {...more}
-      key={kind}
       title="Clothes"
       label={label}
       find="Find clothes or a mod"

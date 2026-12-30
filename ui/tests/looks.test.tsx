@@ -353,7 +353,7 @@ test('it offers only what is there, and finds somebody in a long list', async ()
   expect(choices('Shape of your character')).toEqual([
     'As it is',
     'BothFor women and men',
-    'LeanFor men, made for another body',
+    'LeanFor men. Made for another body',
   ])
   await go('Guards')
   expect(document.querySelector('[aria-label="Skin for Guards"]')).toBeNull()
@@ -382,6 +382,100 @@ test('it offers only what is there, and finds somebody in a long list', async ()
   await press('Save and deploy')
   await until(() => document.querySelector('.at-note'))
   expect(text('.at-note')).toContain('Can’t save the looksThe disk is full.')
+})
+
+/** A woman and a man, and shapes and skins of several mods. */
+const TWO: Looks = {
+  ...IS,
+  groups: [{ name: 'Guards', npcs: 2, women: 2, men: 0 }],
+  presets: [
+    { name: 'Lean', sex: 'male', fits: true },
+    { name: 'Slim', sex: 'female', fits: true, mod: 'Shapes of the North' },
+  ],
+  skins: [
+    { name: 'Fair', sexes: ['female'], fits: true, mod: 'Fair' },
+    { name: 'Rough', sexes: ['male'], fits: true, now: true },
+  ],
+  paints: [{ name: 'Runes: Oak', places: ['body'], mod: 'Runes' }],
+  plan: {
+    ...IS.plan!,
+    npcs: [
+      { ...person('Hilde'), other_records: ['0xHilde2'], woman: true, group: 'Guards' },
+      { ...person('Olaf'), woman: false },
+    ],
+  },
+}
+
+test('one person can have a look of their own', async () => {
+  const sent = await made(() => TWO)
+  await press('Give everyone a look')
+  await looked()
+  await go('Guards')
+  // There are no men among them.
+  expect(document.querySelector('[aria-label="Shape of men for Guards"]')).toBeNull()
+  await press('Hilde')
+  await press('Choose a look: Hilde')
+  expect(text('.at-logbar h2')).toBe('Hilde')
+  expect(choices('Shape of Hilde')).toEqual([
+    'AutomaticWhat their group gets: one of A, B',
+    'SlimFrom Shapes of the North',
+  ])
+  expect(choices('Skin of Hilde')).toEqual(['AutomaticWhat their group gets', 'Fair'])
+  await choose('Shape of Hilde', 'Slim')
+  await choose('Tattoos of Hilde', 'Runes: Oak')
+  await looked()
+  const rule = {
+    ...{ name: 'Hilde', who: { npcs: ['0xHilde', '0xHilde2'] }, presets: ['Slim'], skins: [] },
+    ...{ paints: ['Runes: Oak'], chance: 100 },
+  }
+  expect(sent.at(-1)!.rules).toEqual([rule])
+  // It comes before the rule of a group, whichever was first.
+  await go('Guards')
+  await choose('Skin for Guards', 'Fair')
+  await looked()
+  expect(sent.at(-1)!.rules.map(({ name }) => name)).toEqual(['Hilde', 'Guards'])
+  await go('Hilde')
+  expect(chosen('Shape of Hilde')).toEqual(['Slim'])
+  await choose('Shape of Hilde', 'Automatic')
+  await choose('Tattoos of Hilde', 'Runes: Oak')
+  await looked()
+  expect(sent.at(-1)!.rules.map(({ name }) => name)).toEqual(['Guards'])
+  expect(chosen('Tattoos of Hilde')).toEqual(['Automatic'])
+
+  await find('olaf')
+  await press('Olaf')
+  await press('Choose a look: Olaf')
+  expect(choices('Skin of Olaf')).toEqual([
+    'AutomaticWhat their group gets',
+    'RoughThe one that people have now',
+  ])
+})
+
+test('a group can stay as it is', async () => {
+  const sent = await made(() => TWO)
+  await press('Give everyone a look')
+  await go('Guards')
+  await choose('Skin for Guards', 'Fair')
+  await press('A look for Guards')
+  await looked()
+  expect(sent.at(-1)!.rules).toEqual([
+    {
+      ...{ name: 'Guards', who: { groups: ['Guards'] }, presets: [], skins: [], paints: [] },
+      ...{ chance: 25, stay: true },
+    },
+  ])
+  expect(text('.at-pane')).toBe('They stay as they are now.')
+  await go('Everyone')
+  expect(lines('Groups')[0]!.slice(0, 2)).toEqual(['Guards', 'They stay as they are'])
+  // Turned on again, it is as it was.
+  await go('Guards')
+  await press('A look for Guards')
+  expect(chosen('Skin for Guards')).toEqual(['Fair'])
+  await choose('Skin for Guards', 'Automatic')
+  await press('A look for Guards')
+  await press('A look for Guards')
+  await looked()
+  expect(sent.at(-1)!.rules).toEqual([])
 })
 
 test('any shape for the women leaves the men theirs', async () => {
@@ -518,7 +612,8 @@ test('a press on a name says who decides how somebody looks', async () => {
   const card = () => text('[aria-label="About First of the Guards"]')
   await until(() => card().startsWith('Clothes'))
   expect(card()).toBe(
-    'ClothesRags, their ownShapeSlim, by a ruleSkinFair, Rough, by a ruleNever change',
+    'ClothesRags, their ownShapeSlim, by a ruleSkinFair, Rough, by a rule' +
+      'Choose a lookNever change',
   )
   // One card is open at a time, and what is not saved is not in it.
   await press('Second of the Guards')
@@ -572,7 +667,7 @@ test('people with the same name are one line', async () => {
   ])
   await press('Bandit')
   // The most common one comes first.
-  expect(text('.card')).toBe('Shape: Slim2 peopleShape: Lean1 personNever change')
+  expect(text('.card')).toBe('Choose a lookNever changeShape: Slim2 peopleShape: Lean1 person')
   // It counts for all of them, whatever was searched for, and in NPC clothing too.
   await find('lean')
   expect(lines()).toHaveLength(1)

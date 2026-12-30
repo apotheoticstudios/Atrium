@@ -6612,10 +6612,6 @@ body {
   width: 132px;
   height: 132px;
 }
-/* Many pictures would push the buttons away. */
-.at-pane .card:has(> .tiles) > .row {
-  order: -1;
-}
 .at-pane .card > .row {
   display: flex;
   gap: var(--space-2);

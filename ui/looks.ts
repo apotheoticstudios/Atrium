@@ -4,13 +4,16 @@ export type Sex = 'female' | 'male'
 /** In these three lists `*` is all that fit. */
 export type LooksRule = {
   name: string
-  who: { groups: string[] }
+  /** Groups by their names, or single people by all their IDs. */
+  who: { groups?: string[]; npcs?: string[] }
   /** Shapes of the body, by the names of their presets for BodySlide. */
   presets: string[]
   skins: string[]
   paints: string[]
   /** How many of 100 people get a paint. */
   chance: number
+  /** They stay as they are, and nothing else is in the rule. */
+  stay?: boolean
 }
 /** What the user chose for a profile. The first rule that is about somebody counts. */
 export type LooksRules = {
@@ -25,11 +28,12 @@ export type Looks = {
   /** What is deployed is not what the rules give now. */
   needed: boolean
   /** In the order in which their rules have to stand. */
-  groups: { name: string; npcs: number }[]
+  groups: { name: string; npcs: number; women?: number; men?: number }[]
   /** Those that do not fit are for another body, going by their names. */
-  presets: { name: string; sex: Sex; fits: boolean }[]
-  skins: { name: string; sexes: Sex[]; fits: boolean }[]
-  paints: { name: string; places: string[] }[]
+  presets: { name: string; sex: Sex; fits: boolean; mod?: string }[]
+  /** `now` is the one that everybody has without a list. */
+  skins: { name: string; sexes: Sex[]; fits: boolean; mod?: string; now?: boolean }[]
+  paints: { name: string; places: string[]; mod?: string }[]
   /** Null without rules. */
   plan: {
     /** How many people get something of each rule. */
@@ -40,7 +44,7 @@ export type Looks = {
       title: string
       lines: string[]
       /** The tool that can repair it, and the place in it. */
-      open?: { kind: 'outfits' | 'settings'; at?: string }
+      open?: { kind: 'outfits' | 'settings' | 'clothing'; at?: string }
     }[]
     notes: string[]
     /** All who are surely adults. */

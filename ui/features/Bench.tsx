@@ -245,12 +245,27 @@ export function Tiles({
   disabled?: boolean
   press: (value: string) => void
 }) {
+  const [last, setLast] = useState<string>()
+  const isOff = (one: Tile) => !!one.off && !chosen(one.value)
+  const can = all.filter((one) => !isOff(one))
+  // The Tab key stops once here, and the arrows go on from there.
+  const stop =
+    can.find(({ value }) => value === last) ?? can.find(({ value }) => chosen(value)) ?? can[0]
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
-    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[e.key]
-    if (!step) return
+    const here = document.activeElement as HTMLElement
     const tiles = [...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled)')]
-    const next = tiles.indexOf(document.activeElement as HTMLElement) + step
-    tiles[(next + tiles.length) % tiles.length]?.focus()
+    const at = tiles.indexOf(here)
+    const step = { ArrowRight: 1, ArrowLeft: -1 }[e.key]
+    const down = { ArrowDown: 1, ArrowUp: -1 }[e.key]
+    if (step) tiles[(at + step + tiles.length) % tiles.length]?.focus()
+    else if (down) {
+      // The nearest one in the row below or above.
+      const { offsetTop: top, offsetLeft: left } = here
+      const rows = tiles.filter((one) => (one.offsetTop - top) * down > 0)
+      const far = (one: HTMLElement) =>
+        Math.abs(one.offsetTop - top) * 1e4 + Math.abs(one.offsetLeft - left)
+      rows.sort((a, b) => far(a) - far(b))[0]?.focus()
+    } else return
     e.preventDefault()
   }
   return (
@@ -266,6 +281,8 @@ export function Tiles({
           role={many ? 'checkbox' : 'radio'}
           aria-checked={chosen(value)}
           disabled={disabled || (!!off && !chosen(value))}
+          tabIndex={value === stop?.value ? 0 : -1}
+          onFocus={() => setLast(value)}
           {...hint(off)}
           onClick={() => press(value)}
         >

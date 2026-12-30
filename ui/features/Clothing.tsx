@@ -7,20 +7,23 @@ import type {
   ClothingRules,
   Garment,
   Kind,
+  Worn,
 } from '../clothing'
 import { Acts, Bench, Choices, FEW, Find, Part, Select, Switch, Tiles, type Tile } from './Bench'
 import {
   alike,
   garments,
+  isPlaced,
   KINDS,
   kinds,
   nameOf,
   Pick,
   Picture,
+  sorted,
   title,
   usePictures,
 } from './Garments'
-import { Everybody, type Chosen } from './Person'
+import { Everybody, Kept, ONE, placeOf, put, sexOf, type Chosen } from './Person'
 import { RailLine } from './Rail'
 import { people, same, type Wardrobe } from './dress'
 import { count, list } from './words'
@@ -40,9 +43,8 @@ const SPID = { name: 'SPID', page: 36869 }
 /** What the window shows apart from the groups. */
 const EVERYONE = ''
 const MODS = '*'
-/** One mod, and one person. No group has a name that starts like this. */
+/** What the place of one mod starts with. No group has a name like that. */
 const MOD = '*'
-const ONE = '\n'
 const hasClothes = (mod: ClothingMod) => Object.keys(mod.kinds).length > 0
 const wear = (own: Kind[]) =>
   WEAR.find(([kinds]) => same(kinds, own))?.[1] ?? list(own.map((kind) => KINDS[kind]))
@@ -77,7 +79,7 @@ export function Clothing({
   const [wanted, setWanted] = useState('')
   /** The group whose clothes are chosen one by one, as long as none is. */
   const [picking, setPicking] = useState('')
-  const pictures = usePictures(maker.pictures)
+  const pictures = usePictures(maker.pictures, saving || busy)
   const frame = { title: 'NPC clothing', close, note: children }
   const acts = { maker, none: NONE, off, deploy }
   const { rules, clothes } = all
@@ -93,7 +95,18 @@ export function Clothing({
     people: {} as Record<string, Chosen>,
   })
   const everybody = useMemo(() => (is ? inOrder(is) : []), [is])
-  const single = useMemo(() => (is ? garments(is, clothes) : []), [is, clothes])
+  const closets = useMemo(
+    () =>
+      new Map(
+        is?.mods.map((mod) => {
+          const all = sorted(mod, clothes)
+          return [mod.name, { all, kinds: kindsOf(mod, all, clothes) }]
+        }),
+      ),
+    [is, clothes],
+  )
+  const known = useMemo(() => [...closets.values()].map(({ all }) => all), [closets])
+  const single = useMemo(() => garments(known), [known])
   if (deploy || !is)
     return (
       <Bench
@@ -118,7 +131,8 @@ export function Clothing({
   const order = (mod: ClothingMod) => (hasClothes(mod) ? +!!mod.worn : 2)
   mods.sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name))
   // What the user says about a mod counts too.
-  const gives = (mod: ClothingMod) => Object.keys(kindsOf(mod, clothes)).length > 0
+  const kindsIn = (mod: ClothingMod) => closets.get(mod.name)!.kinds
+  const gives = (mod: ClothingMod) => Object.keys(kindsIn(mod)).length > 0
   const fresh = mods.filter((mod) => !mod.worn && gives(mod))
   const size = (group: string) => is.groups.find(({ name }) => name === group)?.npcs ?? 0
   // Skyrim does not have all groups if it is another version.
@@ -199,22 +213,39 @@ export function Clothing({
     return !!rule && (!same(rule.kinds, usual?.kinds) || !same(rule.mods, usual?.mods))
   }
   /** Exactly these clothes for the people of a rule, or what others get without any. */
-  const give = (rule: ClothingRule, outfits: string[]) => {
-    const others = rules.filter((one) => one !== rule)
-    if (!outfits.length) return setRules(others)
-    // Two people can have the same name.
-    const names = new Set(others.map(({ name }) => name))
-    let { name } = rule
-    for (let n = 2; names.has(name); n++) name = `${rule.name} (${n})`
-    setRules([{ ...rule, name, outfits }, ...others])
+  const give = (rule: ClothingRule, outfits: string[]) =>
+    setRules(put(rules, rule, outfits.length ? { ...rule, outfits } : undefined))
+  /** What the program says about this rule alone. */
+  const troubles = (rule: ClothingRule) => {
+    const start = `Rule "${rule.name}": `
+    const own = plan?.problems.filter((text) => text.startsWith(start)) ?? []
+    return (
+      own.length > 0 &&
+      !looking && (
+        <Part title="Good to know">
+          <ul className="at-facts">
+            {own.map((text) => (
+              <li key={text} className="t-body">
+                {text.slice(start.length)}
+              </li>
+            ))}
+          </ul>
+        </Part>
+      )
+    )
   }
 
+  const thing = ({ id, name, pieces }: Worn) => ({
+    name: name.split(', ').map(nameOf).join(', '),
+    of: pieces?.join('|') ?? id,
+  })
   const lines = (all: typeof everybody, group: boolean) =>
-    all.map((one): [ClothingPerson, string, string, string?] => {
-      const name = one.name + (group ? ` (${one.rule})` : '')
+    all.map((one): [ClothingPerson, string, string, { name: string; of: string }[]?] => {
+      const isOwn = personal.some(({ name }) => name === one.rule)
+      const name = one.name + (group && !isOwn ? ` (${one.rule})` : '')
       if (!('gets' in one)) return [one, name, 'Keeps: ' + one.why]
-      const { id, name: gets, pieces } = one.gets
-      return [one, name, gets.split(', ').map(nameOf).join(', '), pieces?.join('|') ?? id]
+      const things = [one.gets, ...(one.or ?? [])].map(thing)
+      return [one, name, things[0]!.name, things]
     })
   const craft = { is, saving, neverChange, person }
   const persons = {
@@ -223,8 +254,8 @@ export function Clothing({
     give: {
       name: 'Choose clothes',
       go: (who: Chosen) => {
-        const to = ONE + who.ids[0]
-        past.current.people[to] = who
+        const to = placeOf(personal, who.ids)
+        past.current.people[to] ??= who
         go(to)
       },
     },
@@ -250,30 +281,27 @@ export function Clothing({
   /** The clothes for one person, or for all with one name. */
   function own(rule: ClothingRule) {
     const now = everybody.filter(({ id }) => rule.who.npcs!.includes(id))
-    const why = now.find((one) => 'why' in one)
-    const woman = guest?.woman ?? now[0]?.woman
+    const whys = now.flatMap((one) => ('why' in one ? [one.why] : []))
+    const woman = now.length ? sexOf(now) : guest?.woman
     const outfits = rule.outfits ?? []
-    const usual = lines(now, false)[0]?.[3]
+    const many = now.length > 1
+    const usual = lines(now, false)[0]?.[3]?.[0]?.of
     return (
       <>
-        {why && 'why' in why && (
-          <Part
-            title="Nothing changes yet"
-            about={`${rule.name}: ${why.why}.`}
-            aside={
-              !is!.people.followers &&
-              why.why.startsWith('can follow') && (
-                <button
-                  className="at-btn t-small"
-                  disabled={saving}
-                  onClick={() => followersToo(true)}
-                >
-                  Dress followers too
-                </button>
-              )
-            }
-          />
+        {whys.length > 0 && !looking && (
+          <Kept all={now.length} whys={whys}>
+            {!is!.people.followers && whys.some((why) => why.startsWith('can follow')) && (
+              <button
+                className="at-btn t-small"
+                disabled={saving}
+                onClick={() => followersToo(true)}
+              >
+                Dress followers too
+              </button>
+            )}
+          </Kept>
         )}
+        {troubles(rule)}
         <Pick
           label={`Clothes for ${rule.name}`}
           all={single}
@@ -286,11 +314,23 @@ export function Clothing({
               <Picture of={outfits.length ? undefined : usual} woman={woman} pictures={pictures} />
             ),
           }}
+          known={known}
           woman={woman}
           pictures={pictures}
-          many={rule.who.npcs!.length > 1 && now.length > 1}
+          many={many}
           disabled={saving}
-          press={(id) => give(rule, id === AUTOMATIC ? [] : [id])}
+          press={(id) =>
+            give(
+              rule,
+              id === AUTOMATIC
+                ? []
+                : !many
+                  ? [id]
+                  : outfits.includes(id)
+                    ? outfits.filter((one) => one !== id)
+                    : [...outfits, id],
+            )
+          }
         />
       </>
     )
@@ -300,9 +340,10 @@ export function Clothing({
   function closet(mod: ClothingMod) {
     if (clothes[mod.name] === null)
       return <p className="t-body muted">Nobody gets clothes of this mod.</p>
-    const set = (ids: string[], to: Kind | null | undefined) => {
-      const others = Object.entries(clothes).filter(([id]) => !ids.includes(id))
-      const own = to === undefined ? [] : ids.map((id) => [id, to] as const)
+    const { all } = closets.get(mod.name)!
+    const set = (those: Garment[], to: Kind | null | undefined) => {
+      const others = Object.entries(clothes).filter(([id]) => !those.some((one) => one.id === id))
+      const own = to === undefined ? [] : those.map(({ id }) => [id, to] as const)
       choose({ rules, clothes: Object.fromEntries([...others, ...own]) })
     }
     return (
@@ -324,7 +365,7 @@ export function Clothing({
           />
         </Part>
         {kinds.map(([kind, name]) => {
-          const own = alike(mod.clothes?.[kind] ?? [])
+          const own = alike(all.filter((one) => one.kind === kind && isPlaced(one, clothes)))
           return (
             own.length > 0 && (
               <Choices
@@ -335,17 +376,17 @@ export function Clothing({
                 find="Find clothes"
                 many
                 large
-                all={own.map(({ ids, name }) => ({
-                  value: ids[0]!,
+                all={own.map(({ all: [one], name }) => ({
+                  value: one!.id,
                   name,
-                  about: clothes[ids[0]!] === null ? 'Nobody wears it' : undefined,
-                  picture: <Picture of={ids[0]} pictures={pictures} />,
+                  about: one!.left ? 'Nobody wears it' : undefined,
+                  picture: <Picture of={one!.id} pictures={pictures} />,
                 }))}
                 chosen={(id) => clothes[id] !== null}
                 disabled={saving}
                 press={(id) =>
                   set(
-                    own.find(({ ids }) => ids[0] === id)!.ids,
+                    own.find(({ all }) => all[0]!.id === id)!.all,
                     clothes[id] === null ? undefined : null,
                   )
                 }
@@ -353,25 +394,30 @@ export function Clothing({
             )
           )
         })}
-        {Object.entries(mod.unsorted ?? {}).map(([why, own]) => (
-          <Part key={why} title="Not sure" about={`Nobody gets these: ${why}.`}>
-            <ul className="tiles large">
-              {alike(own).map(({ ids, name }) => (
-                <li key={ids[0]}>
-                  <Picture of={ids[0]} pictures={pictures} />
-                  <span className="t-strong name">{name}</span>
-                  <Select
-                    label={`What ${name} is`}
-                    value={clothes[ids[0]!] ?? ''}
-                    all={[['', 'For nobody'], ...kinds]}
-                    disabled={saving}
-                    set={(kind) => set(ids, (kind as Kind) || undefined)}
-                  />
-                </li>
-              ))}
-            </ul>
-          </Part>
-        ))}
+        {Object.keys(mod.unsorted ?? {}).map((why) => {
+          const own = alike(all.filter((one) => one.why === why && !isPlaced(one, clothes)))
+          return (
+            own.length > 0 && (
+              <Part key={why} title="Not sure" about={`Nobody gets these: ${why}.`}>
+                <ul className="tiles large">
+                  {own.map(({ name, all }) => (
+                    <li key={all[0]!.id}>
+                      <Picture of={all[0]!.id} pictures={pictures} />
+                      <span className="t-strong name">{name}</span>
+                      <Select
+                        label={`What ${name} is`}
+                        value={all[0]!.kind ?? ''}
+                        all={[['', 'For nobody'], ...kinds]}
+                        disabled={saving}
+                        set={(kind) => set(all, (kind as Kind) || undefined)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </Part>
+            )
+          )
+        })}
       </>
     )
   }
@@ -402,16 +448,12 @@ export function Clothing({
       const names = new Set(mods.map(({ name }) => name))
       const own = single.filter((one) => names.has(one.mod))
       const kind = kinds.find((kind) => own.some((one) => one.kind === kind))
-      return (
-        <Picture
-          of={own.find((one) => !kinds.length || one.kind === kind)?.id}
-          pictures={pictures}
-        />
-      )
+      const one = own.find((one) => (kinds.length ? kind && one.kind === kind : true))
+      return <Picture of={one?.id} pictures={pictures} />
     }
     const wears: Tile[] = WEAR.filter(([kinds]) => !same(kinds, usual?.kinds)).map(
       ([kinds, name]) => {
-        const n = from.reduce((n, mod) => n + (kindsOf(mod, clothes)[kinds[0]!] ?? 0), 0)
+        const n = from.reduce((n, mod) => n + (kindsIn(mod)[kinds[0]!] ?? 0), 0)
         return {
           value: kinds.join(),
           name,
@@ -436,7 +478,7 @@ export function Clothing({
         picture: like(usual.kinds, from),
       })
     const fits = (mod: ClothingMod) => {
-      const own = kindsOf(mod, clothes)
+      const own = kindsIn(mod)
       return !rule.kinds.length || rule.kinds.some((kind) => own[kind])
     }
     const gone = rule.mods.filter((name) => name !== NEW && !mods.some((mod) => mod.name === name))
@@ -453,7 +495,7 @@ export function Clothing({
         .map((mod) => ({
           value: mod.name,
           name: title(mod.name),
-          about: has(kindsOf(mod, clothes), rule.kinds) || has(kindsOf(mod, clothes)),
+          about: has(kindsIn(mod), rule.kinds) || has(kindsIn(mod)),
           picture: like(fits(mod) ? rule.kinds : [], [mod]),
           off:
             clothes[mod.name] === null
@@ -473,6 +515,7 @@ export function Clothing({
     }
     return (
       <>
+        {troubles(rule)}
         <Part title="What they wear">
           <Tiles
             label={`Clothes for ${rule.name}`}
@@ -501,6 +544,7 @@ export function Clothing({
             <Pick
               label={`Outfits for ${rule.name}`}
               all={single}
+              known={known}
               chosen={outfits}
               pictures={pictures}
               many
@@ -648,7 +692,9 @@ export function Clothing({
                   <button className="at-link t-body" onClick={() => go(MOD + mod.name)}>
                     {title(mod.name)}
                   </button>
-                  <span className="t-small muted">{about(mod)}</span>
+                  <span className="t-small muted">
+                    {clothes[mod.name] === null ? 'Nobody gets its clothes' : about(mod)}
+                  </span>
                 </div>
                 {turnMod(mod)}
               </li>
@@ -686,7 +732,7 @@ export function Clothing({
                 <ul className="at-facts">
                   {plan!.problems.map((text) => (
                     <li key={text} className="t-body">
-                      {text}
+                      {text.replace(/^Rule "(.*?)": /, '$1: ')}
                     </li>
                   ))}
                 </ul>
@@ -754,6 +800,18 @@ export function Clothing({
     </Bench>
   )
 
+  /** "8 fine clothes, 4 robes. Not sure about 3: nothing says if it is fine or simple." */
+  function about(mod: ClothingMod) {
+    const all = has(kindsIn(mod))
+    const own = closets.get(mod.name)!.all.filter((one) => !one.kind && !one.left)
+    const odd = Object.entries(mod.unsure).flatMap(([why, n]) => {
+      const left = mod.unsorted ? alike(own.filter((one) => one.why === why)).length : n
+      return left ? [`Not sure about ${left}: ${why}.`] : []
+    })
+    if (!odd.length && !mod.worn) return all
+    const texts = all ? [all + '.', ...odd] : odd
+    return [...texts, ...(mod.worn ? [`${people(mod.worn)} may wear it already.`] : [])].join(' ')
+  }
   function turnMod(mod: ClothingMod) {
     const { kinds } = past.current
     return (
@@ -791,26 +849,20 @@ function inOrder({ plan, everyone, people }: Answer) {
 }
 
 /** What a mod has of each kind, with what the user says about it. */
-function kindsOf(mod: ClothingMod, clothes: ClothingRules['clothes']): ClothingMod['kinds'] {
-  const own = clothes[mod.name]
-  const all = [...Object.values(mod.kinds), ...Object.values(mod.unsure)]
-  const n: ClothingMod['kinds'] =
-    own === undefined
-      ? { ...mod.kinds }
-      : own === null
-        ? {}
-        : { [own]: all.reduce((sum, n) => sum + n, 0) }
-  // What the user says about a single one counts more.
-  const move = (one: Garment, kind?: Kind) => {
-    const to = clothes[one.id]
-    if (to === undefined) return
-    const from = own === undefined ? kind : own
-    if (from) n[from]! -= 1
-    if (to) n[to] = (n[to] ?? 0) + 1
+function kindsOf(
+  mod: ClothingMod,
+  all: ReturnType<typeof sorted>,
+  clothes: ClothingRules['clothes'],
+): ClothingMod['kinds'] {
+  const whole = clothes[mod.name]
+  if (whole === null) return {}
+  if (!mod.clothes && !whole) return mod.kinds
+  if (!mod.clothes && whole) {
+    const some = [...Object.values(mod.kinds), ...Object.values(mod.unsure)]
+    return { [whole]: some.reduce((sum, n) => sum + n, 0) }
   }
-  for (const [kind] of kinds) mod.clothes?.[kind]?.forEach((one) => move(one, kind))
-  for (const some of Object.values(mod.unsorted ?? {})) some.forEach((one) => move(one))
-  return Object.fromEntries(Object.entries(n).filter(([, n]) => n > 0))
+  const of = (kind: Kind) => alike(all.filter((one) => one.kind === kind && !one.left)).length
+  return Object.fromEntries(kinds.map(([kind]) => [kind, of(kind)]).filter(([, n]) => n))
 }
 
 /** "8 fine clothes, 4 robes", or only of the kinds that count. */
@@ -821,12 +873,3 @@ const has = (own: ClothingMod['kinds'], only: Kind[] = []) =>
       own[kind] ? [`${own[kind].toLocaleString('en-US')} ${text.toLowerCase()}`] : [],
     )
     .join(', ')
-
-/** "8 fine clothes, 4 robes. Not sure about 3: nothing says if it is fine or simple." */
-function about({ kinds: own, unsure, worn }: ClothingMod) {
-  const all = has(own)
-  const odd = Object.entries(unsure).map(([why, n]) => `Not sure about ${n}: ${why}.`)
-  if (!odd.length && !worn) return all
-  const texts = all ? [all + '.', ...odd] : odd
-  return [...texts, ...(worn ? [`${people(worn)} may wear it already.`] : [])].join(' ')
-}
