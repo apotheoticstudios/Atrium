@@ -3,6 +3,7 @@ import type { Event, OpenRun } from '../history'
 import type { Desk } from '../requests'
 import { eventWords, isBad } from './history'
 import type { Note } from './Notice'
+import { count } from './words'
 
 /** The programs that run now. Says so when one of them ends badly. */
 export function useRuns(
@@ -47,4 +48,29 @@ export function useRuns(
     }
   }, [desk])
   return runs
+}
+
+/** Says so when something else starts Skyrim while mods that are off or deleted are still in it. */
+export function useOutside(desk: Desk | undefined, off: number, show: (note: Note) => void) {
+  useEffect(() => {
+    if (!desk || !off) return
+    let wanted = true
+    let before = true
+    async function look() {
+      const now = await desk!.playing().catch(() => before)
+      if (wanted && now && !before)
+        show({
+          kind: 'warning',
+          title: `Skyrim started with ${count(off, 'mod')} that ${off === 1 ? 'is' : 'are'} off or deleted`,
+          text: `Close it and press Launch. Atrium then takes ${off === 1 ? 'it' : 'them'} out first.`,
+        })
+      before = now
+    }
+    void look()
+    const timer = setInterval(look, 5000)
+    return () => {
+      wanted = false
+      clearInterval(timer)
+    }
+  }, [desk, off, show])
 }

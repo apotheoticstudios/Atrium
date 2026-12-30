@@ -10,7 +10,7 @@ import { Conflicts, type View } from './features/Conflicts'
 import { Downloads } from './features/DownloadsPage'
 import { useBodies } from './features/advice'
 import { conflictFiles, conflictsOf, judge, none } from './features/pairs'
-import { HOLDS, useDeploy, type Leaving } from './features/deploy'
+import { HOLDS, inGame, useDeploy, type Leaving } from './features/deploy'
 import { fixesOf, PLUGIN, tellSolved } from './features/fixes'
 import { useHealth } from './features/health'
 import { useLoot } from './features/loot'
@@ -21,7 +21,7 @@ import { Hints } from './features/Hint'
 import { EventDetails } from './features/EventDetails'
 import { useEdited } from './features/edited'
 import { freeName, writersOf } from './features/MakeMod'
-import { useRuns } from './features/runs'
+import { useOutside, useRuns } from './features/runs'
 import { SearchPanel, useSearches } from './features/FindMod'
 import type { Event, Search } from './history'
 import { Imports, type Job } from './features/Imports'
@@ -477,6 +477,17 @@ export function App(props: AppProps) {
       deployed?.id === profile!.id && changesOf(profile!.rows, variants, deployed).changes.size > 0
     void deploy.without(leaving, !!draft || others)
   }, [leaving, deploy.run])
+
+  // Not when Atrium starts Skyrim, because it deploys first unless the person says no.
+  const lingering = useMemo(() => {
+    const id = installed?.game && installed.deployed?.id
+    if (!profile || id !== profile.id || deployed?.id !== id || running.includes('game')) return 0
+    const has = new Set(
+      profile.rows.flatMap((row) => (row.enabled ? variants.get(row.variantId)!.modId : [])),
+    )
+    return deployed.rows.filter((row) => row.enabled && !has.has(row.modId)).length
+  }, [installed, deployed, profile, variants, running])
+  useOutside(props.desk, lingering, setNote)
 
   const [turning, during] = useSwitch()
   // A notice can open a profile long after it came.
@@ -945,6 +956,17 @@ export function App(props: AppProps) {
     run: (id) => void run(id),
     recover: () => void deploy.check(),
     find: () => void findGame(),
+    takeOut: async (files) => {
+      try {
+        const { id, revision } = await save()
+        await props.desk!.ask('takeOut', { target: { id, revision }, files })
+        const own = new Set(files.map(inGame))
+        setLeaving({ names: files, what: 'file', files: own })
+      } catch (err) {
+        const { message } = failure(err)
+        setNote({ kind: 'cross', title: 'Can’t move these files', text: message })
+      }
+    },
     report: () => void showRun(),
   })
   /** Shows a tool, or Skyrim as `game`, as starting until this is done. */

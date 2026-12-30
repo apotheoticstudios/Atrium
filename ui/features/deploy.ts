@@ -53,10 +53,11 @@ function percent({ stage, done, total }: Progress, again: boolean) {
   return Math.floor(before + from + (total ? (done / total) * size : 0))
 }
 
-/** Deleted mods that can still be in the game. */
+/** Deleted mods that can still be in the game, or files that a mod left there. */
 export type Leaving = {
-  /** Those that were on at the last deploy. */
+  /** Those that were on at the last deploy, or the files. */
   names: string[]
+  what?: 'mod' | 'file'
   /** Their files, by `inGame`. */
   files: Set<string>
 }
@@ -213,13 +214,13 @@ export function useDeploy({
       if (did) show(did)
     })
 
-  function stays({ names }: Leaving, playing = false) {
+  function stays({ names, what = 'mod' }: Leaving, playing = false) {
     const one = names.length === 1
     const [is, them] = one ? ['is', 'it'] : ['are', 'them']
     if (!names.length) return
     show({
       kind: 'warning',
-      title: `${one ? names[0] : count(names.length, 'mod')} ${is} still in the game`,
+      title: `${one ? names[0] : count(names.length, what)} ${is} still in the game`,
       text: playing
         ? `Skyrim is running. The next Deploy or Launch takes ${them} out.`
         : `Deploy takes ${them} out, together with your other changes.`,

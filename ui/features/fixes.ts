@@ -71,6 +71,7 @@ export function fixesOf({
   reinstall,
   recover,
   find,
+  takeOut,
   report,
 }: {
   /** The newest versions come first. */
@@ -93,6 +94,8 @@ export function fixesOf({
   recover: () => void
   /** Looks for the folder of Skyrim. */
   find: () => void
+  /** Takes files out of the game that a mod left there. */
+  takeOut: (files: string[]) => Promise<void>
   /** Shows the last run of Skyrim. */
   report: () => void
 }) {
@@ -256,6 +259,14 @@ export function fixesOf({
         go: () => go('tools', tool?.id),
       }
     }
+
+    if (fix === 'takeOut')
+      return {
+        label: 'Move to backups',
+        title: 'Takes them out of the game and brings back what was there before',
+        off: held,
+        go: () => takeOut(problem.files),
+      }
 
     const page = problem.page ?? need?.nexusMod
     // Without its version, nobody but the person knows which SKSE is right.

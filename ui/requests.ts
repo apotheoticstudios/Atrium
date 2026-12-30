@@ -248,6 +248,8 @@ export type Answers = {
   solvedFolder: string
   /** Has to know before a button on the page Problems does something. */
   helped: null
+  /** Lets the next deploy move files to the backups that a mod left in the game. */
+  takeOut: null
 
   /** The newest one first. */
   collections: Collection[]
@@ -276,6 +278,8 @@ export type Desk = {
   inbox: (action: InboxAction) => Promise<Inbox>
   /** Stops waiting for a program, which goes on by itself. */
   release: (id: number) => Promise<void>
+  /** Whether Skyrim runs with the mods, no matter who started it. */
+  playing: () => Promise<boolean>
   /** The saves of a profile, newest first. `id` is its last check. */
   saves: (id: Summary['id'], target: Target) => Promise<Save[]>
   /** For a library that does not open. */

@@ -9,7 +9,7 @@ import {
 } from 'node:fs'
 import { join } from 'node:path'
 import { act } from 'react'
-import { beforeEach, expect, test } from 'vitest'
+import { beforeEach, expect, test, vi } from 'vitest'
 import type { Change, DeploymentApi, DeploymentState } from '../deployment'
 import type { LaunchAction, LauncherApi, LaunchState } from '../launcher'
 import type { Problem } from '../problems'
@@ -196,6 +196,27 @@ test('a purge can leave a changed file as it is', async () => {
   await press('Purge the rest')
   expect(read()).toBe('MINE')
   expect((await api.status()).deployed).toBeNull()
+})
+
+test('what a purge left there of mods that are off goes to the backups with one press', async () => {
+  await api.choose()
+  await mount({ problems })
+  await press('Deploy')
+  write('pine.txt', 'MINE')
+  await press('Purge mods')
+  await press('Purge the rest')
+  await press('Oak')
+  await press('Snow')
+  await press('Deploy')
+  expect(read()).toBe('MINE')
+  await visit('problems')
+  await until(() => !!button('Move to backups'))
+  expect(text('main')).toContain('Files of mods that are gone')
+  await press('Move to backups')
+  await until(() => read() === 'BASE')
+  expect(deploy()).toBe('Deployed')
+  await until(() => !button('Move to backups'))
+  expect(document.querySelector('.at-note')).toBeNull()
 })
 
 test('a deploy shows how far it is, and stops only while that still works', async () => {
@@ -1280,4 +1301,50 @@ test('a deleted mod whose file was changed is a question, and Remove takes it ou
   await press('Remove it')
   expect(existsSync(at('pine.txt'))).toBe(false)
   expect(deploy()).toBe('Deployed')
+})
+
+test('a mod that is off is named once when something else starts Skyrim', async () => {
+  let playing = false
+  let asked = 0
+  const real = async (state: Promise<DeploymentState>) => ({ ...(await state), game: true })
+  await api.choose()
+  const mods = {
+    deployment: {
+      ...api,
+      status: () => real(api.status()),
+      apply: (id: string) => real(api.apply(id)),
+    },
+    desk: { ...desk, playing: async () => (asked++, playing) },
+  }
+  await mount(mods)
+  await press('Deploy')
+  // Nobody looks while every mod in the game is on.
+  expect(asked).toBe(0)
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] })
+  const later = async () => {
+    await act(async () => void vi.advanceTimersByTime(5000))
+    await wait()
+  }
+  try {
+    // It has them already, so there is nothing to do about it now.
+    playing = true
+    await press('Snow')
+    await later()
+    expect(document.querySelector('.at-note')).toBeNull()
+    playing = false
+    await later()
+    playing = true
+    await later()
+    expect(text('.at-note')).toContain('Skyrim started with 1 mod that is off or deleted')
+    expect(text('.at-note')).toContain('Close it and press Launch. Atrium then takes it out first.')
+    await press('Close')
+    await later()
+    expect(document.querySelector('.at-note')).toBeNull()
+    await press('Deploy')
+    const before = asked
+    await later()
+    expect(asked).toBe(before)
+  } finally {
+    vi.useRealTimers()
+  }
 })

@@ -133,6 +133,13 @@ pub fn release_run(id: i64) {
     }
 }
 
+/// Whether Skyrim runs with the mods, no matter who started it.
+#[tauri::command(async)]
+pub fn is_playing(app: AppHandle) -> bool {
+    let game = beside(&app).and_then(|store| store.deployed_game());
+    game.is_ok_and(|game| game.is_some_and(|program| atrium_run::running(&program)))
+}
+
 /// Keeps the folders for people up to date for as long as Atrium runs. Everything else goes first.
 fn tidy_folders(app: &AppHandle) {
     let mut tidy = Tidy::default();
