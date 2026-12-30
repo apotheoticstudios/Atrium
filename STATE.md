@@ -16,7 +16,8 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-- **Question about changed files:** written and tested, not on `main`. It changes `deploy.ts` and `Sidebar`, also `MakeMod.tsx` and the `useDeploy` part of `App.tsx`. It waited for the new Launch, which is on `main` since `43ddacf`, and can go on.
+- **Question about changed files:** goes onto the new Launch now. `deploy.ts`, `Sidebar`, `MakeMod.tsx` and the `useDeploy` part of `App.tsx`.
+- **Delete unused mods:** whole groups in **Clean up**, and an entry in the menu of the Library. `Library.tsx` and its styles.
 
 ## Hands-on queue for Codex
 
