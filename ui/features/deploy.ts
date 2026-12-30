@@ -18,6 +18,8 @@ export type Run = {
   cancelling: boolean
   /** Something starts after it, such as Skyrim. */
   before: boolean
+  /** The last that Atrium said about it. */
+  at?: Progress
 }
 
 /** Why no program can start meanwhile. */
@@ -91,6 +93,7 @@ export function useDeploy({
             ...now,
             percent: Math.max(now.percent, percent(update, applying.current)),
             cancellable: update.cancellable,
+            at: update,
           },
       ),
     )
@@ -325,6 +328,23 @@ export function useDeploy({
       begin('deploy')
       if (!(await check())) await start('deploy')
       else if (!running.current) setRun(null)
+    },
+    /** Deploys after this, unless that answers false. What goes wrong with it is for the caller. */
+    async after(first: () => Promise<boolean>) {
+      if (running.current) throw Error((run && HOLDS[run.kind]) ?? HOLDS.deploy)
+      next.current = undefined
+      running.current = true
+      begin('deploy')
+      setStopped(null)
+      show(null)
+      let goes = false
+      try {
+        goes = await first()
+      } finally {
+        running.current = false
+        if (!goes) setRun(null)
+      }
+      if (goes) await start('deploy')
     },
     /** Whether it works right now, also before the page shows it. */
     works: () => running.current,

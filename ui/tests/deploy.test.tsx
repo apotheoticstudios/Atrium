@@ -954,3 +954,183 @@ test('a version that another mod replaces in the library keeps the deploy honest
   await saved()
   expect(button('Deploy')!.dataset.hint).toBe('Deploy 1 change')
 })
+
+/** A second profile with only Oak, and a deploy of the first. The next ones wait for `go`. */
+async function twoProfiles() {
+  await api.choose()
+  const [oak] = (await profile()).rows
+  const { selectedId } = await dispatch({ type: 'create', name: 'Survival' })
+  const target = { id: selectedId!, revision: 1 }
+  await dispatch({ type: 'save', target, rows: [oak] })
+  await dispatch({ type: 'select', id: 'default' })
+  const own = { slow: false, cancels: 0 } as {
+    slow: boolean
+    cancels: number
+    go: () => void
+    fail: (err: unknown) => void
+    report: (stage: string, done: number, total: number, cancellable?: boolean) => Promise<void>
+  }
+  let notify: (progress: Progress) => void
+  own.report = (stage, done, total, cancellable = true) =>
+    act(async () => notify({ stage, done, total, cancellable }))
+  const { sent, real } = intoSkyrim()
+  const props = {
+    launcher: real,
+    deployment: {
+      ...api,
+      apply: async (id: string) => {
+        if (own.slow)
+          await new Promise<void>((resolve, reject) => ([own.go, own.fail] = [resolve, reject]))
+        return api.apply(id)
+      },
+      progress: async (listener: (progress: Progress) => void) => {
+        notify = listener
+        return () => {}
+      },
+      cancel: async () => void own.cancels++,
+    },
+  }
+  await mount(props)
+  await press('Deploy')
+  expect(read()).toBe('2')
+  await visit('profiles')
+  return Object.assign(own, { sent, props })
+}
+const screen = () => document.querySelector('.at-turn')
+const main = () => query('.at-app > main:last-of-type')
+
+test('a switch opens the other profile and deploys it', async () => {
+  const own = await twoProfiles()
+  await press('Switch to Survival')
+  await wait(50)
+  expect(read()).toBe('1')
+  expect(deploy()).toBe('Deployed')
+  expect(text('.at-who')).toContain('Survival')
+  // That was too quick for a screen.
+  await wait(350)
+  expect(screen()).toBeNull()
+  // What is in the folder already is not deployed again.
+  const { deployed } = await api.status()
+  own.slow = true
+  await press('Switch to Default')
+  await act(async () => own.fail({ code: 'CANCELLED', message: 'Cancelled.' }))
+  await wait()
+  own.go = () => {
+    throw Error('Nothing to deploy')
+  }
+  await press('Switch to Survival')
+  await wait(50)
+  expect(deploy()).toBe('Deployed')
+  expect((await api.status()).deployed).toEqual(deployed)
+})
+
+test('a longer switch covers the page and says how far it is', async () => {
+  const own = await twoProfiles()
+  own.slow = true
+  const tools = query('nav a[href="#tools"]')
+  await act(async () => button('Switch to Survival')!.focus())
+  await press('Switch to Survival')
+  // The sidebar has the new name at once, and nothing starts any more.
+  expect(text('.at-who')).toContain('Survival')
+  expect(launch().disabled).toBe(true)
+  expect(launch().dataset.hint).toBe('Wait until the deploy is done')
+  expect(button('Switch to Default')!.disabled).toBe(true)
+  expect(screen()).toBeNull()
+  await wait(300)
+  expect(text('.at-turn')).toBe('SSurvivalReading the profile')
+  expect(main().hidden).toBe(true)
+  await own.report('Checking files', 2, 4)
+  expect(text('.at-turn p')).toBe('Checking files')
+  await own.report('Moving files into place', 3320, 7905)
+  expect(text('.at-turn p')).toBe('Deploying, 3,320 of 7,905 files')
+  const bar = query('.at-turn [role=progressbar]')
+  expect(deploy()).toBe(`Deploying ${bar.ariaValueNow}%`)
+  // No page opens meanwhile.
+  await act(async () => tools.click())
+  expect(link('profiles').ariaCurrent).toBe('page')
+  expect(tools.ariaDisabled).toBe('true')
+  await act(async () => own.go())
+  await wait()
+  // It does not only flash.
+  expect(screen()).not.toBeNull()
+  await wait(500)
+  expect(screen()).toBeNull()
+  expect(main().hidden).toBe(false)
+  expect(read()).toBe('1')
+  expect(deploy()).toBe('Deployed')
+  expect(document.activeElement).toBe(button('Edit Survival'))
+  expect(own.sent).not.toContain('game')
+})
+
+test('a cancelled switch leaves the new profile open and the folder as it was', async () => {
+  const own = await twoProfiles()
+  own.slow = true
+  await press('Switch to Survival')
+  await wait(300)
+  await own.report('Copying files', 1, 2)
+  expect(text('.at-turn p')).toBe('Preparing, 1 of 2 files')
+  await press('Deploying 55%')
+  expect(own.cancels).toBe(1)
+  expect(text('.at-turn p')).toBe('Cancelling')
+  await act(async () => own.fail({ code: 'CANCELLED', message: 'Cancelled.' }))
+  await wait(500)
+  expect(screen()).toBeNull()
+  expect(text('.at-who')).toContain('Survival')
+  expect((await load()).profiles.find((p) => p.name === 'Survival')!.id).toBe(
+    (await load()).selectedId,
+  )
+  expect(read()).toBe('2')
+  expect(deploy()).toBe('Deploy')
+  expect(text('main .at-card .more')).toContain('Default is deployed')
+  own.slow = false
+  await press('Deploy')
+  expect(read()).toBe('1')
+})
+
+test('a switch works when nothing can be deployed, and a notice says why', async () => {
+  const { props } = await twoProfiles()
+  write('pine.txt', 'MINE')
+  await press('Switch to Survival')
+  await wait(50)
+  expect(text('.at-who')).toContain('Survival')
+  expect(text('.at-note')).toContain('A mod file was changed')
+  expect(read()).toBe('MINE')
+  // The question of one profile does not stay for the next, which is still deployed.
+  await press('Switch to Default')
+  await wait(50)
+  expect(document.querySelector('.at-note')).toBeNull()
+  expect(deploy()).toBe('Deployed')
+  await press('Switch to Survival')
+  await wait(50)
+  await press('Use the original file')
+  expect(read()).toBe('1')
+  await press('Switch to Default')
+  await wait(50)
+  expect(read()).toBe('2')
+
+  const message = 'Skyrim is running. Close it first.'
+  const preview = () => Promise.reject({ code: 'RUNNING', message })
+  await mount({ ...props, deployment: { ...props.deployment, preview } })
+  await visit('profiles')
+  await press('Switch to Survival')
+  await wait(50)
+  expect(text('.at-who')).toContain('Survival')
+  expect(text('.at-note')).toContain('Can’t deploy' + message)
+  expect(read()).toBe('2')
+
+  // A profile that does not open leaves everything as it is.
+  const failing = { code: 'BUSY', message: 'The library is busy.' }
+  await mount({
+    ...props,
+    dispatch: async (action) => {
+      if (action.type === 'select') throw failing
+      return dispatch(action)
+    },
+  })
+  await visit('profiles')
+  await press('Switch to Default')
+  expect(text('.at-who')).toContain('Survival')
+  expect(text('main .at-card')).toContain(failing.message)
+  expect(read()).toBe('2')
+  expect(deploy()).toBe('Deploy')
+})

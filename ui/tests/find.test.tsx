@@ -79,6 +79,7 @@ test('a search halves the mods until one is left, and turns that one off', async
 test('a search goes on from another profile, and asks once Skyrim has ended', async () => {
   await fourMods()
   await launcher(null, { type: 'demo' })
+  await deployment.choose()
   let tell: Parameters<Desk['runs']>[0] = () => {}
   const runs: Desk['runs'] = async (cb) => {
     tell = cb
@@ -134,8 +135,12 @@ test('a copy that is deployed stays until its profile is deployed again', async 
   await wait(300)
   await press('Yes')
   await wait(300)
+  // Atrium asks about a changed file before it deploys the profile, so the copy stays for now.
+  const pine = join(app.dir, 'test-data', 'pine.txt')
+  writeFileSync(pine, 'MINE')
   await press('Turn it off')
   await wait(300)
+  expect(text('.at-note')).toContain('A mod file was changed')
   expect(panel()).toContain('Deploy Default to end the search')
   expect(await on()).toEqual(['Snow', 'Lake', 'Pine'])
   expect((await load()).profiles).toHaveLength(2)
@@ -146,12 +151,37 @@ test('a copy that is deployed stays until its profile is deployed again', async 
   expect(panel()).toContain('Most likely it is Oak 1.0')
   await press('End search')
   await wait(300)
-  await press('Deploy')
+  await press('Use the original file')
   await wait(800)
   expect((await deployment.status()).deployed?.id).toBe('default')
   expect(document.querySelector('.at-search')).toBeNull()
   expect((await load()).profiles).toHaveLength(1)
   expect(await on()).toEqual(['Snow', 'Lake', 'Pine'])
+})
+
+test('turning off the mod at the end of a search deploys the profile without it', async () => {
+  await fourMods()
+  await deployment.choose()
+  await mount()
+  await visit('problems')
+  await wait(300)
+  await press('Find a broken mod')
+  await press('Begin')
+  await wait(300)
+  await press('Deploy')
+  await wait(300)
+  await press('Yes')
+  await wait(300)
+  await press('Yes')
+  await wait(300)
+  await press('Turn it off')
+  await wait(800)
+  expect((await deployment.status()).deployed?.id).toBe('default')
+  expect(document.querySelector('.at-search')).toBeNull()
+  expect((await load()).profiles).toHaveLength(1)
+  expect(await on()).toEqual(['Snow', 'Lake', 'Pine'])
+  expect(text('.at-note')).toContain('Turned off Oak')
+  expect(text('.at-deploy')).toBe('Deployed')
 })
 
 test('a search can stay with what is new since Skyrim last went well', async () => {

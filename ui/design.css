@@ -605,6 +605,9 @@ ol {
   min-height: 0;
   padding: 16px;
 }
+.at-app > main[hidden] {
+  display: none;
+}
 .at-app > main > .at-mods:first-child {
   grid-row: 1/-1;
 }
@@ -4286,7 +4289,45 @@ ol {
     transform: translateX(334%);
   }
 }
+/* In place of the page while another profile opens and is deployed. */
+.at-turn {
+  display: grid;
+  grid-row: 1/-1;
+  align-self: center;
+  justify-self: center;
+  justify-items: center;
+  gap: 10px;
+  width: 300px;
+}
+.at-turn > .at-photo {
+  width: 300px;
+  height: 200px;
+  border-radius: var(--radius-lg);
+}
+.at-turn :is(h2, p) {
+  margin: 0;
+  text-align: center;
+}
+.at-turn h2 {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.at-turn .at-track {
+  width: 100%;
+}
+.at-turn .at-track i {
+  transition: width 0.12s linear;
+}
+.at-turn p {
+  color: var(--ink-muted);
+  font-variant-numeric: tabular-nums;
+}
 @media (prefers-reduced-motion: reduce) {
+  .at-turn .at-track i {
+    transition: none;
+  }
   .at-track.busy i {
     width: 100%;
     opacity: 0.4;

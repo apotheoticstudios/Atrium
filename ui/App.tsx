@@ -38,6 +38,7 @@ import { isProgram, SettingUp, usePrograms } from './features/programs'
 import { policyForRows, samePolicy } from './features/policy'
 import { Problems } from './features/Problems'
 import { Profiles } from './features/Profiles'
+import { ProfileSwitch, useSwitch } from './features/ProfileSwitch'
 import { MoveLibrary, Rescue } from './features/Rescue'
 import { useSections } from './features/sections'
 import { FirstStart, Settings, type Theme } from './features/Settings'
@@ -451,11 +452,39 @@ export function App(props: AppProps) {
     save,
     load: replace,
     refresh: () => perform({ type: 'load' }),
-    open: async (id) => {
-      await perform({ type: 'select', id }).then(() => go('mods'), notSaved)
-    },
+    open: (id) =>
+      turnTo(id, async () => {
+        await perform({ type: 'select', id })
+        go('mods')
+      }).catch((err) =>
+        setNote({ kind: 'cross', title: 'Can’t open the profile', text: failure(err).message }),
+      ),
     show: setNote,
   })
+
+  const [turning, during] = useSwitch()
+  // A notice can open a profile long after it came.
+  const there = useRef(installed)
+  there.current = installed
+  const covered = !!turning?.covers
+  /** Opens another profile and deploys it. A deploy that is not possible has its own notice. */
+  async function turnTo(
+    id: string,
+    open: () => Promise<unknown> = () => perform({ type: 'select', id }),
+  ) {
+    const { profiles, selectedId } = now.current.data!
+    const next = profiles.find((p) => p.id === id)
+    if (!next || id === selectedId) return open()
+    await during(next, () =>
+      deploy.after(async () => {
+        await open()
+        const { rows, revision } = pick(now.current.data!)!
+        const { deployed, outdated } = there.current ?? {}
+        const same = deployed?.id === id && deployed.revision === revision && !outdated
+        return !!deployment && !same && (rows.length > 0 || hasFiles(there.current))
+      }),
+    )
+  }
 
   // Mods of the library, the load order, the game folder and what is deployed matter to problems.
   const all = state.data?.variants
@@ -1063,17 +1092,25 @@ export function App(props: AppProps) {
   }
   async function endSearch({ profile: id, trial }: Search, off?: string) {
     const stays = installed?.deployed?.id === trial
-    await save()
-    if (stays) await perform({ type: 'select', id })
-    else replace(await props.desk!.ask('endSearch', { trial }))
-    if (off) {
-      const own = pick(now.current.data!)!
-      const rows = own.rows.map((row) => (row.variantId === off ? { ...row, enabled: false } : row))
-      await perform({ type: 'save', target: target(own), rows, policy: own.policy })
-      const { name } = variants.get(off)!
-      setNote({ kind: 'check', title: 'Turned off ' + name, text: `It is off in ${own.name}.` })
+    let told: Note | null = null
+    async function back() {
+      await save()
+      if (stays) await perform({ type: 'select', id })
+      else replace(await props.desk!.ask('endSearch', { trial }))
+      if (off) {
+        const own = pick(now.current.data!)!
+        const rows = own.rows.map((row) =>
+          row.variantId === off ? { ...row, enabled: false } : row,
+        )
+        await perform({ type: 'save', target: target(own), rows, policy: own.policy })
+        const title = 'Turned off ' + variants.get(off)!.name
+        told = { kind: 'check', title, text: `It is off in ${own.name}.` }
+      }
+      if (stays) setEnding(trial)
     }
-    if (stays) setEnding(trial)
+    await (stays ? turnTo(id, back) : back())
+    // What keeps it from being deployed matters more.
+    if (told) setNote((note) => (stays && note) || told)
   }
   function openFolder(id: string) {
     props
@@ -1102,7 +1139,8 @@ export function App(props: AppProps) {
       <Sidebar
         page={page}
         go={go}
-        profile={profile.name}
+        profile={turning?.profile.name ?? profile.name}
+        covered={covered}
         unresolved={unresolved}
         stopping={health.stopping}
         halted={collections.halted}
@@ -1126,7 +1164,8 @@ export function App(props: AppProps) {
           go: () => void play(),
         }}
       />
-      <main>
+      {covered && <ProfileSwitch profile={turning!.profile} run={deploy.run} />}
+      <main hidden={covered}>
         {page === 'library' && library && (
           <Library
             {...mods}
@@ -1208,6 +1247,7 @@ export function App(props: AppProps) {
             launch={launch}
             installed={installed}
             changes={done ? 0 : changes?.total || undefined}
+            {...{ turnTo, covered, held }}
             perform={perform}
             act={act}
             onPlugins={again}
@@ -1281,7 +1321,7 @@ export function App(props: AppProps) {
               ending={ending === search.trial}
               open={(id) => {
                 setEnding(undefined)
-                return perform({ type: 'select', id })
+                return turnTo(id)
               }}
               end={endSearch}
             />

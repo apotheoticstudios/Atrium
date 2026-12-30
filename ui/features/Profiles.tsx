@@ -18,7 +18,7 @@ import { count } from './words'
 
 /** A picture, and which part of it shows when it does not fit the frame. */
 type Photo = { src: string; x: number; y: number }
-const photoOf = (id: string) => read<Photo | null>('image.' + id, null)
+export const photoOf = (id: string) => read<Photo | null>('image.' + id, null)
 const letter = (name: string) => [...name.trim()][0]?.toUpperCase() ?? ''
 const NAME = 64
 
@@ -36,6 +36,9 @@ export function Profiles({
   launch,
   installed,
   changes,
+  turnTo,
+  covered,
+  held,
   perform,
   act,
   onPlugins,
@@ -49,6 +52,12 @@ export function Profiles({
   installed: DeploymentState | undefined
   /** How many changes wait for Deploy, if the open profile is deployed. */
   changes: number | undefined
+  /** Opens and deploys another profile. */
+  turnTo: (id: string) => Promise<unknown>
+  /** The screen for that is in front. */
+  covered: boolean
+  /** Why no other profile can open now. */
+  held: string | undefined
   perform: Perform
   act: Act
   /** The plugin lists of the open profile are different now. */
@@ -65,11 +74,11 @@ export function Profiles({
   // The button that opened another profile is gone then.
   const was = useRef(profile.id)
   useEffect(() => {
-    if (was.current === profile.id || asked) return
+    if (was.current === profile.id || asked || covered) return
     was.current = profile.id
     if (document.activeElement === document.body)
       cards.current!.querySelector<HTMLElement>('[data-open] .edit')!.focus()
-  }, [profile.id, asked])
+  }, [profile.id, asked, covered])
   const deployed = installed?.deployed
   const stays = (id: string) =>
     deployed?.id === id
@@ -79,7 +88,7 @@ export function Profiles({
         : undefined
   const open = (id: string) => {
     setError('')
-    perform({ type: 'select', id }).catch((err) => setError(failure(err).message))
+    turnTo(id).catch((err) => setError(failure(err).message))
   }
   const openFolder = ({ id }: Profile) => {
     setError('')
@@ -184,6 +193,8 @@ export function Profiles({
                     <button
                       className="at-use t-strong"
                       aria-label={'Switch to ' + p.name}
+                      disabled={!!held}
+                      {...hint(held)}
                       onClick={() => open(p.id)}
                     >
                       Switch
@@ -242,7 +253,8 @@ export function Profiles({
           items={[
             {
               label: 'Switch to this',
-              disabled: menu.profile.id === profile.id,
+              disabled: menu.profile.id === profile.id || !!held,
+              title: held,
               go: () => open(menu.profile.id),
             },
             { label: 'Edit', go: () => setAsked({ kind: 'edit', profile: menu.profile }) },
@@ -344,7 +356,7 @@ export function Profiles({
   )
 }
 
-function Frame({ photo, name }: { photo: Photo | null; name: string }) {
+export function Frame({ photo, name }: { photo: Photo | null; name: string }) {
   return (
     <div className="at-photo">
       {photo ? (

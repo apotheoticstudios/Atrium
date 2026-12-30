@@ -37,6 +37,7 @@ export function Sidebar({
   page,
   go,
   profile,
+  covered,
   unresolved,
   stopping,
   halted,
@@ -47,6 +48,8 @@ export function Sidebar({
   page: Page
   go: (page: Page) => void
   profile: string | undefined
+  /** Another profile opens in place of the pages, so none of them can. */
+  covered: boolean
   unresolved: number
   /** How many problems keep Skyrim from starting. */
   stopping: number
@@ -92,10 +95,11 @@ export function Sidebar({
         className={gear ? 'gear' : 't-strong' + (left && !waits ? ' alert' : '')}
         aria-current={key === page ? 'page' : undefined}
         aria-label={gear ? 'Settings' : left && `${pages[key]}, ${left}`}
-        {...hint(gear ? 'Settings' : left)}
+        aria-disabled={covered || undefined}
+        {...hint(covered ? HOLDS.deploy : gear ? 'Settings' : left)}
         onClick={(e) => {
           e.preventDefault()
-          go(key)
+          if (!covered) go(key)
         }}
       >
         <Icon name={key === 'problems' ? 'warning' : key} />
