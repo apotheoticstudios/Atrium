@@ -4,6 +4,7 @@ import type { Problem } from '../problems'
 import type { Profile, Variant } from '../types'
 import { turnedOn } from './changes'
 import { stageOf } from './Downloads'
+import { nexusId } from './format'
 import type { Newer, Nexus, Wanted } from './nexus'
 import type { Page } from './Sidebar'
 import { count, list } from './words'
@@ -13,8 +14,11 @@ export const LAST_RUN = 'LAST_RUN:'
 export const PLUGIN = /\.es[mpl]$/i
 /** Tools that make the animations of mods work. */
 const BEHAVIOUR = ['pandora', 'nemesis', 'fnis']
-/** SKSE and SkyHUD: which file or preset is right, only the person knows. */
-const CHOICE = [30379, 463]
+/** SkyHUD: which preset is right, only the person knows. */
+const CHOICE = 463
+const SKSE = 30379
+/** The page often has another file for this Skyrim. */
+const REFIT = ['skse_version', 'skse_32_bit']
 /** A newer version of the mod can be the right one. */
 const UPDATES = ['skse_version', 'skse_32_bit', 'skse_damaged', 'archive_format', 'plugin_old']
 
@@ -139,19 +143,32 @@ export function fixesOf({
         go: () => nexus.getAll(update),
       }
     }
+    const disable = (ids: string[]) => {
+      const off = new Set(ids)
+      const rows = latest().rows.map((row) =>
+        off.has(row.variantId) ? { ...row, enabled: false } : row,
+      )
+      change({ rows })
+    }
+    const wrong = mods.flatMap((id) => variants.get(id) ?? [])
+    const pages = wrong.flatMap((v) => nexusId(v.archive) ?? [])
+    if (REFIT.includes(key) && nexus.api && nexus.runtime && pages.length) {
+      const stage = pages.map((page) => stageOf(nexus, page)).find((stage) => stage)
+      return {
+        label: stage ?? 'Get the right file',
+        title: `Looks on Nexus Mods for files for Skyrim ${nexus.runtime}`,
+        off: stage && 'Atrium is installing it',
+        pages,
+        go: () => nexus.refit(wrong, (none) => disable(none.map((v) => v.id))),
+      }
+    }
     if (fix === 'disable') {
-      const off = new Set(mods)
       const names = mods.map((id) => variants.get(id)?.name ?? id)
       return {
         label: 'Disable',
         changes: true,
         title: 'Turns off ' + list(names, 12),
-        go: () => {
-          const { rows } = latest()
-          change({
-            rows: rows.map((row) => (off.has(row.variantId) ? { ...row, enabled: false } : row)),
-          })
-        },
+        go: () => disable(mods),
       }
     }
     if (fix === 'reinstall')
@@ -184,7 +201,8 @@ export function fixesOf({
     }
 
     const page = problem.page ?? need?.nexusMod
-    if (page && CHOICE.includes(page))
+    // Without its version, nobody but the person knows which SKSE is right.
+    if (page && (page === CHOICE || (page === SKSE && !nexus.runtime)))
       return { label: 'Show in Browse', go: () => go('browse', String(page)) }
     if (page) {
       const pages = [page]

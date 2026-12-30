@@ -73,6 +73,7 @@ pub struct ModFile {
     pub uploaded_timestamp: i64,
     pub size_in_bytes: Option<u64>,
     pub md5: Option<String>,
+    pub description: Option<String>,
 }
 impl ModFile {
     /// Whether the author still offers this file, rather than keeping or hiding an old one.

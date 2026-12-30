@@ -42,6 +42,16 @@ pub struct Source {
     pub ignored: Option<u32>,
 }
 
+/// A file that replaces another one.
+#[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewerFile {
+    pub file_id: u32,
+    pub name: String,
+    pub version: String,
+    pub uploaded: i64,
+    pub about: Option<String>,
+}
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(
     tag = "type",
@@ -55,6 +65,14 @@ pub enum Outcome {
         name: String,
         version: String,
         uploaded: i64,
+        /// What the author says about it, such as the versions of Skyrim that it is for. None if
+        /// an older Atrium looked, which did not keep this.
+        #[serde(default)]
+        about: Option<String>,
+        /// The updates between this one and the version in the library, newest first. One of them
+        /// has to do if this one is for another Skyrim.
+        #[serde(default)]
+        before: Vec<NewerFile>,
     },
     /// The author took this file down or marked it as old without naming a successor.
     Withdrawn,

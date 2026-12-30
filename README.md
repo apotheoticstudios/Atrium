@@ -24,14 +24,16 @@ To download inside Atrium you need a Premium account:
 2. Paste it into the field and choose **Sign in**. Atrium checks the key with Nexus Mods and keeps it in the Windows Credential Manager, or in the Keychain on a Mac. **Sign out** deletes it.
 3. Choose **Install** on a mod, in the list or on its page. Atrium downloads its main file with the mods that it requires and that you do not have yet, and installs all of them. **Files** has the others.
 
-The page of a mod lists what it requires and what is optional. Nexus Mods does not tell the two apart, so Atrium goes by the note of the author, such as “optional” or “only for the patch”. If a mod requires more than ten others, Atrium asks first. If it has several main files, you choose one.
+The page of a mod lists what it requires and what is optional. Nexus Mods does not tell the two apart, so Atrium goes by the note of the author, such as “optional” or “only for the patch”. If a mod requires more than ten others, Atrium asks first. If it has several main files that would all do, you choose one.
+
+Many mods have a file for each version of Skyrim. Atrium reads the names and descriptions of the files and takes the newest one for your version, also for the mods that are required. If only an older version of the mod is for your Skyrim, it takes that and says so. If the author only names other versions of Skyrim, Atrium installs nothing and shows the files, where **For another Skyrim** marks those that do not fit. Not every author says it, so **Problems** also checks the SKSE plugins themselves. **Get the right file** there replaces one that is for another Skyrim.
 
 With a free account, or without one, **Install** opens the files of the mod in your browser. If it requires other mods, their pages open one after another. Choose **Manual download** there, then **Choose file** in the corner of Atrium. On Windows you can set **Nexus links** to **Atrium** in **Settings**. **Mod manager download** on the website then starts the download in Atrium, also with a free account that you are signed in with. Set it back to **Other**, and the links open in the program that had them before.
 
 ### Downloads and updates
 
 - **Downloads** shows how fast files arrive, what is on its way, and what you downloaded before. Five files download at once and the others wait. **Downloads at once** in **Settings** changes that to between 1 and 10. Pause, resume or cancel each download, or try again after an error. A download goes on where it stopped, also after a restart. Past ones have **Install**, **Reinstall** or **Download**, whatever they need. **Install all** installs all new files, and **Clear list** never deletes a file that is not in the library yet. You can paste a link of **Mod manager download** at the top.
-- **Check** next to **Updates** asks Nexus Mods about every mod in the library whose page is known. **Library** and **Mods** then show the newer version beside yours. Right-click a mod in **Library** and choose **Update** to install it, or **Update all** for every mod.
+- **Check** next to **Updates** asks Nexus Mods about every mod in the library whose page is known. **Library** and **Mods** then show the newer version beside yours, unless its author says that it is for another version of Skyrim. Right-click a mod in **Library** and choose **Update** to install it, or **Update all** for every mod.
 - If Atrium does not know the page of a mod, open it in **Library**. **Find** looks for the exact file on Nexus Mods, or paste the link to its page. **Page** changes a wrong one.
 - **Endorse** and **Track** do that on Nexus Mods with your account.
 

@@ -116,8 +116,17 @@ export type Speed = {
   running: { id: string; done: number; total: number | null; speed: number }[]
 }
 /** What the last look for an update found. */
+export type NewerFile = {
+  fileId: number
+  name: string
+  version: string
+  uploaded: number
+  /** What the author says about it. */
+  about?: string | null
+}
 export type Outcome =
-  | { type: 'newer'; fileId: number; name: string; version: string; uploaded: number }
+  /** `before` has those between it and the one in the library. The newest comes first. */
+  | ({ type: 'newer'; before?: NewerFile[] } & NewerFile)
   | { type: 'current' | 'withdrawn' | 'unknown' }
 /** A version in the library whose page on Nexus Mods is known. */
 export type Source = {

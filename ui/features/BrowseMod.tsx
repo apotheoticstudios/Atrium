@@ -10,13 +10,14 @@ import { hint } from './Hint'
 import {
   aboutFile,
   going,
-  mainOf,
+  newerOf,
   required,
   unfit,
   type Nexus,
   type NexusCache,
   type Wanted,
 } from './nexus'
+import { fitOf, lacks, mainOf, pick } from './skyrim'
 import { Thanks } from './Thanks'
 import { useDetails } from './Versions'
 import { list } from './words'
@@ -42,10 +43,12 @@ export function idleOf(own: Own, rows: Row[], variants: Variant[]): Set<number> 
   return new Set(idle.map(([page]) => page))
 }
 /** When Atrium found out that these versions are the newest, in milliseconds. */
-export const newestOf = (sources: Source[] | undefined) =>
+export const newestOf = (sources: Source[] | undefined, runtime?: string | null) =>
   new Map(
     sources?.flatMap(({ variantId, outcome, checked }) =>
-      outcome?.type === 'current' ? [[variantId, (checked ?? 0) * 1000] as const] : [],
+      outcome?.type === 'current' || (outcome?.type === 'newer' && !newerOf(outcome, runtime))
+        ? [[variantId, (checked ?? 0) * 1000] as const]
+        : [],
     ),
   )
 export function mark(
@@ -106,7 +109,10 @@ export function BrowseMod({
   const mod = ready?.mod ?? listed
   const text = useMemo(() => plain(ready?.description ?? ''), [ready])
   const files = ready?.files ?? []
-  const main = mainOf(files)
+  const main = pick(files, nexus.runtime)
+  // Whoever sees another version than the page's should know why.
+  const other = main && main !== mainOf(files) && fitOf(main, files, nexus.runtime) > 1
+  const none = lacks(files, nexus.runtime) && !main
   const got = (file: NexusFile) => !!own.get(id)?.some((v) => isFile(v.archive, file))
   const wanted = (file: NexusFile): Wanted => ({
     id,
@@ -221,6 +227,15 @@ export function BrowseMod({
           <span className="t-small">{unfit(main)}</span>
         </div>
       )}
+      {(none || (other && !got(main))) && (
+        <div className="now">
+          <span className="t-small">
+            {none
+              ? `The files here are for other versions than your Skyrim ${nexus.runtime}.`
+              : `Installs ${main!.version || main!.name}, the newest for Skyrim ${nexus.runtime}.`}
+          </span>
+        </div>
+      )}
       {main && !got(main) && !coming && missing.length > 0 && (
         <div className="now">
           <span className="t-small" data-hint={missing.map(nameOf).join('\n')}>
@@ -262,7 +277,9 @@ export function BrowseMod({
                           .filter(Boolean)
                           .join(', ')}
                       </span>
-                      {off && <span className="t-small muted">{off}</span>}
+                      {(off || !fitOf(file, files, nexus.runtime)) && (
+                        <span className="t-small muted">{off ?? 'For another Skyrim'}</span>
+                      )}
                     </div>
                     {got(file) ? (
                       have

@@ -87,7 +87,10 @@ export function Browse({
   const filterButton = useRef<HTMLButtonElement>(null)
   const own = useMemo(() => ownFiles(variants), [variants])
   const idle = useMemo(() => idleOf(own, rows, variants), [own, rows, variants])
-  const newest = useMemo(() => newestOf(nexus.sources), [nexus.sources])
+  const newest = useMemo(
+    () => newestOf(nexus.sources, nexus.runtime),
+    [nexus.sources, nexus.runtime],
+  )
 
   // An import must not change the list unless it depends on the library.
   const missing = filters.missing ? [...own.keys()].join() : ''

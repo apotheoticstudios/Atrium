@@ -1,6 +1,7 @@
 import { act } from 'react'
 import { expect, test } from 'vitest'
 import type { LaunchState } from '../launcher'
+import type { NexusFile } from '../nexus'
 import type { Need, Problem, ProblemsApi } from '../problems'
 import type { Workspace } from '../types'
 import {
@@ -29,7 +30,7 @@ import {
   visit,
   wait,
 } from './app'
-import { details, mod, nexus } from './site'
+import { details, file, mod, nexus } from './site'
 
 const titles = () => column('.words b')
 const row = (title: string) => {
@@ -302,6 +303,34 @@ test('a mod with a file for another Skyrim is updated if there is a newer one', 
     'download 5 9',
     'download 77 10',
   ])
+})
+
+test('a mod for another Skyrim gets the file for this one, or can be turned off', async () => {
+  const oak = await add('Oak', 1, '1.0', { modId: 5, fileId: 1 })
+  await dispatch({ type: 'save', target: { id: 'default', revision: 1 }, rows: [oak] })
+  const own = problem({ key: 'skse_version', fix: 'disable', mods: [oak.variantId] })
+  const base = fake(async () => [own])
+  const game = { folder: 'C:\\Skyrim', runtime: '1.6.1170', skse: true, valid: true }
+  const start = async (files: NexusFile[]) => {
+    const site = nexus({ details: async (id) => details(id, { files }) })
+    await mount({
+      ...base,
+      nexus: site.api,
+      launcher: async (target, action) =>
+        ({ ...(await launcher(target, action))!, game }) as Awaited<ReturnType<typeof launcher>>,
+    })
+    await visit('problems')
+    await pressIn('X', 'Get the right file')
+    return site.done.filter((what) => what.startsWith('download'))
+  }
+  const here = file(1, { name: 'Oak', description: 'For 1.7.104' })
+  const right = { name: 'Oak AE', description: 'For 1.6.1170', category: 'OLD_VERSION', primary: 0 }
+  expect(await start([here, file(2, right)])).toEqual(['download 5 2'])
+  expect(await start([here])).toEqual([])
+  expect(text('.at-corner')).toContain('Found no file for Skyrim 1.6.1170')
+  await press('Disable')
+  await saved()
+  expect(await rows()).toEqual(['Oak off'])
 })
 
 test('Reinstall installs the stored files again, and says when nothing was missing', async () => {

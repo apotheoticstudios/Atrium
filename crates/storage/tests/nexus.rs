@@ -1,5 +1,5 @@
 use atrium_storage::{
-    nexus::{Outcome, Source},
+    nexus::{NewerFile, Outcome, Source},
     Action, Metadata, Store,
 };
 use std::{
@@ -123,6 +123,14 @@ fn sources_change_and_outcomes_last_until_then() {
             name: "Pines".into(),
             version: "1.1".into(),
             uploaded: 1_650_000_000,
+            about: Some("For 1.6.1170".into()),
+            before: vec![NewerFile {
+                file_id: 899,
+                name: "Pines".into(),
+                version: "1.0.5".into(),
+                uploaded: 1_640_000_000,
+                about: None,
+            }],
         }),
         ..before
     };

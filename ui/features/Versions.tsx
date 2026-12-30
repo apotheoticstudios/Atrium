@@ -9,6 +9,7 @@ import { bytes, isFile, nexusId, nexusPageOf, pageId } from './format'
 import { hint } from './Hint'
 import type { Family } from './Library'
 import { aboutFile, SIGN_IN, unfit, type Nexus, type NexusCache } from './nexus'
+import { fitOf } from './skyrim'
 import { Tool } from './Toolbar'
 import { list } from './words'
 
@@ -222,7 +223,10 @@ export function Versions({
                     {version}
                   </span>
                   {file === files!.now[0] && <span className="at-tag">Newest</span>}
-                  <span className="t-small muted">{facts(file!)}</span>
+                  <span className="t-small muted">
+                    {fitOf(file!, details!.files, nexus.runtime) ? '' : 'For another Skyrim, '}
+                    {facts(file!)}
+                  </span>
                 </div>
                 {offer(file!, version, mod.id)}
               </div>

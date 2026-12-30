@@ -2,7 +2,7 @@ use crate::{
     api::{now, Api, Files, ModFile},
     Failure, Result,
 };
-use atrium_storage::nexus::{from_name, same_download, Outcome, Source};
+use atrium_storage::nexus::{from_name, same_download, NewerFile, Outcome, Source};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     sync::{
@@ -19,6 +19,9 @@ const LONGEST: i64 = 27 * DAY;
 /// Other errors stop a check at once. An odd answer can be about a single mod, but this many
 /// mean that Nexus Mods has a problem.
 const ODD_ANSWERS: usize = 3;
+/// How many updates to keep besides the newest one, and how much of what is said about each.
+const MOST_BEFORE: usize = 10;
+const MOST_ABOUT: usize = 2000;
 
 /// Looks for newer files. One request finds out which mods changed since the last look, and only
 /// those and the ones that are new to Atrium need another one each. Answers with the versions it
@@ -99,9 +102,11 @@ pub fn check_updates(
 
 /// When all versions of a mod were last looked at, unless that is too long ago to go on from.
 fn last_look(sources: &[Source], now: i64) -> Option<i64> {
-    let looks = sources
-        .iter()
-        .map(|source| source.outcome.as_ref().and(source.checked));
+    let looks = sources.iter().map(|source| match source.outcome {
+        // An older Atrium did not keep what the files are for.
+        None | Some(Outcome::Newer { about: None, .. }) => None,
+        _ => source.checked,
+    });
     let oldest = looks.min().flatten()?;
     (now - LONGEST..=now).contains(&oldest).then_some(oldest)
 }
@@ -192,13 +197,15 @@ fn outcome(id: u32, files: &Files) -> Outcome {
     let installed = listed.get(&id).copied();
     // An author can link files in a circle, where each one would be an update of the other.
     let since = installed.map_or(0, |file| file.uploaded_timestamp);
+    let mut later: Vec<_> = chain[1..]
+        .iter()
+        .filter_map(|id| listed.get(id).copied())
+        .filter(|file| file.uploaded_timestamp >= since && !matches!(file.category_id, 6 | 7))
+        .collect();
+    later.sort_by_key(|file| std::cmp::Reverse((file.uploaded_timestamp, file.file_id)));
     let newest = |offered: bool| {
-        chain[1..]
-            .iter()
-            .filter_map(|id| listed.get(id).copied())
-            .filter(|file| file.uploaded_timestamp >= since)
-            .filter(|file| file.is_offered() == offered && !matches!(file.category_id, 6 | 7))
-            .max_by_key(|file| (file.uploaded_timestamp, file.file_id))
+        let mut later = later.iter().copied();
+        later.find(|file| file.is_offered() == offered)
     };
     let is_offered = installed.is_some_and(ModFile::is_offered);
     let found = newest(true).or_else(|| {
@@ -209,14 +216,37 @@ fn outcome(id: u32, files: &Files) -> Outcome {
         newest(false).or_else(|| takes_the_place(installed?, files))
     });
     match found {
-        Some(file) => Outcome::Newer {
-            file_id: file.file_id,
-            name: file.name.clone(),
-            version: file.version.clone(),
-            uploaded: file.uploaded_timestamp,
-        },
+        Some(file) => {
+            let others = later.iter().filter(|other| other.file_id != file.file_id);
+            let NewerFile {
+                file_id,
+                name,
+                version,
+                uploaded,
+                about,
+            } = newer(file);
+            Outcome::Newer {
+                file_id,
+                name,
+                version,
+                uploaded,
+                about,
+                before: others.take(MOST_BEFORE).map(|file| newer(file)).collect(),
+            }
+        }
         None if is_offered => Outcome::Current,
         None => Outcome::Withdrawn,
+    }
+}
+
+fn newer(file: &ModFile) -> NewerFile {
+    let about = file.description.as_deref().unwrap_or_default();
+    NewerFile {
+        file_id: file.file_id,
+        name: file.name.clone(),
+        version: file.version.clone(),
+        uploaded: file.uploaded_timestamp,
+        about: Some(about.chars().take(MOST_ABOUT).collect()),
     }
 }
 
@@ -303,6 +333,36 @@ mod tests {
             Err(Outcome::Current)
         );
         assert_eq!(found(1, &files, &[(3, 1), (1, 3)]), Ok(3));
+    }
+
+    #[test]
+    fn the_updates_in_between_are_kept_with_what_the_author_says() {
+        let about = |file: ModFile, text: &str| ModFile {
+            description: Some(text.repeat(MOST_ABOUT)),
+            ..file
+        };
+        let files = Files {
+            files: vec![
+                file(1, 4, "Pines", "1"),
+                about(file(2, 4, "Pines", "2"), "ä"),
+                file(3, 7, "Pines", "2.5"),
+                file(4, 1, "Pines", "3"),
+            ],
+            file_updates: vec![update(1, 2), update(2, 3), update(3, 4)],
+        };
+        let Outcome::Newer {
+            version,
+            about,
+            before,
+            ..
+        } = outcome(1, &files)
+        else {
+            panic!("nothing newer");
+        };
+        assert_eq!((&*version, about.as_deref()), ("3", Some("")));
+        assert_eq!(before.len(), 1);
+        assert_eq!(before[0].version, "2");
+        assert_eq!(before[0].about, Some("ä".repeat(MOST_ABOUT)));
     }
 
     #[test]

@@ -218,6 +218,7 @@ export function App(props: AppProps) {
     variants: state.data?.variants,
     installing,
     skse: !!launch?.game?.skse,
+    runtime: launch?.game?.runtime,
     use: (pages) => using.current(pages),
   })
   const data = useMemo(
@@ -225,8 +226,8 @@ export function App(props: AppProps) {
     [state.data, nexus.sources],
   )
   const updates = useMemo(
-    () => updatesOf(data?.variants ?? [], nexus.sources),
-    [data?.variants, nexus.sources],
+    () => updatesOf(data?.variants ?? [], nexus.sources, nexus.runtime),
+    [data?.variants, nexus.sources, nexus.runtime],
   )
   const [failed, setFailed] = useState<Failure>()
   const [moving, setMoving] = useState(false)

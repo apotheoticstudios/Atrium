@@ -185,9 +185,9 @@ test('one mod that is gone does not keep the others from arriving', async () => 
   expect(text('.at-corner')).toContain('Can’t get Mod 2')
 })
 
-test('SKSE in the game folder is not missing', async () => {
-  const own = site({ 1: [need(30379, { modName: 'SKSE' })] })
-  const game = { folder: 'C:\\Skyrim', runtime: '1.6.1170', skse: true, valid: true }
+/** The page with this Skyrim. */
+async function browseWith(own: ReturnType<typeof nexus>, runtime: string, skse = true) {
+  const game = { folder: 'C:\\Skyrim', runtime, skse, valid: true }
   await mount({
     nexus: own.api,
     launcher: async (target, action) =>
@@ -195,8 +195,43 @@ test('SKSE in the game folder is not missing', async () => {
   })
   await visit('browse')
   await wait(420)
+}
+
+test('SKSE in the game folder is not missing', async () => {
+  await browseWith(site({ 1: [need(30379, { modName: 'SKSE' })] }), '1.6.1170')
   expect(document.querySelector('.at-page .now')).toBeNull()
   expect(text('.at-page .need')).toBe('SKSEIn the game folder')
+})
+
+test('Install takes the newest file for the version of Skyrim, also of what is required', async () => {
+  const files = [
+    file(10, { name: 'Oak', version: '3.0', description: 'For Skyrim 1.7.104', date: 9 }),
+    ...[11, 12].map((id) =>
+      file(id, {
+        ...{ name: 'Oak', version: '2.' + id, date: id - 10, primary: 0 },
+        ...{ category: 'OLD_VERSION', description: 'For Skyrim 1.6.1170' },
+      }),
+    ),
+  ]
+  const own = nexus({
+    details: async (id) => details(id, { needs: id === 1 ? [need(2)] : [], files }),
+  })
+  await browseWith(own, '1.6.1170')
+  expect(text('.at-page')).toContain('Installs 2.12, the newest for Skyrim 1.6.1170.')
+  await press('Install Mod 1')
+  expect(downloads(own)).toEqual(['download 2 12', 'download 1 12'])
+
+  // Nothing is installed that the author names for another Skyrim only.
+  const other = nexus({ details: own.api.details })
+  await browseWith(other, '1.5.97')
+  expect(text('.at-page')).toContain('for other versions than your Skyrim 1.5.97')
+  await press('Install Mod 1')
+  expect(downloads(other)).toEqual([])
+  expect(text('.at-corner')).toContain(
+    'The authors only name other versions than your Skyrim 1.5.97.',
+  )
+  await press('Show files')
+  expect(text('.at-page')).toContain('For another Skyrim')
 })
 
 test('a mod of the library that the profile does not use is turned on, not downloaded', async () => {

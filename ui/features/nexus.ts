@@ -6,6 +6,7 @@ import type {
   NexusAction,
   NexusApi,
   NexusDetails,
+  NewerFile,
   NexusFile,
   NexusState,
   Outcome,
@@ -16,6 +17,7 @@ import { failure } from './failure'
 import { fitting, isFile, nexusId } from './format'
 import type { Note } from './Notice'
 import type { Page } from './Sidebar'
+import { fitOf, instead, isMain, lacks, pick } from './skyrim'
 import { count, list } from './words'
 import { read, useKept } from '../kept'
 
@@ -72,16 +74,11 @@ export function unfit(file: NexusFile) {
     : `Atrium cannot import ${own} files.`
 }
 
-/** The file that Install takes, if it is clear which. */
-export function mainOf(files: NexusFile[]) {
-  const main = files.filter((file) => file.category === 'MAIN')
-  return main.find((file) => file.primary) ?? (main.length === 1 ? main[0] : undefined)
-}
 /** How the library should list a file. Without one, only what is true for all files of the mod. */
 export function aboutFile({ mod, files }: NexusDetails, file?: NexusFile): Partial<Metadata> {
   return fitting({
     // Patches and the like would otherwise all have the name of the mod.
-    name: file && file === mainOf(files) ? mod.name : file?.name,
+    name: file && isMain(file, files) ? mod.name : file?.name,
     version: file?.version,
     author: mod.author,
     category: mod.modCategory?.name,
@@ -97,9 +94,17 @@ export function withPages(variants: Variant[], sources: Source[] | undefined): V
   })
 }
 
-export type Newer = Extract<Outcome, { type: 'newer' }> & { page: number }
+type Runtime = string | null | undefined
+export type Newer = NewerFile & { page: number }
+/** The newest update that is not for another Skyrim. */
+export function newerOf(outcome: Outcome | null, runtime: Runtime) {
+  if (outcome?.type !== 'newer') return undefined
+  const all = [outcome, ...(outcome.before ?? [])]
+  const files = all.map((file) => ({ file, name: file.name, description: file.about ?? null }))
+  return files.find((one) => fitOf(one, files, runtime))?.file
+}
 /** The files that replace the newest version of a mod, by its `modId`. That one comes first. */
-export function updatesOf(variants: Variant[], sources: Source[] | undefined) {
+export function updatesOf(variants: Variant[], sources: Source[] | undefined, runtime?: Runtime) {
   const found = new Map<string, Newer>()
   if (!sources?.length) return found
   const looked = new Map(sources.map((source) => [source.variantId, source]))
@@ -110,8 +115,8 @@ export function updatesOf(variants: Variant[], sources: Source[] | undefined) {
     seen.add(modId)
     const source = looked.get(id)
     // It can be here already, under a version that does not look newer.
-    if (source?.outcome?.type === 'newer' && !files.has(source.outcome.fileId))
-      found.set(modId, { ...source.outcome, page: source.modId })
+    const newer = source && newerOf(source.outcome, runtime)
+    if (newer && !files.has(newer.fileId)) found.set(modId, { ...newer, page: source.modId })
   }
   return found
 }
@@ -137,6 +142,8 @@ export function useNexus(
     installing: ReadonlySet<string>
     /** Whether the game folder has SKSE. */
     skse: boolean
+    /** The version of Skyrim, such as 1.6.1170. */
+    runtime: Runtime
     /** Turns on what the library has of these pages. */
     use: (pages: number[]) => void
   },
@@ -399,7 +406,7 @@ export function useNexus(
     const use = [...here]
     const open: NexusDetails[] = []
     for (const details of mods) {
-      const file = fit(details)
+      const file = fit(details, own.runtime)
       const { modId: id } = details.mod
       if (!file) open.push(details)
       // Its page can have a newer number than its file.
@@ -422,7 +429,9 @@ export function useNexus(
         kind: 'warning',
         title: `Choose a file of ${list(open.map(titleOf))}`,
         text:
-          'There are several, and only you can know which one fits.' +
+          (open.every(({ files }) => lacks(files, own.runtime))
+            ? `The authors only name other versions than your Skyrim ${own.runtime}.`
+            : 'Atrium cannot tell which one is right for you.') +
           (names && ` ${names} from Nexus Mods.`),
         actions: [{ label: 'Show files', go: choose }],
       })
@@ -435,6 +444,44 @@ export function useNexus(
     else if (!clear.length && !open.length)
       show({ kind: 'check', title: 'Already in the library', text: list(mods.map(titleOf)) })
   }
+  /** Gets the files of these mods that are for this Skyrim. `off` turns off those without one. */
+  const refit = (mods: Variant[], off: (mods: Variant[]) => void) =>
+    begin(
+      mods.flatMap((v) => nexusId(v.archive) ?? []),
+      async () => {
+        const { show, own } = showing.current
+        const found: Wanted[] = []
+        const none: Variant[] = []
+        for (const v of mods) {
+          const id = nexusId(v.archive)
+          const details = id ? await api!.details(id) : undefined
+          const here = details?.files.find((file) => isFile(v.archive, file))
+          const file = details && instead(here, details.files, own.runtime ?? null)
+          if (!file || unfit(file)) none.push(v)
+          else
+            found.push({
+              ...{ id: id!, file: file.fileId, as: v.modId },
+              about: { ...aboutFile(details, file), name: v.name },
+            })
+        }
+        await download(found)
+        if (none.length)
+          show({
+            kind: 'warning',
+            title: `Found no file for Skyrim ${own.runtime}`,
+            text: `Nexus Mods names none for ${list(none.map((v) => v.name))}.`,
+            actions: [
+              {
+                label: 'Disable',
+                go: () => {
+                  show(null)
+                  off(none)
+                },
+              },
+            ],
+          })
+      },
+    )
   /** The page of a file has the button that sends it to Atrium, if its links come here. */
   const openPage = async (modId: number, fileId?: number) => {
     if (fileId && account && links) await api!.act({ type: 'openPage', modId, fileId })
@@ -473,6 +520,8 @@ export function useNexus(
     install,
     installing: own.installing,
     starting,
+    refit,
+    runtime: own.runtime,
     /** Turns on what the library has of these pages. */
     use: own.use,
     /** Whether the game folder has what is on this page, which is no mod of the library then. */
@@ -567,8 +616,8 @@ export function useNexus(
 }
 
 /** The file that Install takes, if Atrium can import it. */
-function fit({ files }: NexusDetails) {
-  const file = mainOf(files)
+function fit({ files }: NexusDetails, runtime: Runtime) {
+  const file = pick(files, runtime)
   return file && !unfit(file) ? file : undefined
 }
 const isOf = (load: Load, own: Wanted | undefined) =>

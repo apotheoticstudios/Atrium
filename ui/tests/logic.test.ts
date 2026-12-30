@@ -15,7 +15,8 @@ import { list } from '../features/words'
 import type { Plugin, PreviewFile } from '../preview'
 import { queued } from '../queue'
 import { lineUp } from '../features/Versions'
-import { unfit } from '../features/nexus'
+import { newerOf, unfit } from '../features/nexus'
+import { fitOf, pick as pickFile } from '../features/skyrim'
 import type { NexusSource, Policy, Profile, Variant } from '../types'
 
 const variant = (name: string, version = '1'): Variant =>
@@ -458,4 +459,78 @@ test('a mod gets its name by itself, and never the one of another mod', () => {
   expect(name(file, { about }, patch).name).toBe('Patch (Kim)')
   const both = [patch, own('Patch (Kim)', 'Patch-7-1-0-1600000000.zip')]
   expect(name(file, { about }, ...both).name).toBe('Patch (6)')
+})
+
+test('what an author says decides whether a file is for this Skyrim', () => {
+  const one = (name: string, description = '') => ({ name, description })
+  /** For 1.5.97, 1.6.640, 1.6.1170 and 1.7.104. */
+  const fits = (own: { name: string; description: string }, others: (typeof own)[] = []) =>
+    ['1.5.97', '1.6.640', '1.6.1170', '1.7.104']
+      .map((runtime) => fitOf(own, [own, ...others], runtime))
+      .join('')
+  // All of these are how authors on Nexus Mods write it.
+  const said: [string, string][] = [
+    ['For SSE 1.5.97 only.', '3000'],
+    ['Compatible with Skyrim Special Edition 1.6.1170 from Steam', '0130'],
+    ['AE 1.6.629 and newer', '0333'],
+    ['Skyrim SE 1.6.629+  No sleepwear', '0333'],
+    ['Special Edition (1.5.97.0 and earlier)', '3000'],
+    ['SE 1.5.39 - 1.5.97<br>AE up to 1.6.353', '3000'],
+    ['For Skyrim 1.6.640 - 1.7.104.', '0333'],
+    ['For game versions v1.5.x / v1.6.x', '3330'],
+    ['For AE(1.6+) users', '0333'],
+    ['Supports SE 1.5.97 Supports AE 1.6.640 and higher', '3333'],
+    ['For game version &gt; 1.5.39', '3333'],
+    ['For Skyrim SE versions before 1.7.99 and VR', '3330'],
+    ['Skyrim SE, AE (1.6.1170+) &amp; VR', '3133'],
+    ['Supports 1.5.97 and 1.6.1170. Does not work with 1.7.x', '3130'],
+    ['DON\u2019T use with 1.6.1130+', '1100'],
+    // These leave open whether others work.
+    ['Added support for Skyrim 1.7.99, previous versions are still compatible', '1111'],
+    ['Includes All SSE/AE versions (including 1.6.1170)', '3131'],
+    ['Tested with 1.6.640', '1311'],
+    ['The preloader is no longer required for 1.7.99', '1111'],
+    // Numbers of mods and of SKSE are no versions of Skyrim.
+    ['Version 1.6.2 of the mod. Requires SKSE 2.2.6', '1111'],
+    ['', '1111'],
+  ]
+  for (const [text, all] of said) expect([text, fits(one('Oak', text))]).toEqual([text, all])
+  expect(fits(one('Oak SE for 1_5_97'))).toBe('3000')
+  expect(fits(one('Oak VR'))).toBe('0000')
+  expect(fits(one('Oak GOG'))).toBe('0000')
+  // An edition only counts if the other one has a file of its own.
+  expect(fits(one('Oak SE'))).toBe('1111')
+  expect(fits(one('Oak SE'), [one('Oak AE')])).toBe('2000')
+  expect(fits(one('Oak AE'), [one('Oak SE'), one('Snow')])).toBe('0222')
+  expect(fitOf(one('Oak', 'For 1.5.97'), [], null)).toBe(1)
+})
+
+test('the file for this Skyrim is only chosen if it is clear which', () => {
+  const file = (fileId: number, name: string, description: string, more = {}) => ({
+    ...{ fileId, groupId: null, name, description, version: '1', category: 'MAIN', primary: 0 },
+    ...{ date: fileId, sizeInBytes: '1', filename: name + '.zip', ...more },
+  })
+  const pick97 = (...files: ReturnType<typeof file>[]) => pickFile(files, '1.5.97')?.fileId
+  const newer = file(1, 'Oak', 'For 1.7.104', { primary: 1 })
+  const old = { category: 'OLD_VERSION' }
+  expect(pick97(newer, file(2, 'Oak SE', 'For 1.5.97'))).toBe(2)
+  expect(pick97(newer, file(2, 'Oak', '1.5.97', old), file(3, 'Oak', '1.5.97', old))).toBe(3)
+  // Something else on the page is no replacement, and neither is an old file that says nothing.
+  expect(pick97(newer, file(2, 'Oak patch', ''))).toBeUndefined()
+  expect(pick97(newer, file(2, 'Oak patch', 'For 1.5.97', old))).toBeUndefined()
+  expect(pick97(newer, file(2, 'Oak', '', old))).toBeUndefined()
+  // Both could be needed.
+  expect(pick97(file(1, 'Oak', 'For 1.5.97'), file(2, 'Loader', ''))).toBeUndefined()
+  expect(pick97(file(1, 'Oak', '', { primary: 1 }), file(2, 'Snow', '1.5.97'))).toBe(1)
+  expect(pickFile([newer, file(2, 'Oak', 'For 1.5.97')], null)?.fileId).toBe(1)
+})
+
+test('an update for another Skyrim is skipped for an older one that fits', () => {
+  const at = { version: '1', uploaded: 1 }
+  const outcome = {
+    ...{ type: 'newer' as const, fileId: 3, name: 'Oak', about: 'For 1.7.104', ...at },
+    before: [{ fileId: 2, name: 'Oak', about: 'For 1.6.1170', ...at }],
+  }
+  const id = (runtime?: string) => newerOf(outcome, runtime)?.fileId
+  expect([id(), id('1.7.104'), id('1.6.1170'), id('1.5.97')]).toEqual([3, 3, 2, undefined])
 })
