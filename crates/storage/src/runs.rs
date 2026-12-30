@@ -396,7 +396,7 @@ impl Store {
             // Its output is out of date once that changes.
             if let Ok((kind, inputs)) = self.tool_inputs(program, &target.id) {
                 details["tool"] = json!(kind);
-                details["inputs"] = json!(inputs);
+                details["reads"] = json!(inputs);
             }
         }
         let kind = if game { "game" } else { "tool" };

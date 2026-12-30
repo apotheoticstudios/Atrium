@@ -10,7 +10,7 @@ use crate::{
     profile_data::{self, Group},
     read_rows,
     runs::{is_clutter, made_from, Gathered, Made},
-    unpack, Failure, Progress, Result, Row, Store, Target,
+    unpack, update, Failure, Progress, Result, Row, Store, Target,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
@@ -48,18 +48,29 @@ const NOT_CONFIRMED: Failure = Failure::new(
 const PATIENCE: Duration = Duration::from_secs(120);
 /// It is done, it could not build everything, or it has a question.
 const FINE: [i32; 3] = [0, 2, 3];
-const SUBJECT: &str = "Outfits";
+pub(crate) const SUBJECT: &str = "Outfits";
+/// What the user decided, and what the clothing tool wants to know, in the mod with the outfits.
+pub(crate) const LIST: &str = "Atrium outfits.json";
 /// The program notes here what it built from what.
 const RECORD: &str = "atrium build.txt";
 /// The version that Atrium made of the last build. A new build takes it away first.
 const KEPT: &str = "Atrium mod.txt";
 
 /// What the user decided. Old answers can name what is not there any more.
-#[derive(Debug, Default, Deserialize)]
+#[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Answers {
     bodies: Vec<String>,
     presets: Vec<String>,
+}
+
+impl Answers {
+    /// Those in the list of a profile. A damaged one has none, so that the program asks again.
+    pub(crate) fn saved(list: &[u8]) -> Self {
+        let mut all: Map<_, _> = serde_json::from_slice(list).unwrap_or_default();
+        all.retain(|key, _| ["bodies", "presets"].contains(&&**key));
+        serde_json::from_value(all.into()).unwrap_or_default()
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
@@ -74,6 +85,9 @@ pub struct Outfits {
     /// The mods that these meshes are from.
     #[serde(default)]
     mods: BTreeMap<String, String>,
+    /// The answers that the profile has already, such as after somebody copied it.
+    #[serde(default)]
+    saved: Option<Answers>,
     /// Only the page needs to know these.
     #[serde(flatten)]
     rest: Map<String, Value>,
@@ -111,6 +125,8 @@ impl Store {
         if built && kept.as_deref() != Some(ready.on.as_deref().unwrap_or_default()) {
             all.needed = all.needed.map(|_| true);
         }
+        let list = self.list_of(&target.id, &update::OWN[0])?;
+        all.saved = list.map(|list| Answers::saved(&list.text));
         Ok(all)
     }
 
@@ -152,11 +168,17 @@ impl Store {
         let answer = PROGRAM.run(&mut command, &FINE, &ready.data, || {
             unpack::report(progress, "Building outfits", 0, 0)
         })?;
-        ready.read(&answer)
+        let all = ready.read(&answer)?;
+        let list = json!({
+            "bodies": answers.bodies, "presets": answers.presets,
+            "without": all.without, "noFiles": all.no_files.as_deref().unwrap_or_default(),
+        });
+        fs::write(ready.output.join(LIST), list.to_string())?;
+        Ok(all)
     }
 
     /// Makes a mod of everything that was built and turns it on in the profile, in place of the
-    /// last one. Without anything, the caller has to turn that one off.
+    /// last one. Also if nothing had to be built, so that the answers of the user stay.
     pub(crate) fn keep_outfits(
         &mut self,
         target: &Target,
@@ -172,8 +194,10 @@ impl Store {
         let mut files = BTreeMap::new();
         for (inside, entries) in &list.folders {
             // Notes of the program and of Atrium are not in a folder.
-            for entry in entries.iter().filter(|e| !e.link && !inside.is_empty()) {
+            let own = |name: &str| !inside.is_empty() || name == LIST;
+            for entry in entries.iter().filter(|e| !e.link && own(&e.name)) {
                 let file = format!("{inside}/{}", entry.name);
+                let file = file.trim_start_matches('/').to_owned();
                 if let Some((path, key)) = data_path(&file).filter(|(_, key)| !is_clutter(key)) {
                     files.insert(key, (path, folder.join(&file), file, false));
                 }
@@ -422,8 +446,9 @@ mod tests {
         let again = ask(&world, &["Mine"]).unwrap();
         assert_eq!(again["needed"], false);
         let below: Vec<_> = again["beneath"].as_str().unwrap().lines().collect();
-        assert_eq!(below.len(), 2);
-        for (line, (mesh, text)) in below.iter().zip([(IRON, "iron"), (SILK, "silk")]) {
+        // The list of the builder is there too, and no mod has one.
+        assert_eq!((below.len(), below[0]), (3, "atrium outfits.json\t"));
+        for (line, (mesh, text)) in below[1..].iter().zip([(IRON, "iron"), (SILK, "silk")]) {
             let (key, file) = line.split_once('\t').unwrap();
             assert_eq!((key, &*fs::read_to_string(file).unwrap()), (mesh, text));
         }
@@ -450,21 +475,74 @@ mod tests {
     }
 
     #[test]
-    fn a_build_that_leaves_nothing_says_which_mod_to_turn_off() {
+    fn a_build_without_outfits_still_keeps_the_answers() {
         let mut world = world();
         build(&world, &["Mine"]).unwrap();
-        let id = keep(&mut world).id;
+        keep(&mut world);
         deploy(&mut world);
         for name in ["iron.osp", "silk.osp"] {
             fs::write(data(&world).join(SETS).join(name), "").unwrap();
         }
         build(&world, &["Mine"]).unwrap();
-        let kept = keep(&mut world);
-        assert_eq!((kept.made, &kept.id), (Made::Nothing, &id));
-        assert_eq!(ask(&world, &["Mine"]).unwrap()["needed"], true);
+        assert_eq!(keep(&mut world).made, Made::Updated);
+        let id = &world.rows.last().unwrap().variant_id;
+        let sql = "SELECT group_concat(display_path) FROM variant_files WHERE variant_id=?1";
+        let files = world.store.0.query_row(sql, [id], |r| r.get(0));
+        assert_eq!(files, Ok(LIST.to_owned()));
+        let all = ask(&world, &["Mine"]).unwrap();
+        assert_eq!(all["needed"], false);
+        let mine = json!({ "bodies": ["3BA"], "presets": ["3BA=Mine"] });
+        assert_eq!(all["saved"], mine);
+    }
+
+    #[test]
+    fn the_list_of_a_tool_is_in_its_mod_or_in_one_with_settings() {
+        let mut world = world();
+        let own = &update::OWN[0];
+        let list = |world: &World, id: &str| {
+            let list = world.store.list_of(id, own).unwrap();
+            list.map(|list| (serde_json::from_slice(&list.text).unwrap(), list.made))
+        };
+        assert_eq!(list(&world, "default"), None);
+        assert_eq!(ask(&world, &["Mine"]).unwrap()["saved"], Value::Null);
+        let without = "meshes\\iron\\Robe";
+        fs::write(data(&world).join(SETS).join("without"), without).unwrap();
+        build(&world, &["Mine"]).unwrap();
+        // Only a build is not in the profile yet.
+        assert_eq!(list(&world, "default"), None);
+        let id = keep(&mut world).id;
+        let mine: Value = json!({
+            "bodies": ["3BA"], "presets": ["3BA=Mine"], "without": [], "noFiles": [without],
+        });
+        assert_eq!(list(&world, "default"), Some((mine.clone(), id.clone())));
+        // A copy of the profile has the same mod.
+        let copy = Action::Create {
+            name: "Other".into(),
+            source: Some(world.target()),
+        };
+        let other = world.store.execute(copy).unwrap().selected_id.unwrap();
+        assert_eq!(list(&world, &other), Some((mine.clone(), id.clone())));
+
+        // One of a mod with settings only counts while there is no other.
+        let theirs = json!({ "bodies": ["CBBE"], "presets": [] });
+        let text = theirs.to_string();
+        let shared = [("Atrium lists/outfits.json", text.as_bytes())];
+        let at = world.rows.len() - 1;
+        world.add("Setup", &shared);
+        assert_eq!(list(&world, "default"), Some((mine, id)));
+        world.rows[at].enabled = false;
+        world.save();
+        assert_eq!(list(&world, "default"), Some((theirs.clone(), None)));
+        deploy(&mut world);
+        assert_eq!(ask(&world, &["Mine"]).unwrap()["saved"], theirs);
         world.rows.last_mut().unwrap().enabled = false;
         world.save();
-        assert_eq!(ask(&world, &["Mine"]).unwrap()["needed"], false);
+        assert_eq!(list(&world, "default"), None);
+        // Nobody can start with a damaged one.
+        world.add("Odd", &[("atrium lists/OUTFITS.json", b"{ odd")]);
+        deploy(&mut world);
+        let none = json!({ "bodies": [], "presets": [] });
+        assert_eq!(ask(&world, &["Mine"]).unwrap()["saved"], none);
     }
 
     #[test]

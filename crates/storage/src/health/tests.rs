@@ -164,6 +164,100 @@ fn a_tool_should_run_again_after_its_input_changed() {
     assert!(outdated(&mut world));
 }
 
+/// A tool runs, it goes well, and a mod of what it wrote wins over the others.
+fn runs(world: &mut World, name: &str, program: &str, wrote: &[(&str, &[u8])]) {
+    let tool = world.dir.path().join("Tools").join(program);
+    fs::create_dir_all(tool.parent().unwrap()).unwrap();
+    fs::write(&tool, "tool").unwrap();
+    let (target, places) = (world.target(), Places::default());
+    let store = &mut world.store;
+    let run = store.begin_run(false, name, &tool, Some(&target), &places);
+    let run = store.finish_run(run.unwrap(), None).unwrap();
+    let good = Some(crate::runs::Verdict::Good);
+    store.set_verdict(run.id, good).unwrap();
+    made(world, name, wrote);
+}
+fn made(world: &mut World, name: &str, wrote: &[(&str, &[u8])]) {
+    let folder = tempfile::tempdir().unwrap();
+    let files = wrote.iter().zip(0..).map(|((path, bytes), at)| {
+        let file = folder.path().join(format!("{at}"));
+        fs::write(&file, bytes).unwrap();
+        (
+            fold(path),
+            (path.to_string(), file, path.to_string(), false),
+        )
+    });
+    let (files, target) = (files.collect(), world.target());
+    let store = &mut world.store;
+    store
+        .keep_files(&target, name, files, &mut |_| true)
+        .unwrap();
+    world.rows = read_rows(&world.store.0, &target.id).unwrap();
+    world.saved();
+    // The page saves the load order with what is new in it.
+    let order = world.plugins(None).unwrap();
+    let order = order.iter().filter(|plugin| !plugin.fixed);
+    let order = order.map(crate::plugins::Line::from).collect();
+    world.plugins(Some(order)).unwrap();
+}
+fn out_of_date(world: &mut World) -> Vec<String> {
+    let target = world.target();
+    let all = world
+        .store
+        .problems(&target, &Places::default(), &mut |_| true);
+    let keys = all.unwrap().into_iter().map(|problem| problem.key);
+    keys.filter_map(|key| Some(key.strip_prefix("OUTDATED_OUTPUT:")?.to_owned()))
+        .collect()
+}
+
+#[test]
+fn only_some_results_make_a_tool_run_again() {
+    let mut world = World::new();
+    world.choose_game(&[("Data/Skyrim.esm", &plugin(1, &[]))]);
+    const ROBE: &str = "meshes/robe_1.nif";
+    let esp = plugin(0, &["Skyrim.esm"]);
+    let cape = ("meshes/cape_1.nif", &b"cape"[..]);
+    world.add("Robes", &[(ROBE, b"robe"), cape, ("Robes.esp", &esp)]);
+    // Its own result is no reason, also if it is in the place of what it read.
+    let patched: [(&str, &[u8]); 2] = [(ROBE, b"patched robe"), ("PGPatcher.esp", &esp)];
+    runs(&mut world, "Patcher", "PGPatcher.exe", &patched);
+    assert_eq!(out_of_date(&mut world), [""; 0]);
+    let far: [(&str, &[u8]); 2] = [("meshes/far.nif", b"far"), ("DynDOLOD.esp", &esp)];
+    runs(&mut world, "Far", "DynDOLODx64.exe", &far);
+    assert_eq!(out_of_date(&mut world), [""; 0]);
+    let moves: [(&str, &[u8]); 1] = [("meshes/actors/character/behaviors/0_master.hkx", b"moves")];
+    runs(&mut world, "Moves", "Pandora Behaviour Engine+.exe", &moves);
+    assert_eq!(out_of_date(&mut world), [""; 0]);
+
+    // DynDOLOD takes an hour, so clothes and their plugin are none for it.
+    made(&mut world, "Clothing", &[("Atrium clothing.esp", &esp)]);
+    assert_eq!(out_of_date(&mut world), [""; 0]);
+    // PGPatcher works with the meshes of new outfits, but never with its own.
+    made(&mut world, "Outfits", &[(ROBE, b"robe that fits")]);
+    assert_eq!(out_of_date(&mut world), ["pgpatcher"]);
+    let patched: [(&str, &[u8]); 2] = [(ROBE, b"patched, fits"), ("PGPatcher.esp", &esp)];
+    runs(&mut world, "Patcher", "PGPatcher.exe", &patched);
+    assert_eq!(out_of_date(&mut world), [""; 0]);
+
+    // The mods themselves count for all, also below a result.
+    let more = plugin(0, &["Skyrim.esm", "Robes.esp"]);
+    let id = world.add("More", &[(ROBE, b"other robe"), ("More.esp", &more)]);
+    world.rows.rotate_right(1);
+    assert_eq!(world.rows[0].variant_id, id);
+    world.save();
+    assert_eq!(out_of_date(&mut world), ["dyndolod"]);
+    world.rows.swap(0, 1);
+    world.save();
+    assert_eq!(out_of_date(&mut world), ["dyndolod"]);
+    // Without the outfits, the robe of the mod counts.
+    let at = |row: &Row| row.variant_id == id;
+    let own = world.rows.iter().position(at).unwrap();
+    assert_eq!(own, 1);
+    world.rows.retain(|row| !at(row));
+    world.save();
+    assert_eq!(out_of_date(&mut world), [""; 0]);
+}
+
 #[test]
 fn a_mod_without_effect_says_why() {
     let mut world = World::new();

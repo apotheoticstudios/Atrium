@@ -16,6 +16,13 @@ const sent = ({ bodies, presets }: Choice): OutfitAnswers => ({
   presets: Object.entries(presets).map(([body, preset]) => `${body}=${preset}`),
 })
 
+const read = ({ bodies, presets }: OutfitAnswers): Choice => ({
+  bodies,
+  presets: Object.fromEntries(
+    presets.map((one) => [one.split('=', 1)[0], one.slice(one.indexOf('=') + 1)]),
+  ),
+})
+
 /** Keeps clothing in the shape of the body, with the program for that. */
 export function useOutfits({
   there,
@@ -27,7 +34,6 @@ export function useOutfits({
   save,
   newest,
   added,
-  turnOff,
   deploy,
   show,
 }: {
@@ -46,7 +52,6 @@ export function useOutfits({
   newest: (id: string) => Promise<{ target: Target; open: boolean; name: string } | undefined>
   /** The library has another version of the mod with the outfits. */
   added: () => Promise<unknown>
-  turnOff: (variantId: string) => void
   /** Deploys, and then does this. */
   deploy: (after: () => unknown) => Promise<unknown>
   show: (note: Note | null) => void
@@ -72,6 +77,8 @@ export function useOutfits({
       (is) => {
         if (!wanted) return
         setError('')
+        // A copy of a profile starts with the answers of the first one.
+        if (choice === NONE && is.saved) return choose(read(is.saved))
         setPlan({ profile, is })
         // Answers from the time of another body would build for that one.
         const bodies = choice.bodies.filter((body) => is.installed.flat().includes(body))
@@ -102,7 +109,7 @@ export function useOutfits({
       const { failed } = built
       const own = await newest(target.id)
       if (!own) return
-      const { name, made, id } = await desk!.ask('keepOutfits', { target: own.target })
+      const { name, made } = await desk!.ask('keepOutfits', { target: own.target })
       const lost = `${count(failed.length, 'outfit')} could not be built`
       const say = (text: string) =>
         show(
@@ -111,8 +118,7 @@ export function useOutfits({
             : { kind: 'check', title: 'The outfits fit your body', text },
         )
       if (made === 'same') return say('Nothing had to change.')
-      if (made === 'nothing' && id && own.open) turnOff(id)
-      if (made !== 'nothing') await added()
+      await added()
       const after = `${count(new_, 'outfit')} built.`
       if (!own.open) return say(`${after} Deploy ${own.name} to use ${name}.`)
       works.current = false

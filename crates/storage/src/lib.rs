@@ -38,6 +38,7 @@ pub mod plugins;
 mod priority;
 pub use priority::{Policy, Rule};
 mod unpack;
+mod update;
 pub use unpack::{is_archive, several};
 pub mod view;
 pub use bookmarks::Bookmark;

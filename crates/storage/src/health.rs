@@ -16,6 +16,7 @@ use crate::{
     priority, read_rows,
     runs::{Certainty, Places, MADE},
     unpack::{self, hex},
+    update::OWN,
     Failure, Inspect, Result, Store, Target,
 };
 use rusqlite::{params, OptionalExtension};
@@ -324,9 +325,11 @@ impl Store {
             .map(|line| line.key())
             .collect();
         let files = || analysis.files.iter().map(|f| (f.key.as_str(), winner(f)));
+        let files_of = analysis.files.iter();
+        let whole = files_of.map(|f| (f.key.as_str(), &*f.providers, winner(f)));
         let mut last: BTreeMap<String, (String, Option<String>)> = BTreeMap::new();
         {
-            let sql = "SELECT json_extract(details,'$.tool'),subject,json_extract(details,'$.inputs')
+            let sql = "SELECT json_extract(details,'$.tool'),subject,json_extract(details,'$.reads')
                 FROM events WHERE kind='tool' AND profile_id=?1 AND json_extract(details,'$.tool') IS NOT NULL
                 AND COALESCE(json_extract(details,'$.said'),json_extract(details,'$.verdict'))='good'
                 ORDER BY id";
@@ -339,7 +342,7 @@ impl Store {
         }
         let mut all = Vec::new();
         for (kind, (name, then)) in &last {
-            let now = inputs(kind, files(), &lines);
+            let now = inputs(kind, whole.clone(), &lines, &self.counted(kind, profile)?);
             if now.is_some() && then.is_some() && now != *then {
                 all.push(Problem {
                     key: format!("OUTDATED_OUTPUT:{kind}"),
@@ -814,12 +817,15 @@ fn folder_problems(game: &str, places: &Places) -> Vec<Problem> {
     all
 }
 
-/// A digest of everything that a kind of tool works with. None if its output does not depend on
-/// mods, or if there is nothing for it. What tools themselves made does not count.
-pub(crate) fn inputs<'a>(
+/// A digest of everything that a kind of tool works with: what mods have for each path with the one
+/// that wins, and the plugins that are on. None if its output does not depend on mods, or if there
+/// is nothing for it. What tools themselves made is left out as if it were off, so the files below
+/// it count. Only the results in `counted` stay.
+fn inputs<'a>(
     kind: &str,
-    files: impl Iterator<Item = (&'a str, &'a Provider)>,
+    files: impl Iterator<Item = (&'a str, &'a [Provider], &'a Provider)>,
     plugins: &[String],
+    counted: &[String],
 ) -> Option<String> {
     let animations = |key: &str| {
         key.starts_with("meshes/actors/")
@@ -835,16 +841,23 @@ pub(crate) fn inputs<'a>(
         "pgpatcher" => &|key| key.starts_with("meshes/") || key.starts_with("textures/"),
         _ => return None,
     };
+    let counts =
+        |file: &&Provider| !file.variant_id.starts_with(MADE) || counted.contains(&file.variant_id);
     let mut hash = Sha256::new();
     let mut any = false;
-    for (key, provider) in files {
-        if takes(key) && !provider.variant_id.starts_with(MADE) {
-            hash.update(format!("{key}\n{}\n", provider.digest));
-            any = true;
-        }
+    let mut gone = HashSet::new();
+    for (key, all, winner) in files.filter(|(key, ..)| takes(key)) {
+        let left = Some(winner).filter(counts);
+        let Some(file) = left.or_else(|| all.iter().rfind(counts)) else {
+            gone.insert(key);
+            continue;
+        };
+        hash.update(format!("{key}\n{}\n", file.digest));
+        any = true;
     }
     if takes("a.esp") {
-        hash.update(plugins.join("\n"));
+        let left = plugins.iter().filter(|key| !gone.contains(key.as_str()));
+        hash.update(left.map(String::as_str).collect::<Vec<_>>().join("\n"));
     }
     any.then(|| hex(hash))
 }
@@ -868,6 +881,30 @@ impl Store {
             .filter(|line| line.enabled)
             .map(plugins::Line::key)
             .collect();
-        Ok((Some(kind), inputs(kind, winners.files(), &lines)))
+        let counted = self.counted(kind, profile)?;
+        Ok((Some(kind), inputs(kind, winners.all(), &lines, &counted)))
+    }
+
+    /// The results of other tools that a kind of tool works with. DynDOLOD needs an hour, so new
+    /// clothes are no reason for it.
+    fn counted(&self, kind: &str, profile: &str) -> Result<Vec<String>> {
+        let of: &[&str] = match kind {
+            "pgpatcher" => &["outfits"],
+            "clothing" => &["synthesis", "outfits"],
+            "looks" => &["synthesis", "outfits", "clothing"],
+            _ => &[],
+        };
+        let rows = read_rows(&self.0, profile)?;
+        let made = of
+            .iter()
+            .map(|kind| match OWN.iter().find(|own| own.kind == *kind) {
+                Some(own) => {
+                    let last = self.last_made(&rows, own.subject)?;
+                    Ok(last.map(|(_, row)| row.variant_id))
+                }
+                None => Ok(self.output_of(profile, kind)?.map(|(id, _)| id)),
+            });
+        let made = made.collect::<Result<Vec<_>>>()?;
+        Ok(made.into_iter().flatten().collect())
     }
 }

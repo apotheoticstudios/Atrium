@@ -24,6 +24,8 @@ export type Outfits = {
   noFiles: string[] | null
   /** The mods that these two kinds of meshes are from, as far as Atrium knows. */
   mods: Record<string, string>
+  /** The answers that the profile was built with, such as after somebody copied it. */
+  saved: OutfitAnswers | null
   unknownBodies: string[]
   /** Outfits with the name of another one, which BodySlide does not see. */
   twice: string[]

@@ -185,6 +185,12 @@ impl Winners {
             .map(|(key, claim)| (key.as_str(), claim.winner()))
     }
 
+    /// Everything that mods have for each path, with the one that wins.
+    pub(crate) fn all(&self) -> impl Iterator<Item = (&str, &[Provider], &Provider)> {
+        let claims = self.claims.iter();
+        claims.map(|(key, claim)| (key.as_str(), &*claim.providers, claim.winner()))
+    }
+
     /// The mod that each file comes from, by the key of its path.
     pub(crate) fn owners(self) -> HashMap<String, String> {
         let label = |id: &String| self.labels.get(id).unwrap_or(id).clone();

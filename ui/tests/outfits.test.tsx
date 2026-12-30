@@ -220,7 +220,7 @@ test('a mod that is deleted during a build leaves the game after it', async () =
   expect((await profile()).rows).toHaveLength(2)
 })
 
-test('without anything to build, the last build is turned off', async () => {
+test('without anything to build, the meshes of the last build leave the game', async () => {
   await open()
   await choose('Preset for 3BA', 'Mine')
   await until(() => button('Build outfits') && !status().startsWith('Choose'))
@@ -243,6 +243,21 @@ test('without anything to build, the last build is turned off', async () => {
   expect(status()).toBe('There is nothing to build.')
 })
 
+test('a copy of the profile knows the answers', async () => {
+  await open()
+  await choose('Preset for 3BA', 'Other')
+  await until(() => button('Build outfits') && !status().startsWith('Choose'))
+  await press('Build outfits')
+  await until(() => document.querySelector('.at-note'))
+  const { id, revision } = await profile()
+  await dispatch({ type: 'create', name: 'Copy', source: { id, revision } })
+  await mount()
+  await builder()
+  await press('Deploy')
+  await until(() => status().endsWith('changed.'))
+  expect(field('Preset for 3BA').value).toBe('Other')
+})
+
 const PLAN: Outfits = {
   needed: false,
   installed: [['3BA', 'BHUNP'], ['HIMBO']],
@@ -259,6 +274,7 @@ const PLAN: Outfits = {
   without: [{ mesh: 'meshes\\cape\\cape', sets: ['Cape UNP'] }],
   noFiles: ['meshes\\a\\one', 'meshes\\a\\two', 'meshes\\odd'],
   mods: { 'meshes\\a\\one': 'Old Robes 1.0', 'meshes\\a\\two': 'Old Robes 1.0' },
+  saved: null,
   unknownBodies: ['Oak Nude'],
   twice: ['Twin'],
   unreadable: ['Odd'],
