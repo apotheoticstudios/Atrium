@@ -4,7 +4,7 @@
 mod tests;
 
 use crate::{
-    check,
+    check, clothing,
     events::EventQuery,
     installer::is_known,
     launcher::{distinct, kind_of, small_text, steam_roots, Check},
@@ -839,6 +839,7 @@ fn inputs<'a>(
             &|key| at_top(key, &PLUGINS)
         }
         "pgpatcher" => &|key| key.starts_with("meshes/") || key.starts_with("textures/"),
+        "clothing" => &clothing::reads,
         _ => return None,
     };
     let counts =

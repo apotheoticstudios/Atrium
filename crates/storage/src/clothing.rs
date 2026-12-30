@@ -4,7 +4,7 @@ use crate::{
     health::winner,
     helper::Helper,
     library,
-    outfits::Kept,
+    outfits::{self, Kept},
     people::People,
     plugins::{self, Line},
     preview::{data_path, digest, Analysis},
@@ -120,6 +120,24 @@ struct NotDressed {
     who: Who,
     rule: String,
     why: String,
+}
+
+/// What the program looks at in Data: plugins with their names, which meshes there are, who dresses
+/// people already, and what fits the body.
+pub(crate) fn reads(key: &str) -> bool {
+    let kind = key.rsplit_once('.').map_or("", |(_, kind)| kind);
+    match key.split_once('/') {
+        None => {
+            ["esp", "esm", "esl", "bsa"].contains(&kind)
+                || key.ends_with("_distr.ini")
+                || key == outfits::LIST.to_lowercase()
+        }
+        Some(("meshes", _)) => kind == "nif",
+        Some(("strings", _)) => true,
+        Some(_) => {
+            key == DISTRIBUTOR.to_lowercase() || key.starts_with("skse/plugins/skypatcher/npc/")
+        }
+    }
 }
 
 pub(crate) type Files = BTreeMap<String, (String, PathBuf, String, bool)>;
@@ -353,6 +371,7 @@ mod tests {
         Action,
     };
     use serde_json::json;
+    use std::path::Path;
 
     const ESP: &str = "Atrium clothing.esp";
     const INI: &str = "~Atrium clothing_DISTR.ini";
@@ -547,6 +566,48 @@ mod tests {
         assert_eq!(list["people"], people);
         world.store.0.execute("DELETE FROM people", []).unwrap();
         assert_eq!(ask(&mut world, &guards).unwrap()["people"], people);
+    }
+
+    #[test]
+    fn it_should_run_again_if_what_it_reads_is_new() {
+        let mut world = world();
+        let now = |world: &World| {
+            let program = Path::new("atrium-clothing.exe");
+            world.store.tool_inputs(program, "default").unwrap()
+        };
+        let mut last = now(&world);
+        assert_eq!(last.0, Some("clothing"));
+        for (file, counts) in [
+            ("Names.bsa", true),
+            ("Strings/Silk_English.STRINGS", true),
+            ("Meshes/Silk/Robe_1.nif", true),
+            ("Meshes/Silk/Robe.tri", false),
+            ("Textures/Silk/Robe.dds", false),
+            ("Others_DISTR.ini", true),
+            ("Others_KID.ini", false),
+            ("SKSE/Plugins/SkyPatcher/npc/Others/Guards.ini", true),
+            ("SKSE/Plugins/SkyPatcher/armor/Others.ini", false),
+        ] {
+            world.add(&file.replace('/', " "), &[(file, b"new")]);
+            let next = now(&world);
+            assert_eq!(next != last, counts, "{file}");
+            last = next;
+        }
+        // What it made itself is no reason, what the outfit builder says is one.
+        keep(&mut world, &rules(&["Guards"], json!({}))).unwrap();
+        let list = world.dir.path().join("list");
+        fs::write(&list, "{}").unwrap();
+        assert_eq!(now(&world), last);
+        let files = |name: &str| {
+            let (path, key) = data_path(name).unwrap();
+            Files::from([(key, (path, list.clone(), name.into(), false))])
+        };
+        let (target, list) = (world.target(), files(outfits::LIST));
+        let store = &mut world.store;
+        store
+            .keep_files(&target, outfits::SUBJECT, list, &mut |_| true)
+            .unwrap();
+        assert_ne!(now(&world), last);
     }
 
     #[test]
