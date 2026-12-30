@@ -38,6 +38,7 @@ import {
   text,
   twoMods,
   type,
+  until,
   visit,
   wait,
 } from './app'
@@ -1007,7 +1008,7 @@ test('a switch opens the other profile and deploys it', async () => {
   expect(deploy()).toBe('Deployed')
   expect(text('.at-who')).toContain('Survival')
   // On a slow computer it shows for a moment.
-  await wait(900)
+  await until(() => !screen())
   expect(screen()).toBeNull()
   // What is in the folder already is not deployed again.
   const { deployed } = await api.status()
@@ -1054,9 +1055,10 @@ test('a longer switch covers the page and says how far it is', async () => {
   expect(tools.ariaDisabled).toBe('true')
   await act(async () => own.go())
   await wait()
-  // It does not only flash.
-  expect(screen()).not.toBeNull()
-  await wait(500)
+  // It does not only flash. It came 300 ms after the press, and stays for 500 ms.
+  const late = screen()
+  if (performance.now() - began < 750) expect(late).not.toBeNull()
+  await until(() => !screen())
   expect(screen()).toBeNull()
   expect(main().hidden).toBe(false)
   expect(read()).toBe('1')
@@ -1076,7 +1078,10 @@ test('a cancelled switch leaves the new profile open and the folder as it was', 
   expect(own.cancels).toBe(1)
   expect(text('.at-turn p')).toBe('Cancelling')
   await act(async () => own.fail({ code: 'CANCELLED', message: 'Cancelled.' }))
-  await wait(500)
+  // The bar does not say that all of it is done.
+  const bar = document.querySelector('.at-turn [role=progressbar]')
+  if (bar) expect(bar.ariaValueNow).toBe('55')
+  await until(() => !screen())
   expect(screen()).toBeNull()
   expect(text('.at-who')).toContain('Survival')
   expect((await load()).profiles.find((p) => p.name === 'Survival')!.id).toBe(
@@ -1088,6 +1093,18 @@ test('a cancelled switch leaves the new profile open and the folder as it was', 
   own.slow = false
   await press('Deploy')
   expect(read()).toBe('1')
+})
+
+test('without a folder to deploy to, a switch only opens the profile', async () => {
+  const { props } = await twoProfiles()
+  const status = async () => ({ ...(await api.status()), folder: null, deployed: null })
+  await mount({ ...props, deployment: { ...props.deployment, status } })
+  await visit('profiles')
+  await press('Switch to Survival')
+  await wait(50)
+  expect(text('.at-who')).toContain('Survival')
+  expect(document.querySelector('.at-note')).toBeNull()
+  expect(read()).toBe('2')
 })
 
 test('a switch works when nothing can be deployed, and a notice says why', async () => {

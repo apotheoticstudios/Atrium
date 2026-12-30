@@ -480,7 +480,10 @@ export function App(props: AppProps) {
   ) {
     const { profiles, selectedId } = now.current.data!
     const next = profiles.find((p) => p.id === id)
-    if (!next || id === selectedId) return open()
+    // Without a folder there is nothing to deploy to. The button Deploy asks for one.
+    if (!next || id === selectedId || there.current?.folder === null) return open()
+    // A notice can come during a switch, and the screen belongs to that one.
+    if (deploy.works()) throw Error(held ?? HOLDS.deploy)
     await during(next, () =>
       deploy.after(async () => {
         await open()
@@ -1340,9 +1343,9 @@ export function App(props: AppProps) {
               variants={variants}
               refresh={() => perform({ type: 'load' })}
               ending={ending === search.trial}
-              open={(id) => {
+              open={async (id) => {
+                await turnTo(id)
                 setEnding(undefined)
-                return turnTo(id)
               }}
               end={endSearch}
             />

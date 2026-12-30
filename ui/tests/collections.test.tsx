@@ -15,6 +15,7 @@ import {
   app,
   bridge,
   button,
+  deployment,
   desk,
   dispatch,
   field,
@@ -31,7 +32,9 @@ import {
   rightClick,
   saved,
   text,
+  twoMods,
   type,
+  until,
   visit,
   wait,
 } from './app'
@@ -844,6 +847,42 @@ test('A collection takes its mods out of a profile, but none that another one ha
   await wait(60)
   expect(await inProfile('Winter')).toEqual([])
   expect(cards()).toEqual(['Days | Ready | Open profile'])
+})
+
+test('A notice opens no other profile during a switch, which keeps its screen', async () => {
+  await deployment.choose()
+  await twoMods()
+  const { rows } = await profile()
+  const { selectedId } = await dispatch({ type: 'create', name: 'Survival' })
+  await dispatch({ type: 'save', target: { id: selectedId!, revision: 1 }, rows })
+  await dispatch({ type: 'select', id: 'default' })
+  let done = () => {}
+  const going = new Promise<void>((go) => (done = go))
+  const apply = async (id: string) => {
+    await going
+    return deployment.apply(id)
+  }
+  const own = desktop()
+  own.publish('nights', 1, collection('Nights', [online('Oak', 1)]))
+  await browse(own, { deployment: { ...deployment, apply } })
+  await press('Install')
+  await wait(60)
+  await press('Install')
+  await own.arrive('nights', 1)
+  await visit('profiles')
+  await press('Switch to Survival')
+  await own.change(1, { state: 'finished' })
+  await until(() => text('.at-note').includes('Nights is ready'))
+  await until(() => document.querySelector('.at-turn'))
+  expect(text('.at-turn')).toContain('Survival')
+  await press('Open profile')
+  await wait(600)
+  expect(text('.at-note')).toContain('Can’t open the profileWait until the deploy is done')
+  expect(text('.at-turn')).toContain('Survival')
+  await act(async () => done())
+  await until(() => !document.querySelector('.at-turn'))
+  expect(document.querySelector('.at-turn')).toBeNull()
+  expect(text('.at-who')).toContain('Survival')
 })
 
 test('Only the lines in view of a large collection are drawn', async () => {

@@ -329,9 +329,9 @@ export function useDeploy({
       if (!(await check())) await start('deploy')
       else if (!running.current) setRun(null)
     },
-    /** Deploys after this, unless that answers false. What goes wrong with it is for the caller. */
+    /** Deploys after this, unless that answers false. What goes wrong with it is for the caller, who
+     * also makes sure that nothing works yet. */
     async after(first: () => Promise<boolean>) {
-      if (running.current) throw Error((run && HOLDS[run.kind]) ?? HOLDS.deploy)
       next.current = undefined
       running.current = true
       begin('deploy')

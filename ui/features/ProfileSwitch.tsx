@@ -12,19 +12,24 @@ type Switch = { profile: Profile; covers: boolean }
 /** Which profile Atrium switches to, and whether the screen for that is there. */
 export function useSwitch() {
   const [to, setTo] = useState<Switch | null>(null)
+  const last = useRef(0)
   const during = useCallback(async (profile: Profile, work: () => Promise<unknown>) => {
+    const own = ++last.current
+    // The next one can begin while this one only stays to be seen.
+    const show = (next: Switch | null) => own === last.current && setTo(next)
     let since = 0
-    setTo({ profile, covers: false })
+    show({ profile, covers: false })
     const timer = setTimeout(() => {
       since = Date.now()
-      setTo({ profile, covers: true })
+      show({ profile, covers: true })
     }, QUICK)
     try {
       await work()
     } finally {
       clearTimeout(timer)
-      if (since) await new Promise((go) => setTimeout(go, since + LEAST - Date.now()))
-      setTo(null)
+      const rest = since + LEAST - Date.now()
+      if (rest > 0) await new Promise((go) => setTimeout(go, rest))
+      show(null)
     }
   }, [])
   return [to, during] as const
@@ -52,7 +57,6 @@ export function ProfileSwitch({ profile, run }: { profile: Profile; run: Run | n
   if (run) last.current = run
   const { percent = 0, cancelling, at } = last.current ?? {}
   const [step, files] = cancelling ? ['Cancelling'] : wordsOf(at)
-  const now = run ? percent : 100
   return (
     <main>
       <div className="at-turn" role="status">
@@ -62,9 +66,9 @@ export function ProfileSwitch({ profile, run }: { profile: Profile; run: Run | n
           className="at-track"
           role="progressbar"
           aria-label={'Switching to ' + profile.name}
-          aria-valuenow={now}
+          aria-valuenow={percent}
         >
-          <i style={{ '--at': now + '%' } as CSSProperties} />
+          <i style={{ '--at': percent + '%' } as CSSProperties} />
         </div>
         <p className="t-small">
           {step}

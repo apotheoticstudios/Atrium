@@ -182,6 +182,10 @@ export const wait = (ms = 30) =>
   act(async () => {
     await new Promise((resolve) => setTimeout(resolve, ms))
   })
+/** For what takes longer on a slow computer. */
+export async function until(done: () => unknown) {
+  for (let i = 0; i < 300 && !done(); i++) await wait()
+}
 /** Changes save themselves a moment after the last one. */
 export const saved = () => wait(400)
 /** Until all archives are in the library, and in the profile. */
