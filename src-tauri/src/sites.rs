@@ -39,11 +39,14 @@ pub fn may_ask(label: &str) -> bool {
     label == MAIN
 }
 
+const LOCAL: [&str; 5] = [".local", ".localhost", ".internal", ".lan", ".home.arpa"];
 /// Reads the host that the user entered.
 fn address(host: &str) -> Result<Url, Failure> {
     let url = Url::parse(&format!("https://{host}/")).ok();
     // Anything more than a host reads as something else, and an IP address has no domain.
     let good = !host.ends_with('.') && !host.contains('_') && host.contains('.');
+    // These are only ever in the network at home.
+    let good = good && !LOCAL.iter().any(|end| host.ends_with(end));
     url.filter(|url| good && url.domain() == Some(host))
         .ok_or_else(|| Failure::new("INVALID_ADDRESS", "This isn't a web address."))
 }
@@ -55,6 +58,10 @@ fn is_inside(site: &str, url: &Url) -> bool {
     let host = url.host_str().unwrap_or_default();
     let before = host.strip_suffix(plain(site));
     url.scheme() == "https" && before.is_some_and(|sub| sub.is_empty() || sub.ends_with('.'))
+}
+/// Whether an address has no sign-in in it, and leads to where every website is.
+fn is_open(url: &Url) -> bool {
+    url.username().is_empty() && url.password().is_none() && url.port().is_none()
 }
 /// Says where people are, which the title of the page could lie about.
 fn title(url: &Url) -> String {
@@ -317,7 +324,7 @@ fn open(app: &AppHandle, host: &str, page: Option<&str>) -> Result<(), Failure> 
     let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let home = address(host)?;
     let page = page.and_then(|page| Url::parse(page).ok());
-    let page = page.filter(|page| is_inside(host, page));
+    let page = page.filter(|page| is_inside(host, page) && is_open(page));
     if let Some(window) = app.get_webview_window(&label(host)) {
         to_front(&window);
         if let Some(page) = page {
@@ -626,6 +633,9 @@ mod tests {
             "mods",
             "my_mods.example",
             "localhost",
+            "box.local",
+            "a.b.localhost",
+            "nas.home.arpa",
             "127.0.0.1",
             "2130706433",
             "[::1]",
@@ -642,6 +652,14 @@ mod tests {
             ".",
         ] {
             assert_eq!(address(bad).err().unwrap().code, "INVALID_ADDRESS", "{bad}");
+        }
+        assert!(is_open(&url("https://mods.example/files?x=1#a")));
+        for bad in [
+            "https://me@mods.example/",
+            "https://:key@mods.example/",
+            "https://mods.example:8443/",
+        ] {
+            assert!(!is_open(&url(bad)), "{bad}");
         }
     }
 

@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { expect, test } from 'vitest'
 import type { Load } from '../nexus'
-import { hostOf, type Site, type SiteAction, type SitesApi } from '../sites'
+import { hostOf, linkOf, type Site, type SiteAction, type SitesApi } from '../sites'
 import type { LibraryApi, Wizard } from '../types'
 import {
   app,
@@ -22,7 +22,7 @@ import {
   visit,
   wait,
 } from './app'
-import { load, nexus, NOW } from './site'
+import { details, load, nexus, NOW } from './site'
 
 const PAGE = 'https://files.mods.example/file/7'
 const texts = (css: string) => [...document.querySelectorAll(css)].map((el) => el.textContent)
@@ -72,8 +72,53 @@ test('the address of a site is only its host', () => {
     ...['', 'mods', 'two words.example', '127.0.0.1', '[::1]', 'localhost', 'mods.example:8080'],
     ...['file:///etc/hosts', 'javascript:alert(1)', 'ftp://mods.example', 'nxm://a.example/1'],
     ...['me:key@mods.example', '.example', 'mods..example', 'my_mods.example'],
+    ...['nas.local', 'a.localhost', 'nas.home.arpa'],
   ])
     expect(hostOf(wrong), wrong).toBeUndefined()
+})
+
+test('what a mod requires from another site opens there, if its address is safe', async () => {
+  const need = (modName: string, url?: string) => ({
+    ...{ modId: '0', gameId: '0', modName, notes: null, url, optional: false },
+  })
+  const own = nexus({
+    details: async (id) =>
+      details(id, {
+        needs: [
+          need('Oak', 'http://www.files.example.org/oak?id=7#get'),
+          need('Ash', 'https://me:key@example.org/ash'),
+          need('Fir', 'javascript:alert(1)'),
+          need('Elm', 'https://192.168.0.1/elm'),
+          need('Yew'),
+          {
+            ...need('Old Pines', 'https://nexusmods.com/skyrim/mods/8'),
+            modId: '8',
+            gameId: '110',
+          },
+        ],
+      }),
+  })
+  const sites = await start(own)
+  await visit('browse')
+  await wait(420)
+  expect(texts('.at-page .need').slice(0, 6)).toEqual([
+    'Oakfiles.example.orgOpen site',
+    ...['Ash', 'Fir', 'Elm', 'Yew'].map((name) => name + 'On another site'),
+    'Old Pinesnexusmods.comOpen site',
+  ])
+  await press('Open site of Oak')
+  await press('Open site of Old Pines')
+  expect(sites.opened()).toEqual([
+    {
+      type: 'open',
+      host: 'files.example.org',
+      page: 'https://www.files.example.org/oak?id=7#get',
+    },
+    { type: 'open', host: 'nexusmods.com', page: 'https://nexusmods.com/skyrim/mods/8' },
+  ])
+  // It is not one of the sites that the user added.
+  expect(localStorage.getItem('atrium.sites') ?? '[]').toBe('[]')
+  expect(linkOf('mods.example/a')).toEqual({ host: 'mods.example', page: 'https://mods.example/a' })
 })
 
 test('a download of a site shows how fast it is, and has no pause', async () => {

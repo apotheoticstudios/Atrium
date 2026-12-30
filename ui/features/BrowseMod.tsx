@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react'
 import { Icon } from '../icons'
 import type { NexusFile, NexusMod, Source } from '../nexus'
+import { linkOf } from '../sites'
 import type { Row, Variant } from '../types'
 import { date } from './BrowseFilters'
 import { Download, Get, Quick, stageOf } from './Downloads'
@@ -368,6 +369,7 @@ export function BrowseMod({
                       // Others are for another game, or not on Nexus Mods at all.
                       const here = need.gameId === '1704' && other > 0
                       const name = need.modName ?? 'Mod ' + need.modId
+                      const link = here || !nexus.sites.api ? undefined : linkOf(need.url ?? '')
                       return (
                         <div key={i} className="need">
                           <div className="w">
@@ -382,6 +384,7 @@ export function BrowseMod({
                             ) : (
                               <span className="t-body">{name}</span>
                             )}
+                            {link && <span className="t-small muted">{link.host}</span>}
                             {need.notes && (
                               <span className="t-small muted" data-hint={need.notes}>
                                 {need.notes}
@@ -403,6 +406,14 @@ export function BrowseMod({
                               mark={own.has(other) ? 'In library' : ''}
                               idle={idle.has(other)}
                             />
+                          ) : link ? (
+                            <button
+                              className="at-use t-small"
+                              aria-label={`Open site of ${name}`}
+                              onClick={() => void nexus.sites.openPage(link.page)}
+                            >
+                              Open site
+                            </button>
                           ) : (
                             <span className="t-small muted">On another site</span>
                           )}

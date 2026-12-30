@@ -45,7 +45,7 @@ A personal key is only for you and for testing. Do not share it.
 
 ### Other websites
 
-**Settings** > **Downloads** > **Browse platforms** adds a website by its address. **Open site** in **Downloads** then opens it in a window of its own. A zip, 7z or rar that you download there goes into the open profile. A card in the corner of the window and its button in the taskbar show how far it is. **Open page** in **Library** leads back to where it came from. Links to other websites open in your browser. The windows stay signed in after a restart, until you choose **Sign out of all sites**. The websites have no access to Atrium, and Atrium never presses anything there.
+**Settings** > **Downloads** > **Browse platforms** adds a website by its address. **Open site** in **Downloads** then opens it in a window of its own. A zip, 7z or rar that you download there goes into the open profile. A card in the corner of the window and its button in the taskbar show how far it is. **Open page** in **Library** leads back to where it came from. If a mod in **Browse** requires something from another website, **Open site** opens that page the same way. Links to other websites open in your browser. The windows stay signed in after a restart, until you choose **Sign out of all sites**. The websites have no access to Atrium, and Atrium never presses anything there.
 
 ### Collections
 

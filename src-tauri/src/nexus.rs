@@ -368,6 +368,9 @@ struct Requirement {
     game_id: String,
     mod_name: Option<String>,
     notes: Option<String>,
+    /// Where it is if not on Nexus Mods. An author wrote it, so it can be anything.
+    #[serde(default)]
+    url: Option<String>,
     /// What the notes say about that. Nexus Mods does not send it.
     #[serde(default)]
     optional: bool,
@@ -582,7 +585,7 @@ impl Client {
         let one = format!("gameId:{GAME},modId:{id}");
         let text = format!(
             "{{mod({one}){{{MOD}}} more:mod({one}){{description modRequirements\
-             {{nexusRequirements(count:100){{nodes{{modId gameId modName notes}}}}}}}} \
+             {{nexusRequirements(count:100){{nodes{{modId gameId modName notes url}}}}}}}} \
              modFiles({one}){{{FILE}}}}}"
         );
         let data: Data = self.ask(text, ())?;

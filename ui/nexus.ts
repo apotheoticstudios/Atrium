@@ -82,6 +82,8 @@ export type NexusDetails = {
     gameId: string
     modName: string | null
     notes: string | null
+    /** Where it is if not on Nexus Mods. The author of the mod wrote it, so it can be anything. */
+    url?: string | null
     /** What the notes say about that. Nexus Mods has nothing else for it. */
     optional: boolean
   }[]

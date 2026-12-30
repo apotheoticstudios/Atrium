@@ -20,6 +20,8 @@ export type SiteAction =
 export type SitesApi = (action: SiteAction) => Promise<{ used: boolean }>
 
 const bare = (host: string) => host.replace(/^www\.(?=.+\.)/, '')
+/** Names that are only ever in the network at home. */
+const LOCAL = /\.(local|localhost|internal|lan|home\.arpa)$/
 /** The host of what somebody typed, if it is the address of a website. */
 export function hostOf(text: string): string | undefined {
   const rest = text.trim().replace(/^https?:\/\//i, '')
@@ -27,11 +29,19 @@ export function hostOf(text: string): string | undefined {
     const { hostname, username, password, port } = new URL('https://' + rest)
     const host = bare(hostname)
     // The end is never a number, which an IP address has there.
-    const good = /^([a-z\d-]+\.)+[a-z][a-z\d-]*$/.test(host)
+    const good = /^([a-z\d-]+\.)+[a-z][a-z\d-]*$/.test(host) && !LOCAL.test(host)
     return good && !username && !password && !port ? host : undefined
   } catch {
     return undefined
   }
+}
+
+/** The page that somebody else links to, always encrypted, if the user could add its site. */
+export function linkOf(text: string): { host: string; page: string } | undefined {
+  const host = hostOf(text)
+  return host === undefined
+    ? undefined
+    : { host, page: 'https://' + text.trim().replace(/^https?:\/\//i, '') }
 }
 
 export type Sites = ReturnType<typeof useSites>
