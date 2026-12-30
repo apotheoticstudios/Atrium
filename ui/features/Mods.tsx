@@ -426,7 +426,7 @@ export function Mods({
               label: 'Disable all dependants',
               hint: needing.length ? String(needing.length) : undefined,
               title: needing.length
-                ? 'Turns off ' +
+                ? 'Disables ' +
                   listed(
                     needing.map((mod) => mod.name),
                     6,

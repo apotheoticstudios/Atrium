@@ -71,7 +71,7 @@ test('a search halves the mods until one is left, and turns that one off', async
   await press('Disable it')
   await wait(300)
   expect(document.querySelector('.at-search')).toBeNull()
-  expect(text('.at-note')).toContain('It is off in Default')
+  expect(text('.at-note')).toContain('enable it again in the mods of Default')
   expect((await load()).profiles).toHaveLength(1)
   expect(await on()).toEqual(['Oak', 'Lake', 'Pine'])
 })
@@ -180,7 +180,7 @@ test('turning off the mod at the end of a search deploys the profile without it'
   expect(document.querySelector('.at-search')).toBeNull()
   expect((await load()).profiles).toHaveLength(1)
   expect(await on()).toEqual(['Snow', 'Lake', 'Pine'])
-  expect(text('.at-note')).toContain('Turned off Oak')
+  expect(text('.at-note')).toContain('Disabled Oak')
   expect(text('.at-deploy')).toBe('Deployed')
 })
 

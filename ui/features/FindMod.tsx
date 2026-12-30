@@ -94,7 +94,7 @@ export function FindMod({
   return (
     <Dialog title="Find a broken mod" className="at-prof" locked={busy} close={close}>
       <p className="t-body">
-        Atrium turns off half of the mods in a copy of {profile.name}. You start Skyrim and say
+        Atrium disables half of the mods in a copy of {profile.name}. You start Skyrim and say
         whether the problem is still there. After about{' '}
         {count(Math.max(1, Math.ceil(Math.log2(suspects))), 'start')}, one mod is left.
       </p>
@@ -109,7 +109,7 @@ export function FindMod({
           value={few ? 'few' : 'all'}
           onChange={(e) => setFew(e.currentTarget.value === 'few')}
         >
-          <option value="all">All {count(on, 'mod')} that are on</option>
+          <option value="all">All {count(on, 'active mod')}</option>
           <option value="few" disabled={!changed || changed.length < 2}>
             New since the last good run{changed ? `, ${count(changed.length, 'mod')}` : ''}
           </option>

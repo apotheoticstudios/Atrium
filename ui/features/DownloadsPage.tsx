@@ -8,6 +8,7 @@ import { Empty } from './Empty'
 import { failure } from './failure'
 import { bytes, nexusId, part, sameFile, speedOf } from './format'
 import { hint } from './Hint'
+import { Lines } from './Lines'
 import { useList, type Column } from './List'
 import { going, SIGN_IN, type Nexus } from './nexus'
 import { Tool } from './Toolbar'
@@ -115,6 +116,7 @@ export function Downloads({
     // The names and what is newer come from there.
   }, [loads, variants, nexus.sources])
   const list = useList('downloads', columns, past, text)
+  const heights = useMemo(() => list.shown.map(() => 32), [list.shown])
   if (!api) return <Empty text="Open the desktop app to download mods." />
 
   const fresh = past.filter((one) => one.fresh).length
@@ -275,53 +277,61 @@ export function Downloads({
           ref={table}
           role="table"
           aria-label="Past downloads"
+          aria-rowcount={list.shown.length + 1}
           className="at-sheet table at-mods at-dlist"
           style={list.style}
         >
           {list.head}
-          {list.shown.map((one) => (
-            <div
-              key={one.load.id}
-              role="row"
-              className="at-mod"
-              data-load={one.load.id}
-              onContextMenu={(e) => {
-                e.preventDefault()
-                open(e, e.currentTarget, one)
-              }}
-            >
-              <Cells one={one} />
-              <span role="cell" className="acts">
-                <button
-                  className={
-                    (['Reinstall', 'Download'].includes(one.action) ? 'at-tool' : 'at-use') +
-                    ' t-small'
-                  }
-                  aria-label={`${one.action} ${one.name}`}
-                  {...hint(
-                    outside(one)
-                      ? 'Opens its page on Nexus Mods'
-                      : one.load.site && !one.own && !one.fresh
-                        ? 'Opens its page'
-                        : one.action === 'Reinstall'
-                          ? 'Install it again, for example with other choices'
-                          : undefined,
-                  )}
-                  onClick={() => next(one)}
+          <Lines heights={heights}>
+            {(at, placed) => {
+              const one = list.shown[at]
+              return (
+                <div
+                  {...placed}
+                  key={one.load.id}
+                  role="row"
+                  aria-rowindex={at + 2}
+                  className="at-mod"
+                  data-load={one.load.id}
+                  onContextMenu={(e) => {
+                    e.preventDefault()
+                    open(e, e.currentTarget, one)
+                  }}
                 >
-                  {one.action}
-                </button>
-                <button
-                  className="sq"
-                  aria-label={(one.fresh ? 'Delete file: ' : 'Remove from list: ') + one.name}
-                  data-hint={one.fresh ? 'Delete file' : 'Remove from list'}
-                  onClick={() => cross(one)}
-                >
-                  <Icon name="cross" />
-                </button>
-              </span>
-            </div>
-          ))}
+                  <Cells one={one} />
+                  <span role="cell" className="acts">
+                    <button
+                      className={
+                        (['Reinstall', 'Download'].includes(one.action) ? 'at-tool' : 'at-use') +
+                        ' t-small'
+                      }
+                      aria-label={`${one.action} ${one.name}`}
+                      {...hint(
+                        outside(one)
+                          ? 'Opens its page on Nexus Mods'
+                          : one.load.site && !one.own && !one.fresh
+                            ? 'Opens its page'
+                            : one.action === 'Reinstall'
+                              ? 'Install it again, for example with other choices'
+                              : undefined,
+                      )}
+                      onClick={() => next(one)}
+                    >
+                      {one.action}
+                    </button>
+                    <button
+                      className="sq"
+                      aria-label={(one.fresh ? 'Delete file: ' : 'Remove from list: ') + one.name}
+                      data-hint={one.fresh ? 'Delete file' : 'Remove from list'}
+                      onClick={() => cross(one)}
+                    >
+                      <Icon name="cross" />
+                    </button>
+                  </span>
+                </div>
+              )
+            }}
+          </Lines>
           {!list.shown.length && <p className="at-none t-small">No downloads match.</p>}
         </div>
       )}

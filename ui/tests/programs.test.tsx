@@ -209,9 +209,9 @@ test('DynDOLOD says what it lacks, and TexGen runs without its old output', asyn
 
   await press('Run TexGen')
   await settle()
-  expect(title()).toBe('Turn off the old output of TexGen?')
+  expect(title()).toBe('Disable the old output of TexGen?')
   expect(ran).toHaveLength(2)
-  await press('Turn off and run')
+  await press('Disable and run')
   await wait(1200)
   expect(ran).toHaveLength(3)
   expect(existsSync(join(app.dir, 'test-data/textures/a.dds'))).toBe(false)

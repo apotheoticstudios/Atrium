@@ -213,11 +213,11 @@ export function usePrograms({
     if (!lack && old && rows().some((row) => row.variantId === old && row.enabled))
       return show({
         kind: 'warning',
-        title: `Turn off the old output of ${tool.name}?`,
-        text: `${tool.name} must not find it in the game folder. Atrium turns it off, deploys, and then runs ${tool.name}.`,
+        title: `Disable the old output of ${tool.name}?`,
+        text: `${tool.name} must not find it in the game folder. Atrium disables it, deploys, and then runs ${tool.name}.`,
         actions: [
           {
-            label: 'Turn off and run',
+            label: 'Disable and run',
             go: () => {
               show(null)
               turnOff(old)

@@ -366,7 +366,7 @@ export function App(props: AppProps) {
           await perform({ type: 'load' })
           names.push(name)
         }
-        const text = `${paths.length === 1 ? 'The change is a mod' : 'The changes are mods'} now, which you can turn off.`
+        const text = `${paths.length === 1 ? 'The change is a mod' : 'The changes are mods'} now, which you can disable.`
         return { kind: 'check', title: 'Added ' + list(names), text }
       }
     },
@@ -1260,8 +1260,8 @@ export function App(props: AppProps) {
           row.variantId === off ? { ...row, enabled: false } : row,
         )
         await perform({ type: 'save', target: target(own), rows, policy: own.policy })
-        const title = 'Turned off ' + variants.get(off)!.name
-        told = { kind: 'check', title, text: `It is off in ${own.name}.` }
+        const title = 'Disabled ' + variants.get(off)!.name
+        told = { kind: 'check', title, text: `You can enable it again in the mods of ${own.name}.` }
       }
       if (stays) setEnding(trial)
     }

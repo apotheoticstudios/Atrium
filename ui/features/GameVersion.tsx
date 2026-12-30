@@ -443,7 +443,7 @@ export function VersionDialog(props: Props) {
               </button>
             )
           : !done && (
-              <button className="at-btn t-strong cancel" onClick={leave}>
+              <button className="at-btn t-strong quiet cancel" onClick={leave}>
                 Close
               </button>
             )}

@@ -328,12 +328,12 @@ export function Problems({
             </Tool>
             <Tool
               className="rare"
-              title="Turns off half of the mods until one is left"
+              title="Disables half of the mods until one is left"
               off={
                 searching
                   ? 'End the other search first'
                   : profile.rows.filter((row) => row.enabled).length < 2
-                    ? 'This needs two mods that are on'
+                    ? 'This needs two active mods'
                     : undefined
               }
               disabled={!desk}

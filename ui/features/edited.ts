@@ -67,7 +67,7 @@ export function useEdited({
           show({
             kind: 'check',
             title: 'Added ' + name,
-            text: `The ${one ? 'change is a mod' : 'changes are mods'} now, which you can turn off.`,
+            text: `The ${one ? 'change is a mod' : 'changes are mods'} now, which you can disable.`,
           })
       } catch (err) {
         show({

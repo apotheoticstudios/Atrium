@@ -3550,7 +3550,7 @@ p.at-fail2:not(.warning) {
 .at-hits .one > .at-use {
   position: absolute;
   right: 8px;
-  bottom: 8px;
+  bottom: 5px;
   width: 84px;
   background: var(--sheet);
 }
@@ -3648,6 +3648,21 @@ p.at-fail2:not(.warning) {
 .at-hits .num .i {
   width: 12px;
   height: 12px;
+}
+/* Too narrow for the numbers beside the button. */
+@container hits (max-width: 320px) {
+  .at-hits .hit {
+    grid-template-columns: 96px minmax(0, 1fr);
+  }
+  .at-hits .th {
+    height: 64px;
+  }
+  .at-hits .nums {
+    padding: 0;
+  }
+  .at-hits .one:has(> .at-use) .nums {
+    padding-bottom: 24px;
+  }
 }
 .at-page {
   display: flex;
