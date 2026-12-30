@@ -16,7 +16,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-Nothing.
+- NPC looks: people who never change, and followers. `people.rs`, `people.sql`, `lib.rs`, `requests.rs`, `looks.rs`, `clothing.rs` (only how a list is read), `dress.ts`, `Looks.tsx`.
 
 ## Hands-on queue for Codex
 
