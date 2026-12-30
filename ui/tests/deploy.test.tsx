@@ -10,7 +10,7 @@ import {
 import { join } from 'node:path'
 import { act } from 'react'
 import { beforeEach, expect, test } from 'vitest'
-import type { Change, DeploymentApi, DeploymentState } from '../deployment'
+import type { DeploymentApi, DeploymentState } from '../deployment'
 import type { Event } from '../history'
 import type { LaunchAction, LauncherApi, LaunchState } from '../launcher'
 import type { Problem } from '../problems'
@@ -143,7 +143,6 @@ test('a deleted file has only one answer', async () => {
 test('the question about several files says which ones, and what is missing', async () => {
   await api.choose()
   let there: boolean[] = []
-  let operation: Change['operation'] = 'replace'
   const names = ['oak.nif', 'ash.dds', 'elm.esp', 'fir.pex']
   const preview: DeploymentApi['preview'] = async (target) => ({
     ...(await api.preview(target)),
@@ -154,10 +153,6 @@ test('the question about several files says which ones, and what is missing', as
       expected: 'a',
       actual: there ? 'b' : null,
       action: 'reclaim' as const,
-    })),
-    changes: names.map((name) => ({
-      ...{ path: `Data/${name}`, operation },
-      ...{ before: 'b', after: null, source: null },
     })),
   })
   const asks = async (...files: boolean[]) => {
@@ -177,12 +172,6 @@ test('the question about several files says which ones, and what is missing', as
   expect(note).toContain('oak.nif, ash.dds and 2 more were deleted from the game folder.')
   expect(note).toContain('Atrium can put them back.')
   expect(buttons).toEqual(['Put them back', 'Show files'])
-  // Nothing is left to put there once their mod is gone.
-  operation = 'remove'
-  ;[note, buttons] = await asks(true)
-  expect(note).toContain('oak.nif is different from when you last deployed.')
-  expect(note).toContain('Atrium can remove it and keep a copy.')
-  expect(buttons).toEqual(['Remove it'])
 })
 
 test('a purge can leave a changed file as it is', async () => {
@@ -475,6 +464,60 @@ test('Launch deploys first if the folder does not match the profile', async () =
   await press('Oak')
   await starts()
   expect(read()).toBe('1')
+})
+
+test('Launch takes the files of deleted mods out before Skyrim starts', async () => {
+  await api.choose()
+  const { sent, real } = intoSkyrim()
+  const seen: string[] = []
+  const spy: LauncherApi = (target, action) => {
+    if (action.type === 'runGame') seen.push(read())
+    return real(target, action)
+  }
+  await mount({ launcher: spy })
+  await press('Launch')
+  await wait(200)
+  for (const name of ['Snow', 'Oak']) {
+    await visit('library')
+    const rows = [...document.querySelectorAll<HTMLElement>('main .at-mod[data-id]')]
+    const row = rows.find((row) => row.textContent!.startsWith(name))!
+    await act(async () => row.click())
+    await key(row, 'Delete')
+    await press('Delete')
+    await wait(200)
+    // Only the next deploy or launch does that.
+    expect(read()).toBe(seen.at(-1))
+    expect(document.querySelector('.at-note')).toBeNull()
+    await press('Launch')
+    await wait(200)
+  }
+  expect(seen).toEqual(['2', '1', 'BASE'])
+  expect(sent).toEqual(Array(3).fill(['check', 'runGame']).flat())
+})
+
+test('Launch asks about a changed file of a mod that is off, and does not start with it', async () => {
+  await api.choose()
+  const { sent, real } = intoSkyrim()
+  await mount({ launcher: real })
+  await press('Deploy')
+  write('pine.txt', 'MINE')
+  await press('Purge mods')
+  await press('Purge the rest')
+  expect(read()).toBe('MINE')
+  await press('Oak')
+  await press('Snow')
+  for (const _ of [1, 2]) {
+    await press('Launch')
+    await wait(200)
+    expect(text('.at-note')).toContain('pine.txt is different from when you last deployed.')
+    expect(sent.splice(0)).toEqual(['check'])
+    expect(read()).toBe('MINE')
+  }
+  await press('Use the original file')
+  await wait(200)
+  expect(sent).toEqual(['runGame'])
+  expect(read()).toBe('BASE')
+  expect(deploy()).toBe('Deployed')
 })
 
 /** Pandora has just closed, and Atrium still looks at what it wrote. `news` tells about it. */

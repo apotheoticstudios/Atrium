@@ -9,7 +9,7 @@ use crate::{
     logs::{self, Level, Source},
     Failure, Result, Store,
 };
-use rusqlite::{Connection, OpenFlags, OptionalExtension};
+use rusqlite::{params, Connection, OpenFlags, OptionalExtension};
 use serde::Serialize;
 use std::{
     fs::{self, File},
@@ -227,8 +227,10 @@ pub(crate) fn adopt(db: &mut Connection, source: &Path) -> Result<()> {
     db.execute("ATTACH ?1 AS present", [source.to_string_lossy()])?;
     let copied = (|| {
         let tx = db.transaction()?;
-        let sql = "SELECT operation FROM deployment";
-        let known: Option<Option<String>> = tx.query_row(sql, [], |r| r.get(0)).optional()?;
+        let sql = "SELECT operation,revision FROM deployment WHERE operation IS NOT NULL";
+        let known = tx.query_row(sql, [], |r| Ok((r.get(0)?, r.get(1)?)));
+        let (operation, revision): (Option<String>, Option<i64>) =
+            known.optional()?.unwrap_or_default();
         for table in OUTSIDE {
             tx.execute(&format!("DELETE FROM {table}"), [])?;
             // What an older Atrium left there does not have all of them.
@@ -239,11 +241,11 @@ pub(crate) fn adopt(db: &mut Connection, source: &Path) -> Result<()> {
             }
         }
         // The deployed profile can be newer than this catalogue. Its revision only means the same
-        // mods if this catalogue already knew that deployment.
+        // mods if this catalogue already knew that deployment. A new name can have raised it since.
         tx.execute(
-            "UPDATE deployment SET revision=0 WHERE profile_id IS NOT NULL
-             AND (operation IS NULL OR operation IS NOT ?1)",
-            [known.flatten()],
+            "UPDATE deployment SET revision=IIF(operation=?1,COALESCE(MIN(revision,?2),0),0)
+             WHERE profile_id IS NOT NULL",
+            params![operation, revision],
         )?;
         tx.execute_batch(
             "UPDATE deployment SET profile_id=NULL,revision=NULL
@@ -285,7 +287,7 @@ impl Store {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::Action;
+    use crate::{Action, Target};
     use std::time::Duration;
 
     fn create(store: &mut Store, name: &str) {
@@ -392,6 +394,44 @@ mod tests {
         drop(old);
         fs::remove_file(&path).unwrap();
         assert_eq!(count(Store::open(&path).unwrap()), (1, 0));
+    }
+
+    /// Revisions count up from where the copy is, so they can meet the deployed one again.
+    #[test]
+    fn a_change_after_a_restored_backup_does_not_count_as_deployed() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("test.sqlite3");
+        let mut store = Store::open(&path).unwrap();
+        let sql =
+            "INSERT INTO deployment(singleton,folder,identity,game,profile_id,revision,operation)
+            SELECT 1,'gone','x',1,id,revision,'1' FROM profiles";
+        store.0.execute(sql, []).unwrap();
+        make(&store.0, &path, None).unwrap();
+        let rename = |store: &mut Store, name: &str| {
+            let profile = store.execute(Action::Load).unwrap().profiles.remove(0);
+            let (id, revision) = (profile.id, profile.revision);
+            let action = Action::Rename {
+                target: Target { id, revision },
+                name: name.into(),
+            };
+            store.execute(action).unwrap();
+        };
+        let up_to_date = |store: &mut Store| {
+            let profile = store.execute(Action::Load).unwrap().profiles.remove(0);
+            let (id, revision) = (profile.id, profile.revision);
+            let state = store.deployment_state().unwrap();
+            state.has(&Target { id, revision })
+        };
+        rename(&mut store, "Later");
+        assert!(up_to_date(&mut store));
+        drop(store);
+        let copy = list(&path).into_iter().find(|copy| !copy.update).unwrap();
+        restore_next_time(&path, &copy.name).unwrap();
+        let mut store = Store::open(&path).unwrap();
+        assert!(up_to_date(&mut store));
+        let sql = "UPDATE profiles SET revision=revision+1";
+        store.0.execute(sql, []).unwrap();
+        assert!(!up_to_date(&mut store));
     }
 
     #[test]

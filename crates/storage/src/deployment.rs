@@ -68,7 +68,8 @@ pub struct DeploymentState {
     pub deployed: Option<ProfileRef>,
     pub managed: usize,
     pub released: Vec<String>,
-    /// A new deployment of the same revision puts some files elsewhere.
+    /// A new deployment of the same revision puts some files elsewhere, or takes out what an older
+    /// Atrium left.
     pub outdated: bool,
     pub recovery: Option<Recovery>,
 }
@@ -155,7 +156,7 @@ fn state(db: &Connection, library: &Path) -> Result<DeploymentState> {
     let managed = db.query_row("SELECT COUNT(*) FROM managed_files", [], |r| r.get(0))?;
     let mut q =
         db.prepare("SELECT path FROM releases JOIN deployment USING(identity) ORDER BY path_key")?;
-    let released = q
+    let released: Vec<_> = q
         .query_map([], |r| r.get(0))?
         .collect::<rusqlite::Result<_>>()?;
     let pending = db
@@ -184,7 +185,8 @@ fn state(db: &Connection, library: &Path) -> Result<DeploymentState> {
     Ok(DeploymentState {
         missing: target.is_some() && Location::load(db).is_err(),
         game,
-        outdated: preview::misplaced(db, library, if game { "data/" } else { "" })?,
+        outdated: deployed.is_some() && !released.is_empty()
+            || preview::misplaced(db, library, if game { "data/" } else { "" })?,
         folder: target.map(|(folder, _)| plain_path(&folder)),
         deployed,
         managed,
@@ -365,7 +367,8 @@ impl Store {
                     tx.execute("DELETE FROM managed_files WHERE path_key=?1", [&key])?
                 }
                 // What is there now goes to the backups, like any file of a mod that is not in the
-                // library. The original stays the one from before the first mod, unless it is lost.
+                // library. The original stays the one from before the first mod. Without a backup,
+                // that is the changed file if nothing was replaced, or if nobody knows about that.
                 Resolution::Reclaim => {
                     let of = params![identity, key];
                     tx.execute("INSERT OR IGNORE INTO managed_files(path_key,path,digest,original) SELECT path_key,path,'',original FROM releases WHERE identity=?1 AND path_key=?2", of)?;
@@ -373,10 +376,9 @@ impl Store {
                     let sql = "SELECT original FROM managed_files WHERE path_key=?1";
                     let mut original: Option<String> = tx.query_row(sql, [&key], |r| r.get(0))?;
                     let there = &issue.actual;
-                    if original
-                        .as_ref()
-                        .is_some_and(|o| !preview::verified_backup(&self.1, o))
-                    {
+                    let lost = |o: &String| !preview::verified_backup(&self.1, o);
+                    let replaced = issue.code != "RELEASED" && issue.expected != original;
+                    if !replaced && original.as_ref().is_some_and(lost) {
                         original.clone_from(there);
                     }
                     let sql = "UPDATE managed_files SET digest=?2,original=?3 WHERE path_key=?1";
@@ -494,6 +496,11 @@ impl Store {
             params![next.map(|p| &p.id), next.map(|p| p.revision), work.plan.id],
         )?;
         tx.execute("DELETE FROM managed_files", [])?;
+        if next.is_some() {
+            // Each of them was settled before, or nobody knows what else was there.
+            let sql = "DELETE FROM releases WHERE identity=?1";
+            tx.execute(sql, [&work.location.identity])?;
+        }
         {
             let mut q = tx.prepare(
                 "INSERT INTO managed_files(path_key,path,digest,original) VALUES(?1,?2,?3,?4)",

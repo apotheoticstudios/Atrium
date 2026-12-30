@@ -185,7 +185,7 @@ export function useDeploy({
       if (did) show(did)
     })
 
-  async function blocked(kind: Kind, { blockers, changes }: DeploymentPlan): Promise<Note> {
+  async function blocked(kind: Kind, { blockers }: DeploymentPlan): Promise<Note> {
     const problems = blockers.filter((b) => !b.action)
     if (problems.length) {
       const [{ path, message }] = problems
@@ -205,9 +205,6 @@ export function useDeploy({
     const make = kind === 'deploy' && !gone ? await keep(paths) : undefined
     const go = () => void start(kind, new Set(paths))
     const lost = gone === paths.length
-    // Their mod is off or deleted, and nothing was there before it.
-    const over = changes.filter((c) => c.operation === 'remove').map((c) => c.path)
-    const unused = paths.every((path) => over.includes(path))
     const names = list(paths.map(fileName))
     const [is, them] = one ? ['is', 'it'] : ['are', 'them']
     const files = one ? 'file' : 'files'
@@ -220,18 +217,9 @@ export function useDeploy({
         : lost
           ? `Atrium can put ${them} back.`
           : make
-            ? unused
-              ? `Do you still want ${them} in the game?`
-              : `Which ${one ? 'one' : 'ones'} do you want in the game?`
-            : unused
-              ? `Atrium can remove ${them} and keep a copy.`
-              : `Atrium can put the original ${files} back and keep a copy of the change.`
-    const label = lost
-      ? `Put ${them} back`
-      : unused
-        ? `Remove ${them}`
-        : `Use the original ${files}`
-    const original = { label, go }
+            ? `Which ${one ? 'one' : 'ones'} do you want in the game?`
+            : `Atrium can put the original ${files} back and keep a copy of the change.`
+    const original = { label: lost ? `Put ${them} back` : `Use the original ${files}`, go }
     const changed = {
       label: `Keep the changed ${files}`,
       go: () => void start(kind, new Set(left), make),
@@ -243,11 +231,9 @@ export function useDeploy({
       actions:
         kind === 'purge'
           ? [{ label: 'Purge the rest', go }]
-          : !make
-            ? [original]
-            : unused
-              ? [original, changed]
-              : [changed, original],
+          : make
+            ? [changed, original]
+            : [original],
       files: paths.length > 3 ? paths : undefined,
     }
   }

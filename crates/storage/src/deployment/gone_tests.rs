@@ -72,6 +72,7 @@ const TUNED: &str = "Data/SKSE/Plugins/both.ini";
 fn birch() -> World {
     let mut world = World::new();
     world.choose_game(&[
+        ("SkyrimSE.exe", &crate::launcher::fixture()),
         ("Data/Skyrim.esm", &plugin(1, &[])),
         (STONE, b"stone"),
         ("Data/Interface/own.txt", b"from before"),
@@ -172,6 +173,24 @@ fn remove(world: &World, path: &str) {
     fs::remove_file(root(world).join(path)).unwrap();
 }
 
+/// Presses Launch without the deployment before it. Returns whether Skyrim would start.
+fn starts(world: &mut World) -> bool {
+    let target = Some(world.target());
+    match world.store.game_path(target, false, true) {
+        Ok(_) => true,
+        Err(failure) => {
+            assert_eq!(failure.code, "LAUNCH_BLOCKED");
+            let ours = ["Deployment: ", "Recovery: "];
+            assert!(
+                ours.iter().any(|part| failure.message.contains(part)),
+                "{}",
+                failure.message
+            );
+            false
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Way {
     Off,
@@ -195,6 +214,7 @@ fn lose(world: &mut World, way: Way) {
     if way == Way::Deleted {
         world.store.remove_version(&id).unwrap();
     }
+    assert!(!starts(world), "{way:?}");
     if way == Way::Stopped {
         for stop in [1, 5, 20] {
             let plan = settled(world, false);
@@ -204,6 +224,7 @@ fn lose(world: &mut World, way: Way) {
                 calls < stop
             });
             assert_eq!(stopped.unwrap_err().code, "CANCELLED");
+            assert!(!starts(world));
         }
     }
     if way == Way::Killed {
@@ -224,20 +245,23 @@ fn lose(world: &mut World, way: Way) {
             world.store = Store::open(&world.dir.path().join("local.db")).unwrap();
             let recovery = world.store.deployment_state().unwrap().recovery;
             assert_eq!(recovery.is_some(), dead);
+            assert!(!starts(world));
             if let Some(recovery) = recovery {
                 world
                     .store
                     .recover_deployment(&recovery.id, |_| true)
                     .unwrap();
+                assert!(!starts(world));
             }
         }
     }
     deploy(world, false).unwrap();
+    assert!(starts(world), "{way:?}");
 }
 
 /// What can happen while Ash is there, and before it goes.
 type Story = (&'static str, fn(&mut World));
-const STORIES: [Story; 9] = [
+const STORIES: [Story; 11] = [
     ("nothing", |_| ()),
     ("the game saved settings", |world| {
         write(world, TUNED, "depth=changed");
@@ -289,6 +313,18 @@ const STORIES: [Story; 9] = [
         }
         deploy(world, true).unwrap();
         deploy(world, false).unwrap();
+    }),
+    ("a purge left changed files", |world| {
+        for path in [STONE, TREE, "d3d11.dll", "Data/Ash.esp"] {
+            write(world, path, "changed");
+        }
+        deploy(world, true).unwrap();
+    }),
+    ("a purge was the last after files were deleted", |world| {
+        for path in [STONE, TREE, "d3d11.dll"] {
+            remove(world, path);
+        }
+        deploy(world, true).unwrap();
     }),
 ];
 
@@ -421,4 +457,60 @@ fn settings_of_an_older_atrium_go_to_the_mod_that_has_the_file() {
     world.save();
     deploy(&mut world, false).unwrap();
     assert_eq!(read(&world), "depth=changed again");
+}
+
+/// It did so with changed files of mods that were off or deleted, and took that for up to date.
+#[test]
+fn skyrim_does_not_start_with_what_an_older_atrium_left() {
+    let mut never = birch();
+    deploy(&mut never, false).unwrap();
+    let mut world = ash("1");
+    deploy(&mut world, false).unwrap();
+    let sql = "INSERT INTO releases(identity,path_key,path,original)
+        SELECT identity,path_key,path,original FROM managed_files,deployment WHERE path=?1";
+    for path in [STONE, "Data/Ash.esp", "d3d11.dll"] {
+        world.store.0.execute(sql, [path]).unwrap();
+    }
+    let sql = "CREATE TEMP TABLE left_there AS SELECT * FROM releases; DELETE FROM releases";
+    world.store.0.execute_batch(sql).unwrap();
+    lose(&mut world, Way::Off);
+    let sql = "INSERT INTO releases SELECT * FROM left_there";
+    world.store.0.execute_batch(sql).unwrap();
+    for path in [STONE, "Data/Ash.esp", "d3d11.dll"] {
+        write(&world, path, "changed");
+    }
+    assert!(!starts(&mut world));
+    deploy(&mut world, false).unwrap();
+    assert!(starts(&mut world));
+    let wrong = compare("left", &everything(&mut world), &everything(&mut never));
+    assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+}
+
+/// Nothing can take the place of the changed file then, so it does not stay in the game quietly.
+#[test]
+fn skyrim_does_not_start_if_the_original_is_lost() {
+    let mut world = ash("1");
+    deploy(&mut world, false).unwrap();
+    write(&world, "d3d11.dll", "changed");
+    let sql = "SELECT original FROM managed_files WHERE path_key='d3d11.dll'";
+    let original: String = world.store.0.query_row(sql, [], |r| r.get(0)).unwrap();
+    fs::remove_file(world.store.1.join("backups").join(original)).unwrap();
+    world.rows[1].enabled = false;
+    world.save();
+    let target = |world: &World| Some(world.target());
+    let to = target(&world);
+    let plan = world.store.preview_deployment(to, |_| true).unwrap();
+    let settled = world
+        .store
+        .resolve_deployment(&plan.id, None, Resolution::Reclaim, |_| true);
+    settled.unwrap();
+    let to = target(&world);
+    let plan = world.store.preview_deployment(to, |_| true).unwrap();
+    let codes: Vec<_> = plan.blockers.iter().map(|b| &*b.code).collect();
+    assert_eq!(codes, ["BACKUP_MISSING"]);
+    assert!(!starts(&mut world));
+    // Steam puts the files of the game back.
+    write(&world, "d3d11.dll", "somebody's own");
+    deploy(&mut world, false).unwrap();
+    assert!(starts(&mut world));
 }

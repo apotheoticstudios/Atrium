@@ -73,6 +73,18 @@ pub struct Issue {
     pub action: Option<Resolution>,
 }
 
+impl Issue {
+    fn released(path: String, there: Option<String>) -> Self {
+        Self {
+            code: "RELEASED".into(),
+            path,
+            expected: None,
+            actual: there,
+            action: Some(Resolution::Reclaim),
+            message: "You kept this external change. Manage the path again to replace it.".into(),
+        }
+    }
+}
 impl From<preview::Blocker> for Issue {
     fn from(b: preview::Blocker) -> Self {
         Self {
@@ -243,6 +255,31 @@ fn only_logs_of_skse_plugins_may_change() {
     }
 }
 
+/// The changed files that a purge left, or an older Atrium when their mod was off, and that no mod
+/// has now. If the backup of the original is lost, nobody knows any more what was there before.
+fn left(
+    db: &Connection,
+    library: &Path,
+    identity: &str,
+    supplied: &HashSet<&String>,
+) -> Result<Vec<(String, Owned)>> {
+    let mut find = db.prepare("SELECT path_key,path,original FROM releases WHERE identity=?1")?;
+    let rows = find.query_map([identity], |r| {
+        let old = Owned {
+            path: r.get(1)?,
+            digest: String::new(),
+            original: r.get(2)?,
+        };
+        Ok((r.get(0)?, old))
+    })?;
+    let mut found = rows.collect::<rusqlite::Result<Vec<(String, Owned)>>>()?;
+    found.retain(|(key, old)| {
+        let known = |original: &String| preview::verified_backup(library, original);
+        !supplied.contains(key) && old.original.as_ref().is_none_or(known)
+    });
+    Ok(found)
+}
+
 pub(super) fn prepare(
     db: &Connection,
     library: &Path,
@@ -326,6 +363,7 @@ pub(super) fn prepare(
         plan.blockers
             .extend(analysis.blockers.into_iter().map(Issue::from));
         let supplied = analysis.files.iter().map(|file| &file.key).collect();
+        previous.extend(left(db, library, &location.identity, &supplied)?);
         rest = Some(observe(&previous, &supplied, progress)?);
         let mut names = db.prepare("SELECT id,name,version,mod_id FROM variants")?;
         let labels = names
@@ -367,15 +405,8 @@ pub(super) fn prepare(
                 .find(|p| p.variant_id == file.winner_id)
                 .ok_or(INVALID)?;
             if released.contains(&file.key) {
-                plan.blockers.push(Issue {
-                    code: "RELEASED".into(),
-                    path: path.clone(),
-                    expected: None,
-                    actual: file.before_digest.clone(),
-                    action: Some(Resolution::Reclaim),
-                    message: "You kept this external change. Manage the path again to replace it."
-                        .into(),
-                });
+                let there = file.before_digest.clone();
+                plan.blockers.push(Issue::released(path.clone(), there));
             }
             let followed = old.as_ref().is_some_and(|old| {
                 settings.follow(&file.key, &path, old, file.before_digest.as_ref())
@@ -449,10 +480,16 @@ pub(super) fn prepare(
             continue;
         }
         let old = previous.remove(&file.key).ok_or(INVALID)?;
-        let followed = settings.follow(&file.key, &file.path, &old, file.before_digest.as_ref());
+        let left = target.is_some() && released.contains(&file.key);
+        let before = file.before_digest.as_ref();
+        let followed = !left && settings.follow(&file.key, &file.path, &old, before);
         let old = old.untouched(&file.before_digest);
         // Nothing is left to decide about a path that is how Atrium found it, or without a file.
-        if file.before_digest != old.original {
+        if left && before.is_some() && file.before_digest != old.original {
+            let there = file.before_digest.clone();
+            plan.blockers
+                .push(Issue::released(file.path.clone(), there));
+        } else if file.before_digest != old.original {
             check_old(
                 library,
                 &mut verified,
