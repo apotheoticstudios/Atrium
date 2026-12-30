@@ -1608,6 +1608,7 @@ export function App(props: AppProps) {
           at={popup.at}
           desk={props.desk}
           profile={saved}
+          others={data.profiles.filter(({ id }) => id !== saved.id)}
           installed={installed}
           off={running.includes('game') ? 'Close Skyrim to change settings.' : held}
           deploy={{

@@ -12,7 +12,7 @@ import type {
   TextChange,
   Verified,
 } from './history'
-import type { ModSettings, SettingsMod } from './modsettings'
+import type { ModSettings, SettingsMod, Theirs } from './modsettings'
 import type { Outfits } from './outfits'
 import type { Clothing, ClothingPicture } from './clothing'
 import type { Looks, TattooPicture } from './looks'
@@ -228,6 +228,8 @@ export type Answers = {
   iniSettings: [IniFile, IniSetting[]][]
   setIni: null
   modSettings: ModSettings
+  /** Only what the profile has of its own, not what all of them share. */
+  otherSettings: Theirs[]
   /** Goes back to the default of the mod if there is no value. */
   setModSetting: null
   setInSaves: null

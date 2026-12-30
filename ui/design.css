@@ -6344,6 +6344,16 @@ body {
 .at-mcm li > .at-tool:not(.kept) {
   grid-column: -2;
 }
+.at-mcm li > .kept {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.at-mcm > .from {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-1);
+}
 .at-mcm > .first {
   display: grid;
   justify-items: start;

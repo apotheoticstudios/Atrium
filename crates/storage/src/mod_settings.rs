@@ -18,7 +18,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     ffi::OsStr,
     fs,
     io::ErrorKind,
@@ -46,6 +46,9 @@ const SAVED: &str = "Settings that were changed in Atrium";
 
 /// What the user wants in every save.
 const IN_SAVES: &str = "skse/plugins/atriumsettings.txt";
+/// The menus that it saw in the game, and itself.
+const SEEN: &str = "skse/plugins/atriumsettings.menus.txt";
+const IN_GAME: &str = "skse/plugins/atriumsettings.dll";
 
 /// A mod with changed settings.
 #[derive(Debug, Serialize)]
@@ -80,6 +83,13 @@ pub enum InSaves {
     Take { on: bool },
     /// One setting, all of a mod if there is no ID, or everything if there is no name.
     Keep { name: String, id: String, on: bool },
+}
+/// A setting that another profile has, by the name of its mod.
+#[derive(Debug, Serialize)]
+pub struct Theirs {
+    name: String,
+    id: String,
+    value: Value,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Use {
@@ -152,6 +162,77 @@ impl Store {
         drop(managed);
         self.name_plugins(&from, &mut all.mods)?;
         Ok(all)
+    }
+
+    /// The settings that a profile has of its own, also if it is not deployed. Files that no mod
+    /// brought are the same for all profiles, so they are not in it.
+    pub(crate) fn other_settings(
+        &mut self,
+        program: Option<PathBuf>,
+        profile: &str,
+    ) -> Result<Vec<Theirs>> {
+        let program = program.ok_or(MISSING)?;
+        let sql = "SELECT revision FROM profiles WHERE id=?1";
+        let target = Target {
+            id: profile.into(),
+            revision: self.0.query_row(sql, [profile], |r| r.get(0))?,
+        };
+        let analysis = self.checked(&target)?;
+        let data = tempfile::tempdir()?;
+        let mut there = HashSet::new();
+        for file in &analysis.files {
+            let mut providers = file.providers.iter();
+            let Some(winner) = providers.find(|p| p.variant_id == file.winner_id) else {
+                continue;
+            };
+            let (key, path) = match file.key.strip_prefix("data/") {
+                Some(key) => (key, winner.path.split_once('/').unwrap_or_default().1),
+                None => (&*file.key, &*winner.path),
+            };
+            let is_menu = key.starts_with("mcm/config/") || key == SEEN;
+            // The program only looks whether these are there.
+            let is_plugin = [".esp", ".esm", ".esl"]
+                .iter()
+                .any(|end| key.ends_with(end));
+            let is_sign = is_plugin && !key.contains('/') || key == IN_GAME;
+            if !is_menu && !is_sign && !is_settings(key) {
+                continue;
+            }
+            let to = data.path().join(path);
+            fs::create_dir_all(to.parent().unwrap_or(data.path()))?;
+            if is_sign {
+                fs::write(to, "")?;
+                continue;
+            }
+            let kept = self.kept_file(profile, key, &winner.variant_id)?;
+            let from = kept.unwrap_or_else(|| self.1.join("blobs").join(&winner.digest));
+            // One that the library has lost says nothing.
+            if fs::copy(from, to).is_ok() {
+                there.insert(key);
+            }
+        }
+        let all = list(&program, data.path(), data.path())?;
+        let mut theirs = Vec::new();
+        for one in all.mods {
+            let is_own = there.contains(&*one.file());
+            for setting in one.pages.into_iter().flat_map(|page| page.settings) {
+                let is_own = match &*setting.place {
+                    "game" => false,
+                    "hotkeys" => there.contains("mcm/settings/keybinds.json"),
+                    // The others are only what the last save had.
+                    "save" => is_own && setting.rest.get("kept") == Some(&true.into()),
+                    _ => is_own,
+                };
+                if is_own && !setting.value.is_null() {
+                    theirs.push(Theirs {
+                        name: one.name.clone(),
+                        id: setting.id,
+                        value: setting.value,
+                    });
+                }
+            }
+        }
+        Ok(theirs)
     }
 
     /// Changes a setting, or takes back what the mod had there if there is no value. A missing one
@@ -682,6 +763,50 @@ mod tests {
         assert_eq!(there(&world), ["bOn=1\nfSize=2", "bLeaves=3"]);
         deploy(&mut world, Some(target));
         assert_eq!(there(&world), ["bOn=1\nfSize=7", "bLeaves=6"]);
+    }
+
+    #[test]
+    fn another_profile_shows_what_it_has_of_its_own() {
+        let mut world = world();
+        let other = Action::Create {
+            name: "Other".into(),
+            source: Some(world.target()),
+        };
+        let id = world.store.execute(other).unwrap().selected_id.unwrap();
+        let of = |world: &mut World| {
+            let theirs = world.store.other_settings(stand_in(), &id).unwrap();
+            let short = theirs
+                .iter()
+                .map(|s| format!("{} {}={}", s.name, s.id, s.value));
+            short.collect::<Vec<_>>().join(", ").replace('"', "")
+        };
+        // Without the menu that saved its settings by itself, since they are the same for all.
+        let rest = "Rain.ini iDrops=3, Snow.ini iFlakes=4";
+        let start = format!("Oak bLeaves=1, Lamp.ini bOn=1, Lamp.ini fSize=2, {rest}");
+        assert_eq!(of(&mut world), start);
+        set(&mut world, "Lamp.ini", "fSize", Some("9")).unwrap();
+        assert_eq!(of(&mut world), start);
+
+        let other = Target {
+            id: id.clone(),
+            revision: 1,
+        };
+        deploy(&mut world, Some(other.clone()));
+        let place = ["Lamp.ini", "fSize"];
+        let store = &mut world.store;
+        store
+            .set_mod_setting(stand_in(), &other, place, Some("7"), false)
+            .unwrap();
+        let target = world.target();
+        deploy(&mut world, Some(target));
+        assert_eq!(of(&mut world), start.replace("fSize=2", "fSize=7"));
+        // One without a copy has the one of the mod again.
+        for file in fs::read_dir(world.store.1.join("backups")).unwrap() {
+            fs::write(file.unwrap().path(), "damaged").unwrap();
+        }
+        assert_eq!(of(&mut world), start);
+        world.store.other_settings(stand_in(), "gone").unwrap_err();
+        assert!(world.store.other_settings(None, &id).is_err());
     }
 
     #[test]

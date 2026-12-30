@@ -57,6 +57,8 @@ export type InSaves =
   | { kind: 'add' }
   | { kind: 'take'; on: boolean }
   | { kind: 'keep'; name: string; id: string; on: boolean }
+/** What another profile has there, by the name of the mod. */
+export type Theirs = { name: string; id: string; value: Value }
 export type ModSettings = {
   mods: ModMenu[]
   /** What Skyrim itself does with a key, also after the player changed it in the game. */

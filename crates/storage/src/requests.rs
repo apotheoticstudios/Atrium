@@ -195,6 +195,10 @@ pub enum Request {
     ModSettings {
         target: Target,
     },
+    /// What another profile has there.
+    OtherSettings {
+        profile_id: String,
+    },
     SetModSetting {
         target: Target,
         name: String,
@@ -609,6 +613,9 @@ impl Store {
             Request::SetIni { target, changes } => json!(self.set_ini(&target, &changes)?),
             Request::ModSettings { target } => {
                 json!(self.mod_settings(mod_settings::PROGRAM.find(), &target)?)
+            }
+            Request::OtherSettings { profile_id } => {
+                json!(self.other_settings(mod_settings::PROGRAM.find(), &profile_id)?)
             }
             Request::SetModSetting {
                 target,

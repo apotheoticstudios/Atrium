@@ -5,7 +5,15 @@ import { createRoot } from 'react-dom/client'
 import { expect, test } from 'vitest'
 import { codeOf, keyName } from '../features/keys'
 import { ModSettings as ModSettingsWindow, nameOf } from '../features/ModSettings'
-import type { InSaves, ModMenu, ModSetting, ModSettings, Saves, SettingsMod } from '../modsettings'
+import type {
+  InSaves,
+  ModMenu,
+  ModSetting,
+  ModSettings,
+  Saves,
+  SettingsMod,
+  Theirs,
+} from '../modsettings'
 import type { Desk } from '../requests'
 import {
   app,
@@ -124,6 +132,8 @@ async function open(
     list?: () => Promise<void>
     mods?: ModSettings
     made?: () => SettingsMod
+    /** Those of the other profiles, by their names. */
+    others?: Record<string, Theirs[]>
   } = {},
 ) {
   await dispatch({ type: 'load' })
@@ -133,6 +143,12 @@ async function open(
     deployment: { type: 'preview', target: { id: 'default', revision } },
   }) as { id: string }
   bridge({ deployment: { type: 'apply', id } })
+  const others = new Map<string, Theirs[]>()
+  for (const [name, theirs] of Object.entries(more.others ?? {})) {
+    const { selectedId } = await dispatch({ type: 'create', name })
+    others.set(selectedId!, theirs)
+  }
+  if (others.size) await dispatch({ type: 'select', id: 'default' })
   const sent: Sent[] = []
   const saves: InSaves[] = []
   const waiting: (() => void)[] = []
@@ -143,6 +159,8 @@ async function open(
       return structuredClone(more.mods ?? MODS)
     }
     if (type === 'saveModSettings') return more.made!()
+    if (type === 'otherSettings')
+      return others.get((body as unknown as { profileId: string }).profileId)
     if (type === 'setInSaves')
       return void saves.push((body as unknown as { change: InSaves }).change)
     if (type !== 'setModSetting') return desk.ask(type as never, body)
@@ -170,7 +188,7 @@ const row = (name: string) =>
 /** The lines at the left for the mods. */
 const lines = () =>
   [...document.querySelectorAll<HTMLElement>('.at-bench .ln')].filter(
-    (ln) => !/^(All keys|In every save|Changed|Earlier)/.test(ln.textContent!),
+    (ln) => !/^(All keys|In every save|Changed|Earlier|From another)/.test(ln.textContent!),
   )
 const lineOf = (name: string) =>
   [...document.querySelectorAll<HTMLElement>('.at-bench .ln')].find((ln) =>
@@ -585,6 +603,62 @@ test('what was changed before can still be undone after the window was closed', 
   expect(row('Drops').textContent).toContain('Was 6 until')
 })
 
+test('settings of another profile can be taken over', async () => {
+  const there: Theirs[] = [
+    { name: 'lamp', id: 'bOn', value: false },
+    { name: 'Lamp', id: 'fSize', value: 1.5 },
+    { name: 'Lamp', id: 'iShape', value: 0 },
+    // Only the game can change this one, and nobody here has that mod.
+    { name: 'Lamp', id: 'bFollow', value: true },
+    { name: 'Snow', id: 'bOn', value: true },
+    { name: 'Rain.ini', id: 'iDrops:Main', value: 9 },
+  ]
+  const { sent } = await open({ others: { Quest: there } })
+  const line = () => lineOf('From another profile')
+  await act(async () => line()!.click())
+  await wait()
+  expect(text('.at-mcm h3')).toBe('3 settings of Quest are different')
+  expect(groups().slice(1)).toEqual([
+    ['Magic Lamp', 'Lamp burns', 'Shape'],
+    ['Quiet Rain', 'Drops'],
+  ])
+  expect(row('Shape').querySelector('.kept')!.textContent).toBe('Use Round')
+  await press('Use Off for Lamp burns')
+  // It stays below the mouse, and can go back.
+  expect(text('.at-mcm h3')).toBe('2 settings of Quest are different')
+  expect(labelled('Use Off for Lamp burns')).toHaveProperty('disabled', true)
+  await press('Undo Lamp burns')
+  await press('Use all')
+  await wait()
+  expect(text('.at-mcm h3')).toBe('As in Quest now')
+  expect(button('Use all')).toHaveProperty('disabled', true)
+  expect(sent.map(({ id, value }) => [id, value])).toEqual([
+    ['bOn', 'false'],
+    ['bOn', 'true'],
+    ['bOn', 'false'],
+    ['iShape', '0'],
+    ['iDrops:Main', '9'],
+  ])
+  await type(query<HTMLInputElement>('.at-bench [type=search]'), 'rain')
+  expect(line()).toBeUndefined()
+})
+
+test('with more than two profiles, somebody says which one is meant', async () => {
+  const one = (value: number) => [{ name: 'Rain.ini', id: 'iDrops:Main', value }]
+  await open({ others: { Quest: one(3), Winter: one(8) } })
+  await act(async () => lineOf('From another profile')!.click())
+  expect(text('.at-mcm .t-body')).toContain('Choose a profile')
+  await press('Quest')
+  await wait()
+  expect(text('.at-mcm > .t-body')).toBe(
+    'Quest has no other settings for the mods of this profile.',
+  )
+  await press('Winter')
+  await wait()
+  expect(button('Winter')!.getAttribute('aria-pressed')).toBe('true')
+  expect(row('Drops').querySelector('.kept')!.textContent).toBe('Use 8')
+})
+
 test('it opens with the search for one setting', async () => {
   await open()
   const host = document.body.appendChild(document.createElement('div'))
@@ -599,6 +673,7 @@ test('it opens with the search for one setting', async () => {
         'profile' | 'installed'
       >)}
       {...{ save: at, refresh: at, tell: nothing, close: nothing, deploy: { go: nothing } }}
+      others={[]}
       desk={{ ...desk, ask }}
       at="iDrops:Main"
     />

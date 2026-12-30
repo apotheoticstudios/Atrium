@@ -53,6 +53,31 @@ impl Store {
     }
 }
 
+impl Store {
+    /// What a profile has in the place of a file of this mod, if there is anything. The key is the
+    /// one in Data.
+    pub(crate) fn kept_file(
+        &self,
+        profile: &str,
+        key: &str,
+        variant_id: &str,
+    ) -> Result<Option<PathBuf>> {
+        let key = match Location::load(&self.0)?.game {
+            true => format!("data/{key}"),
+            false => key.to_owned(),
+        };
+        let sql = "SELECT digest FROM kept_settings WHERE profile_id=?1 AND
+                   path_key IN (?2,?2||'|'||(SELECT mod_id FROM variants WHERE id=?3))
+                   ORDER BY length(path_key) DESC LIMIT 1";
+        let mut find = self.0.prepare(sql)?;
+        let rows = find.query_map([profile, &key, variant_id], |r| r.get::<_, String>(0));
+        let mut found = rows?;
+        let digest = found.next().transpose()?;
+        let digest = digest.filter(|digest| preview::verified_backup(&self.1, digest));
+        Ok(digest.map(|digest| self.1.join("backups").join(digest)))
+    }
+}
+
 impl Settings {
     pub fn read(db: &Connection, deployed: Option<&str>, next: Option<&str>) -> Result<Self> {
         let mut all = BTreeMap::new();
