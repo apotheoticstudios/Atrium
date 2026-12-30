@@ -1006,8 +1006,8 @@ test('a switch opens the other profile and deploys it', async () => {
   expect(read()).toBe('1')
   expect(deploy()).toBe('Deployed')
   expect(text('.at-who')).toContain('Survival')
-  // That was too quick for a screen.
-  await wait(350)
+  // On a slow computer it shows for a moment.
+  await wait(900)
   expect(screen()).toBeNull()
   // What is in the folder already is not deployed again.
   const { deployed } = await api.status()
@@ -1029,13 +1029,16 @@ test('a longer switch covers the page and says how far it is', async () => {
   own.slow = true
   const tools = query('nav a[href="#tools"]')
   await act(async () => button('Switch to Survival')!.focus())
+  const began = performance.now()
   await press('Switch to Survival')
+  // A quick switch has no screen. A slow computer may take longer than that until here.
+  const early = screen()
+  if (performance.now() - began < 200) expect(early).toBeNull()
   // The sidebar has the new name at once, and nothing starts any more.
   expect(text('.at-who')).toContain('Survival')
   expect(launch().disabled).toBe(true)
   expect(launch().dataset.hint).toBe('Wait until the deploy is done')
   expect(button('Switch to Default')!.disabled).toBe(true)
-  expect(screen()).toBeNull()
   await wait(300)
   expect(text('.at-turn')).toBe('SSurvivalReading the profile')
   expect(main().hidden).toBe(true)

@@ -448,9 +448,17 @@ fn a_collection_becomes_a_profile() {
         assert_eq!(rule.after, ["Base.esp", "Pine.esp"]);
         assert_eq!(rules[0].1.groups[0].after, ["default"]);
 
-        // Only the archive of the collection goes.
+        // One profile can do without it while another one has it.
+        assert_eq!(world.create(&id, "Wood"), []);
+        let wood = world.profile("Wood").id;
+        world.store.leave_collection(&id, &wood).unwrap();
+        assert!(world.store.collected_rules(&wood).unwrap().is_empty());
+        let has = &world.store.collections().unwrap()[0].profiles;
+        assert_eq!(has, std::slice::from_ref(&profile));
+
+        // Only the archive of the collection goes, with the last profile that has it.
         let count = world.count("archives");
-        world.store.remove_collection(&id).unwrap();
+        world.store.leave_collection(&id, &profile).unwrap();
         assert_eq!(world.count("archives"), count - 1);
         assert_eq!(world.count("staging"), 0);
         assert!(world.store.collections().unwrap().is_empty());

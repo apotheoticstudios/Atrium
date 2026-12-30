@@ -55,8 +55,9 @@ A personal key is only for you and for testing. Do not share it.
 
 - **Browse** > **Collections** lists the collections on Nexus Mods. **Install** asks once for the profile, new or one that you have, and for the optional mods. **Collections** > **Add from a link or file** does the same for an address or a file, which you can also drop there. A dot next to **Collections** in the sidebar means that one is not finished, for example after a restart. **Continue** goes on with it.
 - Atrium then downloads and installs everything by itself, with the choices of the collection, while you do something else. **Pause** stops it, and **Continue** goes on, also after a restart. With a free account, the pages of the mods open one after another.
-- **Needs you** lists the mods that Atrium cannot get alone, such as those from another website, each with the reason and a button. The other mods go on without them.
-- **Update** installs a newer revision and puts it into the profiles that have the old one. Your own changes there stay. **More** > **Undo my changes** takes them back.
+- Press a collection to see every mod in it: its version, its size and what your profile has of it. **Back**, Escape or Alt+← leads back to where you were. **Missing** has the mods that Atrium cannot get alone, such as those from another website, each with the reason and a button. The other mods go on without them. **Changed** has those that you turned off, removed or use in another version, and **Optional** those that you can do without. **Browse** shows the same list before you install a collection, under **Mods**.
+- **Remove** takes a collection and its mods out of the profile. Mods that another collection there has too stay, and the library keeps them all. You can also keep the mods in the profile.
+- **Update** installs a newer revision and puts it into the profiles that have the old one. Your own changes there stay. **Undo all** on the page of the collection takes them back.
 - **Export** saves the open profile as a collection for others. Only include files that you may share.
 
 ### Mod Organizer 2 and Vortex

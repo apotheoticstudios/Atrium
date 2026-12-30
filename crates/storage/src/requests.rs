@@ -302,8 +302,10 @@ pub enum Request {
         position: usize,
         version: Option<String>,
     },
+    /// Out of one profile, or out of all of them.
     RemoveCollection {
         id: String,
+        profile: Option<String>,
     },
 
     IgnoreUpdate {
@@ -559,7 +561,12 @@ impl Store {
                 position,
                 version,
             } => json!(self.set_collected(&id, position, version.as_deref())?),
-            Request::RemoveCollection { id } => json!(self.remove_collection(&id)?),
+            Request::RemoveCollection { id, profile } => {
+                json!(match profile {
+                    Some(profile) => self.leave_collection(&id, &profile)?,
+                    None => self.remove_collection(&id)?,
+                })
+            }
 
             Request::IgnoreUpdate { variant_id, ignore } => {
                 json!(self.ignore_update(&variant_id, ignore)?)

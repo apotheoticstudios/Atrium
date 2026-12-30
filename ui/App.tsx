@@ -1138,7 +1138,11 @@ export function App(props: AppProps) {
     <div className="at-app">
       <Sidebar
         page={page}
-        go={go}
+        go={(next) => {
+          // Pressed again, it leads back from one collection to all of them.
+          if (page === next && next === 'collections') collections.choose(undefined)
+          go(next)
+        }}
         profile={turning?.profile.name ?? profile.name}
         covered={covered}
         unresolved={unresolved}

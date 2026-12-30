@@ -74,6 +74,7 @@ export function Confirm({
   action,
   busy = false,
   error,
+  more,
   task,
   go,
   close,
@@ -83,6 +84,8 @@ export function Confirm({
   action: string
   busy?: boolean
   error?: string
+  /** Stands below the text. */
+  more?: ReactNode
   /** Shows how far this is, and Cancel then stops it. */
   task?: Task
   go: () => void
@@ -93,6 +96,7 @@ export function Confirm({
   return (
     <Dialog title={title} className="at-prof gone" close={close} locked={busy || !!progress}>
       {progress ? <Bar {...progress} /> : <p className="t-body">{children}</p>}
+      {!progress && more}
       {error && (
         <p className="at-fail2 t-small" role="alert">
           {error}

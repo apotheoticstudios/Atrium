@@ -227,13 +227,19 @@ const lines = (css: string) =>
       .join(' ')
       .trim(),
   )
-const mods = () => lines('[aria-label=Mods] .p')
-const needs = () =>
-  [...document.querySelectorAll('[aria-label="Needs you"] .m')].map((el) => el.textContent)
-const row = (name: string) =>
-  [...document.querySelectorAll('[aria-label=Mods] .p')].find((el) =>
-    el.textContent!.startsWith(name),
-  )!
+/** Every mod of the open collection: its name, what the profile has of it, and its button. */
+const mods = () =>
+  [...document.querySelectorAll('[aria-label=Mods] .at-mod')].map((el) =>
+    [0, 3, 4]
+      .map((at) => [...el.children[at].children].map((part) => part.textContent).join(': '))
+      .filter(Boolean)
+      .join(' | '),
+  )
+const row = (name: string) => button(name)!.closest('.at-mod')!
+/** Opens the page of a collection. */
+const look = (at = 0) =>
+  act(async () => document.querySelectorAll<HTMLElement>('.card .pick')[at].click())
+const isCards = () => !document.querySelector('.at-colpage') && !query('.at-coll .left').hidden
 const inProfile = async (name: string) => {
   const { variants } = await workspace()
   return (await profile(name)).rows.map(
@@ -261,8 +267,9 @@ test('Collections are browsed with filters, and say what is in them', async () =
   expect(text('.at-page .body')).not.toMatch(/[*\\]/)
   expect(text('.at-page .stats')).toContain('1.6.1170')
   await act(async () => query('.at-page [role=tab]:last-child').click())
-  expect(text('[aria-label="Required mods"]')).toBe('Required 1Oak1.0')
-  expect(text('[aria-label="Optional mods"]')).toBe('Optional 1Moss1.0')
+  expect(mods()).toEqual(['Oak', 'Moss | Optional'])
+  await press('Optional 1')
+  expect(mods()).toEqual(['Moss | Optional'])
 
   await press('Filters')
   await act(async () => query('.at-filters input').click())
@@ -354,7 +361,13 @@ test('A collection from Browse installs itself into a new profile', async () => 
   await wait(60)
   // Snow comes in a later phase, so it waits for Moss.
   expect(cards()).toEqual(['Nights | Installing, 1 of 3 | Pause'])
-  expect(mods()).toEqual(['Oak 1.0', 'Moss Downloading', 'Snow Waiting', 'Fern Left out'])
+  await look()
+  expect(mods()).toEqual([
+    'Moss | Downloading',
+    'Snow | Waiting',
+    'Fern | Optional',
+    'Oak | Installed',
+  ])
   await own.change(2, { state: 'finished' })
   await wait(100)
   expect(cards()).toEqual(['Nights | Ready | Open profile'])
@@ -363,8 +376,8 @@ test('A collection from Browse installs itself into a new profile', async () => 
   expect((await profile()).rows).toEqual([])
 
   // One that was left out is one press away.
-  await act(async () => (row('Fern') as HTMLElement).click())
-  await press('Install')
+  expect(mods()).toEqual(['Fern | Optional | Install', 'Oak | On', 'Moss | On', 'Snow | On'])
+  await press('Install Fern')
   await own.change(3, { state: 'finished' })
   await wait(100)
   expect(await inProfile('Winter')).toHaveLength(4)
@@ -382,10 +395,14 @@ test('An installation stops at any moment, and goes on after a restart', async (
   await wait(60)
   await press('Install')
   await visit('collections')
-  await press('Pause')
+  await press('Pause Nights')
   expect(own.own.all.downloads.map(({ state }) => state)).toEqual(['paused'])
   expect(cards()).toEqual(['Nights | Paused | Continue'])
-  await press('Continue')
+  // Nexus Mods says what is in it before its file is here.
+  await look()
+  expect(mods()).toEqual(['Oak | Waiting', 'Moss | Waiting', 'Fern | Waiting'])
+  await press('Back')
+  await press('Continue Nights')
   await own.arrive('nights', 1)
   await own.change(1, { state: 'finished' })
   expect(cards()).toEqual(['Nights | Installing, 1 of 3 | Pause'])
@@ -401,7 +418,7 @@ test('An installation stops at any moment, and goes on after a restart', async (
   await wait(60)
   expect(cards()).toEqual(['Nights | Paused, 1 of 3 | Continue'])
   expect(fetched(own)).toEqual([])
-  await press('Continue')
+  await press('Continue Nights')
   expect(fetched(own)).toEqual(['2-2', '3-3'])
   await own.change(2, { state: 'finished' })
   await own.change(3, { state: 'finished' })
@@ -410,10 +427,13 @@ test('An installation stops at any moment, and goes on after a restart', async (
   expect(cards()).toEqual(['Nights | Ready | Open profile'])
   expect(await inProfile('Nights')).toEqual(['Oak', 'Moss', 'Fern'])
 
-  // The mods stay when the collection goes.
-  await press('More')
+  // The mods can stay when the collection goes.
+  await look()
   await press('Remove')
-  expect(text('dialog')).toContain('Its mods stay in the library and in your profiles.')
+  expect(text('dialog h2')).toBe('Remove Nights from Nights?')
+  expect(text('dialog p')).toBe('3 mods leave Nights. The library keeps them all.')
+  await press('Keep its mods in the profile')
+  expect(text('dialog p')).toBe('Its mods stay in Nights. The library keeps them all.')
   await press('Remove')
   await wait(60)
   expect(text('main')).toContain('No collections yet.')
@@ -431,7 +451,8 @@ test('A mod that fails says why, and one press tries it again', async () => {
   await own.arrive('nights', 1)
   const error = { code: 'DAMAGED', message: 'The file is damaged.' }
   await own.change(2, { state: 'failed', error })
-  expect(needs()).toEqual(['MossTry againThe file is damaged.'])
+  await look()
+  expect(mods()[0]).toBe('Moss | Failed: The file is damaged. | Try again')
   // The others go on, and are in the profile already.
   await own.change(1, { state: 'finished' })
   await wait(100)
@@ -485,6 +506,7 @@ test('What stops everything is said once, with the way on', async () => {
   expect(text('.at-note')).toContain('Can’t go on with NightsNo connection.')
   await press('Show')
   expect(cards()).toEqual(['Nights | Stopped, 0 of 2 | Continue'])
+  expect(text('.at-colpage h2')).toBe('Nights')
   expect(text('.far [role=alert]')).toBe('No connection.')
 
   // Cancel leaves nothing behind but the mods that are installed.
@@ -616,7 +638,7 @@ test('An update shows what changes, and goes into the profiles that have it', as
   )
   await open(later)
   expect(cards()).toEqual(['Nights | Update available | Update'])
-  await press('Update')
+  await press('Update Nights')
   await wait(60)
   expect(text('dialog h2')).toBe('Update Nights')
   expect(lines('.at-differ li')).toEqual(['Added 1 Fern', 'Removed 1 Snow'])
@@ -634,6 +656,7 @@ test('An update shows what changes, and goes into the profiles that have it', as
   expect(cards()).toEqual(['Nights | Ready | Open profile'])
   expect((await inProfile('Nights')).sort()).toEqual(['Fern', 'Moss', 'Oak'])
   expect(await desk.ask('collections')).toHaveLength(1)
+  await look()
   await press('1 note')
   expect(text('.at-says')).toContain('Snow')
 })
@@ -655,16 +678,23 @@ test('Files of other websites, and own mods, take the place of a mod', async () 
   await type(field('Profile'), 'default')
   await press('Install')
   await wait(150)
-  expect(cards()).toEqual(['Nights | 2 mods need you | Open page'])
+  // Its page is open, with what to do at the top.
+  expect(cards()).toEqual(['Nights | 2 mods need you | Open site'])
   expect(await inProfile('default')).toEqual(['Fern'])
-  expect(needs()[0]).toBe('OakOpen pageAsk.')
-  await press('Open page Oak')
+  expect(mods()).toEqual([
+    'Oak | Missing: Ask. | Open site',
+    'Snow | Missing: Ask. | Open site',
+    'Fern | On',
+  ])
+  expect(text('.at-colpage .who')).toContain('3 mods, 2 from other websites, 1 inside the coll')
+  await press('Open site Oak')
   expect(own.opened).toEqual([{ type: 'mod', id: expect.any(String), position: 0 }])
   await press('Choose file Oak')
   await wait(150)
-  expect(needs()).toEqual(['SnowOpen pageAsk.'])
+  await press('Missing 1')
+  expect(mods()).toEqual(['Snow | Missing: Ask. | Open site'])
 
-  await act(async () => query('[aria-label="Needs you"] .mod').click())
+  await rightClick(row('Snow'))
   await press('Use a mod from the library')
   await type(field('Mod'), variantId)
   await press('Use this mod')
@@ -681,11 +711,159 @@ test('Files of other websites, and own mods, take the place of a mod', async () 
   })
   await open(own)
   expect(cards()).toEqual(['Nights | Ready | Open profile'])
-  expect(mods().filter((line) => line.endsWith('Disabled'))).toHaveLength(2)
+  await look()
+  expect(mods()).toHaveLength(3)
+  await press('Changed 3')
+  expect(mods().sort()).toEqual([
+    'Fern | Off | Turn on',
+    'Oak | Removed | Add',
+    'Snow | Off | Turn on',
+  ])
+  await press('Turn on Snow')
+  await saved()
+  expect((await profile()).rows.filter((row) => row.enabled)).toHaveLength(1)
+  await press('Undo all')
+  await saved()
+  expect((await profile()).rows.filter((row) => row.enabled)).toHaveLength(3)
+  expect(mods()).toEqual(['Oak | On', 'Snow | On', 'Fern | On'])
+
+  // The menu of a card can do the same.
+  const now = await profile()
+  await dispatch({ type: 'save', target: { id, revision: now.revision }, rows: [] })
+  await open(own)
   await rightClick(query('.card .pick'))
+  await wait()
   await press('Undo my changes in Default')
   await saved()
   expect((await profile()).rows.filter((row) => row.enabled)).toHaveLength(3)
+})
+
+test('The page of a collection leads back to its card', async () => {
+  for (const name of ['Nights', 'Days', 'Dawn']) await put(collection(name, [mod('Oak')]))
+  await open(desktop())
+  const shelf = query('.at-shelf')
+  shelf.scrollTop = 120
+  await act(async () => shelf.dispatchEvent(new Event('scroll')))
+  const back: (() => Promise<void>)[] = [
+    () => press('Back'),
+    () => key(document.body, 'Escape'),
+    () => key(document.activeElement!, 'ArrowLeft', { altKey: true }),
+    // The sidebar does it too.
+    () => visit('collections'),
+  ]
+  for (const go of back) {
+    shelf.scrollTop = 120
+    await look(1)
+    expect(text('.at-colpage h2')).toBe('Days')
+    expect(isCards()).toBe(false)
+    expect(document.activeElement).toBe(button('Back'))
+    // Some browsers forget this while the cards are hidden.
+    shelf.scrollTop = 0
+    await go()
+    expect(isCards()).toBe(true)
+    expect(shelf.scrollTop).toBe(120)
+    expect(document.activeElement!.closest('.card')!.textContent).toContain('Days')
+  }
+
+  // A menu, a dialog and a search take Escape for themselves.
+  await look(1)
+  await rightClick(row('Oak'))
+  await key(document.activeElement!, 'Escape')
+  expect(document.querySelector('.at-menu')).toBeNull()
+  await press('Remove')
+  await key(query('dialog'), 'Escape')
+  await press('Cancel')
+  const search = labelled('Search this collection')
+  await type(search, 'fern')
+  expect(text('.at-colmods .none')).toBe('No mods match.')
+  await key(search, 'Escape')
+  expect(isCards()).toBe(false)
+  await type(search, '')
+  await key(search, 'Escape')
+  expect(isCards()).toBe(true)
+
+  // Another page and back shows it again.
+  await look(1)
+  await visit('mods')
+  await visit('collections')
+  expect(text('.at-colpage h2')).toBe('Days')
+})
+
+test('A collection takes its mods out of a profile, but none that another one has', async () => {
+  const own = desktop()
+  const names = { Nights: ['Oak', 'Moss', 'Fern'], Days: ['Oak', 'Snow'] }
+  const found = Object.entries(names).map(([name, all]) =>
+    collection(
+      name,
+      all.map((n) => mod(n)),
+    ),
+  )
+  own.api.add = async () => ({ ...(await put(found.shift()!)), notes: [] })
+  await open(own)
+  for (const to of ['Winter', 'default']) {
+    await press(button('Browse collections') ? 'Add from a link or file' : 'Back')
+    if (!document.querySelector('dialog')) await press('Add from a link or file')
+    await press('Choose file')
+    await wait(100)
+    if (to === 'Winter') await type(field('Name'), to)
+    else await type(field('Profile'), to)
+    await press('Install')
+    await wait(150)
+  }
+  expect(await inProfile('Winter')).toHaveLength(3)
+  expect(await inProfile('default')).toHaveLength(2)
+  await press('Back')
+
+  // Nights goes into the open profile as well.
+  await rightClick(labelled('Open profile Nights').parentElement!.querySelector('.pick')!)
+  await wait()
+  await press('Install on another profile')
+  await wait(60)
+  await type(field('Profile'), 'default')
+  await press('Install')
+  await wait(150)
+  expect((await inProfile('default')).sort()).toEqual(['Fern', 'Moss', 'Oak', 'Snow'])
+  expect(text('.at-colpage .who')).toContain('Halden, in Default, also in 1 other profile')
+
+  await press('Remove')
+  await wait(60)
+  expect(text('dialog p')).toBe(
+    '2 mods leave Default. One stays, because another collection has it. The library keeps them all.',
+  )
+  await press('Remove')
+  await wait(60)
+  await saved()
+  expect((await inProfile('default')).sort()).toEqual(['Oak', 'Snow'])
+  expect(await inProfile('Winter')).toHaveLength(3)
+  expect((await workspace()).variants).toHaveLength(4)
+  // Winter still has it.
+  expect(text('.at-colpage .who')).toContain('Halden, in Winter')
+  await press('Remove')
+  await wait(60)
+  await press('Remove')
+  await wait(60)
+  expect(await inProfile('Winter')).toEqual([])
+  expect(cards()).toEqual(['Days | Ready | Open profile'])
+})
+
+test('Only the lines in view of a large collection are drawn', async () => {
+  const many = Array.from({ length: 2000 }, (_, i) => online(`Mod ${i}`, i + 1))
+  await put(collection('Nights', many))
+  await open(desktop())
+  await look()
+  await wait(200)
+  expect(text('.at-colpage .who')).toContain('2,000 mods')
+  const box = labelled('Mods')
+  expect(box.ariaRowCount ?? box.getAttribute('aria-rowcount')).toBe('2001')
+  expect(mods().length).toBeLessThan(60)
+  expect(mods()[0]).toBe('Mod 0 | Not installed')
+  box.scrollTop = 32 * 1500
+  await act(async () => box.dispatchEvent(new Event('scroll')))
+  expect(mods().length).toBeLessThan(60)
+  expect(button('Mod 1500')).toBeTruthy()
+  expect(button('Mod 0')).toBeUndefined()
+  await type(labelled('Search this collection'), 'mod 1999')
+  expect(mods()).toEqual(['Mod 1999 | Not installed'])
 })
 
 test('A collection that the website sent asks before it installs', async () => {

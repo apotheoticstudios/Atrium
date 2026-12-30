@@ -2855,14 +2855,6 @@ ol {
   .at-libinfo > .in:first-child h2 {
     padding-right: 28px;
   }
-  .at-coll .at-libinfo > .in:first-child h2 {
-    position: sticky;
-    z-index: 1;
-    top: -14px;
-    margin-top: -14px;
-    padding-top: 14px;
-    background: var(--sheet);
-  }
 }
 @container (max-width:800px) {
   .at-card[data-open] > div:last-child {
@@ -4949,16 +4941,16 @@ body {
   overflow-wrap: anywhere;
   white-space: pre-line;
 }
-:is(.at-page, .at-libinfo, .at-versions, .at-problems) .now {
+:is(.at-page, .at-colpage, .at-libinfo, .at-versions, .at-problems) .now {
   display: grid;
   flex: none;
   gap: 8px;
 }
-:is(.at-page, .at-libinfo, .at-versions, .at-problems) .now .row {
+:is(.at-page, .at-colpage, .at-libinfo, .at-versions, .at-problems) .now .row {
   display: flex;
   gap: 8px;
 }
-:is(.at-page, .at-libinfo, .at-versions, .at-problems) .now .at-use {
+:is(.at-page, .at-colpage, .at-libinfo, .at-versions, .at-problems) .now .at-use {
   width: auto;
   min-width: 64px;
   padding: 0 8px;
@@ -5235,25 +5227,13 @@ body {
   color: var(--blocked);
 }
 
-.at-lib.at-coll > .cols {
-  grid-template-columns: minmax(0, 2fr) minmax(316px, 3fr);
+.at-coll {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
-.at-lib.at-coll > .cols:not(:has(> .at-libinfo)) {
-  grid-template-columns: minmax(0, 1fr);
-}
-@container (max-width:1000px) {
-  .at-lib.at-coll > .cols {
-    grid-template-columns: minmax(0, 1fr);
-  }
-  .at-coll .at-libinfo {
-    width: min(440px, 100%);
-  }
-}
-/* The panel has its buttons at the bottom, where a card in the corner would cover them. */
-@media (max-width: 1228px) {
-  .at-app:has(.at-coll.open) .at-corner .at-note {
-    width: min(400px, 100vw - 676px);
-  }
+.at-coll > .left {
+  flex: 1;
 }
 .at-coll .left {
   display: flex;
@@ -5338,10 +5318,6 @@ body {
 .at-shelf .card:hover {
   background: var(--hover);
 }
-.at-shelf .card.on {
-  outline: 2px solid var(--action);
-  outline-offset: -2px;
-}
 .at-shelf .pick:focus-visible {
   outline: 0;
 }
@@ -5349,70 +5325,210 @@ body {
   outline: 2px solid var(--ink);
   outline-offset: 2px;
 }
-.at-coll .in > :is(.warn, .news) {
-  margin-top: 8px;
+/* One collection, in place of the cards. */
+.at-colpage {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+  min-height: 0;
 }
-.at-coll .far {
-  margin-top: 12px;
+.at-colpage > * {
+  flex: none;
 }
-.at-coll .far > .now {
-  gap: 4px;
+.at-colpage > header {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
 }
-.at-coll .bad {
-  color: var(--blocked);
+.at-colpage > header > * {
+  flex: none;
 }
-.at-coll .in .p {
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-.at-coll .in .p.on {
-  box-sizing: border-box;
-  grid-template-columns: minmax(0, 1fr) fit-content(46%) 12px;
-  width: calc(100% + 16px);
-  min-height: 28px;
-  margin: 0 -8px;
-  padding: 0 8px;
-  border: 0;
-  border-radius: var(--radius-xs);
-  background: none;
-  color: var(--ink);
-  font-family: inherit;
-  text-align: left;
-  cursor: pointer;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 28px;
-}
-.at-coll .in .p.on:hover {
-  background: var(--hover);
-}
-.at-coll .in .p.on:focus-visible {
-  outline-offset: -2px;
-}
-.at-coll .in .p.on.muted {
-  color: var(--ink-muted);
-}
-.at-coll .in .p .i {
+.at-colpage > header > img {
   display: block;
-  width: 12px;
-  height: 12px;
+  width: 176px;
+  height: 112px;
+  border-radius: var(--radius-md);
+  object-fit: cover;
 }
-.at-coll .in .m + .m {
-  margin-top: 6px;
+.at-colpage .bk {
+  gap: 8px;
 }
-.at-coll .in .mod {
+.at-colpage .bk svg {
+  fill: currentColor;
+  transform: scaleX(-1);
+}
+.at-colpage > header > .who {
+  display: grid;
+  flex: 1;
+  gap: 4px;
+  justify-items: start;
+  min-width: 0;
+}
+.at-colpage h2 {
+  overflow-wrap: anywhere;
+}
+.at-colpage .say {
+  display: -webkit-box;
+  max-width: 90ch;
   padding: 0;
   border: 0;
   background: none;
   color: var(--ink);
-  overflow: hidden;
+  font-family: inherit;
   text-align: left;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  cursor: pointer;
+}
+.at-colpage .ft {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  justify-content: flex-end;
+}
+.at-colpage .far {
+  display: grid;
+  gap: 8px;
+}
+.at-colpage .far > .now {
+  gap: 4px;
+}
+.at-colpage .muted,
+.at-colmods .muted {
+  color: var(--ink-muted);
+}
+.at-colpage .warn,
+.at-colmods .warn {
+  color: var(--warning);
+}
+.at-colpage .bad,
+.at-colmods .bad {
+  color: var(--blocked);
+}
+@container (max-width:1000px) {
+  .at-colpage > header {
+    flex-wrap: wrap;
+  }
+  .at-colpage > header > .who {
+    min-width: 260px;
+  }
+  .at-colpage > header > .ft {
+    flex: 1 0 100%;
+    justify-content: flex-start;
+  }
+}
+.at-logbar input[type='search'] {
+  box-sizing: border-box;
+  width: 220px;
+  height: 28px;
+  margin-right: 6px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font-family: inherit;
+}
+.at-logbar input[type='search']::placeholder {
+  color: var(--ink-muted);
+  opacity: 1;
+}
+/* A long table that only has the lines in view. */
+.at-lines {
+  position: relative;
+}
+.at-lines > .at-mod {
+  position: absolute;
+  right: 0;
+  left: 0;
+  box-sizing: border-box;
+  min-height: 0;
+}
+.at-app .at-colmods {
+  flex: 0 1 auto;
+  min-height: 96px;
+}
+.at-colmods :is(.at-mod, .at-mod-head) {
+  grid-template-columns: minmax(160px, 1fr) 84px 72px minmax(104px, 1fr) 104px;
+}
+.at-colmods :is(.at-mod, .at-mod-head) > :nth-child(n) {
+  text-align: left;
+  justify-content: start;
+}
+.at-colmods .at-mod > :last-child {
+  justify-self: end;
+}
+.at-colmods .at-mod > :nth-child(4) > span + span {
+  margin-left: 8px;
+}
+.at-colmods .name > button {
+  display: block;
+  max-width: 100%;
+  padding: 4px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
 }
-.at-coll .in .m > p {
-  overflow-wrap: anywhere;
+.at-colmods .at-use {
+  width: auto;
+  min-width: 64px;
+  max-width: 104px;
+  padding: 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
-:is(.at-shelf .card, .at-coll .m, .at-ask, .at-page .body) .at-use {
+.at-colmods > .none {
+  margin: 0;
+  padding: var(--space-6) 0;
+  color: var(--ink-muted);
+  text-align: center;
+}
+@container (max-width:700px) {
+  .at-colmods :is(.at-mod, .at-mod-head) {
+    grid-template-columns: minmax(120px, 1.6fr) 64px minmax(84px, 1fr) 96px;
+  }
+  .at-colmods :is(.at-mod, .at-mod-head) > :nth-child(3) {
+    display: none;
+  }
+}
+/* In the panel of Browse, where it scrolls in place of the panel. */
+.at-page .body.lines {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow: hidden;
+}
+.at-page .body.lines > .at-colmods {
+  margin: 0 -10px;
+  padding: 0;
+}
+.at-page .lines input[type='search'] {
+  background: var(--well);
+}
+.at-page .at-colmods :is(.at-mod, .at-mod-head) {
+  grid-template-columns: minmax(0, 1.6fr) 84px minmax(72px, 1fr);
+}
+.at-page .at-colmods :is(.at-mod, .at-mod-head) > :is(:nth-child(3), :nth-child(5)) {
+  display: none;
+}
+.at-keep {
+  margin-top: 8px;
+}
+.at-keep .pickrow > :last-child {
+  text-align: left;
+}
+:is(.at-shelf .card, .at-ask, .at-page .body) .at-use {
   width: auto;
   min-width: 64px;
   padding: 0 8px;
@@ -5421,9 +5537,6 @@ body {
   display: grid;
   grid-template-columns: minmax(0, 1fr) auto;
   align-items: center;
-  gap: 8px;
-}
-.at-coll .ft {
   gap: 8px;
 }
 .at-form textarea {
@@ -5480,23 +5593,6 @@ body {
 .at-getcol .warn,
 .at-page .warn {
   color: var(--warning);
-}
-.at-page .mods .mod {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) fit-content(34%);
-  gap: 8px;
-  align-items: center;
-  min-height: 26px;
-  content-visibility: auto;
-  contain-intrinsic-size: auto 26px;
-}
-.at-page .mods .mod > span {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.at-page .mods:not(:first-child) h3 {
-  margin-top: 16px;
 }
 .at-page .body > .warn {
   margin-top: 12px;

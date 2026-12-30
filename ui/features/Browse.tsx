@@ -62,7 +62,7 @@ export function Browse({
   /** What Browse needs for collections. */
   collections?: Omit<
     Parameters<typeof BrowseCollections>[0],
-    'hidden' | 'nexus' | 'kinds' | 'settings'
+    'hidden' | 'nexus' | 'kinds' | 'settings' | 'variants'
   >
 }) {
   const { api, adult } = nexus
@@ -174,7 +174,7 @@ export function Browse({
     </div>
   )
   if (collections && kind === 'Collections')
-    return <BrowseCollections {...{ hidden, nexus, kinds, settings }} {...collections} />
+    return <BrowseCollections {...{ hidden, nexus, variants, kinds, settings }} {...collections} />
   const saved = links.length > 0 && (
     <button className="at-tool t-small filter" onClick={() => setListing(true)}>
       Saved links

@@ -454,6 +454,17 @@ impl Store {
         Ok(known)
     }
 
+    /// Takes a collection out of a profile, whose mods stay as they are. It leaves the library with
+    /// the last profile that has it.
+    pub fn leave_collection(&mut self, id: &str, profile: &str) -> Result<()> {
+        let sql = "DELETE FROM profile_collections WHERE collection_id=?1 AND profile_id=?2";
+        self.0.execute(sql, [id, profile])?;
+        let sql = "SELECT 1 FROM profile_collections WHERE collection_id=?1";
+        if self.0.prepare(sql)?.exists([id])? {
+            return Ok(());
+        }
+        self.remove_collection(id)
+    }
     /// Its mods stay in the library and in every profile. Its rules for LOOT do not count any more.
     pub fn remove_collection(&mut self, id: &str) -> Result<()> {
         let _guard = library::lock(&self.1)?;

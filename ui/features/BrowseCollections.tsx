@@ -12,7 +12,6 @@ import type {
   NexusSet,
   SetDetails,
   SetFacets,
-  SetMod,
   SetQuery,
   SetSort,
 } from '../collections'
@@ -26,7 +25,9 @@ import { hint } from './Hint'
 import { mismatch } from './InstallCollection'
 import { plain as words } from './loot'
 import type { Nexus } from './nexus'
+import { listed, ModTable } from './ModTable'
 import { count } from './words'
+import type { Variant } from '../types'
 
 const SORTS: [SetSort, string][] = [
   ['endorsements', 'Endorsements'],
@@ -66,6 +67,7 @@ export function BrowseCollections({
   shelf,
   nexus,
   runtime,
+  variants,
   kinds,
   show,
   settings,
@@ -76,6 +78,7 @@ export function BrowseCollections({
   nexus: Nexus
   /** The version of Skyrim here. */
   runtime: string | null | undefined
+  variants: Variant[]
   /** The switch between mods and collections. */
   kinds: ReactNode
   /** Opens the collections in the library. */
@@ -431,8 +434,8 @@ export function BrowseCollections({
             />
             {open && (
               <Details
-                {...{ ...open, api, shelf, adult, runtime, show, settings }}
-                listed={sets.find((set) => set.slug === open.slug)}
+                {...{ ...open, api, shelf, adult, runtime, variants, show, settings }}
+                known={sets.find((set) => set.slug === open.slug)}
               />
             )}
           </div>
@@ -549,22 +552,24 @@ function SetFilters({
 function Details({
   slug,
   revision,
-  listed,
+  known,
   api,
   shelf,
   adult,
   runtime,
+  variants,
   show,
   settings,
 }: {
   slug: string
   revision: number | null
   /** What the list knows about it, until everything is there. */
-  listed: NexusSet | undefined
+  known: NexusSet | undefined
   api: CollectionsApi
   shelf: Shelf
   adult: boolean
   runtime: string | null | undefined
+  variants: Variant[]
   show: () => void
   settings: () => void
 }) {
@@ -597,9 +602,15 @@ function Details({
     body.current?.scrollTo?.(0, 0)
   }, [key, tab])
   const details = found?.key === key ? found.details : undefined
-  const set = details?.set ?? listed
+  const set = details?.set ?? known
   const about = useMemo(() => described(details?.description ?? ''), [details])
   const read = useMemo(() => described(details?.instructions ?? ''), [details])
+  const lines = useMemo(() => {
+    const files = new Set(
+      variants.map(({ archive }) => `${archive?.nexus?.modId}-${archive?.nexus?.fileId}`),
+    )
+    return listed(details?.mods ?? [], (mod) => files.has(`${mod.modId}-${mod.fileId}`))
+  }, [details, variants])
   if (set?.adult && !adult)
     return (
       <section className="at-sheet at-page" aria-label="Collection">
@@ -698,7 +709,7 @@ function Details({
         </div>
       </div>
       <div
-        className="body"
+        className={'body' + (tab === 'Mods' ? ' lines' : '')}
         role="tabpanel"
         aria-label={tab}
         tabIndex={0}
@@ -716,11 +727,16 @@ function Details({
           </div>
         )}
         {tab === 'Mods' && details && (
-          <>
-            <Mods title="Required" all={details.mods.filter((mod) => !mod.optional)} />
-            <Mods title="Optional" all={details.mods.filter((mod) => mod.optional)} />
-            {!details.mods.length && <p className="t-body">No mods.</p>}
-          </>
+          <ModTable
+            key={key}
+            label={'Mods of ' + name}
+            column="Here"
+            tabs={[
+              ['All', lines],
+              ['Optional', lines.filter(({ optional }) => optional)],
+              ['In library', lines.filter(({ here }) => here)],
+            ]}
+          />
         )}
         {tab === 'Details' && set && (
           <>
@@ -765,17 +781,3 @@ function Details({
     </section>
   )
 }
-const Mods = ({ title, all }: { title: string; all: SetMod[] }) =>
-  all.length > 0 && (
-    <section className="mods" aria-label={title + ' mods'}>
-      <h3 className="t-small">
-        {title} {all.length.toLocaleString('en-US')}
-      </h3>
-      {all.map((mod, i) => (
-        <div key={i} className="mod">
-          <span className="t-body">{mod.name}</span>
-          <span className="t-small muted">{mod.version}</span>
-        </div>
-      ))}
-    </section>
-  )

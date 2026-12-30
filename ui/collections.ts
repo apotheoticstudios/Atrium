@@ -17,6 +17,8 @@ export type Collection = {
   /** How many of its mods the person wants, and how many of those are installed. */
   wanted: number
   installed: number
+  /** Whether it brings rules for LOOT. */
+  pluginRules: boolean
   /** The IDs of the profiles that have it. */
   profiles: string[]
 }

@@ -1,13 +1,14 @@
-import { useMemo, useState, type FormEvent, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react'
 import type { About, Collection, CollectionsApi, Member, Remark } from '../collections'
 import { Icon } from '../icons'
 import { useKept } from '../kept'
 import type { Desk } from '../requests'
 import type { LibraryApi, Offer, Profile, Target, Variant } from '../types'
-import { isLive, setOf, type Own, type Shelf } from './collect'
+import { isLive, setOf, type Leaving, type Own, type Shelf } from './collect'
 import { Bar, Confirm, Dialog } from './Dialog'
 import { failure } from './failure'
 import { hint } from './Hint'
+import { count } from './words'
 
 const MADE = 'Made by Atrium - '
 const Wrong = ({ children }: { children: string }) =>
@@ -212,38 +213,93 @@ export function Stand({
 /** Asks before an installation ends or a collection leaves the library. */
 export function Remove({
   own,
+  place,
+  leaving,
   remove,
   close,
 }: {
   own: Own
-  remove: () => Promise<void>
-  close: (done?: boolean) => void
+  /** The profile that it leaves, if one has it. */
+  place: Profile | undefined
+  leaving: (place: Profile) => Promise<Leaving>
+  /** Takes these mods out of the profile, too. */
+  remove: (place: Profile | undefined, mods: Leaving['go']) => Promise<void>
+  close: () => void
 }) {
+  const [found, setFound] = useState<Leaving>()
+  const [keep, setKeep] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const live = isLive(own)
+  const from = live ? undefined : place
+  useEffect(() => {
+    if (from) leaving(from).then(setFound, (err) => setError(failure(err).message))
+  }, [])
   async function go() {
     setBusy(true)
     try {
-      await remove()
-      close(true)
+      await remove(from, keep || !found ? new Set() : found.go)
+      close()
     } catch (err) {
       setError(failure(err).message)
       setBusy(false)
     }
   }
+  const leave = found?.go.size ?? 0
+  const stay = found?.stay ?? 0
+  const said = live
+    ? 'Its open downloads are deleted. Mods that are installed stay in the library.'
+    : !from
+      ? 'Its mods stay in the library.'
+      : !found
+        ? ''
+        : [
+            keep || !leave
+              ? `Its mods stay in ${from.name}.`
+              : `${count(leave, 'mod')} ${leave === 1 ? 'leaves' : 'leave'} ${from.name}.`,
+            !keep &&
+              stay > 0 &&
+              (stay === 1
+                ? 'One stays, because another collection has it.'
+                : `${stay.toLocaleString('en-US')} stay, because another collection has them.`),
+            'The library keeps them all.',
+            own.here?.pluginRules && 'Its rules for LOOT no longer count there.',
+          ]
+            .filter(Boolean)
+            .join(' ')
   return (
     <Confirm
-      title={live ? `Stop installing ${own.name}?` : `Remove ${own.name}?`}
+      title={
+        live
+          ? `Stop installing ${own.name}?`
+          : from
+            ? `Remove ${own.name} from ${from.name}?`
+            : `Remove ${own.name}?`
+      }
       action={live ? 'Stop installing' : 'Remove'}
-      busy={busy}
+      busy={busy || (!!from && !found)}
       error={error}
+      more={
+        leave > 0 && (
+          <div className="at-clean at-keep">
+            <button
+              type="button"
+              className="pickrow"
+              role="checkbox"
+              aria-checked={keep}
+              disabled={busy}
+              onClick={() => setKeep(!keep)}
+            >
+              <span className="tick">{keep && <Icon name="check" />}</span>
+              <span className="t-body">Keep its mods in the profile</span>
+            </button>
+          </div>
+        )
+      }
       go={() => void go()}
-      close={() => close()}
+      close={close}
     >
-      {live
-        ? 'Its open downloads are deleted. Mods that are installed stay in the library.'
-        : 'Its mods stay in the library and in your profiles. Its rules for LOOT no longer count.'}
+      {said}
     </Confirm>
   )
 }

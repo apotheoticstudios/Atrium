@@ -73,12 +73,13 @@ export function shelved(all: Collection[], plans: Install[], runs: RunState[]): 
 export type Has = 'on' | 'off' | 'other' | 'none'
 export function reader({ rows }: Profile, variants: Map<string, Variant>) {
   const own = new Map(rows.map((row) => [variants.get(row.variantId)?.modId, row]))
-  return ({ versions }: Member): Has => {
+  return ({ versions }: Member): { is: Has; version?: string } => {
     // A tool has a folder of its own.
-    if (versions.some((id) => isProgram({ id }))) return 'on'
+    if (versions.some((id) => isProgram({ id }))) return { is: 'on' }
     const row = own.get(variants.get(versions[0])?.modId)
-    if (!row) return 'none'
-    return row.variantId !== versions[0] ? 'other' : row.enabled ? 'on' : 'off'
+    if (!row) return { is: 'none' }
+    const { version } = variants.get(row.variantId)!
+    return { is: row.variantId !== versions[0] ? 'other' : row.enabled ? 'on' : 'off', version }
   }
 }
 /** Gives a profile these mods the way the collection has them. */
@@ -229,6 +230,8 @@ export type Asked = { name: string } & (
 /** A button, and what it does. */
 export type Step = { label: string; title?: string; off?: string; go: () => void }
 export type Shelf = ReturnType<typeof useCollections>
+/** The mods that leave a profile with a collection, and how many another collection has too. */
+export type Leaving = { go: Set<string | undefined>; stay: number }
 const FRESH = 10 * 60 * 1000
 
 /** The collections in the library. Their installation goes on while other pages are open. */
@@ -301,7 +304,8 @@ export function useCollections({
     if (ready && watching && data) read().catch((err) => setFailed(failure(err).message))
   }, [ready, watching, data, tries, read])
   const list = useMemo(() => found && shelved(found.all, found.plans, runs), [found, runs])
-  const at = list?.find(({ key }) => key === chosen) ?? list?.[0]
+  /** The one whose page is open. */
+  const at = list?.find(({ key }) => key === chosen)
   const needed = list
     ?.filter(({ here }) => here)
     .filter((own) => own === at || isLive(own) || own.here!.installed < own.here!.wanted)
@@ -535,11 +539,12 @@ export function useCollections({
   }
   /** What solves the problem of one mod. */
   function step(own: Own, mod: Mod): Step {
-    if (mod.is === 'failed') return { label: 'Try again', go: () => void resume(own, mod) }
+    if (mod.is === 'failed')
+      return { label: mod.error ? 'Try again' : 'Install', go: () => void resume(own, mod) }
     const key = own.here!.id + ' ' + mod.at
     if (mod.origin.type === 'page' && !opened.has(key))
       return {
-        label: 'Open page',
+        label: 'Open site',
         go: () =>
           void api!.open({ type: 'mod', id: own.here!.id, position: mod.at }).then(() => {
             setOpened((old) => new Set(old).add(key))
@@ -568,6 +573,8 @@ export function useCollections({
     left,
     free,
     newer,
+    /** What Nexus Mods says about it, as far as that is known. */
+    about: ({ slug }: Own) => newest.get(slug ?? '')?.set,
     step,
     asked,
     ask,
@@ -600,8 +607,12 @@ export function useCollections({
       }
       if (!here!.profiles.length) return { label: 'Install', go: () => ask({ name, own }) }
       const open_ = needs(own)
-      if (open_.filter(({ is }) => is === 'failed').length > 1)
-        return { label: 'Try again', go: () => void resume(own) }
+      const failed = open_.filter(({ is }) => is === 'failed')
+      if (failed.length > 1)
+        return {
+          ...step(own, failed.find(({ error }) => error) ?? failed[0]),
+          go: () => void resume(own),
+        }
       if (open_.length) return step(own, open_[0])
       const there = newer(own)
       if (there)
@@ -662,10 +673,10 @@ export function useCollections({
           ? own?.collection === plan.collection
           : own && slug?.toLowerCase() === plan.slug!.toLowerCase() && revision === plan.revision,
       )
-      choose(own?.key)
+      // Every page of a mod is a step there.
+      if (free || page === 'collections') choose(own?.key)
       if (free && own?.plan && nexus.arrives) pages(own)
       if (page === 'collections') return
-      // Every page of a mod is a step there.
       if (free) return go('collections')
       const text = 'It goes on while you do something else.'
       show({ kind: 'check', title: 'Installing ' + plan.name, text, actions: shows(own) })
@@ -680,13 +691,39 @@ export function useCollections({
           mods.map((mod, i) => (i === at ? { ...mod, wanted } : mod)),
         )
     },
-    /** Ends an installation, or removes the collection from the library. The mods stay there. */
-    async remove(own: Own) {
+    /** The mods that only this collection brings to a profile, and how many another one has too. */
+    async leaving(
+      own: Own,
+      { id, rows }: Profile,
+      variants: Map<string, Variant>,
+    ): Promise<Leaving> {
+      const families = async ({ here }: Own) => {
+        const mods = await desk!.ask('collection', { id: here!.id })
+        return mods.flatMap(({ versions }) => versions.map((id) => variants.get(id)?.modId))
+      }
+      const mine = new Set(await families(own))
+      const others = new Set<string | undefined>()
+      for (const other of list!)
+        if (other.key !== own.key && other.here?.profiles.includes(id))
+          for (const family of await families(other)) others.add(family)
+      const all = rows
+        .map(({ variantId }) => variants.get(variantId)?.modId)
+        .filter((family) => mine.has(family))
+      const go = all.filter((family) => !others.has(family))
+      return { go: new Set(go), stay: all.length - go.length }
+    },
+    /**
+     * Ends an installation, or takes the collection out of a profile. It leaves the library with the
+     * last one that has it. The mods stay there.
+     */
+    async remove(own: Own, profile?: string) {
       const { plan, here } = own
       halt(own)
-      if (plan) setRuns(await api!.run({ type: 'cancel', id: plan.id }))
+      // Another profile still needs to know what the person left out.
+      const stays = profile !== undefined && here!.profiles.some((id) => id !== profile)
+      if (plan && !stays) setRuns(await api!.run({ type: 'cancel', id: plan.id }))
       if (here && !(isLive(own) && here.profiles.length))
-        await desk!.ask('removeCollection', { id: here.id })
+        await desk!.ask('removeCollection', { id: here.id, profile: profile ?? null })
       await read()
     },
     /** A collection arrived that somebody downloaded on the website. */
