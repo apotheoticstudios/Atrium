@@ -253,6 +253,7 @@ export function Library({
   }
   const only = own.length === 1 ? own[0] : undefined
   const page = only && pageOf(only)
+  const site = only && !page ? siteOf(only) : undefined
   const about = useDetails(nexus.api, only && idOf(only.versions))
   const seen = about.details?.mod
   const picture =
@@ -381,6 +382,7 @@ export function Library({
             if (!chosen.has(id)) pick(id)
             const about = chosen.has(id) ? own : mods.filter((mod) => mod.id === id)
             const page = about.length === 1 ? pageOf(about[0]) : undefined
+            const site = about.length === 1 && !page ? siteOf(about[0]) : undefined
             const full = about.every((mod) => mod.used.has(profile.id))
             const newer = about.filter((mod) => updates.has(mod.id))
             const stored = about
@@ -390,12 +392,18 @@ export function Library({
               at: menuAt(e, row, row),
               label: about.length === 1 ? about[0].name : count(about.length, 'mod'),
               items: [
-                {
-                  label: 'Copy Nexus link',
-                  title: page ?? 'No page is known.',
-                  disabled: !page,
-                  go: () => void navigator.clipboard.writeText(page!),
-                },
+                site
+                  ? {
+                      label: 'Open page',
+                      title: site,
+                      go: () => void nexus.sites.openPage(site),
+                    }
+                  : {
+                      label: 'Copy Nexus link',
+                      title: page ?? 'No page is known.',
+                      disabled: !page,
+                      go: () => void navigator.clipboard.writeText(page!),
+                    },
                 {
                   label: 'Update',
                   title: newer.length ? undefined : 'Nothing newer is known',
@@ -568,6 +576,15 @@ export function Library({
               </div>
               <div className="ft">
                 {page && <Copy text={page} label="Copy Nexus link" className="at-btn t-strong" />}
+                {site && (
+                  <button
+                    className="at-btn t-strong"
+                    {...hint(site)}
+                    onClick={() => void nexus.sites.openPage(site)}
+                  >
+                    Open page
+                  </button>
+                )}
                 {editMods && (
                   <button className="at-btn t-strong" onClick={() => editMods(ids(own))}>
                     Edit
@@ -621,6 +638,8 @@ export const Next = ({ version }: { version: string | undefined }) =>
     </b>
   ) : null
 const pageOf = (mod: Family) => mod.versions.map((v) => nexusPage(v.archive)).find((page) => page)
+/** The page of another site. */
+const siteOf = (mod: Family) => mod.versions.find((v) => v.page)?.page
 
 /** Pictures that arrived before, which need no time to open. */
 const shown = new Set<string>()

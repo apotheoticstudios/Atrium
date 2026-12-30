@@ -208,6 +208,18 @@ impl Package {
         Self::read(source, archive, files, contents, staging, &mut progress).map(|read| read.0)
     }
 
+    /// Whether not a single file in it could be for Skyrim. Leaves any doubt to the user.
+    pub fn is_foreign(&self) -> bool {
+        const GAME: &str =
+            "esp esm esl bsa nif dds tga hkx pex psc tri bto btr btt lod fuz lip wav \
+            xwm swf seq strings dlstrings ilstrings dll bik jslot osp osd zip 7z rar";
+        let known = |key: &str| {
+            let end = key.rsplit_once('.').map(|(_, end)| end);
+            end.is_some_and(|end| GAME.split_whitespace().any(|known| known == end))
+        };
+        self.notes.contains(&layout::AS_PACKED) && !self.files.list.iter().any(|f| known(&f.key))
+    }
+
     /// Unpacks the archive before its import, which then only has to move the files. Leaves it if
     /// that could be more than the import needs: an installer often takes a part of a ZIP, and
     /// nobody knows of what as long as somebody `chooses`.

@@ -130,7 +130,13 @@ function useFar(nexus: Nexus, load: Load) {
   const part = total ? `${bytes(done)} of ${bytes(total)}` : ''
   const texts: Partial<Record<Load['state'], string>> = {
     waiting: 'Waiting',
-    running: !total ? 'Starting' : done < total ? part : 'Checking the file',
+    running: load.outside
+      ? 'Downloading'
+      : !total
+        ? 'Starting'
+        : done < total
+          ? part
+          : 'Checking the file',
     paused: part ? 'Paused at ' + part : 'Paused',
     failed: load.error?.message ?? '',
   }

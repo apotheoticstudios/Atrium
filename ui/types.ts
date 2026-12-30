@@ -20,6 +20,8 @@ export type Variant = {
     /** Older imports only say it in their file name. Without a file, only the page is known. */
     nexus: { modId: number; fileId: number | null } | null
   } | null
+  /** The page of another site that it came from. */
+  page?: string
 }
 /** A file on Nexus Mods, by the numbers that it has there. */
 export type NexusSource = { modId: number; fileId: number }
@@ -54,6 +56,8 @@ export type Offer = {
   /** What Nexus Mods says about it, if it was downloaded from there. */
   about?: Partial<Metadata>
   nexus?: NexusSource
+  /** The ID of its download, if it came through the window of a site. */
+  site?: string
   /** The mod in the library that it is a version of, by its `modId`. */
   as?: string
   /** It goes into the open profile even if that does not have the mod yet. */

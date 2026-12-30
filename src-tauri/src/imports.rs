@@ -50,6 +50,9 @@ pub struct Offer {
     bytes: u64,
     /// What the archive or its download says about itself, for the form.
     pub details: Option<downloads::Suggestion>,
+    /// The ID of its download, if it came through the window of a site.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site: Option<String>,
 }
 #[derive(Clone, Serialize)]
 struct Update {
@@ -99,6 +102,7 @@ pub fn offer(app: &AppHandle, paths: &[PathBuf]) -> Result<Vec<Offer>, Failure> 
             filename: filename.into_owned(),
             bytes: meta.len(),
             details: downloads::suggestion(path),
+            site: None,
         });
     }
     Ok(result)
@@ -137,6 +141,7 @@ pub async fn reinstall(app: AppHandle, id: String) -> Result<Offer, Failure> {
                 bytes: package.bytes(),
                 token: queue(app).add(package.path.clone(), Some(package)),
                 details: None,
+                site: None,
             })
         },
     )
@@ -180,7 +185,11 @@ impl Entry {
         let sums = downloads::sums(app, &self.path);
         let progress = self.progress(app);
         let opened = Package::open_in(staging.as_deref(), &self.path, sums.as_ref(), progress);
-        let opened = opened.map(Arc::new);
+        let opened = opened.and_then(|package| {
+            let foreign = downloads::is_from_site(app, &self.path) && package.is_foreign();
+            (!foreign).then_some(package).ok_or(downloads::NOTHING)
+        });
+        let opened = downloads::judged(app, &self.path, opened).map(Arc::new);
         if opened.is_err() {
             self.finish(app, &opened);
         }
@@ -375,6 +384,12 @@ pub async fn import_zip(
             None if choices.is_some() => Err(expired()),
             None => store.import_zip(&entry.path, details, entry.progress(&handle)),
         };
+        let result = downloads::judged(&handle, &entry.path, result);
+        if let (Ok(done), Some(page)) = (&result, downloads::page(&handle, &entry.path)) {
+            if let Err(failure) = store.set_page(&done.variant_id, &page) {
+                atrium_storage::logs::error(format!("Page of a mod: {}", failure.code));
+            }
+        }
         if let (Ok(done), Some(file)) = (&result, nexus) {
             // The import is done. Without this, the file name still says which mod it is.
             if let Err(failure) = store.set_nexus_file(&done.variant_id, file) {

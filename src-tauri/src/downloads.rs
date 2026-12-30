@@ -8,8 +8,8 @@ use super::{
     work,
 };
 use atrium_online::{
-    check_updates, handles_links, md5, parse_link, set_handles_links, Account, Api, Download,
-    Downloads, Event, Files, Limits, Link, ModPage, Ready, Speed, State,
+    check_updates, handles_links, md5, parse_link, set_handles_links, Account, Api, Details,
+    Download, Downloads, Event, Files, Limits, Link, ModPage, Ready, Speed, State,
 };
 use atrium_storage::{
     collections::{Load, LoadState, Problem, Wanted},
@@ -20,7 +20,7 @@ use atrium_storage::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex, MutexGuard, PoisonError, TryLockError,
@@ -102,6 +102,10 @@ pub enum NexusAction {
     /// How many downloads run at once.
     AtOnce {
         most: usize,
+    },
+    /// Offers a complete download for import once more.
+    Offer {
+        id: String,
     },
     /// Offers all complete downloads for import.
     ImportAll,
@@ -346,6 +350,18 @@ fn announce(app: &AppHandle, ready: Ready) {
         }
     }
     let details = ready.details;
+    if details.site.is_some() {
+        let id = ready.path.parent().and_then(Path::file_name);
+        let id = id.map(|id| id.to_string_lossy().into_owned());
+        let offers = offer(app, &[ready.path]).map(|mut offers| {
+            for offer in &mut offers {
+                offer.site.clone_from(&id);
+            }
+            offers
+        });
+        let _ = app.emit("zip-drop", offers);
+        return;
+    }
     let updated =
         library(app).and_then(|store| store.updated_name(details.mod_id, details.file_id));
     let suggestion = Suggestion {
@@ -373,6 +389,66 @@ pub fn imported(app: &AppHandle, archive: &Path) {
         nexus.downloads.imported(archive);
     }
 }
+
+/// Opens the list of downloads, so that `catch` never has to wait for the library.
+pub fn prepare(app: &AppHandle) -> Result<(), Failure> {
+    nexus(app).map(drop)
+}
+/// Lists a file that the window of a site begins to download. See `Downloads::catch`.
+pub fn catch(
+    app: &AppHandle,
+    name: &str,
+    page: &str,
+    expected: Option<&Details>,
+) -> Result<PathBuf, Failure> {
+    let path = nexus(app)?.downloads.catch(name, page, expected)?;
+    *problem() = None;
+    Ok(path)
+}
+pub fn caught(app: &AppHandle, path: &Path, whole: bool) {
+    if let Some(nexus) = app.try_state::<Nexus>() {
+        nexus.downloads.caught(path, whole);
+    }
+}
+/// Tells the page why a click on a website did not start a download.
+pub fn refuse(app: &AppHandle, failure: Failure) {
+    *problem() = Some(failure);
+    changed(app);
+}
+/// The page of a site that an archive came from, if it did.
+pub fn page(app: &AppHandle, archive: &Path) -> Option<String> {
+    let nexus = app.try_state::<Nexus>()?;
+    Some(nexus.downloads.site(archive)?.page)
+}
+/// Says in plain words what is wrong with a file from a site, and notes that beside it.
+pub fn judged<T>(
+    app: &AppHandle,
+    archive: &Path,
+    result: Result<T, Failure>,
+) -> Result<T, Failure> {
+    let nexus = app.try_state::<Nexus>();
+    let Some(nexus) = nexus.filter(|nexus| nexus.downloads.site(archive).is_some()) else {
+        return result;
+    };
+    result.map_err(|failure| {
+        let failure = match failure.code {
+            "CANCELLED" | "BUSY" => return failure,
+            "BAD_ZIP" | "NOT_ZIP" => DAMAGED,
+            _ => failure,
+        };
+        nexus.downloads.refused(archive, &failure);
+        failure
+    })
+}
+pub fn is_from_site(app: &AppHandle, archive: &Path) -> bool {
+    let nexus = app.try_state::<Nexus>();
+    nexus.is_some_and(|nexus| nexus.downloads.site(archive).is_some())
+}
+const DAMAGED: Failure = Failure::new("DAMAGED", "The download is damaged. Try again.");
+pub const NOTHING: Failure = Failure::new(
+    "NO_SKYRIM_FILES",
+    "No Skyrim files were found in this download.",
+);
 
 /// Brings the window to the front, and downloads the file if a click on the website led here.
 pub fn second_start(app: &AppHandle, arguments: &[String]) {
@@ -562,8 +638,11 @@ fn act(app: &AppHandle, action: NexusAction) -> Result<NexusState, Failure> {
         NexusAction::PauseAll { on } => nexus.downloads.pause_all(on),
         NexusAction::Remove { id } => nexus.downloads.remove(&id)?,
         NexusAction::AtOnce { most } => nexus.downloads.set_at_once(most)?,
+        NexusAction::Offer { id } => announce(app, nexus.downloads.ready(&id)?),
         NexusAction::ImportAll => {
-            for download in nexus.downloads.list() {
+            // One with a reason was refused already.
+            let all = nexus.downloads.list().into_iter();
+            for download in all.filter(|one| one.details.error.is_none()) {
                 if let Ok(ready) = nexus.downloads.ready(&download.id) {
                     announce(app, ready);
                 }

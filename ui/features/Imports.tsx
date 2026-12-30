@@ -28,6 +28,8 @@ import { count } from './words'
 export type Job = Offer & {
   /** Why it did not get there. */
   failed?: string
+  /** Its file is of no use, so only its page can help. */
+  damaged?: boolean
 }
 
 /** As many archives as Vortex installs at once. Atrium takes fewer on a small PC. */
@@ -117,6 +119,10 @@ export function Imports(props: {
   save: () => Promise<Target>
   refresh: () => Promise<Workspace>
   assign: Assign
+  /** Opens the page of a damaged download once more. */
+  lost: (site: string) => void
+  /** Atrium has something to ask or to say. */
+  front: () => void
   /** Atrium must not close while this is on. */
   lock: (on: boolean) => void
   tell: (note: Note) => void
@@ -250,7 +256,9 @@ export function Imports(props: {
       if (code === 'CANCELLED') drop(token)
       else
         setJobs((jobs) =>
-          jobs.map((job) => (job.token === token ? { ...job, failed: message } : job)),
+          jobs.map((job) =>
+            job.token === token ? { ...job, failed: message, damaged: code === 'DAMAGED' } : job,
+          ),
         )
     } finally {
       latest.current.lock(false)
@@ -275,6 +283,10 @@ export function Imports(props: {
   const nameOf = (job: Job) => job.about?.name ?? inferMetadata(job.filename).name
   const work = progress && progress.token === token ? progress.progress : undefined
   const failed = jobs.filter((job) => job.failed)
+  const { front } = props
+  useEffect(() => {
+    if (open?.token !== undefined || failed.length) front()
+  }, [open?.token, failed.length, front])
   return (
     <>
       {failed.map((job) => (
@@ -288,12 +300,11 @@ export function Imports(props: {
             <div className="row">
               <button
                 className="at-btn t-strong primary"
-                onClick={() =>
-                  setJobs((jobs) => [
-                    ...jobs.filter((other) => other.token !== job.token),
-                    { ...job, failed: undefined },
-                  ])
-                }
+                onClick={() => {
+                  drop(job.token)
+                  if (job.site && job.damaged) props.lost(job.site)
+                  else setJobs((jobs) => [...jobs, { ...job, failed: undefined }])
+                }}
               >
                 Try again
               </button>

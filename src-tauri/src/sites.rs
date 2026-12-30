@@ -1,20 +1,24 @@
 //! Windows with the websites that the user added. Each one stays on its site, and what it saves is
-//! kept apart from the library. A page in it can ask Atrium for nothing.
-use super::{browse, work};
+//! kept apart from the library. A page in it can ask Atrium for nothing. Atrium takes the archives
+//! that people download there, and never presses anything itself.
+use super::{browse, downloads, work};
+use atrium_online::NO_MOD;
 use atrium_storage::Failure;
 use serde::{Deserialize, Serialize};
 use std::{
     fs,
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicUsize, Ordering},
-        Arc, Mutex, PoisonError,
+        Arc, Mutex, MutexGuard, PoisonError,
     },
     thread,
     time::{Duration, Instant},
 };
 use tauri::{
-    webview::{NewWindowFeatures, NewWindowResponse, PageLoadEvent, PermissionResponse},
+    webview::{
+        DownloadEvent, NewWindowFeatures, NewWindowResponse, PageLoadEvent, PermissionResponse,
+    },
     AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, Window,
 };
 
@@ -39,7 +43,8 @@ pub fn may_ask(label: &str) -> bool {
 fn address(host: &str) -> Result<Url, Failure> {
     let url = Url::parse(&format!("https://{host}/")).ok();
     // Anything more than a host reads as something else, and an IP address has no domain.
-    url.filter(|url| url.domain() == Some(host) && host.contains('.') && !host.ends_with('.'))
+    let good = !host.ends_with('.') && !host.contains('_') && host.contains('.');
+    url.filter(|url| good && url.domain() == Some(host))
         .ok_or_else(|| Failure::new("INVALID_ADDRESS", "This isn't a web address."))
 }
 fn plain(host: &str) -> &str {
@@ -127,6 +132,87 @@ impl Place {
         left.len() >= often
     }
 }
+/// The address of a page without anything that could be a key.
+fn bare(url: &Url) -> String {
+    let mut url = url.clone();
+    url.set_query(None);
+    url.set_fragment(None);
+    let _ = url.set_username("");
+    let _ = url.set_password(None);
+    url.into()
+}
+
+/// A file that a window downloads.
+struct Coming {
+    label: String,
+    /// It can have a key in it, so this never leaves the memory.
+    url: Url,
+    path: PathBuf,
+}
+static COMING: Mutex<Vec<Coming>> = Mutex::new(Vec::new());
+fn coming() -> MutexGuard<'static, Vec<Coming>> {
+    COMING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+/// Which one of them ended. A Mac does not say where the file is.
+fn which(all: &[Coming], label: &str, url: &Url, path: Option<&Path>) -> Option<usize> {
+    let folder = path.and_then(Path::parent).and_then(Path::file_name);
+    all.iter().position(|one| match folder {
+        Some(folder) => one.path.parent().and_then(Path::file_name) == Some(folder),
+        None => one.label == label && one.url == *url,
+    })
+}
+/// Whether the window may go on with a download.
+fn download(app: &AppHandle, label: &str, place: &Place, event: DownloadEvent) -> bool {
+    match event {
+        DownloadEvent::Requested { url, destination } => {
+            let name = destination
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy();
+            let page = place.page.lock().unwrap_or_else(PoisonError::into_inner);
+            let page = page.clone().or_else(|| address(&place.site).ok());
+            let page = page.as_ref().map(bare).unwrap_or_default();
+            let path = match url.scheme() {
+                "https" => downloads::catch(app, &name, &page, None),
+                _ => Err(NO_MOD),
+            };
+            match path {
+                Ok(path) => {
+                    destination.clone_from(&path);
+                    let label = label.to_owned();
+                    coming().push(Coming { label, url, path });
+                    true
+                }
+                Err(failure) => {
+                    downloads::refuse(app, failure);
+                    false
+                }
+            }
+        }
+        DownloadEvent::Finished { url, path, success } => {
+            let mut all = coming();
+            if let Some(at) = which(&all, label, &url, path.as_deref()) {
+                let own = all.swap_remove(at);
+                ended(app, vec![own], success);
+            }
+            true
+        }
+        _ => false,
+    }
+}
+fn ended(app: &AppHandle, files: Vec<Coming>, whole: bool) {
+    if files.is_empty() {
+        return;
+    }
+    let app = app.clone();
+    // Reading a large file takes a moment.
+    thread::spawn(move || {
+        for file in files {
+            downloads::caught(&app, &file.path, whole);
+        }
+    });
+}
+
 fn outside(url: &Url) {
     if ["http", "https"].contains(&url.scheme()) {
         let _ = browse(url.as_str());
@@ -161,6 +247,14 @@ pub fn closing(window: &Window) {
 /// Closes what a window opened. Atrium ends with its own window.
 pub fn closed(window: &Window) {
     let label = window.label();
+    // Nobody hears any more how these end.
+    let lost = {
+        let mut all = coming();
+        let (lost, rest) = all.drain(..).partition(|one| one.label == label);
+        *all = rest;
+        lost
+    };
+    ended(window.app_handle(), lost, false);
     let popups = format!("popup:{label}:");
     for (other, window) in window.app_handle().webview_windows() {
         if (label == MAIN && other != MAIN) || other.starts_with(&popups) {
@@ -175,14 +269,20 @@ fn to_front(window: &WebviewWindow) {
     let _ = window.set_focus();
 }
 /// Opens the window of a site, or brings it to the front.
-fn open(app: &AppHandle, host: &str) -> Result<(), Failure> {
-    let url = address(host)?;
+fn open(app: &AppHandle, host: &str, page: Option<&str>) -> Result<(), Failure> {
+    let home = address(host)?;
+    let page = page.and_then(|page| Url::parse(page).ok());
+    let page = page.filter(|page| is_inside(host, page));
     if let Some(window) = app.get_webview_window(&label(host)) {
         to_front(&window);
+        if let Some(page) = page {
+            go(app, window.label(), page);
+        }
         return Ok(());
     }
+    downloads::prepare(app)?;
     fs::create_dir_all(folder(app)?)?;
-    build(app, label(host), host, url, None).map_err(|error| {
+    build(app, label(host), host, page.unwrap_or(home), None).map_err(|error| {
         atrium_storage::logs::error(format!("Window of a site: {error}"));
         Failure::new("SITE_WINDOW", "Could not open the window. Try again.")
     })?;
@@ -210,8 +310,7 @@ fn build(
         .additional_browser_args(ARGUMENTS)
         .general_autofill_enabled(false)
         .disable_drag_drop_handler()
-        .on_permission_request(|_, _| PermissionResponse::Deny)
-        .on_download(|_, _| false);
+        .on_permission_request(|_, _| PermissionResponse::Deny);
     if let Ok(folder) = folder(app) {
         builder = builder.data_directory(folder.join("data"));
     }
@@ -237,6 +336,8 @@ fn build(
         }
         Way::Nowhere => false,
     });
+    let (handle, name, here) = (app.clone(), label.clone(), place.clone());
+    builder = builder.on_download(move |_, event| download(&handle, &name, &here, event));
     let here = place.clone();
     builder = builder.on_page_load(move |window, load| {
         let url = load.url();
@@ -337,10 +438,21 @@ fn sign_out(app: &AppHandle) -> Result<(), Failure> {
 }
 
 #[derive(Deserialize)]
-#[serde(tag = "type", rename_all = "camelCase", deny_unknown_fields)]
+#[serde(
+    tag = "type",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase",
+    deny_unknown_fields
+)]
 pub enum SiteAction {
     Status,
-    Open { host: String },
+    Open {
+        host: String,
+        /// One of its pages instead of the first.
+        page: Option<String>,
+    },
+    /// Brings Atrium to the front if one of these windows is there, since it has something to say.
+    Front,
     SignOut,
 }
 #[derive(Serialize)]
@@ -353,7 +465,16 @@ pub async fn site(app: AppHandle, action: SiteAction) -> Result<SiteState, Failu
     work("Opening a site", move || {
         match action {
             SiteAction::Status => (),
-            SiteAction::Open { host } => open(&app, &host)?,
+            SiteAction::Open { host, page } => open(&app, &host, page.as_deref())?,
+            SiteAction::Front => {
+                let windows = app.webview_windows();
+                let other = |(label, window): (&String, &WebviewWindow)| {
+                    label != MAIN && window.is_focused().unwrap_or(false)
+                };
+                if let Some(main) = windows.get(MAIN).filter(|_| windows.iter().any(other)) {
+                    to_front(main);
+                }
+            }
             SiteAction::SignOut => sign_out(&app)?,
         }
         Ok(SiteState {
@@ -405,6 +526,7 @@ mod tests {
         for bad in [
             "",
             "mods",
+            "my_mods.example",
             "localhost",
             "127.0.0.1",
             "2130706433",
@@ -476,6 +598,28 @@ mod tests {
         );
         assert_eq!(label("www.mods.example"), label("mods.example"));
         assert_ne!(label("a-b.example"), label("a.b.example"));
+    }
+
+    #[test]
+    fn a_download_that_ends_is_found_again() {
+        let one = |label: &str, address, path: &str| Coming {
+            label: label.into(),
+            url: url(address),
+            path: path.into(),
+        };
+        let all = [
+            one("site:a", "https://cdn.example/get", "/d/site-1/part"),
+            one("site:b", "https://cdn.example/get", "/d/site-2/part"),
+            one("site:b", "https://cdn.example/other", "/d/site-3/part"),
+        ];
+        let get = url("https://cdn.example/get");
+        assert_eq!(which(&all, "site:b", &get, None), Some(1));
+        assert_eq!(which(&all, "site:c", &get, None), None);
+        // Two of the same address are only apart by their folder, which Windows names.
+        let path = Some(Path::new("/d/site-3/part"));
+        assert_eq!(which(&all, "site:b", &get, path), Some(2));
+        let page = url("https://me:key@mods.example/files/1?token=2#top");
+        assert_eq!(bare(&page), "https://mods.example/files/1");
     }
 
     #[test]

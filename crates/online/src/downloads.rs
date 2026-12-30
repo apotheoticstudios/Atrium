@@ -9,7 +9,8 @@ use crate::{
     Failure, Result,
 };
 use atrium_storage::{
-    nexus::{finish_download, safe_name},
+    is_archive,
+    nexus::{finish_download, safe_name, same_download},
     sums::{Sum, Sums},
 };
 use md5::{Digest, Md5};
@@ -69,6 +70,9 @@ pub struct Download {
     /// The bytes that are here, and all bytes as soon as that is known.
     pub done: u64,
     pub total: Option<u64>,
+    /// The window of a site downloads it, which can neither pause nor say how fast that is.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub outside: bool,
     #[serde(flatten)]
     pub details: Details,
 }
@@ -105,6 +109,9 @@ pub struct Details {
     /// Instead of a file of a mod, this is the archive of a collection.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub collection: Option<Revision>,
+    /// Instead of a file of a mod on Nexus Mods, this comes from another site.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub site: Option<Site>,
     #[serde(skip_serializing_if = "Option::is_none")]
     listed: Option<Listed>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -112,6 +119,13 @@ pub struct Details {
     /// Of the complete file.
     #[serde(skip_serializing_if = "Option::is_none")]
     sums: Option<Sums>,
+}
+#[derive(Clone, Debug, Deserialize, Serialize)]
+pub struct Site {
+    /// Its number among those from sites, which have no other.
+    number: u64,
+    /// The page that the user was on, without anything after the path.
+    pub page: String,
 }
 /// Why a download failed, in a form that can be read again.
 #[derive(Clone, Debug, Deserialize, Serialize)]
@@ -166,6 +180,8 @@ struct Entry {
     stop: Arc<AtomicBool>,
     /// A thread works on the folder. After a pause this can take a moment to end.
     busy: bool,
+    /// A window works on the folder instead.
+    outside: bool,
     removed: bool,
 }
 
@@ -187,7 +203,10 @@ impl Details {
             Some(Revision { slug, revision }) => {
                 format!("collection-{}-{revision}", slug.to_ascii_lowercase())
             }
-            None => format!("{}-{}", self.mod_id, self.file_id),
+            None => match &self.site {
+                Some(site) => format!("site-{}", site.number),
+                None => format!("{}-{}", self.mod_id, self.file_id),
+            },
         }
     }
 }
@@ -201,8 +220,20 @@ impl Entry {
             pass: None,
             stop: Arc::default(),
             busy: false,
+            outside: false,
             removed: false,
         }
+    }
+    /// The bytes that are here. Only the folder knows that while a window works on it.
+    fn done(&self, folder: &Path) -> u64 {
+        if !self.outside {
+            return self.done;
+        }
+        // The browser can have another name for the file until it is complete.
+        let files = fs::read_dir(folder.join(self.details.id()));
+        let files = files.into_iter().flatten().flatten();
+        let parts = files.filter(|file| file.file_name() != DETAILS);
+        parts.map(|file| length(&file.path())).sum()
     }
     fn total(&self) -> Option<u64> {
         let Details {
@@ -382,8 +413,9 @@ impl Downloads {
             .map(|entry| Download {
                 id: entry.details.id(),
                 state: entry.state,
-                done: entry.done,
+                done: entry.done(&self.folder),
                 total: entry.total(),
+                outside: entry.outside,
                 details: entry.details.clone(),
             })
             .collect()
@@ -417,7 +449,7 @@ impl Downloads {
         let now = self.second();
         let running = |entry: &mut Entry| Far {
             id: entry.details.id(),
-            done: entry.done,
+            done: entry.done(&self.folder),
             total: entry.total(),
             speed: entry.meter.speed(now),
         };
@@ -501,7 +533,8 @@ impl Downloads {
 
     pub fn resume(self: &Arc<Self>, id: &str) -> Result<()> {
         self.with(id, |entry| {
-            if entry.state != State::Running {
+            // Only its page can start one from a site again.
+            if entry.state != State::Running && entry.details.site.is_none() {
                 entry.state = State::Waiting;
                 if entry.details.error.take().is_some() {
                     // Or it would look failed again after a restart.
@@ -517,7 +550,7 @@ impl Downloads {
     pub fn pause_all(self: &Arc<Self>, on: bool) {
         for entry in self.entries().iter_mut().filter(|entry| !entry.removed) {
             match entry.state {
-                State::Waiting | State::Running if on => {
+                State::Waiting | State::Running if on && !entry.outside => {
                     entry.state = State::Paused;
                     entry.stop.store(true, Ordering::Relaxed);
                 }
@@ -531,7 +564,7 @@ impl Downloads {
 
     pub fn pause(&self, id: &str) -> Result<()> {
         self.with(id, |entry| {
-            if matches!(entry.state, State::Waiting | State::Running) {
+            if matches!(entry.state, State::Waiting | State::Running) && !entry.outside {
                 entry.state = State::Paused;
                 entry.stop.store(true, Ordering::Relaxed);
             }
@@ -590,6 +623,8 @@ impl Downloads {
                     let whole = !name.is_empty() && folder.join(name).is_file();
                     entry.state = if whole {
                         State::Finished
+                    } else if entry.details.site.is_some() {
+                        State::Failed
                     } else {
                         State::Paused
                     };
@@ -670,7 +705,11 @@ impl Downloads {
     /// Deletes the download that an import came from, since the library has its own copy.
     pub fn imported(&self, path: &Path) {
         let Some(id) = self.owner(path) else { return };
-        if self.with(id, |entry| entry.state = State::Imported).is_ok() {
+        let imported = |entry: &mut Entry| {
+            entry.state = State::Imported;
+            entry.details.error = None;
+        };
+        if self.with(id, imported).is_ok() {
             let _ = self.clean(|own| own == id);
             self.changed();
         }
@@ -679,7 +718,8 @@ impl Downloads {
     /// Starts as many waiting downloads as may run at once.
     fn start(self: &Arc<Self>) {
         let mut entries = self.entries();
-        while entries.iter().filter(|entry| entry.busy).count() < self.at_once() {
+        let own = |entry: &&Entry| entry.busy && !entry.outside;
+        while entries.iter().filter(own).count() < self.at_once() {
             let waiting = |entry: &&mut Entry| entry.state == State::Waiting && !entry.busy;
             let Some(entry) = entries.iter_mut().find(waiting) else {
                 return;
@@ -703,7 +743,7 @@ impl Downloads {
             let Some(entry) = entries.iter_mut().find(|e| e.details.id() == id) else {
                 return;
             };
-            entry.busy = false;
+            (entry.busy, entry.outside) = (false, false);
             match result {
                 _ if entry.state == State::Cancelled => (),
                 Ok(()) => entry.state = State::Finished,
@@ -711,10 +751,7 @@ impl Downloads {
                 Err(Failure { code, message }) if entry.state == State::Running => {
                     entry.state = State::Failed;
                     entry.details.at = now();
-                    entry.details.error = Some(Reason {
-                        code: code.into(),
-                        message: message.into(),
-                    });
+                    entry.details.error = Some(Failure { code, message }.into());
                     // After a restart it would only look paused without this.
                     let _ = self.write(&entry.details);
                 }
@@ -790,8 +827,21 @@ impl Downloads {
             }
         }
         details.sums = sum.finish(&part.symlink_metadata()?);
-        self.verify(&part, &details, stop)?;
-        if collection.is_none() {
+        self.complete(&part, details, stop)
+    }
+
+    /// Checks a file that arrived, and gives it its name.
+    fn complete(&self, part: &Path, mut details: Details, stop: &AtomicBool) -> Result<()> {
+        self.verify(part, &details, stop)?;
+        if details.site.is_some() {
+            details.listed = Some(Listed {
+                bytes: Some(length(part)),
+                md5: None,
+            });
+        }
+        let folder = self.folder.join(details.id());
+        let (mod_id, file_id) = (details.mod_id, details.file_id);
+        if details.collection.is_none() && details.site.is_none() {
             // The import reads this file, which is the way Mod Organizer keeps the same facts.
             fs::write(
                 folder.join(format!("{}.meta", details.filename)),
@@ -801,8 +851,131 @@ impl Downloads {
             )?;
         }
         details.at = now();
+        details.error = None;
         self.save(&details)?;
-        finish_download(&part, &folder.join(&details.filename))
+        finish_download(part, &folder.join(&details.filename))
+    }
+
+    /// What a file on Nexus Mods is, for a window that is about to download it. See `catch`.
+    pub fn expect(&self, mod_id: u32, file_id: u32) -> Result<Details> {
+        let mut details = Details {
+            mod_id,
+            file_id,
+            ..Details::default()
+        };
+        self.describe(&mut details)?;
+        Ok(details)
+    }
+    /// Lists a file that a window begins to download, and answers with the path that it has to
+    /// get. `caught` has to follow. The file is the one that somebody `expected` if it has its name.
+    pub fn catch(
+        self: &Arc<Self>,
+        name: &str,
+        page: &str,
+        expected: Option<&Details>,
+    ) -> Result<PathBuf> {
+        let extension = Path::new(name).extension().unwrap_or_default();
+        let extension = extension.to_ascii_lowercase();
+        let extension = extension.to_str().unwrap_or_default();
+        if !["zip", "7z", "rar"].contains(&extension) {
+            return Err(NO_MOD);
+        }
+        let mut entries = self.entries();
+        let same = |details: &&Details| same_download(&details.filename, name);
+        let mut details = match expected.filter(same) {
+            Some(expected) => expected.clone(),
+            None => {
+                let numbers = entries
+                    .iter()
+                    .filter_map(|e| Some(e.details.site.as_ref()?.number));
+                let number = numbers.max().unwrap_or(0) + 1;
+                // It could be left over, and then somebody else has the next one.
+                let taken = |n: &u64| self.folder.join(format!("site-{n}")).exists();
+                let number = (number..).find(|n| !taken(n)).unwrap_or(number);
+                Details {
+                    filename: match is_usable(name) {
+                        true => name.to_owned(),
+                        false => format!("download.{extension}"),
+                    },
+                    site: Some(Site {
+                        number,
+                        page: page.to_owned(),
+                    }),
+                    ..Details::default()
+                }
+            }
+        };
+        // What is true if nothing more happens, such as after a restart of Atrium.
+        details.error = Some(STOPPED.into());
+        let id = details.id();
+        if entries.iter().any(|e| e.details.id() == id && e.busy) {
+            return Err(Failure::new(
+                "STILL_STOPPING",
+                "Atrium is downloading this file already.",
+            ));
+        }
+        let folder = self.folder.join(&id);
+        if let Err(error) = fs::remove_dir_all(&folder) {
+            if error.kind() != io::ErrorKind::NotFound {
+                return Err(error.into());
+            }
+        }
+        fs::create_dir_all(&folder)?;
+        self.write(&details)?;
+        entries.retain(|entry| entry.details.id() != id);
+        entries.push(Entry {
+            state: State::Running,
+            busy: true,
+            outside: true,
+            ..Entry::new(details)
+        });
+        drop(entries);
+        // The window waits for this answer, and nothing else may keep it waiting.
+        let this = self.clone();
+        thread::spawn(move || this.changed());
+        Ok(folder.join(PART))
+    }
+    /// The window is done with the file that it got this path for.
+    pub fn caught(self: &Arc<Self>, path: &Path, whole: bool) {
+        let Some(id) = self.owner(path) else { return };
+        let Ok((details, stop)) = self.with(id, |e| (e.details.clone(), e.stop.clone())) else {
+            return;
+        };
+        let check = || {
+            if !whole {
+                return Err(STOPPED);
+            }
+            match is_archive(path) {
+                Ok(true) => self.complete(path, details, &stop),
+                Ok(false) => Err(NO_MOD),
+                Err(error) => Err(error),
+            }
+        };
+        let result = check();
+        if result.is_err() {
+            // Nothing can go on with it.
+            let _ = fs::remove_file(path);
+        }
+        self.finish(id, result);
+    }
+    /// Notes why a file from a site is not in the library yet.
+    pub fn refused(&self, path: &Path, failure: &Failure) {
+        let Some(id) = self.owner(path) else { return };
+        let noted = self.with(id, |entry| {
+            if entry.details.site.is_some() {
+                entry.details.error = Some(failure.clone().into());
+                let _ = self.write(&entry.details);
+            }
+            entry.details.site.is_some()
+        });
+        if noted.unwrap_or(false) {
+            self.changed();
+        }
+    }
+    /// Where a download comes from, if that is another site than Nexus Mods.
+    pub fn site(&self, path: &Path) -> Option<Site> {
+        let id = self.owner(path)?;
+        self.with(id, |entry| entry.details.site.clone()).ok()?
     }
 
     /// Asks Nexus Mods what the file is.
@@ -975,6 +1148,18 @@ impl Downloads {
     }
 }
 
+impl From<Failure> for Reason {
+    fn from(Failure { code, message }: Failure) -> Self {
+        Self {
+            code: code.into(),
+            message: message.into(),
+        }
+    }
+}
+
+/// Why a file from a site gets no further.
+pub const NO_MOD: Failure = Failure::new("NO_MOD", "This file isn't a mod Atrium can install.");
+const STOPPED: Failure = Failure::new("STOPPED", "The download stopped. Try again.");
 fn damaged() -> Failure {
     Failure::new(
         "DAMAGED_DOWNLOAD",

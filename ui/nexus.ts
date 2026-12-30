@@ -108,6 +108,10 @@ export type Load = {
   version: string
   author: string
   collection?: { slug: string; revision: number }
+  /** Instead of a file on Nexus Mods, it is from this page of another site. */
+  site?: { page: string }
+  /** The window of a site downloads it, and nothing here can pause that. */
+  outside?: boolean
 }
 /** How fast files arrive, in bytes a second. */
 export type Speed = {
@@ -146,6 +150,8 @@ export type NexusAction =
   | { type: 'checkUpdates' | 'learnNeeds'; profileId: string | null }
   /** Offers a file that is here already for import again. */
   | { type: 'download'; modId: number; fileId: number }
+  /** Offers a complete download for import once more. */
+  | { type: 'offer'; id: string }
   /** The page where a free account starts a download. */
   | { type: 'openPage'; modId: number; fileId: number }
   | { type: 'openLink'; link: string }

@@ -48,6 +48,8 @@ enum Request {
         /// What the ZIP has in place of pine.txt.
         #[serde(default)]
         files: Vec<(String, Vec<u8>)>,
+        /// The page of another site that it came from.
+        page: Option<String>,
     },
     /// Pretends that Skyrim or a tool ran.
     Run {
@@ -375,6 +377,7 @@ fn main() {
             details,
             nexus,
             files,
+            page,
         } => {
             let path = match files.as_slice() {
                 [] => pines(&dir, fixture),
@@ -387,6 +390,9 @@ fn main() {
             let result = store.import_zip(&path, details, |_| true);
             if let (Ok(done), Some(file)) = (&result, nexus) {
                 store.set_nexus_file(&done.variant_id, file).unwrap();
+            }
+            if let (Ok(done), Some(page)) = (&result, page) {
+                store.set_page(&done.variant_id, &page).unwrap();
             }
             json!(result)
         }

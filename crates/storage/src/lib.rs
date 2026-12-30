@@ -31,7 +31,7 @@ pub mod plugins;
 mod priority;
 pub use priority::{Policy, Rule};
 mod unpack;
-pub use unpack::several;
+pub use unpack::{is_archive, several};
 pub mod view;
 pub use bookmarks::Bookmark;
 pub use library::{Archive, ImportResult, LibraryFile, Metadata, NexusFile, Progress};
@@ -66,6 +66,9 @@ pub struct Variant {
     pub category: String,
     pub author: String,
     pub archive: Option<Archive>,
+    /// The page of another site than Nexus Mods that it came from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub page: Option<String>,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -177,7 +180,7 @@ impl From<rusqlite::Error> for Failure {
 }
 type Result<T> = std::result::Result<T, Failure>;
 /// The version of the catalogue.
-const VERSION: i64 = 11;
+const VERSION: i64 = 12;
 /// The catalogue, the folder of the library and the record of events.
 pub struct Store(Connection, std::path::PathBuf, Events);
 
@@ -341,6 +344,9 @@ fn update(db: &mut Connection, sample: bool) -> Result<()> {
     if schema < 11 {
         tx.execute_batch(include_str!("installs.sql"))?;
     }
+    if schema < 12 {
+        tx.execute_batch(include_str!("pages.sql"))?;
+    }
     tx.commit()?;
     Ok(())
 }
@@ -352,7 +358,7 @@ fn snapshot(db: &Connection) -> Result<Workspace> {
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
     let mut variants_query = db.prepare(
-        "SELECT v.id,v.mod_id,v.name,v.version,v.category,v.author,a.filename,a.bytes,a.expanded_bytes,a.file_count,a.digest,a.choices,a.added,n.mod_id,n.file_id FROM variants v LEFT JOIN archives a ON a.variant_id=v.id LEFT JOIN nexus_files n ON n.variant_id=v.id ORDER BY v.name COLLATE NOCASE,v.rowid DESC",
+        "SELECT v.id,v.mod_id,v.name,v.version,v.category,v.author,a.filename,a.bytes,a.expanded_bytes,a.file_count,a.digest,a.choices,a.added,n.mod_id,n.file_id,p.address FROM variants v LEFT JOIN archives a ON a.variant_id=v.id LEFT JOIN nexus_files n ON n.variant_id=v.id LEFT JOIN pages p ON p.variant_id=v.id ORDER BY v.name COLLATE NOCASE,v.rowid DESC",
     )?;
     let variants = variants_query
         .query_map([], |r| {
@@ -379,6 +385,7 @@ fn snapshot(db: &Connection) -> Result<Workspace> {
                     }),
                     None => None,
                 },
+                page: r.get(15)?,
             })
         })?
         .collect::<rusqlite::Result<Vec<_>>>()?;

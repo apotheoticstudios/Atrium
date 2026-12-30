@@ -61,9 +61,11 @@ function finder(variants: Variant[]) {
     if (fileId) known.set(`${modId}-${fileId}`, v)
     else if (v.archive) others.push(v)
   }
-  return ({ modId, fileId, filename }: Load) =>
-    known.get(`${modId}-${fileId}`) ??
-    others.find((v) => nexusId(v.archive) === modId && sameFile(v.archive!.filename, filename))
+  return ({ modId, fileId, filename, site }: Load) =>
+    site
+      ? others.find((v) => v.page === site.page && v.archive!.filename === filename)
+      : (known.get(`${modId}-${fileId}`) ??
+        others.find((v) => nexusId(v.archive) === modId && sameFile(v.archive!.filename, filename)))
 }
 
 /** What Atrium downloads, how fast, and everything that it downloaded before. */
@@ -95,14 +97,19 @@ export function Downloads({
       .sort((a, b) => (b.at ?? Infinity) - (a.at ?? Infinity) || 0)
       .map((load): Past => {
         const about = { load, name: nexus.name(load), fresh: false }
-        if (load.state === 'failed')
-          return { ...about, status: 'Failed', why: load.error?.message, action: 'Try again' }
+        const here = load.state === 'finished'
+        if (load.state === 'failed' || (here && load.error))
+          return {
+            ...about,
+            ...{ status: 'Failed', why: load.error?.message, fresh: here, action: 'Try again' },
+          }
         if (load.state === 'cancelled') return { ...about, status: 'Cancelled', action: 'Download' }
         if (load.collection)
           return load.state === 'finished'
             ? { ...about, status: 'New', fresh: true, action: 'Install' }
             : { ...about, status: 'Added', action: 'Download' }
-        const own = find(load)
+        // The next version of a file on another site can have the same name.
+        const own = load.site && here ? undefined : find(load)
         if (own) return { ...about, own, status: 'In library', action: 'Reinstall' }
         if (load.state === 'imported')
           return { ...about, status: 'Not in library', action: 'Download' }
@@ -117,17 +124,25 @@ export function Downloads({
   if (!api) return <Empty text="Open the desktop app to download mods." />
 
   const fresh = past.filter((one) => one.fresh).length
-  const stopped = active.length > 0 && active.every((load) => load.state === 'paused')
+  const good = past.filter((one) => one.fresh && one.status !== 'Failed').length
+  // The window of a site does not pause.
+  const own = active.filter((load) => !load.outside)
+  const stopped = own.length > 0 && own.every((load) => load.state === 'paused')
   const free = account === null || account?.premium === false
 
   /** Whether only the website can start this one. */
   const outside = ({ load, action }: Past) =>
     !load.collection &&
+    !load.site &&
     (action === 'Download' || action === 'Try again') &&
     (free || siteOnly(load))
   function next(one: Past) {
     const { load, own, action } = one
-    if (outside(one)) void nexus.visit(load.modId, load.fileId)
+    if (load.site && !own) {
+      // A damaged file stays damaged.
+      if (one.fresh && load.error?.code !== 'DAMAGED') void act({ type: 'offer', id: load.id })
+      else void nexus.sites.openPage(load.site.page)
+    } else if (outside(one)) void nexus.visit(load.modId, load.fileId)
     else if (action === 'Reinstall') void reinstall([own!.id])
     else if (action === 'Try again') void act({ type: 'resume', id: load.id })
     else void act(again(load))
@@ -153,12 +168,14 @@ export function Downloads({
       at: menuAt(e, row, row.querySelector<HTMLElement>('button')!),
       label: one.name,
       items: [
-        {
-          label: 'Nexus page',
-          disabled: !!load.collection,
-          title: load.collection ? 'Collections shows it' : undefined,
-          go: () => void nexus.visit(load.modId),
-        },
+        load.site
+          ? { label: 'Open page', go: () => void nexus.sites.openPage(load.site!.page) }
+          : {
+              label: 'Nexus page',
+              disabled: !!load.collection,
+              title: load.collection ? 'Collections shows it' : undefined,
+              go: () => void nexus.visit(load.modId),
+            },
         {
           label: 'Show in library',
           disabled: !own,
@@ -186,17 +203,17 @@ export function Downloads({
     <div className="at-dls" aria-busy={!loads && !lost}>
       <div className="at-tools" role="toolbar" aria-label="Downloads">
         <div>
-          {fresh > 1 && (
+          {good > 1 && (
             <button
               className="at-tool t-small primary"
               onClick={() => void act({ type: 'importAll' })}
             >
-              Install all {fresh}
+              Install all {good}
             </button>
           )}
           <Tool
             className="pause"
-            disabled={!active.length}
+            disabled={!own.length}
             onClick={() => void act({ type: 'pauseAll', on: !stopped })}
           >
             {stopped ? 'Resume all' : 'Pause all'}
@@ -271,9 +288,11 @@ export function Downloads({
                   {...hint(
                     outside(one)
                       ? 'Opens its page on Nexus Mods'
-                      : one.action === 'Reinstall'
-                        ? 'Install it again, for example with other choices'
-                        : undefined,
+                      : one.load.site && !one.own && !one.fresh
+                        ? 'Opens its page'
+                        : one.action === 'Reinstall'
+                          ? 'Install it again, for example with other choices'
+                          : undefined,
                   )}
                   onClick={() => next(one)}
                 >
@@ -331,7 +350,7 @@ function Cells({ one: { load, name, status, why } }: { one: Past }) {
         role="cell"
         className={
           't-small st' +
-          (load.state === 'failed'
+          (status === 'Failed'
             ? ' bad'
             : / library$|^(Added|Cancelled)/.test(status)
               ? ' muted'
@@ -339,7 +358,7 @@ function Cells({ one: { load, name, status, why } }: { one: Past }) {
         }
         {...(why ? hint(why) : { 'data-hint': status })}
       >
-        {load.state === 'failed' && (
+        {status === 'Failed' && (
           <span className="ic">
             <Icon name="cross" />
           </span>
@@ -435,7 +454,8 @@ function Now({ nexus, api, active }: { nexus: Nexus; api: NexusApi; active: Load
   }, [api, live])
   const far = new Map(speed.running.map((one) => [one.id, one]))
   const all = active.map((load) => ({ load, ...load, ...far.get(load.id) }))
-  const going = all.filter(({ load }) => load.state !== 'paused')
+  const outside = all.some(({ load }) => load.outside)
+  const going = all.filter(({ load }) => load.state !== 'paused' && !load.outside)
   const sized = going.filter(({ total }) => total)
   const sum = (pick: (one: (typeof all)[number]) => number) =>
     sized.reduce((sum, one) => sum + pick(one), 0)
@@ -456,9 +476,11 @@ function Now({ nexus, api, active }: { nexus: Nexus; api: NexusApi; active: Load
               ? speedOf(rate)
               : going.length
                 ? 'Starting'
-                : active.length
-                  ? 'Paused'
-                  : 'No downloads'}
+                : outside
+                  ? 'Downloading'
+                  : active.length
+                    ? 'Paused'
+                    : 'No downloads'}
           </b>
           <span className="eta t-small muted">
             {/* Nexus Mods only says how large a file is once it is its turn. */}
@@ -497,21 +519,29 @@ function Now({ nexus, api, active }: { nexus: Nexus; api: NexusApi; active: Load
                     ? 'Paused'
                     : !runs
                       ? 'Waiting'
-                      : !total
-                        ? 'Starting'
-                        : done < total
-                          ? speedOf(speed)
-                          : 'Checking'}
+                      : load.outside
+                        ? 'Downloading'
+                        : !total
+                          ? 'Starting'
+                          : done < total
+                            ? speedOf(speed)
+                            : 'Checking'}
                 </span>
                 <span className="t-small muted">{runs && total && left(total - done, speed)}</span>
-                <button
-                  className="sq"
-                  aria-label={(paused ? 'Resume ' : 'Pause ') + name}
-                  data-hint={paused ? 'Resume' : 'Pause'}
-                  onClick={() => void nexus.act({ type: paused ? 'resume' : 'pause', id: load.id })}
-                >
-                  <Icon name={paused ? 'run' : 'pause'} />
-                </button>
+                {load.outside ? (
+                  <span />
+                ) : (
+                  <button
+                    className="sq"
+                    aria-label={(paused ? 'Resume ' : 'Pause ') + name}
+                    data-hint={paused ? 'Resume' : 'Pause'}
+                    onClick={() =>
+                      void nexus.act({ type: paused ? 'resume' : 'pause', id: load.id })
+                    }
+                  >
+                    <Icon name={paused ? 'run' : 'pause'} />
+                  </button>
+                )}
                 <button
                   className="sq"
                   aria-label={'Cancel ' + name}

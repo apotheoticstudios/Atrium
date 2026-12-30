@@ -14,7 +14,7 @@ mod updates;
 pub use api::{
     Account, Api, CollectionPage, FileUpdate, Files, Limits, ModFile, ModPage, Revision,
 };
-pub use downloads::{md5, Details, Download, Downloads, Event, Ready, Speed, State};
+pub use downloads::{md5, Details, Download, Downloads, Event, Ready, Speed, State, NO_MOD};
 pub use http::fetch;
 pub use links::{handles_links, parse_link, set_handles_links, Link, Pass};
 pub use updates::check_updates;

@@ -70,6 +70,15 @@ pub(crate) fn list(db: &Connection) -> Result<Vec<Bookmark>> {
 }
 
 impl crate::Store {
+    /// Notes the page of a site that a version came from.
+    pub fn set_page(&mut self, variant: &str, address: &str) -> Result<()> {
+        let address = parse_address(address)?;
+        self.0.execute(
+            "INSERT OR REPLACE INTO pages(variant_id,address) SELECT id,?2 FROM variants WHERE id=?1",
+            params![variant, address],
+        )?;
+        Ok(())
+    }
     pub fn bookmark_url(&self, id: &str) -> Result<String> {
         let url: String = self
             .0

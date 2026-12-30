@@ -1,0 +1,186 @@
+import { act } from 'react'
+import { expect, test } from 'vitest'
+import type { Load } from '../nexus'
+import { hostOf, type SiteAction, type SitesApi } from '../sites'
+import type { LibraryApi, Wizard } from '../types'
+import {
+  app,
+  bridge,
+  installed,
+  library,
+  load as workspace,
+  mount,
+  offerOf,
+  press,
+  query,
+  rightClick,
+  text,
+  visit,
+  wait,
+} from './app'
+import { load, nexus, NOW } from './site'
+
+const PAGE = 'https://files.mods.example/file/7'
+const texts = (css: string) => [...document.querySelectorAll(css)].map((el) => el.textContent)
+const past = () =>
+  [...document.querySelectorAll('.at-dlist .at-mod')].map((row) =>
+    [...row.querySelectorAll('.name, .st, .acts')].map((el) => el.textContent).join(' | '),
+  )
+const fromSite = (n: number, more: Partial<Load> = {}) =>
+  load(0, {
+    id: 'site-' + n,
+    ...{ modId: 0, name: '', version: '', author: '', at: NOW, site: { page: PAGE } },
+    filename: `Pines v${n}.0.zip`,
+    ...more,
+  })
+/** What the windows of sites were asked for. */
+function windows(used = false) {
+  const asked: SiteAction[] = []
+  const api: SitesApi = async (action) => {
+    asked.push(action)
+    if (action.type === 'signOut') used = false
+    return { used }
+  }
+  const opened = () => asked.filter((action) => action.type === 'open')
+  return { api, asked, opened }
+}
+async function start(own: ReturnType<typeof nexus>, more: Partial<LibraryApi> = {}, used = false) {
+  const sites = windows(used)
+  await mount({ nexus: own.api, library: { ...library, ...more }, sites: sites.api })
+  return sites
+}
+/** The file of a site arrived, and the desktop offers it. */
+async function arrive(own: ReturnType<typeof nexus>, n: number) {
+  await own.set('site-' + n, { state: 'finished', outside: false, done: 2048, total: 2048 })
+  await act(async () => app.drop({ Ok: [{ ...offerOf(n), site: 'site-' + n }] }))
+}
+
+test('the address of a site is only its host', () => {
+  for (const [typed, host] of [
+    ['loverslab.com', 'loverslab.com'],
+    [' https://www.Mods.example/files/?a=1#b ', 'mods.example'],
+    ['http://files.mods.example', 'files.mods.example'],
+    ['www.example', 'www.example'],
+    ['müll.example', 'xn--mll-hoa.example'],
+  ])
+    expect(hostOf(typed), typed).toBe(host)
+  for (const wrong of [
+    ...['', 'mods', 'two words.example', '127.0.0.1', '[::1]', 'localhost', 'mods.example:8080'],
+    ...['file:///etc/hosts', 'javascript:alert(1)', 'ftp://mods.example', 'nxm://a.example/1'],
+    ...['me:key@mods.example', '.example', 'mods..example', 'my_mods.example'],
+  ])
+    expect(hostOf(wrong), wrong).toBeUndefined()
+})
+
+test('a download of a site has no pause and no part in the speed', async () => {
+  const own = nexus()
+  own.all.downloads = [fromSite(1, { state: 'running', outside: true, done: 0, at: null })]
+  own.known.speed = {
+    seconds: [],
+    running: [{ id: 'site-1', done: 1024 * 1024, total: null, speed: 0 }],
+  }
+  await start(own)
+  await visit('downloads')
+  expect(texts('.at-active li')).toEqual(['Pines1 MBDownloading'])
+  expect(texts('.at-now .fig > *')).toEqual(['Downloading', '', ''])
+  expect(document.querySelector('[aria-label="Pause Pines"]')).toBeNull()
+  expect(query<HTMLButtonElement>('.at-tools .pause').disabled).toBe(true)
+  await press('Cancel Pines')
+  expect(own.done).toContain('remove site-1')
+})
+
+test('a file of a site goes into the open profile and keeps its page', async () => {
+  const own = nexus()
+  own.all.downloads = [fromSite(1, { state: 'running', outside: true })]
+  // The desktop adds the page itself.
+  const importZip: LibraryApi['importZip'] = async (fixture, details) =>
+    bridge({ fixture, details, page: PAGE })
+  const sites = await start(own, { importZip })
+  await arrive(own, 1)
+  await installed()
+  const { profiles, variants } = await workspace()
+  expect(variants.map(({ name, version }) => [name, version])).toEqual([['Pines', '1.0']])
+  expect(profiles[0].rows).toEqual([{ variantId: variants[0].id, enabled: true }])
+  expect(sites.asked).toEqual([])
+
+  await own.set('site-1', { state: 'imported' })
+  await visit('library')
+  await act(async () => query('.at-mod').click())
+  await press('Open page')
+  expect(sites.opened()).toEqual([{ type: 'open', host: 'files.mods.example', page: PAGE }])
+  await rightClick(query('.at-mod'))
+  expect(texts('.at-menu button')[0]).toBe('Open page')
+  await visit('downloads')
+  expect(past()).toEqual(['Pines | In library | Reinstall'])
+})
+
+test('a file that cannot be installed stays, with the reason and two ways on', async () => {
+  const own = nexus()
+  own.all.downloads = [fromSite(1, { state: 'running', outside: true })]
+  const why = { code: 'NO_SKYRIM_FILES', message: 'No Skyrim files were found in this download.' }
+  let failed = why
+  const refuse = async () => {
+    // The desktop notes the reason beside the file.
+    await own.set('site-1', { error: failed })
+    throw failed
+  }
+  const sites = await start(own, { installer: refuse })
+  await arrive(own, 1)
+  await wait(100)
+  expect(text('.at-note[role=alert]')).toContain('Can’t install Pines' + why.message)
+  expect(sites.asked).toContainEqual({ type: 'front' })
+  await press('Close Pines')
+  await visit('downloads')
+  expect(past()).toEqual(['Pines | Failed | Try again'])
+  expect(query('.at-dlist .st').dataset.hint).toBe(why.message)
+  await press('Try again Pines')
+  expect(own.done).toContain('offer site-1')
+  expect(sites.opened()).toEqual([])
+
+  // Only its page can help with a damaged one.
+  failed = { code: 'DAMAGED', message: 'The download is damaged. Try again.' }
+  await arrive(own, 1)
+  await wait(100)
+  expect(text('.at-note[role=alert]')).toContain(failed.message)
+  await act(async () => query('.at-note[role=alert] .primary').click())
+  expect(sites.opened()).toEqual([{ type: 'open', host: 'files.mods.example', page: PAGE }])
+  expect(document.querySelector('.at-note[role=alert]')).toBeNull()
+  await press('Try again Pines')
+  expect(sites.opened()).toHaveLength(2)
+  await press('Delete file: Pines')
+  await press('Delete')
+  expect(own.done).toContain('remove site-1')
+  expect(past()).toEqual([])
+})
+
+test('a refused or lost download says why in Atrium', async () => {
+  const own = nexus()
+  own.all.downloads = [fromSite(1, { state: 'running', outside: true })]
+  const sites = await start(own)
+  await visit('downloads')
+  own.all.problem = { code: 'NO_MOD', message: 'This file isn’t a mod Atrium can install.' }
+  await own.tell()
+  expect(text('.at-note')).toContain(own.all.problem.message)
+  expect(sites.asked).toEqual([{ type: 'front' }])
+  own.all.problem = null
+  const error = { code: 'STOPPED', message: 'The download stopped. Try again.' }
+  await own.set('site-1', { state: 'failed', outside: false, error })
+  await wait(100)
+  expect(text('.at-note')).toContain('Can’t download Pines' + error.message)
+  // Nothing is there to install, so its page has to start it.
+  await press('Try again Pines')
+  expect(sites.opened()).toEqual([{ type: 'open', host: 'files.mods.example', page: PAGE }])
+})
+
+test('an installer of a file from a site brings Atrium to the front', async () => {
+  const own = nexus()
+  own.all.downloads = [fromSite(1, { state: 'running', outside: true })]
+  const wizard: Wizard = {
+    ...{ name: 'Pines', image: null, unmet: null, ready: true, files: 1, bytes: 1, missing: [] },
+    pages: [{ step: 0, name: 'Size', groups: [] }],
+  }
+  const sites = await start(own, { installer: async () => wizard })
+  await arrive(own, 1)
+  await wait(100)
+  expect(sites.asked).toEqual([{ type: 'front' }])
+})

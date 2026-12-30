@@ -689,6 +689,137 @@ fn a_paused_download_goes_on_after_a_restart() {
     assert_eq!(range, format!("bytes={}-", before.done));
 }
 
+const PAGE: &str = "https://mods.example/files/1";
+
+#[test]
+fn a_file_from_the_window_of_a_site_is_checked_and_kept() {
+    let (_server, api) = shop(PLAIN, &[], |path, _| panic!("{path}"));
+    let mut setup = Setup::new(api);
+    let zip = b"PK\x03\x04 and more";
+    for name in [
+        "setup.exe",
+        "page.html",
+        "mod.zip.exe",
+        "zip",
+        ".zip",
+        "mod.7z.001",
+        "",
+    ] {
+        assert_eq!(
+            code(setup.downloads.catch(name, PAGE, None)),
+            "NO_MOD",
+            "{name}"
+        );
+    }
+    // No file on Windows can have this name.
+    setup.downloads.catch("CON.zip", PAGE, None).unwrap();
+    let odd = setup.only();
+    let odd_path = setup.dir.path().join(&odd.id).join("part");
+    assert_eq!(
+        (odd.id.as_str(), odd.details.filename.as_str()),
+        ("site-1", "download.zip")
+    );
+
+    let path = setup.downloads.catch("Oak (1).ZIP", PAGE, None).unwrap();
+    assert_eq!(path, setup.dir.path().join("site-2").join("part"));
+    // The size is that of the file on the disk, and nobody can pause it.
+    fs::write(&path, zip).unwrap();
+    let find = |setup: &Setup, id: &str| {
+        let mut all = setup.downloads.list().into_iter();
+        all.find(|load| load.id == id).unwrap()
+    };
+    setup.downloads.pause("site-2").unwrap();
+    setup.downloads.pause_all(true);
+    let own = find(&setup, "site-2");
+    assert_eq!(
+        (own.state, own.done, own.outside),
+        (State::Running, 13, true)
+    );
+    assert_eq!(setup.downloads.speed().seconds.iter().sum::<u64>(), 0);
+    assert_eq!(setup.downloads.speed().running.len(), 2);
+
+    setup.downloads.caught(&path, true);
+    let ready = setup.ready();
+    assert_eq!(fs::read(&ready.path).unwrap(), zip);
+    assert!(ready.path.ends_with("site-2/Oak (1).ZIP") && !path.exists());
+    assert_eq!(setup.downloads.site(&ready.path).unwrap().page, PAGE);
+    // Why it could not be installed stays with it, and so does the file.
+    let why = Failure::new("NO_SKYRIM_FILES", "Nothing for Skyrim.");
+    setup.downloads.refused(&ready.path, &why);
+
+    // This one ends as something else, and one stops with Atrium.
+    fs::write(&odd_path, "<html>").unwrap();
+    setup.downloads.caught(&odd_path, true);
+    assert_eq!(find(&setup, "site-1").details.error.unwrap().code, "NO_MOD");
+    setup.downloads.catch("Ash.7z", PAGE, None).unwrap();
+    while setup.events.try_recv().is_ok() {}
+    thread::sleep(Duration::from_millis(50));
+    setup.restart();
+    let state = |id| {
+        let load = find(&setup, id);
+        (load.state, load.outside, load.details.error.unwrap().code)
+    };
+    assert_eq!(state("site-1"), (State::Failed, false, "NO_MOD".into()));
+    assert_eq!(
+        state("site-2"),
+        (State::Finished, false, "NO_SKYRIM_FILES".into())
+    );
+    assert_eq!(state("site-3"), (State::Failed, false, "STOPPED".into()));
+    // Only its page can start it again.
+    setup.downloads.resume("site-3").unwrap();
+    assert_eq!(state("site-3").0, State::Failed);
+    setup
+        .downloads
+        .imported(&setup.dir.path().join("site-2/Oak (1).ZIP"));
+    assert_eq!(find(&setup, "site-2").state, State::Imported);
+    assert!(!setup.files().contains(&"site-2".into()));
+    setup.downloads.catch("Elm.rar", PAGE, None).unwrap();
+    assert_eq!(find(&setup, "site-4").details.filename, "Elm.rar");
+}
+
+#[test]
+fn a_window_that_closes_ends_its_downloads() {
+    let (_server, api) = shop(PLAIN, &[], |path, _| panic!("{path}"));
+    let setup = Setup::new(api);
+    let path = setup.downloads.catch("Oak.zip", PAGE, None).unwrap();
+    fs::write(&path, "PK").unwrap();
+    setup.downloads.caught(&path, false);
+    assert_eq!(setup.failure_now(), "STOPPED");
+    assert!(!path.exists());
+    setup.downloads.remove("site-1").unwrap();
+    // One that the user cancels goes once the window is done with it.
+    let path = setup.downloads.catch("Oak.zip", PAGE, None).unwrap();
+    let id = setup.only().id;
+    setup.downloads.remove(&id).unwrap();
+    fs::write(&path, "PK").unwrap();
+    assert_eq!(setup.only().state, State::Cancelled);
+    setup.downloads.caught(&path, true);
+    assert_eq!(setup.only().state, State::Cancelled);
+    assert!(!setup.files().contains(&id));
+}
+
+#[test]
+fn a_browser_download_of_the_right_file_keeps_its_numbers() {
+    let (_server, api) = shop(PLAIN, &[], |path, _| panic!("{path}"));
+    let setup = Setup::new(api);
+    let expected = setup.downloads.expect(7, 8).unwrap();
+    let catch = |name| setup.downloads.catch(name, PAGE, Some(&expected)).unwrap();
+    let path = catch("Quiet Rivers 7 1.2 (2).zip");
+    assert!(path.ends_with("7-8/part"));
+    let again = setup
+        .downloads
+        .catch("Quiet Rivers 7 1.2.zip", PAGE, Some(&expected));
+    assert_eq!(code(again), "STILL_STOPPING");
+    fs::write(&path, "PK").unwrap();
+    setup.downloads.caught(&path, true);
+    let ready = setup.ready();
+    assert_eq!((ready.details.mod_id, ready.details.file_id), (7, 8));
+    assert_eq!(ready.details.name, "Quiet Rivers");
+    assert_eq!(origin(&ready.path).unwrap().file_id, Some(8));
+    assert!(setup.downloads.site(&ready.path).is_none());
+    assert!(catch("Something else.zip").ends_with("site-1/part"));
+}
+
 #[test]
 fn a_cancelled_download_leaves_only_its_entry() {
     let (_server, api) = shop(PLAIN, &["cdn"], |_, request| Reply {

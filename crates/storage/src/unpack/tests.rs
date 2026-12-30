@@ -808,3 +808,22 @@ fn several_threads_answer_in_order_and_stop_at_a_failure() {
     let failure = threads::look(&items, double, "Looking", &mut |_| false).unwrap_err();
     assert_eq!(failure.code, "CANCELLED");
 }
+
+#[test]
+fn a_zip_with_a_password_is_not_a_damaged_one() {
+    let lab = Lab::new();
+    let mut zip = zip_of(&[("Oak.esp".into(), b"oak".to_vec())]);
+    let list = zip.windows(4).position(|w| w == b"PK\x01\x02").unwrap();
+    // The lowest bit of these says so.
+    zip[6] |= 1;
+    zip[list + 8] |= 1;
+    assert_eq!(lab.code(&zip), "ZIP_PASSWORD");
+    zip.truncate(list);
+    assert_eq!(lab.code(&zip), "BAD_ZIP");
+    let path = lab.0.path().join("archive");
+    assert!(is_archive(&path).unwrap());
+    for no in [&b"MZ and an archive"[..], b"<html>", b""] {
+        fs::write(&path, no).unwrap();
+        assert!(!is_archive(&path).unwrap());
+    }
+}

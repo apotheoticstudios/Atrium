@@ -58,8 +58,9 @@ pub(crate) fn hex(hash: impl Digest) -> String {
     s
 }
 
+const BAD: &str = "The archive is damaged or has a password. Download it again, or extract it and pack the files as a ZIP.";
 pub(crate) fn damaged() -> Failure {
-    Failure::new("BAD_ZIP", "The archive is damaged or has a password. Download it again, or extract it and pack the files as a ZIP.")
+    Failure::new("BAD_ZIP", BAD)
 }
 fn unsafe_file(name: &str) -> Failure {
     // Escaped and cut short, since such a name can hold anything.
@@ -134,6 +135,13 @@ fn kind(start: &[u8]) -> Result<&'static str> {
             "This is not a ZIP, 7z, RAR or self-extracting EXE archive, or it is damaged. Choose another file or download it again.",
         ))
     }
+}
+
+/// Whether a file begins like an archive that Atrium can read. A program never does.
+pub fn is_archive(path: &Path) -> Result<bool> {
+    let mut start = Vec::new();
+    File::open(path)?.take(8).read_to_end(&mut start)?;
+    Ok(kind(&start).is_ok())
 }
 
 pub(crate) const CHANGED: Failure = Failure::new(
@@ -873,7 +881,7 @@ fn open_zip(file: File, path: &Path, f: &mut Report<'_>) -> Result<(Listed, Read
         }
         let file = zip.by_index_raw(i).map_err(|_| damaged())?;
         if file.encrypted() {
-            return Err(damaged());
+            return Err(Failure::new("ZIP_PASSWORD", BAD));
         }
         foreign |= !matches!(
             file.compression(),

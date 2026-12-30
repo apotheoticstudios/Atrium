@@ -570,3 +570,60 @@ fn a_refused_or_cancelled_import_leaves_nothing_behind() {
     );
     assert!(world.kept("staging").is_empty());
 }
+
+#[test]
+fn only_an_archive_without_anything_for_skyrim_is_foreign() {
+    let mut world = World::new();
+    let foreign = |world: &World, name: &str, files: &[&str]| {
+        let files: Vec<_> = files.iter().map(|name| (*name, &b"x"[..])).collect();
+        let path = world.pack(name, "", &files);
+        world.open(&path).is_foreign()
+    };
+    assert!(foreign(
+        &world,
+        "a.zip",
+        &["pack.mcmeta", "assets/a.json", "readme.txt"]
+    ));
+    assert!(foreign(&world, "b.zip", &["photo.png"]));
+    // Atrium finds no place for these by itself, but the user can know one.
+    for odd in [
+        "Presets/Ash.jslot",
+        "docs/Oak.esp",
+        "Optional.7z",
+        "deep/er/a.dds",
+    ] {
+        assert!(!foreign(&world, "c.zip", &["readme.txt", odd]), "{odd}");
+    }
+    for good in [
+        "Oak.esp",
+        "textures/a.png",
+        "SKSE/Plugins/a.json",
+        "settings.ini",
+        "d3d11.dll",
+    ] {
+        assert!(!foreign(&world, "d.zip", &[good, "readme.txt"]), "{good}");
+    }
+
+    // The page of another site stays with a version until that goes.
+    let path = world.pack("Oak.zip", "", &[("Oak.esp", b"x")]);
+    let id = world.simple(&path, "Oak").variant_id;
+    let page = |world: &mut World| {
+        let all = world.store.execute(Action::Load).unwrap().variants;
+        all.into_iter().find(|v| v.id == id).and_then(|v| v.page)
+    };
+    assert_eq!(page(&mut world), None);
+    world
+        .store
+        .set_page(&id, "https://mods.example/files/1")
+        .unwrap();
+    world
+        .store
+        .set_page("nothing", "https://mods.example/")
+        .unwrap();
+    assert!(world.store.set_page(&id, "javascript:alert(1)").is_err());
+    world.reopen();
+    assert_eq!(page(&mut world).unwrap(), "https://mods.example/files/1");
+    world.store.remove_version(&id).unwrap();
+    world.reopen();
+    assert_eq!(page(&mut world), None);
+}

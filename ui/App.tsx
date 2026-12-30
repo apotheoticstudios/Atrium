@@ -47,6 +47,7 @@ import { updatesOf, useNexus, withPages } from './features/nexus'
 import type { NexusApi } from './nexus'
 import type { ProblemsApi } from './problems'
 import type { Desk, Section } from './requests'
+import { useSites, type SitesApi } from './sites'
 import type { Check, LaunchAction, LauncherApi, LaunchState } from './launcher'
 import type { LogsApi } from './logs'
 import type { LootApi } from './loot'
@@ -65,6 +66,7 @@ export type AppProps = {
   problems?: ProblemsApi
   desk?: Desk
   collections?: CollectionsApi
+  sites?: SitesApi
   onCloseGuard?: (guard: (close: () => void) => boolean) => () => void
 }
 type Step = Draft & { sections?: Section[]; page: Page; view: View }
@@ -206,13 +208,23 @@ export function App(props: AppProps) {
   const installing = useMemo(
     () =>
       new Set(
-        jobs.flatMap(({ failed, nexus }) =>
-          nexus && !failed ? `${nexus.modId}-${nexus.fileId}` : [],
+        jobs.flatMap(({ failed, nexus, site }) =>
+          failed ? [] : (site ?? (nexus ? `${nexus.modId}-${nexus.fileId}` : [])),
         ),
       ),
     [jobs],
   )
   const using = useRef<(pages: number[]) => void>(() => {})
+  const sites = useSites(props.sites, (err) =>
+    setNote({ kind: 'cross', title: 'Can’t open this', text: failure(err).message }),
+  )
+  /** What needs an answer would be behind the window of a site. */
+  const front = useCallback(() => {
+    props.sites?.({ type: 'front' }).catch(() => undefined)
+  }, [props.sites])
+  useEffect(() => {
+    if (note?.kind === 'cross') front()
+  }, [note, front])
   // It asks for the pages of all versions, which would keep the library waiting.
   const nexus = useNexus(state.data ? props.nexus : undefined, setNote, go, {
     variants: state.data?.variants,
@@ -220,6 +232,7 @@ export function App(props: AppProps) {
     skse: !!launch?.game?.skse,
     runtime: launch?.game?.runtime,
     use: (pages) => using.current(pages),
+    sites,
   })
   const data = useMemo(
     () => state.data && { ...state.data, variants: withPages(state.data.variants, nexus.sources) },
@@ -606,7 +619,9 @@ export function App(props: AppProps) {
       setStarted(true)
       setJobs((jobs) => {
         const same = (a: Offer) => (b: Offer) =>
-          !!a.nexus && a.nexus.modId === b.nexus?.modId && a.nexus.fileId === b.nexus.fileId
+          a.site || b.site
+            ? a.site === b.site
+            : !!a.nexus && a.nexus.modId === b.nexus?.modId && a.nexus.fileId === b.nexus.fileId
         const news = offers.filter((offer) => !jobs.some((j) => !j.failed && same(offer)(j)))
         return [...jobs.filter((job) => !job.failed || !news.some(same(job))), ...news]
       })
@@ -635,10 +650,11 @@ export function App(props: AppProps) {
           : []
       // Nothing can be dropped behind a window, but downloads end whenever they want.
       const behind = document.querySelector('dialog[open]:not(.at-versions, .at-inst)')
-      if (behind && !offers.some((offer) => offer.nexus)) return
+      const loaded = offers.some((offer) => offer.nexus || offer.site)
+      if (behind && !loaded) return
       if ('Ok' in result) {
         // Downloads that belong to a collection never come here.
-        if (collecting.current && !offers.some((offer) => offer.nexus))
+        if (collecting.current && !loaded)
           void collecting.current(offers).then(({ mods, error }) => {
             if (mods.length) receive(mods)
             else if (error) setNote({ kind: 'cross', title: 'Can’t add this', text: error })
@@ -1227,6 +1243,11 @@ export function App(props: AppProps) {
             setJobs={setJobs}
             api={library}
             nexus={nexus.api}
+            {...{ front }}
+            lost={(id) => {
+              const load = nexus.loads?.find((load) => load.id === id)
+              if (load?.site) void sites.openPage(load.site.page)
+            }}
             data={data}
             profile={profile}
             save={save}

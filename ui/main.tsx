@@ -11,6 +11,7 @@ import type { NexusAction, NexusApi, NexusState } from './nexus'
 import type { ProblemsApi } from './problems'
 import { ahead, queued } from './queue'
 import type { Answers, Desk } from './requests'
+import type { SitesApi } from './sites'
 import './design.css'
 
 // Use the bridge bundled by the desktop runtime. No remote page or shell APIs.
@@ -230,6 +231,9 @@ const problems: ProblemsApi | undefined = desktop
         desktop.event.listen<{ finished: unknown }>('run', (e) => e.payload.finished && cb()),
     }
   : undefined
+const sites: SitesApi | undefined = desktop
+  ? (action) => desktop.core.invoke('site', { action })
+  : undefined
 let guard: ((close: () => void) => boolean) | undefined
 function onCloseGuard(handler: typeof guard) {
   guard = handler
@@ -256,6 +260,7 @@ createRoot(document.getElementById('root')!).render(
     problems={problems}
     desk={desk}
     collections={collections}
+    sites={sites}
     onCloseGuard={onCloseGuard}
   />,
 )

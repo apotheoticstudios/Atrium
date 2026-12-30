@@ -14,12 +14,13 @@ import type {
 } from '../nexus'
 import type { Metadata, Offer, Variant } from '../types'
 import { failure } from './failure'
-import { fitting, isFile, nexusId } from './format'
+import { fitting, inferMetadata, isFile, nexusId } from './format'
 import type { Note } from './Notice'
 import type { Page } from './Sidebar'
 import { fitOf, instead, isMain, lacks, pick } from './skyrim'
 import { count, list } from './words'
 import { read, useKept } from '../kept'
+import type { Sites } from '../sites'
 
 /** A file of a mod on Nexus Mods. */
 export type Wanted = {
@@ -146,6 +147,7 @@ export function useNexus(
     runtime: Runtime
     /** Turns on what the library has of these pages. */
     use: (pages: number[]) => void
+    sites: Sites
   },
 ) {
   const api = useMemo(() => desktop && remember(desktop), [desktop])
@@ -219,7 +221,9 @@ export function useNexus(
     setTimeout(() => {
       for (const load of news) {
         const spots = [...document.querySelectorAll(`[data-load="${CSS.escape(load.id)}"]`)]
-        if (spots.some((spot) => !spot.closest('[hidden]'))) continue
+        // The window of a site hides them.
+        const hidden = load.site && load.state === 'failed'
+        if (!hidden && spots.some((spot) => !spot.closest('[hidden]'))) continue
         const name = nameOf(load, wanted.current)
         const actions = [{ label: 'Show downloads', go: () => go('downloads') }]
         if (load.state === 'failed')
@@ -524,6 +528,7 @@ export function useNexus(
     runtime: own.runtime,
     /** Turns on what the library has of these pages. */
     use: own.use,
+    sites: own.sites,
     /** Whether the game folder has what is on this page, which is no mod of the library then. */
     inGame: (id: number) => id === SKSE && own.skse,
     choosing: choosing[0],
@@ -546,6 +551,7 @@ export function useNexus(
     replaces,
     /** Says what an offer is, if it is one of the downloads. */
     know(offer: Offer, variants: Variant[]): Offer {
+      if (offer.site) return { ...offer, add: true }
       const load = last.current?.downloads.find(
         ({ state, filename }) => state === 'finished' && filename === offer.filename,
       )
@@ -627,4 +633,7 @@ const look = ({ downloads }: Loads) =>
   JSON.stringify(downloads.map(({ id, state, name }) => [id, state, name]))
 /** Nexus Mods needs a moment to say what a file is called. */
 const nameOf = (load: Load, wanted: Map<string, Wanted>) =>
-  load.name || wanted.get(load.id)?.about.name || load.collection?.slug || 'Mod ' + load.modId
+  load.name ||
+  wanted.get(load.id)?.about.name ||
+  load.collection?.slug ||
+  (load.site ? inferMetadata(load.filename).name || load.filename : 'Mod ' + load.modId)
