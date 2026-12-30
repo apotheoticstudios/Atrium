@@ -195,7 +195,11 @@ export function fixesOf({
         }
       return {
         label: 'Open Tools',
-        title: tool ? `Atrium can’t find ${tool.name}` : 'Add the tool there first',
+        title: !tool
+          ? 'Add the tool there first'
+          : tool.status === 'undeployed'
+            ? 'Deploy first, then run ' + tool.name
+            : `Atrium can’t find ${tool.name}`,
         go: () => go('tools', tool?.id),
       }
     }

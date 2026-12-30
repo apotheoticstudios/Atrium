@@ -1,13 +1,15 @@
 use atrium_storage::{
     launcher::{LaunchAction as A, Tool},
     profile_data::Group,
-    Store, Target,
+    Action, Metadata, Row, Store, Target,
 };
 use std::{
-    fs,
+    fs::{self, File},
+    io::Write,
     path::{Path, PathBuf},
 };
 use tempfile::tempdir;
+use zip::{write::SimpleFileOptions, ZipWriter};
 
 /// A program of the kind that this computer could start, and which is never started.
 fn program(folder: &Path, name: &str) -> PathBuf {
@@ -258,4 +260,226 @@ fn tools_from_before_version_six_start_as_they_did() {
     if cfg!(any(windows, target_os = "macos")) {
         assert_eq!(store.tool_start(None, "2").unwrap().arguments, "");
     }
+}
+
+/// Adds a mod with these files to the library.
+fn import(store: &mut Store, root: &Path, name: &str, files: &[&str]) -> String {
+    let path = root.join(name).with_extension("zip");
+    let mut zip = ZipWriter::new(File::create_new(&path).unwrap());
+    for file in files {
+        zip.start_file(*file, SimpleFileOptions::default()).unwrap();
+        zip.write_all(format!("{name} {file}").as_bytes()).unwrap();
+    }
+    zip.finish().unwrap();
+    let about = Metadata {
+        name: name.into(),
+        version: "1.0".into(),
+        author: String::new(),
+        category: String::new(),
+    };
+    store.import_zip(&path, about, |_| true).unwrap().variant_id
+}
+/// Saves the profile with these mods, and returns it as it is then.
+fn save(store: &mut Store, target: &Target, mods: &[(&String, bool)]) -> Target {
+    let rows = mods.iter().map(|(id, enabled)| Row {
+        variant_id: (*id).clone(),
+        enabled: *enabled,
+    });
+    let action = Action::Save {
+        target: target.clone(),
+        rows: rows.collect(),
+        policy: None,
+    };
+    store.execute(action).unwrap();
+    Target {
+        revision: target.revision + 1,
+        ..target.clone()
+    }
+}
+
+#[test]
+fn a_tool_from_a_mod_is_there_while_its_mod_is_on() {
+    let temp = tempdir().unwrap();
+    let root = temp.path().canonicalize().unwrap();
+    let mut store = Store::open(&root.join("local.db")).unwrap();
+    let shapes = import(
+        &mut store,
+        &root,
+        "Shapes",
+        &[
+            "CalienteTools/BodySlide/BodySlide.exe",
+            "CalienteTools/BodySlide/BodySlide x64.exe",
+            "CalienteTools/BodySlide/OutfitStudio x64.exe",
+            "CalienteTools/BodySlide/Config.xml",
+        ],
+    );
+    // Its name says nothing, and these programs are no tools for Data.
+    let walking = import(
+        &mut store,
+        &root,
+        "Walking",
+        &[
+            "Pandora Behaviour Engine+.exe",
+            "Tools/SSEEdit.exe",
+            "Tools/readme.exe",
+        ],
+    );
+    let old = import(
+        &mut store,
+        &root,
+        "Old",
+        &["tools/GenerateFNIS_for_Users/GenerateFNISforUsers.exe"],
+    );
+    let first = Target {
+        id: "default".into(),
+        revision: 1,
+    };
+    let status = |store: &mut Store, target: &Target, action: A| {
+        store.launcher(Some(target.clone()), action, None).unwrap()
+    };
+    let offered = |store: &mut Store, target: &Target| {
+        let state = status(store, target, A::Status {});
+        assert!(state.tools.iter().all(|tool| tool.kind != "other"));
+        let kinds = state.offers.iter().map(|offer| offer.kind);
+        kinds.collect::<Vec<_>>()
+    };
+    // A new library has none, and nothing adds one unasked.
+    let state = status(&mut store, &first, A::Status {});
+    assert!(state.tools.is_empty() && state.offers.is_empty());
+    let on = save(
+        &mut store,
+        &first,
+        &[(&shapes, true), (&walking, true), (&old, false)],
+    );
+    let all = ["pandora", "bodyslide", "outfitstudio"];
+    assert_eq!(offered(&mut store, &on), all);
+    assert!(status(&mut store, &on, A::Status {}).tools.is_empty());
+
+    // Only what the profile has can be set up.
+    let kinds = ["pandora", "bodyslide", "fnis", "xedit", "C:/evil.exe"];
+    let set_up = || A::SetUpTools {
+        kinds: kinds.map(String::from).to_vec(),
+    };
+    for _ in 0..2 {
+        let tools = status(&mut store, &on, set_up()).tools;
+        assert_eq!(names(&tools), ["Pandora Behaviour Engine+", "BodySlide"]);
+        assert!(tools.iter().all(|tool| tool.status == "undeployed"));
+    }
+    assert_eq!(offered(&mut store, &on), ["outfitstudio"]);
+
+    let game = root.join("Skyrim Special Edition");
+    let folder = game.join("Data/CalienteTools/BodySlide");
+    fs::create_dir_all(&folder).unwrap();
+    fs::write(game.join("SkyrimSE.exe"), "not executable").unwrap();
+    fs::write(game.join("Data/Skyrim.esm"), "marker").unwrap();
+    store.launcher(None, A::Choose {}, Some(&game)).unwrap();
+    let slide = status(&mut store, &on, A::Status {}).tools.remove(1);
+    assert_eq!(slide.status, "undeployed");
+    assert!(slide.path.ends_with("BodySlide x64.exe"));
+    assert_eq!(slide.arguments, r#"--targetdir "{output}""#);
+    let refused = |start: Result<_, atrium_storage::Failure>| start.unwrap_err().code;
+    let start = store.tool_start(Some(&on), &slide.id);
+    assert_eq!(refused(start), "NOT_DEPLOYED");
+
+    // As a deployment leaves it.
+    let program = folder.join("BodySlide x64.exe");
+    fs::write(&program, "test only").unwrap();
+    let state = status(&mut store, &on, A::Status {});
+    let there = if cfg!(windows) {
+        "ready"
+    } else {
+        "unsupported"
+    };
+    assert_eq!(state.tools[1].status, there);
+    let start = store.tool_start(Some(&on), &slide.id);
+    if cfg!(windows) {
+        let start = start.unwrap();
+        assert_eq!(start.program.canonicalize().unwrap(), program);
+        assert!(start.arguments.ends_with("bodyslide_output\""));
+        assert_eq!(start.folder.canonicalize().unwrap(), folder);
+    } else {
+        assert_eq!(refused(start), "TOOL_UNAVAILABLE");
+    }
+    // The same program by hand is no second one.
+    let add = store.launcher(Some(on.clone()), A::AddTool {}, Some(&program));
+    assert_eq!(add.unwrap().tools.len(), 2);
+
+    // Off in the profile, it is not in the list, and it waits with its name, pin and place.
+    let id = || slide.id.clone();
+    let rename = A::RenameTool {
+        id: id(),
+        name: "Bodies".into(),
+    };
+    status(&mut store, &on, rename);
+    let pin = A::PinTool {
+        id: id(),
+        pinned: true,
+    };
+    status(&mut store, &on, pin);
+    let off = save(
+        &mut store,
+        &on,
+        &[(&shapes, false), (&walking, true), (&old, true)],
+    );
+    let state = status(&mut store, &off, A::Status {});
+    assert_eq!(names(&state.tools), ["Pandora Behaviour Engine+"]);
+    assert_eq!(offered(&mut store, &off), ["fnis"]);
+    let start = store.tool_start(Some(&off), &slide.id);
+    assert_eq!(refused(start), "TOOL_UNAVAILABLE");
+    // Nothing is known without a profile.
+    let state = store.launcher(None, A::Status {}, None).unwrap();
+    assert!(state.tools.is_empty() && state.offers.is_empty());
+
+    // The tools around it can change their order and be pinned meanwhile.
+    let kinds = vec!["fnis".into()];
+    let state = status(&mut store, &off, A::SetUpTools { kinds });
+    assert_eq!(state.tools[1].arguments, r#"RedirectFiles="{output}""#);
+    let ids: Vec<_> = state.tools.iter().rev().map(|t| t.id.clone()).collect();
+    let tools = status(&mut store, &off, A::OrderTools { ids: ids.clone() }).tools;
+    assert_eq!(names(&tools), ["FNIS", "Pandora Behaviour Engine+"]);
+    let short = A::OrderTools {
+        ids: ids[..1].to_vec(),
+    };
+    // Those from mods may be missing in what the page sends, so this only moves nothing.
+    status(&mut store, &off, short);
+    let on = save(
+        &mut store,
+        &off,
+        &[(&shapes, true), (&walking, true), (&old, true)],
+    );
+    let state = status(&mut store, &on, A::Status {});
+    let expected = ["FNIS", "Bodies", "Pandora Behaviour Engine+"];
+    assert_eq!(names(&state.tools), expected);
+    assert!(state.tools[1].pinned);
+    assert_eq!(positions(&root.join("local.db")), [0, 1, 2]);
+}
+
+#[test]
+fn a_tool_that_moved_keeps_its_settings() {
+    let temp = tempdir().unwrap();
+    let mut store = Store::open(&temp.path().join("local.db")).unwrap();
+    let first = program(temp.path(), "Editor");
+    let tool = add(&mut store, &first).remove(0);
+    add(&mut store, &program(temp.path(), "Other"));
+    let pin = A::PinTool {
+        id: tool.id.clone(),
+        pinned: true,
+    };
+    act(&mut store, pin);
+    let moved = temp.path().join("New place");
+    fs::create_dir(&moved).unwrap();
+    let moved = moved.join(first.file_name().unwrap());
+    fs::rename(&first, &moved).unwrap();
+    // It stays in the list, because a drive can be missing for a while.
+    assert_eq!(act(&mut store, A::Status {})[0].status, "missing");
+    let mut find = |path: &Path| {
+        let id = tool.id.clone();
+        store.launcher(None, A::FindTool { id }, Some(path))
+    };
+    let other = program(temp.path(), "Other");
+    assert_eq!(find(&other).unwrap_err().code, "TOOL_THERE");
+    assert_eq!(find(&first).unwrap_err().code, "INVALID_TOOL");
+    let tools = find(&moved).unwrap().tools;
+    assert_ne!(tools[0].status, "missing");
+    assert!(tools[0].pinned && tools[0].id == tool.id);
 }

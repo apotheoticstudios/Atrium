@@ -1,17 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Icon, type IconName } from '../icons'
 import type { OpenRun } from '../history'
-import type { LaunchAction, LaunchState, Tool as Program } from '../launcher'
+import type { LaunchAction, LaunchState, Tool as Program, ToolOffer } from '../launcher'
+import { Menu, type MenuAt } from './Dialog'
 import { failure } from './failure'
 import { useDrag, land } from './drag'
 import { useList, type Column } from './List'
+import type { Note } from './Notice'
 import { move } from './order'
 import { Release } from './RunReport'
-import { Tool } from './Toolbar'
+import { below, Tool } from './Toolbar'
 import type { Desk } from '../requests'
 import { ToolEdit } from './ToolEdit'
 import { hint } from './Hint'
-import { fileName, when } from './words'
+import { count, fileName, list, when } from './words'
 
 export const PURGE = 'purge'
 const MOST = 4
@@ -57,6 +59,11 @@ type Item = { tool: Program; status: string; last: number | undefined }
 const states = {
   ready: { label: 'Ready', title: 'The program is where it should be', className: 'muted' },
   missing: { label: 'Not found', title: 'The program was moved or deleted', className: 'cross' },
+  undeployed: {
+    label: 'Deploy first',
+    title: 'Its mod is not in the game folder yet',
+    className: 'muted',
+  },
   unsupported: { label: 'Can’t run', title: 'It does not run on this PC', className: 'cross' },
 }
 const columns: Column<Item>[] = [
@@ -69,10 +76,28 @@ const columns: Column<Item>[] = [
   { label: 'Last run', grow: true, value: ({ last }) => last },
   { label: '', name: 'Actions' },
 ]
+/** The question whether to set up tools that came with mods. */
+export function setUpNote(offers: ToolOffer[], setUp: () => void, close: () => void): Note {
+  const names = offers.map(({ name }) => name.replace(' Behaviour Engine+', ''))
+  const one = names.length === 1
+  // The others have no setting for a folder.
+  const folders = offers.some(({ kind }) => ['pandora', 'bodyslide', 'fnis'].includes(kind))
+  const gives = ` and gives ${one ? 'it' : 'them'} the folders of this profile`
+  return {
+    kind: 'check',
+    title: `Set up ${one ? names[0] : count(names.length, 'tool')}?`,
+    text: `Atrium adds ${one ? 'it' : list(names, 5)} to Tools${folders ? gives : ''}.`,
+    actions: [
+      { label: 'Set up', go: setUp },
+      { label: 'Not now', go: close },
+    ],
+  }
+}
 const text = ({ tool }: Item) => tool.name + ' ' + uses(tool)
 
 export function Tools({
   tools,
+  offers,
   at,
   pinPurge,
   sort,
@@ -86,6 +111,8 @@ export function Tools({
   act,
 }: {
   tools: Program[]
+  /** What the mods of the profile have besides. */
+  offers: ToolOffer[]
   /** The tool that the sidebar wants to show here. */
   at: string | undefined
   pinPurge: (on: boolean) => void
@@ -106,6 +133,8 @@ export function Tools({
   const table = useRef<HTMLDivElement>(null)
   const [error, setError] = useState('')
   const [edited, setEdited] = useState<string | null>(null)
+  const [menu, setMenu] = useState<MenuAt>()
+  const closeMenu = useCallback(() => setMenu(undefined), [])
   const open = (tool: Program) => live.find(({ game, subject }) => !game && subject === tool.name)
   const items = useMemo(
     () =>
@@ -123,10 +152,10 @@ export function Tools({
       }),
     [tools, live, runs],
   )
-  const list = useList('tools', columns, items, text)
-  const byId = new Map(list.shown.map((item) => [item.tool.id, item]))
+  const rows = useList('tools', columns, items, text)
+  const byId = new Map(rows.shown.map((item) => [item.tool.id, item]))
   // Sorting keeps the pinned ones on top.
-  const shown = first(list.shown.map(({ tool }) => tool)).map((tool) => byId.get(tool.id)!)
+  const shown = first(rows.shown.map(({ tool }) => tool)).map((tool) => byId.get(tool.id)!)
   const { landing, grip } = useDrag(table, tools.length, (from, to) => {
     // Purge stays the first.
     const order = move(
@@ -162,7 +191,13 @@ export function Tools({
     <>
       <div className="at-tools at-logbar" role="toolbar" aria-label="Tools">
         <div>
-          <Tool className="primary" onClick={() => void attempt(add)}>
+          <Tool
+            className="primary"
+            menu={offers.length ? !!menu : undefined}
+            onClick={(e) =>
+              offers.length ? setMenu(menu ? undefined : below(e)) : void attempt(add)
+            }
+          >
             Add tool
           </Tool>
           {error && (
@@ -183,11 +218,11 @@ export function Tools({
         role="table"
         aria-label="Tools"
         className={
-          'at-sheet table at-mods at-toollist' + (list.sorted || list.query ? ' resorted' : '')
+          'at-sheet table at-mods at-toollist' + (rows.sorted || rows.query ? ' resorted' : '')
         }
-        style={list.style}
+        style={rows.style}
       >
-        {list.head}
+        {rows.head}
         {shown.map(({ tool, status, last }, i) => {
           const own = tool.id === PURGE
           const on = tool.pinned
@@ -288,6 +323,14 @@ export function Tools({
                   <>
                     {desk && open(tool) ? (
                       <Release desk={desk} id={open(tool)!.id} name={tool.name} />
+                    ) : tool.status === 'missing' ? (
+                      <Tool
+                        label={'Find ' + tool.name}
+                        title="Choose where the program is now"
+                        onClick={() => void attempt(() => act({ type: 'findTool', id: tool.id }))}
+                      >
+                        Find
+                      </Tool>
                     ) : (
                       tool.status === 'ready' && (
                         <Tool
@@ -314,6 +357,22 @@ export function Tools({
         })}
         {!shown.length && <p className="at-none t-small">No tools match.</p>}
       </div>
+      {menu && (
+        <Menu
+          at={menu}
+          label="Add tool"
+          items={[
+            ...offers.map(({ kind, name }) => ({
+              label: name,
+              title: 'One of your mods has it',
+              go: () => void attempt(() => act({ type: 'setUpTools', kinds: [kind] })),
+            })),
+            null,
+            { label: 'Other program', go: () => void attempt(add) },
+          ]}
+          close={closeMenu}
+        />
+      )}
       {editing && (
         <ToolEdit
           key={editing.id}

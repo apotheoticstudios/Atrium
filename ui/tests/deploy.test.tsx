@@ -18,6 +18,7 @@ import type { Progress } from '../types'
 import {
   add,
   app,
+  bridge,
   button,
   deployment as api,
   desk,
@@ -783,6 +784,107 @@ test('tools run, and the person can name, order and pin them', async () => {
   await wait(100)
   expect(names()).toEqual(['Purge mods', 'Nemesis', 'SSEEdit'])
   expect(document.querySelector('.at-pins [aria-label="Run My tool"]')).toBeNull()
+})
+
+/** A mod with these programs, as people install some tools. */
+async function toolMod(name: string, n: number, programs: string[]) {
+  const details = { name, version: '1.0', category: '', author: '' }
+  const files = programs.map((path) => [path, [n]])
+  const { variantId } = (await bridge({ fixture: n, details, files })) as { variantId: string }
+  return { variantId, enabled: true }
+}
+test('a tool from a mod asks once, and is there while its mod is on', async () => {
+  const sent: LaunchAction[] = []
+  const spy: LauncherApi = (target, action) => {
+    if (action.type !== 'status') sent.push(action)
+    return launcher(target, action)
+  }
+  const pandora = await toolMod('Walking', 3, ['Pandora Behaviour Engine+.exe'])
+  const shapes = 'CalienteTools/BodySlide/'
+  const slide = await toolMod('Shapes', 4, [
+    shapes + 'BodySlide x64.exe',
+    shapes + 'OutfitStudio x64.exe',
+  ])
+  await mount({ launcher: spy })
+  await wait(200)
+  expect(document.querySelector('.at-note')).toBeNull()
+  const revision = async () => (await profile()).revision
+  const rows = (await profile()).rows
+  const give = async (...more: typeof rows) => {
+    const target = { id: 'default', revision: await revision() }
+    await dispatch({ type: 'save', target, rows: [...rows, ...more] })
+    await mount({ launcher: spy })
+    await wait(200)
+  }
+  await give(pandora)
+  expect(text('.at-note b')).toBe('Set up Pandora?')
+  expect(text('.at-note p')).toBe(
+    'Atrium adds it to Tools and gives it the folders of this profile.',
+  )
+  await press('Set up')
+  await wait(200)
+  expect(sent).toEqual([{ type: 'setUpTools', kinds: ['pandora'] }])
+  expect(document.querySelector('.at-note')).toBeNull()
+  await visit('tools')
+  expect(text('.at-toollist')).toContain('Deploy first')
+  expect(button('Run Pandora Behaviour Engine+')).toBeUndefined()
+  expect(button('Find Pandora Behaviour Engine+')).toBeUndefined()
+  await press('Pin Pandora Behaviour Engine+')
+  await wait(100)
+
+  // Several at once are one question, and it stays answered.
+  await give(pandora, slide)
+  expect(text('.at-note b')).toBe('Set up 2 tools?')
+  expect(text('.at-note p')).toContain('adds BodySlide and Outfit Studio to Tools')
+  await press('Not now')
+  await mount({ launcher: spy })
+  await wait(200)
+  expect(document.querySelector('.at-note')).toBeNull()
+  await visit('tools')
+  await press('Add tool')
+  const items = () => [...document.querySelectorAll('[role=menuitem]')].map((el) => el.textContent)
+  expect(items()).toEqual(['BodySlide', 'Outfit Studio', 'Other program'])
+  await press('Outfit Studio')
+  await wait(100)
+  expect(text('.at-toollist')).toContain('Outfit Studio')
+  await press('Add tool')
+  expect(items()).toEqual(['BodySlide', 'Other program'])
+
+  // Without the mod, its tool is gone from the list and the sidebar, and comes back with its pin.
+  const pin = () => document.querySelector('.at-pins [aria-label*=Pandora]')
+  expect(pin()).not.toBeNull()
+  await give(slide)
+  await visit('tools')
+  expect(pin()).toBeNull()
+  expect(text('.at-toollist')).not.toContain('Pandora')
+  expect(text('.at-toollist')).toContain('Outfit Studio')
+  await give(pandora, slide)
+  expect(pin()).not.toBeNull()
+  expect(document.querySelector('.at-note')).toBeNull()
+})
+
+test('a program that is gone can be found again', async () => {
+  const place = (name: string) => {
+    const path = join(app.dir, name)
+    writeFileSync(path, '')
+    writeFileSync(join(app.dir, 'tool'), path)
+    return path
+  }
+  const first = place('Mine.exe')
+  await mount()
+  await visit('tools')
+  await press('Add tool')
+  await wait(100)
+  rmSync(first)
+  await mount()
+  await visit('tools')
+  await wait(100)
+  expect(text('.at-toollist .cross')).toBe('Not found')
+  place('Moved.exe')
+  await press('Find Mine')
+  await wait(100)
+  expect(document.querySelector('.at-toollist .cross')?.textContent).not.toBe('Not found')
+  expect(button('Find Mine')).toBeUndefined()
 })
 
 test('a version that another mod replaces in the library keeps the deploy honest', async () => {

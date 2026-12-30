@@ -31,8 +31,9 @@ export function ToolEdit({
     setBusy(true)
     setError('')
     try {
-      await work()
-      close()
+      // Nothing comes back from a file dialog that was cancelled.
+      if ((await work()) === null) setBusy(false)
+      else close()
     } catch (err) {
       setError(failure(err).message)
       setBusy(false)
@@ -68,11 +69,16 @@ export function ToolEdit({
           <div className="at-pick" role="group" aria-label="Program">
             <output className="t-path">{tool.path}</output>
             <Tool off={again}>Auto-find</Tool>
-            <Tool off={again}>Browse</Tool>
+            <Tool
+              off={tool.status === 'missing' ? undefined : again}
+              onClick={() => void attempt(() => act({ type: 'findTool', id: tool.id }))}
+            >
+              Browse
+            </Tool>
           </div>
           {tool.status === 'missing' && (
             <p className="at-fail2 t-small">
-              This program was moved or deleted. Add it again, then remove this one.
+              This program was moved or deleted. Browse for where it is now.
             </p>
           )}
           <label className="t-small" htmlFor={id + 'command'}>

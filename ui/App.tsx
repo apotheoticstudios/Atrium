@@ -39,7 +39,7 @@ import { MoveLibrary, Rescue } from './features/Rescue'
 import { useSections } from './features/sections'
 import { FirstStart, Settings, type Theme } from './features/Settings'
 import { Sidebar, type Page } from './features/Sidebar'
-import { Mark, PURGE, sortTools, Tools } from './features/Tools'
+import { Mark, PURGE, setUpNote, sortTools, Tools } from './features/Tools'
 import { count, list } from './features/words'
 import { Icon } from './icons'
 import { useKept } from './kept'
@@ -197,6 +197,9 @@ export function App(props: AppProps) {
   /** The library keeps the pins of the tools. Purge is not one of them. */
   const [pins, setPins] = useKept('pins', [PURGE])
   const [runs, setRuns] = useKept<Record<string, Record<string, number>>>('runs', {})
+  /** Which kinds of tools Atrium asked about in each profile. */
+  const [asked, setAsked] = useKept<Record<string, string[]>>('asked', {})
+  const asking = useRef<Note | null>(null)
   const [deployed, setDeployed] = useKept<Deployed | null>('deployed', null)
   /** The game or the library are changing in Settings, and an import. */
   const locked = useRef({ settings: false, import: false })
@@ -522,23 +525,49 @@ export function App(props: AppProps) {
     setReport(undefined)
     setPast([])
     setTurns([])
+    setNote((note) => (note === asking.current ? null : note))
   }, [id])
 
   /** Works on the open profile unless there is another. */
   const act = useCallback(
     async (action: LaunchAction, other?: Target) => {
-      const next = await launcher!(other ?? (await save()), action)
-      if (next && !other) setLaunch(next)
+      const own = other ?? (await save())
+      const next = await launcher!(own, action)
+      if (next && !other) setLaunch({ ...next, profile: own.id })
       return next
     },
     [launcher, save],
   )
+  // Which tools there are depends on the mods that are on, and on what is deployed.
+  const still = !busy && !collections.installing && !jobs.some((job) => !job.failed)
+  const loaded = useRef('')
   useEffect(() => {
-    if (!launcher || !id) return
+    if (!launcher || !id || (!still && loaded.current === id)) return
+    loaded.current = id
     act({ type: 'status' }).catch(() => {
       // The screens that need it say what is missing.
     })
-  }, [launcher, id, act])
+  }, [launcher, id, revision, installed, still, act])
+  /** Asks once for each tool and profile, when nothing else is said or done. */
+  useEffect(() => {
+    if (!still || note || !id || launch?.profile !== id) return
+    const known = asked[id] ?? []
+    const offers = launch.offers?.filter(({ kind }) => !known.includes(kind)) ?? []
+    if (!offers.length) return
+    const kinds = offers.map(({ kind }) => kind)
+    setAsked({ ...asked, [id]: [...known, ...kinds] })
+    asking.current = setUpNote(
+      offers,
+      () => {
+        setNote(null)
+        act({ type: 'setUpTools', kinds }).catch((err) =>
+          setNote({ kind: 'cross', title: 'Can’t set this up', text: failure(err).message }),
+        )
+      },
+      () => setNote(null),
+    )
+    setNote(asking.current)
+  }, [still, note, id, launch, asked, setAsked, act])
 
   const sorts = useRef(0)
   /** Shows the new order at once. Only the answer to the last one counts. */
@@ -549,7 +578,7 @@ export function App(props: AppProps) {
     )
     try {
       const next = await launcher!(await save(), { type: 'orderTools', ids })
-      if (next && turn === sorts.current) setLaunch(next)
+      if (next && turn === sorts.current) setLaunch((old) => ({ ...next, profile: old?.profile }))
     } catch (err) {
       await act({ type: 'status' })
       throw err
@@ -922,7 +951,10 @@ export function App(props: AppProps) {
             ...tool,
             mark: <Mark tool={tool} />,
             busy: running.includes(tool.id),
-            go: () => (tool.status === 'missing' ? go('tools', tool.id) : void run(tool.id)),
+            go: () =>
+              ['missing', 'undeployed'].includes(tool.status)
+                ? go('tools', tool.id)
+                : void run(tool.id),
           },
     )
   const settings = {
@@ -1205,6 +1237,7 @@ export function App(props: AppProps) {
         {page === 'tools' && (
           <Tools
             tools={tools}
+            offers={launch?.offers ?? []}
             at={at}
             pinPurge={(on) => setPins(on ? [PURGE] : [])}
             sort={sortList}

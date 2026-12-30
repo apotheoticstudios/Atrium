@@ -10,6 +10,7 @@ export function Tool({
   off,
   disabled,
   pressed,
+  menu,
   label,
   onClick,
 }: {
@@ -20,6 +21,8 @@ export function Tool({
   off?: string
   disabled?: boolean
   pressed?: boolean
+  /** It opens a menu, which is open or not. */
+  menu?: boolean
   /** Said by a screen reader in place of a sign. */
   label?: string
   onClick?: (e: MouseEvent<HTMLButtonElement>) => void
@@ -31,6 +34,8 @@ export function Tool({
       {...hint(off ?? title)}
       disabled={disabled || !!off}
       aria-pressed={pressed}
+      aria-haspopup={menu === undefined ? undefined : 'menu'}
+      aria-expanded={menu}
       aria-label={label}
       onClick={onClick}
     >

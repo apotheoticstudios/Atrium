@@ -4,7 +4,10 @@
 //! backslash before a quotation mark means, so taking the text apart and quoting it again would
 //! break some of them. Atrium only puts real folders in the place of `{game}`, `{data}`,
 //! `{plugins}` and `{output}`.
-use super::{install, TOOL};
+use super::{
+    from_mods::{find, is_from_mod, unavailable, InMod},
+    install, TOOL,
+};
 use crate::{
     check, library,
     path_key::plain_path,
@@ -50,6 +53,10 @@ const GAME_TOOL: Failure = Failure::new(
     "GAME_TOOL",
     "Skyrim and SKSE are not tools. Choose the game folder here, then start them from the Run box in Mod Organizer.",
 );
+pub(super) const UNAVAILABLE: Failure = Failure::new(
+    "TOOL_UNAVAILABLE",
+    "This tool was moved or deleted, or it does not run on this computer.",
+);
 const LONG: Failure = Failure::new(
     "LONG_ARGUMENTS",
     "The arguments are too long for Windows. Shorten them, then try again.",
@@ -61,6 +68,7 @@ pub struct Tool {
     pub id: String,
     pub name: String,
     pub path: String,
+    /// "ready", "unsupported", "missing", or "undeployed" if its mod is not in the game yet.
     pub status: &'static str,
     /// Which known tool this is, for its icon, or "other".
     pub kind: &'static str,
@@ -94,13 +102,20 @@ impl fmt::Display for ToolStart {
     }
 }
 
-struct Known {
-    kind: &'static str,
-    name: &'static str,
+pub(super) struct Known {
+    pub(super) kind: &'static str,
+    pub(super) name: &'static str,
     /// Its file names as `file_key` returns them.
     files: &'static [&'static str],
-    arguments: &'static str,
+    pub(super) arguments: &'static str,
     needs_deployment: bool,
+}
+impl Known {
+    /// Which of its files this is.
+    pub(super) fn rank(&self, path: &Path) -> Option<usize> {
+        let key = file_key(path);
+        self.files.iter().position(|file| *file == key)
+    }
 }
 const fn known(
     kind: &'static str,
@@ -152,7 +167,7 @@ const KNOWN: [Known; 17] = [
         "fnis",
         "FNIS",
         &["generatefnisforusers", "generatefnisformodders"],
-        "",
+        r#"RedirectFiles="{output}""#,
     ),
     known(
         "nemesis",
@@ -160,7 +175,13 @@ const KNOWN: [Known; 17] = [
         &["nemesisunlimitedbehaviorengine"],
         "",
     ),
-    known("bodyslide", "BodySlide", &["bodyslide"], ""),
+    // `launcher/bodyslide.rs` gives it the same folder for what its own window builds.
+    known(
+        "bodyslide",
+        "BodySlide",
+        &["bodyslide"],
+        r#"--targetdir "{output}""#,
+    ),
     known("outfitstudio", "Outfit Studio", &["outfitstudio"], ""),
     known("dyndolod", "DynDOLOD", &["dyndolod"], DYNDOLOD),
     known("texgen", "TexGen", &["texgen"], DYNDOLOD),
@@ -206,7 +227,7 @@ fn file_key(path: &Path) -> String {
     key.retain(|c| c.is_ascii_alphanumeric());
     key.replace("x64", "").replace("64", "")
 }
-fn recognise(path: &Path) -> Option<&'static Known> {
+pub(super) fn recognise(path: &Path) -> Option<&'static Known> {
     let key = file_key(path);
     KNOWN.iter().find(|tool| tool.files.contains(&key.as_str()))
 }
@@ -243,7 +264,7 @@ fn starts_game(path: &Path) -> bool {
         .iter()
         .any(|game| name.eq_ignore_ascii_case(game))
 }
-fn tool_status(path: &Path) -> &'static str {
+pub(super) fn tool_status(path: &Path) -> &'static str {
     let is_exe = path
         .extension()
         .is_some_and(|v| v.eq_ignore_ascii_case("exe"));
@@ -259,6 +280,22 @@ fn tool_status(path: &Path) -> &'static str {
         Some(_) if runs_here => "ready",
         Some(_) => "unsupported",
     }
+}
+
+/// The path to save for a program that the user chose.
+fn picked(selected: &Path) -> Result<String> {
+    if !app_bundle(selected) && !install::regular(selected) {
+        return Err(TOOL);
+    }
+    if starts_game(selected) {
+        return Err(GAME_TOOL);
+    }
+    let path = selected.canonicalize().map_err(|_| TOOL)?;
+    let text = path.to_str().ok_or(TOOL)?;
+    if text.chars().any(char::is_control) || tool_status(&path) == "missing" {
+        return Err(TOOL);
+    }
+    Ok(text.to_owned())
 }
 
 /// The arguments without the ones whose folder nobody has chosen yet. The tool then looks for it
@@ -329,52 +366,66 @@ fn place(
 }
 
 impl Store {
-    pub(super) fn tools(&self) -> Result<Vec<Tool>> {
+    /// The list for a profile, without tools from mods that are not on in it.
+    pub(super) fn tools(&self, in_mods: &[InMod]) -> Result<Vec<Tool>> {
+        let data = self.data_folder()?;
         let mut query = self.0.prepare(
             "SELECT id,name,path,arguments,pinned FROM local_tools ORDER BY position,id",
         )?;
         let tools = query
             .query_map([], |r| {
-                let path: String = r.get(2)?;
-                let known = recognise(Path::new(&path));
-                Ok(Tool {
+                let saved: String = r.get(2)?;
+                let known = recognise(Path::new(&saved));
+                let Some((path, status)) = find(&saved, in_mods, data.as_deref()) else {
+                    return Ok(None);
+                };
+                Ok(Some(Tool {
                     id: r.get(0)?,
                     name: r.get(1)?,
-                    status: tool_status(Path::new(&path)),
+                    status,
                     kind: known.map_or("other", |tool| tool.kind),
                     arguments: r.get(3)?,
                     suggested: known.map_or("", |tool| tool.arguments),
                     needs_deployment: known.is_some_and(|tool| tool.needs_deployment),
                     pinned: r.get(4)?,
-                    path: plain_path(&path),
-                })
+                    path: plain_path(&path.to_string_lossy()),
+                }))
             })?
+            .filter_map(rusqlite::Result::transpose)
             .collect::<rusqlite::Result<_>>()?;
         Ok(tools)
     }
-    pub(super) fn add_tool(&self, selected: &Path) -> Result<()> {
-        if !app_bundle(selected) && !install::regular(selected) {
-            return Err(TOOL);
+    pub(super) fn add_tool(&self, selected: &Path, target: Option<&Target>) -> Result<()> {
+        let text = picked(selected)?;
+        // It can be there from its mod.
+        let there = self.tools(&self.in_mods(target)?)?;
+        if there.iter().any(|tool| tool.path == plain_path(&text)) {
+            return Ok(());
         }
-        if starts_game(selected) {
-            return Err(GAME_TOOL);
-        }
-        let path = selected.canonicalize().map_err(|_| TOOL)?;
-        let text = path.to_str().ok_or(TOOL)?;
-        if text.chars().any(char::is_control) || tool_status(&path) == "missing" {
-            return Err(TOOL);
-        }
-        let (name, arguments) = match recognise(&path) {
+        let path = Path::new(&text);
+        let (name, arguments) = match recognise(path) {
             Some(tool) => (tool.name, tool.arguments),
             None => (path.file_stem().and_then(|v| v.to_str()).ok_or(TOOL)?, ""),
         };
-        self.0.execute(
-            "INSERT INTO local_tools(id,name,path,arguments,position)
-             VALUES(lower(hex(randomblob(16))),?1,?2,?3,(SELECT COUNT(*) FROM local_tools))
-             ON CONFLICT(path) DO NOTHING",
-            params![name, text, arguments],
-        )?;
-        Ok(())
+        self.insert_tool(name, &text, arguments)
+    }
+    /// Says where the program of a tool is now. Everything else about it stays.
+    pub(super) fn find_tool(&self, id: &str, selected: &Path) -> Result<()> {
+        let text = picked(selected)?;
+        if is_from_mod(&self.tool_file(id)?) {
+            return Err(GONE);
+        }
+        let other = "SELECT 1 FROM local_tools WHERE path=?1 AND id<>?2";
+        if self.0.prepare(other)?.exists([&text, id])? {
+            return Err(Failure::new(
+                "TOOL_THERE",
+                "This program is in the list already.",
+            ));
+        }
+        self.change_tool(
+            "UPDATE local_tools SET path=?2 WHERE id=?1",
+            params![id, text],
+        )
     }
     /// Removing one twice is fine.
     pub(super) fn remove_tool(&mut self, id: &str) -> Result<()> {
@@ -412,7 +463,8 @@ impl Store {
         if arguments.chars().count() > LONGEST_ARGUMENTS {
             return Err(LONG);
         }
-        if !arguments.is_empty() && SHELLS.contains(&stem(&self.tool_file(id)?).as_str()) {
+        if !arguments.is_empty() && SHELLS.contains(&stem(Path::new(&self.tool_file(id)?)).as_str())
+        {
             return Err(Failure::new(
                 "SHELL_ARGUMENTS",
                 "This program would run other programs from its arguments. Add the program that you want to start instead.",
@@ -423,13 +475,11 @@ impl Store {
             params![id, arguments],
         )
     }
-    pub(super) fn pin_tool(&self, id: &str, pinned: bool) -> Result<()> {
-        let others: usize = self.0.query_row(
-            "SELECT COUNT(*) FROM local_tools WHERE pinned AND id<>?1",
-            [id],
-            |r| r.get(0),
-        )?;
-        if pinned && others >= PINS {
+    pub(super) fn pin_tool(&self, id: &str, pinned: bool, target: Option<&Target>) -> Result<()> {
+        // Only what the list shows counts, or nobody could tell which one to unpin.
+        let there = self.tools(&self.in_mods(target)?)?;
+        let others = there.iter().filter(|tool| tool.pinned && tool.id != id);
+        if pinned && others.count() >= PINS {
             return Err(Failure::new(
                 "TOO_MANY_PINS",
                 "Four tools are already pinned. Unpin one of them first.",
@@ -440,23 +490,36 @@ impl Store {
             params![id, pinned],
         )
     }
-    /// `ids` names every tool once, in the new order.
+    /// `ids` names every tool once, in the new order. Those from mods can be missing, because the
+    /// list only has them for some profiles. They keep their place.
     pub(super) fn order_tools(&mut self, ids: &[String]) -> Result<()> {
         let tx = self.0.transaction()?;
         // A second page may have added or removed one since this one loaded its list.
         let mut wanted: Vec<_> = ids.iter().collect();
         wanted.sort();
         let current = tx
-            .prepare("SELECT id FROM local_tools ORDER BY id")?
-            .query_map([], |r| r.get(0))?
-            .collect::<rusqlite::Result<Vec<String>>>()?;
-        if !wanted.into_iter().eq(&current) {
+            .prepare("SELECT id,path FROM local_tools ORDER BY position,id")?
+            .query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?
+            .collect::<rusqlite::Result<Vec<(String, String)>>>()?;
+        let named = |id: &String| wanted.binary_search(&id).is_ok();
+        let hidden = |(id, path): &(String, String)| is_from_mod(path) && !named(id);
+        let mut listed: Vec<_> = current.iter().filter(|tool| !hidden(tool)).collect();
+        listed.sort();
+        if !wanted.iter().copied().eq(listed.iter().map(|(id, _)| id)) {
             return Err(Failure::new(
                 "STALE_TOOLS",
                 "The list of tools changed in the meantime. Reload it, then try again.",
             ));
         }
-        for (position, id) in ids.iter().enumerate() {
+        let mut next = ids.iter();
+        let order = current.iter().filter_map(|tool| {
+            if hidden(tool) {
+                Some(&tool.0)
+            } else {
+                next.next()
+            }
+        });
+        for (position, id) in order.enumerate() {
             tx.execute(
                 "UPDATE local_tools SET position=?2 WHERE id=?1",
                 params![id, position],
@@ -470,14 +533,14 @@ impl Store {
             _ => Ok(()),
         }
     }
-    fn tool_file(&self, id: &str) -> Result<PathBuf> {
+    fn tool_file(&self, id: &str) -> Result<String> {
         let path = self
             .0
             .query_row("SELECT path FROM local_tools WHERE id=?1", [id], |r| {
                 r.get::<_, String>(0)
             })
             .optional()?;
-        path.map(PathBuf::from).ok_or(GONE)
+        path.ok_or(GONE)
     }
 
     /// How to start a tool for a profile. Ask again after native user confirmation, and only
@@ -487,14 +550,14 @@ impl Store {
         if let Some(target) = target {
             check(&self.0, target)?;
         }
-        let path = self.tool_file(id)?;
+        let saved = self.tool_file(id)?;
+        let data = self.data_folder()?;
+        let (path, status) =
+            find(&saved, &self.in_mods(target)?, data.as_deref()).ok_or(UNAVAILABLE)?;
         let program = Some(path.as_path())
-            .filter(|path| tool_status(path) == "ready")
+            .filter(|_| status == "ready")
             .and_then(startable)
-            .ok_or(Failure::new(
-                "TOOL_UNAVAILABLE",
-                "This tool was moved or deleted, or it does not run on this computer.",
-            ))?;
+            .ok_or(unavailable(status))?;
         let sql = "SELECT name,arguments FROM local_tools WHERE id=?1";
         let row = |r: &rusqlite::Row| Ok((r.get(0)?, r.get(1)?));
         let (name, arguments): (String, String) = self.0.query_row(sql, [id], row)?;
@@ -511,8 +574,10 @@ impl Store {
     /// The folder that a tool gets for its output, if its arguments ask for one.
     pub(crate) fn output_for(&self, program: &Path, target: &Target) -> Result<Option<String>> {
         let path = program.canonicalize().unwrap_or(program.to_owned());
-        let sql = "SELECT 1 FROM local_tools WHERE path=?1 AND instr(arguments,'{output}')";
-        if !self.0.prepare(sql)?.exists([path.to_str()])? {
+        let there = self.tools(&self.in_mods(Some(target))?)?;
+        let own = plain_path(path.to_str().ok_or(TOOL)?);
+        let asks = |tool: &Tool| tool.path == own && tool.arguments.contains("{output}");
+        if !there.iter().any(asks) {
             return Ok(None);
         }
         self.folder_for(Some(target), &path, "output")

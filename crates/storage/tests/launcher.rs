@@ -268,6 +268,8 @@ fn no_webview_action_accepts_a_path_or_command_line() {
         r#"{"type":"setArguments","path":"/tmp","arguments":""}"#,
         r#"{"type":"runGame","skse":true,"arguments":"--unsafe"}"#,
         r#"{"type":"runGame","skse":true,"path":"/tmp"}"#,
+        r#"{"type":"findTool","id":"abc","path":"/tmp"}"#,
+        r#"{"type":"setUpTools","kinds":["pandora"],"path":"/tmp"}"#,
         r#"{"type":"import","group":"../saves"}"#,
     ] {
         assert!(serde_json::from_str::<A>(s).is_err(), "{s}");
@@ -280,6 +282,7 @@ fn no_webview_action_accepts_a_path_or_command_line() {
         r#"{"type":"renameTool","id":"abc","name":"LOOT"}"#,
         r#"{"type":"pinTool","id":"abc","pinned":true}"#,
         r#"{"type":"orderTools","ids":["abc"]}"#,
+        r#"{"type":"setUpTools","kinds":["pandora"]}"#,
     ] {
         assert!(serde_json::from_str::<A>(s).is_ok(), "{s}");
     }

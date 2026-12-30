@@ -344,8 +344,10 @@ impl Store {
             self.outside(&folders)?;
         }
         if let (Some(target), Some(output)) = (tool, &output) {
-            if kind_of(program) == Some("pandora") {
-                self.settle_pandora(program, target, output, places)?;
+            match kind_of(program) {
+                Some("pandora") => self.settle_pandora(program, target, output, places)?,
+                Some("bodyslide") => self.settle_bodyslide(program, target, output)?,
+                _ => (),
             }
         }
         let name = program.file_name().unwrap_or_default();

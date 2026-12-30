@@ -1,8 +1,10 @@
 //! Offline launch preparation. Only a native picker supplies new filesystem
 //! paths. Inspecting a game never starts it or writes into its installation.
 //! The desktop starts programs, with what `tool_start` or `game_path` gives it.
+mod bodyslide;
 mod change;
 mod compat;
+mod from_mods;
 mod install;
 mod pandora;
 mod steam;
@@ -17,6 +19,7 @@ use crate::{
     unpack, Failure, Inspect, Result, Store, Target,
 };
 pub(crate) use change::stopped as version_stopped;
+pub use from_mods::Offer;
 pub use install::Installation;
 pub(crate) use install::{is_game, regular as is_regular, small_text};
 use rusqlite::{params, OptionalExtension};
@@ -72,6 +75,14 @@ pub enum LaunchAction {
         id: String,
         pinned: bool,
     },
+    /// Says where the program of a tool is now.
+    FindTool {
+        id: String,
+    },
+    /// Adds these kinds of tools that the profile has in its mods.
+    SetUpTools {
+        kinds: Vec<String>,
+    },
     /// Names every tool once.
     OrderTools {
         ids: Vec<String>,
@@ -84,6 +95,8 @@ pub struct LaunchState {
     pub platform: &'static str,
     pub data: Option<ProfileData>,
     pub tools: Vec<Tool>,
+    /// What the mods of the profile have besides, and Atrium could set up.
+    pub offers: Vec<Offer>,
     /// Lists no more than 20 of the problems with plugins and files.
     pub checks: Vec<Check>,
     /// How many problems block the launch, listed or not.
@@ -341,11 +354,13 @@ impl Store {
             LaunchAction::Detect {} => {
                 self.remember_game(install::detect(steam_roots(), other_stores())?)?
             }
-            LaunchAction::AddTool {} => self.add_tool(choice()?)?,
+            LaunchAction::AddTool {} => self.add_tool(choice()?, target.as_ref())?,
+            LaunchAction::FindTool { id } => self.find_tool(&id, choice()?)?,
+            LaunchAction::SetUpTools { kinds } => self.set_up_tools(target.as_ref(), &kinds)?,
             LaunchAction::RemoveTool { id } => self.remove_tool(&id)?,
             LaunchAction::RenameTool { id, name } => self.rename_tool(&id, &name)?,
             LaunchAction::SetArguments { id, arguments } => self.set_arguments(&id, &arguments)?,
-            LaunchAction::PinTool { id, pinned } => self.pin_tool(&id, pinned)?,
+            LaunchAction::PinTool { id, pinned } => self.pin_tool(&id, pinned, target.as_ref())?,
             LaunchAction::OrderTools { ids } => self.order_tools(&ids)?,
             LaunchAction::Import { group } | LaunchAction::Export { group } => {
                 let _lock = library::lock(&self.1)?;
@@ -403,6 +418,7 @@ impl Store {
         let mut go_on = |_| true;
         let progress = spare.unwrap_or(&mut go_on);
         let game = self.selected_game()?;
+        let in_mods = self.in_mods(target.as_ref())?;
         let deployed = self.deployment_state()?;
         let data = target
             .as_ref()
@@ -615,7 +631,8 @@ impl Store {
             }),
             platform,
             data,
-            tools: self.tools()?,
+            tools: self.tools(&in_mods)?,
+            offers: self.offers(&in_mods)?,
             checks,
             blockers,
             report,

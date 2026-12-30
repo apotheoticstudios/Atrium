@@ -139,7 +139,7 @@ async fn launch(
             };
             Some(dialog(&app).set_title(title).pick_folder().await)
         }
-        LaunchAction::AddTool {} => {
+        LaunchAction::AddTool {} | LaunchAction::FindTool { .. } => {
             let dialog = dialog(&app).set_title("Register a local application");
             #[cfg(target_os = "macos")]
             let dialog = dialog.add_filter("Applications", &["app", "exe"]);
