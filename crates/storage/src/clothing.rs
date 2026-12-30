@@ -44,6 +44,10 @@ pub(crate) const SUBJECT: &str = "Clothing";
 pub(crate) const LIST: &str = "Atrium clothing.json";
 /// The files that are not deployed yet.
 const OVER: &str = "over.txt";
+/// Pictures of clothes, in the library. Each has a name of its own that never means another one.
+const PICTURES: &str = "pictures";
+/// More of them than a window ever shows at once. They need about 100 MB.
+const MOST_PICTURES: usize = if cfg!(test) { 9 } else { 6000 };
 const DISTRIBUTOR: &str = "SKSE/Plugins/po3_SpellPerkItemDistributor.dll";
 
 /// The rules of the user, from top to bottom, and what they say about the clothes of single mods.
@@ -112,7 +116,11 @@ struct Who {
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Named {
+    id: String,
     name: String,
+    /// Only of an outfit that the program made, because no other plugin has it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pieces: Vec<String>,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct NotDressed {
@@ -120,6 +128,17 @@ struct NotDressed {
     who: Who,
     rule: String,
     why: String,
+}
+
+/// What clothes look like, without anybody in them.
+#[derive(Debug, Deserialize, Serialize)]
+pub struct Picture {
+    id: String,
+    /// The program says the names of files. The window gets what is in them.
+    men: Option<String>,
+    women: Option<String>,
+    /// Why there is none, or only one for men or for women.
+    why: Option<String>,
 }
 
 /// What the program looks at in Data: plugins with their names, which meshes there are, who dresses
@@ -172,6 +191,34 @@ impl Store {
             saved,
             people,
         })
+    }
+
+    /// Pictures of outfits, of pieces, or of pieces that somebody has on together, which have a `|`
+    /// in between.
+    pub(crate) fn clothing_pictures(
+        &mut self,
+        program: Option<PathBuf>,
+        target: &Target,
+        things: &[String],
+    ) -> Result<Vec<Picture>> {
+        let ready = self.ready_for(&PROGRAM, program.ok_or(MISSING)?, target, false)?;
+        let folder = self.1.join(PICTURES);
+        // shortcut: this forgets all of them, also new ones. Drop the oldest if that is ever slow.
+        if fs::read_dir(&folder).is_ok_and(|all| all.count() > MOST_PICTURES) {
+            fs::remove_dir_all(&folder)?;
+        }
+        let list = ready.folder.path().join("things.txt");
+        fs::write(&list, things.join("\n"))?;
+        let mut command = ready.command("picture");
+        command.arg(format!("@{}", list.display())).arg(&folder);
+        let mut all: Vec<Picture> = ready.parse(&ready.ask(command)?)?;
+        for picture in &mut all {
+            for file in [&mut picture.men, &mut picture.women].into_iter().flatten() {
+                let png = base64(&fs::read(folder.join(&*file))?);
+                *file = format!("data:image/png;base64,{png}");
+            }
+        }
+        Ok(all)
     }
 
     /// Whether these files are not the ones in the mod with this subject that is on, and the rules
@@ -306,6 +353,23 @@ impl Store {
         }
         Ok(list)
     }
+}
+
+fn base64(bytes: &[u8]) -> String {
+    const LETTERS: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut text = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for three in bytes.chunks(3) {
+        let bits = (0..3).fold(0, |bits, at| {
+            bits << 8 | usize::from(three.get(at).copied().unwrap_or(0))
+        });
+        for at in 0..4 {
+            text.push(match at <= three.len() {
+                true => LETTERS[bits >> (18 - 6 * at) & 63].into(),
+                false => '=',
+            });
+        }
+    }
+    text
 }
 
 pub(crate) struct Ready {
@@ -443,7 +507,8 @@ mod tests {
         assert_eq!(all["needed"], true);
         let first = json!({
             "id": "0xFirst~Guards.esp", "other_records": ["0xSecond~Guards.esp"],
-            "name": "First of the Guards", "rule": "Guards", "gets": { "name": "Silk.esp, Wool.esp" }
+            "name": "First of the Guards", "rule": "Guards",
+            "gets": { "id": "0x800", "name": "Silk.esp, Wool.esp", "pieces": ["0x801~Silk.esp"] }
         });
         assert_eq!(all["plan"]["npcs"], json!([first]));
         assert_eq!(all["plan"]["not"][0]["why"], "They can follow you.");
@@ -566,6 +631,46 @@ mod tests {
         assert_eq!(list["people"], people);
         world.store.0.execute("DELETE FROM people", []).unwrap();
         assert_eq!(ask(&mut world, &guards).unwrap()["people"], people);
+    }
+
+    #[test]
+    fn clothes_have_pictures() {
+        let mut world = world();
+        let folder = world.store.1.join(PICTURES);
+        let things = ["0x1~Silk.esp", "0x1~Silk.esp|0x2~Wool.esp", "0x3~Gone.esp"];
+        let ask = |world: &mut World| {
+            let (target, things) = (world.target(), things.map(String::from));
+            let all = world.store.clothing_pictures(stand_in(), &target, &things);
+            json!(all.unwrap())
+        };
+        let none = Value::Null;
+        // The stand-in writes the number of the thing instead of a picture.
+        let first = json!([
+            { "id": things[0], "men": "data:image/png;base64,MA==", "women": none, "why": "Not for women" },
+            { "id": things[1], "men": "data:image/png;base64,MQ==", "women": none, "why": "Not for women" },
+            { "id": things[2], "men": none, "women": none, "why": "is not there" },
+        ]);
+        assert_eq!(ask(&mut world), first);
+        // There is an end to how many it keeps.
+        fs::write(folder.join("old"), "").unwrap();
+        ask(&mut world);
+        assert!(folder.join("old").exists());
+        for at in 0..MOST_PICTURES {
+            fs::write(folder.join(at.to_string()), "").unwrap();
+        }
+        assert_eq!(ask(&mut world), first);
+        assert_eq!(fs::read_dir(&folder).unwrap().count(), 2);
+
+        for (bytes, text) in [
+            (&b""[..], ""),
+            (b"f", "Zg=="),
+            (b"fo", "Zm8="),
+            (b"foo", "Zm9v"),
+            (b"foob", "Zm9vYg=="),
+            (&[0xFB, 0xEF, 0xFF], "++//"),
+        ] {
+            assert_eq!(base64(bytes), text);
+        }
     }
 
     #[test]

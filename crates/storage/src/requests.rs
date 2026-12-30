@@ -225,6 +225,11 @@ pub enum Request {
         target: Target,
         rules: clothing::Rules,
     },
+    /// Pictures of outfits and pieces by their IDs, or of pieces with a `|` in between.
+    ClothingPictures {
+        target: Target,
+        things: Vec<String>,
+    },
     /// Makes a mod of the rules.
     KeepClothing {
         target: Target,
@@ -604,6 +609,9 @@ impl Store {
             Request::KeepOutfits { target } => json!(self.keep_outfits(&target, progress)?),
             Request::Clothing { target, rules } => {
                 json!(self.clothing(clothing::PROGRAM.find(), &target, &rules)?)
+            }
+            Request::ClothingPictures { target, things } => {
+                json!(self.clothing_pictures(clothing::PROGRAM.find(), &target, &things)?)
             }
             Request::KeepClothing { target, rules } => {
                 let program = clothing::PROGRAM.find();

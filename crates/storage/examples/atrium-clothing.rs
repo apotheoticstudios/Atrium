@@ -42,6 +42,20 @@ fn main() {
                 "pieces": ["Only a page that does not exist needs these"]
             })
         }
+        "picture" => {
+            let list = fs::read_to_string(args[3].strip_prefix('@').unwrap()).unwrap();
+            let output = Path::new(&args[4]);
+            fs::create_dir_all(output).unwrap();
+            let picture = |(at, id): (usize, &str)| {
+                if !active.iter().any(|name| id.ends_with(name)) {
+                    return json!({ "id": id, "why": "is not there" });
+                }
+                let file = format!("{at}.png");
+                fs::write(output.join(&file), at.to_string()).unwrap();
+                json!({ "id": id, "men": file, "why": "Not for women" })
+            };
+            list.lines().enumerate().map(picture).collect()
+        }
         "write" => write(&active, &args[3], Path::new(&args[4])),
         "why" => {
             let id = adult(&args[3]);
@@ -94,7 +108,8 @@ fn write(active: &[&str], rules: &str, output: &Path) -> Value {
                 one["why"] = json!(why);
                 not.push(one);
             } else if !mods.is_empty() {
-                one["gets"] = json!({ "id": "0x800", "name": gets.join(", ") });
+                let piece = format!("0x801~{}", mods[0]);
+                one["gets"] = json!({ "id": "0x800", "name": gets.join(", "), "pieces": [piece] });
                 npcs.push(one);
             }
         }

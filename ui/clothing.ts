@@ -26,6 +26,20 @@ export type ClothingMod = {
   kinds: Partial<Record<Kind, number>>
   /** Why other clothes are of no kind, and how many. Nobody gets these. */
   unsure: Record<string, number>
+  /** The same as `kinds` and `unsure`, one by one. An older program does not say them. */
+  clothes?: Partial<Record<Kind, Garment[]>>
+  unsorted?: Record<string, Garment[]>
+}
+/** An outfit or a piece. `clothingPictures` draws it. */
+export type Garment = { id: string; name: string }
+/** Clothes from the front in plain grey on a clear background, without anybody in them. */
+export type ClothingPicture = {
+  id: string
+  /** For `src` of an image. Both are the same if men and women wear the same. */
+  men: string | null
+  women: string | null
+  /** Why there is none, or only one of them. Underwear and swimwear never have any. */
+  why: string | null
 }
 /** Somebody a rule is about. */
 export type ClothingPerson = Person & { rule: string }
@@ -42,7 +56,9 @@ export type Clothing = {
   /** Null without rules. */
   plan: {
     problems: string[]
-    npcs: (ClothingPerson & { gets: { name: string } })[]
+    /** `pieces` is there if the program made the outfit. A picture of it is one of them all, with
+     * a `|` in between, and else one of its `id`. */
+    npcs: (ClothingPerson & { gets: Garment & { pieces?: string[] } })[]
     not: (ClothingPerson & { why: string })[]
   } | null
   /** The rules that the clothing in the profile was made with. */

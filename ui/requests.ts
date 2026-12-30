@@ -14,7 +14,7 @@ import type {
 } from './history'
 import type { ModSettings, SettingsMod } from './modsettings'
 import type { Outfits } from './outfits'
-import type { Clothing } from './clothing'
+import type { Clothing, ClothingPicture } from './clothing'
 import type { Looks } from './looks'
 import type { Card } from './people'
 import type { IniChange, IniFile, IniSetting, Needed, Save } from './saves'
@@ -225,6 +225,8 @@ export type Answers = {
   /** Makes a mod of what was built. If nothing was, its last version is still in the profile. */
   keepOutfits: MadeMod
   clothing: Clothing
+  /** One for each of `things`, in the same order. */
+  clothingPictures: ClothingPicture[]
   /** Makes a mod of the rules. If nobody gets anything, its last version is still in the profile. */
   keepClothing: MadeMod
   looks: Looks

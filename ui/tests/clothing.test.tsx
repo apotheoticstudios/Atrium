@@ -342,7 +342,7 @@ const PLAN: Clothing = {
       other_records: [],
       name: `Guard ${i}`,
       rule: 'Guards',
-      gets: { name: 'Plate' },
+      gets: { id: '0x800~Plate.esp', name: 'Plate' },
     })),
     not: [],
   },
