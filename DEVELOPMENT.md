@@ -153,6 +153,7 @@ The tool **NPC looks** gives adult NPCs a shape of the body, a skin and tattoos 
 - In the game, a plugin for SKSE does the work. The program puts it into the files if it has it. If a mod is missing that the rules need, the window names it (`needs`) and nothing can be saved.
 - The program leaves out children, and whoever it cannot be sure about. No rule can change that, and Atrium has no setting for it.
 - **Never change** beside a name leaves this person alone, with all their records (`other_records`). Followers only get something with **Followers get a look too**. Both are kept for the profile in the table `people` as soon as they are pressed (`crates/storage/src/people.rs`), and Atrium adds them to the rules as `people`. So they are in the list of the mod too, and a profile without a record takes them from there.
+- A press on a name in the windows of NPC clothing and NPC looks says who decides the clothes, the shape, the skin and the tattoos of this person, and why (`ui/features/Person.tsx`). The request `person` asks both programs with `why`. It goes by the lists that are saved, deployed or not. Without a list of NPC looks that part is left out, but the clothes are always there, because other mods give some too. Both programs refuse whoever is not surely an adult, and then there is only that sentence.
 - A problem that another tool can repair has `open`, with the kind of that tool and maybe a place in it. The window shows a button for it if that tool is there (`opener` in `App.tsx`).
 - The tests use `crates/storage/examples/atrium-looks.rs`.
 

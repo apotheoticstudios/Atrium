@@ -1,9 +1,9 @@
-import { useState, type ReactNode } from 'react'
 import type { ClothingMod, ClothingPerson, ClothingRule, ClothingRules, Kind } from '../clothing'
 import { Icon } from '../icons'
 import { Dialog } from './Dialog'
 import { hint } from './Hint'
 import { Facts } from './Outfits'
+import { Everybody } from './Person'
 import { people, type Wardrobe } from './dress'
 import { count } from './words'
 
@@ -25,8 +25,6 @@ const WEAR: [string, string][] = [
 ]
 const ALL = '*'
 const NEW = 'All new clothes'
-/** How many people the list shows at once. */
-const MOST = 100
 const title = (plugin: string) => plugin.replace(/\.es[mpl]$/i, '')
 const hasClothes = (mod: ClothingMod) => Object.keys(mod.kinds).length > 0
 
@@ -40,6 +38,7 @@ export function Clothing({
     rules: all,
     choose,
     neverChange,
+    person,
     followersToo,
     again,
     save,
@@ -149,21 +148,11 @@ export function Clothing({
     (a, b) => row(a) - row(b) || a.name.localeCompare(b.name) || a.id.localeCompare(b.id),
   )
   const others = plan?.not.filter((one) => !isNever(one)) ?? []
-  const line = (one: (typeof first | typeof others)[number]): [string, string, ReactNode] => {
-    const text = isNever(one) ? 'Can change again' : 'Never change'
-    return [
-      `${one.name} (${one.rule})`,
-      'gets' in one ? one.gets.name : 'Keeps: ' + one.why,
-      <button
-        className="at-btn t-small quiet"
-        aria-label={`${text}: ${one.name}`}
-        disabled={saving}
-        onClick={() => neverChange([one.id, ...one.other_records], !isNever(one))}
-      >
-        {text}
-      </button>,
-    ]
-  }
+  const line = (one: (typeof first | typeof others)[number]): [ClothingPerson, string, string] => [
+    one,
+    `${one.name} (${one.rule})`,
+    'gets' in one ? one.gets.name : 'Keeps: ' + one.why,
+  ]
   const from = mods.filter(hasClothes).map((mod): [string, string] => [mod.name, title(mod.name)])
   return (
     <Dialog {...frame}>
@@ -285,7 +274,12 @@ export function Clothing({
             </ul>
           </div>
         )}
-        {plan && <Everybody lines={[...first, ...others].map(line)} />}
+        {plan && (
+          <Everybody
+            lines={[...first, ...others].map(line)}
+            craft={{ is, saving, neverChange, person }}
+          />
+        )}
       </section>
       <footer>
         {clear}
@@ -320,39 +314,6 @@ function about({ kinds: own, unsure, worn }: ClothingMod) {
   const odd = Object.entries(unsure).map(([why, n]) => `Not sure about ${n}: ${why}.`)
   const texts = has.length ? [has.join(', ') + '.', ...odd] : odd
   return [...texts, ...(worn ? [`${people(worn)} may wear it already.`] : [])].join(' ')
-}
-
-/** A long list of people, with a search. */
-export function Everybody({ lines }: { lines: [string, string, ReactNode?][] }) {
-  const [query, setQuery] = useState('')
-  const found = lines.filter(([name, more]) =>
-    `${name} ${more}`.toLowerCase().includes(query.toLowerCase()),
-  )
-  return (
-    lines.length > 0 && (
-      <>
-        <label className="at-find">
-          <Icon name="search" />
-          <input
-            className="t-small"
-            type="search"
-            placeholder="Find somebody"
-            aria-label="Find somebody"
-            spellCheck={false}
-            value={query}
-            onChange={(e) => setQuery(e.currentTarget.value)}
-          />
-        </label>
-        <Facts title="Everybody" lines={found.slice(0, MOST)} />
-        <p className="t-small muted" aria-live="polite">
-          {!found.length
-            ? 'Nobody has this name.'
-            : found.length > MOST &&
-              `And ${(found.length - MOST).toLocaleString('en-US')} more. Search for a name to see them.`}
-        </p>
-      </>
-    )
-  )
 }
 
 export function Select({

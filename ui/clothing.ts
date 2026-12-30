@@ -1,3 +1,5 @@
+import type { Person } from './people'
+
 export type Kind = 'strong' | 'heavy' | 'light' | 'robes' | 'fine' | 'simple'
 /** The first rule that is about somebody counts. */
 export type ClothingRule = {
@@ -26,13 +28,7 @@ export type ClothingMod = {
   unsure: Record<string, number>
 }
 /** Somebody a rule is about. */
-export type ClothingPerson = {
-  id: string
-  /** Of the same person, for a battle and so on. */
-  other_records: string[]
-  name: string
-  rule: string
-}
+export type ClothingPerson = Person & { rule: string }
 /** What the program for clothing says about the deployed profile. */
 export type Clothing = {
   /** What is deployed is not what the rules give now. */

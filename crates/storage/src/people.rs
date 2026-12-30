@@ -1,9 +1,13 @@
 //! Which NPCs stay as they are, whatever the rules for clothes and looks say. One record for each
 //! profile, and a copy of it goes into the list of rules, so that another PC has it too.
-use crate::{read_rows, Result, Store};
+use crate::{
+    clothing::{self, Ready},
+    looks, read_rows, Result, Store, Target,
+};
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeSet;
+use serde_json::Value;
+use std::{collections::BTreeSet, fs, path::PathBuf, process::Command, thread};
 
 #[derive(Clone, Debug, Default, Deserialize, PartialEq, Serialize)]
 #[serde(default, deny_unknown_fields)]
@@ -16,8 +20,8 @@ pub struct People {
 
 /// The mods with a list, by what they are made for.
 const LISTS: [(&str, &str); 2] = [
-    (crate::clothing::SUBJECT, crate::clothing::LIST),
-    (crate::looks::SUBJECT, crate::looks::LIST),
+    (clothing::SUBJECT, clothing::LIST),
+    (looks::SUBJECT, looks::LIST),
 ];
 
 #[derive(Deserialize)]
@@ -26,7 +30,64 @@ struct List {
     people: Option<People>,
 }
 
+/// What the programs say about one adult, with the lists that are saved.
+#[derive(Debug, Serialize)]
+pub struct Card {
+    /// The rules of all mods, so it is there without a list of our own too.
+    clothes: Option<Value>,
+    /// None without a list.
+    look: Option<Value>,
+}
+
 impl Store {
+    /// Why somebody wears what they wear and looks as they do. Both programs refuse whoever is not
+    /// surely an adult, and then there is nothing else to say.
+    pub(crate) fn person(
+        &mut self,
+        clothing: Option<PathBuf>,
+        looks: Option<PathBuf>,
+        target: &Target,
+        id: &str,
+    ) -> Result<Card> {
+        let rows = read_rows(&self.0, &target.id)?;
+        let list: Option<Value> = self.made_list(&rows, looks::SUBJECT, looks::LIST)?;
+        let mut ready = Vec::new();
+        if let Some(program) = clothing {
+            let one = self.ready_for(&clothing::PROGRAM, program, target, false)?;
+            let mut command = one.command("why");
+            command.arg(id);
+            ready.push((one, command));
+        }
+        let wears = ready.len();
+        if let Some((program, list)) = looks.zip(list) {
+            let one = self.ready_for(&looks::PROGRAM, program, target, false)?;
+            let file = one.folder.path().join(looks::LIST);
+            fs::write(&file, list.to_string())?;
+            let mut command = one.command("why");
+            command.arg(file).arg(id).arg("--json");
+            ready.push((one, command));
+        }
+        // An ID is one record, so each program has one answer.
+        let ask = |(ready, command): (Ready, Command)| -> Result<Value> {
+            let all: Vec<Value> = ready.parse(&ready.ask(command)?)?;
+            Ok(all.into_iter().next().unwrap_or_default())
+        };
+        let mut all = thread::scope(|scope| {
+            let works: Vec<_> = ready
+                .into_iter()
+                .map(|one| scope.spawn(|| ask(one)))
+                .collect();
+            let ends = works.into_iter().map(|work| work.join());
+            ends.map(|end| end.unwrap_or_else(|panic| std::panic::resume_unwind(panic)))
+                .collect::<Result<Vec<_>>>()
+        })?;
+        let look = all.drain(wears..).next();
+        Ok(Card {
+            clothes: all.pop(),
+            look,
+        })
+    }
+
     /// Without a record they are as in the lists of the profile, which can be from another PC.
     pub(crate) fn people(&self, profile_id: &str) -> Result<People> {
         let sql = "SELECT choices FROM people WHERE profile_id=?1";

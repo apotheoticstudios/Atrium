@@ -16,6 +16,7 @@ import type { ModSettings, SettingsMod } from './modsettings'
 import type { Outfits } from './outfits'
 import type { Clothing } from './clothing'
 import type { Looks } from './looks'
+import type { Card } from './people'
 import type { IniChange, IniFile, IniSetting, Needed, Save } from './saves'
 import type { Summary } from './preview'
 import type { Fits } from './problems'
@@ -229,6 +230,8 @@ export type Answers = {
   looks: Looks
   /** Makes a mod of the rules. If nobody gets anything, its last version is still in the profile. */
   keepLooks: MadeMod
+  /** Why somebody wears what they wear and looks as they do. */
+  person: Card
   /** These NPCs stay as they are, whatever the rules for clothes and looks say. */
   neverChange: null
   /** The rules are also about those who can follow the player. */

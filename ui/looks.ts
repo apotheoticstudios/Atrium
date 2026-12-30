@@ -1,3 +1,5 @@
+import type { Person } from './people'
+
 export type Sex = 'female' | 'male'
 /** In these three lists `*` is all that fit. */
 export type LooksRule = {
@@ -42,18 +44,14 @@ export type Looks = {
     }[]
     notes: string[]
     /** All who are surely adults. */
-    npcs: {
-      id: string
-      /** Of the same person, for a battle and so on. */
-      other_records: string[]
-      name: string
+    npcs: (Person & {
       shape: string | null
       skin: string | null
       paints: string[]
       /** From where it is, or why there is none. */
       shape_by: string
       skin_by: string
-    }[]
+    })[]
   } | null
   /** The rules that the looks in the profile were made with. */
   saved: LooksRules | null

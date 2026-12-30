@@ -6461,6 +6461,21 @@ body {
 .at-clothing .at-facts > li > .at-btn {
   justify-self: end;
 }
+.at-clothing .at-facts > li > .at-link {
+  justify-self: start;
+}
+.at-clothing .at-facts > li > .card {
+  grid-column: 1 / -1;
+  padding-bottom: var(--space-3);
+  white-space: normal;
+}
+.at-clothing .card :is(dl, dd, p) {
+  margin: 0;
+}
+.at-clothing .card dl > div {
+  display: grid;
+  grid-template-columns: 72px minmax(0, 1fr);
+}
 .at-clothing .rules > li {
   grid-template-columns: minmax(0, 1fr) 200px 180px auto;
 }

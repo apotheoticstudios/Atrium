@@ -240,6 +240,11 @@ pub enum Request {
         target: Target,
         rules: looks::Rules,
     },
+    /// Why this NPC wears what they wear and looks as they do.
+    Person {
+        target: Target,
+        id: String,
+    },
     /// These NPCs stay as they are, whatever the rules for clothes and looks say.
     NeverChange {
         profile_id: String,
@@ -610,6 +615,11 @@ impl Store {
             Request::KeepLooks { target, rules } => {
                 let program = looks::PROGRAM.find();
                 json!(self.keep_looks(program, &target, rules, &mut progress)?)
+            }
+            Request::Person { target, id } => {
+                let programs = [clothing::PROGRAM, looks::PROGRAM].map(|program| program.find());
+                let [clothing, looks] = programs;
+                json!(self.person(clothing, looks, &target, &id)?)
             }
             Request::NeverChange {
                 profile_id,

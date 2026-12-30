@@ -47,6 +47,17 @@ fn main() {
             // As the real one does it if something is not right.
             exit(if plan["problems"] == json!([]) { 0 } else { 2 });
         }
+        "why" if args[5] == "--json" => {
+            let rules = serde_json::from_slice(&fs::read(&args[3]).unwrap()).unwrap();
+            let output = Path::new(&args[3]).with_extension("made");
+            let plan = write(data, &skins, &rules, &output);
+            let mut npcs = plan["npcs"].as_array().unwrap().iter();
+            let Some(one) = npcs.find(|one| one["id"] == args[4]) else {
+                eprintln!("No person who is surely an adult has the name {}.", args[4]);
+                exit(1);
+            };
+            println!("{}", json!([one]));
+        }
         _ => exit(1),
     }
 }

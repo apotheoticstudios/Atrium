@@ -34,7 +34,9 @@ const state = () => text('.at-toollist [data-id]:has([aria-label="Edit NPC cloth
 const select = (label: string) => labelled<HTMLSelectElement>(label)
 const lines = (group: string) =>
   [...document.querySelectorAll(`[role=group][aria-label="${group}"] li`)].map((li) =>
-    [...li.querySelectorAll(':scope > span')].map((child) => child.textContent!.trim()),
+    [...li.querySelectorAll(':scope > :is(span, .at-link)')].map((child) =>
+      child.textContent!.trim(),
+    ),
   )
 /** The program has looked at the last change. */
 const looked = () => until(() => !status().startsWith('Looking'))
@@ -405,4 +407,27 @@ test('it is a tool like the others, and stays away once it is removed', async ()
   await launcher(null, { type: 'addTool' })
   await show()
   expect(state()).toBe('Ready')
+})
+
+test('a press on a name says who decides what somebody wears', async () => {
+  await open()
+  await press('Dress everyone')
+  await until(() => status().startsWith('2 people'))
+  const card = () => text('[aria-label="About First of the Guards"]')
+  const name = 'First of the Guards (Guards)'
+  await press(name)
+  await until(() => card().startsWith('Clothes'))
+  const later = 'What you changed in this list is not in here before you save.'
+  expect(card()).toBe('ClothesRags, their own' + later)
+  await press('Save and deploy')
+  await until(() => document.querySelector('.at-note'))
+
+  await run()
+  await until(() => status().endsWith('it is saved.'))
+  await press(name)
+  await until(() => card().startsWith('Clothes'))
+  const own = 'Silk.esp, Wool.esp, by your list, with a chance of 49%'
+  expect(card()).toBe(`Clothes${own}. Else Rags, their own`)
+  await press(name)
+  expect(document.querySelector('.card')).toBeNull()
 })

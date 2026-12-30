@@ -354,6 +354,50 @@ mod tests {
     }
 
     #[test]
+    fn the_card_says_what_is_saved_about_one_adult() {
+        let mut world = world();
+        let clothing = crate::helper::stand_in("atrium-clothing");
+        let first = "0xFirst~Guards.esp";
+        let card = |world: &mut World, clothing, looks, id| {
+            let target = world.target();
+            Ok::<_, Failure>(json!(world.store.person(clothing, looks, &target, id)?))
+        };
+        // Other mods and the game dress people without a list too.
+        let before = card(&mut world, clothing.clone(), stand_in(), first).unwrap();
+        assert_eq!(before["clothes"]["day"][0]["gives"]["name"], "Rags");
+        assert_eq!(before["look"], Value::Null);
+        // It is not deployed yet.
+        keep(&mut world, &guards()).unwrap();
+        let after = card(&mut world, clothing.clone(), stand_in(), first).unwrap();
+        assert_eq!(after["clothes"], before["clothes"]);
+        assert_eq!(after["look"]["shape"], "Slim");
+        // What is pressed counts with the next save.
+        let id = world.target().id;
+        world
+            .store
+            .never_change(&id, vec![first.into()], true)
+            .unwrap();
+        let now = card(&mut world, None, stand_in(), first).unwrap();
+        assert_eq!(
+            (&now["clothes"], &now["look"]),
+            (&Value::Null, &after["look"])
+        );
+        keep(&mut world, &guards()).unwrap();
+        let now = card(&mut world, None, stand_in(), first).unwrap();
+        assert_eq!(now["look"]["shape_by"], "you chose it");
+
+        for (clothing, looks, code) in [
+            (clothing.clone(), stand_in(), "CLOTHING"),
+            (clothing, None, "CLOTHING"),
+            (None, stand_in(), "LOOKS"),
+        ] {
+            let child = card(&mut world, clothing, looks, "0xChild~Guards.esp").unwrap_err();
+            assert_eq!(child.code, code);
+            assert!(child.message.contains("surely an adult"), "{child:?}");
+        }
+    }
+
+    #[test]
     fn it_sees_mods_before_they_are_deployed() {
         let mut world = world();
         world.add("Oak", &[("Oak.esp", &plugin(0, &["Skyrim.esm"]))]);

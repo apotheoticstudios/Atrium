@@ -1,10 +1,11 @@
 import type { ReactNode } from 'react'
 import { Icon } from '../icons'
 import type { LooksRule, Sex } from '../looks'
-import { Everybody, Select } from './Clothing'
+import { Select } from './Clothing'
 import { Dialog } from './Dialog'
 import { hint } from './Hint'
 import { Facts } from './Outfits'
+import { Everybody } from './Person'
 import { people, type Mirror } from './dress'
 import { count } from './words'
 
@@ -21,7 +22,19 @@ const SEXES: Record<Sex, string> = { female: 'women', male: 'men' }
 
 /** One button that gives everybody a shape and a skin, and the rules behind it. */
 export function Looks({
-  looks: { is, looking, error, saving, rules: all, choose, neverChange, followersToo, again, save },
+  looks: {
+    is,
+    looking,
+    error,
+    saving,
+    rules: all,
+    choose,
+    neverChange,
+    person,
+    followersToo,
+    again,
+    save,
+  },
   name,
   off,
   deploy,
@@ -272,22 +285,8 @@ export function Looks({
       />
       {plan && (
         <Everybody
-          lines={[...new Set([...first, ...plan.npcs])].map((one) => {
-            const stays = never.includes(one)
-            const text = stays ? 'Can change again' : 'Never change'
-            return [
-              one.name,
-              about(one),
-              <button
-                className="at-btn t-small quiet"
-                aria-label={`${text}: ${one.name}`}
-                disabled={saving}
-                onClick={() => neverChange([one.id, ...one.other_records], !stays)}
-              >
-                {text}
-              </button>,
-            ]
-          })}
+          lines={[...new Set([...first, ...plan.npcs])].map((one) => [one, one.name, about(one)])}
+          craft={{ is, saving, neverChange, person }}
         />
       )}
     </>,

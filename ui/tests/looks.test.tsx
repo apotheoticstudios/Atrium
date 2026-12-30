@@ -1,7 +1,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
+import { act } from 'react'
 import { expect, test } from 'vitest'
 import type { Looks, LooksRules } from '../looks'
+import type { Card } from '../people'
 import type { Desk } from '../requests'
 import {
   app,
@@ -30,10 +32,12 @@ const dialog = () => document.querySelector('.at-looks')
 /** What Tools says about it. */
 const state = () => text('.at-toollist [data-id]:has([aria-label="Edit NPC looks"]) .status')
 const select = (label: string) => labelled<HTMLSelectElement>(label)
-/** Without the button of each. */
+/** Without the buttons of each. */
 const lines = (group: string) =>
   [...document.querySelectorAll(`.at-looks [role=group][aria-label="${group}"] li`)].map((li) =>
-    [...li.querySelectorAll(':scope > span')].map((child) => child.textContent!.trim()),
+    [...li.querySelectorAll(':scope > :is(span, .at-link)')].map((child) =>
+      child.textContent!.trim(),
+    ),
   )
 const choices = (label: string) => [...select(label).options].map((option) => option.text)
 const off = (label: string) => (button(label) as HTMLButtonElement).disabled
@@ -244,9 +248,14 @@ const IS: Looks = {
   people: { never: [], followers: false },
 }
 /** The window with this answer, and the rules that it sent. */
-async function made(answer: (rules: LooksRules) => Looks | string, first = true) {
+async function made(
+  answer: (rules: LooksRules) => Looks | string,
+  first = true,
+  about?: (id: string) => Promise<Card>,
+) {
   const sent: LooksRules[] = []
-  const ask = (async (type: string, body: { rules: LooksRules }) => {
+  const ask = (async (type: string, body: { rules: LooksRules; id: string }) => {
+    if (type === 'person' && about) return about(body.id)
     if (type === 'looks') {
       sent.push(body.rules)
       const is = answer(body.rules)
@@ -385,4 +394,53 @@ test('a problem that another tool can repair opens that tool', async () => {
   const search = () => labelled<HTMLInputElement>('Search all settings')
   await until(() => document.querySelector('[aria-label="Search all settings"]'))
   expect(search().value).toBe(setting.at)
+})
+
+test('a press on a name says who decides how somebody looks', async () => {
+  await open()
+  await press('Give everyone a look')
+  await until(() => status().startsWith('4 people'))
+  await press('Save and deploy')
+  await until(() => document.querySelector('.at-note'))
+  await press('Run NPC looks')
+  await until(() => status().endsWith('it is saved.'))
+  await press('First of the Guards')
+  const card = () => text('[aria-label="About First of the Guards"]')
+  await until(() => card().startsWith('Clothes'))
+  expect(card()).toBe('ClothesRags, their ownShapeSlim, by a ruleSkinFair, Rough, by a rule')
+  // One card is open at a time, and what is not saved is not in it.
+  await press('Second of the Guards')
+  expect(document.querySelectorAll('.card')).toHaveLength(1)
+  await press('Never change: Second of the Guards')
+  await until(() => text('.card').endsWith('before you save.'))
+  expect(text('.card')).toContain('Slim, by a rule')
+})
+
+test('about a child the card only says that there is nothing', async () => {
+  const child = { ...person('Child'), other_records: [] }
+  const refuses = 'Nobody who is surely an adult has the name 0xChild.'
+  await made(() => ({ ...IS, plan: { ...IS.plan!, npcs: [child] } }))
+  await press('Give everyone a look')
+  await looked()
+  await press('Child')
+  await until(() => !text('.card').startsWith('Looking'))
+  expect(text('.card')).toBe(refuses)
+})
+
+test('a late answer does not take the place of the open card', async () => {
+  const ends = new Map<string, () => void>()
+  const about = (id: string) =>
+    new Promise<Card>((end) => {
+      const look = { shape: id, shape_by: 'x', skin: null, skin_by: 'y', paints: ['Oak, z'] }
+      ends.set(id, () => end({ clothes: null, look }))
+    })
+  await made(() => IS, true, about)
+  await press('Give everyone a look')
+  await looked()
+  await press('Guard 1')
+  await press('Guard 2')
+  await act(async () => ends.get('0xGuard 1')!())
+  expect(text('.card')).toBe('Looking at who decides it')
+  await act(async () => ends.get('0xGuard 2')!())
+  expect(text('.card')).toContain('Shape0xGuard 2, xSkinNone, yTattooOak, z')
 })

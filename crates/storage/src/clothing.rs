@@ -308,6 +308,9 @@ impl Ready {
     pub fn ask(&self, mut command: Command) -> Result<Vec<u8>> {
         self.ask_fine(&mut command, &[0])
     }
+    pub fn parse<T: serde::de::DeserializeOwned>(&self, answer: &[u8]) -> Result<T> {
+        self.helper.parse(answer)
+    }
     /// What it says if it ends with one of these codes.
     pub fn ask_fine(&self, command: &mut Command, fine: &[i32]) -> Result<Vec<u8>> {
         self.helper.ask(command, fine, &self.data, PATIENCE)

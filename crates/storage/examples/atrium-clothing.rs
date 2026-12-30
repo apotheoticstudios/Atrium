@@ -43,6 +43,23 @@ fn main() {
             })
         }
         "write" => write(&active, &args[3], Path::new(&args[4])),
+        "why" => {
+            let id = adult(&args[3]);
+            // Its own file counts like those of other mods.
+            let own = "~Atrium clothing_DISTR.ini";
+            let ours = place(own).is_file().then(|| {
+                json!({
+                    "gives": { "id": "0x800", "name": active.join(", ") },
+                    "place": format!("{own}, line 1"), "sure": false, "chance": 49.0
+                })
+            });
+            let rags = json!({
+                "gives": { "id": "0x801", "name": "Rags" }, "place": "the NPC itself", "sure": true
+            });
+            let mut day = Vec::from_iter(ours);
+            day.push(rags);
+            json!([{ "id": id, "name": "First", "editor_id": "", "day": day, "night": [], "pieces": [] }])
+        }
         _ => exit(1),
     };
     println!("{answer}");
@@ -90,6 +107,15 @@ fn write(active: &[&str], rules: &str, output: &Path) -> Value {
     fs::write(output.join(OWN), plugin(&mods)).unwrap();
     let none = mods.is_empty().then_some("There is no mod with clothes.");
     json!({ "problems": Vec::from_iter(none), "npcs": npcs, "not": not, "left_out": 1 })
+}
+
+/// The real one looks at the race.
+fn adult(id: &str) -> &str {
+    if id.contains("Child") {
+        eprintln!("Nobody who is surely an adult has the name {id}.");
+        exit(1);
+    }
+    id
 }
 
 /// A light plugin with nothing but the names of those that it needs.
