@@ -207,13 +207,13 @@ fn lose(world: &mut World, way: Way) {
         }
     }
     if way == Way::Killed {
-        // One step fails, and then Atrium ends while it moves the files.
-        for (at, dead) in [(10, false), (40, true)] {
+        // One move fails, and then Atrium ends while it moves the files.
+        for (at, dead) in [(3, false), (8, true)] {
             let plan = settled(world, false);
-            let mut step = 0;
-            PROBE.set(Some(Box::new(move |_| {
-                step += 1;
-                match step == at || dead && step > at {
+            let mut moves = 0;
+            PROBE.set(Some(Box::new(move |name| {
+                moves += usize::from(name == "move");
+                match name == "move" && moves == at || dead && moves >= at {
                     true => Err(io::Error::other("killed")),
                     false => Ok(()),
                 }
