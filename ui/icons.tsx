@@ -288,6 +288,12 @@ const shapes = {
       <path d="M16.3 16.3 20 20" fill="none" stroke="currentColor" strokeWidth="3.2" />
     </>
   ),
+  menus: (
+    <path
+      fillRule="evenodd"
+      d="M6.75 3.5h10.5a3.75 3.75 0 0 1 0 7.5H6.75a3.75 3.75 0 0 1 0-7.5zm10.5 1.9a1.85 1.85 0 1 0 0 3.7 1.85 1.85 0 0 0 0-3.7zM6.75 13h10.5a3.75 3.75 0 0 1 0 7.5H6.75a3.75 3.75 0 0 1 0-7.5zm0 1.9a1.85 1.85 0 1 0 0 3.7 1.85 1.85 0 0 0 0-3.7z"
+    />
+  ),
   settings: (
     <path
       fillRule="evenodd"

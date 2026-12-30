@@ -1,0 +1,510 @@
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+  type RefCallback,
+} from 'react'
+import type { DeploymentState } from '../deployment'
+import { Icon } from '../icons'
+import type { ModMenu, ModSetting, ModSettings as All, Value } from '../modsettings'
+import type { Desk } from '../requests'
+import type { Profile, Target } from '../types'
+import { Empty } from './Empty'
+import { failure } from './failure'
+import { hint } from './Hint'
+import { codeOf, keyName } from './keys'
+import { RailLine } from './Rail'
+import { Tool } from './Toolbar'
+import { count, list } from './words'
+
+const idOf = (menu: ModMenu, setting: ModSetting) => menu.name + '\n' + setting.id
+/** Menus can have the tags for colours and sizes in a text that the game knows. */
+const plain = (text: string) => text.replace(/<\/?(font|b|i|u|p|br|img)\b[^>]*>/gi, '').trim()
+
+/** The settings of all mods, which count from the next start of Skyrim. Each change saves itself. */
+export function ModSettings({
+  desk,
+  profile,
+  installed,
+  off,
+  save,
+}: {
+  desk: Desk
+  profile: Profile
+  installed: DeploymentState | undefined
+  /** Why nothing can change now. */
+  off?: string
+  /** Saves what is open and says what the revision of this profile is. */
+  save: () => Promise<Target>
+}) {
+  const [all, setAll] = useState<All>()
+  const [error, setError] = useState('')
+  const [turn, setTurn] = useState(0)
+  const [chosen, setChosen] = useState<string>()
+  const [at, setAt] = useState(0)
+  const [query, setQuery] = useState('')
+  /** What changed since the list came. */
+  const [values, setValues] = useState(new Map<string, Value>())
+  /** What each setting was before its first change here. */
+  const [first, setFirst] = useState(new Map<string, Value>())
+  const [refused, setRefused] = useState(new Map<string, string>())
+  const [state, setState] = useState('')
+  const there = installed?.deployed?.id === profile.id
+  const writes = useRef(0)
+  /** The newest value for each setting that is on its way. */
+  const next = useRef(new Map<string, { value: Value; reset: boolean }>())
+  // Skyrim changes settings too, so they are read again when somebody comes back from it.
+  useEffect(() => {
+    const again = () => setTurn((n) => n + 1)
+    addEventListener('focus', again)
+    return () => removeEventListener('focus', again)
+  }, [])
+  useEffect(() => {
+    if (!there) return
+    let wanted = true
+    const before = writes.current
+    save()
+      .then((target) => desk.ask('modSettings', { target }))
+      .then(
+        (all) => {
+          if (!wanted) return
+          setAll(all)
+          setError('')
+          // A list from before or during a change does not have it.
+          if (writes.current === before && !next.current.size) setValues(new Map())
+        },
+        (err) => wanted && setError(failure(err).message),
+      )
+    return () => {
+      wanted = false
+    }
+  }, [desk, there, off, turn])
+
+  async function change(menu: ModMenu, setting: ModSetting, value: Value, reset = false) {
+    const key = idOf(menu, setting)
+    const show = (value: Value) => setValues((all) => new Map(all).set(key, value))
+    let saved = values.get(key) ?? setting.value
+    const busy = next.current.has(key)
+    if (!busy && value === saved) return
+    next.current.set(key, { value, reset })
+    writes.current++
+    show(value)
+    if (busy) return
+    setFirst((all) => (all.has(key) ? all : new Map(all).set(key, saved)))
+    setRefused((all) => {
+      const rest = new Map(all)
+      rest.delete(key)
+      return rest
+    })
+    setState('Saving')
+    try {
+      for (let sent; sent !== next.current.get(key);) {
+        sent = next.current.get(key)!
+        // Nobody but Atrium knows the default in the file of a plugin.
+        const own = sent.reset && setting.place !== 'plugin'
+        await desk.ask('setModSetting', {
+          target: await save(),
+          name: menu.name,
+          id: setting.id,
+          value: own ? null : String(sent.value),
+        })
+        saved = sent.value
+      }
+      setState('Saved')
+    } catch (err) {
+      show(saved)
+      const message = failure(err).message.replace(setting.id, plain(setting.title) || setting.id)
+      setRefused((all) => new Map(all).set(key, message))
+      setState('')
+    }
+    next.current.delete(key)
+    writes.current++
+  }
+
+  const valueOf = useCallback(
+    (menu: ModMenu, setting: ModSetting) => values.get(idOf(menu, setting)) ?? setting.value,
+    [values],
+  )
+  /** What each key does, by its number. */
+  const keys = useMemo(() => {
+    const keys = new Map<Value, { id: string; name: string }[]>()
+    for (const menu of all?.mods ?? [])
+      for (const { settings } of menu.pages)
+        for (const setting of settings) {
+          const code = setting.kind === 'key' ? valueOf(menu, setting) : null
+          if (typeof code !== 'number' || code < 1) continue
+          const name = `${plain(setting.title)} (${plain(menu.title)})`
+          keys.set(code, [...(keys.get(code) ?? []), { id: idOf(menu, setting), name }])
+        }
+    return keys
+  }, [all, valueOf])
+  const wanted = query.trim().toLowerCase()
+  /** The mods with what the search finds in each, and all of them without one. */
+  const found = useMemo(() => {
+    const mods = (all?.mods ?? []).map((menu) => {
+      const own = menu.title.toLowerCase().includes(wanted)
+      const has = ({ title, help, group, id }: ModSetting) =>
+        own || [title, help, group, id].join('\n').toLowerCase().includes(wanted)
+      const pages = menu.pages.map((page) => ({ ...page, settings: page.settings.filter(has) }))
+      const total = pages.reduce((sum, { settings }) => sum + settings.length, 0)
+      return { menu, pages, total }
+    })
+    const order = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
+    return mods
+      .filter(({ total }) => total)
+      .sort((a, b) => order.compare(plain(a.menu.title), plain(b.menu.title)))
+  }, [all, wanted])
+
+  if (!there) return <Empty text={`Deploy ${profile.name} to see the settings of its mods here.`} />
+  if (!all)
+    return error ? (
+      <Empty text={error}>
+        <button className="at-btn t-strong" onClick={() => setTurn((n) => n + 1)}>
+          Try again
+        </button>
+      </Empty>
+    ) : (
+      <Empty text="Reading the settings of all mods" />
+    )
+  if (!all.mods.length) return <Empty text="No mod of this profile has settings to change here." />
+
+  const open = found.find(({ menu }) => menu.name === chosen) ?? found[0]
+  const pages = open?.pages.filter(({ settings }) => settings.length) ?? []
+  const page = pages[at] ?? pages[0]
+  const said = error || off
+  return (
+    <div className="at-logs at-mcm">
+      <nav className="at-librail at-lograil" aria-label="Mods with settings">
+        <label className="find">
+          <Icon name="search" />
+          <input
+            className="t-small"
+            type="search"
+            placeholder="Search all settings"
+            aria-label="Search all settings"
+            spellCheck={false}
+            value={query}
+            onChange={(e) => {
+              setQuery(e.currentTarget.value)
+              setAt(0)
+            }}
+          />
+        </label>
+        <div className="scroll">
+          {found.map(({ menu, total }) => (
+            <div key={menu.name}>
+              <RailLine
+                name={plain(menu.title)}
+                here={menu === open.menu}
+                end={total.toLocaleString('en-US')}
+                go={() => {
+                  setChosen(menu.name)
+                  setAt(0)
+                }}
+              />
+              {menu === open.menu && !wanted && pages.length > 1 && (
+                <div className="pages" role="group" aria-label={'Pages of ' + plain(menu.title)}>
+                  {pages.map(({ title }, i) => (
+                    <Tool
+                      key={i}
+                      pressed={pages[i] === page}
+                      onClick={() => {
+                        setChosen(menu.name)
+                        setAt(i)
+                      }}
+                    >
+                      {plain(title) || 'Start'}
+                    </Tool>
+                  ))}
+                </div>
+              )}
+            </div>
+          ))}
+        </div>
+        {all.problems.length > 0 && (
+          <p className="t-small muted" tabIndex={0} {...hint(all.problems.join('\n'))}>
+            {count(all.problems.length, 'file')} cannot be read
+          </p>
+        )}
+      </nav>
+      <div>
+        <div className="at-tools at-logbar">
+          <h2 className="t-strong">{open && plain(open.menu.title)}</h2>
+          <span className="t-small muted" role="status">
+            {state}
+          </span>
+          {said && (
+            <p className="t-small warning" role={error ? 'alert' : undefined}>
+              {said}
+            </p>
+          )}
+        </div>
+        {open ? (
+          <section className="at-sheet at-set" aria-label={plain(open.menu.title)}>
+            {(wanted ? pages : [page]).map((page, i) => (
+              <Settings key={i} settings={page.settings} above={wanted ? plain(page.title) : ''}>
+                {(setting) => {
+                  const id = idOf(open.menu, setting)
+                  const value = valueOf(open.menu, setting)
+                  const others = (setting.kind === 'key' ? (keys.get(value) ?? []) : [])
+                    .filter((other) => other.id !== id)
+                    .map(({ name }) => name)
+                  return (
+                    <Row
+                      key={id}
+                      {...{ setting, value }}
+                      first={first.get(id)}
+                      error={refused.get(id)}
+                      also={others.length ? `Also ${list(others)}` : undefined}
+                      disabled={!!off}
+                      set={(value, reset) => void change(open.menu, setting, value, reset)}
+                    />
+                  )
+                }}
+              </Settings>
+            ))}
+            {open.menu.shared && (
+              <p className="t-small muted">These settings are the same in all profiles.</p>
+            )}
+          </section>
+        ) : (
+          <Empty text="No settings match." />
+        )}
+      </div>
+    </div>
+  )
+}
+
+/** Settings below the headlines that their mod gives them. */
+function Settings({
+  settings,
+  above,
+  children,
+}: {
+  settings: ModSetting[]
+  /** The page that they are from. */
+  above: string
+  children: (setting: ModSetting) => ReactNode
+}) {
+  const groups: { title: string; settings: ModSetting[] }[] = []
+  for (const setting of settings) {
+    const title = [above, plain(setting.group)].filter(Boolean).join(' · ')
+    if (groups.at(-1)?.title !== title) groups.push({ title, settings: [] })
+    groups.at(-1)!.settings.push(setting)
+  }
+  return groups.map(({ title, settings }, i) => (
+    <div key={i} role="group" aria-label={title || undefined}>
+      {title && <h3 className="t-small">{title}</h3>}
+      <ul className="at-facts">{settings.map(children)}</ul>
+    </div>
+  ))
+}
+
+type Control = {
+  id: string
+  setting: ModSetting
+  value: Value
+  disabled: boolean
+  set: (value: Value) => void
+}
+function Row({
+  first,
+  error,
+  also,
+  set,
+  ...control
+}: Omit<Control, 'id' | 'set'> & {
+  /** What it was before it changed here. */
+  first: Value | undefined
+  error?: string
+  /** What else the same key does. */
+  also?: string
+  set: (value: Value, reset?: boolean) => void
+}) {
+  const { setting, value, disabled } = control
+  const id = useId()
+  const name = plain(setting.title) || setting.id
+  const help = plain(setting.help)
+  const changed = first !== undefined && first !== value
+  const fixed = setting.place === 'game' || value === null
+  const other = !changed && setting.default !== null && setting.default !== value
+  return (
+    <li data-changed={changed || undefined}>
+      <div>
+        <label className="t-body" htmlFor={fixed ? undefined : id}>
+          {name}
+        </label>
+        {help && (
+          <span className="t-small muted" id={id + 'help'}>
+            {help}
+          </span>
+        )}
+      </div>
+      {fixed ? (
+        <span className="t-small muted">Only in the game</span>
+      ) : (
+        <Field {...control} {...{ id, set }} />
+      )}
+      {!fixed && (changed || other) && (
+        <Tool
+          label={(changed ? 'Undo ' : 'Reset ') + name}
+          title={changed ? undefined : 'Back to the default of the mod'}
+          disabled={disabled}
+          onClick={() => (changed ? set(first) : set(setting.default, true))}
+        >
+          {changed ? 'Undo' : 'Reset'}
+        </Tool>
+      )}
+      {also && <p className="t-small warning">{also}</p>}
+      {error && (
+        <p className="t-small blocked" role="alert">
+          {error}
+        </p>
+      )}
+    </li>
+  )
+}
+
+/** React only knows the event of every step, and this one comes when the person is done. */
+const settled =
+  (done: (value: string) => void): RefCallback<HTMLInputElement> =>
+  (el) => {
+    if (!el) return
+    const change = () => done(el.value)
+    el.addEventListener('change', change)
+    return () => el.removeEventListener('change', change)
+  }
+
+function Field({ id, setting, value, disabled, set }: Control) {
+  const [draft, setDraft] = useState(String(value))
+  useEffect(() => setDraft(String(value)), [value])
+  const name = plain(setting.title) || setting.id
+  const says = { id, disabled, 'aria-describedby': setting.help ? id + 'help' : undefined }
+  const number = typeof value === 'number'
+  const finish = (text: string) => {
+    const typed = number ? Number(text.trim().replace(',', '.')) : text
+    // What is no number goes as it is, and the answer says what it has to be.
+    set(number && (!text.trim() || Number.isNaN(typed)) ? text : typed)
+  }
+  const field = (more: { id?: string; 'aria-label'?: string } = {}) => (
+    <input
+      {...says}
+      {...more}
+      className="t-path"
+      inputMode={number ? 'decimal' : undefined}
+      spellCheck={false}
+      autoComplete="off"
+      value={draft}
+      onChange={(e) => setDraft(e.currentTarget.value)}
+      onBlur={() => draft !== String(value) && finish(draft)}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter') e.currentTarget.blur()
+        if (e.key === 'Escape') setDraft(String(value))
+      }}
+    />
+  )
+  switch (setting.kind) {
+    case 'toggle':
+      return (
+        <button
+          {...says}
+          className={(value ? 'at-state' : 'at-use') + ' t-small'}
+          role="switch"
+          aria-checked={!!value}
+          aria-label={name}
+          onClick={() => set(!value)}
+        >
+          {value ? 'On' : 'Off'}
+        </button>
+      )
+    case 'slider': {
+      const { min, max, step } = setting
+      if (min === null || max === null || max <= min) return field()
+      return (
+        <div className="two">
+          <input
+            {...says}
+            type="range"
+            {...{ min, max }}
+            step={step || 'any'}
+            value={draft}
+            onChange={(e) => setDraft(e.currentTarget.value)}
+            ref={settled(finish)}
+          />
+          {field({ id: undefined, 'aria-label': name + ', as a number' })}
+        </div>
+      )
+    }
+    case 'list': {
+      if (!setting.options.length) return field()
+      const values = setting.options.map((option, i) => (number ? String(i) : option))
+      return (
+        <select
+          {...says}
+          value={draft}
+          onChange={({ currentTarget: { value } }) => set(number ? Number(value) : value)}
+        >
+          {!values.includes(draft) && <option value={draft}>{draft}</option>}
+          {values.map((option, i) => (
+            <option key={i} value={option}>
+              {plain(setting.labels[i] ?? setting.options[i])}
+            </option>
+          ))}
+        </select>
+      )
+    }
+    case 'color':
+      return (
+        <div className="two color">
+          <input
+            {...says}
+            type="color"
+            value={draft}
+            onChange={(e) => setDraft(e.currentTarget.value)}
+            ref={settled(finish)}
+          />
+          {field({ id: undefined, 'aria-label': name + ', as a code' })}
+        </div>
+      )
+    case 'key':
+      return <Key {...{ id, setting, value, disabled, set }} name={name} />
+    default:
+      return field()
+  }
+}
+
+function Key({ id, value, disabled, set, name }: Control & { name: string }) {
+  const [waiting, setWaiting] = useState(false)
+  const [unknown, setUnknown] = useState(false)
+  const now = keyName(Number(value))
+  return (
+    <button
+      id={id}
+      className="at-use t-small key"
+      disabled={disabled}
+      aria-label={waiting ? `Press a key for ${name}` : `${name}, now ${now}`}
+      aria-pressed={waiting}
+      onClick={() => {
+        setWaiting(true)
+        setUnknown(false)
+      }}
+      onBlur={() => setWaiting(false)}
+      onKeyDown={(e) => {
+        if (!waiting) return
+        // Enter and Space would press the button again.
+        e.preventDefault()
+        e.stopPropagation()
+        const code = codeOf(e.code)
+        if (e.code !== 'Escape' && !code) return setUnknown(true)
+        setWaiting(false)
+        if (e.code !== 'Escape') set(code!)
+      }}
+    >
+      {waiting ? (unknown ? 'Skyrim has no such key' : 'Press a key') : now}
+    </button>
+  )
+}

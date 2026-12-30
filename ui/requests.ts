@@ -12,6 +12,7 @@ import type {
   TextChange,
   Verified,
 } from './history'
+import type { ModSettings } from './modsettings'
 import type { IniChange, IniFile, IniSetting, Needed, Save } from './saves'
 import type { Summary } from './preview'
 import type { Fits } from './problems'
@@ -203,6 +204,11 @@ export type Answers = {
   /** All files that the profile has, with their settings. */
   iniSettings: [IniFile, IniSetting[]][]
   setIni: null
+  /** Whether the program for the settings of mods is there. */
+  hasModSettings: boolean
+  modSettings: ModSettings
+  /** Goes back to the default of the mod if there is no value. */
+  setModSetting: null
   /** Whether Skyrim only gets the saves of this profile. */
   ownSaves: boolean
   setOwnSaves: null

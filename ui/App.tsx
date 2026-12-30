@@ -29,6 +29,7 @@ import { Walk } from './features/Downloads'
 import { EditMods } from './features/ModEdit'
 import { Library, type Shelf } from './features/Library'
 import { Logs } from './features/Logs'
+import { ModSettings } from './features/ModSettings'
 import { Mods } from './features/Mods'
 import { useNotes } from './features/notes'
 import { Notice, type Note } from './features/Notice'
@@ -436,6 +437,11 @@ export function App(props: AppProps) {
     const ids = live.map(({ game, subject }) => (game ? 'game' : (named.get(subject) ?? '')))
     return [...starting, ...ids]
   }, [starting, live, launch?.tools])
+
+  const [menus, setMenus] = useState(false)
+  useEffect(() => {
+    void props.desk?.ask('hasModSettings').then(setMenus, () => {})
+  }, [props.desk])
 
   const headings = useSections({ desk: props.desk, profile: saved, save, show: setNote })
   const { notes, edit } = useNotes(props.desk, variants.size)
@@ -1145,6 +1151,7 @@ export function App(props: AppProps) {
         }}
         profile={turning?.profile.name ?? profile.name}
         covered={covered}
+        menus={menus}
         unresolved={unresolved}
         stopping={health.stopping}
         halted={collections.halted}
@@ -1300,6 +1307,16 @@ export function App(props: AppProps) {
             saveProfile={save}
             load={replace}
             tell={setNote}
+          />
+        )}
+        {page === 'menus' && (
+          <ModSettings
+            key={saved.id}
+            desk={props.desk!}
+            profile={saved}
+            installed={installed}
+            off={running.includes('game') ? 'Close Skyrim to change settings.' : held}
+            save={save}
           />
         )}
         {page === 'conflicts' && (

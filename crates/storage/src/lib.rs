@@ -23,6 +23,7 @@ pub mod ini;
 pub mod installer;
 mod library;
 pub mod lists;
+mod mod_settings;
 pub mod needs;
 pub mod nexus;
 pub mod organize;

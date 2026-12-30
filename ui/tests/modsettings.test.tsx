@@ -1,0 +1,357 @@
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { act } from 'react'
+import { expect, test } from 'vitest'
+import { codeOf, keyName } from '../features/keys'
+import type { ModSetting, ModSettings } from '../modsettings'
+import type { Desk } from '../requests'
+import {
+  app,
+  bridge,
+  button,
+  desk,
+  dispatch,
+  labelled,
+  mount,
+  press,
+  profile,
+  query,
+  text,
+  type,
+  visit,
+  wait,
+} from './app'
+
+const own = (more: Partial<ModSetting> & Pick<ModSetting, 'id' | 'kind'>) =>
+  ({ group: '', title: more.id, help: '', place: 'file', default: null, ...more }) as ModSetting
+const MODS: ModSettings = {
+  problems: ['Odd.toml: It is not UTF-8.'],
+  mods: [
+    {
+      name: 'Lamp',
+      title: "<font color='#ffcc00'>Magic Lamp</font>",
+      shared: true,
+      pages: [
+        {
+          title: '',
+          settings: [
+            own({ id: 'bOn', kind: 'toggle', title: 'Lamp burns', value: true, default: true }),
+            own({
+              ...{ id: 'fSize', kind: 'slider', title: 'Size', value: 1.5, default: 1 },
+              ...{ min: 0, max: 2.5, step: 0.5, group: 'Light', help: 'Of the light' },
+            }),
+            own({
+              ...{ id: 'iShape', kind: 'list', title: 'Shape', value: 1 },
+              ...{ options: ['$R', '$S'], labels: ['Round', 'Square'] },
+            }),
+            own({ id: 'iGlow', kind: 'color', title: 'Glow', value: '#ff8000' }),
+            own({ id: 'iKey', kind: 'key', title: 'Lamp key', value: 38, place: 'hotkeys' }),
+            own({ id: 'bFollow', kind: 'toggle', title: 'Follows', value: null, place: 'game' }),
+          ],
+        },
+        { title: 'Names', settings: [own({ id: 'sName', kind: 'text', value: 'Old Lamp' })] },
+      ],
+    },
+    {
+      name: 'Rain.ini',
+      title: 'Quiet Rain',
+      shared: false,
+      pages: [
+        {
+          title: '',
+          settings: [
+            own({
+              ...{ id: 'iDrops:Main', kind: 'number', whole: true, title: 'iDrops' },
+              ...{ place: 'plugin', value: 3, default: 5 },
+            }),
+            own({ id: 'iRainKey', kind: 'key', title: 'Rain key', value: 25 }),
+          ],
+        },
+      ],
+    },
+  ],
+}
+
+type Sent = { name: string; id: string; value: string | null }
+/** A deployed profile whose mods have these settings. A change takes until `answer` is called. */
+async function open(more: { slow?: boolean; refuse?: string; list?: () => Promise<void> } = {}) {
+  await dispatch({ type: 'load' })
+  bridge({ deployment: { type: 'choose' } })
+  const { revision } = await profile()
+  const { id } = bridge({
+    deployment: { type: 'preview', target: { id: 'default', revision } },
+  }) as { id: string }
+  bridge({ deployment: { type: 'apply', id } })
+  const sent: Sent[] = []
+  const waiting: (() => void)[] = []
+  let lists = 0
+  const ask = (async (type: string, body: Sent) => {
+    if (type === 'hasModSettings') return true
+    if (type === 'modSettings') {
+      if (lists++) await more.list?.()
+      return structuredClone(MODS)
+    }
+    if (type !== 'setModSetting') return desk.ask(type as never, body)
+    const { name, id, value } = body
+    sent.push({ name, id, value })
+    if (more.slow) await new Promise<void>((done) => waiting.push(done))
+    if (more.refuse) throw { code: 'MOD_SETTINGS', message: more.refuse }
+    return null
+  }) as Desk['ask']
+  await mount({ desk: { ...desk, ask } })
+  await wait(200)
+  await visit('menus')
+  await wait(100)
+  return { sent, answer: () => act(async () => waiting.shift()!()), lists: () => lists }
+}
+const row = (name: string) =>
+  [...document.querySelectorAll<HTMLElement>('.at-mcm li')].find(
+    (li) => li.querySelector('label')!.textContent === name,
+  )!
+const mods = () => [...document.querySelectorAll('.at-mcm .ln')].map((ln) => ln.textContent)
+/** Types into a field and leaves it. */
+async function enter(el: HTMLElement, value: string) {
+  await act(async () => el.focus())
+  await type(el, value)
+  await act(async () => el.blur())
+  await wait()
+}
+const settle = async (el: HTMLElement, value: string) => {
+  await type(el, value)
+  await act(async () => el.dispatchEvent(new Event('change', { bubbles: true })))
+  await wait()
+}
+
+test('every kind of setting saves itself, as the program takes it', async () => {
+  const { sent } = await open()
+  expect(mods()).toEqual(['Magic Lamp7', 'Quiet Rain2'])
+  expect(text('.at-mcm h2')).toBe('Magic Lamp')
+  expect(text('.at-mcm h3')).toBe('Light')
+  const said = labelled('Size, as a number').getAttribute('aria-describedby')!
+  expect(document.getElementById(said)!.textContent).toBe('Of the light')
+  expect(row('Follows').textContent).toBe('FollowsOnly in the game')
+  expect(row('Follows').querySelector('button, input')).toBeNull()
+
+  await press('Lamp burns')
+  expect(labelled('Lamp burns').getAttribute('aria-checked')).toBe('false')
+  await settle(row('Size').querySelector('[type=range]')!, '2')
+  await enter(labelled('Size, as a number'), '0,5')
+  await type(row('Shape').querySelector('select')!, '0')
+  await settle(row('Glow').querySelector('[type=color]')!, '#00ff00')
+  await press('Names')
+  await enter(row('sName').querySelector('input')!, 'a = "b"')
+  expect(sent.map(({ id, value }) => [id, value])).toEqual([
+    ['bOn', 'false'],
+    ['fSize', '2'],
+    ['fSize', '0.5'],
+    ['iShape', '0'],
+    ['iGlow', '#00ff00'],
+    ['sName', 'a = "b"'],
+  ])
+  expect(text('.at-mcm [role=status]')).toBe('Saved')
+  // Leaving a field as it was saves nothing.
+  await enter(row('sName').querySelector('input')!, 'a = "b"')
+  expect(sent).toHaveLength(6)
+})
+
+test('a change can be undone, and an older one goes back to the default', async () => {
+  const { sent } = await open()
+  expect(button('Reset Lamp burns')).toBeUndefined()
+  expect(button('Reset Shape')).toBeUndefined()
+  await press('Lamp burns')
+  expect(row('Lamp burns').dataset.changed).toBe('true')
+  await press('Undo Lamp burns')
+  expect(row('Lamp burns').dataset.changed).toBeUndefined()
+  await press('Reset Size')
+  expect(labelled<HTMLInputElement>('Size, as a number').value).toBe('1')
+  await act(async () => query('.at-mcm .ln:not([aria-current=true])').click())
+  // Only Atrium knows what the file of a plugin had at first.
+  await press('Reset iDrops')
+  expect(sent.map(({ id, value }) => [id, value])).toEqual([
+    ['bOn', 'false'],
+    ['bOn', 'true'],
+    ['fSize', null],
+    ['iDrops:Main', '5'],
+  ])
+})
+
+test('a refused value says why, and the old one is back', async () => {
+  const { sent } = await open({ refuse: 'fSize must be a number from 0 to 2.5.' })
+  await enter(labelled('Size, as a number'), 'big')
+  expect(sent).toEqual([{ name: 'Lamp', id: 'fSize', value: 'big' }])
+  expect(row('Size').querySelector('[role=alert]')!.textContent).toBe(
+    'Size must be a number from 0 to 2.5.',
+  )
+  expect(labelled<HTMLInputElement>('Size, as a number').value).toBe('1.5')
+  expect(row('Size').dataset.changed).toBeUndefined()
+  expect(text('.at-mcm [role=status]')).toBe('')
+})
+
+test('only the last of many quick changes follows the one on its way', async () => {
+  const { sent, answer, lists } = await open({ slow: true })
+  for (const value of ['0', '0.5', '2', '2.5'])
+    await settle(row('Size').querySelector('[type=range]')!, value)
+  expect(sent.map(({ value }) => value)).toEqual(['0'])
+  expect(text('.at-mcm [role=status]')).toBe('Saving')
+  // A list that is older than the change does not take it back.
+  const before = lists()
+  await act(async () => window.dispatchEvent(new Event('focus')))
+  await wait()
+  expect(lists()).toBe(before + 1)
+  await answer()
+  expect(sent.map(({ value }) => value)).toEqual(['0', '2.5'])
+  await answer()
+  await wait()
+  expect(text('.at-mcm [role=status]')).toBe('Saved')
+  expect(labelled<HTMLInputElement>('Size, as a number').value).toBe('2.5')
+  await press('Undo Size')
+  await answer()
+  expect(sent.at(-1)!.value).toBe('1.5')
+})
+
+test('a list from before a change does not take it back', async () => {
+  let arrive = () => {}
+  const { sent } = await open({ list: () => new Promise((done) => (arrive = done)) })
+  await act(async () => window.dispatchEvent(new Event('focus')))
+  await press('Lamp burns')
+  expect(sent).toHaveLength(1)
+  expect(text('.at-mcm [role=status]')).toBe('Saved')
+  await act(async () => arrive())
+  expect(labelled('Lamp burns').getAttribute('aria-checked')).toBe('false')
+  // The next one is newer, and what Skyrim wrote counts.
+  await act(async () => window.dispatchEvent(new Event('focus')))
+  await act(async () => arrive())
+  expect(labelled('Lamp burns').getAttribute('aria-checked')).toBe('true')
+})
+
+test('a key is pressed, and says what else it does', async () => {
+  const { sent } = await open()
+  const press = (code: string) =>
+    act(async () => {
+      const event = new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true })
+      row('Lamp key').querySelector('button')!.dispatchEvent(event)
+    })
+  const says = () => row('Lamp key').querySelector('button')!.textContent
+  expect(says()).toBe('L')
+  await press('KeyP')
+  expect(sent).toEqual([])
+  await act(async () => row('Lamp key').querySelector('button')!.click())
+  await press('BrowserBack')
+  expect(says()).toBe('Skyrim has no such key')
+  await press('Escape')
+  expect(says()).toBe('L')
+  await act(async () => row('Lamp key').querySelector('button')!.click())
+  expect(says()).toBe('Press a key')
+  // The same key again is no change.
+  await press('KeyL')
+  expect(sent).toEqual([])
+  await act(async () => row('Lamp key').querySelector('button')!.click())
+  await press('KeyP')
+  await wait()
+  expect(sent).toEqual([{ name: 'Lamp', id: 'iKey', value: '25' }])
+  expect(says()).toBe('P')
+  expect(row('Lamp key').textContent).toContain('Also Rain key (Quiet Rain)')
+})
+
+test('the search looks through all mods', async () => {
+  await open()
+  await type(labelled('Search all settings'), 'DROPS')
+  expect(mods()).toEqual(['Quiet Rain1'])
+  expect(document.querySelectorAll('.at-mcm li')).toHaveLength(1)
+  // The name of a mod finds all of its settings, on every page.
+  await type(labelled('Search all settings'), 'magic')
+  expect(mods()).toEqual(['Magic Lamp7'])
+  expect(document.querySelectorAll('.at-mcm li')).toHaveLength(7)
+  await type(labelled('Search all settings'), 'nothing has this')
+  expect(text('main')).toContain('No settings match.')
+  await type(labelled('Search all settings'), '')
+  expect(mods()).toHaveLength(2)
+  expect(text('.at-mcm nav > p')).toBe('1 file cannot be read')
+  expect(text('.at-mcm .at-set')).toContain('These settings are the same in all profiles.')
+})
+
+test('nothing changes while Skyrim runs, and the page needs its program and a deploy', async () => {
+  await open()
+  const live = { id: 1, game: true, subject: 'Skyrim', hung: false, processes: [] }
+  const ask = (async (type: string, body: object) => {
+    if (type === 'hasModSettings') return true
+    if (type === 'modSettings') return MODS
+    if (type === 'openRuns') return [live]
+    return desk.ask(type as never, body as never)
+  }) as Desk['ask']
+  await mount({ desk: { ...desk, ask } })
+  await wait(200)
+  await visit('menus')
+  await wait(100)
+  expect(text('main')).toContain('Close Skyrim to change settings.')
+  const controls = document.querySelectorAll<HTMLInputElement>('.at-mcm li :is(input, button)')
+  expect(controls.length).toBeGreaterThan(5)
+  expect([...controls].every((control) => control.disabled)).toBe(true)
+
+  const { id } = bridge({ deployment: { type: 'preview', target: null } }) as { id: string }
+  bridge({ deployment: { type: 'apply', id } })
+  await mount({ desk: { ...desk, ask } })
+  await visit('menus')
+  expect(text('main')).toContain('Deploy Default to see the settings of its mods here.')
+  const none = (async (type: string, body: object) =>
+    type === 'hasModSettings' ? false : desk.ask(type as never, body as never)) as Desk['ask']
+  await mount({ desk: { ...desk, ask: none } })
+  expect(document.querySelector('nav a[href="#menus"]')).toBeNull()
+})
+
+test('it works with the library and a program, from the file and back into it', async () => {
+  const details = { name: 'Quiet Rain', version: '1.0', category: '', author: '' }
+  const files = [['SKSE/Plugins/Rain.ini', [...Buffer.from('iDrops=3')]]]
+  const { variantId } = bridge({ fixture: 1, details, files }) as { variantId: string }
+  await dispatch({
+    type: 'save',
+    target: { id: 'default', revision: 1 },
+    rows: [{ variantId, enabled: true }],
+  })
+  const { folder } = bridge({ deployment: { type: 'choose' } }) as { folder: string }
+  const target = { id: 'default', revision: (await profile()).revision }
+  const { id } = bridge({ deployment: { type: 'preview', target } }) as { id: string }
+  bridge({ deployment: { type: 'apply', id } })
+  mkdirSync(join(folder, 'MCM', 'Settings'), { recursive: true })
+  writeFileSync(join(folder, 'MCM', 'Settings', 'Oak.ini'), 'bLeaves=0')
+  await mount()
+  await wait(200)
+  await visit('menus')
+  await wait(300)
+  expect(mods()).toEqual(['Oak1', 'Quiet Rain1'])
+  await act(async () => document.querySelectorAll<HTMLElement>('.at-mcm .ln')[1].click())
+  await enter(row('iDrops').querySelector('input')!, '9')
+  await wait(300)
+  const file = join(folder, 'SKSE', 'Plugins', 'Rain.ini')
+  expect(readFileSync(file, 'utf8')).toBe('iDrops=9')
+  await enter(row('iDrops').querySelector('input')!, 'refuse')
+  await wait(300)
+  expect(row('iDrops').textContent).toContain('Not this value.')
+  await press('Undo iDrops')
+  await wait(300)
+  expect(readFileSync(file, 'utf8')).toBe('iDrops=3')
+})
+
+test('each key of the keyboard has one number and one name', () => {
+  // The scan codes of DirectInput, for keys whose number says something about their neighbours.
+  const known = {
+    ...{ Escape: 1, Digit1: 2, Digit0: 11, Equal: 13, Backspace: 14, Tab: 15, KeyQ: 16, KeyP: 25 },
+    ...{ BracketRight: 27, Enter: 28, ControlLeft: 29, KeyA: 30, KeyL: 38, Backquote: 41 },
+    ...{ ShiftLeft: 42, Backslash: 43, KeyZ: 44, KeyM: 50, Slash: 53, ShiftRight: 54 },
+    ...{ NumpadMultiply: 55, AltLeft: 56, Space: 57, CapsLock: 58, F1: 59, F10: 68, NumLock: 69 },
+    ...{ ScrollLock: 70, Numpad7: 71, NumpadSubtract: 74, NumpadAdd: 78, Numpad0: 82 },
+    ...{ NumpadDecimal: 83, IntlBackslash: 86, F11: 87, F12: 88, NumpadEnter: 156 },
+    ...{ ControlRight: 157, NumpadDivide: 181, PrintScreen: 183, AltRight: 184, Pause: 197 },
+    ...{ Home: 199, ArrowUp: 200, PageUp: 201, ArrowLeft: 203, ArrowRight: 205, End: 207 },
+    ...{ ArrowDown: 208, PageDown: 209, Insert: 210, Delete: 211 },
+  }
+  for (const [key, code] of Object.entries(known)) expect([key, codeOf(key)]).toEqual([key, code])
+  expect(codeOf('BrowserBack')).toBeUndefined()
+  const names = Array.from({ length: 282 }, (_, code) => keyName(code))
+  const real = names.slice(1).filter((name) => !/^Key \d+$/.test(name))
+  expect(new Set(real).size).toBe(real.length)
+  expect([0, 1, 29, 38, 82, 200, 256, 265, 266, 276, 281, 300].map(keyName)).toEqual([
+    ...['No key', 'Escape', 'Left Ctrl', 'L', 'Num 0', 'Up arrow', 'Left mouse button'],
+    ...['Wheel down', 'D-pad up', 'A button', 'RT', 'Key 300'],
+  ])
+})

@@ -16,7 +16,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-- **A page for the settings of mods** (Claude): `crates/storage/src/mod_settings.rs`, `crates/storage/src/requests.rs`, `crates/storage/src/lib.rs`, `crates/storage/src/deployment/location.rs`, `crates/storage/examples/atrium-settings.rs`, `ui/features/ModSettings.tsx`, `ui/features/keys.ts`, `ui/modsettings.ts`, `ui/requests.ts`, `ui/main.tsx`, `ui/icons.tsx`, `package.json`. A few lines in `ui/App.tsx`, `ui/features/Sidebar.tsx` and `ui/design.css` follow once those are free.
+Nothing.
 
 ## Hands-on queue for Codex
 

@@ -114,6 +114,29 @@ impl Location {
     }
 }
 
+impl Store {
+    /// The Data folder with the files of this profile. A `change` in it has to wait until Skyrim
+    /// is closed.
+    pub(crate) fn deployed_data(&self, profile: &str, change: bool) -> Result<PathBuf> {
+        super::idle(&self.0)?;
+        let location = Location::load(&self.0)?;
+        let sql = "SELECT EXISTS(SELECT 1 FROM deployment WHERE profile_id=?1)";
+        if !self.0.query_row(sql, [profile], |r| r.get(0))? {
+            return Err(Failure::new(
+                "NOT_DEPLOYED",
+                "Deploy this profile first. Its mods have no settings before that.",
+            ));
+        }
+        if change {
+            location.check_idle()?;
+        }
+        Ok(match location.game {
+            true => location.path.join("Data"),
+            false => location.path,
+        })
+    }
+}
+
 pub(crate) fn on_one_drive(a: &Path, b: &Path) -> Result<bool> {
     let [a, b] = [path_id(a)?, path_id(b)?];
     // The number of the drive comes first.

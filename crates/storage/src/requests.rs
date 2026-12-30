@@ -12,7 +12,7 @@ use crate::{
     launcher::{self, SteamPage},
     library,
     lists::Format,
-    logs,
+    logs, mod_settings,
     needs::Need,
     organize::{ModEdit, Section},
     path_key::plain_path,
@@ -186,6 +186,18 @@ pub enum Request {
     SetIni {
         target: Target,
         changes: Vec<IniChange>,
+    },
+    /// Whether the program for the settings of mods is there.
+    HasModSettings,
+    ModSettings {
+        target: Target,
+    },
+    SetModSetting {
+        target: Target,
+        name: String,
+        id: String,
+        /// None for the default of the mod.
+        value: Option<String>,
     },
     OwnSaves {
         profile_id: String,
@@ -493,6 +505,20 @@ impl Store {
 
             Request::IniSettings { target } => json!(self.ini_settings(&target)?),
             Request::SetIni { target, changes } => json!(self.set_ini(&target, &changes)?),
+            Request::HasModSettings => json!(mod_settings::program().is_some()),
+            Request::ModSettings { target } => {
+                json!(self.mod_settings(mod_settings::program(), &target)?)
+            }
+            Request::SetModSetting {
+                target,
+                name,
+                id,
+                value,
+            } => {
+                let place = [name.as_str(), &id];
+                let program = mod_settings::program();
+                json!(self.set_mod_setting(program, &target, place, value.as_deref())?)
+            }
             Request::OwnSaves { profile_id } => json!(self.has_own_saves(&profile_id)?),
             Request::SetOwnSaves { target, own } => json!(self.set_own_saves(&target, own)?),
             Request::NeededBySave { target, file } => {
