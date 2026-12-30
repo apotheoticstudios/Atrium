@@ -15,7 +15,6 @@ export const pages = {
   mods: 'Mods',
   plugins: 'Plugins',
   menus: 'Mod settings',
-  outfits: 'Outfits',
   conflicts: 'Conflicts',
   problems: 'Problems',
   tools: 'Tools',
@@ -24,16 +23,7 @@ export const pages = {
 }
 export type Page = keyof typeof pages
 const shared: Page[] = ['library', 'browse', 'downloads', 'collections', 'profiles']
-const own: Page[] = [
-  'mods',
-  'plugins',
-  'menus',
-  'outfits',
-  'conflicts',
-  'problems',
-  'tools',
-  'logs',
-]
+const own: Page[] = ['mods', 'plugins', 'menus', 'conflicts', 'problems', 'tools', 'logs']
 
 export type Pin = {
   id: string
@@ -50,7 +40,7 @@ export function Sidebar({
   profile,
   covered,
   menus,
-  outfits,
+  waiting,
   unresolved,
   stopping,
   halted,
@@ -65,8 +55,8 @@ export function Sidebar({
   covered: boolean
   /** The program for the settings of mods is there. */
   menus: boolean
-  /** Nothing if the program for them is not there, and otherwise whether some have to be built. */
-  outfits: boolean | undefined
+  /** What waits in the windows that open from Tools. */
+  waiting: string
   unresolved: number
   /** How many problems keep Skyrim from starting. */
   stopping: number
@@ -96,7 +86,7 @@ export function Sidebar({
   }
 }) {
   const link = (key: Page) => {
-    const waits = key === 'collections' || key === 'outfits'
+    const waits = key === 'collections' || key === 'tools'
     const number = { conflicts: unresolved, problems: stopping, collections: halted }[key as string]
     const words = waits
       ? 'not finished'
@@ -104,8 +94,8 @@ export function Sidebar({
         ? 'to resolve'
         : `stop${number === 1 ? 's' : ''} Skyrim`
     const left =
-      key === 'outfits' && outfits
-        ? 'new ones to build'
+      key === 'tools' && waiting
+        ? waiting
         : number
           ? `${number.toLocaleString('en-US')} ${words}`
           : undefined
@@ -147,9 +137,7 @@ export function Sidebar({
           {profile}
         </p>
       )}
-      {own
-        .filter((key) => (key !== 'menus' || menus) && (key !== 'outfits' || outfits !== undefined))
-        .map(link)}
+      {own.filter((key) => key !== 'menus' || menus).map(link)}
       <DeployButton {...deploy} />
       <div className="at-pins" role="group" aria-label="Tools">
         {pins.map((pin) => (

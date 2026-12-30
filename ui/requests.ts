@@ -218,8 +218,6 @@ export type Answers = {
   /** Goes back to the default of the mod if there is no value. */
   setModSetting: null
   saveModSettings: SettingsMod
-  /** Whether the program that builds outfits is there. */
-  hasOutfits: boolean
   outfits: Outfits
   /** Builds what has changed and then says the same as `outfits`. The desktop first asks whether
    * BodySlide may start, and nothing comes back after a no. */

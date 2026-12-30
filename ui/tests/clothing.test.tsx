@@ -96,6 +96,7 @@ test('one press dresses everyone, and nothing changes before the second one', as
   await until(() => status().startsWith('2 people'))
   expect(status()).toBe('2 people get new clothes once you save.')
   expect(state()).toBe('Not saved yet')
+  expect(document.querySelector('[aria-label="Tools, clothes not saved yet"]')).not.toBeNull()
   expect(lines('Who gets what')).toEqual([['Guards 1 person'], ['Farmers 1 person']])
   expect(lines('Everybody')).toEqual([
     ['First of the Guards (Guards)', 'Silk.esp, Wool.esp'],

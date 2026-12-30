@@ -488,18 +488,19 @@ fn a_tool_that_moved_keeps_its_settings() {
 fn a_tool_of_atrium_is_only_there_with_its_program() {
     let temp = tempdir().unwrap();
     let mut store = Store::open(&temp.path().join("local.db")).unwrap();
-    let kinds = vec!["clothing".into()];
+    let kinds = vec!["clothing".into(), "outfits".into()];
     let state = store.launcher(None, A::SetUpTools { kinds }, None).unwrap();
     assert!(state.tools.is_empty() && state.offers.is_empty());
     // One in another folder is not the one that Atrium asks.
-    let old = temp.path().join("atrium-clothing.exe");
-    fs::write(&old, "test only").unwrap();
-    let tools = add(&mut store, &old);
-    assert_eq!(names(&tools), ["NPC clothing"]);
-    assert_eq!((tools[0].kind, tools[0].status), ("clothing", "missing"));
-    let id = tools[0].id.clone();
-    assert_eq!(
-        store.tool_start(None, &id).unwrap_err().code,
-        "TOOL_UNAVAILABLE"
-    );
+    for (kind, name) in [("clothing", "NPC clothing"), ("outfits", "Outfit builder")] {
+        let old = temp.path().join(format!("atrium-{kind}.exe"));
+        fs::write(&old, "test only").unwrap();
+        let tools = add(&mut store, &old);
+        let tool = tools.iter().find(|tool| tool.name == name).unwrap();
+        assert_eq!((tool.kind, tool.status), (kind, "missing"));
+        assert_eq!(
+            store.tool_start(None, &tool.id).unwrap_err().code,
+            "TOOL_UNAVAILABLE"
+        );
+    }
 }

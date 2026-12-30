@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { Icon, type IconName } from '../icons'
 import type { OpenRun } from '../history'
-import { BESIDE, type LaunchAction, type LaunchState } from '../launcher'
+import { BESIDE, isOwn, type LaunchAction, type LaunchState } from '../launcher'
 import type { Tool as Program, ToolOffer } from '../launcher'
 import { Menu, type MenuAt } from './Dialog'
 import { failure } from './failure'
@@ -24,6 +24,13 @@ const purge = {
   ...{ arguments: '', suggested: '' },
 }
 
+export type Waits = {
+  status: string
+  text: string
+  /** Gives Tools a dot. */
+  news?: string
+}
+
 /** Common tools, by the name of their program. */
 const known: { file: RegExp; icon?: IconName; use: string }[] = [
   { file: /pandora/i, icon: 'pandora', use: 'Animations' },
@@ -37,6 +44,7 @@ const known: { file: RegExp; icon?: IconName; use: string }[] = [
   { file: /xlodgen/i, use: 'Distant terrain' },
   { file: /^loot\b/i, use: 'Load order' },
   { file: /^atrium.clothing/i, icon: 'clothing', use: 'New clothes for people' },
+  { file: /^atrium.outfits/i, icon: 'outfits', use: 'Clothing for your body' },
   { file: /wrye/i, use: 'Merging changes' },
   { file: /synthesis/i, use: 'Patches' },
 ]
@@ -116,7 +124,7 @@ export function Tools({
   run,
   purge,
   act,
-  unsaved,
+  waits,
 }: {
   tools: Program[]
   /** What the mods of the profile have besides. */
@@ -141,8 +149,8 @@ export function Tools({
   run: (id: string) => void
   purge: { go: () => void; off: string | undefined; busy: boolean }
   act: (action: LaunchAction) => Promise<LaunchState | null>
-  /** People do not wear what the list for them says now. */
-  unsaved: boolean
+  /** What waits in the windows of `BESIDE`, by the kind of the tool. */
+  waits: Partial<Record<string, Waits>>
 }) {
   const table = useRef<HTMLDivElement>(null)
   const [error, setError] = useState('')
@@ -156,12 +164,7 @@ export function Tools({
         const live = open(tool)
         const lack = ['missing', 'undeployed'].includes(tool.status)
           ? undefined
-          : tool.kind === 'clothing' && unsaved
-            ? {
-                status: 'Not saved yet',
-                text: 'The list has changed, or the mods with the clothes',
-              }
-            : programs.lackOf(tool.id)
+          : (waits[tool.kind ?? ''] ?? programs.lackOf(tool.id))
         const status =
           tool.id === PURGE
             ? ''
@@ -172,7 +175,7 @@ export function Tools({
               : (lack?.status ?? states[tool.status].label)
         return { tool, status, lack: live ? undefined : lack?.text, last: runs[tool.id] }
       }),
-    [tools, live, runs, programs, unsaved],
+    [tools, live, runs, programs, waits],
   )
   const rows = useList('tools', columns, items, text)
   const byId = new Map(rows.shown.map((item) => [item.tool.id, item]))
@@ -359,7 +362,7 @@ export function Tools({
                       tool.status === 'ready' && (
                         <Tool
                           label={'Run ' + tool.name}
-                          off={held}
+                          off={isOwn(tool) ? undefined : held}
                           disabled={busy}
                           onClick={() => run(tool.id)}
                         >

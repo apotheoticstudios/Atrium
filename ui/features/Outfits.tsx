@@ -1,6 +1,6 @@
-import { useEffect, useId } from 'react'
+import { useEffect, useId, type ReactNode } from 'react'
 import type { Outfits as Plan } from '../outfits'
-import { Empty } from './Empty'
+import { Dialog } from './Dialog'
 import type { OutfitShelf } from './builds'
 import { count } from './words'
 
@@ -19,142 +19,157 @@ function byMod({ mods }: Plan, meshes: string[]): [string, string][] {
 export function Outfits({
   outfits: { plan, error, building, choice, choose, again, build, stop },
   name,
-  deployed,
   off,
+  deploy,
+  close,
+  children,
 }: {
   outfits: OutfitShelf
   /** Of the profile. */
   name: string
-  deployed: boolean
   /** Why nothing can be built now. */
   off?: string
+  /** Puts the profile into the game first. It is there already without this. */
+  deploy?: () => void
+  close: () => void
+  /** What Atrium says or asks meanwhile. */
+  children: ReactNode
 }) {
   // BodySlide can run meanwhile, where people make presets.
   useEffect(() => {
     addEventListener('focus', again)
     return () => removeEventListener('focus', again)
   }, [again])
-  if (!deployed) return <Empty text={`Deploy ${name} to build its outfits here.`} />
-  if (!plan)
-    return error ? (
-      <Empty text={error}>
-        <button className="at-btn t-strong" onClick={again}>
-          Try again
-        </button>
-      </Empty>
-    ) : (
-      <Empty text="Looking at the outfits" />
-    )
-
-  const { builds, questions, failed } = plan
+  const { builds = [], questions = [], failed = [], needed } = plan ?? {}
   const changed = builds.reduce((sum, build) => sum + (build.changed ?? 0), 0)
   const total = builds.reduce((sum, { sets }) => sum + sets, 0)
-  const state = building
-    ? `Building ${changed ? count(changed, 'outfit') : 'outfits'}. This can take minutes.`
-    : questions.length
-      ? 'Choose first, then build.'
-      : plan.needed
-        ? changed
-          ? `${changed.toLocaleString('en-US')} of ${count(total, 'outfit')} are new or changed.`
-          : 'Something changed since the last build.'
-        : total
-          ? `${count(total - failed.length, 'outfit')} ${total - failed.length === 1 ? 'is' : 'are'} up to date.`
-          : 'There is nothing to build.'
+  const state = deploy
+    ? (off ?? `Deploy ${name} to build its outfits here.`)
+    : building
+      ? `Building ${changed ? count(changed, 'outfit') : 'outfits'}. This can take minutes. You can close this window.`
+      : !plan
+        ? error || 'Looking at the outfits'
+        : questions.length
+          ? 'Choose first, then build.'
+          : needed
+            ? (off ??
+              (changed
+                ? `${changed.toLocaleString('en-US')} of ${count(total, 'outfit')} are new or changed.`
+                : 'Something changed since the last build.'))
+            : total
+              ? `${count(total - failed.length, 'outfit')} ${total - failed.length === 1 ? 'is' : 'are'} up to date.`
+              : 'There is nothing to build.'
   const setBody = (group: string[], body: string) =>
     choose({ ...choice, bodies: [...choice.bodies.filter((b) => !group.includes(b)), body] })
   const setPreset = (body: string, preset: string) =>
     choose({ ...choice, presets: { ...choice.presets, [body]: preset } })
-  const notBuilt: [string, string][] = [
+  const notBuilt = (plan: Plan): [string, string][] => [
     ...plan.unknownBodies.map((set): [string, string] => [set, 'Atrium does not know this body.']),
     ...failed.map(({ set, why }): [string, string] => [set, why ?? NO_REASON]),
     ...plan.twice.map((set): [string, string] => [set, 'Another outfit has the same name.']),
     ...plan.unreadable.map((set): [string, string] => [set, 'Its file is damaged.']),
   ]
   return (
-    <>
-      <div className="at-tools at-logbar at-outbar">
-        <p className="t-body" role="status">
-          {state}
-        </p>
-        <div>
-          {building ? (
-            <button className="at-btn t-strong" onClick={stop}>
-              Stop
-            </button>
-          ) : (
-            (plan.needed !== false || failed.length > 0) && (
-              <button
-                className={'at-btn t-strong' + (plan.needed ? ' primary' : '')}
-                disabled={!!off || questions.length > 0}
-                data-hint={off}
-                onClick={build}
-              >
-                {plan.needed === false ? 'Try the rest again' : 'Build outfits'}
-              </button>
-            )
-          )}
-        </div>
-      </div>
-      <section className="at-sheet at-set at-outfits" aria-label="Outfits">
-        <ul className="at-facts">
-          {plan.installed.map((group, i) => {
-            const now = group.find((body) => [...builds, ...questions].some((b) => b.body === body))
-            const asks = questions.some((q) => q.answer === '--body' && q.choices[0] === group[0])
-            const chosen = now ?? group.find((body) => choice.bodies.includes(body))
-            return (
-              (group.length > 1 || now) && (
-                <Choose
-                  key={i}
-                  label={plan.installed.every(({ length }) => length) ? SEXES[i] : 'Body'}
-                  value={asks ? undefined : chosen}
-                  all={group}
-                  disabled={building}
-                  set={(body) => setBody(group, body)}
-                />
+    <Dialog title="Outfit builder" className="at-builder" close={close}>
+      <p className="t-body" role="status">
+        {state}
+      </p>
+      {plan && (
+        <div className="at-set at-outfits">
+          <ul className="at-facts">
+            {plan.installed.map((group, i) => {
+              const now = group.find((body) =>
+                [...builds, ...questions].some((b) => b.body === body),
               )
-            )
-          })}
-          {questions.map(
-            ({ body, choices }) =>
-              body && (
-                <Choose
-                  key={body}
-                  label={`Preset for ${body}`}
-                  all={choices}
-                  disabled={building}
-                  set={(preset) => setPreset(body, preset)}
-                />
-              ),
-          )}
-          {builds.map(({ body, preset, presets }) => (
-            <Choose
-              key={body}
-              label={`Preset for ${body}`}
-              value={preset}
-              all={presets}
-              disabled={building}
-              set={(preset) => setPreset(body, preset)}
-            />
-          ))}
-        </ul>
-        <Facts title="Not built" lines={notBuilt} />
-        <Facts
-          title="Without a version for your body"
-          lines={byMod(
-            plan,
-            plan.without.map(({ mesh }) => mesh),
-          )}
-        />
-        <Facts
-          title="Without files for BodySlide, so they keep their shape"
-          lines={byMod(plan, plan.noFiles ?? [])}
-        />
-        <Facts
-          title="Built, but look at them in the game"
-          lines={plan.guessed.map(({ set, why }) => [set, why])}
-        />
-      </section>
-    </>
+              const asks = questions.some((q) => q.answer === '--body' && q.choices[0] === group[0])
+              const chosen = now ?? group.find((body) => choice.bodies.includes(body))
+              return (
+                (group.length > 1 || now) && (
+                  <Choose
+                    key={i}
+                    label={plan.installed.every(({ length }) => length) ? SEXES[i] : 'Body'}
+                    value={asks ? undefined : chosen}
+                    all={group}
+                    disabled={building}
+                    set={(body) => setBody(group, body)}
+                  />
+                )
+              )
+            })}
+            {questions.map(
+              ({ body, choices }) =>
+                body && (
+                  <Choose
+                    key={body}
+                    label={`Preset for ${body}`}
+                    all={choices}
+                    disabled={building}
+                    set={(preset) => setPreset(body, preset)}
+                  />
+                ),
+            )}
+            {builds.map(({ body, preset, presets }) => (
+              <Choose
+                key={body}
+                label={`Preset for ${body}`}
+                value={preset}
+                all={presets}
+                disabled={building}
+                set={(preset) => setPreset(body, preset)}
+              />
+            ))}
+          </ul>
+          <Facts title="Not built" lines={notBuilt(plan)} />
+          <Facts
+            title="Without a version for your body"
+            lines={byMod(
+              plan,
+              plan.without.map(({ mesh }) => mesh),
+            )}
+          />
+          <Facts
+            title="Without files for BodySlide, so they keep their shape"
+            lines={byMod(plan, plan.noFiles ?? [])}
+          />
+          <Facts
+            title="Built, but look at them in the game"
+            lines={plan.guessed.map(({ set, why }) => [set, why])}
+          />
+        </div>
+      )}
+      {children}
+      <footer>
+        <button className="at-btn t-strong quiet cancel" onClick={close}>
+          Close
+        </button>
+        {deploy ? (
+          <button className="at-btn t-strong primary" disabled={!!off} onClick={deploy}>
+            Deploy
+          </button>
+        ) : building ? (
+          <button className="at-btn t-strong" onClick={stop}>
+            Stop
+          </button>
+        ) : !plan ? (
+          error && (
+            <button className="at-btn t-strong" onClick={again}>
+              Try again
+            </button>
+          )
+        ) : (
+          (needed !== false || failed.length > 0) && (
+            <button
+              className={'at-btn t-strong' + (needed ? ' primary' : '')}
+              disabled={!!off || questions.length > 0}
+              data-hint={off}
+              onClick={build}
+            >
+              {needed === false ? 'Try the rest again' : 'Build outfits'}
+            </button>
+          )
+        )}
+      </footer>
+    </Dialog>
   )
 }
 const SEXES = ['Body of women', 'Body of men']

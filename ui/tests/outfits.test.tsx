@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act } from 'react'
 import { expect, test } from 'vitest'
@@ -27,11 +27,25 @@ const IRON = 'meshes/iron/robe_1.nif'
 const SILK = 'meshes/silk/robe_1.nif'
 const SETS = 'CalienteTools/BodySlide/SliderSets'
 const BODYSLIDE = 'CalienteTools/BodySlide/BodySlide x64.exe'
+app.own = true
+
+const OPEN = 'Run Outfit builder'
+/** Not the one of a message behind it. */
+const close = () => act(async () => query('.at-builder .cancel').click())
 const data = (file: string) => join(app.dir, 'test-data', file)
 const read = (file: string) => readFileSync(data(file), 'utf8')
 const bytes = (text: string) => [...Buffer.from(text)]
-const status = () => text('.at-outbar [role=status]')
-const news = () => document.querySelector('[aria-label="Outfits, new ones to build"]')
+/** What Tools says about it. */
+const row = () => text('.at-toollist [data-id]:has([aria-label="Edit Outfit builder"]) .status')
+const status = () => text('.at-builder [role=status]')
+const news = () => document.querySelector('[aria-label="Tools, new outfits to build"]')
+/** Opens the window from Tools. */
+async function builder() {
+  await until(() => document.querySelector('nav [href="#tools"]'))
+  await visit('tools')
+  await until(() => button(OPEN))
+  await press(OPEN)
+}
 
 function mod(fixture: number, name: string, files: Record<string, string>) {
   const details = { name, version: '1', category: '', author: '' }
@@ -62,9 +76,8 @@ async function open(props: { desk?: Desk } = {}) {
   await dispatch({ type: 'save', target: { id, revision }, rows })
   await deployed()
   await mount(props)
-  await until(() => document.querySelector('[href="#outfits"]'))
-  await visit('outfits')
-  await until(() => document.querySelector('.at-outbar'))
+  await builder()
+  await until(() => !status().startsWith('Looking'))
 }
 const choose = async (label: string, value: string) => {
   await type(field(label), value)
@@ -91,9 +104,8 @@ test('one press builds the outfits, makes them a mod and deploys it', async () =
 
   // The choice is still there, and another one builds again, in place of the last mod.
   await mount()
-  await until(() => document.querySelector('[href="#outfits"]'))
-  await visit('outfits')
-  await until(() => document.querySelector('.at-outbar'))
+  await builder()
+  await until(() => !status().startsWith('Looking'))
   expect(field('Preset for 3BA').value).toBe('Mine')
   await choose('Preset for 3BA', 'Other')
   await until(() => button('Build outfits'))
@@ -111,14 +123,66 @@ test('changes of the profile are deployed first', async () => {
   const rows = own.rows.map((row, i) => ({ ...row, enabled: i > 0 }))
   await dispatch({ type: 'save', target: { id: own.id, revision: own.revision }, rows })
   await mount()
-  await until(() => document.querySelector('[href="#outfits"]'))
-  await visit('outfits')
+  await builder()
   await until(() => button('Build outfits'))
   expect(existsSync(data(IRON))).toBe(true)
   await press('Build outfits')
   await until(() => document.querySelector('.at-note'))
   expect([read(IRON), read(SILK)]).toEqual(['Mine: iron', 'Mine: silk'])
   expect((await profile()).rows.map(({ enabled }) => enabled)).toEqual([false, true, true])
+})
+
+test('a question before the build is asked in the window, and not behind it', async () => {
+  await open()
+  await choose('Preset for 3BA', 'Mine')
+  await until(() => button('Build outfits') && !status().startsWith('Choose'))
+  const own = await profile()
+  const rows = own.rows.map((row, i) => ({ ...row, enabled: i > 0 }))
+  await dispatch({ type: 'save', target: { id: own.id, revision: own.revision }, rows })
+  writeFileSync(data(SILK), 'changed by hand')
+  await mount()
+  await builder()
+  await until(() => button('Build outfits'))
+  await press('Build outfits')
+  await until(() => document.querySelector('.at-note'))
+  expect(text('.at-builder .at-note')).toContain('A mod file was changed')
+  expect(document.querySelectorAll('.at-note')).toHaveLength(1)
+  await press('Use the original file')
+  await until(() => text('.at-note').includes('The outfits fit your body'))
+  expect([read(IRON), read(SILK)]).toEqual(['Mine: iron', 'Mine: silk'])
+  // Closed, the window leaves what Atrium says where it always is.
+  await close()
+  expect(text('.at-corner .at-note')).toContain('The outfits fit your body')
+  await press(OPEN)
+  expect(document.querySelector('.at-builder .at-note')).toBeNull()
+})
+
+test('Tools says what the builder is waiting for', async () => {
+  await open()
+  await close()
+  expect(row()).toBe('New to build')
+  await show(PLAN, false)
+  await close()
+  expect(row()).toBe('2 not built')
+  // A page that a message leads to is not behind the window.
+  await press(OPEN)
+  await visit('mods')
+  expect(document.querySelector('.at-builder')).toBeNull()
+})
+
+test('Deploy in the window shows the outfits after it', async () => {
+  await dispatch({ type: 'load' })
+  const rows = [mod(1, 'Shapes', { [SILK]: 'silk', [SETS + '/silk.osp']: SILK })]
+  const { id, revision } = await profile()
+  await dispatch({ type: 'save', target: { id, revision }, rows })
+  bridge({ deployment: { type: 'choose' } })
+  await mount()
+  await builder()
+  expect(status()).toBe('Deploy Default to build its outfits here.')
+  await press('Deploy')
+  await until(() => status() === 'Choose first, then build.')
+  expect(status()).toBe('Choose first, then build.')
+  expect(read(SILK)).toBe('silk')
 })
 
 test('a mod that is deleted during a build leaves the game after it', async () => {
@@ -133,6 +197,16 @@ test('a mod that is deleted during a build leaves the game after it', async () =
   await until(() => !status().startsWith('Choose'))
   await press('Build outfits')
   await until(() => button('Stop'))
+  // This has nothing to do with the build.
+  await until(() => text('.at-note').includes('Set up BodySlide?'))
+  expect(text('.at-corner')).toContain('Set up BodySlide?')
+  // The build goes on without the window, which can be opened again.
+  await close()
+  expect(document.querySelector('.at-builder')).toBeNull()
+  expect(row()).toBe('Building')
+  await press(OPEN)
+  expect(button('Stop')).toBeDefined()
+  await close()
   await visit('library')
   const rows = [...document.querySelectorAll<HTMLElement>('main .at-mod[data-id]')]
   const iron = rows.find((row) => row.textContent!.startsWith('Iron'))!
@@ -157,11 +231,10 @@ test('without anything to build, the last build is turned off', async () => {
   rows.push(mod(3, 'Empty', { [SETS + '/none.osp']: '', [BODYSLIDE]: 'made up' }))
   await dispatch({ type: 'save', target: { id: own.id, revision: own.revision }, rows })
   await mount()
-  await until(() => document.querySelector('[href="#outfits"]'))
-  await visit('outfits')
   // Atrium still has to deploy that.
   await press('Deploy')
   await until(() => read(IRON) && !existsSync(data(SETS + '/iron.osp')))
+  await builder()
   await until(() => button('Build outfits'))
   await press('Build outfits')
   await until(() => read(IRON) === 'iron')
@@ -217,8 +290,7 @@ async function show(plan: Outfits | string, first = true) {
   await dispatch({ type: 'load' })
   if (first) await deployed()
   await mount({ desk: { ...desk, ask, cancel } })
-  await visit('outfits')
-  await wait()
+  await builder()
   return {
     sent,
     stopped: () => stopped,
@@ -269,7 +341,7 @@ test('nothing else changes the game folder during a build, which can be stopped'
   const { stopped, answer } = await show({ ...PLAN, needed: true })
   await press('Build outfits')
   await until(() => button('Stop'))
-  expect(status()).toBe('Building outfits. This can take minutes.')
+  expect(status()).toBe('Building outfits. This can take minutes. You can close this window.')
   expect(field('Preset for 3BA').disabled).toBe(true)
   expect(button('Build outfits')).toBeUndefined()
   await press('Stop')
@@ -290,13 +362,8 @@ test('nothing else changes the game folder during a build, which can be stopped'
   expect(text('.at-note')).toContain('Can’t build the outfitsBodySlide is not in Data.')
 })
 
-test('without files for BodySlide or without the program, there is nothing to press', async () => {
+test('without files for BodySlide, there is nothing to press', async () => {
   await show('No mod of this profile has files for BodySlide, so there is nothing to build.')
-  expect(query('main').textContent).toContain('so there is nothing to build.')
+  expect(status()).toContain('so there is nothing to build.')
   expect(news()).toBeNull()
-  const ask = (async (type: string, body: unknown) =>
-    type === 'hasOutfits' ? false : desk.ask(type as never, body as never)) as Desk['ask']
-  await mount({ desk: { ...desk, ask } })
-  expect(document.querySelector('[href="#outfits"]')).toBeNull()
-  expect(document.querySelector('[href="#mods"]')).not.toBeNull()
 })

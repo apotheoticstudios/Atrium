@@ -16,8 +16,9 @@ const sent = ({ bodies, presets }: Choice): OutfitAnswers => ({
   presets: Object.entries(presets).map(([body, preset]) => `${body}=${preset}`),
 })
 
-/** Keeps clothing in the shape of the body, with the program for that, if it is beside Atrium. */
+/** Keeps clothing in the shape of the body, with the program for that. */
 export function useOutfits({
+  there,
   desk,
   profile,
   deployed,
@@ -30,6 +31,8 @@ export function useOutfits({
   deploy,
   show,
 }: {
+  /** It is one of the tools, and its program is where it should be. */
+  there: boolean
   desk: Desk | undefined
   profile: string | undefined
   /** Another object after each deploy, and nothing if another profile is deployed. */
@@ -48,7 +51,6 @@ export function useOutfits({
   deploy: (after: () => unknown) => Promise<unknown>
   show: (note: Note | null) => void
 }) {
-  const [there, setThere] = useState(false)
   const [plan, setPlan] = useState<{ profile: string; is: Outfits }>()
   const [error, setError] = useState('')
   const [building, setBuilding] = useState(false)
@@ -58,12 +60,9 @@ export function useOutfits({
   const works = useRef(false)
   const latest = useRef({ choice, plan })
   latest.current = { choice, plan }
-  useEffect(() => {
-    void desk?.ask('hasOutfits').then(setThere, () => {})
-  }, [desk])
 
   const choose = (choice: Choice) => setKept({ ...kept, [profile!]: choice })
-  const free = there && !!deployed && !busy && !building
+  const free = there && !!desk && !!deployed && !busy && !building
   useEffect(() => {
     if (!free || !profile) return
     let wanted = true
@@ -108,7 +107,7 @@ export function useOutfits({
       const say = (text: string) =>
         show(
           failed.length
-            ? { kind: 'warning', title: lost, text: 'The page Outfits says which.' }
+            ? { kind: 'warning', title: lost, text: 'The outfit builder in Tools says which.' }
             : { kind: 'check', title: 'The outfits fit your body', text },
         )
       if (made === 'same') return say('Nothing had to change.')
@@ -128,10 +127,22 @@ export function useOutfits({
       setBuilding(false)
     }
   }
+  const is = there && deployed && plan?.profile === profile ? plan?.is : undefined
+  const lost = is?.failed.length
   return {
-    /** The program is beside Atrium. */
-    there,
-    plan: deployed && plan?.profile === profile ? plan?.is : undefined,
+    plan: is,
+    /** What Tools says about it. */
+    waits: building
+      ? { status: 'Building', text: 'Open it to see more, or to stop' }
+      : is && is.needed !== false
+        ? {
+            status: 'New to build',
+            text: 'Some outfits are new or changed',
+            news: 'new outfits to build',
+          }
+        : lost
+          ? { status: `${lost.toLocaleString('en-US')} not built`, text: 'Open it to see why' }
+          : undefined,
     error,
     building,
     choice,

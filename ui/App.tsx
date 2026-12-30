@@ -48,7 +48,7 @@ import { MoveLibrary, Rescue } from './features/Rescue'
 import { useSections } from './features/sections'
 import { FirstStart, Settings, type Theme } from './features/Settings'
 import { Sidebar, type Page } from './features/Sidebar'
-import { Mark, PURGE, setUpNote, sortTools, Tools } from './features/Tools'
+import { Mark, PURGE, setUpNote, sortTools, Tools, type Waits } from './features/Tools'
 import { count, list } from './features/words'
 import { Icon } from './icons'
 import { useKept } from './kept'
@@ -57,7 +57,7 @@ import type { NexusApi } from './nexus'
 import type { ProblemsApi } from './problems'
 import type { Desk, Section } from './requests'
 import { useSites, type SitesApi } from './sites'
-import { BESIDE } from './launcher'
+import { BESIDE, isOwn } from './launcher'
 import type { Check, LaunchAction, LauncherApi, LaunchState } from './launcher'
 import type { LogsApi } from './logs'
 import type { LootApi } from './loot'
@@ -218,9 +218,12 @@ export function App(props: AppProps) {
     locked.current.settings = on
   }
 
+  /** The window of a tool from `BESIDE` that is open, and what stood in the corner before. */
+  const [popup, setPopup] = useState<{ kind: string; note: Note | null }>()
   const go = useCallback((next: Page, item?: string) => {
     setPage(next)
     setAt(item)
+    setPopup(undefined)
   }, [])
   const reloading = useRef<() => void>(() => {})
   const notSaved = useCallback((err: unknown) => {
@@ -557,11 +560,21 @@ export function App(props: AppProps) {
     deploy: (after: () => unknown) => deploy.before(after),
     show: setNote,
   }
-  const outfits = useOutfits(maker)
   /** Its program is beside Atrium, and it is one of the tools. */
-  const dresser = launch?.tools.find((tool) => tool.kind === 'clothing')
-  const clothing = useClothing({ ...maker, there: dresser?.status === 'ready' })
-  const [dressing, setDressing] = useState(false)
+  const has = (kind: string) =>
+    !!launch?.tools.some((tool) => tool.kind === kind && tool.status === 'ready')
+  const outfits = useOutfits({ ...maker, there: has('outfits') })
+  const clothing = useClothing({ ...maker, there: has('clothing') })
+  const waits: Record<string, Waits | undefined> = {
+    outfits: outfits.waits,
+    clothing: clothing.is?.needed
+      ? {
+          status: 'Not saved yet',
+          text: 'The list has changed, or the mods with the clothes',
+          news: 'clothes not saved yet',
+        }
+      : undefined,
+  }
   /** Why Skyrim and the tools cannot start now. */
   const held = deploy.run ? HOLDS[deploy.run.kind] : outfits.building ? BUILDING : undefined
   const busy = working || !!collections.work
@@ -1036,10 +1049,10 @@ export function App(props: AppProps) {
   const ran = (tool: string) =>
     setRuns({ ...runs, [profile!.id]: { ...runs[profile!.id], [tool]: Date.now() } })
   const run = (id: string) => {
-    const kind = launch?.tools.find((tool) => tool.id === id)?.kind
-    if (kind !== 'clothing') return programs.run(id)
+    const tool = launch?.tools.find((tool) => tool.id === id)
+    if (!tool || !isOwn(tool)) return programs.run(id)
     ran(id)
-    setDressing(true)
+    setPopup({ kind: tool.kind!, note })
   }
   /** Starts Skyrim, once it has the files of the profile, or `bare` without them. */
   async function play(bare = false) {
@@ -1132,7 +1145,7 @@ export function App(props: AppProps) {
             ...tool,
             mark: <Mark tool={tool} />,
             busy: running.includes(tool.id),
-            off: held,
+            off: isOwn(tool) ? undefined : held,
             go: () =>
               ['missing', 'undeployed'].includes(tool.status)
                 ? go('tools', tool.id)
@@ -1225,6 +1238,10 @@ export function App(props: AppProps) {
     editMods: props.desk && setEditing,
     openFolder: props.desk && openFolder,
   }
+  // Behind a window nothing can be pressed, and a deploy can have a question. The offer to set up
+  // tools can wait.
+  const inside = popup?.kind === 'outfits' && popup.note !== note && note !== asking.current
+  const notice = note && <Notice note={note} close={note.close ?? (() => setNote(null))} />
   return (
     <div className="at-app">
       <Sidebar
@@ -1237,7 +1254,9 @@ export function App(props: AppProps) {
         profile={turning?.profile.name ?? profile.name}
         covered={covered}
         menus={menus}
-        outfits={outfits.there ? !!outfits.plan && outfits.plan.needed !== false : undefined}
+        waiting={Object.values(waits)
+          .flatMap((one) => one?.news ?? [])
+          .join(', ')}
         unresolved={unresolved}
         stopping={health.stopping}
         halted={collections.halted}
@@ -1407,14 +1426,6 @@ export function App(props: AppProps) {
             tell={setNote}
           />
         )}
-        {page === 'outfits' && (
-          <Outfits
-            outfits={outfits}
-            name={saved.name}
-            deployed={current}
-            off={running.includes('game') ? 'Close Skyrim to build outfits.' : held}
-          />
-        )}
         {page === 'conflicts' && (
           <Conflicts
             key={saved.id}
@@ -1478,7 +1489,7 @@ export function App(props: AppProps) {
             run={(id) => void run(id)}
             purge={{ go: purge, off: nothing, busy: working }}
             act={act}
-            unsaved={!!clothing.is?.needed}
+            waits={waits}
           />
         )}
         {page === 'settings' && (
@@ -1505,7 +1516,18 @@ export function App(props: AppProps) {
           close={() => setEditing(null)}
         />
       )}
-      {dressing && dresser && (
+      {popup?.kind === 'outfits' && (
+        <Outfits
+          outfits={outfits}
+          name={saved.name}
+          off={running.includes('game') ? 'Close Skyrim to build outfits.' : (held ?? off)}
+          deploy={current ? undefined : () => void deploy.press()}
+          close={() => setPopup(undefined)}
+        >
+          {inside && notice}
+        </Outfits>
+      )}
+      {popup?.kind === 'clothing' && (
         <Clothing
           clothing={clothing}
           name={saved.name}
@@ -1514,11 +1536,11 @@ export function App(props: AppProps) {
             current
               ? undefined
               : () => {
-                  setDressing(false)
-                  void deploy.before(() => setDressing(true))
+                  setPopup(undefined)
+                  void deploy.before(() => setPopup({ kind: 'clothing', note: null }))
                 }
           }
-          close={() => setDressing(false)}
+          close={() => setPopup(undefined)}
         />
       )}
       {shown && (
@@ -1559,7 +1581,7 @@ export function App(props: AppProps) {
           />
         )}
         <SettingUp task={programs.task} />
-        {note && <Notice note={note} close={note.close ?? (() => setNote(null))} />}
+        {!inside && notice}
       </div>
       {collections.asked && (
         <InstallCollection

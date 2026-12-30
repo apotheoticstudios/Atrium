@@ -207,8 +207,6 @@ pub enum Request {
     SaveModSettings {
         target: Target,
     },
-    /// Whether the program that builds outfits is there.
-    HasOutfits,
     Outfits {
         target: Target,
         answers: outfits::Answers,
@@ -567,7 +565,6 @@ impl Store {
             Request::SaveModSettings { target } => {
                 json!(self.save_mod_settings(&target, &mut progress)?)
             }
-            Request::HasOutfits => json!(outfits::PROGRAM.find().is_some()),
             Request::Outfits { target, answers } => {
                 json!(self.outfits(outfits::PROGRAM.find(), &target, &answers)?)
             }
