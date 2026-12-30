@@ -517,7 +517,7 @@ test('it does not look at a folder without the profile', async () => {
   await show({ desk: { ...desk, ask } })
   // Longer than the page waits before it asks.
   await wait(400)
-  expect(status()).toBe('Deploy Default to dress its people here.')
+  expect(status()).toBe('This profile has no mods.')
   expect(asked).not.toContain('clothing')
 })
 
@@ -577,11 +577,8 @@ test('a press on a name says who decides what somebody wears', async () => {
   const later = 'What you changed in this list is not in here before you save.'
   expect(card()).toBe('ClothesRags, their own' + 'Never change' + later)
   await press('Save and deploy')
-  await until(() => document.querySelector('.at-note'))
-
-  await run()
   await until(() => status().endsWith('it is saved.'))
-  await open('Guards')
+  await press(name)
   await press(name)
   await until(() => card().startsWith('Clothes'))
   const own = 'Silk.esp, Wool.esp, by your list, with a chance of 49%'
