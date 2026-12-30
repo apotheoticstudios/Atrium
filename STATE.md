@@ -16,7 +16,11 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-None.
+- Windows for websites whose downloads Atrium installs, for sites the user adds and for Nexus Mods
+  with a Free account: `src-tauri/src/{sites,main,downloads,imports}.rs`, `crates/online/src/downloads.rs`,
+  a table in `crates/storage` for the page of a mod, `ui/sites.ts`,
+  `ui/features/{Settings,Browse,BrowseCollections,Downloads,DownloadsPage,Imports,Library}.tsx`,
+  `ui/features/nexus.ts`, `ui/App.tsx` and their tests.
 
 ## Hands-on queue for Codex
 
