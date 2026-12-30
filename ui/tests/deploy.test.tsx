@@ -1165,3 +1165,119 @@ test('a switch works when nothing can be deployed, and a notice says why', async
   expect(read()).toBe('2')
   expect(deploy()).toBe('Deploy')
 })
+
+/** Deletes these mods in Library, all at once. */
+async function erase(...names: string[]) {
+  await visit('library')
+  const rows = [...document.querySelectorAll<HTMLElement>('main .at-mod[data-id]')]
+  const own = rows.filter((row) => names.some((name) => row.textContent!.startsWith(name)))
+  for (const [i, row] of own.entries())
+    await act(async () => {
+      row.dispatchEvent(new MouseEvent('click', { bubbles: true, ctrlKey: i > 0 }))
+    })
+  await key(own.at(-1)!, 'Delete')
+  await press('Delete')
+  await wait(200)
+}
+
+test('deleted mods leave the game at once, and several of them in one deploy', async () => {
+  let applied = 0
+  const apply: DeploymentApi['apply'] = (id) => (applied++, api.apply(id))
+  await api.choose()
+  await mount({ deployment: { ...api, apply } })
+  // Nothing is deployed yet.
+  await add('Fir', 3)
+  await mount({ deployment: { ...api, apply } })
+  await erase('Fir')
+  expect(applied).toBe(0)
+  await press('Deploy')
+  expect([read(), applied]).toEqual(['2', 1])
+  await erase('Snow')
+  expect([read(), applied]).toEqual(['1', 2])
+  expect(deploy()).toBe('Deployed')
+  expect(document.querySelector('.at-note')).toBeNull()
+
+  // One that was never deployed changes nothing.
+  await add('Elm', 4)
+  await mount({ deployment: { ...api, apply } })
+  await erase('Elm')
+  expect(applied).toBe(2)
+  expect(deploy()).toBe('Deployed')
+
+  const rows = [...(await profile()).rows, await add('Ash', 5), await add('Yew', 6)]
+  const { id, revision } = await profile()
+  await dispatch({ type: 'save', target: { id, revision }, rows })
+  await mount({ deployment: { ...api, apply } })
+  await press('Deploy')
+  expect([read(), applied]).toEqual(['6', 3])
+  await erase('Ash', 'Oak', 'Yew')
+  expect([read(), applied]).toEqual(['BASE', 4])
+  expect((await load()).variants).toEqual([])
+})
+
+test('a deletion does not deploy other changes, but a mod that was turned off before goes', async () => {
+  await api.choose()
+  await mount()
+  await press('Deploy')
+  await press('Snow')
+  await saved()
+  expect(read()).toBe('2')
+  await erase('Snow')
+  expect(read()).toBe('1')
+  expect(deploy()).toBe('Deployed')
+
+  const rows = [...(await profile()).rows, await add('Ash', 5)]
+  const { id, revision } = await profile()
+  await dispatch({ type: 'save', target: { id, revision }, rows })
+  await mount()
+  await erase('Oak')
+  expect(read()).toBe('1')
+  expect(text('.at-note')).toContain('Oak is still in the game')
+  expect(text('.at-note')).toContain('Deploy takes it out, together with your other changes.')
+  expect(deploy()).toBe('Deploy')
+  await act(async () => query('.at-note .primary').click())
+  await wait(100)
+  expect(read()).toBe('5')
+  expect(document.querySelector('.at-note')).toBeNull()
+})
+
+test('while Skyrim runs, a deleted mod stays until the next deploy', async () => {
+  let running = false
+  const apply: DeploymentApi['apply'] = async (id) => {
+    if (running) throw { code: 'GAME_RUNNING', message: 'Skyrim is running. Close it.' }
+    return api.apply(id)
+  }
+  await api.choose()
+  await mount({ deployment: { ...api, apply } })
+  await press('Deploy')
+  running = true
+  await erase('Snow')
+  expect(read()).toBe('2')
+  expect(text('.at-note')).toContain('Snow is still in the game')
+  expect(text('.at-note')).toContain('Skyrim is running. The next Deploy or Launch takes it out.')
+  expect(document.querySelector('.at-note .at-btn')).toBeNull()
+  running = false
+  expect(deploy()).toBe('Deploy')
+  await press('Deploy')
+  expect(read()).toBe('1')
+})
+
+test('a deleted mod whose file was changed is a question, and Remove takes it out', async () => {
+  const { variantId } = (await profile()).rows[1]
+  await dispatch({
+    type: 'save',
+    target: { id: 'default', revision: 2 },
+    rows: [{ variantId, enabled: true }],
+  })
+  rmSync(at('pine.txt'))
+  await api.choose()
+  await mount()
+  await press('Deploy')
+  write('pine.txt', 'MINE')
+  await erase('Snow')
+  expect(read()).toBe('MINE')
+  expect(text('.at-note')).toContain('Atrium can remove it and keep a copy.')
+  await press('Remove it')
+  expect(existsSync(at('pine.txt'))).toBe(false)
+  expect(deploy()).toBe('Deployed')
+})

@@ -10,7 +10,7 @@ import { Conflicts, type View } from './features/Conflicts'
 import { Downloads } from './features/DownloadsPage'
 import { useBodies } from './features/advice'
 import { conflictFiles, conflictsOf, judge, none } from './features/pairs'
-import { HOLDS, useDeploy } from './features/deploy'
+import { HOLDS, useDeploy, type Leaving } from './features/deploy'
 import { fixesOf, PLUGIN, tellSolved } from './features/fixes'
 import { useHealth } from './features/health'
 import { useLoot } from './features/loot'
@@ -467,6 +467,16 @@ export function App(props: AppProps) {
       ),
     show: setNote,
   })
+
+  /** Deleted mods leave the game right away. Those that go during a deploy share the next one. */
+  const [leaving, setLeaving] = useState<Leaving>()
+  useEffect(() => {
+    if (!leaving || deploy.run) return
+    setLeaving(undefined)
+    const others =
+      deployed?.id === profile!.id && changesOf(profile!.rows, variants, deployed).changes.size > 0
+    void deploy.without(leaving, !!draft || others)
+  }, [leaving, deploy.run])
 
   const [turning, during] = useSwitch()
   // A notice can open a profile long after it came.
@@ -1023,6 +1033,12 @@ export function App(props: AppProps) {
   }
 
   const current = installed?.deployed?.id === saved.id
+  /** What is deployed, as far as Atrium knows. */
+  const placed = () => {
+    const id = installed?.deployed?.id
+    const { rows } = (deployed?.id === id ? deployed : data.profiles.find((p) => p.id === id)) ?? {}
+    return new Map(id ? rows?.map((row) => [row.variantId, row.enabled]) : [])
+  }
   const changes =
     current && deployed?.id === saved.id ? changesOf(profile.rows, variants, deployed) : undefined
   const done =
@@ -1189,6 +1205,13 @@ export function App(props: AppProps) {
             onGone={(ids) => {
               setPast((all) => all.filter((s) => !s.rows.some((r) => ids.includes(r.variantId))))
             }}
+            placed={placed()}
+            onLeft={({ names, files }) =>
+              setLeaving((all) => ({
+                names: [...(all?.names ?? []), ...names],
+                files: new Set([...(all?.files ?? []), ...files]),
+              }))
+            }
             perform={perform}
             {...{ nexus, updates, shelf, setShelf, reinstall }}
           />
