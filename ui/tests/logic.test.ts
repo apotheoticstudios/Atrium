@@ -11,6 +11,7 @@ import { chain, conflictsOf, decide, judge, kindOf, Loop, pick } from '../featur
 import { turner } from '../features/Plugins'
 import { copyName } from '../features/Profiles'
 import { PURGE, sortTools } from '../features/Tools'
+import { allOpen, linesOf, treeOf, type Branch } from '../features/tree'
 import { list } from '../features/words'
 import type { Plugin, PreviewFile } from '../preview'
 import { queued } from '../queue'
@@ -166,6 +167,75 @@ test('nobody wins a file until every pair of it has a winner', () => {
   // A new winner for the pair ends a choice against it.
   expect(decide(picked, ab, 0, all).overrides).toEqual({})
   expect(judge(decide(policy, ab, -1, all)).winner(ab)).toBe(-1)
+})
+
+test('the folders of a list of paths become a tree', () => {
+  const show = (branches: Branch<string>[], start = ''): string[] =>
+    branches.flatMap(({ name, all, files, folders }) => [
+      `${start}${name} ${all.length}`,
+      ...show(folders, start + '  '),
+      ...files.map((path) => `${start}  - ${path.split('/').at(-1)}`),
+    ])
+  const paths = [
+    'Oak.esp',
+    'Oak.bsa',
+    'textures/a/b/c/one.dds',
+    'Textures/A/B/C/two.dds',
+    'textures/set 10/x.dds',
+    'textures/set 9/x.dds',
+    'textures/set 9/deep/down/y.dds',
+    'interface/map.swf',
+    'interface/exported/hud.gfx',
+    'scripts/s.pex',
+    'readme.txt',
+    'SKSE/Plugins/oak.dll',
+  ]
+  const tree = treeOf(
+    paths,
+    (path) => path,
+    (path) => path === 'scripts/s.pex' || path.startsWith('textures/set 10'),
+  )
+  expect(show(tree)).toEqual([
+    'Textures 5',
+    '  set 10 1',
+    '    - x.dds',
+    '  a/b/c 2',
+    '    - one.dds',
+    '    - two.dds',
+    '  set 9 2',
+    '    deep/down 1',
+    '      - y.dds',
+    '    - x.dds',
+    'Scripts 1',
+    '  - s.pex',
+    'Interface 2',
+    '  Not in a folder 1',
+    '    - map.swf',
+    '  exported 1',
+    '    - hud.gfx',
+    'Plugins 1',
+    '  - Oak.esp',
+    'Archives 1',
+    '  - Oak.bsa',
+    'Other 2',
+    '  Not in a folder 1',
+    '    - readme.txt',
+    '  SKSE/Plugins 1',
+    '    - oak.dll',
+  ])
+  const names = (all: boolean, turned: string[]) => {
+    const lines = linesOf(tree, { all, turned: new Set(turned) }, (path) => path)
+    expect(new Set(lines.map(({ key }) => key)).size).toBe(lines.length)
+    return lines.map(({ branch, file }) => file ?? branch.name)
+  }
+  // Kinds with folders start open.
+  expect(names(false, [])).toHaveLength(6 + 7)
+  expect(names(false, ['Textures', './Plugins']).slice(0, 2)).toEqual(['Textures', 'Scripts'])
+  expect(names(false, ['./Plugins'])).toContain('Oak.esp')
+  expect(names(false, ['./Plugins'])).not.toContain('Oak.bsa')
+  expect(names(true, [])).toHaveLength(6 + 8 + paths.length)
+  expect(allOpen(tree, { all: true, turned: new Set() })).toBe(true)
+  expect(allOpen(tree, { all: true, turned: new Set(['textures/set 9/deep/down']) })).toBe(false)
 })
 
 test('a choice for a file that goes elsewhere counts under both of its paths', () => {

@@ -1,23 +1,23 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type ReactNode,
+} from 'react'
 import { Arrow, Icon } from '../icons'
 import { Confirm, Menu, type MenuAt } from './Dialog'
 import { Empty } from './Empty'
 import { bytes } from './format'
+import { Lines, type LinesApi, type Placed } from './Lines'
 import { useList, type Column } from './List'
 import type { Shown } from './Mods'
 import type { PreviewApi } from '../preview'
-import {
-  allKinds,
-  decide,
-  judge,
-  kindOf,
-  Loop,
-  pick,
-  type Conflicts as Found,
-  type Pair,
-  type Shared,
-} from './pairs'
+import { decide, judge, Loop, pick, type Conflicts as Found, type Pair, type Shared } from './pairs'
 import { Tool } from './Toolbar'
+import { allOpen, isOpen, linesOf, treeOf, type Branch, type Line, type Ways } from './tree'
 import { hint } from './Hint'
 import { Packed } from './Packed'
 import { count, list as listed } from './words'
@@ -25,8 +25,6 @@ import { count, list as listed } from './words'
 const views = { mods: 'Mods', files: 'Files', archives: 'Archives' }
 export type View = keyof typeof views
 type Judge = ReturnType<typeof judge>
-/** Opening more rows than this at once would freeze the window. */
-const MOST = 5000
 
 export function Conflicts({
   view,
@@ -244,8 +242,8 @@ export function Conflicts({
   )
 }
 
-const Status = ({ text }: { text: string }) => (
-  <span role="cell" className="set t-small">
+const Status = ({ text, role = 'cell' }: { text: string; role?: string }) => (
+  <span role={role} className="set t-small">
     {text}
   </span>
 )
@@ -413,7 +411,6 @@ function Pairs({
 
 type FileItem = {
   file: Shared
-  dir: string
   name: string
   state: 'Unresolved' | 'Override' | 'Resolved'
   winner?: Shared['mods'][number]
@@ -435,6 +432,10 @@ const wants: Record<Want, (item: FileItem) => boolean> = {
   open: ({ state }) => state === 'Unresolved',
   picked: ({ state }) => state === 'Override',
 }
+
+const OPEN: Ways = { all: true, turned: new Set() }
+const SHUT: Ways = { all: false, turned: new Set() }
+const NONE: FileItem[] = []
 
 function Files({
   shown,
@@ -465,7 +466,6 @@ function Files({
         const cut = file.path.lastIndexOf('/')
         return {
           file,
-          dir: file.path.slice(0, Math.max(cut, 0)),
           name: file.path.slice(cut + 1),
           state: !mod ? 'Unresolved' : picked ? 'Override' : 'Resolved',
           winner: file.mods.find((m) => m.mod === mod),
@@ -477,16 +477,18 @@ function Files({
   const latest = useRef(all)
   latest.current = all
   const [filter, setFilter] = useState<{ want: Want }>({ want: 'all' })
-  const [open, setOpen] = useState<Set<string>>(new Set())
-  const [closed, setClosed] = useState<Set<string>>(new Set())
-  const [menu, setMenu] = useState<{ at: MenuAt; items: FileItem[] } | null>(null)
+  /** What the person opened and closed, for each filter and search. */
+  const [turned, setTurned] = useState<Record<string, Ways>>({})
+  const [active, setActive] = useState('')
+  const [menu, setMenu] = useState<{ at: MenuAt; line: string; items: FileItem[] } | null>(null)
+  const table = useRef<HTMLDivElement>(null)
+  const drawn = useRef<LinesApi>(null)
+  const going = useRef(false)
   // As in the other view, files stay where they are until a filter is pressed.
   const still = useMemo(() => {
-    const items = latest.current
-    const seen = new Set(items.filter(wants[filter.want]).map(({ file }) => file.key))
-    const picked = new Set(items.filter(wants.picked).map(({ file }) => file.key))
-    const todo = new Set(items.filter(wants.open).map(({ dir }) => dir.toLowerCase()))
-    return { seen, picked, todo }
+    const keys = (want: Want) =>
+      new Set(latest.current.filter(wants[want]).map(({ file }) => file.key))
+    return { seen: keys(filter.want), picked: keys('picked'), todo: keys('open') }
   }, [files.length, filter])
   const items = useMemo(() => {
     const { seen, picked } = still
@@ -494,173 +496,211 @@ function Files({
     // Sorting keeps the order of equal ones.
     return own.sort((a, b) => Number(picked.has(b.file.key)) - Number(picked.has(a.file.key)))
   }, [all, still, filter])
-  // A short list is open from the start.
-  useEffect(() => {
-    const few = (only || filter.want !== 'all') && still.seen.size <= 20
-    const own = latest.current.filter(({ file }) => still.seen.has(file.key))
-    setOpen(new Set(few ? own.map(({ dir }) => dir.toLowerCase()) : []))
-  }, [only, filter, still])
   const list = useList('files', fileColumns, items, fileText)
+  const found = shown ? list.shown : NONE
+  const tree = useMemo(
+    () =>
+      treeOf(
+        found,
+        ({ file }) => file.path,
+        ({ file }) => still.todo.has(file.key),
+      ),
+    [found, still],
+  )
+  const sums = useMemo(() => new Map<string, Sum>(), [tree])
+  // A search opens the way to what it finds, and a short list is open from the start.
+  const few = (only || filter.want !== 'all') && still.seen.size <= 20
+  const mode = list.query ? 'search ' + list.query : filter.want
+  const ways = turned[mode] ?? (list.query || few ? OPEN : SHUT)
+  const lines = useMemo(() => linesOf(tree, ways, ({ file }) => file.key), [tree, ways])
+  const heights = useMemo(
+    () => lines.map(({ file, branch }) => (file ? 28 : branch.kind ? 34 : 30)),
+    [lines],
+  )
+  const at = Math.max(
+    0,
+    lines.findIndex(({ key }) => key === active),
+  )
+  useEffect(() => {
+    if (!going.current) return
+    going.current = false
+    table.current?.querySelector<HTMLElement>(`[data-line="${at}"]`)?.focus({ preventScroll: true })
+  })
   if (!shown) return null
 
-  const folders = new Map<string, { key: string; name: string; kind: string; items: FileItem[] }>()
-  for (const item of list.shown) {
-    const key = item.dir.toLowerCase()
-    let folder = folders.get(key)
-    if (!folder) {
-      const kind = kindOf(item.file.path)
-      const top = kind === 'Other' ? item.dir : item.dir.split('/').slice(1).join('/')
-      folders.set(key, (folder = { key, name: top || 'Not in a folder', kind, items: [] }))
-      // Plugins, archives and others can stand side by side without a folder.
-    }
-    folder.items.push(item)
-  }
-  const first = (key: string) => Number(!still.todo.has(key))
-  const kinds = allKinds
-    .map((name) => {
-      const own = [...folders.values()].filter((folder) => folder.kind === name)
-      own.sort((a, b) => first(a.key) - first(b.key) || a.key.localeCompare(b.key))
-      const flat = own.length === 1 && own[0].name === 'Not in a folder'
-      return { name, own, flat }
-    })
-    .filter(({ own }) => own.length)
-    .sort((a, b) => first(a.own[0].key) - first(b.own[0].key))
-  const flip = (set: Set<string>, key: string) => {
-    const next = new Set(set)
+  const setWays = (next: Ways) => setTurned({ ...turned, [mode]: next })
+  function turn({ key }: Branch<FileItem>) {
+    const next = new Set(ways.turned)
     if (!next.delete(key)) next.add(key)
-    return next
+    setWays({ ...ways, turned: next })
   }
-  const live = [...folders.keys()]
-  const every = live.length > 0 && live.every((key) => open.has(key))
-  const picked = all.filter(wants.picked)
-  const press = (want: Want) => setFilter({ want: want === filter.want ? 'all' : want })
-  const tally = (items: FileItem[]) => {
-    const left = items.filter(wants.open).length
-    return left ? left.toLocaleString('en-US') + ' unresolved' : 'Resolved'
+  function goTo(to: number) {
+    if (!lines[to]) return
+    going.current = true
+    setActive(lines[to].key)
+    drawn.current!.show(to)
   }
-  const todo = (items: FileItem[]) => (items.some(wants.open) ? ' todo' : '')
-  const choose = (anchor: HTMLElement, items: FileItem[]) =>
-    setMenu(menu?.at.anchor === anchor ? null : { at: { anchor }, items })
-  const giveUp = (items: FileItem[]) => (
-    <span role="cell" className="u">
-      {items.some(wants.picked) && (
-        <button
-          className="clear"
-          data-hint="Undo override"
-          aria-label="Undo override"
-          onClick={(e) => {
-            e.stopPropagation()
-            e.currentTarget.closest('.at-mod')!.querySelector<HTMLElement>('.at-link')?.focus()
-            pick(
-              items.map(({ file }) => file),
-              null,
-            )
-          }}
-        >
-          <Icon name="restore" />
-        </button>
-      )}
-    </span>
-  )
-  const winner = (items: FileItem[], label: string, title?: string) => (
-    <span role="cell" className="w">
-      {label ? (
-        <button
-          className="at-link down t-small"
-          aria-haspopup="menu"
-          aria-expanded={
-            menu?.items[0].file === items[0].file && menu.items.length === items.length
-          }
-          {...hint(title)}
-          onClick={(e) => {
-            e.stopPropagation()
-            choose(e.currentTarget, items)
-          }}
-        >
-          <span data-hint={label}>{label}</span>
-          <Arrow />
-        </button>
-      ) : (
-        <button
-          className="at-link go t-small"
-          {...hint('Pick a winner between the mods first')}
-          onClick={(e) => {
-            e.stopPropagation()
-            visit(items[0].file)
-          }}
-        >
-          <span>Resolve in Mods</span>
-          <Arrow />
-        </button>
-      )}
-    </span>
-  )
-  const opener = (label: string, isOpen: boolean) => (
-    <button className="at-open" aria-label={label} aria-expanded={isOpen}>
-      <Arrow />
-    </button>
-  )
-
-  function folder({ key, name, items }: (typeof kinds)[number]['own'][number], flat?: string) {
-    const isOpen = !!list.query || open.has(key)
-    const won = new Map<string, number>()
-    for (const { winner } of items) {
-      if (winner) won.set(winner.mod.name, (won.get(winner.mod.name) ?? 0) + 1)
+  function onKeyDown(e: KeyboardEvent<HTMLElement>) {
+    const target = e.target as HTMLElement
+    const row = target.closest<HTMLElement>('[data-line]')
+    if (!row || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return
+    const at = Number(row.dataset.line)
+    const { file, branch, parent } = lines[at]
+    const opened = !file && isOpen(branch, ways)
+    const keys: Record<string, () => void> = {
+      ArrowDown: () => goTo(at + 1),
+      ArrowUp: () => goTo(at - 1),
+      Home: () => goTo(0),
+      End: () => goTo(lines.length - 1),
+      ArrowRight: () => (opened ? goTo(at + 1) : !file && turn(branch)),
+      ArrowLeft: () => (opened ? turn(branch) : goTo(parent)),
     }
-    const most = [...won].sort(([, a], [, b]) => b - a)
-    const label = most.length ? most[0][0] + (most.length > 1 ? ` +${most.length - 1}` : '') : ''
-    const having = new Set(items.flatMap(({ file }) => file.mods.map(({ mod }) => mod.name)))
-    const rest = [...having].filter((name) => !won.has(name)).join(', ')
-    const ready = items.filter(({ winner }) => winner)
-    return [
+    // A button in the line takes these for itself.
+    if (target === row)
+      keys.Enter = keys[' '] = () =>
+        file ? row.querySelector<HTMLElement>('.at-link')!.click() : turn(branch)
+    if (!keys[e.key]) return
+    e.preventDefault()
+    keys[e.key]()
+  }
+  const every = lines.length > 0 && allOpen(tree, ways)
+  const picked = all.filter(wants.picked)
+  function press(want: Want) {
+    const next = want === filter.want ? 'all' : want
+    setFilter({ want: next })
+    // Coming back to all files finds the folders as they were.
+    setTurned((old): typeof old => (old.all ? { all: old.all } : {}))
+  }
+  function sumOf({ key, all }: Branch<FileItem>): Sum {
+    let sum = sums.get(key)
+    if (!sum) sums.set(key, (sum = sumUp(all)))
+    return sum
+  }
+  /** The part of a line that is for the mouse and, in the line with the focus, for Tab. */
+  function cells(line: Line<FileItem>, tab: number) {
+    const { file, branch, key } = line
+    const items = () => (file ? [file] : branch.all)
+    const sum = file ? undefined : sumOf(branch)
+    const label = sum ? sum.label : file!.winner?.mod.name
+    const also = sum ? sum.rest : file!.also
+    return (
+      <>
+        <span role="gridcell" className="w">
+          {label ? (
+            <button
+              className="at-link down t-small"
+              tabIndex={tab}
+              aria-haspopup="menu"
+              aria-expanded={menu?.line === key}
+              {...hint(sum?.title)}
+              onClick={(e) => {
+                e.stopPropagation()
+                const own = items().filter(({ winner }) => winner)
+                const anchor = e.currentTarget
+                setMenu(menu?.line === key ? null : { at: { anchor }, line: key, items: own })
+              }}
+            >
+              <span data-hint={label}>{label}</span>
+              <Arrow />
+            </button>
+          ) : (
+            <button
+              className="at-link go t-small"
+              tabIndex={tab}
+              {...hint('Pick a winner between the mods first')}
+              onClick={(e) => {
+                e.stopPropagation()
+                visit(items()[0].file)
+              }}
+            >
+              <span>Resolve in Mods</span>
+              <Arrow />
+            </button>
+          )}
+        </span>
+        <span role="gridcell" className="v t-small muted" data-hint={also}>
+          {also}
+        </span>
+        {file && (
+          <span role="gridcell" className="z t-num muted">
+            {file.winner && bytes(file.winner.bytes)}
+          </span>
+        )}
+        <span role="gridcell" className="u">
+          {(sum ? sum.picked : file!.state === 'Override') && (
+            <button
+              className="clear"
+              tabIndex={tab}
+              data-hint="Undo override"
+              aria-label="Undo override"
+              onClick={(e) => {
+                e.stopPropagation()
+                e.currentTarget.closest('.at-mod')!.querySelector<HTMLElement>('.at-link')?.focus()
+                pick(
+                  items().map(({ file }) => file),
+                  null,
+                )
+              }}
+            >
+              <Icon name="restore" />
+            </button>
+          )}
+        </span>
+      </>
+    )
+  }
+  function row(n: number, placed: Placed) {
+    const line = lines[n]
+    const { file, branch, level, key } = line
+    const { kind, head, name, path, deep, all } = branch
+    const left = file ? Number(wants.open(file)) : sumOf(branch).left
+    const has = {
+      ...{ role: 'row', 'data-line': n, 'aria-level': level, 'aria-rowindex': n + 2 },
+      tabIndex: n === at ? 0 : -1,
+      style: { ...placed.style, '--deep': deep } as CSSProperties,
+    }
+    const is = (...names: (string | false)[]) =>
+      ['at-mod', ...names, left > 0 && 'todo'].filter(Boolean).join(' ')
+    if (file)
+      return (
+        <div
+          key={key}
+          {...has}
+          className={is('f', kind && 'near', file.state === 'Override' && 'over')}
+        >
+          <Status role="gridcell" text={file.state} />
+          <span role="gridcell" className="name t-small" data-hint={file.file.path}>
+            {file.name}
+          </span>
+          {cells(line, has.tabIndex)}
+        </div>
+      )
+    return (
       <div
         key={key}
-        role="row"
-        className={'at-mod dir' + (flat ? ' kind' : '') + todo(items)}
-        onClick={() => setOpen(flip(open, key))}
+        {...has}
+        className={is(!head && 'dir', kind && 'kind')}
+        aria-expanded={isOpen(branch, ways)}
+        onClick={() => turn(branch)}
       >
-        <Status text={tally(items)} />
-        <span role="cell" className={'path' + (flat ? '' : ' t-small')} data-hint={items[0].dir}>
-          {opener('Files in ' + (flat ?? items[0].dir), isOpen)}
-          <span>{flat ?? name}</span>
-          <span className="t-small">{items.length.toLocaleString('en-US')}</span>
-        </span>
-        {winner(
-          ready.length ? ready : items,
-          label,
-          most.length > 1 ? most.map(([mod, n]) => `${mod}: ${n}`).join('\n') : undefined,
-        )}
-        <span role="cell" className="v t-small muted" data-hint={rest}>
-          {rest}
-        </span>
-        {giveUp(items)}
-      </div>,
-      ...(isOpen ? items : []).map((item) => (
-        <div
-          key={item.file.key}
-          role="row"
-          className={
-            'at-mod f' +
-            (flat ? ' near' : '') +
-            (item.state === 'Override' ? ' over' : '') +
-            todo([item])
-          }
+        <Status
+          role="gridcell"
+          text={left ? left.toLocaleString('en-US') + ' unresolved' : 'Resolved'}
+        />
+        <span
+          role="gridcell"
+          className={'path' + (kind ? '' : ' t-small')}
+          data-hint={kind ? undefined : path}
         >
-          <Status text={item.state} />
-          <span role="cell" className="name t-small" data-hint={item.file.path}>
-            {item.name}
+          <span className="at-open">
+            <Arrow />
           </span>
-          {winner([item], item.winner?.mod.name ?? '')}
-          <span role="cell" className="v t-small muted" data-hint={item.also}>
-            {item.also}
-          </span>
-          <span role="cell" className="z t-num muted">
-            {item.winner && bytes(item.winner.bytes)}
-          </span>
-          {giveUp([item])}
-        </div>
-      )),
-    ]
+          <span>{name}</span>
+          <span className="t-small">{all.length.toLocaleString('en-US')}</span>
+        </span>
+        {!head && cells(line, has.tabIndex)}
+      </div>
+    )
   }
   const filters: [Want, string, string | undefined][] = [
     ['all', 'All', undefined],
@@ -682,14 +722,7 @@ function Files({
             </Tool>
           ))}
           <hr />
-          <Tool
-            title={list.shown.length > MOST ? 'Too many files to open at once' : undefined}
-            disabled={!!list.query || !live.length || (!every && list.shown.length > MOST)}
-            onClick={() => {
-              setOpen(new Set(every ? [] : live))
-              if (!every) setClosed(new Set())
-            }}
-          >
+          <Tool disabled={!lines.length} onClick={() => setWays(every ? SHUT : OPEN)}>
             {every ? 'Close all' : 'Open all'}
           </Tool>
           <Tool
@@ -717,34 +750,23 @@ function Files({
         </>,
       )}
       <div
-        role="table"
+        ref={table}
+        role="treegrid"
         aria-label="Files in conflict"
+        aria-rowcount={lines.length + 1}
         className="at-sheet table at-mods at-files"
         style={list.style}
+        onKeyDown={onKeyDown}
+        onFocus={(e) => {
+          const row = e.target.closest<HTMLElement>('[data-line]')
+          if (row) setActive(lines[Number(row.dataset.line)].key)
+        }}
       >
         {list.head}
-        {kinds.map(({ name, own, flat }) => {
-          if (flat) return folder(own[0], name)
-          const inside = own.flatMap((folder) => folder.items)
-          const isOpen = !!list.query || !closed.has(name)
-          return [
-            <div
-              key={name}
-              role="row"
-              className={'at-mod kind' + todo(inside)}
-              onClick={() => setClosed(flip(closed, name))}
-            >
-              <Status text={tally(inside)} />
-              <span role="cell" className="path">
-                {opener(name, isOpen)}
-                <span>{name}</span>
-                <span className="t-small">{inside.length.toLocaleString('en-US')}</span>
-              </span>
-            </div>,
-            ...(isOpen ? own.flatMap((item) => folder(item)) : []),
-          ]
-        })}
-        {!list.shown.length && (
+        <Lines heights={heights} api={drawn}>
+          {row}
+        </Lines>
+        {!lines.length && (
           <p className="none t-small">
             {list.query
               ? 'No files match.'
@@ -776,6 +798,26 @@ function Files({
       )}
     </>
   )
+}
+
+/** What the line of a folder says about the files below it. */
+type Sum = { left: number; picked: boolean; label: string; title?: string; rest: string }
+function sumUp(items: FileItem[]): Sum {
+  const won = new Map<string, number>()
+  const having = new Set<string>()
+  for (const { winner, file } of items) {
+    if (winner) won.set(winner.mod.name, (won.get(winner.mod.name) ?? 0) + 1)
+    for (const { mod } of file.mods) having.add(mod.name)
+  }
+  const most = [...won].sort(([, a], [, b]) => b - a)
+  const more = most.length > 1
+  return {
+    left: items.filter(wants.open).length,
+    picked: items.some(wants.picked),
+    label: most.length ? most[0][0] + (more ? ` +${most.length - 1}` : '') : '',
+    title: more ? most.map(([mod, n]) => `${mod}: ${n}`).join('\n') : undefined,
+    rest: [...having].filter((name) => !won.has(name)).join(', '),
+  }
 }
 
 /** Every mod with one of these files, and which of them it has. */

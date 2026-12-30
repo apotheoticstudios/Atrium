@@ -209,6 +209,8 @@ The page mixes the lines of `logs` with those of `read_logs` by time. `logs` tel
 
 The page does not offer the `mark` of a section, but it keeps what is there.
 
+`tree.ts` in `ui/features` makes the folders of **Files** in **Conflicts** from the paths, and the lines from what is open. `Ways` holds only what differs from all open or all closed, one for each filter and search. `Conflicts.tsx` draws the lines with `Lines`, as a `treegrid` where one line at a time takes Tab. The order of files and folders comes from `still`, which only changes when a filter is pressed. With 50,000 files, every step takes less than a tenth of a second on the Mac.
+
 **Archives** in **Conflicts** reads the BSA archives with `inspect_archives` when it opens, and again after a change of the profile. The load order decides about these files, so nobody can pick a winner there. With `files`, a fixture of the test bridge holds the files that a test gives it.
 
 ### Runs

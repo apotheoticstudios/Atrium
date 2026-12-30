@@ -90,7 +90,7 @@ export function Lines({
   return (
     <div
       ref={own}
-      className="at-lines"
+      className="at-drawn"
       role="rowgroup"
       style={{ height: tops[count] }}
       onFocus={(e) => {

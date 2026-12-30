@@ -13,7 +13,7 @@ const useful = (el: HTMLElement) => {
   return !!text && (cut || text !== el.textContent?.trim())
 }
 /** Lets a path break after its slashes. */
-const breaks = (text: string) => text.replace(/[\\/](?=\S)/g, '$&\u200b')
+const breaks = (text = '') => text.replace(/[\\/](?=\S)/g, '$&\u200b')
 
 /**
  * Shows every `data-hint`, in place of the slow tooltips of the system. The style sheet starts an
@@ -68,7 +68,7 @@ export function Hints() {
   useEffect(() => {
     if (!of) return
     const watch = new MutationObserver(() => {
-      const text = breaks(of.dataset.hint!)
+      const text = breaks(of.dataset.hint)
       if (!of.isConnected || !useful(of)) setOf(null)
       // Setting the same text again would call this again, forever.
       else if (box.current && box.current.textContent !== text) box.current.textContent = text
@@ -79,7 +79,9 @@ export function Hints() {
   useLayoutEffect(() => {
     const el = box.current
     if (!of || !el) return
-    el.textContent = breaks(of.dataset.hint!)
+    // The press that brought the focus here can also have taken the hint away.
+    if (!of.dataset.hint) return setOf(null)
+    el.textContent = breaks(of.dataset.hint)
     // Above dialogs, and never cut off by a list.
     el.showPopover?.()
     const at = of.getBoundingClientRect()

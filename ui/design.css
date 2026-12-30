@@ -4018,11 +4018,7 @@ ol {
 .at-files .clear[hidden] {
   visibility: hidden;
 }
-.at-files .at-mod {
-  min-height: 28px;
-}
 .at-files .dir {
-  min-height: 30px;
   cursor: pointer;
 }
 .at-files .u {
@@ -4030,22 +4026,20 @@ ol {
   overflow: visible;
 }
 .at-files .f > .name {
-  padding-left: 53px;
+  padding-left: calc(53px + 18px * var(--deep, 0));
 }
 .at-files .f.near > .name {
   padding-left: 35px;
 }
 .at-files .dir:not(.kind) > .path {
-  padding-left: 18px;
+  padding-left: calc(18px + 18px * var(--deep, 0));
 }
 .at-files .kind {
-  min-height: 34px;
   cursor: pointer;
 }
 .at-files .kind > .path {
   font-size: 14px;
 }
-.at-files .at-mod[hidden] + .kind,
 .at-files .at-mod + .kind {
   border-top: 1px solid var(--line);
   border-radius: 0 0 var(--radius-xs) var(--radius-xs);
@@ -4132,7 +4126,8 @@ ol {
 .at-open svg {
   fill: currentColor;
 }
-.at-open[aria-expanded='true'] svg {
+.at-open[aria-expanded='true'] svg,
+.at-mod[aria-expanded='true'] > .path > .at-open svg {
   transform: rotate(90deg);
 }
 .at-tool.only {
@@ -5438,10 +5433,10 @@ body {
   opacity: 1;
 }
 /* A long table that only has the lines in view. */
-.at-lines {
+.at-drawn {
   position: relative;
 }
-.at-lines > .at-mod {
+.at-drawn > .at-mod {
   position: absolute;
   right: 0;
   left: 0;
