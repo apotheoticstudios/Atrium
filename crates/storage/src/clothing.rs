@@ -270,10 +270,7 @@ impl Ready {
         let mut command = Command::new(&self.program);
         let list = self.folder.path().join("plugins.txt");
         command.arg(what).arg(&self.data).arg(list);
-        // shortcut: `atrium-looks` does not know this yet. Then this is for both.
-        if self.helper.file == PROGRAM.file {
-            command.arg("--over").arg(self.folder.path().join(OVER));
-        }
+        command.arg("--over").arg(self.folder.path().join(OVER));
         command
     }
     pub fn ask(&self, mut command: Command) -> Result<Vec<u8>> {

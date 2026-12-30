@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { expect, test } from 'vitest'
 import type { Looks, LooksRules } from '../looks'
@@ -364,4 +364,25 @@ test('a pinned one opens its own window from every page', async () => {
   await press('Run NPC clothing')
   expect(document.querySelectorAll('.at-wardrobe')).toHaveLength(1)
   expect(dialog()).toBeNull()
+})
+
+test('a problem that another tool can repair opens that tool', async () => {
+  const setting = { kind: 'settings', at: 'iNumOverlays:Overlays/Hands' } as const
+  const problems = [
+    { title: 'No paints on hands', lines: ['iNumOverlays is 0'], open: setting },
+    { title: 'Cannot follow', lines: ['Coat: 3'], open: { kind: 'outfits' } as const },
+    { title: 'Does not fit', lines: ['One'] },
+  ]
+  await made(() => ({ ...IS, plan: { ...IS.plan!, problems } }))
+  mkdirSync(data('SKSE/Plugins'), { recursive: true })
+  writeFileSync(data('SKSE/Plugins/skee64.ini'), '[Overlays/Hands]\niNumOverlays=0\n')
+  await press('Give everyone a look')
+  await looked()
+  const buttons = document.querySelectorAll('[aria-label="Good to know"] button')
+  expect(buttons).toHaveLength(2)
+  await press('Open Mod settings: No paints on hands')
+  expect(dialog()).toBeNull()
+  const search = () => labelled<HTMLInputElement>('Search all settings')
+  await until(() => document.querySelector('[aria-label="Search all settings"]'))
+  expect(search().value).toBe(setting.at)
 })

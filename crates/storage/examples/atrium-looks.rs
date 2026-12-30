@@ -1,15 +1,21 @@
 // Test-only stand-in for the program with the rules for looks. Each active plugin brings a skin
 // with its name, and there is one shape. A rule is about the two people of its group.
 // Both are left alone if one of them never changes, since the second is the first in a battle.
-// A file `refuse` in Data makes it refuse.
+// A file `refuse` in Data makes it refuse. The files in the list behind `--over` count as deployed.
 use serde_json::{json, Value};
-use std::{env, fs, path::Path, process::exit};
+use std::{collections::HashMap, env, fs, path::Path, process::exit};
 
 const GROUPS: [&str; 2] = ["Guards", "Farmers"];
 
 fn main() {
-    let args: Vec<_> = env::args().skip(1).collect();
+    let mut args: Vec<_> = env::args().skip(1).collect();
+    let at = args.iter().position(|arg| arg == "--over").unwrap();
+    let over: Vec<_> = args.drain(at..at + 2).collect();
+    let over = fs::read_to_string(&over[1]).unwrap();
+    let over = over.lines().map(|line| line.split_once('\t').unwrap());
+    let over: HashMap<_, _> = over.collect();
     let data = Path::new(&args[1]);
+    let place = |name: &str| over.get(name).map_or(data.join(name), |place| place.into());
     let refuse = data.join("refuse");
     if refuse.exists() {
         eprintln!("There is a file {}.", refuse.display());
@@ -17,7 +23,7 @@ fn main() {
     }
     let list = fs::read_to_string(&args[2]).unwrap();
     let active = list.lines().filter_map(|line| line.strip_prefix('*'));
-    let active = active.filter(|name| data.join(name).exists());
+    let active = active.filter(|name| place(name).is_file());
     let skins: Vec<_> = active.map(|name| name.split_once('.').unwrap().0).collect();
     match &*args[0] {
         "choices" => {

@@ -354,6 +354,19 @@ mod tests {
     }
 
     #[test]
+    fn it_sees_mods_before_they_are_deployed() {
+        let mut world = world();
+        world.add("Oak", &[("Oak.esp", &plugin(0, &["Skyrim.esm"]))]);
+        world.rows[1].enabled = false;
+        world.save();
+        let now = ask(&mut world, &guards()).unwrap();
+        let skins = now["skins"].as_array().unwrap().iter();
+        let names: Vec<_> = skins.map(|skin| skin["name"].as_str().unwrap()).collect();
+        assert_eq!(names, ["Rough", "Oak"]);
+        assert_eq!(now["plan"]["npcs"][0]["skin"], "Rough, Oak");
+    }
+
+    #[test]
     fn without_anybody_it_says_which_mod_to_turn_off() {
         let mut world = world();
         let player = rules(json!({ "rules": [], "player": "Slim" }));

@@ -1536,7 +1536,7 @@ export function App(props: AppProps) {
         </Outfits>
       )}
       {popup?.kind === 'clothing' && <Clothing clothing={clothing} {...frame} />}
-      {popup?.kind === 'looks' && <Looks looks={looks} {...frame} />}
+      {popup?.kind === 'looks' && <Looks looks={looks} open={opener} {...frame} />}
       {popup?.kind === 'settings' && props.desk && (
         <ModSettings
           key={saved.id}

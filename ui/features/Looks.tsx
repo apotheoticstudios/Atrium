@@ -16,6 +16,7 @@ const CHANCES: Option[] = [
   ['25', 'One in four'],
   ['10', 'One in ten'],
 ]
+const OPEN = { outfits: 'Open Outfit builder', settings: 'Open Mod settings' }
 const SEXES: Record<Sex, string> = { female: 'women', male: 'men' }
 
 /** One button that gives everybody a shape and a skin, and the rules behind it. */
@@ -24,6 +25,7 @@ export function Looks({
   name,
   off,
   deploy,
+  open,
   close,
 }: {
   looks: Mirror
@@ -33,6 +35,8 @@ export function Looks({
   off?: string
   /** Puts the profile into the game first. It is there already without this. */
   deploy?: () => void
+  /** Opens the window of another tool, maybe at one place. Nothing if that tool is not there. */
+  open: (kind: string, at?: string) => (() => void) | undefined
   close: () => void
 }) {
   const shell = (state: string, body?: ReactNode, buttons?: ReactNode) => (
@@ -245,7 +249,24 @@ export function Looks({
       <Facts
         title="Good to know"
         lines={[
-          ...(plan?.problems ?? []).map(({ title, lines }): Option => [title, lines.join('. ')]),
+          ...(plan?.problems ?? []).map((one): Parameters<typeof Facts>[0]['lines'][number] => {
+            const go = one.open && open(one.open.kind, one.open.at)
+            const text = one.open && OPEN[one.open.kind]
+            return [
+              one.title,
+              one.lines.join('. '),
+              go && (
+                <button
+                  className="at-btn t-small quiet"
+                  aria-label={`${text}: ${one.title}`}
+                  disabled={saving}
+                  onClick={go}
+                >
+                  {text}
+                </button>
+              ),
+            ]
+          }),
           ...(plan?.notes ?? []).map((note): Option => [note, '']),
         ]}
       />

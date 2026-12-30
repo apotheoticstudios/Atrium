@@ -34,7 +34,12 @@ export type Looks = {
     rules: { name: string; shapes: number; skins: number; paints: number }[]
     /** Mods without which the rules do nothing. */
     needs: string[]
-    problems: { title: string; lines: string[] }[]
+    problems: {
+      title: string
+      lines: string[]
+      /** The tool that can repair it, and the place in it. */
+      open?: { kind: 'outfits' | 'settings'; at?: string }
+    }[]
     notes: string[]
     /** All who are surely adults. */
     npcs: {
