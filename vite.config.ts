@@ -20,8 +20,8 @@ export default defineConfig({
     },
   },
   build: {
-    // The second one is the card over the window of a site.
-    rollupOptions: { input: ['index.html', 'progress.html'] },
+    // The others are in the window of a site: the card over it, and the bar above the website.
+    rollupOptions: { input: ['index.html', 'progress.html', 'sitebar.html'] },
   },
   test: {
     include: ['ui/tests/**/*.test.{ts,tsx}'],

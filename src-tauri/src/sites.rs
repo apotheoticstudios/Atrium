@@ -1,7 +1,7 @@
 //! Windows with the websites that the user added. Each one stays on its site, and what it saves is
 //! kept apart from the library. A page in it can ask Atrium for nothing. Atrium takes the archives
 //! that people download there, and never presses anything itself.
-use super::{browse, downloads, progress, work};
+use super::{bar, browse, downloads, progress, work};
 use atrium_online::{Details, NO_MOD};
 use atrium_storage::Failure;
 use serde::{Deserialize, Serialize};
@@ -50,7 +50,7 @@ fn address(host: &str) -> Result<Url, Failure> {
     url.filter(|url| good && url.domain() == Some(host))
         .ok_or_else(|| Failure::new("INVALID_ADDRESS", "This isn't a web address."))
 }
-fn plain(host: &str) -> &str {
+pub fn plain(host: &str) -> &str {
     host.strip_prefix("www.").unwrap_or(host)
 }
 /// Whether an address is on a site or one of its subdomains.
@@ -147,7 +147,7 @@ impl Place {
         // Not from inside the event of the window.
         thread::spawn(move || {
             let _ = match page {
-                Some(page) => window.navigate(page),
+                Some(page) => back(&window, page),
                 // Nothing of the site ever showed up, or it leads away again and again.
                 None => window.destroy(),
             };
@@ -161,6 +161,16 @@ impl Place {
         left.push(now);
         left.len() >= often
     }
+}
+/// Returns to the last page of a site.
+fn back(window: &WebviewWindow, page: Url) -> tauri::Result<()> {
+    // Opened again, that page would come after the other site. **Back** would then lead there, and
+    // open it in the browser once more.
+    #[cfg(windows)]
+    super::webview2::back(window, page);
+    #[cfg(not(windows))]
+    window.navigate(page)?;
+    Ok(())
 }
 /// The address of a page without anything that could be a key.
 fn bare(url: &Url) -> String {
@@ -197,6 +207,7 @@ fn download(app: &AppHandle, label: &str, place: &Place, event: DownloadEvent) -
         DownloadEvent::Requested { url, destination } => {
             // An address that is a file never becomes a page.
             progress::opened(label);
+            bar::tell(app, label, |one| one.loading = false);
             let name = destination
                 .file_name()
                 .unwrap_or_default()
@@ -304,9 +315,11 @@ pub fn closed(window: &Window) {
         lost
     };
     ended(window.app_handle(), lost, false);
+    bar::closed(label);
     let popups = format!("popup:{label}:");
     for (other, window) in window.app_handle().webview_windows() {
-        let own = other.starts_with(&popups) || progress::owner(&other) == Some(label);
+        let owner = progress::owner(&other).or(bar::owner(&other));
+        let own = other.starts_with(&popups) || owner == Some(label);
         if own || (label == MAIN && other != MAIN) {
             closing(&window.as_ref().window());
             let _ = window.destroy();
@@ -337,11 +350,20 @@ fn open(app: &AppHandle, host: &str, page: Option<&str>) -> Result<(), Failure> 
     downloads::prepare(app)?;
     fs::create_dir_all(folder(app)?)?;
     progress::opening(app, &label(host), plain(host));
-    build(app, label(host), host, page.unwrap_or(home), None).map_err(|error| {
+    if cfg!(windows) {
+        bar::opening(&label(host), plain(host));
+    }
+    let window = build(app, label(host), host, page.unwrap_or(home), None).map_err(|error| {
         progress::opened(&label(host));
+        bar::closed(&label(host));
         atrium_storage::logs::error(format!("Window of a site: {error}"));
         Failure::new("SITE_WINDOW", "Could not open the window. Try again.")
     })?;
+    if cfg!(windows) {
+        if let Err(error) = bar::open(&window) {
+            atrium_storage::logs::error(format!("Bar of a site: {error}"));
+        }
+    }
     Ok(())
 }
 /// Opens the page where a free account begins the download of a file.
@@ -434,6 +456,11 @@ fn build(
     let here = place.clone();
     builder = builder.on_page_load(move |window, load| {
         let url = load.url();
+        if load.event() == PageLoadEvent::Finished {
+            bar::tell(window.app_handle(), window.label(), |one| {
+                one.loading = false
+            });
+        }
         if load.event() != PageLoadEvent::Started || url.scheme() == "about" {
             return;
         }
@@ -470,7 +497,10 @@ fn build(
     });
     let window = builder.build()?;
     #[cfg(windows)]
-    super::webview2::watch(&window);
+    {
+        super::webview2::watch(&window);
+        super::webview2::follow(&window);
+    }
     Ok(window)
 }
 /// Opens an address in a window, but not from inside one of its events.
@@ -769,6 +799,8 @@ mod tests {
         for site in [
             label("main.example"),
             "popup:site:mods_example:0".into(),
+            "progress:site:mods_example".into(),
+            "bar:site:mods_example".into(),
             "".into(),
         ] {
             assert!(!may_ask(&site), "{site}");

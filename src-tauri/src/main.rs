@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod bar;
 mod collections;
 mod downloads;
 mod imports;
@@ -779,6 +780,7 @@ fn main() {
             WindowEvent::CloseRequested { .. } => sites::closing(window),
             WindowEvent::Destroyed => sites::closed(window),
             WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                bar::moved(window.app_handle(), window.label());
                 progress::moved(window.app_handle(), window.label())
             }
             _ => (),

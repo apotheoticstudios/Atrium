@@ -217,6 +217,17 @@ const shapes = {
   recommended: (
     <path d="M6.8 3h10.4a1.4 1.4 0 0 1 1.4 1.4V20.4a.6.6 0 0 1-1 .45L12 16.2l-5.6 4.65a.6.6 0 0 1-1-.45V4.4A1.4 1.4 0 0 1 6.8 3z" />
   ),
+  reload: (
+    <>
+      <path
+        d="M17.7 7.2A7.3 7.3 0 1 0 19.3 12.6"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="2.8"
+      />
+      <path d="M20.9 2.9v7.7h-7.7z" />
+    </>
+  ),
   replace: (
     <>
       <rect x="3" y="5.5" width="11" height="3.5" rx="1" />

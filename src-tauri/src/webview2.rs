@@ -1,13 +1,27 @@
-//! What only WebView2 knows about the downloads of a window: how large a file will be, and how to
-//! stop one. The framework passes neither on. All of this runs on the thread of the windows.
-use super::{downloads, progress};
-use std::{cell::RefCell, collections::HashMap, ffi::c_void, mem, path::Path, ptr};
-use tauri::{AppHandle, Manager, WebviewWindow};
+//! What only WebView2 knows. About the downloads of a window, that is how large a file will be and
+//! how to stop one. About its page, it is where that can go and whether it could be reached. The
+//! framework passes none of it on. All of this runs on the thread of the windows.
+use super::{
+    bar::{self, Press},
+    downloads, progress,
+};
+use std::{cell::RefCell, collections::HashMap, ffi::c_void, mem, path::Path, ptr, thread};
+use tauri::{AppHandle, Manager, Url, WebviewWindow};
 use webview2_com::{
     take_pwstr, BytesReceivedChangedEventHandler, DownloadStartingEventHandler,
+    HistoryChangedEventHandler,
     Microsoft::Web::WebView2::Win32::{
         ICoreWebView2, ICoreWebView2DownloadOperation, ICoreWebView2_4,
+        COREWEBVIEW2_WEB_ERROR_STATUS_CANNOT_CONNECT as CANNOT_CONNECT,
+        COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_ABORTED as ABORTED,
+        COREWEBVIEW2_WEB_ERROR_STATUS_CONNECTION_RESET as RESET,
+        COREWEBVIEW2_WEB_ERROR_STATUS_DISCONNECTED as DISCONNECTED,
+        COREWEBVIEW2_WEB_ERROR_STATUS_HOST_NAME_NOT_RESOLVED as NO_HOST,
+        COREWEBVIEW2_WEB_ERROR_STATUS_OPERATION_CANCELED as CANCELLED,
+        COREWEBVIEW2_WEB_ERROR_STATUS_SERVER_UNREACHABLE as UNREACHABLE,
+        COREWEBVIEW2_WEB_ERROR_STATUS_TIMEOUT as TIMEOUT,
     },
+    NavigationCompletedEventHandler, NavigationStartingEventHandler,
 };
 
 thread_local! {
@@ -54,6 +68,119 @@ pub fn watch(window: &WebviewWindow) {
         }));
         // SAFETY: As above. The handler lives as long as the webview.
         let _ = unsafe { webview.add_DownloadStarting(&starting, &mut 0) };
+    });
+}
+
+/// Tells the bar of a window what its page does.
+pub fn follow(window: &WebviewWindow) {
+    let (app, label) = (window.app_handle().clone(), window.label().to_owned());
+    let _ = window.with_webview(move |webview| {
+        // SAFETY: These are calls to the webview of this window, on its own thread.
+        let Ok(webview) = (unsafe { webview.controller().CoreWebView2() }) else {
+            return;
+        };
+        let (handle, name) = (app.clone(), label.clone());
+        let starting = NavigationStartingEventHandler::create(Box::new(move |_, event| {
+            let Some(event) = event else { return Ok(()) };
+            let mut is_refused = Default::default();
+            // SAFETY: The call only writes to the variable that it gets.
+            unsafe { event.Cancel(&mut is_refused)? };
+            // The rules for addresses were asked first. What they refuse never loads.
+            if !is_refused.as_bool() {
+                bar::tell(&handle, &name, |one| one.loading = true);
+            }
+            Ok(())
+        }));
+        let (handle, name) = (app.clone(), label.clone());
+        let changed = HistoryChangedEventHandler::create(Box::new(move |webview, _| {
+            if let Some(webview) = webview {
+                bar::tell(&handle, &name, look(&webview));
+            }
+            Ok(())
+        }));
+        let completed = NavigationCompletedEventHandler::create(Box::new(move |webview, event| {
+            let Some((webview, event)) = webview.zip(event) else {
+                return Ok(());
+            };
+            let mut status = Default::default();
+            // SAFETY: As above.
+            unsafe { event.WebErrorStatus(&mut status)? };
+            let place = look(&webview);
+            bar::tell(&app, &label, |one| {
+                place(one);
+                one.loading = false;
+                match status {
+                    UNREACHABLE | TIMEOUT | RESET | DISCONNECTED | CANNOT_CONNECT | NO_HOST => {
+                        one.failed = true
+                    }
+                    // Stopped, or a download. What was there before still is.
+                    ABORTED | CANCELLED => (),
+                    // For everything else, such as a bad certificate, the browser has a page.
+                    _ => one.failed = false,
+                }
+            });
+            Ok(())
+        }));
+        // SAFETY: As above. The handlers live as long as the webview.
+        unsafe {
+            let _ = webview.add_NavigationStarting(&starting, &mut 0);
+            let _ = webview.add_HistoryChanged(&changed, &mut 0);
+            let _ = webview.add_NavigationCompleted(&completed, &mut 0);
+        }
+    });
+}
+/// Where a page is, and where it can go from there.
+fn look(webview: &ICoreWebView2) -> impl FnOnce(&mut bar::Shown) {
+    let mut address = Default::default();
+    let (mut back, mut forward) = (Default::default(), Default::default());
+    // SAFETY: Each call only writes to the variable that it gets.
+    let all = unsafe {
+        webview
+            .Source(&mut address)
+            .and_then(|()| webview.CanGoBack(&mut back))
+            .and_then(|()| webview.CanGoForward(&mut forward))
+    };
+    let host = bar::host(&take_pwstr(address));
+    let (back, forward) = (back.as_bool(), forward.as_bool());
+    move |one| {
+        if all.is_ok() {
+            (one.back, one.forward) = (back, forward);
+            one.host = host.unwrap_or_else(|| mem::take(&mut one.host));
+        }
+    }
+}
+/// Does what a button of the bar says.
+pub fn press(window: &WebviewWindow, what: Press) {
+    let _ = window.with_webview(move |webview| {
+        // SAFETY: These are calls to the webview of this window, on its own thread.
+        let _ = unsafe {
+            webview
+                .controller()
+                .CoreWebView2()
+                .and_then(|webview| match what {
+                    Press::Back => webview.GoBack(),
+                    Press::Forward => webview.GoForward(),
+                    Press::Reload => webview.Reload(),
+                    Press::Stop => webview.Stop(),
+                })
+        };
+    });
+}
+/// Goes back, or opens this page if there is nothing before.
+pub fn back(window: &WebviewWindow, page: Url) {
+    let own = window.clone();
+    let _ = window.with_webview(move |webview| {
+        let mut can = Default::default();
+        // SAFETY: As above.
+        let went = unsafe {
+            webview.controller().CoreWebView2().and_then(|webview| {
+                webview.CanGoBack(&mut can)?;
+                webview.GoBack()
+            })
+        };
+        if went.is_err() || !can.as_bool() {
+            thread::spawn(move || own.navigate(page));
+        }
     });
 }
 

@@ -4401,6 +4401,67 @@ ol {
   width: 10px;
   height: 10px;
 }
+/* Above a website, in the same window. `bar.rs` has the same height. */
+.at-sitebar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  box-sizing: border-box;
+  height: 36px;
+  padding: 0 6px;
+  background: var(--ground);
+  color: var(--ink);
+  user-select: none;
+}
+.at-sitebar button {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: inherit;
+  cursor: pointer;
+}
+.at-sitebar button:hover:not(:disabled) {
+  background: var(--hover);
+}
+.at-sitebar button:disabled {
+  color: var(--ink-muted);
+  opacity: 0.45;
+  cursor: default;
+}
+.at-sitebar svg {
+  fill: currentColor;
+}
+.at-sitebar .back svg {
+  transform: scaleX(-1);
+}
+.at-sitebar .i {
+  width: 14px;
+  height: 14px;
+}
+.at-sitebar span {
+  margin-left: 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.at-unreached {
+  display: grid;
+  place-content: center;
+  justify-items: center;
+  gap: 12px;
+  height: calc(100vh - 36px);
+  background: var(--sheet);
+  color: var(--ink);
+}
+.at-unreached p {
+  margin: 0;
+}
 .at-court {
   border-radius: var(--radius-xl);
   background: var(--court);
