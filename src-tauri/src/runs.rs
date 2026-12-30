@@ -37,7 +37,7 @@ fn followed() -> MutexGuard<'static, BTreeMap<i64, Arc<AtomicBool>>> {
 #[derive(Clone, Serialize)]
 struct News {
     id: i64,
-    /// What was recorded, once the run is over.
+    /// What was recorded, once the run is over. Files outside of the output may still be missing.
     finished: Option<Event>,
 }
 fn tell(app: &AppHandle, id: i64, finished: Option<Event>) {
@@ -107,17 +107,22 @@ fn wait(app: &AppHandle, run: Run, mut running: Running, release: &AtomicBool) {
 
 fn finish(app: &AppHandle, running: Running, outcome: Option<&Outcome>) {
     let (id, game) = (running.id, running.game);
+    let mut told = false;
+    let soon = |event| {
+        told = true;
+        tell(app, id, Some(event));
+    };
     let record = || {
         // The library may have moved since the start.
         let mut store = beside(app)?;
-        let event = store.finish_run(running, outcome);
+        let event = store.finish_run_telling(running, outcome, soon);
         if game {
             store.take_back()?;
         }
         event
     };
     match record() {
-        Ok(event) => tell(app, id, Some(event)),
+        Ok(event) => tell(app, id, Some(event).filter(|_| !told)),
         Err(failure) => {
             logs::error(format!("Recording a run: {}", failure.message));
             tell(app, id, None);

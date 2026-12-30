@@ -16,12 +16,14 @@ export function useRuns(
   const [runs, setRuns] = useState<OpenRun[]>([])
   const latest = useRef({ show, open, took })
   latest.current = { show, open, took }
+  /** Runs that are over. Atrium can still be busy with their record. */
+  const over = useRef(new Set<number>())
   useEffect(() => {
     if (!desk) return
     let wanted = true
     const read = () =>
       desk.ask('openRuns').then(
-        (runs) => wanted && setRuns(runs),
+        (runs) => wanted && setRuns(runs.filter(({ id }) => !over.current.has(id))),
         () => undefined,
       )
     async function ended(event: Event) {
@@ -39,6 +41,7 @@ export function useRuns(
     }
     void read()
     const sub = desk.runs((event) => {
+      if (event) over.current.add(event.id)
       void read()
       if (event) void ended(event)
     })

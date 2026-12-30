@@ -423,6 +423,7 @@ struct OpenRun {
     subject: String,
     hung: bool,
     processes: Vec<Seen>,
+    awaited: bool,
 }
 
 impl Store {
@@ -472,6 +473,7 @@ impl Store {
                     subject: run.subject,
                     hung: run.hung,
                     processes: run.processes,
+                    awaited: run.awaited,
                 });
                 json!(runs.collect::<Vec<_>>())
             }

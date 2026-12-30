@@ -11,9 +11,11 @@ import { join } from 'node:path'
 import { act } from 'react'
 import { beforeEach, expect, test, vi } from 'vitest'
 import type { Change, DeploymentApi, DeploymentState } from '../deployment'
+import type { Event } from '../history'
 import type { LaunchAction, LauncherApi, LaunchState } from '../launcher'
 import type { Problem } from '../problems'
 import { queued } from '../queue'
+import type { Desk } from '../requests'
 import type { Progress } from '../types'
 import {
   add,
@@ -494,6 +496,94 @@ test('Launch deploys first if the folder does not match the profile', async () =
   await press('Oak')
   await starts()
   expect(read()).toBe('1')
+})
+
+/** Pandora has just closed, and Atrium still looks at what it wrote. `news` tells about it. */
+async function pandoraClosed(code = 0) {
+  const program = 'Pandora Behaviour Engine+.exe'
+  writeFileSync(join(app.dir, program), '')
+  writeFileSync(join(app.dir, 'tool'), join(app.dir, program))
+  await launcher(null, { type: 'demo' })
+  await launcher(null, { type: 'addTool' })
+  const { id, revision } = await profile('default')
+  const file = 'library.library/profiles/default/output/pandora_output/meshes/a.hkx'
+  const run = { game: false, subject: 'Pandora', program, files: [[file, 'new']], code }
+  const event = bridge({ run, target: { id, revision } }) as Event
+  const open = { ...{ id: event.id, game: false, subject: 'Pandora', hung: false }, awaited: true }
+  let left = [{ ...open, processes: [{ ended: 1 as number | null }] }]
+  let tell: Parameters<Desk['runs']>[0] = () => {}
+  const own: Desk = {
+    ...desk,
+    ask: async (type, more) => (type === 'openRuns' ? left : desk.ask(type, more)) as never,
+    runs: async (cb) => {
+      tell = cb
+      return () => {}
+    },
+  }
+  const news = async () => {
+    await act(async () => tell(event))
+    // The rest of its record takes much longer.
+    left = left.map((run) => ({ ...run, awaited: false }))
+  }
+  return { desk: own, news, still: () => (left = [{ ...open, processes: [{ ended: null }] }]) }
+}
+const made = () => existsSync(at('meshes/a.hkx')) && read('meshes/a.hkx')
+
+test('Deploy and Launch right after a tool wait for what it wrote', async () => {
+  await api.choose()
+  for (const name of ['Deploy', 'Launch']) {
+    const { news, ...props } = await pandoraClosed()
+    const { sent, real } = intoSkyrim()
+    await mount({ desk: props.desk, launcher: real })
+    await press(name)
+    await wait(300)
+    expect([made(), sent.splice(0)]).toEqual([false, []])
+    if (name === 'Deploy') expect(deploy()).toBe('Checking files')
+    await news()
+    await until(() => deploy() === 'Deployed')
+    await wait(200)
+    expect(made()).toBe('new')
+    expect(sent.at(-1)).toBe(name === 'Launch' ? 'runGame' : undefined)
+    // Nobody has to deploy it once more, and Pandora can run again.
+    expect(document.querySelector('.at-note')).toBeNull()
+    await visit('tools')
+    expect(text('.at-toollist')).not.toContain('Running')
+
+    // For the next one, this was never there.
+    const { rows, ...target } = await profile('default')
+    const own = rows.filter(({ variantId }) => !variantId.startsWith('made-'))
+    await dispatch({
+      type: 'save',
+      target: { id: target.id, revision: target.revision },
+      rows: own,
+    })
+    await mount()
+    await press('Deploy')
+    await until(() => deploy() === 'Deployed')
+    expect(made()).toBe(false)
+  }
+})
+
+test('a deploy says so if it cannot have what a tool wrote, and waits for none that runs', async () => {
+  await api.choose()
+  const { news, still, ...props } = await pandoraClosed()
+  const ask = (async (type, more) => {
+    if (type === 'captureOutput') throw { code: 'FULL', message: 'The drive is full.' }
+    return props.desk.ask(type, more)
+  }) as Desk['ask']
+  await mount({ desk: { ...props.desk, ask } })
+  await press('Deploy')
+  await wait(100)
+  await news()
+  await wait(300)
+  expect(text('.at-note')).toContain('Can’t deploy')
+  expect(text('.at-note')).toContain('Can’t keep the output of Pandora. The drive is full.')
+  expect(deploy()).not.toBe('Deployed')
+  // The person knows now, and a tool that still runs may do so for hours.
+  still()
+  await press('Try again')
+  await until(() => deploy() === 'Deployed')
+  expect(deploy()).toBe('Deployed')
 })
 
 test('Launch shows how far the deploy is, and ends with it when that is cancelled', async () => {

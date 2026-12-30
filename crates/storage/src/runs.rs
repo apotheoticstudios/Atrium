@@ -3,6 +3,8 @@
 //!
 //! - `begin_run` looks at the files right before a start, and `finish_run` after the end. In between
 //!   nothing here holds the library, so that everything else in Atrium goes on.
+//! - After a tool, the folder for its output comes first. A deployment waits only for that, and may
+//!   go on beside the look at everything else.
 //! - A run is saved when it starts. If Atrium quits first, `open_runs` returns it at the next start,
 //!   and it can still be finished. Only what nobody saw is missing then.
 //! - Nobody can tell which program wrote a file. All changes between the two looks go to the run,
@@ -87,6 +89,12 @@ pub enum Verdict {
     Unclear,
 }
 
+/// How the program ended whose end counts.
+struct Ended {
+    code: Option<u32>,
+    verdict: Verdict,
+}
+
 /// A process of a run. Times are milliseconds since 1970.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 pub struct Seen {
@@ -129,6 +137,9 @@ pub struct Running {
     pub program: PathBuf,
     pub processes: Vec<Seen>,
     pub hung: bool,
+    /// The next deployment waits for its output, once it has ended.
+    #[serde(default)]
+    pub awaited: bool,
     folders: Vec<Folder>,
     /// How far each log was written before.
     logs: Vec<(PathBuf, Position)>,
@@ -411,6 +422,7 @@ impl Store {
             program: program.to_owned(),
             processes: Vec::new(),
             hung: false,
+            awaited: output.is_some(),
             logs: evidence::logs(&folders)
                 .into_iter()
                 .filter_map(|path| {
@@ -454,11 +466,21 @@ impl Store {
     }
 
     /// Records how a run ended and what it did. Without an outcome, Atrium was not there to see it.
-    pub fn finish_run(&self, mut running: Running, outcome: Option<&Outcome>) -> Result<Event> {
+    pub fn finish_run(&self, running: Running, outcome: Option<&Outcome>) -> Result<Event> {
+        self.finish_run_telling(running, outcome, |_| ())
+    }
+    /// The same, but `soon` hears of a tool that went well as soon as its output is in the record.
+    /// The look at all other folders comes after that, because it can take many seconds.
+    pub fn finish_run_telling(
+        &self,
+        mut running: Running,
+        outcome: Option<&Outcome>,
+        soon: impl FnOnce(Event),
+    ) -> Result<Event> {
         let id = running.id;
         let _tag = logs::tag(id);
-        let others = self.open_runs()?;
-        let others: Vec<_> = others.iter().map(|r| r.id).filter(|r| *r != id).collect();
+        let together = self.open_runs()?;
+        let together: Vec<_> = together.iter().map(|r| r.id).filter(|r| *r != id).collect();
         if let Some(outcome) = outcome {
             for process in &outcome.processes {
                 if process.ended.is_some() {
@@ -475,11 +497,27 @@ impl Store {
             self.steam_codes(&log, &mut running.processes);
         }
 
-        let changes = {
-            let _looking = looking();
-            self.look(&running.folders)?
-        };
-        let count = changes.len();
+        // Until all changes are saved, so that who looks now also finds those of this run.
+        // shortcut: the output waits for a look that goes on already, needs a lock for each folder
+        // once people run several tools at the same time.
+        let looking = looking();
+        let first = self.finish_output(&running, outcome, &together);
+        if let Ok(Some((_, Ended { verdict, .. }))) = &first {
+            if *verdict == Verdict::Good {
+                soon(self.2.get(id)?);
+            }
+        }
+        // Also if that failed, or no deployment would ever go on. The page heard of it before.
+        running.awaited = false;
+        running.save(&self.2);
+        let (output, end) = first?.unzip();
+        let mut rest = running.folders.clone();
+        rest.retain(|folder| end.is_none() || folder.name != capture::OUTPUT);
+        let others = self.look(&rest)?;
+        self.2.add_files(id, others.iter().cloned());
+        drop(looking);
+
+        let changes = [output.unwrap_or_default(), others].concat();
         let event = self.2.get(id)?;
         let owners = match &event.profile_id {
             Some(profile) => self.owners(profile).unwrap_or_default(),
@@ -487,8 +525,93 @@ impl Store {
         };
         let (mut findings, mut causes) =
             evidence::collect(&running.folders, &running.logs, &changes, &owners);
-        self.2.add_files(id, changes.into_iter());
+        // Crash reports are about Skyrim, so they say nothing about how such a tool went.
+        let end = match end {
+            Some(end) => end,
+            None => self.conclude(&running, outcome, event, &findings, &together)?,
+        };
+        if causes.is_empty() {
+            causes.extend(end.code.and_then(causes::of_exit));
+        }
+        findings.extend(causes.iter().map(|cause| Finding {
+            kind: "cause".into(),
+            file: cause.file.clone().unwrap_or_default(),
+            key: None,
+            data: json!(cause),
+            text: None,
+        }));
+        self.2.write(|db| {
+            let tx = db.transaction()?;
+            {
+                let mut add = tx.prepare(
+                    "INSERT INTO findings(event_id,kind,file,key,data,text) VALUES(?1,?2,?3,?4,?5,?6)",
+                )?;
+                for finding in &findings {
+                    let text = finding.text.as_deref().map(watch::pack);
+                    let data = finding.data.to_string();
+                    add.execute(params![id, finding.kind, finding.file, finding.key, data, text])?;
+                }
+            }
+            tx.execute("DELETE FROM running WHERE event_id=?1", [id])?;
+            tx.commit()
+        });
+        let level = match end.verdict {
+            Verdict::Good | Verdict::Unclear => Level::Info,
+            _ => Level::Warning,
+        };
+        let code = end
+            .code
+            .map_or_else(|| "unknown".into(), |code| format!("0x{code:X}"));
+        let text = format!(
+            "End: {} ({:?}, exit code {code}, {} files changed)",
+            running.subject,
+            end.verdict,
+            changes.len()
+        );
+        logs::write(level, Source::Tools, text);
+        for cause in causes {
+            logs::write(
+                Level::Info,
+                Source::Tools,
+                format!("{:?}: {}", cause.certainty, cause.text),
+            );
+        }
+        let event = self.2.get(id)?;
+        self.note_runs(&event, true);
+        Ok(event)
+    }
 
+    /// Records what a tool wrote into the folder for its output, and how it went. None if it has no
+    /// such folder, or if nobody saw it end.
+    fn finish_output(
+        &self,
+        running: &Running,
+        outcome: Option<&Outcome>,
+        together: &[i64],
+    ) -> Result<Option<(Vec<FileChange>, Ended)>> {
+        let event = self.2.get(running.id)?;
+        if running.game || outcome.is_none() || !event.details.contains_key("output") {
+            return Ok(None);
+        }
+        let output = running.folders.iter().filter(|f| f.name == capture::OUTPUT);
+        // No deployment puts anything there.
+        let look = |folder| watch::look(&self.2, folder, &HashMap::new());
+        let changes: Vec<_> = output.flat_map(look).collect();
+        self.2.add_files(running.id, changes.iter().cloned());
+        let end = self.conclude(running, outcome, event, &[], together)?;
+        Ok(Some((changes, end)))
+    }
+
+    /// Works out how a run went and writes that into its event.
+    fn conclude(
+        &self,
+        running: &Running,
+        outcome: Option<&Outcome>,
+        event: Event,
+        findings: &[Finding],
+        together: &[i64],
+    ) -> Result<Ended> {
+        let id = running.id;
         let last = running.processes.iter().rfind(|p| p.real);
         let last = last.or(running.processes.first());
         let code = last.and_then(|process| process.code);
@@ -514,17 +637,6 @@ impl Store {
             Some(code) if code != 0 && !running.game => Verdict::Failed,
             _ => Verdict::Unclear,
         };
-        if causes.is_empty() {
-            causes.extend(code.and_then(causes::of_exit));
-        }
-        findings.extend(causes.iter().map(|cause| Finding {
-            kind: "cause".into(),
-            file: cause.file.clone().unwrap_or_default(),
-            key: None,
-            data: json!(cause),
-            text: None,
-        }));
-
         let mut details = event.details;
         let mut set = |name: &str, value: Value| details.insert(name.into(), value);
         set("verdict", json!(verdict));
@@ -533,48 +645,21 @@ impl Store {
         set("milliseconds", json!(lasted));
         set("processes", json!(running.processes));
         set("complete", json!(outcome.is_some_and(|o| o.complete)));
-        if !others.is_empty() {
-            set("together", json!(others));
+        if !together.is_empty() {
+            set("together", json!(together));
         }
         self.2.write(|db| {
             let tx = db.transaction()?;
-            {
-                let mut add = tx.prepare(
-                    "INSERT INTO findings(event_id,kind,file,key,data,text) VALUES(?1,?2,?3,?4,?5,?6)",
-                )?;
-                for finding in &findings {
-                    let text = finding.text.as_deref().map(watch::pack);
-                    let data = finding.data.to_string();
-                    add.execute(params![id, finding.kind, finding.file, finding.key, data, text])?;
-                }
-            }
             let details = Value::Object(details).to_string();
-            tx.execute("UPDATE events SET details=?2 WHERE id=?1", params![id, details])?;
-            tx.execute("DELETE FROM running WHERE event_id=?1", [id])?;
+            tx.execute(
+                "UPDATE events SET details=?2 WHERE id=?1",
+                params![id, details],
+            )?;
             let outcome = if outcome.is_some() { "done" } else { "stopped" };
             events::finish(&tx, id, outcome, None, ended)?;
             tx.commit()
         });
-        let level = match verdict {
-            Verdict::Good | Verdict::Unclear => Level::Info,
-            _ => Level::Warning,
-        };
-        let code = code.map_or_else(|| "unknown".into(), |code| format!("0x{code:X}"));
-        let text = format!(
-            "End: {} ({verdict:?}, exit code {code}, {count} files changed)",
-            running.subject
-        );
-        logs::write(level, Source::Tools, text);
-        for cause in causes {
-            logs::write(
-                Level::Info,
-                Source::Tools,
-                format!("{:?}: {}", cause.certainty, cause.text),
-            );
-        }
-        let event = self.2.get(id)?;
-        self.note_runs(&event, true);
-        Ok(event)
+        Ok(Ended { code, verdict })
     }
 
     /// Takes the exit codes of Skyrim from Steam's log, for a run that Atrium did not see the end

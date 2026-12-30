@@ -46,6 +46,9 @@ export type OpenRun = {
   subject: string
   /** It does not respond. */
   hung: boolean
+  processes: { ended: number | null }[]
+  /** The next deploy waits for its output, once it has ended. */
+  awaited: boolean
 }
 export type Cause = {
   certainty: 'proved' | 'strong' | 'hint'

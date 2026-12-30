@@ -23,7 +23,7 @@ import { useEdited } from './features/edited'
 import { freeName, writersOf } from './features/MakeMod'
 import { useOutside, useRuns } from './features/runs'
 import { SearchPanel, useSearches } from './features/FindMod'
-import type { Event, Search } from './history'
+import type { Event, OpenRun, Search } from './history'
 import { Imports, type Job } from './features/Imports'
 import { Walk } from './features/Downloads'
 import { EditMods } from './features/ModEdit'
@@ -302,12 +302,30 @@ export function App(props: AppProps) {
     return conflicts.pairs.filter((pair) => winner(pair) < 0).length
   }, [conflicts, profile?.policy])
 
+  /** The output of tools that have ended, on its way into the profile. */
+  const arriving = useRef(new Set<Promise<void>>())
+  /** Why the last one did not get there. */
+  const lost = useRef<Error>(undefined)
+  /** Waits for it, or a deploy or start right after a tool would have the output from before. */
+  async function outputs() {
+    const { desk } = props
+    const ends = ({ awaited, processes }: OpenRun) =>
+      awaited && processes.length > 0 && processes.every(({ ended }) => ended !== null)
+    // A notice said so before.
+    lost.current = undefined
+    while (desk && (await desk.ask('openRuns')).some(ends))
+      await new Promise((go) => setTimeout(go, 100))
+    await Promise.all(arriving.current)
+    if (lost.current) throw lost.current
+  }
+
   const sent = useRef<Row[]>([])
   const deploy = useDeploy({
     api: deployment,
     state: installed,
     onState: setInstalled,
     save: async () => {
+      await outputs()
       const own = await save()
       sent.current = pick(now.current.data!)!.rows
       return own
@@ -379,12 +397,18 @@ export function App(props: AppProps) {
       setShown(event)
     },
     (event) => {
-      // The card of the profile has the number of saves, which are back there by now.
-      void act({ type: 'status' }).catch(() => undefined)
       // The search on that page asks how it went.
       const tried = searches.some(({ trial }) => trial === event.profileId)
       if (tried && event.kind === 'game') go('problems')
-      if (!tried && event.details.output) void takeOutput(event)
+      const output = tried || !event.details.output ? Promise.resolve() : takeOutput(event)
+      arriving.current.add(output)
+      void output
+        .then(() => {
+          arriving.current.delete(output)
+          // The card of the profile has the number of saves, which are back there by now.
+          return act({ type: 'status' })
+        })
+        .catch(() => undefined)
       return tried && event.kind === 'game'
     },
   )
@@ -413,10 +437,14 @@ export function App(props: AppProps) {
       await perform({ type: 'load' })
       deploy.forgive()
       const title = (made === 'added' ? 'Added ' : 'Updated ') + name
+      // What waits for it uses it without another press.
+      if (deploy.works() || begun.current.has('game')) return
       setNote({ kind: 'check', title, text: `Deploy ${own.name} to use it.` })
     } catch (err) {
       const text = failure(err).message
-      setNote({ kind: 'cross', title: `Can’t keep the output of ${subject}`, text })
+      const title = `Can’t keep the output of ${subject}`
+      setNote({ kind: 'cross', title, text })
+      lost.current = Error(`${title}. ${text}`)
     }
   }
   const [shown, setShown] = useState<Event>()
@@ -1030,6 +1058,7 @@ export function App(props: AppProps) {
     }
     let first = false
     await attempt('game', async () => {
+      await outputs()
       const state = (await act({ type: 'check' }))!
       const { checks } = state
       const own = checks.filter((c) => FOLDER.includes(c.label) && c.level !== 'ok')

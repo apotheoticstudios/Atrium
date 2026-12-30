@@ -1,6 +1,7 @@
 use super::*;
 use crate::{
     events::{EventQuery, Happened},
+    journal::STAGE,
     launcher::LaunchAction,
     plugins::tests::{plugin, World},
     Action, Policy, Row,
@@ -76,7 +77,10 @@ impl Lab {
         }
     }
     /// A run of an hour that ends like this.
-    fn finish(&self, mut running: Running, code: u32) -> Event {
+    fn finish(&self, running: Running, code: u32) -> Event {
+        self.finish_telling(running, code, |_| ())
+    }
+    fn finish_telling(&self, mut running: Running, code: u32, soon: impl FnOnce(Event)) -> Event {
         let process = Self::process(Some(code), 3600);
         let started = Process {
             ended: None,
@@ -93,7 +97,7 @@ impl Lab {
         };
         self.world
             .store
-            .finish_run(running, Some(&outcome))
+            .finish_run_telling(running, Some(&outcome), soon)
             .unwrap()
     }
     fn files(&self, event: &Event) -> Vec<(String, Happened)> {
@@ -725,7 +729,26 @@ fn a_tool_in_the_folder_of_the_game_is_not_looked_at_twice() {
 }
 
 const PANDORA: &str = "Tools/Pandora Behaviour Engine+.exe";
+const MADE_THERE: &str = "local.library/profiles/default/output/pandora_output";
 impl Lab {
+    /// A second connection, such as the page has.
+    fn beside(&self) -> Store {
+        let catalogue = self.world.dir.path().join("local.db");
+        Store::beside(&catalogue, &self.world.store.events()).unwrap()
+    }
+    fn add_pandora(&mut self) {
+        self.write(PANDORA, "tool");
+        let tool = self.world.dir.path().join(PANDORA);
+        let add = LaunchAction::AddTool {};
+        self.world.store.launcher(None, add, Some(&tool)).unwrap();
+    }
+    fn begin_pandora(&self) -> Running {
+        let tool = self.world.dir.path().join(PANDORA);
+        let target = Some(self.world.target());
+        let store = &self.world.store;
+        let run = store.begin_run(false, "Pandora", &tool, target.as_ref(), &self.places);
+        run.unwrap()
+    }
     /// Pandora writes these files into the folder for its output and ends with this code.
     fn pandora(&self, target: &Target, files: &[(&str, &str)], code: u32) -> Event {
         let tool = self.world.dir.path().join(PANDORA);
@@ -897,6 +920,135 @@ fn the_output_of_pandora_keeps_its_mod_up_to_date() {
     let made = view.variants.iter().filter(|v| v.name == name());
     let families: HashSet<_> = made.clone().map(|v| &v.mod_id).collect();
     assert_eq!((made.count(), families.len()), (2, 1));
+}
+
+#[test]
+fn the_output_of_a_tool_does_not_wait_for_the_look_at_the_game() {
+    let mut lab = Lab::new();
+    lab.add_pandora();
+    let target = lab.world.target();
+    let run = lab.begin_pandora();
+    let id = run.id;
+    assert!(run.awaited);
+    lab.write(&format!("{MADE_THERE}/meshes/a.hkx"), "one");
+    lab.write("Skyrim Special Edition/Data/New.txt", "new");
+    lab.write(
+        "Documents/My Games/Skyrim Special Edition/SKSE/crash-2026-12-30.log",
+        CRASH,
+    );
+    let made = ("Output/pandora_output/meshes/a.hkx", Happened::Added);
+    let new = ("Data/New.txt", Happened::Added);
+    // Atrium writes this for the first start.
+    let settings = ("Tool/Settings.json", Happened::Added);
+    let crash = ("Documents/SKSE/crash-2026-12-30.log", Happened::Added);
+    let named = |files: &[(&str, Happened)]| -> Vec<_> {
+        let files = files.iter();
+        files
+            .map(|(path, kind)| (path.to_string(), *kind))
+            .collect()
+    };
+
+    let (mut store, places) = (lab.beside(), lab.places.clone());
+    let mut late = None;
+    let event = lab.finish_telling(run, 0, |event| {
+        assert_eq!(event.details["verdict"], "good");
+        assert_eq!(event.outcome.as_deref(), Some("done"));
+        assert!(event.ended.is_some());
+        assert_eq!(lab.files(&event), named(&[made]));
+        let output = store.capture_output(event.id, &target, &places, |_| true);
+        assert_eq!(output.unwrap().made, Made::Added);
+        // Who asks for changes meanwhile gets all of them.
+        late = Some(thread::spawn(move || {
+            store.look_outside(&places).unwrap();
+            store.events().all_files(event.id).unwrap().len()
+        }));
+        thread::sleep(Duration::from_millis(50));
+    });
+    assert_eq!(late.unwrap().join().unwrap(), 4);
+    assert_eq!(lab.files(&event), named(&[new, crash, made, settings]));
+    // That Skyrim crashed at the same time says nothing about the tool, but is in its report.
+    assert_eq!(event.details["verdict"], "good");
+    let findings = lab.world.store.run_report(id).unwrap().findings;
+    assert_eq!(findings[0].kind, "crash");
+    assert!(lab.world.store.open_runs().unwrap().is_empty());
+    assert_eq!(from_outside(&lab), []);
+
+    // One that failed keeps its output to itself.
+    let run = lab.begin_pandora();
+    lab.write(&format!("{MADE_THERE}/meshes/a.hkx"), "broken");
+    let event = lab.finish_telling(run, 1, |_| panic!("nobody may take this"));
+    assert_eq!(event.details["verdict"], "failed");
+    let changed = ("Output/pandora_output/meshes/a.hkx", Happened::Changed);
+    assert_eq!(lab.files(&event), named(&[changed]));
+}
+
+/// Whether a deployment waits for the output of a run.
+fn awaited(events: &Events) -> bool {
+    let sql = "SELECT EXISTS(SELECT 1 FROM running WHERE json_extract(state,'$.awaited'))";
+    events.db().query_row(sql, [], |r| r.get(0)).unwrap()
+}
+
+#[test]
+fn a_deployment_right_after_a_tool_is_no_part_of_its_run() {
+    for fails in [false, true] {
+        let mut lab = Lab::new();
+        lab.write("Skyrim Special Edition/Data/a.txt", "the original");
+        lab.world.add("Oak", &[("a.txt", b"a"), ("b.txt", b"b")]);
+        lab.world.store.choose_game().unwrap();
+        lab.add_pandora();
+        let run = lab.begin_pandora();
+        lab.write(&format!("{MADE_THERE}/meshes/a.hkx"), "one");
+        lab.write("Skyrim Special Edition/Data/New.txt", "new");
+
+        let (mut store, target) = (lab.beside(), lab.world.target());
+        let game = lab.world.dir.path().join("Skyrim Special Edition");
+        let mut deploys = None;
+        let event = lab.finish_telling(run, 0, |_| {
+            let (halfway, wait) = std::sync::mpsc::channel();
+            deploys = Some(thread::spawn(move || {
+                let plan = store.preview_deployment(Some(target), |_| true).unwrap();
+                let events = store.events();
+                let done = store.apply_deployment(&plan.id, |progress| {
+                    if progress.stage != "Moving files into place" || progress.done < 1 {
+                        return true;
+                    }
+                    // The look at the game begins now, and nothing waits for the output any more.
+                    halfway.send(()).unwrap_or_default();
+                    while awaited(&events) {
+                        thread::sleep(Duration::from_millis(5));
+                    }
+                    thread::sleep(Duration::from_millis(200));
+                    if fails {
+                        // Then it cannot move the next file, and takes the first one back.
+                        let stage = fs::read_dir(&game).unwrap().flatten();
+                        let stage = stage.map(|entry| entry.path());
+                        let name = |path: &PathBuf| path.file_name().unwrap().to_owned();
+                        let ours = |path: &PathBuf| name(path).to_string_lossy().starts_with(STAGE);
+                        for file in fs::read_dir(stage.filter(ours).next().unwrap()).unwrap() {
+                            let file = file.unwrap().path();
+                            if file.extension().is_some_and(|end| end == "new") {
+                                fs::remove_file(file).unwrap();
+                            }
+                        }
+                    }
+                    true
+                });
+                done.map(drop).map_err(|failure| failure.code)
+            }));
+            wait.recv().unwrap();
+        });
+        let done = deploys.unwrap().join().unwrap();
+        assert_eq!(done.is_err(), fails, "{done:?}");
+        let files = [
+            "Data/New.txt",
+            "Output/pandora_output/meshes/a.hkx",
+            "Tool/Settings.json",
+        ];
+        let files = files.map(|path| (path.to_owned(), Happened::Added));
+        assert_eq!(lab.files(&event), files);
+        lab.world.store.look_outside(&lab.places).unwrap();
+        assert_eq!(from_outside(&lab), []);
+    }
 }
 
 #[test]

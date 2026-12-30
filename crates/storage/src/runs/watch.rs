@@ -24,6 +24,8 @@ use std::{
     io::{BufReader, BufWriter, Read, Write},
     num::{NonZeroI64, NonZeroU128},
     path::{Path, PathBuf},
+    thread,
+    time::Duration,
 };
 
 /// The largest settings file that is kept as text, and how many files in one folder.
@@ -138,9 +140,18 @@ pub(crate) fn look(
     folder: &Folder,
     owned: &HashMap<String, (String, Option<String>)>,
 ) -> Vec<FileChange> {
-    // Reading files can take minutes. Whatever Atrium does from here on is not in this list.
-    let started = now();
-    let mut new = match atrium_scan::list(&folder.path, |_| false, |_| true) {
+    let (started, list) = loop {
+        // Reading files can take minutes. Whatever Atrium does from here on is not in this list.
+        let started = now();
+        let list = atrium_scan::list(&folder.path, |_| false, |_| true);
+        // Nobody waits for the look after a tool, so a deployment can go on beside it. The files
+        // are not as they will stay before that is done.
+        if !folder.name.is_empty() || !is_deploying(events, started) {
+            break (started, list);
+        }
+        thread::sleep(Duration::from_millis(100));
+    };
+    let mut new = match list {
         Ok(list) => list,
         Err(failure) => {
             // Not everybody has every folder.
@@ -250,6 +261,13 @@ pub(crate) fn look(
     keep();
     preview::remember(events);
     changes
+}
+/// Whether a deployment goes on, or did since this time.
+fn is_deploying(events: &Events, since: i64) -> bool {
+    let sql = "SELECT EXISTS(SELECT 1 FROM events WHERE kind IN ('deploy','purge','recover')
+               AND (outcome IS NULL OR ended>=?1))";
+    let found = events.write(|db| db.query_row(sql, [since], |r| r.get(0)));
+    found.unwrap_or(false)
 }
 /// What the record says that a file last held.
 fn last_known(events: &Events, path: &str) -> Option<String> {
