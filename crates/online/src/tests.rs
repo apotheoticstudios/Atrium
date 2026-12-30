@@ -984,6 +984,78 @@ fn a_dead_server_gives_way_to_the_next_one() {
     assert_eq!(server.paths()[3..], ["/dead", "/alive"]);
 }
 
+#[cfg(windows)]
+#[test]
+fn a_virus_scanner_does_not_stop_a_download() {
+    use std::os::windows::fs::OpenOptionsExt;
+    let dir = tempdir().unwrap();
+    crate::downloads::put(dir.path(), "a.json", &1).unwrap();
+    let mut alone = fs::File::options();
+    let held = alone.read(true).share_mode(0);
+    let held = held.open(dir.path().join("a.json")).unwrap();
+    let scan = thread::spawn(move || {
+        thread::sleep(Duration::from_millis(200));
+        drop(held);
+    });
+    crate::downloads::put(dir.path(), "a.json", &2).unwrap();
+    scan.join().unwrap();
+    assert_eq!(fs::read(dir.path().join("a.json")).unwrap(), b"2");
+}
+
+#[test]
+fn a_download_waits_for_the_connection_to_come_back() {
+    // Nothing gets through five times each, first at the API and then in the middle of the file.
+    let calls = Mutex::new([0, 0]);
+    let (server, api) = nexus(move |path, request| {
+        let host = field(request, "host").unwrap();
+        let whole = match path {
+            "7.json" => reply(200, "", r#"{"mod_id":7,"name":"Quiet Rivers"}"#),
+            "7/files/8.json" => reply(200, "", PLAIN),
+            "7/files/8/download_link.json" => {
+                reply(200, "", format!(r#"[{{"URI":"http://{host}/cdn"}}]"#))
+            }
+            _ => file(request, &contents(SIZE), "a"),
+        };
+        let at = usize::from(path == "/cdn");
+        let mut calls = calls.lock().unwrap();
+        calls[at] += 1;
+        let cut = match (at, calls[at]) {
+            (0, 1..=5) | (1, 2..=6) => 0,
+            (1, 1) => 200_000,
+            _ => whole.cut,
+        };
+        Reply { cut, ..whole }
+    });
+    let mut setup = Setup::new(api);
+    setup.downloads.add(7, 8, None).unwrap();
+    // Meanwhile it says why nothing arrives, and still counts as running.
+    assert_eq!(setup.failure(), "OFFLINE");
+    assert_eq!(setup.only().state, State::Running);
+    let ready = setup.ready();
+    assert_eq!(fs::read(&ready.path).unwrap(), contents(SIZE));
+    assert!(setup.only().details.error.is_none());
+    assert_eq!(
+        server.paths().iter().filter(|path| *path == "/cdn").count(),
+        7
+    );
+
+    // It does not wait for ever, and a pause ends it at once.
+    let (_server, api) = nexus(|_, _| Reply {
+        cut: 0,
+        ..reply(200, "", "{}")
+    });
+    setup = Setup::new(api);
+    setup.downloads.add(7, 8, None).unwrap();
+    assert_eq!(setup.failure(), "OFFLINE");
+    setup.downloads.pause("7-8").unwrap();
+    assert!(setup.only().details.error.is_none());
+    setup.restart();
+    assert_eq!(setup.only().state, State::Paused);
+    setup.downloads.resume("7-8").unwrap();
+    setup.wait(|setup, _| (setup.only().state == State::Failed).then_some(()));
+    assert_eq!(setup.failure_now(), "OFFLINE");
+}
+
 #[test]
 fn an_address_that_ran_out_is_asked_for_again() {
     let calls = Mutex::new(0);
@@ -1085,11 +1157,8 @@ fn the_checksum_covers_all_parts_of_a_download() {
         fs::write(folder.join("details.json"), details).unwrap();
         setup.restart();
         setup.downloads.resume("7-8").unwrap();
-        if wrong {
-            assert_eq!(setup.failure(), "DAMAGED_DOWNLOAD");
-        } else {
-            assert_eq!(fs::read(setup.ready().path).unwrap(), contents(SIZE));
-        }
+        // Then it comes once more.
+        assert_eq!(fs::read(setup.ready().path).unwrap(), contents(SIZE));
     }
 }
 

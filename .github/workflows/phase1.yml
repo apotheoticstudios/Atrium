@@ -23,6 +23,11 @@ jobs:
         with:
           node-version: 24
           cache: npm
+      # The tests sync thousands of small files, for which the drive of Windows is far too slow.
+      - if: runner.os == 'Windows'
+        run: |
+          "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
+          "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
       - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
       - run: rustup default stable
       - run: npm ci

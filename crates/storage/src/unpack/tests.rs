@@ -440,6 +440,19 @@ fn unsafe_names_and_links_in_a_7z_archive_are_refused() {
         let archive = single(names.map(|name| (entry(name), Some(b"x" as &[u8]))).into());
         assert_eq!(lab.code(&archive), "UNSAFE_ENTRY", "{names:?}");
     }
+    // The same folder in two ways, and names that begin with the packed folder.
+    let folder = |name| (ArchiveEntry::new_directory(name), None);
+    let file = |name| (entry(name), Some(b"x" as &[u8]));
+    let entries = vec![
+        folder("."),
+        folder("Textures"),
+        folder("textures"),
+        file("./Textures/a"),
+        file("textures/b"),
+    ];
+    let found = lab.all(&single(entries)).unwrap();
+    let names: Vec<_> = found.iter().map(|(name, _)| &**name).collect();
+    assert_eq!(names, ["Textures/a", "textures/b"]);
     let marked = |attributes: u32| {
         let mut link = entry("link");
         link.has_windows_attributes = true;

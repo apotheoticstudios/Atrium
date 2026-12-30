@@ -6,7 +6,7 @@ use super::{
     pool::POOL,
     rar, report,
     threads::{self, lock, Shared, Work},
-    unsafe_file, whole, Listed, Names, Part, Reader, Report, Take, SMALL,
+    unsafe_file, whole, Listed, Names, Part, Reader, Report, Take, LINK, SMALL,
 };
 use crate::{Failure, Result};
 use sevenz_rust2::{Archive, Block, BlockDecoder, EncoderMethod, Error, Password};
@@ -147,7 +147,7 @@ pub(super) fn open(mut file: File, path: &Path, f: &mut Report<'_>) -> Result<(L
             || (mode != 0 && mode != if folder { 0o040000 } else { 0o100000 })
             || (folder && entry.has_stream)
         {
-            return Err(unsafe_file(&entry.name));
+            return Err(unsafe_file(&entry.name, LINK));
         }
         names.add(&[&entry.name], folder, entry.size)?;
         if !folder {

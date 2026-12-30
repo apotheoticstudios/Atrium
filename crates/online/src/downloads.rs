@@ -10,7 +10,7 @@ use crate::{
 };
 use atrium_storage::{
     is_archive,
-    nexus::{finish_download, safe_name, same_download},
+    nexus::{patient, safe_name, same_download},
     sums::{Sum, Sums},
 };
 use md5::{Digest, Md5};
@@ -19,6 +19,7 @@ use std::{
     fs::{self, File},
     io::{self, Read, Write},
     ops::RangeInclusive,
+    panic::{catch_unwind, AssertUnwindSafe},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -35,6 +36,8 @@ const CHOICES: RangeInclusive<usize> = 1..=10;
 /// The file with that number.
 const LIMIT: &str = "limit.json";
 const TRIES: u32 = 3;
+/// About ten minutes, in which a router can start again or a PC find its network after a sleep.
+const TRIES_OFFLINE: u32 = 20;
 const PAUSE: Duration = Duration::from_millis(if cfg!(test) { 5 } else { 1000 });
 const TICK: Duration = Duration::from_millis(100);
 const PART: &str = "part";
@@ -107,6 +110,7 @@ pub struct Details {
     pub author: String,
     /// When it ended, in seconds since 1970.
     pub at: Option<u64>,
+    /// Why it failed, or while it runs, what it waits for.
     pub error: Option<Reason>,
     /// Instead of a file of a mod, this is the archive of a collection.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -171,6 +175,13 @@ pub enum Event {
 struct Past {
     state: State,
     details: Details,
+}
+
+/// How often something failed in a row.
+#[derive(Default)]
+struct Tries {
+    offline: u32,
+    other: u32,
 }
 
 struct Entry {
@@ -309,11 +320,11 @@ fn log(folder: &Path, entries: &[Entry]) -> Vec<Entry> {
 }
 
 /// Writes a file in one step, since a half written one would lose what it is about.
-fn put(folder: &Path, name: &str, what: &impl Serialize) -> Result<()> {
+pub(crate) fn put(folder: &Path, name: &str, what: &impl Serialize) -> Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(folder)?;
     file.write_all(&serde_json::to_vec(what).map_err(io::Error::other)?)?;
-    file.persist(folder.join(name)).map_err(|e| e.error)?;
-    Ok(())
+    let file = file.into_temp_path();
+    Ok(patient(|| fs::rename(&file, folder.join(name)))?)
 }
 
 fn now() -> Option<u64> {
@@ -551,6 +562,7 @@ impl Downloads {
                 State::Waiting | State::Running if on && !entry.outside => {
                     entry.state = State::Paused;
                     entry.stop.store(true, Ordering::Relaxed);
+                    entry.details.error = None;
                 }
                 State::Paused if !on => entry.state = State::Waiting,
                 _ => (),
@@ -565,6 +577,8 @@ impl Downloads {
             if matches!(entry.state, State::Waiting | State::Running) && !entry.outside {
                 entry.state = State::Paused;
                 entry.stop.store(true, Ordering::Relaxed);
+                // It does not wait for the connection any more.
+                entry.details.error = None;
             }
         })?;
         self.changed();
@@ -613,7 +627,7 @@ impl Downloads {
             }
             some = true;
             let folder = self.folder.join(&id);
-            if let Err(error) = fs::remove_dir_all(&folder) {
+            if let Err(error) = patient(|| fs::remove_dir_all(&folder)) {
                 if error.kind() != io::ErrorKind::NotFound {
                     // The list keeps showing one that could not be deleted.
                     entry.removed = false;
@@ -728,8 +742,9 @@ impl Downloads {
             entry.stop = Arc::default();
             let (this, id, stop) = (self.clone(), entry.details.id(), entry.stop.clone());
             thread::spawn(move || {
-                let result = this.run(&id, &stop);
-                this.finish(&id, result);
+                // Otherwise it would look as if it still ran, and take a place for ever.
+                let result = catch_unwind(AssertUnwindSafe(|| this.run(&id, &stop)));
+                this.finish(&id, result.unwrap_or(Err(UNEXPECTED)));
             });
         }
     }
@@ -775,57 +790,104 @@ impl Downloads {
     fn run(&self, id: &str, stop: &AtomicBool) -> Result<()> {
         let (mut details, pass) =
             self.with(id, |entry| (entry.details.clone(), entry.pass.clone()))?;
-        if details.filename.is_empty() {
-            self.describe(&mut details)?;
-            self.save(&details)?;
-            self.changed();
+        let mut tries = Tries::default();
+        while details.filename.is_empty() {
+            match self.describe(&mut details) {
+                Ok(()) => {
+                    self.save(&details)?;
+                    self.changed();
+                }
+                Err(failure) => self.pause_after(failure, id, &mut tries, stop)?,
+            }
         }
         let (mod_id, file_id) = (details.mod_id, details.file_id);
         let collection = details.collection.clone();
-        let ask = || match &collection {
-            Some(collection) => self.api.collection_mirrors(collection),
-            None => self.api.mirrors(mod_id, file_id, pass.as_ref()),
+        let ask = |tries: &mut Tries| loop {
+            let mirrors = match &collection {
+                Some(collection) => self.api.collection_mirrors(collection),
+                None => self.api.mirrors(mod_id, file_id, pass.as_ref()),
+            };
+            match mirrors {
+                // Only the website can give another link.
+                Err(failure) if failure.code != LINK_EXPIRED.code => {
+                    self.pause_after(failure, id, tries, stop)?
+                }
+                mirrors => break mirrors,
+            }
         };
-        let mut mirrors = ask()?;
+        let mut mirrors = ask(&mut tries)?;
         let folder = self.folder.join(id);
         let part = folder.join(PART);
         let mut best = length(&part);
-        let (mut tries, mut server) = (0, 0);
+        let (mut server, mut damaged) = (0, false);
         let mut sum = Sum::default();
-        while let Err(failure) = self.receive(
-            &part,
-            &mirrors[server % mirrors.len()],
-            &mut details,
-            &mut sum,
-            stop,
-        ) {
-            let expired = failure.code == LINK_EXPIRED.code;
-            let passing = ["OFFLINE", "UNEXPECTED_ANSWER"].contains(&failure.code);
+        loop {
+            let from = &mirrors[server % mirrors.len()];
+            let received = self.receive(&part, from, &mut details, &mut sum, stop);
+            let Err(failure) = received.and_then(|()| {
+                details.sums = std::mem::take(&mut sum).finish(&part.symlink_metadata()?);
+                self.complete(&part, details.clone(), stop)
+            }) else {
+                return Ok(());
+            };
             let now = length(&part);
+            if failure.code == "DAMAGED_DOWNLOAD" && !damaged {
+                // On its way or by a power cut, but hardly twice.
+                (damaged, best, server) = (true, 0, server + 1);
+                continue;
+            }
             if now > best {
-                (best, tries) = (now, 0);
+                (best, tries) = (now, Tries::default());
             } else {
                 // Not sooner, since another server can have the file with another date, and then
                 // everything starts over.
-                (tries, server) = (tries + 1, server + 1);
-            }
-            if !(passing || expired) || tries == TRIES {
-                return Err(failure);
+                server += 1;
             }
             // The servers stop accepting their addresses after a few hours.
+            let expired = failure.code == LINK_EXPIRED.code;
+            self.pause_after(failure, id, &mut tries, stop)?;
             if expired {
-                mirrors = ask()?;
-            }
-            let until = Instant::now() + PAUSE * 2u32.pow(tries);
-            while Instant::now() < until {
-                if stop.load(Ordering::Relaxed) {
-                    return Err(stopped());
-                }
-                thread::sleep(PAUSE.min(TICK));
+                mirrors = ask(&mut tries)?;
             }
         }
-        details.sums = sum.finish(&part.symlink_metadata()?);
-        self.complete(&part, details, stop)
+    }
+
+    /// Waits before the next try, longer each time. Ends with the failure if there is none.
+    fn pause_after(
+        &self,
+        failure: Failure,
+        id: &str,
+        tries: &mut Tries,
+        stop: &AtomicBool,
+    ) -> Result<()> {
+        let offline = failure.code == OFFLINE.code;
+        let (tried, most) = match failure.code {
+            "OFFLINE" => (&mut tries.offline, TRIES_OFFLINE),
+            "UNEXPECTED_ANSWER" | "LINK_EXPIRED" => (&mut tries.other, TRIES),
+            _ => return Err(failure),
+        };
+        *tried += 1;
+        if *tried >= most {
+            return Err(failure);
+        }
+        // A single one is not worth a word.
+        if offline && *tried > 1 {
+            let why = Some(failure.into());
+            if self.with(id, |entry| {
+                entry.state == State::Running
+                    && std::mem::replace(&mut entry.details.error, why).is_none()
+            })? {
+                self.changed();
+            }
+        }
+        let until = Instant::now() + PAUSE * 2u32.pow((*tried).min(5));
+        while Instant::now() < until {
+            if stop.load(Ordering::Relaxed) {
+                return Err(stopped());
+            }
+            thread::sleep(PAUSE.min(TICK));
+        }
+        Ok(())
     }
 
     /// Checks a file that arrived, and gives it its name.
@@ -851,7 +913,9 @@ impl Downloads {
         details.at = now();
         details.error = None;
         self.save(&details)?;
-        finish_download(part, &folder.join(&details.filename))
+        Ok(patient(|| {
+            fs::rename(part, folder.join(&details.filename))
+        })?)
     }
 
     /// What a file on Nexus Mods is, for a window that is about to download it. See `catch`.
@@ -913,7 +977,7 @@ impl Downloads {
             ));
         }
         let folder = self.folder.join(&id);
-        if let Err(error) = fs::remove_dir_all(&folder) {
+        if let Err(error) = patient(|| fs::remove_dir_all(&folder)) {
             if error.kind() != io::ErrorKind::NotFound {
                 return Err(error.into());
             }
@@ -1118,7 +1182,7 @@ impl Downloads {
         let id = details.id();
         let mut body = answer.into_body().into_reader();
         let mut buffer = vec![0; 128 * 1024];
-        let mut told = None::<Instant>;
+        let (mut told, mut first) = (None::<Instant>, true);
         let mut counted = done;
         let mut count = |done| {
             let (now, bytes) = (self.second(), done - counted);
@@ -1144,6 +1208,12 @@ impl Downloads {
                 Ok(0) | Err(_) => break Err(OFFLINE),
                 Ok(n) if n as u64 > total - done => return Err(self.start_over(part)),
                 Ok(n) => {
+                    // The connection is back.
+                    if std::mem::take(&mut first)
+                        && self.with(&id, |entry| entry.details.error.take().is_some())?
+                    {
+                        self.changed();
+                    }
                     file.write_all(&buffer[..n])?;
                     sum.add(done, &buffer[..n]);
                     done += n as u64;

@@ -25,6 +25,7 @@ pub use run::{Job, Load, LoadState, Mode, Problem, RunAction, RunState, Runs, Wa
 
 use crate::{
     installer::{Membership, Package},
+    journal::retry,
     library, nexus,
     path_key::check_path,
     preview::data_path,
@@ -806,7 +807,7 @@ impl Store {
         let digests = contents.extract(&wanted, stage, progress)?;
         let dest = stage.join(format!("{MADE}{position}.zip"));
         if let Some(packed) = packed {
-            fs::rename(stage.join(&digests[&packed]), &dest)?;
+            retry(|| fs::rename(stage.join(&digests[&packed]), &dest))?;
             return Package::open(&dest, progress);
         }
         let depth = start.matches('/').count();

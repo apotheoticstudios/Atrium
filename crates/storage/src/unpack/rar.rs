@@ -5,13 +5,14 @@
 //! That `tar` says nothing when an archive is cut short or a file does not fit its checksum. So
 //! what came out is compared with the sizes and checksums in the archive.
 use super::{
-    bomb, damaged, limit, pool::POOL, report, threads::Shared, Listed, Names, Report, Room,
-    MAX_ENTRIES,
+    bomb, damaged, limit, pool::POOL, report, threads::Shared, unsafe_file, Listed, Names, Report,
+    Room, LINK, MAX_ENTRIES,
 };
 use crate::{journal::is_link, logs, Failure, Result};
 use std::{
+    collections::HashMap,
     fs::{self, File},
-    io::{BufReader, ErrorKind, Read, Seek, SeekFrom},
+    io::{self, BufReader, ErrorKind, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     time::Duration,
@@ -61,17 +62,17 @@ fn programs(archive: &Path) -> Vec<Command> {
             all.push(seven);
         }
     }
-    let tar = match std::env::var_os("SystemRoot") {
+    all.extend(File::open(archive).map(tar));
+    all
+}
+/// It does not understand every character in the path of an archive, so it gets an open file.
+fn tar(archive: File) -> Command {
+    let mut tar = Command::new(match std::env::var_os("SystemRoot") {
         Some(root) if cfg!(windows) => PathBuf::from(root).join("System32\\tar.exe"),
         _ => PathBuf::from("/usr/bin/bsdtar"),
-    };
-    // It does not understand every character in the path of an archive.
-    if let Ok(input) = File::open(archive) {
-        let mut tar = Command::new(tar);
-        tar.args(["-x", "-f", "-"]).stdin(input);
-        all.push(tar);
-    }
-    all
+    });
+    tar.args(["-x", "-f", "-"]).stdin(archive);
+    tar
 }
 
 struct Running(Child);
@@ -98,7 +99,7 @@ fn list(root: &Path, most: u64) -> Result<(Vec<(PathBuf, u64)>, Vec<PathBuf>)> {
                 total += meta.len();
                 files.push((path, meta.len()));
             } else {
-                return Err(super::unsafe_file(&path.to_string_lossy()));
+                return Err(unsafe_file(&path.to_string_lossy(), LINK));
             }
             if total > most || files.len() + folders.len() > MAX_ENTRIES {
                 return Err(limit());
@@ -181,11 +182,107 @@ fn bytes<const N: usize>(from: &mut impl Read) -> Result<[u8; N]> {
     Ok(found)
 }
 
+/// An entry whose name has more than ASCII.
+#[derive(Debug, PartialEq)]
+struct Foreign {
+    name: String,
+    /// Where its block and its name are, both as the first byte and the one after the last.
+    block: (u64, u64),
+    place: (u64, u64),
+}
+/// The old format has such a name twice: with other characters in place of the unusual ones, and
+/// then the real one in as few bytes as possible. Newer programs only write it once, as UTF-8.
+fn old_name(raw: &[u8]) -> Option<String> {
+    let Some(end) = raw.iter().position(|&byte| byte == 0) else {
+        return String::from_utf8(raw.to_vec()).ok();
+    };
+    let (plain, mut rest) = (&raw[..end], raw[end + 1..].iter().copied());
+    let high = u16::from(rest.next()?) << 8;
+    let mut name = Vec::new();
+    // Two bits for each step, the first one in the highest bits.
+    'all: while let Some(steps) = rest.next() {
+        for shift in [6, 4, 2, 0] {
+            let Some(next) = rest.next() else { break 'all };
+            let low = u16::from(next);
+            match steps >> shift & 3 {
+                0 => name.push(low),
+                1 => name.push(low | high),
+                2 => name.push(low | u16::from(rest.next()?) << 8),
+                _ => {
+                    let shifted = low & 0x80 != 0;
+                    let by = if shifted { rest.next()? } else { 0 };
+                    for _ in 0..(low & 0x7F) + 2 {
+                        let same = u16::from(plain.get(name.len())?.wrapping_add(by));
+                        name.push(if shifted { same | high } else { same });
+                    }
+                }
+            }
+        }
+    }
+    String::from_utf16(&name).ok()
+}
+/// A copy whose foreign names are plain numbers, as long as the names were, so that everything stays
+/// in its place. Also returns which name each number stands for.
+fn numbered(archive: &Path, foreign: &[Foreign]) -> Result<(File, HashMap<PathBuf, String>)> {
+    let mut copy = tempfile::tempfile()?;
+    io::copy(&mut File::open(archive)?, &mut copy)?;
+    copy.rewind()?;
+    let new = bytes::<7>(&mut copy)?[6] == 1;
+    let mut names = HashMap::new();
+    for (i, Foreign { name, block, place }) in foreign.iter().enumerate() {
+        // No part of a path may be longer than 255 characters.
+        let mut number = format!("{i:03x}").into_bytes();
+        let length = place.1 - place.0;
+        if number.len() as u64 > length {
+            return Err(NEEDS_SEVEN);
+        }
+        for at in number.len() as u64..length {
+            let ends = at % 100 == 99 && at + 1 < length;
+            number.push(if ends { b'/' } else { b'0' });
+        }
+        copy.seek(SeekFrom::Start(place.0))?;
+        copy.write_all(&number)?;
+        // The checksum at the start of the block is for everything after it.
+        let sum = if new { 4 } else { 2 };
+        copy.seek(SeekFrom::Start(block.0 + sum))?;
+        let mut rest = Vec::new();
+        let block_left = block.1 - block.0 - sum;
+        (&mut copy).take(block_left).read_to_end(&mut rest)?;
+        copy.seek(SeekFrom::Start(block.0))?;
+        copy.write_all(&crc32fast::hash(&rest).to_le_bytes()[..sum as usize])?;
+        let number = String::from_utf8(number).unwrap();
+        names.insert(number.split('/').collect(), name.clone());
+    }
+    copy.rewind()?;
+    Ok((copy, names))
+}
+
 /// The size of each file that the archive says it has, with its CRC-32 if there is one.
-fn promised(archive: &Path) -> Result<Vec<(u64, Option<u32>)>> {
+type Promised = Vec<(u64, Option<u32>)>;
+fn promised(archive: &Path) -> Result<(Promised, Vec<Foreign>)> {
     let end = archive.metadata()?.len();
     let mut from = BufReader::new(File::open(archive)?);
-    let mut files = Vec::new();
+    let (mut files, mut foreign) = (Vec::new(), Vec::new());
+    // Reads the name that comes next, and remembers it if it is not plain.
+    let mut look = |from: &mut BufReader<File>, bytes, block: (u64, u64), new| -> Result<()> {
+        let (mut raw, at) = (Vec::new(), from.stream_position()?);
+        if at.saturating_add(bytes) > block.1 {
+            return Err(damaged());
+        }
+        from.take(bytes).read_to_end(&mut raw)?;
+        let name = match new {
+            _ if raw.is_ascii() => None,
+            true => String::from_utf8(raw).ok(),
+            false => old_name(&raw).map(|name| name.replace('\\', "/")),
+        };
+        let place = (at, at + bytes);
+        foreign.extend(name.filter(|name| !name.is_ascii()).map(|name| Foreign {
+            name,
+            block,
+            place,
+        }));
+        Ok(())
+    };
     let new = bytes::<7>(&mut from)?[6] == 1;
     if new {
         bytes::<1>(&mut from)?;
@@ -199,6 +296,10 @@ fn promised(archive: &Path) -> Result<Vec<(u64, Option<u32>)>> {
         let (kind, data) = if new {
             bytes::<4>(&mut from)?;
             let size = vint(&mut from)?;
+            // The most that the format allows. Some of it goes into memory.
+            if size > 2 << 20 {
+                return Err(damaged());
+            }
             let next = from.stream_position()? + size;
             let (kind, flags) = (vint(&mut from)?, vint(&mut from)?);
             if flags & 1 != 0 {
@@ -220,12 +321,16 @@ fn promised(archive: &Path) -> Result<Vec<(u64, Option<u32>)>> {
                 if flags & 1 == 0 {
                     files.push((size, crc));
                 }
+                // How it is packed, and the system that did it.
+                let (_, _, name) = (vint(&mut from)?, vint(&mut from)?, vint(&mut from)?);
+                look(&mut from, name, (start, next), true)?;
             }
             (kind, next.checked_add(data))
         } else {
             let head: [u8; 7] = bytes(&mut from)?;
             let short = |at: usize| u16::from_le_bytes([head[at], head[at + 1]]);
             let (kind, flags, size) = (head[2], short(3), short(5));
+            let next = start + u64::from(size);
             // Files and what belongs to them.
             let is_file = matches!(kind, 0x74 | 0x7A);
             let mut data = 0;
@@ -245,6 +350,10 @@ fn promised(archive: &Path) -> Result<Vec<(u64, Option<u32>)>> {
                 if kind == 0x74 && flags & 0xE0 != 0xE0 {
                     files.push((size, Some(long(9))));
                 }
+                if kind == 0x74 {
+                    let name = u16::from_le_bytes([rest[19], rest[20]]);
+                    look(&mut from, name.into(), (start, next), false)?;
+                }
             } else if flags & 0x8000 != 0 {
                 data = u32::from_le_bytes(bytes(&mut from)?).into();
             }
@@ -252,10 +361,10 @@ fn promised(archive: &Path) -> Result<Vec<(u64, Option<u32>)>> {
                 return Err(PARTS);
             }
             let kind = if kind == 0x7B { 5 } else { 0 };
-            (kind, (start + u64::from(size)).checked_add(data))
+            (kind, next.checked_add(data))
         };
         if kind == 5 {
-            return Ok(files);
+            return Ok((files, foreign));
         }
         let next = data.filter(|next| (start + 1..=end).contains(next));
         from.seek(SeekFrom::Start(next.ok_or_else(damaged)?))?;
@@ -275,13 +384,23 @@ fn crc(path: &Path) -> Result<u32> {
 }
 
 pub(super) fn open(archive: &Path, f: &mut Report<'_>) -> Result<(Listed, Unpacked)> {
-    unpack(archive, promised(archive)?, f)
+    let (promised, foreign) = promised(archive)?;
+    unpack_by(programs(archive), archive, promised, &foreign, f)
 }
 
 /// Unpacks an archive whose files have to come out with these sizes and checksums.
 pub(super) fn unpack(
     archive: &Path,
-    mut promised: Vec<(u64, Option<u32>)>,
+    promised: Promised,
+    f: &mut Report<'_>,
+) -> Result<(Listed, Unpacked)> {
+    unpack_by(programs(archive), archive, promised, &[], f)
+}
+fn unpack_by(
+    programs: Vec<Command>,
+    archive: &Path,
+    mut promised: Promised,
+    foreign: &[Foreign],
     f: &mut Report<'_>,
 ) -> Result<(Listed, Unpacked)> {
     let bytes = archive.metadata()?.len();
@@ -291,12 +410,26 @@ pub(super) fn unpack(
         return Err(limit());
     }
     let _room = Room::new(&std::env::temp_dir(), most)?;
-    let programs = programs(archive);
     let failed = match programs.len() {
         0 | 1 => NEEDS_SEVEN,
         _ => FAILED,
     };
-    for program in programs {
+    let mut programs = programs.into_iter();
+    // `tar` leaves out names that the language of Windows cannot write, and then fails.
+    let mut foreign = Some(foreign).filter(|foreign| !foreign.is_empty());
+    let (mut real, mut _copied) = (HashMap::new(), None);
+    loop {
+        let program = match (programs.next(), foreign) {
+            (Some(program), _) => program,
+            (None, None) => return Err(failed),
+            (None, Some(names)) => {
+                foreign = None;
+                _copied = Some(Room::new(&std::env::temp_dir(), bytes)?);
+                let (copy, names) = numbered(archive, names)?;
+                real = names;
+                tar(copy)
+            }
+        };
         let dir = tempfile::Builder::new().prefix("atrium-rar-").tempdir()?;
         if let Err(said) = run(program, dir.path(), (bytes, most), f)? {
             logs::error(format!("Unpacking: {said}"));
@@ -322,11 +455,16 @@ pub(super) fn unpack(
             return Err(damaged());
         }
         let mut names = Names::default();
-        let slashes = |path: &Path| {
-            let parts = path.iter().map(|part| part.to_string_lossy());
-            parts.collect::<Vec<_>>().join("/")
+        let slashes = |path: &Path| match real.get(path) {
+            Some(name) => name.clone(),
+            None => {
+                let parts = path.iter().map(|part| part.to_string_lossy());
+                parts.collect::<Vec<_>>().join("/")
+            }
         };
-        for folder in folders.iter().skip(1) {
+        // A long number is in folders of its own.
+        let made = |folder: &Path| real.keys().any(|at| at != folder && at.starts_with(folder));
+        for folder in folders.iter().skip(1).filter(|folder| !made(folder)) {
             names.add(&[&slashes(folder)], true, 0)?;
         }
         for (path, bytes) in &found {
@@ -335,7 +473,6 @@ pub(super) fn unpack(
         let files = found.into_iter().map(|(path, _)| path).collect();
         return Ok((names.finish()?, Unpacked { dir, files }));
     }
-    Err(failed)
 }
 
 #[cfg(test)]
@@ -365,6 +502,88 @@ mod tests {
         }
         out.extend(block(5, 0, &[0]));
         out
+    }
+    /// The same in the old format, with every name in both ways.
+    fn old_rar(files: &[(&str, &[u8])]) -> Vec<u8> {
+        let block = |kind: u8, flags: u16, rest: &[u8]| {
+            let mut head = vec![kind];
+            head.extend(flags.to_le_bytes());
+            head.extend((7 + rest.len() as u16).to_le_bytes());
+            head.extend(rest);
+            let sum = crc32fast::hash(&head).to_le_bytes();
+            [&sum[..2], &head].concat()
+        };
+        let mut out = b"Rar!\x1A\x07\0".to_vec();
+        out.extend(block(0x73, 0, &[0; 6]));
+        for (name, data) in files {
+            let wide: Vec<_> = name.replace('/', "\\").encode_utf16().collect();
+            let plain = |&c: &u16| u8::try_from(c).ok().filter(u8::is_ascii).unwrap_or(b'_');
+            let mut raw: Vec<_> = wide.iter().map(plain).collect();
+            raw.extend([0, 0x7B]);
+            // The first two are like the plain name, and the rest are whole.
+            let (same, whole) = wide.split_at(2);
+            assert!(same.iter().all(|&c| c < 128));
+            let mut parts = vec![(3, vec![0])];
+            parts.extend(whole.iter().map(|c| match c >> 8 {
+                0 => (0, vec![*c as u8]),
+                0x7B => (1, vec![*c as u8]),
+                _ => (2, c.to_le_bytes().to_vec()),
+            }));
+            for four in parts.chunks(4) {
+                let steps = four.iter().enumerate();
+                raw.push(steps.map(|(i, (step, _))| step << (6 - 2 * i)).sum());
+                raw.extend(four.iter().flat_map(|(_, bytes)| bytes));
+            }
+            let size = (data.len() as u32).to_le_bytes();
+            let mut rest = [size, size].concat();
+            rest.push(2);
+            rest.extend(crc32fast::hash(data).to_le_bytes());
+            rest.extend([0, 0, 0, 0, 29, 0x30]);
+            rest.extend((raw.len() as u16).to_le_bytes());
+            rest.extend([0; 4]);
+            rest.extend(raw);
+            out.extend(block(0x74, 0x8200, &rest));
+            out.extend(*data);
+        }
+        out.extend(block(0x7B, 0x4000, &[]));
+        out
+    }
+
+    /// Without another way than numbers for them, as on a Windows that speaks another language.
+    #[test]
+    fn names_in_another_language_do_not_need_another_program() {
+        let long = format!(
+            "textures/{}/{}.dds",
+            "\u{6a39}".repeat(12),
+            "\u{7b80}".repeat(10)
+        );
+        let files: [(&str, &[u8]); 4] = [
+            ("Oak.esp", b"plugin"),
+            ("lang/\u{7b80}\u{4f53}.txt", b"hello"),
+            ("lang/\u{dc}ber \u{7b80}.txt", b"above"),
+            (&long, b"wood"),
+        ];
+        let mut expected = files.map(|(name, data)| (name.to_owned(), data.to_vec()));
+        expected.sort();
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("Oak.rar");
+        for bytes in [rar(&files), old_rar(&files)] {
+            fs::write(&path, bytes).unwrap();
+            let (promised, foreign) = promised(&path).unwrap();
+            let names: Vec<_> = foreign.iter().map(|foreign| &*foreign.name).collect();
+            assert_eq!(names, [files[1].0, files[2].0, files[3].0]);
+            let unpacked = unpack_by(vec![], &path, promised, &foreign, &mut |_| true);
+            let ((members, _), unpacked) = unpacked.unwrap();
+            let mut came: Vec<_> = (0..members.len())
+                .map(|at| {
+                    let mut data = Vec::new();
+                    unpacked.open(at).unwrap().read_to_end(&mut data).unwrap();
+                    (members[at].path.clone(), data)
+                })
+                .collect();
+            came.sort();
+            assert_eq!(came, expected);
+        }
     }
 
     #[test]
@@ -401,6 +620,15 @@ mod tests {
         let at = whole.windows(4).position(|part| part == b"wood").unwrap();
         broken.push(whole.clone());
         broken.last_mut().unwrap()[at] = b'f';
+        // A header that claims to be larger than any is.
+        broken.push(
+            [
+                b"Rar!\x1A\x07\x01\x00....",
+                &[0xFF, 0xFF, 0xFF, 0x7F][..],
+                &[0; 99],
+            ]
+            .concat(),
+        );
         for bytes in broken {
             fs::write(&path, bytes).unwrap();
             let failure = store.import_zip(&path, details(), |_| true).unwrap_err();
@@ -440,8 +668,13 @@ mod tests {
         let path = dir.path().join("old.rar");
         fs::write(&path, &old).unwrap();
         assert_eq!(promised(&path).unwrap_err().code, "BAD_ZIP");
+        // A name that does not fit into its block.
+        let mut long = old.clone();
+        long[20 + 26] = 9;
+        fs::write(&path, &long).unwrap();
+        assert_eq!(promised(&path).unwrap_err().code, "BAD_ZIP");
         old.extend([0xC4, 0x3D, 0x7B, 0, 0x40, 7, 0]);
         fs::write(&path, &old).unwrap();
-        assert_eq!(promised(&path).unwrap(), [(9, Some(0xABCD))]);
+        assert_eq!(promised(&path).unwrap(), (vec![(9, Some(0xABCD))], vec![]));
     }
 }

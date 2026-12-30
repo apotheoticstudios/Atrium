@@ -38,6 +38,9 @@ export const app = {
   drop: (_: DropResult) => {},
 }
 let root: Root | undefined
+/** What the test waits for, and whether it is over. */
+let pause = Promise.resolve()
+let over = false
 export const bridge = (request: unknown) => ask(request, app.dir, 'library')
 export const dispatch: Dispatch = async (action) => bridge(action)
 export const load = () => dispatch({ type: 'load' })
@@ -172,6 +175,7 @@ export async function mount(props: Partial<AppProps> = {}) {
   await wait()
 }
 beforeEach(() => {
+  over = false
   localStorage.clear()
   localStorage.setItem('atrium.started', 'true')
   // Windows may give a shortened path here, such as C:\Users\RUNNER~1. Atrium shows the full one.
@@ -179,16 +183,24 @@ beforeEach(() => {
   mkdirSync(join(app.dir, 'test-data'))
 })
 afterEach(async () => {
+  // A test that ran out of time would go on, and press buttons in the ones after it.
+  over = true
+  await pause
   await act(async () => root?.unmount())
   root = undefined
   rmSync(app.dir, { recursive: true, force: true })
 })
 
 /** Lets promises, frames and the like finish. */
-export const wait = (ms = 30) =>
-  act(async () => {
-    await new Promise((resolve) => setTimeout(resolve, ms))
-  })
+export async function wait(ms = 30) {
+  pause = Promise.resolve(
+    act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, ms))
+    }),
+  )
+  await pause
+  if (over) throw Error('The test ran out of time')
+}
 /** For what takes longer on a slow computer. */
 export async function until(done: () => unknown) {
   for (let i = 0; i < 300 && !done(); i++) await wait()

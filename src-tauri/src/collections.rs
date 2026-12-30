@@ -11,6 +11,7 @@ use atrium_storage::{
 use serde::Deserialize;
 use std::{
     collections::BTreeMap,
+    panic::{catch_unwind, AssertUnwindSafe},
     sync::{
         atomic::{AtomicBool, Ordering},
         Arc, Mutex, MutexGuard, PoisonError,
@@ -24,6 +25,12 @@ use tauri::{AppHandle, Emitter};
 const PACE: Duration = Duration::from_millis(200);
 /// How long it waits after it could not read the library or the downloads.
 const RETRY: Duration = Duration::from_secs(3);
+
+/// The hook in `main` has logged why.
+const BROKEN: Failure = Failure::new(
+    "WORKER",
+    "Installing this mod stopped unexpectedly. Try it again.",
+);
 
 static RUNS: Mutex<Runs> = Mutex::new(Runs::new());
 /// What ends the work on the mods of a plan, by its number.
@@ -99,7 +106,9 @@ fn look(app: &AppHandle) -> bool {
                 let stop = lock(&STOPS).entry(id).or_default().clone();
                 let (app, turn) = (app.clone(), imports::turn(app));
                 thread::spawn(move || {
-                    let done = install(&app, &collection, position, file.as_ref(), turn, &stop);
+                    let work = || install(&app, &collection, position, file.as_ref(), turn, &stop);
+                    // Or the installation would wait for this mod for ever.
+                    let done = catch_unwind(AssertUnwindSafe(work)).unwrap_or(Err(BROKEN));
                     lock(&RUNS).done(id, Some(position), done);
                     wake(&app);
                 });

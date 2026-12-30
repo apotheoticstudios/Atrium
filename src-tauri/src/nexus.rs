@@ -5,6 +5,7 @@ use super::{beside, browse, imports::ARCHIVES, logs, offer, reporter, Offer};
 use atrium_storage::{
     log::Source,
     needs::{self, Fits, Need},
+    nexus::patient,
     Failure, Progress,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -734,7 +735,7 @@ impl Client {
 
         let part = folder.join(name + ".part");
         let saved = self.save(&address, &part, size, progress);
-        let saved = saved.and_then(|()| Ok(fs::rename(&part, &path)?));
+        let saved = saved.and_then(|()| Ok(patient(|| fs::rename(&part, &path))?));
         if saved.is_err() {
             let _ = fs::remove_file(&part);
         }

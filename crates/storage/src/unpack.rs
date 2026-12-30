@@ -62,10 +62,13 @@ const BAD: &str = "The archive is damaged or has a password. Download it again, 
 pub(crate) fn damaged() -> Failure {
     Failure::new("BAD_ZIP", BAD)
 }
-fn unsafe_file(name: &str) -> Failure {
+const LINK: &str = "The archive has a link or special file here, which cannot be part of a mod. Extract it, and pack the files without this one as a ZIP.";
+const NAME: &str = "The archive has a name here that does not work on Windows. Extract it, rename this file or folder, and pack the files as a ZIP.";
+const TWICE: &str = "The archive has this name twice, and a mod can only have one of them. Extract it, keep the right one and pack the files as a ZIP.";
+fn unsafe_file(name: &str, why: &'static str) -> Failure {
     // Escaped and cut short, since such a name can hold anything.
     let name: String = name.chars().take(200).collect();
-    Failure::new("UNSAFE_ENTRY", "The archive has a link, unsafe path, special file or conflicting name here. Nothing was installed.").about(format_args!("{name:?}"))
+    Failure::new("UNSAFE_ENTRY", why).about(format_args!("{name:?}"))
 }
 pub(crate) fn limit() -> Failure {
     Failure::new(
@@ -348,12 +351,16 @@ struct Names {
 }
 impl Names {
     fn add(&mut self, names: &[&str], folder: bool, bytes: u64) -> Result<()> {
-        let (path, key) = names
-            .iter()
-            .find_map(|name| check_path(name, folder))
-            .ok_or_else(|| unsafe_file(names[0]))?;
-        if !self.seen.insert(key.clone()) {
-            return Err(unsafe_file(names[0]));
+        // Some programs begin every name with the folder that they pack.
+        let plain = |name: &&str| check_path(name.strip_prefix("./").unwrap_or(name), folder);
+        if folder && matches!(names[0], "." | "./") {
+            return Ok(());
+        }
+        let found = names.iter().find_map(plain);
+        let (path, key) = found.ok_or_else(|| unsafe_file(names[0], NAME))?;
+        // Windows makes one folder of `Textures` and `textures`.
+        if !self.seen.insert(key.clone()) && !(folder && self.folders.contains(&key)) {
+            return Err(unsafe_file(names[0], TWICE));
         }
         if !folder {
             self.total = self.total.checked_add(bytes).ok_or_else(limit)?;
@@ -374,7 +381,7 @@ impl Names {
                 .match_indices('/')
                 .any(|(i, _)| regular.contains(&key[..i]))
             {
-                return Err(unsafe_file(key));
+                return Err(unsafe_file(key, TWICE));
             }
         }
         Ok((self.files, self.folders))
@@ -900,7 +907,7 @@ fn open_zip(file: File, path: &Path, f: &mut Report<'_>) -> Result<(Listed, Read
             || (mode != 0 && mode != if folder { 0o040000 } else { 0o100000 })
             || (folder && file.size() != 0)
         {
-            return Err(unsafe_file(name));
+            return Err(unsafe_file(name, LINK));
         }
         let end = file
             .data_start()

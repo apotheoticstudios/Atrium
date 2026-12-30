@@ -7,7 +7,7 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{
     ffi::OsString,
-    fs,
+    fs, io,
     path::{Path, PathBuf},
 };
 use url::Url;
@@ -370,9 +370,10 @@ pub fn safe_name(raw: &str) -> Option<String> {
         .filter(|name| !name.contains('/'))
 }
 
-/// Gives a complete download its name. Virus scanners like to look into new files right then.
-pub fn finish_download(part: &Path, complete: &Path) -> Result<()> {
-    Ok(retry(|| fs::rename(part, complete))?)
+/// Moves or deletes a file that just arrived. Virus scanners like to look into those right then,
+/// so this tries again for two seconds.
+pub fn patient<T>(action: impl FnMut() -> io::Result<T>) -> io::Result<T> {
+    retry(action)
 }
 
 impl Store {
