@@ -16,7 +16,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-Nothing.
+- A pop-up window that gives NPCs shapes, skins and paints, opened from the page Tools and hidden without a program beside Atrium: `crates/storage/src/looks.rs`, `clothing.rs` (a part of it shared), `ui/looks.ts`, `ui/features/Looks.tsx`, `ui/features/looks.ts`, `Tools.tsx`, `ui/icons.tsx`, `ui/design.css`, with their tests, and a few lines in `requests.rs`, `ui/requests.ts`, `ui/main.tsx`, `ui/App.tsx` and `package.json`.
 
 ## Hands-on queue for Codex
 
