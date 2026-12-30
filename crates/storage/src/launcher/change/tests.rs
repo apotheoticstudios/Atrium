@@ -23,8 +23,8 @@ fn program(version: &str) -> Vec<u8> {
     fixture_of(number(version)[..3].try_into().unwrap())
 }
 
-/// While a `steam.exe` ends, Windows does not say which one it is, so any test could take it for
-/// its own. The test that starts one waits until it is alone.
+/// While a program ends, Windows does not say which one it is, so any test could take it for its
+/// own. The test that starts Steam and SKSE waits until it is alone.
 static STEAM: RwLock<()> = RwLock::new(());
 
 struct Lab {
@@ -523,7 +523,6 @@ fn nothing_changes_while_something_is_in_the_way() {
     ];
     steam.kill().unwrap();
     steam.wait().unwrap();
-    drop((steam, alone));
     let result = lab
         .world
         .store
@@ -535,6 +534,7 @@ fn nothing_changes_while_something_is_in_the_way() {
     let result = lab.change("1.5.97");
     loader.kill().unwrap();
     loader.wait().unwrap();
+    drop((steam, loader, alone));
     assert_eq!(code(result), "PROGRAM_RUNNING");
     fs::remove_file(lab.game().join("skse64_loader.exe")).unwrap();
 
