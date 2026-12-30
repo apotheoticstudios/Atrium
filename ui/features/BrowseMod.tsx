@@ -3,6 +3,7 @@ import { Icon } from '../icons'
 import type { NexusFile, NexusMod, Source } from '../nexus'
 import { linkOf } from '../sites'
 import type { Row, Variant } from '../types'
+import type { Choice, Option } from './advice'
 import { date } from './BrowseFilters'
 import { Download, Get, Quick, stageOf } from './Downloads'
 import { failure } from './failure'
@@ -144,9 +145,15 @@ export function BrowseMod({
     </span>
   )
   // Without them, the mod does not work.
-  const missing = ready
-    ? required(ready).filter((other) => !own.has(other) && !nexus.inGame(other))
-    : []
+  const absent = (other: number) => !own.has(other) && !nexus.inGame(other)
+  const missing = ready ? required(ready).filter(absent) : []
+  const choices = ready ? nexus.choices(ready) : []
+  const pickOf = ({ picked, on, advice }: Choice) => picked ?? on ?? advice?.option
+  const chosen = choices.flatMap((choice) => {
+    const pick = pickOf(choice)
+    return pick && pick !== choice.on ? pick.id : []
+  })
+  const waits = choices.every(pickOf) ? undefined : 'Pick one of the mods first that it needs'
   /** Those that are not on their way. */
   const left = missing.filter((other) => !stageOf(nexus, other))
   const coming = nexus.loads?.some(
@@ -156,9 +163,84 @@ export function BrowseMod({
     ready!.needs.find((need) => Number(need.modId) === other)!.modName ?? 'Mod ' + other
   const along = [
     ...(loader && !got(loader) ? [loader.name ?? loader.filename] : []),
-    ...missing.map(nameOf),
+    ...[...new Set([...missing, ...chosen.filter(absent)])].map(nameOf),
   ]
   const label = mod && mark(mod, own, newest) === 'Update' ? 'Update' : 'Install'
+  /** What the profile has of a mod on the list, or the button that gets it. */
+  const stateOf = (other: number, name: string) =>
+    nexus.inGame(other) && !own.has(other) ? (
+      <span className="have t-small muted">
+        <Icon name="check" />
+        {other === SKSE ? 'In the game folder' : 'Part of your Skyrim'}
+      </span>
+    ) : own.has(other) && !idle.has(other) ? (
+      have
+    ) : (
+      <Quick
+        nexus={nexus}
+        id={other}
+        name={name}
+        mark={own.has(other) ? 'In library' : ''}
+        idle={idle.has(other)}
+      />
+    )
+  /** Several mods of which one is enough. */
+  const oneOf = (choice: Choice) => {
+    const { options, on, advice } = choice
+    const pick = pickOf(choice)
+    const set = (option: Option) => nexus.pick(ready!, choice.id, option.id)
+    return (
+      <Fragment key={choice.id}>
+        <h3 className="t-small">Choose one</h3>
+        <div
+          className="pickone"
+          role="radiogroup"
+          aria-label="Choose one"
+          onKeyDown={(e) => {
+            const by = { ArrowDown: 1, ArrowUp: -1 }[e.key]
+            if (!by) return
+            e.preventDefault()
+            const at = pick ? options.indexOf(pick) + by : 0
+            const next = options[(at + options.length) % options.length]
+            set(next)
+            e.currentTarget.querySelector<HTMLElement>(`[value="${next.id}"]`)!.focus()
+          }}
+        >
+          {options.map((option, i) => (
+            <Fragment key={i}>
+              <div className="one">
+                <button
+                  className="at-side t-body"
+                  role="radio"
+                  value={option.id}
+                  aria-checked={option === pick}
+                  tabIndex={option === (pick ?? options[0]) ? 0 : -1}
+                  {...hint(option.note || undefined)}
+                  onClick={() => set(option)}
+                >
+                  <span>{option.name}</span>
+                </button>
+                {option === on || (main && got(main)) ? (
+                  stateOf(option.id, option.name)
+                ) : (
+                  <button
+                    className="at-tool t-small"
+                    aria-label={'Open ' + option.name}
+                    onClick={() => open(option.id)}
+                  >
+                    Open
+                  </button>
+                )}
+              </div>
+              {option === advice?.option && !on && (
+                <p className="t-small why">Recommended: {advice.why}</p>
+              )}
+            </Fragment>
+          ))}
+        </div>
+      </Fragment>
+    )
+  }
   const facts: [string, string | undefined][] = mod
     ? [
         ['Endorsements', short(mod.endorsements ?? 0)],
@@ -228,7 +310,7 @@ export function BrowseMod({
               nexus={nexus}
               wanted={wanted(main)}
               label={label}
-              off={unfit(main)}
+              off={unfit(main) ?? waits}
               go={() => void nexus.install([id])}
               className="at-btn t-strong primary"
             />
@@ -351,12 +433,17 @@ export function BrowseMod({
             </dl>
             {ready &&
               [false, true].map((optional) => {
-                const needs = ready.needs.filter((need) => need.optional === optional)
-                if (!needs.length) return null
+                const own = ready.needs.filter(
+                  (need) => need.optional === optional && need.choice == null,
+                )
+                // Those that are certain come first.
+                const needs = own.sort((a, b) => Number(!!a.check) - Number(!!b.check))
+                const ones = !optional && choices.map(oneOf)
+                if (!needs.length) return <Fragment key={String(optional)}>{ones}</Fragment>
                 return (
                   <Fragment key={String(optional)}>
                     <h3 className="t-small also">
-                      <span>{optional ? 'Optional' : 'Required'}</span>
+                      <span>{optional ? 'Optional' : 'Needs'}</span>
                       {!optional && left.length > 1 && (
                         <button
                           className="at-tool t-small"
@@ -387,27 +474,22 @@ export function BrowseMod({
                               <span className="t-body">{name}</span>
                             )}
                             {link && <span className="t-small muted">{link.host}</span>}
+                            {need.check && (
+                              <span
+                                className="t-small"
+                                data-hint="Its author does not say clearly who needs it"
+                              >
+                                Check this one
+                              </span>
+                            )}
                             {need.notes && (
                               <span className="t-small muted" data-hint={need.notes}>
                                 {need.notes}
                               </span>
                             )}
                           </div>
-                          {here && nexus.inGame(other) && !own.has(other) ? (
-                            <span className="have t-small muted">
-                              <Icon name="check" />
-                              {other === SKSE ? 'In the game folder' : 'Part of your Skyrim'}
-                            </span>
-                          ) : here && own.has(other) && !idle.has(other) ? (
-                            have
-                          ) : here ? (
-                            <Quick
-                              nexus={nexus}
-                              id={other}
-                              name={name}
-                              mark={own.has(other) ? 'In library' : ''}
-                              idle={idle.has(other)}
-                            />
+                          {here ? (
+                            stateOf(other, name)
                           ) : link ? (
                             <button
                               className="at-use t-small"
@@ -423,6 +505,7 @@ export function BrowseMod({
                         </div>
                       )
                     })}
+                    {ones}
                   </Fragment>
                 )
               })}

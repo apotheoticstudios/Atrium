@@ -1,14 +1,25 @@
 import type { Target } from './types'
 
 export type Level = 'blocked' | 'warning' | 'hint'
+/** What a mod is made for, where there are others for the same: a body, or an edition of Skyrim. */
+export type Fits =
+  ('cbbe' | '3ba' | 'coco' | 'tbd' | 'bhunp' | 'unp' | 'ube' | 'himbo' | 'vanilla') | ('se' | 'ae')
+/** What the note of a mod that another one lists says about it. */
+export type Sign = {
+  /** Not everybody needs it. */
+  optional: boolean
+  /** Nothing says clearly whether everybody needs it. */
+  check?: boolean
+  /** Only one of those with the same number is needed. */
+  choice?: number | null
+  fits?: Fits | null
+}
 /** Either a mod of the library or a page on Nexus Mods. */
-export type Need = {
+export type Need = Sign & {
   modId: string | null
   nexusMod: number | null
   name: string
   note: string
-  /** Whether the note says that not everybody needs it. */
-  optional: boolean
 }
 export type Problem = {
   /** What hiding it goes by. Several problems can share one. */
@@ -26,6 +37,8 @@ export type Problem = {
   page?: number
   /** What is missing, if it is about something that mods need. */
   need?: Need
+  /** All that would do, if only one of several is needed. */
+  choices?: Need[]
   silenced: boolean
 }
 /** What a mod needs: as the person says, and as its page on Nexus Mods does. */

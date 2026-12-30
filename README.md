@@ -24,7 +24,11 @@ To download inside Atrium you need a Premium account:
 2. Paste it into the field and choose **Sign in**. Atrium checks the key with Nexus Mods and keeps it in the Windows Credential Manager, or in the Keychain on a Mac. **Sign out** deletes it.
 3. Choose **Install** on a mod, in the list or on its page. Atrium downloads its main file with the mods that it requires and that you do not have yet, and installs all of them. **Files** has the others.
 
-The page of a mod lists what it requires and what is optional. Nexus Mods does not tell the two apart, so Atrium goes by the note of the author, such as “optional” or “only for the patch”. If a mod requires more than ten others, Atrium asks first. If it has several main files that would all do, you choose one.
+The page of a mod lists what it needs and what is optional. Nexus Mods does not tell the two apart, so Atrium goes by the note of the author, such as “optional” or “only for the patch”. It only installs what is needed. If it cannot tell, the page says **Check this one**, and you decide.
+
+Sometimes one of several mods is enough, such as a skin for CBBE and the same one for BHUNP. The page then says **Choose one**. Atrium looks at the mods that are on in your profile and picks the right one, with the reason: “Recommended: you use CBBE”. If nothing says which one is right, you pick it before you install. **Problems** recommends the same if such a mod is missing later.
+
+If a mod requires more than ten others, Atrium asks first. If it has several main files that would all do, you choose one.
 
 Many mods have a file for each version of Skyrim. Atrium reads the names and descriptions of the files and takes the newest one for your version, also for the mods that are required. If only an older version of the mod or an optional file is for your Skyrim, it takes that and says so. If the author only names other versions of Skyrim, Atrium installs nothing and shows the files, where **For another Skyrim** marks those that do not fit. Not every author says it, so **Problems** also checks the SKSE plugins themselves. **Get the right file** there replaces one that is for another Skyrim, without a download if the library has the right one.
 

@@ -154,6 +154,8 @@ pub enum Request {
     },
     /// What each mod needs from others, as the user and its page on Nexus Mods say.
     Needs,
+    /// The bodies in the library, by their versions.
+    Bodies,
     /// Replaces what the user says about one mod.
     SetNeeds {
         mod_id: String,
@@ -469,6 +471,7 @@ impl Store {
             Request::Contents => json!(self.contents()?),
             Request::EditMods { edit } => json!(self.edit_mods(&edit)?),
             Request::Needs => json!(self.needs()?),
+            Request::Bodies => json!(self.bodies()?),
             Request::SetNeeds { mod_id, needs } => json!(self.set_needs(&mod_id, &needs)?),
             Request::ListText { target, format } => json!(self.mod_list_as(&target, format)?),
             Request::SaveList { target, format } => {

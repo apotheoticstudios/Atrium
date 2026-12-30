@@ -3,7 +3,7 @@ import { expect, test } from 'vitest'
 import type { LaunchState } from '../launcher'
 import type { NexusFile } from '../nexus'
 import type { Need, Problem, ProblemsApi } from '../problems'
-import type { Workspace } from '../types'
+import type { Row, Workspace } from '../types'
 import {
   add,
   button,
@@ -271,6 +271,48 @@ test('Fix all turns on and installs what is needed, and leaves out what needs a 
   await press('Undo')
   await saved()
   expect(await rows()).toEqual(['Oak', 'Snow off'])
+})
+
+test('one of several that a mod needs is recommended, or the person picks it', async () => {
+  const site = nexus()
+  const [oak, snow] = await twoMods()
+  await add('Skin', 3, '1.0', { modId: 71, fileId: 1 })
+  const body = await add('Mine', 4, '1.0', { modId: 31126, fileId: 1 })
+  const use = async (rows: Row[]) => {
+    const target = { id: 'default', revision: (await profile()).revision }
+    await dispatch({ type: 'save', target, rows })
+  }
+  await use([oak, snow, body])
+  const options = [
+    { ...page(70), name: 'Skin CBBE', fits: 'cbbe' as const, choice: 0 },
+    { ...page(71), name: 'Skin BHUNP', fits: 'bhunp' as const, choice: 0 },
+  ]
+  const unclear = { ...page(77), check: true }
+  const list = [
+    problem({ key: 'a', title: 'a', need: options[0], choices: options }),
+    problem({ key: 'b', title: 'b', level: 'hint', need: unclear }),
+    problem({ key: 'c', title: 'c', need: page(78) }),
+  ]
+  const props = { ...fake(async () => list), nexus: site.api }
+  await mount(props)
+  await visit('problems')
+  // Fix all neither decides that, nor whether an unclear one is needed.
+  expect(document.querySelector('.at-logbar .at-use')).toBeNull()
+  expect(inRow('b', 'Install')).toBeDefined()
+  expect(row('a').textContent).toContain('Recommended: Skin BHUNP, because you use BHUNP.')
+  // It is in the library, so nothing is downloaded.
+  await pressIn('a', 'Enable')
+  await saved()
+  expect(await rows()).toEqual(['Oak', 'Snow', 'Mine', 'Skin'])
+  expect(site.done.filter((what) => what.startsWith('download'))).toEqual([])
+
+  await use([oak, snow])
+  await mount(props)
+  await visit('problems')
+  expect(row('a').textContent).not.toContain('Recommended')
+  await pressIn('a', 'Choose one')
+  await press('Skin CBBE')
+  expect(site.done.filter((what) => what.startsWith('download'))).toEqual(['download 70 10'])
 })
 
 test('a mod with a file for another Skyrim is updated if there is a newer one', async () => {

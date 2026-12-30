@@ -4,7 +4,7 @@
 use super::{beside, browse, imports::ARCHIVES, logs, offer, reporter, Offer};
 use atrium_storage::{
     log::Source,
-    needs::{is_optional, Need},
+    needs::{self, Fits, Need},
     Failure, Progress,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -371,9 +371,15 @@ struct Requirement {
     /// Where it is if not on Nexus Mods. An author wrote it, so it can be anything.
     #[serde(default)]
     url: Option<String>,
-    /// What the notes say about that. Nexus Mods does not send it.
+    // What the notes say about that. Nexus Mods does not send it.
     #[serde(default)]
     optional: bool,
+    #[serde(default)]
+    check: bool,
+    #[serde(default)]
+    choice: Option<u32>,
+    #[serde(default)]
+    fits: Option<Fits>,
 }
 #[derive(Serialize)]
 pub struct Details {
@@ -594,11 +600,21 @@ impl Client {
             .mod_requirements
             .and_then(|r| r.nexus_requirements);
         let mut needs = needs.map_or(Vec::new(), |needs| needs.nodes);
-        for need in &mut needs {
-            need.optional = is_optional(
-                need.mod_name.as_deref().unwrap_or_default(),
-                need.notes.as_deref().unwrap_or_default(),
-            );
+        let listed: Vec<_> = needs
+            .iter()
+            .map(|need| {
+                let page = need.mod_id.parse().ok();
+                (
+                    page.filter(|_| need.game_id == GAME.to_string()),
+                    need.mod_name.as_deref().unwrap_or_default(),
+                    need.notes.as_deref().unwrap_or_default(),
+                )
+            })
+            .collect();
+        let signs = needs::sort(&listed);
+        for (need, sign) in needs.iter_mut().zip(signs) {
+            (need.optional, need.check) = (sign.optional, sign.check);
+            (need.choice, need.fits) = (sign.choice, sign.fits);
         }
         let mut files = data.mod_files;
         for file in &mut files {

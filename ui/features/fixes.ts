@@ -3,6 +3,7 @@ import type { Draft, Plugin } from '../preview'
 import type { Problem } from '../problems'
 import type { Desk } from '../requests'
 import type { Profile, Variant } from '../types'
+import type { Option } from './advice'
 import { turnedOn } from './changes'
 import { stageOf } from './Downloads'
 import { nexusId } from './format'
@@ -27,6 +28,8 @@ const UPDATES = ['skse_version', 'skse_32_bit', 'skse_damaged', 'archive_format'
 export type Way = {
   label: string
   title?: string
+  /** Which one of several it takes, and why. */
+  why?: string
   /** Why it cannot be used now. */
   off?: string
   /** It changes the profile, so a new check follows. */
@@ -124,7 +127,43 @@ export function fixesOf({
   const enable = (all: string[][]) =>
     change({ rows: all.reduce((rows, ids) => turnedOn(rows, ids, variants), latest().rows) })
 
+  /** One of several is enough, so the one that is right for the profile, or a question. */
+  function choiceOf(problem: Problem): Way {
+    const options = problem.choices!.map(({ nexusMod, name, note, fits }): Option => ({
+      id: nexusMod!,
+      name,
+      note,
+      fits,
+    }))
+    const goOf = ({ id }: Option) => {
+      const [ids] = here({ ...problem, page: id })
+      return () => (ids ? enable([ids]) : nexus.install([id]))
+    }
+    const pages = options.map(({ id }) => id)
+    const stage = pages.map((page) => stageOf(nexus, page)).find((stage) => stage)
+    const off = stage && 'Atrium is installing it'
+    const advice = nexus.advise(options)
+    if (!advice) {
+      const choices = options.map((option) => ({ label: option.name, go: goOf(option) }))
+      return { label: stage ?? 'Choose one', off, pages, choices, go: () => {} }
+    }
+    const { option, why } = advice
+    const [own] = here({ ...problem, page: option.id })
+    return {
+      label: stage ?? (own ? 'Enable' : 'Install'),
+      title: own ? 'It is in the library' : 'Downloads it from Nexus Mods, with what it requires',
+      why: `Recommended: ${option.name}, because ${why}.`,
+      changes: !!own,
+      ...{ off, pages, go: goOf(option) },
+    }
+  }
   function wayOf(problem: Problem): Way | undefined {
+    if (problem.choices?.length) return choiceOf(problem)
+    const way = solutionOf(problem)
+    // Only the person knows whether this one is needed at all.
+    return problem.need?.check && way ? { ...way, enable: undefined, install: undefined } : way
+  }
+  function solutionOf(problem: Problem): Way | undefined {
     const { key, level, fix, mods, need } = problem
     if (fix === 'enable') {
       const all = here(problem)

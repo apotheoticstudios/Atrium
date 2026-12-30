@@ -112,7 +112,7 @@ export function Problems({
   const { problems, failed, checking, learning } = health
   const table = useRef<HTMLDivElement>(null)
   const [wanted, setView] = useState<View>('All')
-  const [menu, setMenu] = useState<{ at: MenuAt; items: MenuItem[] } | null>(null)
+  const [menu, setMenu] = useState<{ at: MenuAt; label: string; items: MenuItem[] } | null>(null)
   const [dialog, setDialog] = useState<'find' | 'every' | 'game'>()
   const [listing, setListing] = useState<{ title: string; names: string[]; mono: boolean }>()
   /** Rows whose button was pressed, until the next check says whether that helped. */
@@ -189,14 +189,14 @@ export function Problems({
       const mono = problem.files.length > 0
       setListing({ title: problem.title, names: mono ? problem.files : names(problem.mods), mono })
     } else {
-      const { choices, go } = ways.get(item.id)!
+      const { label, choices, go } = ways.get(item.id)!
       if (!choices) return void solve([item.id], go)
       // One page can have several mods, and only the person knows which one is meant.
       const items = choices.map(({ label, go }) => ({
         label,
         go: () => void solve([item.id], go),
       }))
-      setMenu({ at: { anchor: button }, items })
+      setMenu({ at: { anchor: button }, label, items })
     }
   }
   const closeMenu = useCallback(() => setMenu(null), [])
@@ -241,6 +241,7 @@ export function Problems({
         item={item}
         label={way?.label}
         title={way?.off ?? way?.title}
+        why={way?.why}
         off={!!way?.off || waiting.has(item.id)}
         // The text names the first ones.
         more={files.length > 3 || (!files.length && mods.length > 5)}
@@ -390,7 +391,7 @@ export function Problems({
           </div>
         )}
       </div>
-      {menu && <Menu at={menu.at} label="Enable" items={menu.items} close={closeMenu} />}
+      {menu && <Menu {...menu} close={closeMenu} />}
       {listing && <Names {...listing} close={() => setListing(undefined)} />}
       {dialog === 'find' && (
         <FindMod
@@ -409,6 +410,7 @@ const Line = memo(function Line({
   item: { id, problem },
   label,
   title,
+  why,
   off,
   more,
   start,
@@ -418,6 +420,7 @@ const Line = memo(function Line({
   /** The button that helps, if there is one. */
   label: string | undefined
   title: string | undefined
+  why: string | undefined
   off: boolean
   /** Whether it is about more than its text names. */
   more: boolean
@@ -426,7 +429,7 @@ const Line = memo(function Line({
   /** How far the downloads are that would help. */
   loads: ReactNode
 }) {
-  const { level, need, silenced } = problem
+  const { level, need, choices, silenced } = problem
   const { icon, name, color } = levels[level]
   const blocked = level === 'blocked'
   const tab = start ? 0 : -1
@@ -439,7 +442,7 @@ const Line = memo(function Line({
         <b className="t-strong">{problem.title}</b>
         <span className="t-small muted">
           {problem.text}
-          {need?.note && ` “${need.note}”`}
+          {choices ? why && ' ' + why : need?.note && ` “${need.note}”`}
         </span>
         {loads}
       </span>

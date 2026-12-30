@@ -8,6 +8,7 @@ import { Collections } from './features/Collections'
 import { InstallCollection } from './features/InstallCollection'
 import { Conflicts, type View } from './features/Conflicts'
 import { Downloads } from './features/DownloadsPage'
+import { useBodies } from './features/advice'
 import { conflictFiles, conflictsOf, judge, none } from './features/pairs'
 import { HOLDS, useDeploy } from './features/deploy'
 import { fixesOf, PLUGIN, tellSolved } from './features/fixes'
@@ -241,12 +242,21 @@ export function App(props: AppProps) {
   useEffect(() => {
     if (note?.kind === 'cross') front()
   }, [note, front])
+  const bodies = useBodies(props.desk, state.data?.variants)
+  const opened = state.data && pick(state.data)
+  const shownRows = draft && draft.id === opened?.id ? draft.rows : opened?.rows
+  const on = useMemo(
+    () => new Set(shownRows?.flatMap((row) => (row.enabled ? row.variantId : []))),
+    [shownRows],
+  )
   // It asks for the pages of all versions, which would keep the library waiting.
   const nexus = useNexus(state.data ? props.nexus : undefined, setNote, go, {
     variants: state.data?.variants,
     installing,
     skse: !!launch?.game?.skse,
     runtime: launch?.game?.runtime,
+    on,
+    bodies: new Set([...on].flatMap((id) => bodies[id] ?? [])),
     use: (...what) => using.current(...what),
     sites,
   })

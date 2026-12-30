@@ -14,6 +14,7 @@ import type {
 } from './history'
 import type { IniChange, IniFile, IniSetting, Needed, Save } from './saves'
 import type { Summary } from './preview'
+import type { Fits } from './problems'
 import type { Progress, Target, Workspace } from './types'
 
 /** A copy of the catalogue, which has no mods in it. */
@@ -148,6 +149,8 @@ export type Answers = {
 
   /** By `modId`, without the mods that have neither. */
   modDetails: Record<string, ModDetails>
+  /** The bodies in the library, by their versions. */
+  bodies: Record<string, Fits>
   editMods: null
   sections: Section[]
   setSections: null

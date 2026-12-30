@@ -100,7 +100,15 @@ export function ModNeeds({
           <Icon name="cross" />
         </button>
       ) : (
-        <span className="t-small muted">{need.optional ? 'Optional' : 'Required'}</span>
+        <span className="t-small muted">
+          {need.optional
+            ? 'Optional'
+            : need.check
+              ? 'Check this one'
+              : need.choice == null
+                ? 'Required'
+                : 'One is enough'}
+        </span>
       )}
       {!!need.nexusMod && !here.has(need.nexusMod) && nexus.api && (
         <Quick nexus={nexus} id={need.nexusMod} name={need.name} />

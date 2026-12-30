@@ -102,6 +102,7 @@ export function dependants(
 ) {
   const own = pluginsByMod(plugins)
   const mods = rows.filter((row) => row.enabled).map((row) => variants.get(row.variantId)!)
+  const pages = new Set(mods.map((mod) => nexusId(mod.archive)))
   const found = new Set([id])
   // The set grows while this goes over it.
   for (const next of found) {
@@ -113,7 +114,14 @@ export function dependants(
       const asks = [...said, ...shown].some(
         (need) =>
           !need.optional &&
-          (need.modId ? need.modId === mod.modId : !!page && need.nexusMod === page),
+          !need.check &&
+          (need.modId ? need.modId === mod.modId : !!page && need.nexusMod === page) &&
+          // Another one can do the same job.
+          (need.choice == null ||
+            !shown.some(
+              ({ choice, nexusMod }) =>
+                choice === need.choice && nexusMod !== page && nexusMod && pages.has(nexusMod),
+            )),
       )
       // Another mod of the same page can be what is meant, but that is not certain.
       if (

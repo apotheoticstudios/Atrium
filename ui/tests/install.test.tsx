@@ -55,7 +55,7 @@ test('Install also gets what the mod requires, and what that requires, but nothi
   await browse(own)
   expect(text('.at-page .now')).toBe('Also installs Mod 2.')
   const page = text('.at-page .body')
-  expect(page.indexOf('Required')).toBeLessThan(page.indexOf('Mod 2'))
+  expect(page.indexOf('Needs')).toBeLessThan(page.indexOf('Mod 2'))
   expect(page.indexOf('Mod 2')).toBeLessThan(page.indexOf('Optional'))
   expect(page.indexOf('Optional')).toBeLessThan(page.indexOf('Mod 3For the patch'))
   await press('Install Mod 1')
@@ -70,6 +70,93 @@ test('Install also gets what the mod requires, and what that requires, but nothi
   // One press is enough for an optional one too.
   await press('Install Mod 3')
   expect(downloads(own).at(-1)).toBe('download 3 10')
+})
+
+/** The same skin for two bodies, of which one is enough. */
+const skins = [
+  need(2, { modName: 'Skin CBBE', choice: 0, fits: 'cbbe' }),
+  need(3, { modName: 'Skin BHUNP', choice: 0, fits: 'bhunp' }),
+]
+const radios = () =>
+  [...document.querySelectorAll('.at-page [role=radio]')].map(
+    (radio) => `${radio.textContent}${radio.ariaChecked === 'true' ? ' on' : ''}`,
+  )
+
+test('one of several is enough, and the one for the body in the profile comes along', async () => {
+  // Its page says that it is a body, not its name.
+  const body = await add('Mine', 1, '1.0', { modId: 31126, fileId: 1 })
+  await save([body])
+  const own = site({ 1: [...skins, need(4, { check: true }), need(5, { optional: true })] })
+  await browse(own)
+  expect(radios()).toEqual(['Skin CBBE', 'Skin BHUNP on'])
+  expect(text('.at-page .pickone')).toContain('Recommended: you use BHUNP')
+  expect(text('.at-page .now')).toBe('Also installs Skin BHUNP.')
+  expect(text('.at-page .body')).toContain('Mod 4Check this one')
+  await press('Install Mod 1')
+  expect(downloads(own)).toEqual(['download 3 10', 'download 1 10'])
+  // It may be needed, so it is not left out without a word.
+  expect(text('.at-corner')).toContain('Mod 1 may need moreCheck whether you need Mod 4.')
+
+  // The person can want the other one.
+  const other = site({ 1: skins })
+  await browse(other)
+  await press('Skin CBBE')
+  expect(radios()).toEqual(['Skin CBBE on', 'Skin BHUNP'])
+  await press('Install Mod 1')
+  expect(downloads(other)).toEqual(['download 2 10', 'download 1 10'])
+})
+
+test('without a clear sign, the person picks one of several', async () => {
+  const bodies = [
+    await add('One', 1, '1.0', { modId: 31126, fileId: 1 }),
+    await add('Two', 2, '1.0', { modId: 198, fileId: 1 }),
+  ]
+  await save(bodies)
+  const own = site({ 1: skins })
+  await browse(own)
+  expect(radios()).toEqual(['Skin CBBE', 'Skin BHUNP'])
+  expect(text('.at-page .pickone')).not.toContain('Recommended')
+  const install = () => query<HTMLButtonElement>('.at-page .get button')
+  expect(install().disabled).toBe(true)
+  expect(install().dataset.hint).toBe('Pick one of the mods first that it needs')
+  // The arrow keys go through them.
+  await key(query('.at-page [role=radio]'), 'ArrowDown')
+  await key(document.activeElement!, 'ArrowDown')
+  expect(radios()).toEqual(['Skin CBBE', 'Skin BHUNP on'])
+  expect(document.activeElement!.textContent).toBe('Skin BHUNP')
+  await press('Install Mod 1')
+  expect(downloads(own)).toEqual(['download 3 10', 'download 1 10'])
+})
+
+test('one of several that is on already is enough', async () => {
+  await save([await add('Skin', 1, '1.0', { modId: 2, fileId: 1 })])
+  const own = site({ 1: skins })
+  await browse(own)
+  expect(radios()).toEqual(['Skin CBBE on', 'Skin BHUNP'])
+  expect(document.querySelector('.at-page .now')).toBeNull()
+  await press('Install Mod 1')
+  expect(downloads(own)).toEqual(['download 1 10'])
+})
+
+test('a choice further down is a question, and the list leads to the one of a mod', async () => {
+  const own = site({ 1: [need(6)], 6: skins, 9: skins })
+  await browse(own)
+  await press('Install Mod 1')
+  expect(downloads(own)).toEqual(['download 6 10', 'download 1 10'])
+  expect(text('.at-corner')).toContain(
+    'Choose what Mod 6 needsMod 6 needs one of these: Skin CBBE and Skin BHUNP.',
+  )
+  await press('Show mod')
+  await wait(250)
+  expect(query('.at-page').getAttribute('aria-label')).toBe('Mod 6')
+  // Nothing starts before that where the button has no room for the question.
+  const other = site({ 1: [need(6)], 6: skins })
+  await browse(other)
+  await press('Install Mod 6')
+  await wait(250)
+  expect(downloads(other)).toEqual([])
+  expect(text('.at-corner')).toContain('One of these is enough')
+  expect(query('.at-page').getAttribute('aria-label')).toBe('Mod 6')
 })
 
 test('what the library has already is turned on instead', async () => {

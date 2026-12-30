@@ -137,11 +137,9 @@ fn a_program_never_gets_into_a_profile_and_satisfies_what_needs_it() {
     let view = lab.world.store.execute(crate::Action::Load).unwrap();
     let oak = view.variants.iter().find(|v| v.id == oak).unwrap();
     let need = crate::needs::Need {
-        mod_id: None,
         nexus_mod: Some(164),
         name: "SSEEdit".into(),
-        note: String::new(),
-        optional: false,
+        ..Default::default()
     };
     lab.world.store.set_needs(&oak.mod_id, &[need]).unwrap();
     let unmet = |lab: &Lab| lab.world.store.unmet_needs("default").unwrap().len();

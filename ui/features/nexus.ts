@@ -12,7 +12,9 @@ import type {
   Outcome,
   Source,
 } from '../nexus'
+import type { Fits } from '../problems'
 import type { Metadata, Offer, Variant } from '../types'
+import { adviceOf, choicesOf, type Choice, type Option, type Taste } from './advice'
 import { failure } from './failure'
 import { fitting, inferMetadata, isFile, nexusId, older } from './format'
 import type { Note } from './Notice'
@@ -54,11 +56,15 @@ function remember(api: NexusApi) {
 }
 export type NexusCache = ReturnType<typeof remember>
 
-/** What everybody needs who installs a mod. Others are for another game, or not on Nexus Mods. */
-export function required({ needs }: NexusDetails) {
-  const own = needs.filter((need) => !need.optional && need.gameId === '1704')
-  return [...new Set(own.map((need) => Number(need.modId)).filter((id) => id > 0))]
+const pagesOf = (needs: NexusDetails['needs']) => {
+  const own = needs.filter((need) => !need.optional && need.choice == null)
+  const here = own.filter((need) => need.gameId === '1704' && Number(need.modId) > 0)
+  return [...new Set(here.map((need) => Number(need.modId)))]
 }
+/** What everybody needs who installs a mod. Others are for another game, or not on Nexus Mods. */
+export const required = ({ needs }: NexusDetails) => pagesOf(needs.filter((need) => !need.check))
+/** What is listed there without a clear word on who needs it. */
+const unclear = ({ needs }: NexusDetails) => pagesOf(needs.filter((need) => need.check))
 /** SKSE on Nexus Mods. It is in the game folder and usually no mod. */
 export const SKSE = 30379
 /** Backported Extended ESL Support, which newer versions of Skyrim have themselves. */
@@ -157,6 +163,9 @@ export function useNexus(
     skse: boolean
     /** The version of Skyrim, such as 1.6.1170. */
     runtime: Runtime
+    /** The versions that are on in the open profile, and the bodies among them. */
+    on: ReadonlySet<string>
+    bodies: ReadonlySet<Fits>
     /** Turns on what the library has of these pages, and one version of each of the others. */
     use: (pages: number[], versions?: Variant[][]) => void
     sites: Sites
@@ -195,6 +204,8 @@ export function useNexus(
   /** The mods of which somebody has to choose a file, one after another. */
   const [choosing, setChoosing] = useState<number[]>([])
   const [atOnce, setAtOnce] = useState<number>()
+  /** What the person picked where one of several is enough, by the mod that needs it. */
+  const [picks, setPicks] = useState<Record<string, number>>({})
   /** The mods that the user follows, once something asked for them. */
   const [tracked, setTracked] = useState<Set<number>>()
   /** Nexus Mods only tells about one mod at a time, so this is what was endorsed here. */
@@ -376,6 +387,18 @@ export function useNexus(
   /** Whether the game folder has what is on this page, which is no mod of the library then. */
   const inGame = (id: number) => (id === SKSE && own.skse) || (id === BEES && hasBees(own.runtime))
   const stock = () => withPages(showing.current.own.variants ?? [], sources)
+  /** What the open profile says about what is right for it. */
+  function taste(): Taste {
+    const { on, bodies, runtime } = showing.current.own
+    const all = stock()
+    const some = (id: number, of: Variant[]) => of.some((v) => nexusId(v.archive) === id)
+    const used = all.filter((v) => on.has(v.id))
+    return {
+      ...{ bodies, runtime },
+      on: (id) => inGame(id) || some(id, used),
+      here: (id) => some(id, all),
+    }
+  }
   /** What to turn on of these pages, which the library has. What is only here for another Skyrim
    * is downloaded in the right version. */
   async function sort(ids: number[]) {
@@ -423,14 +446,38 @@ export function useNexus(
       showing.current.own.use(here, use)
       await download(clear)
     })
+  /** Where only one of several mods is needed on a page. */
+  const choicesIn = (details: NexusDetails, own: Taste) =>
+    choicesOf(details, own).map((choice): Choice => {
+      const id = picks[`${details.mod.modId}/${choice.id}`]
+      return { ...choice, picked: choice.options.find((option) => option.id === id) }
+    })
   /** Finds what these mods require and what that requires. Whatever is needed comes first. `alone`
-   * leaves that out. */
+   * leaves that out. Where one of several is enough, it takes the one that the person picked, or
+   * else the one that is right for the profile. */
   async function gather(ids: number[], alone: boolean) {
     const { variants = [] } = showing.current.own
     const known = sources?.map((source) => source.modId) ?? []
     const pages = new Set([...known, ...variants.map((v) => nexusId(v.archive))])
     const seen = new Set<number>()
-    const found = { mods: [] as NexusDetails[], here: [] as number[], lost: [] as string[] }
+    const found = {
+      mods: [] as NexusDetails[],
+      here: [] as number[],
+      lost: [] as string[],
+      /** Where only the person knows which one is right, and what may not be needed at all. */
+      asks: [] as { of: NexusDetails; options: Option[] }[],
+      checks: [] as { of: NexusDetails; name: string }[],
+    }
+    const own = taste()
+    function chosen(of: NexusDetails) {
+      return choicesIn(of, own).flatMap(({ options, on, advice, picked }) => {
+        if (picked) return picked.id
+        // Something else can have brought one of them along.
+        if (on || options.some(({ id }) => seen.has(id))) return []
+        if (!advice) found.asks.push({ of, options })
+        return advice?.option.id ?? []
+      })
+    }
     let why: unknown
     async function add(id: number, name?: string) {
       if (seen.has(id)) return
@@ -447,15 +494,14 @@ export function useNexus(
         why = err
         return void found.lost.push(name ?? 'Mod ' + id)
       }
-      const others = alone ? [] : required(details)
+      const others = alone ? [] : [...required(details), ...chosen(details)]
+      if (!alone)
+        for (const id of unclear(details))
+          if (!own.on(id)) found.checks.push({ of: details, name: nameIn(details, id) })
       // They all arrive at once, and wait for their turn below.
       for (const other of others)
         if (!pages.has(other) && !seen.has(other)) api!.details(other).catch(() => undefined)
-      for (const other of others)
-        await add(
-          other,
-          details.needs.find((need) => Number(need.modId) === other)?.modName ?? 'Mod ' + other,
-        )
+      for (const other of others) await add(other, nameIn(details, other))
       found.mods.push(details)
     }
     for (const id of ids) await add(id)
@@ -478,6 +524,17 @@ export function useNexus(
   const install = (ids: number[], alone = false) =>
     begin(ids, async () => {
       const all = await gather(ids, alone)
+      const ask = all.asks.find(({ of }) => of.mod.modId === ids[0])
+      // Its page has all of them, and the button that goes on.
+      if (ask && ids.length === 1) {
+        const { show, go } = showing.current
+        go('browse', String(ids[0]))
+        return show({
+          kind: 'warning',
+          title: `Choose what ${titleOf(ask.of)} needs`,
+          text: `One of these is enough: ${list(ask.options.map(({ name }) => name))}. Pick it, then press Install.`,
+        })
+      }
       const others = all.mods.filter(({ mod }) => !ids.includes(mod.modId))
       if (others.length <= MANY) return put(all)
       const { show } = showing.current
@@ -495,8 +552,9 @@ export function useNexus(
         ],
       })
     })
-  async function put({ mods, here: known, lost, ids }: Awaited<ReturnType<typeof gather>>) {
-    const { show, go, own } = showing.current
+  async function put(found: Awaited<ReturnType<typeof gather>>) {
+    const { mods, here: known, lost, ids, asks, checks } = found
+    const { go, own } = showing.current
     const { here, use, clear } = await sort(known)
     const all = stock()
     const open: NexusDetails[] = []
@@ -521,6 +579,17 @@ export function useNexus(
     if (here.length || use.length) own.use(here, use)
     await download(clear)
     const names = lost.length ? `Can’t get ${list(lost)}` : ''
+    // Nothing that a mod may need is left out without a word.
+    const asked = [
+      ...asks.map(
+        ({ of, options }) =>
+          `${titleOf(of)} needs one of these: ${list(options.map(({ name }) => name))}.`,
+      ),
+      checks.length &&
+        `Check whether you need ${list([...new Set(checks.map(({ name }) => name))])}.`,
+    ].filter(Boolean)
+    const show = (note: Note | null) =>
+      showing.current.show(note && { ...note, text: [note.text, ...asked].join(' ') })
     const without = left.length ? `Left out ${list(left.map(titleOf))}` : ''
     const choose = () => {
       const ids = open.map(({ mod }) => mod.modId)
@@ -565,7 +634,15 @@ export function useNexus(
           },
         ],
       })
-    else if (!clear.length && !open.length)
+    else if (asked.length) {
+      const [{ of }] = [...asks, ...checks]
+      showing.current.show({
+        kind: 'warning',
+        title: asks.length ? `Choose what ${titleOf(of)} needs` : `${titleOf(of)} may need more`,
+        text: asked.join(' '),
+        actions: [{ label: 'Show mod', go: () => go('browse', String(of.mod.modId)) }],
+      })
+    } else if (!clear.length && !open.length)
       show({ kind: 'check', title: 'Already in the library', text: list(mods.map(titleOf)) })
   }
   /** Gets the files of these mods that are for this Skyrim. `off` turns off those without one. */
@@ -671,6 +748,11 @@ export function useNexus(
     enable,
     sites: own.sites,
     inGame,
+    choices: (details: NexusDetails) => choicesIn(details, taste()),
+    /** Takes this one wherever the mod is installed from now on. */
+    pick: ({ mod }: NexusDetails, choice: number, id: number) =>
+      setPicks((all) => ({ ...all, [`${mod.modId}/${choice}`]: id })),
+    advise: (options: Option[]) => adviceOf(options, taste()),
     right,
     choosing: choosing[0],
     atOnce,
@@ -782,6 +864,8 @@ function fit({ files }: NexusDetails, runtime: Runtime) {
 const isOf = (load: Load, own: Wanted | undefined) =>
   load.modId === own?.id && load.fileId === own.file
 const titleOf = ({ mod }: NexusDetails) => mod.name ?? 'Mod ' + mod.modId
+const nameIn = ({ needs }: NexusDetails, id: number) =>
+  needs.find((need) => Number(need.modId) === id)?.modName ?? 'Mod ' + id
 const look = ({ downloads }: Loads) =>
   JSON.stringify(downloads.map(({ id, state, name }) => [id, state, name]))
 /** Nexus Mods needs a moment to say what a file is called. */

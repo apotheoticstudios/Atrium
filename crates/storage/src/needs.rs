@@ -2,10 +2,14 @@
 //!
 //! Authors also list on their pages what only some people need. Their notes tell those apart, and
 //! only what everybody needs is a problem. None of it keeps Skyrim from starting.
+mod notes;
+
+pub use notes::{sort, Fits, Sign};
+
 use crate::{health::Problem, library::PROGRAM, Failure, Result, Store};
 use rusqlite::{params, Transaction, TransactionBehavior};
 use serde::{Deserialize, Serialize};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// SKSE on Nexus Mods. It is in the game folder and usually no mod.
 const SKSE: u32 = 30379;
@@ -22,8 +26,11 @@ pub struct Need {
     /// A mod of the library always has the name that it has there.
     pub name: String,
     pub note: String,
-    /// What `is_optional` says about it.
+    // What `sort` says about it.
     pub optional: bool,
+    pub check: bool,
+    pub choice: Option<u32>,
+    pub fits: Option<Fits>,
 }
 
 /// The needs of one mod.
@@ -33,115 +40,30 @@ pub struct Needs {
     pub page: Vec<Need>,
 }
 
-/// A need that nothing in a profile meets, and that is not optional.
+/// What nothing in a profile meets, and is not optional.
 struct Lack {
-    need: Need,
+    /// The same for the same mods.
+    key: String,
+    /// One of these is enough.
+    needs: Vec<Need>,
     own: bool,
+    /// Nobody says clearly that it is needed.
+    check: bool,
     /// The versions that need it.
     by: Vec<(String, String)>,
+    /// Whether the library has the only one that would do.
     in_library: bool,
 }
-
-/// Whether the note of a mod says that not everybody needs it. Nexus Mods has nothing else for that,
-/// so this knows how authors write it. Without a sign of it, a mod is required, unless its name says
-/// that it is for Skyrim VR.
-pub fn is_optional(name: &str, note: &str) -> bool {
-    let name = name.to_lowercase();
-    let mut words = name.split(|c: char| !c.is_alphanumeric());
-    let others = ["se", "sse", "ae", "ng", "supports"];
-    if words.clone().any(|word| word == "vr") && !words.any(|word| others.contains(&word)) {
-        return true;
+impl Lack {
+    fn names(&self) -> String {
+        let names: Vec<_> = self.needs.iter().map(|need| &need.name[..]).collect();
+        match names.split_last() {
+            Some((last, [])) => (*last).to_owned(),
+            Some((last, first)) => format!("{} or {last}", first.join(", ")),
+            None => String::new(),
+        }
     }
-    let note = note.trim().to_lowercase().replace('’', "'");
-    // What follows is often about something else, as in "Required. Not needed for the patch".
-    let end = note.find(['\n', ';']).into_iter();
-    let end = end.chain([". ", "! ", "? "].iter().filter_map(|end| note.find(end)));
-    let first = &note[..end.min().unwrap_or(note.len())];
-    let words: Vec<_> = first
-        .split(|c: char| !c.is_alphanumeric() && c != '\'')
-        .filter(|word| !word.is_empty())
-        .collect();
-    let words = format!(" {} ", words.join(" "));
-    let has = |some: &[&str]| some.iter().any(|some| words.contains(&format!(" {some} ")));
-    let starts = |some: &[&str]| {
-        some.iter()
-            .any(|some| words[1..].starts_with(&format!("{some} ")))
-    };
-
-    if has(&["not optional", "non optional", "isn't optional"]) {
-        return false;
-    }
-    if has(&NOT_NEEDED) || has(&SOMETIMES) || starts(&["or", "if", "soft", "alternative"]) {
-        return true;
-    }
-    if has(&["vr"]) && !has(&["se", "sse", "ae", "special"]) {
-        return true;
-    }
-    let required = starts(&REQUIRED);
-    let patch = words.find(" patch ").or_else(|| words.find(" patches "));
-    // "Mandatory to get all patches" is not about one of them.
-    if patch.is_some_and(|at| !required || words[..=at].contains(" for ")) {
-        return true;
-    }
-    !required
-        && (starts(&["optional"])
-            || has(&[
-                "optional",
-                "optionally",
-                "recommended",
-                "suggested",
-                "credit",
-                "credits",
-            ]) && !has(&["optional file", "optional files"]))
 }
-const NOT_NEEDED: [&str; 15] = [
-    "not required",
-    "not needed",
-    "not necessary",
-    "isn't required",
-    "isn't needed",
-    "not technically required",
-    "not strictly required",
-    "technically not required",
-    "not a hard requirement",
-    "no longer needed",
-    "no longer required",
-    "no files needed",
-    "soft requirement",
-    "soft req",
-    "soft dependency",
-];
-const SOMETIMES: [&str; 16] = [
-    "if you",
-    "if using",
-    "if the",
-    "only if",
-    "only for",
-    "only when",
-    "when using",
-    "when you",
-    "only needed",
-    "only required",
-    "only necessary",
-    "for optional",
-    "for the optional",
-    "or earlier",
-    "or older",
-    "older version",
-];
-const REQUIRED: [&str; 11] = [
-    "required",
-    "requires",
-    "require",
-    "mandatory",
-    "hard",
-    "must",
-    "need",
-    "needed",
-    "necessary",
-    "always",
-    "100",
-];
 
 fn text(text: &str, most: usize) -> String {
     let text = text.chars().map(|c| if c.is_control() { ' ' } else { c });
@@ -193,16 +115,57 @@ impl Store {
             } else {
                 &mut needs.own
             };
-            let (name, note): (String, String) = (row.get(4)?, row.get(5)?);
             list.push(Need {
                 mod_id: row.get(2)?,
                 nexus_mod: row.get(3)?,
-                optional: is_optional(&name, &note),
-                name,
-                note,
+                name: row.get(4)?,
+                note: row.get(5)?,
+                ..Need::default()
             });
         }
+        for Needs { own, page } in all.values_mut() {
+            // Each of those that the user added stands for itself.
+            for need in own {
+                need.optional = sort(&[(None, &need.name, &need.note)])[0].optional;
+            }
+            let listed: Vec<_> = page
+                .iter()
+                .map(|need| (need.nexus_mod, &need.name[..], &need.note[..]))
+                .collect();
+            let signs = sort(&listed);
+            for (need, sign) in page.iter_mut().zip(signs) {
+                (need.optional, need.check) = (sign.optional, sign.check);
+                (need.choice, need.fits) = (sign.choice, sign.fits);
+            }
+        }
         Ok(all)
+    }
+
+    /// The versions in the library that are a body or change one, with that body. Their pages and
+    /// files say so, whatever their names are.
+    pub fn bodies(&self) -> Result<BTreeMap<String, Fits>> {
+        let mut found: BTreeMap<String, Vec<Fits>> = BTreeMap::new();
+        let mut by_page = self
+            .0
+            .prepare("SELECT variant_id FROM nexus_files WHERE mod_id=?1")?;
+        let mut by_file = self
+            .0
+            .prepare("SELECT variant_id FROM variant_files WHERE path_key=?1")?;
+        for (page, body, files) in notes::BODIES {
+            let mut add = |ids: Vec<String>| {
+                for id in ids {
+                    found.entry(id).or_default().push(body);
+                }
+            };
+            let ids = by_page.query_map([page], |r| r.get(0))?;
+            add(ids.collect::<rusqlite::Result<_>>()?);
+            for file in files {
+                let ids = by_file.query_map([file], |r| r.get(0))?;
+                add(ids.collect::<rusqlite::Result<_>>()?);
+            }
+        }
+        let only = |(id, all)| Some((id, notes::body_of(all)?));
+        Ok(found.into_iter().filter_map(only).collect())
     }
 
     /// Replaces what the user says that a mod needs.
@@ -302,6 +265,12 @@ impl Store {
                 pages.insert(BEES);
             }
         }
+        // A body from another site has no page, but does the same.
+        let bodies: HashMap<_, _> = self.bodies()?.into_iter().collect();
+        for body in on.iter().filter_map(|(id, ..)| bodies.get(id)) {
+            let same = notes::BODIES.iter().filter(|(_, own, _)| own == body);
+            pages.extend(same.map(|(page, ..)| *page).take(1));
+        }
         let mut owned = self.0.prepare(
             "SELECT 1 FROM variants v LEFT JOIN nexus_files n ON n.variant_id=v.id
              WHERE v.mod_id=?1 OR n.mod_id=?2",
@@ -311,30 +280,53 @@ impl Store {
         let mut lacks: Vec<Lack> = Vec::new();
         for (variant, id, name, _) in &on {
             let Some(needs) = all.get(id) else { continue };
-            let own = needs.own.iter().map(|need| (need, true));
-            for (need, own) in own.chain(needs.page.iter().map(|need| (need, false))) {
-                let met = match (&need.mod_id, need.nexus_mod) {
-                    (Some(id), _) => mods.contains(id.as_str()),
-                    (_, page) => page.is_none_or(|page| pages.contains(&page)),
+            let met = |need: &&Need| match (&need.mod_id, need.nexus_mod) {
+                (Some(id), _) => mods.contains(id.as_str()),
+                (_, page) => page.is_none_or(|page| pages.contains(&page)),
+            };
+            let own = needs.own.iter().map(|need| (vec![need], true));
+            let listed = needs.page.iter().enumerate().filter_map(|(at, need)| {
+                let Some(choice) = need.choice else {
+                    return Some((vec![need], false));
                 };
-                if met || need.optional {
+                // All of a choice come with the first one.
+                let same = |other: &&Need| other.choice == Some(choice);
+                let is_first = !needs.page[..at].iter().any(|other| same(&other));
+                is_first.then(|| (needs.page.iter().filter(same).collect(), false))
+            });
+            for (some, own) in own.chain(listed) {
+                if some[0].optional || some.iter().any(met) {
                     continue;
                 }
-                let same = |lack: &&mut Lack| {
-                    (&lack.need.mod_id, lack.need.nexus_mod) == (&need.mod_id, need.nexus_mod)
-                };
+                let mut ids: Vec<_> = some
+                    .iter()
+                    .map(|need| match &need.mod_id {
+                        Some(id) => id.clone(),
+                        None => format!("nexus:{}", need.nexus_mod.unwrap_or_default()),
+                    })
+                    .collect();
+                ids.sort();
+                let key = ids.join("+");
                 let by = (variant.clone(), name.clone());
-                if let Some(lack) = lacks.iter_mut().find(same) {
+                let check = some[0].check;
+                if let Some(lack) = lacks.iter_mut().find(|lack| lack.key == key) {
                     lack.own |= own;
+                    lack.check &= check;
                     if !lack.by.contains(&by) {
                         lack.by.push(by);
                     }
                     continue;
                 }
+                let [need, more @ ..] = &some[..] else {
+                    continue;
+                };
                 lacks.push(Lack {
-                    in_library: owned.exists(params![need.mod_id, need.nexus_mod])?,
-                    need: need.clone(),
+                    in_library: more.is_empty()
+                        && owned.exists(params![need.mod_id, need.nexus_mod])?,
+                    key,
+                    needs: some.into_iter().cloned().collect(),
                     own,
+                    check,
                     by: vec![by],
                 });
             }
@@ -350,28 +342,39 @@ impl Store {
                 0 => String::new(),
                 more => format!(" and {more} more"),
             };
-            let says = match (lack.own, lack.by.len()) {
-                (true, 1) => "needs it",
-                (true, _) => "need it",
-                (false, 1) => "lists it as required on Nexus Mods",
-                (false, _) => "list it as required on Nexus Mods",
+            let one = lack.by.len() == 1;
+            let choice = lack.needs.len() > 1;
+            let says = match (lack.own, choice, lack.check) {
+                (true, ..) if one => "needs it",
+                (true, ..) => "need it",
+                (_, true, _) if one => "needs one of them",
+                (_, true, _) => "need one of them",
+                (_, _, true) if one => "lists it on Nexus Mods, but not clearly as required",
+                (_, _, true) => "list it on Nexus Mods, but not clearly as required",
+                _ if one => "lists it as required on Nexus Mods",
+                _ => "list it as required on Nexus Mods",
             };
             let place = match lack.in_library {
+                _ if choice => "None of them is on in this profile.",
                 true => "It is in your library but not on in this profile.",
                 false => "It is not in your library.",
             };
-            let thing = match &lack.need.mod_id {
-                Some(id) => id.clone(),
-                None => format!("nexus:{}", lack.need.nexus_mod.unwrap_or_default()),
+            let missing = match lack.check {
+                true => "may be missing",
+                false => "is missing",
             };
             Problem {
-                key: format!("NEEDS:{thing}"),
-                level: "warning",
-                title: format!("{} is missing", lack.need.name),
+                key: format!("NEEDS:{}", lack.key),
+                level: if lack.check { "hint" } else { "warning" },
+                title: format!("{} {missing}", lack.names()),
                 text: format!("{}{more} {says}. {place}", names.join(", ")),
-                mods: lack.by.into_iter().map(|(id, _)| id).collect(),
+                mods: lack.by.iter().map(|(id, _)| id.clone()).collect(),
                 fix: lack.in_library.then_some("enable"),
-                need: Some(lack.need),
+                need: lack.needs.first().map(|need| Need {
+                    check: lack.check,
+                    ..need.clone()
+                }),
+                choices: if choice { lack.needs } else { Vec::new() },
                 ..Problem::default()
             }
         };
@@ -381,8 +384,8 @@ impl Store {
     /// The names of what one version needs and does not have in a profile.
     pub(crate) fn lacked_by(&self, profile: &str, variant: &str) -> Result<Vec<String>> {
         let lacks = self.lacks(profile)?.into_iter();
-        let lacks = lacks.filter(|lack| lack.by.iter().any(|(id, _)| id == variant));
-        Ok(lacks.map(|lack| lack.need.name).collect())
+        let lacks = lacks.filter(|lack| !lack.check && lack.by.iter().any(|(id, _)| id == variant));
+        Ok(lacks.map(|lack| lack.names()).collect())
     }
 }
 
@@ -392,68 +395,7 @@ mod tests {
     use crate::{plugins::tests::World, runs::Places, Action};
 
     #[test]
-    fn notes_tell_what_not_everybody_needs() {
-        // Most of these are from pages of the 500 most downloaded mods.
-        for note in [
-            "Optional",
-            "(optional)",
-            "OPTIONAL - only needed for the menu",
-            "Recommended, but optional.",
-            "For the patch",
-            "(for the patch)",
-            "for its patch only",
-            "Patch for this lovely mod",
-            "Thieves Guild Requirements patches (Official Patch Hub)",
-            "Install for Optional Voices",
-            "Required if using the optional DBVO pack for this mod under the optional files section",
-            "required only if using this mod",
-            "Required, when using XPMS(S)E MCM",
-            "Needed if the patch is choosen during installation",
-            "Not Required, but highly reccomended!",
-            "Isn’t needed any more",
-            "soft req for matching visuals",
-            "Necessary if you want the MCM (v3.5)",
-            "Alternative to FNIS",
-            "or Nemesis or Pandora. This is required for animations added by other mods.",
-            "For Skyrim VR 1.4.15",
-            "Required for anyone running Skyrim v1.6.640 or earlier",
-        ] {
-            assert!(is_optional("Oak", note), "{note}");
-        }
-        for note in [
-            "",
-            "Required",
-            "Hard requirement.",
-            "Not optional!",
-            "This isn't optional",
-            "non-optional",
-            "Required, and get the optional patch",
-            "Main file and optional files",
-            "Mandatory to get all official patches",
-            "Required for the MCM to work",
-            "Required. Not needed for the patch",
-            "For Skyrim Special Edition (choose the file for your game version)",
-            "SE 2.0.17 or VR 2.0.10 or AE 2.1.3",
-            "Solves an error in SKSE plugins",
-            "1.50.1 or later. XP32 skeleton is NOT required.",
-        ] {
-            assert!(!is_optional("Oak", note), "{note}");
-        }
-        for name in [
-            "VR Address Library for SKSEVR",
-            "Skyrim Script Extender for VR (SKSEVR)",
-            "Spell Wheel VR",
-        ] {
-            assert!(is_optional(name, ""), "{name}");
-        }
-        for name in [
-            "CBPC - Physics with Collisions for SSE and VR",
-            "Campfire - Complete Camping System (Supports Skyrim VR)",
-            "Crash Logger SSE AE VR - PDB support",
-            "VRIK Player Avatar",
-        ] {
-            assert!(!is_optional(name, ""), "{name}");
-        }
+    fn newer_versions_of_skyrim_have_what_bees_brings() {
         for (runtime, has) in [
             (Some("1.5.97"), false),
             (Some("1.6.659"), false),
@@ -560,5 +502,81 @@ mod tests {
         }
         world.store.set_needs(&family(&oak), &[]).unwrap();
         assert!(!world.store.needs().unwrap().contains_key(&family(&oak)));
+    }
+
+    #[test]
+    fn one_of_several_is_one_problem_and_an_unclear_one_a_hint() {
+        let mut world = World::new();
+        world.choose_game(&[("Data/Skyrim.esm", b"made up")]);
+        let skin = world.add("Skin", &[("textures/a.dds", b"1")]);
+        let hair = world.add("Hair", &[("textures/b.dds", b"1")]);
+        let source = |world: &mut World, id: &str, page| {
+            let source = world.store.set_nexus_source(id, Some((page, None)));
+            source.unwrap();
+        };
+        source(&mut world, &skin, 5);
+        source(&mut world, &hair, 6);
+        let listed = |page, name: &str, note: &str| Need {
+            nexus_mod: Some(page),
+            name: name.into(),
+            note: note.into(),
+            ..Need::default()
+        };
+        let bodies = [listed(198, "CBBE", ""), listed(31126, "BHUNP", "")];
+        let mut other = bodies.to_vec();
+        other.reverse();
+        other.push(listed(9, "Elm", "Maybe"));
+        world
+            .store
+            .save_page_needs(&[(5, bodies.to_vec()), (6, other)])
+            .unwrap();
+        let found = |world: &mut World| {
+            let target = world.target();
+            let all = world
+                .store
+                .problems(&target, &Places::default(), &mut |_| true);
+            let all = all.unwrap().into_iter().filter(|p| p.need.is_some());
+            let all = all.map(|p| (p.key, p.level, p.title, p.mods.len(), p.choices.len()));
+            all.collect::<Vec<_>>()
+        };
+        let choice = (
+            "NEEDS:nexus:198+nexus:31126".to_owned(),
+            "warning",
+            "CBBE or BHUNP is missing".to_owned(),
+            2,
+            2,
+        );
+        let elm = (
+            "NEEDS:nexus:9".to_owned(),
+            "hint",
+            "Elm may be missing".to_owned(),
+            1,
+            0,
+        );
+        assert_eq!(found(&mut world), [choice.clone(), elm.clone()]);
+        let target = world.target();
+        let story = world.store.explain_mod(&target, &hair).unwrap();
+        let reason = "It needs CBBE or BHUNP.".to_owned();
+        assert!(story.reasons.contains(&reason), "{:?}", story.reasons);
+
+        // One of them is enough, and it does not have to be from Nexus Mods.
+        let body = world.add("My body", &[("BHUNP3BBB.esp", b"TES4")]);
+        assert_eq!(found(&mut world), [elm.clone()]);
+        let bodies = world.store.bodies().unwrap();
+        assert_eq!(bodies, BTreeMap::from([(body.clone(), Fits::Bhunp)]));
+        world
+            .rows
+            .iter_mut()
+            .find(|row| row.variant_id == body)
+            .unwrap()
+            .enabled = false;
+        world.save();
+        assert_eq!(found(&mut world), [choice, elm]);
+
+        // Its page says it too. One made on top of another counts as that one.
+        source(&mut world, &body, 198);
+        assert!(!world.store.bodies().unwrap().contains_key(&body));
+        let body = world.add("Other", &[("CBBE.esp", b"TES4"), ("3BBB.esp", b"TES4")]);
+        assert_eq!(world.store.bodies().unwrap()[&body], Fits::Ba3);
     }
 }

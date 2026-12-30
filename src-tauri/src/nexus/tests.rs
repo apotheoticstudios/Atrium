@@ -285,12 +285,27 @@ fn the_page_of_a_mod_tells_required_from_optional_needs() {
         "modRequirements":{"nexusRequirements":{"nodes":[
             {"modId":"7","gameId":"1704","modName":"Oak","notes":null},
             {"modId":"8","gameId":"1704","modName":"Ash","notes":"For the patch",
-             "url":"http://mods.example/ash"}]}}},
+             "url":"http://mods.example/ash"},
+            {"modId":"9","gameId":"1704","modName":"Skin CBBE","notes":null},
+            {"modId":"10","gameId":"1704","modName":"Skin BHUNP","notes":null},
+            {"modId":"11","gameId":"1704","modName":"Elm","notes":"Maybe"}]}}},
         "modFiles":[]}}"#;
     let server = serve(move |_, _| ok(body));
     let needs = server.client.details(1).unwrap().needs;
     let optional: Vec<_> = needs.iter().map(|need| need.optional).collect();
-    assert_eq!(optional, [false, true]);
+    assert_eq!(optional, [false, true, false, false, false]);
+    assert_eq!(
+        serde_json::to_value(&needs[3]).unwrap(),
+        serde_json::json!({
+            "modId": "10", "gameId": "1704", "modName": "Skin BHUNP", "notes": null, "url": null,
+            "optional": false, "check": false, "choice": 2, "fits": "bhunp"
+        })
+    );
+    assert_eq!(
+        (needs[2].choice, needs[2].fits),
+        (Some(2), Some(Fits::Cbbe))
+    );
+    assert!(needs[4].check);
     assert_eq!(needs[1].url.as_deref(), Some("http://mods.example/ash"));
 }
 

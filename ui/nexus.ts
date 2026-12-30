@@ -1,4 +1,5 @@
 import type { Failure } from './features/failure'
+import type { Sign } from './problems'
 
 export type Account = { name: string; premium: boolean }
 export type Range = [number | null, number | null]
@@ -77,16 +78,14 @@ export type NexusFile = {
 export type NexusDetails = {
   mod: NexusMod
   description: string
-  needs: {
+  needs: (Sign & {
     modId: string
     gameId: string
     modName: string | null
     notes: string | null
     /** Where it is if not on Nexus Mods. The author of the mod wrote it, so it can be anything. */
     url?: string | null
-    /** What the notes say about that. Nexus Mods has nothing else for it. */
-    optional: boolean
-  }[]
+  })[]
   files: NexusFile[]
 }
 /** How many mods each of them has. */

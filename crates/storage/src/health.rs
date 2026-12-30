@@ -58,6 +58,9 @@ pub struct Problem {
     /// What is missing, if it is about something that mods need.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub need: Option<Need>,
+    /// All that would do, if only one of several is needed.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub choices: Vec<Need>,
     pub silenced: bool,
 }
 

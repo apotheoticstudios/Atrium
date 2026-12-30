@@ -3210,6 +3210,31 @@ ol {
   text-align: left;
   cursor: pointer;
 }
+.at-page .pickone {
+  display: grid;
+  margin: 2px 0 6px;
+  padding: 4px 10px;
+  border-radius: var(--radius-sm);
+  background: var(--well);
+}
+.at-page .pickone .one {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 30px;
+}
+.at-page .pickone .at-side {
+  flex: 1;
+  min-width: 0;
+  min-height: 30px;
+}
+.at-page .pickone .one > :not(.at-side) {
+  flex: none;
+}
+.at-page .pickone .why {
+  margin: 0 0 4px 32px;
+  color: var(--ink-muted);
+}
 .at-page .need .muted {
   max-width: 100%;
   overflow: hidden;
