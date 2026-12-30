@@ -29,6 +29,8 @@ import { Walk } from './features/Downloads'
 import { EditMods } from './features/ModEdit'
 import { Library, type Shelf } from './features/Library'
 import { Logs } from './features/Logs'
+import { Clothing } from './features/Clothing'
+import { useClothing } from './features/dress'
 import { ModSettings } from './features/ModSettings'
 import { Outfits } from './features/Outfits'
 import { BUILDING, useOutfits } from './features/builds'
@@ -532,14 +534,15 @@ export function App(props: AppProps) {
   const current = !!saved && installed?.deployed?.id === saved.id
   const done =
     current && !draft && !installed.outdated && installed.deployed?.revision === saved.revision
-  const outfits = useOutfits({
+  /** For the pages that make a mod with a program beside Atrium. */
+  const maker = {
     desk: props.desk,
     profile: saved?.id,
     deployed: current ? installed : undefined,
     busy: working,
     done,
     save,
-    newest: async (id) => {
+    newest: async (id: string) => {
       await save()
       const { profiles, selectedId } = now.current.data!
       const own = profiles.find((p) => p.id === id)
@@ -550,9 +553,11 @@ export function App(props: AppProps) {
       deploy.forgive()
     },
     turnOff,
-    deploy: (after) => deploy.before(after),
+    deploy: (after: () => unknown) => deploy.before(after),
     show: setNote,
-  })
+  }
+  const outfits = useOutfits(maker)
+  const clothing = useClothing(maker)
   /** Why Skyrim and the tools cannot start now. */
   const held = deploy.run ? HOLDS[deploy.run.kind] : outfits.building ? BUILDING : undefined
   const busy = working || !!collections.work
@@ -1211,6 +1216,7 @@ export function App(props: AppProps) {
         covered={covered}
         menus={menus}
         outfits={outfits.there ? !!outfits.plan && outfits.plan.needed !== false : undefined}
+        clothing={clothing.there ? !!clothing.is?.needed : undefined}
         unresolved={unresolved}
         stopping={health.stopping}
         halted={collections.halted}
@@ -1386,6 +1392,14 @@ export function App(props: AppProps) {
             name={saved.name}
             deployed={current}
             off={running.includes('game') ? 'Close Skyrim to build outfits.' : held}
+          />
+        )}
+        {page === 'clothing' && (
+          <Clothing
+            clothing={clothing}
+            name={saved.name}
+            deployed={current}
+            off={running.includes('game') ? 'Close Skyrim to save the clothes.' : held}
           />
         )}
         {page === 'conflicts' && (

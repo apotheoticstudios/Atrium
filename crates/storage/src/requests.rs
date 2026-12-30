@@ -4,7 +4,7 @@
 //! No request has a path in it that leads out of the library. A folder or file that the user
 //! picked in a dialog of the system comes in the `Context`.
 use crate::{
-    backups,
+    backups, clothing,
     events::EventQuery,
     folders::{Edited, Keep},
     handover::IniChange,
@@ -221,6 +221,18 @@ pub enum Request {
     KeepOutfits {
         target: Target,
     },
+    /// Whether the program for the clothing of NPCs is there.
+    HasClothing,
+    /// Who wears what with these rules. It changes nothing.
+    Clothing {
+        target: Target,
+        rules: clothing::Rules,
+    },
+    /// Makes a mod of the rules.
+    KeepClothing {
+        target: Target,
+        rules: clothing::Rules,
+    },
     OwnSaves {
         profile_id: String,
     },
@@ -379,6 +391,7 @@ impl Request {
                 | Self::CaptureOutput { .. }
                 | Self::BuildOutfits { .. }
                 | Self::KeepOutfits { .. }
+                | Self::KeepClothing { .. }
                 | Self::MoveLibrary
                 | Self::SetUpProgram { .. }
                 | Self::SettleEdited { .. }
@@ -566,6 +579,14 @@ impl Store {
                 json!(self.build_outfits(program, confirmed, &target, &answers, &mut progress)?)
             }
             Request::KeepOutfits { target } => json!(self.keep_outfits(&target, progress)?),
+            Request::HasClothing => json!(clothing::PROGRAM.find().is_some()),
+            Request::Clothing { target, rules } => {
+                json!(self.clothing(clothing::PROGRAM.find(), &target, &rules)?)
+            }
+            Request::KeepClothing { target, rules } => {
+                let program = clothing::PROGRAM.find();
+                json!(self.keep_clothing(program, &target, &rules, &mut progress)?)
+            }
             Request::OwnSaves { profile_id } => json!(self.has_own_saves(&profile_id)?),
             Request::SetOwnSaves { target, own } => json!(self.set_own_saves(&target, own)?),
             Request::NeededBySave { target, file } => {

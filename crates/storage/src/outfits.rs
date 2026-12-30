@@ -84,7 +84,7 @@ struct Without {
     sets: Vec<String>,
 }
 
-/// The mod with everything that was built.
+/// The mod with everything that a program made.
 #[derive(Debug, Serialize)]
 pub struct Kept {
     pub name: String,
@@ -164,8 +164,6 @@ impl Store {
     ) -> Result<Kept> {
         let _guard = library::wait(&self.1, &mut progress)?;
         let folder = self.outfits_folder(target)?;
-        let before = read_rows(&self.0, &target.id)?;
-        let last = self.last_made(&before, SUBJECT)?;
         let list = atrium_scan::list(&folder, |_| false, |_| true);
         let list = list.map_err(|failure| Failure {
             code: failure.code,
@@ -181,23 +179,39 @@ impl Store {
                 }
             }
         }
+        let kept = self.keep_files(target, SUBJECT, files, &mut progress)?;
+        let on = kept.id.as_ref().filter(|_| kept.made != Made::Nothing);
+        fs::write(folder.join(KEPT), on.map_or("", |id| id))?;
+        Ok(kept)
+    }
+
+    /// Makes a mod of these files, by their keys, and turns it on in the profile, in place of the
+    /// last one with this subject. For callers that hold the library lock.
+    pub(crate) fn keep_files(
+        &mut self,
+        target: &Target,
+        subject: &str,
+        files: BTreeMap<String, (String, PathBuf, String, bool)>,
+        progress: &mut unpack::Report<'_>,
+    ) -> Result<Kept> {
+        let before = read_rows(&self.0, &target.id)?;
+        let last = self.last_made(&before, subject)?;
         let mut kept = Kept {
             name: last
                 .as_ref()
-                .map_or("Outfits Output", |(name, _)| name)
-                .to_owned(),
+                .map_or(format!("{subject} Output"), |(name, _)| name.clone()),
             made: Made::Nothing,
             id: last.as_ref().map(|(_, row)| row.variant_id.clone()),
         };
         if !files.is_empty() {
             let from = Gathered {
                 name: kept.name.clone(),
-                filename: made_from(SUBJECT),
+                filename: made_from(subject),
                 time: crate::events::now(),
                 asked: false,
                 game: false,
             };
-            let done = self.make_version(from, files, Some(target), &mut progress)?;
+            let done = self.make_version(from, files, Some(target), progress)?;
             kept.made = match last {
                 _ if read_rows(&self.0, &target.id)? == before => Made::Same,
                 Some(_) => Made::Updated,
@@ -209,8 +223,6 @@ impl Store {
             }
             kept.id = Some(done.variant_id);
         }
-        let on = kept.id.as_ref().filter(|_| kept.made != Made::Nothing);
-        fs::write(folder.join(KEPT), on.map_or("", |id| id))?;
         Ok(kept)
     }
 

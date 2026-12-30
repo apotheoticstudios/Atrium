@@ -297,6 +297,9 @@ const shapes = {
   outfits: (
     <path d="M8.6 3.2 3 6.4l2.1 4.3 2-.9V20.8h9.8V9.8l2 .9L21 6.4l-5.6-3.2a3.4 3.4 0 0 1-6.8 0z" />
   ),
+  clothing: (
+    <path d="M12 2.2a3.7 3.7 0 1 0 0 7.4 3.7 3.7 0 0 0 0-7.4zM7.7 10.6 4 21.2h16l-3.7-10.6a6.4 6.4 0 0 1-8.6 0z" />
+  ),
   settings: (
     <path
       fillRule="evenodd"

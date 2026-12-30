@@ -1,0 +1,408 @@
+//! Rules for which NPC wears what. The program `atrium-clothing` turns them into files for Spell
+//! Perk Item Distributor. It is not a part of Atrium. Without it, the page for that is not there.
+use crate::{
+    helper::Helper,
+    library,
+    outfits::Kept,
+    plugins::{self, Line},
+    preview::{data_path, digest},
+    read_rows, unpack, Failure, Inspect, Result, Store, Target,
+};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{collections::BTreeMap, fs, path::PathBuf, process::Command, thread, time::Duration};
+use tempfile::TempDir;
+
+pub(crate) const PROGRAM: Helper = Helper {
+    file: "atrium-clothing",
+    called: "The program for clothing",
+    code: "CLOTHING",
+};
+const MISSING: Failure = Failure::new(
+    "NO_CLOTHING_PROGRAM",
+    "The program for the clothing of NPCs is not beside Atrium.",
+);
+const NO_DISTRIBUTOR: Failure = Failure::new(
+    "NO_DISTRIBUTOR",
+    "Spell Perk Item Distributor is not in the game folder. It dresses the NPCs, so turn its mod on in this profile and deploy.",
+);
+/// Usually it takes a few seconds, but a slow drive with thousands of plugins needs more.
+const PATIENCE: Duration = Duration::from_secs(120);
+const SUBJECT: &str = "Clothing";
+const DISTRIBUTOR: &str = "SKSE/Plugins/po3_SpellPerkItemDistributor.dll";
+
+/// The rules of the user, from top to bottom, and what they say about the clothes of single mods.
+/// Only the program knows what else is in them.
+#[derive(Debug, Default, Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Rules {
+    rules: Vec<Value>,
+    #[serde(default)]
+    clothes: BTreeMap<String, Value>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Clothing {
+    /// What is deployed is not what the rules give now.
+    needed: bool,
+    /// Whether the mod that dresses the NPCs is there.
+    distributor: bool,
+    #[serde(flatten)]
+    choices: Choices,
+    /// None without rules.
+    plan: Option<Plan>,
+}
+#[derive(Debug, Deserialize, Serialize)]
+struct Choices {
+    /// Rules that dress everybody.
+    everyone: Vec<Value>,
+    groups: Vec<Value>,
+    mods: Vec<Value>,
+}
+#[derive(Debug, Deserialize, Serialize)]
+struct Plan {
+    problems: Vec<String>,
+    npcs: Vec<Dressed>,
+    not: Vec<NotDressed>,
+}
+#[derive(Debug, Deserialize, Serialize)]
+struct Dressed {
+    name: String,
+    rule: String,
+    gets: Named,
+}
+#[derive(Debug, Deserialize, Serialize)]
+struct Named {
+    name: String,
+}
+#[derive(Debug, Deserialize, Serialize)]
+struct NotDressed {
+    name: String,
+    rule: String,
+    why: String,
+}
+
+type Files = BTreeMap<String, (String, PathBuf, String, bool)>;
+
+impl Store {
+    /// What the rules do with the mods that are deployed, and what they can name.
+    pub(crate) fn clothing(
+        &mut self,
+        program: Option<PathBuf>,
+        target: &Target,
+        rules: &Rules,
+    ) -> Result<Clothing> {
+        let ready = self.ready_clothing(program, target, false)?;
+        let (choices, written) = thread::scope(|scope| {
+            let written = scope.spawn(|| ready.write(rules));
+            let choices = ready.ask(ready.command("choices"));
+            (choices, written.join())
+        });
+        let (plan, files) = written.unwrap_or_else(|panic| std::panic::resume_unwind(panic))?;
+        let last = self.last_made(&read_rows(&self.0, &target.id)?, SUBJECT)?;
+        let mut deployed = BTreeMap::new();
+        if let Some((_, row)) = last.filter(|(_, row)| row.enabled) {
+            let sql = "SELECT path_key,digest FROM variant_files WHERE variant_id=?1";
+            let mut find = self.0.prepare(sql)?;
+            let all = find.query_map([row.variant_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            deployed = all.collect::<rusqlite::Result<BTreeMap<String, String>>>()?;
+        }
+        let new = files.into_iter();
+        let new = new.map(|(key, (_, file, ..))| (key, digest(&file).unwrap_or_default()));
+        Ok(Clothing {
+            needed: new.collect::<BTreeMap<_, _>>() != deployed,
+            distributor: ready.data.join(DISTRIBUTOR).is_file(),
+            choices: PROGRAM.parse(&choices?)?,
+            plan,
+        })
+    }
+
+    /// Makes a mod of the files for these rules and turns it on in the profile, in place of the
+    /// last one. If nobody gets anything, the caller has to turn that one off.
+    pub(crate) fn keep_clothing(
+        &mut self,
+        program: Option<PathBuf>,
+        target: &Target,
+        rules: &Rules,
+        progress: &mut unpack::Report<'_>,
+    ) -> Result<Kept> {
+        crate::check(&self.0, target)?;
+        let ready = self.ready_clothing(program, target, true)?;
+        let (_, files) = ready.write(rules)?;
+        if !files.is_empty() && !ready.data.join(DISTRIBUTOR).is_file() {
+            return Err(NO_DISTRIBUTOR);
+        }
+        let _guard = library::wait(&self.1, progress)?;
+        crate::check(&self.0, target)?;
+        self.keep_files(target, SUBJECT, files, progress)
+    }
+
+    fn ready_clothing(
+        &mut self,
+        program: Option<PathBuf>,
+        target: &Target,
+        change: bool,
+    ) -> Result<Ready> {
+        let program = program.ok_or(MISSING)?;
+        let data = self.deployed_data(&target.id, change)?;
+        // Only what is deployed counts, so the page does not need to know the latest revision.
+        let sql = "SELECT revision FROM profiles WHERE id=?1";
+        let revision = self.0.query_row(sql, [&target.id], |r| r.get(0))?;
+        let request = Inspect {
+            target: Target {
+                id: target.id.clone(),
+                revision,
+            },
+            draft: None,
+        };
+        let analysis = self.inspect(request, None)?.analysis.unwrap_or_default();
+        let _guard = library::lock(&self.1)?;
+        let folder = tempfile::tempdir()?;
+        let order = self.load_order(&target.id, &analysis)?;
+        let lines = order.iter().filter(|plugin| !plugin.fixed);
+        let lines: Vec<_> = lines.map(Line::from).collect();
+        fs::write(folder.path().join("plugins.txt"), plugins::write(&lines))?;
+        Ok(Ready {
+            program,
+            data,
+            folder,
+        })
+    }
+}
+
+struct Ready {
+    program: PathBuf,
+    data: PathBuf,
+    /// For the load order, the rules and what the program writes.
+    folder: TempDir,
+}
+impl Ready {
+    fn command(&self, what: &str) -> Command {
+        let mut command = Command::new(&self.program);
+        let list = self.folder.path().join("plugins.txt");
+        command.arg(what).arg(&self.data).arg(list);
+        command
+    }
+    fn ask(&self, mut command: Command) -> Result<Vec<u8>> {
+        PROGRAM.ask(&mut command, &[0], &self.data, PATIENCE)
+    }
+
+    /// Who gets what, and the files for it by their keys. None of these if nobody gets anything.
+    fn write(&self, rules: &Rules) -> Result<(Option<Plan>, Files)> {
+        if rules.rules.is_empty() {
+            return Ok(Default::default());
+        }
+        let [list, output] = ["rules.json", "output"].map(|name| self.folder.path().join(name));
+        let text = serde_json::to_vec(rules).map_err(|e| PROGRAM.failed(e.to_string()))?;
+        fs::write(&list, text)?;
+        let mut command = self.command("write");
+        command.arg(&list).arg(&output);
+        let plan: Plan = PROGRAM.parse(&self.ask(command)?)?;
+        let mut files = Files::new();
+        if !plan.npcs.is_empty() {
+            for file in fs::read_dir(&output)? {
+                let file = file?;
+                let name = file.file_name().to_string_lossy().into_owned();
+                if let Some((path, key)) = data_path(&name) {
+                    files.insert(key, (path, file.path(), name, false));
+                }
+            }
+        }
+        Ok((Some(plan), files))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        plugins::tests::{plugin, World},
+        runs::Made,
+        Action,
+    };
+    use serde_json::json;
+
+    const ESP: &str = "Atrium clothing.esp";
+    const INI: &str = "~Atrium clothing_DISTR.ini";
+
+    fn stand_in() -> Option<PathBuf> {
+        crate::helper::stand_in("atrium-clothing")
+    }
+    fn deploy(world: &mut World) {
+        let target = Some(world.target());
+        let plan = world.store.preview_deployment(target, |_| true).unwrap();
+        assert_eq!(plan.blockers.len(), 0, "{:?}", plan.blockers);
+        world.store.apply_deployment(&plan.id, |_| true).unwrap();
+    }
+    fn data(world: &World) -> PathBuf {
+        world.dir.path().join("Skyrim Special Edition/Data")
+    }
+    /// Two mods with clothing, and the one that dresses people.
+    fn world() -> World {
+        let mut world = World::new();
+        world.choose_game(&[("Data/Skyrim.esm", &plugin(1, &[]))]);
+        world.store.choose_game().unwrap();
+        world.add("Distributor", &[(DISTRIBUTOR, b"made up")]);
+        for name in ["Silk", "Wool"] {
+            let file = format!("{name}.esp");
+            world.add(name, &[(&file, &plugin(0, &["Skyrim.esm"]))]);
+        }
+        deploy(&mut world);
+        world
+    }
+    fn rules(groups: &[&str], clothes: Value) -> Rules {
+        let rule = |group| json!({ "name": group, "who": { "groups": [group] }, "mods": ["*"], "kinds": [] });
+        let rules: Vec<_> = groups.iter().map(rule).collect();
+        serde_json::from_value(json!({ "rules": rules, "clothes": clothes })).unwrap()
+    }
+    fn ask(world: &mut World, rules: &Rules) -> Result<Value> {
+        // The page can have an old revision.
+        let target = Target {
+            revision: 0,
+            ..world.target()
+        };
+        Ok(json!(world.store.clothing(stand_in(), &target, rules)?))
+    }
+    fn keep(world: &mut World, rules: &Rules) -> Result<Kept> {
+        let target = world.target();
+        let store = &mut world.store;
+        let kept = store.keep_clothing(stand_in(), &target, rules, &mut |_| true)?;
+        if matches!(kept.made, Made::Added | Made::Updated) {
+            world.rows = read_rows(&world.store.0, &target.id).unwrap();
+            world.saved();
+        }
+        Ok(kept)
+    }
+
+    #[test]
+    fn rules_become_a_mod_that_dresses_people() {
+        let mut world = world();
+        let none = ask(&mut world, &Rules::default()).unwrap();
+        assert_eq!(
+            (&none["needed"], &none["plan"]),
+            (&json!(false), &Value::Null)
+        );
+        assert_eq!(none["distributor"], true);
+        assert_eq!(none["everyone"][1]["name"], "Farmers");
+        assert_eq!(none["mods"][1]["name"], "Wool.esp");
+        assert_eq!(none.get("pieces"), None);
+
+        let guards = rules(&["Guards"], json!({}));
+        let all = ask(&mut world, &guards).unwrap();
+        assert_eq!(all["needed"], true);
+        let first = json!({
+            "name": "First of the Guards", "rule": "Guards", "gets": { "name": "Silk.esp, Wool.esp" }
+        });
+        assert_eq!(all["plan"]["npcs"], json!([first]));
+        assert_eq!(all["plan"]["not"][0]["why"], "Another mod dresses them.");
+        // Only looking changes nothing.
+        assert_eq!(read_rows(&world.store.0, "default").unwrap(), world.rows);
+
+        let kept = keep(&mut world, &guards).unwrap();
+        assert_eq!((&*kept.name, kept.made), ("Clothing Output", Made::Added));
+        deploy(&mut world);
+        assert!(fs::read_to_string(data(&world).join(INI))
+            .unwrap()
+            .contains("Silk.esp"));
+        let order = world.plugins(None).unwrap();
+        let own = order.last().unwrap();
+        assert_eq!((&*own.name, own.enabled), (ESP, true));
+        // Its own files are there now, and that is no reason to do it again.
+        assert_eq!(ask(&mut world, &guards).unwrap()["needed"], false);
+        assert_eq!(keep(&mut world, &guards).unwrap().made, Made::Same);
+
+        // Other rules take the place of the last ones.
+        let both = rules(&["Guards", "Farmers"], json!({ "Silk.esp": null }));
+        assert_eq!(ask(&mut world, &both).unwrap()["needed"], true);
+        assert_eq!(keep(&mut world, &both).unwrap().made, Made::Updated);
+        assert_eq!(world.rows.len(), 4);
+        deploy(&mut world);
+        assert!(!fs::read_to_string(data(&world).join(INI))
+            .unwrap()
+            .contains("Silk.esp"));
+    }
+
+    #[test]
+    fn a_mod_that_is_gone_or_off_needs_other_files() {
+        let mut world = world();
+        let guards = rules(&["Guards"], json!({}));
+        keep(&mut world, &guards).unwrap();
+        deploy(&mut world);
+        world.rows[1].enabled = false;
+        world.save();
+        deploy(&mut world);
+        assert_eq!(ask(&mut world, &guards).unwrap()["needed"], true);
+        assert_eq!(keep(&mut world, &guards).unwrap().made, Made::Updated);
+        deploy(&mut world);
+        let needs = fs::read(data(&world).join(ESP)).unwrap();
+        assert!(!String::from_utf8_lossy(&needs).contains("Silk.esp"));
+        // Whoever turns the mod with the clothes off can have it back.
+        world.rows.last_mut().unwrap().enabled = false;
+        world.save();
+        deploy(&mut world);
+        assert_eq!(ask(&mut world, &guards).unwrap()["needed"], true);
+        assert_eq!(keep(&mut world, &guards).unwrap().made, Made::Updated);
+        assert_eq!(ask(&mut world, &guards).unwrap()["needed"], false);
+    }
+
+    #[test]
+    fn without_anybody_to_dress_it_says_which_mod_to_turn_off() {
+        let mut world = world();
+        let guards = rules(&["Guards"], json!({}));
+        let id = keep(&mut world, &guards).unwrap().id;
+        deploy(&mut world);
+        let nobody = rules(&["Guards"], json!({ "Silk.esp": null, "Wool.esp": null }));
+        for none in [Rules::default(), nobody] {
+            assert_eq!(ask(&mut world, &none).unwrap()["needed"], true);
+            let kept = keep(&mut world, &none).unwrap();
+            assert_eq!((kept.made, &kept.id), (Made::Nothing, &id));
+        }
+        world.rows.last_mut().unwrap().enabled = false;
+        world.save();
+        let none = ask(&mut world, &Rules::default()).unwrap();
+        assert_eq!(none["needed"], false);
+    }
+
+    #[test]
+    fn it_says_why_nobody_can_be_dressed() {
+        let mut world = world();
+        let (target, guards) = (world.target(), rules(&["Guards"], json!({})));
+        let gone = world.store.clothing(None, &target, &guards).unwrap_err();
+        assert_eq!(gone.code, "NO_CLOTHING_PROGRAM");
+        let refuse = data(&world).join("refuse");
+        fs::write(&refuse, "").unwrap();
+        let refused = ask(&mut world, &guards).unwrap_err();
+        let said = "There is a file refuse.";
+        assert_eq!((refused.code, &*refused.message), ("CLOTHING", said));
+        fs::remove_file(refuse).unwrap();
+
+        world.rows[0].enabled = false;
+        world.save();
+        deploy(&mut world);
+        assert_eq!(ask(&mut world, &guards).unwrap()["distributor"], false);
+        assert_eq!(
+            keep(&mut world, &guards).unwrap_err().code,
+            "NO_DISTRIBUTOR"
+        );
+        // Taking the clothes away needs no such mod.
+        assert_eq!(
+            keep(&mut world, &Rules::default()).unwrap().made,
+            Made::Nothing
+        );
+
+        let old = world.target();
+        world.save();
+        let store = &mut world.store;
+        let stale = store.keep_clothing(stand_in(), &old, &guards, &mut |_| true);
+        assert_eq!(stale.unwrap_err().code, "STALE_PROFILE");
+        // The files of the open profile have to be the ones in the game.
+        let copy = Action::Create {
+            name: "Other".into(),
+            source: Some(world.target()),
+        };
+        let id = world.store.execute(copy).unwrap().selected_id.unwrap();
+        let other = Target { id, revision: 1 };
+        let refused = world.store.clothing(stand_in(), &other, &guards);
+        assert_eq!(refused.unwrap_err().code, "NOT_DEPLOYED");
+    }
+}

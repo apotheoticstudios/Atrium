@@ -17,6 +17,7 @@ pub mod preview;
 pub use analysis::{Draft, Inspect, LastResult, Report};
 mod bookmarks;
 pub mod bring;
+mod clothing;
 pub mod handover;
 pub mod health;
 mod helper;

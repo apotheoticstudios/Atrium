@@ -16,6 +16,7 @@ export const pages = {
   plugins: 'Plugins',
   menus: 'Mod settings',
   outfits: 'Outfits',
+  clothing: 'NPC clothing',
   conflicts: 'Conflicts',
   problems: 'Problems',
   tools: 'Tools',
@@ -29,6 +30,7 @@ const own: Page[] = [
   'plugins',
   'menus',
   'outfits',
+  'clothing',
   'conflicts',
   'problems',
   'tools',
@@ -51,6 +53,7 @@ export function Sidebar({
   covered,
   menus,
   outfits,
+  clothing,
   unresolved,
   stopping,
   halted,
@@ -67,6 +70,8 @@ export function Sidebar({
   menus: boolean
   /** Nothing if the program for them is not there, and otherwise whether some have to be built. */
   outfits: boolean | undefined
+  /** The same for the clothing of NPCs. */
+  clothing: boolean | undefined
   unresolved: number
   /** How many problems keep Skyrim from starting. */
   stopping: number
@@ -96,7 +101,7 @@ export function Sidebar({
   }
 }) {
   const link = (key: Page) => {
-    const waits = key === 'collections' || key === 'outfits'
+    const waits = ['collections', 'outfits', 'clothing'].includes(key)
     const number = { conflicts: unresolved, problems: stopping, collections: halted }[key as string]
     const words = waits
       ? 'not finished'
@@ -106,9 +111,11 @@ export function Sidebar({
     const left =
       key === 'outfits' && outfits
         ? 'new ones to build'
-        : number
-          ? `${number.toLocaleString('en-US')} ${words}`
-          : undefined
+        : key === 'clothing' && clothing
+          ? 'not saved yet'
+          : number
+            ? `${number.toLocaleString('en-US')} ${words}`
+            : undefined
     const gear = key === 'settings'
     return (
       <a
@@ -148,7 +155,12 @@ export function Sidebar({
         </p>
       )}
       {own
-        .filter((key) => (key !== 'menus' || menus) && (key !== 'outfits' || outfits !== undefined))
+        .filter(
+          (key) =>
+            (key !== 'menus' || menus) &&
+            (key !== 'outfits' || outfits !== undefined) &&
+            (key !== 'clothing' || clothing !== undefined),
+        )
         .map(link)}
       <DeployButton {...deploy} />
       <div className="at-pins" role="group" aria-label="Tools">

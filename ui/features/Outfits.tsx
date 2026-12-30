@@ -205,7 +205,7 @@ function Choose({
   )
 }
 
-function Facts({ title, lines }: { title: string; lines: [string, string][] }) {
+export function Facts({ title, lines }: { title: string; lines: [string, string][] }) {
   return (
     lines.length > 0 && (
       <div role="group" aria-label={title}>

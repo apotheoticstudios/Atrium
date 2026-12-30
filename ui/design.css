@@ -6407,7 +6407,39 @@ body {
   width: 100%;
   margin: 0;
 }
+.at-clothing .rules > li {
+  grid-template-columns: minmax(0, 1fr) 200px 180px auto;
+}
+.at-clothing .rules .muted {
+  white-space: nowrap;
+}
+.at-clothing .mods > li {
+  grid-template-columns: minmax(0, 0.7fr) minmax(0, 1fr) 150px;
+}
+.at-clothing > select {
+  width: 220px;
+  margin: var(--space-2) 0;
+}
+.at-clothing > p.muted {
+  margin: var(--space-2) 0;
+}
+.at-clothing > .need {
+  margin: var(--space-2) 0;
+  color: var(--warning);
+}
+.at-clothing > .at-find {
+  position: relative;
+  width: 220px;
+  margin-top: var(--space-4);
+}
+.at-outbar > div {
+  display: flex;
+  gap: var(--space-2);
+}
 /* With the pages that need a program, the 13 links share what the rest leaves of a low window. */
 .at-court:has([href='#menus'], [href='#outfits']) a:not(.gear) {
   min-height: clamp(23px, calc((100vh - 317px) / 13), 34px);
+}
+.at-court:has([href='#clothing']) a:not(.gear) {
+  min-height: clamp(21px, calc((100vh - 321px) / 14), 34px);
 }

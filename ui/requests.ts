@@ -14,6 +14,7 @@ import type {
 } from './history'
 import type { ModSettings, SettingsMod } from './modsettings'
 import type { Outfits } from './outfits'
+import type { Clothing } from './clothing'
 import type { IniChange, IniFile, IniSetting, Needed, Save } from './saves'
 import type { Summary } from './preview'
 import type { Fits } from './problems'
@@ -132,6 +133,12 @@ export type InboxAction =
   | { type: 'status' | 'disconnect' | 'send' | 'newToken' }
   | { type: 'connect'; repository: string; token: string }
 
+/** What a program beside Atrium made, as a mod of the profile. */
+export type MadeMod = {
+  name: string
+  made: 'added' | 'updated' | 'same' | 'nothing'
+  id: string | null
+}
 /** What the command `request` answers. Each one is described in `crates/storage/src/requests.rs`. */
 export type Answers = {
   libraryFolder: string
@@ -218,11 +225,12 @@ export type Answers = {
    * BodySlide may start, and nothing comes back after a no. */
   buildOutfits: Outfits | null
   /** Makes a mod of what was built. If nothing was, its last version is still in the profile. */
-  keepOutfits: {
-    name: string
-    made: 'added' | 'updated' | 'same' | 'nothing'
-    id: string | null
-  }
+  keepOutfits: MadeMod
+  /** Whether the program for the clothing of NPCs is there. */
+  hasClothing: boolean
+  clothing: Clothing
+  /** Makes a mod of the rules. If nobody gets anything, its last version is still in the profile. */
+  keepClothing: MadeMod
   /** Whether Skyrim only gets the saves of this profile. */
   ownSaves: boolean
   setOwnSaves: null
