@@ -1,16 +1,25 @@
 //! Rules for which NPC wears what. The program `atrium-clothing` turns them into files for Spell
 //! Perk Item Distributor. It is not a part of Atrium. Without it, the page for that is not there.
 use crate::{
+    health::winner,
     helper::Helper,
     library,
     outfits::Kept,
     plugins::{self, Line},
-    preview::{data_path, digest},
+    preview::{data_path, digest, Analysis},
     read_rows, unpack, Failure, Inspect, Result, Store, Target,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{collections::BTreeMap, fs, path::PathBuf, process::Command, thread, time::Duration};
+use std::{
+    collections::{BTreeMap, HashMap},
+    fmt::Write,
+    fs,
+    path::PathBuf,
+    process::Command,
+    thread,
+    time::Duration,
+};
 use tempfile::TempDir;
 
 pub(crate) const PROGRAM: Helper = Helper {
@@ -31,6 +40,8 @@ const PATIENCE: Duration = Duration::from_secs(120);
 const SUBJECT: &str = "Clothing";
 /// The rules, in the mod with the clothing. So a copy of a profile has them too.
 const LIST: &str = "Atrium clothing.json";
+/// The files that are not deployed yet.
+const OVER: &str = "over.txt";
 const DISTRIBUTOR: &str = "SKSE/Plugins/po3_SpellPerkItemDistributor.dll";
 
 /// The rules of the user, from top to bottom, and what they say about the clothes of single mods.
@@ -185,12 +196,47 @@ impl Store {
         let lines = order.iter().filter(|plugin| !plugin.fixed);
         let lines: Vec<_> = lines.map(Line::from).collect();
         fs::write(folder.path().join("plugins.txt"), plugins::write(&lines))?;
+        fs::write(folder.path().join(OVER), self.not_deployed(&analysis)?)?;
         Ok(Ready {
             helper,
             program,
             data,
             folder,
         })
+    }
+
+    /// The files that the next deployment changes, so that a program sees them before that. A line
+    /// for each: its path in Data, a tab, and where it is, or nothing if it will be gone.
+    fn not_deployed(&self, analysis: &Analysis) -> Result<String> {
+        let sql = "SELECT game,path_key,path,digest,original FROM managed_files,deployment";
+        let mut find = self.0.prepare(sql)?;
+        let mut rows = find.query([])?;
+        let mut deployed = HashMap::new();
+        while let Some(row) = rows.next()? {
+            let (key, path): (String, String) = (row.get(1)?, row.get(2)?);
+            // Beside Data are only programs.
+            let inside = if row.get(0)? { "data/".len() } else { 0 };
+            if inside == 0 || key.starts_with("data/") {
+                let file: (_, String, Option<String>) =
+                    (path[inside..].to_owned(), row.get(3)?, row.get(4)?);
+                deployed.insert(key[inside..].to_owned(), file);
+            }
+        }
+        let [blobs, backups] = ["blobs", "backups"].map(|name| self.1.join(name));
+        let mut list = String::new();
+        for file in &analysis.files {
+            let new = winner(file);
+            let old = deployed.remove(&file.key);
+            if old.is_none_or(|(_, digest, _)| digest != new.digest) {
+                let place = blobs.join(&new.digest);
+                let _ = writeln!(list, "{}\t{}", file.path, place.display());
+            }
+        }
+        for (path, _, original) in deployed.into_values() {
+            let place = original.map(|digest| backups.join(digest));
+            let _ = writeln!(list, "{path}\t{}", place.unwrap_or_default().display());
+        }
+        Ok(list)
     }
 }
 
@@ -206,6 +252,10 @@ impl Ready {
         let mut command = Command::new(&self.program);
         let list = self.folder.path().join("plugins.txt");
         command.arg(what).arg(&self.data).arg(list);
+        // shortcut: `atrium-looks` does not know this yet. Then this is for both.
+        if self.helper.file == PROGRAM.file {
+            command.arg("--over").arg(self.folder.path().join(OVER));
+        }
         command
     }
     pub fn ask(&self, mut command: Command) -> Result<Vec<u8>> {
@@ -359,6 +409,53 @@ mod tests {
         assert!(!fs::read_to_string(data(&world).join(INI))
             .unwrap()
             .contains("Silk.esp"));
+    }
+
+    #[test]
+    fn it_sees_mods_before_they_are_deployed() {
+        let mut world = world();
+        let guards = rules(&["Guards"], json!({}));
+        let list = |world: &mut World| {
+            let (target, helper) = (world.target(), stand_in().unwrap());
+            let ready = world.store.ready_for(&PROGRAM, helper, &target, false);
+            let list = fs::read_to_string(ready.unwrap().folder.path().join(OVER)).unwrap();
+            let mut lines: Vec<_> = list.lines().map(String::from).collect();
+            lines.sort();
+            lines
+        };
+        assert_eq!(list(&mut world), [""; 0]);
+        // A file of the game that a mod replaces comes back when that mod is off.
+        fs::write(data(&world).join("Game.ini"), "of the game").unwrap();
+        world.add("More", &[("game.INI", b"of a mod")]);
+        deploy(&mut world);
+        assert_eq!(list(&mut world), [""; 0]);
+        world.add("Linen", &[("Linen.esp", &plugin(0, &["Skyrim.esm"]))]);
+        for at in [1, 3] {
+            world.rows[at].enabled = false;
+        }
+        world.save();
+        let lines = list(&mut world);
+        let [game, linen, silk] = &*lines else {
+            panic!("{lines:?}")
+        };
+        assert!(linen.starts_with("Linen.esp\t"), "{linen}");
+        assert_eq!(silk, "Silk.esp\t");
+        let (name, place) = game.split_once('\t').unwrap();
+        assert!(name.eq_ignore_ascii_case("game.ini"));
+        assert_eq!(fs::read_to_string(place).unwrap(), "of the game");
+        let all = ask(&mut world, &guards).unwrap();
+        let gets = &all["plan"]["npcs"][0]["gets"]["name"];
+        assert_eq!(gets, "Wool.esp, Linen.esp");
+        // Nothing in the game changes for that.
+        assert!(data(&world).join("Silk.esp").exists());
+        assert!(!data(&world).join("Linen.esp").exists());
+
+        // What was made for it, and is not deployed either, is no reason to do it again.
+        keep(&mut world, &guards).unwrap();
+        assert_eq!(ask(&mut world, &guards).unwrap()["needed"], false);
+        deploy(&mut world);
+        assert_eq!(list(&mut world), [""; 0]);
+        assert_eq!(ask(&mut world, &guards).unwrap()["needed"], false);
     }
 
     #[test]

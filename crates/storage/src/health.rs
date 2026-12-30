@@ -741,7 +741,7 @@ fn from_check(check: Check, skse: bool) -> Problem {
     }
 }
 
-fn winner(file: &crate::preview::PreviewFile) -> &Provider {
+pub(crate) fn winner(file: &crate::preview::PreviewFile) -> &Provider {
     let mut all = file.providers.iter();
     all.find(|p| p.variant_id == file.winner_id)
         .unwrap_or(&file.providers[0])
