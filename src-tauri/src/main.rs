@@ -6,6 +6,7 @@ mod imports;
 mod launcher;
 mod logs;
 mod nexus;
+mod progress;
 mod requests;
 mod runs;
 mod sites;
@@ -741,6 +742,9 @@ fn main() {
             }
             WindowEvent::CloseRequested { .. } => sites::closing(window),
             WindowEvent::Destroyed => sites::closed(window),
+            WindowEvent::Moved(_) | WindowEvent::Resized(_) => {
+                progress::moved(window.app_handle(), window.label())
+            }
             _ => (),
         })
         .invoke_handler(move |invoke| {

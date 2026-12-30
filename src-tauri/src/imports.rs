@@ -2,7 +2,7 @@
 //!
 //! The page names them by a token and never passes a path on, so that it can only import what the
 //! user picked in the dialog of the system or dropped on the window.
-use super::{beside, db, dialog, downloads, logs, nexus, reporter};
+use super::{beside, db, dialog, downloads, logs, nexus, progress, reporter};
 use atrium_storage::{
     installer::{Choice, Inspection, Package},
     log::Source,
@@ -106,6 +106,12 @@ pub fn offer(app: &AppHandle, paths: &[PathBuf]) -> Result<Vec<Offer>, Failure> 
         });
     }
     Ok(result)
+}
+/// Whether the file of this download is about to be installed.
+pub fn is_offered(app: &AppHandle, id: &str) -> bool {
+    let queue = queue(app);
+    let own = |entry: &Entry| progress::id_of(&entry.path).as_deref() == Some(id);
+    queue.entries.iter().any(own)
 }
 pub fn offered(app: &AppHandle, token: u64) -> Result<Entry, Failure> {
     let queue = queue(app);

@@ -13,6 +13,12 @@ export function bytes(n: number): string {
   }
   return `${unit > 1 && n < 99.95 ? Number(n.toFixed(1)) : Math.round(n)} ${UNITS[unit]}`
 }
+export const speedOf = (n: number) => bytes(n) + '/s'
+/** "1.5 of 2.3 GB" */
+export function part(done: number, total: number) {
+  const [a, b] = [bytes(done), bytes(total)]
+  return `${a.split(' ')[1] === b.split(' ')[1] ? a.split(' ')[0] : a} of ${b}`
+}
 
 /** What versions take up in the library, which keeps the ZIP and its files. Files that several mods
  *  have only count once there. */

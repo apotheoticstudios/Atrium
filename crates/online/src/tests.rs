@@ -730,13 +730,19 @@ fn a_file_from_the_window_of_a_site_is_checked_and_kept() {
     };
     setup.downloads.pause("site-2").unwrap();
     setup.downloads.pause_all(true);
+    let started = Instant::now();
+    while find(&setup, "site-2").done != 13 {
+        assert!(started.elapsed() < Duration::from_secs(10));
+        thread::sleep(Duration::from_millis(20));
+    }
     let own = find(&setup, "site-2");
-    assert_eq!(
-        (own.state, own.done, own.outside),
-        (State::Running, 13, true)
-    );
-    assert_eq!(setup.downloads.speed().seconds.iter().sum::<u64>(), 0);
+    assert_eq!((own.state, own.outside), (State::Running, true));
     assert_eq!(setup.downloads.speed().running.len(), 2);
+    // It counts once that second is over.
+    while setup.downloads.speed().seconds.iter().sum::<u64>() != 13 {
+        assert!(started.elapsed() < Duration::from_secs(10));
+        thread::sleep(Duration::from_millis(20));
+    }
 
     setup.downloads.caught(&path, true);
     let ready = setup.ready();
@@ -782,10 +788,12 @@ fn a_window_that_closes_ends_its_downloads() {
     let (_server, api) = shop(PLAIN, &[], |path, _| panic!("{path}"));
     let setup = Setup::new(api);
     let path = setup.downloads.catch("Oak.zip", PAGE, None).unwrap();
-    fs::write(&path, "PK").unwrap();
+    // A browser can have a name of its own for the part.
+    let part = path.with_extension("crdownload");
+    fs::write(&part, "PK").unwrap();
     setup.downloads.caught(&path, false);
     assert_eq!(setup.failure_now(), "STOPPED");
-    assert!(!path.exists());
+    assert!(!part.exists());
     setup.downloads.remove("site-1").unwrap();
     // One that the user cancels goes once the window is done with it.
     let path = setup.downloads.catch("Oak.zip", PAGE, None).unwrap();

@@ -6,7 +6,7 @@ import { Confirm, Menu, menuAt, type Item, type MenuAt } from './Dialog'
 import { again, siteOnly, Track } from './Downloads'
 import { Empty } from './Empty'
 import { failure } from './failure'
-import { bytes, nexusId, sameFile } from './format'
+import { bytes, nexusId, part, sameFile, speedOf } from './format'
 import { hint } from './Hint'
 import { useList, type Column } from './List'
 import { going, SIGN_IN, type Nexus } from './nexus'
@@ -36,12 +36,6 @@ const columns: Column<Past>[] = [
   { label: '', name: 'Actions' },
 ]
 const text = (past: Past) => past.name
-const speedOf = (n: number) => bytes(n) + '/s'
-/** "1.5 of 2.3 GB" */
-function part(done: number, total: number) {
-  const [a, b] = [bytes(done), bytes(total)]
-  return `${a.split(' ')[1] === b.split(' ')[1] ? a.split(' ')[0] : a} of ${b}`
-}
 const left = (bytes: number, speed: number) =>
   speed && bytes ? lasted(Math.max(1, bytes / speed) * 1000) + ' left' : ''
 function dayOf(at: number) {
@@ -473,8 +467,8 @@ function Now({ nexus, api, active }: { nexus: Nexus; api: NexusApi; active: Load
   }, [api, live])
   const far = new Map(speed.running.map((one) => [one.id, one]))
   const all = active.map((load) => ({ load, ...load, ...far.get(load.id) }))
-  const outside = all.some(({ load }) => load.outside)
-  const going = all.filter(({ load }) => load.state !== 'paused' && !load.outside)
+  const going = all.filter(({ load }) => load.state !== 'paused')
+  const waiting = going.filter(({ load, total }) => !total && !load.outside).length
   const sized = going.filter(({ total }) => total)
   const sum = (pick: (one: (typeof all)[number]) => number) =>
     sized.reduce((sum, one) => sum + pick(one), 0)
@@ -491,21 +485,19 @@ function Now({ nexus, api, active }: { nexus: Nexus; api: NexusApi; active: Load
       <div className="top">
         <div className="fig">
           <b className="rate t-title">
-            {sized.length
+            {sized.length || rate
               ? speedOf(rate)
               : going.length
                 ? 'Starting'
-                : outside
-                  ? 'Downloading'
-                  : active.length
-                    ? 'Paused'
-                    : 'No downloads'}
+                : active.length
+                  ? 'Paused'
+                  : 'No downloads'}
           </b>
           <span className="eta t-small muted">
-            {/* Nexus Mods only says how large a file is once it is its turn. */}
-            {sized.length < going.length
-              ? `${(going.length - sized.length).toLocaleString('en-US')} waiting`
-              : left(total - done, rate)}
+            {/* Nexus Mods only says how large a file is once it is its turn, and a site never. */}
+            {waiting
+              ? `${waiting.toLocaleString('en-US')} waiting`
+              : sized.length === going.length && left(total - done, rate)}
           </span>
           <span className="sum t-small muted">{total > 0 && part(done, total)}</span>
         </div>
@@ -529,7 +521,10 @@ function Now({ nexus, api, active }: { nexus: Nexus; api: NexusApi; active: Load
                 >
                   {name}
                 </span>
-                <Track at={total ? (done / total) * 100 : 0} name={name} />
+                <Track
+                  at={total ? (done / total) * 100 : load.outside ? undefined : 0}
+                  name={name}
+                />
                 <span className="t-small muted">
                   {total ? part(done, total) : done ? bytes(done) : ''}
                 </span>
@@ -538,13 +533,11 @@ function Now({ nexus, api, active }: { nexus: Nexus; api: NexusApi; active: Load
                     ? 'Paused'
                     : !runs
                       ? 'Waiting'
-                      : load.outside
-                        ? 'Downloading'
-                        : !total
-                          ? 'Starting'
-                          : done < total
-                            ? speedOf(speed)
-                            : 'Checking'}
+                      : !total && !(load.outside && done)
+                        ? 'Starting'
+                        : !total || done < total
+                          ? speedOf(speed)
+                          : 'Checking'}
                 </span>
                 <span className="t-small muted">{runs && total && left(total - done, speed)}</span>
                 {load.outside ? (

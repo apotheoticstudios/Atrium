@@ -1,7 +1,7 @@
 //! Windows with the websites that the user added. Each one stays on its site, and what it saves is
 //! kept apart from the library. A page in it can ask Atrium for nothing. Atrium takes the archives
 //! that people download there, and never presses anything itself.
-use super::{browse, downloads, work};
+use super::{browse, downloads, progress, work};
 use atrium_online::{Details, NO_MOD};
 use atrium_storage::Failure;
 use serde::{Deserialize, Serialize};
@@ -69,6 +69,8 @@ fn label(site: &str) -> String {
 const NEXUS: &str = "nexusmods.com";
 /// The file that its window is open for.
 static EXPECTED: Mutex<Option<Details>> = Mutex::new(None);
+/// Counts what this window was asked for, so that an answer from before opens nothing any more.
+static TURN: AtomicUsize = AtomicUsize::new(0);
 fn expected() -> MutexGuard<'static, Option<Details>> {
     EXPECTED.lock().unwrap_or_else(PoisonError::into_inner)
 }
@@ -125,7 +127,10 @@ impl Place {
     fn follow(&self, app: &AppHandle, link: &Url) {
         let page = self.page.lock().unwrap_or_else(PoisonError::into_inner);
         if page.as_ref().is_some_and(|page| is_inside(NEXUS, page)) {
-            downloads::open_from(app, &[link.to_string()]);
+            let (handle, label) = (app.clone(), label(&self.site));
+            downloads::follow(app, link.to_string(), move |id| {
+                progress::show(&handle, &label, id)
+            });
         }
     }
     /// A page of another site begins to load. That one belongs into the browser.
@@ -188,7 +193,9 @@ fn download(app: &AppHandle, label: &str, place: &Place, event: DownloadEvent) -
                 .unwrap_or_default()
                 .to_string_lossy();
             let page = place.page.lock().unwrap_or_else(PoisonError::into_inner);
-            let page = page.clone().or_else(|| address(&place.site).ok());
+            // A small window can be on another site, which has no window of its own.
+            let page = page.clone().filter(|page| is_inside(&place.site, page));
+            let page = page.or_else(|| address(&place.site).ok());
             let page = page.as_ref().map(bare).unwrap_or_default();
             let path = match url.scheme() {
                 "https" => {
@@ -200,6 +207,9 @@ fn download(app: &AppHandle, label: &str, place: &Place, event: DownloadEvent) -
             match path {
                 Ok(path) => {
                     destination.clone_from(&path);
+                    if let Some(id) = progress::id_of(&path) {
+                        progress::show(app, &self::label(&place.site), id);
+                    }
                     let label = label.to_owned();
                     coming().push(Coming { label, url, path });
                     true
@@ -249,8 +259,11 @@ fn size(app: &AppHandle) -> (f64, f64) {
     // Without `Failure`, which would log that the first window has no size yet.
     let text = folder(app).ok().map(|folder| fs::read(folder.join(SIZE)));
     let size = text.and_then(|text| serde_json::from_slice(&text.ok()?).ok());
-    size.filter(|(width, height)| *width >= 400.0 && *height >= 300.0)
-        .unwrap_or((1200.0, 800.0))
+    size.filter(fits).unwrap_or((1200.0, 800.0))
+}
+/// One that is minimized has no size on Windows.
+fn fits((width, height): &(f64, f64)) -> bool {
+    *width >= 400.0 && *height >= 300.0
 }
 /// Remembers the size of a site's window when it closes.
 pub fn closing(window: &Window) {
@@ -261,6 +274,9 @@ pub fn closing(window: &Window) {
         return;
     };
     let size = size.to_logical::<f64>(scale);
+    if !fits(&(size.width, size.height)) {
+        return;
+    }
     let text = format!("[{},{}]", size.width.round(), size.height.round());
     let _ = folder(window.app_handle()).and_then(|folder| Ok(fs::write(folder.join(SIZE), text)?));
 }
@@ -277,7 +293,9 @@ pub fn closed(window: &Window) {
     ended(window.app_handle(), lost, false);
     let popups = format!("popup:{label}:");
     for (other, window) in window.app_handle().webview_windows() {
-        if (label == MAIN && other != MAIN) || other.starts_with(&popups) {
+        let own = other.starts_with(&popups) || progress::owner(&other) == Some(label);
+        if own || (label == MAIN && other != MAIN) {
+            closing(&window.as_ref().window());
             let _ = window.destroy();
         }
     }
@@ -290,6 +308,9 @@ fn to_front(window: &WebviewWindow) {
 }
 /// Opens the window of a site, or brings it to the front.
 fn open(app: &AppHandle, host: &str, page: Option<&str>) -> Result<(), Failure> {
+    // Of two at once, the second one has to find the window of the first.
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(PoisonError::into_inner);
     let home = address(host)?;
     let page = page.and_then(|page| Url::parse(page).ok());
     let page = page.filter(|page| is_inside(host, page));
@@ -302,7 +323,9 @@ fn open(app: &AppHandle, host: &str, page: Option<&str>) -> Result<(), Failure> 
     }
     downloads::prepare(app)?;
     fs::create_dir_all(folder(app)?)?;
+    progress::opening(app, &label(host), plain(host));
     build(app, label(host), host, page.unwrap_or(home), None).map_err(|error| {
+        progress::opened(&label(host));
         atrium_storage::logs::error(format!("Window of a site: {error}"));
         Failure::new("SITE_WINDOW", "Could not open the window. Try again.")
     })?;
@@ -310,18 +333,26 @@ fn open(app: &AppHandle, host: &str, page: Option<&str>) -> Result<(), Failure> 
 }
 /// Opens the page where a free account begins the download of a file.
 fn open_file(app: &AppHandle, mod_id: u32, file_id: u32) -> Result<(), Failure> {
+    let turn = TURN.fetch_add(1, Ordering::SeqCst) + 1;
     downloads::prepare(app)?;
     // Without an answer, a file that the browser downloads is one like from any other site.
     let details = downloads::expect(app, mod_id, file_id);
+    // The user can have stopped or gone on while Nexus Mods answered.
+    if TURN.load(Ordering::SeqCst) != turn {
+        return Ok(());
+    }
     *expected() = details;
     let page = downloads::page_of(mod_id, Some(file_id));
     open(app, NEXUS, Some(&page))
 }
 /// Closes that window, unless it still downloads something else.
 fn close_file(app: &AppHandle) {
+    TURN.fetch_add(1, Ordering::SeqCst);
     expected().take();
     let label = label(NEXUS);
-    if !coming().iter().any(|one| one.label == label) {
+    let popups = format!("popup:{label}:");
+    let is_own = |one: &Coming| one.label == label || one.label.starts_with(&popups);
+    if !coming().iter().any(is_own) {
         if let Some(window) = app.get_webview_window(&label) {
             closing(&window.as_ref().window());
             let _ = window.destroy();
@@ -351,6 +382,11 @@ fn build(
         .general_autofill_enabled(false)
         .disable_drag_drop_handler()
         .on_permission_request(|_, _| PermissionResponse::Deny);
+    // Elsewhere this would add a script to the page.
+    #[cfg(windows)]
+    {
+        builder = builder.zoom_hotkeys_enabled(true);
+    }
     if let Ok(folder) = folder(app) {
         builder = builder.data_directory(folder.join("data"));
     }
@@ -388,6 +424,7 @@ fn build(
         if load.event() != PageLoadEvent::Started || url.scheme() == "about" {
             return;
         }
+        progress::opened(window.label());
         if !here.popup && !is_inside(&here.site, url) {
             return here.leave(window, url.clone());
         }

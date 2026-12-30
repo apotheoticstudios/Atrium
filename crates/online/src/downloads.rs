@@ -40,6 +40,8 @@ const TICK: Duration = Duration::from_millis(100);
 const PART: &str = "part";
 const DETAILS: &str = "details.json";
 const LOG: &str = "log.json";
+/// How often this looks how much a window has of a file.
+const MEASURED: Duration = Duration::from_millis(500);
 /// How many entries without a file the log keeps. The oldest go first.
 const KEPT: usize = 500;
 
@@ -70,7 +72,7 @@ pub struct Download {
     /// The bytes that are here, and all bytes as soon as that is known.
     pub done: u64,
     pub total: Option<u64>,
-    /// The window of a site downloads it, which can neither pause nor say how fast that is.
+    /// The window of a site downloads it, which cannot pause.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub outside: bool,
     #[serde(flatten)]
@@ -224,17 +226,6 @@ impl Entry {
             removed: false,
         }
     }
-    /// The bytes that are here. Only the folder knows that while a window works on it.
-    fn done(&self, folder: &Path) -> u64 {
-        if !self.outside {
-            return self.done;
-        }
-        // The browser can have another name for the file until it is complete.
-        let files = fs::read_dir(folder.join(self.details.id()));
-        let files = files.into_iter().flatten().flatten();
-        let parts = files.filter(|file| file.file_name() != DETAILS);
-        parts.map(|file| length(&file.path())).sum()
-    }
     fn total(&self) -> Option<u64> {
         let Details {
             partial, listed, ..
@@ -244,6 +235,13 @@ impl Entry {
     }
 }
 
+/// The files of a download in its folder. A browser can have another name for one until it is
+/// complete.
+fn parts(folder: &Path) -> impl Iterator<Item = PathBuf> {
+    let files = fs::read_dir(folder).into_iter().flatten().flatten();
+    let parts = files.filter(|file| file.file_name() != DETAILS);
+    parts.map(|file| file.path())
+}
 fn length(path: &Path) -> u64 {
     path.symlink_metadata().map_or(0, |meta| meta.len())
 }
@@ -413,7 +411,7 @@ impl Downloads {
             .map(|entry| Download {
                 id: entry.details.id(),
                 state: entry.state,
-                done: entry.done(&self.folder),
+                done: entry.done,
                 total: entry.total(),
                 outside: entry.outside,
                 details: entry.details.clone(),
@@ -449,7 +447,7 @@ impl Downloads {
         let now = self.second();
         let running = |entry: &mut Entry| Far {
             id: entry.details.id(),
-            done: entry.done(&self.folder),
+            done: entry.done,
             total: entry.total(),
             speed: entry.meter.speed(now),
         };
@@ -927,17 +925,43 @@ impl Downloads {
             state: State::Running,
             busy: true,
             outside: true,
+            meter: Meter::starting(self.second()),
             ..Entry::new(details)
         });
         drop(entries);
         // The window waits for this answer, and nothing else may keep it waiting.
-        let this = self.clone();
-        thread::spawn(move || this.changed());
+        let this = Arc::downgrade(self);
+        thread::spawn(move || {
+            if let Some(this) = this.upgrade() {
+                this.changed();
+            }
+            while this.upgrade().is_some_and(|this| this.measure(&id)) {
+                thread::sleep(MEASURED);
+            }
+        });
         Ok(folder.join(PART))
+    }
+    /// Notes how much of a file a window has, which only the folder knows. Says whether it still
+    /// works on it.
+    fn measure(&self, id: &str) -> bool {
+        let done = parts(&self.folder.join(id)).map(|part| length(&part)).sum();
+        let now = self.second();
+        let more = self.with(id, |entry| {
+            let more = u64::saturating_sub(done, entry.done);
+            entry.outside.then(|| {
+                entry.done = done;
+                entry.meter.add(now, more);
+                more
+            })
+        });
+        let Ok(Some(more)) = more else { return false };
+        self.meter().add(now, more);
+        true
     }
     /// The window is done with the file that it got this path for.
     pub fn caught(self: &Arc<Self>, path: &Path, whole: bool) {
         let Some(id) = self.owner(path) else { return };
+        self.measure(id);
         let Ok((details, stop)) = self.with(id, |e| (e.details.clone(), e.stop.clone())) else {
             return;
         };
@@ -954,7 +978,9 @@ impl Downloads {
         let result = check();
         if result.is_err() {
             // Nothing can go on with it.
-            let _ = fs::remove_file(path);
+            for part in parts(&self.folder.join(id)) {
+                let _ = fs::remove_file(part);
+            }
         }
         self.finish(id, result);
     }

@@ -19,6 +19,10 @@ export default defineConfig({
       ],
     },
   },
+  build: {
+    // The second one is the card over the window of a site.
+    rollupOptions: { input: ['index.html', 'progress.html'] },
+  },
   test: {
     include: ['ui/tests/**/*.test.{ts,tsx}'],
     environment: 'jsdom',

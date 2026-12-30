@@ -697,7 +697,8 @@ export function useNexus(
     know(offer: Offer, variants: Variant[]): Offer {
       if (offer.site) return { ...offer, add: true }
       const load = last.current?.downloads.find(
-        ({ state, filename }) => state === 'finished' && filename === offer.filename,
+        // The same name on another site says nothing about this one.
+        ({ state, filename, site }) => state === 'finished' && !site && filename === offer.filename,
       )
       if (!load || load.collection) return offer
       const own = wanted.current.get(load.id)

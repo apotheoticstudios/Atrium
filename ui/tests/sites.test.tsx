@@ -76,17 +76,17 @@ test('the address of a site is only its host', () => {
     expect(hostOf(wrong), wrong).toBeUndefined()
 })
 
-test('a download of a site has no pause and no part in the speed', async () => {
+test('a download of a site shows how fast it is, and has no pause', async () => {
   const own = nexus()
   own.all.downloads = [fromSite(1, { state: 'running', outside: true, done: 0, at: null })]
   own.known.speed = {
-    seconds: [],
-    running: [{ id: 'site-1', done: 1024 * 1024, total: null, speed: 0 }],
+    seconds: [2048],
+    running: [{ id: 'site-1', done: 1024 * 1024, total: null, speed: 2048 }],
   }
   await start(own)
   await visit('downloads')
-  expect(texts('.at-active li')).toEqual(['Pines1 MBDownloading'])
-  expect(texts('.at-now .fig > *')).toEqual(['Downloading', '', ''])
+  expect(texts('.at-active li')).toEqual(['Pines1 MB2 KB/s'])
+  expect(texts('.at-now .fig > *')).toEqual(['2 KB/s', '', ''])
   expect(document.querySelector('[aria-label="Pause Pines"]')).toBeNull()
   expect(query<HTMLButtonElement>('.at-tools .pause').disabled).toBe(true)
   await press('Cancel Pines')
@@ -361,4 +361,24 @@ test('Premium never needs the window', async () => {
   await press('Download Lake')
   expect(own.done).toContain('download 1 1')
   expect(pages(sites)).toEqual([])
+})
+
+test('a file that somebody drops is not the one of a site with the same name', async () => {
+  const own = nexus()
+  const [offer] = [offerOf(1)]
+  own.all.downloads = [
+    fromSite(1, {
+      ...{ state: 'finished', filename: offer.filename },
+      error: { code: 'NO_SKYRIM_FILES', message: 'No.' },
+    }),
+  ]
+  const sources: unknown[] = []
+  const importZip: LibraryApi['importZip'] = async (fixture, details, _, source) => {
+    sources.push(source)
+    return bridge({ fixture, details })
+  }
+  await start(own, { importZip })
+  await act(async () => app.drop({ Ok: [offer] }))
+  await installed()
+  expect(sources).toEqual([undefined])
 })

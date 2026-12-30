@@ -5,7 +5,7 @@ use super::{
     imports::offer,
     launcher::open_local,
     nexus::{needs, NEEDS_AT_ONCE},
-    work,
+    progress, work,
 };
 use atrium_online::{
     check_updates, handles_links, md5, parse_link, set_handles_links, Account, Api, Details,
@@ -341,8 +341,7 @@ pub fn secrets(app: &AppHandle) -> Vec<String> {
 /// Offers a complete download for import, the way a dropped file is.
 fn announce(app: &AppHandle, ready: Ready) {
     if ready.details.site.is_some() {
-        let id = ready.path.parent().and_then(Path::file_name);
-        let id = id.map(|id| id.to_string_lossy().into_owned());
+        let id = progress::id_of(&ready.path);
         let offers = offer(app, &[ready.path]).map(|mut offers| {
             for offer in &mut offers {
                 offer.site.clone_from(&id);
@@ -439,16 +438,17 @@ pub fn judged<T>(
     result: Result<T, Failure>,
 ) -> Result<T, Failure> {
     let nexus = app.try_state::<Nexus>();
-    let Some(nexus) = nexus.filter(|nexus| nexus.downloads.site(archive).is_some()) else {
-        return result;
-    };
+    let nexus = nexus.filter(|nexus| nexus.downloads.site(archive).is_some());
     result.map_err(|failure| {
         let failure = match failure.code {
             "CANCELLED" | "BUSY" => return failure,
-            "BAD_ZIP" | "NOT_ZIP" => DAMAGED,
+            "BAD_ZIP" | "NOT_ZIP" if nexus.is_some() => DAMAGED,
             _ => failure,
         };
-        nexus.downloads.refused(archive, &failure);
+        if let Some(nexus) = nexus {
+            nexus.downloads.refused(archive, &failure);
+        }
+        progress::refused(archive, &failure);
         failure
     })
 }
@@ -481,9 +481,22 @@ pub fn open_from(app: &AppHandle, arguments: &[String]) {
     let Some(link) = arguments.iter().find(is_link).cloned() else {
         return;
     };
+    follow(app, link, |_| ());
+}
+/// Downloads the file of an nxm link, and then passes the ID of that on.
+pub fn follow(app: &AppHandle, link: String, then: impl FnOnce(String) + Send + 'static) {
     let app = app.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let result = nexus(&app).and_then(|nexus| open(nexus, &link));
+        if let (
+            Ok(()),
+            Ok(Link::File {
+                mod_id, file_id, ..
+            }),
+        ) = (&result, parse_link(&link))
+        {
+            then(format!("{mod_id}-{file_id}"));
+        }
         *problem() = result.err();
         changed(&app);
     });
@@ -681,6 +694,19 @@ fn act(app: &AppHandle, action: NexusAction) -> Result<NexusState, Failure> {
 #[tauri::command]
 pub async fn nexus_downloads(app: AppHandle, action: NexusAction) -> Result<NexusState, Failure> {
     work("Asking Nexus Mods", move || act(&app, action)).await
+}
+
+/// All downloads with their bytes a second.
+pub fn far(app: &AppHandle) -> Vec<(Download, u64)> {
+    let Some(nexus) = app.try_state::<Nexus>() else {
+        return Vec::new();
+    };
+    let running = nexus.downloads.speed().running;
+    let speed = |id: &str| running.iter().find(|far| far.id == id).map(|far| far.speed);
+    let all = nexus.downloads.list().into_iter();
+    all.map(|load| (speed(&load.id).unwrap_or(0), load))
+        .map(|(speed, load)| (load, speed))
+        .collect()
 }
 
 /// How fast files arrive, for the page to ask each second. The numbers are there without it.

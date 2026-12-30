@@ -143,16 +143,17 @@ function useFar(nexus: Nexus, load: Load) {
   const text = texts[load.state] ?? ''
   return { text, at: total && going(load) && done ? (done / total) * 100 : undefined }
 }
-export const Track = ({ at, name }: { at: number; name: string }) => (
+/** Without `at`, nobody knows how much there is to do. */
+export const Track = ({ at, name }: { at: number | undefined; name: string }) => (
   <div
-    className="at-track"
+    className={'at-track' + (at === undefined ? ' busy' : '')}
     role="progressbar"
     aria-label={name}
     aria-valuemin={0}
     aria-valuemax={100}
-    aria-valuenow={Math.floor(at)}
+    aria-valuenow={at === undefined ? undefined : Math.floor(at)}
   >
-    <i style={{ width: at + '%' }} />
+    <i style={at === undefined ? undefined : { width: at + '%' }} />
   </div>
 )
 

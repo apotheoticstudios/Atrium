@@ -4235,6 +4235,93 @@ ol {
   width: var(--at);
   background: var(--action);
 }
+.at-track.busy i {
+  width: 30%;
+  border-radius: inherit;
+  animation: at-busy 1.4s ease-in-out infinite;
+}
+@keyframes at-busy {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(334%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .at-track.busy i {
+    width: 100%;
+    opacity: 0.4;
+    animation: none;
+  }
+}
+/* A window of its own over that of a site. `progress.rs` has the same heights. */
+.at-progress {
+  position: relative;
+  box-sizing: border-box;
+  height: 100vh;
+  border: 1px solid var(--line-strong);
+  background: var(--sheet);
+  color: var(--ink);
+  overflow: hidden;
+  user-select: none;
+}
+.at-progress .one {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-content: center;
+  gap: 1px 10px;
+  box-sizing: border-box;
+  height: 56px;
+  padding: 0 36px 0 12px;
+}
+.at-progress .one + .one {
+  border-top: 1px solid var(--line);
+}
+.at-progress .one > :not(:has(> .i)) {
+  grid-column: 2;
+}
+.at-progress .one > span:has(> .i) {
+  grid-row: 1 / 3;
+  align-self: center;
+}
+.at-progress .blocked {
+  color: var(--blocked);
+}
+.at-progress .n {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.at-progress .at-track {
+  height: 4px;
+  margin-top: 3px;
+  border: 0;
+}
+.at-progress p {
+  margin: 0;
+  padding: 0 12px;
+  line-height: 24px;
+}
+.at-progress .x {
+  position: absolute;
+  top: 8px;
+  right: 6px;
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  border-radius: var(--radius-xs);
+  color: var(--ink-muted);
+}
+.at-progress .x:hover {
+  background: var(--hover);
+  color: var(--ink);
+}
+.at-progress .x .i {
+  width: 10px;
+  height: 10px;
+}
 .at-court {
   border-radius: var(--radius-xl);
   background: var(--court);
