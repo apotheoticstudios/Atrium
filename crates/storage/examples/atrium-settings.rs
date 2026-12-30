@@ -11,7 +11,21 @@ fn main() {
         let mut problems = Vec::new();
         let mut mods = |folder, place| mods(&data.join(folder), place, &mut problems);
         let mut all = mods("MCM/Settings", "file");
-        all.extend(mods("SKSE/Plugins", "plugin"));
+        let mut plugins = mods("SKSE/Plugins", "plugin");
+        for one in &mut plugins {
+            for (key, value) in brought(args.get(2), one["name"].as_str().unwrap()) {
+                let settings = one["pages"][0]["settings"].as_array_mut().unwrap();
+                match settings.iter_mut().find(|setting| setting["id"] == *key) {
+                    Some(setting) => setting["default"] = json!(value),
+                    None => {
+                        let mut new = setting(&key, &value, "plugin");
+                        (new["default"], new["missing"]) = (json!(value), json!(true));
+                        settings.push(new);
+                    }
+                }
+            }
+        }
+        all.extend(plugins);
         return println!("{}", json!({ "mods": all, "problems": problems }));
     }
     let (name, id) = (args[2], args[3]);
@@ -24,10 +38,18 @@ fn main() {
         true => data.join("SKSE/Plugins").join(name),
         false => data.join("MCM/Settings").join(format!("{name}.ini")),
     };
-    let text = read(&file).unwrap_or_else(|problem| {
+    let mut text = read(&file).unwrap_or_else(|problem| {
         eprintln!("{problem}");
         exit(1);
     });
+    for (key, value) in brought(args.get(5), name) {
+        if !text
+            .lines()
+            .any(|line| line.starts_with(&format!("{key}=")))
+        {
+            text += &format!("\n{key}={value}");
+        }
+    }
     let lines = text.lines().map(|line| match line.split_once('=') {
         Some((key, _)) if key == id => format!("{key}={value}"),
         _ => line.to_owned(),
@@ -37,6 +59,24 @@ fn main() {
 
 fn read(file: &Path) -> Result<String, String> {
     fs::read_to_string(file).map_err(|_| format!("{}: It is not UTF-8.", file.display()))
+}
+/// What the mod has in the file with this name.
+fn brought(first: Option<&&str>, name: &str) -> Vec<(String, String)> {
+    let Some(first) = first else {
+        return Vec::new();
+    };
+    let file = Path::new(first).join("SKSE/Plugins");
+    let text = read(&file.join(name.to_lowercase())).unwrap_or_default();
+    let lines = text.lines().filter_map(|line| line.split_once('='));
+    lines
+        .map(|(key, value)| (key.into(), value.into()))
+        .collect()
+}
+fn setting(key: &str, value: &str, place: &str) -> serde_json::Value {
+    json!({
+        "id": key, "group": "", "title": key, "help": "", "place": place,
+        "kind": "text", "value": value, "default": (place == "file").then_some("1"),
+    })
 }
 fn mods(folder: &Path, place: &str, problems: &mut Vec<String>) -> Vec<serde_json::Value> {
     let files = fs::read_dir(folder).into_iter().flatten();
@@ -55,10 +95,7 @@ fn mods(folder: &Path, place: &str, problems: &mut Vec<String>) -> Vec<serde_jso
                     "odd" => println!("odd"),
                     _ => (),
                 }
-                json!({
-                    "id": key, "group": "", "title": key, "help": "", "place": place,
-                    "kind": "text", "value": value, "default": menu.then_some("1"),
-                })
+                setting(key, value, place)
             })
             .collect();
         let title = file.file_stem().unwrap().to_string_lossy();

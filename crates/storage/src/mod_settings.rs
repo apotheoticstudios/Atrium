@@ -16,12 +16,14 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
     collections::{BTreeMap, HashMap},
+    ffi::OsStr,
     fs,
     io::ErrorKind,
     path::{Path, PathBuf},
     process::Command,
     time::Duration,
 };
+use tempfile::TempDir;
 
 pub(crate) const PROGRAM: Helper = Helper {
     file: "atrium-settings",
@@ -100,7 +102,8 @@ impl Store {
     ) -> Result<ModSettings> {
         let program = program.ok_or(MISSING)?;
         let data = self.deployed_data(&target.id, false)?;
-        let mut all = list(&program, &data)?;
+        let (first, from) = self.originals(target)?;
+        let mut all = list(&program, &data, first.path())?;
         let mut managed = self.0.prepare(
             "SELECT EXISTS(SELECT 1 FROM managed_files WHERE path_key IN (?1,'data/'||?1))",
         )?;
@@ -108,25 +111,30 @@ impl Store {
             one.shared = !managed.query_row([one.file()], |r| r.get(0))?;
         }
         drop(managed);
-        if all.mods.iter().any(Mod::is_plugin) {
-            self.name_plugins(&program, target, &mut all.mods)?;
-        }
+        self.name_plugins(&from, &mut all.mods)?;
         Ok(all)
     }
 
-    /// Changes a setting, or takes back what the mod had there if there is no value.
+    /// Changes a setting, or takes back what the mod had there if there is no value. A missing one
+    /// is only in the file as its mod brought it, so the program adds it first.
     pub(crate) fn set_mod_setting(
-        &self,
+        &mut self,
         program: Option<PathBuf>,
         target: &Target,
         [name, id]: [&str; 2],
         value: Option<&str>,
+        missing: bool,
     ) -> Result<()> {
         let program = program.ok_or(MISSING)?;
+        let first = match missing {
+            true => Some(self.originals(target)?.0),
+            false => None,
+        };
         let _guard = library::lock(&self.1)?;
         let data = self.deployed_data(&target.id, true)?;
         let what = [if value.is_some() { "set" } else { "reset" }];
-        let rest = [name, id].into_iter().chain(value);
+        let rest = [name, id].into_iter().chain(value).map(OsStr::new);
+        let rest = rest.chain(first.iter().map(|first| first.path().as_os_str()));
         run(&program, &what, &data, rest, PATIENCE).map(drop)
     }
 
@@ -221,55 +229,44 @@ impl Store {
         Ok(all.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// Files of SKSE plugins do not say which mod they are from or what was in them at first. The
-    /// library knows both.
-    fn name_plugins(&mut self, program: &Path, target: &Target, mods: &mut [Mod]) -> Result<()> {
+    /// The files of SKSE plugins as their mods brought them, in a folder like Data, and the ID of
+    /// the version that each is from.
+    fn originals(&mut self, target: &Target) -> Result<(TempDir, HashMap<String, String>)> {
         let analysis = self.checked(target)?;
         let saved = self.saved_settings()?;
         let folder = tempfile::tempdir()?;
         let plugins = folder.path().join("SKSE/Plugins");
         fs::create_dir_all(&plugins)?;
-        let mut from: HashMap<String, &Provider> = HashMap::new();
+        let mut from = HashMap::new();
         for (key, winner) in brought(&analysis, &saved) {
             let Some(name) = key.strip_prefix("skse/plugins/") else {
                 continue;
             };
-            from.insert(name.to_owned(), winner);
+            from.insert(name.to_owned(), winner.variant_id.clone());
             // One that the library has lost has no default either.
             let _ = fs::copy(
                 self.1.join("blobs").join(&winner.digest),
                 plugins.join(name),
             );
         }
-        let first = list(program, folder.path())?;
-        let mut defaults = HashMap::new();
-        for one in first.mods {
-            let name = one.name.to_lowercase();
-            for setting in one.pages.into_iter().flat_map(|page| page.settings) {
-                defaults.insert((name.clone(), setting.id), setting.value);
-            }
-        }
+        Ok((folder, from))
+    }
+
+    /// Files of SKSE plugins do not say which mod they are from.
+    fn name_plugins(&self, from: &HashMap<String, String>, mods: &mut [Mod]) -> Result<()> {
         let mut names = HashMap::new();
-        for variant in from.values().map(|winner| &winner.variant_id) {
+        for variant in from.values() {
             let sql = "SELECT name FROM variants WHERE id=?1";
             let name: String = self.0.query_row(sql, [variant], |r| r.get(0))?;
             names.insert(variant, name);
         }
-        let own = mods.iter_mut().filter(|one| one.is_plugin());
-        for one in own {
-            let name = one.name.to_lowercase();
-            if let Some(winner) = from.get(&name) {
-                let named = &names[&winner.variant_id];
-                let same = |other: &&&Provider| other.variant_id == winner.variant_id;
-                one.title = match from.values().filter(same).count() {
+        for one in mods.iter_mut().filter(|one| one.is_plugin()) {
+            if let Some(variant) = from.get(&one.name.to_lowercase()) {
+                let named = &names[variant];
+                one.title = match from.values().filter(|other| *other == variant).count() {
                     1 => named.clone(),
                     _ => format!("{named}: {}", one.title),
                 };
-            }
-            for setting in one.pages.iter_mut().flat_map(|page| &mut page.settings) {
-                if let Some(default) = defaults.remove(&(name.clone(), setting.id.clone())) {
-                    setting.default = default;
-                }
             }
         }
         Ok(())
@@ -323,8 +320,9 @@ fn is_private(text: &str) -> bool {
     })
 }
 
-fn list(program: &Path, data: &Path) -> Result<ModSettings> {
-    let text = run(program, &["list"], data, [], PATIENCE)?;
+/// `first` has the files as the mods brought them.
+fn list(program: &Path, data: &Path, first: &Path) -> Result<ModSettings> {
+    let text = run(program, &["list"], data, [first.as_os_str()], PATIENCE)?;
     let mut all: ModSettings = PROGRAM.parse(&text)?;
     for problem in &mut all.problems {
         *problem = inside(data, problem);
@@ -337,7 +335,7 @@ fn run<'a>(
     program: &Path,
     what: &[&str],
     data: &Path,
-    rest: impl IntoIterator<Item = &'a str>,
+    rest: impl IntoIterator<Item = &'a OsStr>,
     patience: Duration,
 ) -> Result<Vec<u8>> {
     let mut command = Command::new(program);
@@ -388,16 +386,16 @@ mod tests {
         let target = world.target();
         json!(world.store.mod_settings(stand_in(), &target).unwrap())
     }
-    fn set(world: &World, name: &str, id: &str, value: Option<&str>) -> Result<()> {
+    fn set(world: &mut World, name: &str, id: &str, value: Option<&str>) -> Result<()> {
         let target = world.target();
-        let store = &world.store;
-        store.set_mod_setting(stand_in(), &target, [name, id], value)
+        let store = &mut world.store;
+        store.set_mod_setting(stand_in(), &target, [name, id], value, false)
     }
 
     #[test]
     fn plugins_have_the_name_and_the_first_settings_of_their_mod() {
         let mut world = world();
-        set(&world, "Lamp.ini", "fSize", Some("9")).unwrap();
+        set(&mut world, "Lamp.ini", "fSize", Some("9")).unwrap();
         let all = ask(&mut world);
         let mods = all["mods"].as_array().unwrap();
         let told = mods.iter().map(|one| {
@@ -432,7 +430,7 @@ mod tests {
     fn a_change_stays_with_the_profile() {
         let mut world = world();
         let lamp = data(&world).join("SKSE/Plugins/Lamp.ini");
-        set(&world, "Lamp.ini", "fSize", Some("a \"b\" %PATH% & c")).unwrap();
+        set(&mut world, "Lamp.ini", "fSize", Some("a \"b\" %PATH% & c")).unwrap();
         let changed = "bOn=1\nfSize=a \"b\" %PATH% & c";
         assert_eq!(fs::read_to_string(&lamp).unwrap(), changed);
         let target = world.target();
@@ -445,10 +443,52 @@ mod tests {
             ask(&mut world)["mods"][2]["pages"][0]["settings"][1]["default"],
             "2"
         );
-        set(&world, "Oak", "bLeaves", Some("0")).unwrap();
-        set(&world, "Oak", "bLeaves", None).unwrap();
+        set(&mut world, "Oak", "bLeaves", Some("0")).unwrap();
+        set(&mut world, "Oak", "bLeaves", None).unwrap();
         let oak = fs::read_to_string(data(&world).join("MCM/Settings/Oak.ini"));
         assert_eq!(oak.unwrap(), "bLeaves=1");
+    }
+
+    #[test]
+    fn a_kept_file_gets_the_new_settings_of_an_update() {
+        let mut world = world();
+        let lamp = data(&world).join("SKSE/Plugins/Lamp.ini");
+        let read = || fs::read_to_string(&lamp).unwrap();
+        set(&mut world, "Lamp.ini", "fSize", Some("9")).unwrap();
+        world.rows.remove(0);
+        let new = b"bOn=1\nfSize=3\niColor=5\niGlow=6";
+        world.add("Lamps", &[("SKSE/Plugins/Lamp.ini", new)]);
+        let target = world.target();
+        deploy(&mut world, Some(target.clone()));
+        let lamps = |world: &mut World| {
+            let all = ask(world);
+            let mut mods = all["mods"].as_array().unwrap().iter();
+            let one = mods.find(|one| one["name"] == "Lamp.ini").unwrap();
+            let settings = one["pages"][0]["settings"].as_array().unwrap().iter();
+            let short = |s: &Value| json!([s["id"], s["value"], s["default"], s["missing"]]);
+            settings.map(short).collect::<Value>()
+        };
+        let expected = json!([
+            ["bOn", "1", "1", null],
+            ["fSize", "9", "3", null],
+            ["iColor", "5", "5", true],
+            ["iGlow", "6", "6", true]
+        ]);
+        assert_eq!(lamps(&mut world), expected);
+        assert_eq!(read(), "bOn=1\nfSize=9");
+        let place = ["Lamp.ini", "iColor"];
+        let mut add = |value| {
+            let store = &mut world.store;
+            store.set_mod_setting(stand_in(), &target, place, Some(value), true)
+        };
+        add("refuse").unwrap_err();
+        assert_eq!(read(), "bOn=1\nfSize=9");
+        add("7").unwrap();
+        assert_eq!(read(), "bOn=1\nfSize=9\niColor=7\niGlow=6");
+        // It is the file of this profile from now on.
+        deploy(&mut world, None);
+        deploy(&mut world, Some(target));
+        assert_eq!(lamps(&mut world)[2], json!(["iColor", "7", "5", null]));
     }
 
     fn save(world: &mut World) -> Result<Value> {
@@ -468,7 +508,7 @@ mod tests {
             source: Some(world.target()),
         };
         let other = world.store.execute(other).unwrap().selected_id.unwrap();
-        set(&world, "Lamp.ini", "fSize", Some("9")).unwrap();
+        set(&mut world, "Lamp.ini", "fSize", Some("9")).unwrap();
         let made = save(&mut world).unwrap();
         let expected = json!({ "name": "Settings of Default", "files": 2, "private": [] });
         assert_eq!(made, expected);
@@ -498,7 +538,7 @@ mod tests {
         // Later changes make a newer version of the same mod, also with another name.
         let sql = "UPDATE variants SET name='Mine' WHERE id LIKE 'made-%'";
         world.store.0.execute(sql, []).unwrap();
-        set(&world, "Lamp.ini", "fSize", Some("7")).unwrap();
+        set(&mut world, "Lamp.ini", "fSize", Some("7")).unwrap();
         fs::write(&ash, "bLeaves=5").unwrap();
         assert_eq!(save(&mut world).unwrap()["name"], "Mine");
         assert_eq!(files(&world), (4, both.to_vec()));
@@ -585,7 +625,7 @@ mod tests {
         let place = ["Lamp.ini", "fSize"];
         let refused = world
             .store
-            .set_mod_setting(stand_in(), &other, place, Some("9"));
+            .set_mod_setting(stand_in(), &other, place, Some("9"), false);
         assert_eq!(refused.unwrap_err().code, "NOT_DEPLOYED");
         deploy(&mut world, None);
         let target = world.target();
@@ -596,7 +636,7 @@ mod tests {
     #[test]
     fn a_program_that_does_not_do_its_work_says_so() {
         let mut world = world();
-        let refused = set(&world, "Lamp.ini", "fSize", Some("refuse")).unwrap_err();
+        let refused = set(&mut world, "Lamp.ini", "fSize", Some("refuse")).unwrap_err();
         let said = (refused.code, &*refused.message);
         assert_eq!(said, ("MOD_SETTINGS", "Not this value."));
         // Nobody needs to see the folders above Data.
@@ -605,7 +645,7 @@ mod tests {
         let odd = Path::new("SKSE").join("Plugins").join("Odd.ini");
         let odd = format!("{}: It is not UTF-8.", odd.display());
         assert_eq!(ask(&mut world)["problems"], json!([odd]));
-        let refused = set(&world, "Odd.ini", "iOne", Some("1")).unwrap_err();
+        let refused = set(&mut world, "Odd.ini", "iOne", Some("1")).unwrap_err();
         assert_eq!(refused.message, odd);
         let target = world.target();
         let gone = world.store.mod_settings(None, &target).unwrap_err();
@@ -617,7 +657,7 @@ mod tests {
             "{gone:?}"
         );
         fs::write(folder.join("MCM/Settings/Ash.ini"), "odd=1").unwrap();
-        let odd = list(&stand_in().unwrap(), &folder).unwrap_err();
+        let odd = list(&stand_in().unwrap(), &folder, &folder).unwrap_err();
         assert!(odd.message.starts_with("Its answer is odd: "), "{odd:?}");
         fs::write(folder.join("MCM/Settings/Ash.ini"), "hang=1").unwrap();
         let start = Instant::now();
@@ -627,9 +667,9 @@ mod tests {
         assert!(start.elapsed() < Duration::from_secs(20));
         // While something else changes the library, nothing changes here.
         let busy = library::lock(&world.store.1).unwrap();
-        let refused = set(&world, "Lamp.ini", "fSize", Some("5")).unwrap_err();
+        let refused = set(&mut world, "Lamp.ini", "fSize", Some("5")).unwrap_err();
         assert_eq!(refused.code, "LIBRARY_BUSY");
         drop(busy);
-        set(&world, "Lamp.ini", "fSize", Some("5")).unwrap();
+        set(&mut world, "Lamp.ini", "fSize", Some("5")).unwrap();
     }
 }

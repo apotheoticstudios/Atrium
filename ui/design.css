@@ -6245,6 +6245,18 @@ body {
   overflow-wrap: anywhere;
 }
 
+.at-dialog.at-menus[open] {
+  display: flex;
+  flex-direction: column;
+  width: min(1080px, 100% - 32px);
+  max-width: none;
+  height: min(760px, 100% - 32px);
+  max-height: none;
+  overflow: hidden;
+}
+.at-menus > :is(.at-logs, .at-zero) {
+  flex: 1;
+}
 .at-mcm {
   grid-template-columns: 216px minmax(0, 1fr);
 }
@@ -6277,7 +6289,8 @@ body {
 .at-mcm .at-logbar > .muted {
   padding-right: 8px;
 }
-.at-app > main .at-mcm .at-set {
+.at-mcm > div > .at-set {
+  max-width: none;
   max-height: 100%;
   padding-bottom: var(--space-3);
   overflow: hidden auto;
@@ -6285,6 +6298,9 @@ body {
   scrollbar-color: var(--line-strong) transparent;
 }
 .at-mcm .at-set [role='group'] {
+  /* It cuts off what is outside, such as the frame of a button with the focus. */
+  margin: 0 -6px;
+  padding: 0 6px;
   content-visibility: auto;
   contain-intrinsic-height: auto 300px;
 }
@@ -6486,10 +6502,6 @@ body {
 .at-looks .more > select {
   width: 260px;
   margin: 0;
-}
-/* With the page that needs a program, the 12 links share what the rest leaves of a low window. */
-.at-court:has([href='#menus']) a:not(.gear) {
-  min-height: clamp(23px, calc((100vh - 313px) / 12), 34px);
 }
 /* Only the lists scroll, so its buttons can always be seen. */
 .at-dialog.at-builder[open] {

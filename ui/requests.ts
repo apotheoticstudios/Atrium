@@ -213,8 +213,6 @@ export type Answers = {
   /** All files that the profile has, with their settings. */
   iniSettings: [IniFile, IniSetting[]][]
   setIni: null
-  /** Whether the program for the settings of mods is there. */
-  hasModSettings: boolean
   modSettings: ModSettings
   /** Goes back to the default of the mod if there is no value. */
   setModSetting: null

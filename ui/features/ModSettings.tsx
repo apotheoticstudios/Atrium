@@ -10,9 +10,10 @@ import {
 } from 'react'
 import type { DeploymentState } from '../deployment'
 import { Icon } from '../icons'
-import type { ModMenu, ModSetting, ModSettings as All, Value } from '../modsettings'
+import type { ModMenu, ModSetting, ModSettings as Found, Value } from '../modsettings'
 import type { Desk } from '../requests'
 import type { Profile, Target } from '../types'
+import { Dialog } from './Dialog'
 import { Empty } from './Empty'
 import { failure } from './failure'
 import { hint } from './Hint'
@@ -34,14 +35,41 @@ const plain = (text: string) => text.replace(/<\/?(font|b|i|u|p|br|img)\b[^>]*>/
 
 /** The settings of all mods, which count from the next start of Skyrim. Each change saves itself. */
 export function ModSettings({
-  desk,
-  profile,
-  installed,
-  off,
-  save,
-  refresh,
-  tell,
-}: {
+  deploy,
+  ...props
+}: Props & { deploy: { off?: string; go: () => void } }) {
+  const { profile, installed, close } = props
+  const there = installed?.deployed?.id === profile.id
+  return (
+    <Dialog title="Mod settings" className="at-menus" close={close}>
+      {there ? (
+        <All {...props} />
+      ) : (
+        <Empty text={`Deploy ${profile.name} to see the settings of its mods here.`} />
+      )}
+      <footer>
+        <button
+          className={'at-btn t-strong ' + (there ? 'primary' : 'quiet cancel')}
+          onClick={close}
+        >
+          {there ? 'Done' : 'Close'}
+        </button>
+        {!there && (
+          <button
+            className="at-btn t-strong primary"
+            disabled={!!deploy.off}
+            {...hint(deploy.off)}
+            onClick={deploy.go}
+          >
+            Deploy
+          </button>
+        )}
+      </footer>
+    </Dialog>
+  )
+}
+
+type Props = {
   desk: Desk
   profile: Profile
   installed: DeploymentState | undefined
@@ -52,8 +80,10 @@ export function ModSettings({
   /** For a new mod in the library. */
   refresh: () => Promise<unknown>
   tell: (note: Note) => void
-}) {
-  const [all, setAll] = useState<All>()
+  close: () => void
+}
+function All({ desk, off, save, refresh, tell, close }: Props) {
+  const [all, setAll] = useState<Found>()
   const [error, setError] = useState('')
   const [turn, setTurn] = useState(0)
   const [chosen, setChosen] = useState<string>()
@@ -65,8 +95,12 @@ export function ModSettings({
   const [first, setFirst] = useState(new Map<string, Value>())
   const [refused, setRefused] = useState(new Map<string, string>())
   const [state, setState] = useState('')
-  const there = installed?.deployed?.id === profile.id
   const writes = useRef(0)
+  const here = useRef(true)
+  useEffect(() => {
+    here.current = true
+    return () => void (here.current = false)
+  }, [])
   /** The newest value for each setting that is on its way. */
   const next = useRef(new Map<string, { value: Value; reset: boolean }>())
   // Skyrim changes settings too, so they are read again when somebody comes back from it.
@@ -76,7 +110,6 @@ export function ModSettings({
     return () => removeEventListener('focus', again)
   }, [])
   useEffect(() => {
-    if (!there) return
     let wanted = true
     const before = writes.current
     save()
@@ -94,7 +127,7 @@ export function ModSettings({
     return () => {
       wanted = false
     }
-  }, [desk, there, off, turn])
+  }, [desk, off, turn])
 
   async function change(menu: ModMenu, setting: ModSetting, value: Value, reset = false) {
     const key = idOf(menu, setting)
@@ -123,18 +156,24 @@ export function ModSettings({
           name: menu.name,
           id: setting.id,
           value: own ? null : String(sent.value),
+          missing: setting.missing,
         })
         saved = sent.value
       }
       setState('Saved')
     } catch (err) {
       show(saved)
-      const message = failure(err).message.replace(setting.id, plain(setting.title) || setting.id)
+      const name = plain(setting.title) || setting.id
+      const message = failure(err).message.replace(setting.id, name)
       setRefused((all) => new Map(all).set(key, message))
       setState('')
+      // Leaving a field changes it too, and that can be the click that closes all this.
+      if (!here.current) tell({ kind: 'cross', title: 'Can’t change ' + name, text: message })
     }
     next.current.delete(key)
     writes.current++
+    // The other new ones of this mod are in its file now as well.
+    if (setting.missing) setTurn((n) => n + 1)
   }
 
   async function makeMod() {
@@ -150,8 +189,9 @@ export function ModSettings({
       const files = made.private.length > 3 ? made.private : undefined
       const note = { title: 'Saved ' + made.name, text: text.join(' '), files }
       tell({ kind: made.private.length ? 'warning' : 'check', ...note })
+      close()
     } catch (err) {
-      tell({ kind: 'cross', title: 'Can’t save the settings as a mod', text: failure(err).message })
+      setError(failure(err).message)
     }
     setState('')
   }
@@ -235,7 +275,6 @@ export function ModSettings({
     return { total, mods }
   }, [found, first, valueOf])
 
-  if (!there) return <Empty text={`Deploy ${profile.name} to see the settings of its mods here.`} />
   if (!all)
     return error ? (
       <Empty text={error}>
@@ -481,6 +520,9 @@ function Row({
             {help}
           </span>
         )}
+        {setting.missing && (
+          <span className="t-small muted">New from the mod, not in your file yet</span>
+        )}
       </div>
       {fixed ? (
         <span className="t-small muted">Only in the game</span>
@@ -541,7 +583,11 @@ function Field({ id, setting, value, disabled, set }: Control) {
       onBlur={() => draft !== String(value) && finish(draft)}
       onKeyDown={(e) => {
         if (e.key === 'Enter') e.currentTarget.blur()
-        if (e.key === 'Escape') setDraft(String(value))
+        // It would close the dialog too.
+        if (e.key === 'Escape' && draft !== String(value)) {
+          e.preventDefault()
+          setDraft(String(value))
+        }
       }}
     />
   )

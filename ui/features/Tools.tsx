@@ -46,6 +46,7 @@ const known: { file: RegExp; icon?: IconName; use: string }[] = [
   { file: /^atrium.clothing/i, icon: 'clothing', use: 'New clothes for people' },
   { file: /^atrium.outfits/i, icon: 'outfits', use: 'Clothing for your body' },
   { file: /^atrium.looks/i, icon: 'looks', use: 'Shapes and skins for people' },
+  { file: /^atrium.settings/i, icon: 'menus', use: 'Settings of all mods' },
   { file: /wrye/i, use: 'Merging changes' },
   { file: /synthesis/i, use: 'Patches' },
 ]

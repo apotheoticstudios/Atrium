@@ -18,6 +18,8 @@ export type ModSetting = Kind & {
   value: Value
   /** Null if nobody knows it. */
   default: Value
+  /** Only the file of the mod has it, such as after an update, and not the one that counts. */
+  missing?: true
 }
 export type ModMenu = {
   name: string

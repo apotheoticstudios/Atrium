@@ -14,7 +14,6 @@ export const pages = {
   profiles: 'Profiles',
   mods: 'Mods',
   plugins: 'Plugins',
-  menus: 'Mod settings',
   conflicts: 'Conflicts',
   problems: 'Problems',
   tools: 'Tools',
@@ -23,7 +22,7 @@ export const pages = {
 }
 export type Page = keyof typeof pages
 const shared: Page[] = ['library', 'browse', 'downloads', 'collections', 'profiles']
-const own: Page[] = ['mods', 'plugins', 'menus', 'conflicts', 'problems', 'tools', 'logs']
+const own: Page[] = ['mods', 'plugins', 'conflicts', 'problems', 'tools', 'logs']
 
 export type Pin = {
   id: string
@@ -39,7 +38,6 @@ export function Sidebar({
   go,
   profile,
   covered,
-  menus,
   waiting,
   unresolved,
   stopping,
@@ -53,8 +51,6 @@ export function Sidebar({
   profile: string | undefined
   /** Another profile opens in place of the pages, so none of them can. */
   covered: boolean
-  /** The program for the settings of mods is there. */
-  menus: boolean
   /** What waits in the windows that open from Tools. */
   waiting: string
   unresolved: number
@@ -137,7 +133,7 @@ export function Sidebar({
           {profile}
         </p>
       )}
-      {own.filter((key) => key !== 'menus' || menus).map(link)}
+      {own.map(link)}
       <DeployButton {...deploy} />
       <div className="at-pins" role="group" aria-label="Tools">
         {pins.map((pin) => (

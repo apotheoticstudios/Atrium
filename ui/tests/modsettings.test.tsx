@@ -18,9 +18,12 @@ import {
   query,
   text,
   type,
+  until,
   visit,
   wait,
 } from './app'
+
+app.own = true
 
 const own = (more: Partial<ModSetting> & Pick<ModSetting, 'id' | 'kind'>) =>
   ({ group: '', title: more.id, help: '', place: 'file', default: null, ...more }) as ModSetting
@@ -72,7 +75,7 @@ const MODS: ModSettings = {
   ],
 }
 
-type Sent = { name: string; id: string; value: string | null }
+type Sent = { name: string; id: string; value: string | null; missing?: true }
 /** A deployed profile whose mods have these settings. A change takes until `answer` is called. */
 async function open(
   more: {
@@ -94,24 +97,28 @@ async function open(
   const waiting: (() => void)[] = []
   let lists = 0
   const ask = (async (type: string, body: Sent) => {
-    if (type === 'hasModSettings') return true
     if (type === 'modSettings') {
       if (lists++) await more.list?.()
       return structuredClone(more.mods ?? MODS)
     }
     if (type === 'saveModSettings') return more.made!()
     if (type !== 'setModSetting') return desk.ask(type as never, body)
-    const { name, id, value } = body
-    sent.push({ name, id, value })
+    const { name, id, value, missing } = body
+    sent.push({ name, id, value, missing })
     if (more.slow) await new Promise<void>((done) => waiting.push(done))
     if (more.refuse) throw { code: 'MOD_SETTINGS', message: more.refuse }
     return null
   }) as Desk['ask']
   await mount({ desk: { ...desk, ask } })
   await wait(200)
-  await visit('menus')
+  await openMenus()
   await wait(100)
   return { sent, answer: () => act(async () => waiting.shift()!()), lists: () => lists }
+}
+async function openMenus() {
+  await visit('tools')
+  await until(() => button('Run Mod settings'))
+  await press('Run Mod settings')
 }
 const row = (name: string) =>
   [...document.querySelectorAll<HTMLElement>('.at-mcm li')].find(
@@ -367,7 +374,7 @@ test('the search looks through all mods', async () => {
   expect(mods()).toEqual(['Magic Lamp7'])
   expect(document.querySelectorAll('.at-mcm li')).toHaveLength(7)
   await type(labelled('Search all settings'), 'nothing has this')
-  expect(text('main')).toContain('No settings match.')
+  expect(text('.at-menus')).toContain('No settings match.')
   await type(labelled('Search all settings'), '')
   expect(mods()).toHaveLength(2)
   expect(text('.at-mcm nav > p')).toBe('1 file cannot be read')
@@ -378,40 +385,100 @@ test('changed settings can be saved as a mod', async () => {
   let made = () => ({ name: 'Settings of Default', files: 2, private: [] as string[] })
   await open({ made: () => made() })
   await press('Save as a mod')
+  expect(document.querySelector('.at-menus')).toBeNull()
   expect(text('body')).toContain('Saved Settings of Default')
   expect(text('body')).toContain('2 files with changed settings, for a collection.')
   expect(text('body')).not.toContain('Not in it')
   expect(button('Show files')).toBeUndefined()
   made = () => ({ name: 'Mine', files: 1, private: ['SKSE/Plugins/Talk.ini'] })
+  await openMenus()
   await press('Save as a mod')
   expect(text('body')).toContain('Not in it: SKSE/Plugins/Talk.ini, because of a key')
   expect(button('Show files')).toBeUndefined()
   made = () => ({ name: 'Mine', files: 1, private: ['1.ini', '2.ini', '3.ini', '4.ini'] })
+  await openMenus()
   await press('Save as a mod')
   expect(text('body')).toContain('Not in it: 1.ini, 2.ini and 2 more, because of a key')
   expect(button('Show files')).toBeTruthy()
   made = () => {
     throw { code: 'NO_CHANGED_SETTINGS', message: 'All settings are as the mods brought them.' }
   }
+  await openMenus()
   await press('Save as a mod')
-  expect(text('body')).toContain('All settings are as the mods brought them.')
+  expect(text('.at-menus')).toContain('All settings are as the mods brought them.')
   expect(button('Save as a mod')!.disabled).toBe(false)
 })
 
-test('nothing changes while Skyrim runs, and the page needs its program and a deploy', async () => {
+test('it is a window that Tools and its pin open, and that closes without losing anything', async () => {
+  const { sent, answer } = await open({ slow: true, refuse: 'iDrops: From 0 to 9.' })
+  await act(async () => lines()[1].click())
+  const field = row('iDrops').querySelector('input')!
+  await act(async () => field.focus())
+  await type(field, '99')
+  const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })
+  await act(async () => field.dispatchEvent(escape))
+  // The dialog stays, and only the text goes back.
+  expect([escape.defaultPrevented, field.value]).toEqual([true, '3'])
+  await enter(field, '99')
+  await press('Done')
+  expect(document.querySelector('.at-menus')).toBeNull()
+  expect(sent).toHaveLength(1)
+  await answer()
+  await wait()
+  expect(text('.at-note')).toContain('Can’t change iDrops')
+  expect(text('.at-note')).toContain('iDrops: From 0 to 9.')
+
+  await press('Pin Mod settings')
+  const pins = () =>
+    [...document.querySelectorAll('.at-pins button')].map((pin) => pin.getAttribute('aria-label'))
+  expect(pins()).toEqual(['Purge mods', 'Run Mod settings'])
+  await visit('mods')
+  await press('Run Mod settings')
+  expect(row('Lamp burns')).toBeTruthy()
+  await press('Done')
+  await visit('tools')
+  await press('Pin Purge mods')
+  expect(pins()).toEqual(['Run Mod settings'])
+})
+
+test('new settings of an update are marked, and go into the file with the first change', async () => {
+  const mods = structuredClone(MODS)
+  const fresh = { kind: 'number', whole: true, place: 'plugin', missing: true } as const
+  const rain = mods.mods[1].pages[0].settings
+  rain.push(own({ ...fresh, id: 'iWind', value: 4, default: 4 }))
+  rain.push(own({ ...fresh, id: 'iFog', value: 1, default: 1 }))
+  const { sent, lists } = await open({
+    mods,
+    list: async () => rain.forEach((setting) => delete setting.missing),
+  })
+  await act(async () => lines()[1].click())
+  const marked = () =>
+    ['iDrops', 'iWind', 'iFog'].map((name) => row(name).textContent!.includes('New from the mod'))
+  expect(marked()).toEqual([false, true, true])
+  await enter(row('iDrops').querySelector('input')!, '4')
+  expect(lists()).toBe(1)
+  await enter(row('iWind').querySelector('input')!, '7')
+  expect(sent.map(({ id, missing }) => [id, missing])).toEqual([
+    ['iDrops:Main', undefined],
+    ['iWind', true],
+  ])
+  expect(lists()).toBe(2)
+  expect(marked()).toEqual([false, false, false])
+})
+
+test('nothing changes while Skyrim runs, and the window needs a deploy', async () => {
   await open()
   const live = { id: 1, game: true, subject: 'Skyrim', hung: false, processes: [] }
   const ask = (async (type: string, body: object) => {
-    if (type === 'hasModSettings') return true
     if (type === 'modSettings') return MODS
     if (type === 'openRuns') return [live]
     return desk.ask(type as never, body as never)
   }) as Desk['ask']
   await mount({ desk: { ...desk, ask } })
   await wait(200)
-  await visit('menus')
+  await openMenus()
   await wait(100)
-  expect(text('main')).toContain('Close Skyrim to change settings.')
+  expect(text('.at-menus')).toContain('Close Skyrim to change settings.')
   const controls = document.querySelectorAll<HTMLInputElement>('.at-mcm li :is(input, button)')
   expect(controls.length).toBeGreaterThan(5)
   expect([...controls].every((control) => control.disabled)).toBe(true)
@@ -419,12 +486,9 @@ test('nothing changes while Skyrim runs, and the page needs its program and a de
   const { id } = bridge({ deployment: { type: 'preview', target: null } }) as { id: string }
   bridge({ deployment: { type: 'apply', id } })
   await mount({ desk: { ...desk, ask } })
-  await visit('menus')
-  expect(text('main')).toContain('Deploy Default to see the settings of its mods here.')
-  const none = (async (type: string, body: object) =>
-    type === 'hasModSettings' ? false : desk.ask(type as never, body as never)) as Desk['ask']
-  await mount({ desk: { ...desk, ask: none } })
-  expect(document.querySelector('nav a[href="#menus"]')).toBeNull()
+  await openMenus()
+  expect(text('.at-menus')).toContain('Deploy Default to see the settings of its mods here.')
+  expect(button('Deploy')!.disabled).toBe(true)
 })
 
 test('it works with the library and a program, from the file and back into it', async () => {
@@ -437,15 +501,14 @@ test('it works with the library and a program, from the file and back into it', 
     rows: [{ variantId, enabled: true }],
   })
   const { folder } = bridge({ deployment: { type: 'choose' } }) as { folder: string }
-  const target = { id: 'default', revision: (await profile()).revision }
-  const { id } = bridge({ deployment: { type: 'preview', target } }) as { id: string }
-  bridge({ deployment: { type: 'apply', id } })
   mkdirSync(join(folder, 'MCM', 'Settings'), { recursive: true })
   writeFileSync(join(folder, 'MCM', 'Settings', 'Oak.ini'), 'bLeaves=0')
   await mount()
   await wait(200)
-  await visit('menus')
-  await wait(300)
+  await openMenus()
+  // It deploys first and is back with the settings.
+  await press('Deploy')
+  await until(() => document.querySelector('.at-mcm'))
   expect(mods()).toEqual(['Oak1', 'Quiet Rain1'])
   await act(async () => lines()[1].click())
   await enter(row('iDrops').querySelector('input')!, '9')
@@ -458,12 +521,15 @@ test('it works with the library and a program, from the file and back into it', 
   const { variants } = await dispatch({ type: 'load' })
   expect(variants.map(({ name }) => name).sort()).toEqual(['Quiet Rain', 'Settings of Default'])
   expect((await profile()).rows.at(-1)!.enabled).toBe(true)
-  // The page goes on with the profile as it is now.
+  // It goes on with the profile as it is now.
+  await openMenus()
+  await wait(300)
+  await act(async () => lines()[1].click())
   expect(row('iDrops').querySelector('input')!.value).toBe('9')
   await enter(row('iDrops').querySelector('input')!, 'refuse')
   await wait(300)
   expect(row('iDrops').textContent).toContain('Not this value.')
-  await press('Undo iDrops')
+  await press('Reset iDrops')
   await wait(300)
   expect(readFileSync(file, 'utf8')).toBe('iDrops=3')
 })

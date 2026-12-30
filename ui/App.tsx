@@ -475,11 +475,6 @@ export function App(props: AppProps) {
     return [...starting, ...ids]
   }, [starting, live, launch?.tools])
 
-  const [menus, setMenus] = useState(false)
-  useEffect(() => {
-    void props.desk?.ask('hasModSettings').then(setMenus, () => {})
-  }, [props.desk])
-
   const headings = useSections({ desk: props.desk, profile: saved, save, show: setNote })
   const { notes, edit } = useNotes(props.desk, variants.size)
   const [editing, setEditing] = useState<string[] | null>(null)
@@ -1274,7 +1269,6 @@ export function App(props: AppProps) {
         }}
         profile={turning?.profile.name ?? profile.name}
         covered={covered}
-        menus={menus}
         waiting={Object.values(waits)
           .flatMap((one) => one?.news ?? [])
           .join(', ')}
@@ -1435,18 +1429,6 @@ export function App(props: AppProps) {
             tell={setNote}
           />
         )}
-        {page === 'menus' && (
-          <ModSettings
-            key={saved.id}
-            desk={props.desk!}
-            profile={saved}
-            installed={installed}
-            off={running.includes('game') ? 'Close Skyrim to change settings.' : held}
-            save={save}
-            refresh={() => perform({ type: 'load' })}
-            tell={setNote}
-          />
-        )}
         {page === 'conflicts' && (
           <Conflicts
             key={saved.id}
@@ -1550,6 +1532,26 @@ export function App(props: AppProps) {
       )}
       {popup?.kind === 'clothing' && <Clothing clothing={clothing} {...frame} />}
       {popup?.kind === 'looks' && <Looks looks={looks} {...frame} />}
+      {popup?.kind === 'settings' && props.desk && (
+        <ModSettings
+          key={saved.id}
+          desk={props.desk}
+          profile={saved}
+          installed={installed}
+          off={running.includes('game') ? 'Close Skyrim to change settings.' : held}
+          deploy={{
+            off: held ?? off,
+            go: () => {
+              setPopup(undefined)
+              void deploy.before(() => setPopup({ kind: 'settings', note: null }))
+            },
+          }}
+          save={save}
+          refresh={() => perform({ type: 'load' })}
+          tell={setNote}
+          close={() => setPopup(undefined)}
+        />
+      )}
       {shown && (
         <EventDetails
           first={shown}

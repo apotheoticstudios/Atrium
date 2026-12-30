@@ -191,8 +191,6 @@ pub enum Request {
         target: Target,
         changes: Vec<IniChange>,
     },
-    /// Whether the program for the settings of mods is there.
-    HasModSettings,
     ModSettings {
         target: Target,
     },
@@ -202,6 +200,9 @@ pub enum Request {
         id: String,
         /// None for the default of the mod.
         value: Option<String>,
+        /// Whether the file does not have it yet, such as after an update of the mod.
+        #[serde(default)]
+        missing: bool,
     },
     /// Makes a mod of the changed settings.
     SaveModSettings {
@@ -559,7 +560,6 @@ impl Store {
 
             Request::IniSettings { target } => json!(self.ini_settings(&target)?),
             Request::SetIni { target, changes } => json!(self.set_ini(&target, &changes)?),
-            Request::HasModSettings => json!(mod_settings::PROGRAM.find().is_some()),
             Request::ModSettings { target } => {
                 json!(self.mod_settings(mod_settings::PROGRAM.find(), &target)?)
             }
@@ -568,10 +568,11 @@ impl Store {
                 name,
                 id,
                 value,
+                missing,
             } => {
                 let place = [name.as_str(), &id];
                 let program = mod_settings::PROGRAM.find();
-                json!(self.set_mod_setting(program, &target, place, value.as_deref())?)
+                json!(self.set_mod_setting(program, &target, place, value.as_deref(), missing)?)
             }
             Request::SaveModSettings { target } => {
                 json!(self.save_mod_settings(&target, &mut progress)?)
