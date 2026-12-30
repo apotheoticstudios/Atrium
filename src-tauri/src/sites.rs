@@ -246,10 +246,9 @@ fn folder(app: &AppHandle) -> Result<PathBuf, Failure> {
     Ok(local.map_err(std::io::Error::other)?.join("sites"))
 }
 fn size(app: &AppHandle) -> (f64, f64) {
-    let text = folder(app).and_then(|folder| Ok(fs::read(folder.join(SIZE))?));
-    let size = text
-        .ok()
-        .and_then(|text| serde_json::from_slice(&text).ok());
+    // Without `Failure`, which would log that the first window has no size yet.
+    let text = folder(app).ok().map(|folder| fs::read(folder.join(SIZE)));
+    let size = text.and_then(|text| serde_json::from_slice(&text.ok()?).ok());
     size.filter(|(width, height)| *width >= 400.0 && *height >= 300.0)
         .unwrap_or((1200.0, 800.0))
 }
