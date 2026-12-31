@@ -63,6 +63,11 @@ const AT_ONCE = 100
 const TWICE: Worst = { icon: 'warning', name: 'A key does two things', color: 'warning' }
 const TWICE_NOW = 'Keys that do more than one thing'
 const HARM: Worst = { icon: 'warning', name: 'Its author warns about a value', color: 'warning' }
+const DAMAGED: Worst = {
+  icon: 'warning',
+  name: 'Its settings file is damaged',
+  color: 'warning',
+}
 const NOT_SET: Worst = { icon: 'warning', name: 'Something is not set', color: 'warning' }
 /** Before a game, a menu can have its names in other letters than after it, and so can two versions
  * of a mod. Skyrim does not tell them apart, but these files do. */
@@ -679,6 +684,21 @@ export function ModSettings({
     setState('')
   }
 
+  /** Puts the file of a mod in the place of a damaged one. */
+  async function repair({ name }: ModMenu) {
+    setState('Putting the file back')
+    setError('')
+    try {
+      const changes = [{ name, id: '', value: null, missing: false }]
+      const [why] = await desk.ask('setModSettings', { target: await save(), changes })
+      if (why) setError(why)
+      setTurn((n) => n + 1)
+    } catch (err) {
+      setError(failure(err).message)
+    }
+    setState('')
+  }
+
   async function makeMod() {
     setState('Making the mod')
     setError('')
@@ -867,7 +887,8 @@ export function ModSettings({
             settings: page.settings.filter((one) => has(menu, page.title, one, wanted)),
           }))
       const all = pages.flatMap(({ settings }) => settings)
-      return { menu, pages, any: all.length > 0, total: all.filter(isSetting).length }
+      const any = all.length > 0 || (own && !!menu.damaged)
+      return { menu, pages, any, total: all.filter(isSetting).length }
     })
     return mods
       .filter(({ any }) => any)
@@ -1208,7 +1229,11 @@ export function ModSettings({
       ? 'Same in every save'
       : undefined
   /** Our part in the game is not there, so nothing in a save can be set. */
-  const held = !!open && !isIn && open.menu.pages.every((page) => page.settings.every(isFixed))
+  const held =
+    !!open &&
+    !open.menu.damaged &&
+    !isIn &&
+    open.menu.pages.every((page) => page.settings.every(isFixed))
   const title = onKeys
     ? 'All keys'
     : onChanged
@@ -1351,8 +1376,8 @@ export function ModSettings({
                       name={plain(menu.title)}
                       here={menu === open?.menu}
                       own={changedOf([menu]) > 0}
-                      worst={harmed.has(menu.name) ? HARM : undefined}
-                      end={total.toLocaleString('en-US')}
+                      worst={menu.damaged ? DAMAGED : harmed.has(menu.name) ? HARM : undefined}
+                      end={menu.damaged ? '' : total.toLocaleString('en-US')}
                       go={() => {
                         setChosen(menu.name)
                         setAt(0)
@@ -1574,6 +1599,16 @@ export function ModSettings({
               read={!!theirs || !!error}
               choose={setSource}
               all={() => takeAll(different)}
+            />
+          ) : open?.menu.damaged ? (
+            <Part
+              title={DAMAGED.name}
+              about={`${open.menu.damaged.replace(/\.?$/, '.')} So the mod cannot read it either. The damaged file stays beside the new one, with “.damaged” at its end.`}
+              aside={
+                <Tool off={busy} onClick={() => void repair(open.menu)}>
+                  Use the file of the mod
+                </Tool>
+              }
             />
           ) : open ? (
             <>

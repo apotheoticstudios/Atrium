@@ -44,6 +44,10 @@ pub struct Mod {
     /// The game ended twice while it was read or set, so our part in the game left it out.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub crashed: bool,
+    /// Why the file with its settings cannot be read, although the one that its mod brought can.
+    /// `reset` without a setting puts that one back.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub damaged: Option<String>,
     /// Our part in the game did not see it in a save yet, so it is as in a new game.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unseen: bool,
@@ -299,6 +303,9 @@ impl Menus {
             .iter()
             .find(|m| m.name.eq_ignore_ascii_case(mod_name));
         let found = found.ok_or(format!("There is no menu of {mod_name}."))?;
+        if id.is_empty() && input.is_none() && found.damaged.is_some() {
+            return plugins::repair(data, first, &found.name);
+        }
         let mut settings = found.pages.iter().flat_map(|page| &page.settings);
         let setting = settings.find(|setting| setting.id == id);
         let setting = setting.ok_or(format!("{} has no setting {id}.", found.name))?;

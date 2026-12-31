@@ -120,6 +120,7 @@ Three other kinds of files are read too:
 - **Pages of dMenu**, `dMenu\customSettings\*.json`. They describe settings in an INI file with names, limits and defaults, as a menu does, so these are not shown a second time from the file itself.
   Such a mod has the name `dMenu/<page>.json`, and `file` says where its settings are. Without the INI file, the first change writes one with all defaults, as dMenu does. A page that leads out of `SKSE\Plugins` is refused.
 - **How a menu looks that a plugin draws itself:** the INI files in `Data\Interface\Lamp` of `Lamp.dll` or `po3_Lamp.dll`, as Photo Mode and Floating Subtitles have them, and Modex's `Interface\Modex\user\settings.json`. Such a mod has the path from Data as its name.
+- **Damaged files:** if a file cannot be read or is empty, although the one of its mod can be, the mod has no pages, and `damaged` says why. `reset <mod> ""` puts back the file of the mod. The damaged one stays beside it, with `.damaged` at its end.
 - **Ready-made choices:** files of the same form in a folder beside the settings that has `preset` in its name, as `configsPresets\Quality.json` of FSMP. `presets` has them, each with the settings that it names and the mod has. Keys are never among them.
 
 - `src/ini.rs`: INI files, changing one line and keeping the others

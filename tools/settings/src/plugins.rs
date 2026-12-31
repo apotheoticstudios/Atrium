@@ -44,6 +44,22 @@ pub fn read(
             continue;
         }
         let toml = is_toml(file);
+        let brought = named(&first, &name).map(|file| both(&first, file).collect());
+        let brought: Vec<_> = brought.and_then(Result::ok).unwrap_or_default();
+        let is_fine = brought.first().is_some_and(|text| !text.trim().is_empty());
+        let problem = match text(file) {
+            Ok(text) if text.trim().is_empty() => Some(at(file, EMPTY)),
+            text => text.err(),
+        };
+        if let Some(problem) = problem.filter(|_| is_fine) {
+            menus.mods.push(Mod {
+                title: title(&name),
+                name,
+                damaged: Some(problem),
+                ..Mod::default()
+            });
+            continue;
+        }
         let (mut here, mut whole) = (Vec::new(), true);
         for text in both(&files, file) {
             match text {
@@ -54,8 +70,6 @@ pub fn read(
                 }
             }
         }
-        let brought = named(&first, &name).map(|file| both(&first, file).collect());
-        let brought: Vec<_> = brought.and_then(Result::ok).unwrap_or_default();
         let windows = [&here, &brought].into_iter().find_map(|of| about_keys(of));
         let mut settings = merged(&here, toml);
         let mut brought = merged(&brought, toml);
@@ -101,6 +115,33 @@ pub fn read(
         }
     }
     Ok(())
+}
+
+/// Puts the file of the mod in the place of a damaged one, which stays beside it. Without one, the
+/// plugin starts with what its mod brought in another file.
+pub fn repair(data: &Path, first: Option<&Path>, name: &str) -> Result<(), String> {
+    let file = path(data, name);
+    let brought = first.map(|first| fs::read(path(first, name)));
+    let brought = match brought.transpose() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => None,
+        brought => brought.map_err(|e| at(&file, e))?,
+    };
+    let end = |end: &str| {
+        let mut name = file.file_name().unwrap_or_default().to_owned();
+        name.push(end);
+        file.with_file_name(name)
+    };
+    let (new, old) = (end(".atrium-new"), end(".damaged"));
+    let done = match &brought {
+        Some(brought) => fs::write(&new, brought)
+            .and_then(|()| fs::copy(&file, &old))
+            .and_then(|_| fs::rename(&new, &file)),
+        None => fs::rename(&file, &old),
+    };
+    done.map_err(|e| {
+        let _ = fs::remove_file(&new);
+        at(&file, e)
+    })
 }
 
 fn named<'a>(files: &'a [PathBuf], name: &str) -> Option<&'a PathBuf> {
@@ -444,6 +485,8 @@ fn custom<'a>(files: &'a [PathBuf], file: &Path) -> Option<&'a PathBuf> {
     };
     files.iter().find(is_it)
 }
+
+pub const EMPTY: &str = "It is empty.";
 
 fn custom_name(file: &Path) -> Option<String> {
     let (name, end) = (file.file_stem()?.to_str()?, file.extension()?.to_str()?);

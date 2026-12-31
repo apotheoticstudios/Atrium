@@ -158,6 +158,9 @@ struct Mod {
     /// No mod brought the file with the settings, so a deployment leaves it where it is.
     #[serde(default)]
     shared: bool,
+    /// Why its file cannot be read.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    damaged: Option<String>,
     /// Only the page needs to know these.
     #[serde(flatten)]
     rest: Map<String, Value>,
@@ -794,7 +797,8 @@ fn note_stale(mods: &mut [Mod], old: Vec<Mod>, files: &HashSet<String>) {
 fn list(program: &Path, data: &Path, first: &Path) -> Result<ModSettings> {
     let text = run(program, &["list"], data, [first.as_os_str()], PATIENCE)?;
     let mut all: ModSettings = PROGRAM.parse(&text)?;
-    for problem in &mut all.problems {
+    let damaged = all.mods.iter_mut().filter_map(|one| one.damaged.as_mut());
+    for problem in all.problems.iter_mut().chain(damaged) {
         *problem = inside(data, problem);
     }
     Ok(all)

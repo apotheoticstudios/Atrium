@@ -48,19 +48,38 @@ pub fn read(data: &Path, first: Option<&Path>, only: Option<&[&str]>, menus: &mu
         if !is_wanted(name, only) {
             continue;
         }
-        let mut lines = settings(data, name).unwrap_or_else(|problem| {
-            // Others can be something else than settings.
-            if is_known(name) {
-                menus.problems.push(problem);
-            }
-            Vec::new()
-        });
         let of_mod = match (first, below(name)) {
             (Some(first), _) => settings(first, name),
             (None, Some(below)) => settings(data, below),
             (None, None) => Ok(Vec::new()),
         };
         let mut of_mod = of_mod.unwrap_or_default();
+        let is_fine = !of_mod.is_empty() && (is_known(name) || of_mod.len() <= MANY);
+        let lines = match settings(data, name) {
+            Ok(lines) if lines.is_empty() && is_empty(data, name) => {
+                Err(at(&plugins::path(data, name), plugins::EMPTY))
+            }
+            lines => lines,
+        };
+        let mut lines = match lines {
+            Ok(lines) => lines,
+            Err(problem) if is_fine => {
+                menus.mods.push(Mod {
+                    name: name.into(),
+                    title,
+                    damaged: Some(problem),
+                    ..Mod::default()
+                });
+                continue;
+            }
+            Err(problem) => {
+                // Others can be something else than settings.
+                if is_known(name) {
+                    menus.problems.push(problem);
+                }
+                Vec::new()
+            }
+        };
         if !is_known(name) {
             if lines.len() > MANY {
                 continue;
@@ -140,6 +159,10 @@ fn note_held(lines: &mut [(String, Setting)]) {
             _ => (),
         }
     }
+}
+
+fn is_empty(data: &Path, name: &str) -> bool {
+    text(data, name).is_ok_and(|text| text.is_some_and(|text| text.trim().is_empty()))
 }
 
 fn is_known(name: &str) -> bool {

@@ -1599,16 +1599,21 @@ fn known_json_files_are_shown_and_only_one_value_changes() {
     data.write(SHADERS, r#"{ "Version": "1", "List": [1] }"#);
     assert_eq!(list()["mods"].as_array().unwrap().len(), 2);
     fs::write(data.0.join(SHADERS), [b'"', 255, b'"']).unwrap();
-    let problems = list()["problems"].to_string();
-    assert!(problems.contains("SettingsUser.json"), "{problems}");
+    let damaged = |all: Value| {
+        let mods = all["mods"].as_array().unwrap().iter();
+        let why: Vec<_> = mods.filter_map(|one| one["damaged"].as_str()).collect();
+        why.join("\n")
+    };
+    let why = damaged(list());
+    assert!(why.contains("SettingsUser.json"), "{why}");
 
     // A damaged one stays as it is, and the others are still there.
     for odd in ["{ \"Level\": 2, }", "[1]", "", "{} {}"] {
         data.write(SHADERS, odd);
         let all = list();
-        assert_eq!(all["mods"].as_array().unwrap().len(), 2);
-        let problems = all["problems"].to_string();
-        assert!(problems.contains("SettingsUser.json"), "{odd}: {problems}");
+        assert_eq!(all["mods"].as_array().unwrap().len(), 3);
+        let why = damaged(all);
+        assert!(why.contains("SettingsUser.json"), "{odd}: {why}");
         data.run("set", &[name, "Level", "3"]).unwrap_err();
         assert_eq!(data.text(SHADERS), odd);
     }
@@ -2106,7 +2111,7 @@ fn settings_over_the_ones_of_the_mod_go_into_the_own_file() {
     // A damaged one is left alone.
     data.write(&own, "{ \"smp\": ");
     assert!(
-        data.list()["problems"][0]
+        data.list()["mods"][0]["damaged"]
             .as_str()
             .unwrap()
             .contains("userConfigs.json")
@@ -2205,6 +2210,78 @@ fn many_changes_go_at_once_and_a_refusal_stops_no_other() {
     assert_eq!(rain, "wind = 5\nhail = true\ndrops = 3\n");
     assert_eq!(change(json!([]), &[]).unwrap(), []);
     change(json!([["Lamp.ini"]]), &[]).unwrap_err();
+}
+
+#[test]
+fn a_damaged_file_gets_the_one_of_its_mod() {
+    let (data, first) = (Data::new("damaged"), Data::new("damaged-first"));
+    let _ = fs::remove_dir_all(data.0.join("MCM"));
+    let below = "SKSE/Plugins/hdtSkinnedMeshConfigs/configs.json";
+    let own = "SKSE/Plugins/hdtSkinnedMeshConfigs/userConfigs.json";
+    for name in ["Lamp", "Rain", "Snow", "Oak"] {
+        data.write(&format!("SKSE/Plugins/{name}.dll"), "");
+    }
+    for of in [&data, &first] {
+        of.write("SKSE/Plugins/Lamp.json", r#"{ "on": true, "size": 3 }"#);
+        of.write("SKSE/Plugins/Rain.ini", "[A]\nn=1\n");
+        of.write("SKSE/Plugins/Snow.toml", "n = 1\n");
+        of.write(below, r#"{ "smp": { "size": 3 } }"#);
+        // This one is as its mod brought it.
+        of.write("SKSE/Plugins/Oak.json", "{ odd");
+    }
+    let list = || {
+        let text = data.run("list", &[first.0.to_str().unwrap()]).unwrap();
+        serde_json::from_str::<Value>(&text).unwrap()
+    };
+    assert_eq!(list()["problems"], json!([]));
+    let whole = data.text("SKSE/Plugins/Lamp.json");
+    // Cut off, full of zeros after a power cut, and empty.
+    data.write("SKSE/Plugins/Lamp.json", r#"{ "on": tr"#);
+    data.write("SKSE/Plugins/Rain.ini", "\0".repeat(9));
+    data.write("SKSE/Plugins/Snow.toml", "");
+    data.write(own, "{ \"smp\": ");
+    let all = list();
+    assert_eq!(all["problems"], json!([]));
+    let mods = all["mods"].as_array().unwrap();
+    let names: Vec<_> = mods
+        .iter()
+        .map(|one| one["name"].as_str().unwrap())
+        .collect();
+    let own_name = "hdtSkinnedMeshConfigs/userConfigs.json";
+    assert_eq!(names, ["Rain.ini", "Snow.toml", own_name, "Lamp.json"]);
+    for one in mods {
+        let why = one["damaged"].as_str().unwrap();
+        assert!(why.contains(": "), "{why}");
+        assert_eq!(one["pages"], json!([]));
+    }
+    assert!(
+        mods[1]["damaged"]
+            .as_str()
+            .unwrap()
+            .ends_with("Snow.toml: It is empty.")
+    );
+    // Nothing else can be done with it, and a file that is fine is never replaced.
+    let first = first.0.to_str().unwrap();
+    data.run("reset", &["Lamp.json", "size", first])
+        .unwrap_err();
+    data.run("set", &["Lamp.json", "", "1", first]).unwrap_err();
+    for name in names {
+        data.run("reset", &[name, "", first]).unwrap();
+        data.run("reset", &[name, "", first]).unwrap_err();
+    }
+    assert_eq!(data.text("SKSE/Plugins/Lamp.json"), whole);
+    assert_eq!(data.text("SKSE/Plugins/Lamp.json.damaged"), r#"{ "on": tr"#);
+    assert_eq!(data.text("SKSE/Plugins/Rain.ini"), "[A]\nn=1\n");
+    assert!(!data.0.join(own).exists());
+    let all = list();
+    assert!(
+        all["mods"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|one| one["damaged"].is_null())
+    );
+    assert_eq!(all["mods"].as_array().unwrap().len(), 4);
 }
 
 #[test]

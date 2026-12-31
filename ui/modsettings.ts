@@ -82,6 +82,8 @@ export type ModMenu = {
   silent?: true
   /** The game ended twice while it was read or set, so our part in the game left it out. */
   crashed?: true
+  /** Why the file with its settings cannot be read, although the one of its mod can. */
+  damaged?: string
   /** No save had it yet, so the values are those of a new game. */
   unseen?: true
 }

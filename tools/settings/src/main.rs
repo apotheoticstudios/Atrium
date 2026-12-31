@@ -40,7 +40,8 @@ value as `list` shows it. `reset` goes back to the default of the mod, which onl
 <first> is a folder like Data with the settings files as their mods brought them. With it, `list`
 has the defaults of SKSE plugins too, and the settings that only the file of the mod has. `set` adds
 these to the file that is there. If a mod brought settings for the menu of another one, as those of
-a collection do, they are the defaults, and `reset` goes back to them.
+a collection do, they are the defaults, and `reset` goes back to them. For a mod that `list` calls
+damaged, `reset` with \"\" as the setting puts back the whole file of the mod.
 `change` does many of both. <list> is a JSON file with [mod, setting, value or null, whether `list`
 said that it is missing] for each. It prints a list with null or the reason of the refusal for each.
 `keep` says whether our part in the game sets this setting in every save, or all of a mod, or

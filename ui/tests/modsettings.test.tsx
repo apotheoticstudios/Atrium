@@ -1736,6 +1736,27 @@ test('a key says what it is for, not how its file writes it', () => {
   expect(helpOf(number)).toBe('A scan code')
 })
 
+test('a damaged file says so, and gives way to the one of the mod', async () => {
+  const mods = structuredClone(MODS)
+  const rain = mods.mods[1]
+  const whole = structuredClone(rain)
+  const damaged = 'SKSE/Plugins/Rain.ini: It is empty.'
+  Object.assign(rain, { pages: [], damaged })
+  const { sent, lists } = await open({ mods, asIs: true })
+  expect(lineOf('Quiet Rain')!.textContent).toBe('Quiet RainIts settings file is damaged')
+  await act(async () => lineOf('Quiet Rain')!.click())
+  expect(say()).toContain(damaged)
+  expect(groups()).toEqual([['Its settings file is damaged']])
+  const before = lists()
+  Object.assign(rain, whole, { damaged: undefined })
+  await press('Use the file of the mod')
+  await wait()
+  expect(sent).toEqual([{ name: 'Rain.ini', id: '', value: null, missing: false }])
+  expect(lists()).toBe(before + 1)
+  expect(groups()[0]).toContain('Drops')
+  expect(lineOf('Quiet Rain')!.textContent).toBe('Quiet Rain' + whole.pages[0].settings.length)
+})
+
 test('a mod brings ready choices, which only change what they name', async () => {
   const mods = structuredClone(MODS)
   mods.mods[0].presets = [
