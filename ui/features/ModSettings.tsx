@@ -271,12 +271,30 @@ const withoutCodes = (help: string) =>
     )
     .filter(Boolean)
     .join('\n')
-/** What a setting is for. Where a list has the names, nobody needs the numbers for them. */
+/** As in `0 = `, `1: ` or `2 - `. */
+const NUMBER = /(^|[\s,;(|/])-?\d+\s*(?:[=-]>|[=:)–—-])\s*/g
+const letters = (text: string) => text.replace(/[^\p{L}\p{N}]+/gu, '').toLowerCase()
+const OFF_ON = /^((off|on|no|yes|false|true|disabled?|enabled?)\W*)+$/i
+/** What a setting is for. Nobody needs the numbers behind a switch or a list, or its names twice. */
 export const helpOf = (setting: ModSetting) => {
   const help = joined(plain(setting.help))
   if (setting.kind === 'key') return withoutCodes(help)
-  const hasNames = 'names' in setting && !!setting.names?.length
-  return hasNames ? help.replace(/(^|[\s,;(])-?\d+\s*=\s*/g, '$1') : help
+  const lines = help.split('\n')
+  const bare = (line: string) => line.replace(NUMBER, '$1')
+  if (setting.kind === 'toggle')
+    return lines
+      .filter((line) => bare(line) === line || !OFF_ON.test(bare(line)))
+      .join('\n')
+      .replace(
+        /(^|[,;(]\s*)(?:\w+\s*=\s*)?([01])\s*[=:]\s+(?=\S)/gm,
+        (_, before, number) => before + (number === '1' ? 'On: ' : 'Off: '),
+      )
+  const names = (('names' in setting && setting.names) || []).map(([, name]) => letters(name))
+  if (!names.length) return help
+  const others = lines.filter((line) => letters(bare(line)) !== names.join(''))
+  const rest = others.filter((line) => bare(line) === line || !names.includes(letters(bare(line))))
+  const said = rest.length + names.length === others.length ? rest : others
+  return said.join('\n').replace(/(^|[\s,;(])-?\d+\s*=\s*/g, '$1')
 }
 const WARNS = [
   /\bwarning\b|\bexperimental\b|\bunstable\b|\bown risk\b|not (be )?recommended|n't recommend/,

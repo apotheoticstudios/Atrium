@@ -1803,6 +1803,24 @@ test('a key says what it is for, not how its file writes it', () => {
   expect(helpOf(number)).toBe('A scan code')
 })
 
+test('a list of values and a switch do not say numbers', () => {
+  const names: [number, string][] = [
+    [0, 'None'],
+    [1, 'Oil'],
+  ]
+  const said = (help: string) =>
+    helpOf(own({ id: 'n', kind: 'number', title: 'n', value: 1, help, names }))
+  expect(said('Hall\n0 - none\n1 - oil.\nFor one lamp.')).toBe('Hall\nFor one lamp.')
+  expect(said('For one lamp:\n0=none, 1=oil')).toBe('For one lamp:')
+  // One of them says more than the list.
+  expect(said('0 = none\n1 = oil, or fat')).toBe('none\noil, or fat')
+  const toggle = (help: string) =>
+    helpOf(own({ id: 't', kind: 'toggle', title: 't', value: true, help }))
+  expect(toggle('Smoke.\n1 = show a message')).toBe('Smoke.\nOn: show a message')
+  expect(toggle('Smoke.\n0 = Disabled, 1 = Enabled.')).toBe('Smoke.')
+  expect(toggle('0 = far (as before)\n1 = near')).toBe('Off: far (as before)\nOn: near')
+})
+
 test('the arrows go through the mods, and Tab leaves them', async () => {
   await open()
   const all = [...document.querySelectorAll<HTMLElement>('.at-bench .scroll button')]
@@ -2306,7 +2324,7 @@ test('a switch is a switch, also if its mod has numbers or two words for it', as
   expect(['Autosave', 'Smoke', 'Oil'].map(is)).toEqual(['true', 'false', 'true'])
   expect(row('Odd').querySelector('input')!.value).toBe('7')
   // Nobody needs the numbers for words.
-  expect(row('Autosave').textContent).toContain('enabled, disabled')
+  expect(row('Autosave').textContent).not.toMatch(/\d|abled/)
   for (const name of ['Autosave', 'Smoke', 'Oil']) await press(name)
   await act(async () => labelled('Autosave').focus())
   expect(text('.at-told')).toContain('Default: On')

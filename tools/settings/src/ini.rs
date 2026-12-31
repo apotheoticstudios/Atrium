@@ -1,5 +1,7 @@
 //! INI files, read in the way of SimpleIni, which MCM Helper and most SKSE plugins use.
 
+use crate::comments;
+
 enum Line<'a> {
     Section(&'a str),
     Value(&'a str, &'a str),
@@ -33,6 +35,8 @@ pub struct Entry<'a> {
 /// Everything with a value, from top to bottom.
 pub fn entries(text: &str) -> Vec<Entry<'_>> {
     let (mut section, mut comment, mut all) = ("", Vec::new(), Vec::<Entry>::new());
+    // Remarks with an empty line above and below, and which setting comes next.
+    let mut alone = Vec::new();
     // Remarks right below a setting, with nothing right below them, and how many are the other way.
     let (mut below, mut above, mut is_near) = (Vec::new(), 0, false);
     for text in text.trim_start_matches(BOM).lines().chain([""]) {
@@ -54,6 +58,8 @@ pub fn entries(text: &str) -> Vec<Entry<'_>> {
                 let said = std::mem::take(&mut comment);
                 if is_near && !said.is_empty() {
                     below.push((all.len() - 1, said));
+                } else if !said.is_empty() {
+                    alone.push((all.len(), said));
                 }
                 is_near = false;
                 if let Line::Section(name) = other {
@@ -70,7 +76,33 @@ pub fn entries(text: &str) -> Vec<Entry<'_>> {
             }
         }
     }
+    explain_several(&mut all, &alone);
     all
+}
+
+/// A list such as `0 - none, 1 - winter` can stand once above all settings that it is for.
+fn explain_several<'a>(all: &mut [Entry<'a>], alone: &[(usize, Vec<&'a str>)]) {
+    for (at, (from, said)) in alone.iter().enumerate() {
+        let to = alone.get(at + 1).map_or(all.len(), |next| next.0);
+        let names = comments::names(&said.join("\n"));
+        let below = &mut all[*from..to];
+        let section = below.first().map(|one| one.section);
+        let end = below.iter().position(|one| Some(one.section) != section);
+        let below = &mut below[..end.unwrap_or(to - from)];
+        let is_one = |one: &Entry| {
+            let is_named = |number: i64| names.iter().any(|(other, _)| *other == number);
+            one.value.parse().is_ok_and(is_named)
+                && !one
+                    .comment
+                    .iter()
+                    .any(|text| text.contains(char::is_numeric))
+        };
+        if names.len() > 2 && below.len() > 1 && below.iter().all(is_one) {
+            for one in below {
+                one.comment.extend(said);
+            }
+        }
+    }
 }
 
 /// If a key is there twice, the last one counts.
@@ -189,6 +221,24 @@ mod tests {
         // Without empty lines, they are above.
         assert_eq!(said("a=1\n;B.\nb=1\n;C.\nc=1\n;End."), ["", "B.", "C."]);
         assert_eq!(said("a=1\n;End."), [""]);
+    }
+
+    #[test]
+    fn a_list_of_names_can_be_for_several_settings() {
+        let said = |text: &str| {
+            let all = entries(text).into_iter().map(|one| one.comment.join("+"));
+            all.collect::<Vec<_>>()
+        };
+        let list = ";0 - none\n;1 - oil\n;2 - wax\n\n";
+        let named = |rest: &str| said(&format!("[Main]\nx=7\n\n{list}{rest}"));
+        let all = "0 - none+1 - oil+2 - wax";
+        let both = ["".into(), format!("Hall+{all}"), all.into()];
+        assert_eq!(named(";Hall\na=1\nb=2"), both);
+        assert_eq!(named("a=1\nb=2\n[Other]\nc=9")[1..], [all, all, ""]);
+        // Then it is about something else.
+        assert_eq!(named("a=1\nb=3"), ["", "", ""]);
+        assert_eq!(named("a=1"), ["", ""]);
+        assert_eq!(named(";From 0 to 1\na=1\nb=2"), ["", "From 0 to 1", ""]);
     }
 
     #[test]

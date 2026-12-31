@@ -263,7 +263,7 @@ fn is_switch(id: &str, help: &str) -> bool {
     let text = format!(" {} ", said.join(" "));
     let says = |all: &[&str]| all.iter().any(|one| text.contains(&format!(" {one} ")));
     // As in `How many seconds it stays (0 = off)`.
-    if says(&SWITCHES) || says(&OFF) && !is_counted(own) {
+    if says(&SWITCHES) || (says(&OFF) || says_what_one_does(help)) && !is_counted(own) {
         return true;
     }
     // As in `If scripts should wait`.
@@ -286,6 +286,19 @@ fn is_switch(id: &str, help: &str) -> bool {
             && own.len() > 1
             && !is_counted(own)
             && !has_digit(&said)
+}
+
+/// As in `1 = show a message when it burns`, with no other number.
+fn says_what_one_does(help: &str) -> bool {
+    let all: Vec<_> = help
+        .lines()
+        .flat_map(|line| starts(line, false).into_iter().map(move |one| (line, one)))
+        .collect();
+    let [(line, (0, name, 1))] = all[..] else {
+        return false;
+    };
+    let does = words(&line[name..]);
+    does.len() > 2 && !has_digit(&does) && !AMOUNTS.contains(&&*does[0])
 }
 
 /// The name of a setting in its file, without its section or the objects around it.
@@ -333,6 +346,11 @@ const OFF: [&str; 12] = [
     "0 disabled",
     "0 disables",
     "0 off",
+];
+/// What 1 can be where other numbers are possible too, as in `1 = normal speed of the game`.
+const AMOUNTS: [&str; 14] = [
+    "off", "disabled", "no", "none", "normal", "same", "default", "vanilla", "full", "original",
+    "one", "as", "like", "every",
 ];
 /// How the explanation of a switch starts.
 const WHETHER: [&str; 5] = ["whether", "enable", "enables", "disable", "disables"];
@@ -540,7 +558,7 @@ fn number(line: &str, digit: usize) -> (usize, usize) {
 }
 
 /// The numbers with their names, or nothing if it is not clear that these are all.
-fn names(help: &str) -> Vec<(i64, String)> {
+pub fn names(help: &str) -> Vec<(i64, String)> {
     let clear = names_of(help, false);
     if !clear.is_empty() || help.contains([':', '=']) {
         return clear;
@@ -887,6 +905,12 @@ mod tests {
             ("Lamp:Main", "If it is 0, nothing should burn", false),
             ("Lamp:Main", "Set this to 0 if you like it dark", true),
             ("MaxLamps:Main", "Set to 0 for no limit", false),
+            ("Lamp:Main", "1 = stop the lamp (at once)", true),
+            ("Lamp:Main", "More light.\n1: lamps burn at night", true),
+            ("Lamp:Main", "1 = normal light of lamps", false),
+            ("Lamp:Main", "1 = near", false),
+            ("Lamp:Main", "1 = show the lamp, 3 = show all lamps", false),
+            ("LampSpeed:Main", "1 = burns like a candle", false),
         ] {
             assert_eq!(is_switch(id, help), expected, "{id} {help}");
         }
