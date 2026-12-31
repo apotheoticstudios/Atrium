@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
   type RefCallback,
+  type ComponentProps,
 } from 'react'
 import type { DeploymentState } from '../deployment'
 import { keep, read } from '../kept'
@@ -34,6 +35,7 @@ import { count, list, moment } from './words'
 const KEYS = ''
 const CHANGED = '\n'
 const EARLIER = '\t'
+const FRESH = '\f'
 const THEIRS = '\v'
 /** The page for what is set in every save. The window can open there too. */
 const SAVES = '\r'
@@ -394,6 +396,25 @@ export function ModSettings({
     })
   }, [all, theirs, first, valueOf])
 
+  /** What an update of its mod changed, and the file of the user does not have. Whoever went back to
+   * the old value here wants that one. */
+  const fresh = useMemo(() => {
+    const own = log.filter((before) => before.profile === profile.id)
+    const isBack = (id: string, value: Value) =>
+      own.some((before) => before.id === id && before.value === value)
+    return (all?.mods ?? []).flatMap((menu) => {
+      const lines = menu.pages
+        .flatMap(({ settings }) => settings)
+        .filter(({ stale, place }) => stale && place !== 'game')
+        .filter((setting) => !isBack(idOf(menu, setting), setting.value))
+        .map((setting) => {
+          const value = setting.default
+          return { setting, value, same: value === valueOf(menu, setting) }
+        })
+      return lines.length ? [{ menu, lines }] : []
+    })
+  }, [all, log, profile.id, valueOf])
+
   if (!there || !all || !(all.mods.length || all.saves)) {
     const go = there ? () => setTurn((n) => n + 1) : () => deploy.go()
     return (
@@ -426,11 +447,12 @@ export function ModSettings({
   const onKeys = chosen === KEYS && !wanted
   const onChanged = chosen === CHANGED && !wanted && changed.mods.length > 0
   const onEarlier = chosen === EARLIER && !wanted && earlier.length > 0
+  const onFresh = chosen === FRESH && !wanted && fresh.length > 0
   const onTheirs = compares && !wanted && others.length > 0
   const { saves } = all
   const onSaves = !!saves && !wanted && (chosen === SAVES || !all.mods.length)
   const open =
-    onKeys || onChanged || onEarlier || onSaves || onTheirs
+    onKeys || onChanged || onEarlier || onSaves || onFresh || onTheirs
       ? undefined
       : (found.find(({ menu }) => menu.name === chosen) ?? found[0])
   const pages = open?.pages.filter(({ settings }) => settings.length) ?? []
@@ -468,6 +490,12 @@ export function ModSettings({
       />
     )
   }
+  // shortcut: one start of the program for each setting, all at once if it takes too long.
+  const takeAll = (from: Offers) =>
+    from.forEach(({ menu, lines }) =>
+      lines.forEach(({ setting, value }) => void change(menu, setting, value)),
+    )
+  const busy = off ?? (state === 'Saving' ? 'Saving' : undefined)
   const sum = changedOf(all.mods)
   const kept = all.mods.flatMap(({ pages }) =>
     pages.flatMap(({ settings }) => settings.filter(({ kept }) => kept)),
@@ -492,9 +520,11 @@ export function ModSettings({
         ? 'Earlier changes'
         : onSaves
           ? 'In every save'
-          : onTheirs
-            ? 'From another profile'
-            : open && plain(open.menu.title)
+          : onFresh
+            ? 'New from updates'
+            : onTheirs
+              ? 'From another profile'
+              : open && plain(open.menu.title)
   return (
     <Bench
       title="Mod settings"
@@ -568,6 +598,15 @@ export function ModSettings({
                 worst={troubled ? NOT_SET : undefined}
                 end={running ? kept.length.toLocaleString('en-US') : 'Off'}
                 go={() => setChosen(SAVES)}
+              />
+            )}
+            {fresh.length > 0 && !wanted && (
+              <RailLine
+                name="New from updates"
+                about="What an update of a mod changed, and you never did"
+                here={onFresh}
+                end={leftOf(fresh).toLocaleString('en-US')}
+                go={() => setChosen(FRESH)}
               />
             )}
             {changed.mods.length > 0 && !wanted && (
@@ -656,7 +695,7 @@ export function ModSettings({
         className="at-pane at-mcm"
         aria-label={title}
         key={
-          onKeys || onChanged || onEarlier || onSaves || onTheirs
+          onKeys || onChanged || onEarlier || onSaves || onFresh || onTheirs
             ? chosen
             : open?.menu.name + '\n' + pages.indexOf(page!)
         }
@@ -687,22 +726,29 @@ export function ModSettings({
         ) : onSaves ? (
           <EverySave
             {...{ saves, mods: all.mods, rowOf }}
-            off={off ?? (state === 'Saving' ? 'Saving' : undefined)}
+            off={busy}
             held={deploy.off}
             change={(change) => void inSaves(change)}
+          />
+        ) : onFresh ? (
+          <Take
+            {...{ rowOf, from: fresh }}
+            off={busy}
+            title={
+              leftOf(fresh)
+                ? `${count(leftOf(fresh), 'setting')} with a new value`
+                : 'All new values are in use'
+            }
+            about="An update of the mod brought it. You never changed these, so they still have the old one."
+            all={() => takeAll(fresh)}
           />
         ) : onTheirs ? (
           <Compare
             {...{ others, source, different, rowOf }}
+            off={busy}
             read={!!theirs || !!error}
-            off={off ?? (state === 'Saving' ? 'Saving' : undefined)}
             choose={setSource}
-            // shortcut: one start of the program for each setting, all at once if it takes too long.
-            all={() =>
-              different.forEach(({ menu, lines }) =>
-                lines.forEach(({ setting, value }) => void change(menu, setting, value)),
-              )
-            }
+            all={() => takeAll(different)}
           />
         ) : open ? (
           <>
@@ -863,6 +909,53 @@ function EverySave({
   )
 }
 
+/** Values from somewhere else beside the own ones. */
+type Offers = { menu: ModMenu; lines: { setting: ModSetting; value: Value; same: boolean }[] }[]
+const leftOf = (from: Offers) =>
+  from.reduce((sum, { lines }) => sum + lines.filter(({ same }) => !same).length, 0)
+
+/** Settings that can have another value, one after the other or all at once. */
+function Take({
+  title,
+  about,
+  from,
+  off,
+  rowOf,
+  all,
+}: {
+  title: string
+  about: string
+  from: Offers
+  off?: string
+  rowOf: (menu: ModMenu, setting: ModSetting, before: undefined, use: Value) => ReactNode
+  all: () => void
+}) {
+  return (
+    <>
+      <Part
+        title={title}
+        about={about}
+        aside={
+          <Tool disabled={!!off || !leftOf(from)} onClick={all}>
+            Use all
+          </Tool>
+        }
+      />
+      {from.map(({ menu, lines }) => (
+        <Settings
+          key={menu.name}
+          settings={lines.map(({ setting }) => setting)}
+          above={plain(menu.title)}
+        >
+          {(setting) =>
+            rowOf(menu, setting, undefined, lines.find((line) => line.setting === setting)!.value)
+          }
+        </Settings>
+      ))}
+    </>
+  )
+}
+
 /** What is set differently in another profile, to take it over. */
 function Compare({
   others,
@@ -876,16 +969,13 @@ function Compare({
 }: {
   others: Profile[]
   source?: string
-  different: { menu: ModMenu; lines: { setting: ModSetting; value: Value; same: boolean }[] }[]
+  different: Offers
   /** Whether the settings of the other profile are here. */
   read: boolean
-  rowOf: (menu: ModMenu, setting: ModSetting, before: undefined, use: Value) => ReactNode
-  off?: string
   choose: (id: string) => void
-  all: () => void
-}) {
+} & Pick<ComponentProps<typeof Take>, 'rowOf' | 'off' | 'all'>) {
   const name = others.find(({ id }) => id === source)?.name
-  const left = different.reduce((sum, one) => sum + one.lines.filter(({ same }) => !same).length, 0)
+  const left = leftOf(different)
   return (
     <>
       {others.length > 1 && (
@@ -904,27 +994,13 @@ function Compare({
       ) : !different.length ? (
         <p className="t-body">{name} has no other settings for the mods of this profile.</p>
       ) : (
-        <Part
+        <Take
+          {...{ rowOf, off, all }}
+          from={different}
           title={left ? `${count(left, 'setting')} of ${name} are different` : `As in ${name} now`}
           about="Here you see your own. The button beside each one says what it is there."
-          aside={
-            <Tool disabled={!!off || !left} onClick={all}>
-              Use all
-            </Tool>
-          }
         />
       )}
-      {different.map(({ menu, lines }) => (
-        <Settings
-          key={menu.name}
-          settings={lines.map(({ setting }) => setting)}
-          above={plain(menu.title)}
-        >
-          {(setting) =>
-            rowOf(menu, setting, undefined, lines.find((line) => line.setting === setting)!.value)
-          }
-        </Settings>
-      ))}
     </>
   )
 }
@@ -1050,7 +1126,8 @@ function Row({
           </Tool>
         )
       )}
-      {!fixed && (changed || other) && (
+      {/* It would do the same as the button for the new value. */}
+      {!fixed && (changed || (other && use !== setting.default)) && (
         <Tool
           label={(changed ? 'Undo ' : 'Reset ') + name}
           title={

@@ -21,6 +21,9 @@ export type ModSetting = Kind & {
   default: Value
   /** Only the file of the mod has it, such as after an update, and not the one that counts. */
   missing?: true
+  /** The value is still the one that an earlier version of the mod brought, and not the new one, so
+   * nobody chose it. */
+  stale?: true
   /** Whether it is set in every save, of what somebody changed there. */
   kept?: boolean
   /** Why it could not be set the last time. */

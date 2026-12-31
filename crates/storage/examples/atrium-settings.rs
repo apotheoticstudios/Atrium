@@ -23,6 +23,14 @@ fn main() {
         let mut problems = Vec::new();
         let mut mods = |folder, place| mods(&data.join(folder), place, &mut problems);
         let mut all = mods("MCM/Settings", "file");
+        for one in &mut all {
+            let theirs = brought(args.get(2), one["name"].as_str().unwrap());
+            for setting in one["pages"][0]["settings"].as_array_mut().unwrap() {
+                if let Some((_, value)) = theirs.iter().find(|(key, _)| setting["id"] == *key) {
+                    setting["default"] = json!(value);
+                }
+            }
+        }
         let mut plugins = mods("SKSE/Plugins", "plugin");
         for one in &mut plugins {
             for (key, value) in brought(args.get(2), one["name"].as_str().unwrap()) {
@@ -53,7 +61,13 @@ fn main() {
         );
     }
     let (name, id) = (args[2], args[3]);
-    let value = args.get(4).copied().unwrap_or("1");
+    let (value, first) = match what {
+        "reset" => (None, args.get(4)),
+        _ => (args.get(4).copied(), args.get(5)),
+    };
+    let theirs = brought(first, name);
+    let of_mod = theirs.iter().find(|(key, _)| key == id);
+    let value = value.unwrap_or(of_mod.map_or("1", |(_, value)| value));
     if value == "refuse" {
         eprintln!("Not this value.");
         exit(1);
@@ -66,7 +80,7 @@ fn main() {
         eprintln!("{problem}");
         exit(1);
     });
-    for (key, value) in brought(args.get(5), name) {
+    for (key, value) in &theirs {
         if !text
             .lines()
             .any(|line| line.starts_with(&format!("{key}=")))
@@ -89,8 +103,12 @@ fn brought(first: Option<&&str>, name: &str) -> Vec<(String, String)> {
     let Some(first) = first else {
         return Vec::new();
     };
-    let file = Path::new(first).join("SKSE/Plugins");
-    let text = read(&file.join(name.to_lowercase())).unwrap_or_default();
+    let first = Path::new(first);
+    let file = match name.ends_with(".ini") || name.ends_with(".json") {
+        true => first.join("SKSE/Plugins").join(name.to_lowercase()),
+        false => first.join("MCM/Settings").join(format!("{name}.ini")),
+    };
+    let text = read(&file).unwrap_or_default();
     let lines = text.lines().filter_map(|line| line.split_once('='));
     lines
         .map(|(key, value)| (key.into(), value.into()))

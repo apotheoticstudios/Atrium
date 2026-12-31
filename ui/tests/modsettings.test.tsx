@@ -191,7 +191,8 @@ const row = (name: string) =>
 /** The lines at the left for the mods. */
 const lines = () =>
   [...document.querySelectorAll<HTMLElement>('.at-bench .ln')].filter(
-    (ln) => !/^(All keys|In every save|Changed|Earlier|From another)/.test(ln.textContent!),
+    (ln) =>
+      !/^(All keys|In every save|New from|Changed|Earlier|From another)/.test(ln.textContent!),
   )
 const lineOf = (name: string) =>
   [...document.querySelectorAll<HTMLElement>('.at-bench .ln')].find((ln) =>
@@ -646,6 +647,72 @@ test('settings of another profile can be taken over', async () => {
   ])
   await type(query<HTMLInputElement>('.at-bench [type=search]'), 'rain')
   expect(line()).toBeUndefined()
+})
+
+test('what an update changed and nobody chose can be taken over', async () => {
+  const mods = structuredClone(MODS)
+  const [on, size] = mods.mods[0].pages[0].settings
+  Object.assign(on, { default: false, stale: true })
+  Object.assign(size, { default: 2, stale: true })
+  // Only the game can change it, so nothing here can take its new value.
+  Object.assign(mods.mods[0].pages[0].settings.at(-1)!, { default: true, stale: true })
+  Object.assign(mods.mods[1].pages[0].settings[0], { stale: true })
+  const { sent } = await open({ mods })
+  const line = () => lineOf('New from updates')!
+  expect(line().textContent).toBe('New from updates3')
+  await act(async () => line().click())
+  expect(text('.at-mcm h3')).toBe('3 settings with a new value')
+  expect(groups().slice(1)).toEqual([
+    ['Magic Lamp', 'Lamp burns'],
+    ['Magic Lamp · Light', 'Size'],
+    ['Quiet Rain', 'Drops'],
+  ])
+  expect(row('Size').textContent).not.toContain('Reset')
+  await press('Use 2 for Size')
+  expect(line().textContent).toBe('New from updates2')
+  await press('Use all')
+  await wait()
+  expect(text('.at-mcm h3')).toBe('All new values are in use')
+  expect(button('Use all')).toHaveProperty('disabled', true)
+  expect(sent.map(({ id, value }) => [id, value])).toEqual([
+    ['fSize', '2'],
+    ['bOn', 'false'],
+    ['iDrops:Main', '5'],
+  ])
+  // After the next look into the files, there is nothing new any more.
+  for (const setting of mods.mods.flatMap(({ pages }) => pages[0].settings)) delete setting.stale
+  await act(async () => dispatchEvent(new Event('focus')))
+  await wait(50)
+  expect(line()).toBeUndefined()
+})
+
+test('whoever went back to the old value is not asked again', async () => {
+  const mods = structuredClone(MODS)
+  const [on, size] = mods.mods[0].pages[0].settings
+  Object.assign(on, { default: false, stale: true })
+  Object.assign(size, { default: 2, stale: true })
+  Object.assign(mods.mods[1].pages[0].settings[0], { stale: true })
+  const { name } = mods.mods[0]
+  const before = (id: string, value: unknown, profile = 'default') => ({
+    at: 1,
+    profile,
+    id: name + '\n' + id,
+    value,
+  })
+  const log = [
+    before(on.id, on.value),
+    // The new value of an earlier update was taken over here.
+    before(size.id, 0.5),
+    { ...before('iDrops:Main', 3, 'other'), id: mods.mods[1].name + '\niDrops:Main' },
+  ]
+  localStorage.setItem('atrium.changed-settings', JSON.stringify(log))
+  await open({ mods })
+  const line = lineOf('New from updates')!
+  await act(async () => line.click())
+  expect(groups().slice(1)).toEqual([
+    ['Magic Lamp · Light', 'Size'],
+    ['Quiet Rain', 'Drops'],
+  ])
 })
 
 test('with more than two profiles, somebody says which one is meant', async () => {

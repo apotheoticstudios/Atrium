@@ -15,6 +15,7 @@ use crate::{
     update::{Own, OWN},
     Failure, Inspect, Result, Store, Target,
 };
+use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use std::{
@@ -55,6 +56,9 @@ const JSON: [&str; 3] = [
     "SKSE/Plugins/QuickLootIE/DefaultConfig.json",
     "SKSE/Plugins/SmoothCam.json",
 ];
+const HOTKEYS: &str = "mcm/settings/keybinds.json";
+/// So many versions before the one in the profile can tell what nobody chose.
+const EARLIER: i64 = 5;
 /// Mods have pages for dMenu here. Each names the INI file with its settings.
 const PAGES: &str = "SKSE/Plugins/dMenu/customSettings";
 /// These INI files, by the key of the path in Data.
@@ -167,8 +171,13 @@ impl Store {
     ) -> Result<ModSettings> {
         let program = program.ok_or(MISSING)?;
         let data = self.deployed_data(&target.id, false)?;
-        let (first, from) = self.originals(target, &data)?;
+        let analysis = self.checked(target)?;
+        let (first, from) = self.originals(&analysis, &data)?;
         let mut all = list(&program, &data, first.path())?;
+        for (folder, files) in self.earlier(&analysis, &data)? {
+            let old = list(&program, &data, folder.path())?;
+            note_stale(&mut all.mods, old.mods, &files);
+        }
         let mut managed = self.0.prepare(
             "SELECT EXISTS(SELECT 1 FROM managed_files WHERE path_key IN (?1,'data/'||?1))",
         )?;
@@ -245,7 +254,7 @@ impl Store {
             for setting in one.pages.into_iter().flat_map(|page| page.settings) {
                 let is_own = match &*setting.place {
                     "game" => false,
-                    "hotkeys" => there.contains("mcm/settings/keybinds.json"),
+                    "hotkeys" => there.contains(HOTKEYS),
                     // The others are only what the last save had.
                     "save" => is_own && setting.rest.get("kept") == Some(&true.into()),
                     _ => is_own,
@@ -263,7 +272,8 @@ impl Store {
     }
 
     /// Changes a setting, or takes back what the mod had there if there is no value. A missing one
-    /// is only in the file as its mod brought it, so the program adds it first.
+    /// is only in the file as its mod brought it, so the program adds it first. The settings of a
+    /// list are in a mod too.
     pub(crate) fn set_mod_setting(
         &mut self,
         program: Option<PathBuf>,
@@ -273,10 +283,11 @@ impl Store {
         missing: bool,
     ) -> Result<()> {
         let program = program.ok_or(MISSING)?;
-        let first = match missing {
+        let first = match missing || value.is_none() {
             true => {
                 let data = self.deployed_data(&target.id, false)?;
-                Some(self.originals(target, &data)?.0)
+                let analysis = self.checked(target)?;
+                Some(self.originals(&analysis, &data)?.0)
             }
             false => None,
         };
@@ -443,30 +454,66 @@ impl Store {
         Ok(all.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The files of SKSE plugins as their mods brought them, in a folder like Data, and the ID of
-    /// the version that each is from.
+    /// The settings as their mods brought them, in a folder like Data, and the ID of the version
+    /// that each file of an SKSE plugin is from.
     fn originals(
-        &mut self,
-        target: &Target,
+        &self,
+        analysis: &Analysis,
         data: &Path,
     ) -> Result<(TempDir, HashMap<String, String>)> {
-        let analysis = self.checked(target)?;
         let saved = self.saved_settings()?;
         let folder = tempfile::tempdir()?;
-        let plugins = folder.path().join("SKSE/Plugins");
-        fs::create_dir_all(&plugins)?;
         let mut from = HashMap::new();
-        for (key, winner) in brought(&analysis, &saved, &paged(data)) {
-            let Some(name) = key.strip_prefix("skse/plugins/") else {
-                continue;
-            };
-            from.insert(name.to_owned(), winner.variant_id.clone());
-            let to = plugins.join(name);
-            fs::create_dir_all(to.parent().unwrap_or(&plugins))?;
-            // One that the library has lost has no default either.
-            let _ = fs::copy(self.1.join("blobs").join(&winner.digest), to);
+        for (key, winner) in brought(analysis, &saved, &paged(data)) {
+            if let Some(name) = key.strip_prefix("skse/plugins/") {
+                from.insert(name.to_owned(), winner.variant_id.clone());
+            }
+            self.lay(folder.path(), key, winner, &winner.digest)?;
         }
         Ok((folder, from))
+    }
+
+    /// The same for files that are not as their mod brought them now, from the versions before. Each
+    /// file goes one version further back in the next folder.
+    fn earlier(&self, analysis: &Analysis, data: &Path) -> Result<Vec<(TempDir, HashSet<String>)>> {
+        let saved = self.saved_settings()?;
+        // One with the same digest twice counts once, where it is the newest.
+        let mut find = self.0.prepare(
+            "SELECT f.digest FROM variants now
+             JOIN variants v ON v.mod_id=now.mod_id AND v.rowid<now.rowid
+             JOIN variant_files f ON f.variant_id=v.id AND f.path_key IN (?2,'data/'||?2)
+             WHERE now.id=?1 AND f.digest<>?3
+             GROUP BY f.digest ORDER BY max(v.rowid) DESC LIMIT ?4",
+        )?;
+        let mut all = Vec::new();
+        for (key, winner) in brought(analysis, &saved, &paged(data)) {
+            let file = data.join(in_data(winner));
+            if !is_regular(&file) || preview::digest(&file).as_ref() == Some(&winner.digest) {
+                continue;
+            }
+            let of = params![winner.variant_id, key, winner.digest, EARLIER];
+            let digests = find.query_map(of, |r| r.get::<_, String>(0))?;
+            for (at, digest) in digests.enumerate() {
+                if at == all.len() {
+                    all.push((tempfile::tempdir()?, HashSet::new()));
+                }
+                let (folder, files) = &mut all[at];
+                self.lay(folder.path(), key, winner, &digest?)?;
+                files.insert(key.to_owned());
+            }
+        }
+        Ok(all)
+    }
+
+    /// Puts a file of the library where the program looks for it in a folder like Data.
+    fn lay(&self, folder: &Path, key: &str, of: &Provider, digest: &str) -> Result<()> {
+        // It knows the files of plugins by their names in small letters, the others by their mod.
+        let is_plugin = key.starts_with("skse/plugins/");
+        let to = folder.join(if is_plugin { key } else { in_data(of) });
+        fs::create_dir_all(to.parent().unwrap_or(folder))?;
+        // One that the library has lost has no default either.
+        let _ = fs::copy(self.1.join("blobs").join(digest), to);
+        Ok(())
     }
 
     /// Files of SKSE plugins do not say which mod they are from. Pages of dMenu and the JSON files
@@ -590,6 +637,43 @@ fn is_private(text: &str) -> bool {
 }
 
 /// `first` has the files as the mods brought them.
+/// The path in Data of a file that a mod has.
+fn in_data(of: &Provider) -> &str {
+    match of.path.split_once('/') {
+        Some((data, path)) if fold(data) == "data" => path,
+        _ => &of.path,
+    }
+}
+
+/// Marks the settings that still have the value of an earlier version of one of these files, and
+/// not the one that its mod brings now. An update does not change a file that the user has changed.
+fn note_stale(mods: &mut [Mod], old: Vec<Mod>, files: &HashSet<String>) {
+    let mut were = HashMap::new();
+    for one in old {
+        for setting in one.pages.into_iter().flat_map(|page| page.settings) {
+            were.insert((one.name.clone(), setting.id), setting.default);
+        }
+    }
+    for one in mods {
+        let file = one.file();
+        for setting in one.pages.iter_mut().flat_map(|page| &mut page.settings) {
+            let file = match &*setting.place {
+                "hotkeys" => HOTKEYS,
+                "save" => IN_SAVES,
+                _ => &file,
+            };
+            // Somebody decided that the game leaves this one as each save has it.
+            let is_left = setting.rest.get("kept") == Some(&false.into());
+            let was = were.get(&(one.name.clone(), setting.id.clone()));
+            let is_old = !setting.value.is_null() && was == Some(&setting.value);
+            let has_new = !setting.default.is_null() && setting.default != setting.value;
+            if files.contains(file) && !is_left && is_old && has_new {
+                setting.rest.insert("stale".into(), true.into());
+            }
+        }
+    }
+}
+
 fn list(program: &Path, data: &Path, first: &Path) -> Result<ModSettings> {
     let text = run(program, &["list"], data, [first.as_os_str()], PATIENCE)?;
     let mut all: ModSettings = PROGRAM.parse(&text)?;
@@ -889,6 +973,100 @@ mod tests {
     }
 
     #[test]
+    fn what_nobody_chose_is_known_after_an_update() {
+        let mut world = world();
+        set(&mut world, "Lamp.ini", "bOn", Some("0")).unwrap();
+        set(&mut world, "Oak", "bLeaves", Some("5")).unwrap();
+        let mut update = |row: usize, name: &str, file: &str, text: &str| {
+            world.rows.remove(row);
+            world.add(name, &[(file, text.as_bytes())]);
+            let target = world.target();
+            deploy(&mut world, Some(target));
+            let all = ask(&mut world);
+            let mods = all["mods"].as_array().unwrap().iter();
+            let settings = mods.flat_map(|one| {
+                let settings = one["pages"][0]["settings"].as_array().unwrap().iter();
+                settings.map(|s| (one["name"].clone(), s["id"].clone(), s["stale"].clone()))
+            });
+            let stale = settings.filter(|(.., stale)| *stale == true);
+            let short = stale.map(|(name, id, _)| json!([name, id]));
+            short.collect::<Value>()
+        };
+        let lamp = "SKSE/Plugins/Lamp.ini";
+        // Nobody chose the size, and the switch is as the user wants it.
+        let size = json!([["Lamp.ini", "fSize"]]);
+        assert_eq!(update(0, "Lamps", lamp, "bOn=2\nfSize=3"), size);
+        // The version right before has the new size already, but the file of the user has not.
+        assert_eq!(update(2, "Lamps", lamp, "bOn=2\nfSize=3\niNew=1"), size);
+        // This one brings back what the file has.
+        assert_eq!(update(2, "Lamps", lamp, "bOn=2\nfSize=2"), json!([]));
+        // A file that nobody changed is the new one already.
+        let rain = "SKSE/Plugins/Rain.ini";
+        assert_eq!(update(0, "Weather", rain, "iDrops=4"), json!([]));
+        // The same goes for the file of a menu.
+        let oak = "MCM/Settings/Oak.ini";
+        let leaves = json!([]);
+        assert_eq!(update(0, "Oak", oak, "bLeaves=7\niAge=3"), leaves);
+        fs::write(data(&world).join(oak), "bLeaves=7\niAge=3\nbOwn=1").unwrap();
+        let mut update = |text: &str| {
+            world.rows.pop();
+            world.add("Oak", &[(oak, text.as_bytes())]);
+            let target = world.target();
+            deploy(&mut world, Some(target));
+            ask(&mut world)["mods"][1]["pages"][0]["settings"].clone()
+        };
+        let all = update("bLeaves=7\niAge=4");
+        assert_eq!(
+            (&all[0]["stale"], &all[0]["default"]),
+            (&Value::Null, &json!("7"))
+        );
+        assert_eq!(
+            (&all[1]["stale"], &all[1]["default"]),
+            (&json!(true), &json!("4"))
+        );
+        // Back to the default means back to what the mod brought.
+        set(&mut world, "Oak", "iAge", None).unwrap();
+        let text = fs::read_to_string(data(&world).join(oak)).unwrap();
+        assert_eq!(text, "bLeaves=7\niAge=4\nbOwn=1");
+    }
+
+    #[test]
+    fn only_a_setting_with_the_value_of_before_is_stale() {
+        let setting = |id: &str, place: &str, value: Value, default: Value| json!({ "id": id, "place": place, "value": value, "default": default });
+        let mods = |settings: Value| -> Vec<Mod> {
+            serde_json::from_value(json!([
+                { "name": "Fir", "title": "Fir", "pages": [{ "title": "", "settings": settings }] }
+            ]))
+            .unwrap()
+        };
+        let stale = |place: &str, file: &str, [value, default, was]: [Value; 3], more: Value| {
+            let mut one = setting("a", place, value, default);
+            let more = more.as_object().unwrap().clone();
+            one.as_object_mut().unwrap().extend(more);
+            let mut now = mods(json!([one]));
+            let old = mods(json!([setting("a", place, Value::Null, was)]));
+            note_stale(&mut now, old, &HashSet::from([file.to_owned()]));
+            now[0].pages[0].settings[0].rest.contains_key("stale")
+        };
+        let all = || [json!(1), json!(2), json!(1)];
+        let menu = "mcm/settings/fir.ini";
+        assert!(stale("file", menu, all(), json!({})));
+        assert!(stale("hotkeys", HOTKEYS, all(), json!({})));
+        assert!(stale("save", IN_SAVES, all(), json!({ "kept": true })));
+        assert!(!stale("save", IN_SAVES, all(), json!({ "kept": false })));
+        assert!(!stale("file", HOTKEYS, all(), json!({})));
+        assert!(!stale("hotkeys", menu, all(), json!({})));
+        for values in [
+            [json!(3), json!(2), json!(1)],
+            [json!(1), json!(1), json!(1)],
+            [json!(1), Value::Null, json!(1)],
+            [Value::Null, json!(2), Value::Null],
+        ] {
+            assert!(!stale("file", menu, values, json!({})));
+        }
+    }
+
+    #[test]
     fn of_another_profile_only_its_own_files_count() {
         let mut world = world();
         let setting = |id: &str, place: &str, value: Value, kept: Option<bool>| json!({ "id": id, "place": place, "value": value, "default": null, "kept": kept });
@@ -975,7 +1153,8 @@ mod tests {
         );
 
         // The program gets them as the mods brought them.
-        let (first, from) = world.store.originals(&target, &folder).unwrap();
+        let analysis = world.store.checked(&target).unwrap();
+        let (first, from) = world.store.originals(&analysis, &folder).unwrap();
         for key in ["communityshaders/settingsuser.json", "lamps/oil.ini"] {
             assert!(
                 first.path().join("SKSE/Plugins").join(key).is_file(),
