@@ -617,7 +617,8 @@ static void presses_a_text_until_it_is_right()
 	CHECK(mod.presses == 3 && mod.now == 2 && result.failed.size() == 1 && result.failed[0].why == Verdict::entry);
 	// It does nothing.
 	mod.all = { "Off" };
-	mod.presses = mod.now = 0;
+	mod.now = 0;
+	mod.presses = 0;
 	result = Session{ mod }.set("ModMenu", wishes);
 	CHECK(mod.presses == 1 && result.failed[0].why == Verdict::entry);
 
