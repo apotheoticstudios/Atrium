@@ -727,7 +727,6 @@ fn a_line_is_there_once_even_if_its_headline_is_not_always_there() {
     let short = data.short();
     let lines = short.as_array().unwrap().iter();
     let lines: Vec<_> = lines.map(|line| json!([line[0][2], line[2]])).collect();
-    // The name of the lamp is only known in the game, and nothing says that both are one line.
-    let called = json!(["Called", null]);
-    assert_eq!(json!(lines), json!([["Burns", true], called, called]));
+    // The name of the lamp is only known in the game. Texts are from the first state alone.
+    assert_eq!(json!(lines), json!([["Burns", true], ["Called", null]]));
 }

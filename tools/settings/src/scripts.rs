@@ -298,8 +298,17 @@ impl Mods {
             for one in found.iter_mut().filter(|one| one.line.kind == Kind::Text) {
                 one.turns = self.turns(id, class, page, one).unwrap_or_default();
             }
+            // Two states say things that do not go together, such as "It runs" and "Start it first".
+            // One without any setting only says why.
+            let is_text = |one: &Found| one.line.kind == Kind::Text && one.turns.is_empty();
+            let is_first = |one: &Found| one.others.is_empty();
+            let mut settings = found.iter().filter(|one| !is_text(one)).peekable();
+            let has_none = settings.peek().is_none();
+            let is_apart = !has_none && !settings.any(is_first);
+            found.retain(|one| !is_text(one) || (is_first(one) && !is_apart));
         }
-        Some(all.done(class, &id.0))
+        all.pages.retain(|(_, page)| !page.is_empty());
+        (!all.pages.is_empty()).then(|| all.done(class, &id.0))
     }
 
     /// All that a text shows, one after the other, if it comes back to the first one. Then it is a
