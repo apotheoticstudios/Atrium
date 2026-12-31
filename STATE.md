@@ -18,6 +18,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 ## In progress
 
 - Session Atrium pages, 2026-12-31: a beginner's guide and the text for the page on Nexus Mods, with pictures. Files: `docs/guide.md`, `docs/nexus-page.md`, `docs/pictures`, `README.md`.
+- A faster **Move library** and **Check library files**, 2026-12-31: in `crates/storage/src` `place.rs`, `unpack/threads.rs` and only `verify` with its tests in `health.rs`; in `ui/features` `CheckFiles.tsx`, `Rescue.tsx` and only `Bar` in `Dialog.tsx`.
 
 ## Hands-on queue for Codex
 
