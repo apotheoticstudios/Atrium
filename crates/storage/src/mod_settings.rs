@@ -92,6 +92,8 @@ impl Originals {
 
 /// What the user wants in every save.
 const IN_SAVES: &str = "skse/plugins/atriumsettings.txt";
+/// What `list` read in the scripts of the mods, which it keeps beside the first settings.
+const MENUS: &str = "atrium-menus.json";
 /// The menus that it saw in the game, and itself.
 const SEEN: &str = "skse/plugins/atriumsettings.menus.txt";
 /// The settings of plugins that are JSON, whatever plugin they belong to. Most other files like these
@@ -245,6 +247,8 @@ impl Store {
         let language = self.language(target, places)?;
         let mut all = list(&program, &data, first.path(), language.as_deref())?;
         for (folder, files) in self.earlier(&analysis, &data)? {
+            // The menus are the same, and without them each version takes a second more.
+            let _ = fs::copy(first.path().join(MENUS), folder.path().join(MENUS));
             let old = list(&program, &data, folder.path(), None)?;
             note_stale(&mut all.mods, old.mods, &files);
         }
