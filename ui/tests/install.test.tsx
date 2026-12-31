@@ -282,6 +282,8 @@ test('everything can be larger, with the keys of a browser too, and it stays so'
   // Without Ctrl they are only signs.
   await key(document.body, '-')
   expect(chosen()).toBe('175%')
+  // A new window starts at 100 %.
+  window.innerWidth = wide
   await mount({ zoom })
   expect(sizes.at(-1)).toBe(1.75)
 
