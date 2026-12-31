@@ -88,6 +88,8 @@ export type LooksPlayed = {
   such_as: string[]
   /** The last of them with different names, with what they had. The last one comes first. */
   met?: { name: string; look: string }[]
+  /** For clothes: whoever came near, the last one first. It can name children. */
+  near?: string[]
   /** What the user can repair, in words for the window. */
   problems: string[]
   /** What is so on purpose. */

@@ -1184,8 +1184,21 @@ export function Clothing({
     const wanted = query.trim().toLowerCase()
     const homes = towns.map(({ rule }) => rule).filter((one) => wanted || isOther(one))
     const some = [...groups, ...homes].filter(({ name }) => name.toLowerCase().includes(wanted))
+    const last = wanted ? [] : (played?.near ?? [])
+    const near = lines(
+      everybody.filter(({ name }) => last.includes(name)),
+      false,
+    ).sort(([a], [b]) => last.indexOf(a.name) - last.indexOf(b.name))
     return (
       <>
+        {near.length > 0 && (
+          <Part
+            title="Near you in your last game"
+            about="The last ones come first, with what they get by your list."
+          >
+            <Everybody lines={near} query="" {...persons} />
+          </Part>
+        )}
         {some.length > 0 && (
           <Part
             title="Factions and groups"

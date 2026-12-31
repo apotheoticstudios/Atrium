@@ -19,6 +19,9 @@ pub struct Played {
     people: usize,
     /// The last of them with different names.
     such_as: Vec<String>,
+    /// Everybody who came near, also without anything from the list. The last one comes first.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    near: Vec<String>,
     /// What the user can repair.
     problems: Vec<&'static str>,
     notes: Vec<&'static str>,
@@ -53,6 +56,7 @@ fn some_of(names: impl Iterator<Item = String>, most: usize) -> Vec<String> {
 
 pub fn played(log: impl BufRead) -> io::Result<Played> {
     let (mut version, mut is_read, mut is_old, mut came) = (None, false, false, false);
+    let mut near = HashMap::new();
     let mut person = None;
     let mut people = BTreeMap::new();
     // Who has an empty outfit, whom an outfit did not fit, and from which file somebody has theirs.
@@ -71,6 +75,7 @@ pub fn played(log: impl BufRead) -> io::Result<Played> {
         } else if let Some((_, who)) = line.split_once(PERSON) {
             came = true;
             person = id_and_name(who);
+            near.extend(person.clone().map(|(_, name)| (name, at)));
         } else if let Some((_, place)) = line.rsplit_once(" @ ") {
             let Some((id, name)) = person.clone() else {
                 continue;
@@ -127,6 +132,9 @@ pub fn played(log: impl BufRead) -> io::Result<Played> {
         names: some_of(names.into_iter(), MANY),
     });
     played.naked = naked.filter(|one| !one.names.is_empty()).collect();
+    let mut near: Vec<_> = near.into_iter().map(|(name, at)| (at, name)).collect();
+    near.sort_by(|a, b| b.cmp(a));
+    played.near = some_of(near.into_iter().map(|(_, name)| name), MANY);
     let mut last: Vec<_> = people.into_values().collect();
     last.sort_by(|a, b| b.cmp(a));
     played.such_as = some_of(last.into_iter().map(|(_, name)| name), SOME);
@@ -219,7 +227,9 @@ mod tests {
         // Somebody comes near more than once.
         log.extend_from_within(START.len()..START.len() + 4);
         let names = json!(["Hulda", "Carlotta", "Guard: Riften"]);
-        let expected = json!({"people": 7, "such_as": names, "problems": [], "notes": []});
+        let near = json!(["Hulda", "Carlotta", "Ysolda", "Guard: Riften", "Belethor"]);
+        let expected =
+            json!({"people": 7, "such_as": names, "near": near, "problems": [], "notes": []});
         assert_eq!(of(&log), expected);
         let first = START.len() + 4 * 4;
         let nobody = of(&[&START[..], &log[first..first + 4]].concat());
@@ -279,7 +289,9 @@ mod tests {
             (&json!(1), &json!(["Ysolda"]))
         );
         let nobody = of(&START);
-        assert_eq!((nobody.get("naked"), nobody.get("refused")), (None, None));
+        for part in ["naked", "refused", "near"] {
+            assert_eq!(nobody.get(part), None);
+        }
     }
 
     #[test]

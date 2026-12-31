@@ -519,6 +519,7 @@ test('it says who came near in the last game, and what went wrong there', async 
       { file: 'Kids_DISTR.ini', names: ['Dorthe'] },
     ],
     refused: ['Guard 5'],
+    near: ['Guard 7', 'Dorthe', 'Guard 3'],
   }
   await press('Run NPC clothing')
   await until(() => !!last()?.includes('nothing on'))
@@ -528,6 +529,10 @@ test('it says who came near in the last game, and what went wrong there', async 
   await press('Guard 5')
   await press('Choose clothes: Guard 5')
   expect(labelled('Clothes for Guard 5')).toBeTruthy()
+  await open('People')
+  expect(text('.at-pane h3')).toBe('Near you in your last game')
+  const near = [...document.querySelector('.at-pane .people')!.querySelectorAll('.at-link')]
+  expect(near.map((one) => one.textContent)).toEqual(['Guard 7', 'Guard 3'])
   played = null
 })
 
