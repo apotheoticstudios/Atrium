@@ -107,8 +107,12 @@ export function ModTable({
                 <span role="cell" className="t-small muted">
                   {size ? bytes(size) : ''}
                 </span>
-                <span role="cell" className="t-small" data-hint={why && `${word}. ${why}`}>
-                  <span className={tone}>{word}</span>
+                <span
+                  role="cell"
+                  className="t-small"
+                  data-hint={why && [word, why].filter(Boolean).join('. ')}
+                >
+                  {word && <span className={tone}>{word}</span>}
                   {why && <span className="muted">{why}</span>}
                 </span>
                 <span role="cell">
@@ -143,7 +147,7 @@ export const listed = (mods: SetMod[], has: (mod: SetMod) => boolean, word = '')
       return {
         ...{ key, name, version, optional, here, tone: 'muted' as const },
         word: here ? 'In library' : optional ? 'Optional' : word,
-        why: modId === null ? 'From another website, or inside the collection.' : undefined,
+        why: modId === null ? 'Not on Nexus Mods' : undefined,
       }
     })
     .sort((a, b) => Number(a.optional) - Number(b.optional))
