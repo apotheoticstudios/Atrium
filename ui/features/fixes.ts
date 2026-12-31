@@ -154,7 +154,7 @@ export function fixesOf({
     const [own] = here({ ...problem, page: option.id })
     return {
       label: stage ?? (own ? 'Enable' : 'Install'),
-      title: own ? 'It is in the library' : 'Downloads it from Nexus Mods, with what it requires',
+      title: own ? 'It is in the library' : 'Download it from Nexus Mods, with what it requires',
       why: `Recommended: ${option.name}, because ${why}.`,
       changes: !!own,
       ...{ off, pages, go: goOf(option) },
@@ -211,7 +211,7 @@ export function fixesOf({
       const stage = pages.map((page) => stageOf(nexus, page)).find((stage) => stage)
       return {
         label: stage ?? 'Get the right file',
-        title: `Looks on Nexus Mods for files for Skyrim ${nexus.runtime}`,
+        title: `Look on Nexus Mods for files for Skyrim ${nexus.runtime}`,
         off: stage && 'Atrium is installing it',
         pages,
         go: () => nexus.refit(wrong, (none) => disable(none.map((v) => v.id))),
@@ -222,7 +222,7 @@ export function fixesOf({
       return {
         label: 'Disable',
         changes: true,
-        title: 'Turns off ' + list(names, 12),
+        title: 'Disable ' + list(names, 12),
         go: () => disable(mods),
       }
     }
@@ -235,7 +235,7 @@ export function fixesOf({
     if (fix === 'update')
       return {
         label: 'Update',
-        title: 'Makes them again and deploys them',
+        title: 'Make them again and deploy them',
         off: held,
         go: update,
       }
@@ -276,7 +276,7 @@ export function fixesOf({
       const stage = stageOf(nexus, page)
       return {
         label: stage ?? 'Install',
-        title: 'Downloads it from Nexus Mods, with what it requires',
+        title: 'Download it from Nexus Mods, with what it requires',
         off: !nexus.api
           ? 'Open the desktop app to install mods'
           : stage && 'Atrium is installing it',

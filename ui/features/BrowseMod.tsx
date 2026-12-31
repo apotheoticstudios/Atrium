@@ -494,7 +494,7 @@ export function BrowseMod({
                             <button
                               className="at-use t-small"
                               aria-label={`Open site of ${name}`}
-                              {...hint(`Opens ${link.host} in a window of its own`)}
+                              {...hint(`Open ${link.host} in a window of its own`)}
                               onClick={() => void nexus.sites.openPage(link.page)}
                             >
                               Open site

@@ -250,7 +250,7 @@ export function SearchPanel({
         {!done && !ending && <Tool onClick={() => setListing(true)}>Show mods</Tool>}
         {!ending && (
           <Tool
-            title={`Deletes the copy and goes back to ${name(search.profile)}`}
+            title={`Delete the copy and go back to ${name(search.profile)}`}
             disabled={busy}
             onClick={() => void run(() => end(search))}
           >

@@ -552,7 +552,7 @@ function Solved({ desk }: { desk: Desk }) {
               )}
               <button
                 className="at-tool t-small"
-                {...hint('Deletes the token from this computer')}
+                {...hint('Delete the token from this computer')}
                 disabled={busy}
                 onClick={() => tell('disconnect')}
               >
@@ -640,7 +640,7 @@ function Nexus({ nexus }: { nexus: NexusState }) {
         {(account || problem) && (
           <button
             className="at-tool t-small"
-            {...hint('Deletes your key from this computer')}
+            {...hint('Delete your key from this computer')}
             disabled={busy}
             onClick={() => void attempt(nexus.signOut)}
           >
@@ -674,7 +674,7 @@ function Nexus({ nexus }: { nexus: NexusState }) {
     >
       <button
         className="at-tool t-small"
-        {...hint('Opens your account page on Nexus Mods. The personal key is at the bottom')}
+        {...hint('Open your account page on Nexus Mods. The personal key is at the bottom')}
         onClick={() => void api.open(null).catch((err) => setMessage(failure(err).message))}
       >
         Get a key

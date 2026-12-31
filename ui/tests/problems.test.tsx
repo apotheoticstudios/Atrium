@@ -138,7 +138,7 @@ test('Disable turns off mods without effect, and Undo brings them back', async (
   await mount()
   await visit('problems')
   expect(row('Mods without effect').textContent).toContain('Oak 1.0: Other mods replace all')
-  expect(inRow('Mods without effect', 'Disable')!.dataset.hint).toBe('Turns off Oak')
+  expect(inRow('Mods without effect', 'Disable')!.dataset.hint).toBe('Disable Oak')
   await pressIn('Mods without effect', 'Disable')
   expect(inRow('Mods without effect', 'Disable')!.disabled).toBe(true)
   await saved()
@@ -323,7 +323,7 @@ test('a mod with a file for another Skyrim is updated if there is a newer one', 
   const props = { ...fake(async () => [own]), nexus: site.api }
   await mount(props)
   await visit('problems')
-  expect(inRow('X', 'Disable')!.dataset.hint).toBe('Turns off Oak')
+  expect(inRow('X', 'Disable')!.dataset.hint).toBe('Disable Oak')
   const outcome = { type: 'newer' as const, fileId: 9, name: 'Oak', version: '2.0', uploaded: 1 }
   site.known.sources = [{ ...oak, modId: 5, fileId: 1, checked: 1, outcome }]
   await mount(props)

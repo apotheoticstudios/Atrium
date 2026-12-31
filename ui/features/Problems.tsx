@@ -334,7 +334,7 @@ export function Problems({
             </Tool>
             <Tool
               className="rare"
-              title="Disables half of the mods until one is left"
+              title="Disable half of the mods until one is left"
               off={
                 searching
                   ? 'End the other search first'
@@ -349,7 +349,7 @@ export function Problems({
             </Tool>
             <Tool
               className="rare"
-              title="Reads every file of the library and of the last deploy"
+              title="Read every file of the library and of the last deploy"
               disabled={!desk}
               onClick={() => setDialog('every')}
             >
@@ -357,7 +357,7 @@ export function Problems({
             </Tool>
             <Tool
               className="rare"
-              title="Reads every file of the game"
+              title="Read every file of the game"
               disabled={!desk}
               onClick={() => setDialog('game')}
             >

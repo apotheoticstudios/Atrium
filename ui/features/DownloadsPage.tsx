@@ -215,14 +215,14 @@ export function Downloads({
             {stopped ? 'Resume all' : 'Pause all'}
           </Tool>
           <Tool
-            title="Removes all downloads that are done. Files that are not in the library yet stay"
+            title="Remove all downloads that are done. Files that are not in the library yet stay"
             disabled={past.length === fresh}
             onClick={() => void clear()}
           >
             Clear list
           </Tool>
           <Tool
-            title="Opens the folder that has the files"
+            title="Open the folder that has the files"
             onClick={() => void act({ type: 'openFolder', id: null })}
           >
             Open folder
