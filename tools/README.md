@@ -8,7 +8,7 @@ Everything about bodies, skin and clothes is for adult NPCs only. Children are l
 | Folder     | What it is                                                                                                                                                                                                                                                                               | State                                                                                                                                                      |
 | ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `outfits`  | Builds all clothing with BodySlide for the body that is installed                                                                                                                                                                                                                        | Tested on Mac and Windows with made-up files, and on GitHub's Windows computer with the real BodySlide and 35 real slider sets. Never tried in the game    |
-| `settings` | Shows and changes the settings of mods with MCM Helper, and the files of SKSE plugins, while the game is closed                                                                                                                                                                          | Tested on Mac and Windows with made-up files, and on the Mac with the menus of twelve public mods and 144 public settings files. Never tried with the game |
+| `settings` | Shows and changes the settings of mods with a menu in the game, and the files of SKSE plugins, while the game is closed                                                                                                                                                                  | Tested on Mac and Windows with made-up files, and on the Mac with the menus of twelve public mods and 144 public settings files. Never tried with the game |
 | `plugins`  | Reads plugins of Skyrim SE for the other tools, and gives out only NPCs that are surely adults                                                                                                                                                                                           | Tested with made-up plugins                                                                                                                                |
 | `clothing` | Rules for which adult NPC wears what, by day and by night, with single pieces and weapons. Combines single pieces of mods into outfits. A preview, the file for SPID, and a small plugin if it is needed. Also finds rules of all mods that do nothing, and repairs files in old folders | Tested with made-up plugins, and on the Mac with public rule files. Never tried with SPID or in the game                                                   |
 | `looks`    | Checks whether body, skin, skeleton and presets of adult NPCs fit together, and gives them shapes, skins and tattoos by rules, with our own engine in the game or with OBody NG and OSkin NG                                                                                             | Tested on Mac and Windows with made-up files, and on the Mac with a few real bodies and skeletons. Never tried on a complete Data folder or in the game    |
@@ -93,15 +93,18 @@ such as after an update, as `missing`. `set` adds all of them to the file that i
 of other mods and for every save. Then these are the defaults, and `reset` goes back to them. `needs` says which switch has to be on for a setting to count, as the game greys it
 out or hides it otherwise: the ID of a switch, `{"not": …}`, `{"any": […]}`, or null for what only the game knows.
 
-Of the plugins, only the INI and TOML files directly in `SKSE\Plugins` are read. If there is a `Name_custom.ini` beside `Name.ini`, both are one mod, and the custom one wins. Left out are lists, tables that repeat, keys that are there twice, and
+Four things say how a menu shows a setting in the game: `at` is its place in the two columns, `head` that of its headline, `format` how a number is written, and `clears` is there for a key that can be taken away.
+
+Of the plugins, the INI and TOML files directly in `SKSE\Plugins` are read, and those that belong to a plugin by their names: beside `Lamp.dll` also `Lamp.json`, `Lamp\Lamp.json` and files in `Lamp` with a name
+like `Settings`, `Config` or `Controls`. If there is a `Name_custom.ini` beside `Name.ini`, both are one mod, and the custom one wins. Left out are lists, tables that repeat, keys that are there twice, and
 whole files that are not UTF-8 or, in TOML, have texts of several lines.
 
 A comment in these files can say more about a number, and then the number has it too: `names` for `0 - off, 1 - player only`, `limits` for `Range 0.5 - 3.0`, the kind `key` for a
 "DirectInput scan code", also one like `0x2A`, and `toggle` for `0 = off, 1 = on` or a name such as `EnableRain`. `#ff8000` is a `color`, and `FF8000` too if the name says so. A comment can be old, so other numbers are never refused.
 
-Two kinds of files in folders below are read too:
+Two other kinds of files are read too:
 
-- **JSON**, only `CommunityShaders\SettingsUser.json`, `QuickLootIE\DefaultConfig.json` and `SmoothCam.json`. Most other JSON files are rules and data. A change replaces one value, and every other byte stays.
+- **JSON** that belongs to a plugin by its name and has at most 300 settings, and `CommunityShaders\SettingsUser.json`, `QuickLootIE\DefaultConfig.json` and `SmoothCam.json`. Most other JSON files are rules and data. A change replaces one value, and every other byte stays.
   Community Shaders counts keys as Windows does, and here they have the numbers of SKSE, as everywhere. Lists are left out, such as two keys at once.
 - **Pages of dMenu**, `dMenu\customSettings\*.json`. They describe settings in an INI file with names, limits and defaults, as a menu does, so these are not shown a second time from the file itself.
   Such a mod has the name `dMenu/<page>.json`, and `file` says where its settings are. Without the INI file, the first change writes one with all defaults, as dMenu does. A page that leads out of `SKSE\Plugins` is refused.
@@ -114,10 +117,16 @@ Two kinds of files in folders below are read too:
 - `src/comments.rs`: what the comments there say about a number
 - `src/json.rs`: their JSON files
 - `src/dmenu.rs`: the pages for dMenu
+- `src/papyrus.rs`: compiled scripts (`.pex`)
+- `src/machine.rs`: runs what a script does to show its menu, with made-up answers for all that only the game knows. Nothing else of it happens
+- `src/scripts.rs`: finds the menus of SkyUI in the plugins, and reads them with these two
 
 **Settings in the save.** Our part in the game, [settings/engine](settings/engine/README.md), writes what it saw there into `SKSE/Plugins/AtriumSettings.menus.txt`, and sets in every save what is in `AtriumSettings.txt` beside it.
 `src/saves.rs` reads the first file and changes the second. In `list`, such a setting has the place `save`, `kept` says whether it is set in every save, `failed` why that did not work the last time, and `why` is there if only the game can change it.
 `saves` says how it stands with the part in the game: `ready` if it can be added, `old` if a newer one is here, `on`.
+
+A menu that the game did not show yet is read from the scripts of its mod, and has the values of a new game (`unseen`). A value that only the game knows is null. A text that shows its next value with each press is a list.
+The game says best what a menu has, so what it saw wins, and the scripts only add how it looks.
 
 - `set` and `reset` change what is wanted in every save. `reset` goes back to the value before the first change, and that counts in every save too.
 - `keep` leaves one setting as each save has it, a whole mod without a setting, or everything without a mod. What was wanted is still known.
