@@ -179,12 +179,12 @@ test('nobody wins a file until every pair of it has a winner', () => {
   expect([ab, ac, bc].map((pair) => rest.winner(pair))).toEqual([1, 0, -1])
 })
 
+const made = (name: string, tool: string) => ({
+  ...variant(name),
+  id: `made-${name}`,
+  archive: { filename: `Files that ${tool} wrote` } as Variant['archive'],
+})
 test('the outfits of Atrium win over those of BodySlide, unless somebody says otherwise', () => {
-  const made = (name: string, tool: string) => ({
-    ...variant(name),
-    id: `made-${name}`,
-    archive: { filename: `Files that ${tool} wrote` } as Variant['archive'],
-  })
   const variants = [made('outfits', 'Outfits'), made('slide', 'BodySlide x64'), variant('robe')]
   const rows = variants.map(({ id }) => ({ variantId: id, enabled: true }))
   const providers = variants.map(({ id }, i) => ({ variantId: id, digest: String(i) }))
@@ -197,6 +197,24 @@ test('the outfits of Atrium win over those of BodySlide, unless somebody says ot
   expect(judge(decide(nothing, pair, 1, all)).winner(pair)).toBe(1)
   // The library puts them before all other output then, so somebody has to say who wins there.
   expect(judge(decide(nothing, own, 1, all)).winner(pair)).toBe(-1)
+})
+
+test('of two tools the one that ran last wins, since it works with what the other one made', () => {
+  const outfits = made('outfits', 'Outfits')
+  const patched = made('patched', 'PGPatcher')
+  const winner = (...variants: Variant[]) => {
+    const rows = variants.map(({ id }) => ({ variantId: id, enabled: true }))
+    const providers = variants.map(({ id }, i) => ({ variantId: id, digest: String(i) }))
+    const mesh = { ...file('Meshes/robe.nif', {}), providers } as unknown as PreviewFile
+    const { files, pairs } = conflictsOf([mesh], rows, variants)
+    const { mod } = judge(nothing).file(files[0])
+    if (pairs.length === 1) expect(judge(nothing).winner(pairs[0])).toBe(variants.indexOf(mod!))
+    return mod?.name
+  }
+  expect(winner(variant('robe'), outfits, patched)).toBe('patched')
+  expect(winner(variant('robe'), patched, outfits)).toBe('outfits')
+  expect(winner(outfits, patched)).toBe('patched')
+  expect(winner(patched, outfits)).toBe('outfits')
 })
 
 test('the folders of a list of paths become a tree', () => {

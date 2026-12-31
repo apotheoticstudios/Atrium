@@ -340,8 +340,11 @@ impl Store {
         let last = self.last_made(&rows, SUBJECT)?;
         let on = last.map(|(_, row)| row).filter(|row| row.enabled);
         let on = on.map(|Row { variant_id, .. }| variant_id);
+        // PGPatcher patched the last build, so its meshes are none of a mod either.
+        let patched = self.output_of(&target.id, "pgpatcher")?;
+        let ours = [on.clone(), patched.map(|(id, _)| id)];
         for row in &mut rows {
-            row.enabled &= Some(&row.variant_id) != on.as_ref();
+            row.enabled &= !ours.iter().flatten().any(|id| *id == row.variant_id);
         }
         let policy = priority::read(&self.0, &target.id)?;
         let order = priority::resolve(&self.0, &rows, &policy.rules)?;
@@ -603,6 +606,36 @@ mod tests {
         deploy(&mut world);
         assert_eq!(read(&world, IRON), "Mine: iron");
         assert_eq!(read(&world, "meshes/only by hand.nif"), "by hand");
+    }
+
+    #[test]
+    fn pgpatcher_wins_until_the_next_build_and_is_no_mod_for_it() {
+        let mut world = world();
+        build(&world, &["Mine"]).unwrap();
+        keep(&mut world);
+        let mesh = world.dir.path().join("patched.nif");
+        fs::write(&mesh, "patched").unwrap();
+        let file = (IRON.to_owned(), mesh, IRON.to_owned(), false);
+        let files = [(IRON.to_owned(), file)].into();
+        let target = world.target();
+        let kept = world
+            .store
+            .keep_files(&target, "PGPatcher", files, &mut |_| true);
+        assert_eq!(kept.unwrap().made, Made::Added);
+        world.rows = read_rows(&world.store.0, &target.id).unwrap();
+        world.saved();
+        deploy(&mut world);
+        assert_eq!(read(&world, IRON), "patched");
+        let again = ask(&world, &["Mine"]).unwrap();
+        assert_eq!(again["needed"], false);
+        let mut below = again["beneath"].as_str().unwrap().lines();
+        let mesh = below.find_map(|line| line.strip_prefix(IRON)).unwrap();
+        assert_eq!(fs::read_to_string(mesh.trim()).unwrap(), "iron");
+
+        build(&world, &["Other"]).unwrap();
+        keep(&mut world);
+        deploy(&mut world);
+        assert_eq!(read(&world, IRON), "Other: iron");
     }
 
     #[test]

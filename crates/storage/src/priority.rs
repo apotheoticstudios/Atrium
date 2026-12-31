@@ -158,22 +158,23 @@ pub(super) struct Resolution {
 
 pub(super) fn resolve(db: &Connection, rows: &[Row], rules: &[Rule]) -> Result<Resolution> {
     let mut lookup = db.prepare(
-        "SELECT v.mod_id,a.filename=?2 FROM variants v LEFT JOIN archives a ON a.variant_id=v.id
+        "SELECT v.mod_id,a.filename FROM variants v LEFT JOIN archives a ON a.variant_id=v.id
          WHERE v.id=?1",
     )?;
-    let outfits = made_from(outfits::SUBJECT);
     let mut index = HashMap::new();
-    let mut last = None;
+    let mut built = Built::default();
     for (i, row) in rows.iter().enumerate() {
-        let (family, built): (String, Option<bool>) = lookup
-            .query_row([&row.variant_id, &outfits], |r| Ok((r.get(0)?, r.get(1)?)))
+        let (family, file): (String, Option<String>) = lookup
+            .query_row([&row.variant_id], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?
             .ok_or(Failure::new(
                 "UNKNOWN_VARIANT",
                 "That version is unavailable. Reload the library.",
             ))?;
-        if built == Some(true) && row.variant_id.starts_with(MADE) {
-            last = Some(i);
+        match file.filter(|_| row.enabled && row.variant_id.starts_with(MADE)) {
+            Some(file) if file == made_from(outfits::SUBJECT) => built.here = Some(i),
+            Some(file) if fold(&file).contains("bodyslide") => built.by_hand.push(i),
+            _ => {}
         }
         if index.insert(family, i).is_some() {
             return Err(Failure::new(
@@ -182,14 +183,23 @@ pub(super) fn resolve(db: &Connection, rows: &[Row], rules: &[Rule]) -> Result<R
             ));
         }
     }
-    sort(rows, &index, rules, last)
+    sort(rows, &index, rules, &built)
+}
+
+/// The meshes of outfits in a profile, by the places of their mods.
+#[derive(Default)]
+struct Built {
+    /// What Outfit builder built.
+    here: Option<usize>,
+    /// What somebody built with BodySlide.
+    by_hand: Vec<usize>,
 }
 
 fn sort(
     rows: &[Row],
     index: &HashMap<String, usize>,
     rules: &[Rule],
-    last: Option<usize>,
+    built: &Built,
 ) -> Result<Resolution> {
     let mut graph = vec![Vec::new(); rows.len()];
     let mut incoming = vec![0; rows.len()];
@@ -215,12 +225,22 @@ fn sort(
         .enumerate()
         .filter_map(|(i, r)| r.enabled.then_some(i));
     // What a tool made from the other mods comes after them, unless a rule says otherwise. One that
-    // has to lose to a mod goes first, so that this mod does not win over the others too. What
-    // Outfit builder built is newer than what somebody built with BodySlide, so it is the `last`.
+    // has to lose to a mod goes first, so that this mod does not win over the others too. Of two
+    // tools the later one wins, since it works with what the other one made.
+    let free: Vec<_> = graph.iter().map(Vec::is_empty).collect();
     let turn = |i: usize| {
         let made = rows[i].variant_id.starts_with(MADE);
-        (made, made && graph[i].is_empty(), last == Some(i), i)
+        (made, made && free[i], i)
     };
+    // Outfit builder follows the profile, and BodySlide only what somebody chose there once.
+    if let Some(here) = built.here.filter(|&here| free[here]) {
+        for &by_hand in &built.by_hand {
+            if seen.insert((by_hand, here)) {
+                graph[by_hand].push(here);
+                incoming[here] += 1;
+            }
+        }
+    }
     let ready = enabled.clone().filter(|&i| incoming[i] == 0);
     let mut ready: BTreeSet<_> = ready.map(turn).collect();
     let mut order = rows.to_vec();
@@ -300,8 +320,12 @@ mod tests {
                 after: b.to_string(),
             })
             .collect();
-        let last = names.iter().position(|name| *name == "made-outfits");
-        sort(&rows, &idx, &rules, last)
+        let place = |name| names.iter().position(|one| *one == name);
+        let built = Built {
+            here: place("made-outfits"),
+            by_hand: place("made-bodyslide").into_iter().collect(),
+        };
+        sort(&rows, &idx, &rules, &built)
     }
 
     #[test]
@@ -346,6 +370,21 @@ mod tests {
         assert_eq!(order(&rule), "a made-outfits made-bodyslide");
         let rule = [("made-outfits", "a")];
         assert_eq!(order(&rule), "made-outfits a made-bodyslide");
+
+        // PGPatcher works with the outfits, so it wins if it was the later one.
+        let order = |names: &[&str]| {
+            let order = resolve_names(names, &[]).unwrap().order;
+            let ids: Vec<_> = order.into_iter().map(|row| row.variant_id).collect();
+            ids.join(" ")
+        };
+        let new = "made-outfits made-patched";
+        assert_eq!(order(&["made-outfits", "made-patched"]), new);
+        let old = "made-patched made-outfits";
+        assert_eq!(order(&["made-patched", "made-outfits"]), old);
+        let all = ["made-outfits", "made-bodyslide", "made-patched"];
+        assert_eq!(order(&all), "made-bodyslide made-outfits made-patched");
+        let all = ["made-outfits", "made-patched", "made-bodyslide"];
+        assert_eq!(order(&all), "made-patched made-bodyslide made-outfits");
     }
 
     #[test]

@@ -530,11 +530,16 @@ impl Store {
                 }
             }
             changed = at.is_none_or(|place| rows[place] != row);
-            match at {
-                Some(place) => rows[place] = row,
-                None => rows.push(row),
-            }
             if changed {
+                // Its place stays among the mods. Of two tools, the one that was used last wins.
+                let last = rows.iter().rposition(|r| r.variant_id.starts_with(MADE));
+                match at {
+                    Some(place) => {
+                        rows.remove(place);
+                        rows.insert(last.unwrap_or(place), row);
+                    }
+                    None => rows.push(row),
+                }
                 let mut policy = priority::read(&tx, &target.id)?;
                 // Somebody can have given a file to the version that this one replaces.
                 let on = |id: &String| rows.iter().any(|row| row.enabled && row.variant_id == *id);

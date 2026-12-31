@@ -14,6 +14,7 @@ import {
   desk,
   dispatch,
   launcher,
+  load,
   mount,
   press,
   profile,
@@ -230,7 +231,11 @@ test('Launch asks once before it builds outfits', async () => {
   expect(starts()).toBe(5)
 
   // Without the mod with the outfits something has to be done, but nothing is new.
-  const output = (await profile()).rows.at(-1)!
+  const { variants } = await load()
+  const outfits = variants.filter(({ archive }) => archive?.filename === 'Files that Outfits wrote')
+  const output = (await profile()).rows.find((row) =>
+    outfits.some(({ id }) => id === row.variantId),
+  )!
   await put((rows) =>
     rows.map((row) => (row.variantId === output.variantId ? { ...row, enabled: false } : row)),
   )
