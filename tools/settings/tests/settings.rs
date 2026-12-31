@@ -2493,6 +2493,44 @@ fn a_combination_can_come_back_after_a_single_key() {
 }
 
 #[test]
+fn community_shaders_says_itself_what_it_starts_with() {
+    let data = Data::new("shaders-first");
+    let _ = fs::remove_dir_all(data.0.join("MCM"));
+    data.write("SKSE/Plugins/CommunityShaders.dll", "");
+    let all = r#"{ "Fog": { "enabled": 1, "Steps": 1 }, "Menu": { "ToggleKey": 35 } }"#;
+    data.write("SKSE/Plugins/CommunityShaders/SettingsDefault.json", all);
+    data.write(
+        SHADERS,
+        r#"{ "Fog": { "enabled": 0, "Steps": 1 }, "Menu": { "ToggleKey": 36 } }"#,
+    );
+    let shown = |first: &str| {
+        let list: Value = serde_json::from_str(&data.run("list", &[first]).unwrap()).unwrap();
+        let mods = list["mods"].as_array().unwrap();
+        assert_eq!(mods.len(), 1);
+        let pages = mods[0]["pages"].as_array().unwrap().iter();
+        let all = pages.flat_map(|page| page["settings"].as_array().unwrap());
+        let all = all.map(|one| json!([one["kind"], one["value"], one["default"]]));
+        Value::Array(all.collect())
+    };
+    // What a mod brings counts before it.
+    let first = Data::new("shaders-first-mod");
+    let folder = first.0.to_str().unwrap();
+    let mut wanted = json!([["toggle", false, true], ["number", 1, 1], ["key", 199, 207]]);
+    assert_eq!(shown(folder), wanted);
+    first.write(
+        SHADERS,
+        r#"{ "Fog": { "enabled": 0 }, "Menu": { "ToggleKey": 36 } }"#,
+    );
+    wanted[0][2] = json!(false);
+    wanted[1][2] = Value::Null;
+    wanted[2][2] = json!(199);
+    assert_eq!(shown(folder), wanted);
+    let name = "CommunityShaders/SettingsUser.json";
+    data.run("set", &[name, "Fog/enabled", "true"]).unwrap();
+    assert!(data.text(SHADERS).contains(r#""enabled": 1,"#));
+}
+
+#[test]
 fn a_thousand_files_take_a_moment() {
     let data = Data::new("thousand");
     for n in 0..1000 {

@@ -30,6 +30,9 @@ const BELOW: [(&str, &str); 1] = [(
 /// No plugin has so many settings in one file. Then it is data.
 const MANY: usize = 300;
 const SHADERS: &str = "CommunityShaders/SettingsUser.json";
+/// Community Shaders writes this file at its first start and lays the one of the user over it, as its
+/// `State.cpp` says. So nobody changes it, and it has the defaults.
+const SHADERS_AT_FIRST: &str = "CommunityShaders/SettingsDefault.json";
 
 /// A setting, and what stands for it in the file.
 struct Line<'a> {
@@ -54,6 +57,9 @@ pub fn read(data: &Path, first: Option<&Path>, only: Option<&[&str]>, menus: &mu
             (None, None) => Ok(Vec::new()),
         };
         let mut of_mod = of_mod.unwrap_or_default();
+        if name == SHADERS && of_mod.is_empty() {
+            of_mod = of_files(data, name, [SHADERS_AT_FIRST]).unwrap_or_default();
+        }
         let is_fine = !of_mod.is_empty() && (is_known(name) || of_mod.len() <= MANY);
         let lines = match settings(data, name) {
             Ok(lines) if lines.is_empty() && is_empty(data, name) => {
@@ -80,11 +86,14 @@ pub fn read(data: &Path, first: Option<&Path>, only: Option<&[&str]>, menus: &mu
                 Vec::new()
             }
         };
-        if !is_known(name) {
-            if lines.len() > MANY {
-                continue;
-            }
-            for (_, setting) in lines.iter_mut().chain(&mut of_mod) {
+        if !is_known(name) && lines.len() > MANY {
+            continue;
+        }
+        for (_, setting) in lines.iter_mut().chain(&mut of_mod) {
+            // Community Shaders has many switches that are 0 or 1.
+            let can_be_switch = matches!(setting.kind, Kind::Number { .. })
+                && matches!(setting.value.as_i64(), Some(0 | 1));
+            if !is_known(name) || name == SHADERS && can_be_switch {
                 comments::explain(setting, None);
             }
         }
@@ -178,8 +187,17 @@ fn below(name: &str) -> Option<&'static str> {
 
 /// All settings of a file with their pages, also those that only the one behind it has.
 fn settings(data: &Path, name: &str) -> Result<Vec<(String, Setting)>, String> {
+    of_files(data, name, below(name).into_iter().chain([name]))
+}
+
+/// The settings of `name` as these files have them. A later one wins.
+fn of_files<'a>(
+    data: &Path,
+    name: &str,
+    files: impl IntoIterator<Item = &'a str>,
+) -> Result<Vec<(String, Setting)>, String> {
     let mut all: Vec<(String, Setting)> = Vec::new();
-    for part in below(name).into_iter().chain([name]) {
+    for part in files {
         let Some(old) = text(data, part)? else {
             continue;
         };
@@ -267,7 +285,8 @@ fn others(data: &Path) -> Vec<(String, String)> {
             .ok()?
             .to_string_lossy()
             .replace('\\', "/");
-        (!is_known(&name)).then(|| (name.clone(), plugins::title(&name)))
+        let is_other = !is_known(&name) && !name.eq_ignore_ascii_case(SHADERS_AT_FIRST);
+        is_other.then(|| (name.clone(), plugins::title(&name)))
     });
     names.collect()
 }
