@@ -14,6 +14,12 @@ fn main() {
     if args[0] == "picture" {
         return pictures(&args);
     }
+    if args[0] == "played" {
+        let people = fs::read_to_string(&args[1]).unwrap().lines().count();
+        let none: [&str; 0] = [];
+        let answer = json!({ "people": people, "such_as": none, "problems": none, "notes": none });
+        return println!("{answer}");
+    }
     let mut list = |what: &str| {
         let at = args.iter().position(|arg| arg == what).unwrap();
         let list: Vec<_> = args.drain(at..at + 2).collect();

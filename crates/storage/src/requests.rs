@@ -259,6 +259,8 @@ pub enum Request {
         target: Target,
         textures: Vec<String>,
     },
+    /// What the looks did when Skyrim ran last.
+    LooksPlayed,
     /// Makes a mod of the rules.
     KeepLooks {
         target: Target,
@@ -664,6 +666,7 @@ impl Store {
             Request::TattooPictures { target, textures } => {
                 json!(self.tattoo_pictures(looks::PROGRAM.find(), &target, &textures)?)
             }
+            Request::LooksPlayed => json!(self.looks_played(looks::PROGRAM.find(), places)?),
             Request::KeepLooks { target, rules } => {
                 let program = looks::PROGRAM.find();
                 json!(self.keep_looks(program, &target, rules, &mut progress)?)

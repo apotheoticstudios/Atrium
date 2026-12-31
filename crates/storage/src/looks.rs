@@ -9,6 +9,7 @@ use crate::{
     outfits::Kept,
     people::People,
     preview::{data_path, Analysis},
+    runs::{store_name, Places},
     unpack,
     update::OWN,
     Failure, Result, Store, Target,
@@ -22,6 +23,7 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
     thread,
+    time::{Duration, UNIX_EPOCH},
 };
 
 pub(crate) const PROGRAM: Helper = Helper {
@@ -38,6 +40,9 @@ pub(crate) const SUBJECT: &str = "Looks";
 pub(crate) const LIST: &str = "Atrium looks.json";
 /// The files of all skin mods. Most have the same ones, so Data only has those of one mod.
 pub(crate) const SKINS: &str = "skins.txt";
+
+/// Its engine writes this in the game, new at each start.
+const LOG: &str = "AtriumLooks.log";
 
 /// Only the program knows what is in the rules of the user, which count from top to bottom.
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -256,6 +261,33 @@ impl Store {
             *file = in_window(&folder.join(&*file))?;
         }
         Ok(all)
+    }
+
+    /// What the engine did when Skyrim ran last, in the words of the program, and when that was.
+    /// None if it was never in the game.
+    pub(crate) fn looks_played(
+        &self,
+        program: Option<PathBuf>,
+        places: &Places,
+    ) -> Result<Option<Value>> {
+        let game = self.selected_game()?.filter(|game| game.valid);
+        let (Some(game), Some(documents)) = (game, &places.documents) else {
+            return Ok(None);
+        };
+        let settings = documents.join("My Games");
+        let settings = settings.join(store_name(Path::new(&game.folder)));
+        let log = settings.join("SKSE").join(LOG);
+        let Ok(about) = fs::metadata(&log) else {
+            return Ok(None);
+        };
+        let at = about.modified()?.duration_since(UNIX_EPOCH);
+        let mut command = Command::new(program.ok_or(MISSING)?);
+        command.arg("played").arg(&log);
+        let patience = Duration::from_secs(20);
+        let answer = PROGRAM.ask(&mut command, &[0], &settings, patience)?;
+        let mut answer: Value = PROGRAM.parse(&answer)?;
+        answer["at"] = at.map_or(0, |at| at.as_millis() as u64).into();
+        Ok(Some(answer))
     }
 
     /// Makes a mod of the files for these rules and turns it on in the profile, in place of the
@@ -671,6 +703,24 @@ mod tests {
         let names: Vec<_> = skins.map(|skin| skin["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["Rough", "Oak"]);
         assert_eq!(now["plan"]["npcs"][0]["skin"], "Rough, Oak");
+    }
+
+    #[test]
+    fn it_says_what_the_last_game_did() {
+        let world = world();
+        let documents = world.dir.path().join("Documents");
+        let places = Places {
+            documents: Some(documents.clone()),
+            ..Places::default()
+        };
+        assert!(world.store.looks_played(None, &places).unwrap().is_none());
+        let folder = documents.join("My Games/Skyrim Special Edition/SKSE");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(LOG), "Anna\nBert\n").unwrap();
+        let played = world.store.looks_played(stand_in(), &places).unwrap();
+        let played = played.unwrap();
+        assert_eq!(played["people"], 2);
+        assert!(played["at"].as_u64().unwrap() > 1_700_000_000_000);
     }
 
     #[test]

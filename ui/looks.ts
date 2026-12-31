@@ -38,6 +38,20 @@ export type TattooPicture = {
   /** Why there is none. */
   why: string | null
 }
+/** What the looks did when Skyrim ran last. */
+export type LooksPlayed = {
+  /** When that was. */
+  at: number
+  /** How many different people came near and had a look. */
+  people: number
+  /** Up to three of them. */
+  such_as: string[]
+  /** What the user can repair, in words for the window. */
+  problems: string[]
+  /** What is so on purpose. */
+  notes: string[]
+}
+
 /** What the program for looks says about the deployed profile. */
 export type Looks = {
   /** What is deployed is not what the rules give now. */

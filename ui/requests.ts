@@ -15,7 +15,7 @@ import type {
 import type { ModSettings, SettingsMod, Theirs } from './modsettings'
 import type { Outfits } from './outfits'
 import type { Clothing, ClothingPicture } from './clothing'
-import type { Looks, TattooPicture } from './looks'
+import type { Looks, LooksPlayed, TattooPicture } from './looks'
 import type { Card } from './people'
 import type { IniChange, IniFile, IniSetting, Needed, Save } from './saves'
 import type { Summary } from './preview'
@@ -248,6 +248,8 @@ export type Answers = {
   looks: Looks
   /** One for each of `textures`, in the same order. */
   tattooPictures: TattooPicture[]
+  /** None if the part for the game was never in one. */
+  looksPlayed: LooksPlayed | null
   /** Makes a mod of the rules. If nobody gets anything, its last version is still in the profile. */
   keepLooks: MadeMod
   /** Why somebody wears what they wear and looks as they do. */
