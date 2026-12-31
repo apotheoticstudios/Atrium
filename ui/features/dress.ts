@@ -284,6 +284,8 @@ function useCraft<
       desk!.ask('clothingModel', { target: { id: profile!, revision: 0 }, thing, woman }),
     tattoos: (textures: string[]) =>
       desk!.ask('tattooPictures', { target: { id: profile!, revision: 0 }, textures }),
+    /** Who the user plays, which a game can change. */
+    ownSex: () => desk!.ask('ownSex', { target: { id: profile!, revision: 0 } }),
     again: () => setTurn((n) => n + 1),
     save: () => void (done ? work() : deploy(work)),
   }

@@ -21,6 +21,7 @@ use crate::{
     people::People,
     report::{self, Part},
     runs::{Capture, Places, Seen, Verdict},
+    saves,
     search::Answer,
     update, Failure, Inspect, Progress, Result, Store, Target,
 };
@@ -280,6 +281,10 @@ pub enum Request {
     },
     /// What the looks did when Skyrim ran last.
     LooksPlayed,
+    /// `female` or `male`, as the own character is in the newest save. Nothing without one.
+    OwnSex {
+        target: Target,
+    },
     /// The same for the clothes.
     ClothingPlayed,
     /// Makes a mod of the rules.
@@ -703,6 +708,10 @@ impl Store {
             }
             Request::TattooPictures { target, textures } => {
                 json!(self.tattoo_pictures(looks::PROGRAM.find(), &target, &textures)?)
+            }
+            Request::OwnSex { target } => {
+                let is_woman = saves::plays_woman(&self.1, &target.id);
+                json!(is_woman.map(|is| if is { "female" } else { "male" }))
             }
             Request::LooksPlayed => json!(self.looks_played(looks::PROGRAM.find(), places)?),
             Request::ClothingPlayed => {

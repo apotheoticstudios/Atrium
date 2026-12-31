@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act } from 'react'
 import { expect, test } from 'vitest'
-import type { Form, Looks, LooksPlayed, LooksRule, LooksRules, Ring } from '../looks'
+import type { Form, Looks, LooksPlayed, LooksRule, LooksRules, Ring, Sex } from '../looks'
 import type { Card } from '../people'
 import type { Desk } from '../requests'
 import { put, together } from '../features/Person'
@@ -272,6 +272,21 @@ test('a group has its own look, and stands in its place', async () => {
   expect(button('Undo changes')).toBeUndefined()
 })
 
+test('a shape for your character goes by who you play', async () => {
+  ownSex = 'male'
+  await made(() => ({ ...TWO, saved: null }))
+  await go('Your character')
+  const names = () => choices('Shape of your character')
+  const isForMen = (all: string[]) => all.map((name) => name.includes('For men'))
+  const order = isForMen(names().slice(1))
+  expect(order).toEqual([...order].sort().reverse())
+  expect(order).toContain(true)
+  expect(text('.at-pane')).not.toContain('you play a')
+  await choose('Shape of your character', 'Slim')
+  expect(text('.at-pane')).toContain('“Slim” is for women, but you play a man in your newest save.')
+  ownSex = null
+})
+
 test('one press leaves somebody alone, in the next deploy too', async () => {
   await open()
   const followers = () => button('A look for followers')!.textContent
@@ -385,6 +400,7 @@ const IS: Rough = {
 let never: string[]
 /** What the last game did. */
 let played: LooksPlayed | null = null
+let ownSex: Sex | null = null
 /** How often NPC clothing was asked who gets what. */
 let clothing = 0
 /** The window with this answer, and the rules that it sent. */
@@ -410,6 +426,7 @@ async function made(
         ...{ texture, file: texture === 'elm.dds' ? null : 'picture of ' + texture, why: null },
       }))
     if (type === 'looksPlayed') return played
+    if (type === 'ownSex') return ownSex
     if (type === 'keepLooks') throw { code: 'LOOKS', message: 'The disk is full.' }
     return desk.ask(type as never, body as never)
   }) as Desk['ask']

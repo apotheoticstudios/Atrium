@@ -126,6 +126,34 @@ fn the_names_of_characters_are_known() {
 }
 
 #[test]
+fn the_newest_save_says_whether_the_character_is_a_woman() {
+    let library = tempfile::tempdir().unwrap();
+    let folder = library.path().join("profiles/default/saves");
+    let plays = || plays_woman(library.path(), "default");
+    assert_eq!(plays(), None);
+    fs::create_dir_all(&folder).unwrap();
+    let write = |name: &str, bytes: &[u8], day: u64| {
+        fs::write(folder.join(name), bytes).unwrap();
+        let file = File::options().write(true).open(folder.join(name)).unwrap();
+        let time = std::time::SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(day * 86_400);
+        file.set_modified(time).unwrap();
+    };
+    let man = save(&USUAL, 1, &["Skyrim.esm"], &[]);
+    let mut woman = man.clone();
+    // It comes right behind the race.
+    let race = man.windows(8).position(|part| part == b"NordRace").unwrap();
+    woman[race + 8] = 1;
+    write("Man.ess", &man, 1);
+    assert_eq!(plays(), Some(false));
+    write("Woman.ESS", &woman, 2);
+    assert_eq!(plays(), Some(true));
+    // One that nobody can read does not count, and neither does another file.
+    write("Damaged.ess", MAGIC, 3);
+    write("Man.ess.bak", &man, 4);
+    assert_eq!(plays(), Some(true));
+}
+
+#[test]
 fn reads_every_kind_of_save() {
     let has = [("skyrim.esm", true), ("Off.esp", false)];
     let regular = ["Skyrim.esm", "OFF.esp", "Gone.esp"];

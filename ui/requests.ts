@@ -15,7 +15,7 @@ import type {
 import type { ModSettings, SettingsMod, Theirs } from './modsettings'
 import type { OutfitAnswers, Outfits } from './outfits'
 import type { Clothing, ClothingModel, ClothingPicture } from './clothing'
-import type { Looks, LooksPlayed, TattooPicture } from './looks'
+import type { Looks, LooksPlayed, Sex, TattooPicture } from './looks'
 import type { Card } from './people'
 import type { IniChange, IniFile, IniSetting, Needed, Save } from './saves'
 import type { Summary } from './preview'
@@ -257,6 +257,8 @@ export type Answers = {
   tattooPictures: TattooPicture[]
   /** None if the part for the game was never in one. */
   looksPlayed: LooksPlayed | null
+  /** Of the own character in the newest save. Nothing without one. */
+  ownSex: Sex | null
   /** Makes a mod of the rules. If nobody gets anything, its last version is still in the profile. */
   keepLooks: MadeMod
   /** Why somebody wears what they wear and looks as they do. */

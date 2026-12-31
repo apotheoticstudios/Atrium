@@ -171,6 +171,17 @@ export function Looks({
     const all = await maker.tattoos(textures)
     return all.map(({ file, why }) => ({ women: file, men: null, why }))
   }, saving || busy)
+  const [you, setYou] = useState<Sex | null>(null)
+  useEffect(() => {
+    if (at !== YOU) return
+    let isHere = true
+    // Without an answer the page is as it is without a save.
+    maker.ownSex().then(
+      (sex) => isHere && setYou(sex),
+      () => {},
+    )
+    return () => void (isHere = false)
+  }, [at, played])
   const formOf = (name: string, sex: Sex) =>
     is?.presets.find((one) => one.name === name && one.sex === sex)?.form
   /** Shapes on a plain dummy, which can be turned around like clothes. */
@@ -741,6 +752,11 @@ export function Looks({
       />
     )
   }
+  const shapesForYou = merge(known(presets, [player ?? '']))
+  /** A shape for the other sex does nothing in the game. Without a save nobody knows. */
+  const isForYou = (sexes: Sex[]) => !you || sexes.includes(you)
+  const wrongForYou = shapesForYou.find(({ name, sexes }) => name === player && !isForYou(sexes))
+
   /** What the program says about the choices for these people, such as a shape for creatures. */
   const warnings = (name: string) => {
     const start = `${name}: "`
@@ -1208,6 +1224,15 @@ export function Looks({
             <p className="t-body">
               Your character gets this shape. Their face, skin and hair stay as you made them.
             </p>
+            {wrongForYou && (
+              <Part title="Good to know">
+                <p className="t-body">
+                  “{player}” is for {SEXES[wrongForYou.sexes[0]!]}, but you play a{' '}
+                  {you === 'male' ? 'man' : 'woman'} in your newest save. That character keeps the
+                  shape from the game.
+                </p>
+              </Part>
+            )}
             <Choices
               title="Shape"
               label="Shape of your character"
@@ -1218,8 +1243,9 @@ export function Looks({
                   ...inTypes(
                     is,
                     'presets',
-                    byFit(merge(known(presets, [player ?? ''])), true),
-                    presets,
+                    byFit(shapesForYou, true),
+                    // Those that do nothing for this character come last.
+                    shapesForYou.map((one) => ({ ...one, fits: one.fits && isForYou(one.sexes) })),
                   ),
                   ...(player && !is.presets.some(({ name }) => name === player)
                     ? [{ value: player, name: player, about: 'Not in this profile' }]

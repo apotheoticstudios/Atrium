@@ -141,6 +141,28 @@ fn name(file: &mut impl Read) -> Option<String> {
     text(file).filter(|_| magic)
 }
 
+/// Whether the character in the newest save of a profile is a woman.
+pub(crate) fn plays_woman(library: &Path, profile: &str) -> Option<bool> {
+    let folder = library.join("profiles").join(profile).join("saves");
+    let entries = fs::read_dir(folder).into_iter().flatten().flatten();
+    let mut saves: Vec<_> = entries
+        .filter(|entry| fold(&entry.file_name().to_string_lossy()).ends_with(".ess"))
+        .filter_map(|entry| Some((entry.metadata().ok()?.modified().ok()?, entry.path())))
+        .collect();
+    saves.sort();
+    let mut newest = saves.into_iter().rev();
+    newest.find_map(|(_, path)| is_woman(&mut BufReader::new(File::open(path).ok()?)))
+}
+fn is_woman(file: &mut impl Read) -> Option<bool> {
+    name(file)?;
+    // The level, the place, the time played and the race.
+    long(file)?;
+    for _ in 0..3 {
+        text(file)?;
+    }
+    short(file).map(|sex| sex == 1)
+}
+
 /// A plugin that a save needs and the profile does not load, and what has it.
 #[derive(Debug, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
