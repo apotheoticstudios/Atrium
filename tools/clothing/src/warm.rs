@@ -1,6 +1,6 @@
 //! Warm clothes for people who live in the snow, where the tool chooses and has enough of them.
 use crate::combine::is_ours;
-use crate::kinds::{bodies, words};
+use crate::kinds::{on_body, words};
 use crate::person::Person;
 use crate::rules::Found;
 use atrium_plugins::{Armor, Game, Id};
@@ -96,11 +96,8 @@ impl Warm {
     /// ones, or else all.
     pub fn choose(&self, game: &Game, rule: &Found, things: Vec<Id>) -> Vec<Id> {
         let warmth = |id: &Id| {
-            let on_body = match game.outfit(*id) {
-                Some(outfit) => bodies(game, outfit),
-                None => game.armor(*id).into_iter().collect(),
-            };
-            let warmth = on_body.iter().map(|armor| self.warmth(armor));
+            let armors = on_body(game, *id).into_iter();
+            let warmth = armors.map(|armor| self.warmth(armor));
             warmth.min().unwrap_or(1)
         };
         for least in [2, 1] {

@@ -4045,6 +4045,41 @@ fn extras_only_go_with_clothes_of_their_own_mod() {
     assert!(some(&named, "Satchel"));
 }
 
+#[test]
+fn whoever_leads_others_wears_the_best_of_it() {
+    let own = 0x0100_0000;
+    let plates = [
+        "PlateA", "PlateB", "PlateC", "PlateD", "PlateE", "PlateF", "PlateG", "PlateH", "PlateI",
+    ];
+    let wears: Vec<Wear> = (1..)
+        .zip(plates)
+        .map(|(n, name)| (name, 0x4, HEAVY, 2000 + 10 * n, 50, 0))
+        .collect();
+    let mut new = clothes(of_mod(), own, &wears);
+    // One name is only a longer word, and one is only in the ID.
+    for (id, name) in (own | 0xB00..).zip((0..60).map(|n| {
+        let names = ["Bandit Chief", "Thug", "Stablemaster", "Mischief"];
+        format!("{} {n}", names[n % 4])
+    })) {
+        new = new.npc(id, &name, NORD, &[link("DOFT", 0xE00), member(BANDITS)]);
+    }
+    let folder = Folder::new("clothing-leaders");
+    folder.plugins(&[("Skyrim.esm", city().bytes()), ("A.esp", new.bytes())]);
+    let rules = json!([{"name": "Bandits", "who": {"groups": ["Bandits"]}, "mods": ["*"], "kinds": ["heavy"]}]);
+    let plan = run(&folder, "plan", Some(rules)).unwrap();
+    let worn = |of: &str| -> BTreeSet<String> {
+        let all = plan["npcs"].as_array().unwrap().iter();
+        let all = all.filter(|one| one["name"].as_str().unwrap().starts_with(of));
+        all.map(|one| one["gets"]["name"].as_str().unwrap().into())
+            .collect()
+    };
+    let best = ["PlateG", "PlateH", "PlateI"].map(String::from);
+    assert_eq!(worn("Bandit Chief"), best.into());
+    for others in ["Thug", "Stablemaster", "Mischief"] {
+        assert!(worn(others).len() > 4, "{others}: {:?}", worn(others));
+    }
+}
+
 /// Who lives in Windhelm rather has something warm, if there is enough for a whole town.
 #[test]
 fn people_in_the_snow_wear_warm_clothes() {

@@ -3,6 +3,7 @@
 use crate::colours::{self, clash};
 use crate::fit::Fit;
 use crate::kinds::{Kinds, is_clothes, words};
+use crate::leaders;
 use crate::person::{Adults, Person};
 use crate::picture;
 use crate::rules::{
@@ -50,8 +51,10 @@ type Wearers = BTreeSet<(Id, bool)>;
 type Shared = HashMap<(usize, String), Wearers>;
 
 /// What an outfit is made for: the rule, which of its looks, which choice for the body that is,
-/// who can wear it, what this one wears now if that is sure, and if it should rather be warm.
-type Key = (usize, u64, usize, Wearers, Option<Id>, bool);
+/// who can wear it, what this one wears now if that is sure, and what it should rather be.
+type Key = (usize, u64, usize, Wearers, Option<Id>, Wish);
+/// If something warm is better, and if it is for a leader.
+type Wish = (bool, bool);
 
 /// How many a uniform can choose from, because somebody else may have the first one.
 const CHOICES: usize = 4;
@@ -94,7 +97,10 @@ fn keys(
     let all = combined.get(&(number, name));
     groups.extend(all.filter(|all| groups[0].is_subset(all)).cloned());
     let choices = if rule.rule.uniform { CHOICES } else { 1 };
-    let warm = warm.is_for(game, (number, rule), person);
+    let wish = (
+        warm.is_for(game, (number, rule), person),
+        leaders::is_one(rule, person),
+    );
     let under = rule.under(game);
     let is_body = |id: &&Id| {
         let armor = game.armor(**id);
@@ -115,7 +121,7 @@ fn keys(
             let (first, last) = options.split_at((luck + choice) % options.len().max(1));
             let one = last.iter().chain(first).find(suits).copied();
             let own = one.filter(|id| game.outfit(*id).is_some()).or(own);
-            (number, look, choice, wearers.clone(), own, warm)
+            (number, look, choice, wearers.clone(), own, wish)
         };
         (0..choices).map(key).collect::<Vec<_>>()
     });
@@ -206,18 +212,23 @@ pub fn make(
     let colours = strong_colours((game, &found), data, &able, &keys, seen)?;
     let (mut looks, mut wanted) = (Vec::new(), BTreeSet::new());
     for fewer in FEWER {
-        let task = |(rule, look, choice, wearers, own, is_warm): &'_ Key| {
+        let task = |(rule, look, choice, wearers, own, wish): &'_ Key| {
             let group = (*rule, wearers.clone());
             match !found[*rule].is_under(game, *own) && has_body(&able[&(*rule, wearers)]) {
-                true => (group, (look % (LOOKS / fewer), *choice), None, *is_warm),
-                false => (group, (look % (FEW / fewer), *choice), *own, false),
+                true => (group, (look % (LOOKS / fewer), *choice), None, *wish),
+                false => (
+                    group,
+                    (look % (FEW / fewer), *choice),
+                    *own,
+                    Wish::default(),
+                ),
             }
         };
         let tasks: BTreeSet<_> = keys.iter().map(task).collect();
         let tasks: Vec<_> = tasks.into_iter().collect();
-        let made = in_parallel(&tasks, |((rule, wearers), look, own, is_warm)| {
+        let made = in_parallel(&tasks, |((rule, wearers), look, own, (is_warm, leads))| {
             let able = &able[&(*rule, wearers)];
-            let rule = (&found[*rule], is_warm.then_some(&warm));
+            let rule = (&found[*rule], is_warm.then_some(&warm), *leads);
             combine(game, able, &colours, *look, wearers, *own, rule)
         });
         let made: HashMap<_, _> = tasks.into_iter().zip(made).collect();
@@ -344,7 +355,7 @@ fn combine(
     (look, choice): (u64, usize),
     wearers: &Wearers,
     own: Option<Id>,
-    (rule, warm): (&Found, Option<&Warm>),
+    (rule, warm, leads): (&Found, Option<&Warm>, bool),
 ) -> Option<Vec<Id>> {
     let is_under = rule.is_under(game, own);
     let own = match has_body(able) && !is_under {
@@ -382,10 +393,15 @@ fn combine(
     let mut first: Vec<_> = first.filter(|_| kept == 0).collect();
     let best = first.iter().map(|((fit, _), _)| *fit).min();
     let fits = first.iter().filter(|((fit, _), _)| Some(*fit) == best);
-    let fits = fits.map(|(_, armor)| armor.id).collect();
-    let warm = warm.map_or(Vec::new(), |warm| warm.choose(game, rule, fits));
+    let mut wanted: Vec<_> = fits.map(|(_, armor)| armor.id).collect();
+    if let Some(warm) = warm {
+        wanted = warm.choose(game, rule, wanted);
+    }
+    if leads {
+        wanted = leaders::best_of(game, wanted);
+    }
     first.sort_by_cached_key(|((fit, name), armor)| {
-        (*fit, !warm.contains(&armor.id), by_chance(&look, name))
+        (*fit, !wanted.contains(&armor.id), by_chance(&look, name))
     });
     let first = first.get(choice).map(|(_, armor)| *armor);
     if choice > 0 && first.is_none() && !is_under {

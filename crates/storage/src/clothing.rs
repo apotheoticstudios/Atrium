@@ -9,7 +9,7 @@ use crate::{
     plugins::{self, Line},
     preview::{data_path, digest, Analysis},
     read_rows,
-    runs::Places,
+    runs::{made_from, Places, MADE},
     unpack,
     update::OWN,
     Failure, Inspect, Result, Row, Store, Target,
@@ -102,7 +102,19 @@ pub struct Clothing {
     people: People,
     /// Where "Undo changes" takes `people` back to, if they changed since then.
     people_before: Option<People>,
+    /// What was saved before, the newest first.
+    earlier: Vec<Earlier<Rules>>,
 }
+
+/// A list of rules in a version of a mod that Atrium made of them.
+#[derive(Debug, Serialize)]
+pub struct Earlier<T> {
+    /// When it was saved, in milliseconds.
+    at: i64,
+    rules: T,
+}
+/// How many of them the window offers.
+const EARLIER: usize = 10;
 #[derive(Debug, Deserialize, Serialize)]
 struct Choices {
     /// Rules that dress everybody.
@@ -298,6 +310,7 @@ impl Store {
             saved,
             people_before: self.people_before(&target.id, SUBJECT)?,
             people,
+            earlier: self.earlier_lists(SUBJECT, LIST, |rules: &mut Rules| rules.people = None)?,
         })
     }
 
@@ -376,6 +389,38 @@ impl Store {
         let new = new.map(|(key, (_, file, ..))| (key, digest(&file).unwrap_or_default()));
         let needed = new.collect::<BTreeMap<_, _>>() != deployed;
         Ok((needed, self.made_list(&rows, subject, list)?))
+    }
+
+    /// The lists in all versions of the mod with this subject, each only once. `trim` takes out what
+    /// belongs to one profile. Each save makes a version, so nobody has to think of it before.
+    /// shortcut: nothing says which profile made one, so those of all profiles are here.
+    pub(crate) fn earlier_lists<T: serde::de::DeserializeOwned + Serialize>(
+        &self,
+        subject: &str,
+        list: &str,
+        trim: impl Fn(&mut T),
+    ) -> Result<Vec<Earlier<T>>> {
+        let sql = "SELECT a.added,f.digest FROM archives a JOIN variant_files f USING(variant_id)
+                   WHERE a.filename=?1 AND f.path_key=?2 AND a.variant_id LIKE ?3||'%'
+                   AND a.added IS NOT NULL ORDER BY a.added DESC,a.rowid DESC";
+        let mut find = self.0.prepare(sql)?;
+        let key = data_path(list).map(|(_, key)| key);
+        let mut rows = find.query(params![made_from(subject), key, MADE])?;
+        let (mut all, mut known) = (Vec::new(), Vec::new());
+        while let Some(row) = rows.next()?.filter(|_| all.len() < EARLIER) {
+            let (at, digest): (i64, String) = (row.get(0)?, row.get(1)?);
+            let text = fs::read(self.1.join("blobs").join(digest)).ok();
+            let rules = text.and_then(|text| serde_json::from_slice(&text).ok());
+            let Some(mut rules) = rules else { continue };
+            trim(&mut rules);
+            // The files can be others although the user changed nothing.
+            let same = serde_json::to_value(&rules).unwrap_or_default();
+            if !known.contains(&same) {
+                known.push(same);
+                all.push(Earlier { at, rules });
+            }
+        }
+        Ok(all)
     }
 
     /// The list of rules in the mod with this subject, if it is on.
@@ -777,6 +822,13 @@ mod tests {
         let gown = json!([{ "id": "0x804~Wool.esp", "name": "Gown", "men": false, "women": true }]);
         assert_eq!(bare(&mut world, &covered), gown);
         assert_eq!(bare(&mut world, &both), Value::Null);
+
+        // Each list that was saved is still there, also if there are no rules now.
+        let now = ask(&mut world, &Rules::default()).unwrap();
+        let earlier = now["earlier"].as_array().unwrap();
+        let lists: Vec<_> = earlier.iter().map(|one| &one["rules"]).collect();
+        assert_eq!(lists, [&json!(covered), &json!(both), &json!(guards)]);
+        assert!(earlier[0]["at"].as_i64().unwrap() > 1_700_000_000_000);
     }
 
     #[test]

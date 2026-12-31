@@ -779,6 +779,14 @@ pub fn bodies<'a>(game: &'a Game, outfit: &Outfit) -> Vec<&'a Armor> {
     armors.filter(|armor| armor.slots & BODY != 0).collect()
 }
 
+/// The same for an outfit or a single piece.
+pub fn on_body(game: &Game, id: Id) -> Vec<&Armor> {
+    match game.outfit(id) {
+        Some(outfit) => bodies(game, outfit),
+        None => game.armor(id).into_iter().collect(),
+    }
+}
+
 /// The price or the quality from which on most of these are, so that one odd record does not
 /// matter. Nothing reaches it if there are none.
 fn low(mut values: Vec<u32>) -> u32 {

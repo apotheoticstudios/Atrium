@@ -10,6 +10,7 @@ mod fit;
 mod general;
 mod groups;
 mod kinds;
+mod leaders;
 #[cfg(test)]
 #[path = "../tests/made_nif/mod.rs"]
 mod made_nif;

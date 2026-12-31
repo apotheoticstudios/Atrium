@@ -11,7 +11,7 @@ use crate::person::{
     Adults, Fits, Person, all, any, can_follow, each, same, several_records, without,
 };
 use crate::spid::What;
-use crate::{combine, everyone, groups, skypatcher, spid};
+use crate::{combine, everyone, groups, leaders, skypatcher, spid};
 use atrium_plugins::{Armor, Game, Id, Npc, Outfit, Part, Race, Users, childish};
 use serde::{Deserialize, Serialize};
 use std::cmp::Reverse;
@@ -1814,6 +1814,9 @@ impl<'a> Planner<'a> {
         let warm = &self.made.warm;
         if what == What::Outfit && warm.is_for(game, (number, rule), person) {
             able = warm.choose(game, rule, able);
+        }
+        if what == What::Outfit && leaders::is_one(rule, person) {
+            able = leaders::best_of(game, able);
         }
         if what == What::Piece {
             // What the person has on already, as far as it is known.
