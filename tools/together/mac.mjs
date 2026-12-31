@@ -3,7 +3,9 @@
 //   node tools/together/mac.mjs start [new | large]   builds and opens it, and stays until it is closed.
 //                                             `new` makes a new world, and `large` one like a long mod list
 //   node tools/together/mac.mjs do "<script>"   runs a script in its window and prints what it returns
-//   node tools/together/mac.mjs picture <png>   takes a picture of its window
+//   node tools/together/mac.mjs picture <png>   takes a picture of its window. It can be empty while the screen is locked
+//   node tools/together/mac.mjs page            keeps what the window shows as a page without a program, to look at in
+//                                             any browser, in any size. This works while the screen is locked too
 //   node tools/together/mac.mjs stop
 //
 // A script can use, all with await: press(name, where?), type(name, text), until(text), words(), sleep(ms),
@@ -15,7 +17,15 @@
 // real password store or a real Skyrim. Each checkout has its own port and name, so several can be open.
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import {
+  cpSync,
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  rmSync,
+  statSync,
+  writeFileSync,
+} from 'node:fs'
 import http from 'node:http'
 import { extname, join, resolve } from 'node:path'
 
@@ -112,7 +122,8 @@ const read = async (stream) => {
   return all
 }
 
-function serve() {
+/** `world` is another one for each new world. What the page kept of the last one would mislead it. */
+function serve(world) {
   const kinds = {
     '.html': 'text/html',
     '.js': 'text/javascript',
@@ -157,7 +168,11 @@ function serve() {
     answer.setHeader('content-type', kinds[extname(file)] ?? 'application/octet-stream')
     answer.setHeader('cache-control', 'no-store')
     if (path !== '/') return answer.end(readFileSync(file))
-    const script = `<script>addEventListener('load', ${driver})</script></head>`
+    const fresh = `if (localStorage.world !== '${world}') {
+      localStorage.clear()
+      localStorage.world = '${world}'
+    }`
+    const script = `<script>${fresh}\naddEventListener('load', ${driver})</script></head>`
     answer.end(readFileSync(file, 'utf8').replace('</head>', () => script))
   })
   server.listen(port, '127.0.0.1')
@@ -211,7 +226,7 @@ function start() {
     const world = join(import.meta.dirname, 'world.py')
     run('python3', [world, library, join(examples, 'bridge'), join(examples, 'mesh'), given ?? ''])
   }
-  const opened = serve()
+  const opened = serve(statSync(library).birthtimeMs)
   opened(
     spawn(join(programs, 'atrium'), {
       stdio: 'inherit',
@@ -231,8 +246,31 @@ function windowOf(pid) {
   return execFileSync('osascript', ['-l', 'JavaScript', '-e', script], { encoding: 'utf8' }).trim()
 }
 
+/** Runs in the window too. What somebody typed or chose is not in the text of a page. */
+function still() {
+  for (const e of document.querySelectorAll('input')) {
+    e.setAttribute('value', e.value)
+    e.toggleAttribute('checked', e.checked)
+  }
+  for (const e of document.querySelectorAll('textarea')) e.textContent = e.value
+  for (const e of document.querySelectorAll('option')) e.toggleAttribute('selected', e.selected)
+  const page = document.documentElement.cloneNode(true)
+  for (const e of page.querySelectorAll('script')) e.remove()
+  const open = document.createElement('script')
+  open.textContent = `for (const e of document.querySelectorAll('dialog[open]')) {
+    e.removeAttribute('open')
+    e.showModal()
+  }`
+  page.querySelector('body').append(open)
+  return '<!doctype html>' + page.outerHTML
+}
+
 if (command === 'start') start()
-else if (command === 'do') {
+else if (command === 'page') {
+  const answer = await fetch(`${at}/try/ask`, { method: 'POST', body: `return (${still})()` })
+  writeFileSync(join(root, 'dist/page.html'), (await answer.json()).is)
+  console.log(`${at}/page.html`)
+} else if (command === 'do') {
   const answer = await fetch(`${at}/try/ask`, { method: 'POST', body: given })
   const { is, fault, faults } = await answer.json()
   if (is !== undefined) console.log(typeof is === 'string' ? is : JSON.stringify(is, null, 1))
@@ -243,4 +281,4 @@ else if (command === 'do') {
   const pid = await fetch(`${at}/try/window`).then((answer) => answer.text())
   execFileSync('screencapture', ['-x', '-o', `-l${windowOf(pid)}`, resolve(given)])
 } else if (command === 'stop') await fetch(`${at}/try/stop`)
-else console.error('start [new | large] | do "<script>" | picture <png> | stop')
+else console.error('start [new | large] | do "<script>" | picture <png> | page | stop')

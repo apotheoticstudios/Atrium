@@ -20,7 +20,7 @@ Atrium shows a tool as soon as its program is beside it. `together/pack.ps1` put
 
 GitHub also starts that Atrium on Windows in a made-up world and works with each tool as a user does. The download `pictures` has what it saw.
 
-- `together/world.py`: a game with 300 people, 14 mods, and a library with all of it deployed. Nothing in it comes from Skyrim or a mod.
+- `together/world.py`: a game with 300 people, 20 mods, and a library with all of it deployed. Nothing in it comes from Skyrim or a mod.
 - `together/look.mjs`: starts Atrium, presses its buttons with real clicks, and fails if a page has an error.
 
 On a Mac, `cargo build` puts the programs beside the Atrium that `npm run desktop` starts. The parts for the game are only built on Windows.

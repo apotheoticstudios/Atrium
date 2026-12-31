@@ -4,6 +4,7 @@
 `bridge` is the example of that name of Atrium's crate `storage`, `mesh` is made from mesh.rs. Nothing here
 comes from Skyrim or from a mod."""
 import json, math, pathlib, random, struct, subprocess, sys, tempfile
+import menus
 
 lib, BRIDGE, MESH = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 LARGE = 'large' in sys.argv[4:]
@@ -156,6 +157,10 @@ def menu(name, content):
     return json.dumps({'modName': name, 'displayName': name, 'minMcmVersion': 8, 'pages': pages}).encode()
 
 
+def quests(*scripts):
+    return plugin(0, ['Skyrim.esm'], [record('QUST', 0x1000800 + n, text('EDID', f'{name}Quest'), field('VMAD', menus.attached(name))) for n, name in enumerate(scripts)])
+
+
 TOOL, SHAPE = 'CalienteTools/BodySlide/', 'actors\\character\\character assets'
 KNIGHTS = [f'{a} {b}' for a in ('Red', 'Blue', 'Green') for b in ('Plate', 'Cloak', 'Gauntlets', 'Boots', 'Helmet')]
 RUNES = [('Oak', 'Body'), ('Wolf', 'Body'), ('Raven', 'Face'), ('Knot', 'Hands')]
@@ -183,6 +188,7 @@ mods = [
         {'id': 'iToggle:Keys', 'text': 'Switch the shoulder', 'type': 'keymap', 'valueOptions': {'sourceType': 'ModSettingInt'}}]),
         'MCM/Config/BetterCamera/settings.ini': b'[Main]\nbEnabled=1\nfDistance=120\n[Keys]\niToggle=48\n'}),
     ('Quiet Steps', {'SKSE/Plugins/QuietSteps.dll': b'made up', 'SKSE/Plugins/QuietSteps.ini': b'; How loud steps are, from 0 to 1\n[General]\nfVolume=0.6\nbSneakOnly=false\n'}),
+    *menus.files(quests),
 ]
 if LARGE:
     kinds = [('Robes', BODY, CLOTH, 0, 60), ('Dress', BODY, CLOTH, 0, 90), ('Tunic', BODY, CLOTH, 0, 8), ('Leather Armor', BODY, LIGHT, 2200, 90), ('Steel Plate', BODY, HEAVY, 3300, 400),
@@ -199,6 +205,13 @@ if LARGE:
         mods.append((name, {f'SKSE/Plugins/MadeUp{n}.dll': b'made up', f'SKSE/Plugins/MadeUp{n}.ini': f'[General]\n{lines}\n[Keys]\niOpenKey={2 + n % 80}\n'.encode()}))
 (data / 'Skyrim.esm').write_bytes(game())
 (data / 'meshes').mkdir()
+(data / 'Interface/Controls/PC').mkdir(parents=True)
+# The keys of the game for what a player does: its name, then the key and the button of the mouse.
+KEYS = [('Forward', '0x11', '0xff'), ('Back', '0x1f', '0xff'), ('Strafe Left', '0x1e', '0xff'), ('Strafe Right', '0x20', '0xff'), ('Activate', '0x12', '0xff'),
+        ('Ready Weapon', '0x13', '0xff'), ('Left Attack/Block', '0xff', '0x1'), ('Right Attack/Block', '0xff', '0x0'), ('Toggle POV', '0x21', '0x2'),
+        ('Tween Menu', '0x0f', '0xff'), ('Jump', '0x39', '0xff'), ('Sprint', '0x38', '0xff'), ('Shout', '0x2c', '0xff'), ('Sneak', '0x1d', '0xff'),
+        ('Journal', '0x24', '0xff'), ('Wait', '0x14', '0xff'), ('Quicksave', '0x3f', '0xff'), ('Quickload', '0x43', '0xff')]
+(data / 'Interface/Controls/PC/controlmap.txt').write_text(''.join('\t'.join(key) + '\n' for key in KEYS))
 for name, content in meshes([name for name, *_ in GAME]).items():
     for end in ('f', ''):
         (data / 'meshes' / f'{mesh(name)}{end}.nif').write_bytes(content)
