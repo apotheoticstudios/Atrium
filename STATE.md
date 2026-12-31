@@ -21,6 +21,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 - Night work on the pages, until 06:00: all pages and dialogs in `ui/features` except the windows of the tools and what other rows name, with single words in the tests of these pages, and small and quick changes in `App.tsx` and `design.css`.
 - Night work on deploying, runs of tools, Problems and the library, until 06:00: `crates/storage/src/{deployment*,folders*,journal*,runs*,preview*,launcher*,needs*,profile_data*,handover*,backups*,solved*}`, `crates/run`, `crates/scan`, `crates/loot`, `crates/traces`, `src-tauri/src/runs.rs`, and one line of SQL in `health.rs`.
 - Night work on import, installers, downloads, Browse and Collections: `crates/storage/src/unpack*`, `installer*`, `collections*`, `library.rs`, `nexus.rs`, `crates/online`, `src-tauri/src/{imports,downloads,nexus,collections,sites,bar,progress}*`, `ui/tests/{app,bridge,collections,downloads,install,nexus}*`, `phase1.yml`.
+- Outfit builder, until 06:00: `outfits.rs`, `update.rs`, the example `atrium-outfits.rs`, one place in `health.rs` with its test, `ui/outfits.ts`, `builds.ts` and `ui/tests/{builds,update}.test.*`.
 
 ## Hands-on queue for Codex
 
