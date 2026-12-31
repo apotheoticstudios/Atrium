@@ -915,7 +915,8 @@ test('one person can have a look of their own', async () => {
 
 test('the look of one person can go to others too, if it can fit them', async () => {
   const [hilde, olaf] = TWO.plan!.npcs
-  const npcs = [hilde!, { ...person('Gerda'), woman: true }, olaf!]
+  const painted = { ...hilde!, paints: ['Runes: Oak, by chance, from General'] }
+  const npcs = [painted, { ...person('Gerda'), woman: true }, olaf!]
   const sent = await made(() => ({ ...TWO, plan: { ...TWO.plan!, npcs } }))
   await press('Give everyone a look')
   await looked()
@@ -936,6 +937,9 @@ test('the look of one person can go to others too, if it can fit them', async ()
   const both = { name: 'Hilde and Gerda', who: { npcs: ['0xHilde', '0xHilde2', '0xGerda'] } }
   expect(sent.at(-1)!.rules).toEqual([{ ...both, ...rule }])
   expect(chosen('Shape of Hilde and Gerda')).toEqual(['Slim'])
+  const [shape, , oak] = lines('What they get now')
+  expect(shape).toEqual(['', 'A or B', 'Shape, by a rule'])
+  expect(oak!.at(-1)).toBe('Tattoo, by chance, from General. For 1 of 2 people')
   await press('Take out: Hilde')
   await looked()
   const one = { name: 'Gerda', who: { npcs: ['0xGerda'] } }

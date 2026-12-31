@@ -1694,7 +1694,15 @@ function anew(all: Gets[], again: LooksRules['again'] = {}) {
   return next
 }
 
-/** All that somebody gets, with a picture of each and what decided it. */
+type Row = {
+  title: string
+  bag: Bag
+  what: string | null
+  by: string
+  woman?: boolean
+  whose: Gets[]
+}
+/** All that somebody gets, with a picture of each, what decided it, and whose it is. */
 function Now({
   all,
   draw,
@@ -1715,16 +1723,18 @@ function Now({
     bag: Bag,
     of: (one: Gets) => [what: string | null, by: string][],
   ) => {
-    const found = new Map(
-      all.flatMap((one) =>
-        of(one).map(([what, by]) => [
-          (what ?? '') + '\n' + by,
-          { title, bag, what, by, woman: one.woman ?? undefined },
-        ]),
-      ),
-    )
+    const found = new Map<string, Row>()
+    for (const one of all)
+      for (const [what, by] of of(one)) {
+        const key = (what ?? '') + '\n' + by
+        const woman = one.woman ?? undefined
+        const row = found.get(key) ?? { title, bag, what, by, woman, whose: [] }
+        row.whose.push(one)
+        found.set(key, row)
+      }
     return [...found.values()]
   }
+  const size = sizeOf(all)
   const rows = [
     ...each('Shape', 'presets', (one) => [[one.shape, one.shape_by]]),
     ...each('Skin', 'skins', (one) => [[one.skin, one.skin_by]]),
@@ -1739,7 +1749,7 @@ function Now({
     <Part title="What they get now" aside={children}>
       <ul className="tiles large now" aria-label="What they get now" aria-busy={old}>
         {clothes}
-        {rows.slice(0, MOST).map(({ title, bag, what, by, woman }) => (
+        {rows.slice(0, MOST).map(({ title, bag, what, by, woman, whose }) => (
           <li key={title + what + by}>
             {several(
               oneOf(what ?? '').map((name) => (
@@ -1751,6 +1761,8 @@ function Now({
             </span>
             <span className="muted t-small">
               {[title, ...(by && by !== NOBODY ? [plainer(by)] : [])].join(', ')}
+              {sizeOf(whose) < size &&
+                `. For ${sizeOf(whose).toLocaleString('en-US')} of ${people(size)}`}
             </span>
           </li>
         ))}
