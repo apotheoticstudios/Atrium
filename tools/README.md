@@ -339,7 +339,16 @@ It changes nothing. It ends with 2 if something is certainly wrong. Guesses are 
 cargo run -p atrium-looks -- choices <Data folder> [<plugins.txt>]
 ```
 
-It prints JSON for a page: all presets, skins and paints that a rule can name. `fits` says, by the names, whether a preset, skin or paint is for the body that is installed. A preset also has `size`: how much more room it takes than the body as it is built now, in percent, or less if below zero. `plain` is one without any shape, such as "Zeroed Sliders", which nobody gets by chance. A paint also has `sexes`, both if its names say nothing, and `texture` for its picture. `file` is the one in the Data folder that it is from, or the archive. A skin also has `colour`, like `#e2b59e`: the middle colour of its face, else of its hands or its body, for the first of its `sexes`, as light as it is in the game. Without a texture that can be read there is none. With the list of plugins it also has `groups`, with the number of people in each, who only count in the first one that fits, in the order in which their rules should stand.
+It prints JSON for a page: all presets, skins and paints that a rule can name. `fits` says, by the names, whether a preset, skin or paint is for the body that is installed. A preset also has `size`: how much more room it takes than the body as it is built now, in percent, or less if below zero. A paint also has `sexes`, both if its names say nothing, and `texture` for its picture. `file` is the one in the Data folder that it is from, or the archive. A skin also has `colour`, like `#e2b59e`: the middle colour of its face, else of its hands or its body, for the first of its `sexes`, as light as it is in the game. Without a texture that can be read there is none. With the list of plugins it also has `groups`, with the number of people in each, who only count in the first one that fits, in the order in which their rules should stand.
+
+Each of them also says what it is:
+
+- `kind` is its type, from the main one to the smallest, such as `athletic/muscular`, `light`, `tattoos/back/dragons` or `makeup/lips`. `kinds` has all types there are, in the order of a page, and `names` for the user in it. This is the only place with these names. `other` means that nothing says what it is. For a tattoo only its place can be unknown: `tattoos/body`.
+- `tags` are what it is besides, for shapes `small`, `medium-size` or `large`, as measured.
+- `by` says what decided it, so that a wrong one can be found: its name, its file, its folder, its sliders, its size, its colour, its place in RaceMenu, or the drawing. For a shape the name counts first, then the sliders for muscles, then the body as measured with the shape. For a tattoo the name says more than the place in RaceMenu, and if both say only "body", the drawing is compared with the surface of the body.
+- `made_for` is the race, the group or the person that a mod made it for, by its name. `kinds.made_for` has all but the persons.
+- `out` says why nobody should have it: it is only for tests, for clothes or for creatures, has no shape, has nothing on it, or is a part of a set that is there as a whole.
+- `label` is the name of a paint without the marks of its pack.
 
 ```
 cargo run -p atrium-looks -- picture <Data folder> <file> <output folder>
@@ -406,8 +415,12 @@ The rules, from top to bottom:
 - `"stay": true` instead of all that a rule can give: the people of this rule stay as they are, also by the settings for other mods and with `everybody`. What a rule before it gives them stays.
 - `paints` are body paints and tattoos for RaceMenu and SlaveTats. They are found in the mods. One whose name says that it is for men, or for a body for men, is only for men, and so for women. `*` takes all that are for the body that is installed. `chance` is in percent, and `color` is optional. Every rule that fits can give one. Only our own engine can do this. If nobody gets any in this version of the game, `no_paints` in `choices` says why.
 - A name can end with `*`, and `*` alone means all that fit the body. In `presets`, `*women` and `*men` are all for one sex, so that a rule can be about both: `["*women", "Tall"]`. Shapes of mods that come later count too.
+- A type can stand behind the star: `*/athletic`, `*women/slim`, `*/tattoos/dragons` for those on all places, or a tag, `*/large`. New mods count too. A star, with or without a type, never means what is made for others, or what has `out`.
 - Children, and all who may be children, are kept out in all files, and once more in the engine. There is no setting for it.
-- `"everybody": true` beside `rules` gives a preset and a skin that fit to all who have nothing by the rules and by the settings for other mods. Old people only get a skin, as with OBody NG and OSkin NG.
+- `"everybody": true` beside `rules` gives a preset and a skin that fit to all who have nothing by the rules and by the settings for other mods. Old people only get a skin, as with OBody NG and OSkin NG. With `"old": true` they get a shape too.
+- What a mod made for one race, group or person (`made_for`) goes to them by itself with `everybody`, before everything by chance and after all rules, and to nobody else. Tattoos only if their type has a number in `shares`. A rule can still give it to others, and then the answer has a warning.
+- `"shares": { "women": { "presets": { "slim": 25 }, "skins": {}, "paints": { "tattoos": 30, "tattoos/arms": 10 } }, "men": {} }` says how many of 100 of those with `everybody` get which type. For shapes and skins, types without a number share the rest, as much for each look, and if all have one and it is less than 100, the others keep what they have. A smaller type is a part of the larger one. Paints without a number are for nobody, and somebody can have one of each main type. Types that are not there do not count.
+- `"types": { "presets": { "Slim": { "kind": "curvy", "for": "Orcs" } }, "skins": {}, "paints": {}, "files": { "textures/pack.dds": { "kind": "scars/back" } } }` is what the user knows better, for one look by its name, or for all from one file, as `file` in `choices` says it. The look counts more than the file. Without `for` it is as the program says, and an empty one means everyone. It stays if the mod changes. A type also brings back what has `out`, but not what is for creatures.
 - Whoever has a body of their own without morphs, as many followers from mods have, stays as they are. A rule that names them in `npcs` still counts.
 - `"without": { "presets": ["Huge"], "skins": [], "paints": [] }` beside `rules` names what nobody gets by chance: not with `everybody`, and not by a name with a `*`. A rule that says the whole name still gives it. OBody NG and OSkin NG get the same list.
 - `"heights": true` beside `rules` makes each adult up to 4 percent smaller or taller, always the same for each of them. Only whom the rules can be about, so not who shall stay as they are, and never your own character. Only our own engine can do this.
@@ -422,6 +435,12 @@ The rules, from top to bottom:
 - `src/archives.rs`: the names in the archives of the game and of mods
 - `src/check.rs`: the comparison
 - `src/rules.rs`: the rules, and whom they fit
+- `src/kinds.rs`: all types with their names, and the words, sliders and colours that decide them
+- `src/drawn.rs`: where on the body a tattoo is drawn
+- `src/special.rs`: for whom a mod made something
+- `src/catalog.rs`: all that is known about each look, with the corrections of the user
+- `src/general.rs`: what people get by chance, by the shares, and what is made for them
+- `src/dice.rs`: chooses as the engine does
 - `src/choices.rs`: what a rule can give, and to which groups
 - `src/why.rs`: why somebody gets a look, or none
 - `src/others.rs`, `src/presets.rs`: what is already set for OBody NG and OSkin NG, and which presets they use

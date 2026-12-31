@@ -155,6 +155,8 @@ try {
   await press('Save and deploy')
   await until('the deployment', async () => !(await words()).includes('Save and deploy'))
   await picture('9 looks, saved')
+  await press('Your mods')
+  await picture('9 looks, types')
   await close()
 
   await press('Run Mod settings')
