@@ -310,7 +310,10 @@ export function useReport({
     const failed = tools.filter(({ of }) => of.news && !of.news.people && of.news.problems.length)
     if (!worked.length && !failed.length) return
     for (const { of } of [...worked, ...failed]) of.heard()
-    const some = worked.map(({ of, got }) => `${count(of.news!.people, 'person', 'people')} ${got}`)
+    const some = worked.map(({ of, got }, i) => {
+      const n = of.news!.people
+      return `${i ? n.toLocaleString('en-US') : people(n) + ' near you'} ${got}`
+    })
     const good = some.length ? `In your last game, ${list(some)}.` : ''
     if (!failed.length) return show({ kind: 'check', title: 'Your changes work', text: good })
     show({

@@ -6,6 +6,7 @@
 //   node tools/together/mac.mjs picture <png>   takes a picture of its window. It can be empty while the screen is locked
 //   node tools/together/mac.mjs page            keeps what the window shows as a page without a program, to look at in
 //                                             any browser, in any size. This works while the screen is locked too
+//   node tools/together/mac.mjs play            leaves behind what a game would, for the clothes and looks saved before
 //   node tools/together/mac.mjs stop
 //
 // A script can use, all with await: press(name, where?), type(name, text), until(text), words(), sleep(ms),
@@ -265,7 +266,38 @@ function still() {
   return '<!doctype html>' + page.outerHTML
 }
 
+/** Skyrim cannot run here, so these are its logs: 45 people came near, and all of them got something. */
+function play() {
+  const names = ['Hulda', 'Belethor', 'Carlotta', 'Ysolda', 'Whiterun Guard']
+  const people = Array.from({ length: 45 }, (_, n) => [
+    names[n % names.length],
+    (0x1a000 + n).toString(16).toUpperCase().padStart(8, '0'),
+  ])
+  const clothes = people.flatMap(([name, id]) => [
+    `[📦] Distribution for "${name}" [ACHR:${id}] (Base: "${name}" [NPC_:${id}])`,
+    '[📦] \tOTFT',
+    '[📦] \t\tSet "New" [OTFT:FE000801] @ ~Atrium clothing_DISTR.ini',
+  ])
+  const logs = {
+    'po3_SpellPerkItemDistributor.log': [
+      'po3_SpellPerkItemDistributor v7.3.3',
+      '\tINI : Data\\~Atrium clothing_DISTR.ini',
+      ...clothes,
+    ].map((line) => `[21:40:07:123] ${line}`),
+    'AtriumLooks.log': [
+      'AtriumLooks v1.0.0',
+      '2104 adults are known, and 1900 of them have a look.',
+      ...people.map(([name, id]) => `${name} ${id}: shape "Slim"`),
+    ].map((line) => `[21:40:07.123] [ 412 ] [I] ${line}`),
+  }
+  const folder = join(home, 'home/Documents/My Games/Skyrim Special Edition/SKSE')
+  mkdirSync(folder, { recursive: true })
+  for (const [name, lines] of Object.entries(logs))
+    writeFileSync(join(folder, name), lines.map((line) => line + '\r\n').join(''))
+}
+
 if (command === 'start') start()
+else if (command === 'play') play()
 else if (command === 'page') {
   const answer = await fetch(`${at}/try/ask`, { method: 'POST', body: `return (${still})()` })
   writeFileSync(join(root, 'dist/page.html'), (await answer.json()).is)

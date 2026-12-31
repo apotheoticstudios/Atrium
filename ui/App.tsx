@@ -805,10 +805,10 @@ export function App(props: AppProps) {
   useReport({
     tools: [
       {
-        ...{ name: 'NPC clothing', got: 'near you had new clothes' },
+        ...{ name: 'NPC clothing', got: 'had new clothes' },
         ...{ of: clothing, open: see('clothing') },
       },
-      { name: 'NPC looks', got: 'near you had a look', of: looks, open: see('looks') },
+      { name: 'NPC looks', got: 'had a look', of: looks, open: see('looks') },
     ],
     free: still && !note && !popup,
     show: setNote,
