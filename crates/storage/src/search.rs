@@ -134,10 +134,7 @@ impl Store {
             draft: None,
         };
         let analysis = self.inspect(request, None)?.analysis;
-        let analysis = analysis.ok_or(Failure::new(
-            "RULE_CYCLE",
-            "Resolve priority cycles in Conflicts.",
-        ))?;
+        let analysis = analysis.ok_or(priority::CIRCLE)?;
         let plugins = self.load_order(&target.id, &analysis)?;
         let owner: HashMap<_, _> = plugins
             .iter()

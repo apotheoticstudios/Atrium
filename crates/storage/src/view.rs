@@ -43,7 +43,7 @@ impl Store {
             .filter(|game| game.valid && game.source != "demo")
             .ok_or(Failure::new(
                 "NO_GAME",
-                "Choose your Skyrim folder in Launcher first. LOOT also has to look at the files of the game.",
+                "Choose your Skyrim folder in Settings first. LOOT also has to look at the files of the game.",
             ))?;
         let game = PathBuf::from(plain_path(&game.folder));
         refuse_ghosts(&game)?;

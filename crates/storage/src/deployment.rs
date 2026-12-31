@@ -244,7 +244,7 @@ impl Store {
         let game = game.filter(|game| game.valid && game.source != "demo");
         let game = game.ok_or(Failure::new(
             "NO_GAME",
-            "Choose your Skyrim folder in Launcher first.",
+            "Choose your Skyrim folder in Settings first.",
         ))?;
         self.bind(Path::new(&game.folder), true)
     }

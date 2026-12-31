@@ -658,7 +658,7 @@ test('a check that fails says why, and mods that go round in a circle lead to Co
 
   // The library does not save a circle, but an older version could.
   const circle = async () => {
-    throw { code: 'RULE_CYCLE', message: 'Resolve priority cycles in Conflicts.' }
+    throw { code: 'RULE_CYCLE', message: 'The winners you picked go round in a circle.' }
   }
   await mount(fake(circle))
   await visit('problems')

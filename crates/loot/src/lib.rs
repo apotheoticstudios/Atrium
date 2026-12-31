@@ -207,7 +207,7 @@ impl Loot {
 
     pub fn report(mut self) -> Result<Report> {
         let trouble = |error: &dyn Error| {
-            let hint = "Check the profile and the game folder in Launcher, then try again.";
+            let hint = "Check the profile, and the folder of Skyrim in Settings. Then try again.";
             failed("LOOT", "LOOT cannot read the plugins.", error, hint)
         };
         let game = &mut self.game;
@@ -346,7 +346,7 @@ fn load(db: &mut Database, folder: &Path, local: &Path, userlist: &Path) -> Resu
 
 fn open(game: &Path, local: &Path) -> Result<Game> {
     Game::with_local_path(GameType::SkyrimSE, game, local).map_err(|error| {
-        let hint = "Choose your Skyrim folder again in Launcher.";
+        let hint = "Choose your Skyrim folder again in Settings.";
         failed("LOOT", "LOOT cannot open the game folder.", &error, hint)
     })
 }

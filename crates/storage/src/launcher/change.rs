@@ -33,6 +33,7 @@ use crate::{
     path_key::{check_path, plain_path},
     place::walk,
     preview::real_directory,
+    priority,
     runs::Places,
     unpack::{announce, report, Report},
     Failure, Inspect, Progress, Result, Store, Target,
@@ -647,10 +648,7 @@ impl Store {
         let id = target.id.clone();
         let draft = None;
         let report = self.inspect(Inspect { target, draft }, None)?;
-        let analysis = report.analysis.ok_or(Failure::new(
-            "RULE_CYCLE",
-            "Resolve priority cycles in Conflicts.",
-        ))?;
+        let analysis = report.analysis.ok_or(priority::CIRCLE)?;
         let plugins = self.load_order(&id, &analysis)?;
         self.misfits(&game, &plugins, &analysis)
             .ok_or(INVALID_VERSION)

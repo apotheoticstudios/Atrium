@@ -548,10 +548,7 @@ fn mutate(tx: &Transaction<'_>, action: Action) -> Result<()> {
                 .cycle
                 .is_empty()
             {
-                return Err(Failure::new(
-                    "RULE_CYCLE",
-                    "Priority rules form a loop. Open Conflicts to review the cycle before saving.",
-                ));
+                return Err(priority::CIRCLE);
             }
             priority::validate_overrides(tx, &rows, &policy)?;
             organize::follow(tx, &target.id, &rows)?;

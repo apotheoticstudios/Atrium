@@ -5,6 +5,11 @@ use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
+pub(crate) const CIRCLE: Failure = Failure::new(
+    "RULE_CYCLE",
+    "The winners you picked go round in a circle. Change them in Conflicts.",
+);
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Rule {

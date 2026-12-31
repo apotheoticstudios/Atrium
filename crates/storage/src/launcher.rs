@@ -17,6 +17,7 @@ use crate::{
     path_key::plain_path,
     plugins,
     preview::{Analysis, ROOT},
+    priority,
     profile_data::{self, Group, ProfileData},
     unpack, Failure, Inspect, Result, Store, Target,
 };
@@ -309,7 +310,7 @@ impl Store {
             .map(|folder| folder.join(if skse { install::SKSE } else { install::GAME }))
             .ok_or(Failure::new(
                 "NO_PROGRAM",
-                "The selected game folder does not have this program. Choose your Skyrim folder in Launcher.",
+                "The selected game folder does not have this program. Choose your Skyrim folder in Settings.",
             ))
     }
     pub fn show_group(&self, target: &Target, group: Group) -> Result<PathBuf> {
@@ -548,9 +549,7 @@ impl Store {
                     progress,
                 )?;
                 let enabled = scan.order.iter().filter(|r| r.enabled).count();
-                let analysis = scan.analysis.ok_or_else(|| {
-                    Failure::new("RULE_CYCLE", "Resolve priority cycles in Conflicts.")
-                })?;
+                let analysis = scan.analysis.ok_or_else(|| priority::CIRCLE)?;
                 if let Some(check) = long_paths(&folder, &analysis) {
                     blockers += 1;
                     checks.push(check);

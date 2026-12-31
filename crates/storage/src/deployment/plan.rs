@@ -369,10 +369,7 @@ pub(super) fn prepare(
         let policy = priority::read(db, &target.id)?;
         let order = priority::resolve(db, &read_rows(db, &target.id)?, &policy.rules)?;
         if !order.cycle.is_empty() {
-            return Err(Failure::new(
-                "RULE_CYCLE",
-                "Resolve the priority loop before deploying.",
-            ));
+            return Err(priority::CIRCLE);
         }
         let mut winners = preview::Winners::read(db, library, &order.order, &policy)?;
         if location.game {
