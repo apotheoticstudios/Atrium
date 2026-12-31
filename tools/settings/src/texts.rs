@@ -114,3 +114,18 @@ fn parse(bytes: &[u8]) -> HashMap<String, String> {
         .map(|(key, text)| (key.trim_end().to_lowercase(), text.trim().to_owned()))
         .collect()
 }
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_format_keeps_the_place_for_its_number() {
+        for (text, shown, expected) in [
+            ("$Drops", "{0} drops", "{0} drops"),
+            ("${0} Seconds", " Seconds", "{0} Seconds"),
+            ("{1}x", "{1}x", "{1}x"),
+            ("$Gone", "Gone", ""),
+        ] {
+            assert_eq!(super::format(text, shown), expected);
+        }
+    }
+}

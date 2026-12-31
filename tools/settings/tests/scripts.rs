@@ -294,7 +294,7 @@ fn menu() -> Vec<u8> {
             call AddHeaderOption self none "Flame" 0
             call AddToggleOption self oidBurns "Burns" burns 0
             call GetValue ::Oil_var oil
-            call AddSliderOption self oidOil "Oil" oil "{0}" 0
+            call AddSliderOption self oidOil "Oil" oil "$Drops" 0
             call AddSliderOption self none "Wick" ::Wick_var "{1}" 0
             call Name self text style
             call AddTextOption self oidStyle "Style" text 0
@@ -314,7 +314,7 @@ fn menu() -> Vec<u8> {
             equal is page "More"
             unless is 6
             unless burns 5
-            call AddKeyMapOption self none "Hotkey" hotkey 0
+            call AddKeyMapOption self none "Hotkey" hotkey 4
             get Loud ::Main_var is
             call AddToggleOption self none "Loud" is 0
             jump 1
@@ -405,6 +405,13 @@ fn a_menu_is_there_before_the_game_has_shown_it() {
     assert_eq!(data.setting("Burns")["help"], "Whether it burns");
     let oil = data.setting("Oil");
     assert_eq!([&oil["min"], &oil["max"], &oil["step"]], [0.0, 10.0, 0.5]);
+    let texts = "\u{feff}$Drops\t{0} drops\r\n".encode_utf16();
+    let texts: Vec<_> = texts.flat_map(u16::to_le_bytes).collect();
+    data.write("Interface/Translations/Lamp_english.txt", texts);
+    assert_eq!(data.setting("Oil")["format"], "{0} drops");
+    // The menu only lets this one go without a key.
+    assert_eq!(data.setting("Hotkey")["clears"], true);
+    assert_eq!(data.setting("Burns").get("clears"), None);
     let shape = data.setting("Shape");
     assert_eq!(
         [&shape["options"], &shape["help"]],
