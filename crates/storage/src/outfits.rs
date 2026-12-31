@@ -35,11 +35,11 @@ const MISSING: Failure = Failure::new(
 );
 const NO_SETS: Failure = Failure::new(
     "NO_SETS",
-    "No mod of this profile has files for BodySlide, so there is nothing to build.",
+    "No mod of this profile has files for BodySlide, so there is nothing to build. Install BodySlide and a body, such as CBBE 3BA for women or HIMBO for men.",
 );
 const NO_BODYSLIDE: Failure = Failure::new(
     "NO_BODYSLIDE",
-    "BodySlide is not in the game folder. Turn its mod on in this profile, then try again.",
+    "BodySlide is not in the game folder. Install “BodySlide and Outfit Studio” or turn it on in this profile, then try again.",
 );
 const NOT_CONFIRMED: Failure = Failure::new(
     "STALE_TOOL",
