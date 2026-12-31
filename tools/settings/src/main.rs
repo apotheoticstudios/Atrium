@@ -27,6 +27,7 @@ const HELP: &str = "\
 atrium-settings list  <Data folder> [<first>]
 atrium-settings set   <Data folder> <mod> <setting> <value> [<first>]
 atrium-settings reset <Data folder> <mod> <setting> [<first>]
+atrium-settings change <Data folder> <list> [<first>]
 atrium-settings keep  <Data folder> <mod or \"\"> <setting or \"\"> <true or false>
 atrium-settings take  <Data folder> <true or false>
 atrium-settings forget <Data folder> <mod>
@@ -40,6 +41,8 @@ value as `list` shows it. `reset` goes back to the default of the mod, which onl
 has the defaults of SKSE plugins too, and the settings that only the file of the mod has. `set` adds
 these to the file that is there. If a mod brought settings for the menu of another one, as those of
 a collection do, they are the defaults, and `reset` goes back to them.
+`change` does many of both. <list> is a JSON file with [mod, setting, value or null, whether `list`
+said that it is missing] for each. It prints a list with null or the reason of the refusal for each.
 `keep` says whether our part in the game sets this setting in every save, or all of a mod, or
 anything at all. With `take`, the next save that is loaded gives all its settings to the others.
 `forget` drops all that is set in every save for a mod, such as one that is gone.
@@ -62,8 +65,14 @@ fn main() -> ExitCode {
 fn run(args: &[&str]) -> Result<(), String> {
     if let ["keep", data, name, id, on @ ("true" | "false")] = *args {
         let data = Path::new(data);
-        let menus = Menus::read(data, None, Some(name)).map_err(|e| e.to_string())?;
+        let menus = Menus::read(data, None, Some(&[name])).map_err(|e| e.to_string())?;
         return menus.keep(data, name, id, on == "true");
+    }
+    if let ["change", data, list, ref first @ ..] = *args
+        && first.len() < 2
+    {
+        let first = first.first().map(Path::new);
+        return change(Path::new(data), Path::new(list), first);
     }
     if let ["make", output] = *args {
         return saves::make(Path::new(output));
@@ -89,7 +98,8 @@ fn run(args: &[&str]) -> Result<(), String> {
             return Err(format!("There is no folder {}.", folder.display()));
         }
     }
-    let only = change.map(|(name, ..)| name);
+    let only = change.map(|(name, ..)| [name]);
+    let only = only.as_ref().map(|only| &only[..]);
     let menus = Menus::read(data, first, only).map_err(|e| e.to_string())?;
     if let Some((name, id, value)) = change {
         return menus.set(data, first, name, id, value);
@@ -98,6 +108,30 @@ fn run(args: &[&str]) -> Result<(), String> {
         "{}",
         serde_json::to_string_pretty(&menus).map_err(|e| e.to_string())?
     );
+    Ok(())
+}
+
+/// One that is refused does not stop the others.
+fn change(data: &Path, list: &Path, first: Option<&Path>) -> Result<(), String> {
+    type Change = (String, String, Option<String>, bool);
+    let list = fs::read(list).map_err(|e| e.to_string())?;
+    let all: Vec<Change> = serde_json::from_slice(&list).map_err(|e| e.to_string())?;
+    let mut names: Vec<_> = all.iter().map(|(name, ..)| &**name).collect();
+    names.sort_unstable();
+    names.dedup();
+    let read = || Menus::read(data, first, Some(&names)).map_err(|e| e.to_string());
+    let mut menus = read()?;
+    let mut refused = Vec::new();
+    for (name, id, value, is_missing) in &all {
+        let first = first.filter(|_| *is_missing || value.is_none());
+        refused.push(menus.set(data, first, name, id, value.as_deref()).err());
+        if *is_missing {
+            // The others that were missing in this file are there now.
+            menus = read()?;
+        }
+    }
+    let refused = serde_json::to_string(&refused);
+    println!("{}", refused.map_err(|e| e.to_string())?);
     Ok(())
 }
 

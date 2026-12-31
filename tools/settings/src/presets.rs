@@ -5,7 +5,8 @@ use crate::menus::{Page, Setting};
 use crate::value::Kind;
 use serde::Serialize;
 use serde_json::Value;
-use std::path::Path;
+use std::ffi::OsStr;
+use std::path::{Path, PathBuf};
 
 /// More of them are something else.
 const MOST: usize = 12;
@@ -17,25 +18,38 @@ pub struct Preset {
     values: Vec<(String, Value)>,
 }
 
-/// `file` has the settings, and `read` all of them in another file of this form.
-pub fn read(file: &Path, pages: &[Page], read: impl Fn(&Path) -> Vec<Setting>) -> Vec<Preset> {
-    let lower = |name: Option<&std::ffi::OsStr>| {
-        let name = name.unwrap_or_default().to_string_lossy();
-        name.to_lowercase()
+fn lower(name: Option<&OsStr>) -> String {
+    let name = name.unwrap_or_default().to_string_lossy();
+    name.to_lowercase()
+}
+
+/// The folders in this one that can have some.
+pub fn folders(folder: &Path) -> Vec<PathBuf> {
+    let mut all = entries(folder).unwrap_or_default();
+    all.retain(|path| lower(path.file_name()).contains("preset") && path.is_dir());
+    all
+}
+
+/// `file` has the settings, and `read` all of them in another file of this form. `shared` are the
+/// `folders` in the one that all plugins share, which is long, so it is only looked through once.
+pub fn read(
+    file: &Path,
+    shared: &[PathBuf],
+    pages: &[Page],
+    read: impl Fn(&Path) -> Vec<Setting>,
+) -> Vec<Preset> {
+    let folder = file.parent().unwrap_or(file);
+    let folders = match lower(folder.file_name()) == "plugins" {
+        true => {
+            let name = lower(file.file_stem());
+            let is_own = |path: &&PathBuf| lower(path.file_name()).starts_with(&name);
+            shared.iter().filter(is_own).cloned().collect()
+        }
+        false => folders(folder),
     };
-    let Some(folder) = file.parent() else {
-        return Vec::new();
-    };
-    // All plugins share this one.
-    let is_shared = lower(folder.file_name()) == "plugins";
-    let is_own = |name: &str| !is_shared || name.starts_with(&lower(file.file_stem()));
     let known: Vec<_> = pages.iter().flat_map(|page| &page.settings).collect();
     let mut all = Vec::new();
-    for folder in entries(folder).unwrap_or_default() {
-        let name = lower(folder.file_name());
-        if !name.contains("preset") || !is_own(&name) || !folder.is_dir() {
-            continue;
-        }
+    for folder in folders {
         for preset in entries(&folder).unwrap_or_default() {
             if preset.extension() != file.extension() || !preset.is_file() {
                 continue;

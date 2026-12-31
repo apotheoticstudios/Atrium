@@ -27,7 +27,7 @@ struct Line<'a> {
 pub fn read(
     data: &Path,
     first: Option<&Path>,
-    only: Option<&str>,
+    only: Option<&[&str]>,
     menus: &mut Menus,
 ) -> io::Result<()> {
     let files = files(data, data)?;
@@ -37,6 +37,7 @@ pub fn read(
         .iter()
         .filter_map(|file| custom(&files, file))
         .collect();
+    let shared = presets::folders(&path(data, ""));
     for file in files.iter().filter(|file| !customs.contains(file)) {
         let name = self::name(file);
         if !is_wanted(&name, only) {
@@ -87,7 +88,7 @@ pub fn read(
                 title: String::new(),
                 settings,
             }];
-            let presets = presets::read(file, &pages, |file| {
+            let presets = presets::read(file, &shared, &pages, |file| {
                 merged(&[text(file).unwrap_or_default()], toml)
             });
             menus.mods.push(Mod {
@@ -377,17 +378,17 @@ pub fn add(data: &Path, first: &Path, name: &str) -> Result<(), String> {
 /// Puts a checked value into the file where it counts.
 pub fn set(data: &Path, name: &str, setting: &Setting, input: &str) -> Result<(), String> {
     let id = &setting.id;
-    let files = files(data, data).map_err(|e| e.to_string())?;
-    let file = named(&files, name);
-    let file = file.ok_or(format!("There is no file {name}."))?;
-    if let Some(custom) = custom(&files, file) {
-        let text = text(custom)?;
-        let mut lines = lines(&text, is_toml(custom)).into_iter();
+    // Not by a look through the folder, which takes long for hundreds of changes.
+    let file = path(data, name);
+    let custom = custom_name(&file).map(|custom| file.with_file_name(custom));
+    if let Some(custom) = custom.filter(|custom| custom.is_file()) {
+        let text = text(&custom)?;
+        let mut lines = lines(&text, is_toml(&custom)).into_iter();
         if lines.any(|line| line.setting.id.eq_ignore_ascii_case(id)) {
-            return change(custom, setting, input);
+            return change(&custom, setting, input);
         }
     }
-    change(file, setting, input)
+    change(&file, setting, input)
 }
 
 fn change(file: &Path, setting: &Setting, input: &str) -> Result<(), String> {
@@ -436,13 +437,17 @@ fn files(folder: &Path, of: &Path) -> io::Result<Vec<PathBuf>> {
 
 /// Many plugins read `Name_custom.ini` after `Name.ini`, for the changes of the user. It wins.
 fn custom<'a>(files: &'a [PathBuf], file: &Path) -> Option<&'a PathBuf> {
-    let (name, end) = (file.file_stem()?, file.extension()?);
-    let custom = format!("{}_custom.{}", name.to_str()?, end.to_str()?);
+    let custom = custom_name(file)?;
     let is_it = |one: &&PathBuf| {
         let name = one.file_name().unwrap_or_default();
         name.eq_ignore_ascii_case(&custom) && one.parent() == file.parent()
     };
     files.iter().find(is_it)
+}
+
+fn custom_name(file: &Path) -> Option<String> {
+    let (name, end) = (file.file_stem()?.to_str()?, file.extension()?.to_str()?);
+    Some(format!("{name}_custom.{end}"))
 }
 
 fn is_toml(file: &Path) -> bool {

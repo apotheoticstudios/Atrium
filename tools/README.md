@@ -84,10 +84,14 @@ It uses no packages.
 cargo run -p atrium-settings -- list  <Data folder> [<first>]
 cargo run -p atrium-settings -- set   <Data folder> <mod> <setting> <value> [<first>]
 cargo run -p atrium-settings -- reset <Data folder> <mod> <setting> [<first>]
+cargo run -p atrium-settings -- change <Data folder> <list> [<first>]
 cargo run -p atrium-settings -- keep  <Data folder> <mod or ""> <setting or ""> <true or false>
 cargo run -p atrium-settings -- take  <Data folder> <true or false>
+cargo run -p atrium-settings -- forget <Data folder> <mod>
 cargo run -p atrium-settings -- make  <output folder>
 ```
+
+`change` does many at once. `<list>` is a JSON file with `[mod, setting, value or null for a reset, whether it was missing]` for each, and the answer has `null` or the reason of the refusal for each. Atrium only uses this one.
 
 `list` prints JSON, for a window in Atrium. The menus are read as MCM Helper reads them. An SKSE plugin has the name of its file, such as `EngineFixes.toml`,
 and no default that this tool could know.

@@ -58,6 +58,8 @@ type Before = {
 }
 const LOG = 'changed-settings'
 const LATEST = 500
+/** How many changes the program gets at once. */
+const AT_ONCE = 100
 const TWICE: Worst = { icon: 'warning', name: 'A key does two things', color: 'warning' }
 const TWICE_NOW = 'Keys that do more than one thing'
 const HARM: Worst = { icon: 'warning', name: 'Its author warns about a value', color: 'warning' }
@@ -573,6 +575,32 @@ export function ModSettings({
     const work = saveNow().finally(() => RUNNING.delete(profile.id))
     RUNNING.set(profile.id, work)
   }
+  /** One switch, or some values. Says for each why it was refused. */
+  async function setAll(target: Target, part: typeof waiting): Promise<(string | null)[]> {
+    const [{ key, draft, line }] = part
+    if ('on' in draft) {
+      const { on } = draft
+      const menu = line?.menu ?? files!.mods.find((menu) => key === keyOf(menu))
+      const [name, id] = [menu?.name ?? '', line?.setting.id ?? '']
+      const gone = files!.saves?.gone?.find((menu) => key === goneOf(menu.name))
+      const change: InSaves = gone
+        ? { kind: 'forget', name: gone.name }
+        : key === TAKE
+          ? { kind: 'take', on }
+          : { kind: 'keep', name, id, on }
+      await desk.ask('setInSaves', { target, change })
+      return [null]
+    }
+    const changes = part.flatMap(({ draft, line }) => {
+      if ('on' in draft) return []
+      const { menu, setting } = line!
+      // Nobody but Atrium knows the default in the file of a plugin.
+      const own = draft.reset && setting.place !== 'plugin'
+      const value = own ? null : String(draft.value)
+      return [{ name: menu.name, id: setting.id, value, missing: setting.missing }]
+    })
+    return desk.ask('setModSettings', { target, changes })
+  }
   async function saveNow() {
     setState(waiting.length > 1 ? `Saving ${count(waiting.length, 'change')}` : 'Saving')
     setError('')
@@ -582,42 +610,33 @@ export function ModSettings({
     const turnOf = ({ draft }: (typeof waiting)[number]) => ('on' in draft ? (draft.on ? 0 : 2) : 1)
     try {
       const target = await save()
-      // shortcut: one start of the program for each change, all at once if hundreds take too long.
-      for (const { key, draft, line } of [...waiting].sort((a, b) => turnOf(a) - turnOf(b))) {
+      // Many values at once are much faster, but nobody would see how far it is.
+      const parts: (typeof waiting)[] = []
+      for (const one of [...waiting].sort((a, b) => turnOf(a) - turnOf(b))) {
+        const last = parts.at(-1)
+        const fits = last && turnOf(last[0]) === 1 && turnOf(one) === 1 && last.length < AT_ONCE
+        if (fits) last.push(one)
+        else parts.push([one])
+      }
+      for (const part of parts) {
         const sum = done.size + reasons.size
         if (sum) setPercent((sum / waiting.length) * 100)
-        try {
-          if ('on' in draft) {
-            const { on } = draft
-            const menu = line?.menu ?? files!.mods.find((menu) => key === keyOf(menu))
-            const [name, id] = [menu?.name ?? '', line?.setting.id ?? '']
-            const gone = files!.saves?.gone?.find((menu) => key === goneOf(menu.name))
-            const change: InSaves = gone
-              ? { kind: 'forget', name: gone.name }
-              : key === TAKE
-                ? { kind: 'take', on }
-                : { kind: 'keep', name, id, on }
-            await desk.ask('setInSaves', { target, change })
-          } else {
-            const { menu, setting } = line!
-            // Nobody but Atrium knows the default in the file of a plugin.
-            const own = draft.reset && setting.place !== 'plugin'
-            await desk.ask('setModSetting', {
-              target,
-              name: menu.name,
-              id: setting.id,
-              value: own ? null : String(draft.value),
-              missing: setting.missing,
-            })
-            const before = { at: Date.now(), profile: profile.id, id: key, value: setting.value }
-            keep(LOG, [...read<Before[]>(LOG, []), before].slice(-LATEST))
+        const refused = await setAll(target, part).catch((err: unknown) =>
+          part.map(() => failure(err).message),
+        )
+        const log = read<Before[]>(LOG, [])
+        part.forEach(({ key, draft, line }, i) => {
+          const why = refused[i]
+          if (why !== null) {
+            const text = line && why.replace(line.setting.id, nameOf(line.setting))
+            reasons.set(line ? key : '', text ?? why)
+            return
           }
           done.set(key, draft)
-        } catch (err) {
-          const { message } = failure(err)
-          const text = line && message.replace(line.setting.id, nameOf(line.setting))
-          reasons.set(line ? key : '', text ?? message)
-        }
+          if ('value' in draft)
+            log.push({ at: Date.now(), profile: profile.id, id: key, value: line!.setting.value })
+        })
+        keep(LOG, log.slice(-LATEST))
       }
       // What is in the files now, also other new settings of the same mod.
       const now = await desk.ask('modSettings', { target }).catch(() => undefined)
@@ -1220,7 +1239,9 @@ export function ModSettings({
       state={
         error || refused.has('') || unsaved.length ? (
           <span className="warning" role="alert">
-            {error || refused.get('') || `Not saved: ${list(unsaved)}. The reason is beside it.`}
+            {error ||
+              refused.get('') ||
+              `Not saved: ${unsaved.length > 3 ? count(unsaved.length, 'change') : list(unsaved)}. The reason is beside it.`}
           </span>
         ) : (
           busy ||
@@ -1450,7 +1471,7 @@ export function ModSettings({
               const title = outside
                 ? 'In the game, or by hand'
                 : lines.length < earlier.length
-                  ? 'Here'
+                  ? 'In Atrium'
                   : ''
               return (
                 lines.length > 0 && (

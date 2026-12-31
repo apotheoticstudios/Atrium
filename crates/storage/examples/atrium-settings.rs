@@ -1,7 +1,7 @@
 // Test-only stand-in for the program that reads and writes the settings of mods. It knows files
 // with lines such as `bOn=1`, and is odd, slow or stubborn where a test wants that.
 use serde_json::json;
-use std::{env, fs, path::Path, process::exit, thread, time::Duration};
+use std::{env, fs, path::Path, thread, time::Duration};
 
 fn main() {
     let args: Vec<_> = env::args().skip(1).collect();
@@ -60,26 +60,33 @@ fn main() {
             json!({ "mods": all, "game": game, "problems": problems, "saves": saves })
         );
     }
-    let (name, id) = (args[2], args[3]);
-    let (value, first) = match what {
-        "reset" => (None, args.get(4)),
-        _ => (args.get(4).copied(), args.get(5)),
-    };
+    let list = fs::read(args[2]).unwrap();
+    let all: Vec<(String, String, Option<String>, bool)> = serde_json::from_slice(&list).unwrap();
+    let refused = all.iter().map(|(name, id, value, is_missing)| {
+        let first = args.get(3).filter(|_| *is_missing || value.is_none());
+        set(data, first, name, id, value.as_deref()).err()
+    });
+    println!("{}", json!(refused.collect::<Vec<_>>()));
+}
+
+fn set(
+    data: &Path,
+    first: Option<&&str>,
+    name: &str,
+    id: &str,
+    value: Option<&str>,
+) -> Result<(), String> {
     let theirs = brought(first, name);
     let of_mod = theirs.iter().find(|(key, _)| key == id);
     let value = value.unwrap_or(of_mod.map_or("1", |(_, value)| value));
     if value == "refuse" {
-        eprintln!("Not this value.");
-        exit(1);
+        return Err("Not this value.".into());
     }
     let file = match name.ends_with(".ini") || name.ends_with(".json") {
         true => data.join("SKSE/Plugins").join(name),
         false => data.join("MCM/Settings").join(format!("{name}.ini")),
     };
-    let mut text = read(&file).unwrap_or_else(|problem| {
-        eprintln!("{problem}");
-        exit(1);
-    });
+    let mut text = read(&file)?;
     for (key, value) in &theirs {
         if !text
             .lines()
@@ -93,6 +100,7 @@ fn main() {
         _ => line.to_owned(),
     });
     fs::write(&file, lines.collect::<Vec<_>>().join("\n")).unwrap();
+    Ok(())
 }
 
 fn read(file: &Path) -> Result<String, String> {

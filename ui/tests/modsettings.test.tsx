@@ -134,7 +134,10 @@ const SAVES: Saves = {
 async function open(
   more: {
     slow?: boolean
+    /** Why the program refuses each value. */
     refuse?: string
+    /** Why it did nothing at all. */
+    fail?: string
     list?: () => Promise<void>
     mods?: ModSettings
     made?: () => SettingsMod
@@ -170,25 +173,28 @@ async function open(
       if (lists++) await more.list?.()
       return structuredClone(mods)
     }
-    if (type === 'setInSaves' || type === 'setModSetting') order.push(type)
+    if (type === 'setInSaves' || type === 'setModSettings') order.push(type)
     if (type === 'saveModSettings') return more.made!()
     if (type === 'otherSettings') await more.theirs?.()
     if (type === 'otherSettings')
       return others.get((body as unknown as { profileId: string }).profileId)
     if (type === 'setInSaves')
       return void saves.push((body as unknown as { change: InSaves }).change)
-    if (type !== 'setModSetting') return desk.ask(type as never, body)
-    const { name, id, value, missing } = body
-    sent.push({ name, id, value, missing })
+    if (type !== 'setModSettings') return desk.ask(type as never, body)
+    const { changes } = body as unknown as { changes: Sent[] }
+    sent.push(...changes.map(({ name, id, value, missing }) => ({ name, id, value, missing })))
     if (more.slow) await new Promise<void>((done) => waiting.push(done))
-    if (more.refuse) throw { code: 'MOD_SETTINGS', message: more.refuse }
-    if (more.asIs) return null
-    const all = mods.mods.find((menu) => menu.name === name)!.pages.flatMap((page) => page.settings)
-    const one = all.find((setting) => setting.id === id)!
-    if (value === null) one.value = one.default
-    else if (typeof one.value === 'number') one.value = Number(value)
-    else one.value = typeof one.value === 'boolean' ? value === 'true' : value
-    return null
+    if (more.fail) throw { code: 'MOD_SETTINGS', message: more.fail }
+    return changes.map(({ name, id, value }) => {
+      if (more.refuse) return more.refuse
+      if (more.asIs) return null
+      const { pages } = mods.mods.find((menu) => menu.name === name)!
+      const one = pages.flatMap(({ settings }) => settings).find((setting) => setting.id === id)!
+      if (value === null) one.value = one.default
+      else if (typeof one.value === 'number') one.value = Number(value)
+      else one.value = typeof one.value === 'boolean' ? value === 'true' : value
+      return null
+    })
   }) as Desk['ask']
   await mount({ desk: { ...desk, ask } })
   await wait(200)
@@ -399,7 +405,7 @@ test('what changes while it saves waits for the next time', async () => {
   // Nobody knows yet how long one of them takes.
   expect(part()).toBeNull()
   expect([button('Save')!.disabled, button('Undo changes')!.disabled]).toEqual([true, true])
-  // One is on its way, and somebody wants both as they were.
+  // They are on their way, and somebody wants both as they were.
   await size('1.5')
   await press('Lamp burns')
   // A list from before the end takes nothing back.
@@ -409,15 +415,42 @@ test('what changes while it saves waits for the next time', async () => {
   expect(lists()).toBe(before + 1)
   await answer()
   await wait()
-  expect(status()).toBe('Saving 2 changes')
-  expect(part()).toBe('50')
-  await answer()
-  await wait()
   expect(part()).toBeUndefined()
   expect(sent.map(({ value }) => value)).toEqual(['0', 'false'])
   expect(status()).toBe('2 changes. Save to use them from the next launch.')
   expect(labelled<HTMLInputElement>('Size, as a number').value).toBe('1.5')
   expect(labelled('Lamp burns').getAttribute('aria-checked')).toBe('true')
+})
+
+test('hundreds of changes go in parts, and each has its own answer', async () => {
+  const mods = structuredClone(MODS)
+  const ids = Array.from({ length: 150 }, (_, n) => 'n' + n)
+  mods.mods[0].pages[0].settings.push(
+    ...ids.map((id) => own({ id, kind: 'number', title: id, value: 1, default: 1 })),
+  )
+  mods.mods[0].presets = [{ title: 'Many', values: ids.map((id) => [id, 2]) }]
+  const more = { mods, slow: true, fail: '' }
+  const { sent, answer } = await open(more)
+  await press('Many')
+  await press('Save')
+  await wait()
+  expect(sent).toHaveLength(100)
+  more.fail = 'Skyrim is running.'
+  await answer()
+  await wait()
+  expect(sent).toHaveLength(150)
+  const part = document.querySelector('.at-bench [role=progressbar]')!
+  expect(part.getAttribute('aria-valuenow')).toBe('66')
+  more.fail = ''
+  await answer()
+  await wait()
+  expect(status()).toBe('Not saved: 100 changes. The reason is beside it.')
+  expect(row('n0').querySelector('[role=alert]')!.textContent).toBe('Skyrim is running.')
+  await press('Save')
+  await answer()
+  await wait()
+  expect(sent).toHaveLength(250)
+  expect(status()).toBe('Saved for the next launch.')
 })
 
 test('a list from before saving does not take it back', async () => {
@@ -460,7 +493,6 @@ test('a window that opens while the last one saves waits for it', async () => {
   expect(button('Save')!.disabled).toBe(true)
   // This one does not bring the others back.
   await type(row('Shape').querySelector('select')!, '0')
-  await answer()
   await answer()
   await wait(100)
   expect(sent).toHaveLength(2)
@@ -1102,7 +1134,7 @@ test('what the game changed can be undone too', async () => {
   await act(async () => lineOf('Earlier changes')!.click())
   expect(groups()).toEqual([
     ['In the game, or by hand', 'Shape', 'Lamp burns'],
-    ['Here', 'Size'],
+    ['In Atrium', 'Size'],
   ])
   expect(row('Shape').querySelector('span.muted')!.textContent).toBe('Magic Lamp\nWas Square')
   sent.length = 0
@@ -1678,7 +1710,7 @@ test('one page has what is set in every save, and what was not', async () => {
     { ...cold, id: 'a\tb\tIce' },
     { kind: 'keep', name: 'FrostMenu', id: '', on: false },
   ])
-  expect(order).toEqual(['setModSetting', 'setInSaves', 'setInSaves'])
+  expect(order).toEqual(['setModSettings', 'setInSaves', 'setInSaves'])
   expect(row('Twin').textContent).toContain('Only in the game')
 })
 

@@ -197,7 +197,7 @@ struct Hotkey {
 
 impl Menus {
     /// For a change, it is enough to read `only` one mod, and no texts.
-    pub fn read(data: &Path, first: Option<&Path>, only: Option<&str>) -> io::Result<Self> {
+    pub fn read(data: &Path, first: Option<&Path>, only: Option<&[&str]>) -> io::Result<Self> {
         let mut menus = Self {
             mods: Vec::new(),
             game: Vec::new(),
@@ -277,7 +277,7 @@ impl Menus {
         }
         let found = self.mods.iter().find(|found| {
             let mut settings = found.pages.iter().flat_map(|page| &page.settings);
-            is_wanted(&found.name, Some(mod_name))
+            found.name.eq_ignore_ascii_case(mod_name)
                 && (id.is_empty()
                     || settings.any(|setting| setting.kept.is_some() && setting.id == id))
         });
@@ -297,7 +297,7 @@ impl Menus {
         let found = self
             .mods
             .iter()
-            .find(|m| is_wanted(&m.name, Some(mod_name)));
+            .find(|m| m.name.eq_ignore_ascii_case(mod_name));
         let found = found.ok_or(format!("There is no menu of {mod_name}."))?;
         let mut settings = found.pages.iter().flat_map(|page| &page.settings);
         let setting = settings.find(|setting| setting.id == id);
@@ -375,8 +375,8 @@ impl Menus {
     }
 }
 
-pub fn is_wanted(name: &str, only: Option<&str>) -> bool {
-    only.is_none_or(|only| only.eq_ignore_ascii_case(name))
+pub fn is_wanted(name: &str, only: Option<&[&str]>) -> bool {
+    only.is_none_or(|only| only.iter().any(|one| one.eq_ignore_ascii_case(name)))
 }
 
 struct Reader<'a> {

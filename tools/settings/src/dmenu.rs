@@ -91,7 +91,7 @@ struct Found {
 pub fn read(
     data: &Path,
     first: Option<&Path>,
-    only: Option<&str>,
+    only: Option<&[&str]>,
     menus: &mut Menus,
 ) -> io::Result<()> {
     for file in entries(&folder(data))? {

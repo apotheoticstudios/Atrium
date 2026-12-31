@@ -67,7 +67,7 @@ pub fn make(output: &Path) -> Result<(), String> {
 pub fn read(
     data: &Path,
     first: Option<&Path>,
-    only: Option<&str>,
+    only: Option<&[&str]>,
     texts: &Texts,
     menus: &mut Menus,
 ) {

@@ -13,7 +13,7 @@ use crate::{
     library,
     lists::Format,
     logs, looks,
-    mod_settings::{self, InSaves},
+    mod_settings::{self, InSaves, ModChange},
     needs::Need,
     organize::{ModEdit, Section},
     outfits,
@@ -208,15 +208,9 @@ pub enum Request {
     OtherSettings {
         profile_id: String,
     },
-    SetModSetting {
+    SetModSettings {
         target: Target,
-        name: String,
-        id: String,
-        /// None for the default of the mod.
-        value: Option<String>,
-        /// Whether the file does not have it yet, such as after an update of the mod.
-        #[serde(default)]
-        missing: bool,
+        changes: Vec<ModChange>,
     },
     SetInSaves {
         target: Target,
@@ -648,16 +642,8 @@ impl Store {
             Request::OtherSettings { profile_id } => {
                 json!(self.other_settings(mod_settings::PROGRAM.find(), &profile_id)?)
             }
-            Request::SetModSetting {
-                target,
-                name,
-                id,
-                value,
-                missing,
-            } => {
-                let place = [name.as_str(), &id];
-                let program = mod_settings::PROGRAM.find();
-                json!(self.set_mod_setting(program, &target, place, value.as_deref(), missing)?)
+            Request::SetModSettings { target, changes } => {
+                json!(self.set_mod_settings(mod_settings::PROGRAM.find(), &target, &changes)?)
             }
             Request::SetInSaves { target, change } => {
                 let program = mod_settings::PROGRAM.find();

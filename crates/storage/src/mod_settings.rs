@@ -30,6 +30,19 @@ use std::{
 };
 use tempfile::TempDir;
 
+/// Changes one setting of a mod, as a list of them shows it.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ModChange {
+    pub name: String,
+    pub id: String,
+    /// None for the default of the mod.
+    pub value: Option<String>,
+    /// Whether the file does not have it yet, such as after an update of the mod.
+    #[serde(default)]
+    pub missing: bool,
+}
+
 pub(crate) const PROGRAM: Helper = Helper {
     file: "atrium-settings",
     called: "The settings program",
@@ -296,32 +309,40 @@ impl Store {
         Ok(theirs)
     }
 
-    /// Changes a setting, or takes back what the mod had there if there is no value. A missing one
-    /// is only in the file as its mod brought it, so the program adds it first. The settings of a
-    /// list are in a mod too.
-    pub(crate) fn set_mod_setting(
+    /// Changes settings, or takes back what the mod had there if there is no value. Says for each
+    /// why it was refused. The settings of a list are in a mod too.
+    pub(crate) fn set_mod_settings(
         &mut self,
         program: Option<PathBuf>,
         target: &Target,
-        [name, id]: [&str; 2],
-        value: Option<&str>,
-        missing: bool,
-    ) -> Result<()> {
+        changes: &[ModChange],
+    ) -> Result<Vec<Option<String>>> {
         let program = program.ok_or(MISSING)?;
-        let first = match missing || value.is_none() {
-            true => {
-                let data = self.deployed_data(&target.id, false)?;
-                let analysis = self.checked(target)?;
-                Some(self.originals(&analysis, &data)?.0)
-            }
-            false => None,
-        };
+        let mut first = None;
+        if changes.iter().any(|one| one.missing || one.value.is_none()) {
+            let data = self.deployed_data(&target.id, false)?;
+            let analysis = self.checked(target)?;
+            first = Some(self.originals(&analysis, &data)?.0);
+        }
         let _guard = library::lock(&self.1)?;
         let data = self.deployed_data(&target.id, true)?;
-        let what = [if value.is_some() { "set" } else { "reset" }];
-        let rest = [name, id].into_iter().chain(value).map(OsStr::new);
-        let rest = rest.chain(first.iter().map(|first| first.path().as_os_str()));
-        run(&program, &what, &data, rest, PATIENCE).map(drop)
+        let all = changes
+            .iter()
+            .map(|one| json!([one.name, one.id, one.value, one.missing]));
+        let folder = tempfile::tempdir()?;
+        let list = folder.path().join("changes.json");
+        fs::write(&list, json!(all.collect::<Vec<_>>()).to_string())?;
+        let first = first.iter().map(|first| first.path().as_os_str());
+        let rest = [list.as_os_str()].into_iter().chain(first);
+        let answer = run(&program, &["change"], &data, rest, PATIENCE)?;
+        let refused: Vec<Option<String>> = PROGRAM.parse(&answer)?;
+        if refused.len() != changes.len() {
+            return Err(PROGRAM.failed("Its answer has another length.".into()));
+        }
+        let refused = refused.into_iter();
+        Ok(refused
+            .map(|why| why.map(|why| inside(&data, &why)))
+            .collect())
     }
 
     /// Changes what is set in every save.
@@ -835,10 +856,62 @@ mod tests {
         let target = world.target();
         json!(world.store.mod_settings(stand_in(), &target).unwrap())
     }
+    /// One change. If it is refused, the reason is the failure.
+    fn change(
+        store: &mut Store,
+        target: &Target,
+        [name, id]: [&str; 2],
+        value: Option<&str>,
+        missing: bool,
+    ) -> Result<()> {
+        let one = ModChange {
+            name: name.into(),
+            id: id.into(),
+            value: value.map(str::to_owned),
+            missing,
+        };
+        let refused = store.set_mod_settings(stand_in(), target, &[one])?;
+        refused[0]
+            .clone()
+            .map_or(Ok(()), |why| Err(PROGRAM.failed(why)))
+    }
     fn set(world: &mut World, name: &str, id: &str, value: Option<&str>) -> Result<()> {
         let target = world.target();
         let store = &mut world.store;
-        store.set_mod_setting(stand_in(), &target, [name, id], value, false)
+        change(store, &target, [name, id], value, false)
+    }
+
+    #[test]
+    fn one_that_is_refused_does_not_stop_the_others() {
+        let mut world = world();
+        let one = |name: &str, id: &str, value: Option<&str>| ModChange {
+            name: name.into(),
+            id: id.into(),
+            value: value.map(str::to_owned),
+            missing: false,
+        };
+        let target = world.target();
+        let changes = [
+            one("Lamp.ini", "fSize", Some("9")),
+            one("Gone.ini", "fSize", Some("9")),
+            one("Lamp.ini", "bOn", Some("refuse")),
+            one("Rain.ini", "iDrops", Some("8")),
+            one("Rain.ini", "iDrops", None),
+            one("Lamp.ini", "bOn", Some("0")),
+        ];
+        let store = &mut world.store;
+        let refused = store.set_mod_settings(stand_in(), &target, &changes);
+        let refused = refused.unwrap();
+        // Without the folders above Data.
+        let gone = refused[1].as_ref().unwrap();
+        assert!(gone.starts_with("SKSE"), "{gone}");
+        assert_eq!(refused[2].as_deref(), Some("Not this value."));
+        let is_done: Vec<_> = refused.iter().map(Option::is_none).collect();
+        assert_eq!(is_done, [true, false, false, true, true, true]);
+        let text =
+            |name: &str| fs::read_to_string(data(&world).join("SKSE/Plugins").join(name)).unwrap();
+        assert_eq!(text("Lamp.ini"), "bOn=0\nfSize=9");
+        assert_eq!(text("Rain.ini"), "iDrops=3");
     }
 
     #[test]
@@ -928,7 +1001,7 @@ mod tests {
         let place = ["Lamp.ini", "iColor"];
         let mut add = |value| {
             let store = &mut world.store;
-            store.set_mod_setting(stand_in(), &target, place, Some(value), true)
+            change(store, &target, place, Some(value), true)
         };
         add("refuse").unwrap_err();
         assert_eq!(read(), "bOn=1\nfSize=9");
@@ -1052,10 +1125,7 @@ mod tests {
         };
         deploy(&mut world, Some(other.clone()));
         let place = ["Lamp.ini", "fSize"];
-        let store = &mut world.store;
-        store
-            .set_mod_setting(stand_in(), &other, place, Some("7"), false)
-            .unwrap();
+        change(&mut world.store, &other, place, Some("7"), false).unwrap();
         let target = world.target();
         deploy(&mut world, Some(target));
         assert_eq!(of(&mut world), start.replace("fSize=2", "fSize=7"));
@@ -1708,9 +1778,7 @@ mod tests {
         let refused = world.store.mod_settings(stand_in(), &other).unwrap_err();
         assert_eq!(refused.code, "NOT_DEPLOYED");
         let place = ["Lamp.ini", "fSize"];
-        let refused = world
-            .store
-            .set_mod_setting(stand_in(), &other, place, Some("9"), false);
+        let refused = change(&mut world.store, &other, place, Some("9"), false);
         assert_eq!(refused.unwrap_err().code, "NOT_DEPLOYED");
         deploy(&mut world, None);
         let target = world.target();

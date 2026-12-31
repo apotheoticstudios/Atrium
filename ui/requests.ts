@@ -229,8 +229,8 @@ export type Answers = {
   modSettings: ModSettings
   /** Only what the profile has of its own, not what all of them share. */
   otherSettings: Theirs[]
-  /** Goes back to the default of the mod if there is no value. */
-  setModSetting: null
+  /** Goes back to the default of the mod if there is no value. Says for each why it was refused. */
+  setModSettings: (string | null)[]
   setInSaves: null
   saveModSettings: SettingsMod
   outfits: Outfits

@@ -54,7 +54,7 @@ pub struct Read {
 
 /// All menus, or `only` that of one script. A choice that changes with each press is a `turn`, and
 /// has the form of a `list`. Everything else is as our part in the game would write it.
-pub fn read(data: &Path, only: Option<&str>) -> io::Result<Vec<Read>> {
+pub fn read(data: &Path, only: Option<&[&str]>) -> io::Result<Vec<Read>> {
     let mods = Mods::read(data)?;
     let mut menus = Vec::new();
     let mut forms: Vec<_> = mods

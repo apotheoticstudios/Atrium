@@ -2162,6 +2162,65 @@ fn a_mod_can_bring_ready_choices() {
 }
 
 #[test]
+fn many_changes_go_at_once_and_a_refusal_stops_no_other() {
+    let data = Data::new("many");
+    let _ = fs::remove_dir_all(data.0.join("MCM"));
+    let first = Data::new("many-first");
+    for of in [&data, &first] {
+        of.write(
+            "SKSE/Plugins/Lamp.ini",
+            "iSize=1\n; 0 = off, 1 = on\nGlow=0\n",
+        );
+        of.write("SKSE/Plugins/Rain.toml", "drops = 3\n");
+    }
+    first.write(
+        "SKSE/Plugins/Rain.toml",
+        "drops = 3\nwind = 4\nhail = false\n",
+    );
+    let list = data.0.join("changes.json");
+    let change = |changes: Value, more: &[&str]| {
+        fs::write(&list, changes.to_string()).unwrap();
+        let args = [&[list.to_str().unwrap()], more].concat();
+        let answer = data.run("change", &args)?;
+        Ok::<Vec<Option<String>>, String>(serde_json::from_str(&answer).unwrap())
+    };
+    let changes = json!([
+        ["Lamp.ini", "iSize", "7", false],
+        ["Lamp.ini", "Glow", "maybe", false],
+        ["Gone.ini", "iSize", "7", false],
+        ["Rain.toml", "wind", "5", true],
+        ["Rain.toml", "hail", "true", true],
+        ["Lamp.ini", "Glow", "true", false],
+    ]);
+    let refused = change(changes, &[first.0.to_str().unwrap()]).unwrap();
+    let is_done: Vec<_> = refused.iter().map(Option::is_none).collect();
+    assert_eq!(
+        is_done,
+        [true, false, false, true, true, true],
+        "{refused:?}"
+    );
+    let lamp = "iSize=7\n; 0 = off, 1 = on\nGlow=1\n";
+    assert_eq!(data.text("SKSE/Plugins/Lamp.ini"), lamp);
+    let rain = data.text("SKSE/Plugins/Rain.toml");
+    assert_eq!(rain, "wind = 5\nhail = true\ndrops = 3\n");
+    assert_eq!(change(json!([]), &[]).unwrap(), []);
+    change(json!([["Lamp.ini"]]), &[]).unwrap_err();
+}
+
+#[test]
+fn a_thousand_files_take_a_moment() {
+    let data = Data::new("thousand");
+    for n in 0..1000 {
+        data.write(&format!("SKSE/Plugins/Lamp{n}.dll"), "");
+        data.write(&format!("SKSE/Plugins/Lamp{n}.ini"), "iSize=1\n");
+    }
+    let start = std::time::Instant::now();
+    assert!(data.list()["mods"].as_array().unwrap().len() >= 1000);
+    // It takes far less, but looking through the whole folder for each file took 14 seconds.
+    assert!(start.elapsed().as_secs() < 7, "{:?}", start.elapsed());
+}
+
+#[test]
 fn a_json_file_can_have_comments() {
     let data = Data::new("json-comments");
     let _ = fs::remove_dir_all(data.0.join("MCM"));

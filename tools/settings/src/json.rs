@@ -40,8 +40,9 @@ struct Line<'a> {
 }
 
 /// `first` has the files as their mods brought them.
-pub fn read(data: &Path, first: Option<&Path>, only: Option<&str>, menus: &mut Menus) {
+pub fn read(data: &Path, first: Option<&Path>, only: Option<&[&str]>, menus: &mut Menus) {
     let known = KNOWN.map(|(name, title)| (name.to_owned(), title.to_owned()));
+    let shared = presets::folders(&plugins::path(data, ""));
     for (name, title) in known.into_iter().chain(others(data)) {
         let name = &*name;
         if !is_wanted(name, only) {
@@ -88,7 +89,7 @@ pub fn read(data: &Path, first: Option<&Path>, only: Option<&str>, menus: &mut M
         // Those that are in no object come first.
         pages.sort_by_key(|page| !page.title.is_empty());
         if !pages.is_empty() {
-            let presets = presets::read(&plugins::path(data, name), &pages, |file| {
+            let presets = presets::read(&plugins::path(data, name), &shared, &pages, |file| {
                 let text = fs::read(file).ok().and_then(|bytes| letters::read(&bytes));
                 let text = without_comments(&text.unwrap_or_default());
                 let lines = self::lines(name, &text).unwrap_or_default();
