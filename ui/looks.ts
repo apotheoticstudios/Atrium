@@ -59,8 +59,16 @@ export type Looks = {
   /** In the order in which their rules have to stand. */
   groups: { name: string; npcs: number; women?: number; men?: number }[]
   /** Those that do not fit are for another body, going by their names. `size` is how much more room
-   * the body takes with this shape than as it is built now, in percent, or less if below zero. */
-  presets: { name: string; sex: Sex; fits: boolean; mod?: string; size?: number }[]
+   * the body takes with this shape than as it is built now, in percent, or less if below zero.
+   * `plain` is the body without any shape, such as "Zeroed Sliders". Nobody gets it by chance. */
+  presets: {
+    name: string
+    sex: Sex
+    fits: boolean
+    mod?: string
+    size?: number
+    plain?: boolean
+  }[]
   /** `now` is the one that everybody has without a list. */
   skins: { name: string; sexes: Sex[]; fits: boolean; mod?: string; now?: boolean }[]
   /** `sexes` and `fits` go by the names. Without them a tattoo is for all. `texture` is for its
