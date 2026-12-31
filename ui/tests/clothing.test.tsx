@@ -1401,7 +1401,7 @@ const RACK: Clothing = {
 }
 
 test('the sliders say how many wear each type, and never more than all', async () => {
-  const wear = { 'light/elven': 60, light: 40, simple: 100 }
+  const wear = { 'light/elven': 60, light: 40, simple: 80, 'heavy/elven': 20 }
   const share = (types: Record<string, number>) => ({
     ...{ people: 200, all: 210, types, others: 3, wear },
   })
@@ -1428,7 +1428,11 @@ test('the sliders say how many wear each type, and never more than all', async (
   expect(row('Women: Light armor')).toBe('30%31 people')
   // All others say what people really wear, and how to get back to that.
   expect(row('Men: Light armor')).toBe('50%Automatic')
-  expect(row('Women: Simple clothes')).toBe('50%Automatic')
+  expect(row('Women: Simple clothes')).toBe('40%Automatic')
+  // What no mod has is there too, without a slider, so that all of it is 100.
+  const heavy = labelled('Clothing types').querySelectorAll('li')[1]!
+  expect(heavy.textContent).toBe('Heavy armor' + '10%No new ones'.repeat(2))
+  expect(heavy.querySelector('input')).toBeNull()
   expect(row('Men: Hats and hoods')).toBe('0%')
   await slide('Men: Light armor', 0)
   expect(row('Men: Light armor')).toBe('50%Automatic')
@@ -1440,7 +1444,7 @@ test('the sliders say how many wear each type, and never more than all', async (
   await slide('Men: Skimpy clothes', 5)
   // The subtypes are below their type, and stay there as long as they are used.
   await press('Light armor')
-  expect(names('Clothing types').slice(1, 4)).toEqual(['Light armor', 'Elven', 'Skimpy'])
+  expect(names('Clothing types').slice(2, 5)).toEqual(['Light armor', 'Elven', 'Skimpy'])
   await slide('Women: Light armor · Elven', 90)
   const women = { light: 30, skimpy: 50, 'light/elven': 20 }
   expect(await general()).toEqual({ women, men: { skimpy: 5 }, others: true })

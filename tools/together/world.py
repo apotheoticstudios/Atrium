@@ -3,7 +3,7 @@
 
 `bridge` is the example of that name of Atrium's crate `storage`, `mesh` is made from mesh.rs. Nothing here
 comes from Skyrim or from a mod."""
-import json, math, pathlib, random, struct, subprocess, sys, tempfile
+import contextlib, json, math, pathlib, random, sqlite3, struct, subprocess, sys, tempfile
 import menus
 
 lib, BRIDGE, MESH = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
@@ -132,6 +132,11 @@ def rings(name, size=128):
 
 
 # Mods
+def version(major, minor, patch):
+    """The part of a program that says which version it is."""
+    return struct.pack('<IIHHHH', 0xFEEF04BD, 0x10000, minor, major, 0, patch)
+
+
 def slider_sets(folder, names, sliders=('Waist', 'Arms')):
     sliders = ''.join(f'<Slider name="{x}" invert="false" small="0" big="0"/>' for x in sliders)
     sets = [f'<SliderSet name="{name}"><SourceFile>made up.nif</SourceFile><OutputPath>meshes\\{folder}</OutputPath><OutputFile GenWeights="true">{file}</OutputFile>{sliders}</SliderSet>' for name, file in names]
@@ -168,7 +173,7 @@ PAINT, SKIN = 'textures/actors/character/slavetats/', 'textures/OSkin/'
 knights = meshes(KNIGHTS)
 mods = [
     ('RaceMenu', {'SKSE/Plugins/skee64.dll': b'made up'}),
-    ('Spell Perk Item Distributor', {'SKSE/Plugins/po3_SpellPerkItemDistributor.dll': b'made up'}),
+    ('Spell Perk Item Distributor', {'SKSE/Plugins/po3_SpellPerkItemDistributor.dll': version(7, 3, 4)}),
     ('MCM Helper', {'SKSE/Plugins/MCMHelper.dll': b'made up'}),
     ('CBBE 3BA', {TOOL + 'SliderSets/3BA.osp': slider_sets(SHAPE, [('CBBE 3BA Body', 'femalebody')], ('Waist', 'Arms', 'Hips')),
                   TOOL + 'SliderPresets/3BA.xml': presets('CBBE 3BA Body', ['Slim', 'Strong', 'Tall and Slender'])}),
@@ -182,6 +187,7 @@ mods = [
     clothes('Guards of the Holds', [('Steel Guard Set', BODY, HEAVY, 2800, 300, 0, 0), ('Knight Set', BODY, HEAVY, 3100, 500, 0, 0)]),
     clothes('Noble Wardrobe', [('Velvet Coat', BODY, CLOTH, 0, 220, RICH, 0), ('Silk Dress', BODY, CLOTH, 0, 180, RICH, 1), ('Winter Cloak', CLOAK, CLOTH, 0, 40, 0, 0)]),
     clothes('Northern Workwear', [('Work Shirt', BODY, CLOTH, 0, 4, POOR, 0), ('Patched Tunic', BODY, CLOTH, 0, 3, POOR, 0)]),
+    clothes('Wild Leathers', [(f'{name} Leather', BODY, LIGHT, 2000 + 50 * n, 60 + n, 0, 0) for n, name in enumerate(('Wolf', 'Bear', 'Elk', 'Fox', 'Raven', 'Boar', 'Goat', 'Lynx', 'Hawk'))]),
     ('Better Camera', {'MCM/Config/BetterCamera/config.json': menu('BetterCamera', [
         {'id': 'bEnabled:Main', 'text': 'Enabled', 'type': 'toggle', 'help': 'Turns the camera on.', 'valueOptions': {'sourceType': 'ModSettingBool'}},
         {'id': 'fDistance:Main', 'text': 'Distance', 'type': 'slider', 'valueOptions': {'sourceType': 'ModSettingFloat', 'min': 50, 'max': 300, 'step': 5, 'formatString': '{0}'}},
@@ -237,9 +243,25 @@ ask({'deployment': {'type': 'choose'}})
 plan = ask({'deployment': {'type': 'preview', 'target': profile()}})
 assert not plan['blockers'], plan['blockers']
 ask({'deployment': {'type': 'apply', 'id': plan['id']}})
+# What SPID says about the last game: one had new clothes, and two stood there with nothing on.
+# Never in the folder of a real person, who has documents.
+log = lib.parents[2] / 'Documents/My Games/Skyrim Special Edition/SKSE/po3_SpellPerkItemDistributor.log'
+lines = ['po3_SpellPerkItemDistributor v7.3.4', '\tINI : Data\\~Atrium clothing_DISTR.ini', '\tINI : Data\\Bath House_DISTR.ini']
+for n, (name, file) in enumerate((('Farmer 3', '~Atrium clothing_DISTR.ini'), ('Innkeeper 2', 'Bath House_DISTR.ini'), ('Jarl 4', 'Bath House_DISTR.ini'), ('Child', 'Bath House_DISTR.ini'))):
+    who = f'"{name}" [ACHR:{n + 1:08X}] (Base: "{name}" [NPC_:{n + 1:08X}])'
+    lines += [f'Distribution for {who}', '\tOTFT', f'\t\tSet [OTFT:FE000801] @ {file}']
+    if 'Bath' in file:
+        lines.append(f'\tOutfit Set [OTFT:FE000801] is empty - {who} will appear naked.')
+if not (lib.parents[2] / 'Documents').exists():
+    log.parent.mkdir(parents=True)
+    log.write_text(''.join(f'[21:40:07:123] {line}\n' for line in lines), encoding='utf-8')
+    # Atrium only looks for it if it knows which Skyrim it is.
+    ask({'launcher': {'type': 'demo'}, 'target': None})
 # All that Atrium keeps has the name of the catalogue, which is another one in the example.
 for file in list(lib.glob('library.*')):
     file.rename(file.with_name(file.name.replace('library', 'skyrim-se', 1)))
 for file in lib.glob('Pack v*.zip'):
     file.unlink()
+with contextlib.closing(sqlite3.connect(lib / 'skyrim-se.sqlite3')) as own, own:
+    own.execute("UPDATE game_installation SET path = replace(path, 'library.demo', 'skyrim-se.demo')")
 print(len(mods), 'mods in', lib)

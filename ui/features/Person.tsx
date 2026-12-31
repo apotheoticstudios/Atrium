@@ -61,7 +61,10 @@ export const LastGame = ({
           ]
         : []),
       ...played.notes,
-    ].join('. ')}
+      '',
+    ]
+      .join('. ')
+      .trim()}
   >
     {played.problems.length > 0 && (
       <ul className="at-facts problems">

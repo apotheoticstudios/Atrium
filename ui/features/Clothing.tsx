@@ -1163,7 +1163,7 @@ export function Clothing({
         <LastGame played={played} got="new clothes">
           {some.map(({ all, why }) => (
             <div key={why}>
-              <p className="t-body">These people {why}. What you choose for them wins.</p>
+              <p className="t-body">These people {why}. Press a name to choose clothes that win.</p>
               <Everybody lines={lines(all, false)} query="" {...persons} />
             </div>
           ))}

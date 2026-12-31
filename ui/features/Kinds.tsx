@@ -338,7 +338,9 @@ export function Sliders({
   const row = (one: Branch, depth = 0): ReactNode[] => {
     const { kind, name, path, n, kids } = one
     const there = kids.filter((kid) => flat([kid]).some((one) => one.n || has(one)))
-    if (!n && !there.length && !has(one)) return []
+    // Without these, what everybody wears would not come to 100.
+    const only = !n && !there.length && !has(one)
+    if (only && !SEXES.some((sex) => value(sex, kind))) return []
     // What is chosen in it can always be seen.
     const stays = flat(kids).some(has)
     const isOpen = stays || open.includes(kind)
@@ -373,6 +375,13 @@ export function Sliders({
               disabled={disabled}
               set={(share) => set(sex, kind, share)}
             />
+          ))
+        ) : only ? (
+          SEXES.map((sex) => (
+            <div key={sex} className="slide">
+              <span className="t-small">{value(sex, kind)}%</span>
+              <span className="t-small muted">No new ones</span>
+            </div>
           ))
         ) : (
           <span className="t-small muted">Your mods only have the ones below</span>
