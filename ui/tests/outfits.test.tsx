@@ -103,7 +103,7 @@ const build = () =>
 
 test('one press builds the outfits, makes them a mod and deploys it', async () => {
   await open()
-  expect(status()).toBe('2 outfits are not built yet.')
+  expect(status()).toBe('2 outfits have to be built.')
   expect(text('.at-bench nav')).toContain('Women')
   expect(text('.at-bench nav')).toContain('3BA')
   expect(chosen('Shape for 3BA')).toBe('Automatic')
@@ -194,8 +194,8 @@ test('Deploy in the window shows the outfits after it', async () => {
   await builder()
   expect(status()).toBe('Deploy Default to build its outfits here.')
   await press('Deploy')
-  await until(() => status() === '1 outfit is not built yet.')
-  expect(status()).toBe('1 outfit is not built yet.')
+  await until(() => status() === '1 outfit has to be built.')
+  expect(status()).toBe('1 outfit has to be built.')
   expect(read(SILK)).toBe('silk')
 })
 
@@ -268,7 +268,7 @@ test('a copy of the profile knows the answers', async () => {
   await mount()
   await builder()
   await press('Deploy')
-  await until(() => status().endsWith('changed.'))
+  await until(() => status().endsWith('to be built.'))
   expect(chosen('Shape for 3BA')).toBe('Other')
 })
 
@@ -432,7 +432,7 @@ test('Atrium chooses by itself, says why, and can be told otherwise', async () =
     ],
   }
   const { sent } = await show({ ...plan, withoutGame: ['HIMBO'] })
-  expect(text('.at-pane .part')).toContain('12 are new or changed since the last build.')
+  expect(text('.at-pane .part')).toContain('12 have to be built.')
   // Only the body that lacks them says so.
   const lacks = 'no mod has files that fit them to HIMBO'
   expect(text('.at-pane')).not.toContain('Skyrim’s own clothes')
@@ -588,6 +588,14 @@ test('what was left out before can come back, and a body that is gone cannot', a
   await act(async () => labelled('Leave out Cape').click())
   await wait()
   expect(text('.at-pane li')).toBe('CapeIts name is oddBring back')
+  // What is back is not invisible any more.
+  await go('Left out')
+  await act(async () => labelled('Bring back Boots').click())
+  await wait()
+  const boots = [...document.querySelectorAll('.at-pane li')].find((one) =>
+    one.textContent!.startsWith('Boots'),
+  )
+  expect(boots!.textContent).toBe('BootsShoesLeave out')
 })
 
 test('a choice that is not there any more counts as automatic', async () => {
@@ -669,6 +677,31 @@ test('what is left of the last build can go, also without a body', async () => {
   await show({ ...PLAN, ...none, needed: true, installed: [[], []], automatic: [], builds: [] })
   expect(status()).toBe('The outfits of the last build are not needed any more.')
   expect(button('Remove them')).toBeDefined()
+  // Atrium starts BodySlide for that too.
+  const gone = { needed: true, bodySlide: false, installed: [[], []], automatic: [], builds: [] }
+  await show({ ...PLAN, ...none, ...(gone as Partial<Outfits>) }, false)
+  expect(status()).toContain('BodySlide is missing.')
+  expect(button('Remove them')).toBeUndefined()
+  expect(button('Browse mods')).toBeDefined()
+})
+
+test('nothing is said about others if there are none', async () => {
+  const body = 'meshes\\!UBE\\Body\\femalebody_tangent'
+  const failed = [{ set: 'UBE Body', why: 'Unable to load input nif' }]
+  const pieces = [{ set: 'UBE Body', mesh: body, mod: null, body: 'UBE' }]
+  const plan = { ...PLAN, installed: [[], []], automatic: [], choices: [], left: [] }
+  const ube = { ...of('UBE', 'Hers'), sets: 1 }
+  await show({ ...plan, builds: [ube], failed, pieces } as Outfits)
+  expect(text('.at-pane .part')).toContain('races have this body. It could not be built.')
+  // An old choice can leave out the only body.
+  const left = [{ mesh: body, sets: ['UBE Body'], mod: null, bare: false }]
+  await show(
+    { ...plan, builds: [], failed: [], causes: [], unknownBodies: [], left } as Outfits,
+    false,
+  )
+  expect(text('.at-pane')).toContain('You left out the body itself. Bring it back,')
+  await go('Not built')
+  expect(text('.at-pane p')).toBe('Something is wrong with these.')
 })
 
 test('choices that the program fails with can be taken back', async () => {

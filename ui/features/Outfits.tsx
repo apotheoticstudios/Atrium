@@ -77,10 +77,8 @@ export function Outfits({
   const changed = builds.reduce((sum, build) => sum + build.changed, 0)
   const total = builds.reduce((sum, { sets }) => sum + sets, 0)
   const good = total - failed.length
-  /** Nothing was ever built in this profile. */
-  const isFirst = !plan?.saved && !plan?.noFiles
   /** Without BodySlide, there is no use in the button. */
-  const lacks = plan && !plan.bodySlide && total > 0 && (needed || failed.length > 0)
+  const lacks = plan && !plan.bodySlide && (needed || failed.length > 0)
   const state = deploy ? (
     (off ?? `Deploy ${name} to build its outfits here.`)
   ) : building ? (
@@ -104,13 +102,11 @@ export function Outfits({
     'BodySlide is missing. Install the mod “BodySlide and Outfit Studio”, then deploy.'
   ) : needed ? (
     (off ??
-    (changed && changed === total && isFirst
-      ? `${count(total, 'outfit')} ${total === 1 ? 'is' : 'are'} not built yet.`
-      : changed
-        ? `${changed.toLocaleString('en-US')} of ${count(total, 'outfit')} ${changed === 1 ? 'is' : 'are'} new or changed.`
-        : total
-          ? 'Something changed since the last build.'
-          : 'The outfits of the last build are not needed any more.'))
+    (changed
+      ? `${changed === total ? '' : `${changed.toLocaleString('en-US')} of `}${count(total, 'outfit')} ${changed === 1 ? 'has' : 'have'} to be built.`
+      : total
+        ? 'Something changed since the last build.'
+        : 'The outfits of the last build are not needed any more.'))
   ) : total ? (
     [
       good > 0 && `${count(good, 'outfit')} ${good === 1 ? 'is' : 'are'} up to date.`,
@@ -260,7 +256,7 @@ export function Outfits({
       .map((one): Line => {
         const isBody = BODY.test(one.mesh)
         const mod = one.mod ?? plan.mods[one.mesh]
-        const bare = one.bare && 'Invisible in the game until you bring it back'
+        const bare = one.bare && isGone(one) && 'Invisible in the game until you bring it back'
         const more = isBody ? 'The body itself' : [mod, bare].filter(Boolean).join('. ')
         const line = { key: one.mesh, name: one.set, more, of: one.mesh }
         // Without it, no clothes fit and no skin does.
@@ -377,7 +373,7 @@ export function Outfits({
       {
         title: 'Not built',
         icon: 'cross',
-        about: 'Something is wrong with these. All the others can be built.',
+        about: `Something is wrong with these.${total ? ' All the others can be built.' : ''}`,
         warns: true,
         parts: causes,
         lines: [
@@ -540,10 +536,10 @@ export function Outfits({
                   // The line below says the rest, which can be about another body.
                   building || (needed && !changed)
                     ? ''
-                    : isFirst && now.changed === now.sets
-                      ? `${now.sets === 1 ? 'It is' : 'They are'} not built yet.`
-                      : now.changed
-                        ? `${now.changed.toLocaleString('en-US')} ${now.changed === 1 ? 'is' : 'are'} new or changed since the last build.`
+                    : now.changed
+                      ? `${now.changed < now.sets ? now.changed.toLocaleString('en-US') : now.sets === 1 ? 'It' : 'They'} ${now.changed === 1 ? 'has' : 'have'} to be built.`
+                      : lost === now.sets
+                        ? `${lost === 1 ? 'It could not' : 'None of them could'} be built.`
                         : lost
                           ? `${lost.toLocaleString('en-US')} could not be built. All others are up to date.`
                           : now.sets === 1
@@ -638,7 +634,9 @@ export function Outfits({
           <p className="t-body muted">
             {plan.unknownBodies.length
               ? `Atrium does not know the body ${plan.unknownBodies[0]}. Install another one`
-              : 'No mod with a body is on. Install one'}
+              : plan.left.some(({ mesh }) => BODY.test(mesh))
+                ? 'You left out the body itself. Bring it back, or install another one'
+                : 'No mod with a body is on. Install one'}
             , such as CBBE 3BA for women or HIMBO for men, then deploy.
           </p>
         )}

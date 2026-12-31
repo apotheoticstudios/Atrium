@@ -228,6 +228,19 @@ test('Launch asks once before it builds outfits', async () => {
   await over('Launch')
   await until(() => starts() > 4)
   expect(starts()).toBe(5)
+
+  // Without the mod with the outfits something has to be done, but nothing is new.
+  const output = (await profile()).rows.at(-1)!
+  await put((rows) =>
+    rows.map((row) => (row.variantId === output.variantId ? { ...row, enabled: false } : row)),
+  )
+  await mount({ ...props, launcher: api })
+  await over('Launch')
+  expect(note()).toContain('The outfits have changedThey do not match your mods any more.')
+  await over('Update them first')
+  await until(() => starts() > 5)
+  expect(starts()).toBe(6)
+  expect(read('meshes/Wool/robe_1.nif')).toBe('Mine: Wool')
 })
 
 test('what fails keeps its last result, and Skyrim still starts', async () => {

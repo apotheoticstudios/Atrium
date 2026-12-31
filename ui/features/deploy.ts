@@ -296,9 +296,11 @@ export function useDeploy({
       title: news
         ? `${count(news, 'outfit')} ${news === 1 ? 'is' : 'are'} new`
         : 'The outfits have changed',
-      text: 'Build them first, so that they fit your body? This can take some minutes.',
+      text: news
+        ? 'Build them first, so that they fit your body? This can take some minutes.'
+        : 'They do not match your mods any more. Update them first?',
       actions: [
-        { label: 'Build them first', go: go('yes') },
+        { label: news ? 'Build them first' : 'Update them first', go: go('yes') },
         {
           label: 'Launch without them',
           go: () => {
