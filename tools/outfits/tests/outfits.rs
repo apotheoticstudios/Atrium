@@ -1306,7 +1306,7 @@ fn a_page_can_read_everything() {
         "\"automatic\":[null,null],",
         "\"builds\":[{\"body\":\"3BA\",\"preset\":\"Mine\",",
         "\"automatic\":{\"name\":\"Mine\",\"why\":\"The only preset for this body\"},",
-        "\"presets\":[\"Mine\"],\"from\":{},\"sizes\":{},\"sets\":2,\"changed\":null}],",
+        "\"presets\":[\"Mine\"],\"from\":{},\"sizes\":{},\"forms\":{},\"sets\":2,\"changed\":null}],",
         "\"choices\":[],\"types\":{\"physics\":0,\"skimpy\":0,\"heels\":0},\"fsmp\":false,\"failed\":[],\"causes\":[],",
         "\"guessed\":[{\"set\":\"Plain\",\"why\":\"its files do not say which body it is for\",",
         "\"mesh\":\"meshes\\\\a\\\\robe\",\"part\":\"body\"}],",
@@ -1746,17 +1746,42 @@ fn says_how_much_slimmer_or_fuller_a_shape_is() {
         preset("Other", "3BA", &[("Unknown", "both", 100.0)]),
         preset("Plain", "3BA", &[]),
     ]);
-    let sizes = || {
+    let about = |what: &str| {
         let json = data.json();
-        let (_, sizes) = json.split_once("\"sizes\":{").unwrap();
-        sizes.split_once('}').unwrap().0.to_owned()
+        let (_, about) = json.split_once(&format!("\"{what}\":{{")).unwrap();
+        about.split_once('}').unwrap().0.to_owned()
     };
+    let sizes = || about("sizes");
     // Without a preset, the cube is half as wide again below.
     let expected = "\"Both\":46,\"Heavy\":23,\"Less\":-23,\"Narrow\":-23,\"Plain\":0,\"Turned\":46";
     let found = sizes();
     let mut found: Vec<_> = found.split(',').collect();
     found.sort_unstable();
     assert_eq!(found.join(","), expected);
+    // The window draws a plain dummy from these. A cube has no limbs, so it has none.
+    assert_eq!(about("forms"), "");
+    let limbs = cube::body();
+    let body = mesh::Mesh {
+        surface: &limbs,
+        ..mesh::BODY
+    };
+    fs::write(shapes.join("Body.nif"), body.bytes()).unwrap();
+    let forms = about("forms");
+    // How high the first and the last ring of the trunk are, their middle, and how far they go to the right.
+    let trunk = |name: &str| {
+        let (_, form) = forms.split_once(&format!("\"{name}\":[[[")).unwrap();
+        let rings: Vec<_> = form.split_once("]]").unwrap().0.split("],[").collect();
+        assert_eq!(rings.len(), 19);
+        [rings[0], rings[18]].map(|ring| ring.splitn(5, ',').take(4).collect::<Vec<_>>().join(","))
+    };
+    // Without a preset it is wider below already, and the sliders of the others start from there.
+    assert_eq!(trunk("Plain"), ["975,0,0,51", "525,0,0,74"]);
+    assert_eq!(trunk("Both"), ["975,0,0,54", "525,0,0,123"]);
+    assert_eq!(trunk("Narrow"), ["975,0,0,50", "525,0,0,50"]);
+    for name in ["Damaged", "Other", "Cut"] {
+        assert!(!forms.contains(name), "{forms}");
+    }
+    fs::write(shapes.join("Body.nif"), nif.bytes()).unwrap();
 
     // Somebody may have a preset with the same name for another body.
     let men = [preset("Heavy", "HIMBO", &[("Belly", "both", 100.0)])];

@@ -1,3 +1,5 @@
+import type { Form } from './looks'
+
 /** What is taken as long as the user chooses nothing, and what told it, in a short sentence. */
 export type Automatic = { name: string; why: string | null }
 /** What a mesh is worn as, for a symbol. It is not there if nothing tells it for certain. */
@@ -22,6 +24,8 @@ export type Outfits = {
     from: Record<string, string>
     /** How much more room each gives the body than it has without a preset, in percent. */
     sizes: Record<string, number>
+    /** What a plain dummy of each is drawn from, if the body could be measured. */
+    forms?: Record<string, Form>
     sets: number
     /** How many of them are new, or not as they were at the last build. */
     changed: number

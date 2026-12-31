@@ -46,7 +46,7 @@ import {
 import { RailLine } from './Rail'
 import { people, same, type Mirror } from './dress'
 import { nameOf, Picture, Sign, turnOf, usePictures, type Pictures } from './Garments'
-import { dummy, modelOf, still } from './dummy'
+import { modelOf, still } from './dummy'
 import { Turned } from './Turned'
 import { count, list, sized } from './words'
 
@@ -150,24 +150,22 @@ export function Looks({
     const all = await maker.tattoos(textures)
     return all.map(({ file, why }) => ({ women: file, men: null, why }))
   }, saving || busy)
-  const dummyOf = (name: string, sex: Sex) => {
-    const form = is?.presets.find((one) => one.name === name && one.sex === sex)?.form
-    return form && dummy(form)
-  }
+  const formOf = (name: string, sex: Sex) =>
+    is?.presets.find((one) => one.name === name && one.sex === sex)?.form
   /** Shapes on a plain dummy, which can be turned around like clothes. */
   const figures = usePictures(
     async (names) =>
-      names.map((name) => {
-        const [women, men] = (['female', 'male'] as const).map((sex) => {
-          const one = dummyOf(name, sex)
-          return one ? still(one) : null
-        }) as [string | null, string | null]
-        return { women, men, why: null }
-      }),
+      Promise.all(
+        names.map(async (name) => ({
+          women: await still(formOf(name, 'female')),
+          men: await still(formOf(name, 'male')),
+          why: null,
+        })),
+      ),
     looking,
     async (name, woman) => {
-      const one = dummyOf(name, woman ? 'female' : 'male')
-      return one ? modelOf(one) : { why: 'has no measures any more' }
+      const form = formOf(name, woman ? 'female' : 'male')
+      return form ? modelOf(form) : { why: 'has no measures any more' }
     },
   )
   const note = (

@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act } from 'react'
 import { expect, test } from 'vitest'
+import type { Form, Ring } from '../looks'
 import type { OutfitAnswers, Outfits } from '../outfits'
 import type { Desk } from '../requests'
 import {
@@ -685,6 +686,64 @@ test('a choice that is not there any more counts as automatic', async () => {
   expect(text('.at-pane .part')).toContain('3 outfits')
   expect(text('.at-pane .part')).toContain('Only its own races use this body.')
   expect(chosen('Shape for UBE')).toBe('Automatic')
+})
+
+/** Not a body, only round posts for its trunk, a leg and an arm. */
+const posts = (hips: number): Form => {
+  const post = (top: number, x: number, wide: number) =>
+    Array.from({ length: 12 }, (_, i): Ring => [
+      top - i * 25,
+      x,
+      0,
+      ...Array<number>(16).fill(wide),
+    ])
+  return [post(800, 0, hips), post(500, 60, 40), post(750, 170, 30)]
+}
+
+test('a measured shape is on a plain dummy, which can be turned around', async () => {
+  const { getContext, toDataURL } = HTMLCanvasElement.prototype
+  // Nothing here can draw, so this only keeps how far to the right something would be.
+  let far = 0
+  const nothing = () => {}
+  const paper = {
+    ...{ beginPath: nothing, closePath: nothing, fill: nothing, stroke: nothing },
+    lineTo: (x: number) => (far = Math.max(far, x)),
+  }
+  Object.assign(HTMLCanvasElement.prototype, {
+    getContext: (kind: string) => ((far = 0), kind === '2d' ? paper : null),
+    toDataURL: () => `data:,${Math.round(far)}`,
+  })
+  const sizes = { Mine: 0, Other: 5 }
+  // Two bodies can have a shape with one name.
+  const builds = [
+    { ...of('3BA', 'Mine', 'Other'), sizes, forms: { Mine: posts(100) } },
+    { ...of('HIMBO', 'Mine', 'Other'), sizes, forms: { Mine: posts(260) } },
+  ]
+  try {
+    await show({ ...PLAN, builds })
+    const tile = (label: string, name: string) =>
+      [...labelled(label).querySelectorAll('.tile')].find(
+        (one) => one.querySelector('.name')!.textContent === name,
+      )!
+    const image = (at: Element) => at.querySelector('img')?.getAttribute('src')
+    await until(() => image(tile('Shape for 3BA', 'Mine')))
+    const hers = image(tile('Shape for 3BA', 'Mine'))
+    // One without measures keeps its sign.
+    expect(tile('Shape for 3BA', 'Other').querySelector('.figure')).not.toBeNull()
+    expect(document.querySelectorAll('.at-bench [aria-label^="Turn "]')).toHaveLength(1)
+    await go('Men')
+    await until(() => image(tile('Shape for HIMBO', 'Mine')))
+    expect(image(tile('Shape for HIMBO', 'Mine'))).not.toBe(hers)
+    await go('Women')
+    expect(image(tile('Shape for 3BA', 'Mine'))).toBe(hers)
+    await press('Turn Mine around')
+    await until(() => text('.turned [role=status]').startsWith('This computer cannot'))
+    expect(image(query('.turned'))).toBe(hers)
+    // To look at one is not to choose it.
+    expect(chosen('Shape for 3BA')).toBe('Automatic')
+  } finally {
+    Object.assign(HTMLCanvasElement.prototype, { getContext, toDataURL })
+  }
 })
 
 test('UBE has its own signs, and its body is no clothing', async () => {

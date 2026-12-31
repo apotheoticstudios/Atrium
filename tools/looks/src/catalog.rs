@@ -25,7 +25,7 @@ pub struct About {
     /// Of a shape: how much larger it makes the body, in percent of all of it, or smaller if below zero.
     pub size: Option<i32>,
     /// Of a shape: what a page draws it from.
-    pub form: Option<Vec<crate::form::Ring>>,
+    pub form: Option<crate::form::Form>,
     /// The file of Data that it is from, to know its mod.
     pub file: Option<String>,
 }

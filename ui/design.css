@@ -7319,7 +7319,7 @@ button.picture:hover {
   place-items: stretch;
 }
 /* The cards are wider than high, and all of a picture has to be there. */
-.at-pane.looks .picture:not(.several) {
+.at-pane:is(.looks, .outfits) .picture:not(.several) {
   grid-template-rows: minmax(0, 1fr);
 }
 .tiles .picture.several > .picture {

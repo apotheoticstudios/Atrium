@@ -4,6 +4,10 @@
 mod archives;
 mod bodies;
 mod causes;
+/// Both tools draw a shape in the same way.
+#[allow(dead_code)]
+#[path = "../../looks/src/form.rs"]
+mod form;
 mod game;
 mod json;
 /// The surface of a body is read there.
@@ -745,7 +749,13 @@ fn as_json(
     let builds = plan.builds.iter().map(|b| {
         let changed = state.map(|s| to_do(b, s, Status::New).len().to_string());
         // Only a hint, so a file that cannot be read is no fault.
-        let sizes = size::sizes(project, b).unwrap_or_default().into_iter();
+        let sizes = size::sizes(project, b).unwrap_or_default();
+        let forms = sizes.iter().filter_map(|size| {
+            let ring = |ring: &form::Ring| list(ring.iter().map(|n| n.to_string()));
+            let parts = size.form.as_ref()?.iter();
+            let parts = parts.map(|rings| list(rings.iter().map(ring)));
+            Some((&size.name, list(parts)))
+        });
         object([
             ("body", text(b.body.name)),
             ("preset", text(&b.preset.name)),
@@ -754,8 +764,9 @@ fn as_json(
             ("from", from(&b.presets)),
             (
                 "sizes",
-                json::map(sizes.map(|(name, more)| (name, more.to_string()))),
+                json::map(sizes.iter().map(|size| (&size.name, size.more.to_string()))),
             ),
+            ("forms", json::map(forms)),
             ("sets", b.sets.len().to_string()),
             ("changed", or_null(changed)),
         ])

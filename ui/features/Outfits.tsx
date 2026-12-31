@@ -2,7 +2,8 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { Choice, Outfits as Plan } from '../outfits'
 import { Bench, Choices, FEW, Find, Part, Select, Tiles, type Tile } from './Bench'
 import { Arrow, type IconName } from '../icons'
-import { Figure, nameOf, Picture, Sign, type Pictures, usePictures } from './Garments'
+import { modelOf, still } from './dummy'
+import { Figure, nameOf, Picture, Sign, turnOf, type Pictures, usePictures } from './Garments'
 import { hint } from './Hint'
 import { RailLine } from './Rail'
 import { Turned } from './Turned'
@@ -73,6 +74,22 @@ export function Outfits({
     wardrobe.pictures,
     building || wardrobe.busy || !!deploy,
     wardrobe.model,
+  )
+  const formOf = (shape: string) => {
+    const [body, preset] = shape.split('\n')
+    return plan?.builds.find((one) => one.body === body)?.forms?.[preset!]
+  }
+  /** Shapes on a plain dummy, which can be turned around like clothes. */
+  const figures = usePictures(
+    async (shapes) =>
+      Promise.all(
+        shapes.map(async (shape) => ({ women: await still(formOf(shape)), men: null, why: null })),
+      ),
+    looking,
+    async (shape) => {
+      const form = formOf(shape)
+      return form ? modelOf(form) : { why: 'has no measures any more' }
+    },
   )
   // BodySlide can run meanwhile or before, where people make presets.
   useEffect(() => {
@@ -191,6 +208,7 @@ export function Outfits({
     <>
       {children}
       <Turned pictures={pictures} />
+      <Turned pictures={figures} />
     </>
   )
   const works = building
@@ -500,7 +518,7 @@ export function Outfits({
         </>
       }
     >
-      <section className="at-pane" key={isRules ? GENERAL : (list?.title ?? who?.name)}>
+      <section className="at-pane outfits" key={isRules ? GENERAL : (list?.title ?? who?.name)}>
         {isRules ? (
           <Rules plan={plan} choice={choice} disabled={building} choose={choose} />
         ) : list?.title === ALL ? (
@@ -617,6 +635,7 @@ export function Outfits({
                 title="Shape"
                 label={`Shape for ${who.body}`}
                 find="Find a shape"
+                large={shapes.some((name) => now.forms?.[name])}
                 all={[
                   {
                     ...first(AUTOMATIC, now.automatic),
@@ -625,7 +644,16 @@ export function Outfits({
                   ...shapes.map((name) => ({
                     value: name,
                     name,
-                    picture: isSized(now) && <Figure size={now.sizes[name]} woman={!who.man} />,
+                    picture: now.forms?.[name] ? (
+                      <Picture
+                        of={shapeOf(now, name)}
+                        icon={who.man ? 'figure' : 'woman'}
+                        pictures={figures}
+                      />
+                    ) : (
+                      isSized(now) && <Figure size={now.sizes[name]} woman={!who.man} />
+                    ),
+                    turn: turnOf(figures, { of: shapeOf(now, name), name }),
                     about:
                       [
                         now.sizes[name] !== undefined && sized(now.sizes[name], 'the default body'),
@@ -666,6 +694,8 @@ const PARTS: Record<NonNullable<Piece['part']>, IconName> = {
 }
 /** Without their sizes, the figures of all shapes would be the same. */
 const isSized = ({ sizes }: Plan['builds'][number]) => !!Object.keys(sizes).length
+/** Two bodies can have a preset with the same name. */
+const shapeOf = ({ body }: Plan['builds'][number], preset: string) => `${body}\n${preset}`
 /** No body and no preset has this name. */
 const AUTOMATIC = ''
 /** Outfits with the same versions that do not all have the same one. */

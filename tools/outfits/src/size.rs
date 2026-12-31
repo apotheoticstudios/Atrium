@@ -1,5 +1,6 @@
-//! How much more or less room a preset gives the body, as one number. The names of presets rarely say
-//! that.
+//! How much more or less room a preset gives the body, as one number, and its outline for a plain dummy.
+//! The names of presets rarely say that.
+use crate::form::{Cuts, Form};
 use crate::mesh::{self, Moves, Point, Surface};
 use crate::plan::{Build, is_body};
 use crate::project::{Project, Set, text};
@@ -38,12 +39,22 @@ impl Slider {
 struct Body {
     /// As it is without a preset.
     surface: Surface,
+    cuts: Option<Cuts>,
     sliders: HashMap<String, Slider>,
 }
 
-/// For each preset that fits, in percent of the body as it was made. None are named if there is nothing
-/// to choose, or if this cannot read the body.
-pub fn sizes(project: &Project, build: &Build) -> io::Result<Vec<(String, i32)>> {
+/// What a preset does to the body.
+pub struct Size {
+    pub name: String,
+    /// In percent of the body as it was made.
+    pub more: i32,
+    /// `None` if a part of the body is missing.
+    pub form: Option<Form>,
+}
+
+/// For each preset that fits. None are named if there is nothing to choose, or if this cannot read the
+/// body.
+pub fn sizes(project: &Project, build: &Build) -> io::Result<Vec<Size>> {
     let set = build.sets.iter().find(|set| is_body(set));
     let Some(set) = set.filter(|_| build.presets.len() > 1) else {
         return Ok(Vec::new());
@@ -59,8 +70,9 @@ pub fn sizes(project: &Project, build: &Build) -> io::Result<Vec<(String, i32)>>
                 files.insert(&preset.file, presets(&preset.file)?);
             }
             let values = files[&preset.file].get(name);
-            if let Some(more) = values.and_then(|values| body.more(values)) {
-                sizes.push((name.clone(), more));
+            if let Some((more, form)) = values.and_then(|values| body.with(values)) {
+                let name = name.clone();
+                sizes.push(Size { name, more, form });
                 break;
             }
         }
@@ -154,11 +166,15 @@ impl Body {
         for slider in sliders.values() {
             slider.shift(&mut surface.points, slider.share(slider.start));
         }
-        Ok(Some(Self { surface, sliders }))
+        Ok(Some(Self {
+            cuts: Cuts::of(&surface.points, &surface.triangles),
+            surface,
+            sliders,
+        }))
     }
 
-    /// `None` if the preset is for another body.
-    fn more(&self, preset: &HashMap<String, Values>) -> Option<i32> {
+    /// How much more there is of it, and its form. `None` if the preset is for another body.
+    fn with(&self, preset: &HashMap<String, Values>) -> Option<(i32, Option<Form>)> {
         let mut points = self.surface.points.clone();
         let mut is_known = preset.is_empty();
         for (name, [slim, heavy]) in preset {
@@ -173,7 +189,8 @@ impl Body {
         }
         let more = (self.room(&points) / self.room(&self.surface.points) - 1.) * 100.;
         // More than that is from a damaged file.
-        (is_known && more < 1000.).then_some(more.round() as i32)
+        let form = || self.cuts.as_ref()?.form(&points);
+        (is_known && more < 1000.).then(|| (more.round() as i32, form()))
     }
 
     /// The body is open at the neck, the hands and the feet. That is the same for all shapes.
