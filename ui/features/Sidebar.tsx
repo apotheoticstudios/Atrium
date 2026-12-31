@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react'
+import { useEffect, useRef, type CSSProperties, type ReactNode } from 'react'
 import type { OpenRun } from '../history'
 import { Icon, Logo, type IconName } from '../icons'
 import { HOLDS, type Run } from './deploy'
@@ -117,6 +117,12 @@ export function Sidebar({
       </a>
     )
   }
+  const links = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    // In a low window, only some of the pages can be seen.
+    const open = links.current?.querySelector('[aria-current]')
+    open?.scrollIntoView?.({ block: 'nearest' })
+  }, [page])
   return (
     <nav className="at-court" aria-label="Main">
       <div className="top">
@@ -126,7 +132,7 @@ export function Sidebar({
         </b>
         {link('settings')}
       </div>
-      <div className="links">
+      <div ref={links} className="links">
         {shared.map(link)}
         <hr />
         {profile !== undefined && (
