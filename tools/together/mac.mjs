@@ -1,0 +1,222 @@
+// The real Atrium with its four tools on a Mac, in a made-up world, to look at and to try.
+//
+//   node tools/together/mac.mjs start [new]     builds and opens it, and stays until it is closed. `new`: a new world
+//   node tools/together/mac.mjs do "<script>"   runs a script in its window and prints what it returns
+//   node tools/together/mac.mjs picture <png>   takes a picture of its window
+//   node tools/together/mac.mjs stop
+//
+// A script can use, all with await: press(name, where?), type(name, text), until(text), words(), sleep(ms).
+//   do "await press('Tools'); await press('Run NPC clothing'); return words()"
+// After a change of the pages: `npx vite build`, then do "location.reload()". After a change of the Rust part: start.
+//
+// It has its own folder in `target/mac`, its own name and its own home, so it never sees the real library, the
+// real password store or a real Skyrim. Each checkout has its own port, so several can be open.
+import { execFileSync, spawn } from 'node:child_process'
+import { createHash } from 'node:crypto'
+import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import http from 'node:http'
+import { extname, join, resolve } from 'node:path'
+
+const root = resolve(import.meta.dirname, '../..')
+const home = join(root, 'target/mac')
+const port = 4300 + (createHash('sha256').update(root).digest().readUInt16LE() % 600)
+const at = `http://127.0.0.1:${port}`
+const [command, given] = process.argv.slice(2)
+
+/** Runs in the window. It asks this program for scripts, because nothing can reach into a window of WebKit. */
+async function driver() {
+  const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
+  const front = () => [...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body
+  const words = () => front().innerText
+  const faults = []
+  addEventListener('error', (event) => faults.push(String(event.error?.stack ?? event.message)))
+  addEventListener('unhandledrejection', ({ reason }) =>
+    faults.push(String(reason?.stack ?? JSON.stringify(reason))),
+  )
+  async function wait(what, ask, seconds = 40) {
+    for (const end = Date.now() + seconds * 1000; Date.now() < end; await sleep(100)) {
+      const found = ask()
+      if (found) return found
+    }
+    throw new Error(`Waited ${seconds} s for ${what}. The window says:\n${words()}`)
+  }
+  const until = (text, seconds) => wait(`“${text}”`, () => words().includes(text), seconds)
+  const named = (name) => (e) =>
+    [
+      e.getAttribute('aria-label'),
+      e.innerText?.trim(),
+      e.innerText?.split('\n')[0].trim(),
+      e.placeholder,
+    ].includes(name) && !e.disabled
+  async function press(name, where = '') {
+    const all = `${where} :is(button, a, summary, input, [role=tab], [role=option])`
+    const one = await wait(`something named “${name}”`, () =>
+      [...front().querySelectorAll(all)].find((e) => named(name)(e) && e.checkVisibility()),
+    )
+    one.scrollIntoView({ block: 'nearest' })
+    const { x, y, width, height } = one.getBoundingClientRect()
+    const place = { bubbles: true, clientX: x + width / 2, clientY: y + height / 2 }
+    // What lies over it would get the click of a user.
+    const hit = document.elementFromPoint(place.clientX, place.clientY)
+    if (hit && !one.contains(hit) && !hit.contains(one))
+      throw new Error(`“${name}” is covered by ${hit.outerHTML.slice(0, 200)}`)
+    for (const kind of ['pointerdown', 'mousedown', 'pointerup', 'mouseup'])
+      one.dispatchEvent(
+        new (kind[0] === 'p' ? PointerEvent : MouseEvent)(kind, { ...place, cancelable: true }),
+      )
+    if (one.matches('input')) one.focus()
+    one.click()
+    await sleep(250)
+  }
+  async function type(name, text) {
+    const field = await wait(`a field named “${name}”`, () =>
+      [...front().querySelectorAll('input, textarea, select')].find(
+        (e) => named(name)(e) || e.labels?.[0]?.innerText.trim() === name,
+      ),
+    )
+    const kind = Object.getPrototypeOf(field)
+    Object.getOwnPropertyDescriptor(kind, 'value').set.call(field, text)
+    for (const event of ['input', 'change'])
+      field.dispatchEvent(new Event(event, { bubbles: true }))
+    await sleep(250)
+  }
+  const Script = Object.getPrototypeOf(driver).constructor
+  for (;;) {
+    const { id, script } = await fetch('/try/next')
+      .then((answer) => answer.json())
+      .catch(() => sleep(1000).then(() => ({})))
+    if (!id) continue
+    const answer = { id }
+    const tools = { press, type, until, words, wait, sleep, front, faults }
+    try {
+      const run = new Script(...Object.keys(tools), script)
+      answer.is = await run(...Object.values(tools))
+    } catch (error) {
+      answer.fault = String(error?.message ?? error)
+    }
+    if (faults.length) answer.faults = faults.splice(0)
+    await fetch('/try/answer', { method: 'POST', body: JSON.stringify(answer) })
+  }
+}
+
+const read = async (stream) => {
+  let all = ''
+  for await (const part of stream) all += part
+  return all
+}
+
+function serve() {
+  const kinds = {
+    '.html': 'text/html',
+    '.js': 'text/javascript',
+    '.css': 'text/css',
+    '.svg': 'image/svg+xml',
+    '.woff2': 'font/woff2',
+    '.png': 'image/png',
+  }
+  const asked = []
+  const waiting = new Map()
+  let next, window
+  const hand = () => {
+    if (next && asked.length) {
+      next.end(JSON.stringify(asked.shift()))
+      next = undefined
+    }
+  }
+  const server = http.createServer(async (question, answer) => {
+    const path = new URL(question.url, at).pathname
+    if (path === '/try/next') {
+      next = answer
+      return hand()
+    }
+    if (path === '/try/ask') {
+      const id = crypto.randomUUID()
+      waiting.set(id, answer)
+      asked.push({ id, script: await read(question) })
+      return hand()
+    }
+    if (path === '/try/answer') {
+      const said = await read(question)
+      waiting.get(JSON.parse(said).id)?.end(said)
+      return answer.end()
+    }
+    if (path === '/try/window') return answer.end(String(window.pid))
+    if (path === '/try/stop') {
+      answer.end()
+      return window.kill()
+    }
+    const file = join(root, 'dist', path === '/' ? 'index.html' : path)
+    if (!existsSync(file)) return answer.writeHead(404).end()
+    answer.setHeader('content-type', kinds[extname(file)] ?? 'application/octet-stream')
+    answer.setHeader('cache-control', 'no-store')
+    if (path !== '/') return answer.end(readFileSync(file))
+    const script = `<script>addEventListener('load', ${driver})</script></head>`
+    answer.end(readFileSync(file, 'utf8').replace('</head>', () => script))
+  })
+  server.listen(port, '127.0.0.1')
+  return (opened) => {
+    window = opened
+    window.on('exit', (code) => process.exit(code ?? 0))
+  }
+}
+
+function start() {
+  const run = (program, args, env) =>
+    execFileSync(program, args, { cwd: root, stdio: 'inherit', env: { ...process.env, ...env } })
+  const identifier = 'studio.apotheotic.atrium.try'
+  const config = JSON.stringify({ identifier, productName: 'Atrium Try', build: { devUrl: at } })
+  run('npx', ['vite', 'build', '--logLevel', 'warn'])
+  const parts = ['outfits', 'clothing', 'looks', 'settings'].flatMap((tool) => [
+    '-p',
+    `atrium-${tool}`,
+  ])
+  run('cargo', ['build', '--locked', '-p', 'atrium', ...parts], { TAURI_CONFIG: config })
+  run('cargo', ['build', '--locked', '-p', 'atrium-storage', '--example', 'bridge'])
+  run('cargo', ['build', '--locked', '-p', 'atrium-clothing', '--example', 'mesh'])
+  // The examples of Atrium's crate have the same names, so the programs get a folder of their own.
+  const programs = join(home, 'programs')
+  mkdirSync(programs, { recursive: true })
+  for (const name of ['', '-outfits', '-clothing', '-looks', '-settings'])
+    cpSync(join(root, `target/debug/atrium${name}`), join(programs, `atrium${name}`))
+  // Only Windows can make the real ones. Here nothing loads them.
+  for (const name of ['AtriumLooks.dll', 'AtriumSettings.dll'])
+    writeFileSync(join(programs, name), 'made up')
+  const library = join(home, 'home/Library/Application Support', identifier)
+  if (given === 'new') rmSync(join(home, 'home'), { recursive: true, force: true })
+  if (!existsSync(library)) {
+    const examples = join(root, 'target/debug/examples')
+    const world = join(import.meta.dirname, 'world.py')
+    run('python3', [world, library, join(examples, 'bridge'), join(examples, 'mesh')])
+  }
+  const opened = serve()
+  opened(
+    spawn(join(programs, 'atrium'), {
+      stdio: 'inherit',
+      env: { ...process.env, HOME: join(home, 'home') },
+    }),
+  )
+  console.log(`Atrium is open. Port ${port}`)
+}
+
+/** The number of the window that belongs to a program, for `screencapture`. */
+function windowOf(pid) {
+  const script = `ObjC.import('CoreGraphics')
+    const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(0, 0)))
+    all.filter((w) => w.kCGWindowOwnerPID === ${pid} && w.kCGWindowLayer === 0)
+      .sort((a, b) => b.kCGWindowBounds.Height - a.kCGWindowBounds.Height)[0]?.kCGWindowNumber`
+  return execFileSync('osascript', ['-l', 'JavaScript', '-e', script], { encoding: 'utf8' }).trim()
+}
+
+if (command === 'start') start()
+else if (command === 'do') {
+  const answer = await fetch(`${at}/try/ask`, { method: 'POST', body: given })
+  const { is, fault, faults } = await answer.json()
+  if (is !== undefined) console.log(typeof is === 'string' ? is : JSON.stringify(is, null, 1))
+  if (faults) console.error('Faults in the page:\n' + faults.join('\n'))
+  if (fault) console.error(fault)
+  process.exitCode = fault || faults ? 1 : 0
+} else if (command === 'picture') {
+  const pid = await fetch(`${at}/try/window`).then((answer) => answer.text())
+  execFileSync('screencapture', ['-x', '-o', `-l${windowOf(pid)}`, resolve(given)])
+} else if (command === 'stop') await fetch(`${at}/try/stop`)
+else console.error('start [new] | do "<script>" | picture <png> | stop')
