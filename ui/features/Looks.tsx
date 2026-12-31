@@ -689,7 +689,7 @@ export function Looks({
     const others = lost.map((name) => ({ value: name, name, about: 'Not in this profile' }))
     return { key, what, title, tiles: [...tiles, ...others], items, fit, draw: draw[key] }
   })
-  const [, bagAt, kindAt = ''] = at.startsWith(MODS) ? at.split('\n') : []
+  const [, bagAt, kindAt = '', findAt = ''] = at.startsWith(MODS) ? at.split('\n') : []
   const bag = bags.find(({ key }) => key === bagAt)
 
   /** What everybody can get by chance, for the sliders. */
@@ -1198,6 +1198,7 @@ export function Looks({
           <LookBag
             {...{ is, bag, setTags }}
             start={kindAt}
+            find={findAt}
             about={bag.key === 'paints' && later}
             out={outOf(bag.key)}
             types={all.types}
@@ -1209,7 +1210,7 @@ export function Looks({
             {...{ is, bags }}
             out={outOf}
             query={wanted}
-            go={(key, kind = '') => go([MODS, key, kind].join('\n'))}
+            go={(...where) => go([MODS, ...where].join('\n'))}
           />
         ) : rule?.stay ? (
           <>

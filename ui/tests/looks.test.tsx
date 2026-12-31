@@ -1833,11 +1833,23 @@ test('the user knows better what a look is, and whom it is for', async () => {
   expect([...document.querySelectorAll('.shelf h4')].map((one) => one.textContent)).toEqual([
     ...['By size', 'Tattoos by place', 'Tattoos by style', 'Others'],
   ])
-  await type(labelled('Find a type or a look'), 'wyrm')
-  expect([...document.querySelectorAll('.at-pane h3')].map((one) => one.textContent)).toEqual([
-    '3 tattoos',
-  ])
-  await type(labelled('Find a type or a look'), '')
+  const search = (words: string) => type(labelled('Find a type or a look'), words)
+  const titles = () => [...document.querySelectorAll('.at-pane h3')].map((one) => one.textContent)
+  await search('wyrm')
+  expect(titles()).toEqual(['1 of 3 tattoos'])
+  // What was found is there with one press, also behind a type.
+  await press('Show them')
+  expect(choices('Tattoos and paint').join()).toMatch(/^[^,]*Wyrm[^,]*$/i)
+  await go('Your mods')
+  // All words count, and women are not men.
+  await search('athletic women')
+  expect(titles()[0]).toMatch(/^[1-3] of 6 shapes$/)
+  await press('Athletic')
+  expect(choices('Shapes').every((one) => one.includes('For women'))).toBe(true)
+  await go('Your mods')
+  await search('men')
+  expect(titles()).toEqual(['1 of 6 shapes', '1 of 2 skins'])
+  await search('')
   await press('Made for somebody')
   expect(choices('Shapes')).toEqual(['DFor women. Made for Orcs'])
   await press('Change the type of D')

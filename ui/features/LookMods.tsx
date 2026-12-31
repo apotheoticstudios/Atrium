@@ -9,9 +9,21 @@ type Item = Tagged & {
   name: string
   places?: string[]
   sex?: Sex
+  sexes?: Sex[]
   size?: number
   texture?: string
 }
+/** Whether all words of a search are in it. */
+const isFound = (text: string, query: string) => {
+  const words = query.toLowerCase().split(/\s+/)
+  // Women have men in them.
+  return words.every((word) =>
+    word === 'men' ? /\bmen\b/i.test(text) : text.toLowerCase().includes(word),
+  )
+}
+/** For whom it is, for a search. */
+const whose = ({ sex, sexes = sex ? [sex] : [] }: Item) =>
+  sexes.map((sex) => (sex === 'male' ? 'men' : 'women')).join(' ')
 /** All shapes, all skins or all tattoos that the mods bring. */
 export type Bring = {
   key: Bag
@@ -58,7 +70,7 @@ function reasons(all: Item[]) {
     .map(([why, n]) => `${why[0]!.toUpperCase()}${why.slice(1)}: ${n.toLocaleString('en-US')}`)
     .join('. ')
 }
-type Row = ReturnType<typeof sorted>[number]
+type Row = ReturnType<typeof sorted>[number] & { find: string }
 /** The types of one list as cards, in one or more groups. A tattoo has a place and a style. */
 function shelves({ kinds }: Looks, key: Bag, rows: Row[]) {
   const all = kinds[key]
@@ -105,17 +117,20 @@ export function LookMods({
   /** What nobody gets by chance. */
   out: (key: Bag) => string[]
   query: string
-  /** Opens one type, or all without one. */
-  go: (key: Bag, kind?: string) => void
+  /** Opens one type, or all without one, and searches there for the same. */
+  go: (key: Bag, kind: string, query: string) => void
 }) {
-  const wanted = query.trim().toLowerCase()
+  const wanted = query.trim()
   const parts = bags.map((bag) => {
     const rows = sorted(is, bag).flatMap(({ kind, name, own }) => {
-      if (name.toLowerCase().includes(wanted)) return [{ kind, name, own }]
-      const some = own.filter(({ name }) => name.toLowerCase().includes(wanted))
-      return some.length ? [{ kind, name, own: some }] : []
+      if (isFound(name, wanted)) return [{ kind, name, own, find: '' }]
+      const some = own.filter((one) =>
+        isFound([name, one.name, one.mod, whose(one)].join(' '), wanted),
+      )
+      return some.length ? [{ kind, name, own: some, find: wanted }] : []
     })
-    return { bag, rows }
+    const found = namesOf(rows.flatMap(({ own }) => own)).filter((name) => bag.fit.has(name))
+    return { bag, rows, found: found.length }
   })
   const why = (kind: string, own: Item[]) =>
     kind === SPECIAL
@@ -125,14 +140,16 @@ export function LookMods({
         : list(namesOf(own))
   return (
     <>
-      {parts.map(({ bag, rows }) => {
+      {parts.map(({ bag, rows, found }) => {
         const beside = rows.filter(({ kind }) => !/\w/.test(kind))
         const off = out(bag.key).filter((name) => bag.fit.has(name)).length
         if (wanted && !rows.length) return null
         return (
           <Part
             key={bag.key}
-            title={count(bag.fit.size, bag.what)}
+            title={
+              (wanted ? found.toLocaleString('en-US') + ' of ' : '') + count(bag.fit.size, bag.what)
+            }
             about={
               [off && `${off} turned off.`, !bag.items.length && 'Your mods have none.']
                 .filter(Boolean)
@@ -140,8 +157,8 @@ export function LookMods({
             }
             aside={
               bag.items.length > 0 && (
-                <button className="at-btn t-small" onClick={() => go(bag.key)}>
-                  All {bag.title.toLowerCase()}
+                <button className="at-btn t-small" onClick={() => go(bag.key, '', wanted)}>
+                  {wanted ? 'Show them' : `All ${bag.title.toLowerCase()}`}
                 </button>
               )
             }
@@ -150,13 +167,13 @@ export function LookMods({
               <section key={title} className="shelf" aria-label={title || bag.title}>
                 {title && <h4 className="t-small muted">{title}</h4>}
                 <ul className="tiles large types">
-                  {cards.map(({ kind, name, own, kids }) => (
+                  {cards.map(({ kind, name, own, find, kids }) => (
                     <li key={kind}>
                       {samples(bag.key, own, bag.draw) ?? <Sign icon="looks" />}
                       <span className="named">
                         <button
                           className="at-link t-strong"
-                          onClick={() => go(bag.key, kind)}
+                          onClick={() => go(bag.key, kind, find)}
                           aria-label={name}
                         >
                           {lastOf(name)}
@@ -165,12 +182,12 @@ export function LookMods({
                       </span>
                       {kids.length > 0 && (
                         <span className="subs">
-                          {kids.map(({ kind, name, own }) => (
+                          {kids.map(({ kind, name, own, find }) => (
                             <button
                               key={kind}
                               className="at-link t-small muted"
                               aria-label={name}
-                              onClick={() => go(bag.key, kind)}
+                              onClick={() => go(bag.key, kind, find)}
                             >
                               {lastOf(name)} {number(own)}
                             </button>
@@ -184,9 +201,9 @@ export function LookMods({
             ))}
             {beside.length > 0 && (
               <ul className="at-facts groups">
-                {beside.map(({ kind, name, own }) => (
+                {beside.map(({ kind, name, own, find }) => (
                   <li key={kind}>
-                    <button className="at-link t-body" onClick={() => go(bag.key, kind)}>
+                    <button className="at-link t-body" onClick={() => go(bag.key, kind, find)}>
                       {name}
                     </button>
                     <span className="t-small muted">{why(kind, own)}</span>
@@ -212,6 +229,7 @@ export function LookBag({
   is,
   bag,
   start,
+  find,
   about,
   out,
   types = {},
@@ -223,6 +241,8 @@ export function LookBag({
   bag: Bring
   /** The type that is open first. */
   start: string
+  /** What is searched for first. */
+  find: string
   about?: ReactNode
   out: string[]
   types: LooksRules['types']
@@ -235,7 +255,7 @@ export function LookBag({
   const [mod, setMod] = useState('')
   /** Which one can be corrected now. It stays where it is. */
   const [open, setOpen] = useState({ name: '', at: '' })
-  const [query, setQuery] = useState('')
+  const [query, setQuery] = useState(find)
   /** How many there are to see of a type that has many. */
   const [most, setMost] = useState<Record<string, number>>({})
   // What was off can always be seen, so that it can come back.
@@ -244,13 +264,13 @@ export function LookBag({
   const mods = [...new Set(items.flatMap(({ mod }) => mod ?? []))].sort()
   const known = new Map<string, Item[]>()
   for (const one of items) known.set(one.name, [...(known.get(one.name) ?? []), one])
-  const wanted = query.trim().toLowerCase()
-  const shown = tiles.filter(({ value, name, about, words }) => {
+  const wanted = query.trim()
+  const shown = tiles.filter(({ value, name, words }) => {
     // What is chosen and gone can still be taken back.
     const all = known.get(value)
     return (
       value === open.name ||
-      ([name, words, about].join('\n').toLowerCase().includes(wanted) &&
+      (isFound([name, words, ...(all ?? []).map(whose)].join(' '), wanted) &&
         (!all || all.some((one) => isIn(one, kind) && (!mod || one.mod === mod))))
     )
   })
