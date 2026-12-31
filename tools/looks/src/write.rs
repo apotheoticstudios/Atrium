@@ -82,13 +82,15 @@ pub struct Files {
 }
 
 /// `all` are the presets that OBody NG knows, and `packs` the skins. An error
-/// if a child could be reached.
+/// if a child could be reached. Without OBody NG its file only says who must never get a shape: with
+/// thousands of people and hundreds of presets the rest is 30 MB that nobody reads.
 pub fn make(
     game: &Game,
     rules: &Rules,
     all: &[&Preset],
     packs: &[Skin],
     others: &Others,
+    has_obody: bool,
 ) -> Result<Files, String> {
     if game.plugins.is_empty() {
         return Err("No active plugin is in the Data folder. Nothing was written.".into());
@@ -169,7 +171,7 @@ pub fn make(
                 others.group(game, npc, sex).is_some() || !rules.old && is_old(game, npc)
             }
         };
-        if is_left_out {
+        if is_left_out || !has_obody {
             continue;
         }
         let (plugin, id) = local(game, npc.id);
@@ -238,7 +240,7 @@ pub fn make(
 }
 
 fn json(value: &impl Serialize) -> String {
-    serde_json::to_string_pretty(value).expect("only texts, lists and maps with texts as keys")
+    serde_json::to_string(value).expect("only texts, lists and maps with texts as keys")
 }
 
 /// The plugin of an ID, and the ID in it as both engines want it.

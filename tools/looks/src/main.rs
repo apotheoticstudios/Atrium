@@ -342,7 +342,7 @@ fn write(
         rules::fill_in(&mut rule.paints, &names);
     }
 
-    let files = write::make(&game, &rules, &all, &packs, &others)?;
+    let files = write::make(&game, &rules, &all, &packs, &others, has("OBody.dll"))?;
     let shapes = shapes_of(data, &rules, &others, &all, &project).map_err(named(&place))?;
     // Our engine leaves the shapes to these.
     let has_menu = has("OBody.dll") || has("autoBodyAE.dll");

@@ -295,6 +295,20 @@ fn others_can_write_ids_and_names_in_their_way() {
 }
 
 #[test]
+fn without_obody_its_file_only_says_who_never_gets_a_shape() {
+    let plugins = [("Skyrim.esm", children(game()).bytes())];
+    let setup = Setup::new("without_obody", &plugins);
+    let with = setup.rules(everybody()).obody;
+    assert!(!with["npcFormID"].as_object().unwrap().is_empty());
+    fs::remove_file(setup.0.data().join("SKSE/Plugins/OBody.dll")).unwrap();
+    let without = setup.rules(everybody()).obody;
+    assert_eq!(without["npcFormID"], json!({}));
+    let never = "blacklistedNpcsFormID";
+    assert!(without[never]["Skyrim.esm"].is_array());
+    assert_eq!(without[never], with[never]);
+}
+
+#[test]
 fn a_damaged_file_of_another_mod_does_not_count() {
     let setup = Setup::new("a_damaged_file", &[("Skyrim.esm", game().bytes())]);
     let good = setup.rules(everybody());

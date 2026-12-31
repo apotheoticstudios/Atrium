@@ -413,7 +413,7 @@ It says in words what one NPC gets and by which rule, or why nothing. With `--js
 cargo run -p atrium-looks -- write <Data folder> <plugins.txt> <rules.json or --everybody> <output folder> [--json]
 ```
 
-It writes the list for our own engine, one file for OBody NG (5.2.0 or newer) and one for OSkin NG into the output folder, which becomes a mod.
+It writes the list for our own engine, one file for OBody NG (5.2.0 or newer) and one for OSkin NG into the output folder, which becomes a mod. Without OBody NG in Data, its file only says who must never get a shape.
 With `--everybody` no rules are needed: each adult gets one of the presets and skins that fit. It also names the clothing that cannot follow a new shape. What SPID and SkyPatcher give counts too, from other mods and from the tool for NPC clothing, so install its files first.
 The engine is `AtriumLooks.dll`, built by GitHub on Windows. **If it is beside `atrium-looks`, it goes into the output folder too**, else it belongs in `SKSE\Plugins`. It needs RaceMenu, and neither of the two others.
 With `--json` it says the same for a page: `rules` with their numbers of people, `needs` (mods without which nothing happens), `problems` (with `is_hint` if the looks work without it too), `notes`, `left_out`, and `npcs` with what each adult gets and why, and the first `group` that they are in, if there is one. If the game chooses one of several shapes, `example` is one of them, by the same dice and as often as in the game.
