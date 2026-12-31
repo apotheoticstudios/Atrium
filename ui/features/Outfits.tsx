@@ -60,7 +60,11 @@ export function Outfits({
 }) {
   const { plan, looking, error, building, at: far, choice, choose, clear, undo } = outfits
   const { again, build, stop } = outfits
-  const pictures = usePictures(wardrobe.pictures, building || !!deploy, wardrobe.model)
+  const pictures = usePictures(
+    wardrobe.pictures,
+    building || wardrobe.busy || !!deploy,
+    wardrobe.model,
+  )
   // BodySlide can run meanwhile or before, where people make presets.
   useEffect(() => {
     again()
@@ -709,7 +713,15 @@ function Lines({
       <ul className="at-facts results" aria-label={label}>
         {found.slice(0, MOST).map(({ name, more, aside, key, of }, i) => (
           <li key={key ?? i}>
-            {pictures && of && <Picture of={of} name={name} icon="outfits" pictures={pictures} />}
+            {pictures && of && (
+              // Never the body itself, only what is worn.
+              <Picture
+                of={BODY.test(of) ? undefined : of}
+                name={name}
+                icon="outfits"
+                pictures={pictures}
+              />
+            )}
             <span className="t-body">{name}</span>
             {more !== undefined && <span className="t-small muted">{more}</span>}
             {aside}

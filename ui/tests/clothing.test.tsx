@@ -371,7 +371,7 @@ let played: LooksPlayed | null = null
 
 async function made(
   plan: (rules: ClothingRules) => Clothing | string,
-  draw = (things: string[]) =>
+  draw: (things: string[]) => object[] | Promise<object[]> = (things) =>
     things.map((id) => ({
       ...{ id, women: 'women ' + id, why: id === '0x1~Shop.esp' ? 'has no mesh for men' : null },
       men: id === '0x1~Shop.esp' ? null : 'men ' + id,
@@ -614,12 +614,33 @@ test('clothes can be turned around in 3D, and without it the picture stays', asy
   expect(chosen('Outfits for Guards')).toEqual([])
   // There is no 3D in this test, like on an old computer.
   answer = { shapes: [], textures: [] }
+  const { getContext } = HTMLCanvasElement.prototype
   HTMLCanvasElement.prototype.getContext = () => null
   await choose('Who wears it', 'On men')
   await until(() => text('.turned [role=status]').startsWith('This computer cannot'))
   expect(asked[1]).toMatchObject({ thing: id, woman: false })
   await act(async () => document.querySelector<HTMLElement>('.turned footer button')!.click())
   expect(document.querySelector('.turned')).toBeNull()
+  HTMLCanvasElement.prototype.getContext = getContext
+})
+
+test('the keyboard stays on clothes when their picture arrives', async () => {
+  let arrive = () => {}
+  const wait = new Promise<void>((done) => (arrive = done))
+  const views = (id: string) => ({ id, women: 'women ' + id, men: null, why: null })
+  await made(
+    () => SHOP,
+    (things) => wait.then(() => things.map(views)),
+  )
+  await press('Dress everyone')
+  await open('Guards')
+  await choose('Clothes for Guards', 'Your pick')
+  const coat = tile('Outfits for Guards', 'Velvet Coat')
+  await act(async () => coat.focus())
+  await act(async () => arrive())
+  await until(() => pictured('Velvet Coat'))
+  expect(button('Turn Velvet Coat around')).toBeDefined()
+  expect(document.activeElement).toBe(coat)
 })
 
 test('a group says who keeps their own clothes, and why', async () => {

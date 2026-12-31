@@ -123,7 +123,11 @@ export function usePictures(
     return () => void (here.current = false)
   }, [])
   useEffect(() => {
-    if (!busy && wanted.current.length && !works.current) void work()
+    if (busy) return
+    // The files can be others now, so it asks again for what is on the screen.
+    wanted.current = [...places.current].flatMap(([id, own]) => (own.size ? id : []))
+    known.current = new Set(wanted.current)
+    if (wanted.current.length && !works.current) void work()
   }, [busy])
   async function work() {
     works.current = true

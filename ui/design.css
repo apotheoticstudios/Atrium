@@ -6820,6 +6820,7 @@ button.picture:hover {
   height: 28px;
   border: 1px solid var(--line-strong);
   border-radius: 50%;
+  forced-color-adjust: none;
 }
 .tiles:not(.large):has(> button > .picture) {
   grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));

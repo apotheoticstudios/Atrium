@@ -14,7 +14,13 @@ export type View = {
 /** As in the pictures. */
 export const FRONT: View = { turn: 0.42, tilt: 0, zoom: 1, move: [0, 0] }
 
-const bytes = (text: string) => Uint8Array.from(atob(text), (one) => one.charCodeAt(0))
+function bytes(text: string) {
+  const all = atob(text)
+  // A loop, since there can be many millions of them.
+  const numbers = new Uint8Array(all.length)
+  for (let i = 0; i < all.length; i++) numbers[i] = all.charCodeAt(i)
+  return numbers
+}
 /** The numbers of a model. Every computer that Atrium runs on has the lowest byte first too. */
 export const unpack = {
   floats: (text: string) => new Float32Array(bytes(text).buffer),
@@ -103,6 +109,7 @@ export async function paint(canvas: HTMLCanvasElement, { shapes, textures }: Mod
       gl.bindTexture(gl.TEXTURE_2D, texture)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, image)
       gl.generateMipmap(gl.TEXTURE_2D)
+      image.close()
       return texture
     }),
   )

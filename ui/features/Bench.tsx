@@ -288,14 +288,16 @@ export function Tiles({
       aria-label={label}
       onKeyDown={onKeyDown}
     >
-      {all.map(({ value, name, about, picture, turn, off }) => {
+      {all.map((one) => {
+        const { value, name, about, picture, turn, off } = one
+        const goes = value === stop?.value ? 0 : -1
         const tile = (
           <button
             key={value}
             role={many ? 'checkbox' : 'radio'}
             aria-checked={chosen(value)}
-            disabled={disabled || (!!off && !chosen(value))}
-            tabIndex={value === stop?.value ? 0 : -1}
+            disabled={disabled || isOff(one)}
+            tabIndex={goes}
             onFocus={() => setLast(value)}
             {...hint(off)}
             onClick={() => press(value)}
@@ -306,18 +308,21 @@ export function Tiles({
             {chosen(value) && <Icon name="check" />}
           </button>
         )
-        return turn ? (
+        // The button can come later, and the keyboard must stay where it is.
+        return large ? (
           <div key={value} className="tile">
             {tile}
-            <button
-              className="turn"
-              aria-label={`Turn ${name} around`}
-              tabIndex={value === stop?.value ? 0 : -1}
-              {...hint(TURN)}
-              onClick={turn}
-            >
-              <Icon name="model" />
-            </button>
+            {turn && (
+              <button
+                className="turn"
+                aria-label={`Turn ${name} around`}
+                tabIndex={isOff(one) ? 0 : goes}
+                {...hint(TURN)}
+                onClick={turn}
+              >
+                <Icon name="model" />
+              </button>
+            )}
           </div>
         ) : (
           tile

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Tiles } from './Bench'
 import { Dialog } from './Dialog'
+import { failure } from './failure'
 import { Picture, type Pictures } from './Garments'
 import { FRONT, paint, turned, zoomed, type View } from './model'
 
@@ -20,14 +21,14 @@ function Shown({
   const views = pictures.all.get(of)
   const both = !!views?.men && !!views.women && views.men !== views.women
   // A person has one of them on. If only one was made, it is that one.
-  const [female, setFemale] = useState(views?.women ? woman !== false : false)
+  const [female, setFemale] = useState(!!views?.women && (woman !== false || !views.men))
   const [state, setState] = useState<string>()
   return (
     <Dialog title={name} className="turned" close={close}>
       <div className="stage">
         <Canvas
           key={String(female)}
-          name={name}
+          name={state ? name : `${name} in 3D. The arrow keys turn it.`}
           load={() => pictures.model!(of, female)}
           done={setState}
         />
@@ -62,6 +63,7 @@ function Shown({
   )
 }
 
+const CANNOT = 'This computer cannot show it in 3D, so there is only the picture.'
 function Canvas({
   name,
   load,
@@ -85,18 +87,23 @@ function Canvas({
       if ('why' in model) return `It ${model.why}, so there is only the picture.`
       const ready = await paint(box, model)
       if (!here) return
-      if (!ready) return 'This computer cannot show it in 3D, so there is only the picture.'
+      if (!ready) return CANNOT
       draw.current = ready
       look(view.current)
       return ''
     }
     show()
-      .catch(() => 'Atrium cannot show this in 3D, so there is only the picture.')
+      .catch((err) => failure(err).message)
       .then((why) => here && done(why!))
     const again = () => look(view.current)
+    const lost = () => done(CANNOT)
     addEventListener('resize', again)
+    box.addEventListener('webglcontextlost', lost)
     return () => {
       here = false
+      box.removeEventListener('webglcontextlost', lost)
+      // The memory would otherwise be free only much later.
+      box.getContext('webgl2')?.getExtension('WEBGL_lose_context')?.loseContext()
       removeEventListener('resize', again)
     }
   }, [])
@@ -105,14 +112,15 @@ function Canvas({
       ref={canvas}
       tabIndex={0}
       role="img"
-      aria-label={`${name} in 3D. The arrow keys turn it.`}
+      aria-label={name}
       onPointerDown={(e) => e.currentTarget.setPointerCapture(e.pointerId)}
       onPointerMove={(e) => e.buttons && look(turned(view.current, e.movementX, e.movementY))}
       onDoubleClick={() => look(FRONT)}
       onWheel={({ deltaY, clientX, clientY, currentTarget }) => {
         const { left, top, width, height } = currentTarget.getBoundingClientRect()
-        const at = [((clientX - left) / width) * 2 - 1, 1 - ((clientY - top) / height) * 2] as const
-        look(zoomed(view.current, Math.exp(-deltaY * 0.002), [...at]))
+        const x = ((clientX - left) / width) * 2 - 1
+        const y = 1 - ((clientY - top) / height) * 2
+        look(zoomed(view.current, Math.exp(-deltaY * 0.002), [x, y]))
       }}
       onKeyDown={(e) => {
         const now = view.current
