@@ -124,9 +124,11 @@ export function LookMods({
   const parts = bags.map((bag) => {
     const rows = sorted(is, bag).flatMap(({ kind, name, own }) => {
       if (isFound(name, wanted)) return [{ kind, name, own, find: '' }]
-      const some = own.filter((one) =>
-        isFound([name, one.name, one.mod, whose(one)].join(' '), wanted),
-      )
+      const some = own.filter((one) => {
+        // A slim one is also found below its size.
+        const type = typeName(is, [one.kind, ...(one.tags ?? [])].join('/'))
+        return isFound([name, type, one.name, one.mod, one.made_for, whose(one)].join(' '), wanted)
+      })
       return some.length ? [{ kind, name, own: some, find: wanted }] : []
     })
     const found = namesOf(rows.flatMap(({ own }) => own)).filter((name) => bag.fit.has(name))

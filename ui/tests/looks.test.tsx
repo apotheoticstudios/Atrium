@@ -1843,7 +1843,11 @@ test('the user knows better what a look is, and whom it is for', async () => {
   await go('Your mods')
   // All words count, and women are not men.
   await search('athletic women')
-  expect(titles()[0]).toMatch(/^[1-3] of 6 shapes$/)
+  // The same ones are there by their size.
+  expect(cards('3 of 6 shapes')).toEqual([
+    ['Athletic', '3', 'Toned 2', 'Muscular 1'],
+    ['Large', '1'],
+  ])
   await press('Athletic')
   expect(choices('Shapes').every((one) => one.includes('For women'))).toBe(true)
   await go('Your mods')
