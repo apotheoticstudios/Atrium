@@ -308,9 +308,9 @@ export function Downloads({
                       aria-label={`${one.action} ${one.name}`}
                       {...hint(
                         outside(one)
-                          ? 'Opens its page on Nexus Mods'
+                          ? 'Open its page on Nexus Mods'
                           : one.load.site && !one.own && !one.fresh
-                            ? 'Opens its page'
+                            ? 'Open its page'
                             : one.action === 'Reinstall'
                               ? 'Install it again, for example with other choices'
                               : undefined,

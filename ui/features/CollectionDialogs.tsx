@@ -76,7 +76,7 @@ export function AddCollection({
         ) : (
           <div className="at-form at-name">
             <label className="t-small" htmlFor="at-collink">
-              Address
+              Link
             </label>
             <input
               id="at-collink"

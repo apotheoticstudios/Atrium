@@ -1,6 +1,7 @@
 import { act, type ReactNode } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, beforeEach, expect, test } from 'vitest'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { keepFocus } from '../features/focus'
 import { Guard } from '../features/Guard'
 import { Lines } from '../features/Lines'
 import { useList, type Column } from '../features/List'
@@ -96,4 +97,36 @@ test('what fails while it is hidden leaves the open page alone', async () => {
   await both('browse')
   expect(box.textContent).toContain('Something on this page went wrong.')
   console.error = report
+})
+
+test('a button that was locked while it worked has the focus again afterwards', async () => {
+  const stop = keepFocus()
+  await draw(<button>Save</button>)
+  const button = box.querySelector('button')!
+  const locked = async (yes: boolean) => act(async () => void (button.disabled = yes))
+  const focus = vi.spyOn(button, 'focus')
+  try {
+    button.focus()
+    await locked(true)
+    // The browser does this a moment later, without an event.
+    vi.spyOn(document, 'activeElement', 'get').mockReturnValue(document.body)
+    expect(focus).toHaveBeenCalledTimes(1)
+    await locked(false)
+    expect(focus).toHaveBeenCalledTimes(2)
+    // Somebody who left it or pressed something else meanwhile stays there.
+    const press = (on: Element) => on.dispatchEvent(new Event('pointerdown', { bubbles: true }))
+    press(button)
+    await locked(true)
+    press(document.body)
+    await locked(false)
+    expect(focus).toHaveBeenCalledTimes(2)
+    button.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+    await locked(true)
+    button.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+    await locked(false)
+    expect(focus).toHaveBeenCalledTimes(2)
+  } finally {
+    vi.restoreAllMocks()
+    stop()
+  }
 })

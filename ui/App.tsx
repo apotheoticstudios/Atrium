@@ -25,6 +25,7 @@ import { useHealth } from './features/health'
 import { useLoot } from './features/loot'
 import { Empty } from './features/Empty'
 import { failure, type Failure } from './features/failure'
+import { keepFocus } from './features/focus'
 import { newestFirst, nexusId } from './features/format'
 import { Guard } from './features/Guard'
 import { hint, Hints } from './features/Hint'
@@ -667,6 +668,7 @@ export function App(props: AppProps) {
   useEffect(() => void begin(), [begin])
   // Lists remember their place only as long as this is open, so each test starts without it.
   useEffect(() => () => left.clear(), [])
+  useEffect(keepFocus, [])
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme

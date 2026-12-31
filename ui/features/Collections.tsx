@@ -104,7 +104,7 @@ export function Collections(props: CollectionsProps) {
       ...(here
         ? [
             {
-              label: 'Install on another profile',
+              label: 'Install in another profile',
               disabled: isLive(own),
               title: isLive(own) ? 'Wait until it is installed' : undefined,
               go: () => shelf.ask({ name, own }),

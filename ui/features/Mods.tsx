@@ -425,7 +425,7 @@ export function Mods({
             {
               label: 'Reinstall',
               title: chosen.mod.archive
-                ? 'Opens its installer again'
+                ? 'Open its installer again'
                 : 'The library has no archive of it',
               disabled: !api || !chosen.mod.archive,
               go: () => void reinstall([menu.id]),
@@ -443,7 +443,7 @@ export function Mods({
               label: 'Disable all dependants',
               hint: needing.length ? String(needing.length) : undefined,
               title: needing.length
-                ? 'Disables ' +
+                ? 'Disable ' +
                   listed(
                     needing.map((mod) => mod.name),
                     6,

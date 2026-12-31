@@ -430,7 +430,7 @@ export function Library({
                 {
                   label: 'Reinstall',
                   title: stored.length
-                    ? 'Opens its installer again'
+                    ? 'Open its installer again'
                     : 'The library has no archive of it',
                   disabled: !stored.length,
                   go: () => void reinstall(stored.map((v) => v.id)),

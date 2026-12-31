@@ -267,7 +267,7 @@ export function useDeploy({
     if (failed) {
       const { makes, message, off } = failed
       const then = off
-        ? `The last ${makes} are off for now, because Skyrim would not start with them.`
+        ? `The last ${makes} are disabled for now, because Skyrim would not start with them.`
         : `The last ${makes} stay as they are.`
       const title = `Can’t update the ${makes}`
       trouble.current = { kind: 'warning', title, text: `${message} ${then}` }

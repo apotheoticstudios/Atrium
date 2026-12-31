@@ -6135,6 +6135,10 @@ body {
   overflow: hidden auto;
   background: var(--well);
 }
+/* Why something failed takes its room from the list, so that the buttons stay in a low window. */
+.at-saves:has(> .at-fail2) .at-mods {
+  max-height: min(400px, 100vh - 340px);
+}
 /* What the marked save needs takes its room from the list. */
 .at-saves:has(.needs) .at-mods {
   max-height: min(270px, 100vh - 420px);
@@ -6221,6 +6225,9 @@ body {
 .at-ini #at-ini {
   height: min(420px, 100vh - 230px);
   overflow: hidden auto;
+}
+.at-ini:has(> .at-fail2) #at-ini {
+  height: min(420px, 100vh - 280px);
 }
 .at-ini:has(.add) #at-ini {
   height: min(380px, 100vh - 270px);
