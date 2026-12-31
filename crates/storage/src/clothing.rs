@@ -8,7 +8,9 @@ use crate::{
     people::People,
     plugins::{self, Line},
     preview::{data_path, digest, Analysis},
-    read_rows, unpack,
+    read_rows,
+    runs::Places,
+    unpack,
     update::OWN,
     Failure, Inspect, Result, Row, Store, Target,
 };
@@ -51,6 +53,8 @@ const PICTURES: &str = "pictures";
 /// More of them than a window ever shows at once. They need about 100 MB.
 const MOST_PICTURES: usize = if cfg!(test) { 9 } else { 6000 };
 const DISTRIBUTOR: &str = "SKSE/Plugins/po3_SpellPerkItemDistributor.dll";
+/// It writes this in the game, new at each start.
+const LOG: &str = "po3_SpellPerkItemDistributor.log";
 
 /// The rules of the user, from top to bottom, and what they say about the clothes of single mods.
 /// Only the program knows what else is in them.
@@ -318,6 +322,16 @@ impl Store {
         Ok(kept)
     }
 
+    /// What the clothes did when Skyrim ran last, and when that was. None if Spell Perk Item
+    /// Distributor was never in the game.
+    pub(crate) fn clothing_played(
+        &self,
+        program: Option<PathBuf>,
+        places: &Places,
+    ) -> Result<Option<Value>> {
+        self.last_game(&PROGRAM, program.ok_or(MISSING), LOG, places)
+    }
+
     /// For a program that reads Data and the load order.
     pub(crate) fn ready_for(
         &mut self,
@@ -547,6 +561,25 @@ mod tests {
             world.saved();
         }
         Ok(kept)
+    }
+
+    #[test]
+    fn it_says_what_the_last_game_did() {
+        let world = world();
+        let documents = world.dir.path().join("Documents");
+        let places = Places {
+            documents: Some(documents.clone()),
+            ..Places::default()
+        };
+        let played = |program| world.store.clothing_played(program, &places);
+        assert!(played(None).unwrap().is_none());
+        let folder = documents.join("My Games/Skyrim Special Edition/SKSE");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join(LOG), "Anna\nBert\nCarl\n").unwrap();
+        assert_eq!(played(None).unwrap_err().code, MISSING.code);
+        let played = played(stand_in()).unwrap().unwrap();
+        assert_eq!(played["people"], 3);
+        assert!(played["at"].as_u64().unwrap() > 1_700_000_000_000);
     }
 
     #[test]

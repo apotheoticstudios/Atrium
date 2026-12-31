@@ -270,22 +270,33 @@ impl Store {
         program: Option<PathBuf>,
         places: &Places,
     ) -> Result<Option<Value>> {
+        self.last_game(&PROGRAM, program.ok_or(MISSING), LOG, places)
+    }
+
+    /// What a program reads in a log of the last game. None if there is no such log.
+    pub(crate) fn last_game(
+        &self,
+        helper: &'static Helper,
+        program: Result<PathBuf>,
+        log: &str,
+        places: &Places,
+    ) -> Result<Option<Value>> {
         let game = self.selected_game()?.filter(|game| game.valid);
         let (Some(game), Some(documents)) = (game, &places.documents) else {
             return Ok(None);
         };
         let settings = documents.join("My Games");
         let settings = settings.join(store_name(Path::new(&game.folder)));
-        let log = settings.join("SKSE").join(LOG);
+        let log = settings.join("SKSE").join(log);
         let Ok(about) = fs::metadata(&log) else {
             return Ok(None);
         };
         let at = about.modified()?.duration_since(UNIX_EPOCH);
-        let mut command = Command::new(program.ok_or(MISSING)?);
+        let mut command = Command::new(program?);
         command.arg("played").arg(&log);
         let patience = Duration::from_secs(20);
-        let answer = PROGRAM.ask(&mut command, &[0], &settings, patience)?;
-        let mut answer: Value = PROGRAM.parse(&answer)?;
+        let answer = helper.ask(&mut command, &[0], &settings, patience)?;
+        let mut answer: Value = helper.parse(&answer)?;
         answer["at"] = at.map_or(0, |at| at.as_millis() as u64).into();
         Ok(Some(answer))
     }

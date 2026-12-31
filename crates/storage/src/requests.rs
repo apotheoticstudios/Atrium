@@ -261,6 +261,8 @@ pub enum Request {
     },
     /// What the looks did when Skyrim ran last.
     LooksPlayed,
+    /// The same for the clothes.
+    ClothingPlayed,
     /// Makes a mod of the rules.
     KeepLooks {
         target: Target,
@@ -667,6 +669,9 @@ impl Store {
                 json!(self.tattoo_pictures(looks::PROGRAM.find(), &target, &textures)?)
             }
             Request::LooksPlayed => json!(self.looks_played(looks::PROGRAM.find(), places)?),
+            Request::ClothingPlayed => {
+                json!(self.clothing_played(clothing::PROGRAM.find(), places)?)
+            }
             Request::KeepLooks { target, rules } => {
                 let program = looks::PROGRAM.find();
                 json!(self.keep_looks(program, &target, rules, &mut progress)?)

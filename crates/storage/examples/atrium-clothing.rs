@@ -9,6 +9,12 @@ const OWN: &str = "Atrium clothing.esp";
 
 fn main() {
     let mut args: Vec<_> = env::args().skip(1).collect();
+    if args[0] == "played" {
+        let people = fs::read_to_string(&args[1]).unwrap().lines().count();
+        let none: [&str; 0] = [];
+        let answer = json!({ "people": people, "such_as": none, "problems": none, "notes": none });
+        return println!("{answer}");
+    }
     let mut file = |what| {
         let at = args.iter().position(|arg| arg == what).unwrap();
         args.drain(at..at + 2).next_back().unwrap()

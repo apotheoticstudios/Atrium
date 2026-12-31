@@ -146,6 +146,7 @@ The tool **NPC clothing** gives people clothes from mods that nobody wears yet (
 - **Save and deploy** makes the version `Clothing Output` (`keep_files`, as for the outfits) and deploys it. If nobody gets anything any more, it turns that version off.
 - The files can have a small plugin that needs the plugins of the mods with the clothes. Skyrim does not start without those, which Atrium already says before a start for every plugin.
 - Clothes are chosen by their pictures (`ui/features/Garments.tsx`). They show the clothes alone, never a body. The page asks for 12 at once (`clothingPictures`), only for tiles that are on the screen, and keeps them while the window is open. While the game folder changes there are none, and it asks again later.
+- `clothingPlayed` says what the clothes did when Skyrim ran last, in the same form as `looksPlayed`. The program reads that from the log of Spell Perk Item Distributor, which names each person since version 7.2. No window asks for it yet.
 - A rule with `who.npcs` and `outfits` is about one person, and comes before the rules of the groups. **Your pick** gives a group only the clothes that were picked. `clothes` says what a mod or a single piece is, and `null` means that nobody gets it.
 - The program leaves out children. No rule can change that, and Atrium has no setting for it.
 - The tests use `crates/storage/examples/atrium-clothing.rs`, a small program with the same commands.

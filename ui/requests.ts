@@ -243,6 +243,8 @@ export type Answers = {
   clothing: Clothing
   /** One for each of `things`, in the same order. */
   clothingPictures: ClothingPicture[]
+  /** None if Spell Perk Item Distributor was never in a game. `people` are those with new clothes. */
+  clothingPlayed: LooksPlayed | null
   /** Makes a mod of the rules. If nobody gets anything, its last version is still in the profile. */
   keepClothing: MadeMod
   looks: Looks
