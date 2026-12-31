@@ -91,7 +91,7 @@ States: `ready`, `doing`, `passed`, `failed`, `blocked` (say by what), `waiting`
 
 `341ba89`, `43ddacf` and `b0fdda8` each change the library, and older builds cannot open it afterwards. So go from top to bottom, or use the newest build for all rows.
 
-Builds: `8ab2699` is in the folder `build15` in the VM. `420f916`, the optimized build of run 177, is in `build177` beside it. Newer ones come from GitHub Actions, as the download that ends in `-optimized`. That one is there before the tests of the same run are done, so wait until `verify (windows-latest)` has passed.
+Builds: `4727f82`, the state after the last polish of 2026-12-31, is in the folder `C:\AtriumTest\Atrium` in the VM, with the four tools and both parts for the game beside it. Keep its files together. The icon in the taskbar starts it. It has changed the test library, so the older `420f916` in `build177` cannot open that any more; the backup `2026-12-31T07-03-53-v12` is from before. Seen there on 2026-12-31 with the library of real mods: it starts, all four tools open and read the mods, and a piece of a real armour opens in 3D in 2.4 seconds. Nothing was saved, deployed or launched. Newer ones come from GitHub Actions, as the download that ends in `-optimized`. That one is there before the tests of the same run are done, so wait until `verify (windows-latest)` has passed.
 
 Limits:
 
