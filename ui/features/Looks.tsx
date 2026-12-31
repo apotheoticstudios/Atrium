@@ -524,7 +524,7 @@ export function Looks({
       one,
       one.name,
       // The old answer does not know a new choice.
-      looking ? about(one) : ownFirst(one, alone.get(one.id)),
+      upper(looking ? about(one) : ownFirst(one, alone.get(one.id))),
     ])
   /** Those with a choice of their own come first, since they do not get what the group gets. */
   const here = lines.filter((one) => isIn(one, at))
@@ -792,9 +792,10 @@ export function Looks({
       ]
     })
     /** With what that is now, if it is one thing. */
-    const auto = (gets: (string | null)[]) => {
+    const auto = (bag: Bag, gets: (string | null)[]) => {
       const [one, ...others] = new Set(looking ? [] : gets)
-      const about = 'What their group gets' + (one && !others.length ? `: ${one}` : '')
+      const about =
+        'What their group gets' + (one && !others.length ? `: ${readable(one, bag)}` : '')
       return { value: AUTOMATIC, name: 'Automatic', about }
     }
     /** What was chosen and is gone can still be seen, and taken back. */
@@ -809,7 +810,11 @@ export function Looks({
       const own = rule[key]
       return {
         many,
-        all: [auto(own.length ? [] : gets), ...own.filter(isType).map(typed), ...there(all, own)],
+        all: [
+          auto(key, own.length ? [] : gets),
+          ...own.filter(isType).map(typed),
+          ...there(all, own),
+        ],
         chosen: (value: string) => (value === AUTOMATIC ? !own.length : own.includes(value)),
         disabled: saving,
         press: (value: string) =>
@@ -1587,7 +1592,7 @@ function inOrder(is?: Answer) {
   return { lines, dressed: all.filter(gets).length }
 }
 
-/** Those for another body come last. */
+/** Those for another body come last. Shapes go from slim to full, so that neighbours look alike. */
 function tilesOf(
   all: (Tagged & {
     name: string
@@ -1600,8 +1605,16 @@ function tilesOf(
   words: (one: Tagged) => string,
   whose: boolean,
 ): Tile[] {
+  const sexOf = ({ size, sexes }: (typeof all)[number]) =>
+    whose && size !== undefined ? +!!sexes?.includes('male') : 0
   return [...all]
-    .sort((a, b) => +b.fits - +a.fits)
+    .sort(
+      (a, b) =>
+        +b.fits - +a.fits ||
+        sexOf(a) - sexOf(b) ||
+        (a.size ?? Infinity) - (b.size ?? Infinity) ||
+        0,
+    )
     .map(({ name, sexes, fits, now, size, megabytes, ...tags }) => ({
       value: name,
       name,
@@ -1733,7 +1746,9 @@ function Now({
                 <Fragment key={name}>{draw[bag](name, woman)}</Fragment>
               )),
             )}
-            <span className="name t-strong">{what ? readable(what) : 'As in the game'}</span>
+            <span className="name t-strong">
+              {what ? upper(readable(what, bag)) : 'As in the game'}
+            </span>
             <span className="muted t-small">
               {[title, ...(by && by !== NOBODY ? [plainer(by)] : [])].join(', ')}
             </span>
@@ -1851,22 +1866,34 @@ function oneOf(names: string) {
   const all = /^one of (.*?)( and \d+ more)?$/.exec(names)?.[1]!.split(', ') ?? [names]
   return all.slice(0, all.length < 4 ? 2 : 4)
 }
+/** Names stay as they are. */
+const upper = (text: string) => text.replace(/^one of /, 'One of ')
+const ONE_OF: Record<Bag, string> = { presets: 'shape', skins: 'skin', paints: 'tattoo' }
 /** Names of many things say nothing. */
-const readable = (names: string) =>
+const readable = (names: string, bag: Bag) =>
   names
     .replace(
       /^one of (.*) and (\d+) more$/,
-      (_, names: string, more: string) => `one of ${names.split(', ').length + +more} shapes`,
+      (_, names: string, more: string) =>
+        `one of ${count(names.split(', ').length + +more, ONE_OF[bag])}`,
     )
     .replace(/^one of (.*), (.*)$/, '$1 or $2')
 function about(one: Gets) {
   // Several people in one line have several shapes, and a list of names says nothing.
-  const shape = one.shape && readable(one.shape)
+  const shape = one.shape && readable(one.shape, 'presets')
+  const skin = one.skin && readable(one.skin, 'skins')
+  // The game chooses from very many tattoos, of several types.
+  const isLong = (paint: string) => /^one of .* and \d+ more\b/.test(paint)
+  const long = one.paints.filter(isLong)
+  const isRare = long.every((paint) => /\bfor \d+ of 100\b/.test(paint))
   // That it is by chance is nothing special.
-  const paints = one.paints.map((paint) => paint.replace(', by chance, from General', ''))
-  const others = [one.skin, ...paints].filter((thing) => thing != null)
-  const things = [shape, list(others)].filter(Boolean)
-  if (things.length) return plainer(things.join(' with '))
+  const paints = one.paints
+    .filter((paint) => !isLong(paint))
+    .map((paint) => paint.replace(', by chance, from General', ''))
+  const others = [skin, ...paints].filter((thing) => thing != null)
+  const things = [shape, list(others)].filter(Boolean).join(' with ')
+  const tattoo = long.length && `${isRare ? 'some' : 'each'} with a tattoo`
+  if (things || tattoo) return plainer([things, tattoo].filter(Boolean).join(', '))
   const why = new Set([one.shape_by, one.skin_by].filter((by) => by !== NOBODY).map(plainer))
   return ['As in the game', ...(why.size ? [[...why].join('. ')] : [])].join(': ')
 }

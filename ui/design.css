@@ -6976,6 +6976,16 @@ body {
 .at-pane .people > li {
   grid-template-columns: minmax(0, 0.7fr) minmax(0, 1fr) 100px;
 }
+/* What bandits get has several lines. */
+.at-pane.looks .people > li > span:nth-child(2) {
+  padding-block: 4px;
+}
+.at-pane.looks .gets > li {
+  display: grid;
+  grid-template-columns: minmax(0, auto) auto;
+  gap: var(--space-4);
+  justify-content: start;
+}
 .at-pane .bymod > li {
   grid-template-columns: minmax(0, 1fr) auto;
   padding: 4px 0;

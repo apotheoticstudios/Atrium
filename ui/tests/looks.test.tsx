@@ -582,7 +582,7 @@ test('what nobody should get by chance can be turned off', async () => {
   await looked()
   await see('shapes')
   expect(text('.at-logbar h2')).toBe('Shapes')
-  expect(chosen('Shapes')).toEqual(['Lean', 'Slim', 'Curvy'])
+  expect(chosen('Shapes')).toEqual(['Slim', 'Curvy', 'Lean'])
   const tall = tiles('Shapes').at(-1)!
   expect([isOff(tall), tall.textContent]).toEqual([true, 'TallFor women. Made for another body'])
   await see('skins')
@@ -591,7 +591,7 @@ test('what nobody should get by chance can be turned off', async () => {
   await choose('Shapes', 'Slim')
   await looked()
   expect(sent.at(-1)!.without).toEqual({ presets: ['Slim'] })
-  expect(chosen('Shapes')).toEqual(['Lean', 'Curvy'])
+  expect(chosen('Shapes')).toEqual(['Curvy', 'Lean'])
   await go('General')
   expect(document.querySelector('.ln.own')!.textContent).toBe('Your mods')
   await go('Your mods')
@@ -859,7 +859,7 @@ test('one person can have a look of their own', async () => {
   await press('Choose a look: Hilde')
   expect(text('.at-logbar h2')).toBe('Hilde')
   expect(choices('Shape of Hilde')).toEqual([
-    'AutomaticWhat their group gets: one of A, B',
+    'AutomaticWhat their group gets: A or B',
     'Slim12% slimmer. From Shapes of the North',
   ])
   expect(choices('Skin of Hilde')).toEqual(['AutomaticWhat their group gets', 'Fair'])
@@ -1169,6 +1169,49 @@ test('a look for everyone does not take any shape from a group', async () => {
   await choose('Shape of women for Guards', 'Slim')
   await looked()
   expect(sent.at(-1)!.rules).toEqual([])
+})
+
+test('who can get one of many looks has no wall of names', async () => {
+  const many = (name: string, more: number) => `one of ${name} 1, ${name} 2 and ${more} more`
+  const paint = (name: string) => `${many(name, 1127)}, by chance, from General, for 15 of 100`
+  const guard = {
+    ...{ ...person('Guard'), shape: many('Fern', 100), skin: many('Skin', 29) },
+    paints: [paint('Iris'), paint('Kelp')],
+  }
+  const all = { ...guard, id: '0xAll', name: 'All', shape: 'Slim', paints: [many('Iris', 7)] }
+  await made(() => ({ ...TWO, plan: { ...TWO.plan!, npcs: [guard, all] } }))
+  await press('Give everyone a look')
+  await looked()
+  await go('People')
+  expect(lines()).toEqual([
+    ['Guard', 'One of 102 shapes with one of 31 skins, some with a tattoo'],
+    ['All', 'Slim with one of 31 skins, each with a tattoo'],
+  ])
+  await press('Guard')
+  await press('Choose a look: Guard')
+  const now = [...document.querySelectorAll('.now .name')].map((one) => one.textContent)
+  const tattoos = Array(2).fill('One of 1,129 tattoos')
+  expect(now.slice(1)).toEqual(['One of 102 shapes', 'One of 31 skins', ...tattoos])
+})
+
+test('shapes stand from slim to full, since their names say nothing', async () => {
+  const sized = (name: string, sex: 'female' | 'male', size?: number) => ({
+    ...{ name, sex, size, fits: true },
+  })
+  const presets = [
+    ...[sized('Fern 1', 'female', 20), sized('Fern 2', 'male', 9), sized('Fern 3', 'female')],
+    ...[sized('Fern 4', 'female', -10), sized('Fern 5', 'male', -3), sized('Fern 6', 'female', 2)],
+  ]
+  await made(() => ({ ...IS, presets }))
+  await go('Guards')
+  const names = (label: string) =>
+    tiles(label).map((tile) => tile.querySelector('.name')!.textContent)
+  const women = ['Fern 4', 'Fern 6', 'Fern 1', 'Fern 3']
+  expect(names('Shape of women for Guards').slice(-4)).toEqual(women)
+  expect(names('Shape of men for Guards').slice(-2)).toEqual(['Fern 5', 'Fern 2'])
+  await see('shapes')
+  const all = [...document.querySelectorAll('.shelved .name')].map((one) => one.textContent)
+  expect(all).toEqual(['Fern 4', 'Fern 6', 'Fern 1', 'Fern 3', 'Fern 5', 'Fern 2'])
 })
 
 test('any shape for the women leaves the men theirs', async () => {
