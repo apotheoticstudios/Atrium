@@ -21,7 +21,7 @@ import { hint } from './Hint'
 import { Installer } from './Installer'
 import type { Assign } from './Library'
 import { aboutFile } from './nexus'
-import type { Note } from './Notice'
+import { Names, Notice, type Note } from './Notice'
 import { isProgram } from './programs'
 import { count } from './words'
 
@@ -39,6 +39,8 @@ const AT_ONCE = 5
 const WHOLE = ['SCRIPTED_INSTALLER', 'BAD_INSTALLER']
 /** An import does not wait longer than this for what Nexus Mods knows. */
 const PATIENCE = 4000
+/** More failures than this share one notice. */
+const FEW = 3
 /** How long it says that everything is installed. */
 const SEEN = 6000
 
@@ -145,6 +147,8 @@ export function Imports(props: {
   const [progress, setProgress] = useState<{ token: number; progress: Progress }>()
   const [done, setDone] = useState<string[]>([])
   const [turn, setTurn] = useState(0)
+  /** Whether the names of all that failed are open. */
+  const [listing, setListing] = useState(false)
   const running = useRef(false)
   const current = useRef<number>(undefined)
   const waiting = jobs.filter((job) => !job.failed)
@@ -286,13 +290,44 @@ export function Imports(props: {
   const nameOf = (job: Job) => job.about?.name ?? inferMetadata(job.filename).name
   const work = progress && progress.token === token ? progress.progress : undefined
   const failed = jobs.filter((job) => job.failed)
+  const again = (some: Job[]) =>
+    setJobs((jobs) => [
+      ...jobs.filter((job) => !some.includes(job)),
+      ...some.map((job) => ({ ...job, failed: undefined })),
+    ])
+  // Only its page can help with a damaged one, and nobody wants many pages at once.
+  const lost = (job: Job) => !!job.site && !!job.damaged
+  const many = failed.length > FEW ? failed.filter((job) => !lost(job)) : []
+  const same = many.every((job) => job.failed === many[0].failed)
   const { front } = props
   useEffect(() => {
     if (open?.token !== undefined || failed.length) front()
   }, [open?.token, failed.length, front])
   return (
     <>
-      {failed.map((job) => (
+      {many.length > 0 && (
+        <Notice
+          note={{
+            kind: 'cross',
+            title: 'Can’t install ' + count(many.length, 'mod'),
+            text: same ? many[0].failed! : 'The reasons differ. Press Show mods to read them.',
+            actions: [
+              { label: 'Try again', go: () => again(many) },
+              { label: 'Show mods', go: () => setListing(true) },
+            ],
+          }}
+          close={() => setJobs((jobs) => jobs.filter((job) => !many.includes(job)))}
+        />
+      )}
+      {listing && many.length > 0 && (
+        <Names
+          title="Not installed"
+          names={many.map((job) => nameOf(job) + (same ? '' : ': ' + job.failed))}
+          mono={false}
+          close={() => setListing(false)}
+        />
+      )}
+      {(many.length ? failed.filter(lost) : failed).map((job) => (
         <div key={job.token} className="at-note" role="alert">
           <span className="blocked">
             <Icon name="cross" />
@@ -304,9 +339,9 @@ export function Imports(props: {
               <button
                 className="at-btn t-strong primary"
                 onClick={() => {
+                  if (!lost(job)) return again([job])
                   drop(job.token)
-                  if (job.site && job.damaged) props.lost(job.site)
-                  else setJobs((jobs) => [...jobs, { ...job, failed: undefined }])
+                  props.lost(job.site!)
                 }}
               >
                 Try again

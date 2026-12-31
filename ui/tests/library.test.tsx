@@ -24,6 +24,7 @@ import {
   text,
   twoMods,
   type,
+  until,
   visit,
   wait,
 } from './app'
@@ -98,6 +99,37 @@ test('several ZIPs come one after another, and a new version replaces the old on
   expect(await versions()).toEqual(['Pines 2.0'])
   // A single version is in the list already, so the panel has no list of versions.
   expect(document.querySelector('.at-libinfo .v')).toBeNull()
+})
+
+test('many archives that fail share one notice', async () => {
+  let damaged = true
+  const reasons = new Map([[2, 'The drive is full.']])
+  await mount({
+    library: {
+      ...library,
+      prepare: async (token) => {
+        if (damaged) throw { code: 'BAD_ZIP', message: reasons.get(token) ?? 'It is damaged.' }
+      },
+    },
+  })
+  const names = ['Oak', 'Fir', 'Elm', 'Ash']
+  await drop(...names.map((name, i) => offerOf(i + 1, `${name} v1.0.zip`)))
+  await until(() => text('.at-corner').includes('4 mods'))
+  expect(document.querySelectorAll('.at-corner [role=alert]')).toHaveLength(1)
+  expect(text('.at-corner [role=alert]')).toContain('Can’t install 4 modsThe reasons differ.')
+  await press('Show mods')
+  expect(text('dialog')).toContain('Fir: The drive is full.')
+  await press('Done')
+
+  reasons.clear()
+  await press('Try again')
+  await until(() => text('.at-corner').includes('4 modsIt is damaged.'))
+  expect(text('.at-corner')).toContain('Can’t install 4 modsIt is damaged.')
+  damaged = false
+  await press('Try again')
+  await installed()
+  expect((await versions()).sort()).toEqual(['Ash 1.0', 'Elm 1.0', 'Fir 1.0', 'Oak 1.0'])
+  expect(document.querySelector('.at-corner [role=alert]')).toBeNull()
 })
 
 test('the next archives are unpacked meanwhile, and the order stays the one of the queue', async () => {
