@@ -63,16 +63,16 @@ static void reads_what_the_tool_writes(const std::string& a_sample)
 
 static void refuses_what_is_wrong(const std::string& a_sample)
 {
-	const std::string first = "Atrium looks 2\n";
+	const std::string first = "Atrium looks 3\n";
 	CHECK(read(first + "end\t0\n").plugins.empty());
-	CHECK(read("Atrium looks 2\r\nplugin\tA.esp\r\nnpc\tA\t-\r\nend\t1\r\n").plugins[0].name == "A.esp");
+	CHECK(read("Atrium looks 3\r\nplugin\tA.esp\r\nnpc\tA\t-\r\nend\t1\r\n").plugins[0].name == "A.esp");
 	const auto plain = read(first + "plugin\tA.esp\nnpc\tA\t-\nend\t1\n").plugins[0].npcs[0];
 	CHECK(!plain.look && !plain.person);
 	CHECK(read(first + "plugin\tA.esp\nnpc\tA\t-\t1F\nend\t1\n").plugins[0].npcs[0].person == 0x1F);
 	for (const auto* wrong : {
 			 "", "end\t1\n", "npc\tA\t-\nend\t1\n", "plugin\tA\nnpc\tA\t0\nend\t1\n", "plugin\tA\nnpc\tX\t-\nend\t1\n",
 			 "plugin\tA\nnpc\tA\nend\t1\n", "plugin\tA\nnpc\tA\t-\t\nend\t1\n", "plugin\tA\nnpc\tA\t-\tX\nend\t1\n", "plugin\tA\nnpc\tA\t-\t1\t1\nend\t1\n", "plugin\tA\nnpc\tAg\t-\nend\t1\n", "slider\tA\t0\t0\nend\t0\n", "shape\tA\nslider\tA\t0\tb\nend\t0\n",
-			 "height\t4\nend\t0\n", "look\tf\t-\t-\nheight\nend\t0\n", "look\tf\t-\t-\nheight\t0\nend\t0\n", "look\tf\t-\t-\nheight\t11\nend\t0\n", "texture\ta\tb\nend\t0\n", "part\tbody\ta\nend\t0\n", "paint\tA\npart\ttail\ta\nend\t0\n",
+			 "height\t4\nend\t0\n", "look\tf\t-\t-\nheight\nend\t0\n", "look\tf\t-\t-\nheight\t0\nend\t0\n", "look\tf\t-\t-\nheight\t11\nend\t0\n", "vary\t4\nend\t0\n", "look\tf\t-\t-\nvary\t0\nend\t0\n", "look\tf\t-\t-\nvary\t101\nend\t0\n", "steady\tA\t0\t0\nend\t0\n", "texture\ta\tb\nend\t0\n", "part\tbody\ta\nend\t0\n", "paint\tA\npart\ttail\ta\nend\t0\n",
 			 "shape\tA\nlook\tf\t1:0;\t-\nend\t0\n", "shape\tA\nlook\tf\t0:0\t-\nend\t0\n", "shape\tA\nlook\tf\t1:1\t-\nend\t0\n", "shape\tA\nlook\tf\t10001:0\t-\nend\t0\n", "shape\tA\nlook\tf\t1:0:0\t-\nend\t0\n",
 			 "look\tx\t-\t-\nend\t0\n", "look\tf\t0\t-\nend\t0\n", "look\tf\t-\t0\nend\t0\n",
 			 "paints\t100\t-\t-\nend\t0\n", "look\tf\t-\t-\npaints\t100\t-\t0\nend\t0\n",
@@ -85,7 +85,7 @@ static void refuses_what_is_wrong(const std::string& a_sample)
 			std::exit(1);
 		}
 	}
-	CHECK(refuses("Atrium looks 3\nend\t0\n"));
+	CHECK(refuses("Atrium looks 2\nend\t0\n"));
 	// A file that ends too early, at whatever place. Only the last line break is not needed.
 	for (std::size_t size = 0; size + 2 < a_sample.size(); ++size) {
 		CHECK(refuses(a_sample.substr(0, size)));
@@ -126,7 +126,7 @@ static void chooses_the_same_each_time(const std::string& a_sample)
 
 	// One more choice, wherever it stands: nobody changes between the old ones. The same for paints.
 	const auto more = [](const char* a_shapes, const char* a_numbers) {
-		return read(std::string("Atrium looks 2\n") + a_shapes + "look\tf\t" + a_numbers + "\t" + a_numbers + "\npaints\t100\t-\t" + a_numbers + "\nend\t0\n");
+		return read(std::string("Atrium looks 3\n") + a_shapes + "look\tf\t" + a_numbers + "\t" + a_numbers + "\npaints\t100\t-\t" + a_numbers + "\nend\t0\n");
 	};
 	const auto three = more("shape\tA\nshape\tB\nshape\tC\nskin\tA\nskin\tB\nskin\tC\npaint\tA\npart\tbody\ta\npaint\tB\npart\tbody\tb\npaint\tC\npart\tbody\tc\n", "0,1,2");
 	const auto four = more("shape\tNew\nshape\tC\nshape\tA\nshape\tB\nskin\tNew\nskin\tC\nskin\tA\nskin\tB\npaint\tNew\npart\tbody\tn\npaint\tC\npart\tbody\tc\npaint\tA\npart\tbody\ta\npaint\tB\npart\tbody\tb\n", "0,1,2,3");
@@ -147,11 +147,11 @@ static void chooses_the_same_each_time(const std::string& a_sample)
 	}
 
 	const auto twice = read(
-		"Atrium looks 2\npaint\tA\npart\tbody\ta\nlook\t-\t-\t-\npaints\t100\t-\t0\npaints\t100\t-\t0\nend\t0\n");
+		"Atrium looks 3\npaint\tA\npart\tbody\ta\nlook\t-\t-\t-\npaints\t100\t-\t0\npaints\t100\t-\t0\nend\t0\n");
 	CHECK(choose(twice, twice.looks[0], 'f', 7).paints.size() == 1);
 
 	// With a share for each kind: a quarter is slim, half are not, and all others keep what they have.
-	const auto by_kind = read("Atrium looks 2\nshape\tSlim\nshape\tA\nshape\tB\nskin\tFair\npaint\tA\npart\tbody\ta\npaint\tB\npart\tbody\tb\nlook\tf\t2500:0;5000:1,2;2500:-\t100:0;900:-\npaints\t50\t-\t1000:0;3000:1\nend\t0\n");
+	const auto by_kind = read("Atrium looks 3\nshape\tSlim\nshape\tA\nshape\tB\nskin\tFair\npaint\tA\npart\tbody\ta\npaint\tB\npart\tbody\tb\nlook\tf\t2500:0;5000:1,2;2500:-\t100:0;900:-\npaints\t50\t-\t1000:0;3000:1\nend\t0\n");
 	int        counts[7]{};
 	for (std::uint32_t who = 0; who < 10000; ++who) {
 		const auto chosen = choose(by_kind, by_kind.looks[0], 'f', who);
@@ -169,7 +169,7 @@ static void chooses_the_same_each_time(const std::string& a_sample)
 
 static void heights_differ_a_little()
 {
-	const auto           list = read("Atrium looks 2\nlook\tf\t-\t-\nheight\t4\nlook\tf\t-\t-\nlook\tf\t-\t-\nheight\t10\nend\t0\n");
+	const auto           list = read("Atrium looks 3\nlook\tf\t-\t-\nheight\t4\nlook\tf\t-\t-\nlook\tf\t-\t-\nheight\t10\nend\t0\n");
 	std::array<int, 105> all{};
 	double               sum = 0;
 	float                least = 1, most = 1;
@@ -186,6 +186,29 @@ static void heights_differ_a_little()
 	// Nobody is smaller on the whole, most are near the middle, and some are at each end.
 	CHECK(std::abs(sum / 25000 - 1.0) < 0.001);
 	CHECK(all[100] > 4500 && all[100] < 5500 && all[96] > 800 && all[96] < 1200 && all[104] > 800 && all[104] < 1200);
+}
+
+static void one_shape_is_a_little_different_for_each()
+{
+	const auto  list = read("Atrium looks 3\nshape\tA\nslider\tArms\t0\t1\nsteady\tAnkles\t0\t1\nlook\tf\t0\t-\nvary\t15\nlook\tf\t0\t-\nend\t0\n");
+	const auto& sliders = list.shapes[0].sliders;
+	float       least = 1.0f, most = 0.0f;
+	double      sum = 0;
+	for (std::uint32_t who = 0; who < 10000; ++who) {
+		auto chosen = choose(list, list.looks[0], 'f', who);
+		CHECK(chosen.more == choose(list, list.looks[0], 'f', who).more);
+		chosen.weight = 0.5f;
+		const auto arms = chosen.of(sliders[0]);
+		least = std::min(least, arms);
+		most = std::max(most, arms);
+		sum += arms;
+		// Where the body meets the feet, it must not.
+		CHECK(chosen.of(sliders[1]) == 0.5f);
+		chosen.weight = who % 2 ? 1.0f : 0.0f;
+		CHECK(chosen.of(sliders[0]) >= 0.0f && chosen.of(sliders[0]) <= 1.0f);
+		CHECK(choose(list, list.looks[1], 'f', who).more == 0.0f);
+	}
+	CHECK(std::abs(least - 0.35f) < 0.001f && std::abs(most - 0.65f) < 0.001f && std::abs(sum / 10000 - 0.5) < 0.005);
 }
 
 static void a_height_stays_after_each_loading()
@@ -343,6 +366,7 @@ int main(int a_count, char** a_args)
 	chooses_the_same_each_time(sample.str());
 	heights_differ_a_little();
 	a_height_stays_after_each_loading();
+	one_shape_is_a_little_different_for_each();
 	names_textures_as_the_list_does();
 	a_skin_can_have_steps_of_weight();
 	races_of_mods_get_skins();

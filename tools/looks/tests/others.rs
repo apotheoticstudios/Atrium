@@ -287,8 +287,11 @@ fn heights_are_one_number() {
         let line = list.lines().find_map(|line| line.strip_prefix(&start));
         let look = line.expect(id).split('\t').next().unwrap().parse::<usize>();
         let of = |look| list.split("\nlook\t").nth(1 + look).unwrap();
-        look.ok()
-            .map(|look| of(look).lines().take(2).collect::<Vec<_>>())
+        let two = |look| {
+            let lines = of(look).lines().filter(|line| !line.starts_with("vary"));
+            lines.take(2).collect::<Vec<_>>()
+        };
+        look.ok().map(two)
     };
     assert_eq!([look("A11"), look("A13")], [None, None]);
     assert_eq!(look(ANNA), Some(vec!["f\t-\t-", "height\t7"]));

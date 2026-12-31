@@ -349,7 +349,7 @@ namespace
 				}
 			}
 			for (const auto& slider : a_chosen.shape->sliders) {
-				morphs->set(a_actor, slider.name.c_str(), kKey, std::lerp(slider.slim, slider.heavy, a_chosen.weight));
+				morphs->set(a_actor, slider.name.c_str(), kKey, a_chosen.of(slider));
 			}
 		}
 		return had || a_chosen.shape;

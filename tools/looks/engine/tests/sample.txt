@@ -1,6 +1,6 @@
-Atrium looks 2
+Atrium looks 3
 shape	Slim
-slider	Ankles	0.000	0.500
+steady	Ankles	0.000	0.500
 slider	Arms	0.250	0.250
 slider	Waist	0.000	-0.200
 slider	Unknown	0.125	0.000
@@ -32,15 +32,19 @@ part	body	textures\actors\character\slavetats\sea\wave.dds
 paint	Line
 part	face	textures\actors\character\overlays\pack\line.dds
 look	f	0,1	-
+vary	15
 paints	100	-	0
 paints	30	7A1F1F	1,2,3
 height	4
 look	m	2	-
+vary	15
 height	4
 look	f	0,1	-
+vary	15
 paints	30	7A1F1F	1,2,3
 height	4
 look	f	0,1	0
+vary	15
 paints	30	7A1F1F	1,2,3
 height	4
 player	f	1

@@ -23,6 +23,8 @@ namespace atrium
 	{
 		std::string name;
 		float       slim, heavy;
+		// The body itself uses it for its weight, so it goes by the real one.
+		bool steady = false;
 	};
 
 	struct Shape
@@ -81,6 +83,8 @@ namespace atrium
 		std::vector<Paints> paints;
 		// By how many percent they are smaller or taller at most.
 		std::uint32_t height = 0;
+		// By how many of 100 the shape is as for somebody slimmer or heavier at most.
+		std::uint32_t vary = 0;
 	};
 
 	struct Npc
@@ -130,6 +134,15 @@ namespace atrium
 		std::vector<Painted> paints;
 		// From 0 for slim to 1 for heavy.
 		float weight = 0.0f;
+		// How much of 1 this one is slimmer or heavier than that, only for the shape.
+		float more = 0.0f;
+
+		// The head, the body and the clothes have the real weight, so that they meet.
+		float of(const Slider& a_slider) const
+		{
+			const auto at = a_slider.steady ? weight : std::clamp(weight + more, 0.0f, 1.0f);
+			return std::lerp(a_slider.slim, a_slider.heavy, at);
+		}
 	};
 
 	inline char lower(char a_char)
@@ -153,7 +166,7 @@ namespace atrium
 		{
 			Reader      reader;
 			std::string line;
-			if (!next(a_file, line) || line != "Atrium looks 2") {
+			if (!next(a_file, line) || line != "Atrium looks 3") {
 				throw std::runtime_error("this is not a list for this version of the engine");
 			}
 			while (!reader._ended && next(a_file, line)) {
@@ -273,8 +286,8 @@ namespace atrium
 			auto& f = _fields;
 			if (is("shape", 1)) {
 				_list.shapes.push_back({ f[1], {} });
-			} else if (is("slider", 3)) {
-				last(_list.shapes).sliders.push_back({ f[1], number<float>(f[2]), number<float>(f[3]) });
+			} else if (is("slider", 3) || is("steady", 3)) {
+				last(_list.shapes).sliders.push_back({ f[1], number<float>(f[2]), number<float>(f[3]), f[0] == "steady" });
 			} else if (is("skin", 1)) {
 				_list.skins.push_back({ f[1], {} });
 			} else if (is("texture", 2)) {
@@ -294,6 +307,12 @@ namespace atrium
 					color = number<std::uint32_t>(f[2], 16);
 				}
 				last(_list.looks).paints.push_back({ number<std::uint32_t>(f[1]), color, shares(f[3], _list.paints) });
+			} else if (is("vary", 1)) {
+				auto& vary = last(_list.looks).vary;
+				vary = number<std::uint32_t>(f[1]);
+				if (vary == 0 || vary > 100) {
+					wrong();
+				}
 			} else if (is("height", 1)) {
 				auto& height = last(_list.looks).height;
 				height = number<std::uint32_t>(f[1]);
@@ -424,6 +443,8 @@ namespace atrium
 		if (a_look.sex == a_sex) {
 			if (const auto shape = one_of(a_look.shapes, a_list.shapes, a_who, "shape")) {
 				chosen.shape = &a_list.shapes[*shape];
+				const auto vary = static_cast<int>(a_look.vary);
+				chosen.more = static_cast<float>(static_cast<int>(dice(a_who, "weight") % (2 * vary + 1)) - vary) / 100.0f;
 			}
 		}
 		if (const auto skin = one_of(a_look.skins, a_list.skins, a_who, "skin")) {

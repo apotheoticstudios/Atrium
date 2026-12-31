@@ -662,15 +662,16 @@ fn a_shape_is_the_preset_without_the_usual_values() {
     let setup = full("a_shape_is_the_preset");
     let (_, _, list) = setup.list(json!([{ "name": "All", "presets": ["Slim"] }]));
     let sliders = [
-        "Ankles\t0.000\t0.500",
         "Arms\t0.250\t0.250",
         "Waist\t0.000\t-0.200",
         "Unknown\t0.125\t0.000",
     ];
     assert_eq!(lines(&list, "slider"), sliders);
+    // The body itself uses this one for the weight, so it goes by the real weight in the game.
+    assert_eq!(lines(&list, "steady"), ["Ankles\t0.000\t0.500"]);
     // What a preset does not name stays as it was built.
     let (_, _, list) = setup.list(json!([{ "name": "All", "presets": ["Other"] }]));
-    assert_eq!(lines(&list, "slider"), ["Ankles\t0.000\t0.200"]);
+    assert_eq!(lines(&list, "steady"), ["Ankles\t0.000\t0.200"]);
 }
 
 #[test]
@@ -690,6 +691,9 @@ fn the_first_rule_with_a_shape_counts() {
     assert_eq!(lines(&list, "shape"), ["Slim", "Wide", "Tall", "Strong"]);
     assert_eq!(lines(&list, "skin"), ["Rough"]);
     assert_eq!(lines(&list, "look"), ["f\t0\t0", "m\t1,2\t-", "f\t3\t0"]);
+    // Many with one shape are not all the same. Anna gets exactly hers.
+    assert_eq!(lines(&list, "vary"), ["15", "15"]);
+    assert!(list.contains("look\tf\t0\t0\nlook\t"), "{list}");
 }
 
 /// The look of an NPC in the list, with names instead of numbers: sex, shapes, skins.
@@ -1042,7 +1046,7 @@ fn the_body_that_is_installed_decides() {
     );
     let (_, _, list) = setup.list(json!([{ "name": "All", "presets": ["Slim"] }]));
     assert!(
-        lines(&list, "slider").contains(&"Waist\t0.000\t-0.300"),
+        lines(&list, "steady").contains(&"Waist\t0.000\t-0.300"),
         "{list}"
     );
     setup.texture("OSkin\\UNP Skin\\female\\femalebody_1.dds");

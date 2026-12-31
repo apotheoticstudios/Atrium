@@ -17,7 +17,10 @@ use std::path::{Path, PathBuf};
 use std::{fs, io, slice};
 
 /// The engine refuses a list with another first line.
-const FIRST_LINE: &str = "Atrium looks 2";
+const FIRST_LINE: &str = "Atrium looks 3";
+/// Two people with one shape are not the same: by up to so many of 100 they have it as if they were slimmer or
+/// heavier than they are.
+const VARY: u8 = 15;
 pub const ENGINE: &str = "SKSE\\Plugins\\AtriumLooks.dll";
 const LIST: &str = "SKSE/Plugins/AtriumLooks.txt";
 /// Name and sliders of the presets, for women and for men.
@@ -334,6 +337,12 @@ pub fn make<'a, 'n>(
         if rules.heights > 0 && kept.is_none() {
             let _ = writeln!(paint, "height\t{}", rules.heights);
         }
+        // Whoever was chosen for a shape gets exactly this one.
+        let is_for_many = |at: usize| rules.rules[at].who.npcs.is_empty();
+        let vary = match from {
+            From::Rule(at) if !shape.is_empty() && is_for_many(at) => format!("vary\t{VARY}\n"),
+            _ => String::new(),
+        };
         let number = if shape.is_empty() && skin.is_empty() && paint.is_empty() {
             "-".into()
         } else {
@@ -344,7 +353,7 @@ pub fn make<'a, 'n>(
             };
             let shape = used_shapes_of(&mut used_shapes, shapes, sex, &shape);
             let skin = used_skins.shares(&skin);
-            let look = format!("look\t{of}\t{shape}\t{skin}\n{paint}");
+            let look = format!("look\t{of}\t{shape}\t{skin}\n{vary}{paint}");
             let next = looks.len();
             let number = *looks.entry(look.clone()).or_insert(next);
             if number == next {
@@ -392,8 +401,15 @@ pub fn make<'a, 'n>(
         let of_sex = if at < women { (0, at) } else { (1, at - women) };
         let (name, sliders) = &shapes[of_sex.0][of_sex.1];
         let _ = writeln!(text, "shape\t{}", plain(name));
-        for Slider { name, slim, heavy } in sliders {
-            let _ = writeln!(text, "slider\t{name}\t{slim:.3}\t{heavy:.3}");
+        for Slider {
+            name,
+            slim,
+            heavy,
+            by_weight,
+        } in sliders
+        {
+            let kind = if *by_weight { "steady" } else { "slider" };
+            let _ = writeln!(text, "{kind}\t{name}\t{slim:.3}\t{heavy:.3}");
         }
     }
     let mut copies = BTreeMap::new();

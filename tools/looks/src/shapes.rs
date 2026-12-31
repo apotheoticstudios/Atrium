@@ -15,6 +15,9 @@ pub struct Slider {
     pub name: String,
     pub slim: f32,
     pub heavy: f32,
+    /// The body itself uses it for the difference between slim and heavy, often where it meets the head, the
+    /// hands and the feet. So it has to go by the real weight.
+    pub by_weight: bool,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -25,6 +28,12 @@ struct Usual {
     turned: bool,
     /// Hides a part, or only cuts off. The game cannot do that.
     not_in_game: bool,
+}
+
+impl Usual {
+    fn is_by_weight(&self) -> bool {
+        self.slim != self.heavy
+    }
 }
 
 /// The sliders of the installed body.
@@ -96,6 +105,7 @@ impl Body {
                 name: name.clone(),
                 slim: share(slim, usual.slim),
                 heavy: share(heavy, usual.heavy),
+                by_weight: usual.is_by_weight(),
             }
         });
         all.collect()
@@ -111,6 +121,7 @@ impl Body {
             let slider = Slider {
                 slim: share(slim, usual.slim),
                 heavy: share(heavy, usual.heavy),
+                by_weight: usual.is_by_weight(),
                 name,
             };
             let changes = slider.slim.abs().max(slider.heavy.abs()) >= 0.001;
