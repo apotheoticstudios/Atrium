@@ -56,7 +56,7 @@ fn main() {
             let answer = json!({
                 "groups": GROUPS.map(group),
                 "presets": [
-                    { "name": "Slim", "sex": "female", "fits": true, "file": "Fair.ESP" },
+                    { "name": "Slim", "sex": "female", "fits": true, "size": -12, "file": "Fair.ESP" },
                     { "name": "Old", "sex": "male", "fits": false }
                 ],
                 "skins": skins.iter().map(skin).collect::<Vec<_>>(),
