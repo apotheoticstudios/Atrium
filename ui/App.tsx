@@ -1378,212 +1378,214 @@ export function App(props: AppProps) {
       />
       {covered && <ProfileSwitch profile={turning!.profile} run={deploy.run} />}
       <main hidden={covered}>
-        {page === 'library' && library && (
-          <Library
-            {...mods}
-            api={library}
-            offer={offer}
-            assign={assign}
-            onGone={(ids) => {
-              setPast((all) => all.filter((s) => !s.rows.some((r) => ids.includes(r.variantId))))
-            }}
-            perform={perform}
-            {...{ nexus, updates, shelf, setShelf, reinstall }}
-          />
-        )}
-        {browsed.current && (
-          <Browse
-            hidden={page !== 'browse'}
-            at={page === 'browse' ? at : undefined}
-            nexus={nexus}
-            variants={data.variants}
-            rows={profile.rows}
-            links={data.bookmarks}
-            openLink={library?.open}
-            perform={perform}
-            settings={() => go('settings', 'Downloads')}
-            collections={
-              props.collections && {
-                api: props.collections,
-                shelf: collections,
-                runtime: game?.runtime,
-                show: () => go('collections'),
-              }
-            }
-          />
-        )}
-        {page === 'downloads' && (
-          <Downloads
-            nexus={nexus}
-            variants={data.variants}
-            reinstall={reinstall}
-            show={(modId) => {
-              setShelf('all')
-              go('library', modId)
-            }}
-            browse={() => go('browse')}
-          />
-        )}
-        {page === 'collections' &&
-          (library && props.desk && props.collections ? (
-            <Collections
+        <Guard page={page}>
+          {page === 'library' && library && (
+            <Library
               {...mods}
-              shelf={collections}
-              desk={props.desk}
-              api={props.collections}
-              library={library}
-              nexus={nexus}
-              runtime={game?.runtime}
-              edit={editRows}
-              save={save}
-              receive={receive}
-              browse={() => go('browse', 'collections')}
-              tell={setNote}
-            />
-          ) : (
-            <Empty text="Open the desktop app to use collections." />
-          ))}
-        {page === 'logs' && logs && (
-          <Logs
-            api={logs}
-            desk={props.desk}
-            reaches={!!installed?.game}
-            save={save}
-            show={setShown}
-          />
-        )}
-        {page === 'profiles' && (
-          <Profiles
-            {...mods}
-            unresolved={unresolved}
-            launch={launch}
-            installed={installed}
-            changes={done ? 0 : changes?.total || undefined}
-            {...{ turnTo, covered, held }}
-            perform={perform}
-            act={act}
-            onPlugins={again}
-            desk={props.desk}
-            save={save}
-            tell={setNote}
-          />
-        )}
-        {page === 'mods' && (
-          <Mods
-            key={saved.id}
-            {...mods}
-            changes={changes?.changes}
-            {...{ nexus, updates, offer, assign, save, reinstall }}
-            problems={props.problems}
-            api={library}
-            sections={headings.sections}
-            arrange={(sections) => void headings.write(sections)}
-          />
-        )}
-        {page === 'plugins' && (
-          <Plugins
-            key={saved.id}
-            {...mods}
-            save={(lines) => {
-              const own = report?.analysis?.id
-              if (own === undefined) return
-              void save()
-                .then((target) => preview!.plugins(own, target, lines))
-                .then(
-                  (list) => {
-                    setPlugins(list)
-                    setSorted({})
-                  },
-                  (err) => {
-                    setNote({ kind: 'cross', title: 'Not saved', text: failure(err).message })
-                    again()
-                  },
-                )
-            }}
-            refresh={again}
-            past={turns}
-            setPast={setTurns}
-            {...{ loot, nexus }}
-            desk={props.desk}
-            saveProfile={save}
-            load={replace}
-            tell={setNote}
-          />
-        )}
-        {page === 'conflicts' && (
-          <Conflicts
-            key={saved.id}
-            {...mods}
-            view={view}
-            setView={setView}
-            undo={undoable ? undo : undefined}
-            preview={preview}
-          />
-        )}
-        {page === 'problems' &&
-          searches.map((search) => (
-            <SearchPanel
-              key={search.trial}
-              desk={props.desk!}
-              search={search}
-              profile={saved}
-              profiles={data.profiles}
-              variants={variants}
-              refresh={() => perform({ type: 'load' })}
-              ending={ending === search.trial}
-              open={async (id) => {
-                await turnTo(id)
-                setEnding(undefined)
+              api={library}
+              offer={offer}
+              assign={assign}
+              onGone={(ids) => {
+                setPast((all) => all.filter((s) => !s.rows.some((r) => ids.includes(r.variantId))))
               }}
-              end={endSearch}
+              perform={perform}
+              {...{ nexus, updates, shelf, setShelf, reinstall }}
             />
-          ))}
-        {page === 'problems' &&
-          (props.problems ? (
-            <Problems
-              key={saved.id}
-              {...mods}
-              health={health}
-              fixes={fixes}
+          )}
+          {browsed.current && (
+            <Browse
+              hidden={page !== 'browse'}
+              at={page === 'browse' ? at : undefined}
               nexus={nexus}
-              undo={undoable ? undo : undefined}
+              variants={data.variants}
+              rows={profile.rows}
+              links={data.bookmarks}
+              openLink={library?.open}
+              perform={perform}
+              settings={() => go('settings', 'Downloads')}
+              collections={
+                props.collections && {
+                  api: props.collections,
+                  shelf: collections,
+                  runtime: game?.runtime,
+                  show: () => go('collections'),
+                }
+              }
+            />
+          )}
+          {page === 'downloads' && (
+            <Downloads
+              nexus={nexus}
+              variants={data.variants}
+              reinstall={reinstall}
+              show={(modId) => {
+                setShelf('all')
+                go('library', modId)
+              }}
+              browse={() => go('browse')}
+            />
+          )}
+          {page === 'collections' &&
+            (library && props.desk && props.collections ? (
+              <Collections
+                {...mods}
+                shelf={collections}
+                desk={props.desk}
+                api={props.collections}
+                library={library}
+                nexus={nexus}
+                runtime={game?.runtime}
+                edit={editRows}
+                save={save}
+                receive={receive}
+                browse={() => go('browse', 'collections')}
+                tell={setNote}
+              />
+            ) : (
+              <Empty text="Open the desktop app to use collections." />
+            ))}
+          {page === 'logs' && logs && (
+            <Logs
+              api={logs}
               desk={props.desk}
               reaches={!!installed?.game}
-              searching={searches.length > 0}
               save={save}
+              show={setShown}
+            />
+          )}
+          {page === 'profiles' && (
+            <Profiles
+              {...mods}
+              unresolved={unresolved}
+              launch={launch}
+              installed={installed}
+              changes={done ? 0 : changes?.total || undefined}
+              {...{ turnTo, covered, held }}
+              perform={perform}
+              act={act}
+              onPlugins={again}
+              desk={props.desk}
+              save={save}
+              tell={setNote}
+            />
+          )}
+          {page === 'mods' && (
+            <Mods
+              key={saved.id}
+              {...mods}
+              changes={changes?.changes}
+              {...{ nexus, updates, offer, assign, save, reinstall }}
+              problems={props.problems}
+              api={library}
+              sections={headings.sections}
+              arrange={(sections) => void headings.write(sections)}
+            />
+          )}
+          {page === 'plugins' && (
+            <Plugins
+              key={saved.id}
+              {...mods}
+              save={(lines) => {
+                const own = report?.analysis?.id
+                if (own === undefined) return
+                void save()
+                  .then((target) => preview!.plugins(own, target, lines))
+                  .then(
+                    (list) => {
+                      setPlugins(list)
+                      setSorted({})
+                    },
+                    (err) => {
+                      setNote({ kind: 'cross', title: 'Not saved', text: failure(err).message })
+                      again()
+                    },
+                  )
+              }}
+              refresh={again}
+              past={turns}
+              setPast={setTurns}
+              {...{ loot, nexus }}
+              desk={props.desk}
+              saveProfile={save}
+              load={replace}
+              tell={setNote}
+            />
+          )}
+          {page === 'conflicts' && (
+            <Conflicts
+              key={saved.id}
+              {...mods}
+              view={view}
+              setView={setView}
+              undo={undoable ? undo : undefined}
+              preview={preview}
+            />
+          )}
+          {page === 'problems' &&
+            searches.map((search) => (
+              <SearchPanel
+                key={search.trial}
+                desk={props.desk!}
+                search={search}
+                profile={saved}
+                profiles={data.profiles}
+                variants={variants}
+                refresh={() => perform({ type: 'load' })}
+                ending={ending === search.trial}
+                open={async (id) => {
+                  await turnTo(id)
+                  setEnding(undefined)
+                }}
+                end={endSearch}
+              />
+            ))}
+          {page === 'problems' &&
+            (props.problems ? (
+              <Problems
+                key={saved.id}
+                {...mods}
+                health={health}
+                fixes={fixes}
+                nexus={nexus}
+                undo={undoable ? undo : undefined}
+                desk={props.desk}
+                reaches={!!installed?.game}
+                searching={searches.length > 0}
+                save={save}
+                refresh={() => perform({ type: 'load' })}
+              />
+            ) : (
+              <Empty text="Open the desktop app to check for problems." />
+            ))}
+          {page === 'tools' && (
+            <Tools
+              tools={tools}
+              offers={launch?.offers ?? []}
+              programs={programs}
+              at={at}
+              pinPurge={(on) => setPins(on ? [PURGE] : [])}
+              sort={sortList}
+              running={running}
+              held={held}
+              live={live}
+              desk={props.desk}
+              runs={runs[saved.id] ?? {}}
+              show={props.desk && (({ name }) => void showRun(name))}
+              run={(id) => void run(id)}
+              purge={{ go: purge, off: nothing, busy: working }}
+              act={act}
+              waits={waits}
+            />
+          )}
+          {page === 'settings' && (
+            <Settings
+              at={at}
+              {...{ ...settings, theme, setTheme, save, replace, lock }}
+              variants={data.variants}
               refresh={() => perform({ type: 'load' })}
             />
-          ) : (
-            <Empty text="Open the desktop app to check for problems." />
-          ))}
-        {page === 'tools' && (
-          <Tools
-            tools={tools}
-            offers={launch?.offers ?? []}
-            programs={programs}
-            at={at}
-            pinPurge={(on) => setPins(on ? [PURGE] : [])}
-            sort={sortList}
-            running={running}
-            held={held}
-            live={live}
-            desk={props.desk}
-            runs={runs[saved.id] ?? {}}
-            show={props.desk && (({ name }) => void showRun(name))}
-            run={(id) => void run(id)}
-            purge={{ go: purge, off: nothing, busy: working }}
-            act={act}
-            waits={waits}
-          />
-        )}
-        {page === 'settings' && (
-          <Settings
-            at={at}
-            {...{ ...settings, theme, setTheme, save, replace, lock }}
-            variants={data.variants}
-            refresh={() => perform({ type: 'load' })}
-          />
-        )}
+          )}
+        </Guard>
       </main>
       <Hints />
       {mover}

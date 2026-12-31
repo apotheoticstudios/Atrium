@@ -1,5 +1,6 @@
 import { createRoot } from 'react-dom/client'
 import { App } from './App'
+import { Guard } from './features/Guard'
 import type { CollectionsApi } from './collections'
 import type { Dispatch, LibraryApi } from './types'
 import type { PreviewApi } from './preview'
@@ -256,19 +257,21 @@ if (desktop) {
   })
 }
 createRoot(document.getElementById('root')!).render(
-  <App
-    dispatch={dispatch}
-    deployment={deployment}
-    launcher={launcher}
-    preview={preview}
-    library={library}
-    logs={logs}
-    loot={loot}
-    nexus={nexus}
-    problems={problems}
-    desk={desk}
-    collections={collections}
-    sites={sites}
-    onCloseGuard={onCloseGuard}
-  />,
+  <Guard>
+    <App
+      dispatch={dispatch}
+      deployment={deployment}
+      launcher={launcher}
+      preview={preview}
+      library={library}
+      logs={logs}
+      loot={loot}
+      nexus={nexus}
+      problems={problems}
+      desk={desk}
+      collections={collections}
+      sites={sites}
+      onCloseGuard={onCloseGuard}
+    />
+  </Guard>,
 )

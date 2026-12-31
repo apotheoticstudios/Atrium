@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act } from 'react'
 import { beforeEach, expect, test, vi } from 'vitest'
+import { failure } from '../features/failure'
 import { daysOf, joined } from '../features/Logs'
 import type { FileEntry, FileQuery, FileSource, Level } from '../logs'
 import type { LogEntry, LogQuery, LogsApi, Source } from '../logs'
@@ -329,4 +330,32 @@ test('a report shows every part, and only has what the person leaves in', async 
   // Atrium cannot tell whether the dialog of the system was closed, so the window stays.
   await press('Done')
   expect(document.querySelector('dialog')).toBeNull()
+})
+
+test('a page that cannot be drawn says so, and the others still work', async () => {
+  let broken = true
+  const report = console.error
+  console.error = () => {}
+  const odd = { entries: [{} as FileEntry], cursor: {} }
+  const logs = {
+    ...api,
+    files: async (...from: Parameters<typeof files>) => (broken ? odd : files(...from)),
+  }
+  await mount({ logs })
+  await visit('logs')
+  await wait(300)
+  expect(text('main')).toContain('Something on this page went wrong.')
+  await visit('profiles')
+  expect(text('main')).toContain('New profile')
+  broken = false
+  await visit('logs')
+  await wait(300)
+  console.error = report
+  expect(text('main')).not.toContain('went wrong')
+})
+
+test('only the words of Atrium itself reach the user', () => {
+  expect(failure(new Error('This picture is larger than 20 MB.')).message).toContain('20 MB')
+  expect(failure({ code: 'BUSY', message: 'Try again shortly.' }).message).toContain('shortly')
+  expect(failure(new TypeError('t is not iterable')).message).toContain('Something in Atrium')
 })
