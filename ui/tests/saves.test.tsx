@@ -140,6 +140,12 @@ test('saves are copied, removed and kept from other profiles', async () => {
 
   // The keyboard picks as in every list.
   await act(async () => rows()[0].focus())
+  await key(rows()[0], 'End')
+  await wait(50)
+  expect(document.activeElement).toBe(rows()[2])
+  await key(rows()[2], 'Home', { shiftKey: true })
+  expect(text('[role=status]')).toContain('3 selected')
+  await key(rows()[0], 'Escape')
   await key(rows()[0], ' ')
   await key(rows()[0], 'ArrowDown', { shiftKey: true })
   expect(text('[role=status]')).toContain('2 selected')

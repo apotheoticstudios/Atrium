@@ -627,6 +627,8 @@ ol {
 .at-mods {
   container-type: inline-size;
   padding: 6px;
+  /* The head covers what scrolls behind it. */
+  scroll-padding: 34px 0 6px;
 }
 .at-mod,
 .at-mod-head {
@@ -5061,10 +5063,6 @@ body {
   border-radius: 0;
   content-visibility: auto;
   contain-intrinsic-height: auto 52px;
-}
-.at-problems {
-  /* What gets the focus is not under the heading. */
-  scroll-padding-top: 34px;
 }
 .at-problems .at-mod + .at-mod {
   border-top: 1px solid var(--line);

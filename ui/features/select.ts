@@ -41,9 +41,17 @@ export function useSelect(
   function onKeyDown(e: KeyboardEvent<HTMLElement>) {
     const { id } = (e.target as HTMLElement).dataset
     if (id === undefined) return
-    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key]
-    if (step) {
-      const next = visible[visible.indexOf(id) + step]
+    const at = visible.indexOf(id)
+    const last = visible.length - 1
+    const height = (e.target as HTMLElement).offsetHeight || 1
+    // The head takes one line, and one of the old page stays in view.
+    const page = Math.max(1, Math.floor((table.current?.clientHeight ?? 0) / height) - 2)
+    const to = {
+      ...{ ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: last },
+      ...{ PageDown: Math.min(last, at + page), PageUp: Math.max(0, at - page) },
+    }[e.key]
+    if (to !== undefined) {
+      const next = visible[to]
       if (next !== undefined) {
         if (e.shiftKey) pick(next, e)
         else {
