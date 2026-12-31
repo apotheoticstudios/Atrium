@@ -105,6 +105,10 @@ such as after an update, as `missing`. `set` adds all of them to the file that i
 of other mods and for every save. Then these are the defaults, and `reset` goes back to them. `needs` says which switch has to be on for a setting to count, as the game greys it
 out or hides it otherwise: the ID of a switch, `{"not": …}`, `{"any": […]}`, or null for what only the game knows.
 
+A setting of a menu for which its mod brings no value is null. It can be set, since MCM Helper takes what is in the file of the user.
+
+`game` has the keys that Skyrim uses, from its `controlmap.txt` and `ControlMap_Custom.txt`, and those of ENB and ReShade (`by`), from `[INPUT]` in `enblocal.ini` and `ReShade.ini` beside the game. They are only shown.
+
 Four things say how a menu shows a setting in the game: `at` is its place in the two columns, `head` that of its headline, `format` how a number is written, and `clears` is there for a key that can be taken away.
 
 Of the plugins, the INI and TOML files directly in `SKSE\Plugins` are read, and those that belong to a plugin by their names: beside `Lamp.dll` also `Lamp.json`, `Lamp\Lamp.json` and files in `Lamp` with a name

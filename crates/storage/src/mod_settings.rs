@@ -247,7 +247,7 @@ impl Store {
             let problem = |one: Mod| {
                 let said = one.damaged.unwrap_or_default();
                 let file = said.split(": ").next().unwrap_or_default();
-                let text = "Nothing can read this file, so the mod may forget your settings or not work. Mod settings can put back the one that the mod brought.";
+                let text = "Their file cannot be read, so the mod may forget what you set, or not work. Mod settings can put back the file of the mod.";
                 Problem {
                     key: format!("{DAMAGED}{}", one.name),
                     level: "warning",

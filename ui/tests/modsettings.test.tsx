@@ -171,7 +171,7 @@ async function open(
   const saves: InSaves[] = []
   const order: string[] = []
   const waiting: (() => void)[] = []
-  let lists = 0
+  let [lists, checks] = [0, 0]
   const ask = (async (type: string, body: Sent) => {
     if (type === 'modSettings') {
       if (lists++) await more.list?.()
@@ -200,7 +200,10 @@ async function open(
       return null
     })
   }) as Desk['ask']
-  const list = async () => more.wrong ?? []
+  const list = async () => {
+    checks++
+    return more.wrong ?? []
+  }
   await mount({ desk: { ...desk, ask }, problems: { ...problems, list } })
   await wait(200)
   await openMenus()
@@ -211,6 +214,7 @@ async function open(
     order,
     answer: () => act(async () => waiting.shift()!()),
     lists: () => lists,
+    checks: () => checks,
   }
 }
 async function openMenus() {
@@ -1515,7 +1519,14 @@ async function alone(mods: ModSettings, at: string, off?: string) {
         ComponentProps<typeof ModSettingsWindow>,
         'profile' | 'installed'
       >)}
-      {...{ save: same, refresh: same, tell: nothing, close: nothing, supply: () => null }}
+      {...{
+        save: same,
+        refresh: same,
+        tell: nothing,
+        close: nothing,
+        supply: () => null,
+        repaired: nothing,
+      }}
       deploy={{ off, go: nothing }}
       others={[]}
       desk={{ ...desk, ask }}
@@ -1809,6 +1820,9 @@ test('a mod that brings no values can still be set, and what only the game knows
   const { sent } = await open({ mods })
   await act(async () => lines()[0].click())
   expect(row('New lamp').textContent).toContain('?')
+  expect(text('.at-told')).toBe(
+    '“?” and “Not known”: Only the game knows it yet. You can still set it.',
+  )
   expect(row('Follows').textContent).toContain('Only in the game')
   await act(async () => row('New lamp').querySelector<HTMLElement>('[role=switch]')!.click())
   await saveAll()
@@ -1825,7 +1839,7 @@ test('a damaged file says so, and gives way to the one of the mod', async () => 
     ...{ key: 'DAMAGED_SETTINGS:Rain.ini', level: 'warning', title: 'Damaged', text: '' },
     ...{ files: [], mods: [], fix: null, silenced: false },
   }
-  const { sent, lists } = await open({ mods, asIs: true, wrong: [wrong] })
+  const { sent, lists, checks } = await open({ mods, asIs: true, wrong: [wrong] })
   expect(lineOf('Quiet Rain')!.textContent).toBe('Quiet RainIts settings file is damaged')
   // Problems leads here too.
   await press('Close')
@@ -1836,10 +1850,12 @@ test('a damaged file says so, and gives way to the one of the mod', async () => 
   expect(say()).toContain(damaged)
   expect(text('.at-mcm h3')).toBe('Its settings file is damaged')
   const before = lists()
+  const checked = checks()
   Object.assign(rain, whole, { damaged: undefined })
   await press('Use the file of the mod')
   await wait()
   expect(sent).toEqual([{ name: 'Rain.ini', id: '', value: null, missing: false }])
+  await until(() => checks() > checked)
   expect(lists()).toBe(before + 1)
   expect(groups()[0]).toContain('Drops')
   expect(lineOf('Quiet Rain')!.textContent).toBe('Quiet Rain' + whole.pages[0].settings.length)

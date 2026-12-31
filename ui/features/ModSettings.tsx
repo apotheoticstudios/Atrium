@@ -307,6 +307,8 @@ type Props = {
   save: () => Promise<Target>
   /** For a new mod in the library. */
   refresh: () => Promise<unknown>
+  /** A file is not damaged any more, so Problems has to look again. */
+  repaired: () => void
   tell: (note: Note) => void
   /** The way to a mod that is missing. */
   supply: (page: number, name: string) => ReactNode
@@ -400,6 +402,7 @@ export function ModSettings({
   off,
   save,
   refresh,
+  repaired,
   tell,
   supply,
   close,
@@ -696,6 +699,7 @@ export function ModSettings({
       const changes = [{ name, id: '', value: null, missing: false }]
       const [why] = await desk.ask('setModSettings', { target: await save(), changes })
       if (why) setError(why)
+      else repaired()
       setTurn((n) => n + 1)
     } catch (err) {
       setError(failure(err).message)
@@ -1175,10 +1179,18 @@ export function ModSettings({
       />
     )
   }
-  /** What the line below a page says about one of its settings. */
+  const isOpen = (menu: ModMenu, setting: ModSetting) =>
+    isSetting(setting) && !isFixed(setting) && valueOf(menu, setting) === null
+  /** What the line below a page says about one of its settings, or before anybody points at one. */
   const about = (key: string) => {
     const line = byId.get(key)
-    if (!line) return
+    if (!line) {
+      const has = pages.some(({ settings }) => settings.some((one) => isOpen(open!.menu, one)))
+      const text = has
+        ? `“?” and “${UNKNOWN}”: ${OPEN}`
+        : 'Point at a setting to see what it is for.'
+      return <p className="t-small muted">{text}</p>
+    }
     const { menu } = line
     const setting = withHeld(menu, line.setting)
     const { default: brought, why } = setting
@@ -1195,7 +1207,9 @@ export function ModSettings({
           </span>
         )}
         <p className="t-small">
-          {[helpOf(setting), off, isSetting(setting) && why].filter(Boolean).join('\n')}
+          {[helpOf(setting), off, isOpen(menu, setting) && OPEN, isSetting(setting) && why]
+            .filter(Boolean)
+            .join('\n')}
         </p>
       </>
     )
@@ -1452,7 +1466,7 @@ export function ModSettings({
         </>
       }
     >
-      <Told of={open && !hits ? about : undefined}>
+      <Told of={open && !hits && !open.menu.damaged ? about : undefined}>
         {/* A new one for each page, so that it starts at its top. */}
         <section
           className="at-pane at-mcm"
@@ -1733,7 +1747,7 @@ function Told({ of, children }: { of?: (key: string) => ReactNode; children: Rea
       {of && (
         // Each control has this text itself.
         <div className="at-told" aria-hidden="true">
-          {of(key) ?? <p className="t-small muted">Point at a setting to see what it is for.</p>}
+          {of(key)}
         </div>
       )}
     </>
@@ -2331,6 +2345,7 @@ function KeySheet({ profile, groups }: { profile: string; groups: KeysOf[] }) {
 }
 
 const UNKNOWN = 'Not known'
+const OPEN = 'Only the game knows it yet. You can still set it.'
 function Field({ id, setting, value, idle, told, set }: Control & { told: boolean }) {
   const now = value === null ? '' : String(value)
   const [draft, setDraft] = useState(now)

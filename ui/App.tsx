@@ -1736,6 +1736,7 @@ export function App(props: AppProps) {
               }}
               save={save}
               refresh={() => perform({ type: 'load' })}
+              repaired={health.again}
               tell={setNote}
               supply={frame.supply}
               close={() => setPopup(undefined)}
