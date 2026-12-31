@@ -183,4 +183,6 @@ export type Looks = {
   people: People
   /** Where "Undo changes" takes these back to, if they changed since then. */
   people_before?: People | null
+  /** What was saved before, the newest first. */
+  earlier?: { at: number; rules: LooksRules }[]
 }

@@ -913,6 +913,65 @@ test('one person can have a look of their own', async () => {
   ])
 })
 
+test('the look of one person can go to others too, if it can fit them', async () => {
+  const [hilde, olaf] = TWO.plan!.npcs
+  const npcs = [hilde!, { ...person('Gerda'), woman: true }, olaf!]
+  const sent = await made(() => ({ ...TWO, plan: { ...TWO.plan!, npcs } }))
+  await press('Give everyone a look')
+  await looked()
+  await find('hilde')
+  await press('Hilde')
+  await press('Choose a look: Hilde')
+  // There is nothing to share yet.
+  expect(text('.at-pane')).not.toContain('The same for others')
+  await choose('Shape of Hilde', 'Slim')
+  await looked()
+  // What is made for women is not for him.
+  await type(labelled('Add a person'), 'olaf')
+  expect(text('.at-pane')).toContain('Nobody else has this name.')
+  await type(labelled('Add a person'), 'ger')
+  await press('Add: Gerda')
+  await looked()
+  const rule = { presets: ['Slim'], skins: [], paints: [], chance: 100 }
+  const both = { name: 'Hilde and Gerda', who: { npcs: ['0xHilde', '0xHilde2', '0xGerda'] } }
+  expect(sent.at(-1)!.rules).toEqual([{ ...both, ...rule }])
+  expect(chosen('Shape of Hilde and Gerda')).toEqual(['Slim'])
+  await press('Take out: Hilde')
+  await looked()
+  const one = { name: 'Gerda', who: { npcs: ['0xGerda'] } }
+  expect(sent.at(-1)!.rules).toEqual([{ ...one, ...rule }])
+})
+
+test('a list of looks that was saved before comes back with one press', async () => {
+  const guards = { name: 'Guards', who: { groups: ['Guards'] }, presets: ['Slim'], chance: 25 }
+  const saved: LooksRules = { everybody: true, rules: [], player: null }
+  const bold: LooksRules = {
+    ...{ everybody: true, rules: [{ ...guards, skins: [], paints: [] }], player: 'Slim' },
+    ...{ shares: { start: 'bold' }, heights: 4 },
+  }
+  // One look, which two people share.
+  const two = { name: 'Two', who: { npcs: ['0xHilde', '0xHilde2', '0xOlaf'] }, presets: ['Slim'] }
+  const own: LooksRules = {
+    ...{ ...saved, rules: [{ ...two, skins: [], paints: [], chance: 100 }] },
+    shares: { women: { presets: { slim: 20 } } },
+  }
+  const earlier = [saved, bold, own].map((rules, i) => ({ at: (3 - i) * 1e12, rules }))
+  const sent = await made(() => ({ ...TWO, saved, earlier }))
+  await looked()
+  const all = () => [...document.querySelectorAll('.earlier li')].map((one) => one.textContent)
+  // The one that is saved now is no earlier one.
+  expect(all()).toHaveLength(2)
+  expect(all()[0]).toContain('Bold, 1 group, heights, your character')
+  expect(all()[1]).toContain('Your own sliders, 2 people')
+  await press(document.querySelector('.earlier button')!.getAttribute('aria-label')!)
+  await looked()
+  expect(sent.at(-1)).toEqual(bold)
+  expect(all()).toHaveLength(1)
+  await press('Undo changes')
+  await looked()
+  expect(sent.at(-1)).toEqual(saved)
+})
+
 test('a choice for one person that comes to nothing says so', async () => {
   const [hilde] = TWO.plan!.npcs
   const npcs = [{ ...hilde!, shape: 'A', shape_by: 'by the rule "Guards"' }]

@@ -2,7 +2,7 @@
 //! turns them into files for its engine in the game. It is not a part of Atrium. Without it, the
 //! window for that is not there.
 use crate::{
-    clothing::{self, in_window, Files, Ready, OVER},
+    clothing::{self, in_window, Earlier, Files, Ready, OVER},
     health::winner,
     helper::Helper,
     library,
@@ -110,6 +110,8 @@ pub struct Looks {
     people: People,
     /// Where "Undo changes" takes `people` back to, if they changed since then.
     people_before: Option<People>,
+    /// What was saved before, the newest first.
+    earlier: Vec<Earlier<Rules>>,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Choices {
@@ -272,6 +274,7 @@ impl Store {
             saved,
             people_before: self.people_before(&target.id, SUBJECT)?,
             people,
+            earlier: self.earlier_lists(SUBJECT, LIST, |rules: &mut Rules| rules.people = None)?,
         })
     }
 
@@ -553,6 +556,11 @@ mod tests {
         deploy(&mut world);
         assert_eq!(ask(&mut world, &everybody).unwrap()["needed"], true);
         assert_eq!(keep(&mut world, &everybody).unwrap().made, Made::Updated);
+        // Each list that was saved is still there once.
+        let now = ask(&mut world, &Rules::default()).unwrap();
+        let earlier = now["earlier"].as_array().unwrap();
+        let lists: Vec<_> = earlier.iter().map(|one| &one["rules"]).collect();
+        assert_eq!(lists, [&all, &json!(heights), &json!(guards())]);
     }
 
     #[test]

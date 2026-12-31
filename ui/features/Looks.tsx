@@ -1,7 +1,7 @@
 import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Bag, Looks as Answer, LooksRule, LooksRules, LookTags, Sex, Tagged } from '../looks'
 import type { IconName } from '../icons'
-import type { Reason } from '../people'
+import type { Person, Reason } from '../people'
 import { Acts, Back, Bench, Choices, Find, Part, settled, Switch, Tiles, type Tile } from './Bench'
 import { Sliders, type Side } from './Kinds'
 import { Crowd, isIn } from './Crowd'
@@ -25,12 +25,14 @@ import {
 } from './LookTypes'
 import {
   apart,
+  Earlier,
   Everybody,
   NOBODY,
   Kept,
   LastGame,
   ONE,
   Other,
+  Others,
   plainer,
   put,
   rest,
@@ -863,6 +865,22 @@ export function Looks({
             )}
           </Now>
         )}
+        {theirs && (
+          <Others
+            rule={theirs}
+            all={lines.filter(
+              ({ woman }) =>
+                typeof woman !== 'boolean' || sexes.includes(woman ? 'female' : 'male'),
+            )}
+            disabled={saving}
+            set={({ name, ids }) => {
+              const others = rules.filter((one) => one !== theirs)
+              const next = { ...theirs, name, who: { npcs: ids } }
+              choose({ ...all, rules: put(others, next, true, taken) })
+              meet({ name, ids })
+            }}
+          />
+        )}
         {(shapes.length > 0 || rule.presets.length > 0) && (
           <ByType
             {...by}
@@ -1439,12 +1457,35 @@ export function Looks({
             )}
             <Problems {...{ plan, open, supply }} hints disabled={saving} />
             {!failed && last}
+            <Earlier
+              all={is.earlier ?? []}
+              now={[all, is.saved]}
+              about={(rules) => inShort(rules, lines)}
+              disabled={saving}
+              use={choose}
+            />
           </>
         )}
         {isBare && bodies}
       </section>
     </Bench>
   )
+}
+
+/** What is in a list, in a few words. */
+function inShort({ everybody, rules, player, heights, shares }: LooksRules, all: Person[]) {
+  const ids = new Set(rules.flatMap(({ who }) => who.npcs ?? []))
+  const own = sizeOf(all.filter(({ id }) => ids.has(id)))
+  const groups = rules.filter(({ who }) => !who.npcs).length
+  const has = [shares?.women, shares?.men].some((one) => one?.presets)
+  const start = shares?.start ?? (has ? undefined : 'mixed')
+  return [
+    ...(everybody ? [STARTS.find(({ value }) => value === start)?.name ?? 'Your own sliders'] : []),
+    ...(groups ? [count(groups, 'group')] : []),
+    ...(own ? [people(own)] : []),
+    ...(heights ? ['heights'] : []),
+    ...(player === null ? [] : ['your character']),
+  ].join(', ')
 }
 
 /** What does not work, with the way to the tool that can repair it. */
