@@ -431,6 +431,29 @@ test('Reinstall installs the stored files again, and says when nothing was missi
   expect(document.querySelector('dialog')).toBeNull()
 })
 
+test('one mod that cannot be reinstalled does not hold up the others', async () => {
+  await twoMods()
+  const mods = ['Oak', 'Snow']
+  const [oak, snow] = await Promise.all(mods.map(async (name) => modOf(await load(), name).id))
+  const own = problem({ title: 'Both are broken', fix: 'reinstall', mods: [oak, snow] })
+  const again: string[] = []
+  const reinstall: typeof library.reinstall = async (id) => {
+    if (id === oak) throw { message: 'The library has lost this archive.' }
+    return library.reinstall(id)
+  }
+  const importZip: typeof library.importZip = async (token, about, ...rest) => {
+    again.push(about.name)
+    return library.importZip(token, about, ...rest)
+  }
+  await mount({ ...fake(async () => [own]), library: { ...library, reinstall, importZip } })
+  await visit('problems')
+  await pressIn('Both are broken', 'Reinstall')
+  await installed()
+  expect(again).toEqual(['Snow'])
+  // “Nothing was missing” about the other one does not take its place.
+  expect(text('.at-note')).toContain('Can’t reinstall Oak')
+})
+
 test('SkyHUD without settings leads to its presets, or to its page', async () => {
   await demo()
   await twoMods()

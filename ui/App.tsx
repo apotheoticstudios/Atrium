@@ -1071,16 +1071,20 @@ export function App(props: AppProps) {
   /** Offers the ZIPs that the library kept of these versions. */
   async function reinstall(ids: string[]) {
     const offers: Offer[] = []
-    try {
-      for (const id of ids) {
-        const { modId, name, version, author, category, archive } = variants.get(id)!
-        const about = { name, version, author, category }
-        const own = { as: modId, about, stored: true, choices: archive?.choices }
+    const failed: string[] = []
+    let text = ''
+    for (const id of ids) {
+      const { modId, name, version, author, category, archive } = variants.get(id)!
+      const about = { name, version, author, category }
+      const own = { as: modId, about, stored: true, choices: archive?.choices }
+      try {
         offers.push({ ...(await library!.reinstall(id)), ...own })
+      } catch (err) {
+        failed.push(name)
+        text = failure(err).message
       }
-    } catch (err) {
-      setNote({ kind: 'cross', title: 'Can’t reinstall this', text: failure(err).message })
     }
+    if (failed.length) setNote({ kind: 'cross', title: `Can’t reinstall ${list(failed)}`, text })
     receive(offers)
   }
 
@@ -1699,7 +1703,10 @@ export function App(props: AppProps) {
             save={save}
             refresh={() => perform({ type: 'load' })}
             assign={assign}
-            tell={setNote}
+            tell={(told) =>
+              // That all is well with one archive must not hide what is wrong with another.
+              setNote((note) => (told.kind === 'check' && note?.kind === 'cross' ? note : told))
+            }
             lock={(on) => {
               locked.current.import = on
             }}
