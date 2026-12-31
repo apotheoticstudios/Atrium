@@ -1333,6 +1333,8 @@ export function ModSettings({
     open && open.menu.pages.some(({ settings }) => settings.some(isInAFile))
       ? 'Same in every save'
       : undefined
+  /** What is set here goes into every save. */
+  const counted = !!(running && open && !open.menu.leftOut && inASave(open.menu))
   /** Our part in the game is not there, so nothing in a save can be set. */
   const held =
     !!open &&
@@ -1772,7 +1774,7 @@ export function ModSettings({
                   </Settings>
                 ))
               ) : (
-                <Columns settings={page!.settings}>
+                <Columns settings={page!.settings} marked={counted}>
                   {(setting, game) => rowOf(open.menu, setting, { game })}
                 </Columns>
               )}
@@ -1783,7 +1785,7 @@ export function ModSettings({
                 </p>
               )}
               {open.menu.shared && counts && <p className="t-small muted">Same in all profiles.</p>}
-              {running && !open.menu.leftOut && inASave(open.menu) && (
+              {counted && (
                 <p className="t-small muted">
                   {open.menu.unseen
                     ? 'These are the values of a new game.'
@@ -1832,9 +1834,12 @@ function Told({ of, children }: { of?: (key: string) => ReactNode; children: Rea
 /** The settings of a page in two columns. Menus of the game say where each one is. */
 function Columns({
   settings,
+  marked,
   children,
 }: {
   settings: ModSetting[]
+  /** Each name leaves room for the mark that it is set in every save, so none moves. */
+  marked: boolean
   children: (setting: ModSetting, place: CSSProperties) => ReactNode
 }) {
   const isPlaced = settings.every(({ at }) => at !== undefined)
@@ -1847,7 +1852,7 @@ function Columns({
       : { gridRow: rows.indexOf(at >> 1) + 1, gridColumn: (at % 2) + 1 }
   let last = ''
   return (
-    <ul className="at-facts game">
+    <ul className="at-facts game" data-marked={marked || undefined}>
       {settings.map((setting, i) => {
         const title = plain(setting.group)
         const isNew = isPlaced ? setting.head !== undefined : title !== last
