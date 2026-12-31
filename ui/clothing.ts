@@ -36,7 +36,7 @@ export type ClothingMod = {
 /** An outfit or a piece. `clothingPictures` draws it. */
 export type Garment = { id: string; name: string }
 export type Worn = Garment & { pieces?: string[] }
-/** Clothes from the front in plain grey on a clear background, without anybody in them. */
+/** Clothes from the front in their colours on a clear background, without anybody in them. */
 export type ClothingPicture = {
   id: string
   /** For `src` of an image. Both are the same if men and women wear the same. */

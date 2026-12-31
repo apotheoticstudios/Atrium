@@ -150,7 +150,8 @@ pub struct Picture {
 }
 
 /// What the program looks at in Data: plugins with their names, which meshes there are, who dresses
-/// people already, and what fits the body.
+/// people already, and what fits the body. It also looks at the colours of pieces that it combines,
+/// but another texture alone is no reason to do all of it again.
 pub(crate) fn reads(key: &str) -> bool {
     let kind = key.rsplit_once('.').map_or("", |(_, kind)| kind);
     match key.split_once('/') {
@@ -292,7 +293,8 @@ impl Store {
         let reads = self.sees(&target.id, &OWN[1])?;
         let ready = self.ready_for(&PROGRAM, program.ok_or(MISSING)?, target, true)?;
         let (_, files) = ready.write(rules)?;
-        if !files.is_empty() && !ready.data.join(DISTRIBUTOR).is_file() {
+        // The list alone needs nobody to read it.
+        if files.len() > 1 && !ready.data.join(DISTRIBUTOR).is_file() {
             return Err(NO_DISTRIBUTOR);
         }
         let _guard = library::wait(&self.1, progress)?;
@@ -433,7 +435,8 @@ impl Ready {
         self.helper.ask(command, fine, &self.data, PATIENCE)
     }
 
-    /// Who gets what, and the files for it by their keys. None of these if nobody gets anything.
+    /// Who gets what, and the files for it by their keys. None of these without rules. If nobody
+    /// gets anything, only the list is there, for later.
     fn write(&self, rules: &Rules) -> Result<(Option<Plan>, Files)> {
         if rules.rules.is_empty() {
             return Ok(Default::default());
@@ -444,17 +447,17 @@ impl Ready {
         let mut command = self.command("write");
         command.arg(&list).arg(&output);
         let plan: Plan = PROGRAM.parse(&self.ask(command)?)?;
-        let mut files = Files::new();
+        let (mut files, mut made) = (Files::new(), vec![list]);
         if !plan.npcs.is_empty() {
-            let made = fs::read_dir(&output)?.map(|file| file.map(|file| file.path()));
-            let mut made = made.collect::<std::io::Result<Vec<_>>>()?;
-            made.push(list);
-            for file in made {
-                let name = file.file_name().unwrap_or_default();
-                let name = name.to_string_lossy().into_owned();
-                if let Some((path, key)) = data_path(&name) {
-                    files.insert(key, (path, file, name, false));
-                }
+            for file in fs::read_dir(&output)? {
+                made.push(file?.path());
+            }
+        }
+        for file in made {
+            let name = file.file_name().unwrap_or_default();
+            let name = name.to_string_lossy().into_owned();
+            if let Some((path, key)) = data_path(&name) {
+                files.insert(key, (path, file, name, false));
             }
         }
         Ok((Some(plan), files))
@@ -775,17 +778,30 @@ mod tests {
     }
 
     #[test]
-    fn without_anybody_to_dress_it_says_which_mod_to_turn_off() {
+    fn without_rules_it_says_which_mod_to_turn_off() {
         let mut world = world();
         let guards = rules(&["Guards"], json!({}));
         let id = keep(&mut world, &guards).unwrap().id;
         deploy(&mut world);
+        assert_eq!(ask(&mut world, &Rules::default()).unwrap()["needed"], true);
+        let kept = keep(&mut world, &Rules::default()).unwrap();
+        assert_eq!((kept.made, &kept.id), (Made::Nothing, &id));
+
+        // Nobody gets anything by these. They wait until the mods are back, also without the mod
+        // that dresses people.
         let nobody = rules(&["Guards"], json!({ "Silk.esp": null, "Wool.esp": null }));
-        for none in [Rules::default(), nobody] {
-            assert_eq!(ask(&mut world, &none).unwrap()["needed"], true);
-            let kept = keep(&mut world, &none).unwrap();
-            assert_eq!((kept.made, &kept.id), (Made::Nothing, &id));
-        }
+        world.rows[0].enabled = false;
+        world.save();
+        deploy(&mut world);
+        assert_eq!(ask(&mut world, &nobody).unwrap()["needed"], true);
+        assert_eq!(keep(&mut world, &nobody).unwrap().made, Made::Updated);
+        deploy(&mut world);
+        assert!(data(&world).join(LIST).is_file() && !data(&world).join(INI).exists());
+        let now = ask(&mut world, &nobody).unwrap();
+        assert_eq!(
+            (&now["needed"], &now["saved"]),
+            (&json!(false), &json!(nobody))
+        );
         world.rows.last_mut().unwrap().enabled = false;
         world.save();
         let none = ask(&mut world, &Rules::default()).unwrap();
