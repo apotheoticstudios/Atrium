@@ -1,4 +1,5 @@
 import {
+  Fragment,
   useCallback,
   useEffect,
   useId,
@@ -23,7 +24,7 @@ import {
 } from '../modsettings'
 import type { Desk } from '../requests'
 import type { Profile, Target } from '../types'
-import { Icon } from '../icons'
+import { Icon, type IconName } from '../icons'
 import { Bench, Find, Part, Switch } from './Bench'
 import { failure } from './failure'
 import { hint } from './Hint'
@@ -66,6 +67,31 @@ const inWords = (setting: ModSetting, value: Value) => {
   if (setting.kind !== 'list') return String(value)
   const at = typeof value === 'number' ? value : setting.options.indexOf(String(value))
   return plain(setting.labels[at] ?? String(value))
+}
+const ICONS: Record<ModSetting['kind'], IconName> = {
+  ...{ toggle: 'switch', slider: 'number', number: 'number', list: 'choice' },
+  ...{ text: 'text', color: 'colour', key: 'key' },
+}
+/** A value as it looks in its control: a key as a key, and a colour with the colour itself. */
+const Shown = ({
+  setting,
+  value,
+  short = false,
+}: {
+  setting: ModSetting
+  value: Value
+  /** There is no room for the code of a colour. */
+  short?: boolean
+}) => {
+  const words = inWords(setting, value) || 'nothing'
+  if (setting.kind === 'key' && Number(value) > 0) return <kbd>{words}</kbd>
+  if (setting.kind !== 'color' || !value) return words
+  return (
+    <>
+      <i className="patch" style={{ backgroundColor: String(value) }} />
+      {!short && words}
+    </>
+  )
 }
 /** Menus can have the tags for colours and sizes in a text that the game knows. */
 const plain = (text: string) => text.replace(/<\/?(font|b|i|u|p|br|img)\b[^>]*>/gi, '').trim()
@@ -538,7 +564,11 @@ export function ModSettings({
     ]
   }
   const isTwice = (line: Line) => alsoOf(line).length > 0
-  const rowOf = (menu: ModMenu, setting: ModSetting, before?: Before, use?: Value) => {
+  const rowOf = (
+    menu: ModMenu,
+    setting: ModSetting,
+    { before, use, note }: { before?: Before; use?: Value; note?: ReactNode } = {},
+  ) => {
     const id = idOf(menu, setting)
     const value = valueOf(menu, setting)
     const others = alsoOf({ menu, setting })
@@ -548,12 +578,21 @@ export function ModSettings({
         {...{ setting, value }}
         first={before ? before.value : first.get(id)}
         use={use}
+        note={note}
         error={refused.get(id)}
         also={
-          others.length
-            ? `Also used by ${list(others)}` +
-              (free.length ? `. Free: ${list(free.map(keyName))}` : '')
-            : undefined
+          others.length > 0 && (
+            <>
+              Also used by {list(others)}
+              {free.length > 0 && '. Free:'}
+              {free.map((key) => (
+                <Fragment key={key}>
+                  {' '}
+                  <kbd>{keyName(key)}</kbd>
+                </Fragment>
+              ))}
+            </>
+          )
         }
         idle={idle(menu, setting)}
         disabled={!!off}
@@ -662,6 +701,7 @@ export function ModSettings({
             {allKeys.count > 0 && pinned && (
               <RailLine
                 name="All keys"
+                icon="key"
                 about="The keys of all mods, first those that do more than one thing"
                 here={onKeys}
                 worst={allKeys.parts.some(({ lines }) => lines.some(isTwice)) ? TWICE : undefined}
@@ -672,6 +712,7 @@ export function ModSettings({
             {saves && pinned && (
               <RailLine
                 name="In every save"
+                icon="save"
                 about="Settings that a mod keeps in the save, set in all your saves"
                 here={onSaves}
                 worst={troubled ? NOT_SET : undefined}
@@ -682,6 +723,7 @@ export function ModSettings({
             {fresh.length > 0 && pinned && (
               <RailLine
                 name="New from updates"
+                icon="downloads"
                 about="What an update of a mod changed, and you never did"
                 here={onFresh}
                 end={leftOf(fresh).toLocaleString('en-US')}
@@ -691,6 +733,7 @@ export function ModSettings({
             {changed.mods.length > 0 && pinned && (
               <RailLine
                 name="Changed"
+                icon="changed"
                 about="All settings that are not as their mods brought them"
                 here={onChanged}
                 end={changed.total.toLocaleString('en-US')}
@@ -700,6 +743,7 @@ export function ModSettings({
             {earlier.length > 0 && pinned && (
               <RailLine
                 name="Earlier changes"
+                icon="earlier"
                 about="What you changed here before, the newest first"
                 here={onEarlier}
                 end={earlier.filter(({ differs }) => differs).length.toLocaleString('en-US')}
@@ -709,41 +753,50 @@ export function ModSettings({
             {others.length > 0 && pinned && (
               <RailLine
                 name="From another profile"
+                icon="profiles"
                 about="What is set differently in your other profiles"
                 here={onTheirs}
                 go={() => goTo(THEIRS)}
               />
             )}
-            {found.map(({ menu, total }) => (
-              <div key={menu.name}>
-                <RailLine
-                  name={plain(menu.title)}
-                  here={menu === open?.menu}
-                  own={changedOf([menu]) > 0}
-                  end={total.toLocaleString('en-US')}
-                  go={() => {
-                    setChosen(menu.name)
-                    setAt(0)
-                  }}
-                />
-                {menu === open?.menu && !wanted && pages.length > 1 && (
-                  <div className="pages" role="group" aria-label={'Pages of ' + plain(menu.title)}>
-                    {pages.map(({ title }, i) => (
-                      <Tool
-                        key={i}
-                        pressed={pages[i] === page}
-                        onClick={() => {
-                          setChosen(menu.name)
-                          setAt(i)
-                        }}
+            {found.length > 0 && (
+              <div className="cats">
+                {found.map(({ menu, total }) => (
+                  <div key={menu.name}>
+                    <RailLine
+                      name={plain(menu.title)}
+                      here={menu === open?.menu}
+                      own={changedOf([menu]) > 0}
+                      end={total.toLocaleString('en-US')}
+                      go={() => {
+                        setChosen(menu.name)
+                        setAt(0)
+                      }}
+                    />
+                    {menu === open?.menu && !wanted && pages.length > 1 && (
+                      <div
+                        className="pages"
+                        role="group"
+                        aria-label={'Pages of ' + plain(menu.title)}
                       >
-                        {plain(title) || 'Start'}
-                      </Tool>
-                    ))}
+                        {pages.map(({ title }, i) => (
+                          <Tool
+                            key={i}
+                            pressed={pages[i] === page}
+                            onClick={() => {
+                              setChosen(menu.name)
+                              setAt(i)
+                            }}
+                          >
+                            {plain(title) || 'Start'}
+                          </Tool>
+                        ))}
+                      </div>
+                    )}
                   </div>
-                )}
+                ))}
               </div>
-            ))}
+            )}
           </div>
           {all.problems.length > 0 && (
             <p className="t-small muted" tabIndex={0} {...hint(all.problems.join('\n'))}>
@@ -789,23 +842,37 @@ export function ModSettings({
             <Settings key={menu.name} settings={settings} above={plain(menu.title)}>
               {(setting) => {
                 const was = first.get(idOf(menu, setting))
-                const before = [
-                  was !== undefined && was !== valueOf(menu, setting) && ['Was', was],
-                  setting.default !== null && ['From the mod:', setting.default],
-                ].flatMap((one) =>
-                  one ? `${one[0]} ${inWords(setting, one[1] as Value) || 'nothing'}` : [],
+                const now = was === undefined || was === valueOf(menu, setting)
+                const { default: brought } = setting
+                const note = (!now || brought !== null) && (
+                  <>
+                    {!now && (
+                      <>
+                        Was <Shown {...{ setting }} value={was} />
+                        {brought !== null && '. '}
+                      </>
+                    )}
+                    {brought !== null && (
+                      <>
+                        From the mod: <Shown {...{ setting }} value={brought} />
+                      </>
+                    )}
+                  </>
                 )
-                const help = [before.join('. '), plain(setting.help)].filter(Boolean).join('\n')
-                return rowOf(menu, { ...setting, help })
+                return rowOf(menu, setting, { note })
               }}
             </Settings>
           ))
         ) : onEarlier ? (
           <Group title="">
             {earlier.map(({ menu, setting, before }) => {
-              const was = `Was ${inWords(setting, before.value)} until ${moment(before.at)}`
-              const help = plain(menu.title) + '\n' + was
-              return rowOf(menu, { ...setting, help }, before)
+              const note = (
+                <>
+                  {plain(menu.title) + '\n'}
+                  Was <Shown {...{ setting }} value={before.value} /> until {moment(before.at)}
+                </>
+              )
+              return rowOf(menu, { ...setting, help: '' }, { before, note })
             })}
           </Group>
         ) : onKeys ? (
@@ -1042,7 +1109,7 @@ function Take({
   about: string
   from: Offers
   off?: string
-  rowOf: (menu: ModMenu, setting: ModSetting, before: undefined, use: Value) => ReactNode
+  rowOf: (menu: ModMenu, setting: ModSetting, more: { use: Value }) => ReactNode
   all: () => void
 }) {
   return (
@@ -1063,7 +1130,7 @@ function Take({
           above={plain(menu.title)}
         >
           {(setting) =>
-            rowOf(menu, setting, undefined, lines.find((line) => line.setting === setting)!.value)
+            rowOf(menu, setting, { use: lines.find((line) => line.setting === setting)!.value })
           }
         </Settings>
       ))}
@@ -1159,6 +1226,7 @@ type Control = {
 function Row({
   first,
   use,
+  note,
   error,
   also,
   idle,
@@ -1170,9 +1238,11 @@ function Row({
   first: Value | undefined
   /** What another profile has there. */
   use?: Value
+  /** What it was before, or what the mod has. */
+  note?: ReactNode
   error?: string
   /** What else the same key does. */
-  also?: string
+  also?: ReactNode
   /** Why it does nothing now. */
   idle?: string
   set: (value: Value, reset?: boolean) => void
@@ -1190,6 +1260,7 @@ function Row({
   return (
     <li data-changed={changed || undefined}>
       <div>
+        <Icon name={ICONS[setting.kind]} className="kind" />
         <label
           className="t-body"
           htmlFor={fixed ? undefined : id}
@@ -1201,12 +1272,14 @@ function Row({
         >
           {name}
         </label>
-        {help && (
+        {(note || help) && (
           <span
             className="t-small muted"
             id={id + 'help'}
             data-short={(help.length > LONG && !open) || undefined}
           >
+            {note}
+            {note && help && '\n'}
             {help}
           </span>
         )}
@@ -1233,7 +1306,12 @@ function Row({
           Only in the game
         </span>
       ) : (
-        <Field {...control} {...{ id, set, idle }} disabled={disabled || !!idle} />
+        <Field
+          {...control}
+          {...{ id, set, idle }}
+          told={!!(note || help)}
+          disabled={disabled || !!idle}
+        />
       )}
       {use !== undefined ? (
         <Tool
@@ -1244,7 +1322,9 @@ function Row({
           disabled={disabled || use === value}
           onClick={() => set(use)}
         >
-          Use {inWords(setting, use) || 'nothing'}
+          <span>
+            Use <Shown {...{ setting }} value={use} short />
+          </span>
         </Tool>
       ) : (
         setting.kept !== undefined && (
@@ -1303,13 +1383,13 @@ const settled =
     return () => el.removeEventListener('change', change)
   }
 
-function Field({ id, setting, value, disabled, idle, set }: Control) {
+function Field({ id, setting, value, disabled, idle, told, set }: Control & { told: boolean }) {
   const [draft, setDraft] = useState(String(value))
   /** Somebody wants a number that has no name. */
   const [other, setOther] = useState(false)
   useEffect(() => setDraft(String(value)), [value])
   const name = nameOf(setting)
-  const about = [setting.help && id + 'help', idle && id + 'idle'].filter(Boolean)
+  const about = [told && id + 'help', idle && id + 'idle'].filter(Boolean)
   const says = { id, disabled, 'aria-describedby': about.join(' ') || undefined }
   const number = typeof value === 'number'
   const finish = (text: string) => {
@@ -1438,8 +1518,9 @@ function Key({ id, setting, value, disabled, set, name }: Control & { name: stri
   const [waiting, setWaiting] = useState(false)
   const [unknown, setUnknown] = useState(false)
   const now = keyName(Number(value))
+  const none = !(Number(value) > 0)
   // MCM Helper and SkyUI count -1 as no key, and most files of plugins 0.
-  const none = setting.place === 'plugin' || setting.id.startsWith('u') ? 0 : -1
+  const nothing = setting.place === 'plugin' || setting.id.startsWith('u') ? 0 : -1
   return (
     <div className="keys">
       <button
@@ -1470,18 +1551,20 @@ function Key({ id, setting, value, disabled, set, name }: Control & { name: stri
           ) : (
             'Press a key, Esc to cancel'
           )
+        ) : none ? (
+          'Set a key'
         ) : (
           <>
             <kbd>{now}</kbd> Change
           </>
         )}
       </button>
-      {Number(value) > 0 && setting.place !== 'save' && (
+      {!none && setting.place !== 'save' && (
         <Tool
           label={'No key for ' + name}
           title="No key"
           disabled={disabled}
-          onClick={() => set(none)}
+          onClick={() => set(nothing)}
         >
           <Icon name="cross" />
         </Tool>

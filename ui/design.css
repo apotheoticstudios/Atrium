@@ -6331,6 +6331,28 @@ body {
   grid-template-columns: minmax(0, 1fr) 220px 56px;
   padding: 6px 0;
 }
+.at-mcm li > div:has(> .kind) {
+  position: relative;
+  padding-left: 22px;
+}
+.at-mcm li > div > .kind {
+  position: absolute;
+  top: 2px;
+  left: 0;
+  width: 16px;
+  height: 16px;
+  color: var(--ink-muted);
+}
+.at-mcm .patch {
+  display: inline-block;
+  box-sizing: border-box;
+  width: 12px;
+  height: 12px;
+  margin-right: 4px;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  vertical-align: -2px;
+}
 .at-mcm li > div:first-child > * {
   display: block;
   overflow-wrap: anywhere;
@@ -6351,16 +6373,24 @@ body {
   gap: var(--space-1);
   overflow: visible;
 }
+.at-mcm .key > kbd {
+  margin-right: 6px;
+}
 .at-mcm .key {
   width: auto;
   height: 28px;
   padding: 0 10px 0 4px;
 }
-.at-mcm .key kbd {
+.at-mcm .key:not(:has(kbd)) {
+  padding: 0 10px;
+}
+.at-mcm kbd {
   display: inline-block;
+  box-sizing: border-box;
   min-width: 20px;
-  margin-right: 6px;
-  padding: 1px 6px;
+  padding: 0 5px;
+  border: 1px solid var(--line-strong);
+  border-bottom-width: 3px;
   border-radius: var(--radius-xs);
   background: var(--well);
   color: var(--ink);
@@ -6375,8 +6405,21 @@ body {
 }
 .at-mcm li > .kept {
   max-width: 100%;
+}
+.at-mcm .kept > span {
+  display: block;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+.at-mcm .kept .patch {
+  width: 28px;
+  margin: 0;
+}
+/* Without the pages above them, the mods need no line. */
+.at-librail > .scroll > .cats:first-child {
+  margin-top: 0;
+  padding-top: 0;
+  border-top: 0;
 }
 .at-mcm > .from {
   display: flex;

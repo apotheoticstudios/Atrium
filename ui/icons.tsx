@@ -620,6 +620,55 @@ const shapes = {
       d="M12 1.8 21 7v10l-9 5.2L3 17V7zM12 4.7 7 7.6l5 2.9 5-2.9zM5.5 10v5.6l5.2 3v-5.7zm13 0-5.2 2.9v5.7l5.2-3z"
     />
   ),
+  // Kinds of settings.
+  switch: (
+    <path
+      fillRule="evenodd"
+      d="M8 5.5h8a6.5 6.5 0 0 1 0 13H8a6.5 6.5 0 0 1 0-13zm8 3a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"
+    />
+  ),
+  number: (
+    <>
+      <rect x="2" y="10.25" width="6" height="3.5" rx="1" />
+      <rect x="9.5" y="5" width="5" height="14" rx="1.5" />
+      <rect x="16" y="10.25" width="6" height="3.5" rx="1" />
+    </>
+  ),
+  choice: (
+    <path
+      fillRule="evenodd"
+      d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm1.8 5.2 5.2 6.3 5.2-6.3z"
+    />
+  ),
+  text: (
+    <>
+      <rect x="4" y="3.5" width="16" height="4" rx="1" />
+      <rect x="10" y="5" width="4" height="15.5" rx="1" />
+    </>
+  ),
+  colour: <path d="M12 2c3.5 4.3 7 8 7 12.6a7 7 0 0 1-14 0C5 10 8.5 6.3 12 2z" />,
+  key: (
+    <path
+      fillRule="evenodd"
+      d="M5 2.5h14a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2zM6.7 5A1.2 1.2 0 0 0 5.5 6.2v8.6A1.2 1.2 0 0 0 6.7 16h10.6a1.2 1.2 0 0 0 1.2-1.2V6.2A1.2 1.2 0 0 0 17.3 5zM9 9h6v3H9z"
+    />
+  ),
+  // What happened to settings.
+  save: (
+    <path
+      fillRule="evenodd"
+      d="M5 3h11.2L21 7.8V19a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2zm2.5 2.5v4h7v-4zM7 13v5.5h10V13z"
+    />
+  ),
+  changed: (
+    <path d="M15.4 3.6a2 2 0 0 1 2.8 0l2.2 2.2a2 2 0 0 1 0 2.8L9 20l-5.4 1.4a.8.8 0 0 1-1-1L4 15z" />
+  ),
+  earlier: (
+    <path
+      fillRule="evenodd"
+      d="M12 2.5a9.5 9.5 0 1 0 0 19 9.5 9.5 0 0 0 0-19zm-1.4 4h2.8v4.9l3.2 2.2-1.6 2.3-4.4-3z"
+    />
+  ),
 }
 export type IconName = keyof typeof shapes
 

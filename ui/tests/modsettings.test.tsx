@@ -457,7 +457,7 @@ test('all keys are on one page, and those that do two things come first', async 
   expect(groups()).toEqual(before)
   expect(row('Rain key').textContent).not.toContain('Also')
   // G and H are used too, and now B.
-  expect(row('Other key').textContent).toContain('Also used by Skyrim (“Magic”). Free: V, N and U')
+  expect(row('Other key').textContent).toContain('Also used by Skyrim (“Magic”). Free: V N U')
   await press('Undo Rain key')
   await wait()
   expect(row('Rain key').textContent).toContain(
@@ -782,7 +782,7 @@ test('a key that is off now is in nobody’s way, but nobody calls it free', asy
   expect(before[0]).toEqual(['Keys that do more than one thing', 'Rain key'])
   expect(lineOf('All keys')!.textContent).toContain('A key does two things')
   // The switch of Magic Lamp is on, so its key G does nothing.
-  expect(row('Rain key').textContent).toContain('Also used by Skyrim (“Magic”). Free: H, V and B')
+  expect(row('Rain key').textContent).toContain('Also used by Skyrim (“Magic”). Free: H V B')
   expect(row('Other key').textContent).not.toContain('Also')
   await act(async () => lineOf('Magic Lamp')!.click())
   await press('Lamp burns')
@@ -1255,7 +1255,7 @@ test('a key can be taken away, in the way of its file', async () => {
   for (const name of ['No sign', 'With sign', 'Lamp key']) {
     await press('No key for ' + name)
     await wait()
-    expect(row(name).textContent).toContain('No key Change')
+    expect(row(name).textContent).toContain('Set a key')
     expect(button('No key for ' + name)).toBeUndefined()
   }
   expect(button('No key for In a save')).toBeUndefined()
@@ -1354,4 +1354,40 @@ test('while nothing can be deployed, the part in the game cannot be added', asyn
   const host = await alone({ mods: [], game: [], problems: [], saves }, '', 'A deployment runs')
   expect(host.querySelector<HTMLButtonElement>('.first button')!.disabled).toBe(true)
   host.remove()
+})
+
+test('the kind of a setting, a key and a colour are seen at a glance', async () => {
+  const all = structuredClone(MODS)
+  const { mods } = all
+  const lamp = mods[0].pages[0].settings
+  Object.assign(
+    lamp.find(({ id }) => id === 'iGlow')!,
+    { default: '#3366cc' },
+  )
+  Object.assign(
+    lamp.find(({ id }) => id === 'iKey')!,
+    { default: 24 },
+  )
+  lamp.push(own({ id: 'iNone', kind: 'key', title: 'No key yet', value: -1, default: 25 }))
+  lamp.push(own({ id: 'iNew', kind: 'key', title: 'New key', value: 50, default: -1 }))
+  lamp.push(own({ id: 'sLamp', kind: 'text', title: 'Lamp name', value: 'Old Lamp' }))
+  await open({ mods: all })
+  const sign = (name: string) => row(name).querySelector('.kind')!.innerHTML
+  const kinds = ['Lamp burns', 'Size', 'Shape', 'Glow', 'Lamp key', 'Lamp name'].map(sign)
+  expect(new Set(kinds).size).toBe(6)
+  // The same kind has the same symbol, also if it can only be changed in the game.
+  expect(sign('Follows')).toBe(kinds[0])
+  await act(async () => lineOf('Changed')!.click())
+  const keys = (name: string) =>
+    [...row(name).querySelectorAll('kbd')].map((key) => key.textContent)
+  expect(keys('Lamp key')).toEqual(['O', 'L'])
+  // No key is not a key that says so.
+  expect(keys('No key yet')).toEqual(['P'])
+  expect(keys('New key')).toEqual(['M'])
+  const patch = row('Glow').querySelector<HTMLElement>('.patch')!
+  expect(patch.style.backgroundColor).toBe('rgb(51, 102, 204)')
+  // The words are always there too.
+  expect(row('Glow').textContent).toContain('From the mod: #3366cc')
+  const about = row('Glow').querySelector('input')!.getAttribute('aria-describedby')!
+  expect(document.getElementById(about.split(' ')[0])!.textContent).toBe('From the mod: #3366cc')
 })
