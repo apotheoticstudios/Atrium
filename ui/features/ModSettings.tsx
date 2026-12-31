@@ -1601,15 +1601,18 @@ export function ModSettings({
               all={() => takeAll(different)}
             />
           ) : open?.menu.damaged ? (
-            <Part
-              title={DAMAGED.name}
-              about={`${open.menu.damaged.replace(/\.?$/, '.')} So the mod cannot read it either. The damaged file stays beside the new one, with “.damaged” at its end.`}
-              aside={
-                <Tool off={busy} onClick={() => void repair(open.menu)}>
-                  Use the file of the mod
-                </Tool>
-              }
-            />
+            <>
+              <Part
+                title={DAMAGED.name}
+                about="So your settings of this mod do not count. The damaged file stays beside the new one, with “.damaged” at its end."
+                aside={
+                  <Tool off={busy} onClick={() => void repair(open.menu)}>
+                    Use the file of the mod
+                  </Tool>
+                }
+              />
+              <p className="t-small muted">{open.menu.damaged}</p>
+            </>
           ) : open ? (
             <>
               {held && (

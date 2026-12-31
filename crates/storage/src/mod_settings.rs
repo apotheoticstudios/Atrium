@@ -187,7 +187,8 @@ impl Mod {
     }
     /// Whether these are from the file of an SKSE plugin, which has no menu that names them.
     fn is_plugin(&self) -> bool {
-        self.has("plugin")
+        // Only their files can be damaged and still be in the list, without a setting.
+        self.has("plugin") || self.damaged.is_some()
     }
     fn file(&self) -> String {
         let name = self.name.to_lowercase();
@@ -883,6 +884,32 @@ mod tests {
         let target = world.target();
         let store = &mut world.store;
         change(store, &target, [name, id], value, false)
+    }
+
+    #[test]
+    fn a_damaged_file_still_has_the_name_of_its_mod() {
+        let mut world = world();
+        let folder = world
+            .store
+            .deployed_data(&world.target().id, false)
+            .unwrap();
+        let file = folder.join("SKSE").join("Plugins").join("Lamp.ini");
+        let damaged = format!("{}: It is empty.", file.display());
+        let whole =
+            json!([{ "name": "Lamp.ini", "title": "Lamp", "pages": [], "damaged": damaged }]);
+        let config = data(&world).join("MCM/Config");
+        fs::create_dir_all(&config).unwrap();
+        fs::write(config.join("mods.json"), whole.to_string()).unwrap();
+        fs::remove_file(file).unwrap();
+        let all = ask(&mut world);
+        let is_it = |one: &&Value| one["name"] == "Lamp.ini";
+        let lamp = all["mods"].as_array().unwrap().iter().find(is_it).unwrap();
+        assert_eq!(
+            (&lamp["title"], &lamp["shared"]),
+            (&json!("Lamps"), &json!(false))
+        );
+        // Without the folders above Data.
+        assert!(lamp["damaged"].as_str().unwrap().starts_with("SKSE"));
     }
 
     #[test]

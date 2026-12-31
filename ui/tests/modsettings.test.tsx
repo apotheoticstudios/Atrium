@@ -1764,7 +1764,7 @@ test('a damaged file says so, and gives way to the one of the mod', async () => 
   expect(lineOf('Quiet Rain')!.textContent).toBe('Quiet RainIts settings file is damaged')
   await act(async () => lineOf('Quiet Rain')!.click())
   expect(say()).toContain(damaged)
-  expect(groups()).toEqual([['Its settings file is damaged']])
+  expect(text('.at-mcm h3')).toBe('Its settings file is damaged')
   const before = lists()
   Object.assign(rain, whole, { damaged: undefined })
   await press('Use the file of the mod')
