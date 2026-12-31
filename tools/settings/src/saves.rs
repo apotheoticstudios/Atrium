@@ -9,6 +9,7 @@ use crate::value::{self, Kind};
 use crate::{comments, game, scripts};
 use serde::Serialize;
 use serde_json::Value;
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::{env, fs, io};
 
@@ -154,10 +155,15 @@ pub fn read(
                 (setting.kept, setting.failed, setting.why) = (None, None, Some(why));
             }
         }
+        let mut before: HashMap<_, usize> = HashMap::new();
         for page in &mut pages {
             for setting in &mut page.settings {
                 let place = split(&setting.id).unwrap_or_default();
-                let look = looks.iter().find(|(other, _)| is_same(other, &place));
+                // Of some with the same names, each has a place of its own.
+                let nth = before.entry(setting.id.clone()).or_default();
+                let mut same = looks.iter().filter(|(other, _)| is_same(other, &place));
+                let look = same.nth(*nth);
+                *nth += 1;
                 setting.look = look.map(|(_, look)| look.clone()).unwrap_or_default();
                 let format = &setting.look.format;
                 setting.look.format = texts::format(format, &shown(format));
@@ -317,6 +323,9 @@ fn pages(
         let Some(kind) = kind(line, &shown) else {
             continue;
         };
+        // The engine sets neither of two with the same names.
+        let same = options.iter().filter(|(other, _)| is_same(other, place));
+        let twin = same.count() > 1;
         let is_here = |wish: &&&Vec<String>| {
             wish[0] == "set" && is_same(&wish[2..5], place) && wish[5] == line[0]
         };
@@ -324,7 +333,7 @@ fn pages(
         let first = first.iter().find(is_here).map(|wish| &wish[6]);
         let kept = wish.map(|_| !left_out(place));
         // Without it, it stays as each save has it.
-        let wish = wish.filter(|_| kept == Some(true));
+        let wish = wish.filter(|_| kept == Some(true) && !twin);
         let mut failed = menu
             .iter()
             .filter(|line| line[0] == "failed" && is_same(&line[1..4], place));
@@ -362,12 +371,6 @@ fn pages(
         if setting.kind == Kind::Shown && place[2].trim().is_empty() && line[2].trim().is_empty() {
             continue;
         }
-        // The engine sets neither of two with the same names.
-        let twin = options
-            .iter()
-            .filter(|(other, _)| is_same(other, place))
-            .count()
-            > 1;
         if at >= known {
             // The menu did not show it the last time, so nobody can say what else it can be.
             setting.place = Place::Game;
@@ -377,7 +380,7 @@ fn pages(
             (setting.value, setting.default) = (shown(&line[2]).into(), Value::Null);
         } else if twin || !on || left_out(&[]) || !can_change(&setting.kind) {
             setting.place = Place::Game;
-            if twin || can_change(&setting.kind) {
+            if (!on || left_out(&[])) && can_change(&setting.kind) {
                 setting.value = Value::Null;
             }
             (setting.default, setting.kept, setting.failed) = Default::default();

@@ -1190,8 +1190,8 @@ fn menus_that_live_in_the_save_are_shown_and_changed() {
     };
     assert_eq!(names("name"), ["LampMenu", "RainMenu"]);
     assert_eq!(names("title"), ["Magic Lamp", "Quiet Rain"]);
-    // Nothing here says whether the text is a button, and which of the twins is meant.
-    let twin = json!(["Look", "", "Twin", "game", null, null]);
+    // Nothing here says whether the text is a button. The twins can only be seen.
+    let twin = |on: bool| json!(["Look", "", "Twin", "game", on, null]);
     assert_eq!(
         short(0),
         json!([
@@ -1202,8 +1202,8 @@ fn menus_that_live_in_the_save_are_shown_and_changed() {
             ["Look", "Light", "Shape", "save", "Round", "Round"],
             ["Look", "Name", "Name", "save", "Old\tLamp", "Old\tLamp"],
             ["Look", "Name", "Size", "save", 38, 38],
-            twin,
-            twin,
+            twin(false),
+            twin(true),
         ])
     );
     // Without its entries, nobody can say what fits.

@@ -98,6 +98,9 @@ pub struct Look {
     /// Its place in the two columns: 0 and 1 are the first row, 2 and 3 the next one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<usize>,
+    /// The place of the one that the menu shows before it, in the same row or column.
+    #[serde(skip)]
+    pub after: Option<usize>,
     /// The place of its headline, for the first one below it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub head: Option<usize>,
@@ -541,6 +544,7 @@ impl Page {
             }
             return;
         }
+        self.name_all();
         let mut free = [0, 0];
         let mut place = |at: usize| {
             let row = free[at % 2].max(at / 2);
@@ -568,6 +572,28 @@ impl Page {
         if has_right && is_apart {
             self.settings
                 .sort_by_key(|setting| setting.look.at.map(|at| (at % 2, at)));
+        }
+    }
+
+    /// Menus often leave out the name of a second value, such as the limit beside a choice. It gets
+    /// the one of the line before it. A button is called by its word.
+    fn name_all(&mut self) {
+        for i in 0..self.settings.len() {
+            let (before, rest) = self.settings.split_at_mut(i);
+            let setting = &mut rest[0];
+            if !setting.title.trim().is_empty() {
+                continue;
+            }
+            if let (Kind::Shown, Value::String(word)) = (&setting.kind, &mut setting.value) {
+                setting.title = std::mem::take(word);
+                continue;
+            }
+            // Another state of the menu can have another line in that place. The last one is nearer.
+            let is_it =
+                |other: &&Setting| other.look.at.is_some() && other.look.at == setting.look.after;
+            if let Some(other) = before.iter().rev().find(is_it) {
+                setting.title.clone_from(&other.title);
+            }
         }
     }
 }

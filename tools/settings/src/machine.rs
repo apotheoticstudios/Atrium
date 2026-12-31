@@ -12,6 +12,8 @@ pub const MENU: &str = "ski_configbase";
 
 /// So much can one function do before it is given up, such as one that waits for something forever.
 const STEPS: usize = 200_000;
+/// So much can a script do at the start of the game.
+const START: usize = 20_000;
 const DEPTH: usize = 60;
 const LINES: usize = 128;
 
@@ -53,7 +55,7 @@ impl Value {
         matches!(self, Self::Unknown)
     }
 
-    fn int(&self) -> i32 {
+    pub fn int(&self) -> i32 {
         match self {
             Self::Int(number) => *number,
             Self::Float(number) => *number as i32,
@@ -139,6 +141,17 @@ fn empty(kind: &str) -> Value {
     }
 }
 
+/// An alias has no ID of its own, so it has the one of its quest and a name that no plugin can have.
+pub fn alias_of(quest: &FormId, alias: u32) -> FormId {
+    (format!("{}|{alias}", quest.0).into(), quest.1)
+}
+
+/// The quest of an alias, and anything else is its own.
+fn quest_of(form: &FormId) -> FormId {
+    let plugin = form.0.split('|').next().unwrap_or_default();
+    (plugin.into(), form.1)
+}
+
 /// What the plugins and the archives say, for the scripts.
 pub trait World {
     fn script(&self, name: &str) -> Option<Rc<Script>>;
@@ -147,6 +160,10 @@ pub trait World {
     /// The value of a global variable.
     fn global(&self, form: &FormId) -> Option<f32>;
     fn quest(&self, editor_id: &str) -> Option<FormId>;
+    /// Whether a quest starts with a new game.
+    fn starts(&self, form: &FormId) -> bool;
+    /// An alias of a quest, by what this function of a quest takes.
+    fn alias(&self, quest: &FormId, function: &str, which: &Value) -> Option<FormId>;
     /// The key that the game has for something, such as `forward`.
     fn key(&self, event: &str) -> Option<u32>;
     /// The place of a plugin in the list, if it is there.
@@ -169,6 +186,8 @@ pub struct Line {
     pub flags: i32,
     /// The state of the script that is about this line, or nothing.
     state: Name,
+    /// The place of the one that the menu fills before it, in the same row or column.
+    pub after: Option<usize>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -290,7 +309,22 @@ impl<'a> Machine<'a> {
             let place = place.unwrap_or_else(|| variable(&property));
             object.variables.borrow_mut().insert(place, value);
         }
+        // Whoever reads a menu starts it. All others have done this long before.
+        if !self.is_menu(&own) && self.has_started(form) {
+            let (depth, steps) = (self.depth, self.steps);
+            self.steps = steps.min(START);
+            let _ = self.call(&object, "oninit", Vec::new());
+            self.done += steps.min(START) - self.steps;
+            (self.depth, self.steps) = (depth, steps);
+        }
         Some(object)
+    }
+
+    /// Whether it is there before anybody can open a menu. The quest of a menu always is.
+    fn has_started(&self, form: &FormId) -> bool {
+        let quest = quest_of(form);
+        let mut scripts = self.world.scripts_of(&quest).into_iter();
+        self.world.starts(&quest) || scripts.any(|(class, _)| self.is_menu(&class))
     }
 
     /// The scripts from this one down to the base, as far as they are there.
@@ -712,6 +746,11 @@ impl<'a> Machine<'a> {
             Value::Object(object) => self.call(&object.clone(), function, args),
             Value::Form(form) => Ok(match function {
                 "getvalue" => self.global(form),
+                "getalias" | "getaliasbyname" | "getnthalias" => {
+                    let which = args.first().filter(|which| !which.is_unknown());
+                    let found = which.and_then(|which| self.world.alias(form, function, which));
+                    found.map_or(Value::Unknown, Value::Form)
+                }
                 "getvalueint" => known([self.global(form)], |[value]| Value::Int(value.int())),
                 "setvalue" | "setvalueint" => {
                     let value = args.into_iter().next().unwrap_or(Value::Unknown);
@@ -834,7 +873,14 @@ impl<'a> Machine<'a> {
                 return self.call(me, "onbeginstate", Vec::new());
             }
             "getstate" => return Ok(Value::Text(me.state.borrow().clone())),
-            "getowningquest" => return Ok(me.form.clone().map_or(Value::None, Value::Form)),
+            "getowningquest" => {
+                let quest = me.form.as_ref().map(quest_of);
+                return Ok(quest.map_or(Value::None, Value::Form));
+            }
+            "getalias" | "getaliasbyname" | "getnthalias" => {
+                let quest = me.form.clone().map_or(Value::Unknown, Value::Form);
+                return self.method(&quest, function, args);
+            }
             "getvalue" | "getvalueint" | "setvalue" | "setvalueint" => {
                 let form = me.form.clone().map_or(Value::Unknown, Value::Form);
                 return self.method(&form, function, args);
@@ -899,6 +945,7 @@ impl<'a> Machine<'a> {
                     number,
                     flags: flags(first + last),
                     state,
+                    after: None,
                 })));
             }
         }
@@ -971,10 +1018,16 @@ impl<'a> Machine<'a> {
     }
 
     /// The number of the new line, or -1 if the page is full.
-    fn add(&mut self, line: Option<Line>) -> Value {
+    fn add(&mut self, mut line: Option<Line>) -> Value {
         let Ok(at) = usize::try_from(self.cursor) else {
             return Value::Int(-1);
         };
+        if let Some(line) = &mut line {
+            line.after = match self.fill {
+                1 => (at % 2 == 1).then(|| at - 1),
+                _ => at.checked_sub(2),
+            };
+        }
         self.lines[at] = line;
         self.cursor += self.fill;
         if self.cursor >= LINES as i32 {

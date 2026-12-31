@@ -142,10 +142,23 @@ fn words(line: &str) -> Vec<String> {
 
 /// Its name, its type and its value.
 type Property<'a> = (&'a str, u8, Vec<u8>);
+type Scripts<'a> = &'a [(&'a str, &'a [Property<'a>])];
+
 /// The scripts of a quest, with the values that its plugin gives them.
-fn scripts(all: &[(&str, &[Property])]) -> Vec<u8> {
-    let short = |number: usize| u16::try_from(number).unwrap().to_le_bytes();
-    let text = |text: &str| [&short(text.len())[..], text.as_bytes()].concat();
+fn scripts(all: Scripts) -> Vec<u8> {
+    field("VMAD", &attached(all))
+}
+
+fn short(number: usize) -> [u8; 2] {
+    u16::try_from(number).unwrap().to_le_bytes()
+}
+
+fn short_text(text: &str) -> Vec<u8> {
+    [&short(text.len())[..], text.as_bytes()].concat()
+}
+
+fn attached(all: Scripts) -> Vec<u8> {
+    let text = short_text;
     let mut data = [short(5), short(2), short(all.len())].concat();
     for (name, values) in all {
         data.extend([&text(name)[..], &[0], &short(values.len())].concat());
@@ -153,7 +166,12 @@ fn scripts(all: &[(&str, &[Property])]) -> Vec<u8> {
             data.extend([&text(property)[..], &[*kind, 1], value].concat());
         }
     }
-    field("VMAD", &data)
+    data
+}
+
+/// An alias of a quest, as a value.
+fn alias(quest: u32, id: u16) -> Vec<u8> {
+    [&[0, 0][..], &id.to_le_bytes(), &quest.to_le_bytes()].concat()
 }
 
 /// An object, which is no alias of a quest.
@@ -517,4 +535,144 @@ fn a_script_is_found_in_an_archive_and_a_wrong_one_does_no_harm() {
         Pex::made("MCM_ConfigBase", "SKI_ConfigBase", "", "", ""),
     );
     assert_eq!(data.list()["mods"], json!([]));
+}
+
+#[test]
+fn a_menu_asks_the_scripts_on_the_aliases_of_its_quest() {
+    let data = Data::new("unseen-alias");
+    // What a stage does stands between the scripts of the quest and those of its aliases.
+    let stage = [
+        &[0; 9][..],
+        &short_text("LampStages"),
+        &short_text("Fragment_0"),
+    ]
+    .concat();
+    let own = [
+        ("Keeper", 1, alias(0x803, 7)),
+        ("Early", 1, form(0x804)),
+        ("Late", 1, form(0x805)),
+    ];
+    let all = [
+        &attached(&[("LampMenu", &own)])[..],
+        &[&[2][..], &short(1), &short_text("LampStages"), &stage].concat(),
+        &short(1),
+        &alias(0x803, 7),
+        &attached(&[("LampKeeper", &[("Wick", 4, 1.5_f32.to_le_bytes().to_vec())])]),
+    ];
+    let quest = [
+        field("VMAD", &all.concat()),
+        field("ALST", &3_u32.to_le_bytes()),
+        field("ALID", b"Nobody\0"),
+        field("ALST", &7_u32.to_le_bytes()),
+        field("ALID", b"Player\0"),
+    ];
+    // Whether it starts with the game.
+    let other = |flags| {
+        let fields = scripts(&[("LampKeeper", &[])]);
+        [fields, field("DNAM", &[flags, 0])]
+    };
+    let plugin = Made::new(0, &[])
+        .record("QUST", 0x803, "LampQuest", &quest)
+        .record("QUST", 0x804, "LampEarly", &other(1))
+        .record("QUST", 0x805, "LampLate", &other(0));
+    data.write("Lamp.esp", plugin.bytes());
+    let keeper = r#"
+        function - OnInit
+            assign ::Ready_var true
+    "#;
+    let properties = "
+        float Wick
+        bool Ready";
+    data.write(
+        "Scripts/LampKeeper.pex",
+        Pex::made("LampKeeper", "ReferenceAlias", "", properties, keeper),
+    );
+    let code = r#"
+        function - OnPageReset string page | int none float value bool is Alias one LampKeeper keeper
+            call GetAliasByName self one "player"
+            cast keeper one
+            get Ready keeper is
+            if is 2
+            jump -2
+            get Wick keeper value
+            call AddSliderOption self none "By name" value "{1}" 0
+            call GetNthAlias self one 1
+            cast keeper one
+            get Wick keeper value
+            call AddSliderOption self none "By place" value "{1}" 0
+            call GetAlias self one 7
+            cast keeper one
+            get Wick keeper value
+            call AddSliderOption self none "By number" value "{1}" 0
+            get Wick ::Keeper_var value
+            call AddSliderOption self none "As a value" value "{1}" 0
+            call GetAlias self one 3
+            cast keeper one
+            get Wick keeper value
+            call AddSliderOption self none "Without a script" value "{1}" 0
+            get Ready ::Early_var is
+            call AddToggleOption self none "Early" is 0
+            get Ready ::Late_var is
+            call AddToggleOption self none "Late" is 0
+    "#;
+    let properties = "
+        LampKeeper Keeper
+        LampKeeper Early
+        LampKeeper Late";
+    let menu = Pex::made("LampMenu", "SKI_ConfigBase", "", properties, code);
+    data.write("Scripts/lampmenu.pex", menu);
+
+    let short = data.short();
+    let lines = short.as_array().unwrap().iter();
+    let lines: Vec<_> = lines.map(|line| json!([line[0][2], line[2]])).collect();
+    let wanted = json!([
+        ["By name", 1.5],
+        ["By place", 1.5],
+        ["By number", 1.5],
+        ["As a value", 1.5],
+        ["Without a script", 0.0],
+        ["Early", true],
+        ["Late", false],
+    ]);
+    assert_eq!(json!(lines), wanted);
+}
+
+#[test]
+fn a_line_without_a_name_has_the_one_of_the_line_that_it_belongs_to() {
+    let data = Data::new("unseen-names");
+    let code = r#"
+        function - OnPageReset string page | int none
+            call AddHeaderOption self none "Lamp" 0
+            call AddHeaderOption self none "Post" 0
+            call AddToggleOption self none "Burns" true 0
+            call AddInputOption self none "" "Oil" 0
+            call SetCursorPosition self none 4
+            call AddToggleOption self none "Smokes" true 0
+            call AddToggleOption self none "Leans" true 0
+            call AddSliderOption self none "" 1.0 "{0}" 0
+            call AddTextOption self none "" "Clean it" 0
+            call SetCursorFillMode self none 2
+            call SetCursorPosition self none 8
+            call AddToggleOption self none "Hums" true 0
+            call AddSliderOption self none "" 2.0 "{0}" 0
+    "#;
+    let menu = Pex::made("LampMenu", "SKI_ConfigBase", "", "", code);
+    data.write("Scripts/lampmenu.pex", menu);
+    let short = data.short();
+    let lines = short.as_array().unwrap().iter();
+    let lines: Vec<_> = lines
+        .map(|line| json!([line[0][1], line[0][2], line[2]]))
+        .collect();
+    let wanted = json!([
+        ["Lamp", "Burns", true],
+        ["Lamp", "Smokes", true],
+        // It begins a row, so it belongs to nothing.
+        ["Lamp", "", 1.0],
+        ["Lamp", "Hums", true],
+        ["Lamp", "Hums", 2.0],
+        ["Post", "Burns", "Oil"],
+        ["Post", "Leans", true],
+        ["Post", "Clean it", ""],
+    ]);
+    assert_eq!(json!(lines), wanted);
 }

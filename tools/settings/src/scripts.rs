@@ -1,6 +1,8 @@
 //! The menus of SkyUI, read from the plugins and scripts of the mods, before the game has shown
 //! them. What our part in the game saw counts more, because it is from a real save.
-use crate::machine::{Asked, Fork, Kind, Line, MENU, Machine, Object, Stop, Value, World};
+use crate::machine::{
+    Asked, Fork, Kind, Line, MENU, Machine, Object, Stop, Value, World, alias_of,
+};
 use crate::menus::Look;
 use crate::papyrus::{self, Name, Script, name};
 use atrium_plugins::archive::{self, Packed};
@@ -30,6 +32,10 @@ const TURNS: usize = 24;
 struct Form {
     scripts: Vec<Attached>,
     global: Option<f32>,
+    /// Whether it is a quest that starts with a new game.
+    starts: bool,
+    /// The aliases of a quest, by their numbers.
+    aliases: Vec<(u32, Name)>,
 }
 
 struct Mods {
@@ -159,9 +165,44 @@ impl Mods {
                 self.quests
                     .insert(file::text(editor_id).to_lowercase(), id.clone());
             }
-            form.scripts = field(b"VMAD")
-                .and_then(|data| attached(data, homes))
+            for (kind, text) in &fields {
+                match kind {
+                    b"ALST" | b"ALLS" => form.aliases.push((u32_at(text, 0)?, "".into())),
+                    b"ALID" => {
+                        if let Some((_, own)) = form.aliases.last_mut() {
+                            *own = name(&file::text(text));
+                        }
+                    }
+                    _ => (),
+                }
+            }
+            form.starts = field(b"DNAM")
+                .and_then(|flags| u16_at(flags, 0))
+                .unwrap_or_default()
+                & 1
+                != 0;
+            let mut own = field(b"VMAD").map(|data| Attachments {
+                data,
+                at: 0,
+                homes,
+                form: 0,
+                version: 0,
+            });
+            form.scripts = own
+                .as_mut()
+                .and_then(Attachments::first)
                 .unwrap_or_default();
+            for (alias, _) in &form.aliases {
+                self.forms.remove(&alias_of(&id, *alias));
+            }
+            // Without them, the scripts of the quest itself are still known.
+            for (alias, scripts) in own.and_then(Attachments::aliases).unwrap_or_default() {
+                let form = Form {
+                    scripts,
+                    ..Form::default()
+                };
+                self.forms.insert(alias_of(&id, alias), form);
+            }
         }
         if raw.deleted {
             self.forms.remove(&id);
@@ -315,6 +356,23 @@ impl World for Mods {
         self.forms.get(form)?.global
     }
 
+    fn starts(&self, form: &FormId) -> bool {
+        self.forms.get(form).is_some_and(|form| form.starts)
+    }
+
+    fn alias(&self, quest: &FormId, function: &str, which: &Value) -> Option<FormId> {
+        let all = &self.forms.get(quest)?.aliases;
+        let mut both = all.iter();
+        let found = match function {
+            "getaliasbyname" => both.find(|(_, own)| **own == *name(&which.text())),
+            "getnthalias" => usize::try_from(which.int())
+                .ok()
+                .and_then(|at| both.nth(at)),
+            _ => both.find(|(id, _)| i64::from(*id) == i64::from(which.int())),
+        };
+        found.map(|(id, _)| alias_of(quest, *id))
+    }
+
     fn quest(&self, editor_id: &str) -> Option<FormId> {
         self.quests.get(&editor_id.to_lowercase()).cloned()
     }
@@ -338,64 +396,121 @@ fn form_id(raw: u32, homes: &[Name]) -> Option<FormId> {
 
 /// The scripts of a record with their values.
 /// <https://en.uesp.net/wiki/Skyrim_Mod:Mod_File_Format/VMAD_Field>
-fn attached(data: &[u8], homes: &[Name]) -> Option<Vec<Attached>> {
-    let mut at = 0;
-    let mut skip = |size: usize| {
-        let start = at;
-        at += size;
+struct Attachments<'a> {
+    data: &'a [u8],
+    at: usize,
+    homes: &'a [Name],
+    version: u16,
+    /// How an object is written.
+    form: u16,
+}
+
+impl Attachments<'_> {
+    fn skip(&mut self, size: usize) -> usize {
+        let start = self.at;
+        self.at += size;
         start
-    };
-    let version = u16_at(data, skip(2))?;
-    let form = u16_at(data, skip(2))?;
-    let count = u16_at(data, skip(2))?;
-    let mut scripts = Vec::new();
-    for _ in 0..count {
-        let text = |skip: &mut dyn FnMut(usize) -> usize| {
-            let size = usize::from(u16_at(data, skip(2))?);
-            let start = skip(size);
-            Some(papyrus::text(data.get(start..start + size)?))
-        };
-        let script = text(&mut skip)?;
-        // Whether it is from a master.
-        skip(usize::from(version >= 4));
-        let mut values = Vec::new();
-        for _ in 0..u16_at(data, skip(2))? {
-            let property = name(&text(&mut skip)?);
-            let kind = *data.get(skip(1))?;
-            skip(usize::from(version >= 4));
-            let one = |kind: u8, skip: &mut dyn FnMut(usize) -> usize| {
-                Some(match kind {
-                    1 => {
-                        let start = skip(8);
-                        // An alias is a part of the quest, and who that is, only the game knows.
-                        let (alias, id) = if form == 2 { (2, 4) } else { (4, 0) };
-                        let is_alias = u16_at(data, start + alias)? != u16::MAX;
-                        match u32_at(data, start + id)? {
-                            0 => Value::None,
-                            _ if is_alias => Value::Unknown,
-                            id => Value::Form(form_id(id, homes)?),
-                        }
-                    }
-                    2 => Value::Text(text(skip)?),
-                    3 => Value::Int(u32_at(data, skip(4))? as i32),
-                    4 => Value::Float(f32_at(data, skip(4))?),
-                    5 => Value::Bool(*data.get(skip(1))? != 0),
-                    _ => return None,
-                })
-            };
-            let value = match kind {
-                11..=15 => {
-                    let count = u32_at(data, skip(4))?;
-                    let all = (0..count).map(|_| one(kind - 10, &mut skip));
-                    Value::array(all.collect::<Option<_>>()?)
-                }
-                _ => one(kind, &mut skip)?,
-            };
-            values.push((property, value));
-        }
-        scripts.push((name(&script), values));
     }
-    Some(scripts)
+
+    fn short(&mut self) -> Option<u16> {
+        let at = self.skip(2);
+        u16_at(self.data, at)
+    }
+
+    fn long(&mut self) -> Option<u32> {
+        let at = self.skip(4);
+        u32_at(self.data, at)
+    }
+
+    fn byte(&mut self) -> Option<u8> {
+        let at = self.skip(1);
+        self.data.get(at).copied()
+    }
+
+    fn text(&mut self) -> Option<Rc<str>> {
+        let size = usize::from(self.short()?);
+        let start = self.skip(size);
+        Some(papyrus::text(self.data.get(start..start + size)?))
+    }
+
+    /// Those of the form itself.
+    fn first(&mut self) -> Option<Vec<Attached>> {
+        self.version = self.short()?;
+        self.form = self.short()?;
+        self.scripts()
+    }
+
+    /// Those of the aliases of a quest. They come after what its stages do.
+    fn aliases(mut self) -> Option<Vec<(u32, Vec<Attached>)>> {
+        self.skip(1);
+        let stages = self.short()?;
+        self.text()?;
+        for _ in 0..stages {
+            self.skip(9);
+            self.text()?;
+            self.text()?;
+        }
+        let count = self.short()?;
+        let one = |_| {
+            let start = self.skip(8 + 4);
+            let alias = u16_at(self.data, start + if self.form == 2 { 2 } else { 4 })?;
+            Some((alias.into(), self.scripts()?))
+        };
+        (0..count).map(one).collect()
+    }
+
+    fn scripts(&mut self) -> Option<Vec<Attached>> {
+        let count = self.short()?;
+        let one = |_| {
+            let script = self.text()?;
+            // Whether it is from a master.
+            self.skip(usize::from(self.version >= 4));
+            let count = self.short()?;
+            let values = (0..count).map(|_| self.property());
+            Some((name(&script), values.collect::<Option<_>>()?))
+        };
+        (0..count).map(one).collect()
+    }
+
+    fn property(&mut self) -> Option<(Name, Value)> {
+        let property = name(&self.text()?);
+        let kind = self.byte()?;
+        self.skip(usize::from(self.version >= 4));
+        let value = match kind {
+            11..=15 => {
+                let count = self.long()?;
+                let all = (0..count).map(|_| self.value(kind - 10));
+                Value::array(all.collect::<Option<_>>()?)
+            }
+            _ => self.value(kind)?,
+        };
+        Some((property, value))
+    }
+
+    fn value(&mut self, kind: u8) -> Option<Value> {
+        Some(match kind {
+            1 => {
+                let start = self.skip(8);
+                let (alias, id) = if self.form == 2 { (2, 4) } else { (4, 0) };
+                let alias = u16_at(self.data, start + alias)?;
+                match u32_at(self.data, start + id)? {
+                    0 => Value::None,
+                    id => {
+                        let form = form_id(id, self.homes)?;
+                        Value::Form(match alias {
+                            u16::MAX => form,
+                            alias => alias_of(&form, alias.into()),
+                        })
+                    }
+                }
+            }
+            2 => Value::Text(self.text()?),
+            3 => Value::Int(self.long()? as i32),
+            4 => Value::Float(f32::from_bits(self.long()?)),
+            5 => Value::Bool(self.byte()? != 0),
+            _ => return None,
+        })
+    }
 }
 
 /// A line of a menu with all that can be asked about it.
@@ -566,6 +681,7 @@ impl Menu {
                 let format = is_number.then(|| found.line.shown.text().to_string());
                 let look = Look {
                     at: Some(found.at),
+                    after: found.line.after,
                     head: found.head,
                     format: format.unwrap_or_default(),
                     clears: found.line.kind == Kind::Key && found.line.flags & 4 != 0,

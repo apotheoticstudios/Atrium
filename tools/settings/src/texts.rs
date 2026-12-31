@@ -45,6 +45,12 @@ impl Texts {
     /// `$Size{$Big}` is the text of `$Size{}` with the text of `$Big` in it.
     pub fn translate(&self, plugin: &str, text: &str) -> String {
         if !text.starts_with('$') {
+            // As in `<font color='#ffcc66'>$Name</font>`.
+            if let Some((tag, rest)) = text.split_once(">$") {
+                let (key, after) = rest.split_at(rest.find('<').unwrap_or(rest.len()));
+                let text = self.translate(plugin, &format!("${key}"));
+                return format!("{tag}>{text}{after}");
+            }
             // As in `{$Up}/{$Down}`.
             return match text.split_once("{$") {
                 Some((before, rest)) if let Some((key, after)) = rest.split_once('}') => {
@@ -134,6 +140,11 @@ mod tests {
             ("{$Up}/{$Gone} now", "Up/Gone now"),
             ("{0} up", "{0} up"),
             ("{$Up", "{$Up"),
+            (
+                "<font color='#ffcc66'>$Up</font>",
+                "<font color='#ffcc66'>Up</font>",
+            ),
+            ("<b>$Gone", "<b>Gone"),
         ] {
             assert_eq!(all.translate("Lamp", text), expected);
         }
