@@ -182,6 +182,34 @@ fn a_search_asks_for_what_the_page_wants_and_sends_no_key() {
 }
 
 #[test]
+fn mods_of_the_library_are_left_out_without_asking_nexus_mods_to() {
+    let server = serve(|text, _| {
+        let asked: serde_json::Value =
+            serde_json::from_str(&text[text.find('{').unwrap()..]).unwrap();
+        let of = |name: &str| asked["variables"][name].as_u64().unwrap();
+        let ids = of("offset") + 1..=(of("offset") + of("count")).min(200);
+        let nodes: Vec<_> = ids.map(|id| format!(r#"{{"modId":{id}}}"#)).collect();
+        let nodes = nodes.join(",");
+        ok(&format!(
+            r#"{{"data":{{"mods":{{"totalCount":200,"nodes":[{nodes}]}}}}}}"#
+        ))
+    });
+    let mut query = query();
+    query.without_mods = (1..=85).chain([200]).collect();
+    let ids = |found: &Mods| found.nodes.iter().map(|m| m.mod_id).collect::<Vec<_>>();
+    // The first page has nothing but mods of the library, so the next one comes along.
+    let found = server.client.mods(&query).unwrap();
+    assert_eq!(ids(&found), (86..=160).collect::<Vec<_>>());
+    assert_eq!((found.total_count, found.next), (200, 160));
+    query.offset = found.next;
+    let found = server.client.mods(&query).unwrap();
+    assert_eq!(ids(&found), (161..200).collect::<Vec<_>>());
+    assert_eq!(found.next, 200);
+    let seen = server.seen.lock().unwrap();
+    assert!(seen.len() == 3 && !seen[0].contains("NOT_EQUALS"));
+}
+
+#[test]
 fn the_counts_leave_out_adult_mods_if_the_person_does() {
     let server = serve(|_, _| ok(r#"{"data":{"mods":{"facetsData":{"tag":{"Magic":2}}}}}"#));
     assert_eq!(server.client.facets(true).unwrap().tags["Magic"], 2);

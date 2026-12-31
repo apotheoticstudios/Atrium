@@ -32,7 +32,7 @@ const VIEWS: [string, Sort, string][] = [
   ['New', 'createdAt', ''],
 ]
 const seed = () => Math.floor(Math.random() * 2 ** 31)
-type Found = { mods: NexusMod[]; total: number }
+type Found = { mods: NexusMod[]; total: number; next: number }
 
 /** Skyrim Special Edition on Nexus Mods. It stays as it is while another page is open. */
 export function Browse({
@@ -137,17 +137,17 @@ export function Browse({
   }, [offline, again])
 
   function more() {
-    if (!api || !found || loading || found.mods.length >= found.total) return
+    if (!api || !found || loading || found.next >= found.total) return
     setLoading(true)
     setFailed(undefined)
-    api.mods({ ...query, offset: found.mods.length }).then(
+    api.mods({ ...query, offset: found.next }).then(
       (next) => {
         if (wanted.current !== query) return
         // A mod can move to the next page in the meantime.
         const known = new Set(found.mods.map((mod) => mod.modId))
         const fresh = next.mods.filter((mod) => !known.has(mod.modId))
         const mods = [...found.mods, ...fresh]
-        setFound({ mods, total: fresh.length ? next.total : mods.length })
+        setFound({ mods, total: next.total, next: fresh.length ? next.next : next.total })
         setLoading(false)
       },
       (err) => {
@@ -223,7 +223,7 @@ export function Browse({
           <div className="at-nxbar">
             {kinds}
             <span className="count t-small muted" role="status">
-              {found && count(found.total, 'result')}
+              {found && count(found.total - found.next + found.mods.length, 'result')}
             </span>
             <label className="find">
               <Icon name="search" />

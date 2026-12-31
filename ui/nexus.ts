@@ -191,7 +191,8 @@ export type NexusApi = {
   account: () => Promise<Account | null>
   signIn: (key: string) => Promise<Account>
   signOut: () => Promise<void>
-  mods: (query: NexusQuery) => Promise<{ total: number; mods: NexusMod[] }>
+  /** `next` is where the next page begins, and counts the mods that were left out too. */
+  mods: (query: NexusQuery) => Promise<{ total: number; mods: NexusMod[]; next: number }>
   facets: (adult: boolean) => Promise<Facets>
   details: (id: number) => Promise<NexusDetails>
   /** Opens a mod, one of its files, or without an ID the page with the key, in the browser. */

@@ -142,7 +142,8 @@ export function nexus(more: Partial<NexusApi> = {}) {
     mods: async (query) => {
       asked.push(query)
       const ids = Array.from({ length: 30 }, (_, i) => i + 1)
-      return { total: 30, mods: ids.slice(query.offset, query.offset + 20).map((id) => mod(id)) }
+      const next = Math.min(query.offset + 20, 30)
+      return { total: 30, mods: ids.slice(query.offset, next).map((id) => mod(id)), next }
     },
     facets: async () => ({ categories: { Armour: 3 }, tags: { Magic: 2 }, languages: {} }),
     details: async (id) => details(id),

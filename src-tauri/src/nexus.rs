@@ -9,7 +9,7 @@ use atrium_storage::{
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     sync::{Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
@@ -22,6 +22,8 @@ const DOMAIN: &str = "skyrimspecialedition";
 /// The number of that game, which some questions need in place of its name.
 const GAME: u32 = 1704;
 const PAGE: u32 = 20;
+/// The most that Nexus Mods sends at a time.
+const LARGE_PAGE: u32 = 80;
 /// Nexus Mods refuses questions about the needs of more mods at a time.
 pub const NEEDS_AT_ONCE: usize = 15;
 
@@ -196,9 +198,6 @@ impl Query {
         for tag in &self.without_tags {
             all.text("tag", "NOT_EQUALS", tag);
         }
-        for id in &self.without_mods {
-            all.text("modId", "NOT_EQUALS", &id.to_string());
-        }
         all.text("description", "MATCHES", &self.description);
         all.text("author", "WILDCARD", &self.author);
         all.text("uploader", "WILDCARD", &self.uploader);
@@ -271,6 +270,9 @@ pub struct Mods {
     total_count: u32,
     #[serde(rename(serialize = "mods"))]
     nodes: Vec<Mod>,
+    /// Where the next page begins. That counts the mods that were left out too.
+    #[serde(default)]
+    next: u32,
 }
 /// How many mods each category, tag and language has.
 #[derive(Default, Deserialize, Serialize)]
@@ -508,13 +510,30 @@ impl Client {
              mods(filter:$filter,sort:$sort,offset:$offset,count:$count)\
              {{totalCount nodes{{{MOD}}}}}}}"
         );
-        let variables = Variables {
-            filter: query.filter(),
-            sort: query.order(),
-            offset: query.offset,
-            count: PAGE,
-        };
-        self.ask(text, variables).map(|data: Data| data.mods)
+        // Nexus Mods takes seconds to leave out a thousand mods, so that happens here.
+        let without: HashSet<_> = query.without_mods.iter().copied().collect();
+        let (mut nodes, mut next) = (Vec::new(), query.offset);
+        loop {
+            let variables = Variables {
+                filter: query.filter(),
+                sort: query.order(),
+                offset: next,
+                count: if without.is_empty() { PAGE } else { LARGE_PAGE },
+            };
+            let Data { mods } = self.ask(text.clone(), variables)?;
+            let came = mods.nodes.len() as u32;
+            next = next.saturating_add(came);
+            let wanted = |own: &Mod| !without.contains(&own.mod_id);
+            nodes.extend(mods.nodes.into_iter().filter(wanted));
+            if came == 0 || next >= mods.total_count || nodes.len() >= PAGE as usize {
+                let total_count = mods.total_count;
+                return Ok(Mods {
+                    total_count,
+                    nodes,
+                    next,
+                });
+            }
+        }
     }
     fn facets(&self, adult: bool) -> Result<Facets, Failure> {
         #[derive(Serialize)]

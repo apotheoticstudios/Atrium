@@ -81,7 +81,7 @@ test('only an adult mod has the mark of one, also beside In library', async () =
     mod(2),
     mod(3, { adultContent: true }),
   ]
-  await browse(nexus({ mods: async () => ({ total: 3, mods: list }) }))
+  await browse(nexus({ mods: async () => ({ total: 3, mods: list, next: 3 }) }))
   const marks = [...document.querySelectorAll('.hit')].map((hit) =>
     hit.querySelector('[role=img]')?.getAttribute('aria-label'),
   )
@@ -116,6 +116,26 @@ test('Browse lists mods, loads more near the end and opens the one that is picke
   expect(hits()).toHaveLength(30)
   expect(text('.at-page h2')).toBe('Mod 2')
   expect(own.asked).toHaveLength(2)
+})
+
+test('mods that were left out are not counted, and the next page begins behind them', async () => {
+  const offsets: number[] = []
+  const pages = [
+    { total: 90, mods: [mod(1), mod(2)], next: 80 },
+    { total: 90, mods: [mod(3)], next: 90 },
+  ]
+  const own = nexus({
+    mods: async ({ offset }) => pages[offsets.push(offset) - 1],
+  })
+  await browse(own)
+  expect(text('.count')).toBe('12 results')
+  for (let i = 0; i < 2; i++) {
+    await act(async () => query('.at-hits').dispatchEvent(new Event('scroll')))
+    await wait()
+  }
+  expect(offsets).toEqual([0, 80])
+  expect(hits()).toHaveLength(3)
+  expect(text('.count')).toBe('3 results')
 })
 
 test('views, search, filters and links ask Nexus Mods again', async () => {
