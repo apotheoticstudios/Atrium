@@ -723,6 +723,40 @@ test('revealing clothes can stay away, and one of them can come back', async () 
   expect(sent.at(-1)!.covered).toBeUndefined()
 })
 
+test('what comes back stays what the user said of its mod, and each mod has its own', async () => {
+  const [shop] = SHOP.mods
+  const other = { id: '0x1~Other.esp', name: 'SilkDress' }
+  const mods = [shop!, { ...shop!, name: 'Other.esp', clothes: { fine: [other] }, unsorted: {} }]
+  const coat = { id: '0x4~Shop.esp', name: 'Coat' }
+  const sent = await made((rules) => {
+    const all = [...shop!.clothes!.fine!.slice(0, 2), coat, other]
+    const left = all.filter(({ id }) => rules.covered && !rules.clothes[id])
+    const bare = left.map((one) => ({ ...one, men: true, women: true }))
+    return { ...SHOP, mods, plan: { ...SHOP.plan!, bare } }
+  })
+  await press('Dress everyone')
+  await looked()
+  await open('Your mods')
+  await press('Shop')
+  await choose('What Shop is', 'Robes')
+  await looked()
+  await open('Everyone')
+  await press('No revealing clothes')
+  await looked()
+  await press('3 outfits stay away')
+  const label = 'Clothes that cover too little'
+  await choose(label, 'Coat')
+  await looked()
+  expect(sent.at(-1)!.clothes).toEqual({ 'Shop.esp': 'robes', [coat.id]: 'robes' })
+  expect(chosen(label)).toEqual(['Coat'])
+  await open('Everyone')
+  expect(button('2 outfits stay away')).toBeTruthy()
+  // Without anybody to dress, nothing is known about it.
+  await press('New clothes for everyone')
+  await looked()
+  expect(text('.at-pane')).not.toMatch(/stay away$|may be worn/)
+})
+
 test('what is for nobody is for nobody, also if somebody has it already', async () => {
   const gets = { id: '0x3~Shop.esp', name: 'Velvet Coat' }
   const bandit = (id: string, woman: boolean) => ({
@@ -948,8 +982,8 @@ test('a press on a name says who decides what somebody wears', async () => {
   await open('Guards')
   await press(name)
   await until(() => card().startsWith('Clothes'))
-  const later = 'This is from your last save. New changes show here after the next one.'
-  const gets = 'Silk.esp, Wool.espMany of themRobeSome of them'
+  const later = 'This is how it is now. New changes show here after you save.'
+  const gets = 'Silk.esp, Wool.esp. Keeps ShieldMany of themRobeSome of them'
   expect(card()).toBe('ClothesRags, their own' + 'Choose clothesNever change' + later + gets)
   await press('Save and deploy')
   await until(() => status().endsWith('it is saved.'))

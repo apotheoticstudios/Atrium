@@ -109,9 +109,10 @@ export function useOutfits({
 
   /** What the last build said, which is not true any more after a change. */
   const said = useRef<Note>(undefined)
+  const put = (choice: Choice) => setKept({ ...kept, [profile!]: choice })
   const choose = (choice: Choice) => {
     show((now) => (now && now === said.current ? null : now))
-    setKept({ ...kept, [profile!]: choice })
+    put(choice)
   }
   const free = there && !!desk && !!deployed && !busy && !building
   const about = [free, profile, deployed, choice]
@@ -135,11 +136,11 @@ export function useOutfits({
         if (!is || about.some((one, i) => one !== open.current[i])) return
         setError('')
         // A copy of a profile starts with the answers of the first one.
-        if (choice === NONE && is.saved) return choose(read(is.saved))
+        if (choice === NONE && is.saved) return put(read(is.saved))
         setPlan({ profile, is, choice, of: deployed! })
         // Answers from the time of another body would build for that one.
         const bodies = choice.bodies.filter((body) => is.installed.flat().includes(body))
-        if (bodies.length < choice.bodies.length) choose({ ...choice, bodies })
+        if (bodies.length < choice.bodies.length) put({ ...choice, bodies })
       },
       (err) => {
         if (!wanted) return

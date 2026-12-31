@@ -228,9 +228,14 @@ export function Looks({
   }
   /** Single people keep what was chosen for them alone. */
   const turnAll = (on: boolean) => {
-    if (!on) past.groups = shared
-    const groups = on && !shared.length ? past.groups : on ? shared : []
-    choose({ ...all, everybody: on, rules: [...personal, ...groups] })
+    const back = past.groups.filter((old) => !shared.some(({ name }) => name === old.name))
+    const groups = [...shared, ...back].sort((a, b) => place(a) - place(b))
+    if (!on) {
+      past.groups = shared
+      // Each of them can come back alone too.
+      for (const rule of shared) if (!rule.stay) past.rules[rule.name] = rule
+    }
+    choose({ ...all, everybody: on, rules: on ? [...personal, ...groups] : personal })
   }
   /** Exactly this for the people of a rule, or what others get without any. */
   const give = (rule: LooksRule, now: Partial<LooksRule>) => {
@@ -624,7 +629,7 @@ export function Looks({
               ? {
                   name: 'Give everyone a look',
                   off: !(shapes || skins),
-                  go: () => choose({ ...all, everybody: true }),
+                  go: () => turnAll(true),
                 }
               : undefined
           }
@@ -1021,8 +1026,13 @@ function summary({ presets, skins, paints, chance, stay }: LooksRule) {
 }
 
 function about(one: NonNullable<NonNullable<Mirror['is']>['plan']>['npcs'][number]) {
-  const things = [one.shape, one.skin, ...one.paints].filter(Boolean)
+  // Several people in one line have several shapes, and a list of names says nothing.
+  const shape = one.shape?.replace(
+    /^one of (.*) and (\d+) more$/,
+    (_, names: string, more: string) => `one of ${names.split(', ').length + +more} shapes`,
+  )
+  const things = [shape, one.skin, ...one.paints].filter(Boolean)
   if (things.length) return things.join(' + ')
-  const why = new Set([one.shape_by, one.skin_by].filter((by) => by !== NOBODY))
+  const why = new Set([one.shape_by, one.skin_by].filter((by) => by !== NOBODY).map(plainer))
   return ['As in the game', ...(why.size ? [[...why].join('. ')] : [])].join(': ')
 }

@@ -119,6 +119,8 @@ export function Clothing({
       /** What a group had before its clothes were chosen one by one, and the other way round. */
       plain: {} as Record<string, ClothingRule | undefined>,
       outfits: {} as Record<string, string[] | undefined>,
+      /** What people wear all the same, although it covers too little. */
+      worn: {} as Record<string, boolean>,
       /** Those whose page was open. */
       people: {} as Record<string, Chosen>,
     })
@@ -399,21 +401,29 @@ export function Clothing({
     choose({ ...all, clothes: next })
   }
   /** What stays away because it covers too little, and what of it people wear all the same. */
-  const kindOf = new Map(
-    mods.flatMap(({ clothes: own = {} }) =>
-      kinds.flatMap(([kind]) =>
-        (own[kind] ?? []).map((one) => [one.id, { ...one, kind }] as const),
-      ),
-    ),
+  const usually = new Map(
+    is.mods.flatMap((mod) => {
+      const whole = clothes[mod.name]
+      const all = sorted(mod, whole === undefined ? {} : { [mod.name]: whole })
+      return all.map((one) => [one.id, one] as const)
+    }),
   )
-  const worn = [...kindOf.values()].filter(({ id }) => clothes[id] && !bare.has(id))
-  const revealing = covered ? alike<Garment>([...bare.values(), ...worn]) : []
-  revealing.sort((a, b) => a.name.localeCompare(b.name))
+  // Nobody else says of a piece what it is anyway.
+  const worn = [...usually.values()].filter(
+    ({ id, kind }) => clothes[id] && !bare.has(id) && (past.worn[id] || clothes[id] === kind),
+  )
+  const plugin = ({ id }: Garment) => id.slice(id.indexOf('~') + 1)
+  const skimpy: Garment[] = covered ? [...bare.values(), ...worn] : []
+  // Two mods can have a dress with the same name.
+  const revealing = [...new Set(skimpy.map(plugin))]
+    .flatMap((mod) => alike(skimpy.filter((one) => plugin(one) === mod)))
+    .sort((a, b) => a.name.localeCompare(b.name))
   const away = revealing.filter(({ all }) => all.some(({ id }) => stays(id))).length
   /** People can wear them all the same, or not any more. */
   const bring = (those: Garment[]) => {
     const back = those.some(({ id }) => stays(id))
-    say(those, (id) => (back ? (kindOf.get(id)?.kind ?? 'simple') : undefined))
+    for (const { id } of those) past.worn[id] = back
+    say(those, (id) => (back ? (usually.get(id)?.kind ?? 'simple') : undefined))
   }
 
   /** All clothes of a mod, to leave some of them out. */
@@ -536,7 +546,7 @@ export function Clothing({
     /** One picture says more than the name of a kind or a mod. */
     const like = (kinds: Kind[], mods: ClothingMod[]) => {
       const names = new Set(mods.map(({ name }) => name))
-      const own = single.filter((one) => names.has(one.mod))
+      const own = single.filter((one) => names.has(one.mod) && !stays(one.id))
       const kind = kinds.find((kind) => own.some((one) => one.kind === kind))
       const one = own.find((one) => (kinds.length ? kind && one.kind === kind : true))
       return <Picture of={one?.id} pictures={pictures} />
@@ -616,7 +626,7 @@ export function Clothing({
     ).length
     if (!picks && !rule.kinds.length && missed > alone)
       whys.push(
-        `${alone ? 'Some people' : people(missed)}: these mods have nothing of the kind that they wear now. Choose a kind here, and they get it too.`,
+        `${alone ? 'Some people' : people(missed)}: these mods have nothing of the kind that they wear now.${from.some(gives) ? ' Choose a kind here, and they get it too.' : ''}`,
       )
     return (
       <>
@@ -696,13 +706,13 @@ export function Clothing({
           <div className="scroll">
             <RailLine
               name="Everyone"
-              here={!found && at === EVERYONE}
+              here={!found && (at === EVERYONE || at === BARE)}
               end={dressed && !looking ? dressed.toLocaleString('en-US') : undefined}
               go={() => go(EVERYONE)}
             />
             <RailLine
               name="Your mods"
-              here={!found && at.startsWith(MODS)}
+              here={!found && at !== BARE && at.startsWith(MODS)}
               end={mods.length ? mods.length.toLocaleString('en-US') : undefined}
               go={() => go(MODS)}
             />
@@ -919,7 +929,7 @@ export function Clothing({
                   />
                 }
               >
-                {revealing.length > 0 && !looking && (
+                {plan && revealing.length > 0 && !looking && (
                   <button className="at-link t-body" onClick={() => go(BARE)}>
                     {away
                       ? `${count(away, 'outfit stays', 'outfits stay')} away`

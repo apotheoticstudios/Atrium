@@ -899,8 +899,44 @@ test('a press on a name says who decides how somebody looks', async () => {
   await press('Second of the Guards')
   expect(document.querySelectorAll('.card')).toHaveLength(1)
   await press('Never change: Second of the Guards')
-  await until(() => text('.card').endsWith('before you save.'))
+  await until(() => text('.card').endsWith('after you save.'))
   expect(text('.card')).toContain('Slim, by a rule')
+})
+
+test('everyone off and on again brings back what each group had', async () => {
+  const groups = ['Guards', 'Farmers'].map((name) => ({ name, npcs: 2 }))
+  const sent = await made(() => ({ ...IS, groups }))
+  const own = () => sent.at(-1)!.rules.map(({ name, presets }) => [name, ...presets])
+  const everyone = async () => {
+    await go('Everyone')
+    await press('A look for everyone')
+    await looked()
+  }
+  // Only the button is there as long as nobody gets anything.
+  await press('Give everyone a look')
+  await go('Guards')
+  await choose('Shape of women for Guards', 'Both')
+  await looked()
+  await everyone()
+  expect(own()).toEqual([])
+  await press('Give everyone a look')
+  await looked()
+  expect(own()).toEqual([['Guards', 'Both']])
+
+  // Each group can come back alone, and then the others still can.
+  await go('Farmers')
+  await choose('Shape of women for Farmers', 'Both')
+  await looked()
+  await everyone()
+  await go('Farmers')
+  await press('A look for Farmers')
+  await looked()
+  expect(own()).toEqual([['Farmers', 'Both']])
+  await everyone()
+  expect(own()).toEqual([
+    ['Guards', 'Both'],
+    ['Farmers', 'Both'],
+  ])
 })
 
 test('about a child the card only says that there is nothing', async () => {

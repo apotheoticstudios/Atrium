@@ -11,7 +11,7 @@ import { count, fileName, sized } from './words'
 const NO_REASON = 'BodySlide does not say why. It must be version 6.1 or newer.'
 /** How many lines a list has at once. */
 const MOST = 100
-/** Pieces of the same mod in one line. Those of no mod keep the names of their files. */
+/** Pieces of the same mod in one line. Those of no mod have the name of their file, and its folder. */
 function byMod({ mods }: Plan, meshes: string[]): Line[] {
   const all = new Map<string, string[]>()
   for (const mesh of meshes) all.set(mods[mesh] ?? '', [...(all.get(mods[mesh] ?? '') ?? []), mesh])
@@ -23,7 +23,7 @@ function byMod({ mods }: Plan, meshes: string[]): Line[] {
           name: nameOf(fileName(mesh).replace(/(_[01])?(\.nif)?$/i, '')).replace(/^./, (a) =>
             a.toUpperCase(),
           ),
-          more: '',
+          more: mesh.replace(/^meshes[\\/]/i, '').replace(/[\\/]?[^\\/]*$/, ''),
         })),
   )
 }
@@ -468,6 +468,12 @@ export function Outfits({
                   }}
                 />
               </Part>
+            )}
+            {who.body && plan.withoutGame?.includes(who.body) && (
+              <Part
+                title="Skyrim’s own clothes"
+                about={`Nearly everybody wears them, but no mod has files that fit them to ${who.body}, so they keep their old shape. Most bodies have such files in their installer, or as another mod with “vanilla outfits” in its name.`}
+              />
             )}
             {who.body && who.shapes[0] === PLAIN && (
               <Part

@@ -126,9 +126,10 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
   /** What the last save said, which is not true any more after a change. */
   const said = useRef<Note>(undefined)
   const unsay = () => show((now) => (now && now === said.current ? null : now))
+  const put = (rules: Rules) => setKept({ ...kept, [profile!]: rules })
   const choose = (rules: Rules) => {
     unsay()
-    setKept({ ...kept, [profile!]: rules })
+    put(rules)
   }
   const memory = useRef<Record<string, object>>({})
   const works = useRef(false)
@@ -149,7 +150,7 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
           if (!wanted) return
           setError('')
           // A copy of a profile starts with the list of the first one.
-          if (rules === none && is.saved) return choose(is.saved)
+          if (rules === none && is.saved) return put(is.saved)
           setNow({ profile, is, rules, turn })
         },
         (err) => {

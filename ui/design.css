@@ -2560,7 +2560,7 @@ p.at-fail2:not(.warning) {
 }
 @container (max-width:800px) {
   .at-toollist :is(.at-mod, .at-mod-head) {
-    grid-template-columns: 14px 26px 28px minmax(140px, 1fr) var(--w5, 80px) var(--w7, 120px) 98px;
+    grid-template-columns: 14px 26px 28px minmax(140px, 1fr) var(--w5, 100px) var(--w7, 120px) 98px;
   }
   .at-toollist :is(.at-mod, .at-mod-head) > :nth-child(6) {
     display: none;
@@ -2788,7 +2788,7 @@ p.at-fail2:not(.warning) {
 }
 @container (max-width:700px) {
   .at-toollist :is(.at-mod, .at-mod-head) {
-    grid-template-columns: 14px 26px 28px minmax(0, 1fr) 68px 138px 90px;
+    grid-template-columns: 14px 26px 28px minmax(0, 1fr) 100px 106px 90px;
   }
   .at-toollist :is(.at-mod, .at-mod-head) > :nth-child(7) {
     display: block;

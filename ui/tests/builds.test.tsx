@@ -1,7 +1,8 @@
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, test, vi } from 'vitest'
 import { together, useOutfits } from '../features/builds'
+import type { Note } from '../features/Notice'
 import type { Outfits } from '../outfits'
 import type { Desk } from '../requests'
 import type { Progress } from '../types'
@@ -150,5 +151,41 @@ test('after a build the note says why something failed, and only the last choice
   expect(notes).toMatchObject([
     { title: '1 outfit could not be built', text: 'The drive is full. Make room.' },
   ])
+  await act(async () => root.unmount())
+})
+
+test('the note of a build stays when Atrium keeps the answers, and goes with a change of the user', async () => {
+  let is: object = PLAN
+  const desk = {
+    ask: async (type: string) => {
+      if (type === 'keepOutfits') return { name: 'Outfits', made: 'same' }
+      if (type === 'buildOutfits') is = { ...PLAN, saved: { bodies: ['3BA'], presets: [] } }
+      return is
+    },
+    progress: async () => () => {},
+  } as unknown as Desk
+  let shelf: ReturnType<typeof useOutfits>
+  let note: Note | null = null
+  function Shelf() {
+    const [now, show] = useState<Note | null>(null)
+    note = now
+    const [deployed] = useState({})
+    shelf = useOutfits({
+      ...{ there: true, desk, profile: 'third', deployed, busy: false, done: true, show },
+      save: async () => target,
+      newest: async () => ({ target, open: true, name: 'Default' }),
+      added: async () => {},
+      deploy: async () => {},
+    })
+    return null
+  }
+  const root = createRoot(document.createElement('div'))
+  await act(async () => root.render(<Shelf />))
+  await act(async () => shelf.build())
+  await act(async () => new Promise((yes) => setTimeout(yes, 20)))
+  expect(shelf!.choice.bodies).toEqual(['3BA'])
+  expect(note).toMatchObject({ title: 'The outfits fit your body' })
+  await act(async () => shelf.choose({ bodies: ['3BA'], presets: { '3BA': 'Slim' } }))
+  expect(note).toBeNull()
   await act(async () => root.unmount())
 })

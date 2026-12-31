@@ -352,7 +352,7 @@ test('the page says what does not fit, and names the mods', async () => {
     ['Twin', 'Another outfit has the same name.'],
     ['Odd', 'Its file is damaged.'],
   ])
-  expect(await lines('For another body')).toEqual([['Cape', '']])
+  expect(await lines('For another body')).toEqual([['Cape', 'cape']])
   expect(await lines('Keep their shape')).toEqual([
     ['Odd', ''],
     ['Old Robes 1.0', '2 pieces'],
@@ -405,8 +405,14 @@ test('Atrium chooses by itself, says why, and can be told otherwise', async () =
       },
     ],
   }
-  const { sent } = await show(plan)
+  const { sent } = await show({ ...plan, withoutGame: ['HIMBO'] })
   expect(text('.at-pane .part')).toContain('12 are new or changed since the last build.')
+  // Only the body that lacks them says so.
+  const lacks = 'no mod has files that fit them to HIMBO'
+  expect(text('.at-pane')).not.toContain('Skyrim’s own clothes')
+  await go('Men')
+  expect(text('.at-pane')).toContain(lacks)
+  await go('Women')
   const tiles = (label: string) =>
     [...labelled(label).querySelectorAll('button')].map((tile) => tile.textContent)
   expect(tiles('Body of women')).toEqual([

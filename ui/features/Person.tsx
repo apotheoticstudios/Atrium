@@ -232,7 +232,7 @@ export function Everybody({
                     </div>
                     {own.is && is.needed && (
                       <p className="muted">
-                        This is from your last save. New changes show here after the next one.
+                        This is how it is now. New changes show here after you save.
                       </p>
                     )}
                     {(many || things.length > 1) && (
