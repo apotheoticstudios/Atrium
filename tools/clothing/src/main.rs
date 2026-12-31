@@ -56,8 +56,9 @@ atrium-clothing played  <po3_SpellPerkItemDistributor.log>
 --colours <file>  Where `plan` and `write` keep the colours of clothes that they combine, and how much
                clothes cover, so that the next time is faster. It need not be there.
 
-`choices` prints what a rule can name: groups of people, mods with clothes, outfits, pieces,
-factions, races, NPCs and plugins. `plan` prints who
+`choices` prints what a rule can name: groups of people, types of clothes, mods with clothes, outfits,
+pieces, factions, races, NPCs and plugins. In the rules, `general` says how many of 100 women and men
+wear each type, for all whom no rule is about. `plan` prints who
 gets what, who does not and why, and changes nothing. `write` prints the same and writes the
 files for SPID into the output folder. If a rule combines single pieces, a small plugin with the
 outfits comes with them. `check` prints which rules of all mods do nothing: files

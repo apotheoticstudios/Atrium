@@ -159,7 +159,7 @@ Most skin mods write the same files, `textures/actors/character/female/femalebod
 - **Clothes that fit the body:** "Dress everyone" first takes what the outfit builder made or could make for the installed body, then clothing with `noFiles`, and what is in `without` last. A rule that names an outfit still gives it, and the plan says that it is for another body.
   `atrium-clothing` reads `without` and `noFiles` from `Atrium outfits.json` in Data, or through `--over`. A mesh is named as `atrium-outfits` prints it. The rest of the file does not matter to it, and without the file nothing changes.
 - **New fields of `atrium-clothing` for the window:**
-  - `cloaks` for each of `mods` in `choices`: `[{ "id", "name" }]`, missing if there are none. The window puts the picked ones into `outfits` of the rule, beside the clothes. Everybody whom one fits then wears it over them.
+  - `place` for each thing in `mods` of `choices`. What is not for the body, such as a cloak, goes into `outfits` of the rule beside the clothes. Everybody whom one fits then wears it over them.
   - `group` for each person in `npcs` and `not` of `plan`: the name of the first group that they are in, as in `groups` of `choices`. Missing if they are in none.
   - `as_picked` of `plan`: `{ "Bandits": 3 }`, how many of a group are in neither `npcs` nor `not` although they change, because the game makes them from others who are there. Missing if there are none. The window adds them to "n of m people".
   - `not` also has those whom `own_look` leaves out, with the reason. `title` for each of `mods` is from Atrium itself, not from the program: what the mod is called there.

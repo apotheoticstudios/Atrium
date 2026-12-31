@@ -67,7 +67,8 @@ pub fn any(parts: impl IntoIterator<Item = Fits>) -> Fits {
 }
 
 pub fn same(a: &str, b: &str) -> bool {
-    a.to_lowercase() == b.to_lowercase()
+    a.eq_ignore_ascii_case(b)
+        || !(a.is_ascii() && b.is_ascii()) && a.to_lowercase() == b.to_lowercase()
 }
 
 /// All NPCs that rules can be about.

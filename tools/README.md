@@ -170,7 +170,7 @@ cargo run -p atrium-clothing -- played  <po3_SpellPerkItemDistributor.log>
 ```
 
 All print JSON, for a page in Atrium. `choices` lists what a rule can name: groups of people, mods with something to wear, outfits with their pieces, single pieces and weapons with their `place`, factions, races, NPCs, plugins. `plan` changes nothing
-and says who gets what (`npcs`), who keeps what they have and why (`not`), how many of a group only change because the game makes them from others (`as_picked`), what is wrong with rules and plugins (`problems`), and how many are left out as
+and says who gets what (`npcs`), who keeps what they have and why (`not`), how many of a group only change because the game makes them from others (`as_picked`), what is wrong with rules and plugins (`problems`), each piece of what they get (`looks`), and how many are left out as
 children (`left_out`). `write` does the same and writes the files for SPID into the output folder, which becomes a mod. The rules, from top to bottom:
 
 ```json
@@ -214,7 +214,8 @@ children (`left_out`). `write` does the same and writes the files for SPID into 
       "uniform": true
     }
   ],
-  "clothes": { "Furs.esp": "light", "0x801~Mod.esp": null }
+  "clothes": { "Furs.esp": "light", "0x801~Mod.esp": null },
+  "general": { "women": { "robes/mage": 10 }, "men": { "hats": 25 }, "others": true }
 }
 ```
 
@@ -224,16 +225,22 @@ children (`left_out`). `write` does the same and writes the files for SPID into 
   `groups` in `choices` has those that are in this game, with the number of NPCs, each only in the first one that fits. The more special ones come first, and rules should stand in this order, because an innkeeper is also one of the townspeople. A rule for the townspeople alone also needs `"except": { "groups": [...] }` with those before them.
 - **`outfits` and `sleep_outfits` can name a whole mod**: all its outfits that have something for the body. It has the same chance as one single outfit in the list, or a mod with 300 of them would win nearly always.
   `mods` in `choices` says for each mod how many `outfits` and single `pieces` it has, if there is something for the body among the pieces (`has_body`), if men get nothing of it (`only_women`), and how many people wear something of it already or may (`worn`), also because of the rules of others. With 0 there, a mod is installed but nobody ever wears its clothes.
-- **`mods` with `kinds` lets the tool choose by itself.** `"*"` is all mods with clothes that nobody wears yet, so a new mod needs no new rule. The kinds are `strong` (armour like ebony or glass), `heavy`, `light`, `robes`, `fine` and `simple`.
-  The first kind in the list that the mods have counts. Without `kinds`, everybody stays with the kind of clothes that they wear now, only from these mods. Outfits and single pieces both count, as with `outfits` and `combine`.
-  **`everyone` in `choices` has ready rules for all 19 groups.** That is the button "Dress everyone".
-- **How the tool sees the kind:** armour by its weight class, and strong armour by its material or by how well it protects. All else by the keywords for rich and poor clothes, by words in the name (robe, noble, farmer ...), and by the price. Where fine clothes and strong armour begin is measured on the clothes of the game itself.
-  `kinds` in `mods` of `choices` says how many clothes a mod has of each kind, and `clothes` which ones: outfits, and pieces for the body.
-  What it cannot tell, it does not give to anybody: `unsure` says how many and why, and `unsorted` which ones. The same for underwear, swimwear and what is meant for the bed, for wigs and wings, for artifacts and things for quests (the keywords `DaedricArtifact` and `VendorNoSale`), and for hats and bags of mods without clothes for them. Skirts, belts and bags only go with clothes of their own mod.
-  `clothes` in the rules corrects it for a whole mod or for one thing. `null` is for nobody. A mod for nobody gives nothing at all, also not what was picked for one person. What is said about a whole mod does not count for its underwear, hats and the like, but what is said about one thing always does.
+- **`mods` with `kinds` lets the tool choose by itself.** `"*"` is all mods with clothes that nobody wears yet, so a new mod needs no new rule. The first type in the list that the mods have counts. Without `kinds`, everybody stays with the type of clothes that they wear now, only from these mods. Outfits and single pieces both count, as with `outfits` and `combine`.
+  `everyone` in `choices` has ready rules for all 19 groups. The window uses them for a group with a choice of its own.
+- **A type has up to three parts**: `light`, `light/elven`, `light/skimpy` or `light/skimpy/elven`. The categories are `heavy`, `light`, `strong` (armour like ebony or glass), `robes`, `fine`, `simple`, and `hats`, `cloaks`, `jewelry` and `extras` for what goes on top. `under` (underwear, swimwear and what is meant for the bed) never goes to anybody by itself.
+  The styles of each, such as `nordic`, `mage` or `royal`, are in `src/types.rs`, with the words that they are known by. `types` in `choices` has them with their names. A type without a style takes all its plain styles, but never what is skimpy. `skimpy` alone is all that is skimpy.
+- **How the tool sees the type:** armour by its weight class, and strong armour by its material or by how well it protects. All else by the keywords for rich and poor clothes, by words in the name (robe, noble, farmer ...), and by the price. Where fine clothes and strong armour begin is measured on the clothes of the game itself. The style is from the name, then from the EditorID and the name of the mod.
+  `clothes` in `mods` of `choices` has all things by their type, with the `place` where they are worn and `for` whom they are made. `creatures` are made for something without a human shape: nobody gets them by themselves, but somebody can pick them. `unsorted` has those without a type, by the reason.
+  Bodies, hair, tongues, tails and what a mod needs for its work are no clothes. They are in no list, and `left_out` says how many a mod has.
+  `clothes` in the rules corrects a type for a whole mod or for one thing. `null` is for nobody. A mod for nobody gives nothing at all, also not what was picked for one person. What is said about a whole mod does not count for its underwear, hats and the like, but what is said about one thing always does.
+- **`general` beside `rules` has the sliders**, how many of 100 women and men wear a type, for all whom no rule is about: `{ "women": { "light": 30, "skimpy": 10, "hats/hat": 20 }, "men": {}, "others": true, "keeps": ["Guards"] }`. The types for the body can be 100 together, and those on top 100 each.
+  It is always the same people, and one more of 100 changes one or two of them. Who wears armour now is the first to get armour. A hat only goes where nothing is yet, and a helmet only goes with armour. With `others`, all others get new clothes of the type that they wear now. The groups in `keeps` keep their clothes.
+  `general` in the plan says how many people a slider is about (`people`, and `all` for what goes on top), and how many wear each type because of it. All records of one person count once and get the same type.
+- **What is made for somebody comes before the sliders.** Clothes named after a hold, an army, a race, a faction or a person (`Owners` in `src/kinds.rs`) only go to them by themselves, and they get them first. Guards and soldiers in the clothes of their group keep these if there are no new ones for them, and so does somebody whose clothes nobody else wears. A hat can still go on top.
+- **People wear one set.** With clothes that the tool chose come the shoes, gloves and helmet of the same mod and name. Only simple clothes and what goes on top are mixed.
 - `who` and `except` also have `wears` (kinds that somebody wears now) and `own_look` (somebody with a name whose clothes nobody else wears, such as a general or a jester, or who has none that the tool can see).
 - **What somebody picks by hand is worn together.** A single piece in `outfits` that is not for the body, such as a cloak or a hat, is not one more outfit to choose from: it goes over the others in the list, and everybody of the rule gets it.
-  Of two cloaks each gets one. If only a cloak is in the list, it goes over the clothes that people have now. Whom it does not fit gets the outfit without it. Its colour goes with the clothes below it. `cloaks` in `mods` of `choices` has all cloaks, capes and scarves of a mod. "Dress everyone" does not give them out by itself. Not with `mods` in the same rule: then the pieces only go with other pieces.
+  Of two cloaks each gets one. If only a cloak is in the list, it goes over the clothes that people have now. Whom it does not fit gets the outfit without it. Its colour goes with the clothes below it. Not with `mods` in the same rule: then the pieces only go with other pieces.
 - **A rule with an outfit that is only about `npcs` comes before all others**, wherever it is in the list, so one person gets exactly what was chosen for them. `outfits` also takes a single piece for the body, and then the person gets shoes of the same mod with it, those with the most alike name. `woman` in the plan says which picture fits, and `group` the first of the groups that they are in, whatever rule they have, so that a page still finds them there. If its mod is gone, `problems` says so, and the person gets what the other rules give. Whoever is not surely an adult is refused, also by ID.
 - `except` has the same lists as `who`. Whoever fits one of them is left out, also if that is only possible and not sure.
 - `chance` from 1 to 100 is how many of 100 the rule is about. It is always the same ones as long as the rule keeps its name, and the others get what a later rule gives.
@@ -302,7 +309,7 @@ It only removes and replaces files that begin with its own mark, and copies noth
 SPID writes this down since 7.2 **[S]**. For an older one, or one that is set to write only faults, a note says so. The words are from the source code of SPID 6.8.2 to 7.3.3, and lines of real logs in its public issues look the same.
 
 Files: `src/person.rs` an NPC after its templates and lists, `src/spid.rs` and `src/skypatcher.rs` the files of the two engines, `src/rules.rs` who gets what,
-`src/groups.rs` the names for groups of people, `src/kinds.rs` what kind of clothes something is, `src/everyone.rs` the ready rules for everybody, `src/choices.rs` what a rule can name,
+`src/groups.rs` the names for groups of people, `src/types.rs` all types with the words for them, `src/kinds.rs` which one something is and for whom, `src/everyone.rs` the ready rules for groups, `src/general.rs` the sliders, `src/choices.rs` what a rule can name,
 `src/combine.rs` the outfits made of single pieces (the plugin for them is written by `plugins/src/made.rs`), `src/colours.rs` which colours clash,
 `src/why.rs` why an NPC wears something, `src/check.rs` the rules that do nothing, `src/repair.rs` the copies for the right folder, `src/covers.rs` how much clothes cover, `src/warm.rs` warm clothes in the snow, `src/played.rs` what the last game did.
 

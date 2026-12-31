@@ -5740,7 +5740,7 @@ fn county(test: &str) -> Folder {
     // Twenty who have a record for the town and one for a battle.
     for id in 0..40 {
         let of_both = [
-            base(id / 2 % 2 | 0x20, 0),
+            base((id / 2 % 2) | 0x20, 0),
             link("RNAM", NORD),
             text("FULL", &format!("Hero{}", id / 2)),
             link("DOFT", [0xE01, 0xE03][id as usize % 2]),

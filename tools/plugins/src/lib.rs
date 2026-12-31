@@ -34,6 +34,7 @@ use std::collections::{HashMap, HashSet};
 use std::fs::File;
 use std::io;
 use std::path::Path;
+use std::sync::OnceLock;
 use strings::Strings;
 
 /// The ID that a record has in the game with this load order.
@@ -96,6 +97,8 @@ pub struct Game {
     records: HashMap<Id, Option<Record>>,
     /// All NPCs, also those that could not be read.
     npcs: Vec<Id>,
+    /// Those of them who are surely adults, after the first question. Nothing changes an NPC after `load`.
+    adults: OnceLock<Vec<Id>>,
     /// The places in the list of all plugins that have a record of an NPC.
     changed: HashMap<Id, Vec<usize>>,
     /// Armour and weapons that nobody can have.

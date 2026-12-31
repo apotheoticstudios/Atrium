@@ -87,8 +87,9 @@ impl Game {
     /// The NPCs that are surely adults, by ID. The only ones that a rule can be about.
     pub fn adults(&self) -> impl Iterator<Item = &Npc> {
         let adult = |id: &Id| self.why_not(*id).is_none();
-        let ids = self.npcs.iter().copied().filter(adult);
-        ids.filter_map(|id| self.npc(id))
+        let find = || self.npcs.iter().copied().filter(adult).collect();
+        let ids = self.adults.get_or_init(find).iter();
+        ids.filter_map(|id| self.npc(*id))
     }
 
     /// All other NPCs.

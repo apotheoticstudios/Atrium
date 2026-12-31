@@ -273,9 +273,10 @@ pub fn choices(game: &Game, others: &Others) -> Choices {
             ..named(game, id).into()
         })
         .collect();
-    pieces.sort_by_key(|choice| (choice.place, choice.named.name.to_lowercase()));
-    outfits.sort_by_key(|choice| choice.named.name.to_lowercase());
-    npcs.sort_by_key(|choice| choice.named.name.to_lowercase());
+    let order = |choice: &Choice| (choice.named.name.to_lowercase(), choice.named.id.clone());
+    pieces.sort_by_cached_key(|choice| (choice.place, order(choice)));
+    outfits.sort_by_cached_key(order);
+    npcs.sort_by_cached_key(order);
     let counted = |ids: BTreeMap<Id, usize>, name: &dyn Fn(Id) -> Option<String>| {
         let choice = |(id, npcs): (Id, usize)| Choice {
             npcs: Some(npcs),
@@ -286,7 +287,7 @@ pub fn choices(game: &Game, others: &Others) -> Choices {
             .into()
         };
         let mut all: Vec<_> = ids.into_iter().map(choice).collect();
-        all.sort_by_key(|choice| choice.named.name.to_lowercase());
+        all.sort_by_cached_key(order);
         all
     };
     Choices {
