@@ -16,6 +16,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
+- Night work on the pages, until 06:00: `Tools.tsx`, `ToolEdit.tsx`, `Mods.tsx`, their tests, and small and quick changes in `design.css`.
 - Symbols, pictures and 3D in the windows of NPC clothing, NPC looks and the Outfit builder: paused. The groups at the left have symbols; symbols for kinds of clothes, pieces and places are in `icons.tsx` and wait for their use; pictures in the Outfit builder, colours of skins and 3D are still to do.
 
 ## Hands-on queue for Codex
