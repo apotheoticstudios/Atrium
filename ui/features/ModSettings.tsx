@@ -12,8 +12,9 @@ import {
   type CSSProperties,
   type SyntheticEvent,
 } from 'react'
+import { createPortal } from 'react-dom'
 import type { DeploymentState } from '../deployment'
-import { keep, read } from '../kept'
+import { keep, read, useKept } from '../kept'
 import {
   TOOLS,
   type InSaves,
@@ -51,6 +52,7 @@ const LOG = 'changed-settings'
 const LATEST = 500
 const TWICE: Worst = { icon: 'warning', name: 'A key does two things', color: 'warning' }
 const TWICE_NOW = 'Keys that do more than one thing'
+const HARM: Worst = { icon: 'warning', name: 'Its author warns about a value', color: 'warning' }
 const NOT_SET: Worst = { icon: 'warning', name: 'Something is not set', color: 'warning' }
 /** Before a game, a menu can have its names in other letters than after it, and so can two versions
  * of a mod. Skyrim does not tell them apart, but these files do. */
@@ -81,6 +83,9 @@ type Use = { menu: ModMenu; setting: ModSetting; value: Value }
 const isMeant = (...both: [Use, Use]) =>
   both[0].menu.name === both[1].menu.name &&
   both.every(({ setting, value }) => value === setting.default)
+/** Two that have the same key. With another key, they are another pair. */
+const pairOf = (value: Value, ...both: [string, string]) =>
+  [pressOf(value), ...both.sort()].join('\n')
 /** All that a setting can be, if each value has a name. */
 const namesOf = (setting: ModSetting): [Value, string][] => {
   if (setting.kind === 'slider' || setting.kind === 'number') return setting.names ?? []
@@ -159,6 +164,34 @@ const helpOf = (setting: ModSetting) => {
   const help = joined(plain(setting.help))
   const hasNames = 'names' in setting && !!setting.names?.length
   return hasNames ? help.replace(/(^|[\s,;(])-?\d+\s*=\s*/g, '$1') : help
+}
+const WARNS = [
+  /\bwarning\b|\bexperimental\b|\bunstable\b|\bown risk\b|not (be )?recommended|n't recommend/,
+  /recommended to (leave|keep)|^(please )?(do not|don't|never|avoid) (chang|touch|edit|modif|disabl|us)/,
+  /\b(can|may|might|could|will|caus\w*|lead\w* to) (\w+ ){0,4}(crash|ctds?\b)/,
+  /\b(break|corrupt|damage|ruin)\w* (\w+ ){0,2}(saves?|game|things|quests?|scripts?|physics)\b/,
+]
+/** What speaks against a value. Only its author knows that, so these are their words. */
+export const harmOf = (setting: ModSetting, value: Value) => {
+  const { default: brought } = setting
+  // What the mod came with is what its author wants.
+  if (value === null || value === brought) return
+  const help = plain(setting.help)
+  const isFix = /\bfix(es)?\b.*\bcrash/i.test(`${nameOf(setting)}: ${help}`)
+  if (isFix && value === false) return 'This is off, but it fixes a crash.'
+  if (isFix || brought === null) return
+  const said = help.split(/\n|(?<=[.!?])\s+/).find((sentence) => {
+    const text = sentence.trim().toLowerCase().replaceAll('’', "'")
+    if (!WARNS.some((words) => words.test(text))) return false
+    // As in `Values lower than 0.25 are not recommended`.
+    const than = (words: string) =>
+      Number(text.match(RegExp(`\\b(?:${words})\\b[^\\d-]*(-?\\d+(?:\\.\\d+)?)`))?.[1] ?? NaN)
+    const isFine =
+      Number(value) >= than('lower|less|smaller|below|under') ||
+      Number(value) <= than('higher|more|greater|larger|above|over')
+    return !isFine
+  })
+  return said && `Its author says: “${said.trim()}”`
 }
 /** Longer explanations open on demand, so that the list can be looked through. */
 const LONG = 240
@@ -283,6 +316,9 @@ export function ModSettings({
   const [chosen, setChosen] = useState(isPlace ? place.slice(1) || SAVES : undefined)
   const [at, setAt] = useState(0)
   const [query, setQuery] = useState(isPlace ? '' : place)
+  /** The double keys that the person wants, and those from before the page, so that no line moves away below the mouse. */
+  const [fine, setFine] = useKept<string[]>('fine-keys', [])
+  const [calm, setCalm] = useState(fine)
   /** The search in the open mod. */
   const [inside, setInside] = useState('')
   /** They are still there after the window was closed. */
@@ -657,13 +693,21 @@ export function ModSettings({
     const sorted = [...byKey].sort((a, b) => order.compare(nameOfKey(a), nameOfKey(b)))
     const lines = (some: typeof sorted) => some.flatMap(([, lines]) => lines)
     const used = sorted.filter(([code]) => code)
+    const isNew = ({ menu, setting, value }: Use, other: string) =>
+      !calm.includes(pairOf(value, idOf(menu, setting), other))
     const twice = used.filter(([code, lines]) => {
       const uses = lines
         .filter(({ menu, setting }) => !idle(menu, setting, (_, { value }) => value))
         .map(({ menu, own }) => ({ menu, setting: own, value: own.value }))
       return (
-        (uses.length > 0 && all?.game.some(({ key }) => String(key) === code)) ||
-        uses.some((one, i) => uses.slice(i + 1).some((other) => !isMeant(one, other)))
+        all?.game.some(
+          ({ key, title }) => String(key) === code && uses.some((one) => isNew(one, '\n' + title)),
+        ) ||
+        uses.some((one, i) =>
+          uses
+            .slice(i + 1)
+            .some((other) => !isMeant(one, other) && isNew(one, idOf(other.menu, other.setting))),
+        )
       )
     })
     return {
@@ -674,7 +718,15 @@ export function ModSettings({
         { title: 'Without a key', lines: byKey.get('') ?? [] },
       ].filter(({ lines }) => lines.length),
     }
-  }, [all, idle, withHeld])
+  }, [all, idle, withHeld, calm])
+  const harmed = useMemo(() => {
+    const is = (menu: ModMenu, one: ModSetting) =>
+      !isFixed(one) && harmOf(one, valueOf(menu, one)) && !idle(menu, one)
+    const mods = (all?.mods ?? []).filter((menu) =>
+      menu.pages.some(({ settings }) => settings.some((one) => is(menu, one))),
+    )
+    return new Set(mods.map(({ name }) => name))
+  }, [all, valueOf, idle])
   const wanted = query.trim().toLowerCase()
   const has = useCallback(
     (menu: ModMenu, page: string, setting: ModSetting, wanted: string) => {
@@ -811,6 +863,7 @@ export function ModSettings({
   // Where the search finds nothing, the pages for all mods are still there.
   const pinned = !wanted || !found.length
   const goTo = (page: string) => {
+    setCalm(fine)
     setQuery('')
     setChosen(page)
   }
@@ -838,15 +891,17 @@ export function ModSettings({
           }))
           .filter(({ settings }) => settings.length)
       : undefined
+  /** The person said that these two can have the same key. */
+  const isFine = (pair: string) => fine.includes(pair)
   /** What else the key of a setting does now, and what it does if others are held or not held. */
   const alsoOf = ({ menu, setting }: Line) => {
     const value = setting.kind === 'key' ? wholeOf(menu, setting, valueOf) : null
     const { key } = chordOf(value)
-    if (!(key > 0) || idle(menu, setting)) return { same: [], near: [] }
+    if (!(key > 0) || idle(menu, setting)) return { same: [], near: [], pairs: [], calm: [] }
     const uses = [
       ...all.game
         .filter((one) => one.key === key)
-        .map(({ title }) => ({ value: key as Value, mod: 'Skyrim', title })),
+        .map(({ title }) => ({ id: '\n' + title, value: key as Value, mod: 'Skyrim', title })),
       ...(keys.get(key) ?? [])
         .filter(
           (other) =>
@@ -854,14 +909,22 @@ export function ModSettings({
             !isMeant(other, { menu, setting: withHeld(menu, setting), value }),
         )
         .map((other) => ({
+          id: idOf(other.menu, other.setting),
           value: other.value,
           mod: plain(other.menu.title),
           title: nameOf(other.setting),
         })),
     ]
     const isSame = (one: { value: Value }) => pressOf(one.value) === pressOf(value)
+    const both = uses.filter(isSame).map(({ id, mod, title }) => ({
+      pair: pairOf(value, id, idOf(menu, setting)),
+      name: `${mod} (“${title}”)`,
+    }))
+    const quiet = both.filter(({ pair }) => isFine(pair))
     return {
-      same: uses.filter(isSame).map(({ mod, title }) => `${mod} (“${title}”)`),
+      same: both.filter((one) => !quiet.includes(one)).map(({ name }) => name),
+      calm: quiet.map(({ name }) => name),
+      pairs: both.map(({ pair }) => pair),
       near: uses
         .filter((one) => !isSame(one))
         .map(({ value, mod, title }) => `${keyName(value)} is “${title}” in ${mod}`),
@@ -879,7 +942,8 @@ export function ModSettings({
     const setting = isWhole ? withHeld(menu, plainly) : plainly
     const id = idOf(menu, setting)
     const value = isWhole ? wholeOf(menu, plainly, valueOf) : valueOf(menu, plainly)
-    const { same: others, near } = alsoOf({ menu, setting: plainly })
+    const { same: others, near, calm: quiet, pairs } = alsoOf({ menu, setting: plainly })
+    const off = idle(menu, setting)
     return (
       <Row
         key={before ? id + before.at : id}
@@ -902,11 +966,37 @@ export function ModSettings({
                     <kbd>{keyName(key)}</kbd>
                   </Tool>
                 ))}
+              <Tool
+                className="fine"
+                label={`The key of ${nameOf(setting)} is fine`}
+                title="No more warnings about it"
+                onClick={() => setFine([...new Set([...fine, ...pairs])])}
+              >
+                This is fine
+              </Tool>
             </>
           )
         }
-        near={near.length > 0 && `On the same key: ${list(near)}.`}
-        idle={idle(menu, setting)}
+        near={
+          (near.length > 0 || quiet.length > 0) && (
+            <>
+              {near.length > 0 && `On the same key: ${list(near)}. `}
+              {quiet.length > 0 && (
+                <>
+                  Also used by {list(quiet)}, and you said that this is fine.
+                  <Tool
+                    label={`Warn again about the key of ${nameOf(setting)}`}
+                    onClick={() => setFine(fine.filter((pair) => !pairs.includes(pair)))}
+                  >
+                    Warn again
+                  </Tool>
+                </>
+              )}
+            </>
+          )
+        }
+        harm={isWhole && !off && harmOf(setting, value)}
+        idle={off}
         set={(value, reset) =>
           change(
             isWhole ? partsOf({ menu, setting, value, reset }) : [{ menu, setting, value, reset }],
@@ -1118,6 +1208,7 @@ export function ModSettings({
                       name={plain(menu.title)}
                       here={menu === open?.menu}
                       own={changedOf([menu]) > 0}
+                      worst={harmed.has(menu.name) ? HARM : undefined}
                       end={total.toLocaleString('en-US')}
                       go={() => {
                         setChosen(menu.name)
@@ -1161,8 +1252,13 @@ export function ModSettings({
       head={
         <>
           <h2 className="t-strong">{title ?? 'Settings'}</h2>
-          {(open || every) && (
+          {(open || every || onKeys) && (
             <div className="every">
+              {onKeys && (
+                <Tool title="On paper, or as a PDF for your phone" onClick={() => print()}>
+                  Print
+                </Tool>
+              )}
               {open && <Find text={`Search in ${title}`} value={inside} set={setInside} />}
               {counts && <span className="t-small muted">{counts}</span>}
               {every && (
@@ -1239,21 +1335,36 @@ export function ModSettings({
               })}
             </Group>
           ) : onKeys ? (
-            allKeys.parts.map(({ title, lines }, i) => (
-              <Group
-                key={i}
-                title={
-                  title === TWICE_NOW && !lines.some(isTwice)
-                    ? 'Keys that did more than one thing'
-                    : title
-                }
-              >
-                {lines.map(({ menu, setting }) => {
-                  const help = [plain(menu.title), plain(setting.help)].filter(Boolean).join('\n')
-                  return rowOf(menu, { ...setting, help })
-                })}
-              </Group>
-            ))
+            <>
+              <KeySheet
+                profile={profile.name}
+                groups={[
+                  ['Skyrim', all.game.map(({ title, key }) => [title, key])],
+                  ...all.mods.map((menu): KeysOf => [
+                    plain(menu.title),
+                    menu.pages
+                      .flatMap(({ settings }) => settings)
+                      .filter((one) => one.kind === 'key' && !idle(menu, one))
+                      .map((one) => [nameOf(one), wholeOf(menu, one, valueOf)]),
+                  ]),
+                ]}
+              />
+              {allKeys.parts.map(({ title, lines }, i) => (
+                <Group
+                  key={i}
+                  title={
+                    title === TWICE_NOW && !lines.some((line) => alsoOf(line).pairs.length)
+                      ? 'Keys that did more than one thing'
+                      : title
+                  }
+                >
+                  {lines.map(({ menu, setting }) => {
+                    const help = [plain(menu.title), plain(setting.help)].filter(Boolean).join('\n')
+                    return rowOf(menu, { ...setting, help })
+                  })}
+                </Group>
+              ))}
+            </>
           ) : onSaves ? (
             <EverySave
               {...{ saves, mods: all.mods, rowOf, supply, add }}
@@ -1712,6 +1823,7 @@ function Row({
   error,
   also,
   near,
+  harm,
   idle,
   set,
   keep,
@@ -1730,6 +1842,8 @@ function Row({
   also?: ReactNode
   /** What it does with other keys held, which is no mistake. */
   near?: ReactNode
+  /** What its author says against the value. */
+  harm?: string | false
   /** Why it does nothing now. */
   idle?: string
   set: (value: Value, reset?: boolean) => void
@@ -1848,7 +1962,8 @@ function Row({
         </Tool>
       )}
       {also && <div className="t-small warning also">{also}</div>}
-      {near && <p className="t-small muted also">{near}</p>}
+      {near && <div className="t-small muted also">{near}</div>}
+      {harm && <p className="t-small warning also">{harm}</p>}
       {idle && !fixed && (
         <p className="t-small muted idle" id={id + 'idle'}>
           {idle}
@@ -1873,6 +1988,32 @@ const settled =
     el.addEventListener('change', change)
     return () => el.removeEventListener('change', change)
   }
+
+type KeysOf = [title: string, keys: [name: string, key: Value][]]
+/** All keys on paper. It is only there for the printer, and then nothing else is. */
+function KeySheet({ profile, groups }: { profile: string; groups: KeysOf[] }) {
+  const used = groups
+    .map(([title, keys]) => [title, keys.filter(([, key]) => chordOf(key).key > 0)] as const)
+    .filter(([, keys]) => keys.length)
+  return createPortal(
+    <section className="at-paper" aria-hidden="true">
+      <h1>Keys of {profile}</h1>
+      {used.map(([title, keys], i) => (
+        <div key={i}>
+          <h2>{title}</h2>
+          <ul>
+            {keys.map(([name, key], i) => (
+              <li key={i}>
+                <kbd>{keyName(key)}</kbd> {name}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </section>,
+    document.body,
+  )
+}
 
 const UNKNOWN = 'Not known'
 function Field({ id, setting, value, idle, told, set }: Control & { told: boolean }) {

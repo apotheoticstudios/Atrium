@@ -6483,6 +6483,9 @@ body {
 .at-mcm .also > .at-tool {
   padding: 2px;
 }
+.at-mcm .also > .fine {
+  text-decoration: underline;
+}
 .at-mcm:has(.kept) li {
   grid-template-columns: minmax(0, 1fr) 220px 98px 56px;
 }
@@ -7715,5 +7718,57 @@ button.picture:hover {
   }
   .at-pane .sliders > li > .muted:last-child:nth-child(2) {
     grid-column: 1/-1;
+  }
+}
+
+/* All keys of the mods on paper. */
+.at-paper {
+  display: none;
+}
+@media print {
+  html:has(.at-paper),
+  html:has(.at-paper) > body {
+    height: auto;
+    overflow: visible;
+    background: #fff;
+  }
+  body:has(> .at-paper) > :not(.at-paper) {
+    display: none;
+  }
+  .at-paper {
+    display: block;
+    columns: 2;
+    color: #000;
+    font-size: 10pt;
+  }
+  .at-paper h1 {
+    margin: 0 0 12pt;
+    font-size: 16pt;
+    column-span: all;
+  }
+  .at-paper > div {
+    margin-bottom: 10pt;
+  }
+  .at-paper h2 {
+    margin: 0 0 3pt;
+    font-size: 11pt;
+    break-after: avoid;
+  }
+  .at-paper ul {
+    margin: 0;
+    padding: 0;
+    list-style: none;
+  }
+  .at-paper li {
+    display: grid;
+    grid-template-columns: 110pt minmax(0, 1fr);
+    gap: 6pt;
+    padding: 2pt 0;
+    border-bottom: 0.5pt solid #bbb;
+    break-inside: avoid;
+  }
+  .at-paper kbd {
+    font: inherit;
+    font-weight: 700;
   }
 }

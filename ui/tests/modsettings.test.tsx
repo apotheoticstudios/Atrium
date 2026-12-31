@@ -4,7 +4,7 @@ import { act, type ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, test } from 'vitest'
 import { codeOf, keyName } from '../features/keys'
-import { ModSettings as ModSettingsWindow, nameOf } from '../features/ModSettings'
+import { harmOf, ModSettings as ModSettingsWindow, nameOf } from '../features/ModSettings'
 import {
   type InSaves,
   type ModMenu,
@@ -704,6 +704,110 @@ test('keys that are held with another one belong to it', async () => {
     ['stop', '42'],
     ['pour', '42+48'],
   ])
+})
+
+test('a double key can be fine, and is a warning again with another key', async () => {
+  localStorage.removeItem('atrium.fine-keys')
+  const mods = structuredClone(MODS)
+  await open({ mods })
+  const isWarned = () => !!lineOf('All keys')!.querySelector('.warning')
+  expect(isWarned()).toBe(true)
+  await act(async () => lineOf('All keys')!.click())
+  const before = groups()
+  expect(before[0]).toEqual(['Keys that do more than one thing', 'Rain key'])
+  await press('The key of Rain key is fine')
+  expect(isWarned()).toBe(false)
+  expect(row('Rain key').querySelector('.warning')).toBeNull()
+  const says = 'Also used by Skyrim (“Magic”), and you said that this is fine.'
+  expect(row('Rain key').textContent).toContain(says)
+  // It only moves once the page is opened again.
+  expect(groups()).toEqual(before)
+  await act(async () => lines()[0].click())
+  await act(async () => lineOf('All keys')!.click())
+  expect(groups()).toEqual([['Other keys', 'Lamp key', 'Rain key']])
+  const change = async (code: string) => {
+    await act(async () => row('Rain key').querySelector('button')!.click())
+    await act(async () => {
+      const event = new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true })
+      row('Rain key').querySelector('button')!.dispatchEvent(event)
+    })
+  }
+  await change('KeyL')
+  expect(isWarned()).toBe(true)
+  await change('KeyP')
+  expect(isWarned()).toBe(false)
+  await press('Warn again about the key of Rain key')
+  expect(isWarned()).toBe(true)
+  expect(localStorage.getItem('atrium.fine-keys')).toBe('[]')
+})
+
+test('all keys are ready for the printer, and only on their page', async () => {
+  const sheet = () => document.querySelector('.at-paper')
+  await open()
+  expect(sheet()).toBeNull()
+  await act(async () => lineOf('All keys')!.click())
+  expect([...sheet()!.querySelectorAll('h2, li')].map((one) => one.textContent)).toEqual([
+    'Skyrim',
+    'P Magic',
+    'Left Ctrl Sneak',
+    'Magic Lamp',
+    'L Lamp key',
+    'Quiet Rain',
+    'P Rain key',
+  ])
+  expect(button('Print')).toBeTruthy()
+  await act(async () => lines()[0].click())
+  expect(sheet()).toBeNull()
+})
+
+test('a value that its author warns about says so', async () => {
+  const says = (help: string, value: Value, brought: Value, title = 'x') =>
+    harmOf(
+      own({ id: 'x', kind: 'number', whole: false, title, help, value, default: brought }),
+      value,
+    )
+  const fix = 'fixes the game crashing on startup'
+  expect(says(fix, false, true)).toBe('This is off, but it fixes a crash.')
+  expect(says(fix, false, null)).toBe('This is off, but it fixes a crash.')
+  expect(says(fix, false, false)).toBeUndefined()
+  expect(says(fix, true, false)).toBeUndefined()
+  expect(says('fixes typo that may cause a crash', true, false)).toBeUndefined()
+  const low = 'Slows menus. Values lower than 0.25-0.3 can cause problems and are not recommended.'
+  expect(says(low, 0.1, 0.5)).toBe(
+    'Its author says: “Values lower than 0.25-0.3 can cause problems and are not recommended.”',
+  )
+  expect(says(low, 0.4, 0.5)).toBeUndefined()
+  // The mod itself came with it, or nobody knows what it came with.
+  expect(says(low, 0.1, 0.1)).toBeUndefined()
+  expect(says(low, 0.1, null)).toBeUndefined()
+  for (const help of [
+    'It’s recommended to leave this on auto',
+    'this can and will cause crashes with broken plugins',
+    'If anything, it might induce lags or crash your game',
+    'WARNING: things might stop when you switch windows',
+    'Do not change this',
+    'Experimental',
+  ])
+    expect(says(help, 2, 1)).toBe(`Its author says: “${help}”`)
+  for (const help of [
+    'Followers don’t use torches',
+    'How often a lock will break',
+    'Enemies can freeze',
+    'Prints a line for each crash',
+    'Recommended: 60',
+  ])
+    expect(says(help, 2, 1)).toBeUndefined()
+
+  const mods = structuredClone(MODS)
+  const more = { value: true, default: true, help: 'Fixes a crash with lamps' }
+  mods.mods[0].pages[1].settings.push(own({ id: 'bFix', kind: 'toggle', ...more, title: 'Fix' }))
+  await open({ mods })
+  expect(lines()[0].querySelector('.warning')).toBeNull()
+  await press('Names')
+  await press('Fix')
+  expect(row('Fix').textContent).toContain('This is off, but it fixes a crash.')
+  expect(lines()[0].querySelector('.warning')!.textContent).toBe('Its author warns about a value')
+  expect(lines()[1].querySelector('.warning')).toBeNull()
 })
 
 test('two keys that the author of a mod made the same are no mistake', async () => {
