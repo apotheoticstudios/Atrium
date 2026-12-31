@@ -715,7 +715,7 @@ test('a mod whose list has none of its clothes says what is missing', async () =
   await open('Your mods')
   const part = [...document.querySelectorAll('.at-pane .part')].at(-1)!.textContent
   expect(part).toContain('Mods that dress nobody')
-  expect(part).toContain('Coats for FarmersThey are in Warm Coats.esp, which is not on')
+  expect(part).toContain('Coats for FarmersIts clothes are in Warm Coats.esp, which is not on')
   expect(part).toContain('Old_DISTR.iniNo mod that is on has them')
 })
 
@@ -733,7 +733,7 @@ test('a few people show what they wear, and a press opens the page of one', asyn
   const names = () =>
     [...document.querySelectorAll('.crowd button')].map((one) => one.getAttribute('aria-label')!)
   const some = names()
-  expect(some).toHaveLength(12)
+  expect(some).toHaveLength(8)
   await press('Show others')
   expect(names()).not.toEqual(some)
   await open('Guards')

@@ -5,7 +5,7 @@ import { Part } from './Bench'
 import { Picture, type Pictures } from './Garments'
 import { hint } from './Hint'
 
-/** As many as fit in one row of the smallest window. */
+/** As many figures as fit in one row of the smallest window. */
 const ROOM = 12
 type Gets = NonNullable<Looks['plan']>['npcs'][number]
 /** A guard who is an orc is on both pages. */
@@ -18,11 +18,11 @@ const dice = (text: string) => {
   return (number ^ (number >>> 15)) >>> 0
 }
 /** Some of these, always the same ones in each round. */
-const few = <One extends { id: string }>(all: One[], round: number) =>
+const few = <One extends { id: string }>(all: One[], round: number, room = ROOM) =>
   all
     .map((one) => ({ one, at: dice(round + one.id) }))
     .sort((a, b) => a.at - b.at)
-    .slice(0, ROOM)
+    .slice(0, room)
     .map(({ one }) => one)
 /** Some people who get a shape that can be drawn. */
 export function someOf(people: Gets[], presets: Looks['presets'], round = 0) {
@@ -51,18 +51,21 @@ export type Figure = {
 /** A few of these people in a row, which shows what the numbers and choices do. */
 export function Row({
   all,
+  room = ROOM,
   icon,
   pictures,
   go,
 }: {
   /** The same list as long as nobody changes. */
   all: Figure[]
+  /** Fewer if their pictures are wide. */
+  room?: number
   icon: IconName
   pictures: Pictures
   go: (one: Figure) => void
 }) {
   const [round, setRound] = useState(0)
-  const some = useMemo(() => few(all, round), [all, round])
+  const some = useMemo(() => few(all, round, room), [all, round, room])
   if (some.length < 2) return null
   return (
     <Part
@@ -74,7 +77,7 @@ export function Row({
           : '')
       }
       aside={
-        all.length > ROOM && (
+        all.length > room && (
           <button className="at-btn t-small" onClick={() => setRound(round + 1)}>
             Show others
           </button>

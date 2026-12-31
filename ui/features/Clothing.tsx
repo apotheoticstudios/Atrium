@@ -1692,7 +1692,7 @@ export function Clothing({
                       <span className="t-body">{title}</span>
                       <span className="t-small muted">
                         {needs.length
-                          ? `They are in ${list(needs)}, which ${needs.length === 1 ? 'is' : 'are'} not on`
+                          ? `Its clothes are in ${list(needs)}, which ${needs.length === 1 ? 'is' : 'are'} not on`
                           : 'No mod that is on has them'}
                       </span>
                     </li>
@@ -1861,7 +1861,7 @@ function Few({
     [everybody, group],
   )
   if (new Set(all.map(({ of }) => of)).size < 2) return null
-  return <Row all={all} icon="clothing" pictures={pictures} go={({ name }) => go(name)} />
+  return <Row all={all} room={8} icon="clothing" pictures={pictures} go={({ name }) => go(name)} />
 }
 
 /** Those who get something come first, by their groups. Whoever never changes stays in their place.
