@@ -23,6 +23,8 @@ pub struct Shape {
     pub hole: Option<u8>,
     /// It is a part of the body, and no clothes.
     pub skin: bool,
+    /// It is the underwear that the body itself brings.
+    pub layer: bool,
 }
 
 /// Nothing real has more, and a damaged file could say anything.
@@ -65,8 +67,11 @@ const SKINS: [&str; 8] = [
 pub fn clothes(file: &[u8], recoloured: &[(String, String)]) -> Option<Vec<Shape>> {
     let mesh = Mesh::read(file)?;
     let all = 0..mesh.blocks.len();
-    let mut names = all.clone().filter_map(|at| mesh.name_of(at));
-    if names.any(|name| is_below(&name)) {
+    // The body that people build armour on has a layer with underwear, which is left out like the
+    // rest of the body.
+    let is_body = |at| mesh.shape(at, recoloured, true).is_some_and(|it| it.skin);
+    let is_below = |at: &usize| mesh.name_of(*at).is_some_and(|name| is_below(&name));
+    if all.clone().filter(is_below).any(|at| !is_body(at)) {
         return Some(Vec::new());
     }
     let shapes = all.filter_map(|at| mesh.shape(at, recoloured, false));
@@ -81,7 +86,8 @@ pub fn with_skin(file: &[u8], recoloured: &[(String, String)]) -> Option<Vec<Sha
     let is_seen = |at: &usize| mesh.name_of(*at).is_some_and(|name| !is_below(&name));
     let shapes = all.filter(is_seen);
     let shapes = shapes.filter_map(|at| mesh.shape(at, recoloured, true));
-    Some(shapes.filter(|shape| !shape.triangles.is_empty()).collect())
+    let is_seen = |shape: &Shape| !shape.layer && !shape.triangles.is_empty();
+    Some(shapes.filter(is_seen).collect())
 }
 
 /// Modders make armour of what was underwear in the game, and keep that name.
@@ -314,7 +320,7 @@ impl<'a> Mesh<'a> {
         }
         let (shader, holes) = (rest.size()?, rest.size()?);
         let of_plugin = recoloured.iter().find(|(part, _)| *part == name);
-        let (texture, [left, top, wide, high], skin_of_body) =
+        let (texture, [left, top, wide, high], skin_of_body, layer) =
             self.look(&name, shader, of_plugin.map(|(_, texture)| texture))?;
         if skin_of_body && !with_skin {
             return None;
@@ -323,6 +329,7 @@ impl<'a> Mesh<'a> {
             texture,
             hole: self.hole(holes),
             skin: skin_of_body,
+            layer,
             ..Shape::default()
         };
         if is_old {
@@ -421,14 +428,14 @@ impl<'a> Mesh<'a> {
     }
 
     /// The texture with the colours, how it lies on this part (what to add to the left and at the
-    /// top, and how much smaller it is), and if this is a body. `None` for hair, something to wear
-    /// below clothes, or something that nobody sees.
+    /// top, and how much smaller it is), if this is a body, and if that is its own underwear. `None`
+    /// for hair, something else to wear below clothes, or something that nobody sees.
     fn look(
         &self,
         name: &str,
         shader: usize,
         of_plugin: Option<&String>,
-    ) -> Option<(String, [f32; 4], bool)> {
+    ) -> Option<(String, [f32; 4], bool, bool)> {
         // Effects such as light and smoke have another kind, and what is for physics has none.
         let mut bytes = self.block(shader, b"BSLightingShaderProperty")?;
         // The tint of a face, of skin and of hair.
@@ -459,21 +466,28 @@ impl<'a> Mesh<'a> {
             files.resize(files.len().max(1), String::new());
             files[0] = below_textures(file);
         }
+        let is_of_people = |file: &String| file.contains("actors\\character\\");
         let is_skin = |file: &String| {
             let name = file.rsplit('\\').next().unwrap_or(file);
             // Only skin has these two kinds of maps.
             let is_map = name.ends_with("_msn.dds") || name.ends_with("_sk.dds");
             let is_of_body = SKINS.iter().any(|skin| name.starts_with(skin));
-            is_map || is_of_body || file.contains("actors\\character\\")
+            is_map || is_of_body || is_of_people(file)
         };
-        if files.iter().any(|file| is_private(file)) {
+        let layer = files.iter().any(|file| is_private(file));
+        if layer
+            && !files
+                .iter()
+                .all(|file| !is_private(file) || is_of_people(file))
+        {
             return None;
         }
         let says = |file: &String| CLOTHES.iter().any(|word| file.contains(word));
         let is_part = |word: &str| PARTS.contains(&word.trim_end_matches(char::is_numeric));
         let is_part = words().any(is_part) && !files.iter().any(says);
         let skin = is_body || is_part || files.iter().any(is_skin);
-        Some((files.into_iter().next().unwrap_or_default(), place, skin))
+        let texture = files.into_iter().next().unwrap_or_default();
+        Some((texture, place, skin, layer))
     }
 
     /// How the points of a mesh with bones come to their place on somebody who stands still. Each
@@ -838,6 +852,13 @@ mod tests {
             ..COAT
         };
         assert!(clothes(&nif(&[COAT, below]), &[]).unwrap().is_empty());
+        // One of the body is left out, and the armour on it stays.
+        let textures = &["textures\\actors\\character\\female\\FemaleUnderwear.dds"];
+        let layer = Plate { textures, ..below };
+        let shapes = |plates: &[Plate]| clothes(&nif(plates), &[]).unwrap().len();
+        assert_eq!(shapes(&[COAT, layer]), 1);
+        assert_eq!(shapes(&[layer]), 0);
+        assert_eq!(shapes(&[COAT, layer, below]), 0);
     }
 
     #[test]

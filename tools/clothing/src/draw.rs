@@ -454,12 +454,8 @@ mod tests {
                 .iter()
                 .map(|[x, y, z]| [*x, y - 9., *z])
                 .collect(),
-            on_texture: Vec::new(),
-            texture: String::new(),
-            hole: None,
-            normals: Vec::new(),
             triangles: plate.triangles.clone(),
-            skin: false,
+            ..Shape::default()
         };
         let both = super::draw(&[plate, behind], &[Some(&texture), None], "").unwrap();
         let [red, green, blue, solid] = crate::made_nif::pixels(&both)[128][190];
