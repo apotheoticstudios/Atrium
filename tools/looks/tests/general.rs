@@ -144,24 +144,68 @@ fn a_look_named_after_somebody_is_theirs() {
         &named("Sora"),
     );
     let game = npc(game, 0xA25, "Kid", WOMAN | UNIQUE, CHILD, &named("Lucy"));
+    let game = npc(
+        game,
+        0xA26,
+        "Tia",
+        WOMAN | UNIQUE,
+        LILMOTHIIT,
+        &named("Tia"),
+    );
+    let animal = [race_data(false, 1.0), text("FULL", "Dog")];
+    let game = game.record("RACE", 0x931, "DogRace", &animal);
+    let game = npc(game, 0xA27, "Dog", WOMAN | UNIQUE, 0x931, &named("Meeko"));
     let setup = Setup::new(
         "a_look_named_after_somebody",
         &[("Skyrim.esm", game.bytes())],
     );
-    for name in ["CBBE Rosa SSE", "Mira Body", "Lilmothiit Curvy", "Lucy"] {
+    for name in [
+        "CBBE Rosa SSE",
+        "Mira Body",
+        "Lilmothiit Curvy",
+        "Lucy",
+        "Meeko Body",
+        "Tia",
+    ] {
         let text = format!(
             "<SliderPresets><Preset name=\"{name}\" set=\"CBBE Body\">{SLIDER}</Preset></SliderPresets>"
         );
         let file = format!("CalienteTools/BodySlide/SliderPresets/{name}.xml");
         setup.write(&file, text.as_bytes());
     }
-    let (_, plan) = setup.plan(&json!({ "rules": [], "everybody": true }));
+    for part in ["femalebody_1", "femalehands_1", "femalehead"] {
+        setup.write(
+            &format!("textures/OSkin/Lilmothiit Fur/female/{part}.dds"),
+            b"DDS ",
+        );
+    }
+    let paint = json!([{ "section": "Pack", "name": "Lilmothiit Paw", "area": "Body", "texture": "pack\\paw.dds" }]);
+    let tattoos = "textures/actors/character/slavetats";
+    setup.write(&format!("{tattoos}/pack/paw.dds"), b"DDS ");
+    setup.write(
+        &format!("{tattoos}/pack.json"),
+        paint.to_string().as_bytes(),
+    );
+    let shares = json!({ "women": { "paints": { "tattoos": 100 } } });
+    let (_, plan) = setup.plan(&json!({ "rules": [], "everybody": true, "shares": shares }));
     let shape = |name| gets(&plan, name).0;
     assert_eq!(shape("Rosa Dune"), "CBBE Rosa SSE");
     assert_eq!(gets(&plan, "Rosa Dune").1, "made for Rosa Dune");
     assert_eq!(shape("Sora"), "Lilmothiit Curvy");
+    // A shape for one person counts before that of their race.
+    assert_eq!(shape("Tia"), "Tia");
+    let skin = |name: &str| {
+        let mut people = plan["npcs"].as_array().unwrap().iter();
+        people.find(|one| one["name"] == name).unwrap()["skin"].clone()
+    };
+    assert_eq!(
+        [skin("Sora"), skin("Anna Stone")],
+        [json!("Lilmothiit Fur"), json!("one of Fair, Rough")]
+    );
+    // The race of a mod in the name of a tattoo only says what it shows.
+    assert_eq!(gets(&plan, "Anna Stone").2.len(), 1);
     // Two people have this name, so it is for everyone, and nobody knows that a child has the other.
-    let others = "one of Slim, Strong, Lucy, Mira Body";
+    let others = "one of Slim, Strong, Lucy, Meeko Body, Mira Body";
     assert_eq!(shape("Anna Stone"), others);
     assert!(!list(&setup).contains("npc\tA25\t"));
 }
@@ -253,6 +297,10 @@ fn the_user_knows_better() {
     assert_eq!(shape, "Slim");
     let all = "one of Pack: Dragon Back, Pack: Scar 1, Pack: Empty, by the rule \"All\"";
     assert_eq!(tattoos, [all]);
+    // Creatures stay creatures, whatever their type is.
+    let hag = json!({ "presets": { "Hagraven Body": { "kind": "slim" } } });
+    let (_, plan) = setup.plan(&json!({ "rules": [], "everybody": true, "types": hag }));
+    assert_eq!(gets(&plan, "Anna Stone").0, "one of Slim, Strong");
     // What does not exist any more changes nothing.
     let old = json!({ "presets": { "Slim": { "kind": "Gone", "for": "Nobody" } } });
     let (_, plan) = setup.plan(&json!({ "rules": [], "everybody": true, "types": old }));

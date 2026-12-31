@@ -394,5 +394,12 @@ mod tests {
             split("Curvy/Very", &[("Curvy/Very", 7)]),
             [(700, vec![3, 4])]
         );
+        // If all are of smaller ones, those are for as many as the larger one says.
+        let split = Split {
+            numbers: [("Curvy".into(), 30), ("Curvy/Very".into(), 10)].into(),
+            kinds: [("0".into(), "Curvy/Very".into())].into(),
+            of: "Curvy".into(),
+        };
+        assert_eq!(split.shares(&[0], |_| "0"), [(3000, vec![0])]);
     }
 }
