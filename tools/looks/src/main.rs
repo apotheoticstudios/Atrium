@@ -32,7 +32,7 @@ mod write;
 use atrium_plugins::{Data, Game};
 use files::Files;
 use general::Item;
-use list::{From, Look};
+use list::{By, From, Look};
 use others::Others;
 use racemenu::{Off, Settings};
 use rules::{Kept, Rule, Rules, Sex, Source, lists};
@@ -342,12 +342,30 @@ fn write(
         rules::fill_in(&mut rule.paints, &names);
     }
 
-    let files = write::make(&game, &rules, &all, &packs, &others, has("OBody.dll"))?;
+    write::can_read(&game)?;
     let shapes = shapes_of(data, &rules, &others, &all, &project).map_err(named(&place))?;
-    // Our engine leaves the shapes to these.
-    let has_menu = has("OBody.dll") || has("autoBodyAE.dll");
-    let ours = [!has_menu, !has("OSkin.dll")];
-    let list = list::make(&game, &rules, &others, &shapes, &packs, &paints, ours);
+    // Our engine leaves the shapes to these. OBody NG takes the one that we choose for a person.
+    let has_obody = has("OBody.dll");
+    let has_menu = has_obody || has("autoBodyAE.dll");
+    let shapes_by = match (has_obody, has_menu) {
+        (true, _) => By::UsForPeople,
+        (_, true) => By::Others,
+        _ => By::Us,
+    };
+    let by = (shapes_by, !has("OSkin.dll"));
+    let list = list::make(&game, &rules, &others, &shapes, &packs, &paints, by);
+    let chosen = list.looks.iter().filter_map(|look| {
+        let sex = rules::sex(&game, look.npc)?;
+        let one = match (&*look.shape.0, &look.shape.1) {
+            ([one], _) => Some(&*shapes[sex as usize][*one].0),
+            // The numbers are for less than 100 of 100, and the dice said no.
+            ([], From::Rule(_)) => None,
+            _ => return None,
+        };
+        Some((look.npc.id, one))
+    });
+    let chosen = has_obody.then(|| chosen.collect());
+    let files = write::make(&game, &rules, &all, &packs, &others, chosen.as_ref())?;
     let groups = choices::who_is_in(&game, data).map_err(named(&place))?;
     let known = why::Known {
         groups: &groups,
@@ -496,13 +514,15 @@ fn write(
         plan.note(why.into());
     }
     let [shares, of_skins] = rules.shares.are_set();
-    let menu = if has("OBody.dll") {
-        "OBody NG"
-    } else {
-        "AutoBody AE"
-    };
+    let shares = has_menu && (shares || rules.work);
+    if everybody && shares && has_obody {
+        plan.note(
+            "OBody NG chooses for each guard, bandit and others like them, so the numbers for shapes do not count there"
+                .into(),
+        );
+    }
     let numbers = [
-        ("shape", has_menu && (shares || rules.work), menu),
+        ("shape", shares && !has_obody, "AutoBody AE"),
         ("skin", has("OSkin.dll") && of_skins, "OSkin NG"),
     ];
     for (what, _, other) in numbers

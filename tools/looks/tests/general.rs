@@ -242,7 +242,11 @@ fn a_shape_can_fit_the_work() {
     assert!(has("look\tf\t0,1\t0,1") && has("look\tf\t8571:0;1428:1\t0,1"));
     let one_of_two = |plan| ["Slim", "Strong"].map(|name| example(plan, "Elenwen") == name);
     assert!(one_of_two(&plan).contains(&true), "{plan}");
-    let is_said = |plan: &Value| plan["notes"].to_string().contains("OBody NG is on and");
+    let is_said = |plan: &Value| {
+        plan["notes"]
+            .to_string()
+            .contains("OBody NG chooses for each")
+    };
     assert!(!is_said(&plan));
 
     // The choice of the user counts, and OBody NG takes any of them.
@@ -257,6 +261,50 @@ fn a_shape_can_fit_the_work() {
     assert!(one_of_two(&setup.plan(&rules).1).contains(&true));
     rules["work"] = json!(false);
     assert!(!is_said(&setup.plan(&rules).1));
+}
+
+#[test]
+fn obody_gives_a_person_the_shape_that_the_page_shows() {
+    const UNIQUE: u32 = 0x20;
+    let name = |at: u32| format!("One{at}");
+    let game = (0..40).fold(children(game()), |game, at| {
+        npc(game, 0xC00 + at, &name(at), WOMAN | UNIQUE, NORD, &[])
+    });
+    let plugins = [("Skyrim.esm", game.bytes())];
+    let setup = Setup::new("obody_gives_a_person_the_shape", &plugins);
+    let women = json!({ "presets": { "slim": 40, "athletic": 30 } });
+    let rules = json!({ "rules": [], "everybody": true, "shares": { "women": women } });
+    let (_, plan) = setup.plan(&rules);
+    let obody = fs::read_to_string(setup.output("OBody")).unwrap();
+    let obody: Value = serde_json::from_str(&obody).unwrap();
+    let shapes = &obody["npcFormID"]["Skyrim.esm"];
+    let left_out = obody["blacklistedNpcsFormID"]["Skyrim.esm"].as_array();
+    let left_out = left_out.unwrap();
+    let mut seen = [0; 3];
+    for at in 0..40 {
+        let id = json!(format!("{:06X}", 0xC00 + at));
+        let shape = gets(&plan, &name(at)).0;
+        let is_none = shape.is_null();
+        assert_eq!(left_out.contains(&id), is_none, "{id}: {shape}");
+        let named = &shapes[id.as_str().unwrap()];
+        let expected = if is_none { Value::Null } else { json!([shape]) };
+        assert_eq!(*named, expected);
+        seen[["Slim", "Strong"]
+            .iter()
+            .position(|name| shape == *name)
+            .unwrap_or(2)] += 1;
+    }
+    assert!(!seen.contains(&0), "{seen:?}");
+    // The game has many guards, so OBody NG chooses for each of them.
+    assert_eq!(shapes["000A01"], json!(["Slim", "Strong"]));
+    let notes = plan["notes"].to_string();
+    assert!(notes.contains("OBody NG chooses for each guard"), "{notes}");
+
+    // AutoBody AE does not read our file, so nobody knows what it chooses.
+    fs::remove_file(setup.0.data().join("SKSE/Plugins/OBody.dll")).unwrap();
+    setup.write("SKSE/Plugins/autoBodyAE.dll", b"");
+    let (_, plan) = setup.plan(&rules);
+    assert_eq!(gets(&plan, &name(0)).0, "one of Strong, Slim");
 }
 
 #[test]

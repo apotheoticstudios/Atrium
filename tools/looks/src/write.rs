@@ -14,7 +14,7 @@ use serde::Serialize;
 use shared::bodies::{self, Body};
 use shared::bodies_of_preset;
 use shared::project::Preset;
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::Path;
 use std::{fs, io};
 
@@ -81,8 +81,23 @@ pub struct Files {
     pub not_found: Vec<String>,
 }
 
+/// An error if nobody knows for sure who is a child. Ask this before anything is chosen.
+pub fn can_read(game: &Game) -> Result<(), String> {
+    if game.plugins.is_empty() {
+        return Err("No active plugin is in the Data folder. Nothing was written.".into());
+    }
+    match game.plugins.iter().find(|p| p.broken) {
+        Some(plugin) => Err(format!(
+            "{} cannot be read, so nobody knows which of its NPCs are children. Nothing was written.",
+            plugin.name
+        )),
+        None => Ok(()),
+    }
+}
+
 /// `all` are the presets that OBody NG knows, and `packs` the skins. An error
-/// if a child could be reached. Without OBody NG its file only says who must never get a shape: with
+/// if a child could be reached. `chosen` has each person whom our dice were thrown for, with their
+/// preset or none. It is None without OBody NG, and then its file only says who must never get a shape: with
 /// thousands of people and hundreds of presets the rest is 30 MB that nobody reads.
 pub fn make(
     game: &Game,
@@ -90,17 +105,8 @@ pub fn make(
     all: &[&Preset],
     packs: &[Skin],
     others: &Others,
-    has_obody: bool,
+    chosen: Option<&HashMap<Id, Option<&str>>>,
 ) -> Result<Files, String> {
-    if game.plugins.is_empty() {
-        return Err("No active plugin is in the Data folder. Nothing was written.".into());
-    }
-    if let Some(plugin) = game.plugins.iter().find(|p| p.broken) {
-        return Err(format!(
-            "{} cannot be read, so nobody knows which of its NPCs are children. Nothing was written.",
-            plugin.name
-        ));
-    }
     let people: Vec<_> = game.adults().filter(|npc| is_person(game, npc)).collect();
     let left_out: Vec<_> = game.left_out().map(|npc| npc.id).collect();
     let mut files = Files {
@@ -171,11 +177,19 @@ pub fn make(
                 others.group(game, npc, sex).is_some() || !rules.old && is_old(game, npc)
             }
         };
-        if is_left_out || !has_obody {
+        let Some(chosen) = chosen.filter(|_| !is_left_out) else {
             continue;
-        }
+        };
+        let names = match chosen.get(&npc.id) {
+            Some(None) => {
+                without_shape.push(npc.id);
+                continue;
+            }
+            Some(Some(one)) if names.iter().any(|name| name == one) => vec![(*one).to_owned()],
+            _ => names.clone(),
+        };
         let (plugin, id) = local(game, npc.id);
-        shapes.entry(plugin).or_default().insert(id, names.clone());
+        shapes.entry(plugin).or_default().insert(id, names);
     }
     files.obody = json(&ForObody {
         npcs: shapes,

@@ -119,13 +119,23 @@ pub struct Look<'a> {
     pub is_rolled: bool,
 }
 
+/// Who chooses one of several shapes.
+#[derive(Clone, Copy, PartialEq)]
+pub enum By {
+    Us,
+    /// The rest is for OBody NG: those that the game makes many of.
+    UsForPeople,
+    /// AutoBody AE, which does not know our choice.
+    Others,
+}
+
 fn is_unique(game: &Game, npc: &Npc) -> bool {
     matches!(*game.sources(npc, Part::Base), [base] if base.unique)
 }
 
-/// Call `write::make` first, which refuses plugins that cannot be read. What other files say counts
-/// where OBody NG and OSkin NG would let it count too. `is_ours` is whether our engine chooses the shape
-/// and the skin, and not one of them.
+/// Call `write::can_read` first, which refuses plugins that cannot be read. What other files say counts
+/// where OBody NG and OSkin NG would let it count too. The last one is who chooses the shape, and whether
+/// our engine chooses the skin and not OSkin NG.
 pub fn make<'a, 'n>(
     game: &'a Game,
     rules: &Rules,
@@ -133,7 +143,7 @@ pub fn make<'a, 'n>(
     shapes: &'n Shapes,
     skins: &'n [Skin],
     paints: &'n Paints,
-    is_ours: [bool; 2],
+    (shapes_by, is_our_skin): (By, bool),
 ) -> List<'a> {
     let paints: Vec<_> = paints.iter().collect();
     let made_for = paints
@@ -283,7 +293,11 @@ pub fn make<'a, 'n>(
         let several = |all: &[Share]| all.iter().map(|(_, all)| all.len()).sum::<usize>() > 1;
         let shape = split(from, 0, shape, &shape_name);
         let skin = split(skin_from, 1, skin, &|at| &skins[at].name);
-        let by_chance = [is_ours[0] && several(&shape), is_ours[1] && several(&skin)];
+        let is_our_shape = shapes_by != By::Others;
+        let by_chance = [
+            is_our_shape && several(&shape),
+            is_our_skin && several(&skin),
+        ];
         let who = person.map(|id| {
             let all = records.get(&id).map_or(slice::from_ref(&id), |all| all);
             let mut again = all
@@ -306,10 +320,14 @@ pub fn make<'a, 'n>(
                 }
                 _ => all.iter().flat_map(|(_, all)| all).copied().collect(),
             };
-        let shapes_now = only(&shape, "shape", is_ours[0], &shape_name);
+        let shapes_now = only(&shape, "shape", is_our_shape, &shape_name);
         // The numbers for the types only count with our engine.
         let as_often = [(1, shapes_now.clone())];
-        let shares = if is_ours[0] { &shape } else { &as_often[..] };
+        let shares = if shapes_by == By::Us {
+            &shape
+        } else {
+            &as_often[..]
+        };
         let example = one_of(shares, number_of(npc.id), "shape", |at| {
             plain(shape_name(at))
         });
@@ -319,7 +337,7 @@ pub fn make<'a, 'n>(
             example: example.filter(|_| shapes_now.len() > 1),
             shape: (shapes_now, from),
             skin: (
-                only(&skin, "skin", is_ours[1], &|at| &skins[at].name),
+                only(&skin, "skin", is_our_skin, &|at| &skins[at].name),
                 skin_from,
             ),
             paints: Vec::new(),
