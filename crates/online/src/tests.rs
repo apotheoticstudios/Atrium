@@ -16,7 +16,7 @@ use std::{
     path::Path,
     sync::{
         atomic::{AtomicBool, Ordering},
-        mpsc, Arc, Mutex, OnceLock,
+        mpsc, Arc, Barrier, Mutex, OnceLock,
     },
     thread,
     time::{Duration, Instant},
@@ -595,6 +595,30 @@ fn a_download_becomes_a_file_that_knows_where_it_came_from() {
     // The new folder counts more than the old line of the log.
     setup.restart();
     assert_eq!(setup.only().state, State::Finished);
+}
+
+#[test]
+fn a_download_asks_for_everything_at_once() {
+    // Nobody gets an answer before all three are asked for.
+    let together = Barrier::new(3);
+    let (server, api) = nexus(move |path, request| {
+        let host = field(request, "host").unwrap();
+        if path != "/cdn" {
+            together.wait();
+        }
+        match path {
+            "7.json" => reply(200, "", r#"{"mod_id":7,"name":"Quiet Rivers"}"#),
+            "7/files/8.json" => reply(200, "", PLAIN),
+            "7/files/8/download_link.json" => {
+                reply(200, "", format!(r#"[{{"URI":"http://{host}/cdn"}}]"#))
+            }
+            _ => reply(200, "", "small"),
+        }
+    });
+    let setup = Setup::new(api);
+    setup.downloads.add(7, 8, None).unwrap();
+    assert_eq!(fs::read(setup.ready().path).unwrap(), b"small");
+    assert_eq!(server.paths().len(), 4);
 }
 
 #[test]

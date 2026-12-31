@@ -792,8 +792,22 @@ impl Downloads {
         let (mut details, pass) =
             self.with(id, |entry| (entry.details.clone(), entry.pass.clone()))?;
         let mut tries = Tries::default();
+        let (mod_id, file_id) = (details.mod_id, details.file_id);
+        let collection = details.collection.clone();
+        let links = || match &collection {
+            Some(collection) => self.api.collection_mirrors(collection),
+            None => self.api.mirrors(mod_id, file_id, pass.as_ref()),
+        };
+        let mut early = None;
         while details.filename.is_empty() {
-            match self.describe(&mut details) {
+            // Together, since a small mod takes longer to ask about than to fetch.
+            let described = thread::scope(|scope| {
+                let asked = scope.spawn(links);
+                let described = self.describe(&mut details);
+                early = asked.join().ok();
+                described
+            });
+            match described {
                 Ok(()) => {
                     self.save(&details)?;
                     self.changed();
@@ -801,14 +815,8 @@ impl Downloads {
                 Err(failure) => self.pause_after(failure, id, &mut tries, stop)?,
             }
         }
-        let (mod_id, file_id) = (details.mod_id, details.file_id);
-        let collection = details.collection.clone();
-        let ask = |tries: &mut Tries| loop {
-            let mirrors = match &collection {
-                Some(collection) => self.api.collection_mirrors(collection),
-                None => self.api.mirrors(mod_id, file_id, pass.as_ref()),
-            };
-            match mirrors {
+        let mut ask = |tries: &mut Tries| loop {
+            match early.take().unwrap_or_else(links) {
                 // Only the website can give another link.
                 Err(failure) if failure.code != LINK_EXPIRED.code => {
                     self.pause_after(failure, id, tries, stop)?
@@ -1098,8 +1106,12 @@ impl Downloads {
             details.collection = Some(page.revision);
             return Ok(());
         }
-        let file = self.api.file(details.mod_id, details.file_id)?;
-        let page = self.api.mod_page(details.mod_id)?;
+        let (mod_id, file_id) = (details.mod_id, details.file_id);
+        let (file, page) = thread::scope(|scope| {
+            let page = scope.spawn(|| self.api.mod_page(mod_id));
+            (self.api.file(mod_id, file_id), page.join())
+        });
+        let (file, page) = (file?, page.unwrap_or(Err(UNEXPECTED))?);
         let or = |first: &str, second: &str| {
             if first.trim().is_empty() {
                 second.to_owned()
