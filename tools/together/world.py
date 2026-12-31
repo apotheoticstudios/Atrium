@@ -4,7 +4,9 @@
 `bridge` is the example of that name of Atrium's crate `storage`, `mesh` is made from mesh.rs. Nothing here
 comes from Skyrim or from a mod."""
 import contextlib, json, math, pathlib, random, sqlite3, struct, subprocess, sys, tempfile
-import menus
+sys.dont_write_bytecode = True
+import bodies, menus
+from bodies import SHAPE, TOOL
 
 lib, BRIDGE, MESH = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
 LARGE = 'large' in sys.argv[4:]
@@ -84,10 +86,10 @@ def game():
 
 
 # Meshes and textures
-def cut(name):
-    """Plates from the shoulders to the feet, a little different for each name."""
+def cut(name, wide=0):
+    """Plates from the shoulders to the feet, a little different for each name. `wide` is for wider bodies."""
     pick, low, out = random.Random(name), name.lower(), []
-    width = pick.randrange(13, 20)
+    width = pick.randrange(13, 20) + 3 * wide
 
     def row(low_half, high_half, bottom, top, steps=6):
         for n in range(steps):
@@ -103,12 +105,13 @@ def cut(name):
     return out + [(-width - 11, -width - 1, arm, 110), (width + 1, width + 11, arm, 110), (-6, 6, 112, 118)]
 
 
-def meshes(names):
+def meshes(names, wide=0):
     with tempfile.TemporaryDirectory() as folder:
         files = {name: pathlib.Path(folder, f'{n}.nif') for n, name in enumerate(names)}
-        lines = [f'{file}\t' + ';'.join(','.join(map(str, plate)) for plate in cut(name)) for name, file in files.items()]
+        lines = [f'{file}\t' + ';'.join(','.join(map(str, plate)) for plate in cut(name, wide)) for name, file in files.items()]
         subprocess.run([MESH], input='\n'.join(lines), text=True, check=True)
-        return {name: file.read_bytes() for name, file in files.items()}
+        # At its end, a mesh says how many roots it has, and which these are.
+        return {name: file.read_bytes() + struct.pack('<II', 1, 0) for name, file in files.items()}
 
 
 def dds(size, pixel):
@@ -138,14 +141,17 @@ def version(major, minor, patch):
 
 
 def slider_sets(folder, names, sliders=('Waist', 'Arms')):
+    """Clothes for BodySlide: the name of each, the file it makes, and the one it is made from in `ShapeData/made up`."""
     sliders = ''.join(f'<Slider name="{x}" invert="false" small="0" big="0"/>' for x in sliders)
-    sets = [f'<SliderSet name="{name}"><SourceFile>made up.nif</SourceFile><OutputPath>meshes\\{folder}</OutputPath><OutputFile GenWeights="true">{file}</OutputFile>{sliders}</SliderSet>' for name, file in names]
+    sets = [f'<SliderSet name="{name}"><DataFolder>made up</DataFolder><SourceFile>{source}.nif</SourceFile><OutputPath>meshes\\{folder}</OutputPath><OutputFile GenWeights="true">{file}</OutputFile>{sliders}</SliderSet>'
+            for name, file, source in names]
     return ('<SliderSetInfo version="1">' + ''.join(sets) + '</SliderSetInfo>').encode()
 
 
-def presets(body, names):
-    each = [f'<Preset name="{name}" set="{body}"><SetSlider name="Waist" size="both" value="{10 + n}"/></Preset>' for n, name in enumerate(names)]
-    return ('<SliderPresets>' + ''.join(each) + '</SliderPresets>').encode()
+def shapes(names):
+    """What clothes are made from, for slim, usual and wide bodies."""
+    return {f'{TOOL}ShapeData/made up/{mesh(name)}{f" {wide}" if wide else ""}.nif': content
+            for wide in range(3) for name, content in meshes(names, wide).items()}
 
 
 def clothes(name, items):
@@ -166,7 +172,6 @@ def quests(*scripts):
     return plugin(0, ['Skyrim.esm'], [record('QUST', 0x1000800 + n, text('EDID', f'{name}Quest'), field('VMAD', menus.attached(name))) for n, name in enumerate(scripts)])
 
 
-TOOL, SHAPE = 'CalienteTools/BodySlide/', 'actors\\character\\character assets'
 KNIGHTS = [f'{a} {b}' for a in ('Red', 'Blue', 'Green') for b in ('Plate', 'Cloak', 'Gauntlets', 'Boots', 'Helmet')]
 RUNES = [('Oak', 'Body'), ('Wolf', 'Body'), ('Raven', 'Face'), ('Knot', 'Hands')]
 PAINT, SKIN = 'textures/actors/character/slavetats/', 'textures/OSkin/'
@@ -175,10 +180,13 @@ mods = [
     ('RaceMenu', {'SKSE/Plugins/skee64.dll': b'made up'}),
     ('Spell Perk Item Distributor', {'SKSE/Plugins/po3_SpellPerkItemDistributor.dll': version(7, 3, 4)}),
     ('MCM Helper', {'SKSE/Plugins/MCMHelper.dll': b'made up'}),
-    ('CBBE 3BA', {TOOL + 'SliderSets/3BA.osp': slider_sets(SHAPE, [('CBBE 3BA Body', 'femalebody')], ('Waist', 'Arms', 'Hips')),
-                  TOOL + 'SliderPresets/3BA.xml': presets('CBBE 3BA Body', ['Slim', 'Strong', 'Tall and Slender'])}),
-    ('HIMBO', {TOOL + 'SliderSets/HIMBO.osp': slider_sets(SHAPE, [('HIMBO Body', 'malebody')]), TOOL + 'SliderPresets/HIMBO.xml': presets('HIMBO Body', ['Farmhand', 'Warrior'])}),
-    ('Knights', {TOOL + 'SliderSets/Knights.osp': slider_sets('armor\\knights', [(f'{name} {body}', mesh(name)) for name in KNIGHTS for body in ('3BA', 'CBBE')]),
+    ('BodySlide', {TOOL + 'BodySlide.exe': bodies.program()}),
+    ('CBBE 3BA', bodies.files_of('3BA', 'CBBE 3BA Body', 'female', ['Waist', 'Arms', 'Hips'], {
+        'Slim': {'Waist': 0, 'Hips': 10, 'Arms': 0}, 'Strong': {'Waist': 70, 'Hips': 60, 'Arms': 100}, 'Tall and Slender': {'Waist': 5, 'Hips': 0, 'Arms': 20}})),
+    ('HIMBO', bodies.files_of('HIMBO', 'HIMBO Body', 'male', ['Waist', 'Arms'], {'Farmhand': {'Waist': 90, 'Arms': 50}, 'Warrior': {'Waist': 20, 'Arms': 100}})),
+    # The file for one of them is missing, so it cannot be built.
+    ('Knights', {TOOL + 'SliderSets/Knights.osp': slider_sets('armor\\knights', [(f'{name} {body}', mesh(name), mesh(name)) for name in KNIGHTS for body in ('3BA', 'CBBE')]),
+                 **shapes([name for name in KNIGHTS if name != 'Blue Helmet']),
                  **{f'meshes/armor/knights/{mesh(name)}_{weight}.nif': knights[name] for name in KNIGHTS for weight in (0, 1)}}),
     ('Fair Skin', {SKIN + 'Fair Skin/femalebody_1.dds': flat(190, 150, 130), SKIN + 'Fair Skin/femalehead.dds': flat(200, 160, 140)}),
     ('Weathered Men', {SKIN + 'Weathered/malebody_1.dds': flat(110, 75, 55)}),
@@ -204,8 +212,9 @@ if LARGE:
         maker = f'{makers[n % 6]} {("Tailor", "Smith", "Weaver", "Hunter", "Guard")[n // 6]}'
         items = [(f'{maker} {colour} {kind}', slot, weight, rating, price, 0, 0) for colour in colours for kind, slot, weight, rating, price in kinds]
         name, files = clothes(maker, items)
-        files[f'{TOOL}SliderSets/{maker}.osp'] = slider_sets('', [(f'{item[0]} {body}', mesh(item[0]) + end) for item in items for body, end in (('3BA', 'f'), ('HIMBO', ''))])
+        files[f'{TOOL}SliderSets/{maker}.osp'] = slider_sets('', [(f'{item[0]} {body}', mesh(item[0]) + end, mesh(kind[0])) for item in items for kind in kinds if item[0].endswith(kind[0]) for body, end in (('3BA', 'f'), ('HIMBO', ''))])
         mods.append((name, files))
+    mods.append(('Patterns', shapes([kind[0] for kind in kinds])))
     for n in range(300):
         name, lines = f'Made-up Plugin {n}', '\n'.join(f'; How much of number {k} there is\nfNumber{k}={k}.5\nbSwitch{k}=true' for k in range(12))
         mods.append((name, {f'SKSE/Plugins/MadeUp{n}.dll': b'made up', f'SKSE/Plugins/MadeUp{n}.ini': f'[General]\n{lines}\n[Keys]\niOpenKey={2 + n % 80}\n'.encode()}))
@@ -243,6 +252,8 @@ ask({'deployment': {'type': 'choose'}})
 plan = ask({'deployment': {'type': 'preview', 'target': profile()}})
 assert not plan['blockers'], plan['blockers']
 ask({'deployment': {'type': 'apply', 'id': plan['id']}})
+for program in lib.rglob('BodySlide.exe'):
+    program.chmod(0o755)
 # What SPID says about the last game: one had new clothes, and two stood there with nothing on.
 # Never in the folder of a real person, who has documents.
 log = lib.parents[2] / 'Documents/My Games/Skyrim Special Edition/SKSE/po3_SpellPerkItemDistributor.log'

@@ -20,7 +20,8 @@ Atrium shows a tool as soon as its program is beside it. `together/pack.ps1` put
 
 GitHub also starts that Atrium on Windows in a made-up world and works with each tool as a user does. The download `pictures` has what it saw.
 
-- `together/world.py`: a game with 300 people, 20 mods, and a library with all of it deployed. Nothing in it comes from Skyrim or a mod.
+- `together/world.py`: a game with 300 people, about 20 mods, and a library with all of it deployed. Nothing in it comes from Skyrim or a mod.
+- `together/bodies.py`: two plain bodies with sliders for that world, and on a Mac a script in place of BodySlide, so that outfits can be built there.
 - `together/look.mjs`: starts Atrium, presses its buttons with real clicks, and fails if a page has an error.
 
 On a Mac, `cargo build` puts the programs beside the Atrium that `npm run desktop` starts. The parts for the game are only built on Windows.
@@ -48,6 +49,7 @@ A body without any preset is built without one too, and `guessed` says so.
 
 For Atrium: `--beneath <file>` has a line for each mesh of the last build that is in the Data folder, `<mesh>`, a tab, and the file of the mod below it or nothing.
 With `--until-closed`, a build and BodySlide end as soon as the input of the program is closed. What is finished then stays, and the next build only does the rest.
+`--free <bytes>` is the space left on the drive. A build that needs more than that does not start, and says how much it needs.
 During a build, `Atrium progress.txt` in the output folder says how far it is, such as `137 412`.
 
 `--json` writes one object for a page in Atrium: `needed`, `installed` (the bodies to choose from, for women and for men), `automatic` (the body that is taken without an answer, for women and for men, `name` and `why`),
