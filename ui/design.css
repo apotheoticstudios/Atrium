@@ -6459,11 +6459,18 @@ body {
 .at-mcm:has(.kept) li {
   grid-template-columns: minmax(0, 1fr) 220px 98px 56px;
 }
+.at-mcm:has(.sign) li {
+  grid-template-columns: minmax(0, 1fr) 220px 24px 56px;
+}
 .at-mcm li > .at-tool:not(.kept) {
   grid-column: -2;
 }
 .at-mcm li > .kept {
   max-width: 100%;
+}
+.at-mcm li > .sign {
+  width: 24px;
+  padding: 4px;
 }
 .at-mcm .kept > span {
   display: block;
@@ -6541,10 +6548,13 @@ body {
 }
 .at-mcm li > .two {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 72px;
+  grid-template-columns: minmax(40px, 1fr) auto;
   align-items: center;
   gap: var(--space-2);
   overflow: visible;
+}
+.at-mcm .two > .t-path {
+  min-width: 66px;
 }
 .at-mcm li > .two.color {
   grid-template-columns: 40px minmax(0, 1fr);
@@ -6637,9 +6647,6 @@ body {
   text-align: right;
   white-space: normal;
 }
-.at-mcm .game > li > .two {
-  grid-template-columns: minmax(0, 1fr) 66px;
-}
 .at-mcm .game > li > .two.color {
   grid-template-columns: 32px 80px;
   justify-content: end;
@@ -6667,7 +6674,7 @@ body {
   grid-row: 1;
   grid-column: 3;
 }
-.at-mcm .game > li > :is(.back, .kept) {
+.at-mcm .game > li > .back {
   width: 24px;
   padding: 4px;
 }
@@ -6680,26 +6687,26 @@ body {
   top: 5px;
   left: 3px;
 }
-.at-mcm .game :is(.back, .kept) > .i {
+.at-mcm :is(.back, .sign) > .i {
   width: 16px;
   height: 16px;
 }
 /* A box with a tick, as the game shows a switch. */
-.at-mcm .game .tick {
+.at-mcm .tick {
   display: grid;
   place-items: center;
   width: 22px;
   border-color: var(--line-strong);
   font-size: 0;
 }
-.at-mcm .game .tick[aria-checked='true']::before {
+.at-mcm .tick[aria-checked='true']::before {
   content: '';
   width: 16px;
   height: 16px;
   background: currentColor;
   mask: var(--tick) center / contain no-repeat;
 }
-.at-mcm .game .tick[aria-label$='not known'] {
+.at-mcm .tick[aria-label$='not known'] {
   font-size: inherit;
 }
 @media (max-width: 960px) {
@@ -6726,16 +6733,17 @@ body {
   margin: 0;
   white-space: pre-line;
 }
-@container (max-width:800px) {
-  .at-mcm li {
-    grid-template-columns: 220px minmax(0, 1fr);
+/* The width of the window without its edges, so also with the smallest one. */
+@container (max-width:860px) {
+  .at-mcm ul:not(.game) > li {
+    grid-template-columns: 242px minmax(0, 1fr) 56px;
     row-gap: 2px;
   }
-  .at-mcm li > :is(div:first-child, p) {
+  .at-mcm ul:not(.game) > li > :is(div:first-child, p) {
     grid-column: 1/-1;
   }
-  .at-mcm:has(.kept) li {
-    grid-template-columns: 220px minmax(0, 1fr) auto;
+  .at-mcm ul:not(.game) > li > div:has(> .kind) + * {
+    margin-left: 22px;
   }
 }
 /* The window of a tool: what there is at the left, the chosen one beside it. */

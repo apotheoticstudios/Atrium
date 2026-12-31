@@ -466,7 +466,7 @@ test('a window that opens while the last one saves waits for it', async () => {
   expect(sent).toHaveLength(2)
   expect(status()).toBe('1 change. Save to use it from the next launch.')
   const left = JSON.parse(localStorage.getItem('atrium.unsaved-settings')!) as object
-  expect(left).toEqual({ default: { 'Lamp\niShape': { value: 0 } } })
+  expect(left).toEqual({ default: { 'lamp\nishape': { value: 0 } } })
   expect(lineOf('Earlier changes')!.textContent).toBe('Earlier changes2')
   expect(labelled<HTMLInputElement>('Size, as a number').value).toBe('2')
 })
@@ -1855,11 +1855,61 @@ test('without our part in the game, a menu in a save says how to change it', asy
       why: 'Turn on “In every save” to change it here.',
     }),
   ]
-  const saves: Saves = { ...SAVES, engine: 'ready', seen: false }
-  await open({ mods: { ...only(settings), saves } })
+  const all = { ...only(settings), saves: { ...SAVES, engine: 'ready', seen: false } as Saves }
+  all.mods.unshift(FROST)
+  const { saves } = await open({ mods: all })
+  await act(async () => lineOf('Lamp')!.click())
   expect(row('Lamp').textContent).toBe('LampOn')
   expect(row('Lamp').querySelector('button')).toBeNull()
   expect(groups()[0]).toEqual(['These are in your save'])
+  // One press does it and comes back to the same mod.
+  await press('Turn on')
+  await until(() => saves.length === 1 && text('.at-logbar h2') === 'Lamp')
+  expect(saves).toEqual([{ kind: 'add' }])
+  // Something is missing for it, and the other page says what.
+  all.saves.lacks = ['skyui']
+  await act(async () => dispatchEvent(new Event('focus')))
+  await wait(50)
   await press('Turn on')
   expect(text('.at-logbar h2')).toBe('In every save')
+  expect(saves).toHaveLength(1)
+})
+
+test('a menu is the same one when the game writes its name in other letters', async () => {
+  const all: ModSettings = { ...structuredClone(MODS), saves: { ...SAVES, seen: false } }
+  const pages = structuredClone(FROST.pages)
+  for (const one of pages.flatMap(({ settings }) => settings)) {
+    delete one.kept
+    delete one.failed
+  }
+  all.mods = [{ ...FROST, pages, name: 'frostmenu', unseen: true }]
+  await open({ mods: all })
+  await act(async () => lineOf('In every save')!.click())
+  expect(say()).toContain('Change a mod at the left')
+  await act(async () => lineOf('Frost')!.click())
+  await press('Cold hurts')
+  expect(status()).toBe('1 change. Save to use it from the next launch.')
+  all.mods[0].name = 'FrostMenu'
+  await act(async () => dispatchEvent(new Event('focus')))
+  await wait(50)
+  expect(status()).toBe('1 change. Save to use it from the next launch.')
+  await saveAll()
+  expect(lineOf('Earlier changes')!.textContent).toBe('Earlier changes1')
+  all.mods[0].name = 'frostmenu'
+  await act(async () => dispatchEvent(new Event('focus')))
+  await wait(50)
+  expect(lineOf('Earlier changes')!.textContent).toBe('Earlier changes1')
+})
+
+test('two names in a JSON file can differ only in their letters', async () => {
+  const both = ['size', 'Size'].map((id, i) =>
+    own({ id, kind: 'text', title: 'Size ' + i, place: 'file', value: i, default: i }),
+  )
+  const all = only(both)
+  all.mods[0].name = 'Lamp.json'
+  const { sent } = await open({ mods: all })
+  await enter(row('Size 1').querySelector('input')!, '7')
+  await saveAll()
+  expect(sent.map(({ id, value }) => [id, value])).toEqual([['Size', '7']])
+  expect(row('Size 0').querySelector('input')!.value).toBe('0')
 })

@@ -43,7 +43,7 @@ const CHANGED = '\n'
 const EARLIER = '\t'
 const FRESH = '\f'
 const THEIRS = '\v'
-/** The page for what is set in every save. The window can open there too. */
+/** The page for what is set in every save. The window can open there too, or at the mod behind it. */
 const SAVES = '\r'
 /** What a setting was until a change here was saved. */
 type Before = { at: number; profile: string; id: string; value: Value }
@@ -52,17 +52,28 @@ const LATEST = 500
 const TWICE: Worst = { icon: 'warning', name: 'A key does two things', color: 'warning' }
 const TWICE_NOW = 'Keys that do more than one thing'
 const NOT_SET: Worst = { icon: 'warning', name: 'Something is not set', color: 'warning' }
-const idOf = (menu: ModMenu, setting: ModSetting) => menu.name + '\n' + setting.id
+/** Before a game, a menu can have its names in other letters than after it, and so can two versions
+ * of a mod. Skyrim does not tell them apart, but these files do. */
+const small = (key: string) => {
+  const own = /\.(?:json|toml)\n([^]*)/i.exec(key)?.[1] ?? ''
+  return key.slice(0, key.length - own.length).toLowerCase() + own
+}
+const keyOf = (menu: Pick<ModMenu, 'name'>, id = '') => small(menu.name + '\n' + id)
+const idOf = (menu: ModMenu, setting: ModSetting) => keyOf(menu, setting.id)
 /** A change that waits for Save: a value, or whether something is set in every save. */
 type Draft = { value: Value; reset?: boolean } | { on: boolean }
 /** In the order in which they were made, by `idOf`. A mod has no ID there, and everything no name. */
 type Drafts = Record<string, Draft>
 const DRAFTS = 'unsaved-settings'
 const EVERYTHING = '\n'
+const draftsOf = (profile: string): Drafts => {
+  const kept = read<Record<string, Drafts>>(DRAFTS, {})[profile] ?? {}
+  return Object.fromEntries(Object.entries(kept).map(([key, draft]) => [small(key), draft]))
+}
+const changesUntilNow = () =>
+  read<Before[]>(LOG, []).map((before) => ({ ...before, id: small(before.id) }))
 /** The next save that is loaded gives its settings to all others. */
 const TAKE = '\t'
-/** Two versions of a mod can write its name in different ways. */
-const theirId = (name: string, id: string) => (name + '\n' + id).toLowerCase()
 const order = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 type Line = { menu: ModMenu; setting: ModSetting }
 type Use = { menu: ModMenu; setting: ModSetting; value: Value }
@@ -194,7 +205,7 @@ export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
 const RUNNING = new Map<string, Promise<void>>()
 
 const settingOf = ({ mods }: Found, key: string) => {
-  const menu = mods.find(({ name }) => key.startsWith(name + '\n'))
+  const menu = mods.find((menu) => key.startsWith(keyOf(menu)))
   const all = menu?.pages.flatMap(({ settings }) => settings)
   return all?.find((setting) => idOf(menu!, setting) === key)
 }
@@ -202,7 +213,7 @@ const settingOf = ({ mods }: Found, key: string) => {
 const isOn = (all: Found, key: string) => {
   if (key === TAKE) return all.saves?.take
   if (key === EVERYTHING) return all.saves?.on
-  const menu = all.mods.find(({ name }) => key === name + '\n')
+  const menu = all.mods.find((menu) => key === keyOf(menu))
   return menu ? !menu.leftOut : settingOf(all, key)?.kept
 }
 /** The drafts without those that the files have by now, or that only the game can change now. Else
@@ -229,7 +240,7 @@ const withDrafts = (all: Found, drafts: Drafts): Found => {
     }
     const isSame = (page: ModMenu['pages'][number]) =>
       page.settings.every((setting) => keptOf(setting) === setting.kept)
-    const isIn = on(menu.name + '\n') ?? !menu.leftOut
+    const isIn = on(keyOf(menu)) ?? !menu.leftOut
     if (isIn === !menu.leftOut && menu.pages.every(isSame)) return menu
     const pages = menu.pages.map((page) =>
       isSame(page)
@@ -266,21 +277,20 @@ export function ModSettings({
   const [files, setFiles] = useState<Found>()
   const [error, setError] = useState('')
   const [turn, setTurn] = useState(0)
-  const [chosen, setChosen] = useState(place === SAVES ? SAVES : undefined)
+  const isPlace = place.startsWith(SAVES)
+  const [chosen, setChosen] = useState(isPlace ? place.slice(1) || SAVES : undefined)
   const [at, setAt] = useState(0)
-  const [query, setQuery] = useState(place === SAVES ? '' : place)
+  const [query, setQuery] = useState(isPlace ? '' : place)
   /** The search in the open mod. */
   const [inside, setInside] = useState('')
   /** They are still there after the window was closed. */
-  const [drafts, setDrafts] = useState(
-    () => read<Record<string, Drafts>>(DRAFTS, {})[profile.id] ?? {},
-  )
+  const [drafts, setDrafts] = useState(() => draftsOf(profile.id))
   const latest = useRef(drafts)
   /** There was room to keep them. */
   const fits = useRef(true)
   /** Everything that changed since the window opened. It stays where it is, so that no line jumps. */
   const [touched, setTouched] = useState(new Set(Object.keys(drafts)))
-  const [log, setLog] = useState(() => read<Before[]>(LOG, []))
+  const [log, setLog] = useState(changesUntilNow)
   /** Why something could not be saved. Without a key, it is not about one setting. */
   const [refused, setRefused] = useState(new Map<string, string>())
   /** What goes on now. */
@@ -313,7 +323,7 @@ export function ModSettings({
     void going.then(() => {
       if (!wanted) return
       rounds.current++
-      setLog(read<Before[]>(LOG, []))
+      setLog(changesUntilNow())
       put((drafts) => drafts)
       setState('')
       setTurn((n) => n + 1)
@@ -351,7 +361,7 @@ export function ModSettings({
     desk.ask('otherSettings', { profileId: source }).then(
       (all) => {
         if (!wanted) return
-        setTheirs(new Map(all.map(({ name, id, value }) => [theirId(name, id), value])))
+        setTheirs(new Map(all.map(({ name, id, value }) => [keyOf({ name }, id), value])))
         setError('')
       },
       (err) => wanted && setError(failure(err).message),
@@ -386,7 +396,7 @@ export function ModSettings({
   function put(change: (drafts: Drafts) => Drafts) {
     const kept = read<Record<string, Drafts>>(DRAFTS, {})
     // Two windows can work on them, if one was closed while it saved.
-    latest.current = change(fits.current ? (kept[profile.id] ?? {}) : latest.current)
+    latest.current = change(fits.current ? draftsOf(profile.id) : latest.current)
     fits.current = keep(DRAFTS, { ...kept, [profile.id]: latest.current })
     setDrafts(latest.current)
   }
@@ -446,8 +456,9 @@ export function ModSettings({
         if (sum) setPercent((sum / waiting.length) * 100)
         try {
           if ('on' in draft) {
-            const [name, id = ''] = key.split('\n')
             const { on } = draft
+            const menu = line?.menu ?? files!.mods.find((menu) => key === keyOf(menu))
+            const [name, id] = [menu?.name ?? '', line?.setting.id ?? '']
             const change: InSaves =
               key === TAKE ? { kind: 'take', on } : { kind: 'keep', name, id, on }
             await desk.ask('setInSaves', { target, change })
@@ -487,7 +498,7 @@ export function ModSettings({
       reasons.set('', failure(err).message)
     }
     rounds.current++
-    setLog(read<Before[]>(LOG, []))
+    setLog(changesUntilNow())
     setRefused(reasons)
     setSaved(!reasons.size)
     setState('')
@@ -498,12 +509,12 @@ export function ModSettings({
   }
 
   /** Puts the part for the game into the profile, or a newer one. */
-  async function add() {
+  async function add(from = '') {
     setState('Adding it')
     try {
       await desk.ask('setInSaves', { target: await save(), change: { kind: 'add' } })
       await refresh()
-      deploy.go(SAVES)
+      deploy.go(SAVES + from)
       setTurn((n) => n + 1)
     } catch (err) {
       setError(failure(err).message)
@@ -688,7 +699,7 @@ export function ModSettings({
       const lines = menu.pages
         .flatMap(({ settings }) => settings)
         .flatMap((setting) => {
-          const value = theirs.get(theirId(menu.name, setting.id))
+          const value = theirs.get(idOf(menu, setting))
           if (value === undefined || setting.place === 'game' || setting.value === null) return []
           const same = value === valueOf(menu, setting)
           return same && !touched.has(idOf(menu, setting)) ? [] : [{ setting, value, same }]
@@ -886,7 +897,7 @@ export function ModSettings({
       ? { key: EVERYTHING, on: saves.on }
       : undefined
     : running && open && (open.menu.leftOut || inASave(open.menu))
-      ? { key: open.menu.name + '\n', on: !open.menu.leftOut }
+      ? { key: keyOf(open.menu), on: !open.menu.leftOut }
       : undefined
   /** Settings in files are the same for all saves. For those in a save, there is a switch. */
   const counts =
@@ -1212,7 +1223,20 @@ export function ModSettings({
                       ? 'Turn on “In every save” to change them here.'
                       : 'Change them in the game. Here you only see them.'
                   }
-                  aside={saves && <Tool onClick={() => goTo(SAVES)}>Turn on</Tool>}
+                  aside={
+                    saves && (
+                      <Tool
+                        off={busy ?? deploy.off}
+                        title={ADDS}
+                        onClick={() =>
+                          // That page says what is missing.
+                          saves.lacks.length ? goTo(SAVES) : void add(open.menu.name)
+                        }
+                      >
+                        Turn on
+                      </Tool>
+                    )
+                  }
                 />
               )}
               {hits ? (
@@ -1227,7 +1251,7 @@ export function ModSettings({
                 </Columns>
               )}
               {hits && !hits.length && <p className="t-body">Nothing in {title} matches.</p>}
-              {open.menu.shared && <p className="t-small muted">Same in all profiles.</p>}
+              {open.menu.shared && counts && <p className="t-small muted">Same in all profiles.</p>}
               {running && !open.menu.leftOut && inASave(open.menu) && (
                 <p className="t-small muted">
                   {open.menu.unseen
@@ -1327,6 +1351,7 @@ const LACKS: Record<Saves['lacks'][number], string> = {
   library: 'Needs Address Library for your version of Skyrim.',
   runtime: 'Needs the newest Visual C++ Redistributable (x64). Without it, Skyrim can crash.',
 }
+const ADDS = 'Add a small mod to this profile and deploy it'
 /** What is set in every save, and what could not be. */
 function EverySave({
   saves,
@@ -1356,7 +1381,7 @@ function EverySave({
     <button
       className={'at-btn t-strong' + (saves.lacks.length ? '' : ' primary')}
       disabled={!!why}
-      {...hint(why ?? 'Add a small mod to this profile and deploy it')}
+      {...hint(why ?? ADDS)}
       onClick={() => void add()}
     >
       {label}
@@ -1418,9 +1443,6 @@ function EverySave({
           {list(saves.others)} does the same, so Atrium sets nothing. Use only one of them.
         </p>
       )}
-      {!saves.seen && (
-        <p className="t-body">Start Skyrim and load a save once. Then the settings are here.</p>
-      )}
       {failed.length > 0 && (
         <Group title="Not set the last time">
           {failed.map(({ menu, setting }) =>
@@ -1451,9 +1473,11 @@ function EverySave({
           )
         )
       })}
-      {saves.seen && !rows.length && (
+      {!rows.length && (
         <p className="t-body">
-          Nothing yet. Change a setting here or in the game, and every save gets it.
+          {saves.seen || mods.some(({ unseen }) => unseen)
+            ? 'Nothing yet. Change a mod at the left or in the game, and every save gets it.'
+            : 'Start Skyrim and load a save once. Then the settings are here.'}
         </p>
       )}
       {silent.length > 0 && (
@@ -1717,13 +1741,13 @@ function Row({
       ) : (
         setting.kept !== undefined && (
           <Tool
-            className="kept"
+            className="kept sign"
             label={`${name} in every save`}
             title={setting.kept ? 'Let each save keep its own' : 'Set it in all your saves'}
             pressed={setting.kept}
             onClick={() => keep(!setting.kept)}
           >
-            {game ? <Icon name="save" /> : 'In every save'}
+            <Icon name="save" />
           </Tool>
         )
       )}
@@ -1791,7 +1815,7 @@ function Field({ id, setting, value, idle, told, set }: Control & { told: boolea
     set(number && (!text.trim() || Number.isNaN(typed)) ? text : typed)
   }
   const isNumber = number && !!draft.trim() && !Number.isNaN(Number(draft))
-  const field = (more: { id?: string; 'aria-label'?: string } = {}) => (
+  const field = (more: Pick<ComponentProps<'input'>, 'id' | 'aria-label' | 'style'> = {}) => (
     <input
       {...says}
       {...more}
@@ -1822,22 +1846,30 @@ function Field({ id, setting, value, idle, told, set }: Control & { told: boolea
       }}
     />
   )
-  const slider = (min: number, max: number, step: number | null) => (
-    <div className="two">
-      <input
-        {...says}
-        type="range"
-        {...{ min, max }}
-        {...hint(`From ${min} to ${max}`)}
-        aria-valuetext={isNumber ? written(setting, Number(draft)) : UNKNOWN}
-        step={step || 'any'}
-        value={draft || min}
-        onChange={(e) => setDraft(e.currentTarget.value)}
-        ref={settled(finish)}
-      />
-      {field({ id: undefined, 'aria-label': name + ', as a number' })}
-    </div>
-  )
+  const slider = (min: number, max: number, step: number | null) => {
+    // Such as "9.5 drops". It has the same room for each value, so that the slider does not move.
+    const width = Math.max(...[min, max, Number(value)].map((one) => written(setting, one).length))
+    return (
+      <div className="two">
+        <input
+          {...says}
+          type="range"
+          {...{ min, max }}
+          {...hint(`From ${min} to ${max}`)}
+          aria-valuetext={isNumber ? written(setting, Number(draft)) : UNKNOWN}
+          step={step || 'any'}
+          value={draft || min}
+          onChange={(e) => setDraft(e.currentTarget.value)}
+          ref={settled(finish)}
+        />
+        {field({
+          id: undefined,
+          'aria-label': name + ', as a number',
+          style: { width: `calc(${width}ch + 14px)` },
+        })}
+      </div>
+    )
+  }
   const both = switchOf(setting)
   if (both) {
     const [off, on] = both

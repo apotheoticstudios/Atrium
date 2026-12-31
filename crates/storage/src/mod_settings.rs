@@ -42,7 +42,7 @@ const MISSING: Failure = Failure::new(
 /// A list of 27,000 settings takes it half a second.
 const PATIENCE: Duration = Duration::from_secs(30);
 /// The mod with the part of the program that runs in the game has files that this wrote.
-const SUBJECT: &str = "Mod settings";
+pub(crate) const SUBJECT: &str = "Mod settings";
 /// What the record calls the files of a mod with settings, however somebody names the mod.
 const SAVED: &str = "Settings that were changed in Atrium";
 
@@ -1431,6 +1431,22 @@ mod tests {
         let files: Vec<_> = files.unwrap().into_iter().map(|file| file.path).collect();
         let settings = ["MCM/Settings/Ash.ini", "SKSE/Plugins/AtriumSettings.txt"];
         assert_eq!(files, settings);
+    }
+
+    #[test]
+    fn what_a_list_wants_in_every_save_counts_more_than_nothing() {
+        let mut world = world();
+        world.add("List", &[(IN_SAVES, b"take true\n")]);
+        let target = world.target();
+        let store = &mut world.store;
+        store
+            .set_in_saves(stand_in(), &target, &InSaves::Add, &mut |_| true)
+            .unwrap();
+        world.saved();
+        let target = world.target();
+        deploy(&mut world, Some(target));
+        let saves = &ask(&mut world)["saves"];
+        assert_eq!([&saves["engine"], &saves["text"]], ["on", "take true\n"]);
     }
 
     /// As a tool would, with its list in the mod.
