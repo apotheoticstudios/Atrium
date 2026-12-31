@@ -121,9 +121,15 @@ export function Confirm({
 }
 
 /** How far something is that takes long. */
-export const Bar = ({ stage, done, total }: Progress) => (
+export const Bar = ({ stage, done, total, left }: Progress & { left?: string }) => (
   <div className="at-work" role="status">
     <span className="t-small">{stage}</span>
+    {/* Nobody wants to hear every second. */}
+    {left && (
+      <span className="left t-small muted" aria-live="off">
+        {left}
+      </span>
+    )}
     <div className="at-track">
       <i style={{ width: total ? (done / total) * 100 + '%' : 0 }} />
     </div>

@@ -1,5 +1,5 @@
 use super::*;
-use crate::{plugins::tests::World, Action, Target};
+use crate::{place::tests::refusing, plugins::tests::World, Action, Target};
 
 fn target(store: &mut Store, name: &str) -> Target {
     let view = store.execute(Action::Load).unwrap();
@@ -203,13 +203,15 @@ fn links_come_back_and_nothing_follows_them() {
     let to = world.dir.path().join("New drive");
     fs::create_dir(&to).unwrap();
     let mut total = 0;
-    let moved = world.store.move_library(&to, |now| {
-        total = now.total;
-        true
+    let moved = refusing(&["rename"], || {
+        world.store.move_library(&to, |now| {
+            total = now.total;
+            true
+        })
     });
     moved.unwrap();
-    // Both ways, each file once.
-    assert_eq!(total, 2 * "save".len() as u64);
+    // Each file once, not again through its name.
+    assert_eq!(total, 1);
     assert!(!folder.exists() && own.is_dir() && old.join(&winter).is_dir());
     let folder = world.store.1.join(PROFILES);
     assert_eq!(fs::read_dir(&folder).unwrap().count(), 1);

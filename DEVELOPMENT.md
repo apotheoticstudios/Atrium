@@ -320,7 +320,7 @@ Both are windows of the active profile on Profiles. `Saves.tsx` asks the command
 
 `folders.rs` makes folders for people in the library. Atrium never reads through them, so they can be deleted at any time and come back: after each new, renamed or deleted profile, and at every start.
 
-`profiles/<name>` is a junction to `profiles/<id>`, or a symbolic link on a Mac. The ID folder stays the real one, so no save ever moves, and it is hidden while it has a name beside it. `Profiles` cannot be a folder of its own, because Windows takes that for `profiles`. `safe` makes one harmless name out of whatever a person, an archive or a website wrote, and `free` puts a number behind equal ones. Only a link that leads into a folder `profiles` counts as one of Atrium's. **Move library** leaves the links out, and they are made again at the new place. **An older Atrium says that the library has a link in it, and does not move it.** Everything else works there as before.
+`profiles/<name>` is a junction to `profiles/<id>`, or a symbolic link on a Mac. The ID folder stays the real one, so no save ever moves, and it is hidden while it has a name beside it. `Profiles` cannot be a folder of its own, because Windows takes that for `profiles`. `safe` makes one harmless name out of whatever a person, an archive or a website wrote, and `free` puts a number behind equal ones. Only a link that leads into a folder `profiles` counts as one of Atrium's. **Move library** leaves the links out or takes them along with a new name of the whole folder, and they are made again at the new place. **An older Atrium says that the library has a link in it, and does not move it.** Everything else works there as before.
 
 `folders/files.rs` fills `Mods/<name and version>` with hard links to `blobs`, and `Mod archives` with links to `archives`. Windows takes `Archives` for `archives`, hence that name. `Store::tidy_folders` does this for a worker of the desktop every five seconds. It compares every folder once after each start, and later only what is new. It holds the library as a `Spare`, stops at the next file as soon as anything else wants it, and does not begin while an archive is being unpacked or a program runs. So an installation makes no links itself.
 
@@ -331,7 +331,7 @@ Both are windows of the active profile on Profiles. `Saves.tsx` asks the command
 - A new name changes the time by which `known_files` recognises a file. `preview::keeping` carries the digest over, or the next preview would read the whole library.
 - `folders.json` remembers which folder is whose, so that a name stays the same and a renamed mod only renames its folder. A folder never gets the name of one that is there, even if two mods swap theirs, because their files must not mix. If a program has the folder open, it keeps its old name until that works. The file can be lost.
 - A path with more than 259 characters is left out, because Explorer could not open or delete it. Nothing is made through a link that somebody put in the way.
-- Deleting a version lists its links in the staging folder first, like its blobs, and deletes only what is still the same file. What the user added stays there, and **Move library** takes it along. The links themselves are left out of a move.
+- Deleting a version lists its links in the staging folder first, like its blobs, and deletes only what is still the same file. What the user added stays there, and **Move library** takes it along. The links themselves are left out of a move, unless the whole folder only gets a new name.
 - A drive without hard links has neither folder.
 
 ### Settings of the library
@@ -593,6 +593,20 @@ Several archives are unpacked at once, up to five and fewer on a small computer,
 The library keeps a copy of every archive. Its SHA-256 is its name there, and Nexus Mods knows it by its MD5. A download computes both while it arrives and keeps them in `details.json`, any other archive gets the SHA-256 when it is opened, and the import takes that if the file still has the same size and time. Files get a time in steps of 16 ms on Windows, so a file that is only just written is read again.
 
 `installer.rs` replaces `fomod.rs`. `installer/wizard.rs` gives the pages the same answers as before. An archive without a usable installer now gets its files placed by their folders, so a wrapper folder disappears and files for the folder of `SkyrimSE.exe` go into `Root`. Several folders like `00 Core` become packages to choose from. The library remembers the choices.
+
+### Moving and checking the library
+
+`place.rs` tries three ways for **Move library**, the fastest first:
+
+1. On the same drive, the folder only gets a new name, which takes no time. `<catalogue>.library-next` names the new place before that, and `settle` reads it at the next start, so Atrium finds the library if it ends between the new name and `<catalogue>.library-folder`.
+2. Windows renames no folder with an open file in it. If that stays so, every file gets a link at the new place.
+3. On another drive, or without links, every file is copied and read again there.
+
+For 2 and 3 the files arrive in a folder `.atrium-library-…`, which gets its real name once all of them are there. Each file goes to its drive at once (`hand_over`), and one flush for all comes before the catalogue knows the new place. Only after that do the old files go. A flush after each file took most of the time before: 1.1 GB in 15,000 files needed three to four minutes on a Mac, and now 9 to 20 seconds. A move that was cancelled or failed deletes what it brought, and the next move to the same folder deletes what a killed one left. Atrium killed while the old files go leaves the rest of the old folder, which nothing uses any more. `library::lock` refuses the old place until Atrium starts again (`has_left`), so that nothing makes an empty library there.
+
+**Check library files** (`verify` in `health.rs`) reads every byte of every file. Size and date never count as proof. A deployed file that is a link into the library is the same file, so it is read once and gets the same answer.
+
+Both read several files at once (`at_once`), a copy up to four and a check up to eight. If one of the drives is a hard disk, or does not say what it is, it is one after another, because its head would only move back and forth. Windows knows this as the seek penalty of the drive, and the log says how many it was. The bar counts 256 KB for each file on top of its size, about what opening one costs, so that the time left is right for small files too. `useTask` computes that time in the page, for each stage and after three seconds.
 
 ### Starting programs
 

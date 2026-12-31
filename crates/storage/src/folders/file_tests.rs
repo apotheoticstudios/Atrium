@@ -1,5 +1,7 @@
 use super::*;
-use crate::{plugins::tests::World, preview::is_linked, read_rows, Inspect};
+use crate::{
+    place::tests::refusing, plugins::tests::World, preview::is_linked, read_rows, Inspect,
+};
 
 fn tidy(world: &World) -> Tidy {
     let mut tidy = Tidy::default();
@@ -168,7 +170,7 @@ fn files_that_nothing_can_restore_are_shown_read_only() {
     // The other drive gets the files once, and what the user added.
     let to = world.dir.path().join("New");
     fs::create_dir(&to).unwrap();
-    world.store.move_library(&to, |_| true).unwrap();
+    refusing(&["rename"], || world.store.move_library(&to, |_| true)).unwrap();
     assert!(!root.exists());
     let root = world.store.1.clone();
     let folder = root.join("Mods/CON_.. 1");

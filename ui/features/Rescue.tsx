@@ -48,7 +48,7 @@ export function MoveLibrary({
     >
       {moved
         ? 'Atrium restarts now.'
-        : 'Choose a folder on the drive that you deploy to. Every file is copied and checked, then Atrium restarts.'}
+        : 'Choose a folder on the drive that you deploy to. Files that go to another drive are checked there, then Atrium restarts.'}
     </Confirm>
   )
 }

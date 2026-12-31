@@ -445,6 +445,63 @@ fn every_file_is_read_again() {
 }
 
 #[test]
+fn one_changed_byte_is_found_among_many_files() {
+    let mut world = World::new();
+    let large = vec![5; 3 << 20];
+    let files: Vec<_> = (0..200)
+        .map(|n| (format!("{n}.dds"), vec![n; 300]))
+        .collect();
+    let mut files: Vec<_> = files.iter().map(|(a, b)| (&**a, &**b)).collect();
+    files.push(("large.bsa", &large));
+    world.add("Oak", &files);
+    let mut steps = Vec::new();
+    let found = world.store.verify(|step| {
+        steps.push((step.done, step.total, step.cancellable));
+        true
+    });
+    let found = found.unwrap();
+    let archive = world.dir.path().join("Oak.zip").metadata().unwrap().len();
+    assert_eq!(found.bytes, 200 * 300 + large.len() as u64 + archive);
+    assert_eq!((found.files, found.damaged), (202, vec![]));
+    assert!(steps.iter().all(|step| step.0 <= step.1 && step.2));
+    assert_eq!(
+        steps.last().map(|step| step.0),
+        steps.last().map(|step| step.1)
+    );
+
+    // The size and the date stay as they were.
+    let change = |path: &Path, at: usize| {
+        let date = path.metadata().unwrap().modified().unwrap();
+        let mut bytes = fs::read(path).unwrap();
+        bytes[at] ^= 1;
+        fs::write(path, bytes).unwrap();
+        let file = fs::File::options().write(true).open(path).unwrap();
+        file.set_modified(date).unwrap();
+    };
+    let root = world.store.1.clone();
+    let blob = |bytes: &[u8]| root.join("blobs").join(hex(Sha256::new_with_prefix(bytes)));
+    change(&blob(&large), 2 << 20);
+    change(&blob(&[77; 300]), 299);
+    let stored = fs::read_dir(root.join("archives")).unwrap().next().unwrap();
+    change(&stored.unwrap().path(), 1000);
+    let mut found = world.store.verify(|_| true).unwrap().damaged;
+    found.sort_by_key(|damage| (damage.place, damage.name.clone()));
+    let names: Vec<_> = found
+        .iter()
+        .map(|damage| (damage.place, &*damage.name))
+        .collect();
+    let expected = [
+        ("archives", "Oak.zip"),
+        ("blobs", "77.dds"),
+        ("blobs", "large.bsa"),
+    ];
+    assert_eq!(names, expected);
+    assert!(found
+        .iter()
+        .all(|damage| !damage.missing && damage.mods == ["Oak 1"]));
+}
+
+#[test]
 fn skyrims_own_files_are_compared_with_steams_list() {
     fn field(number: u8, value: &[u8]) -> Vec<u8> {
         [&[(number << 3) | 2, value.len() as u8], value].concat()

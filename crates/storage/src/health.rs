@@ -9,15 +9,19 @@ use crate::{
     events::EventQuery,
     installer::is_known,
     launcher::{distinct, kind_of, small_text, steam_roots, Check},
-    library::{self, object, stored, Progress},
+    library::{self, digest_of, object, stored, Progress},
     looks,
     needs::Need,
     path_key::fold,
+    place::{at_once, OPENING},
     plugins,
-    preview::{at_top, forget, Analysis, Provider, Winners, PLUGINS},
+    preview::{at_top, forget, is_linked, Analysis, Provider, Winners, PLUGINS},
     priority, read_rows,
     runs::{Certainty, Places, MADE},
-    unpack::{self, hex},
+    unpack::{
+        self, hex,
+        threads::{self, Shared},
+    },
     update::{is_list, OWN},
     Failure, Inspect, Result, Store, Target,
 };
@@ -26,9 +30,8 @@ use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
-    fs::File,
-    io::{ErrorKind, Read},
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 /// Names in one problem.
@@ -628,7 +631,6 @@ impl Store {
 
     /// Reads every file of the library and of the deployment again, without trusting what Atrium
     /// remembers about them. This can take many minutes.
-    /// shortcut: one file at a time. Several at once would help on an SSD.
     pub fn verify(&self, progress: impl FnMut(Progress) -> bool) -> Result<Verified> {
         let event = self.2.begin("check", "Every file", None);
         let result = self.read_all(progress);
@@ -640,25 +642,38 @@ impl Store {
         event.end(result)
     }
     fn read_all(&self, mut progress: impl FnMut(Progress) -> bool) -> Result<Verified> {
-        let _guard = library::lock(&self.1)?;
-        let mut jobs: Vec<(&'static str, String, Option<PathBuf>, String, u64)> = Vec::new();
+        let root = &self.1;
+        let _guard = library::lock(root)?;
+        let mut jobs = Vec::new();
         let mut list = |place, sql: &str| -> Result<()> {
             let mut find = self.0.prepare(sql)?;
             let mut rows = find.query([])?;
             while let Some(row) = rows.next()? {
                 let digest: String = row.get(0)?;
                 let path = match place {
-                    "archives" => stored(&self.1, &digest)?.map(|(path, _)| path),
-                    "backups" => Some(self.1.join("backups").join(&digest)),
-                    _ => Some(object(&self.1, &digest, false)?),
+                    "archives" => stored(root, &digest)?.map(|(path, _)| path),
+                    "backups" => Some(root.join("backups").join(&digest)),
+                    _ => Some(object(root, &digest, false)?),
                 };
-                jobs.push((place, row.get(1)?, path, digest, row.get(2)?));
+                let bytes = match &path {
+                    Some(path) if place == "backups" => path.metadata().map_or(0, |m| m.len()),
+                    _ => row.get(2)?,
+                };
+                jobs.push(Job {
+                    place,
+                    name: row.get(1)?,
+                    path,
+                    digest,
+                    bytes,
+                    linked: false,
+                });
             }
             Ok(())
         };
+        // A hard disk has the files of one mod beside each other.
         list(
             "blobs",
-            "SELECT digest,MIN(display_path),MAX(bytes) FROM variant_files GROUP BY digest",
+            "SELECT digest,MIN(display_path),MAX(bytes) FROM variant_files GROUP BY digest ORDER BY MIN(rowid)",
         )?;
         // What a tool made or another manager had never had an archive.
         list(
@@ -669,67 +684,100 @@ impl Store {
             "backups",
             "SELECT DISTINCT original,path,0 FROM managed_files WHERE original!=digest",
         )?;
+        let mut folders = vec![root.clone()];
         let folder = self.0.query_row("SELECT folder FROM deployment", [], |r| {
             r.get::<_, String>(0)
         });
         if let Ok(folder) = folder {
+            let folder = PathBuf::from(folder);
             let mut find = self.0.prepare("SELECT path,digest FROM managed_files")?;
-            let mut rows = find.query([])?;
-            while let Some(row) = rows.next()? {
-                let path: String = row.get(0)?;
-                let file = Path::new(&folder).join(&path);
+            let rows = find.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+            let files: Vec<(String, String)> = rows.collect::<rusqlite::Result<_>>()?;
+            let blobs = jobs.iter().filter(|job| job.place == "blobs");
+            let blobs: HashSet<_> = blobs.map(|job| job.digest.clone()).collect();
+            let look = |(path, digest): &(String, String)| {
+                let file = folder.join(path);
+                let linked =
+                    blobs.contains(digest) && is_linked(&file, &object(root, digest, false)?);
                 let bytes = file.metadata().map_or(0, |meta| meta.len());
-                jobs.push(("game", path, Some(file), row.get(1)?, bytes));
+                Ok((file, linked, bytes))
+            };
+            let looked = threads::look(&files, look, "Finding every file", &mut progress)?;
+            for ((name, digest), (file, linked, bytes)) in files.into_iter().zip(looked) {
+                jobs.push(Job {
+                    place: "game",
+                    name,
+                    path: Some(file),
+                    digest,
+                    bytes,
+                    linked,
+                });
             }
+            folders.push(folder);
         }
 
-        let total = jobs.iter().map(|job| job.4).sum();
-        let mut found = Verified::default();
-        let mut buffer = vec![0; 1 << 20];
+        let (linked, jobs): (Vec<_>, Vec<_>) = jobs.into_iter().partition(|job| job.linked);
+        let bytes = jobs.iter().map(|job| job.bytes).sum();
+        let jobs: Vec<_> = jobs.into_iter().map(|job| (job, OnceLock::new())).collect();
+        let read = |shared: &Shared, (job, held): &(Job, OnceLock<Option<String>>)| {
+            let found = job.path.as_ref().map(|path| digest_of(path, shared));
+            let _ = held.set(found.transpose()?.flatten());
+            shared.add(OPENING);
+            Ok(())
+        };
+        let total = bytes + jobs.len() as u64 * OPENING;
+        let most = at_once(&folders);
+        Shared::default().each(
+            most,
+            &jobs,
+            read,
+            "Reading every file",
+            total,
+            &mut progress,
+        )?;
+
+        let mut found = Verified {
+            files: (jobs.len() + linked.len()) as u64,
+            bytes,
+            ..Verified::default()
+        };
         let mut users = self.0.prepare(
             "SELECT DISTINCT v.name||' '||v.version FROM variants v
              LEFT JOIN archives a ON a.variant_id=v.id LEFT JOIN variant_files f ON f.variant_id=v.id
              WHERE a.digest=?1 OR f.digest=?1 ORDER BY 1",
         )?;
-        let mut bad = Vec::new();
-        for (place, name, path, digest, _) in jobs {
-            let mut hash = Sha256::new();
-            let mut there = false;
-            if let Some(mut file) = path.as_ref().and_then(|path| File::open(path).ok()) {
-                there = true;
-                loop {
-                    unpack::report(&mut progress, "Reading every file", found.bytes, total)?;
-                    match file.read(&mut buffer) {
-                        Ok(0) => break,
-                        Ok(n) => {
-                            hash.update(&buffer[..n]);
-                            found.bytes += n as u64;
-                        }
-                        Err(error) if error.kind() == ErrorKind::Interrupted => (),
-                        // A drive that cannot read it any more has lost it.
-                        Err(_) => {
-                            hash.update(b"unreadable");
-                            break;
-                        }
-                    }
-                }
-            }
-            found.files += 1;
-            if there && hex(hash) == digest {
-                continue;
-            }
-            bad.extend(path);
-            let mods = users.query_map([&digest], |r| r.get(0))?;
+        let good = |(job, held): &(Job, OnceLock<Option<String>>)| {
+            held.get().and_then(Option::as_ref) == Some(&job.digest)
+        };
+        let (_, bad): (Vec<_>, Vec<_>) = jobs.into_iter().partition(good);
+        let mut bad: Vec<_> = bad.into_iter().map(|(job, _)| job).collect();
+        // These hold what the library has.
+        let blobs = bad.iter().filter(|job| job.place == "blobs");
+        let blobs: HashSet<_> = blobs.map(|job| job.digest.clone()).collect();
+        bad.extend(linked.into_iter().filter(|job| blobs.contains(&job.digest)));
+        for job in &bad {
+            let mods = users.query_map([&job.digest], |r| r.get(0))?;
             found.damaged.push(Damage {
-                place,
-                name,
-                missing: !there,
+                place: job.place,
+                name: job.name.clone(),
+                missing: !job.path.as_ref().is_some_and(|path| path.exists()),
                 mods: mods.collect::<rusqlite::Result<_>>()?,
             });
         }
-        forget(&self.2, bad.into_iter());
+        forget(&self.2, bad.into_iter().filter_map(|job| job.path));
         Ok(found)
     }
+}
+
+/// A file that `verify` reads.
+struct Job {
+    place: &'static str,
+    name: String,
+    path: Option<PathBuf>,
+    digest: String,
+    bytes: u64,
+    /// It is another name of the file in the library, so that one reading is enough for both.
+    linked: bool,
 }
 
 /// Says what a launch check found in plain words, and what solves it.

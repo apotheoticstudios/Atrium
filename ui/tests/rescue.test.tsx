@@ -1,7 +1,7 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { act } from 'react'
-import { expect, test } from 'vitest'
+import { expect, test, vi } from 'vitest'
 import { moment } from '../features/words'
 import type { LauncherApi } from '../launcher'
 import type { Backup, Desk } from '../requests'
@@ -72,6 +72,15 @@ test('a move says how far it is, can stop, and says why it did not work', async 
   )
   expect(text('dialog [role=status]')).toBe('Moving the library')
   expect(document.querySelector<HTMLElement>('dialog .at-track i')!.style.width).toBe('25%')
+  // How long it still takes is only known after some time, and again for each stage.
+  const now = vi.spyOn(Date, 'now').mockReturnValue(Date.now() + 60_000)
+  const step = (stage: string, done: number) =>
+    act(async () => report({ stage, done, total: 4, cancellable: true }))
+  await step('Moving the library', 2)
+  expect(text('dialog .left')).toBe('2 min left')
+  await step('Removing the old files', 1)
+  expect(document.querySelector('dialog .left')).toBeNull()
+  now.mockRestore()
   // The window stays open meanwhile.
   expect(app.guard!(() => {})).toBe(true)
   await press('Cancel')

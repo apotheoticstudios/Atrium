@@ -226,6 +226,7 @@ impl Store {
             }
         }
         db.execute_batch("PRAGMA foreign_keys=ON;")?;
+        place::settle(path)?;
         let root = place::of(path)?;
         library::sweep(&db, &root);
         let events = Events::open(&path.with_extension("events.sqlite3"));

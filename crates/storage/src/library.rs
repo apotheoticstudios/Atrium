@@ -3,6 +3,7 @@ use crate::{
     installer::{Choice, Package},
     journal::{hand_over_folder, retry},
     logs, nexus, organize,
+    place::has_left,
     preview::data_path,
     unpack::{
         self, kept,
@@ -161,6 +162,13 @@ pub(super) fn directory(dir: &Path) -> Result<()> {
 // Serialize filesystem changes across app instances. Keep this lock until
 // cleanup finishes, including when an operation returns early.
 pub(super) fn lock(root: &Path) -> Result<File> {
+    const BUSY: Failure = Failure::new(
+        "LIBRARY_BUSY",
+        "Another library operation is running. Try again shortly.",
+    );
+    if has_left(root) {
+        return Err(BUSY);
+    }
     directory(root)?;
     let guard = File::options()
         .read(true)
@@ -183,12 +191,10 @@ pub(super) fn lock(root: &Path) -> Result<File> {
     while result.is_err() && (SPARE.load(Relaxed) > 0 || BRIEF.load(Relaxed) > 0) {
         result = locked();
     }
-    result.map_err(|_| {
-        Failure::new(
-            "LIBRARY_BUSY",
-            "Another library operation is running. Try again shortly.",
-        )
-    })?;
+    // The library can have moved while this waited.
+    if result.is_err() || has_left(root) {
+        return Err(BUSY);
+    }
     for name in ["archives", "blobs", "staging"] {
         directory(&root.join(name))?
     }
@@ -399,20 +405,25 @@ fn intact(path: &Path, digest: &str, bytes: u64, shared: &Shared) -> Result<bool
     if !meta.is_ok_and(|meta| meta.is_file() && meta.len() == bytes) {
         return Ok(false);
     }
+    Ok(digest_of(path, shared)?.is_some_and(|found| found == digest))
+}
+/// What a file holds, or nothing if the drive cannot read all of it.
+pub(super) fn digest_of(path: &Path, shared: &Shared) -> Result<Option<String>> {
     let Ok(mut file) = File::open(path) else {
-        return Ok(false);
+        return Ok(None);
     };
     let mut hash = Sha256::new();
     let mut buf = [0; CHUNK];
     loop {
         shared.go_on()?;
         match file.read(&mut buf) {
-            Ok(0) => return Ok(unpack::hex(hash) == digest),
+            Ok(0) => return Ok(Some(unpack::hex(hash))),
             Ok(n) => {
                 shared.add(n as u64);
                 hash.update(&buf[..n]);
             }
-            Err(_) => return Ok(false),
+            Err(error) if error.kind() == ErrorKind::Interrupted => (),
+            Err(_) => return Ok(None),
         }
     }
 }
