@@ -340,7 +340,7 @@ It changes nothing. It ends with 2 if something is certainly wrong. Guesses are 
 cargo run -p atrium-looks -- choices <Data folder> [<plugins.txt>]
 ```
 
-It prints JSON for a page: all presets, skins and paints that a rule can name. `fits` says, by the names, whether a preset, skin or paint is for the body that is installed. A preset also has `size`: how much more room it takes than the body as it is built now, in percent, or less if below zero. A paint also has `sexes`, both if its names say nothing, and `texture` for its picture. `file` is the one in the Data folder that it is from, or the archive. A skin also has `colour`, like `#e2b59e`: the middle colour of its face, else of its hands or its body, for the first of its `sexes`, as light as it is in the game. Without a texture that can be read there is none. With the list of plugins it also has `groups`, with the number of people in each, who only count in the first one that fits, in the order in which their rules should stand.
+It prints JSON for a page: all presets, skins and paints that a rule can name. `fits` says, by the names, whether a preset, skin or paint is for the body that is installed. A preset also has `size`: how much more room it takes than the body as it is built now, in percent, or less if below zero. `form` is what the window draws a plain dummy from, as a tailor has it, **never the body itself**: 18 rings of the trunk from the neck down to the hips, each with half of its width, its front and its back, in thousandths of the height of the body, and without the arms. Without a body whose morphs can be read there is neither. A paint also has `sexes`, both if its names say nothing, and `texture` for its picture. `file` is the one in the Data folder that it is from, or the archive. A skin also has `colour`, like `#e2b59e`: the middle colour of its face, else of its hands or its body, for the first of its `sexes`, as light as it is in the game. Without a texture that can be read there is none. With the list of plugins it also has `groups`, with the number of people in each, who only count in the first one that fits, in the order in which their rules should stand.
 
 Each of them also says what it is:
 
@@ -453,7 +453,7 @@ The rules, from top to bottom:
 - `src/skins.rs`: the skins, and for whom they are
 - `src/clothes.rs`: finds clothing without morphs
 - `src/shapes.rs`: the sliders of a preset, compared with the body
-- `src/size.rs`: how much larger or smaller they make it
+- `src/size.rs`: how much larger or smaller they make it, and how wide at each height
 - `src/played.rs`: what the log of the engine says about the last game
 - `src/list.rs`: the list for our engine
 - `src/write.rs`: the files for OBody NG and OSkin NG

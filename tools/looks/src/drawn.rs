@@ -157,6 +157,10 @@ impl Parts {
         Some(parts)
     }
 
+    pub fn height(&self) -> f32 {
+        self.height
+    }
+
     /// From 0 at the feet to 1 at the neck.
     pub fn up(&self, point: [f32; 3]) -> f32 {
         (point[2] - self.low) / self.height

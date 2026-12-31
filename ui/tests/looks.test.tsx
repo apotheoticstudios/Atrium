@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act } from 'react'
 import { expect, test } from 'vitest'
-import type { Looks, LooksPlayed, LooksRule, LooksRules } from '../looks'
+import type { Looks, LooksPlayed, LooksRule, LooksRules, Ring } from '../looks'
 import type { Card } from '../people'
 import type { Desk } from '../requests'
 import { put, together } from '../features/Person'
@@ -51,9 +51,23 @@ const lines = (title?: string) => {
     ),
   )
 }
-const tiles = (label: string) => [
-  ...labelled(label).querySelectorAll<HTMLButtonElement>('button[role]'),
-]
+/** All with this name, also if each type has a list of its own: "Shapes: Slim". */
+const tiles = (label: string) => {
+  const lists = `[role$='group']:is([aria-label="${label}"], [aria-label^="${label}: "])`
+  const all = [...document.querySelectorAll<HTMLButtonElement>(`${lists} button[role]`)]
+  return all.length ? all : [...labelled(label).querySelectorAll<HTMLButtonElement>('button[role]')]
+}
+/** The headings below the first one, on a page with all looks of one kind. */
+const heads = () =>
+  [...document.querySelectorAll('.shelved .part h3')].slice(1).map((one) => one.textContent)
+/** Each type with its number, and then those below it. */
+const cards = (title: string) => {
+  const parts = [...document.querySelectorAll('.at-pane .part')]
+  const part = parts.find((part) => part.querySelector('h3')!.textContent === title)!
+  return [...part.querySelectorAll('.types > li')].map((li) =>
+    [...li.querySelectorAll('.named > *, .subs > *')].map((one) => one.textContent),
+  )
+}
 const choices = (label: string) => tiles(label).map((tile) => tile.textContent)
 const choose = (label: string, name: string) =>
   act(async () =>
@@ -195,15 +209,16 @@ test('a group has its own look, and stands in its place', async () => {
     ['Farmers', 'Any shape for women', '2 of 2 people'],
   ])
   await go('Your mods')
-  expect(lines('1 shape')).toEqual([
-    ['Slim', 'Slim', '1'],
-    ['Slim · Slender', 'Slim', '1'],
-    ['Other', 'Old', '1'],
-    ['Small', 'Slim', '1'],
+  expect(cards('1 shape')).toEqual([
+    ['Slim', '1', 'Slender 1'],
+    ['Other', '1'],
+    ['Small', '1'],
+  ])
+  expect(lines('1 shape').slice(-2)).toEqual([
     ['Without a type', 'Old', '1'],
     ['Left out', 'Is only for tests: 1', '1'],
   ])
-  expect(lines('2 skins')).toEqual([['Light', 'Fair and Rough', '2']])
+  expect(cards('2 skins')).toEqual([['Light', '2']])
   await go('Farmers')
   await choose('Shape of women for Farmers', 'Automatic')
   await choose('Skin for Farmers', 'Rough')
@@ -250,7 +265,7 @@ test('a group has its own look, and stands in its place', async () => {
   await choose('Shape of your character', 'Slim')
   await looked()
   expect(status()).toBe('Only your character gets a shape once you save.')
-  await choose('Shape of your character', 'As it is')
+  await choose('Shape of your character', 'No change')
   await looked()
   expect(button('Save and deploy')).toBeUndefined()
   expect(button('Undo changes')).toBeUndefined()
@@ -404,7 +419,7 @@ test('it offers only what is there, and finds somebody in a long list', async ()
   expect(groups.map(({ textContent }) => textContent)).toEqual(['Guards150'])
   await go('Your character')
   expect(choices('Shape of your character')).toEqual([
-    'As it is',
+    'No change',
     'BothFor women',
     'LeanFor men. Made for another body',
   ])
@@ -541,7 +556,8 @@ test('what is only for tests is left out, until somebody says what it is', async
   await looked()
   expect(sent.at(-1)!.types).toEqual({ presets: { Zeroed: { kind: 'slim' } } })
   // It stays there as long as somebody can still change their mind.
-  expect(choices('Shapes')).toEqual(['ZeroedSlim. By your choice. 4% slimmer. For women'])
+  expect(choices('Shapes')).toEqual(['ZeroedSlim. 4% slimmer. For women'])
+  expect(heads()).toEqual(['Left out'])
   await go('Guards')
   await choose(label, 'Zeroed')
   await looked()
@@ -558,10 +574,7 @@ test('what nobody should get by chance can be turned off', async () => {
   expect(text('.at-logbar h2')).toBe('Shapes')
   expect(chosen('Shapes')).toEqual(['Lean', 'Slim', 'Curvy'])
   const tall = tiles('Shapes').at(-1)!
-  expect([tall.disabled, tall.textContent]).toEqual([
-    true,
-    'TallOther. By its name. For women. Made for another body',
-  ])
+  expect([tall.disabled, tall.textContent]).toEqual([true, 'TallFor women. Made for another body'])
   await choose('Shapes', 'Slim')
   await looked()
   expect(sent.at(-1)!.without).toEqual({ presets: ['Slim'] })
@@ -696,7 +709,7 @@ test('one person can have a look of their own', async () => {
   // Each tattoo has a picture, and those that are only for men are not here.
   expect(choices('Tattoos of Hilde')).toEqual([
     'AutomaticWhat their group gets',
-    'Runes: OakFor the body. From Runes',
+    'Runes: OakTattoos. From Runes',
   ])
   const drawn = () => labelled('Tattoos of Hilde').querySelector('img')?.getAttribute('src')
   await until(drawn)
@@ -890,9 +903,7 @@ test('two shapes with one name say that they count together', async () => {
   expect(sent.at(-1)!.rules).toEqual([])
   await go('General')
   await see('shapes')
-  expect(choices('Shapes')).toContain(
-    'TwinOther. By its name. For women and men. One press counts for both',
-  )
+  expect(choices('Shapes')).toContain('TwinFor women and men. One press counts for both')
 })
 
 /** A list that was saved before, and the shapes that are there now. */
@@ -1074,7 +1085,7 @@ test('people can have a height of their own, also without anything else', async 
   expect(status()).toBe(
     'Your character gets a shape, and everybody a height of their own once you save.',
   )
-  await choose('Shape of your character', 'As it is')
+  await choose('Shape of your character', 'No change')
   await go('General')
   await press('Different heights')
   await looked()
@@ -1206,7 +1217,7 @@ test('what is turned off says so where it can still be chosen, and if the game h
   expect(text('.at-logbar h2')).toBe('Your mods')
   await go('Guards')
   expect(text('.at-pane')).toContain('Not in this game. Your choice is kept for later.')
-  expect(choices('Tattoos for Guards').at(-1)).toBe('OakTurned off for everyone. For the hands')
+  expect(choices('Tattoos for Guards').at(-1)).toBe('OakTattoos. Turned off for everyone')
 })
 
 test('about a child the card only says that there is nothing', async () => {
@@ -1405,12 +1416,12 @@ test('a group or a person can get a type, and then new mods count too', async ()
   expect(choices(label)).toEqual([
     'AutomaticAs they are now',
     'Any shapeAtrium takes those that fit',
-    'AthleticAny of these 3, and of new mods',
-    ...['AFrom Strong', 'BFrom Strong', 'C'],
+    'Any athleticAny of these 3, and of new mods',
+    ...['AAthletic · Toned. From Strong', 'BAthletic · Toned. From Strong', 'CAthletic · Muscular'],
   ])
-  await choose(label, 'Athletic')
+  await choose(label, 'Any athletic')
   await select('Type for Tattoos for Guards', 'tattoos/dragons')
-  await choose('Tattoos for Guards', 'Tattoos · Dragons')
+  await choose('Tattoos for Guards', 'Any tattoos · dragons')
   await looked()
   const [rule] = sent.at(-1)!.rules
   expect([rule!.presets, rule!.paints]).toEqual([['*women/athletic'], ['*/tattoos/dragons']])
@@ -1419,8 +1430,21 @@ test('a group or a person can get a type, and then new mods count too', async ()
     'Any athletic for women. Tattoos for one in four',
   )
   await go('Guards')
-  expect(chosen(label)).toEqual(['Athletic'])
-  await choose(label, 'Athletic')
+  expect(chosen(label)).toEqual(['Any athletic'])
+  // The large types are there without a search, and then the looks by their types.
+  const names = tiles(label).map((tile) => tile.querySelector('.name')!.textContent)
+  expect(names).toEqual([
+    'Automatic',
+    'Any shape',
+    'Any athletic',
+    'Any curvy',
+    'A',
+    'B',
+    'C',
+    'D',
+    'E',
+  ])
+  await choose(label, 'Any athletic')
   await looked()
   expect(sent.at(-1)!.rules[0]!.presets).toEqual([])
 
@@ -1431,7 +1455,7 @@ test('a group or a person can get a type, and then new mods count too', async ()
   await press('Hilde')
   await press('Choose a look: Hilde')
   await select('Type for Shape of Hilde', 'large')
-  await choose('Shape of Hilde', 'Large')
+  await choose('Shape of Hilde', 'Any large')
   await looked()
   expect(sent.at(-1)!.rules[0]!.presets).toEqual(['*/large'])
 })
@@ -1441,9 +1465,24 @@ test('the user knows better what a look is, and whom it is for', async () => {
   await press('Give everyone a look')
   await looked()
   await go('Your mods')
-  expect(lines('6 shapes').map(([name, , n]) => `${name}: ${n}`)).toEqual([
-    ...['Slim: 1', 'Athletic: 3', 'Athletic · Toned: 2', 'Athletic · Muscular: 1', 'Curvy: 2'],
-    ...['Large: 1', 'Made for somebody: 1'],
+  expect(cards('6 shapes')).toEqual([
+    ...[
+      ['Slim', '1'],
+      ['Athletic', '3', 'Toned 2', 'Muscular 1'],
+      ['Curvy', '2'],
+      ['Large', '1'],
+    ],
+  ])
+  expect(lines('6 shapes').at(-1)).toEqual(['Made for somebody', 'For Orcs', '1'])
+  // A tattoo is there by its place and by its style.
+  expect(cards('3 tattoos')).toEqual([
+    ['Back', '1'],
+    ['Arms', '1'],
+    ['Dragons', '1'],
+    ['Makeup', '1'],
+  ])
+  expect([...document.querySelectorAll('.shelf h4')].map((one) => one.textContent)).toEqual([
+    ...['By size', 'Tattoos by place', 'Tattoos by style', 'Others'],
   ])
   await type(labelled('Find a type or a look'), 'wyrm')
   expect([...document.querySelectorAll('.at-pane h3')].map((one) => one.textContent)).toEqual([
@@ -1451,11 +1490,20 @@ test('the user knows better what a look is, and whom it is for', async () => {
   ])
   await type(labelled('Find a type or a look'), '')
   await press('Made for somebody')
-  expect(choices('Shapes')).toEqual(['DCurvy. By its name. For women. Made for Orcs'])
+  expect(choices('Shapes')).toEqual(['DFor women. Made for Orcs'])
   await press('Change the type of D')
   await select('Who can get D', '')
   await looked()
   expect(sent.at(-1)!.types).toEqual({ presets: { D: { for: '' } } })
+  // Each type has its own heading, and one that is open has those below it.
+  await go('Your mods')
+  await press('All shapes')
+  expect(heads()).toEqual(['Slim', 'Athletic', 'Curvy'])
+  await select('Type of shapes', 'athletic')
+  expect(heads()).toEqual(['Toned', 'Muscular'])
+  await go('Your mods')
+  await press('All tattoos and paint')
+  expect(heads()).toEqual(['Tattoos · Back', 'Tattoos · Arms', 'Makeup'])
   // Now it counts for everyone.
   await go('General')
   expect(share('Women: Curvy')).toBe('40')
@@ -1466,7 +1514,8 @@ test('the user knows better what a look is, and whom it is for', async () => {
   await select('Type of all shapes of Strong', 'slim')
   await looked()
   expect(sent.at(-1)!.types!.files).toEqual({ 'strong.xml': { kind: 'slim' } })
-  expect(choices('Shapes')[0]).toBe('ASlim. By your choice. For women. From Strong')
+  expect(choices('Shapes')[0]).toBe('AFor women. From Strong')
+  expect(heads()).toEqual(['Slim'])
   await select('Type of all shapes of Strong', '*')
   await go('Your mods')
   await press('All shapes')
@@ -1474,6 +1523,40 @@ test('the user knows better what a look is, and whom it is for', async () => {
   await select('Who can get D', '*')
   await looked()
   expect(sent.at(-1)!.types).toBeUndefined()
+})
+
+test('a shape is on a plain dummy, which can be turned around', async () => {
+  const { getContext, toDataURL } = HTMLCanvasElement.prototype
+  // Nothing here can draw, so this only counts what would be drawn.
+  let n = 0
+  const nothing = () => {}
+  const paper = { beginPath: nothing, lineTo: nothing, closePath: nothing, stroke: nothing }
+  Object.assign(HTMLCanvasElement.prototype, {
+    getContext: (kind: string) => (kind === '2d' ? { ...paper, fill: () => n++ } : null),
+    toDataURL: () => 'data:,dummy',
+  })
+  const form = Array.from({ length: 18 }, (): Ring => [100, 60, -60])
+  const presets = TYPED.presets!.map((one) => ({ ...one, form }))
+  try {
+    await made(() => ({ ...TYPED, presets }))
+    const image = (at: Element) => at.querySelector('img')?.getAttribute('src')
+    await go('Your mods')
+    const card = () => document.querySelector('.types > li')!
+    await until(() => image(card()))
+    expect([image(card()), n > 1000]).toEqual(['data:,dummy', true])
+    await go('Guards')
+    const shape = () =>
+      tiles('Shape of women for Guards').find(
+        (one) => one.querySelector('.name')!.textContent === 'A',
+      )!
+    await until(() => button('Turn A around'))
+    expect(shape().querySelectorAll('img')).toHaveLength(1)
+    await press('Turn A around')
+    await until(() => text('.turned [role=status]').startsWith('This computer cannot'))
+    expect(image(document.querySelector('.turned')!)).toBe('data:,dummy')
+  } finally {
+    Object.assign(HTMLCanvasElement.prototype, { getContext, toDataURL })
+  }
 })
 
 test('the page of somebody shows all that they get, and warns of what is for others', async () => {

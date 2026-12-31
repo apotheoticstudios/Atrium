@@ -2418,7 +2418,7 @@ ol {
 .at-toollist .at-mod,
 .at-toollist .at-mod-head {
   grid-template-columns:
-    14px 26px 28px minmax(156px, 1fr) var(--w5, 124px) var(--w6, minmax(100px, 200px))
+    14px 26px 28px minmax(140px, 1fr) var(--w5, 124px) var(--w6, minmax(100px, 200px))
     var(--w7, 120px) 104px;
 }
 /* Room for the ring of its button, which begins 6px further left. */
@@ -7211,6 +7211,95 @@ button.picture:hover {
 }
 .tiles.large :is(li, button) > span:not(.picture) {
   padding: 0 4px;
+}
+/* Several looks as the picture of their type. */
+.picture.several {
+  grid-template-columns: 1fr 1fr;
+  grid-auto-rows: minmax(0, 1fr);
+  gap: 2px;
+  place-items: stretch;
+}
+/* The cards are wider than high, and all of a picture has to be there. */
+.at-pane.looks .picture:not(.several) {
+  grid-template-rows: minmax(0, 1fr);
+}
+.tiles .picture.several > .picture {
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+  margin: 0;
+  border-radius: 0;
+}
+.tiles .picture.several .patch {
+  width: 100%;
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+}
+.tiles.large .picture.figure > .i {
+  width: 76px;
+  height: 76px;
+}
+.tiles.large .several > .picture.figure > .i {
+  width: 58px;
+  height: 58px;
+}
+.tiles.large .patch {
+  width: 76px;
+  height: 76px;
+}
+/* A whole card opens its type, and the types below it stand on top of that. */
+.at-pane .types {
+  grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+}
+.at-pane .types > li:hover {
+  background: var(--hover);
+}
+.at-pane .types .named {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.at-pane .types .named > .at-link {
+  text-align: left;
+  white-space: normal;
+}
+.at-pane .types .named > span {
+  flex: none;
+}
+.at-pane .types .named > .at-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.at-pane .types .subs {
+  position: relative;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-self: start;
+  column-gap: 12px;
+}
+.at-pane .shelf > h4 {
+  margin: var(--space-3) 0 var(--space-2);
+}
+.at-pane .shelf ~ .groups {
+  margin-top: var(--space-2);
+}
+.at-pane .shelved {
+  display: contents;
+}
+/* The heading of a list has more beside it than others, and those of its types have only a number. */
+.at-pane .shelved > .part:first-child > header {
+  display: flex;
+  flex-wrap: wrap;
+}
+.at-pane .shelved > .part:first-child > header > h3 {
+  flex: 1;
+}
+.at-pane .shelved > .part:first-child > header > p {
+  flex-basis: 100%;
 }
 .tiles.large > li > select {
   width: auto;

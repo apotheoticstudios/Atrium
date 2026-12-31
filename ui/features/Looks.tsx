@@ -5,7 +5,9 @@ import { Acts, Back, Bench, Choices, Find, Part, Switch, Tiles, type Tile } from
 import { Sliders, type Side } from './Kinds'
 import { LookBag, LookMods, type Bring } from './LookMods'
 import {
+  Build,
   ByType,
+  inTypes,
   corrected,
   isForSex,
   isType,
@@ -14,6 +16,7 @@ import {
   tree,
   typeName,
   withNumbers,
+  type Draw,
 } from './LookTypes'
 import {
   apart,
@@ -42,7 +45,9 @@ import {
 } from './Person'
 import { RailLine } from './Rail'
 import { people, same, type Mirror } from './dress'
-import { Figure, nameOf, Picture, Sign, usePictures, type Pictures } from './Garments'
+import { nameOf, Picture, Sign, turnOf, usePictures, type Pictures } from './Garments'
+import { dummy, modelOf, still } from './dummy'
+import { Turned } from './Turned'
 import { count, list, sized } from './words'
 
 const ALL = '*'
@@ -138,7 +143,6 @@ export function Looks({
   const [query, setQuery] = useState('')
   const [wanted, setWanted] = useState('')
   const works = percent ?? (is ? saving || looking : !error && !deploy)
-  const frame = { title: 'NPC looks', works, close, note: children }
   const nothing = !all.everybody && !all.rules.length && all.player === null && !all.heights
   const acts = { maker, none: NONE, idle: nothing && !is?.saved, off, deploy }
   const { lines, dressed } = useMemo(() => inOrder(is), [is])
@@ -146,6 +150,33 @@ export function Looks({
     const all = await maker.tattoos(textures)
     return all.map(({ file, why }) => ({ women: file, men: null, why }))
   }, saving || busy)
+  const dummyOf = (name: string, sex: Sex) => {
+    const form = is?.presets.find((one) => one.name === name && one.sex === sex)?.form
+    return form && dummy(form)
+  }
+  /** Shapes on a plain dummy, which can be turned around like clothes. */
+  const figures = usePictures(
+    async (names) =>
+      names.map((name) => {
+        const [women, men] = (['female', 'male'] as const).map((sex) => {
+          const one = dummyOf(name, sex)
+          return one ? still(one) : null
+        }) as [string | null, string | null]
+        return { women, men, why: null }
+      }),
+    looking,
+    async (name, woman) => {
+      const one = dummyOf(name, woman ? 'female' : 'male')
+      return one ? modelOf(one) : { why: 'has no measures any more' }
+    },
+  )
+  const note = (
+    <>
+      {children}
+      <Turned pictures={figures} />
+    </>
+  )
+  const frame = { title: 'NPC looks', works, close, note }
   const [past] = useState(() => {
     const past = maker.memory({
       /** What a group had before it was turned off in this window. */
@@ -457,15 +488,16 @@ export function Looks({
     [...from]
       .filter((one) => !one.sexes || one.sexes.some((sex) => sexes.includes(sex)))
       .sort((a, b) => +(a.fits === false) - +(b.fits === false))
-      .map(({ name, label = name, places, mod, sexes, fits, ...tags }) => ({
+      .map(({ name, label = name, mod, sexes, fits, ...tags }) => ({
         value: name,
         name: label,
-        about: [
-          `For the ${list(places)}` + (sexes?.length === 1 ? ` of ${SEXES[sexes[0]!]}` : ''),
-          ...(tags.made_for ? [`Made for ${tags.made_for}`] : []),
-          ...(fits === false ? ['Made for another body'] : []),
-          ...(mod ? [`From ${mod}`] : []),
-        ].join('. '),
+        about:
+          [
+            ...(sexes?.length === 1 ? [`For ${SEXES[sexes[0]!]}`] : []),
+            ...(tags.made_for ? [`Made for ${tags.made_for}`] : []),
+            ...(fits === false ? ['Made for another body'] : []),
+            ...(mod ? [`From ${mod}`] : []),
+          ].join('. ') || undefined,
         words: words({ ...tags, mod }, name),
       }))
   /** Also finds it by its type. */
@@ -479,31 +511,53 @@ export function Looks({
   }
   const inkOf = new Map(is.paints.map((one) => [one.name, one]))
   const colours = new Map(is.skins.map(({ name, colour }) => [name, colour]))
-  const shapeOf = new Map(merge(presets).map((one) => [one.name, one]))
-  /** The same with a sign on each: how large a shape is, and the colour of a skin. */
-  const signed = <Set extends { all: Tile[] }>(key: 'presets' | 'skins', set: Set) => {
-    const signOf = (name: string) => {
-      const shape = shapeOf.get(name)
-      if (name === AUTOMATIC) return <Sign icon={at === YOU ? 'person' : 'suggested'} />
-      if (key === 'skins') return <Patch colour={colours.get(name)} />
-      if (!shape) return <Sign icon="people" />
-      return <Figure size={shape.size} woman={!shape.sexes.includes('male')} />
-    }
+  const isMeasured = presets.some(({ form }) => form)
+  /** One picture of each kind of look: a shape as a plain figure, a skin as its colour. */
+  const draw: Record<Bag, Draw> = {
+    presets: (name, woman) => {
+      const own = presets.filter(
+        (one) => one.name === name && (woman === undefined || (one.sex === 'female') === woman),
+      )
+      const isWoman = own.some(({ sex }) => sex === 'female')
+      if (!own.length) return <Sign icon="people" />
+      if (own.some(({ form }) => form))
+        return (
+          <Picture of={name} woman={woman} icon={isWoman ? 'woman' : 'figure'} pictures={figures} />
+        )
+      const [{ kind, size }] = own as [(typeof own)[0]]
+      return <Build kind={kind} size={own.length > 1 ? undefined : size} woman={isWoman} />
+    },
+    skins: (name) => <Patch colour={colours.get(name)} />,
+    paints: (name) => {
+      const { texture, places = [] } = inkOf.get(name) ?? {}
+      return <Picture of={texture} icon={PLACES[places[0]!] ?? 'looks'} pictures={pictures} />
+    },
+  }
+  /** The same with a picture on each. */
+  const signed = <Set extends { all: Tile[] }>(key: Bag, set: Set, sex?: Sex) => {
     // The same figure on all of them says nothing.
-    if (key === 'presets' && !is.presets.some(({ size }) => size !== undefined)) return set
-    return { ...set, all: set.all.map((one) => ({ ...one, picture: signOf(one.value) })) }
+    if (key === 'presets' && !isMeasured && !presets.some(({ size }) => size !== undefined))
+      return set
+    const woman = sex && sex === 'female'
+    return {
+      ...set,
+      large:
+        key === 'presets' ? isMeasured : key === 'paints' && is.paints.some((one) => one.texture),
+      all: set.all.map((one) => ({
+        ...one,
+        picture:
+          key === 'presets' && one.value === AUTOMATIC ? (
+            <Sign icon={at === YOU ? 'person' : 'suggested'} />
+          ) : (
+            draw[key](one.value, woman)
+          ),
+        ...(key === 'presets' && {
+          turn: turnOf(figures, { of: one.value, name: one.name, woman: woman ?? null }),
+        }),
+      })),
+    }
   }
   const later = is.no_paints && `${is.no_paints}. Your choice is kept for later.`
-  /** The same with a picture of each, or with the place where it is. */
-  const drawn = <Set extends { all: Tile[] }>(set: Set) => ({
-    ...set,
-    large: is.paints.some(({ texture }) => texture),
-    all: set.all.map((one) => {
-      const { texture, places = [] } = inkOf.get(one.value) ?? {}
-      const icon = PLACES[places[0]!] ?? 'looks'
-      return { ...one, picture: <Picture of={texture} icon={icon} pictures={pictures} /> }
-    }),
-  })
 
   /** All that the mods bring, where each can be turned off. */
   const bags = (
@@ -518,7 +572,7 @@ export function Looks({
       ['skins', 'skin', 'Skins', signed('skins', { all: byFit(is.skins, true) }), is.skins],
       [
         ...(['paints', 'tattoo', 'Tattoos and paint'] as const),
-        drawn({ all: paints(['female', 'male'], is.paints) }),
+        signed('paints', { all: paints(['female', 'male'], is.paints) }),
         is.paints,
       ],
     ] as [Bag, string, string, { all: Tile[] }, (Bring['items'][0] & { fits?: boolean })[]][]
@@ -530,7 +584,7 @@ export function Looks({
     // The name of a skin is that of its mod, which can change.
     const lost = outOf(key).filter((name) => !all.some(({ value }) => value === name))
     const others = lost.map((name) => ({ value: name, name, about: 'Not in this profile' }))
-    return { key, what, title, tiles: [...tiles, ...others], items, fit }
+    return { key, what, title, tiles: [...tiles, ...others], items, fit, draw: draw[key] }
   })
   const [, bagAt, kindAt = ''] = at.startsWith(MODS) ? at.split('\n') : []
   const bag = bags.find(({ key }) => key === bagAt)
@@ -693,6 +747,7 @@ export function Looks({
           <ByType
             {...by}
             bag="presets"
+            draw={draw.presets}
             of={own}
             title="Shape"
             label={`Shape of ${rule.name}`}
@@ -704,6 +759,7 @@ export function Looks({
                 marked('presets', byFit(shapes)),
                 now.map(({ shape }) => shape),
               ),
+              sexes.length === 1 ? sexes[0] : undefined,
             )}
           />
         )}
@@ -711,6 +767,7 @@ export function Looks({
           <ByType
             {...by}
             bag="skins"
+            draw={draw.skins}
             of={skins}
             title="Skin"
             label={`Skin of ${rule.name}`}
@@ -729,12 +786,13 @@ export function Looks({
           <ByType
             {...by}
             bag="paints"
+            draw={draw.paints}
             of={ink}
             title="Tattoos and paint"
             label={`Tattoos of ${rule.name}`}
             find="Find a tattoo"
             about={later || (rule.paints.length > 0 && 'They can also get some from their group.')}
-            {...drawn(some('paints', marked('paints', inks), []))}
+            {...signed('paints', some('paints', marked('paints', inks), []))}
           />
         )}
       </>
@@ -918,7 +976,7 @@ export function Looks({
         />
       }
     >
-      <section className={'at-pane' + (bag ? ' closet' : '')} key={at}>
+      <section className={'at-pane looks' + (bag ? ' closet' : '')} key={at}>
         {at === PEOPLE ? (
           everybodyHere()
         ) : one ? (
@@ -959,8 +1017,13 @@ export function Looks({
               find="Find a shape"
               {...signed('presets', {
                 all: [
-                  { value: AUTOMATIC, name: 'As it is' },
-                  ...byFit(merge(known(presets, [player ?? ''])), true),
+                  { value: AUTOMATIC, name: 'No change' },
+                  ...inTypes(
+                    is,
+                    'presets',
+                    byFit(merge(known(presets, [player ?? ''])), true),
+                    presets,
+                  ),
                   ...(player && !is.presets.some(({ name }) => name === player)
                     ? [{ value: player, name: player, about: 'Not in this profile' }]
                     : []),
@@ -981,13 +1044,14 @@ export function Looks({
                     key={sex}
                     is={is}
                     bag="presets"
+                    draw={draw.presets}
                     of={known(presets, rule?.presets).filter((one) => one.sex === sex)}
                     any={(kind) => `${ANY[sex]}/${kind}`}
                     title={`Shape of the ${SEXES[sex]}`}
                     about="Choose one or more. Each person always gets the same one of them."
                     label={`Shape of ${SEXES[sex]} for ${at}`}
                     find="Find a shape"
-                    {...signed('presets', pickShape(sex))}
+                    {...signed('presets', pickShape(sex), sex)}
                   />
                 ),
             )}
@@ -1012,6 +1076,7 @@ export function Looks({
               <ByType
                 is={is}
                 bag="skins"
+                draw={draw.skins}
                 of={known(is.skins, rule?.skins)}
                 any={(kind) => `${ALL}/${kind}`}
                 title="Skin"
@@ -1031,13 +1096,15 @@ export function Looks({
               <ByType
                 is={is}
                 bag="paints"
+                draw={draw.paints}
                 of={known(is.paints, rule?.paints)}
                 any={(kind) => `${ALL}/${kind}`}
                 title="Tattoos and paint"
                 about={later}
                 label={`Tattoos for ${at}`}
                 find="Find a tattoo"
-                {...drawn(
+                {...signed(
+                  'paints',
                   pick(
                     'paints',
                     marked('paints', paints(['female', 'male'], known(is.paints, rule?.paints))),
@@ -1050,7 +1117,7 @@ export function Looks({
                             ? 'As many as in General'
                             : 'None',
                       },
-                      { value: ALL, name: 'Any tattoo' },
+                      { value: ALL, name: 'Any tattoo or paint' },
                     ],
                   ),
                 )}

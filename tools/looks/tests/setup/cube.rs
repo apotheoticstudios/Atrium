@@ -28,12 +28,18 @@ const SIDES: [[u16; 3]; 10] = [
 
 /// A cube as the Special Edition keeps it.
 pub fn cube() -> Vec<u8> {
+    post(2)
+}
+
+/// The same, but this high. It stands lower for that.
+pub fn post(high: i16) -> Vec<u8> {
     let shorts = |all: &[u16]| all.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<_>>();
     let mut bytes = numbers(&[1, 8 * 16, 16]);
     // Four numbers for each point, of which the first three are its place.
     bytes.extend([4, 0, 0, 0, 0, 0x10, 0, 0]);
-    for point in CORNERS {
-        let place = point.map(|n| f32::from(n).to_bits());
+    for [x, y, z] in CORNERS {
+        let z = if z == 59 { 61 - high } else { z };
+        let place = [x, y, z].map(|n| f32::from(n).to_bits());
         bytes.extend(numbers(&[place[0], place[1], place[2], 7]));
     }
     // One part with 8 points, 10 triangles and one bone.

@@ -1,7 +1,7 @@
-import { useState, type ReactNode } from 'react'
+import { Fragment, useState, type ReactNode } from 'react'
 import type { Bag, Looks, LooksRules, LooksShares, LookTags, Sex, Tagged } from '../looks'
 import { Choices, Select, type Tile } from './Bench'
-import { Sign } from './Garments'
+import { Figure, Sign } from './Garments'
 import { SEXES, type Branch, type Side } from './Kinds'
 
 /** The words of the sliders for what the program calls these. */
@@ -57,6 +57,9 @@ export const typeName = ({ kinds }: Looks, kind: string) =>
     .map((part) => kinds.names[part] ?? part)
     .join(' · ')
 
+/** The same on a page of tattoos: "Back · Dragons" */
+export const shortName = (is: Looks, kind: string) => typeName(is, kind.replace(/^tattoos\//, ''))
+
 /** A rule can give all of a type, such as `*women/athletic`, and then new mods count too. */
 export const isType = (value: string) => value.startsWith('*') && value.includes('/')
 export const kindIn = (value: string) => value.slice(value.indexOf('/') + 1)
@@ -89,6 +92,65 @@ export function tree(is: Looks, bag: Bag, all: Tagged[]): Branch[] {
     .filter(({ n }) => n)
 }
 const above = (kind: string) => kind.split('/').slice(0, -1).join('/')
+
+/** How large a shape is, as a sign. An athletic one has broad shoulders. */
+export const Build = ({
+  kind = '',
+  size,
+  woman,
+}: {
+  kind?: string
+  size?: number
+  woman: boolean
+}) =>
+  kind.startsWith('athletic') ? (
+    <span className="picture figure" aria-hidden="true">
+      <svg className="i" viewBox="0 0 24 24" fill="currentColor">
+        <circle cx="12" cy="4.7" r="3" />
+        <path d={woman ? STRONG.woman : STRONG.man} />
+      </svg>
+    </span>
+  ) : (
+    <Figure size={size} woman={woman} />
+  )
+const STRONG = {
+  woman: 'M6.4 8.9h11.2l-2.9 7.3V22H9.3v-5.8z',
+  man: 'M5.6 8.9h12.8a2.6 2.6 0 0 1 2.6 2.6v4.6h-2.8v-3.4l-2.4 4.2V22H8.2v-5.1l-2.4-4.2v3.4H3v-4.6a2.6 2.6 0 0 1 2.6-2.6z',
+}
+
+/** The picture of one look. For a shape it can be the one for women or for men. */
+export type Draw = (name: string, woman?: boolean) => ReactNode
+/** Some looks of one type, as its picture: the usual shape of each sex, or up to four others. */
+export function samples(
+  bag: Bag,
+  all: (Named & { sex?: Sex; size?: number; texture?: string })[],
+  draw: Draw,
+): ReactNode {
+  if (bag === 'presets') {
+    const both = SEXES.flatMap((side) => {
+      const own = all.filter((one) => one.sex === SIDES[side])
+      const middle = own.sort((a, b) => (a.size ?? 0) - (b.size ?? 0))[own.length >> 1]
+      return middle ? <Fragment key={side}>{draw(middle.name, side === 'women')}</Fragment> : []
+    })
+    return several(both)
+  }
+  const drawn = bag === 'paints' ? all.filter(({ texture }) => texture) : all
+  // Fewer than four pictures would leave holes, and one symbol says as much as four.
+  const few = bag === 'paints' && drawn.length < 4
+  const from = few ? (drawn.length ? drawn : all).slice(0, 1) : drawn
+  const step = Math.max(1, from.length / 4)
+  // Those of one mod stand together, so these are from all over the list.
+  const some = [0, 1, 2, 3].flatMap((i) => from[Math.floor(i * step)] ?? [])
+  return several(some.map(({ name }) => <Fragment key={name}>{draw(name)}</Fragment>))
+}
+const several = (all: ReactNode[]) =>
+  all.length > 1 ? (
+    <span className="picture several" aria-hidden="true">
+      {all}
+    </span>
+  ) : (
+    all[0]
+  )
 
 type Numbers = Record<string, number>
 /** What each type comes to, of 100. Those with a number have that, and the others share what is left,
@@ -204,48 +266,82 @@ export function withNumbers(
 export const isForSex = (one: { sex?: Sex; sexes?: Sex[] }, side: Side) =>
   one.sex ? one.sex === SIDES[side] : !one.sexes || one.sexes.includes(SIDES[side])
 
+/** Those of one type stand together, and each says which it is. `of` is what is known about them. */
+export function inTypes(is: Looks, bag: Bag, all: Tile[], of: (Named & { fits?: boolean })[]) {
+  const known = new Map(of.map((one) => [one.name, one]))
+  const place = ({ value }: Tile) => {
+    const one = known.get(value)
+    // Those for another body come last.
+    return one ? (one.fits === false ? 1e4 : 0) + is.kinds[bag].indexOf(one.kind) : 1e5
+  }
+  return [...all]
+    .sort((a, b) => place(a) - place(b))
+    .map((tile): Tile => {
+      const one = known.get(tile.value)
+      const type = one && one.kind !== 'other' && shortName(is, one.kind)
+      const about = [type, tile.about].filter(Boolean).join('. ')
+      return { ...tile, about: about || undefined }
+    })
+}
+
 /** Looks to choose from, also by their types. */
 export function ByType({
   is,
   bag,
   of,
   any,
+  draw,
   ...choices
 }: Parameters<typeof Choices>[0] & {
   is: Looks
   bag: Bag
   /** What is known about them. */
-  of: (Named & { fits?: boolean })[]
+  of: (Named & { fits?: boolean; sex?: Sex; size?: number; texture?: string })[]
   /** How a rule calls all of a type. */
   any: (kind: string) => string
+  draw: Draw
 }) {
   const [kind, setKind] = useState('')
   const { all, chosen } = choices
   const known = new Map(of.map((one) => [one.name, one]))
   const there = typesOf(is, bag, of)
   const types = there.map(([kind]) => any(kind))
-  const picture = all.some(({ picture }) => picture) && <Sign icon="suggested" />
+  const isDrawn = all.some(({ picture }) => picture)
+  // The large types are there to see, and the list has the others.
+  const mains = there.filter(
+    ([kind]) => is.kinds[bag].includes(kind) && !/\/|^(other|private)$/.test(kind),
+  )
+  const large = mains.length > 1 ? mains.map(([kind]) => any(kind)) : []
   // A type that is chosen is always there, also if its mods are gone.
   const wanted = all.map(({ value }) => value).filter(isType)
-  const shown = [...new Set([...wanted, ...types.filter(chosen), ...(kind ? [any(kind)] : [])])]
+  const shown = [...new Set([...(kind ? [any(kind)] : large), ...wanted, ...types.filter(chosen)])]
   const tiles = shown.map((value): Tile => {
     const own = of.filter(
       (one) => isOf(one, kindIn(value)) && one.fits !== false && !one.out && !one.made_for,
     )
     const n = new Set(own.map(({ name }) => name)).size
     const about = n ? `Any of these ${n}, and of new mods` : 'Your mods have none now'
-    return { value, name: typeName(is, kindIn(value)), about, picture }
+    const picture = isDrawn && (samples(bag, own, draw) || <Sign icon="suggested" />)
+    const name = `Any ${typeName(is, kindIn(value)).toLowerCase()}`
+    return { value, name, about, picture }
   })
-  const rest = all.filter(({ value }) => {
+  const fitting = all.filter(({ value }) => {
     const one = known.get(value)
     return !isType(value) && (!kind || !one || chosen(value) || isOf(one, kind))
   })
-  const first = rest.findIndex(({ value }) => known.has(value))
-  const at = first < 0 ? rest.length : first
+  const looks = inTypes(
+    is,
+    bag,
+    fitting.filter(({ value }) => known.has(value)),
+    of,
+  )
+  // "Any" stands before the looks, and what is gone comes last.
+  const others = fitting.filter(({ value }) => !known.has(value))
+  const start = others.filter(({ value }) => /^\*?(women|men)?$/.test(value)).length
   return (
     <Choices
       {...choices}
-      all={[...rest.slice(0, at), ...tiles, ...rest.slice(at)]}
+      all={[...others.slice(0, start), ...tiles, ...looks, ...others.slice(start)]}
       tools={
         there.length > 1 && (
           <Select

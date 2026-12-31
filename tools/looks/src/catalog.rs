@@ -24,6 +24,8 @@ pub struct About {
     pub out: Option<&'static str>,
     /// Of a shape: how much larger it makes the body, in percent of all of it, or smaller if below zero.
     pub size: Option<i32>,
+    /// Of a shape: what a page draws it from.
+    pub form: Option<Vec<size::Ring>>,
     /// The file of Data that it is from, to know its mod.
     pub file: Option<String>,
 }
@@ -86,8 +88,8 @@ pub fn shapes(
         // OBody NG looks for more words, but only in the name.
         const CLOTHES: &str = "outfit, clothed, padded, clvg, cleavage";
         let is_for_clothes = names.iter().any(|name| Said::by(name).any(CLOTHES));
-        let build = body.as_ref().zip(sliders);
-        let build = build.and_then(|(body, sliders)| body.more(&sliders));
+        let built = body.as_ref().zip(sliders);
+        let build = built.as_ref().and_then(|(body, all)| body.more(all));
         let Told { kind, by } = kinds::of_shape(&preset.name, &file, &shown, build);
         About {
             kind,
@@ -102,6 +104,7 @@ pub fn shapes(
                 .or((presets::is_plain(preset) || !changes).then_some("has no shape"))
                 .or(is_for_clothes.then_some("is for clothes")),
             size: build.map(|build| build.size),
+            form: built.and_then(|(body, all)| body.form(&all)),
         }
     };
     Ok(in_parallel(all, about))
@@ -122,6 +125,7 @@ pub fn skin(files: &Files, skin: &Skin, colour: Option<&str>, special: &Special)
         made_for: special.made_for(&[&skin.name], false),
         out: kinds::is_no_look(&skin.name),
         size: None,
+        form: None,
     }
 }
 
@@ -154,6 +158,7 @@ pub fn paints(files: &Files, all: &Paints, special: &Special) -> io::Result<Vec<
                     of_set.then_some("is a part of a set")
                 }),
             size: None,
+            form: None,
         }
     };
     Ok(all.iter().map(about).collect())

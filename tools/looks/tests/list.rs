@@ -316,6 +316,33 @@ fn a_shape_says_how_much_larger_it_is() {
     let expected = [Some(30), Some(-12), Some(0), Some(6), None, None];
     assert_eq!(sizes(), named(expected));
 
+    // A page draws them from how wide and deep they are, from the neck down. A cube is only arms.
+    let form = |name: &str| {
+        let found = setup.choices();
+        let mut all = found["presets"].as_array().unwrap().iter();
+        all.find(|one| one["name"] == name).unwrap()["form"].clone()
+    };
+    assert_eq!(form("Wider"), Value::Null);
+    let post = cube::post(20);
+    let body = Mesh {
+        surface: &post,
+        ..BODY
+    };
+    setup.write(&format!("{folder}/femalebody_1.nif"), &body.bytes());
+    let ends = |name: &str| {
+        let form = form(name);
+        (form.as_array().unwrap().len() == 18).then(|| [form[0].clone(), form[17].clone()])
+    };
+    assert_eq!(
+        ends("Same"),
+        Some([json!([50, 50, -50]), json!([50, 50, -50])])
+    );
+    assert_eq!(
+        ends("Wider"),
+        Some([json!([51, 50, -50]), json!([63, 50, -50])])
+    );
+    assert_eq!(form("Unlike"), Value::Null);
+
     setup.write(&tri, &cube::wider(BODY.shape)[..60]);
     assert_eq!(sizes(), named([None; 6]));
     setup.write(&tri, &cube::wider(BODY.shape));

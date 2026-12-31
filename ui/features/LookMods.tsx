@@ -1,10 +1,17 @@
 import { useState, type ReactNode } from 'react'
-import type { Bag, Looks, LooksRules, LookTags, Tagged } from '../looks'
-import { Choices, Part, Select, type Tile } from './Bench'
-import { decided, isOf, isOpen, Tags, typeName, typesOf } from './LookTypes'
+import type { Bag, Looks, LooksRules, LookTags, Sex, Tagged } from '../looks'
+import { Sign } from './Garments'
+import { FEW, Find, Part, Select, Tiles, type Tile } from './Bench'
+import { decided, isOf, isOpen, samples, Tags, typeName, typesOf, type Draw } from './LookTypes'
 import { count, list } from './words'
 
-type Item = Tagged & { name: string; places?: string[] }
+type Item = Tagged & {
+  name: string
+  places?: string[]
+  sex?: Sex
+  size?: number
+  texture?: string
+}
 /** All shapes, all skins or all tattoos that the mods bring. */
 export type Bring = {
   key: Bag
@@ -13,6 +20,7 @@ export type Bring = {
   title: string
   /** With a picture of each. */
   tiles: Tile[]
+  draw: Draw
   items: Item[]
   /** The names of those that the bodies of this profile can have. */
   fit: Set<string>
@@ -20,6 +28,7 @@ export type Bring = {
 
 /** What stands beside the types. */
 const [WITHOUT, SPECIAL, AWAY] = ['?', '!', '-']
+const GONE = 'gone'
 const isIn = (one: Item, kind: string) =>
   kind === AWAY
     ? !!one.out
@@ -49,7 +58,39 @@ function reasons(all: Item[]) {
     .map(([why, n]) => `${why[0]!.toUpperCase()}${why.slice(1)}: ${n}`)
     .join('. ')
 }
+type Row = ReturnType<typeof sorted>[number]
+/** The types of one list as cards, in one or more groups. A tattoo has a place and a style. */
+function shelves({ kinds }: Looks, key: Bag, rows: Row[]) {
+  const all = kinds[key]
+  const styled = new Set(all.filter((kind) => kind.split('/').length > 2).map(mainOf))
+  const found = new Map<string, (Row & { kids: Row[] })[]>()
+  const put = (title: string, row: Row) =>
+    found.set(title, [...(found.get(title) ?? []), { ...row, kids: [] }])
+  for (const row of rows) {
+    const { kind } = row
+    const main = mainOf(kind)
+    if (!all.includes(main)) {
+      // What stands beside the types has no card.
+      if (/\w/.test(kind)) put('By size', row)
+    } else if (!styled.has(main)) {
+      const title = styled.size ? 'Others' : ''
+      const over = found.get(title)?.find((one) => one.kind === main)
+      if (over && kind !== main) over.kids.push(row)
+      else put(title, row)
+    } else if (kind === main) {
+      // Its places and styles have cards of their own.
+      if (!rows.some((one) => one.kind.startsWith(main + '/'))) put('Others', row)
+    } else {
+      put(`${kinds.names[main]} by ${all.includes(kind) ? 'place' : 'style'}`, row)
+    }
+  }
+  return [...found]
+}
+const mainOf = (kind: string) => kind.split('/')[0]!
+/** In what a type is called below its own type or its own heading. */
+const lastOf = (name: string) => name.split(' · ').at(-1)!
 const namesOf = (all: Item[]) => [...new Set(all.map(({ name }) => name))]
+const number = (all: Item[]) => namesOf(all).length.toLocaleString('en-US')
 
 /** What the mods bring, by types with their numbers. */
 export function LookMods({
@@ -85,6 +126,7 @@ export function LookMods({
   return (
     <>
       {parts.map(({ bag, rows }) => {
+        const beside = rows.filter(({ kind }) => !/\w/.test(kind))
         const off = out(bag.key).filter((name) => bag.fit.has(name)).length
         if (wanted && !rows.length) return null
         return (
@@ -104,17 +146,51 @@ export function LookMods({
               )
             }
           >
-            {rows.length > 0 && (
+            {shelves(is, bag.key, rows).map(([title, cards]) => (
+              <section key={title} className="shelf" aria-label={title || bag.title}>
+                {title && <h4 className="t-small muted">{title}</h4>}
+                <ul className="tiles large types">
+                  {cards.map(({ kind, name, own, kids }) => (
+                    <li key={kind}>
+                      {samples(bag.key, own, bag.draw) ?? <Sign icon="looks" />}
+                      <span className="named">
+                        <button
+                          className="at-link t-strong"
+                          onClick={() => go(bag.key, kind)}
+                          aria-label={name}
+                        >
+                          {lastOf(name)}
+                        </button>
+                        <span className="t-small muted">{number(own)}</span>
+                      </span>
+                      {kids.length > 0 && (
+                        <span className="subs">
+                          {kids.map(({ kind, name, own }) => (
+                            <button
+                              key={kind}
+                              className="at-link t-small muted"
+                              aria-label={name}
+                              onClick={() => go(bag.key, kind)}
+                            >
+                              {lastOf(name)} {number(own)}
+                            </button>
+                          ))}
+                        </span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            ))}
+            {beside.length > 0 && (
               <ul className="at-facts groups">
-                {rows.map(({ kind, name, own }) => (
+                {beside.map(({ kind, name, own }) => (
                   <li key={kind}>
                     <button className="at-link t-body" onClick={() => go(bag.key, kind)}>
                       {name}
                     </button>
                     <span className="t-small muted">{why(kind, own)}</span>
-                    <span className="t-small muted">
-                      {namesOf(own).length.toLocaleString('en-US')}
-                    </span>
+                    <span className="t-small muted">{number(own)}</span>
                   </li>
                 ))}
               </ul>
@@ -158,50 +234,105 @@ export function LookBag({
   const [kind, setKind] = useState(start)
   const [mod, setMod] = useState('')
   /** Which one can be corrected now. It stays where it is. */
-  const [open, setOpen] = useState('')
+  const [open, setOpen] = useState({ name: '', at: '' })
+  const [query, setQuery] = useState('')
+  /** How many there are to see of a type that has many. */
+  const [most, setMost] = useState<Record<string, number>>({})
+  // What was off can always be seen, so that it can come back.
+  const [stay] = useState(out)
   const there = sorted(is, bag)
   const mods = [...new Set(items.flatMap(({ mod }) => mod ?? []))].sort()
   const known = new Map<string, Item[]>()
   for (const one of items) known.set(one.name, [...(known.get(one.name) ?? []), one])
-  const shown = tiles.filter(({ value }) => {
+  const wanted = query.trim().toLowerCase()
+  const shown = tiles.filter(({ value, name, about, words }) => {
     // What is chosen and gone can still be taken back.
     const all = known.get(value)
-    return !all || value === open || all.some((one) => isIn(one, kind) && (!mod || one.mod === mod))
+    return (
+      value === open.name ||
+      ([name, words, about].join('\n').toLowerCase().includes(wanted) &&
+        (!all || all.some((one) => isIn(one, kind) && (!mod || one.mod === mod))))
+    )
   })
   const files = [...new Set(items.flatMap((one) => (one.mod === mod && one.file) || []))]
   const every = files.map((file) => types.files?.[file])
-  const all = shown.map((tile): Tile => {
-    const [one] = known.get(tile.value) ?? []
-    if (!one) return tile
+  const depth = (main: string) =>
+    is.kinds[key].some((one) => one.startsWith(main + '/') && one.split('/').length > 2) ? 2 : 1
+  /** Under which heading it stands: its main type, or the ones below the type that is open. */
+  const headOf = ({ kind: own, out }: Item) => {
+    if (out) return AWAY!
+    const parts = own.split('/')
+    const below = (own + '/').startsWith(kind + '/') ? kind.split('/').length + 1 : 0
+    return parts.slice(0, Math.max(depth(parts[0]!), below)).join('/')
+  }
+  const sections = new Map<string, Tile[]>()
+  for (const tile of shown) {
     const name = tile.value
-    return {
-      ...tile,
-      about: [`${typeName(is, one.kind)}. ${decided(one)}`, tile.about].filter(Boolean).join('. '),
-      off: one.out ? `Nobody gets it, because it ${one.out}` : tile.off,
-      more: (
-        <div className="tags">
-          {open === name ? (
-            <Tags
-              {...{ is, name, disabled }}
-              bag={key}
-              found={one}
-              own={types[key]?.[name]}
-              set={(own) => setTags(key, [name], own)}
-            />
-          ) : (
-            <button
-              className="at-btn t-small"
-              aria-label={`Change the type of ${name}`}
-              disabled={disabled}
-              onClick={() => setOpen(name)}
-            >
-              Change type
-            </button>
-          )}
-        </div>
+    const all = known.get(name)
+    const one = all?.find((one) => isIn(one, kind)) ?? all?.[0]
+    const isOpened = open.name === name
+    const at = isOpened ? open.at : one ? headOf(one) : GONE
+    const about = one && [
+      one.out && `${one.out[0]!.toUpperCase()}${one.out.slice(1)}`,
+      typeName(
+        is,
+        one.kind
+          .split('/')
+          .slice(at === AWAY ? 0 : at.split('/').length)
+          .join('/'),
       ),
-    }
-  })
+      tile.about,
+    ]
+    sections.set(at, [
+      ...(sections.get(at) ?? []),
+      !one
+        ? tile
+        : {
+            ...tile,
+            about: about!.filter(Boolean).join('. ') || undefined,
+            off: one.out ? `Nobody gets it, because it ${one.out}` : tile.off,
+            more: (
+              <div className="tags">
+                {isOpened ? (
+                  <>
+                    <Tags
+                      {...{ is, name, disabled }}
+                      bag={key}
+                      found={one}
+                      own={types[key]?.[name]}
+                      set={(own) => setTags(key, [name], own)}
+                    />
+                    <span className="t-small muted">{decided(one)}</span>
+                  </>
+                ) : (
+                  <button
+                    className="at-link t-small muted"
+                    aria-label={`Change the type of ${name}`}
+                    disabled={disabled}
+                    onClick={() => setOpen({ name, at })}
+                  >
+                    Change type
+                  </button>
+                )}
+              </div>
+            ),
+          },
+    ])
+  }
+  // Those of the open type that are nothing more special come after the others.
+  const order = [...is.kinds[key].filter((one) => one !== kind), kind, AWAY, GONE]
+  const heads = [...sections].sort(([a], [b]) => order.indexOf(a) - order.indexOf(b))
+  const opened = kind && typeName(is, kind) + ' · '
+  const headName = (at: string) => {
+    if (at === AWAY) return 'Left out'
+    if (at === GONE) return 'Not in this profile'
+    if (at === kind && sections.size > 1) return 'Others'
+    const name = typeName(is, at)
+    return opened && name.startsWith(opened) ? name.slice(opened.length) : name
+  }
+  /** All that were searched for. */
+  const those = wanted ? shown.map(({ value }) => value).filter((name) => fit.has(name)) : []
+  const on = those.filter((name) => !out.includes(name))
   return (
     <>
       <p className="t-body">
@@ -224,61 +355,89 @@ export function LookBag({
           }
         />
       )}
-      <Choices
-        key={kind + mod}
-        title={`${count(shown.length, what)}`}
-        about={about}
-        label={title}
-        find={`Find a ${what}`}
-        many
-        large
-        tools={
-          <>
-            <Select
-              label={`Type of ${title.toLowerCase()}`}
-              value={kind}
-              all={[
-                ['', 'All types'],
-                ...there.map(({ kind, name }): [string, string] => [kind, name]),
-              ]}
-              set={setKind}
-            />
-            {mods.length > 0 && (
+      <div className="shelved">
+        <Part
+          title={count(shown.length, what)}
+          about={about}
+          aside={
+            <>
               <Select
-                label={`Mod of ${title.toLowerCase()}`}
-                value={mod}
-                all={[['', 'All mods'], ...mods.map((mod): [string, string] => [mod, mod])]}
-                set={setMod}
+                label={`Type of ${title.toLowerCase()}`}
+                value={kind}
+                all={[
+                  ['', 'All types'],
+                  ...there.map(({ kind, name, own }): [string, string] => [
+                    kind,
+                    `${name} (${number(own)})`,
+                  ]),
+                ]}
+                set={setKind}
               />
-            )}
-          </>
-        }
-        all={all}
-        chosen={(name) => fit.has(name) && !out.includes(name)}
-        seen={(name) => out.includes(name)}
-        every={(found) => {
-          const those = found.filter((name) => fit.has(name))
-          const on = those.filter((name) => !out.includes(name))
-          const n = (on.length || those.length).toLocaleString('en-US')
-          return (
-            those.length > 1 && (
-              <button
-                className="at-btn t-small more"
-                disabled={disabled}
-                onClick={() =>
-                  setOut(on.length ? [...out, ...on] : out.filter((name) => !those.includes(name)))
-                }
-              >
-                Turn {on.length ? 'off' : 'on'} these {n}
-              </button>
-            )
+              {mods.length > 0 && (
+                <Select
+                  label={`Mod of ${title.toLowerCase()}`}
+                  value={mod}
+                  all={[['', 'All mods'], ...mods.map((mod): [string, string] => [mod, mod])]}
+                  set={setMod}
+                />
+              )}
+              {tiles.length > FEW && <Find text={`Find a ${what}`} value={query} set={setQuery} />}
+            </>
+          }
+        >
+          {those.length > 1 && (
+            <button
+              className="at-btn t-small"
+              disabled={disabled}
+              onClick={() =>
+                setOut(on.length ? [...out, ...on] : out.filter((name) => !those.includes(name)))
+              }
+            >
+              Turn {on.length ? 'off' : 'on'} these{' '}
+              {(on.length || those.length).toLocaleString('en-US')}
+            </button>
+          )}
+          {!shown.length && (
+            <p className="t-small muted" role="status">
+              Nothing has this name.
+            </p>
+          )}
+        </Part>
+        {heads.map(([at, all]) => {
+          const n = most[at] ?? FEW
+          const some = all.filter(
+            ({ value }, i) => i < n || [open.name, ...out, ...stay].includes(value),
           )
-        }}
-        disabled={disabled}
-        press={(name) =>
-          setOut(out.includes(name) ? out.filter((one) => one !== name) : [...out, name])
-        }
-      />
+          const name = headName(at)
+          return (
+            <Part
+              key={at}
+              title={name}
+              aside={<span className="t-small muted">{all.length.toLocaleString('en-US')}</span>}
+            >
+              <Tiles
+                label={`${title}: ${name}`}
+                many
+                large
+                all={some}
+                chosen={(name) => fit.has(name) && !out.includes(name)}
+                disabled={disabled}
+                press={(name) =>
+                  setOut(out.includes(name) ? out.filter((one) => one !== name) : [...out, name])
+                }
+              />
+              {all.length > some.length && (
+                <button
+                  className="at-btn t-small more"
+                  onClick={() => setMost({ ...most, [at]: n + FEW })}
+                >
+                  Show more ({(all.length - some.length).toLocaleString('en-US')})
+                </button>
+              )}
+            </Part>
+          )
+        })}
+      </div>
     </>
   )
 }
