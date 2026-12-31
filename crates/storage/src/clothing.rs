@@ -3,7 +3,7 @@
 use crate::{
     health::winner,
     helper::Helper,
-    library,
+    library, looks,
     outfits::{self, Kept},
     people::People,
     plugins::{self, Line},
@@ -247,6 +247,12 @@ impl Store {
             let all = find.query_map([row.variant_id], |r| Ok((r.get(0)?, r.get(1)?)))?;
             deployed = all.collect::<rusqlite::Result<BTreeMap<String, String>>>()?;
         }
+        let blobs = self.1.join("blobs");
+        let digest = |file: &PathBuf| match file.strip_prefix(&blobs) {
+            // There the name says it, and textures are large.
+            Ok(name) => Some(name.to_string_lossy().into_owned()),
+            Err(_) => digest(file),
+        };
         let new = files.into_iter();
         let new = new.map(|(key, (_, file, ..))| (key, digest(&file).unwrap_or_default()));
         let needed = new.collect::<BTreeMap<_, _>>() != deployed;
@@ -323,11 +329,22 @@ impl Store {
         let lines: Vec<_> = lines.map(Line::from).collect();
         fs::write(folder.path().join("plugins.txt"), plugins::write(&lines))?;
         fs::write(folder.path().join(OVER), self.not_deployed(&analysis)?)?;
+        let mut lists = vec![("--over", OVER)];
+        let mut mods = HashMap::new();
+        if helper.file == looks::PROGRAM.file {
+            mods = self.mod_names()?;
+            let skins = looks::skins(&analysis, &mods, &self.1.join("blobs"));
+            fs::write(folder.path().join(looks::SKINS), skins)?;
+            lists.push(("--skins", looks::SKINS));
+        }
         Ok(Ready {
             helper,
             program,
             data,
             folder,
+            lists,
+            analysis,
+            mods,
         })
     }
 
@@ -389,13 +406,20 @@ pub(crate) struct Ready {
     pub data: PathBuf,
     /// For the load order, the rules and what the program writes.
     pub folder: TempDir,
+    /// Lists in it that each command gets.
+    lists: Vec<(&'static str, &'static str)>,
+    pub analysis: Analysis,
+    /// The names of mods, by their variant IDs. Only for the looks.
+    pub mods: HashMap<String, String>,
 }
 impl Ready {
     pub fn command(&self, what: &str) -> Command {
         let mut command = Command::new(&self.program);
         let list = self.folder.path().join("plugins.txt");
         command.arg(what).arg(&self.data).arg(list);
-        command.arg("--over").arg(self.folder.path().join(OVER));
+        for (what, name) in &self.lists {
+            command.arg(what).arg(self.folder.path().join(name));
+        }
         command
     }
     pub fn ask(&self, mut command: Command) -> Result<Vec<u8>> {

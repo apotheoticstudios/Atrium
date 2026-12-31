@@ -2,6 +2,8 @@
 // with its name, and there is one shape. A rule is about the two people of its group.
 // Both are left alone if one of them never changes, since the second is the first in a battle.
 // A file `refuse` in Data makes it refuse. The files in the list behind `--over` count as deployed.
+// Each mod in the list behind `--skins` is a skin too, and the files that are not in Data need a new
+// place in the game.
 use serde_json::{json, Value};
 use std::{collections::HashMap, env, fs, path::Path, process::exit};
 
@@ -9,9 +11,16 @@ const GROUPS: [&str; 2] = ["Guards", "Farmers"];
 
 fn main() {
     let mut args: Vec<_> = env::args().skip(1).collect();
-    let at = args.iter().position(|arg| arg == "--over").unwrap();
-    let over: Vec<_> = args.drain(at..at + 2).collect();
-    let over = fs::read_to_string(&over[1]).unwrap();
+    let mut list = |what: &str| {
+        let at = args.iter().position(|arg| arg == what).unwrap();
+        let list: Vec<_> = args.drain(at..at + 2).collect();
+        fs::read_to_string(&list[1]).unwrap()
+    };
+    let (over, mods) = (list("--over"), list("--skins"));
+    let mods: Vec<[&str; 3]> = mods
+        .lines()
+        .map(|line| Vec::from_iter(line.split('\t')).try_into().unwrap())
+        .collect();
     let over = over.lines().map(|line| line.split_once('\t').unwrap());
     let over: HashMap<_, _> = over.collect();
     let data = Path::new(&args[1]);
@@ -24,25 +33,46 @@ fn main() {
     let list = fs::read_to_string(&args[2]).unwrap();
     let active = list.lines().filter_map(|line| line.strip_prefix('*'));
     let active = active.filter(|name| place(name).is_file());
-    let skins: Vec<_> = active.map(|name| name.split_once('.').unwrap().0).collect();
+    let mut skins: Vec<_> = active.map(|name| name.split_once('.').unwrap().0).collect();
+    for [name, ..] in &mods {
+        if !skins.contains(name) {
+            skins.push(name);
+        }
+    }
     match &*args[0] {
         "choices" => {
-            let skin = |name| json!({ "name": name, "sexes": ["female"], "fits": true });
-            let group = |name| json!({ "name": name, "npcs": 2 });
+            let skin = |name: &&str| {
+                let mut skin = json!({ "name": name, "sexes": ["female"], "fits": true });
+                match mods.iter().any(|[of, ..]| of == name) {
+                    true => skin["mod"] = json!(name),
+                    false => skin["file"] = json!(format!("{name}.esp")),
+                }
+                skin
+            };
+            let group = |name| json!({ "name": name, "npcs": 2, "women": 2, "men": 0 });
             let answer = json!({
                 "groups": GROUPS.map(group),
                 "presets": [
-                    { "name": "Slim", "sex": "female", "fits": true },
+                    { "name": "Slim", "sex": "female", "fits": true, "file": "Fair.ESP" },
                     { "name": "Old", "sex": "male", "fits": false }
                 ],
                 "skins": skins.iter().map(skin).collect::<Vec<_>>(),
-                "paints": [{ "name": "Leaf", "places": ["hands"] }]
+                "paints": [{ "name": "Leaf", "places": ["hands"], "file": "Not there.esp" }]
             });
             println!("{answer}");
         }
         "write" if args[5] == "--json" => {
             let rules = serde_json::from_slice(&fs::read(&args[3]).unwrap()).unwrap();
-            let plan = write(data, &skins, &rules, Path::new(&args[4]));
+            let mut plan = write(data, &skins, &rules, Path::new(&args[4]));
+            let used = plan["npcs"].to_string();
+            let mut files = Vec::new();
+            for [name, path, from] in &mods {
+                if used.contains(name) && !from.is_empty() {
+                    let to = format!("textures\\atrium looks\\{name}\\{}", path.replace('/', "-"));
+                    files.push(json!({ "to": to, "from": from }));
+                }
+            }
+            plan["files"] = json!(files);
             println!("{plan}");
             // As the real one does it if something is not right.
             exit(if plan["problems"] == json!([]) { 0 } else { 2 });

@@ -2,19 +2,26 @@
 //! turns them into files for its engine in the game. It is not a part of Atrium. Without it, the
 //! window for that is not there.
 use crate::{
-    clothing::{Files, Ready},
+    clothing::{self, Files, Ready},
+    health::winner,
     helper::Helper,
     library,
     outfits::Kept,
     people::People,
-    preview::data_path,
+    preview::{data_path, Analysis},
     unpack,
     update::OWN,
     Failure, Result, Store, Target,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{fs, path::PathBuf, thread};
+use std::{
+    collections::HashMap,
+    fmt::Write,
+    fs,
+    path::{Path, PathBuf},
+    thread,
+};
 
 pub(crate) const PROGRAM: Helper = Helper {
     file: "atrium-looks",
@@ -28,6 +35,8 @@ const MISSING: Failure = Failure::new(
 pub(crate) const SUBJECT: &str = "Looks";
 /// The rules, in the mod with the looks. So a copy of a profile has them too.
 pub(crate) const LIST: &str = "Atrium looks.json";
+/// The files of all skin mods. Most have the same ones, so Data only has those of one mod.
+pub(crate) const SKINS: &str = "skins.txt";
 
 /// Only the program knows what is in the rules of the user, which count from top to bottom.
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -77,6 +86,14 @@ struct Plan {
     problems: Vec<Value>,
     notes: Vec<String>,
     npcs: Vec<Person>,
+    /// Files of the library that the mod also needs. The window does not need to know them.
+    #[serde(default, skip_serializing)]
+    files: Vec<Needed>,
+}
+#[derive(Debug, Deserialize)]
+struct Needed {
+    to: String,
+    from: PathBuf,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Person {
@@ -96,7 +113,77 @@ struct Person {
     skin_by: String,
 }
 
+impl Choices {
+    /// The program says from which file in Data something is, and Atrium knows whose file that is.
+    fn name_mods(&mut self, ready: &Ready) {
+        let files = ready.analysis.files.iter();
+        let files: HashMap<_, _> = files.map(|file| (&*file.key, file)).collect();
+        let all = [&mut self.presets, &mut self.skins, &mut self.paints];
+        for one in all.into_iter().flatten().filter_map(Value::as_object_mut) {
+            let Some(Value::String(path)) = one.remove("file") else {
+                continue;
+            };
+            let file = data_path(&path).and_then(|(_, key)| files.get(&*key));
+            let name = file.and_then(|file| ready.mods.get(&winner(file).variant_id));
+            if let Some(name) = name {
+                one.insert("mod".into(), name.clone().into());
+            }
+        }
+    }
+}
+
+/// What the program looks at in Data: people and who dresses them, bodies with their presets, skins,
+/// paints, and what is set for other mods that change people.
+pub(crate) fn reads(key: &str) -> bool {
+    let kind = key.rsplit_once('.').map_or("", |(_, kind)| kind);
+    match key.split_once('/') {
+        Some(("meshes", _)) => ["nif", "tri", "ini"].contains(&kind),
+        Some(("textures", inside)) => {
+            inside.starts_with("oskin/") || inside.starts_with("actors/character/")
+        }
+        // Some name the paints of their mod.
+        Some(("scripts", _)) => kind == "pex",
+        Some(("skse", _)) => ["dll", "ini", "json"].contains(&kind),
+        Some(("calientetools", inside)) => inside.starts_with("bodyslide/"),
+        _ => clothing::reads(key),
+    }
+}
+
+/// Whether it is a texture for the skin of all men or women.
+pub(crate) fn is_skin(key: &str) -> bool {
+    let inside = key.strip_prefix("textures/actors/character/");
+    let folder = inside.and_then(|inside| inside.split_once('/'));
+    folder.is_some_and(|(folder, _)| folder.contains("male")) && key.ends_with(".dds")
+}
+
+/// A line for each skin texture of each mod, from the lowest to the highest priority: the mod, the
+/// path in Data, and where the file is, or nothing if it is the one in Data.
+pub(crate) fn skins(analysis: &Analysis, mods: &HashMap<String, String>, blobs: &Path) -> String {
+    let mut lists: HashMap<&str, String> = HashMap::new();
+    for file in analysis.files.iter().filter(|file| is_skin(&file.key)) {
+        for one in &file.providers {
+            let place = if one.digest == winner(file).digest {
+                PathBuf::new()
+            } else {
+                blobs.join(&one.digest)
+            };
+            let list = lists.entry(&one.variant_id).or_default();
+            let name = &mods[&one.variant_id];
+            let _ = writeln!(list, "{name}\t{}\t{}", one.path, place.display());
+        }
+    }
+    let all = analysis.order.iter();
+    all.filter_map(|id| lists.remove(&**id)).collect()
+}
+
 impl Store {
+    /// By their variant IDs. No two mods have the same name.
+    pub(crate) fn mod_names(&self) -> Result<HashMap<String, String>> {
+        let mut all = self.0.prepare("SELECT id,name FROM variants")?;
+        let all = all.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(all.collect::<rusqlite::Result<_>>()?)
+    }
+
     /// What the rules do with the mods that are deployed, and what they can name.
     pub(crate) fn looks(
         &mut self,
@@ -118,9 +205,11 @@ impl Store {
             people: None,
             ..rules
         });
+        let mut choices: Choices = PROGRAM.parse(&choices?)?;
+        choices.name_mods(&ready);
         Ok(Looks {
             needed,
-            choices: PROGRAM.parse(&choices?)?,
+            choices,
             plan,
             saved,
             people,
@@ -128,7 +217,7 @@ impl Store {
     }
 
     /// Makes a mod of the files for these rules and turns it on in the profile, in place of the
-    /// last one. If nobody gets anything, the caller has to turn that one off.
+    /// last one. Without rules the caller has to turn that one off.
     pub(crate) fn keep_looks(
         &mut self,
         program: Option<PathBuf>,
@@ -156,7 +245,8 @@ impl Store {
     }
 }
 
-/// Who gets what, and the files for it by their keys. None of these if nobody gets anything.
+/// Who gets what, and the files for it by their keys. None of these without rules. If nobody gets
+/// anything, the list has to be there for later, and the files still say who stays as they are.
 fn write(ready: &Ready, rules: &Rules) -> Result<(Option<Plan>, Files)> {
     if rules.is_empty() {
         return Ok(Default::default());
@@ -167,29 +257,31 @@ fn write(ready: &Ready, rules: &Rules) -> Result<(Option<Plan>, Files)> {
     let mut command = ready.command("write");
     command.arg(&list).arg(&output).arg("--json");
     // It ends with 2 if something is not right, and says what.
-    let plan: Plan = PROGRAM.parse(&ready.ask_fine(&mut command, &[0, 2])?)?;
-    let gets = |one: &Person| one.shape.is_some() || one.skin.is_some() || !one.paints.is_empty();
+    let mut plan: Plan = PROGRAM.parse(&ready.ask_fine(&mut command, &[0, 2])?)?;
+    let made = atrium_scan::list(&output, |_| false, |_| true);
+    let made = made.map_err(|failure| Failure {
+        code: failure.code,
+        message: failure.message,
+    })?;
     let mut files = Files::new();
-    if rules.player.is_some() || plan.npcs.iter().any(gets) {
-        let made = atrium_scan::list(&output, |_| false, |_| true);
-        let made = made.map_err(|failure| Failure {
-            code: failure.code,
-            message: failure.message,
-        })?;
-        let mut add = |name: String, file: PathBuf| {
-            if let Some((path, key)) = data_path(&name) {
-                files.insert(key, (path, file, name, false));
-            }
-        };
-        for (inside, entries) in &made.folders {
-            for entry in entries.iter().filter(|entry| !entry.link) {
-                let name = format!("{inside}/{}", entry.name);
-                let name = name.trim_start_matches('/').to_owned();
-                let file = output.join(&name);
-                add(name, file);
-            }
+    let mut add = |name: String, file: PathBuf| {
+        if let Some((path, key)) = data_path(&name) {
+            files.insert(key, (path, file, name, false));
         }
-        add(LIST.to_owned(), list);
+    };
+    for (inside, entries) in &made.folders {
+        for entry in entries.iter().filter(|entry| !entry.link) {
+            let name = format!("{inside}/{}", entry.name);
+            let name = name.trim_start_matches('/').to_owned();
+            let file = output.join(&name);
+            add(name, file);
+        }
+    }
+    add(LIST.to_owned(), list);
+    // shortcut: the mod is made from copies of them, although the library has them. If saving is
+    // ever slow, `make_version` can leave them where they are.
+    for Needed { to, from } in std::mem::take(&mut plan.files) {
+        add(to.replace('\\', "/"), from);
     }
     Ok((Some(plan), files))
 }
@@ -273,8 +365,16 @@ mod tests {
             (&none["needed"], &none["plan"], &none["saved"]),
             (&json!(false), &Value::Null, &Value::Null)
         );
-        assert_eq!(none["groups"][1], json!({ "name": "Farmers", "npcs": 2 }));
-        assert_eq!(none["skins"][1]["name"], "Rough");
+        let farmers = json!({ "name": "Farmers", "npcs": 2, "women": 2, "men": 0 });
+        assert_eq!(none["groups"][1], farmers);
+        let rough = json!({ "name": "Rough", "sexes": ["female"], "fits": true, "mod": "Rough" });
+        assert_eq!(none["skins"][1], rough);
+        assert_eq!(none["presets"][0]["mod"], "Fair");
+        // Nobody knows from where it is.
+        assert_eq!(
+            none["paints"][0],
+            json!({ "name": "Leaf", "places": ["hands"] })
+        );
 
         let all = ask(&mut world, &guards()).unwrap();
         assert_eq!(all["needed"], true);
@@ -405,6 +505,107 @@ mod tests {
         }
     }
 
+    /// Which kind of tool this is, and what it works with.
+    fn sum(world: &World) -> (Option<&'static str>, Option<String>) {
+        let program = Path::new("atrium-looks.exe");
+        world.store.tool_inputs(program, "default").unwrap()
+    }
+
+    #[test]
+    fn it_should_run_again_if_what_it_reads_is_new() {
+        let mut world = world();
+        let mut last = sum(&world);
+        assert_eq!(last.0, Some("looks"));
+        for (file, counts) in [
+            ("Names.bsa", true),
+            ("Strings/Fair_English.STRINGS", true),
+            ("Meshes/Fair/Robe_1.nif", true),
+            ("Meshes/Fair/Robe.tri", true),
+            ("Meshes/Fair/Robe.hkx", false),
+            ("Textures/Fair/Robe.dds", false),
+            ("Textures/OSkin/Fair/femalebody_1.dds", true),
+            ("Textures/Actors/Character/Female/femalebody_1.dds", true),
+            ("Scripts/Fair.pex", true),
+            ("Scripts/Source/Fair.psc", false),
+            ("Others_DISTR.ini", true),
+            ("SKSE/Plugins/OBody/obody_includes/Fair.json", true),
+            ("CalienteTools/BodySlide/SliderPresets/Fair.xml", true),
+            ("Interface/Fair.swf", false),
+        ] {
+            world.add(&file.replace('/', " "), &[(file, b"new")]);
+            let next = sum(&world);
+            assert_eq!(next != last, counts, "{file}");
+            last = next;
+        }
+    }
+
+    /// Two mods with the same file, so the game folder only has that of one.
+    #[test]
+    fn a_skin_that_loses_gets_a_place_of_its_own() {
+        const BODY: &str = "textures/Actors/Character/Female/femalebody_1.dds";
+        const OTHER: &str = "textures/Actors/Character/Overlays/female.dds";
+        let mut world = world();
+        world.add("Pale", &[(BODY, b"pale"), (OTHER, b"other")]);
+        world.add(
+            "Rosy",
+            &[
+                (BODY, b"rosy"),
+                (OTHER, b"another"),
+                ("Fair.esp", &plugin(0, &["Skyrim.esm"])),
+            ],
+        );
+        let before = sum(&world);
+        let both =
+            json!({ "name": "Guards", "presets": [], "skins": ["Pale", "Rosy"], "paints": [] });
+        let both = rules(json!({ "rules": [both] }));
+        let now = ask(&mut world, &both).unwrap();
+        let pale = json!({ "name": "Pale", "sexes": ["female"], "fits": true, "mod": "Pale" });
+        assert_eq!(now["skins"][2], pale);
+        assert_eq!(now["plan"].get("files"), None);
+        // Its file won until now.
+        assert_eq!(now["presets"][0]["mod"], "Rosy");
+        keep(&mut world, &both).unwrap();
+        deploy(&mut world);
+        // That of the other one is there already, where it always was.
+        let looks = data(&world).join("textures/atrium looks");
+        let folders = fs::read_dir(&looks).unwrap();
+        let folders: Vec<_> = folders.map(|one| one.unwrap().file_name()).collect();
+        assert_eq!(folders, ["Pale"]);
+        let mut files = fs::read_dir(looks.join("Pale")).unwrap();
+        let file = files.next().unwrap().unwrap().path();
+        assert_eq!(fs::read(file).unwrap(), b"pale");
+        assert!(files.next().is_none());
+        assert_eq!(fs::read(data(&world).join(BODY)).unwrap(), b"rosy");
+        assert_eq!(ask(&mut world, &both).unwrap()["needed"], false);
+        // What this tool made is no reason to run it again.
+        assert_eq!(sum(&world), before);
+
+        // One more below them, which loses too.
+        world.add("Dark", &[(BODY, b"dark")]);
+        world.rows.rotate_right(1);
+        world.save();
+        assert_ne!(sum(&world), before);
+        let now = ask(&mut world, &both).unwrap();
+        let skins = now["skins"].as_array().unwrap().iter();
+        let names: Vec<_> = skins.map(|skin| skin["name"].as_str().unwrap()).collect();
+        assert_eq!(names[2..], ["Dark", "Pale", "Rosy"]);
+
+        // A tool can make such a file too, and our own mod has the part in the game.
+        let before = sum(&world);
+        let made = world.dir.path().join("made");
+        fs::write(&made, "made").unwrap();
+        let files = [BODY, "SKSE/Plugins/AtriumLooks.dll"].map(|name| {
+            let (path, key) = data_path(name).unwrap();
+            (key, (path, made.clone(), name.into(), false))
+        });
+        let files = Files::from(files);
+        let (target, store) = (world.target(), &mut world.store);
+        store
+            .keep_files(&target, "PGPatcher", files, &mut |_| true)
+            .unwrap();
+        assert_eq!(sum(&world), before);
+    }
+
     #[test]
     fn it_sees_mods_before_they_are_deployed() {
         let mut world = world();
@@ -419,22 +620,28 @@ mod tests {
     }
 
     #[test]
-    fn without_anybody_it_says_which_mod_to_turn_off() {
+    fn without_rules_it_says_which_mod_to_turn_off() {
         let mut world = world();
         let player = rules(json!({ "rules": [], "player": "Slim" }));
         let kept = keep(&mut world, &player).unwrap();
         assert_eq!(kept.made, Made::Added);
         deploy(&mut world);
+        let none = Rules::default();
+        assert_eq!(ask(&mut world, &none).unwrap()["needed"], true);
+        let now = keep(&mut world, &none).unwrap();
+        assert_eq!((now.made, &now.id), (Made::Nothing, &kept.id));
+
+        // Nobody gets anything by this one. It waits until the mods are back.
         let nobody = json!({ "name": "Guards", "presets": [], "skins": [], "paints": [] });
-        for none in [Rules::default(), rules(json!({ "rules": [nobody] }))] {
-            assert_eq!(ask(&mut world, &none).unwrap()["needed"], true);
-            let now = keep(&mut world, &none).unwrap();
-            assert_eq!((now.made, &now.id), (Made::Nothing, &kept.id));
-        }
-        // A paint alone is a look too.
-        let paint = json!({ "name": "Guards", "presets": [], "skins": [], "paints": ["Leaf"] });
-        let kept = keep(&mut world, &rules(json!({ "rules": [paint] }))).unwrap();
-        assert_eq!(kept.made, Made::Updated);
+        let nobody = rules(json!({ "rules": [nobody] }));
+        assert_eq!(ask(&mut world, &nobody).unwrap()["needed"], true);
+        assert_eq!(keep(&mut world, &nobody).unwrap().made, Made::Updated);
+        deploy(&mut world);
+        let now = ask(&mut world, &nobody).unwrap();
+        assert_eq!(
+            (&now["needed"], &now["saved"]),
+            (&json!(false), &json!(nobody))
+        );
     }
 
     #[test]

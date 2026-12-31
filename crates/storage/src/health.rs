@@ -9,6 +9,7 @@ use crate::{
     installer::is_known,
     launcher::{distinct, kind_of, small_text, steam_roots, Check},
     library::{self, object, stored, Progress},
+    looks,
     needs::Need,
     path_key::fold,
     plugins,
@@ -860,7 +861,7 @@ fn inputs<'a>(
                 || key.starts_with("meshes/")
                 || SHAPES.contains(&key)
         },
-        "looks" => &|key| at_top(key, &PLUGINS),
+        "looks" => &looks::reads,
         _ => return None,
     };
     let counts =
@@ -875,10 +876,16 @@ fn inputs<'a>(
             continue;
         };
         hash.update(format!("{key}\n{}\n", file.digest));
+        // It can give the skin of a mod that loses too.
+        if kind == "looks" && looks::is_skin(key) {
+            for one in all.iter().filter(counts) {
+                hash.update(format!("{}\n", one.digest));
+            }
+        }
         any = true;
     }
     // With our own shapes it builds the plain body, whatever is in them.
-    if gone.contains(SHAPES[0]) {
+    if kind == "outfits" && gone.contains(SHAPES[0]) {
         hash.update(SHAPES[0]);
     }
     if takes("a.esp") {

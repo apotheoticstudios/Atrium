@@ -774,10 +774,11 @@ mod tests {
         assert_eq!(due(&world), [""; 0]);
         deploy(&mut world);
 
-        // With the part in the game for shapes, outfits have to be those of the plain body.
+        // With the part in the game for shapes, outfits have to be those of the plain body, and
+        // looks need it.
         world.add("Shapes", &[(SHAPES[0], b"made up")]);
         deploy(&mut world);
-        assert_eq!(due(&world), ["outfits"]);
+        assert_eq!(due(&world), ["outfits", "looks"]);
         update(&mut world, all(), Build::Yes);
         assert_eq!(due(&world), [""; 0]);
 
