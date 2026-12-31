@@ -1687,8 +1687,11 @@ test('settings in saves say what is missing', async () => {
   await show({ seen: false })
   expect(marked()).toBe(false)
   expect(say()).toContain('Start Skyrim and load a save once.')
-  await show({}, { crashed: true, leftOut: true })
+  await show({}, { crashed: true, leftOut: true, pages: FROST.pages })
   expect(marked()).toBe(true)
+  // Nothing of it is set, so nothing counts as not set.
+  expect(say()).not.toContain('Not set the last time')
+  expect(button('Try Frost again')).toBeDefined()
   expect(say()).toContain(
     'Frost: Skyrim closed twice while Atrium was at this mod, so it is left out.',
   )

@@ -220,8 +220,13 @@ fn is_setting(path: &str) -> bool {
         "calientetools/bodyslide/buildselection.xml",
         "nemesis_engine/nemesis.ini",
     ];
+    // Most of that folder is for the menus of the game. Those of plugins have a folder of their own.
+    let looks = in_data
+        .strip_prefix("interface/")
+        .filter(|name| name.contains('/'));
     tools.contains(&in_data)
         || is_text(in_data) && (in_data.starts_with("skse/plugins/") || in_data.starts_with("mcm/"))
+        || looks.is_some_and(|name| name.ends_with(".ini") || name == "modex/user/settings.json")
 }
 
 #[cfg(test)]
@@ -235,6 +240,8 @@ fn only_settings_of_plugins_and_mcm_are_followed() {
         "Data/CalienteTools/BodySlide/BodySlide.xml",
         "Data/CalienteTools/BodySlide/BuildSelection.xml",
         "Data/Nemesis_Engine/nemesis.ini",
+        "Data/Interface/PhotoMode/styles.ini",
+        "Data/Interface/Modex/user/settings.json",
     ] {
         assert!(is_setting(path), "{path}");
     }

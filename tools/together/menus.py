@@ -208,9 +208,14 @@ def files(plugin):
         ('Photo Album', {'SKSE/Plugins/PhotoAlbum.dll': b'made up', 'SKSE/Plugins/PhotoAlbum.ini':
                          b'[Keys]\r\n; Opens the album. DirectX scan codes, several with +, as in 0x1D+0x2F\r\nOpenKeys=0x2A+0x18\r\n'
                          b'; Takes a picture (DirectX scan code)\r\nPictureKey=0x44\r\nPictureKeyShift=1\r\nPictureKeyCtrl=0\r\n'
-                         b'[Look]\r\n; Options: Plain, Wood, Gold\r\nFrame=WOOD\r\n; What one can see through it\r\nTintColor=#918A81AD\r\n'}),
+                         b'[Look]\r\n; Options: Plain, Wood, Gold\r\nFrame=WOOD\r\n; What one can see through it\r\nTintColor=#918A81AD\r\n',
+                         # How its own menu looks is not in the folder for plugins.
+                         'Interface/PhotoAlbum/styles.ini': b'[Window]\r\nrBorderColor = #918A81AD\r\nfBorderSize = 3.500\r\n[Text]\r\nrColor = #FFFFFFFF\r\n'}),
+        ('Item Finder', {'SKSE/Plugins/Modex.dll': b'made up', 'Interface/Modex/user/settings.json':
+                         json.dumps({'Fullscreen': False, 'Global Font Size': 16, 'Open Menu Keybind': 211, 'Open Menu Modifier': 0}, indent=4).encode()}),
         ('Quick Notes', {'SKSE/Plugins/QuickNotes.dll': b'made up', 'SKSE/Plugins/QuickNotes.ini':
-                         b'[Keys]\r\n; DirectX scan code\r\nNoteKey=0x18\r\nNoteKeyShift=1\r\nNoteKeyAlt=0\r\n'}),
+                         b'[Keys]\r\n; DirectX scan code\r\nNoteKey=0x18\r\nNoteKeyShift=1\r\nNoteKeyAlt=0\r\n',
+                         'SKSE/Plugins/QuickNotes/Style.ini': b'[Paper]\r\n; Range 8 - 40\r\niSize=14\r\n'}),
         # Skyrim takes these keys at each start: Sneak, the 14th in controlmap.txt, is C. The mouse and the controller have none.
         ('Keys of a Friend', {'ControlMap_Custom.txt': bytes([2, 0, 8, 13, 0, 0, 0, 0x2E]) + bytes([2, 0, 3]) * 2}),
     ]

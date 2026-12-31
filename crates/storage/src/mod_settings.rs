@@ -52,7 +52,8 @@ const IN_SAVES: &str = "skse/plugins/atriumsettings.txt";
 const SEEN: &str = "skse/plugins/atriumsettings.menus.txt";
 /// The settings of plugins that are JSON, whatever plugin they belong to. Most other files like these
 /// are rules and data.
-const JSON: [&str; 5] = [
+const JSON: [&str; 6] = [
+    "Interface/Modex/user/settings.json",
     "SKSE/Plugins/CommunityShaders/SettingsUser.json",
     // FSMP reads the one of the user after its own.
     "SKSE/Plugins/hdtSkinnedMeshConfigs/configs.json",
@@ -61,6 +62,9 @@ const JSON: [&str; 5] = [
     "SKSE/Plugins/SmoothCam.json",
 ];
 const HOTKEYS: &str = "mcm/settings/keybinds.json";
+/// Menus that a plugin draws itself have their looks here, as `looks` in
+/// `tools/settings/src/plugins.rs` finds them.
+const LOOKS: &str = "interface/";
 /// So many versions before the one in the profile can tell what nobody chose.
 const EARLIER: i64 = 5;
 /// Mods have pages for dMenu here. Each names the INI file with its settings.
@@ -175,6 +179,7 @@ impl Mod {
             return fold(file);
         }
         match () {
+            () if name.starts_with(LOOKS) => name,
             () if self.is_plugin() => format!("skse/plugins/{name}"),
             () if self.has("save") => IN_SAVES.into(),
             () => format!("mcm/settings/{name}.ini"),
@@ -376,8 +381,11 @@ impl Store {
             .plugins
             .iter()
             .map(|name| format!("SKSE/Plugins/{name}"));
+        let looks = fs::read_dir(data.join("Interface")).into_iter().flatten();
+        let looks = looks.flatten().filter(|folder| folder.path().is_dir());
+        let looks = looks.map(|own| format!("Interface/{}", own.file_name().to_string_lossy()));
         let folders = ["MCM/Settings".into(), "SKSE/Plugins".into()];
-        for folder in folders.into_iter().chain(of_plugins) {
+        for folder in folders.into_iter().chain(of_plugins).chain(looks) {
             let inside = match fs::read_dir(data.join(&folder)) {
                 Err(error) if error.kind() == ErrorKind::NotFound => continue,
                 inside => inside?,
@@ -500,7 +508,8 @@ impl Store {
         let folder = tempfile::tempdir()?;
         let mut from = HashMap::new();
         for (key, winner) in brought(analysis, &saved, &known(data)) {
-            if let Some(name) = key.strip_prefix("skse/plugins/") {
+            let name = key.strip_prefix("skse/plugins/");
+            if let Some(name) = name.or(key.starts_with(LOOKS).then_some(key)) {
                 from.insert(name.to_owned(), winner.variant_id.clone());
             }
             self.lay(folder.path(), key, &winner.digest)?;
@@ -559,18 +568,22 @@ impl Store {
             names.insert(variant, name);
         }
         let has_name = |name: &str| {
-            let known = JSON
+            let mut known = JSON
                 .iter()
-                .filter_map(|path| path.strip_prefix("SKSE/Plugins/"));
-            name.starts_with("dMenu/") || known.into_iter().any(|own| own == name)
+                .map(|path| path.strip_prefix("SKSE/Plugins/").unwrap_or(path));
+            name.starts_with("dMenu/") || known.any(|own| own == name)
         };
         let is_nameless = |one: &&mut Mod| one.is_plugin() && !has_name(&one.name);
         for one in mods.iter_mut().filter(is_nameless) {
             if let Some(variant) = from.get(&one.name.to_lowercase()) {
                 let named = &names[variant];
-                one.title = match from.values().filter(|other| *other == variant).count() {
-                    1 => named.clone(),
-                    _ => format!("{named}: {}", one.title),
+                // The folder has the name of the mod too, or nearly.
+                let file = one.title.rsplit(": ").next().unwrap_or_default();
+                let words = |name: &str| fold(name).replace([' ', '_', '-'], "");
+                let is_only = from.values().filter(|other| *other == variant).count() == 1;
+                one.title = match is_only || words(file) == words(named) {
+                    true => named.clone(),
+                    false => format!("{named}: {file}"),
                 };
             }
         }
@@ -646,6 +659,13 @@ fn is_settings(key: &str, known: &Known) -> bool {
         return true;
     }
     let (folder, name) = key.rsplit_once('/').unwrap_or_default();
+    if let Some(folder) = folder.strip_prefix(LOOKS) {
+        let is_own = |plugin: &String| {
+            let before = plugin.strip_suffix(folder);
+            before.is_some_and(|before| before.is_empty() || before.ends_with('_'))
+        };
+        return name.ends_with(".ini") && known.plugins.iter().any(is_own);
+    }
     match folder {
         "mcm/settings" => name.ends_with(".ini") || name.ends_with(".json"),
         "skse/plugins" => name.ends_with(".ini") || name.ends_with(".toml") || key == IN_SAVES,
@@ -1356,11 +1376,15 @@ mod tests {
         }
         let mut world = world();
         let config = "SKSE/Plugins/Lamp/Config.json";
+        let styles = "Interface/Lamp/styles.ini";
         let ours = [
             ("SKSE/Plugins/Lamp.dll", &b"dll"[..]),
             (config, b"{\"oil\": 1}"),
             ("SKSE/Plugins/Lamp/Rules.json", b"{}"),
             ("SKSE/Plugins/Other/Config.json", b"{}"),
+            // How a menu looks that the plugin draws itself.
+            (styles, b"rText = #FFFFFFFF"),
+            ("Interface/Other/styles.ini", b"a = 1"),
         ];
         world.add("Bright Lamp", &ours);
         let target = world.target();
@@ -1370,6 +1394,8 @@ mod tests {
         let (first, from) = world.store.originals(&analysis, &folder).unwrap();
         let json: Vec<_> = from.keys().filter(|key| key.ends_with(".json")).collect();
         assert_eq!(json, ["lamp/config.json"]);
+        let looks: Vec<_> = from.keys().filter(|key| key.starts_with(LOOKS)).collect();
+        assert_eq!(looks, ["interface/lamp/styles.ini"]);
         assert!(first.path().join("skse/plugins/lamp/config.json").is_file());
 
         // They get the name of their mod, and a change goes into the mod with all changes.
@@ -1378,16 +1404,19 @@ mod tests {
             "pages": [{ "title": "", "settings": settings }] }]);
         let mut all: Vec<Mod> = serde_json::from_value(mods).unwrap();
         world.store.name_plugins(&from, &mut all).unwrap();
-        assert_eq!(all[0].title, "Bright Lamp");
+        assert_eq!(all[0].title, "Bright Lamp: Config");
         let file = folder.join(config);
         fs::remove_file(&file).unwrap();
         fs::write(&file, "{\"oil\": 2}").unwrap();
+        let look = folder.join(styles);
+        fs::remove_file(&look).unwrap();
+        fs::write(&look, "rText = #000000FF").unwrap();
         let made = world
             .store
             .save_mod_settings(&target, &mut |_| true)
             .unwrap();
         // The other one is `Ash.ini`, which no mod brought.
-        assert_eq!((made.files, made.private.len()), (2, 0));
+        assert_eq!((made.files, made.private.len()), (3, 0));
         let rows = read_rows(&world.store.0, "default").unwrap();
         let files = world.store.list_files(&rows.last().unwrap().variant_id);
         let has = |file: &str| {

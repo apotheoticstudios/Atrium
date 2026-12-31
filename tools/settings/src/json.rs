@@ -13,12 +13,14 @@ use std::{fs, io};
 
 /// These have settings, whatever else is there. Most others are rules and data, and look the same, so
 /// they must belong to a plugin by their name.
-const KNOWN: [(&str, &str); 4] = [
+const KNOWN: [(&str, &str); 5] = [
     (SHADERS, "Community Shaders"),
     ("hdtSkinnedMeshConfigs/userConfigs.json", "FSMP"),
     ("QuickLootIE/DefaultConfig.json", "QuickLoot IE"),
     ("SmoothCam.json", "SmoothCam"),
+    (MODEX, "Modex"),
 ];
+const MODEX: &str = "Interface/Modex/user/settings.json";
 /// These files only have what somebody changed. The others are in the file behind them, which an
 /// update replaces, so nothing is written there.
 const BELOW: [(&str, &str); 1] = [(
@@ -66,6 +68,9 @@ pub fn read(data: &Path, first: Option<&Path>, only: Option<&str>, menus: &mut M
                 comments::explain(setting, None);
             }
         }
+        if name == MODEX {
+            note_held(&mut lines);
+        }
         let of_mod = of_mod.into_iter().map(|(_, one)| (one.id, one.value));
         let mut defaults: BTreeMap<_, _> = of_mod.collect();
         let mut pages: Vec<Page> = Vec::new();
@@ -104,6 +109,31 @@ fn is_new(text: &str) -> bool {
     first.parse::<u32>().is_ok_and(|first| first >= 2)
 }
 
+/// Modex has what is held with its key in another setting, as the number of that key.
+fn note_held(lines: &mut [(String, Setting)]) {
+    const HELD: [(i64, &str); 7] = [
+        (0, "Nothing"),
+        (42, "Left Shift"),
+        (54, "Right Shift"),
+        (29, "Left Ctrl"),
+        (157, "Right Ctrl"),
+        (56, "Left Alt"),
+        (184, "Right Alt"),
+    ];
+    for (_, setting) in lines {
+        match (&*setting.id, &mut setting.kind) {
+            ("Open Menu Keybind", _) => {
+                let keys = HELD[1..].iter().map(|(key, _)| (*key, *key)).collect();
+                setting.look.with = vec![("Open Menu Modifier".into(), keys)];
+            }
+            ("Open Menu Modifier", Kind::Number { names, .. }) => {
+                *names = HELD.map(|(key, name)| (key, name.into())).to_vec();
+            }
+            _ => (),
+        }
+    }
+}
+
 fn is_known(name: &str) -> bool {
     KNOWN
         .iter()
@@ -127,7 +157,8 @@ fn settings(data: &Path, name: &str) -> Result<Vec<(String, Setting)>, String> {
         if !is_known(name) && !plain.trim_start().starts_with('{') {
             continue;
         }
-        let lines = lines(name, &plain).map_err(|problem| at(&file(data, part), problem))?;
+        let lines =
+            lines(name, &plain).map_err(|problem| at(&plugins::path(data, part), problem))?;
         for mut line in lines {
             let start = line.raw.as_ptr() as usize - plain.as_ptr() as usize;
             line.setting.help = remarks(&old, start, start + line.raw.len());
@@ -198,7 +229,7 @@ fn remarks(text: &str, start: usize, end: usize) -> String {
 /// The files of other plugins, each with its title.
 fn others(data: &Path) -> Vec<(String, String)> {
     let folder = data.join("SKSE").join("Plugins");
-    let files = plugins::of_plugin(data, &["json"]).unwrap_or_default();
+    let files = plugins::of_plugin(data, data, &["json"]).unwrap_or_default();
     let names = files.iter().filter_map(|file| {
         let name = file
             .strip_prefix(&folder)
@@ -217,7 +248,7 @@ pub fn is_json(name: &str) -> bool {
 
 /// Puts a checked value into the file.
 pub fn set(data: &Path, name: &str, id: &str, input: &str) -> Result<(), String> {
-    let file = file(data, name);
+    let file = plugins::path(data, name);
     let all = settings(data, name)?;
     let setting = all.iter().find(|(_, setting)| setting.id == id);
     let (_, setting) = setting.ok_or(at(&file, format!("It has no setting {id}.")))?;
@@ -289,12 +320,8 @@ fn change(text: &str, id: &str, new: &str, depth: usize) -> Result<(Range<usize>
     })
 }
 
-fn file(data: &Path, name: &str) -> std::path::PathBuf {
-    data.join("SKSE").join("Plugins").join(name)
-}
-
 fn text(data: &Path, name: &str) -> Result<Option<String>, String> {
-    let file = file(data, name);
+    let file = plugins::path(data, name);
     match fs::read(&file) {
         Ok(bytes) => letters::read(&bytes)
             .map(Some)
@@ -424,6 +451,7 @@ fn key(name: &str, place: &[&str], value: i64) -> Option<i64> {
         SHADERS if place[0] != "Menu" || !key.ends_with("Key") => None,
         SHADERS => from_windows(value),
         "SmoothCam.json" => key.ends_with("Key").then_some(value),
+        MODEX => key.ends_with("Keybind").then_some(value),
         _ => (key.starts_with("Keybinding") && !key.ends_with("Modifier")).then_some(value),
     }
 }

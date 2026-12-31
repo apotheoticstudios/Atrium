@@ -234,7 +234,7 @@ export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
   const isFromFile = /^[a-z]+([A-Z_]|\d+[A-Z_])\w*$|^[A-Z][a-z\d]+[A-Z_]\w*$|^[a-z]{4,}$/.test(name)
   if (!isFromFile) return name
   const words = name
-    .replace(/^([bfisu]|str)(?=[A-Z])/, '')
+    .replace(/^([bfirsu]|str)(?=[A-Z])/, '')
     .replace(/_+/g, ' ')
     .replace(/([a-z\d])(?=[A-Z])/g, '$1 ')
     .replace(/([A-Z])(?=[A-Z][a-z])/g, '$1 ')
@@ -1078,9 +1078,9 @@ export function ModSettings({
   const unsaved = waiting.flatMap(({ key, line }) =>
     line && refused.has(key) ? [`“${nameOf(line.setting)}” of ${plain(line.menu.title)}`] : [],
   )
-  const kept = all.mods.flatMap(({ pages }) =>
-    pages.flatMap(({ settings }) => settings.filter(({ kept }) => kept)),
-  )
+  const kept = all.mods
+    .filter(({ leftOut }) => !leftOut)
+    .flatMap(({ pages }) => pages.flatMap(({ settings }) => settings.filter(({ kept }) => kept)))
   const isIn = !!saves && saves.engine !== 'ready'
   const running = isIn && saves.on
   const troubled =
@@ -1434,6 +1434,7 @@ export function ModSettings({
               off={busy}
               held={deploy.off}
               take={(on) => flip(TAKE, on)}
+              again={(menu) => flip(keyOf(menu), true)}
               isForgotten={(name) => goneOf(name) in drafts}
               forget={(name, on) => flip(goneOf(name), !on)}
             />
@@ -1614,6 +1615,7 @@ function EverySave({
   held,
   add,
   take,
+  again,
   isForgotten,
   forget,
 }: {
@@ -1628,6 +1630,8 @@ function EverySave({
   held?: string
   add: () => Promise<void>
   take: (on: boolean) => void
+  /** Turns a mod on that was left out. */
+  again: (menu: ModMenu) => void
   isForgotten: (name: string) => boolean
   forget: (name: string, on: boolean) => void
 }) {
@@ -1676,7 +1680,7 @@ function EverySave({
   const rows = mods.flatMap((menu) => {
     const settings = menu.pages.flatMap(({ settings }) => settings)
     const kept = settings.filter(({ kept }) => kept !== undefined)
-    return kept.length ? [{ menu, kept }] : []
+    return kept.length && !menu.leftOut ? [{ menu, kept }] : []
   })
   const failed = rows.flatMap(({ menu, kept }) =>
     kept.filter(({ failed }) => failed).map((setting) => ({ menu, setting })),
@@ -1702,9 +1706,18 @@ function EverySave({
         </p>
       )}
       {crashed.map((menu) => (
-        <p className="t-body warning" key={menu.name}>
-          {plain(menu.title)}: {CRASHED} Its own page can turn it on again.
-        </p>
+        <div className="lack" key={menu.name}>
+          <p className="t-body warning">
+            {plain(menu.title)}: {CRASHED}
+          </p>
+          <button
+            className="at-btn t-strong"
+            aria-label={`Try ${plain(menu.title)} again`}
+            onClick={() => again(menu)}
+          >
+            Try again
+          </button>
+        </div>
       ))}
       {sum > 0 && !saves.others.length && (
         <p className="t-body">

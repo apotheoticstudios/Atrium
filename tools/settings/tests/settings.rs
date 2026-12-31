@@ -985,6 +985,77 @@ fn new_settings_and_the_custom_file() {
     assert_eq!(ids, ["iDrops", "iNew", "iAge"]);
 }
 
+#[test]
+fn a_folder_of_a_plugin_has_defaults_too_and_so_have_its_looks() {
+    let (data, first) = (Data::new("folders"), Data::new("folders-first"));
+    let first_folder = first.0.to_str().unwrap();
+    let short = || -> Value {
+        let list = data.run("list", &[first_folder]).unwrap();
+        let list: Value = serde_json::from_str(&list).unwrap();
+        assert_eq!(list["problems"], json!([]));
+        let mods = list["mods"].as_array().unwrap().iter().map(|one| {
+            let settings = one["pages"][0]["settings"].as_array().unwrap().iter();
+            let settings = settings.map(|s| json!([s["id"], s["value"], s["default"]]));
+            json!([one["name"], one["title"], settings.collect::<Vec<_>>()])
+        });
+        mods.filter(|one| one[0].as_str().unwrap().contains('/'))
+            .collect()
+    };
+    data.write("SKSE/Plugins/Lamp.dll", "");
+    data.write("SKSE/Plugins/po3_Album.dll", "");
+    data.write("SKSE/Plugins/Lamp/Settings.ini", "iGlow=2\n");
+    data.write(
+        "Interface/Album/styles.ini",
+        "\u{feff}[Window]\nrBorderColor = #918A81AD\n",
+    );
+    // Without a plugin of this name, and in a folder below, it can be anything.
+    data.write("Interface/Rain/styles.ini", "iDrops=1\n");
+    data.write("Interface/Album/more/styles.ini", "iDrops=1\n");
+    // The folder with the files as their mods brought them has no plugins.
+    first.write("skse/plugins/lamp/settings.ini", "iGlow=1\niNew=5\n");
+    first.write(
+        "interface/album/styles.ini",
+        "[Window]\nrBorderColor = #00000000\n",
+    );
+    let glow = json!([
+        "Lamp/Settings.ini",
+        "Lamp: Settings",
+        [["iGlow", 2, 1], ["iNew", 5, 5]]
+    ]);
+    let border = "rBorderColor:Window";
+    let album = "Interface/Album/styles.ini";
+    let look = json!([album, "Album: Styles", [[border, "#918a81ad", "#00000000"]]]);
+    assert_eq!(short(), json!([glow, look]));
+    data.run("set", &["Lamp/Settings.ini", "iNew", "6", first_folder])
+        .unwrap();
+    assert_eq!(
+        data.text("SKSE/Plugins/Lamp/Settings.ini"),
+        "iGlow=2\niNew=6\n"
+    );
+    data.run("set", &[album, border, "#11223344"]).unwrap();
+    assert!(data.text(album).ends_with("rBorderColor = #11223344\n"));
+
+    // Modex says in another setting what is held with its key.
+    let modex = "Interface/Modex/user/settings.json";
+    data.write(
+        modex,
+        "{\n    \"Open Menu Keybind\": 211,\n    \"Open Menu Modifier\": 42\n}\n",
+    );
+    let list = data.list();
+    let modex_is = |one: &&Value| one["name"] == modex;
+    let found = list["mods"].as_array().unwrap().iter().find(modex_is);
+    let found = found.unwrap();
+    assert_eq!(found["title"], "Modex");
+    let settings = &found["pages"][0]["settings"];
+    assert_eq!(settings[0]["kind"], "key");
+    assert_eq!(settings[0]["with"][0][0], "Open Menu Modifier");
+    assert_eq!(settings[0]["with"][0][1][0], json!([42, 42]));
+    assert_eq!(settings[1]["names"][1], json!([42, "Left Shift"]));
+    data.run("set", &[modex, "Open Menu Modifier", "0"])
+        .unwrap();
+    assert!(data.text(modex).contains("\"Open Menu Modifier\": 0\n"));
+}
+
 const SEEN: &str = "SKSE/Plugins/AtriumSettings.menus.txt";
 const WISHES: &str = "SKSE/Plugins/AtriumSettings.txt";
 

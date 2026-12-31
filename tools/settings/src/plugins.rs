@@ -8,6 +8,9 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
+/// Names of files that are not in the folder for plugins start with this.
+const LOOKS: &str = "Interface/";
+
 /// A setting, and what stands for it in the file.
 struct Line<'a> {
     section: &'a str,
@@ -19,16 +22,17 @@ struct Line<'a> {
     rest: &'a str,
 }
 
-/// Adds the files that lie directly in the folder, and those that [`of_plugin`] finds. All others in
-/// folders below are rules and data. `first` has them as their mods brought them.
+/// Adds the files that lie directly in the folder, and those that [`of_plugin`] and [`looks`] find.
+/// All others in folders below are rules and data. `first` has them as their mods brought them.
 pub fn read(
     data: &Path,
     first: Option<&Path>,
     only: Option<&str>,
     menus: &mut Menus,
 ) -> io::Result<()> {
-    let files = files(data)?;
-    let first = first.map(self::files).transpose()?.unwrap_or_default();
+    let files = files(data, data)?;
+    let first = first.map(|first| self::files(first, data)).transpose()?;
+    let first = first.unwrap_or_default();
     let customs: Vec<_> = files
         .iter()
         .filter_map(|file| custom(&files, file))
@@ -98,36 +102,49 @@ fn named<'a>(files: &'a [PathBuf], name: &str) -> Option<&'a PathBuf> {
     files.iter().find(has)
 }
 
-/// The path below the folder for plugins. There is never more than one folder in it.
+/// The path below the folder for plugins, with at most one folder in it, or the one in Data that
+/// starts with `Interface/`.
 fn name(file: &Path) -> String {
-    let part = |path: &Path| {
-        path.file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned()
-    };
-    let folder = file.parent().map(part).unwrap_or_default();
+    let mut parts = file.iter().rev().map(|part| part.to_string_lossy());
+    let mut next = || parts.next().unwrap_or_default();
+    let (file, folder, above) = (next(), next(), next());
     if folder.eq_ignore_ascii_case("Plugins") {
-        part(file)
+        file.into()
+    } else if above.eq_ignore_ascii_case("Interface") {
+        format!("{LOOKS}{folder}/{file}")
     } else {
-        format!("{folder}/{}", part(file))
+        format!("{folder}/{file}")
+    }
+}
+
+/// Where the file with this name is.
+pub fn path(data: &Path, name: &str) -> PathBuf {
+    if name.starts_with(LOOKS) {
+        data.join(name)
+    } else {
+        data.join("SKSE").join("Plugins").join(name)
     }
 }
 
 /// `Lamp/Settings.ini` as "Lamp: Settings", and `Lamp/Lamp.ini` as "Lamp".
 pub fn title(name: &str) -> String {
+    let name = name.strip_prefix(LOOKS).unwrap_or(name);
     let name = name.rsplit_once('.').map_or(name, |(name, _)| name);
     match name.split_once('/') {
         Some((folder, file)) if folder.eq_ignore_ascii_case(file) => folder.into(),
-        Some((folder, file)) => format!("{folder}: {file}"),
+        Some((folder, file)) => {
+            let (first, rest) = file.split_at(file.chars().next().map_or(0, char::len_utf8));
+            format!("{folder}: {}{rest}", first.to_uppercase())
+        }
         None => name.into(),
     }
 }
 
 /// The files with these endings that belong to a plugin by their names: beside `Lamp.dll`, those are
 /// `Lamp.json`, `Lamp/Lamp.json` and `Lamp/Settings.json`. Others can be anything. `is_of_plugin` in
-/// `crates/storage/src/mod_settings.rs` is the same rule.
-pub fn of_plugin(data: &Path, ends: &[&str]) -> io::Result<Vec<PathBuf>> {
+/// `crates/storage/src/mod_settings.rs` is the same rule. The plugins are those in `of`, because
+/// `folder` can have nothing but settings.
+pub fn of_plugin(folder: &Path, of: &Path, ends: &[&str]) -> io::Result<Vec<PathBuf>> {
     const WORDS: [&str; 6] = [
         "setting",
         "config",
@@ -136,24 +153,9 @@ pub fn of_plugin(data: &Path, ends: &[&str]) -> io::Result<Vec<PathBuf>> {
         "style",
         "preference",
     ];
-    let all = entries(&data.join("SKSE").join("Plugins"))?;
-    let has_end = |file: &Path, end: &str| {
-        file.extension()
-            .is_some_and(|own| own.eq_ignore_ascii_case(end))
-    };
-    let stem = |file: &Path| {
-        file.file_stem()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .to_lowercase()
-    };
-    let plugins: Vec<_> = all
-        .iter()
-        .filter(|file| has_end(file, "dll"))
-        .map(|file| stem(file))
-        .collect();
+    let plugins = plugins(of)?;
     let mut files = Vec::new();
-    for path in all {
+    for path in entries(&folder.join("SKSE").join("Plugins"))? {
         if path.is_file() {
             files.extend(plugins.contains(&stem(&path)).then_some(path));
         } else if let Some(folder) = path
@@ -170,6 +172,43 @@ pub fn of_plugin(data: &Path, ends: &[&str]) -> io::Result<Vec<PathBuf>> {
     }
     files.retain(|file| ends.iter().any(|end| has_end(file, end)));
     Ok(files)
+}
+
+/// How a menu that a plugin draws itself looks: `Interface/Lamp/styles.ini` of `Lamp.dll` or
+/// `po3_Lamp.dll`.
+fn looks(folder: &Path, of: &Path) -> io::Result<Vec<PathBuf>> {
+    let plugins = plugins(of)?;
+    let mut files = Vec::new();
+    for path in entries(&folder.join("Interface"))? {
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        let name = name.to_lowercase();
+        let is_own = |plugin: &String| {
+            let before = plugin.strip_suffix(&name);
+            before.is_some_and(|before| before.is_empty() || before.ends_with('_'))
+        };
+        if path.is_dir() && plugins.iter().any(is_own) {
+            files.extend(entries(&path)?);
+        }
+    }
+    files.retain(|file| has_end(file, "ini") && file.is_file());
+    Ok(files)
+}
+
+/// The names of all SKSE plugins, in small letters and without their ending.
+fn plugins(data: &Path) -> io::Result<Vec<String>> {
+    let all = entries(&data.join("SKSE").join("Plugins"))?;
+    let plugins = all.iter().filter(|file| has_end(file, "dll"));
+    Ok(plugins.map(|file| stem(file)).collect())
+}
+
+fn has_end(file: &Path, end: &str) -> bool {
+    file.extension()
+        .is_some_and(|own| own.eq_ignore_ascii_case(end))
+}
+
+fn stem(file: &Path) -> String {
+    let stem = file.file_stem().unwrap_or_default();
+    stem.to_string_lossy().to_lowercase()
 }
 
 /// The text of a file, and of the one that wins over it.
@@ -278,8 +317,8 @@ fn is_missing(here: &[String], new: &Setting, toml: bool) -> bool {
 
 /// Adds the settings that only the file of the mod has, with their explanations.
 pub fn add(data: &Path, first: &Path, name: &str) -> Result<(), String> {
-    let files = files(data).map_err(|e| e.to_string())?;
-    let first = self::files(first).map_err(|e| e.to_string())?;
+    let files = files(data, data).map_err(|e| e.to_string())?;
+    let first = self::files(first, data).map_err(|e| e.to_string())?;
     let (Some(file), Some(of_mod)) = (named(&files, name), named(&first, name)) else {
         return Err(format!("There is no file {name}."));
     };
@@ -333,7 +372,7 @@ pub fn add(data: &Path, first: &Path, name: &str) -> Result<(), String> {
 /// Puts a checked value into the file where it counts.
 pub fn set(data: &Path, name: &str, setting: &Setting, input: &str) -> Result<(), String> {
     let id = &setting.id;
-    let files = files(data).map_err(|e| e.to_string())?;
+    let files = files(data, data).map_err(|e| e.to_string())?;
     let file = named(&files, name);
     let file = file.ok_or(format!("There is no file {name}."))?;
     if let Some(custom) = custom(&files, file) {
@@ -376,19 +415,17 @@ fn change(file: &Path, setting: &Setting, input: &str) -> Result<(), String> {
     save(file, &new)
 }
 
-fn files(data: &Path) -> io::Result<Vec<PathBuf>> {
-    let mut files = entries(&data.join("SKSE").join("Plugins"))?;
-    let wanted = |end: &str| end.eq_ignore_ascii_case("ini") || end.eq_ignore_ascii_case("toml");
-    files.retain(|file| {
-        let end = file.extension().unwrap_or_default().to_string_lossy();
-        wanted(&end) && file.is_file()
-    });
-    let of_plugin = of_plugin(data, &["ini", "toml"])?;
+/// `of` has the plugins that they belong to.
+fn files(folder: &Path, of: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut files = entries(&folder.join("SKSE").join("Plugins"))?;
+    files.retain(|file| (has_end(file, "ini") || is_toml(file)) && file.is_file());
+    let of_plugin = of_plugin(folder, of, &["ini", "toml"])?;
     files.extend(
         of_plugin
             .into_iter()
             .filter(|file| name(file).contains('/')),
     );
+    files.extend(looks(folder, of)?);
     Ok(files)
 }
 
@@ -404,8 +441,7 @@ fn custom<'a>(files: &'a [PathBuf], file: &Path) -> Option<&'a PathBuf> {
 }
 
 fn is_toml(file: &Path) -> bool {
-    file.extension()
-        .is_some_and(|end| end.eq_ignore_ascii_case("toml"))
+    has_end(file, "toml")
 }
 
 fn text(file: &Path) -> Result<String, String> {

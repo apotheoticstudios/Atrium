@@ -105,14 +105,15 @@ A comment in these files can say more about a number, and then the number has it
 "DirectInput scan code", also one like `0x2A`, for one that Windows counts in its own way, such as `0x24 is Home`, and `toggle` for `0 = off, 1 = on` or a name such as `EnableRain`. `#ff8000` is a `color`, and `FF8000` too if the name says so. A comment can be old, so other numbers are never refused.
 For a text, `words` are what it can be, as in `Options: Hold, Press, OFF` or one below the other, if the one that is there now is one of them. Another text is still possible.
 
-Two other kinds of files are read too:
+Three other kinds of files are read too:
 
-- **JSON** that belongs to a plugin by its name and has at most 300 settings, and `CommunityShaders\SettingsUser.json`, `QuickLootIE\DefaultConfig.json`, `SmoothCam.json` and the two of FSMP. Most other JSON files are rules and data. A change replaces one value, and every other byte stays, also comments.
+- **JSON** that belongs to a plugin by its name and has at most 300 settings, and `CommunityShaders\SettingsUser.json`, `QuickLootIE\DefaultConfig.json`, `SmoothCam.json`, the two of FSMP and that of Modex. Most other JSON files are rules and data. A change replaces one value, and every other byte stays, also comments.
   FSMP reads `userConfigs.json` after `configs.json`, which an update replaces, so changes only go into the first one. Since version 2, Community Shaders only writes down what somebody changed. Then the mod is `partly` there.
   Community Shaders and some other plugins count keys as Windows does, and here they have the numbers of SKSE, as everywhere. Keys that are held together are one value, such as `42+47` for Left Shift and V,
   if one setting has them all (`combo`). If settings beside a key say what is held with it, `with` names them: the ID of each, and the key for each of its values.
 - **Pages of dMenu**, `dMenu\customSettings\*.json`. They describe settings in an INI file with names, limits and defaults, as a menu does, so these are not shown a second time from the file itself.
   Such a mod has the name `dMenu/<page>.json`, and `file` says where its settings are. Without the INI file, the first change writes one with all defaults, as dMenu does. A page that leads out of `SKSE\Plugins` is refused.
+- **How a menu looks that a plugin draws itself:** the INI files in `Data\Interface\Lamp` of `Lamp.dll` or `po3_Lamp.dll`, as Photo Mode and Floating Subtitles have them, and Modex's `Interface\Modex\user\settings.json`. Such a mod has the path from Data as its name.
 
 - `src/ini.rs`: INI files, changing one line and keeping the others
 - `src/value.rs`: what the game makes of a text, and which values are allowed
