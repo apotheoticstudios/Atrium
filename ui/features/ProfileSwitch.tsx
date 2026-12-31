@@ -56,7 +56,11 @@ export function ProfileSwitch({ profile, run }: { profile: Profile; run: Run | n
   const last = useRef(run)
   if (run) last.current = run
   const { percent = 0, cancelling, makes, at } = last.current ?? {}
-  const [step, files] = cancelling ? ['Cancelling'] : makes ? [makes] : wordsOf(at)
+  const [step, files] = cancelling
+    ? ['Cancelling']
+    : makes
+      ? [makes, at && `, ${percent}%`]
+      : wordsOf(at)
   return (
     <main>
       <div className="at-turn" role="status">

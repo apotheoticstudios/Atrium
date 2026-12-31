@@ -5,7 +5,7 @@ import {
   type DeploymentPlan,
   type DeploymentState,
 } from '../deployment'
-import type { Updated } from '../requests'
+import type { Desk, Updated } from '../requests'
 import type { Progress, Target } from '../types'
 import { unbuilt } from './builds'
 import { failure } from './failure'
@@ -59,11 +59,9 @@ function percent({ stage, done, total }: Progress, again: boolean) {
 
 /** Goes on after a deploy, or `bare` without one. */
 type Next = (bare?: boolean) => unknown
-/** Whether an update builds outfits, which can take long. With `ask` it stops before that. After a
- * `yes` some can be left for BodySlide, which the person allows or does `without`. */
-export type Build = 'yes' | 'bodySlide' | 'without' | 'no' | 'ask'
-/** Who wants it: a deploy never waits for outfits, Launch asks, and the button Update is a yes. */
-type Asker = 'deploy' | 'launch' | 'update'
+/** Which outfits an update builds. After a `yes` some can be left for BodySlide, which the person
+ * allows or does `without`. A deploy asks nothing, so it is always without these. */
+export type Build = 'yes' | 'bodySlide' | 'without'
 /** Outfits, clothes and looks are one more round each, and the last one finds nothing. */
 const ROUNDS = 6
 const MADE = 'outfits, clothes and looks'
@@ -78,8 +76,9 @@ export function useDeploy({
   move,
   keep,
   update,
+  progress,
   stopUpdate,
-  refused,
+  told,
 }: {
   api: DeploymentApi | undefined
   state: DeploymentState | undefined
@@ -95,9 +94,11 @@ export function useDeploy({
   /** One step of an update of the open profile. Nothing comes back if the person said no to
    * BodySlide. */
   update: (build: Build) => Promise<Updated | null>
+  /** How far that is. */
+  progress: Desk['progress'] | undefined
   stopUpdate: () => void
-  /** Whether the person did not want to build just these outfits before, and a way to keep that. */
-  refused: { has: (reads: string) => boolean; add: (reads: string) => void }
+  /** Whether a deploy said last that these outfits are missing, and a way to keep that. */
+  told: { has: (missing: string) => boolean; add: (missing: string) => void }
 }) {
   const [run, setRun] = useState<Run | null>(null)
   const [stopped, setStopped] = useState<Note | null>(null)
@@ -105,7 +106,6 @@ export function useDeploy({
   const applying = useRef(false)
   /** What waits for the next deploy, also while a notice asks something. */
   const next = useRef<Next>(undefined)
-  const asker = useRef<Asker>('deploy')
   /** What did not work in an update. It matters more than what the next one says. */
   const trouble = useRef<Note>(undefined)
   /** Cancel can come between two steps of an update, when nothing hears it. */
@@ -126,6 +126,21 @@ export function useDeploy({
     )
     return () => void sub.then((stop) => stop())
   }, [api])
+  useEffect(() => {
+    const sub = progress?.((update) => {
+      const { stage, done, total, cancellable } = update
+      const builds = stage === 'Building outfits'
+      // After the last one it still has to finish.
+      const far =
+        builds && done < total ? { percent: Math.floor((done / total) * 100), at: update } : {}
+      setRun((now) =>
+        now?.makes
+          ? { ...now, makes: builds ? stage : 'Updating', cancellable, at: undefined, ...far }
+          : now,
+      )
+    })
+    return () => void sub?.then((stop) => stop())
+  }, [progress])
 
   /** Files can only be linked within one drive. */
   const moving = { label: 'Move library', go: move }
@@ -223,31 +238,20 @@ export function useDeploy({
     })
 
   /** What is deployed has new mods for outfits, clothes and looks, so Atrium makes these again and
-   * deploys once more. It answers `false` if a notice asks something first. */
-  async function refresh(build: Build = asker.current === 'deploy' ? 'no' : 'ask') {
-    const making = (build: Build) =>
-      setRun(
-        (now) =>
-          now && {
-            ...now,
-            makes: build === 'yes' ? 'Building outfits' : 'Updating',
-            cancellable: true,
-          },
-      )
+   * deploys once more. It answers `false` if that cannot go on. */
+  async function refresh(build: Build = 'without') {
+    const asked = build === 'yes'
     const made: string[] = []
     let [changed, lost, left] = [false, 0, 0]
     let news: Updated['news'] = null
     const make = async () => {
       const step = await update(build)
-      if (build !== 'yes' || !step?.outfits || cancelled.current) return step
-      const all = await update('bodySlide')
-      if (all) return all
-      left = step.outfits.count
-      return update('without')
+      if (build !== 'yes' || !step?.left || cancelled.current) return step
+      return (await update('bodySlide')) ?? update('without')
     }
     let failed: Updated['failed'] = null
     for (let round = 0; round < ROUNDS && !failed; round++) {
-      making(build)
+      setRun((now) => now && { ...now, makes: 'Updating', cancellable: true, at: undefined })
       let step: Updated | null
       try {
         step = await make()
@@ -257,32 +261,24 @@ export function useDeploy({
         // The person changed the profile meanwhile.
         if (code === 'STALE_PROFILE') continue
         step = {
-          made: null,
-          outfits: null,
-          news: null,
-          lost: 0,
+          ...{ made: null, left: 0, news: null, lost: 0 },
           failed: { makes: MADE, message, off: false },
         }
       }
       if (cancelled.current) throw { code: 'CANCELLED', message: 'Cancelled.' }
-      const outfits = step?.outfits
-      if (build === 'ask' && outfits) {
-        if (asker.current === 'launch' && !refused.has(outfits.reads)) {
-          show(question(outfits.count, outfits.reads))
-          return false
-        }
-        build = asker.current === 'update' ? 'yes' : 'no'
-        continue
-      }
-      const last = !step?.made && build !== 'yes'
-      build = 'no'
+      build = 'without'
       lost += step?.lost ?? 0
+      left ||= step?.left ?? 0
       news = step?.news ?? news
       failed = step?.failed ?? null
       if (step?.made) made.push(step.made)
       changed ||= !!step?.made || !!failed?.off
-      if (last) break
+      if (!step?.made) break
     }
+    // Only the window can do something about these, so nobody hears it twice.
+    const without = `${lost} ${left}`
+    const quiet = !asked && told.has(without)
+    if (lost || left || made.includes('outfits')) told.add(without)
     if (failed) {
       const { makes, message, off } = failed
       const then = off
@@ -290,11 +286,11 @@ export function useDeploy({
         : `The last ${makes} stay as they are.`
       const title = `Can’t update the ${makes}`
       trouble.current = { kind: 'warning', title, text: `${message} ${then}` }
-    } else if (lost) {
+    } else if (lost && !quiet) {
       const title = `${count(lost, 'outfit')} failed`
       const text = 'Open the Outfit builder in Tools to see why.'
       trouble.current = { kind: 'warning', title, text }
-    } else if (left) {
+    } else if (left && !quiet) {
       trouble.current = unbuilt(left, 'Open the Outfit builder in Tools to start it.')
     }
     if (changed) {
@@ -311,29 +307,6 @@ export function useDeploy({
           : 'Nobody gets new clothes any more. Open NPC clothing to see why.'
         : 'They fit the mods of this profile again.'
       show((now) => now ?? { kind: 'check', title, text })
-    }
-  }
-  /** Before Skyrim starts without the newest outfits. */
-  function question(news: number, reads: string): Note {
-    const go = (build: Build) => () => void work('deploy', () => refresh(build))
-    return {
-      kind: 'warning',
-      title: news
-        ? `${count(news, 'outfit')} ${news === 1 ? 'is' : 'are'} new`
-        : 'Outfits are out of date',
-      text: news
-        ? 'Build them now so they fit your body?'
-        : 'They no longer match your mods. Update them now?',
-      actions: [
-        { label: news ? 'Build first' : 'Update first', go: go('yes') },
-        {
-          label: 'Launch anyway',
-          go: () => {
-            refused.add(reads)
-            go('no')()
-          },
-        },
-      ],
     }
   }
 
@@ -461,10 +434,7 @@ export function useDeploy({
   const alone =
     <A extends unknown[]>(go: (...args: A) => unknown) =>
     (...args: A) => {
-      if (!running.current) {
-        next.current = undefined
-        asker.current = 'deploy'
-      }
+      if (!running.current) next.current = undefined
       return go(...args)
     }
   return {
@@ -475,18 +445,16 @@ export function useDeploy({
     press: alone(() => (stopped ? show(stopped) : start('deploy'))),
     purge: alone(() => start('purge')),
     check: alone(check),
-    /** Makes everything again that Atrium made of the mods, and then does this. The profile has to
-     * be deployed. */
-    async update(by: Asker, go?: Next) {
+    /** Makes everything again that Atrium made of the mods, and then does this. Only a person who
+     * wants just that is asked about BodySlide. The profile has to be deployed. */
+    async update(go?: Next) {
       if (running.current) return
       next.current = go
-      asker.current = by
-      await work('deploy', () => refresh())
+      await work('deploy', () => refresh(go ? 'without' : 'yes'))
     },
     /** Deploys, and then does this. A notice in between only holds it up. */
-    async before(go: Next, by: Asker = 'deploy') {
+    async before(go: Next) {
       next.current = go
-      asker.current = by
       begin('deploy')
       if (!(await check())) await start('deploy')
       else if (!running.current) setRun(null)
@@ -495,7 +463,6 @@ export function useDeploy({
      * also makes sure that nothing works yet. */
     async after(first: () => Promise<boolean>) {
       next.current = undefined
-      asker.current = 'deploy'
       running.current = true
       begin('deploy')
       setStopped(null)

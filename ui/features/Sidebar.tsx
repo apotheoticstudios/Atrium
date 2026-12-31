@@ -168,7 +168,9 @@ const doing = { deploy: 'Deploying', purge: 'Purging', recover: 'Undoing' }
 const CHECKING = 'Checking files'
 const far = (run: Run) =>
   run.makes
-    ? run.makes
+    ? run.at
+      ? `Building ${run.percent}%`
+      : run.makes
     : run.percent || run.kind === 'recover'
       ? `${doing[run.kind]} ${run.percent}%`
       : CHECKING

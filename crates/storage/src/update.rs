@@ -67,19 +67,16 @@ pub(crate) fn programs() -> Programs {
     OWN.map(|own| own.program.find())
 }
 
-/// Whether to build outfits, which can take long.
+/// Which outfits to build.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum Build {
-    /// If only BodySlide can build some of them, nothing is kept yet.
+    /// All. If only BodySlide can build some of them, nothing is kept yet.
     Yes,
     /// Also these, with the BodySlide that the user confirmed.
     BodySlide,
-    /// All but these, after a no to BodySlide.
+    /// All but these, which asks nothing.
     Without,
-    No,
-    /// If some are new, nothing at all happens yet.
-    Ask,
 }
 
 /// What one step of an update did.
@@ -87,21 +84,14 @@ pub enum Build {
 pub struct Updated {
     /// What was made again, as in `Own::makes`. The profile has it now, so another step can follow.
     made: Option<&'static str>,
-    /// Outfits that wait for a yes. After a build, it is one to BodySlide.
-    outfits: Option<NewOutfits>,
+    /// How many outfits only BodySlide can build. If all were wanted, nothing is kept yet.
+    left: u64,
     /// The mods whose clothes people wear for the first time.
     news: Option<clothing::News>,
     /// How many outfits could not be built.
     lost: usize,
     /// What did not work. The tools after it wait.
     failed: Option<Broken>,
-}
-#[derive(Debug, Serialize)]
-pub struct NewOutfits {
-    /// It can be 0, such as if some are not wanted any more.
-    count: u64,
-    /// The same as long as there is nothing else to build.
-    reads: String,
 }
 #[derive(Debug, Serialize)]
 pub struct Broken {
@@ -280,17 +270,9 @@ impl Store {
                 "outfits" => {
                     let made =
                         self.update_outfits(program, target, &due, build, confirmed, progress);
-                    made.map(|made| match made {
-                        Outcome::Kept(kept, lost) => {
-                            done.lost = lost;
-                            Some(kept)
-                        }
-                        Outcome::Waits(count) => {
-                            let reads = due.reads.clone();
-                            done.outfits = Some(NewOutfits { count, reads });
-                            None
-                        }
-                        Outcome::Nothing => None,
+                    made.map(|(kept, lost, left)| {
+                        (done.lost, done.left) = (lost, left);
+                        kept
                     })
                 }
                 "clothing" => rules(&due.list)
@@ -307,11 +289,8 @@ impl Store {
                     .map(Some),
             };
             match kept {
-                Ok(None) => {
-                    if build != Build::No && done.outfits.is_some() {
-                        return Ok(done);
-                    }
-                }
+                Ok(None) if done.left > 0 => return Ok(done),
+                Ok(None) => {}
                 Ok(Some(Kept { made, .. })) => {
                     let made = if made == Made::Nothing && due.list.made.is_some() {
                         self.keep_list(target, own, &due, progress)?
@@ -348,6 +327,7 @@ impl Store {
         Ok(done)
     }
 
+    /// What is in the profile now, how many failed, and how many only BodySlide can build.
     fn update_outfits(
         &mut self,
         program: PathBuf,
@@ -356,45 +336,43 @@ impl Store {
         build: Build,
         confirmed: Option<&Path>,
         progress: &mut unpack::Report<'_>,
-    ) -> Result<Outcome> {
+    ) -> Result<(Option<Kept>, usize, u64)> {
         let own = &OWN[0];
         let answers = Answers::saved(&due.list.text);
         let program = Some(program);
-        if ![Build::Ask, Build::No].contains(&build) {
+        let all = match self.outfits(program.clone(), target, &answers) {
+            Ok(all) => all,
+            // Nothing can be built any more, so there is nothing to do.
+            Err(failure) if failure.code == "NO_SETS" => {
+                let made = due.list.made.as_deref();
+                self.saw(&target.id, own, Some(&due.reads), made)?;
+                return Ok((None, 0, 0));
+            }
+            // Its window says why, and the button Update too.
+            Err(_) if build == Build::Without => return Ok((None, 0, 0)),
+            Err(failure) => return Err(failure),
+        };
+        if all.needed {
             let all = self.build_outfits(program, confirmed, target, &answers, progress)?;
             if build == Build::Yes && all.waiting() > 0 {
-                return Ok(Outcome::Waits(all.waiting()));
+                return Ok((None, 0, all.waiting()));
             }
             // The user can have changed the profile during a long build.
             let sql = "SELECT revision FROM profiles WHERE id=?1";
             let revision = self.0.query_row(sql, [&target.id], |r| r.get(0))?;
             let id = target.id.clone();
             let kept = self.keep_outfits(&Target { id, revision }, progress)?;
-            return Ok(Outcome::Kept(kept, all.failed()));
-        }
-        let all = match self.outfits(program, target, &answers) {
-            Ok(all) => all,
-            // Nothing can be built any more, so there is nothing to do.
-            Err(failure) if failure.code == "NO_SETS" => {
-                let made = due.list.made.as_deref();
-                self.saw(&target.id, own, Some(&due.reads), made)?;
-                return Ok(Outcome::Nothing);
-            }
-            // Its window says why, and the button Update too.
-            Err(_) => return Ok(Outcome::Nothing),
-        };
-        if all.needed {
-            return Ok(Outcome::Waits(all.changed()));
+            return Ok((Some(kept), all.failed(), all.waiting()));
         }
         let list = answers.list(&all);
         if list.as_bytes() == due.list.text {
             let made = due.list.made.as_deref();
             self.saw(&target.id, own, Some(&due.reads), made)?;
-            return Ok(Outcome::Nothing);
+            return Ok((None, 0, 0));
         }
         // Clothes came that cannot be built, which the clothing tool wants to know.
         self.note_outfits(target, &list, &due.reads)?;
-        Ok(Outcome::Kept(self.keep_outfits(target, progress)?, 0))
+        Ok((Some(self.keep_outfits(target, progress)?), 0, 0))
     }
 
     /// Leaves only the list in the mod of a tool if nobody gets anything now. So the tool goes on as
@@ -450,14 +428,6 @@ impl Store {
         // Saving a profile opens it, but the user can be in another one.
         select(&self.0, open.as_ref().unwrap_or(&target.id))
     }
-}
-
-enum Outcome {
-    /// What was built is in the profile, without this many that failed.
-    Kept(Kept, usize),
-    /// This many are new.
-    Waits(u64),
-    Nothing,
 }
 
 fn rules<T: serde::de::DeserializeOwned>(list: &List) -> Result<T> {
@@ -603,9 +573,9 @@ mod tests {
         assert_eq!(due(&world), all_made);
         assert_eq!(step(&mut world, all(), Build::Yes)["news"], Value::Null);
         // The second guard is another record of the first.
-        let done = step(&mut world, all(), Build::No);
+        let done = step(&mut world, all(), Build::Without);
         assert_eq!(done["news"], json!({ "mods": ["Wool"], "people": 1 }));
-        assert_eq!(update(&mut world, all(), Build::No).0, ["looks"]);
+        assert_eq!(update(&mut world, all(), Build::Without).0, ["looks"]);
         deploy(&mut world);
         assert_eq!(read(&world, "meshes/wool/robe_1.nif"), "Mine: Wool");
         assert!(read(&world, CLOTHES).contains("Silk.esp, Wool.esp"));
@@ -619,47 +589,23 @@ mod tests {
     }
 
     #[test]
-    fn outfits_wait_for_a_yes_and_nothing_else_does() {
-        let mut world = world();
-        let ask = step(&mut world, all(), Build::Ask);
-        assert_eq!(
-            (&ask["made"], &ask["outfits"]["count"]),
-            (&Value::Null, &json!(1))
-        );
-        let (made, no) = update(&mut world, all(), Build::No);
-        assert_eq!(made, ["clothes", "looks"]);
-        assert_eq!(no["outfits"], ask["outfits"]);
-        assert_eq!(due(&world), ["outfits"]);
-        deploy(&mut world);
-        // The question is only another one if there is something else to build.
-        assert_eq!(
-            step(&mut world, all(), Build::Ask)["outfits"],
-            ask["outfits"]
-        );
-        clothes(&mut world, "Wool");
-        deploy(&mut world);
-        let more = step(&mut world, all(), Build::Ask);
-        assert_ne!(more["outfits"]["reads"], ask["outfits"]["reads"]);
-        let (made, _) = update(&mut world, all(), Build::Yes);
-        assert_eq!(made, ["outfits", "clothes", "looks"]);
-        assert_eq!(due(&world), [""; 0]);
-    }
-
-    #[test]
-    fn what_only_bodyslide_builds_waits_for_another_yes() {
+    fn what_only_bodyslide_builds_waits_for_a_yes() {
         let mut world = world();
         clothes(&mut world, "Odd");
         deploy(&mut world);
         // Nothing is kept yet, so that the last build stays the one to go back to.
         let first = step(&mut world, all(), Build::Yes);
         assert_eq!((&first["made"], &first["lost"]), (&Value::Null, &json!(0)));
-        assert_eq!(first["outfits"]["count"], 1);
+        assert_eq!(first["left"], 1);
         assert_eq!(due(&world), ["outfits", "clothes", "looks"]);
-        // After a no, all others are in the profile, and nobody asks again before a change.
-        let made = &step(&mut world, all(), Build::Without)["made"];
-        assert_eq!(made, "outfits");
+        // Without it all others are in the profile, and nobody looks again before a change.
+        let done = step(&mut world, all(), Build::Without);
+        assert_eq!(
+            (&done["made"], &done["left"]),
+            (&json!("outfits"), &json!(1))
+        );
         assert_eq!(due(&world), ["clothes", "looks"]);
-        update(&mut world, all(), Build::No);
+        update(&mut world, all(), Build::Without);
         deploy(&mut world);
         let odd = "meshes/odd/robe_1.nif";
         assert_eq!(read(&world, "meshes/silk/robe_1.nif"), "Mine: Silk");
@@ -701,15 +647,19 @@ mod tests {
         gone.unwrap().enabled = false;
         world.save();
         deploy(&mut world);
-        let (made, done) = update(&mut world, all(), Build::No);
-        assert_eq!((made.len(), &done["failed"]["off"]), (0, &json!(true)));
+        let (made, done) = update(&mut world, all(), Build::Without);
+        assert_eq!(made, ["outfits"]);
+        assert_eq!(done["failed"]["off"], true);
         deploy(&mut world);
         assert!(!data(&world).join(CLOTHES).exists());
         // The list of the setup is still there, so they come back as soon as that works.
         world.rows.retain(|row| row.variant_id != odd);
         world.save();
         deploy(&mut world);
-        assert_eq!(update(&mut world, all(), Build::No).0, ["clothes", "looks"]);
+        assert_eq!(
+            update(&mut world, all(), Build::Without).0,
+            ["clothes", "looks"]
+        );
         deploy(&mut world);
         assert!(read(&world, CLOTHES).contains("Wool.esp"));
     }
@@ -725,10 +675,10 @@ mod tests {
         world.rows[1].enabled = false;
         world.save();
         deploy(&mut world);
-        let done = step(&mut world, all(), Build::No);
+        let done = step(&mut world, all(), Build::Without);
         assert_eq!(done["made"], "clothes");
         assert_eq!(done["news"], json!({ "mods": [], "people": 0 }));
-        update(&mut world, all(), Build::No);
+        update(&mut world, all(), Build::Without);
         deploy(&mut world);
         assert!(!data(&world).join(CLOTHES).exists());
         assert!(data(&world).join(clothing::LIST).exists());
@@ -737,13 +687,13 @@ mod tests {
         world.add("More", &[("More_DISTR.ini", b"made up")]);
         deploy(&mut world);
         assert!(due(&world).contains(&"clothes"));
-        let (made, _) = update(&mut world, all(), Build::No);
+        let (made, _) = update(&mut world, all(), Build::Without);
         assert!(!made.contains(&"clothes".to_owned()), "{made:?}");
         // Now somebody gets something again, and nobody had to open a window for that.
         world.rows[1] = silk;
         world.save();
         deploy(&mut world);
-        let (made, _) = update(&mut world, all(), Build::No);
+        let (made, _) = update(&mut world, all(), Build::Without);
         assert!(made.contains(&"clothes".to_owned()), "{made:?}");
         deploy(&mut world);
         assert!(read(&world, CLOTHES).contains("Silk.esp"));
@@ -773,7 +723,7 @@ mod tests {
         world.rows = read_rows(&world.store.0, "default").unwrap();
         deploy(&mut world);
         assert!(due(&world).contains(&"clothes"));
-        let (made, done) = update(&mut world, all(), Build::No);
+        let (made, done) = update(&mut world, all(), Build::Without);
         assert!(!made.contains(&"clothes".to_owned()), "{made:?}");
         assert_eq!(done["failed"], Value::Null);
         assert_eq!(due(&world), [""; 0]);
@@ -802,7 +752,10 @@ mod tests {
         };
         never(&world, true);
         assert_eq!(due(&world), ["clothes", "looks"]);
-        assert_eq!(update(&mut world, all(), Build::No).0, ["clothes", "looks"]);
+        assert_eq!(
+            update(&mut world, all(), Build::Without).0,
+            ["clothes", "looks"]
+        );
         assert_eq!(due(&world), [""; 0]);
         deploy(&mut world);
 

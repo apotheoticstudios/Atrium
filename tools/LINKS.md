@@ -71,7 +71,7 @@ One function behind the button Deploy, Launch, the button **Update** in Problems
 
 - If nothing is out of date it starts no program, says nothing and costs no time that anybody notices.
 - Each tool runs once at most, and the second deploy starts nothing again.
-- **`outfits` only runs after a yes.** Launch asks once: "12 outfits are new. Build them now so they fit your body?" After a no it asks again only when there is something else to build. A deploy alone never asks: the outfits wait, and Tools and Problems say so. The button Update is a yes. If only the user knows which body or preset it is, nobody asks here, because a yes would not help. The question of the desktop before a program of a mod starts stays, also here.
+- **`outfits` builds by itself too**, since it needs no BodySlide and only seconds. Deploy and Launch ask nothing. What only BodySlide can build stays out then, and one note says how many, once. The button Update asks about BodySlide, as the window does. If only the user knows which body or preset it is, nobody asks here, because a yes would not help.
 - The windows stay as they are: each saves its own result and calls `maker.deploy`. Update is behind that.
 - In Rust it calls `keep_outfits`, `keep_clothing` and `keep_looks`, as the windows do.
 - If a step fails, its last result stays, and the steps that count that result wait. One note says what and why, and Problems keeps the button.

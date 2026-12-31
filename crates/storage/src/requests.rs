@@ -488,9 +488,7 @@ impl Request {
     }
     /// It builds outfits, which reads the deployed files for minutes.
     pub fn builds(&self) -> bool {
-        use update::Build::{Ask, No};
-        matches!(self, Self::BuildOutfits { .. })
-            || matches!(self, Self::Update { outfits, .. } if ![Ask, No].contains(outfits))
+        matches!(self, Self::BuildOutfits { .. } | Self::Update { .. })
     }
     /// It starts BodySlide.
     pub fn starts_program(&self) -> bool {

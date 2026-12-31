@@ -6,6 +6,7 @@ import type { DeploymentApi } from '../deployment'
 import type { LauncherApi } from '../launcher'
 import type { PreviewApi } from '../preview'
 import type { Desk, Updated } from '../requests'
+import type { Progress } from '../types'
 import {
   app,
   bridge,
@@ -124,49 +125,34 @@ async function over(name: string) {
   await wait(100)
 }
 
-test('Deploy renews clothes and looks with one more deploy, and outfits wait in Problems', async () => {
+test('Deploy renews outfits, clothes and looks with one more deploy', async () => {
   await setup()
   const { asked, deploys, props } = watch()
   await mount(props)
   await over('Deploy')
-  expect(note()).toContain('Updated the clothes and looks')
+  expect(note()).toContain('Updated the outfits, clothes and looks')
   expect(label()).toBe('Deployed')
   expect(deploys()).toBe(2)
   // One for each of them, and the last one finds nothing.
-  expect(asked.splice(0)).toEqual(['no', 'no', 'no'])
+  expect(asked.splice(0)).toEqual(Array(4).fill('without'))
   expect([read(CLOTHES), read(LOOKS)].map((text) => /silk/i.test(text))).toEqual([true, true])
-  expect(read('meshes/Silk/robe_1.nif')).toBe('of the mod')
-
-  await visit('problems')
-  await until(() => text('main').includes('The outfits are out of date'))
-  expect(text('main')).toContain('The outfits are out of date')
-  await over('Update')
   expect(read('meshes/Silk/robe_1.nif')).toBe('Mine: Silk')
-  // The desktop asks before BodySlide starts, and once is enough.
-  expect(asked.splice(0)).toEqual(['ask', 'yes', 'no'])
-  // Clothes and looks know the new outfits already.
-  expect(deploys()).toBe(3)
-  await until(() => !text('main').includes('out of date'))
-  expect(text('main')).not.toContain('out of date')
 
   // Whoever adds clothes wants to know who wears them.
   const wool = clothes('Wool')
   await put((rows) => [...rows, wool])
   await mount(props)
   await over('Deploy')
-  expect(note()).toContain('Updated the clothes and looks')
+  expect(note()).toContain('Updated the outfits, clothes and looks')
   expect(note()).toContain('1 person now wears something from Wool.')
-  await visit('problems')
-  await until(() => text('main').includes('The outfits are out of date'))
-  await over('Update')
   asked.splice(0)
 
   // Without anything new, one deploy is enough and nothing is said.
   await put((rows) => [...rows, mod('Music', { 'music/song.xwm': bytes('made up') })])
   await mount(props)
   await over('Deploy')
-  expect(asked.splice(0)).toEqual(['no'])
-  expect(deploys()).toBe(7)
+  expect(asked.splice(0)).toEqual(['without'])
+  expect(deploys()).toBe(5)
   expect(note()).not.toContain('Updated')
 
   // Nor should they find out in the game that all of it is gone.
@@ -180,6 +166,45 @@ test('Deploy renews clothes and looks with one more deploy, and outfits wait in 
   expect(note()).toContain('Nobody gets new clothes any more.')
   // It is long, and a busy computer needs more than the usual time for it.
 }, 120_000)
+
+test('an update that was cancelled waits in Problems, and says how far it is', async () => {
+  await setup()
+  const { props } = watch()
+  const told: ((progress: Progress) => void)[] = []
+  let end = (_: unknown) => {}
+  const ask = (async (type: string, more: never) =>
+    type === 'update'
+      ? new Promise((_, fail) => (end = fail))
+      : desk.ask(type as never, more)) as Desk['ask']
+  const progress: Desk['progress'] = async (listen) => {
+    told.push(listen)
+    return () => {}
+  }
+  const cancel = async () => end({ code: 'CANCELLED', message: '' })
+  await mount({ ...props, desk: { ...desk, ask, progress, cancel } })
+  await press('Deploy')
+  await until(() => label() === 'Updating')
+  const says = async (stage: string, done: number, total: number) => {
+    await act(async () => told.forEach((tell) => tell({ stage, done, total, cancellable: true })))
+    return label()
+  }
+  expect(await says('Building outfits', 0, 0)).toBe('Building outfits')
+  expect(await says('Building outfits', 9, 412)).toBe('Building 2%')
+  expect(await says('Building outfits', 412, 412)).toBe('Building outfits')
+  expect(await says('Checking files', 1, 2)).toBe('Updating')
+  await over('Updating')
+  expect(note()).not.toContain('Can’t')
+  expect(read('meshes/Silk/robe_1.nif')).toBe('of the mod')
+
+  await mount(props)
+  await visit('problems')
+  await until(() => text('main').includes('out of date'))
+  expect(text('main')).toContain('The outfits, clothes and looks are out of date')
+  await over('Update')
+  expect(read('meshes/Silk/robe_1.nif')).toBe('Mine: Silk')
+  await until(() => !text('main').includes('out of date'))
+  expect(text('main')).not.toContain('out of date')
+})
 
 test('a check of the mods that an update overtakes starts again', async () => {
   await setup()
@@ -207,28 +232,22 @@ test('a check of the mods that an update overtakes starts again', async () => {
     preview: { ...preview, inspect },
   })
   await over('Deploy')
-  expect(note()).toContain('Updated the clothes and looks')
+  expect(note()).toContain('Updated the outfits, clothes and looks')
 })
 
-test('Launch asks once before it builds outfits', async () => {
+test('Launch builds what is new first and asks nothing', async () => {
   await setup()
   const { api, starts } = skyrim()
   const { props } = watch()
   await mount({ ...props, launcher: api })
   await over('Launch')
-  expect(note()).toContain('1 outfit is new')
-  expect(starts()).toBe(0)
-  await over('Launch anyway')
   await until(starts)
   expect(starts()).toBe(1)
   expect(read(CLOTHES)).toContain('Silk')
-  expect(read('meshes/Silk/robe_1.nif')).toBe('of the mod')
-  // The same outfits are no question any more, also after a restart.
-  await mount({ ...props, launcher: api })
+  expect(read('meshes/Silk/robe_1.nif')).toBe('Mine: Silk')
   await over('Launch')
   await until(() => starts() > 1)
   expect(starts()).toBe(2)
-  expect(note()).not.toContain('new')
 
   // Whom the person leaves alone is no change of a mod, but Skyrim starts with it.
   const never = 'you chose it'
@@ -243,17 +262,12 @@ test('Launch asks once before it builds outfits', async () => {
   await put((rows) => [...rows, clothes('Wool')])
   await mount({ ...props, launcher: api })
   await over('Launch')
-  expect(note()).toContain('2 outfits are new')
-  await over('Build first')
   await until(() => starts() > 3)
   expect(starts()).toBe(4)
   expect(read('meshes/Wool/robe_1.nif')).toBe('Mine: Wool')
   expect(read(CLOTHES)).toContain('Wool')
-  await over('Launch')
-  await until(() => starts() > 4)
-  expect(starts()).toBe(5)
 
-  // Without the mod with the outfits something has to be done, but nothing is new.
+  // Without the mod with the outfits nothing is new, but they are not in the game.
   const { variants } = await load()
   const outfits = variants.filter(({ archive }) => archive?.filename === 'Files that Outfits wrote')
   const output = (await profile()).rows.find((row) =>
@@ -264,15 +278,13 @@ test('Launch asks once before it builds outfits', async () => {
   )
   await mount({ ...props, launcher: api })
   await over('Launch')
-  expect(note()).toContain('Outfits are out of dateThey no longer match your mods.')
-  await over('Update first')
-  await until(() => starts() > 5)
-  expect(starts()).toBe(6)
+  await until(() => starts() > 4)
+  expect(starts()).toBe(5)
   expect(read('meshes/Wool/robe_1.nif')).toBe('Mine: Wool')
   // It is long, and a busy computer needs more than the usual time for it.
 }, 120_000)
 
-test('BodySlide only builds the rest, and after a no Skyrim starts with all others', async () => {
+test('what only BodySlide can build is told once, and Update asks about it', async () => {
   await setup()
   await put((rows) => [...rows, clothes('Odd')])
   const { api, starts } = skyrim()
@@ -285,24 +297,42 @@ test('BodySlide only builds the rest, and after a no Skyrim starts with all othe
     asked.push('said no')
     return null
   }) as Desk['ask']
-  await mount({ ...props, desk: { ...props.desk, ask }, launcher: api })
+  const show = () => mount({ ...props, desk: { ...props.desk, ask }, launcher: api })
+  const robes = () => ['Silk', 'Odd'].map((name) => read(`meshes/${name}/robe_1.nif`))
+  await show()
   await over('Launch')
-  await over('Build first')
   await until(starts)
   expect(starts()).toBe(1)
-  expect(asked.splice(0)).toEqual(['ask', 'yes', 'said no', 'without', 'no', 'no', 'no'])
+  expect(asked.splice(0)).toEqual(Array(4).fill('without'))
   await until(() => note().includes('not built'))
   expect(note()).toContain('1 outfit not builtOnly BodySlide can build it.')
-  const robes = () => ['Silk', 'Odd'].map((name) => read(`meshes/${name}/robe_1.nif`))
   expect(robes()).toEqual(['Mine: Silk', 'of the mod'])
 
+  const wool = clothes('Wool')
+  await put((rows) => [...rows, wool])
+  await show()
+  await over('Deploy')
+  expect(note()).toContain('Updated the outfits, clothes and looks')
+
+  // Whoever presses Update wants all of them.
+  const again = async () => {
+    await put((rows) =>
+      rows.map((row) => (row.variantId === wool.variantId ? { ...row, enabled: yes } : row)),
+    )
+    const { id, revision } = await profile()
+    await deployment.apply((await deployment.preview({ id, revision })).id)
+    await show()
+    asked.length = 0
+    await visit('problems')
+    await until(() => text('main').includes('out of date'))
+    await over('Update')
+  }
+  await again()
+  expect(asked.slice(0, 4)).toEqual(['yes', 'said no', 'without', 'without'])
+  expect(note()).toContain('1 outfit not built')
   yes = true
-  await put((rows) => [...rows, clothes('Wool')])
-  await mount({ ...props, desk: { ...props.desk, ask }, launcher: api })
-  await over('Launch')
-  await over('Build first')
-  await until(() => starts() > 1)
-  expect(asked.slice(0, 3)).toEqual(['ask', 'yes', 'bodySlide'])
+  await again()
+  expect(asked.slice(0, 2)).toEqual(['yes', 'bodySlide'])
   expect(robes()).toEqual(['Mine: Silk', 'Mine: Odd'])
   expect(note()).not.toContain('not built')
 }, 120_000)
@@ -318,15 +348,15 @@ test('what fails keeps its last result, and Skyrim still starts', async () => {
   asked.length = 0
   await mount({ ...props, launcher: api })
   await over('Launch')
-  await over('Launch anyway')
   await until(starts)
   expect(starts()).toBe(1)
   await until(() => document.querySelector('.at-note'))
   expect(note()).toContain('Can’t update the clothes')
   expect(note()).toContain('There is a file refuse. The last clothes stay as they are.')
   expect([read(CLOTHES), read(LOOKS)]).toEqual(before)
-  expect(asked).toEqual(['ask', 'no'])
-  expect(deploys()).toBe(3)
+  expect(asked).toEqual(['without', 'without'])
+  expect(read('meshes/Wool/robe_1.nif')).toBe('Mine: Wool')
+  expect(deploys()).toBe(4)
 })
 
 test('clothes that need a mod that is gone do not keep Skyrim from starting', async () => {
@@ -388,7 +418,7 @@ test('an update can be cancelled, and a change meanwhile is not lost', async () 
   expect(label()).toBe('Cancelling')
   // It was just done with one of them, and does not go on.
   await act(async () =>
-    answer(() => ({ made: 'clothes', outfits: null, news: null, lost: 0, failed: null })),
+    answer(() => ({ made: 'clothes', left: 0, news: null, lost: 0, failed: null })),
   )
   await until(() => label() !== 'Cancelling')
   expect(asked).toHaveLength(2)

@@ -282,14 +282,11 @@ test('without anything to build, the meshes of the last build leave the game', a
   rows.push(mod(3, 'Empty', { [SETS + '/none.osp']: '', [BODYSLIDE]: 'made up' }))
   await dispatch({ type: 'save', target: { id: own.id, revision: own.revision }, rows })
   await mount()
-  // Atrium still has to deploy that.
+  // Atrium still has to deploy that, and looks at the outfits after it.
   await press('Deploy')
-  await until(() => read(IRON) && !existsSync(data(SETS + '/iron.osp')))
-  await builder()
-  await until(() => button('Remove old outfits'))
-  await press('Remove old outfits')
   await until(() => read(IRON) === 'iron')
   expect(existsSync(data(SILK))).toBe(false)
+  await builder()
   await until(() => status() === 'Nothing to build.')
   expect(status()).toBe('Nothing to build.')
 })

@@ -3,7 +3,6 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, expect, test, vi } from 'vitest'
 import { together, useOutfits } from '../features/builds'
 import type { Note } from '../features/Notice'
-import type { Outfits } from '../outfits'
 import type { Desk } from '../requests'
 import type { Progress } from '../types'
 

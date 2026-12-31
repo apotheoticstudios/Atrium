@@ -358,8 +358,8 @@ export function App(props: AppProps) {
     if (lost.current) throw lost.current
   }
 
-  /** The outfits that the person did not want to build before Skyrim starts, by profile. */
-  const [refused, setRefused] = useKept<Record<string, string>>('unbuilt', {})
+  /** Which outfits were missing when a deploy last said so, by profile. */
+  const [missing, setMissing] = useKept<Record<string, string>>('missing', {})
   const sent = useRef<Row[]>([])
   const deploy = useDeploy({
     api: deployment,
@@ -401,9 +401,10 @@ export function App(props: AppProps) {
       return done
     },
     stopUpdate: () => void props.desk?.cancel(),
-    refused: {
-      has: (reads) => refused[saved!.id] === reads,
-      add: (reads) => setRefused({ ...refused, [saved!.id]: reads }),
+    progress: props.desk?.progress,
+    told: {
+      has: (these) => missing[saved!.id] === these,
+      add: (these) => setMissing({ ...missing, [saved!.id]: these }),
     },
     onDone: ({ deployed: own }) => {
       const mods = new Map(now.current.data!.variants.map((v) => [v.id, v.modId]))
@@ -1146,7 +1147,7 @@ export function App(props: AppProps) {
     held,
     run: (id) => void run(id),
     recover: () => void deploy.check(),
-    update: () => void deploy.update('update').then(health.again),
+    update: () => void deploy.update().then(health.again),
     find: () => void findGame(),
     report: () => void showRun(),
     settings: (name) => opener('settings', SAVES + name)?.(),
@@ -1219,8 +1220,8 @@ export function App(props: AppProps) {
     })
     // SKSE can be one of the mods, so it is only there after that.
     const after = () => attempt('game', async () => launchIt((await act({ type: 'status' }))!))
-    if (first) await deploy.before(after, 'launch')
-    else if (made) await deploy.update('launch', after)
+    if (first) await deploy.before(after)
+    else if (made) await deploy.update(after)
   }
   function cannotLaunch({ label, detail }: Check, blockers: number): Note {
     const known = health.problems?.find((p) => p.level === 'blocked' && p.text === detail)

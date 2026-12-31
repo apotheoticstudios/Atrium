@@ -139,12 +139,6 @@ pub struct Outfits {
     rest: Map<String, Value>,
 }
 impl Outfits {
-    /// How many are new or not as they were.
-    pub(crate) fn changed(&self) -> u64 {
-        let builds = self.rest.get("builds").and_then(Value::as_array);
-        let changed = |build: &Value| build["changed"].as_u64();
-        builds.into_iter().flatten().filter_map(changed).sum()
-    }
     /// How many wait for a yes to BodySlide, since nothing else can build them.
     pub(crate) fn waiting(&self) -> u64 {
         let waiting = self.rest.get("bodySlide").and_then(Value::as_u64);
