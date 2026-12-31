@@ -348,24 +348,27 @@ impl Kinds {
         if tag.private && !ours.skimpy || is_other {
             return None;
         }
+        // Leggings are no shoes.
+        if is_foreign && part.slots & slots(&[37]) == 0 {
+            return None;
+        }
         let is_shoe = part.slots & FEET != 0;
+        // Thousands of pairs come here, and to find the style of one takes the longest.
         let style = |kind: Kind, tag: &Tag| {
             let main = ours.main.unwrap_or(Main::Simple);
             kind.style
                 .filter(|_| kind.main == ours.main)
                 .or_else(|| style_of(main, std::slice::from_ref(&tag.words)))
         };
-        let (own, other) = (style(ours, body), style(its, tag));
-        // Of armor it is what it is made of, but a skirt and a shirt can go together.
-        let differs = tag.class < 2 && own.is_some() && other.is_some() && own != other;
+        let styles = || Some((style(ours, body)?, style(its, tag)?));
         if is_foreign {
-            let is_same = own.is_some() && own == other;
-            // Leggings are no shoes.
-            let is_shoe = part.slots & slots(&[37]) != 0;
-            return is_shoe.then_some(if is_same { 60 } else { 70 });
+            let is_same = styles().is_some_and(|(own, other)| own == other);
+            return Some(if is_same { 60 } else { 70 });
         }
         let alike = alike(body, tag);
-        match alike < tag.best || differs {
+        // Of armor it is what it is made of, but a skirt and a shirt can go together.
+        let differs = || tag.class < 2 && styles().is_some_and(|(own, other)| own != other);
+        match alike < tag.best || differs() {
             false => Some(20 - alike.min(20)),
             true => is_shoe.then_some(50),
         }

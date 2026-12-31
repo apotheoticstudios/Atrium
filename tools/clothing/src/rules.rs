@@ -799,6 +799,26 @@ type Suited = HashMap<(usize, Vec<Id>, Fits), Vec<(Fit, Id)>>;
 /// a mod often has one armour as an outfit and as a piece.
 type Uniforms = HashMap<Id, BTreeSet<(Option<Id>, String)>>;
 
+/// What is the same for everybody who can have one of these things.
+struct Entry<'a> {
+    /// What chance goes by.
+    id: String,
+    /// The mod, if the rule names all of it and not only this one.
+    home: Option<&'a str>,
+    /// It is not from the game itself.
+    of_mod: bool,
+}
+
+/// What the choice for one person already found out for the next ones.
+#[derive(Default)]
+struct Shared<'a> {
+    suited: Suited,
+    uniforms: Uniforms,
+    entries: HashMap<(usize, Id), Entry<'a>>,
+    /// Why there is nothing for those who are alike.
+    whys: HashMap<(usize, Vec<Id>, Fits), &'static str>,
+}
+
 struct Planner<'a> {
     game: &'a Game,
     adults: Adults<'a>,
@@ -1293,7 +1313,7 @@ impl<'a> Planner<'a> {
             let chance = by_chance(&game.text_id(id), &kind.to_string());
             (!with.contains(&id), chance, id)
         });
-        let mut shared = (Suited::new(), Uniforms::new());
+        let mut shared = Shared::default();
         let gets = without.into_iter().filter(|somebody| {
             let (mut unless, mut odds) = (Vec::new(), 1.0);
             let choice = self.choose(
@@ -1333,7 +1353,7 @@ impl<'a> Planner<'a> {
         let mut counted: BTreeMap<usize, (usize, usize)> = BTreeMap::new();
         let mut other_body: BTreeMap<usize, Vec<Id>> = BTreeMap::new();
         let mut as_picked: BTreeMap<String, usize> = BTreeMap::new();
-        let mut shared = (Suited::new(), Uniforms::new());
+        let mut shared = Shared::default();
         for somebody in &self.npcs {
             let npc = somebody.npc;
             let person = &somebody.person;
@@ -1698,7 +1718,7 @@ impl<'a> Planner<'a> {
         what: What,
         number: usize,
         somebody: &Somebody<'a>,
-        (suited, uniforms): &mut (Suited, Uniforms),
+        shared: &mut Shared<'a>,
         unless: &mut Vec<String>,
         odds: &mut f32,
     ) -> Result<(Id, bool), String> {
@@ -1725,9 +1745,15 @@ impl<'a> Planner<'a> {
             }
         }
         let name = rule.chooses_for(game, person);
+        let Shared {
+            suited,
+            uniforms,
+            entries,
+            whys,
+        } = shared;
         let races = person.races(game).iter().map(|race| race.id).collect();
-        let able = suited.entry((number, races, person.is_female()));
-        let able = able.or_insert_with(|| {
+        let alike = (number, races, person.is_female());
+        let able = suited.entry(alike.clone()).or_insert_with(|| {
             let things = rule.things(what).iter().copied();
             let fitting = things.filter(|id| suits_person(game, rule, person, *id));
             let fitting = fitting.map(|id| (rule.fit(game, looks(game, person), id), id));
@@ -1749,23 +1775,40 @@ impl<'a> Planner<'a> {
             able.extend(made.map(|id| (rule.fit(game, looks(game, person), id), id)));
         }
         if able.is_empty() {
-            let combine = rule.combine.iter().filter(|_| what == What::Outfit);
-            let mut things = rule.things(what).iter().chain(combine);
-            if things.any(|id| lacks_mesh(game, person, *id)) {
-                return Err("would be invisible, because meshes are missing".into());
-            }
-            let mut all = rule.things(what).iter().chain(&rule.combine);
-            if all.any(|id| rule.fit(game, looks(game, person), *id) == Fit::Bare) {
-                return Err(
-                    "all that would fit leaves more of the body bare than it covers".into(),
-                );
-            }
-            let why = match rule.combine.is_empty() || what != What::Outfit {
-                true => "has a race or sex that none of these is made for",
-                false => "none of these pieces fits their race, sex and clothes",
-            };
-            return Err(why.into());
+            let why = whys.entry(alike).or_insert_with(|| {
+                let combine = rule.combine.iter().filter(|_| what == What::Outfit);
+                let mut things = rule.things(what).iter().chain(combine);
+                if things.any(|id| lacks_mesh(game, person, *id)) {
+                    return "would be invisible, because meshes are missing";
+                }
+                let mut all = rule.things(what).iter().chain(&rule.combine);
+                if all.any(|id| rule.fit(game, looks(game, person), *id) == Fit::Bare) {
+                    return "all that would fit leaves more of the body bare than it covers";
+                }
+                match rule.combine.is_empty() || what != What::Outfit {
+                    true => "has a race or sex that none of these is made for",
+                    false => "none of these pieces fits their race, sex and clothes",
+                }
+            });
+            return Err((*why).into());
         }
+        let names = match what {
+            What::Outfit => &rule.rule.outfits,
+            What::Sleep => &rule.rule.sleep_outfits,
+            What::Piece => &rule.rule.pieces,
+        };
+        for (_, id) in &able {
+            entries.entry((number, *id)).or_insert_with(|| {
+                let home = game.home(*id).map(|home| &*home.name);
+                let mut names = names.iter().chain(&rule.rule.mods);
+                Entry {
+                    id: chance_id(game, *id),
+                    home: home.filter(|home| names.any(|name| same(name, home))),
+                    of_mod: home.is_some_and(|home| !OF_THE_GAME.iter().any(|one| same(one, home))),
+                }
+            });
+        }
+        let entry = |id: &Id| &entries[&(number, *id)];
         let uniform = (rule.army(person), name.clone());
         let on_body = |id: Id| {
             let outfit = game.outfit(id);
@@ -1842,12 +1885,20 @@ impl<'a> Planner<'a> {
             }
             // Whether it puts these on is up to the game, but the same thing twice is too much.
             let carries: Vec<_> = person.carries().collect();
+            let has = has
+                .iter()
+                .map(|(thing, fits)| (covers(game, *thing), *fits));
+            let has: Vec<_> = has.collect();
+            let carries = carries.iter();
+            let carries: Vec<_> = carries
+                .map(|(thing, fits)| (*thing, covers(game, *thing), *fits))
+                .collect();
             let in_the_way = |id: Id| {
                 let worn = has.iter();
-                let worn = worn.map(|(thing, fits)| all([*fits, overlaps(game, *thing, id)]));
-                let carried = carries.iter().map(|(thing, fits)| match *thing == id {
+                let worn = worn.map(|(thing, fits)| all([*fits, hits(game, thing, id)]));
+                let carried = carries.iter().map(|(own, thing, fits)| match *own == id {
                     true => *fits,
-                    false => all([None, overlaps(game, *thing, id)]),
+                    false => all([None, hits(game, thing, id)]),
                 });
                 any(worn.chain(carried))
             };
@@ -1863,39 +1914,31 @@ impl<'a> Planner<'a> {
                 };
                 able.retain(|id| is_armor || !is_helmet(*id));
             }
-            able.retain(|id| in_the_way(*id) != Some(true));
+            let free = able.iter().map(|id| (*id, in_the_way(*id)));
+            let mut free: Vec<_> = free.filter(|(_, is)| *is != Some(true)).collect();
             // The hats of the game are for those whom none of a mod fits.
-            let of_mod = |id: &Id| {
-                let home = game.home(*id);
-                home.is_some_and(|home| !OF_THE_GAME.iter().any(|one| same(one, &home.name)))
-            };
-            if rule.rule.auto.top.is_some() && able.iter().any(of_mod) {
-                able.retain(of_mod);
+            if rule.rule.auto.top.is_some() && free.iter().any(|(id, _)| entry(id).of_mod) {
+                free.retain(|(id, _)| entry(id).of_mod);
             }
-            if able.iter().any(|id| in_the_way(*id) == Some(false)) {
-                able.retain(|id| in_the_way(*id) == Some(false));
+            if free.iter().any(|(_, is)| *is == Some(false)) {
+                free.retain(|(_, is)| *is == Some(false));
             } else {
                 unless.push("it has something else for the same place".into());
             }
+            able = free.into_iter().map(|(id, _)| id).collect();
         }
-        let names = match what {
-            What::Outfit => &rule.rule.outfits,
-            What::Sleep => &rule.rule.sleep_outfits,
-            What::Piece => &rule.rule.pieces,
-        };
         // A whole mod counts as one thing, or one with many outfits would win nearly always.
-        able.sort_by_cached_key(|thing| {
-            let id = chance_id(game, *thing);
-            let home = game.home(*thing).map_or("", |home| &home.name);
-            let mut names = names.iter().chain(&rule.rule.mods);
-            let entry = names.find(|name| same(name, home));
-            let entry = entry.map_or(&*id, |_| home);
-            Reverse((by_chance(&name, entry), by_chance(&name, &id)))
-        });
+        let chance = |(at, thing): (usize, &Id)| {
+            let Entry { id, home, .. } = entry(thing);
+            let own = by_chance(&name, id);
+            let whole = home.map_or(own, |home| by_chance(&name, home));
+            (Reverse((whole, own)), at)
+        };
+        let mut order: Vec<_> = able.iter().enumerate().map(chance).collect();
         // What is made of pieces is another one at each turn anyway.
         let is_free = what == What::Outfit && !rule.rule.uniform;
         let turn = rule.turn(person) % able.len().max(1);
-        let best = able.get(turn).copied();
+        let best = (!order.is_empty()).then(|| able[order.select_nth_unstable(turn).1.1]);
         let is_ours = best.is_some_and(|id| combine::is_ours(game, id));
         let more = is_free && (able.len() > 1 || is_ours);
         if let Some(best) = best.filter(|_| rule.rule.uniform) {
@@ -1921,15 +1964,24 @@ fn arrows(game: &Game, thing: Id) -> Option<Id> {
 /// If a piece needs a place of the body that an outfit or another piece has. "Maybe" if the game
 /// picks the pieces of the outfit. The same weapon twice is too much as well.
 fn overlaps(game: &Game, thing: Id, piece: Id) -> Fits {
-    let slots = game.armor(piece).map_or(0, |armor| armor.slots);
-    let hits = |id: Id| id == piece || game.armor(id).is_some_and(|armor| armor.slots & slots != 0);
+    hits(game, &covers(game, thing), piece)
+}
+
+/// What the game may take for each piece of this thing, and the places that it has.
+fn covers(game: &Game, thing: Id) -> Vec<Vec<(Id, u32)>> {
     let items = match game.outfit(thing) {
         Some(outfit) => &outfit.items,
         None => &vec![thing],
     };
-    any(items
-        .iter()
-        .map(|id| each(&game.things(*id), |id| hits(*id))))
+    let slots = |id: Id| (id, game.armor(id).map_or(0, |armor| armor.slots));
+    let covers = |id: &Id| game.things(*id).into_iter().map(slots).collect();
+    items.iter().map(covers).collect()
+}
+
+fn hits(game: &Game, covers: &[Vec<(Id, u32)>], piece: Id) -> Fits {
+    let slots = game.armor(piece).map_or(0, |armor| armor.slots);
+    let hits = |(id, own): &(Id, u32)| *id == piece || own & slots != 0;
+    any(covers.iter().map(|all| each(all, hits)))
 }
 
 pub fn find<'a>(
