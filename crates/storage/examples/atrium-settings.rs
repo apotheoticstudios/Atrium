@@ -38,6 +38,9 @@ fn main() {
             }
         }
         all.extend(plugins);
+        // A test can give whole mods too, such as one with settings in a save.
+        let whole = read(&data.join("MCM/Config/mods.json")).unwrap_or("[]".into());
+        all.extend(serde_json::from_str::<Vec<serde_json::Value>>(&whole).unwrap());
         let game = json!([{ "title": "Sneak", "key": 29 }]);
         let engine = if part.exists() { "on" } else { "ready" };
         let saves = json!({
@@ -55,7 +58,7 @@ fn main() {
         eprintln!("Not this value.");
         exit(1);
     }
-    let file = match name.ends_with(".ini") {
+    let file = match name.ends_with(".ini") || name.ends_with(".json") {
         true => data.join("SKSE/Plugins").join(name),
         false => data.join("MCM/Settings").join(format!("{name}.ini")),
     };

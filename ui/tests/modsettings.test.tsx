@@ -134,6 +134,8 @@ async function open(
     made?: () => SettingsMod
     /** Those of the other profiles, by their names. */
     others?: Record<string, Theirs[]>
+    /** What these wait for. */
+    theirs?: () => Promise<void> | void
   } = {},
 ) {
   await dispatch({ type: 'load' })
@@ -159,6 +161,7 @@ async function open(
       return structuredClone(more.mods ?? MODS)
     }
     if (type === 'saveModSettings') return more.made!()
+    if (type === 'otherSettings') await more.theirs?.()
     if (type === 'otherSettings')
       return others.get((body as unknown as { profileId: string }).profileId)
     if (type === 'setInSaves')
@@ -613,7 +616,9 @@ test('settings of another profile can be taken over', async () => {
     { name: 'Snow', id: 'bOn', value: true },
     { name: 'Rain.ini', id: 'iDrops:Main', value: 9 },
   ]
-  const { sent } = await open({ others: { Quest: there } })
+  const mods = structuredClone(MODS)
+  mods.mods[0].pages[0].settings.at(-1)!.value = false
+  const { sent } = await open({ mods, others: { Quest: there } })
   const line = () => lineOf('From another profile')
   await act(async () => line()!.click())
   await wait()
@@ -645,7 +650,8 @@ test('settings of another profile can be taken over', async () => {
 
 test('with more than two profiles, somebody says which one is meant', async () => {
   const one = (value: number) => [{ name: 'Rain.ini', id: 'iDrops:Main', value }]
-  await open({ others: { Quest: one(3), Winter: one(8) } })
+  let slow: Promise<void> | undefined
+  await open({ others: { Quest: one(3), Winter: one(8) }, theirs: () => slow })
   await act(async () => lineOf('From another profile')!.click())
   expect(text('.at-mcm .t-body')).toContain('Choose a profile')
   await press('Quest')
@@ -657,14 +663,22 @@ test('with more than two profiles, somebody says which one is meant', async () =
   await wait()
   expect(button('Winter')!.getAttribute('aria-pressed')).toBe('true')
   expect(row('Drops').querySelector('.kept')!.textContent).toBe('Use 8')
+  // What one of them has does not stay there for the other.
+  let go = () => {}
+  slow = new Promise((resolve) => (go = resolve))
+  await press('Quest')
+  expect(text('.at-mcm > .t-body')).toBe('Reading the settings of Quest')
+  expect(row('Drops')).toBeUndefined()
+  await act(async () => go())
 })
 
-test('it opens with the search for one setting', async () => {
+/** Only the window, with these settings, at this place. */
+async function alone(mods: ModSettings, at: string, off?: string) {
   await open()
   const host = document.body.appendChild(document.createElement('div'))
-  const ask = (async () => structuredClone(MODS)) as Desk['ask']
+  const ask = (async () => structuredClone(mods)) as Desk['ask']
   const nothing = () => {}
-  const at = async () => ({ id: 'default', revision: 0 })
+  const same = async () => ({ id: 'default', revision: 0 })
   const shown = { profile: await profile(), installed: { deployed: { id: 'default' } } }
   const window = (
     <ModSettingsWindow
@@ -672,14 +686,20 @@ test('it opens with the search for one setting', async () => {
         ComponentProps<typeof ModSettingsWindow>,
         'profile' | 'installed'
       >)}
-      {...{ save: at, refresh: at, tell: nothing, close: nothing, deploy: { go: nothing } }}
+      {...{ save: same, refresh: same, tell: nothing, close: nothing }}
+      deploy={{ off, go: nothing }}
       others={[]}
       desk={{ ...desk, ask }}
-      at="iDrops:Main"
+      at={at}
     />
   )
   await act(async () => createRoot(host).render(window))
   await wait(100)
+  return host
+}
+
+test('it opens with the search for one setting', async () => {
+  const host = await alone(MODS, 'iDrops:Main')
   expect(host.querySelector<HTMLInputElement>('input[type=search]')!.value).toBe('iDrops:Main')
   const names = [...host.querySelectorAll('.at-mcm li label')].map((label) => label.textContent)
   expect(names).toEqual(['Drops'])
@@ -862,6 +882,7 @@ test('one page has what is set in every save, and what was not', async () => {
   await until(() => sent.length)
   expect(sent).toEqual([{ name: 'FrostMenu', id: 'a\tb\tSnow', value: 'true' }])
   await until(() => lists() === 5)
+  expect(lists()).toBe(5)
   await press('Frost in every save')
   expect(saves.at(-1)).toEqual({ kind: 'keep', name: 'FrostMenu', id: '', on: false })
   expect(row('Twin').textContent).toContain('Only in the game')
@@ -884,13 +905,35 @@ test('settings in saves say what is missing', async () => {
   }
   await show({ on: false })
   expect(say()).toContain('Off. All settings stay as each save has them.')
+  const marked = () => lineOf('In every save')!.textContent!.includes('Something is not set')
+  expect(marked()).toBe(false)
+  await show({ others: ['MCM Memory'] })
+  expect(marked()).toBe(true)
+  await show({ engine: 'old' })
+  expect(marked()).toBe(true)
   await show({ seen: false })
+  expect(marked()).toBe(false)
   expect(say()).toContain('Start Skyrim and load a save.')
   await show({ take: true, others: ['MCM Memory'] }, { silent: true })
   expect(say()).toContain('MCM Memory also sets settings when you load a save')
   expect(say()).toContain('Start Skyrim and load that save.')
   expect(say()).toContain('nothing was set there: Frost')
-  await show({ engine: 'old' }, { leftOut: true })
+  await show({ engine: 'old' }, { leftOut: true, silent: true })
+  expect(say()).not.toContain('nothing was set there')
   expect(button('Update')).toBeDefined()
   expect(say()).toContain('Stay as each save has them: Frost')
+})
+
+test('without any settings, the page for all saves is still there', async () => {
+  const saves: Saves = { ...SAVES, engine: 'ready', seen: false }
+  await open({ mods: { mods: [], game: [], problems: [], saves } })
+  expect(say()).toContain('A new character starts without them')
+  expect(button('Turn on')!.disabled).toBe(false)
+})
+
+test('while nothing can be deployed, the part in the game cannot be added', async () => {
+  const saves: Saves = { ...SAVES, engine: 'ready', seen: false }
+  const host = await alone({ mods: [], game: [], problems: [], saves }, '', 'A deployment runs')
+  expect(host.querySelector<HTMLButtonElement>('.first button')!.disabled).toBe(true)
+  host.remove()
 })

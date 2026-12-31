@@ -49,6 +49,16 @@ const IN_SAVES: &str = "skse/plugins/atriumsettings.txt";
 /// The menus that it saw in the game, and itself.
 const SEEN: &str = "skse/plugins/atriumsettings.menus.txt";
 const IN_GAME: &str = "skse/plugins/atriumsettings.dll";
+/// The settings of plugins that are JSON. Most other files like these are rules and data.
+const JSON: [&str; 3] = [
+    "SKSE/Plugins/CommunityShaders/SettingsUser.json",
+    "SKSE/Plugins/QuickLootIE/DefaultConfig.json",
+    "SKSE/Plugins/SmoothCam.json",
+];
+/// Mods have pages for dMenu here. Each names the INI file with its settings.
+const PAGES: &str = "SKSE/Plugins/dMenu/customSettings";
+/// These INI files, by the key of the path in Data.
+type Paged = BTreeMap<String, String>;
 
 /// A mod with changed settings.
 #[derive(Debug, Serialize)]
@@ -101,6 +111,9 @@ struct Mod {
     name: String,
     title: String,
     pages: Vec<Page>,
+    /// The path in Data to its settings, if the name does not say it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    file: Option<String>,
     /// No mod brought the file with the settings, so a deployment leaves it where it is.
     #[serde(default)]
     shared: bool,
@@ -134,6 +147,9 @@ impl Mod {
     }
     fn file(&self) -> String {
         let name = self.name.to_lowercase();
+        if let Some(file) = &self.file {
+            return fold(file);
+        }
         match () {
             () if self.is_plugin() => format!("skse/plugins/{name}"),
             () if self.has("save") => IN_SAVES.into(),
@@ -151,7 +167,7 @@ impl Store {
     ) -> Result<ModSettings> {
         let program = program.ok_or(MISSING)?;
         let data = self.deployed_data(&target.id, false)?;
-        let (first, from) = self.originals(target)?;
+        let (first, from) = self.originals(target, &data)?;
         let mut all = list(&program, &data, first.path())?;
         let mut managed = self.0.prepare(
             "SELECT EXISTS(SELECT 1 FROM managed_files WHERE path_key IN (?1,'data/'||?1))",
@@ -179,7 +195,7 @@ impl Store {
         };
         let analysis = self.checked(&target)?;
         let data = tempfile::tempdir()?;
-        let mut there = HashSet::new();
+        let (mut others, mut there) = (Vec::new(), HashSet::new());
         for file in &analysis.files {
             let mut providers = file.providers.iter();
             let Some(winner) = providers.find(|p| p.variant_id == file.winner_id) else {
@@ -189,24 +205,35 @@ impl Store {
                 Some(key) => (key, winner.path.split_once('/').unwrap_or_default().1),
                 None => (&*file.key, &*winner.path),
             };
-            let is_menu = key.starts_with("mcm/config/") || key == SEEN;
+            let is_page = key.starts_with("skse/plugins/dmenu/") && key.ends_with(".json");
+            let is_menu = is_page || key.starts_with("mcm/config/") || key == SEEN;
             // The program only looks whether these are there.
             let is_plugin = [".esp", ".esm", ".esl"]
                 .iter()
                 .any(|end| key.ends_with(end));
             let is_sign = is_plugin && !key.contains('/') || key == IN_GAME;
-            if !is_menu && !is_sign && !is_settings(key) {
+            if !is_menu && !is_sign {
+                others.push((key, path, winner));
                 continue;
             }
             let to = data.path().join(path);
             fs::create_dir_all(to.parent().unwrap_or(data.path()))?;
             if is_sign {
                 fs::write(to, "")?;
+            } else {
+                // One that the library has lost says nothing.
+                let _ = fs::copy(self.1.join("blobs").join(&winner.digest), to);
+            }
+        }
+        let paged = paged(data.path());
+        for (key, path, winner) in others {
+            if !is_settings(key, &paged) {
                 continue;
             }
+            let to = data.path().join(path);
+            fs::create_dir_all(to.parent().unwrap_or(data.path()))?;
             let kept = self.kept_file(profile, key, &winner.variant_id)?;
             let from = kept.unwrap_or_else(|| self.1.join("blobs").join(&winner.digest));
-            // One that the library has lost says nothing.
             if fs::copy(from, to).is_ok() {
                 there.insert(key);
             }
@@ -247,7 +274,10 @@ impl Store {
     ) -> Result<()> {
         let program = program.ok_or(MISSING)?;
         let first = match missing {
-            true => Some(self.originals(target)?.0),
+            true => {
+                let data = self.deployed_data(&target.id, false)?;
+                Some(self.originals(target, &data)?.0)
+            }
             false => None,
         };
         let _guard = library::lock(&self.1)?;
@@ -304,30 +334,35 @@ impl Store {
         check(&self.0, target)?;
         let data = self.deployed_data(&target.id, true)?;
         let saved = self.saved_settings()?;
-        let brought = brought(&analysis, &saved);
+        let paged = paged(&data);
+        let brought = brought(&analysis, &saved, &paged);
         let (mut files, mut private) = (BTreeMap::new(), Vec::new());
+        let deep = JSON.into_iter().map(str::to_owned);
+        let mut there: Paged = deep.map(|path| (fold(&path), path)).collect();
+        there.extend(paged.clone());
         for folder in ["MCM/Settings", "SKSE/Plugins"] {
             let inside = match fs::read_dir(data.join(folder)) {
                 Err(error) if error.kind() == ErrorKind::NotFound => continue,
                 inside => inside?,
             };
             for file in inside {
-                let file = file?;
-                let path = format!("{folder}/{}", file.file_name().to_string_lossy());
-                let key = fold(&path);
-                let file = file.path();
-                if !is_settings(&key) || !is_regular(&file) {
-                    continue;
-                }
-                let of_mod = brought.get(&*key).map(|winner| &winner.digest);
-                if of_mod.is_some() && preview::digest(&file).as_ref() == of_mod {
-                    continue;
-                }
-                if is_private(&String::from_utf8_lossy(&fs::read(&file)?)) {
-                    private.push(path);
-                } else {
-                    files.insert(key, (path.clone(), file, path, false));
-                }
+                let path = format!("{folder}/{}", file?.file_name().to_string_lossy());
+                there.insert(fold(&path), path);
+            }
+        }
+        for (key, path) in there {
+            let file = data.join(&path);
+            if !is_settings(&key, &paged) || !is_regular(&file) {
+                continue;
+            }
+            let of_mod = brought.get(&*key).map(|winner| &winner.digest);
+            if of_mod.is_some() && preview::digest(&file).as_ref() == of_mod {
+                continue;
+            }
+            if is_private(&String::from_utf8_lossy(&fs::read(&file)?)) {
+                private.push(path);
+            } else {
+                files.insert(key, (path.clone(), file, path, false));
             }
         }
         let settings: Vec<_> = files.values().map(|(path, ..)| path.clone()).collect();
@@ -410,28 +445,32 @@ impl Store {
 
     /// The files of SKSE plugins as their mods brought them, in a folder like Data, and the ID of
     /// the version that each is from.
-    fn originals(&mut self, target: &Target) -> Result<(TempDir, HashMap<String, String>)> {
+    fn originals(
+        &mut self,
+        target: &Target,
+        data: &Path,
+    ) -> Result<(TempDir, HashMap<String, String>)> {
         let analysis = self.checked(target)?;
         let saved = self.saved_settings()?;
         let folder = tempfile::tempdir()?;
         let plugins = folder.path().join("SKSE/Plugins");
         fs::create_dir_all(&plugins)?;
         let mut from = HashMap::new();
-        for (key, winner) in brought(&analysis, &saved) {
+        for (key, winner) in brought(&analysis, &saved, &paged(data)) {
             let Some(name) = key.strip_prefix("skse/plugins/") else {
                 continue;
             };
             from.insert(name.to_owned(), winner.variant_id.clone());
+            let to = plugins.join(name);
+            fs::create_dir_all(to.parent().unwrap_or(&plugins))?;
             // One that the library has lost has no default either.
-            let _ = fs::copy(
-                self.1.join("blobs").join(&winner.digest),
-                plugins.join(name),
-            );
+            let _ = fs::copy(self.1.join("blobs").join(&winner.digest), to);
         }
         Ok((folder, from))
     }
 
-    /// Files of SKSE plugins do not say which mod they are from.
+    /// Files of SKSE plugins do not say which mod they are from. Pages of dMenu and the JSON files
+    /// that are known have a name of their own.
     fn name_plugins(&self, from: &HashMap<String, String>, mods: &mut [Mod]) -> Result<()> {
         let mut names = HashMap::new();
         for variant in from.values() {
@@ -439,7 +478,8 @@ impl Store {
             let name: String = self.0.query_row(sql, [variant], |r| r.get(0))?;
             names.insert(variant, name);
         }
-        for one in mods.iter_mut().filter(|one| one.is_plugin()) {
+        let is_nameless = |one: &&mut Mod| one.is_plugin() && !one.name.ends_with(".json");
+        for one in mods.iter_mut().filter(is_nameless) {
             if let Some(variant) = from.get(&one.name.to_lowercase()) {
                 let named = &names[variant];
                 one.title = match from.values().filter(|other| *other == variant).count() {
@@ -452,8 +492,44 @@ impl Store {
     }
 }
 
+/// Where the settings of the pages for dMenu are that this folder has, as the program finds them.
+fn paged(data: &Path) -> Paged {
+    let mut all = Paged::new();
+    for page in fs::read_dir(data.join(PAGES))
+        .into_iter()
+        .flatten()
+        .flatten()
+    {
+        let page = page.path();
+        let text = fs::read_to_string(&page).unwrap_or_default();
+        let text = serde_json::from_str::<Value>(text.trim_start_matches('\u{feff}'));
+        let Ok(text) = text else { continue };
+        let path = match text["ini"].as_str() {
+            Some(ini) => {
+                let parts = ini.split(['/', '\\']).filter(|part| !part.is_empty());
+                parts.skip(1).collect::<Vec<_>>().join("/")
+            }
+            None => {
+                let name = page.file_stem().unwrap_or_default().to_string_lossy();
+                format!("{PAGES}/ini/{name}.ini")
+            }
+        };
+        // A page can lead anywhere, but settings are only taken from here.
+        let is_odd = |part: &str| part.starts_with('.') || part.contains(':');
+        let key = fold(&path);
+        if key.starts_with("skse/plugins/") && key.ends_with(".ini") && !path.split('/').any(is_odd)
+        {
+            all.insert(key, path);
+        }
+    }
+    all
+}
+
 /// Whether the page shows the settings in this file, or it is the list of a tool.
-fn is_settings(key: &str) -> bool {
+fn is_settings(key: &str, paged: &Paged) -> bool {
+    if paged.contains_key(key) || JSON.iter().any(|path| fold(path) == key) {
+        return true;
+    }
     let (folder, name) = key.rsplit_once('/').unwrap_or_default();
     match folder {
         "mcm/settings" => name.ends_with(".ini") || name.ends_with(".json"),
@@ -468,6 +544,7 @@ fn is_settings(key: &str) -> bool {
 fn brought<'a>(
     analysis: &'a Analysis,
     saved: &HashMap<String, String>,
+    paged: &Paged,
 ) -> HashMap<&'a str, &'a Provider> {
     let mut all = HashMap::new();
     for file in &analysis.files {
@@ -476,7 +553,7 @@ fn brought<'a>(
         let mut others = others.filter(|p| !saved.contains_key(&p.variant_id));
         let winner = others.clone().find(|p| p.variant_id == file.winner_id);
         if let Some(winner) = winner.or_else(|| others.next_back()) {
-            if is_settings(key) {
+            if is_settings(key, paged) {
                 all.insert(key, winner);
             }
         }
@@ -499,12 +576,14 @@ fn is_private(text: &str) -> bool {
     let has = |text: &str, words: &[&str]| words.iter().any(|word| text.contains(word));
     text.lines().any(|line| {
         let line = line.trim_start().to_lowercase();
-        let Some((key, value)) = line.split_once('=') else {
+        // In JSON, a name has quotation marks.
+        let sign = if line.starts_with('"') { ':' } else { '=' };
+        let Some((key, value)) = line.split_once(sign) else {
             return false;
         };
         let key = key.replace(['_', '-', ' '], "");
         let secret = ["apikey", "password", "passwort", "secret", "token"];
-        let there = !value.trim().trim_matches('"').is_empty();
+        let there = !value.trim().trim_matches(['"', ',']).is_empty();
         let home = [r"\users\", "/users/", "/home/"];
         !line.starts_with([';', '#']) && (has(&key, &secret) && there || has(value, &home))
     })
@@ -807,6 +886,154 @@ mod tests {
         assert_eq!(of(&mut world), start);
         world.store.other_settings(stand_in(), "gone").unwrap_err();
         assert!(world.store.other_settings(None, &id).is_err());
+    }
+
+    #[test]
+    fn of_another_profile_only_its_own_files_count() {
+        let mut world = world();
+        let setting = |id: &str, place: &str, value: Value, kept: Option<bool>| json!({ "id": id, "place": place, "value": value, "default": null, "kept": kept });
+        let whole = |name: &str, settings: Value| json!({ "name": name, "title": name, "pages": [{ "title": "", "settings": settings }] });
+        let mods = json!([
+            // The first has a menu, and only what its mod says.
+            whole("Elm", json!([setting("bNew", "file", json!(true), None)])),
+            whole(
+                "Oak",
+                json!([
+                    setting("iJump", "hotkeys", json!(30), None),
+                    setting("bUnknown", "file", Value::Null, None),
+                    setting("bGame", "game", json!(true), None),
+                ])
+            ),
+            whole(
+                "Fir",
+                json!([
+                    setting("bWanted", "save", json!(true), Some(true)),
+                    setting("bSeen", "save", json!(true), None),
+                    setting("bLeft", "save", json!(true), Some(false)),
+                ])
+            ),
+        ]);
+        let mods = mods.to_string();
+        world.add("Menus", &[("MCM/Config/mods.json", mods.as_bytes())]);
+        let of = |world: &mut World| {
+            let id = world.target().id;
+            let theirs = world.store.other_settings(stand_in(), &id).unwrap();
+            let there = ["Elm", "Oak", "Fir"];
+            let mut ids: Vec<_> = theirs
+                .iter()
+                .filter(|s| there.contains(&&*s.name))
+                .collect();
+            ids.retain(|s| s.id != "bLeaves");
+            ids.iter().map(|s| s.id.clone()).collect::<Vec<_>>()
+        };
+        assert_eq!(of(&mut world), [""; 0]);
+        world.add("Keys", &[("MCM/Settings/keybinds.json", b"{}")]);
+        assert_eq!(of(&mut world), ["iJump"]);
+        world.add("Saves", &[("SKSE/Plugins/AtriumSettings.txt", b"")]);
+        assert_eq!(of(&mut world), ["iJump", "bWanted"]);
+    }
+
+    #[test]
+    fn json_files_and_those_of_dmenu_are_settings_too() {
+        let mut world = world();
+        let shaders = "SKSE/Plugins/CommunityShaders/SettingsUser.json";
+        let page = |ini: &str| json!({ "ini": ini, "data": [] }).to_string();
+        let lamp = page(r"Data\SKSE\Plugins\Lamps\Oil.ini");
+        let outside = page(r"Data\SKSE\Plugins\..\..\Skyrim.ini");
+        let ours = [
+            (shaders, &b"{}"[..]),
+            ("SKSE/Plugins/Other/Rules.json", b"{}"),
+            (
+                "SKSE/Plugins/dMenu/customSettings/Oil.json",
+                lamp.as_bytes(),
+            ),
+            (
+                "SKSE/Plugins/dMenu/customSettings/Out.json",
+                outside.as_bytes(),
+            ),
+            ("SKSE/Plugins/dMenu/customSettings/Odd.json", b"odd"),
+            (
+                "SKSE/Plugins/dMenu/customSettings/Own.json",
+                b"\xef\xbb\xbf{}",
+            ),
+            ("SKSE/Plugins/Lamps/Oil.ini", b"bBurn=1"),
+            ("Skyrim.ini", b"bOwn=1"),
+        ];
+        world.add("More", &ours);
+        let target = world.target();
+        deploy(&mut world, Some(target.clone()));
+        let folder = data(&world);
+        let mut paged = paged(&folder);
+        let own = "skse/plugins/dmenu/customsettings/ini/own.ini";
+        assert!(paged.remove(own).is_some());
+        assert_eq!(
+            paged.into_iter().collect::<Vec<_>>(),
+            [(
+                "skse/plugins/lamps/oil.ini".into(),
+                "SKSE/Plugins/Lamps/Oil.ini".into(),
+            )]
+        );
+
+        // The program gets them as the mods brought them.
+        let (first, from) = world.store.originals(&target, &folder).unwrap();
+        for key in ["communityshaders/settingsuser.json", "lamps/oil.ini"] {
+            assert!(
+                first.path().join("SKSE/Plugins").join(key).is_file(),
+                "{key}"
+            );
+            assert!(from.contains_key(key), "{key}");
+        }
+        assert!(!from
+            .keys()
+            .any(|key| key.contains("rules") || key.contains("skyrim")));
+
+        // They have a name of their own, and belong to a mod.
+        let mods = json!([
+            { "name": "dMenu/Oil.json", "title": "Oil", "file": "SKSE/Plugins/Lamps/Oil.ini", "pages": [] },
+            { "name": "dMenu/Own.json", "title": "Own", "file": "SKSE/Plugins/dMenu/customSettings/ini/Own.ini", "pages": [] },
+            { "name": "CommunityShaders/SettingsUser.json", "title": "Community Shaders", "pages": [{ "title": "",
+              "settings": [{ "id": "a", "place": "plugin", "value": 1, "default": null }] }] },
+        ]);
+        fs::create_dir_all(folder.join("MCM/Config")).unwrap();
+        fs::write(folder.join("MCM/Config/mods.json"), mods.to_string()).unwrap();
+        let all = ask(&mut world);
+        let all = all["mods"].as_array().unwrap();
+        let all: Vec<_> = all[all.len() - 3..]
+            .iter()
+            .map(|one| json!([one["title"], one["shared"]]))
+            .collect();
+        let expected = [
+            json!(["Oil", false]),
+            json!(["Own", true]),
+            json!(["Community Shaders", false]),
+        ];
+        assert_eq!(all, expected);
+
+        // What changed goes into the mod of all settings, and nothing else of these folders.
+        let changed = |name: &str| fs::write(folder.join(name), "bBurn=0").unwrap();
+        for (name, _) in ours {
+            if name != "SKSE/Plugins/dMenu/customSettings/Oil.json" {
+                changed(name);
+            }
+        }
+        save(&mut world).unwrap();
+        let ours = [
+            "MCM/Settings/Ash.ini",
+            shaders,
+            "SKSE/Plugins/Lamps/Oil.ini",
+        ];
+        let rows = read_rows(&world.store.0, "default").unwrap();
+        let files = world.store.list_files(&rows.last().unwrap().variant_id);
+        let files: Vec<_> = files.unwrap().into_iter().map(|file| file.path).collect();
+        assert_eq!(files, ours);
+        for (text, private) in [
+            (r#"  "token": "abc","#, true),
+            (r#"  "token": "","#, false),
+            (r#""Folder": "C:\\Users\\somebody""#, true),
+            (r#""Title": "token""#, false),
+        ] {
+            assert_eq!(is_private(text), private, "{text}");
+        }
     }
 
     #[test]
