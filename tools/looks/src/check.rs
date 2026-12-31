@@ -10,7 +10,7 @@ use shared::project::{Project, Set};
 use shared::{bodies_of_preset, installed};
 use std::collections::BTreeSet;
 use std::io;
-use std::path::PathBuf;
+use std::path::Path;
 
 #[derive(Debug, Default)]
 pub struct Report {
@@ -58,10 +58,18 @@ fn family_of_morphs(shapes: &[(String, Vec<String>)]) -> Option<&'static str> {
     }
 }
 
-/// shortcut: without what is not deployed yet, since the outfit builder reads it from one folder.
-/// Presets of a new mod are only there after its deploy. Enough while Atrium deploys mods first.
-pub fn bodyslide(data: &Data) -> PathBuf {
-    data.folder.join("CalienteTools").join("BodySlide")
+/// What BodySlide has, without the files of a mod that is turned off but still deployed.
+/// shortcut: presets of a new mod are only there after its deploy, since the outfit builder reads
+/// them from one folder. Its `presets_in` could read them from the library.
+pub fn bodyslide(data: &Data) -> io::Result<Project> {
+    let mut project = Project::read(&data.folder.join("CalienteTools").join("BodySlide"))?;
+    let is_there = |file: &Path| {
+        let inside = file.strip_prefix(&data.folder).unwrap_or(file);
+        data.find(&inside.to_string_lossy()).is_some()
+    };
+    project.presets.retain(|preset| is_there(&preset.file));
+    project.sets.retain(|set| is_there(&set.path));
+    Ok(project)
 }
 
 pub fn check(files: &Files, project: &Project, skins: &[String]) -> io::Result<Report> {

@@ -1223,11 +1223,30 @@ test('a pinned one opens its own window from every page', async () => {
   expect(text('.at-bench h2')).toBe('NPC clothing')
 })
 
-test('whoever has no shapes or skins yet can look for some', async () => {
+test('whoever has no shapes or skins yet can install a body, or look for some', async () => {
   await made(() => ({ ...IS, presets: [], skins: [], paints: [] }))
-  expect(status()).toBe('Your mods have no shape or skin that fits. Install one, then deploy.')
+  expect(status()).toBe('Your mods have no shape or skin that fits yet.')
+  const offered = () => ['CBBE 3BA', 'HIMBO'].filter((name) => button(`Install ${name}`))
+  for (const page of ['General', 'Guards', 'Your character']) {
+    await go(page)
+    expect([page, ...offered()]).toEqual([page, 'CBBE 3BA', 'HIMBO'])
+  }
+  await go('General')
+  // There is nothing that they could get.
+  expect(button('Shapes for old people')).toBeUndefined()
   await press('Browse mods')
   expect(dialog()).toBeNull()
+})
+
+test('whoever only has shapes for women is offered some for men', async () => {
+  await made(() => ({ ...IS, presets: [shape('Slim', 'female')] }))
+  const offered = () => ['CBBE 3BA', 'HIMBO'].filter((name) => button(`Install ${name}`))
+  await press('Give everyone a look')
+  await looked()
+  expect(offered()).toEqual(['HIMBO'])
+  // There is something to choose here.
+  await go('Guards')
+  expect(offered()).toEqual([])
 })
 
 test('people can have a height of their own, also without anything else', async () => {

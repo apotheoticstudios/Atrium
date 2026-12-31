@@ -184,7 +184,7 @@ fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
 fn check(data: &Data, skins: &[String]) -> Result<bool, String> {
     let place = data.folder.display().to_string();
     let files = Files::read(data).map_err(named(&place))?;
-    let project = Project::read(&check::bodyslide(data)).map_err(named(&place))?;
+    let project = check::bodyslide(data).map_err(named(&place))?;
     let report = check::check(&files, &project, skins).map_err(named(&place))?;
     report.bodies.iter().for_each(|line| println!("{line}"));
     say("Does not fit", &report.wrong);
@@ -227,7 +227,7 @@ fn write(
     let game = Game::read_everything(data, Path::new(plugins)).map_err(named(&sources))?;
     let all_files = Files::read(data).map_err(named(&place))?;
     let mut others = Others::read(&all_files, &game).map_err(|e| e.to_string())?;
-    let project = Project::read(&check::bodyslide(data)).map_err(named(&place))?;
+    let project = check::bodyslide(data).map_err(named(&place))?;
     let mut report = check::check(&all_files, &project, &[]).map_err(named(&place))?;
     let mut all = presets::of_obody(&project);
     let paints = paints::find(&all_files).map_err(named(&place))?;

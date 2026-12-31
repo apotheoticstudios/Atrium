@@ -99,6 +99,11 @@ const NEEDED = [
 ]
 /** What bodies with physics need, on Nexus Mods. */
 const SKELETON = { name: 'XP32 Maximum Skeleton', page: 1988 }
+/** The usual bodies that bring shapes, for whoever has none yet. */
+const BODIES = [
+  { sex: 'female', name: 'CBBE 3BA', page: 30174 },
+  { sex: 'male', name: 'HIMBO', page: 46311 },
+] as const
 const SEXES: Record<Sex, string> = { female: 'women', male: 'men' }
 const STARTS: (Tile & { value: Start })[] = [
   { value: 'natural', name: 'Natural', about: 'Ordinary people, few extremes' },
@@ -266,7 +271,7 @@ export function Looks({
                       ? 'Everybody looks as before again once you save.'
                       : shapes || skins
                         ? `Your mods have ${count(shapes!, 'shape')} and ${count(skins!, 'skin')} that fit.`
-                        : 'Your mods have no shape or skin that fits. Install one, then deploy.'
+                        : 'Your mods have no shape or skin that fits yet.'
   /** How many people get a look, and for how many of them it is another one. */
   function stands() {
     const all = `${people(dressed)} ${dressed === 1 ? 'gets' : 'get'} a look`
@@ -535,6 +540,22 @@ export function Looks({
     ],
   ] as const
   const zero = nothing && !needed
+  /** What to install for whoever has no shapes yet. */
+  const bodies = BODIES.filter(({ sex }) => !is.presets.some((one) => one.sex === sex)).map(
+    ({ sex, name, page }) => (
+      <Part
+        key={name}
+        title={`Shapes for ${SEXES[sex]}`}
+        about={`Your mods have none. The body ${name} brings some.`}
+        aside={supply(page, name)}
+      />
+    ),
+  )
+  /** There is nothing to choose on the page of a group, a person or your character. */
+  const isBare =
+    !presets.length &&
+    !rule?.stay &&
+    (at === YOU || (!isPage(at) && !is.skins.length && !is.paints.length))
   const failed = !!played?.problems.length
   const last = played && !zero && <LastGame played={played} got="a look" />
   const byFit = (from: Parameters<typeof tilesOf>[0], whose = false) => tilesOf(from, words, whose)
@@ -1302,6 +1323,7 @@ export function Looks({
                 all look the same. Children and people with a skin of their own stay as they are.
               </p>
             )}
+            {zero && bodies}
             <Problems {...{ plan, open, supply }} disabled={saving} />
             {failed && last}
             {everybody && (
@@ -1340,6 +1362,7 @@ export function Looks({
                   'Shapes',
                   'How many of 100 people get each type. Those that you do not set share the rest. What is made for a person, a race or a faction always comes first.',
                 )}
+                {bodies}
                 {sliders('skins', 'Skins', 'How many of 100 people get a skin of each type.')}
                 {sliders(
                   'paints',
@@ -1400,22 +1423,25 @@ export function Looks({
                 />
               )}
             </Part>
-            <Part
-              title="Old people"
-              about="They keep the body that they have, unless you choose a shape for them. If this is on, they get one by chance too."
-              aside={
-                <Switch
-                  label="Shapes for old people"
-                  on={old}
-                  disabled={saving}
-                  set={(on) => choose({ ...all, old: on || undefined })}
-                />
-              }
-            />
+            {(old || shapes! > 0) && (
+              <Part
+                title="Old people"
+                about="They keep the body that they have, unless you choose a shape for them. If this is on, they get one by chance too."
+                aside={
+                  <Switch
+                    label="Shapes for old people"
+                    on={old}
+                    disabled={saving}
+                    set={(on) => choose({ ...all, old: on || undefined })}
+                  />
+                }
+              />
+            )}
             <Problems {...{ plan, open, supply }} hints disabled={saving} />
             {!failed && last}
           </>
         )}
+        {isBare && bodies}
       </section>
     </Bench>
   )

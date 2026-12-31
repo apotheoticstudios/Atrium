@@ -2557,6 +2557,11 @@ fn files_that_are_not_deployed_yet_count_as_if_they_were() {
     }
     setup.texture("OSkin\\Old\\femalebody_1.dds");
     over += "textures/OSkin/Old/femalebody_1.dds\t\n";
+    // Of a body mod that was turned off.
+    let bodyslide = "CalienteTools/BodySlide";
+    let gone = br#"<SliderPresets><Preset name="Gone" set="CBBE Body"><SetSlider name="Waist" size="big" value="50"/></Preset></SliderPresets>"#;
+    setup.write(&format!("{bodyslide}/SliderPresets/Gone.xml"), gone);
+    over += &format!("{bodyslide}/SliderPresets/Gone.xml\t\n");
     setup.write("Coats_DISTR.ini", b"Item = 0xD11~Skyrim.esm|Celann");
     setup.write("SKSE/Plugins/skee64.ini", b"[Features]\nbEnableBodyGen=0");
     setup.write("Gerda.esp", &Made::new(LIGHT, &["Skyrim.esm"]).bytes());

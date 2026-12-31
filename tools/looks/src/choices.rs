@@ -10,7 +10,7 @@ use serde::Serialize;
 use shared::bodies::named_in;
 use shared::bodies_of_preset;
 use shared::groups::GROUPS;
-use shared::project::{Preset, Project};
+use shared::project::Preset;
 use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::Path;
@@ -207,7 +207,7 @@ pub fn choices(data: &Data, plugins: Option<&Path>, mods: Option<&Path>) -> io::
     let game = plugins.map(|plugins| Game::read_everything(data, plugins));
     let game = game.transpose()?;
     let special = game.as_ref().map(Special::read).unwrap_or_default();
-    let project = Project::read(&check::bodyslide(data))?;
+    let project = check::bodyslide(data)?;
     let report = check::check(&files, &project, &[])?;
     // The body of the game cannot change its shape.
     let changes = |sex| {

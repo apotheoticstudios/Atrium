@@ -412,7 +412,7 @@ A problem that another tool can repair has `open`: the `kind` of that tool, and 
 **`--skins <file>`** goes with `choices`, `why` and `write --json`. Most skin mods write over the same files, so the Data folder only has those of one of them. This list names the files of each mod, and then every mod with a whole skin is one that a rule can name. How a line looks, and what counts as whole, is in section 10 of [LINKS.md](LINKS.md).
 `write` then has `files`: what the output still needs, with `to` and `from`. The program does not copy them, since they are large.
 
-**`--over <file>`** goes with all four commands. It names files that count although they are not deployed yet, in the same form as for NPC clothing above. Only the files of BodySlide count from the Data folder alone, so the presets of a new mod are there after its deploy.
+**`--over <file>`** goes with all four commands. It names files that count although they are not deployed yet, in the same form as for NPC clothing above. Only the presets of a new mod are there after its deploy. Those of a mod that is turned off are gone at once.
 
 The rules, from top to bottom:
 
