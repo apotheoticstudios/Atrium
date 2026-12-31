@@ -53,18 +53,29 @@ fn whole(value: &Value) -> Option<i64> {
     value.as_str().map_or(value.as_i64(), code)
 }
 
-/// A key that was taken away is 0 in its file, and that could be anything. The file of the mod says
-/// what it is.
+/// A key that was taken away is 0 in its file, and that could be anything. One key alone does not say
+/// that others can be held with it. The file of the mod says what it is.
 pub fn is_still_a_key(old: &mut Setting, brought: &Setting) {
-    let Kind::Key { windows, form, .. } = brought.kind else {
+    let Kind::Key {
+        windows,
+        form,
+        combo,
+    } = brought.kind
+    else {
         return;
     };
-    let none = match &old.value {
+    let is_read = matches!(old.kind, Kind::Key { .. });
+    let key = match &old.value {
         Value::String(text) if text.is_empty() || text == "NONE" => Some(0),
-        value => whole(value).filter(|key| matches!(key, -1 | 0)),
+        value => whole(value).and_then(|key| match key {
+            -1 | 0 => Some(key),
+            _ if !combo => None,
+            _ if windows && !is_read => from_windows(key),
+            _ => Some(key).filter(|key| (1..=281).contains(key)),
+        }),
     };
-    if let Some(none) = none {
-        (old.kind, old.value) = (Kind::key(windows, form), none.into());
+    if let Some(key) = key {
+        (old.kind, old.value, old.why) = (Kind::key(windows, form), key.into(), brought.why);
         old.help.clone_from(&brought.help);
     }
 }

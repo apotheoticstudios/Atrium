@@ -86,14 +86,20 @@ pub fn read(
         for one in settings.iter_mut().chain(&mut brought) {
             comments::explain(one, windows);
         }
-        // Beside keys with names, as in `Lamp = RCtrl+N`, an empty text is no key.
+        // Beside keys with names, as in `Lamp = RCtrl+N`, an empty text is no key, and others can be
+        // held with a single one.
         let named =
             |one: &&Setting| matches!(one.kind, Kind::Key { form, .. } if form == Form::Names);
         let all = settings.iter().chain(&brought).filter(named);
         let groups: HashSet<_> = all.map(|one| one.group.clone()).collect();
         for one in settings.iter_mut().chain(&mut brought) {
-            if one.value == "" && comments::is_among_keys(&one.id) && groups.contains(&one.group) {
+            if !groups.contains(&one.group) {
+                continue;
+            }
+            if one.value == "" && comments::is_among_keys(&one.id) {
                 (one.kind, one.value) = (Kind::key(false, Form::Names), 0.into());
+            } else if matches!(one.kind, Kind::Key { form, .. } if form == Form::Name) {
+                one.kind = Kind::key(false, Form::Names);
             }
         }
         for mut new in brought {

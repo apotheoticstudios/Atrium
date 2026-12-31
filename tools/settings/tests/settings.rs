@@ -2448,6 +2448,51 @@ fn keys_with_names_and_those_below_a_title_are_keys() {
 }
 
 #[test]
+fn a_combination_can_come_back_after_a_single_key() {
+    let (data, first) = (Data::new("back"), Data::new("back-first"));
+    let folder = first.0.to_str().unwrap();
+    let files = [
+        ("Lamp.ini", "[Hotkeys]\nsLight = RCtrl+N\n"),
+        ("Rain.ini", "[Keys]\nToggleKeys=0x2A+0x2F\nWord=2\n"),
+        (
+            "Snow.ini",
+            "[Keys]\n; Windows VK codes, a combination\nDump Hotkey=17, 112\n",
+        ),
+    ];
+    for (name, text) in files {
+        data.write(&format!("SKSE/Plugins/{}", name.replace("ini", "dll")), "");
+        data.write(&format!("SKSE/Plugins/{name}"), text);
+        first.write(&format!("SKSE/Plugins/{name}"), text);
+    }
+    // No mod brought this one, but the key beside it says it.
+    data.write("SKSE/Plugins/Oak.dll", "");
+    let oak = "[Hotkeys]\nsOpen = RCtrl+N\nsClose = Ctrl+K\n";
+    data.write("SKSE/Plugins/Oak.ini", oak);
+    let set = |name: &str, id: &str, key: &str| data.run("set", &[name, id, key, folder]).unwrap();
+    for (name, id, combination) in [
+        ("Lamp.ini", "sLight:Hotkeys", "157+49"),
+        ("Rain.ini", "ToggleKeys:Keys", "42+47"),
+        ("Snow.ini", "Dump Hotkey:Keys", "29+59"),
+        ("Oak.ini", "sClose:Hotkeys", "29+37"),
+    ] {
+        for single in ["37", "0"] {
+            set(name, id, single);
+            let list: Value = serde_json::from_str(&data.run("list", &[folder]).unwrap()).unwrap();
+            let mods = list["mods"].as_array().unwrap();
+            let one = mods.iter().find(|one| one["name"] == name).unwrap();
+            let all = one["pages"][0]["settings"].as_array().unwrap();
+            let key = all.iter().find(|one| one["id"] == id).unwrap();
+            let is = json!([key["kind"], key["combo"], key["value"].to_string()]);
+            assert_eq!(is, json!(["key", true, single]), "{name}");
+            set(name, id, combination);
+        }
+    }
+    for (name, text) in files.into_iter().chain([("Oak.ini", oak)]) {
+        assert_eq!(data.text(&format!("SKSE/Plugins/{name}")), text);
+    }
+}
+
+#[test]
 fn a_thousand_files_take_a_moment() {
     let data = Data::new("thousand");
     for n in 0..1000 {

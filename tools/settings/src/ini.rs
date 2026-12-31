@@ -98,7 +98,11 @@ pub fn set(text: &str, section: &str, key: &str, value: Option<&str>) -> String 
             Line::Section(name) => here = name.eq_ignore_ascii_case(section),
             Line::Value(name, old) if here && name.eq_ignore_ascii_case(key) => {
                 found = true;
-                let end = text.trim_end().len();
+                let end = match old {
+                    // Behind the space of `Key = `.
+                    "" => text.trim_end_matches(['\r', '\n']).len(),
+                    _ => text.trim_end().len(),
+                };
                 let (before, after) = (&text[..end - old.len()], &text[end..]);
                 if let Some(value) = value {
                     lines.extend([before, value, after]);
@@ -197,6 +201,7 @@ mod tests {
         let spaces = "a =  1 \t\nb\t=\n";
         assert_eq!(set(spaces, "", "a", Some("23")), "a =  23 \t\nb\t=\n");
         assert_eq!(set(spaces, "", "b", Some("x")), "a =  1 \t\nb\t=x\n");
+        assert_eq!(set("a = \r\n", "", "a", Some("x")), "a = x\r\n");
         assert_eq!(
             get(&set(FILE, "Main", "iSize", None), "Main", "iSize"),
             None
