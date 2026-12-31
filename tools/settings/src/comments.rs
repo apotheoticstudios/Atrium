@@ -211,7 +211,10 @@ fn choices(help: &str, now: &str) -> Vec<String> {
     let is_it = |all: &Vec<String>| {
         (2..=20).contains(&all.len()) && all.iter().any(|one| one.eq_ignore_ascii_case(now))
     };
-    let is_said = |rest: &str| rest.starts_with("  ") || rest.trim_start().starts_with("- ");
+    let is_said = |rest: &str| {
+        let has = |sign| rest.trim_start().starts_with(sign);
+        rest.starts_with("  ") || has("- ") || has("= ")
+    };
     let mut below = Vec::new();
     // A list can go on in the next line.
     let help = help.replace(",\n", ", ");
@@ -219,11 +222,19 @@ fn choices(help: &str, now: &str) -> Vec<String> {
         // As in `Options: Hold, Press or OFF. Hold is slower.`
         let line = line.trim().trim_end_matches('.');
         let all = line.split(". ").find_map(|line| {
-            let list = line.rsplit(':').next().unwrap_or_default();
-            let list = list.replace(" or ", ",").replace(",,", ",");
-            [',', '|', '/'].into_iter().find_map(|sign| {
-                let all: Option<Vec<_>> = list.split(sign).map(word).collect();
-                all.filter(is_it)
+            let (outside, inside) = brackets(line);
+            // As in `Level of the log (debug, info or off)`, but not `A name (such as Oil, Wax)`.
+            let is_all = !words(line).iter().any(|word| SOME.contains(&&**word));
+            let inside = inside.into_iter().filter(|_| is_all);
+            let list = outside.rsplit(':').next().unwrap_or_default().to_owned();
+            [list].into_iter().chain(inside).find_map(|list| {
+                let list = list.replace(" or ", ",").replace(",,", ",");
+                [',', '|', '/'].into_iter().find_map(|sign| {
+                    // As in `auto = like the game, en = English`.
+                    let name = |one: &str| word(one.split(" = ").next().unwrap_or_default());
+                    let all: Option<Vec<_>> = list.split(sign).map(name).collect();
+                    all.filter(is_it)
+                })
             })
         });
         if let Some(all) = all {
@@ -237,6 +248,21 @@ fn choices(help: &str, now: &str) -> Vec<String> {
         }
     }
     Vec::new()
+}
+
+/// A text without what is in brackets, and what is in them.
+fn brackets(text: &str) -> (String, Vec<String>) {
+    let (mut outside, mut inside) = (String::new(), Vec::new());
+    for part in text.split('(') {
+        match part.split_once(')') {
+            Some((one, rest)) => {
+                inside.push(one.to_owned());
+                outside.push_str(rest);
+            }
+            None => outside.push_str(part),
+        }
+    }
+    (outside, inside)
 }
 
 /// Whether 0 and 1 are off and on, and nothing else is possible.
@@ -352,6 +378,8 @@ const AMOUNTS: [&str; 14] = [
     "off", "disabled", "no", "none", "normal", "same", "default", "vanilla", "full", "original",
     "one", "as", "like", "every",
 ];
+/// Where more is possible than a text names.
+const SOME: [&str; 6] = ["example", "examples", "eg", "g", "such", "like"];
 /// How the explanation of a switch starts.
 const WHETHER: [&str; 5] = ["whether", "enable", "enables", "disable", "disables"];
 const VERBS: [&str; 14] = [

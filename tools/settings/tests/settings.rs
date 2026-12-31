@@ -2714,7 +2714,10 @@ fn words_of_an_explanation_are_a_choice_and_a_colour_can_be_clear() {
          ; Level of the log\n;\n;   debug\n;   verbose\n;   error\n;\nLogLevel=debug\n\
          ; How it is drawn\n; auto - takes the best one, or none\n; flip  - faster\nSwap=auto\n\
          ; Beside bread, cheese and milk\nFood=cheese\n; Plain, Wood\nFrame=Iron\n\
-         ; The first one, or another\nWho=first\nTintColor=#918A81AD\n",
+         ; The first one, or another\nWho=first\nTintColor=#918A81AD\n\
+         ; How much it says (all, some, off)\nTalk=some\n; A light (such as oil, wax)\nLight=wax\n\
+         ; stop = ends it (at once)\n; wait = goes on later\n; Works at once.\nPause=stop\n\
+         ; auto = like the game, en = English\nWords=en\n; Low (dark), High. See below.\nGlow=High\n",
     );
     let mods = data.list()["mods"].clone();
     let all = mods[0]["pages"][0]["settings"].as_array().unwrap().clone();
@@ -2734,6 +2737,11 @@ fn words_of_an_explanation_are_a_choice_and_a_colour_can_be_clear() {
             json!(["Frame", none]),
             json!(["Who", none]),
             json!(["TintColor", none]),
+            json!(["Talk", ["all", "some", "off"]]),
+            json!(["Light", none]),
+            json!(["Pause", ["stop", "wait"]]),
+            json!(["Words", ["auto", "en"]]),
+            json!(["Glow", ["Low", "High"]]),
         ]
     );
     assert_eq!(
