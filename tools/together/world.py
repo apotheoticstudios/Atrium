@@ -3,7 +3,7 @@
 
 `bridge` is the example of that name of Atrium's crate `storage`, `mesh` is made from mesh.rs. Nothing here
 comes from Skyrim or from a mod."""
-import contextlib, json, math, pathlib, random, sqlite3, struct, subprocess, sys, tempfile
+import contextlib, itertools, json, math, pathlib, random, sqlite3, struct, subprocess, sys, tempfile
 sys.dont_write_bytecode = True
 import bodies, menus
 from bodies import SHAPE, TOOL
@@ -97,6 +97,8 @@ def game():
 # Meshes and textures
 # No clothes have more plates.
 MOST = 24
+# A plate of the body below the cloth, which wide shapes move through it, for the list Poor fit. From right to left, it looks to the front.
+UNDER = {'Green Plate': [(8, -8, 90, 108, 'Skin')]}
 
 
 def cut(name, wide=0):
@@ -130,15 +132,22 @@ def cut(name, wide=0):
     return [(*out[0], 'HDT Skinned Mesh Physics Object'), (*out[1], PHYSICS + mesh(name) + '.xml'), *out[2:]] if 'hdt' in low else out
 
 
-def meshes(names, wide=0):
+def meshes(names, wide=0, skin={}):
     with tempfile.TemporaryDirectory() as folder:
         files = {name: pathlib.Path(folder, f'{n}.nif') for n, name in enumerate(names)}
         # Each plate has a name, or no slider could mean it.
-        lines = [f'{file}\t' + ';'.join(','.join(map(str, plate if plate[4:] else (*plate, f'Plate {n}'))) for n, plate in enumerate(cut(name, wide)))
+        lines = [f'{file}\t' + ';'.join(','.join(map(str, plate if plate[4:] else (*plate, f'Plate {n}'))) for n, plate in enumerate(cut(name, wide) + skin.get(name, [])))
                  for name, file in files.items()]
         subprocess.run([MESH], input='\n'.join(lines), text=True, check=True)
         # At its end, a mesh says how many roots it has, and which these are.
-        return {name: file.read_bytes() + struct.pack('<II', 1, 0) for name, file in files.items()}
+        made = {name: file.read_bytes() + struct.pack('<II', 1, 0) for name, file in files.items()}
+    # All plates have the same distance from the middle, and skin is a little closer to it.
+    for name in made.keys() & skin.keys():
+        for left, right, low, high, _ in skin[name]:
+            for x, z in itertools.product((left, right), (low, high)):
+                at = made[name].rindex(struct.pack('<fff', x, 5, z)) + 4
+                made[name] = made[name][:at] + struct.pack('<f', 4.5) + made[name][at + 4:]
+    return made
 
 
 def dds(size, pixel):
@@ -172,6 +181,7 @@ def slider_sets(folder, names, sliders=('Waist', 'Arms'), zaps=()):
     `zaps` are parts that somebody can take off."""
     def slider(name, source, more=''):
         data = ''.join(f'<Data name="{name}{n}" target="Plate {n}">{source}.osd\\{name}{n}</Data>' for n in range(MOST)) if name in ('Waist', *zaps) else ''
+        data += f'<Data name="{name}Skin" target="Skin">{source}.osd\\{name}Skin</Data>'
         return f'<Slider name="{name}" invert="false" small="0" big="0"{more}>{data}</Slider>'
     sets = [f'<SliderSet name="{name}"><DataFolder>made up</DataFolder><SourceFile>{source}.nif</SourceFile><OutputPath>meshes\\{folder}</OutputPath><OutputFile GenWeights="true">{file}</OutputFile>'
             + ''.join(slider(x, source) for x in sliders) + ''.join(slider(x, source, ' zap="true"') for x in zaps) + '</SliderSet>'
@@ -182,14 +192,14 @@ def slider_sets(folder, names, sliders=('Waist', 'Arms'), zaps=()):
 def shapes(names):
     """What clothes are made from, for slim, usual and wide bodies."""
     return {f'{TOOL}ShapeData/made up/{mesh(name)}{f" {wide}" if wide else ""}.nif': content
-            for wide in range(3) for name, content in meshes(names, wide).items()} | moves(names)
+            for wide in range(3) for name, content in meshes(names, wide, UNDER).items()} | moves(names)
 
 
 def moves(names):
     """How far the sliders move the corners of each plate, so that the program itself comes to the same as `cut`."""
     files = {}
     for name in names:
-        plates, all = cut(name), {}
+        plates, all = cut(name), {'WaistSkin': [(corner, (0, 1.5, 0)) for corner in range(4)]} if name in UNDER else {}
         for n, (own, wide) in enumerate(zip(plates, cut(name, 2))):
             # The widest is for 68 and more.
             all[f'Waist{n}'] = [(corner, ((wide[corner % 2] - own[corner % 2]) / .68, 0, 0)) for corner in range(4)]

@@ -6,7 +6,8 @@ use crate::mesh::Point;
 use crate::nif::{Rest, head_in};
 use crate::plan::Build;
 use crate::project::{Project, Set};
-use crate::size::{sliders, values};
+use crate::size::{Sliders, Values, sliders, values};
+use std::collections::HashMap;
 use std::ops::Range;
 use std::{fs, io};
 
@@ -16,15 +17,40 @@ pub fn shaped(project: &Project, build: &Build, set: &Set) -> io::Result<Option<
     let Some(mut file) = source.map(fs::read).transpose()? else {
         return Ok(None);
     };
-    let ((sliders, names), values) = (sliders(project, set)?, values(build)?);
-    let change = |shape: &str, points: &mut [Point]| {
+    let change = Change::of(project, build, set)?;
+    let change = |shape: &str, points: &mut [Point]| change.apply(shape, 1, points);
+    Ok(reshape(&mut file, change).map(|()| file))
+}
+
+/// What a build does with the points of an outfit.
+pub struct Change<'a> {
+    set: &'a Set,
+    shapes: HashMap<String, Sliders>,
+    names: HashMap<String, String>,
+    pub values: HashMap<String, Values>,
+}
+
+impl<'a> Change<'a> {
+    pub fn of(project: &Project, build: &Build, set: &'a Set) -> io::Result<Self> {
+        let (shapes, names) = sliders(project, set)?;
+        let values = values(build)?;
+        Ok(Self {
+            set,
+            shapes,
+            names,
+            values,
+        })
+    }
+
+    /// Moves the points of a shape in the mesh, and says which of them are cut off.
+    pub fn apply(&self, shape: &str, heavy: usize, points: &mut [Point]) -> Vec<bool> {
         let mut gone = vec![false; points.len()];
-        let shape = names.get(shape).map_or(shape, |name| name);
-        for (name, slider) in sliders.get(shape).into_iter().flatten() {
-            let share = slider.heavy(values.get(name));
+        let shape = self.names.get(shape).map_or(shape, |name| name);
+        for (name, slider) in self.shapes.get(shape).into_iter().flatten() {
+            let share = slider.on(heavy, self.values.get(name));
             match slider.cuts {
                 None => slider.shift(points, share),
-                Some(ticked) if ticked || share > 0. || set.off.contains(name) => {
+                Some(ticked) if ticked || share > 0. || self.set.off.contains(name) => {
                     let cut = slider.moves.iter().filter(|(_, far)| *far != [0.; 3]);
                     for (at, _) in cut {
                         if let Some(gone) = gone.get_mut(usize::from(*at)) {
@@ -36,16 +62,52 @@ pub fn shaped(project: &Project, build: &Build, set: &Set) -> io::Result<Option<
             }
         }
         gone
-    };
-    Ok(reshape(&mut file, change).map(|()| file))
+    }
 }
 
 /// Where a shape has its points and triangles in the file.
-struct Place {
-    name: String,
+pub struct Place {
+    pub name: String,
+    /// Whether it is skin. `None` if nobody sees it.
+    pub skin: Option<bool>,
     /// The first point, how many bytes each one has, and how many there are.
     points: (usize, usize, usize),
     triangles: Vec<Range<usize>>,
+    /// How its points are turned (the first nine), moved and scaled against the body.
+    against: Option<[f32; 13]>,
+}
+
+impl Place {
+    pub fn points(&self, file: &[u8]) -> Vec<Point> {
+        let (first, size, count) = self.points;
+        let points = (0..count).map(|at| &file[first + at * size..]);
+        points.map(point).collect()
+    }
+
+    pub fn triangles(&self, file: &[u8]) -> Vec<[usize; 3]> {
+        let corners = self
+            .triangles
+            .iter()
+            .flat_map(|own| file[own.clone()].as_chunks::<2>().0);
+        let corners: Vec<_> = corners
+            .map(|at| usize::from(u16::from_le_bytes(*at)))
+            .collect();
+        corners.as_chunks().0.to_vec()
+    }
+
+    /// Where a point is on somebody. Each shape of a mesh can start from another place.
+    pub fn on_body(&self, point: Point) -> Point {
+        let Some([turn @ .., x, y, z, scale]) = self.against else {
+            return point;
+        };
+        let own = [point[0] - x, point[1] - y, point[2] - z];
+        [0, 1, 2].map(|i| (0..3).map(|n| turn[n * 3 + i] * own[n]).sum::<f32>() / scale)
+    }
+}
+
+fn point(bytes: &[u8]) -> Point {
+    let own = bytes.as_chunks().0;
+    [own[0], own[1], own[2]].map(f32::from_le_bytes)
 }
 
 /// Lets `change` move the points of each shape, by its name, and say which of them are cut off.
@@ -53,11 +115,7 @@ fn reshape(file: &mut [u8], change: impl Fn(&str, &mut [Point]) -> Vec<bool>) ->
     for place in places(file)? {
         let (first, size, count) = place.points;
         let place_of = |at: usize| first + at * size..first + at * size + 12;
-        let read = |at: usize| {
-            let own = file[place_of(at)].as_chunks().0;
-            [own[0], own[1], own[2]].map(f32::from_le_bytes)
-        };
-        let mut points: Vec<_> = (0..count).map(read).collect();
+        let mut points = place.points(file);
         let gone = change(&place.name, &mut points);
         // Points that no triangle has would still count for how large the whole thing is.
         let kept = gone.iter().position(|gone| !gone).unwrap_or(0);
@@ -85,7 +143,7 @@ fn reshape(file: &mut [u8], change: impl Fn(&str, &mut [Point]) -> Vec<bool>) ->
 
 /// `None` if it is no mesh for the Special Edition. The layout is the public description of the
 /// NifTools project, nif.xml.
-fn places(file: &[u8]) -> Option<Vec<Place>> {
+pub fn places(file: &[u8]) -> Option<Vec<Place>> {
     let head = head_in(file)?;
     let mut end = usize::try_from(head.end).ok()?;
     let mut blocks = Vec::new();
@@ -109,13 +167,31 @@ fn places(file: &[u8]) -> Option<Vec<Place>> {
         // What is linked to it, where it is, and how far it goes.
         rest.take(more.checked_mul(4)?.checked_add(4 + 4 + 52 + 4 + 16)?)?;
         let skin = rest.number(4)?;
-        rest.take(8)?;
+        let shader = rest.number(4)?;
+        rest.take(4)?;
         let about = rest.take(8)?;
         let (corners, count) = (rest.number(2)? * 6, rest.number(2)?);
+        let block = |at: usize, kind: &[u8]| {
+            let own = blocks.get(at).filter(|own| own.0 == kind)?;
+            Some(Rest(&file[own.1.clone()]))
+        };
+        // The game gives skin its colour with this kind.
+        const SKIN: usize = 5;
+        let shader = block(shader, b"BSLightingShaderProperty");
+        let bones = blocks
+            .get(skin)
+            .and_then(|(_, own)| Rest(&file[own.clone()]).number(4));
+        let bones = bones.and_then(|at| block(at, b"NiSkinData"));
         let mut place = Place {
             name: String::from_utf8_lossy(name.map_or(&[], |name| name)).into_owned(),
+            skin: shader.and_then(|mut own| Some(own.number(4)? == SKIN)),
             points: (0, 0, 0),
             triangles: Vec::new(),
+            against: bones.and_then(|mut own| {
+                let all = own.take(52)?.as_chunks().0.iter();
+                let all: Vec<_> = all.map(|own| f32::from_le_bytes(*own)).collect();
+                all.try_into().ok()
+            }),
         };
         if rest.number(4)? > 0 {
             let first = own.end - rest.0.len();

@@ -1386,6 +1386,7 @@ fn a_page_can_read_everything() {
         "\"choices\":[],\"types\":{\"physics\":0,\"skimpy\":0,\"heels\":0},\"fsmp\":false,\"failed\":[],\"causes\":[],",
         "\"guessed\":[{\"set\":\"Plain\",\"why\":\"its files do not say which body it is for\",",
         "\"mesh\":\"meshes\\\\a\\\\robe\",\"part\":\"body\"}],",
+        "\"through\":[],",
         "\"without\":[{\"mesh\":\"meshes\\\\silk\\\\robe\",\"sets\":[\"Silk \\\"BHUNP\\\"\"],\"part\":\"body\"}],",
         "\"withoutGame\":[],\"left\":[],",
         "\"pieces\":[{\"set\":\"CBBE 3BBB Body Amazing\",",
@@ -1873,7 +1874,8 @@ fn says_how_much_slimmer_or_fuller_a_shape_is() {
 
 type Shape<'a> = (&'a str, bool, &'a [[f32; 3]], &'a [u16]);
 
-/// A mesh with these shapes: a name, whether it has bones, points and triangles.
+/// A mesh with these shapes: a name, whether it has bones, points and triangles. One called "Skin"
+/// is a part of the body.
 fn clothes(shapes: &[Shape]) -> Vec<u8> {
     let numbers = mesh::numbers;
     let shorts = |all: &[u16]| all.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<_>>();
@@ -1887,15 +1889,17 @@ fn clothes(shapes: &[Shape]) -> Vec<u8> {
         });
         let packed: Vec<_> = packed.collect();
         let about = [4, 0, 0, 0, 0, 0x10, 0, 0];
-        let next = blocks.len() as u32 + 1;
+        let look = blocks.len() as u32 + 1;
+        let next = look + 1;
         // One more thing that belongs to it, and what does not matter here.
         let mut shape = [numbers(&[name as u32, 1, 9]), vec![0; 4 + 4 + 52 + 4 + 16]].concat();
-        shape.extend(numbers(&[if *bones { next } else { u32::MAX }, 0, 0]));
+        shape.extend(numbers(&[if *bones { next } else { u32::MAX }, look, 0]));
+        let look = (3, numbers(&[if shapes[name].0 == "Skin" { 5 } else { 0 }]));
         shape.extend([&about[..], &shorts(&[corners, count])].concat());
         let length = numbers(&[packed.len() as u32]);
         if !bones {
             shape.extend([length, packed, shorts(triangles)].concat());
-            blocks.push((0, shape));
+            blocks.extend([(0, shape), look]);
             continue;
         }
         shape.extend(numbers(&[0]));
@@ -1905,14 +1909,16 @@ fn clothes(shapes: &[Shape]) -> Vec<u8> {
         part.extend([vec![0, 1], vec![0; points.len() * 16], vec![1]].concat());
         part.extend([shorts(&vec![9; triangles.len()]), vec![0; 1 + 2 + 8]].concat());
         part.extend(shorts(triangles));
-        blocks.extend([(0, shape), (1, numbers(&[0, next + 1, 0, 0])), (2, part)]);
+        let bones = numbers(&[0, next + 1, 0, 0]);
+        blocks.extend([(0, shape), look, (1, bones), (2, part)]);
     }
     let text = |text: &str| [&numbers(&[text.len() as u32]), text.as_bytes()].concat();
     let mut file = b"Gamebryo File Format, Version 20.2.0.7\n".to_vec();
     file.extend([7, 0, 2, 20, 1, 12, 0, 0, 0]);
     file.extend([numbers(&[blocks.len() as u32, 100]), vec![1, 0, 1, 0, 1, 0]].concat());
-    let kinds = ["BSTriShape", "NiSkinInstance", "NiSkinPartition"];
-    file.extend([shorts(&[3]), kinds.map(text).concat()].concat());
+    let look = "BSLightingShaderProperty";
+    let kinds = ["BSTriShape", "NiSkinInstance", "NiSkinPartition", look];
+    file.extend([shorts(&[4]), kinds.map(text).concat()].concat());
     file.extend(blocks.iter().flat_map(|(kind, _)| shorts(&[*kind])));
     file.extend(blocks.iter().flat_map(|(_, b)| numbers(&[b.len() as u32])));
     file.extend(numbers(&[shapes.len() as u32, 99]));
@@ -2049,6 +2055,57 @@ fn shows_an_outfit_in_its_shape_before_the_build() {
     }
     // A build is not one step closer.
     assert!(!data.output().exists());
+}
+
+#[test]
+fn says_where_the_body_comes_through_the_clothes() {
+    let data = Data::new("through");
+    let slider = "<Shape target=\"Skin\">Skin</Shape><Slider name=\"Arms\" small=\"0\" big=\"0\">\
+                  <Data name=\"x\" target=\"Skin\">Dress.osd\\SkinArms</Data></Slider>";
+    let dress = set("Dress 3BA", "meshes\\dress", "dress");
+    let dress = dress.replace(
+        "</DataFolder>",
+        "</DataFolder><SourceFile>Dress.nif</SourceFile>",
+    );
+    data.sets("Dress", &[dress.replace("<Slider name=\"Arms\"/>", slider)]);
+    let shapes = data.0.join("CalienteTools/BodySlide/ShapeData/x");
+    fs::create_dir_all(&shapes).unwrap();
+    let plate = |half: f32, front: f32| {
+        [(half, 89.), (-half, 89.), (half, 109.), (-half, 109.)].map(|(x, z)| [x, front, z])
+    };
+    let (skin, cloth) = (plate(5., 5.), plate(20., 5.5));
+    let corners = [0, 1, 2, 2, 1, 3];
+    let own = clothes(&[
+        ("Skin", true, &skin, &corners),
+        ("Cloth", false, &cloth, &corners),
+    ]);
+    fs::write(shapes.join("Dress.nif"), own).unwrap();
+    // The shape moves the skin by one, but not the cloth, which is only half of that above it.
+    let far = [0., 25., 0.];
+    let moves: Moves = &[(0, far), (1, far), (2, far), (3, far)];
+    fs::write(shapes.join("Dress.osd"), sliders(&[("SkinArms", moves)])).unwrap();
+    let found = |text: &str| {
+        let (_, all) = text.split_once("\"through\":[").unwrap();
+        all.split_once(']').unwrap().0.to_owned()
+    };
+    let body = "meshes/actors/character/character assets/femalebody";
+    let all =
+        [body, "meshes/dress/dress"].map(|mesh| [format!("{mesh}_0.nif"), format!("{mesh}_1.nif")]);
+    let all: Vec<_> = all.as_flattened().iter().map(String::as_str).collect();
+    let build = || {
+        let (code, text, _) = data.build_again(&all, &["--json"]);
+        assert_eq!(code, 0, "{text}");
+        found(&text)
+    };
+    let expected = "{\"set\":\"Dress 3BA\",\"mesh\":\"meshes\\\\dress\\\\dress\",\
+                    \"size\":408,\"where\":\"chest\",\"part\":\"body\"}";
+    assert_eq!(build(), expected);
+    assert_eq!(found(&data.json()), expected);
+    // It says nothing about another shape, and in that one all is well.
+    data.presets(&[preset("Mine", "3BA").replace("\"4\"", "\"1\"")]);
+    assert_eq!(found(&data.json()), "");
+    assert_eq!(build(), "");
+    assert_eq!(found(&data.json()), "");
 }
 
 #[test]

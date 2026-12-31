@@ -24,7 +24,7 @@ pub struct Slider {
 }
 
 /// The sliders of a set, by their names.
-type Sliders = HashMap<String, Slider>;
+pub type Sliders = HashMap<String, Slider>;
 
 impl Slider {
     /// How much of it there is, between somebody slim and somebody heavy.
@@ -33,10 +33,10 @@ impl Slider {
         if self.turned { 1. - share } else { share }
     }
 
-    /// How much of it a heavy body has.
-    pub fn heavy(&self, values: Option<&Values>) -> f32 {
-        let own = values.and_then(|values| values[1]);
-        self.share([own.unwrap_or(self.start[1]); 2])
+    /// How much of it a slim body has, or a heavy one if `heavy` is 1.
+    pub fn on(&self, heavy: usize, values: Option<&Values>) -> f32 {
+        let own = values.and_then(|values| values[heavy]);
+        self.share([own.unwrap_or(self.start[heavy]); 2])
     }
 
     pub fn shift(&self, points: &mut [Point], share: f32) {

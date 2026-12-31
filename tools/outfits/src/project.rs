@@ -897,7 +897,7 @@ fn sets_in(file: &Path) -> io::Result<Vec<(Set, bool)>> {
 }
 
 /// Does the same for all of them, and gives the answers in their order.
-fn in_parallel<T: Sync, R: Send>(all: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+pub fn in_parallel<T: Sync, R: Send>(all: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
     // Some take much longer than others, so each core takes the next one when it is ready.
     let next = AtomicUsize::new(0);
     let some = || {

@@ -39,12 +39,15 @@ pub struct State {
     pub lost: BTreeMap<String, String>,
     /// The file that says how the cloth of our mesh moves. By our mesh.
     pub physics: BTreeMap<String, String>,
+    /// How much of the body comes through our mesh, and where. By our mesh.
+    pub through: BTreeMap<String, String>,
     /// The preset that each body was built with, as a number.
     shapes: BTreeMap<String, u64>,
 }
 
 const LOST: &str = "lost: ";
 const PHYSICS: &str = "physics: ";
+const THROUGH: &str = "through: ";
 const NO_FILES: &str = "no files: ";
 const AUTOMATIC: &str = "automatic: ";
 const SHAPE: &str = "shape: ";
@@ -57,6 +60,7 @@ impl State {
         let mut automatic = Vec::new();
         let mut lost = BTreeMap::new();
         let mut physics = BTreeMap::new();
+        let mut through = BTreeMap::new();
         let mut shapes = BTreeMap::new();
         for line in text.strip_prefix(HEAD).unwrap_or_default().lines() {
             if let Some(mesh) = line.strip_prefix(NO_FILES) {
@@ -64,7 +68,11 @@ impl State {
                 all.extend((!mesh.is_empty()).then(|| mesh.to_owned()));
             }
             automatic.extend(line.strip_prefix(AUTOMATIC).map(str::to_owned));
-            for (what, all) in [(LOST, &mut lost), (PHYSICS, &mut physics)] {
+            for (what, all) in [
+                (LOST, &mut lost),
+                (PHYSICS, &mut physics),
+                (THROUGH, &mut through),
+            ] {
                 let parts = line.strip_prefix(what).and_then(|l| l.split_once('\t'));
                 all.extend(parts.map(|(is, mesh)| (mesh.to_owned(), is.to_owned())));
             }
@@ -97,6 +105,7 @@ impl State {
             automatic,
             lost,
             physics,
+            through,
             shapes,
         })
     }
@@ -169,6 +178,7 @@ impl State {
         self.lines.insert(set.key(), line);
         self.lost.remove(&set.key());
         self.physics.remove(&set.key());
+        self.through.remove(&set.key());
         self.shapes
             .insert(build.body.name.to_owned(), shape_of(build));
     }
@@ -188,6 +198,7 @@ impl State {
         };
         self.lost.remove(&output.to_lowercase());
         self.physics.remove(&output.to_lowercase());
+        self.through.remove(&output.to_lowercase());
         let meshes: &[&str] = if line.weights {
             &["_0.nif", "_1.nif", ".tri"]
         } else {
@@ -219,7 +230,11 @@ impl State {
         for preset in &self.automatic {
             text += &format!("{AUTOMATIC}{preset}\n");
         }
-        for (what, all) in [(LOST, &self.lost), (PHYSICS, &self.physics)] {
+        for (what, all) in [
+            (LOST, &self.lost),
+            (PHYSICS, &self.physics),
+            (THROUGH, &self.through),
+        ] {
             for (mesh, is) in all {
                 text += &format!("{what}{is}\t{mesh}\n");
             }

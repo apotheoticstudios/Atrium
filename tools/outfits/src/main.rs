@@ -21,6 +21,7 @@ mod project;
 mod shape;
 mod size;
 mod state;
+mod through;
 mod xml;
 
 use bodies::Sex;
@@ -709,6 +710,17 @@ fn build<'a>(
         if !finished {
             return Err(io::Error::other("The build was stopped."));
         }
+        // The meshes are fine without this, so a fault here is no fault of the build.
+        let seen = |(set, built): &(&Set, bool)| {
+            // The body itself is not worn.
+            let worn = *built && !plan::is_body(set);
+            let seen = worn.then(|| through::through(project, build, set));
+            Some((set.key(), seen?.ok()??))
+        };
+        let all: Vec<_> = sets.iter().copied().zip(built.iter().copied()).collect();
+        let seen = project::in_parallel(&all, seen);
+        state.through.extend(seen.into_iter().flatten());
+        state.write()?;
         progress.done += sets.len();
         let not_built = sets.iter().zip(&built).filter(|(_, built)| !**built);
         missing.extend(not_built.map(|(set, _)| *set));
@@ -897,6 +909,28 @@ fn as_json(
             None => json::map(fields),
         }
     });
+    let mut through: Vec<_> = plan
+        .builds
+        .iter()
+        .flat_map(|build| build.sets.iter().map(move |set| (build, set)))
+        .filter_map(|(build, set)| {
+            let (size, part) = state?.through.get(&set.key())?.split_once(' ')?;
+            let size: u32 = size.parse().ok()?;
+            // Of another shape, it says nothing about this one.
+            let is_now = state?.status(build, set) == Status::Built;
+            is_now.then_some((size, part, set))
+        })
+        .collect();
+    through.sort_by_key(|(size, _, _)| std::cmp::Reverse(*size));
+    let through = through.into_iter().map(|(size, part, set)| {
+        let fields = [
+            ("set", text(&set.name)),
+            ("mesh", text(&set.output)),
+            ("size", size.to_string()),
+            ("where", text(part)),
+        ];
+        with_part(&set.output, &set.name, &fields)
+    });
     let without = plan.without.iter().map(|(mesh, sets)| {
         with_part(
             mesh,
@@ -986,6 +1020,7 @@ fn as_json(
         ("failed", list(failed)),
         ("causes", list(causes)),
         ("guessed", list(guessed)),
+        ("through", list(through)),
         ("without", list(without)),
         ("withoutGame", texts(&plan.without_game)),
         ("left", list(left)),

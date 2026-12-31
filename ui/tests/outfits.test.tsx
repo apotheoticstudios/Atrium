@@ -417,6 +417,30 @@ test('the page says what does not fit, and names the mods', async () => {
   expect(button('Retry failed')).toBeDefined()
 })
 
+test('outfits that the body may come through are listed, the worst first', async () => {
+  const through: NonNullable<Outfits['through']> = [
+    { set: 'Plate', mesh: 'meshes\\plate', size: 320, where: 'chest' },
+    { set: 'Coat', mesh: 'meshes\\coat', size: 90, where: 'hips' },
+    { set: 'Shirt', mesh: 'meshes\\shirt', size: 30, where: 'arms' },
+  ]
+  const pieces = [...through, { set: 'Hat', mesh: 'meshes\\hat' }].map(({ set, mesh }) => {
+    return { set, mesh, mod: null, body: '3BA' }
+  })
+  await show({ ...PLAN, guessed: [], through, pieces })
+  expect(await lines('Poor fit')).toEqual([
+    ['Plate', 'A large area at the chest'],
+    ['Coat', 'An area like a hand at the hips'],
+    ['Shirt', 'A small spot at the arms'],
+  ])
+  // All outfits says it too, where the search looks.
+  const all = await lines('All outfits')
+  expect(all.map((one) => one.slice(0, 2)).filter(([, says]) => says?.includes('show'))).toEqual([
+    ['Coat', 'The body may show through at the hips'],
+    ['Plate', 'The body may show through at the chest'],
+    ['Shirt', 'The body may show through at the arms'],
+  ])
+})
+
 test('without a body there is nothing to build, but a way to one', async () => {
   const none = {
     ...{ failed: [], causes: [], guessed: [], without: [], noFiles: null, unknownBodies: [] },

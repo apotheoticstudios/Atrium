@@ -55,6 +55,17 @@ export type Outfits = {
   causes: { why: string; fix: string; mod: string | null; sets: string[] }[]
   /** Built, although it is not certain that they are the right ones. */
   guessed: { set: string; why: string; mesh?: string | null; part?: Part }[]
+  /**
+   * Where the last build lets the body come through an outfit that was fine before, for how many
+   * square centimetres. The worst is first.
+   */
+  through?: {
+    set: string
+    mesh: string
+    size: number
+    where: 'neck' | 'chest' | 'back' | 'arms' | 'waist' | 'hips' | 'legs' | 'feet'
+    part?: Part
+  }[]
   /** Meshes that only have files for other bodies. */
   without: { mesh: string; sets: string[]; part?: Part }[]
   /** Bodies for which the clothes of Skyrim itself have no version. Nearly everybody wears these. */

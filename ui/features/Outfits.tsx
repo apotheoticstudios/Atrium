@@ -311,6 +311,8 @@ export function Outfits({
   const hiddenBy = ({ mesh }: Piece) => plan.hidden?.[mesh.toLowerCase()]
   const lost = new Map(causes.flatMap(({ sets, why }) => sets.map((set) => [set, why] as const)))
   const doubts = new Map(plan.guessed.map(({ mesh, why }) => [mesh?.toLowerCase(), why]))
+  const through = (plan.through ?? []).filter((one) => !isGone(one))
+  const places = new Map(through.map(({ mesh, where }) => [mesh.toLowerCase(), where]))
   /** What is to know about one outfit, such as if it looks wrong in the game. */
   const stateOf = (one: Piece) => {
     const key = one.mesh.toLowerCase()
@@ -321,6 +323,8 @@ export function Outfits({
     // The build itself is not in the game, whatever each outfit says.
     if ((needed && !changed) || !built.has(key)) return ''
     if (hiddenBy(one)) return `Overridden by ${hiddenBy(one)}`
+    const place = places.get(key)
+    if (place && !doubts.has(key)) return `The body may show through at the ${place}`
     return capital(doubts.get(key) ?? 'Up to date')
   }
   const lineOf = (one: Piece, mod?: string | null): Line => ({
@@ -547,6 +551,16 @@ export function Outfits({
             ...{ key: one.mesh, of: one.mesh, name: one.set },
             more: `Overridden by ${hiddenBy(one)}`,
           })),
+      },
+      {
+        title: 'Poor fit',
+        icon: 'skimpy',
+        about:
+          'With the shape you chose, the body may show through these outfits. The worst come first. Look at them in the game. Another shape or version may fit better.',
+        lines: through.map(({ set, mesh, size, where }) => ({
+          ...{ key: mesh, of: mesh, name: set },
+          more: `${size < 60 ? 'A small spot' : size < 200 ? 'An area like a hand' : 'A large area'} at the ${where}`,
+        })),
       },
       {
         title: 'Incompatible',
