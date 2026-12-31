@@ -299,30 +299,30 @@ export function ModSettings({
   }, [all])
   /** Why a setting does nothing now. */
   const idle = useCallback(
-    (menu: ModMenu, { needs }: ModSetting) =>
+    (menu: ModMenu, { needs }: ModSetting, of = valueOf) =>
       wanting(needs, (id) => {
         const one = switches.get(menu.name)?.get(id)
-        return one && { title: nameOf(one), value: valueOf(menu, one) }
+        return one && { title: nameOf(one), value: of(menu, one) }
       }),
     [switches, valueOf],
   )
-  /** What each key does, by its number. */
-  const keys = useMemo(() => {
+  /** What each key does, by its number, and those that nothing uses, also nothing that is off. */
+  const [keys, free] = useMemo(() => {
     const keys = new Map<Value, Use[]>()
+    const taken = new Set<Value>(all?.game.map(({ key }) => key))
+    // Without the keys of Skyrim, nobody knows.
+    const known = taken.size > 0
     for (const menu of all?.mods ?? [])
       for (const { settings } of menu.pages)
         for (const setting of settings) {
           const code = setting.kind === 'key' ? valueOf(menu, setting) : null
-          if (typeof code !== 'number' || code < 1 || idle(menu, setting)) continue
+          if (typeof code !== 'number' || code < 1) continue
+          taken.add(code)
+          if (idle(menu, setting)) continue
           keys.set(code, [...(keys.get(code) ?? []), { menu, setting, value: code }])
         }
-    return keys
+    return [keys, known ? GOOD.filter((key) => !taken.has(key)).slice(0, 3) : []]
   }, [all, valueOf, idle])
-  /** Keys that nothing uses. Without those of Skyrim, nobody knows. */
-  const free = useMemo(() => {
-    const game = new Set(all?.game.map(({ key }) => key))
-    return game.size ? GOOD.filter((key) => !game.has(key) && !keys.has(key)).slice(0, 3) : []
-  }, [all, keys])
   /**
    * The keys of all mods by their names, first those that do more than one thing. They stay in this
    * order until the list comes again, so that none jumps away while somebody changes it.
@@ -337,13 +337,16 @@ export function ModSettings({
         }
     const sorted = [...byKey].sort(([a], [b]) => order.compare(keyName(a), keyName(b)))
     const lines = (some: typeof sorted) => some.flatMap(([, lines]) => lines)
-    const use = (line: Line) => ({ ...line, value: line.setting.value })
     const used = sorted.filter(([code]) => code)
-    const twice = used.filter(
-      ([code, lines]) =>
-        all?.game.some(({ key }) => key === code) ||
-        lines.some((one, i) => lines.slice(i + 1).some((other) => !isMeant(use(one), use(other)))),
-    )
+    const twice = used.filter(([code, lines]) => {
+      const uses = lines
+        .filter(({ menu, setting }) => !idle(menu, setting, (_, { value }) => value))
+        .map((line) => ({ ...line, value: code }))
+      return (
+        (uses.length > 0 && all?.game.some(({ key }) => key === code)) ||
+        uses.some((one, i) => uses.slice(i + 1).some((other) => !isMeant(one, other)))
+      )
+    })
     return {
       count: lines(sorted).length,
       parts: [
@@ -353,7 +356,7 @@ export function ModSettings({
       ].filter(({ lines }) => lines.length),
       twice: twice.length > 0,
     }
-  }, [all])
+  }, [all, idle])
   const wanted = query.trim().toLowerCase()
   /** The mods with what the search finds in each, and all of them without one. */
   const found = useMemo(() => {

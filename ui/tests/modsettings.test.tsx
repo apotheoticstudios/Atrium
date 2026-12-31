@@ -769,6 +769,29 @@ test('a setting that does nothing now is off, and says which switch it needs', a
   expect(button('Reset Size')).toHaveProperty('disabled', false)
 })
 
+test('a key that is off now is in nobody’s way, but nobody calls it free', async () => {
+  const mods = structuredClone(MODS)
+  const [lamp, rain] = mods.mods.map(({ pages }) => pages[0].settings)
+  Object.assign(lamp[4], { value: 34, needs: { not: 'bOn' } })
+  const one = { kind: 'key', needs: { not: 'bOn' } } as const
+  lamp.push(own({ ...one, id: 'iMagic', title: 'Magic key', value: 29 }))
+  rain.push(own({ id: 'iG', kind: 'key', title: 'Other key', value: 34 }))
+  await open({ mods })
+  await act(async () => lineOf('All keys')!.click())
+  const before = groups()
+  expect(before[0]).toEqual(['Keys that do more than one thing', 'Rain key'])
+  // The switch of Magic Lamp is on, so its key G does nothing.
+  expect(row('Rain key').textContent).toContain('Also Magic (Skyrim). Free: H, V and B')
+  expect(row('Other key').textContent).not.toContain('Also')
+  await act(async () => lineOf('Magic Lamp')!.click())
+  await press('Lamp burns')
+  await act(async () => lineOf('All keys')!.click())
+  expect(row('Lamp key').textContent).toContain('Also Other key (Quiet Rain)')
+  expect(row('Magic key').textContent).toContain('Also Sneak (Skyrim)')
+  // Everything stays where it is until the window opens again.
+  expect(groups()).toEqual(before)
+})
+
 test('a number whose file says what it means can be chosen by its name', async () => {
   const mods = structuredClone(MODS)
   const drops = mods.mods[1].pages[0].settings[0]
