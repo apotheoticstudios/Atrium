@@ -42,6 +42,8 @@ export type Outfits = {
     /** What is different in the name of each, such as "" and "(HDT)". */
     versions: string[]
     from: Record<string, string>
+    /** The mesh that each starts from, for a picture before it is built. */
+    shapes?: Record<string, string>
   }[]
   /** How many of `choices` come both with and without each of these. */
   types: { physics: number; skimpy: number; heels: number }

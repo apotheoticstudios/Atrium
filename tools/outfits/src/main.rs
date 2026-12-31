@@ -825,6 +825,10 @@ fn as_json(
             ("sets", texts(&names)),
             ("versions", texts(&plan::versions(&names))),
             ("from", from(&choice.sets)),
+            (
+                "shapes",
+                json::map(choice.shapes.iter().map(|(name, file)| (name, text(file)))),
+            ),
         ];
         with_part(&choice.mesh, &choice.chosen, &fields)
     });

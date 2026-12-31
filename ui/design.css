@@ -7646,6 +7646,21 @@ button.picture:hover {
   grid-area: 1 / 3 / 3 / 4;
   align-self: center;
 }
+/* What there is to choose from opens below its line. */
+.at-pane .results > li > button[aria-expanded] {
+  justify-self: end;
+  /* Otherwise its column is too narrow for its words. */
+  margin: 0;
+  text-align: right;
+  white-space: normal;
+}
+.at-pane .results > li > button[aria-expanded='true'] > svg {
+  transform: rotate(90deg);
+}
+.at-pane .results > li > .tiles {
+  grid-area: 3 / 1 / 4 / -1;
+  margin: 8px 0;
+}
 .at-pane :is(.results, .groups, .people) > li > :is(span, .at-link),
 .at-pane :is(.people, .bymod) > li > .at-link > span {
   overflow-wrap: anywhere;

@@ -24,6 +24,9 @@ const LARGEST: usize = 96 << 20;
 /// What the game calls the place for undergarments, 52.
 const BELOW_CLOTHES: u32 = 1 << 22;
 
+/// The meshes that BodySlide starts from.
+const SOURCES: &str = "calientetools\\bodyslide\\shapedata\\";
+
 const GONE: &str = "is not there";
 const PRIVATE: &str = "is for the night, for swimming or below clothes";
 const NO_MESH: &str = "has a mesh that is not there";
@@ -290,21 +293,32 @@ impl<'a> Meshes<'a> {
     }
 
     /// A mesh by its path, for clothes that BodySlide builds. Its projects name it without the
-    /// ending. There is no record that says what it is, so the path has to.
-    fn built(&self, path: &str) -> Made {
+    /// ending. There is no record that says what it is, so the path has to. Behind a `>`, there can
+    /// be a mesh that BodySlide starts from, and then the words before it say what it makes.
+    fn built(&self, thing: &str) -> Made {
+        let (path, source) = match thing.rsplit_once('>') {
+            Some((_, source)) => (source, true),
+            None => (thing, false),
+        };
         // Nothing outside of Data is read.
         if path.contains("..") || path.contains([':', '|']) {
             return Err(GONE);
         }
-        if childish(path) {
+        if childish(thing) {
             return Err("is for children");
         }
-        if is_private(path) {
+        if is_private(thing) {
             return Err(PRIVATE);
         }
-        let path = below_meshes(path);
+        let path = match source {
+            true => path.to_lowercase(),
+            false => below_meshes(path),
+        };
+        if source && !path.starts_with(SOURCES) {
+            return Err(GONE);
+        }
         // The game keeps bodies here, some of them with underwear.
-        if path.contains("\\character assets") {
+        if below_meshes(thing).contains("\\character assets") {
             return Err(NOTHING);
         }
         let endings: &[_] = match path.ends_with(".nif") {

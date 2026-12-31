@@ -84,6 +84,8 @@ pub struct Choice {
     pub mesh: String,
     /// With their mods.
     pub sets: Vec<Named>,
+    /// The mesh that each of them starts from, by its path in Data. Only if it is there.
+    pub shapes: Vec<(String, String)>,
     pub chosen: String,
     pub automatic: Automatic,
 }
@@ -256,9 +258,16 @@ pub fn plan(project: &Project, answers: &Answers, shaped_in_game: bool) -> Plan 
             let mut answers = equal.iter().filter(|s| answers.sets.contains(&s.name));
             set = answers.next().unwrap_or(&own);
             let sets = equal.iter().map(|s| (s.name.clone(), mod_of(project, s)));
+            let shapes = equal.iter().filter_map(|s| {
+                let file = project.shapes(s).filter(|file| file.is_file())?;
+                let file = file.strip_prefix(&project.folder).ok()?;
+                let file = file.to_string_lossy().replace('/', "\\");
+                Some((s.name.clone(), format!("CalienteTools\\BodySlide\\{file}")))
+            });
             choice = Some(Choice {
                 mesh: set.output.clone(),
                 sets: sets.collect(),
+                shapes: shapes.collect(),
                 chosen: set.name.clone(),
                 automatic: Automatic {
                     name: own.name.clone(),

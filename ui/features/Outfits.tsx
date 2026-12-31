@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react'
 import type { Choice, Outfits as Plan, Why } from '../outfits'
-import { Bench, Choices, FEW, Find, Part, Select, Tiles, type Tile } from './Bench'
+import { Bench, Choices, FEW, Find, Part, Tiles, type Tile } from './Bench'
 import { Arrow, type IconName } from '../icons'
 import { modelOf, still } from './dummy'
 import { Figure, nameOf, Picture, Sign, turnOf, type Pictures, usePictures } from './Garments'
@@ -316,6 +316,24 @@ export function Outfits({
     ].map((one) => ({ ...one, mod: plan.mods[one.mesh] ?? null }))
   /** How many outfits a search can find. */
   const known = all.length + plan.without.length + (plan.noFiles?.length ?? 0)
+  const automatically = (value: string, about?: string): Tile => ({
+    ...{ value, name: 'Automatic', about, picture: <Sign icon="suggested" /> },
+  })
+  /** One version of an outfit, with a picture of the mesh that BodySlide starts from. */
+  const tileOf = (
+    { mesh, sets, shapes }: Plan['choices'][number],
+    at: number,
+    value: string,
+    name: string,
+    about?: string,
+  ): Tile => {
+    const set = sets[at]!
+    // What it makes has to be adult and no body, whatever its own file is called.
+    const of = shapes?.[set] && `${mesh} ${set}>${shapes[set]}`
+    const icon = PARTS[parts.get(mesh.toLowerCase()) ?? 'body']
+    const picture = <Picture of={of} icon={icon} pictures={pictures} />
+    return { value, name, about, picture, turn: turnOf(pictures, { of, name: set }) }
+  }
   const disabled = all.filter((one) => isGone(one) || here.some(isOne(one.mesh)))
   const lists = (
     [
@@ -359,62 +377,57 @@ export function Outfits({
                 of: of[0]!.mesh,
                 name,
                 more: `Applies to ${count(of.length, 'outfit')}`,
-                aside: (
-                  <Select
-                    label={`Versions of ${name}`}
-                    value={String(at)}
-                    disabled={building}
-                    all={[
-                      ['-1', 'Automatic'],
-                      ...versions.map((one, i): [string, string] => [String(i), version(one)]),
-                      ...(at === MIXED ? [[String(MIXED), 'Mixed'] as [string, string]] : []),
-                    ]}
-                    set={(to) => {
-                      const old = new Set(of.flatMap(({ sets }) => sets))
-                      const others = (choice.sets ?? []).filter((one) => !old.has(one))
-                      if (+to === MIXED) return
-                      const sets = +to < 0 ? [] : of.map(({ sets }) => sets[+to]!)
-                      choose({ ...choice, sets: [...others, ...sets] })
-                    }}
-                  />
-                ),
+                versions: {
+                  label: `Versions of ${name}`,
+                  now: at === MIXED ? 'Mixed' : at! < 0 ? 'Automatic' : version(versions[at!]!),
+                  all: [
+                    automatically('-1'),
+                    ...versions.map((one, i) => tileOf(of[0]!, i, String(i), version(one))),
+                  ],
+                  chosen: (value) => value === String(at),
+                  press: (to) => {
+                    const old = new Set(of.flatMap(({ sets }) => sets))
+                    const others = (choice.sets ?? []).filter((one) => !old.has(one))
+                    const sets = +to < 0 ? [] : of.map(({ sets }) => sets[+to]!)
+                    choose({ ...choice, sets: [...others, ...sets] })
+                  },
+                },
               }
             }),
           // Where nothing told which one is right, somebody should look first.
           ...[...choices]
             .sort((a, b) => +!!a.automatic.why - +!!b.automatic.why)
-            .map(({ mesh, chosen, automatic, sets, versions, from }): Line => {
+            .map((one): Line => {
+              const { mesh, chosen, automatic, sets, versions, from } = one
               // The line has the name already, so a version only needs what is different.
               const short = (set: string) => {
                 const text = versions?.[sets.indexOf(set)]
                 return text === undefined ? set : version(text)
               }
               const several = new Set(sets.map((set) => from[set])).size > 1
+              const own = mine(choice, sets)
               return {
                 key: mesh,
                 of: mesh,
                 name: chosen,
-                more: mine(choice, sets)
+                more: own
                   ? 'Your choice'
                   : (automatic.why ?? 'No clear match. Check it in the game'),
-                aside: (
-                  <Select
-                    label={`Version of ${chosen}`}
-                    value={mine(choice, sets) ?? ''}
-                    disabled={building}
-                    all={[
-                      ['', `Automatic: ${short(automatic.name)}`],
-                      ...sets.map((set): [string, string] => [
-                        set,
-                        short(set) + (several && from[set] ? ` (${from[set]})` : ''),
-                      ]),
-                    ]}
-                    set={(set) => {
-                      const others = (choice.sets ?? []).filter((one) => !sets.includes(one))
-                      choose({ ...choice, sets: set ? [...others, set] : others })
-                    }}
-                  />
-                ),
+                versions: {
+                  label: `Version of ${chosen}`,
+                  now: own ? short(own) : `Automatic: ${short(automatic.name)}`,
+                  all: [
+                    automatically(AUTOMATIC, short(automatic.name)),
+                    ...sets.map((set, i) =>
+                      tileOf(one, i, set, short(set), several ? from[set] : undefined),
+                    ),
+                  ],
+                  chosen: (value) => value === (own ?? AUTOMATIC),
+                  press: (set) => {
+                    const others = (choice.sets ?? []).filter((one) => !sets.includes(one))
+                    choose({ ...choice, sets: set ? [...others, set] : others })
+                  },
+                },
               }
             }),
         ],
@@ -637,6 +650,7 @@ export function Outfits({
               all={list.lines}
               pictures={pictures}
               partOf={(mesh) => parts.get(mesh.toLowerCase())}
+              disabled={building}
             />
             {!list.lines.length && !list.parts?.length && (
               <p className="t-body muted">Nothing left here.</p>
@@ -838,6 +852,8 @@ type Line = {
   key?: string
   /** The mesh for its picture. */
   of?: string
+  /** What there is to choose from, below the line once it is open. `now` is the one that counts. */
+  versions?: Omit<Parameters<typeof Tiles>[0], 'disabled'> & { now: string }
 }
 type List = {
   title: string
@@ -1043,14 +1059,18 @@ const More = ({ n }: { n: number }) => (
   <p className="t-small muted">{n.toLocaleString('en-US')} more. Search to find them.</p>
 )
 function Row({
-  line: { name, more, aside, of },
+  line: { name, more, aside, of, versions },
   pictures,
   partOf,
+  disabled,
 }: {
   line: Line
   pictures?: Pictures
   partOf?: (mesh: string) => Piece['part']
+  disabled?: boolean
 }) {
+  const [isOpen, setOpen] = useState(false)
+  const { now, ...tiles } = versions ?? {}
   return (
     <li>
       {pictures && of && (
@@ -1065,6 +1085,18 @@ function Row({
       <span className="t-body">{name}</span>
       {!!more && <span className="t-small muted">{more}</span>}
       {aside}
+      {versions && (
+        <button
+          className="at-link"
+          aria-expanded={isOpen}
+          aria-label={`${versions.label}: ${now}`}
+          onClick={() => setOpen(!isOpen)}
+        >
+          {now}
+          <Arrow />
+        </button>
+      )}
+      {versions && isOpen && <Tiles large {...(tiles as typeof versions)} disabled={disabled} />}
     </li>
   )
 }
@@ -1080,6 +1112,7 @@ function Lines({
   wanted: string
   pictures?: Pictures
   partOf?: (mesh: string) => Piece['part']
+  disabled?: boolean
 }) {
   const text = wanted.trim().toLowerCase()
   const found = all.filter(({ name, more }) =>

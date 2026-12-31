@@ -383,6 +383,57 @@ fn finds_meshes_in_archives_and_before_they_are_deployed() {
     assert_eq!(fs::read(path).unwrap(), loose);
 }
 
+/// A version of an outfit before BodySlide builds it. What it makes stands before it.
+#[test]
+fn shows_what_bodyslide_starts_from() {
+    let folder = world();
+    let sources = "CalienteTools\\BodySlide\\ShapeData\\Coats";
+    let place = folder.data().join(sources.replace('\\', "/"));
+    fs::create_dir_all(place.join("character assets")).unwrap();
+    for file in ["Long.nif", "character assets/body.nif"] {
+        fs::write(place.join(file), nif(&[COAT])).unwrap();
+    }
+    fs::write(folder.data().join("own.nif"), nif(&[COAT])).unwrap();
+    let ask = |made: &str, file: &str| one(&folder, &format!("{made}>{file}"));
+    let coat = "meshes\\clothes\\coat\\m\\coat Long Coat 3BA";
+    let long = format!("{sources}\\Long.nif");
+    let shown = ask(coat, &long);
+    assert_eq!(shown["men"], shown["women"]);
+    assert_eq!(picture(&folder, &shown["men"])[128][128][3], 255);
+    // Its name says more than the file, and no other folder is read.
+    for (made, file, why) in [
+        ("meshes\\child\\coat Coat", &*long, "is for children"),
+        ("meshes\\coat Coat for girls", &*long, "is for children"),
+        (
+            "meshes\\coat Nude Coat",
+            &*long,
+            "is for the night, for swimming or below clothes",
+        ),
+        (
+            "meshes\\actors\\character\\character assets\\body Body",
+            &*long,
+            "has nothing to see besides a body",
+        ),
+        (
+            coat,
+            &format!("{sources}\\character assets\\body.nif"),
+            "has nothing to see besides a body",
+        ),
+        (
+            coat,
+            &format!("{sources}\\..\\..\\..\\..\\own.nif"),
+            "is not there",
+        ),
+        (coat, "own.nif", "is not there"),
+        (coat, "meshes\\clothes\\coat\\m\\coat_1.nif", "is not there"),
+        (coat, "", "is not there"),
+    ] {
+        let shown = ask(made, file);
+        assert_eq!(shown["why"], *why, "{made} {file}");
+        assert!(shown["men"].is_null() && shown["women"].is_null());
+    }
+}
+
 /// All in one colour.
 fn plain(colour: [u8; 3]) -> Vec<u8> {
     let [red, green, blue] = colour;

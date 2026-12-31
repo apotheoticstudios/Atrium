@@ -181,6 +181,7 @@ def quests(*scripts):
 
 
 WORK = ['Work Shirt', 'Patched Tunic']
+NOBLE = ['Velvet Coat', 'Silk Dress']
 KNIGHTS = [f'{a} {b}' for a in ('Red', 'Blue', 'Green') for b in ('Plate', 'Cloak', 'Gauntlets', 'Boots', 'Helmet')]
 RUNES = [('Oak', 'Body'), ('Wolf', 'Body'), ('Raven', 'Face'), ('Knot', 'Hands')]
 PAINT, SKIN = 'textures/actors/character/slavetats/', 'textures/OSkin/'
@@ -207,6 +208,9 @@ mods = [
     # Two mods with the same names, one for women and one for men.
     ('Workwear for 3BA', {TOOL + 'SliderSets/Workwear 3BA.osp': slider_sets('', [(name, mesh(name) + 'f', mesh(name)) for name in WORK]), **shapes(WORK)}),
     ('Workwear for HIMBO', {TOOL + 'SliderSets/Workwear HIMBO.osp': slider_sets('', [(name, mesh(name), mesh(name)) for name in WORK])}),
+    # Each outfit in three versions, which make the same file from different ones.
+    ('Noble Wardrobe for 3BA', {TOOL + 'SliderSets/Noble 3BA.osp': slider_sets('', [(f'{name} 3BA{version}', mesh(name) + 'f', mesh(name + version)) for name in NOBLE for version in ('', ' (Robe)', ' (HDT)')]),
+                                **shapes([name + version for name in NOBLE for version in ('', ' (Robe)', ' (HDT)')])}),
     clothes('Wild Leathers', [(f'{name} Leather', BODY, LIGHT, 2000 + 50 * n, 60 + n, 0, 0) for n, name in enumerate(('Wolf', 'Bear', 'Elk', 'Fox', 'Raven', 'Boar', 'Goat', 'Lynx', 'Hawk'))]),
     ('Better Camera', {'MCM/Config/BetterCamera/config.json': menu('BetterCamera', [
         {'id': 'bEnabled:Main', 'text': 'Enabled', 'type': 'toggle', 'help': 'Turns the camera on.', 'valueOptions': {'sourceType': 'ModSettingBool'}},

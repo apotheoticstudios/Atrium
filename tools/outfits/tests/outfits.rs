@@ -623,7 +623,7 @@ fn the_user_can_take_another_set_for_a_mesh() {
              \"sets\":[\"Hide 3BA (Physics)\",\"Hide 3BA\",\"Better Hide 3BA\"],\
              \"versions\":[\"Hide 3BA (Physics)\",\"Hide 3BA\",\"Better Hide 3BA\"],\
              \"from\":{{\"Hide 3BA (Physics)\":\"Armor\",\"Hide 3BA\":\"Armor\",\
-             \"Better Hide 3BA\":\"Refit\"}},\"part\":\"body\"}}]"
+             \"Better Hide 3BA\":\"Refit\"}},\"shapes\":{{}},\"part\":\"body\"}}]"
         )
     };
     let (own, better) = ("Hide 3BA", "Better Hide 3BA");
@@ -637,6 +637,17 @@ fn the_user_can_take_another_set_for_a_mesh() {
     let why = "From Refit, the last of these mods in your list";
     assert_eq!(build(&[]), (better.into(), list(better, better, why)));
     assert_eq!(build(&["--set", own]), (own.into(), list(own, better, why)));
+
+    // The mesh that a version starts from, for a picture of it. Only if it is there.
+    let source = "</DataFolder><SourceFile>Hide.nif</SourceFile>";
+    let hide = |name: &str| hide(name).replace("</DataFolder>", source);
+    let other = hide("Hide 3BA").replace(">x<", ">gone<");
+    data.sets("Armor", &[hide("Hide 3BA (Physics)"), other]);
+    data.body_slide("ShapeData/x/Hide.nif", "a mesh");
+    let shapes = "\"shapes\":{\"Hide 3BA (Physics)\":\
+                  \"CalienteTools\\\\BodySlide\\\\ShapeData\\\\x\\\\Hide.nif\"}";
+    let (_, choices) = build(&[]);
+    assert!(choices.contains(shapes), "{choices}");
 }
 
 #[test]

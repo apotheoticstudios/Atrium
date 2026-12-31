@@ -364,6 +364,10 @@ async function show(plan: Outfits | string, first = true) {
         answer = (now) => (now && 'code' in now ? fail(now) : done(now as never))
       })
     }
+    if (type === 'clothingPictures') {
+      const { things } = body as unknown as { things: string[] }
+      return things.map((id) => ({ id, women: id.includes('>') ? `data:,${id}` : undefined }))
+    }
     return desk.ask(type as never, body as never)
   }) as Desk['ask']
   let stopped = 0
@@ -461,6 +465,7 @@ test('Atrium chooses by itself, says why, and can be told otherwise', async () =
         ...{ mesh: 'robe', chosen: 'Robe', automatic: { name: 'Robe', why: 'It wins here' } },
         ...{ sets: ['Robe', 'Robe (HDT)'], from: { 'Robe (HDT)': 'Robes 1.0' } },
         versions: ['', '(HDT)'],
+        shapes: { 'Robe (HDT)': 'ShapeData\\Robe.nif' },
       },
       {
         ...{ mesh: 'cape', chosen: 'Cape', automatic: { name: 'Cape', why: null } },
@@ -477,7 +482,7 @@ test('Atrium chooses by itself, says why, and can be told otherwise', async () =
   expect(text('.at-pane')).toContain(lacks)
   await go('Women')
   const tiles = (label: string) =>
-    [...labelled(label).querySelectorAll('button')].map((tile) => tile.textContent)
+    [...labelled(label).querySelectorAll('[role=radio]')].map((tile) => tile.textContent)
   expect(tiles('Body of women')).toEqual([
     ...['Automatic3BA. From the mod 3BA, which wins here', '3BA', 'BHUNP'],
   ])
@@ -503,19 +508,32 @@ test('Atrium chooses by itself, says why, and can be told otherwise', async () =
   // Of several versions of the same piece one can be chosen, those that nobody is sure of first.
   await go('Versions')
   const versions = () =>
-    [...document.querySelectorAll('.at-pane li')].map((line) =>
-      [...line.querySelectorAll('span:not(.picture), option')].map((one) => one.textContent),
+    [...document.querySelectorAll('.at-pane .results > li')].map((line) =>
+      [...line.querySelectorAll('span:not(.picture), [aria-expanded]')].map(
+        (one) => one.textContent,
+      ),
     )
   expect(versions()).toEqual([
-    ['Cape', 'No clear match. Check it in the game', 'Automatic: Cape', 'Cape', 'Cape 2'],
-    ['Robe', 'It wins here', 'Automatic: Standard', 'Standard', 'Physics (HDT) (Robes 1.0)'],
+    ['Cape', 'No clear match. Check it in the game', 'Automatic: Cape'],
+    ['Robe', 'It wins here', 'Automatic: Standard'],
   ])
-  await type(labelled('Version of Robe'), 'Robe (HDT)')
-  await wait()
+  await press('Version of Robe: Automatic: Standard')
+  expect(tiles('Version of Robe')).toEqual([
+    ...['AutomaticStandard', 'Standard', 'Physics (HDT)Robes 1.0'],
+  ])
+  expect(chosen('Version of Robe')).toBe('Automatic')
+  // Each has the picture of what it is made from, and what it makes stands before that.
+  const drawn = [...labelled('Version of Robe').querySelectorAll('.picture > *')]
+  expect(drawn.map((one) => one.getAttribute('src'))).toEqual([
+    ...[null, null, 'data:,robe Robe (HDT)>ShapeData\\Robe.nif'],
+  ])
+  await choose('Version of Robe', 'Physics (HDT)')
   expect(sent.at(-1)!.answers!.sets).toEqual(['Robe (HDT)'])
-  expect(versions()[1]![1]).toBe('Your choice')
-  await type(labelled('Version of Robe'), '')
-  await wait()
+  expect(button('Turn Physics (HDT) around')).toBeDefined()
+  // It stays open, so that somebody can compare them.
+  expect(chosen('Version of Robe')).toBe('Physics (HDT)')
+  expect(versions()[1]!.slice(1, 3)).toEqual(['Your choice', 'Physics (HDT)'])
+  await choose('Version of Robe', 'Automatic')
   expect(sent.at(-1)!.answers!.sets).toEqual([])
 })
 
@@ -974,18 +992,19 @@ test('one answer is enough for all outfits of a mod with the same versions', asy
   const { sent } = await show({ ...PLAN, choices })
   await go('Versions')
   expect(text('.ln[aria-current=true] i')).toBe('2')
-  const all = () => labelled('Versions of Knights') as HTMLSelectElement
-  const names = () => [...all().options].map((one) => one.textContent)
-  expect(names()).toEqual(['Automatic', 'Standard', 'Physics (HDT)'])
-  await type(all(), '1')
-  await wait()
+  const all = 'Versions of Knights'
+  await press(`${all}: Automatic`)
+  const names = [...labelled(all).querySelectorAll('.name')].map((one) => one.textContent)
+  expect(names).toEqual(['Automatic', 'Standard', 'Physics (HDT)'])
+  await choose(all, 'Physics (HDT)')
   expect(sent.at(-1)!.answers!.sets).toEqual(['Iron (HDT)', 'Steel (HDT)'])
-  await type(labelled('Version of Iron'), 'Iron')
-  await wait()
+  await press('Version of Iron: Physics (HDT)')
+  await choose('Version of Iron', 'Standard')
   expect(sent.at(-1)!.answers!.sets).toEqual(['Steel (HDT)', 'Iron'])
-  expect(all().selectedOptions[0]!.textContent).toBe('Mixed')
-  await type(all(), '-1')
-  await wait()
+  // None of them is chosen for all.
+  expect(labelled(`${all}: Mixed`)).not.toBeNull()
+  expect(chosen(all)).toBeUndefined()
+  await choose(all, 'Automatic')
   expect(sent.at(-1)!.answers!.sets).toEqual([])
 })
 
@@ -1007,7 +1026,7 @@ test('two kinds of versions of one mod can be told apart, and those without phys
     'Knights: Standard or No Physics',
     `Knights: Standard or ${short}`,
   ])
-  expect(labelled(`Versions of Knights: Standard or ${short}`)).not.toBeNull()
+  expect(labelled(`Versions of Knights: Standard or ${short}: Automatic`)).not.toBeNull()
 })
 
 test('what was not built stands with its reason, and what to do', async () => {
