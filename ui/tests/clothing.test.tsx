@@ -641,6 +641,55 @@ test('a group can wear what was picked for it, and single clothes can be for nob
   expect(sent.at(-1)!.clothes).toEqual({})
 })
 
+test('revealing clothes can stay away, and one of them can come back', async () => {
+  const [shop] = SHOP.mods
+  const dress = shop!.clothes!.fine!.slice(0, 2)
+  const sent = await made((rules) => {
+    const left = dress.filter(({ id }) => rules.covered && !rules.clothes[id])
+    const bare = left.map((one) => ({ ...one, men: false, women: true }))
+    const keeps = [{ id: '0x8~Shop.esp', name: 'Shield' }]
+    const npcs = SHOP.plan!.npcs.map((one) => ({ ...one, keeps }))
+    return { ...SHOP, plan: { ...SHOP.plan!, bare, npcs } }
+  })
+  await press('Dress everyone')
+  await looked()
+  await press('No revealing clothes')
+  await looked()
+  expect(sent.at(-1)!.covered).toBe(true)
+  await open('Guards')
+  expect(lines()[0]).toEqual(['Hilde', 'Velvet Coat. Keeps Shield'])
+  expect(tile('Clothes for Guards', 'Fine clothes').textContent).toContain('1 outfit')
+  await open('Everyone')
+  await press('1 outfit stays away')
+  const label = 'Clothes that cover too little'
+  expect(text('.at-logbar h2')).toBe(label)
+  expect(tile(label, 'Silk Dress').textContent).toContain('Only on women')
+  expect(chosen(label)).toEqual([])
+  await choose(label, 'Silk Dress')
+  await looked()
+  expect(sent.at(-1)!.clothes).toEqual({ '0x1~Shop.esp': 'fine', '0x2~Shop.esp': 'fine' })
+  expect(chosen(label)).toEqual(['Silk Dress'])
+  await choose(label, 'Silk Dress')
+  await looked()
+  expect(sent.at(-1)).toMatchObject({ clothes: {}, covered: true })
+
+  // The page of its mod says it too, and can bring it back.
+  await open('Your mods')
+  await press('Shop')
+  expect(chosen('Fine clothes of Shop')).toEqual(['Velvet Coat'])
+  expect(tile('Fine clothes of Shop', 'Silk Dress').textContent).toContain('Covers too little')
+  await choose('Fine clothes of Shop', 'Silk Dress')
+  await looked()
+  expect(chosen('Fine clothes of Shop')).toEqual(['Silk Dress', 'Velvet Coat'])
+  await open('Everyone')
+  await press('New clothes for everyone')
+  await looked()
+  expect(button('Undo changes')).toBeUndefined()
+  await press('No revealing clothes')
+  await looked()
+  expect(sent.at(-1)!.covered).toBeUndefined()
+})
+
 test('what is for nobody is for nobody, also if somebody has it already', async () => {
   const gets = { id: '0x3~Shop.esp', name: 'Velvet Coat' }
   const bandit = (id: string, woman: boolean) => ({

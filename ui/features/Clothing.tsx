@@ -60,6 +60,8 @@ const EVERYONE = ''
 const MODS = '*'
 /** What the place of one mod starts with. No group has a name like that. */
 const MOD = '*'
+/** Clothes that stay away because they cover too little. */
+const BARE = MODS + 'bare'
 const hasClothes = (mod: ClothingMod) => Object.keys(mod.kinds).length > 0
 const wear = (own: Kind[]) =>
   WEAR.find(([kinds]) => same(kinds, own))?.[1] ?? list(own.map((kind) => KINDS[kind]))
@@ -103,7 +105,9 @@ export function Clothing({
   const [picking, setPicking] = useState('')
   const pictures = usePictures(maker.pictures, saving || busy)
   const frame = { title: 'NPC clothing', close, note: children }
-  const acts = { maker, none: NONE, off, deploy }
+  // What the user says about clothes is still wanted when nothing else is left to undo.
+  const none = is ? { ...NONE, clothes: all.clothes, covered: all.covered } : NONE
+  const acts = { maker, none, off, deploy }
   const { rules, clothes } = all
   const [past] = useState(() => {
     /** What was turned off in this window. Turned on again, it is as it was. */
@@ -121,15 +125,24 @@ export function Clothing({
     return past
   })
   const everybody = useMemo(() => (is ? inOrder(is) : []), [is])
+  const { covered } = all
+  /** What covers too little, by its ID. */
+  const bare = useMemo(
+    () => new Map((covered && is?.plan?.bare?.map((one) => [one.id, one])) || []),
+    [is, covered],
+  )
+  /** Nobody gets it for that, as long as the user does not say what it is. */
+  const stays = (id: string) => bare.has(id) && !clothes[id]
   const closets = useMemo(
     () =>
       new Map(
         is?.mods.map((mod) => {
           const all = sorted(mod, clothes)
-          return [mod.name, { all, kinds: kindsOf(mod, all, clothes) }]
+          const given = all.filter(({ id }) => !stays(id))
+          return [mod.name, { all, kinds: kindsOf(mod, given, clothes) }]
         }),
       ),
-    [is, clothes],
+    [is, clothes, bare],
   )
   const known = useMemo(() => [...closets.values()].map(({ all }) => all), [closets])
   const single = useMemo(() => garments(known), [known])
@@ -269,7 +282,8 @@ export function Clothing({
       const name = one.name + (group && !isOwn ? ` (${one.rule})` : '')
       if (!('gets' in one)) return [one, name, 'Keeps: ' + one.why]
       const things = [one.gets, ...(one.or ?? [])].map(thing)
-      return [one, name, things[0]!.name, things]
+      const keeps = one.keeps?.length ? `. Keeps ${list(one.keeps.map(({ name }) => name))}` : ''
+      return [one, name, things[0]!.name + keeps, things]
     })
   const craft = { is, saving, neverChange, person }
   const meet = (who: Chosen) => {
@@ -361,6 +375,34 @@ export function Clothing({
     )
   }
 
+  /** What the user says about each of these. */
+  const say = (those: Garment[], to: (id: string) => Kind | null | undefined) => {
+    const next = { ...clothes }
+    for (const { id } of those) {
+      const kind = to(id)
+      if (kind === undefined) delete next[id]
+      else next[id] = kind
+    }
+    choose({ ...all, clothes: next })
+  }
+  /** What stays away because it covers too little, and what of it people wear all the same. */
+  const kindOf = new Map(
+    mods.flatMap(({ clothes: own = {} }) =>
+      kinds.flatMap(([kind]) =>
+        (own[kind] ?? []).map((one) => [one.id, { ...one, kind }] as const),
+      ),
+    ),
+  )
+  const worn = [...kindOf.values()].filter(({ id }) => clothes[id] && !bare.has(id))
+  const revealing = covered ? alike<Garment>([...bare.values(), ...worn]) : []
+  revealing.sort((a, b) => a.name.localeCompare(b.name))
+  const away = revealing.filter(({ all }) => all.some(({ id }) => stays(id))).length
+  /** People can wear them all the same, or not any more. */
+  const bring = (those: Garment[]) => {
+    const back = those.some(({ id }) => stays(id))
+    say(those, (id) => (back ? (kindOf.get(id)?.kind ?? 'simple') : undefined))
+  }
+
   /** All clothes of a mod, to leave some of them out. */
   function closet(mod: ClothingMod) {
     if (clothes[mod.name] === null)
@@ -370,15 +412,6 @@ export function Clothing({
     const all = closets
       .get(mod.name)!
       .all.map((one) => (one.left && old[one.id] ? { ...one, kind: old[one.id] } : one))
-    const set = (those: Garment[], to: (id: string) => Kind | null | undefined) => {
-      const next = { ...clothes }
-      for (const { id } of those) {
-        const kind = to(id)
-        if (kind === undefined) delete next[id]
-        else next[id] = kind
-      }
-      choose({ rules, clothes: next })
-    }
     return (
       <>
         <Part title="What it is">
@@ -412,16 +445,21 @@ export function Clothing({
                 all={own.map(({ all: [one], name }) => ({
                   value: one!.id,
                   name,
-                  about: one!.left ? 'Nobody wears it' : undefined,
+                  about: one!.left
+                    ? 'Nobody wears it'
+                    : stays(one!.id)
+                      ? 'Covers too little'
+                      : undefined,
                   picture: <Picture of={one!.id} pictures={pictures} />,
                 }))}
-                chosen={(id) => clothes[id] !== null}
+                chosen={(id) => clothes[id] !== null && !stays(id)}
                 disabled={saving}
                 press={(id) => {
                   const { all } = own.find(({ all }) => all[0]!.id === id)!
-                  if (clothes[id] === null) return set(all, (id) => old[id])
+                  if (stays(id)) return bring(all)
+                  if (clothes[id] === null) return say(all, (id) => old[id])
                   for (const { id } of all) old[id] = clothes[id] ?? undefined
-                  set(all, () => null)
+                  say(all, () => null)
                 }}
               />
             )
@@ -442,7 +480,7 @@ export function Clothing({
                         value={all[0]!.left ? '' : (all[0]!.kind ?? '')}
                         all={[['', 'For nobody'], ...kinds]}
                         disabled={saving}
-                        set={(kind) => set(all, () => (kind as Kind) || undefined)}
+                        set={(kind) => say(all, () => (kind as Kind) || undefined)}
                       />
                     </li>
                   ))}
@@ -667,7 +705,13 @@ export function Clothing({
             {found
               ? 'People'
               : (one?.name ??
-                (mod ? title(mod.name) : at.startsWith(MODS) ? 'Your mods' : group?.name) ??
+                (mod
+                  ? title(mod.name)
+                  : at === BARE
+                    ? 'Clothes that cover too little'
+                    : at.startsWith(MODS)
+                      ? 'Your mods'
+                      : group?.name) ??
                 'Everyone')}
           </h2>
           {!found && guest && (
@@ -678,7 +722,7 @@ export function Clothing({
             />
           )}
           {!found && mod && turnMod(mod)}
-          {!found && at.startsWith(MODS) && !mod && mods.length > FEW && (
+          {!found && at === MODS && mods.length > FEW && (
             <Find text="Find a mod" value={wanted} set={setWanted} />
           )}
           {!found && !at.startsWith(MODS) && !one && (group || !zero) && (
@@ -717,6 +761,30 @@ export function Clothing({
           own(one)
         ) : mod ? (
           closet(mod)
+        ) : at === BARE ? (
+          revealing.length ? (
+            <Choices
+              title="Press one that people may wear all the same"
+              label="Clothes that cover too little"
+              find="Find clothes"
+              many
+              large
+              all={revealing.map(({ all: [one], name }) => {
+                const { men, women } = bare.get(one!.id) ?? {}
+                return {
+                  value: one!.id,
+                  name,
+                  about: men === women ? undefined : men ? 'Only on men' : 'Only on women',
+                  picture: <Picture of={one!.id} pictures={pictures} />,
+                }
+              })}
+              chosen={(id) => !stays(id)}
+              disabled={saving}
+              press={(id) => bring(revealing.find(({ all }) => all[0]!.id === id)!.all)}
+            />
+          ) : (
+            <p className="t-body muted">No clothes stay away for this.</p>
+          )
         ) : at.startsWith(MODS) ? (
           <ul className="at-facts mods" aria-label="Clothes of your mods">
             {named.map((mod) => (
@@ -795,6 +863,28 @@ export function Clothing({
                 }
               />
             )}
+            {(!zero || covered) && (
+              <Part
+                title="No revealing clothes"
+                about="Clothes that show more skin than cloth stay away. Shoes, hats and gloves do not count."
+                aside={
+                  <Switch
+                    label="No revealing clothes"
+                    on={!!covered}
+                    disabled={saving}
+                    set={(on) => choose({ ...all, covered: on || undefined })}
+                  />
+                }
+              >
+                {revealing.length > 0 && !looking && (
+                  <button className="at-link t-body" onClick={() => go(BARE)}>
+                    {away
+                      ? `${count(away, 'outfit stays', 'outfits stay')} away`
+                      : 'All of them may be worn'}
+                  </button>
+                )}
+              </Part>
+            )}
             <Part
               title="Groups"
               aside={
@@ -865,7 +955,7 @@ export function Clothing({
   }
   function setMod(mod: ClothingMod, to: Kind | null | undefined) {
     const { [mod.name]: _, ...others } = clothes
-    choose({ rules, clothes: to === undefined ? others : { ...others, [mod.name]: to } })
+    choose({ ...all, clothes: to === undefined ? others : { ...others, [mod.name]: to } })
   }
 }
 

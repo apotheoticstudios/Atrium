@@ -65,9 +65,12 @@ export type Clothing = {
     problems: string[]
     /** `pieces` is there if the program made the outfit. A picture of it is one of them all, with
      * a `|` in between, and else one of its `id`. The game makes several people of one bandit, and
-     * some of them wear one of `or` instead. */
-    npcs: (ClothingPerson & { gets: Worn; or?: Worn[] })[]
+     * some of them wear one of `or` instead. `keeps` are shields and weapons of the old clothes. */
+    npcs: (ClothingPerson & { gets: Worn; or?: Worn[]; keeps?: Garment[] })[]
     not: (ClothingPerson & { why: string })[]
+    /** Clothes that stay away because of `covered`, and on whom they cover too little. If `clothes`
+     * says what one of them is, by its ID, it comes back. */
+    bare?: (Garment & { men: boolean; women: boolean })[]
   } | null
   /** The rules that the clothing in the profile was made with. */
   saved: ClothingRules | null
