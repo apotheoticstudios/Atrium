@@ -125,15 +125,17 @@ export function Sidebar({
         </b>
         {link('settings')}
       </div>
-      {shared.map(link)}
-      <hr />
-      {profile !== undefined && (
-        <p className="at-who t-small" data-hint={profile}>
-          <span className="sr">Active profile: </span>
-          {profile}
-        </p>
-      )}
-      {own.map(link)}
+      <div className="links">
+        {shared.map(link)}
+        <hr />
+        {profile !== undefined && (
+          <p className="at-who t-small" data-hint={profile}>
+            <span className="sr">Active profile: </span>
+            {profile}
+          </p>
+        )}
+        {own.map(link)}
+      </div>
       <DeployButton {...deploy} />
       <div className="at-pins" role="group" aria-label="Tools">
         {pins.map((pin) => (

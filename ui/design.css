@@ -5117,6 +5117,28 @@ body {
     min-height: 28px;
   }
 }
+.at-court .links {
+  display: contents;
+}
+/* A low screen: the pages scroll, so that Deploy and Launch stay in the window. */
+@media (max-height: 619px) {
+  .at-court {
+    min-height: 0;
+  }
+  .at-court .links {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
+    min-height: 0;
+    margin: -4px -6px 0;
+    padding: 4px 6px;
+    overflow-y: auto;
+    scrollbar-color: var(--on-court-muted) transparent;
+  }
+  .at-court .links > * {
+    flex: none;
+  }
+}
 
 /* Rules, messages and earlier states of the load order. */
 .pair button:disabled {
