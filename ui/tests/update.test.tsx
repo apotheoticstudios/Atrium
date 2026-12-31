@@ -4,6 +4,7 @@ import { act } from 'react'
 import { expect, test } from 'vitest'
 import type { DeploymentApi } from '../deployment'
 import type { LauncherApi } from '../launcher'
+import type { PreviewApi } from '../preview'
 import type { Desk, Updated } from '../requests'
 import {
   app,
@@ -22,6 +23,7 @@ import {
   visit,
   wait,
 } from './app'
+import { previewOf } from './bridge'
 
 app.own = true
 
@@ -153,6 +155,34 @@ test('Deploy renews clothes and looks with one more deploy, and outfits wait in 
   expect(asked.splice(0)).toEqual(['no'])
   expect(deploys()).toBe(4)
   expect(note()).not.toContain('Updated')
+})
+
+test('a check of the mods that an update overtakes starts again', async () => {
+  await setup()
+  const { props } = watch()
+  const preview = previewOf(app.dir)
+  let go = () => {}
+  const updated = new Promise<void>((done) => (go = done))
+  const ask = (async (type: string, more: Record<string, unknown>) => {
+    const done = await props.desk.ask(type as never, more)
+    if (type === 'update') {
+      // The library has the new clothes already, and the page only hears of them later.
+      go()
+      await wait(300)
+    }
+    return done
+  }) as Desk['ask']
+  const inspect: PreviewApi['inspect'] = async (request) => {
+    await updated
+    return preview.inspect(request)
+  }
+  await mount({
+    desk: { ...desk, ask },
+    deployment: props.deployment,
+    preview: { ...preview, inspect },
+  })
+  await over('Deploy')
+  expect(note()).toContain('Updated the clothes and looks')
 })
 
 test('Launch asks once before it builds outfits', async () => {

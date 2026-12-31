@@ -670,8 +670,11 @@ export function App(props: AppProps) {
       setPlugins(list)
       setFiles(shared)
     })().catch(async (err) => {
-      // A save can have changed the profile meanwhile, and then this runs again.
-      const latest = await save().catch(() => own)
+      // A save can have changed the profile meanwhile, and then this runs again. After the update
+      // of a deploy only the library knows it.
+      const stale = failure(err).code === 'STALE_PROFILE'
+      const now = stale ? perform({ type: 'load' }).then((next) => pick(next)!) : save()
+      const latest = await now.catch(() => own)
       if (!wanted || latest.revision !== revision) return
       const actions = [{ label: 'Try again', go: again }]
       const text = failure(err).message
@@ -680,7 +683,7 @@ export function App(props: AppProps) {
     return () => {
       wanted = false
     }
-  }, [preview, id, revision, checks, again, save])
+  }, [preview, id, revision, checks, again, save, perform])
   // Nothing of another profile may show up in this one.
   useEffect(() => {
     setFiles([])
