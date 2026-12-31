@@ -1683,6 +1683,7 @@ export function App(props: AppProps) {
               percent={frame.percent}
               deploy={current ? undefined : () => void deploy.press()}
               browse={frame.browse}
+              resolve={() => go('conflicts')}
               close={() => setPopup(undefined)}
             >
               {inside && notice}

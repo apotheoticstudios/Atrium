@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { act } from 'react'
 import { expect, test } from 'vitest'
 import type { Form, Ring } from '../looks'
-import type { OutfitAnswers, Outfits } from '../outfits'
+import type { OutfitAnswers, Outfits, Part, Why } from '../outfits'
 import type { Desk } from '../requests'
 import {
   app,
@@ -606,6 +606,78 @@ test('the search shows what it finds in all mods, and the program can write a me
   expect(text('.at-pane')).toContain('No matches.')
 })
 
+test('each outfit says in one sentence how it is, and why a build is needed', async () => {
+  const piece = (set: string, why?: Why, part?: Part) => ({
+    ...{ set, mesh: `Meshes\\${set}`, mod: 'Robes', body: '3BA' },
+    ...(why && { why }),
+    ...(part && { part }),
+  })
+  const pieces = [
+    piece('Coat', 'new'),
+    piece('Fur', 'changed', 'boots'),
+    piece('Iron', undefined, 'boots'),
+    piece('Silk'),
+    piece('Wool'),
+    piece('Boots', 'new'),
+    piece('Plain'),
+  ]
+  const plan: Outfits = {
+    ...PLAN,
+    ...{ needed: true, pieces, hidden: { 'meshes\\iron': 'Old Boots 1.0' } },
+    builds: [{ ...PLAN.builds[0]!, sets: 7, changed: 3 }],
+    causes: [{ why: 'Robes is missing files.', fix: '', mod: 'Robes', sets: ['Silk'] }],
+    failed: [{ set: 'Silk', why: null }],
+    guessed: [{ set: 'Wool', why: 'its shape cannot change', mesh: 'meshes\\wool' }],
+    noFiles: [...PLAN.noFiles!, ...Array.from({ length: 30 }, (_, i) => `meshes\\ring${i}`)],
+  }
+  await show(plan)
+  await wait()
+  expect(status()).toBe('3 of 7 outfits to build: 2 new, 1 changed.')
+  await go('All outfits')
+  const [boots, coat, fur, iron, silk, wool] = [
+    ['Boots', 'To build. New since the last build', 'Enabled'],
+    ['Coat', 'To build. New since the last build', 'Enabled'],
+    ['Fur', 'To build. Changed since the last build', 'Enabled'],
+    ['Iron', 'Overridden by Old Boots 1.0', 'Enabled'],
+    ['Silk', 'Failed. Robes is missing files.', 'Enabled'],
+    ['Wool', 'Its shape cannot change', 'Enabled'],
+  ]
+  const plain = ['Plain', 'Up to date', 'Enabled']
+  const all = [boots, coat, fur, iron, plain, silk, wool]
+  expect(shelf().slice(1)).toEqual(all)
+  // Each word has to be somewhere: in the name, the mod, the kind, or how it is.
+  const find = async (text: string) => {
+    await type(labelled('Find outfits'), text)
+    return document.querySelector('[aria-label="All outfits"]') ? shelf().slice(1) : []
+  }
+  expect(await find('robes new')).toEqual([boots, coat])
+  expect(await find('boots')).toEqual([boots, fur, iron])
+  expect(await find('failed')).toEqual([silk])
+  expect(await find('failed new')).toEqual([])
+  // Here are also those that nothing can be built for.
+  expect(await find('gaps')).toEqual([
+    ['Cape UNP', 'No version for your body, so it may show gaps'],
+  ])
+  const ignores = 'No BodySlide files, so it ignores your shape'
+  await find('old ignores')
+  expect(shelf()).toEqual([['Old Robes 1.02 outfits'], ['One', ignores], ['Two', ignores]])
+
+  expect(await lines('Overridden')).toEqual([['Iron', 'Overridden by Old Boots 1.0']])
+  await press('Open Conflicts')
+  expect(document.querySelector('nav [href="#conflicts"]')!.ariaCurrent).toBe('page')
+  expect(document.querySelector('.at-bench')).toBeNull()
+
+  // One reason for all of them needs no numbers.
+  const shape = pieces.map(({ why: _, ...one }) => ({ ...one, why: 'shape' as const }))
+  const builds = [{ ...PLAN.builds[0]!, sets: 7, changed: 7 }]
+  await show({ ...plan, builds, pieces: shape }, false)
+  expect(status()).toBe('7 outfits to build. The shape changed.')
+  // Before the first build, there is nothing to say about it.
+  const first = pieces.map((one) => ({ ...one, why: 'new' as const }))
+  await show({ ...plan, builds, pieces: first, failed: [], causes: [] }, false)
+  expect(status()).toBe('7 outfits to build.')
+})
+
 test('the body has no switch, and Undo changes takes a choice back', async () => {
   const body = 'meshes\\actors\\character\\character assets\\femalebody'
   const pieces = ['One', 'Two', '3BA Body'].map((set, i) => ({
@@ -616,8 +688,8 @@ test('the body has no switch, and Undo changes takes a choice back', async () =>
   await press('Mine2 outfits')
   const [mine, one, two] = [
     ['Mine2 outfits', 'Enabled'],
-    ['3BA Body', 'Body mesh'],
-    ['Two', 'Enabled'],
+    ['3BA Body', 'Body mesh. Up to date'],
+    ['Two', 'Up to date', 'Enabled'],
   ]
   expect(shelf()).toEqual([['3BA1 outfit', 'Enabled'], mine, one, two])
   labelled('Mine').focus()
@@ -825,10 +897,10 @@ test('UBE has its own signs, and its body is no clothing', async () => {
   // With only one group, it is open.
   expect(shelf()).toEqual([
     ['Not from a mod4 outfits', 'Enabled'],
-    ['Robe', 'Enabled'],
-    ['UBE Body', 'Body mesh'],
-    ['UBE Body Male', 'Body mesh'],
-    ['UBE Coat', 'Enabled'],
+    ['Robe', 'Up to date', 'Enabled'],
+    ['UBE Body', 'Body mesh. Up to date'],
+    ['UBE Body Male', 'Body mesh. Up to date'],
+    ['UBE Coat', 'Up to date', 'Enabled'],
   ])
 })
 

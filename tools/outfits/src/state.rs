@@ -37,11 +37,14 @@ pub struct State {
     pub automatic: Vec<String>,
     /// What the mesh of the mod has and ours has not, such as "hands". By our mesh.
     pub lost: BTreeMap<String, String>,
+    /// The preset that each body was built with, as a number.
+    shapes: BTreeMap<String, u64>,
 }
 
 const LOST: &str = "lost: ";
 const NO_FILES: &str = "no files: ";
 const AUTOMATIC: &str = "automatic: ";
+const SHAPE: &str = "shape: ";
 
 impl State {
     pub fn read(folder: &Path) -> io::Result<Self> {
@@ -50,6 +53,7 @@ impl State {
         let mut no_files = None;
         let mut automatic = Vec::new();
         let mut lost = BTreeMap::new();
+        let mut shapes = BTreeMap::new();
         for line in text.strip_prefix(HEAD).unwrap_or_default().lines() {
             if let Some(mesh) = line.strip_prefix(NO_FILES) {
                 let all = no_files.get_or_insert_with(Vec::new);
@@ -58,6 +62,11 @@ impl State {
             automatic.extend(line.strip_prefix(AUTOMATIC).map(str::to_owned));
             let parts = line.strip_prefix(LOST).and_then(|l| l.split_once('\t'));
             lost.extend(parts.map(|(parts, mesh)| (mesh.to_owned(), parts.to_owned())));
+            let shape = line.strip_prefix(SHAPE).and_then(|l| l.split_once(' '));
+            shapes.extend(shape.and_then(|(print, body)| {
+                let print = u64::from_str_radix(print, 16).ok()?;
+                Some((body.to_owned(), print))
+            }));
             let parts: Vec<_> = line.splitn(4, ' ').collect();
             if let [print, built, weights, output] = parts[..]
                 && let Ok(print) = u64::from_str_radix(print, 16)
@@ -81,6 +90,7 @@ impl State {
             no_files,
             automatic,
             lost,
+            shapes,
         })
     }
 
@@ -100,6 +110,26 @@ impl State {
             }
             _ => Status::New,
         }
+    }
+
+    /// Why a set has to be built, for a page. `None` if it is not `Status::New`.
+    pub fn why(&self, build: &Build, set: &Set) -> Option<&'static str> {
+        if self.status(build, set) != Status::New {
+            return None;
+        }
+        let Some(line) = self.lines.get(&set.key()) else {
+            return Some("new");
+        };
+        if line.print == print(build, set) {
+            return Some(if line.built.is_none() {
+                "stopped"
+            } else {
+                "gone"
+            });
+        }
+        let shape = self.shapes.get(build.body.name);
+        let is_other = shape.is_some_and(|old| *old != shape_of(build));
+        Some(if is_other { "shape" } else { "changed" })
     }
 
     /// Whether the last build that tried it did not finish it.
@@ -131,6 +161,8 @@ impl State {
         };
         self.lines.insert(set.key(), line);
         self.lost.remove(&set.key());
+        self.shapes
+            .insert(build.body.name.to_owned(), shape_of(build));
     }
 
     /// Meshes of an earlier build that no set makes any more. In the game they would still win
@@ -163,6 +195,9 @@ impl State {
 
     pub fn write(&self) -> io::Result<()> {
         let mut text = format!("{HEAD}\n");
+        for (body, print) in &self.shapes {
+            text += &format!("{SHAPE}{print:016x} {body}\n");
+        }
         for line in self.lines.values() {
             let built = match line.built {
                 Some(true) => "built",
@@ -192,6 +227,10 @@ impl State {
         fs::write(&new, text)?;
         fs::rename(new, self.folder.join(FILE))
     }
+}
+
+fn shape_of(build: &Build) -> u64 {
+    mix(build.preset.print, &[&build.preset.name])
 }
 
 /// Another preset with the same name or sliders is another shape as well.

@@ -4,6 +4,8 @@ import type { Form } from './looks'
 export type Automatic = { name: string; why: string | null }
 /** What a mesh is worn as, for a symbol. It is not there if nothing tells it for certain. */
 export type Part = 'body' | 'boots' | 'gloves' | 'helmet' | 'cloak'
+/** Why an outfit has to be built. A build that was `stopped` did not get to it. */
+export type Why = 'new' | 'changed' | 'shape' | 'stopped' | 'gone'
 /** What the program that builds outfits says about the deployed profile. */
 export type Outfits = {
   /** A build would change something. */
@@ -62,7 +64,17 @@ export type Outfits = {
    */
   left: { mesh: string; sets: string[]; mod: string | null; bare: boolean; part?: Part }[]
   /** Everything that is built, sorted by name, and for which body. */
-  pieces: { set: string; mesh: string; mod: string | null; body: string; part?: Part }[]
+  pieces: {
+    set: string
+    mesh: string
+    mod: string | null
+    body: string
+    part?: Part
+    /** Only if it has to be built. */
+    why?: Why
+  }[]
+  /** Built meshes that are not in the game, since this mod wins. The meshes are in small letters. */
+  hidden?: Record<string, string>
   /** Meshes that have none for BodySlide at all. Null before the first build. */
   noFiles: string[] | null
   /** The mods that these kinds of meshes are from, as far as Atrium knows. */

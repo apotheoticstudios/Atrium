@@ -127,6 +127,16 @@ impl Data {
         text.trim().to_owned()
     }
 
+    /// Why each outfit has to be built, sorted by their names. Nothing for those that do not.
+    fn reasons(&self) -> Vec<String> {
+        let json = self.json();
+        let (_, pieces) = json.split_once("\"pieces\":[").unwrap();
+        let (pieces, _) = pieces.split_once(']').unwrap();
+        let all = pieces.split("\"why\":\"").skip(1);
+        all.map(|rest| rest.split('"').next().unwrap().to_owned())
+            .collect()
+    }
+
     /// Why a set was chosen for a mesh with this in its path.
     fn why(&self, name: &str) -> String {
         let text = self.json();
@@ -2158,9 +2168,42 @@ fn a_build_can_be_stopped_and_goes_on_later() {
     let json = data.json();
     let rest = json.starts_with("{\"needed\":true,") && json.contains("\"changed\":2}");
     assert!(rest && json.contains("\"failed\":[]"), "{json}");
+    assert_eq!(data.reasons(), ["stopped", "stopped"]);
     assert_eq!(data.build_again(&all[2..], &[]).0, 0);
     assert_eq!(data.chosen("3BA"), ["Iron 3BA", "Silk 3BA"]);
     assert!(!progress.exists());
+}
+
+#[test]
+fn says_why_an_outfit_has_to_be_built() {
+    let (data, all) = with_clothing("reasons");
+    let shapes = |value: u8| {
+        let mine = preset("Mine", "3BA").replace("\"4\"", &format!("\"{value}\""));
+        data.presets(&[mine]);
+    };
+    shapes(4);
+    let _ = fs::remove_dir_all(data.output());
+    assert_eq!(data.reasons(), ["new"; 3]);
+    assert_eq!(data.build(&all, &[]).0, 0);
+    assert!(data.reasons().is_empty());
+
+    // One is new, one is another one now, and somebody deleted the mesh of the third.
+    data.sets("More", &[set("Wool 3BA", "meshes\\wool", "robe")]);
+    let slides = data.0.join("CalienteTools/BodySlide/SliderSets");
+    for file in fs::read_dir(&slides).unwrap() {
+        let file = file.unwrap().path();
+        let text = fs::read_to_string(&file).unwrap();
+        let (before, silk) = text.split_once("Silk 3BA").unwrap_or((&text, ""));
+        let silk = silk.replacen("Arms", "Legs", 1);
+        if !silk.is_empty() {
+            fs::write(file, format!("{before}Silk 3BA{silk}")).unwrap();
+        }
+    }
+    fs::remove_file(data.output().join(all[0])).unwrap();
+    assert_eq!(data.reasons(), ["gone", "changed", "new"]);
+    // With another shape, that is the reason for all that were built before.
+    shapes(5);
+    assert_eq!(data.reasons(), ["shape", "shape", "shape", "new"]);
 }
 
 #[test]

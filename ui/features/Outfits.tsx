@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
-import type { Choice, Outfits as Plan } from '../outfits'
+import type { Choice, Outfits as Plan, Why } from '../outfits'
 import { Bench, Choices, FEW, Find, Part, Select, Tiles, type Tile } from './Bench'
 import { Arrow, type IconName } from '../icons'
 import { modelOf, still } from './dummy'
@@ -24,6 +24,8 @@ function grouped<T>(all: T[], of: (one: T) => string) {
   }
   return groups
 }
+/** A name for a mesh without files for BodySlide, from the one of its file. */
+const titled = (mesh: string) => capital(nameOf(fileName(mesh).replace(/(_[01])?(\.nif)?$/i, '')))
 /** Pieces of the same mod in one line. Those of no mod have the name of their file, and its folder. */
 function byMod({ mods }: Plan, meshes: string[]): Line[] {
   const lines = [...grouped(meshes, (mesh) => mods[mesh] ?? '')].sort(([a], [b]) =>
@@ -34,7 +36,7 @@ function byMod({ mods }: Plan, meshes: string[]): Line[] {
       ? [{ name: mod, more: count(own.length, 'piece'), of: own[0] }]
       : own.map((mesh) => ({
           of: mesh,
-          name: capital(nameOf(fileName(mesh).replace(/(_[01])?(\.nif)?$/i, ''))),
+          name: titled(mesh),
           more: mesh.replace(/^meshes[\\/]/i, '').replace(/[\\/]?[^\\/]*$/, ''),
         })),
   )
@@ -49,6 +51,7 @@ export function Outfits({
   percent,
   deploy,
   browse,
+  resolve,
   close,
   children,
 }: {
@@ -65,6 +68,8 @@ export function Outfits({
   deploy?: () => void
   /** Opens Browse, where whoever has no body for the outfits finds one. */
   browse: () => void
+  /** Opens Conflicts, where another mod can win over the outfits. */
+  resolve: () => void
   close: () => void
   /** What Atrium says or asks meanwhile. */
   children: ReactNode
@@ -138,7 +143,7 @@ export function Outfits({
   ) : needed ? (
     (off ??
     (changed
-      ? `${changed === total ? '' : `${changed.toLocaleString('en-US')} of `}${count(total, 'outfit')} to build.`
+      ? `${changed === total ? '' : `${changed.toLocaleString('en-US')} of `}${count(total, 'outfit')} to build${reasons(plan.pieces)}.`
       : total
         ? 'The last build is out of date.'
         : 'The last build left outfits that are no longer needed.'))
@@ -277,22 +282,49 @@ export function Outfits({
     .map((one) => ({ ...one, mod: one.mod ?? plan.mods[one.mesh] ?? null }))
     .sort((a, b) => a.set.localeCompare(b.set))
   // Without the body, no clothes fit and no skin does.
-  const canChange = (one: Piece) => !BODY.test(one.mesh) || isGone(one)
-  const lineOf = (one: Piece, mod?: string | null): Line => {
-    const bare = one.bare && isGone(one) && 'Invisible in the game while disabled'
-    return {
-      ...{ key: one.mesh, name: one.set, of: one.mesh },
-      more: BODY.test(one.mesh) ? 'Body mesh' : [mod, bare].filter(Boolean).join('. '),
-      aside: canChange(one) && toggle(one.set, [one]),
-    }
+  const canChange = (one: Piece) => !one.fixed && (!BODY.test(one.mesh) || isGone(one))
+  const hiddenBy = ({ mesh }: Piece) => plan.hidden?.[mesh.toLowerCase()]
+  const lost = new Map(causes.flatMap(({ sets, why }) => sets.map((set) => [set, why] as const)))
+  const doubts = new Map(plan.guessed.map(({ mesh, why }) => [mesh?.toLowerCase(), why]))
+  /** What is to know about one outfit, such as if it looks wrong in the game. */
+  const stateOf = (one: Piece) => {
+    const key = one.mesh.toLowerCase()
+    if (one.fixed) return one.fixed
+    if (isGone(one)) return one.bare ? 'Invisible in the game while disabled' : ''
+    if (lost.has(one.set)) return `Failed. ${lost.get(one.set)}`
+    if (one.why) return `To build. ${isFirst(pieces) ? '' : REASONS[one.why].one}`.trim()
+    // The build itself is not in the game, whatever each outfit says.
+    if ((needed && !changed) || !built.has(key)) return ''
+    if (hiddenBy(one)) return `Overridden by ${hiddenBy(one)}`
+    return capital(doubts.get(key) ?? 'Up to date')
   }
+  const lineOf = (one: Piece, mod?: string | null): Line => ({
+    ...{ key: one.mesh, name: one.set, of: one.mesh },
+    more: [mod, BODY.test(one.mesh) && 'Body mesh', stateOf(one)].filter(Boolean).join('. '),
+    aside: canChange(one) && toggle(one.set, [one]),
+  })
+  /** Nothing can be built for these, so only a search finds them here. */
+  const others = (): Piece[] =>
+    [
+      ...plan.without.map(({ mesh, sets, part }) => {
+        const fixed = 'No version for your body, so it may show gaps'
+        return { mesh, part, set: sets[0] ?? titled(mesh), fixed }
+      }),
+      ...(plan.noFiles ?? []).map((mesh) => {
+        return { mesh, set: titled(mesh), fixed: 'No BodySlide files, so it ignores your shape' }
+      }),
+    ].map((one) => ({ ...one, mod: plan.mods[one.mesh] ?? null }))
+  /** How many outfits a search can find. */
+  const known = all.length + plan.without.length + (plan.noFiles?.length ?? 0)
   const disabled = all.filter((one) => isGone(one) || here.some(isOne(one.mesh)))
   const lists = (
     [
       {
         title: ALL,
         icon: 'outfits',
-        about: 'Disabled outfits are not built, so they keep the shape their mod gave them.',
+        about:
+          'Disabled outfits are not built, so they keep the shape their mod gave them.' +
+          (known > FEW ? ' You can also search for words such as boots, new or failed.' : ''),
         size: all.filter((one) => !isGone(one)).length,
         lines: [],
       },
@@ -403,6 +435,23 @@ export function Outfits({
         ],
       },
       {
+        title: 'Overridden',
+        icon: 'replace',
+        about:
+          'Another mod replaces these outfits in the game, so they do not have the shape you chose. To change that, let Outfits Output win in Conflicts.',
+        act: (
+          <button className="at-btn t-strong" onClick={resolve}>
+            Open Conflicts
+          </button>
+        ),
+        lines: all
+          .filter((one) => hiddenBy(one) && built.has(one.mesh.toLowerCase()) && !isGone(one))
+          .map((one) => ({
+            ...{ key: one.mesh, of: one.mesh, name: one.set },
+            more: `Overridden by ${hiddenBy(one)}`,
+          })),
+      },
+      {
         title: 'Incompatible',
         icon: 'people',
         about:
@@ -425,7 +474,7 @@ export function Outfits({
         // The program does not name what is disabled, but it stays where it was.
         lines: [
           ...plan.guessed.filter(({ mesh }) => !mesh || !here.some(isOne(mesh))),
-          ...here.filter(({ why }) => why),
+          ...here.flatMap(({ doubt, ...one }) => (doubt ? { ...one, why: doubt } : [])),
         ]
           .filter(({ mesh }) => !mesh || !isGone({ mesh }) || here.some(isOne(mesh)))
           .sort((a, b) => a.set.localeCompare(b.set))
@@ -434,7 +483,7 @@ export function Outfits({
             ...{ name: set, more: capital(why) },
             aside:
               mesh && canChange({ set, mesh, mod: null })
-                ? toggle(set, [{ set, mesh, mod: null, why }])
+                ? toggle(set, [{ set, mesh, mod: null, doubt: why }])
                 : undefined,
           })),
       },
@@ -460,7 +509,7 @@ export function Outfits({
   /** There are no clothes for this body. */
   const isBare = ofBody.length > 0 && ofBody.every(({ mesh }) => BODY.test(mesh))
   const names = new Set(failed.map(({ set }) => set))
-  const lost = ofBody.filter(({ set }) => names.has(set)).length
+  const missed = ofBody.filter(({ set }) => names.has(set)).length
   /** What the user says of one body, or that Atrium chooses. */
   const setPreset = (body: string, preset?: string) => {
     const { [body]: _, ...others } = choice.presets
@@ -521,7 +570,7 @@ export function Outfits({
           <h2 className="t-strong">
             {isRules ? GENERAL : (list?.title ?? who?.name ?? 'No body')}
           </h2>
-          {list && ((list.title === ALL ? all.length : list.size) > FEW || wanted) && (
+          {list && ((list.title === ALL ? known : list.size) > FEW || wanted) && (
             <Find text="Find outfits" value={wanted} set={setWanted} />
           )}
         </>
@@ -560,9 +609,10 @@ export function Outfits({
             <p className="t-body">{list.about}</p>
             <Mods
               key={wanted}
-              all={all}
+              all={wanted.trim() ? [...all, ...others()] : all}
               wanted={wanted}
               isGone={isGone}
+              stateOf={stateOf}
               lineOf={lineOf}
               toggle={(name, those) => {
                 const own = those.filter(canChange)
@@ -575,6 +625,7 @@ export function Outfits({
         ) : list ? (
           <>
             <p className="t-body">{list.about}</p>
+            {list.act}
             {list.parts?.map(({ why, fix, sets }) => (
               <Part key={why} title={why} about={fix}>
                 <Lines label={why} wanted={wanted} all={sets.map((name) => ({ name }))} />
@@ -609,8 +660,8 @@ export function Outfits({
                     ? ''
                     : now.changed
                       ? `${now.changed.toLocaleString('en-US')} to build.`
-                      : lost
-                        ? `${lost.toLocaleString('en-US')} failed${lost < now.sets ? ', the rest are up to date' : ''}.`
+                      : missed
+                        ? `${missed.toLocaleString('en-US')} failed${missed < now.sets ? ', the rest are up to date' : ''}.`
                         : 'Up to date.',
                 ]
                   .filter(Boolean)
@@ -753,7 +804,29 @@ const LEFT = 'Disabled'
 type Piece = Omit<Plan['left'][number], 'sets' | 'bare'> & {
   set: string
   bare?: boolean
-  why?: string
+  why?: Why
+  /** What was to look at when somebody disabled it there. */
+  doubt?: string
+  /** Why nothing can be built for it. */
+  fixed?: string
+}
+/** Why outfits have to be built, for one or for all, and beside a number. */
+const REASONS: Record<Why, { one: string; some: string }> = {
+  shape: { one: 'The shape changed', some: 'with a new shape' },
+  new: { one: 'New since the last build', some: 'new' },
+  changed: { one: 'Changed since the last build', some: 'changed' },
+  stopped: { one: 'The last build was stopped', some: 'left from the last build' },
+  gone: { one: 'The built files are missing', some: 'missing' },
+}
+/** Before the first build, everything is new, and there is nothing to say about it. */
+const isFirst = (all: { why?: Why }[]) => all.every(({ why }) => why === 'new')
+function reasons(all: Plan['pieces']) {
+  if (isFirst(all)) return ''
+  const those = (Object.keys(REASONS) as Why[])
+    .map((why) => ({ ...REASONS[why], n: all.filter((one) => one.why === why).length }))
+    .filter(({ n }) => n)
+  if (those.length < 2) return those.map(({ one }) => `. ${one}`).join()
+  return `: ${those.map(({ n, some }) => `${n.toLocaleString('en-US')} ${some}`).join(', ')}`
 }
 /** The body and its hands and feet. Those of UBE have a folder of their own. */
 const BODY = /[\\/](character assets|!ube[\\/]body)[\\/]/i
@@ -773,6 +846,8 @@ type List = {
   own?: boolean
   warns?: boolean
   size?: number
+  /** A button below that. */
+  act?: ReactNode
   parts?: Plan['causes']
   lines: Line[]
 }
@@ -886,6 +961,7 @@ function Mods({
   all,
   wanted,
   isGone,
+  stateOf,
   lineOf,
   toggle,
   ...rest
@@ -893,6 +969,7 @@ function Mods({
   all: Piece[]
   wanted: string
   isGone: (one: Piece) => boolean
+  stateOf: (one: Piece) => string
   lineOf: (one: Piece) => Line
   /** Enables or disables all of these, if that is possible for any. */
   toggle: (name: string, those: Piece[]) => ReactNode
@@ -900,10 +977,18 @@ function Mods({
   partOf: (mesh: string) => Piece['part']
 }) {
   const text = wanted.trim().toLowerCase()
-  const has = (name: string) => name.toLowerCase().includes(text)
+  const words = text.split(/\s+/)
+  const has = (one: Piece) => {
+    const about = [one.mod, one.set, one.part, one.fixed && one.mesh, stateOf(one)]
+    const all = about.filter(Boolean).join('\n').toLowerCase()
+    return words.every((word) => all.includes(word))
+  }
   const mods = grouped(all, ({ mod }) => mod ?? '')
   const found = [...mods]
-    .map(([mod, own]) => ({ mod, own, those: has(mod) ? own : own.filter(({ set }) => has(set)) }))
+    .map(([mod, all]) => {
+      const own = all.filter((one) => !one.fixed)
+      return { mod, own: own.length ? own : all, those: text ? all.filter(has) : all }
+    })
     .filter(({ those }) => those.length)
     // Those of no mod come last.
     .sort((a, b) => +!a.mod - +!b.mod || a.mod.localeCompare(b.mod))

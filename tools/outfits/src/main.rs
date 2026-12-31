@@ -860,17 +860,19 @@ fn as_json(
     let mut pieces: Vec<_> = plan
         .builds
         .iter()
-        .flat_map(|b| b.sets.iter().map(|set| (b.body.name, set)))
+        .flat_map(|b| b.sets.iter().map(move |set| (b, set)))
         .collect();
     pieces.sort_by_key(|(_, set)| set.name.to_lowercase());
-    let pieces = pieces.into_iter().map(|(body, set)| {
+    let pieces = pieces.into_iter().map(|(build, set)| {
         let own = project.owner(&set.path).map(|own| &own.name);
-        let fields = [
+        let mut fields = vec![
             ("set", text(&set.name)),
             ("mesh", text(&set.output)),
             ("mod", maybe(own)),
-            ("body", text(body)),
+            ("body", text(build.body.name)),
         ];
+        let why = state.and_then(|state| state.why(build, set));
+        fields.extend(why.map(|why| ("why", text(why))));
         with_part(&set.output, &set.name, &fields)
     });
     let failed = causes.iter().flat_map(|cause| &cause.sets);

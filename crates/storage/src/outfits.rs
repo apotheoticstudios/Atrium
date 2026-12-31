@@ -203,6 +203,34 @@ impl Store {
         let args = params![made_from(SUBJECT), ready.on];
         let bytes: f64 = self.0.query_row(sql, args, |r| r.get(0))?;
         all.rest.insert("bytes".into(), json!(bytes as u64));
+        all.rest
+            .insert("hidden".into(), json!(self.hidden(target, &ready)?));
+        Ok(all)
+    }
+
+    /// The meshes of the last build that are not in the game, since the file of another mod wins, and
+    /// that mod.
+    fn hidden(&self, target: &Target, ready: &Ready) -> Result<BTreeMap<String, String>> {
+        // PGPatcher makes its meshes from ours.
+        let patched = self.output_of(&target.id, "pgpatcher")?;
+        let sql = "SELECT f.path_key FROM variant_files f
+            JOIN managed_files m ON m.path_key IN (f.path_key,'data/'||f.path_key)
+            WHERE f.variant_id=?1 AND f.path_key LIKE '%.nif' AND m.digest<>f.digest
+            AND NOT EXISTS (SELECT 1 FROM variant_files p
+                WHERE p.variant_id=?2 AND p.path_key=f.path_key AND p.digest=m.digest)";
+        let mut find = self.0.prepare(sql)?;
+        let args = params![ready.on, patched.map(|(id, _)| id)];
+        let mut all = BTreeMap::new();
+        for key in find.query_map(args, |r| r.get::<_, String>(0))? {
+            let key = key?;
+            let Some(owner) = ready.owners.get(&key) else {
+                continue;
+            };
+            let mesh = key.trim_end_matches(".nif");
+            let slim = mesh.strip_suffix("_0");
+            let mesh = slim.or(mesh.strip_suffix("_1")).unwrap_or(mesh);
+            all.insert(mesh.replace('/', "\\"), owner.clone());
+        }
         Ok(all)
     }
 
@@ -963,6 +991,24 @@ mod tests {
     }
 
     #[test]
+    fn says_which_mod_hides_an_outfit() {
+        let mut world = world();
+        build(&world, &["Mine"]).unwrap();
+        keep(&mut world);
+        deploy(&mut world);
+        assert_eq!(ask(&world, &["Mine"]).unwrap()["hidden"], json!({}));
+        // Somebody picked the file of the mod in Conflicts.
+        let iron = &world.rows[0].variant_id;
+        let sql =
+            "INSERT INTO file_winners(profile_id,path_key,variant_id) VALUES('default',?1,?2)";
+        world.store.0.execute(sql, [IRON, iron]).unwrap();
+        deploy(&mut world);
+        assert_eq!(read(&world, IRON), "iron");
+        let hidden = &ask(&world, &["Mine"]).unwrap()["hidden"];
+        assert_eq!(hidden, &json!({ "meshes\\iron\\robe": "Iron 1" }));
+    }
+
+    #[test]
     fn pgpatcher_wins_until_the_next_build_and_is_no_mod_for_it() {
         let mut world = world();
         build(&world, &["Mine"]).unwrap();
@@ -982,6 +1028,7 @@ mod tests {
         assert_eq!(read(&world, IRON), "patched");
         let again = ask(&world, &["Mine"]).unwrap();
         assert_eq!(again["needed"], false);
+        assert_eq!(again["hidden"], json!({}));
         let mut below = again["beneath"].as_str().unwrap().lines();
         let mesh = below.find_map(|line| line.strip_prefix(IRON)).unwrap();
         assert_eq!(fs::read_to_string(mesh.trim()).unwrap(), "iron");
