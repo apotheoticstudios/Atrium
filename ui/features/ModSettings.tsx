@@ -101,6 +101,9 @@ const SEEN = 'seen-settings'
 type Seen = Record<string, [defaults: number, values: Record<string, Value>]>
 /** Everything that Atrium keeps in the window has to fit into about five times as much. */
 const MOST_SEEN = 1_000_000
+/** Atrium can know a switch now that was only a number to it when it kept this value. */
+const asNow = ({ kind }: ModSetting, value: Value) =>
+  kind === 'toggle' && typeof value === 'number' ? value !== 0 : value
 /** Keeps what is in the files now. What was another value the last time goes into the log, unless
  * Atrium just saved it itself. */
 function look(profile: string, { mods }: Found, isOwn: boolean) {
@@ -126,7 +129,7 @@ function look(profile: string, { mods }: Found, isOwn: boolean) {
     // Another version of the mod, or another mod that wins the file, changes values too.
     if (isOwn || !old || before !== sum) continue
     for (const setting of settings) {
-      const value = old[setting.id] ?? setting.default
+      const value = asNow(setting, old[setting.id] ?? setting.default)
       const id = idOf(menu, setting)
       if (value !== null && value !== setting.value)
         news.set(id, { at: Date.now(), profile, id, value, outside: true })
@@ -995,8 +998,10 @@ export function ModSettings({
         const line = byId.get(before.id)
         // Nobody knew what it was before.
         if (!line || line.setting.place === 'game' || before.value === null) return []
-        const differs = valueOf(line.menu, line.setting) !== before.value
-        return differs || touched.has(before.id) ? [{ ...line, before, differs }] : []
+        const value = asNow(line.setting, before.value)
+        const differs = valueOf(line.menu, line.setting) !== value
+        const isShown = differs || touched.has(before.id)
+        return isShown ? [{ ...line, before: { ...before, value }, differs }] : []
       })
   }, [byId, log, profile.id, touched, valueOf])
 

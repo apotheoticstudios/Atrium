@@ -1218,6 +1218,24 @@ test('what the game changed can be undone too', async () => {
   expect(row('Drops').textContent).toContain('Was 7')
 })
 
+test('nobody changed a number that Atrium knows as a switch now', async () => {
+  const one = { id: 'iOn:Main', title: 'Glow', place: 'plugin' as const, default: null }
+  const mods = only([own({ ...one, kind: 'number', value: 1 })])
+  await open({ mods })
+  for (const [value, expected] of [
+    [true, undefined],
+    [false, 'Earlier changes1'],
+  ] as const) {
+    await press('Close')
+    mods.mods[0].pages[0].settings = [own({ ...one, kind: 'toggle', value })]
+    await openMenus()
+    await wait(100)
+    expect(lineOf('Earlier changes')?.textContent).toBe(expected)
+  }
+  await act(async () => lineOf('Earlier changes')!.click())
+  expect(row('Glow').textContent).toContain('Was On')
+})
+
 test('settings of another profile can be taken over', async () => {
   const there: Theirs[] = [
     { name: 'lamp', id: 'bOn', value: false },
