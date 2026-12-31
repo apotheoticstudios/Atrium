@@ -1076,6 +1076,54 @@ test('what was changed before can still be undone after the window was closed', 
   expect(row('Drops').textContent).toContain('Was 6 until')
 })
 
+test('what the game changed can be undone too', async () => {
+  const mods = structuredClone(MODS)
+  mods.mods.push(structuredClone(FROST))
+  const [lamp, rain] = mods.mods.map(({ pages }) => pages[0].settings)
+  const [burns, size, shape] = lamp
+  const { sent } = await open({ mods })
+  const play = async (change: () => void) => {
+    await press('Close')
+    change()
+    await openMenus()
+    await wait(100)
+  }
+  expect(lineOf('Earlier changes')).toBeUndefined()
+  await play(() => {
+    burns.value = false
+    shape.value = 0
+    // The next save has other values anyway.
+    mods.mods.at(-1)!.pages[0].settings[0].value = false
+  })
+  expect(lineOf('Earlier changes')!.textContent).toBe('Earlier changes2')
+  await act(async () => lineOf('Magic Lamp')!.click())
+  await enter(row('Size').querySelectorAll('input')[1], '2')
+  await saveAll()
+  await act(async () => lineOf('Earlier changes')!.click())
+  expect(groups()).toEqual([
+    ['In the game, or by hand', 'Shape', 'Lamp burns'],
+    ['Here', 'Size'],
+  ])
+  expect(row('Shape').querySelector('span.muted')!.textContent).toBe('Magic Lamp\nWas Square')
+  sent.length = 0
+  await press('Undo Lamp burns')
+  await saveAll()
+  expect(sent.map(({ id, value }) => [id, value])).toEqual([['bOn', 'true']])
+  // A new version of a mod brings new values, and nobody changed these.
+  await play(() => {
+    size.default = 2.5
+    shape.value = 1
+    rain[0].value = rain[0].value === 5 ? 6 : 5
+  })
+  await act(async () => lineOf('Earlier changes')!.click())
+  expect(groups()[0]).toEqual(['In the game, or by hand', 'Drops'])
+  // Something that changes in each game is only one line.
+  for (const value of [7, 8]) await play(() => (rain[0].value = value))
+  await act(async () => lineOf('Earlier changes')!.click())
+  expect(groups()[0]).toEqual(['In the game, or by hand', 'Drops'])
+  expect(row('Drops').textContent).toContain('Was 7')
+})
+
 test('settings of another profile can be taken over', async () => {
   const there: Theirs[] = [
     { name: 'lamp', id: 'bOn', value: false },

@@ -48,7 +48,14 @@ const THEIRS = '\v'
 /** The page for what is set in every save. The window can open there too, or at the mod behind it. */
 const SAVES = '\r'
 /** What a setting was until a change here was saved. */
-type Before = { at: number; profile: string; id: string; value: Value }
+type Before = {
+  at: number
+  profile: string
+  id: string
+  value: Value
+  /** Not Atrium changed it, but the game or somebody by hand, before `at`. */
+  outside?: boolean
+}
 const LOG = 'changed-settings'
 const LATEST = 500
 const TWICE: Worst = { icon: 'warning', name: 'A key does two things', color: 'warning' }
@@ -75,6 +82,52 @@ const draftsOf = (profile: string): Drafts => {
 }
 const changesUntilNow = () =>
   read<Before[]>(LOG, []).map((before) => ({ ...before, id: small(before.id) }))
+/** What was in the files the last time, by profile and mod: what its defaults added up to, and the
+ * values that are not these. */
+const SEEN = 'seen-settings'
+type Seen = Record<string, [defaults: number, values: Record<string, Value>]>
+/** Everything that Atrium keeps in the window has to fit into about five times as much. */
+const MOST_SEEN = 1_000_000
+/** Keeps what is in the files now. What was another value the last time goes into the log, unless
+ * Atrium just saved it itself. */
+function look(profile: string, { mods }: Found, isOwn: boolean) {
+  const seen = read<Seen>(SEEN, {})
+  const now: Seen = {}
+  const news = new Map<string, Before>()
+  for (const menu of mods) {
+    // The menus in a save have the values of that save, and the next one has others.
+    const settings = menu.pages
+      .flatMap(({ settings }) => settings)
+      .filter(({ place, value }) => place !== 'game' && place !== 'save' && value !== null)
+    if (!settings.length) continue
+    let sum = 0
+    const values: Record<string, Value> = {}
+    for (const { id, value, default: brought } of settings) {
+      if (brought !== null)
+        for (const letter of `${id}=${brought}\n`) sum = (sum * 31 + letter.codePointAt(0)!) | 0
+      if (value !== brought) values[id] = value
+    }
+    const key = (menu.shared ? '' : profile) + '\n' + keyOf(menu)
+    now[key] = [sum, values]
+    const [before, old] = seen[key] ?? []
+    // Another version of the mod, or another mod that wins the file, changes values too.
+    if (isOwn || !old || before !== sum) continue
+    for (const setting of settings) {
+      const value = old[setting.id] ?? setting.default
+      const id = idOf(menu, setting)
+      if (value !== null && value !== setting.value)
+        news.set(id, { at: Date.now(), profile, id, value, outside: true })
+    }
+  }
+  const all = { ...seen, ...now }
+  keep(SEEN, JSON.stringify(all).length > MOST_SEEN ? now : all)
+  if (!news.size) return
+  // Some mods write a value after each game, and one line of it is enough.
+  const log = read<Before[]>(LOG, []).filter(
+    (one) => !(one.outside && one.profile === profile && news.has(small(one.id))),
+  )
+  keep(LOG, [...log, ...news.values()].slice(-LATEST))
+}
 /** The next save that is loaded gives its settings to all others. */
 const TAKE = '\t'
 /** What waits for a mod that is gone. Off means that nobody wants it any more. */
@@ -417,7 +470,11 @@ export function ModSettings({
         (all) => {
           // Saving reads them itself, and a list from before or during that is older.
           if (!wanted || rounds.current !== before) return
-          if (!RUNNING.has(profile.id)) put((drafts) => cleaned(drafts, all))
+          if (!RUNNING.has(profile.id)) {
+            put((drafts) => cleaned(drafts, all))
+            look(profile.id, all, false)
+            setLog(changesUntilNow())
+          }
           setFiles(all)
           setError('')
         },
@@ -564,8 +621,10 @@ export function ModSettings({
       }
       // What is in the files now, also other new settings of the same mod.
       const now = await desk.ask('modSettings', { target }).catch(() => undefined)
-      if (now) setFiles(now)
-      else setTurn((n) => n + 1)
+      if (now) {
+        setFiles(now)
+        look(profile.id, now, true)
+      } else setTurn((n) => n + 1)
       // Somebody can have changed one of them again meanwhile.
       put((drafts) => {
         const isDone = ([key, draft]: [string, Draft]) =>
@@ -1386,17 +1445,30 @@ export function ModSettings({
               ))}
             </>
           ) : onEarlier ? (
-            <Group title="">
-              {earlier.map(({ menu, setting, before }) => {
-                const note = (
-                  <>
-                    {plain(menu.title) + '\n'}
-                    Was <Shown {...{ setting }} value={before.value} /> until {moment(before.at)}
-                  </>
+            [true, false].map((outside) => {
+              const lines = earlier.filter(({ before }) => !!before.outside === outside)
+              const title = outside
+                ? 'In the game, or by hand'
+                : lines.length < earlier.length
+                  ? 'Here'
+                  : ''
+              return (
+                lines.length > 0 && (
+                  <Group key={title} title={title}>
+                    {lines.map(({ menu, setting, before }) => {
+                      const note = (
+                        <>
+                          {plain(menu.title) + '\n'}
+                          Was <Shown {...{ setting }} value={before.value} />
+                          {!outside && ` until ${moment(before.at)}`}
+                        </>
+                      )
+                      return rowOf(menu, { ...setting, help: '' }, { before, note })
+                    })}
+                  </Group>
                 )
-                return rowOf(menu, { ...setting, help: '' }, { before, note })
-              })}
-            </Group>
+              )
+            })
           ) : onKeys ? (
             <>
               <KeySheet
