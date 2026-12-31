@@ -366,6 +366,76 @@ fn a_shape_says_how_much_larger_it_is() {
     }
 }
 
+/// The game adds each shape to the body as it is built.
+#[test]
+fn a_body_with_a_shape_in_it_must_be_built_again() {
+    let setup = full("a_body_with_a_shape_in_it");
+    let remove = |file: &str| fs::remove_file(setup.0.data().join(file)).unwrap();
+    remove("SKSE/Plugins/OBody.dll");
+    let folder = install_cbbe(&setup);
+    let sliders = |wide: &str| {
+        let osp = format!(
+            r#"<SliderSetInfo version="1"><SliderSet name="CBBE Body">
+            <DataFolder>CBBE</DataFolder><SourceFile>body.nif</SourceFile>
+            <OutputPath>meshes\actors\character\character assets</OutputPath>
+            <OutputFile GenWeights="true">femalebody</OutputFile>
+            <Slider name="Wide" {wide}/></SliderSet></SliderSetInfo>"#
+        );
+        let file = "CalienteTools/BodySlide/SliderSets/CBBE.osp";
+        setup.write(file, osp.as_bytes());
+    };
+    let mesh = |file: &str, surface: &[u8]| {
+        let mesh = Mesh { surface, ..BODY };
+        setup.write(file, &mesh.bytes());
+    };
+    let start = "CalienteTools/BodySlide/ShapeData/CBBE/body.nif";
+    let built = format!("{folder}/femalebody_1.nif");
+    mesh(start, &cube::cube());
+    setup.write(
+        &format!("{folder}/femalebody.tri"),
+        &cube::wider(BODY.shape),
+    );
+    let rule = |look: &str, name: &str| json!({ "rules": [{ "name": "All", "who": { "sex": "female" }, look: [name] }] });
+    let has_shape = |rules: &Value| {
+        let plan = setup.plan(rules).1;
+        let mut all = plan["problems"].as_array().unwrap().iter();
+        let line = "Women: the body has a shape in it already";
+        let problem = all.find(|one| one["lines"].to_string().contains(line));
+        problem.is_some_and(|one| one["open"]["kind"] == "outfits")
+    };
+    let shapes = rule("presets", "Slim");
+
+    // How much of it is there without a preset, how much of it was built, and whether that is a shape.
+    for (usual, wide, expected) in [
+        (r#"small="0" big="0""#, 0., false),
+        (r#"small="0" big="0""#, 0.8, true),
+        (r#"small="0" big="80""#, 0.8, false),
+        (r#"small="0" big="80""#, 0., true),
+        (r#"invert="true" small="0" big="20""#, 0.8, false),
+        (r#"invert="true" small="0" big="100""#, 0.8, true),
+    ] {
+        sliders(usual);
+        mesh(&built, &cube::built(wide));
+        assert_eq!(has_shape(&shapes), expected, "{usual} {wide}");
+    }
+    sliders(r#"small="0" big="0""#);
+    // Nobody gets a shape, so it is the one for all.
+    assert!(!has_shape(&rule("skins", "Fair")));
+    // The body without a shape can have a slider that is moved.
+    let zero = r#"<SliderPresets><Preset name="Zeroed Sliders" set="CBBE Body">
+        <SetSlider name="Wide" size="big" value="80"/></Preset></SliderPresets>"#;
+    let file = "CalienteTools/BodySlide/SliderPresets/zero.xml";
+    setup.write(file, zero.as_bytes());
+    assert!(!has_shape(&shapes));
+    remove(file);
+    assert!(has_shape(&shapes));
+    // That of another body, or none at all, says nothing.
+    mesh(start, &[]);
+    assert!(!has_shape(&shapes));
+    remove(start);
+    assert!(!has_shape(&shapes));
+}
+
 #[test]
 fn the_choices_are_what_rules_can_name() {
     let setup = full("the_choices");

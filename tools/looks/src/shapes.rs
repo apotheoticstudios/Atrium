@@ -28,7 +28,14 @@ struct Usual {
 }
 
 /// The sliders of the installed body.
-pub struct Body(HashMap<String, Usual>);
+pub struct Body {
+    usual: HashMap<String, Usual>,
+    /// The mesh that BodySlide starts from. Several if nobody can tell which body it is.
+    pub starts: Vec<PathBuf>,
+}
+
+/// Of each slider, for somebody slim and somebody heavy.
+pub type Values = Vec<(String, [Option<f32>; 2])>;
 
 impl Body {
     pub fn read(project: &Project, sex: Sex) -> io::Result<Self> {
@@ -64,7 +71,10 @@ impl Body {
                 }
             }
         }
-        Ok(Self(all))
+        Ok(Self {
+            usual: all,
+            starts: sets.iter().filter_map(|set| project.shapes(set)).collect(),
+        })
     }
 
     /// Only the sliders that change something.
@@ -72,9 +82,28 @@ impl Body {
         Ok(self.changes(values(preset)?))
     }
 
-    pub fn changes(&self, values: Vec<(String, [Option<f32>; 2])>) -> Vec<Slider> {
+    /// How far BodySlide moves the mesh that it starts from, with these values and the usual ones for the rest.
+    pub fn built(&self, values: &Values) -> Vec<Slider> {
+        let all = self.usual.iter().filter(|(_, usual)| !usual.not_in_game);
+        let all = all.map(|(name, usual)| {
+            let own = values.iter().find(|(known, _)| known == name);
+            let [slim, heavy] = own.map_or([None; 2], |(_, own)| *own);
+            let share = |value: Option<f32>, usual_value: f32| {
+                let share = value.unwrap_or(usual_value) / 100.0;
+                if usual.turned { 1.0 - share } else { share }
+            };
+            Slider {
+                name: name.clone(),
+                slim: share(slim, usual.slim),
+                heavy: share(heavy, usual.heavy),
+            }
+        });
+        all.collect()
+    }
+
+    pub fn changes(&self, values: Values) -> Vec<Slider> {
         let sliders = values.into_iter().filter_map(|(name, [slim, heavy])| {
-            let usual = self.0.get(&name).copied().unwrap_or_default();
+            let usual = self.usual.get(&name).copied().unwrap_or_default();
             let share = |value: Option<f32>, usual_value: f32| {
                 let more = (value.unwrap_or(usual_value) - usual_value) / 100.0;
                 if usual.turned { -more } else { more }
@@ -95,9 +124,9 @@ impl Body {
 /// The sliders of a preset with their values as BodySlide shows them, for somebody slim and somebody heavy.
 // shortcut: reads the whole file for each preset, until packs have many hundreds in one file. 300 in
 // one took 2 seconds for `choices`.
-pub fn values(preset: &Preset) -> io::Result<Vec<(String, [Option<f32>; 2])>> {
+pub fn values(preset: &Preset) -> io::Result<Values> {
     let text = fs::read(&preset.file)?;
-    let mut values: Vec<(String, [Option<f32>; 2])> = Vec::new();
+    let mut values = Values::new();
     let mut inside = false;
     for tag in tags(&String::from_utf8_lossy(&text)) {
         if tag.name == "Preset" {

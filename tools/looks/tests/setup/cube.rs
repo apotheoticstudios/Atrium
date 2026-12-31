@@ -31,6 +31,15 @@ pub fn cube() -> Vec<u8> {
     mesh(&CORNERS.map(|corner| corner.map(f32::from)), &SIDES)
 }
 
+/// The same, built with so much of `Wide`, see `wider`.
+pub fn built(wide: f32) -> Vec<u8> {
+    let points = CORNERS.map(|[x, y, z]| {
+        let more = if z == 59 { 1. + wide } else { 1. };
+        [f32::from(x) * more, y.into(), z.into()]
+    });
+    mesh(&points, &SIDES)
+}
+
 /// Not a body either, only a box for its trunk, its legs and its arms. They are 20 high together, and the cube
 /// is the upper end. The first points are the lower end of the trunk, so `wider` makes wider hips.
 pub fn body() -> Vec<u8> {

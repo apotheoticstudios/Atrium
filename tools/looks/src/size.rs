@@ -41,20 +41,41 @@ impl Body {
     /// another body.
     fn with(&self, sliders: &[Slider]) -> Option<Vec<Point>> {
         let mut points = self.surface.points.clone();
-        let mut is_known = sliders.is_empty();
-        for slider in sliders {
+        let middle = |slider: &Slider| f32::midpoint(slider.slim, slider.heavy);
+        let is_known = self.move_by(&mut points, sliders, middle);
+        (is_known || sliders.is_empty()).then_some(points)
+    }
+
+    /// Whether a shape is in it already, so that each other one comes on top. That is so if it is none of
+    /// `built`: the mesh that BodySlide starts from, moved by these sliders. `None` if that is another body.
+    pub fn has_shape(&self, start: &[Point], built: &[Vec<Slider>]) -> Option<bool> {
+        // In units of the game. A body is about 120 high.
+        const FAR: f32 = 0.5;
+        let is_this = |sliders: &Vec<Slider>| {
+            let mut points = start.to_vec();
+            self.move_by(&mut points, sliders, |slider| slider.heavy);
+            let mut both = points.iter().zip(&self.surface.points);
+            both.all(|(a, b)| (0..3).map(|i| (a[i] - b[i]).powi(2)).sum::<f32>() < FAR * FAR)
+        };
+        (start.len() == self.surface.points.len()).then(|| !built.iter().any(is_this))
+    }
+
+    /// Whether at least one of the sliders is for this body.
+    fn move_by(&self, points: &mut [Point], all: &[Slider], share: fn(&Slider) -> f32) -> bool {
+        let mut is_known = false;
+        for slider in all {
             let Some(moves) = self.morphs.get(&slider.name.to_lowercase()) else {
                 continue;
             };
             is_known = true;
-            let share = f32::midpoint(slider.slim, slider.heavy);
+            let share = share(slider);
             for (at, far) in moves {
                 if let Some(point) = points.get_mut(usize::from(*at)) {
                     (0..3).for_each(|i| point[i] += far[i] * share);
                 }
             }
         }
-        is_known.then_some(points)
+        is_known
     }
 
     /// For a plain dummy with these sliders. `None` if something of the body is missing.

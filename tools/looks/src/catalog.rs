@@ -7,9 +7,9 @@ use crate::paints::Paints;
 use crate::rules::{OwnTags, Sex, in_parallel};
 use crate::skins::Skin;
 use crate::special::{MadeFor, Special};
-use crate::{presets, shapes, size};
+use crate::{nif, presets, shapes, size};
 use shared::project::{Preset, Project};
-use std::io;
+use std::{fs, io};
 
 #[derive(Default)]
 pub struct About {
@@ -58,22 +58,44 @@ impl About {
     }
 }
 
-/// In the order of `all`.
-pub fn shapes(
-    files: &Files,
-    project: &Project,
-    all: &[&Preset],
-    special: &Special,
-) -> io::Result<Vec<About>> {
-    let mut bodies = Vec::new();
-    for sex in [Sex::Female, Sex::Male] {
-        bodies.push((
-            shapes::Body::read(project, sex)?,
-            size::Body::read(files, sex)?,
-        ));
+/// The body of women and that of men: its sliders, and how it is built now.
+pub struct Bodies([(shapes::Body, Option<size::Body>); 2]);
+
+impl Bodies {
+    pub fn read(files: &Files, project: &Project) -> io::Result<Self> {
+        let read = |sex| -> io::Result<_> {
+            Ok((
+                shapes::Body::read(project, sex)?,
+                size::Body::read(files, sex)?,
+            ))
+        };
+        Ok(Self([read(Sex::Female)?, read(Sex::Male)?]))
     }
+
+    /// Whether it was built with a shape in it. The game adds all others to that. As its maker left it is
+    /// right, and so is each preset for a body without a shape, which can move a slider for that.
+    pub fn has_shape(&self, sex: Sex, all: &[&Preset]) -> bool {
+        let (usual, Some(body)) = &self.0[sex as usize] else {
+            return false;
+        };
+        let plain = all.iter().filter(|preset| presets::sex(preset) == sex);
+        let plain = plain.filter(|preset| presets::is_plain(preset));
+        let plain = plain.filter_map(|preset| shapes::values(preset).ok());
+        let plain = plain.chain([Vec::new()]);
+        let built: Vec<_> = plain.map(|values| usual.built(&values)).collect();
+        let starts = usual.starts.iter().filter_map(|file| {
+            let start = nif::surface(&fs::read(file).ok()?)?;
+            body.has_shape(&start.points, &built)
+        });
+        let starts: Vec<_> = starts.collect();
+        !starts.is_empty() && starts.into_iter().all(|has_shape| has_shape)
+    }
+}
+
+/// In the order of `all`.
+pub fn shapes(bodies: &Bodies, all: &[&Preset], special: &Special) -> Vec<About> {
     let about = |preset: &&Preset| {
-        let (usual, body) = &bodies[presets::sex(preset) as usize];
+        let (usual, body) = &bodies.0[presets::sex(preset) as usize];
         let values = shapes::values(preset).ok();
         let shown = values
             .iter()
@@ -107,7 +129,7 @@ pub fn shapes(
             form: built.and_then(|(body, all)| body.form(&all)),
         }
     };
-    Ok(in_parallel(all, about))
+    in_parallel(all, about)
 }
 
 /// In the order of `all`. `colour` is like `#e2b59e`.

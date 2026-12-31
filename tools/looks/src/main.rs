@@ -228,7 +228,7 @@ fn write(
     let all_files = Files::read(data).map_err(named(&place))?;
     let mut others = Others::read(&all_files, &game).map_err(|e| e.to_string())?;
     let project = Project::read(&check::bodyslide(data)).map_err(named(&place))?;
-    let report = check::check(&all_files, &project, &[]).map_err(named(&place))?;
+    let mut report = check::check(&all_files, &project, &[]).map_err(named(&place))?;
     let mut all = presets::of_obody(&project);
     let paints = paints::find(&all_files).map_err(named(&place))?;
 
@@ -247,7 +247,8 @@ fn write(
         has(sex) || !has(1 - sex)
     });
     let special = Special::read(&game);
-    let about = catalog::shapes(&all_files, &project, &all, &special).map_err(named(&place))?;
+    let bodies = catalog::Bodies::read(&all_files, &project).map_err(named(&place))?;
+    let about = catalog::shapes(&bodies, &all, &special);
     let mut looks: [Vec<Item>; 3] = Default::default();
     looks[0].extend(all.iter().zip(about).map(|(preset, about)| Item {
         by_chance: others.by_chance(&preset.name) && !is_foreign(&bodies_of_preset(preset)),
@@ -472,6 +473,17 @@ fn write(
     }
     let shaped = list.looks.iter().filter(|look| !look.shape.0.is_empty());
     let shaped: Vec<_> = shaped.map(|look| look.npc).collect();
+    for (sex, people) in [(Sex::Female, "Women"), (Sex::Male, "Men")] {
+        let of_player = |one: &&&Preset| rules.player.as_ref() == Some(&one.name);
+        let mut of_player = all.iter().filter(of_player);
+        let gets_shapes = of_player.any(|preset| presets::sex(preset) == sex)
+            || shaped.iter().any(|npc| rules::sex(&game, npc) == Some(sex));
+        if gets_shapes && bodies.has_shape(sex, &all) {
+            let why =
+                "the body has a shape in it already, and every other shape comes on top of it";
+            report.build.push(format!("{people}: {why}"));
+        }
+    }
     let clothes = clothes::check(&game, &all_files, &shaped).map_err(named(&place))?;
     if clothes.old > 0 {
         let why = "NPC clothing still goes by your mods from before. Deploy makes its files again";

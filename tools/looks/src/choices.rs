@@ -1,5 +1,5 @@
 //! What a rule can give, for a page, and to which groups of people.
-use crate::catalog::About;
+use crate::catalog::{About, Bodies};
 use crate::files::Files;
 use crate::paints::{self, Area};
 use crate::rules::{Sex, Who, is_fine, is_person, look_up, sex};
@@ -198,7 +198,7 @@ pub fn choices(data: &Data, plugins: Option<&Path>, mods: Option<&Path>) -> io::
             && !write::is_foreign(&bodies_of_preset(preset), &report.families)
     };
     let all = presets::of_obody(&project);
-    let about = catalog::shapes(&files, &project, &all, &special)?;
+    let about = catalog::shapes(&Bodies::read(&files, &project)?, &all, &special);
     let presets = all.iter().zip(about).map(|(preset, about)| {
         let fits = fits(preset);
         PresetChoice {
