@@ -35,7 +35,7 @@ export async function check({ press, sleep, wait, front }) {
     const found = []
     for (const e of root.querySelectorAll('button, a, input, select, [role=slider]')) {
       const names = [e.ariaLabel, e.getAttribute('aria-labelledby'), e.textContent.trim()]
-      if (isSeen(e) && ![...names, e.labels?.[0]?.innerText].some(Boolean))
+      if (isSeen(e) && ![...names, e.labels?.[0]?.textContent].some(Boolean))
         found.push('No name: ' + e.outerHTML.slice(0, 110))
       const { left, right } = e.getBoundingClientRect()
       if (isSeen(e) && (left < -1 || right > innerWidth + 1))
