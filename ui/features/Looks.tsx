@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
-import type { Looks as Answer, LooksPlayed, LooksRule, LooksRules, Sex } from '../looks'
+import { useMemo, useState, type ReactNode } from 'react'
+import type { Looks as Answer, LooksRule, LooksRules, Sex } from '../looks'
 import { Acts, Bench, Choices, Find, Part, Switch, Tiles, type Tile } from './Bench'
 import {
   apart,
@@ -76,7 +76,7 @@ export function Looks({
   children: ReactNode
 }) {
   const { is, looking, error, saving, busy, rules: all } = maker
-  const { neverChange, person, followersToo } = maker
+  const { neverChange, person, followersToo, played } = maker
   const [first] = useState(() => who && together(all.rules, who))
   const [at, setAt] = useState(first ? ONE + first.ids[0] : EVERYONE)
   const [query, setQuery] = useState('')
@@ -99,10 +99,6 @@ export function Looks({
     if (first) past.people[ONE + first.ids[0]] = first
     return past
   })
-  const [played, setPlayed] = useState<LooksPlayed | null>(null)
-  const ask = useRef(maker.played)
-  // An older program does not know it.
-  useEffect(() => void ask.current().then(setPlayed, () => {}), [])
   if (deploy || !is)
     return (
       <Bench

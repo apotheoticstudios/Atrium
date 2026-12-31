@@ -525,6 +525,24 @@ test('it says what the looks did in the last game', async () => {
   played = null
 })
 
+test('Tools says when the looks did not work in the last game, until somebody has seen it', async () => {
+  const line = () => text('.at-toollist [data-id]:has([aria-label="Edit NPC looks"]) .status')
+  const problems = ['Nobody got a look: RaceMenu is not there.']
+  const saved = { everybody: true, player: null, rules: [] }
+  await made(() => ({ ...IS, saved, needed: false }))
+  await looked()
+  played = { at: Date.now(), people: 0, such_as: [], problems, notes: [] }
+  await press('Close')
+  await until(() => line() === 'Did not work')
+  await press('Run NPC looks')
+  await looked()
+  expect(lines('In your last game')).toEqual([problems])
+  await press('Close')
+  await wait()
+  expect(line()).toBe('Ready')
+  played = null
+})
+
 test('one person can have a look of their own', async () => {
   const sent = await made(() => TWO)
   await press('Give everyone a look')

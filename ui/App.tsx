@@ -598,7 +598,10 @@ export function App(props: AppProps) {
     !!launch?.tools.some((tool) => tool.kind === kind && tool.status === 'ready')
   const outfits = useOutfits({ ...maker, there: has('outfits') })
   const clothing = useClothing({ ...maker, there: has('clothing') }, popup?.kind === 'clothing')
-  const looks = useLooks({ ...maker, there: has('looks') }, popup?.kind === 'looks')
+  const looks = useLooks(
+    { ...maker, there: has('looks'), playing: live.some((run) => run.game) },
+    popup?.kind === 'looks',
+  )
   const waits: Record<string, Waits | undefined> = {
     outfits: outfits.waits,
     clothing: clothing.is?.needed
@@ -614,7 +617,13 @@ export function App(props: AppProps) {
           text: 'The list has changed, or the mods with the looks',
           news: 'looks not saved yet',
         }
-      : undefined,
+      : looks.failed
+        ? {
+            status: 'Did not work',
+            text: `In your last game: ${looks.failed}`,
+            news: 'looks that did not work',
+          }
+        : undefined,
   }
   /** Why Skyrim and the tools cannot start now. */
   const held = deploy.run ? HOLDS[deploy.run.kind] : outfits.building ? BUILDING : undefined

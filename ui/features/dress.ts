@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Clothing, ClothingRules } from '../clothing'
 import { useKept } from '../kept'
-import type { Looks, LooksRules } from '../looks'
+import type { Looks, LooksPlayed, LooksRules } from '../looks'
 import type { Desk, MadeMod } from '../requests'
 import type { Target } from '../types'
 import { failure } from './failure'
@@ -72,8 +72,32 @@ type Maker = {
 
 /** Dresses people by rules, with the program for that. */
 export const useClothing = (maker: Maker, open: boolean) => useCraft(CLOTHES, maker, open)
-/** The same for their shapes, skins and paints. */
-export const useLooks = (maker: Maker, open: boolean) => useCraft(LOOKS, maker, open)
+/** The same for their shapes, skins and paints, and what the last game did with them. */
+export function useLooks(maker: Maker & { playing: boolean }, open: boolean) {
+  const { desk, playing } = maker
+  const looks = useCraft(LOOKS, maker, open)
+  const [played, setPlayed] = useState<LooksPlayed | null>(null)
+  /** Which game somebody has seen that for. */
+  const [seen, setSeen] = useKept('looksSeen', 0)
+  const on = !!looks.is?.saved
+  useEffect(() => {
+    if (!desk || playing || !(on || open)) return
+    let wanted = true
+    // An older program does not know it.
+    desk.ask('looksPlayed', {}).then(
+      (is) => wanted && setPlayed(is),
+      () => {},
+    )
+    return () => {
+      wanted = false
+    }
+  }, [desk, playing, on, open])
+  useEffect(() => {
+    if (open && played) setSeen(played.at)
+  }, [open, played])
+  const failed = on && played && !played.people && played.at > seen
+  return { ...looks, played, failed: failed ? played.problems[0] : undefined }
+}
 
 function useCraft<Rules, Is extends { saved: Rules | null }>(
   craft: Craft<Rules, Is>,
@@ -189,8 +213,6 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
       desk!.ask('clothingPictures', { target: { id: profile!, revision: 0 }, things }),
     tattoos: (textures: string[]) =>
       desk!.ask('tattooPictures', { target: { id: profile!, revision: 0 }, textures }),
-    /** What the looks did when Skyrim ran last. */
-    played: () => desk!.ask('looksPlayed', {}),
     again: () => setTurn((n) => n + 1),
     save: () => void (done ? work() : deploy(work)),
   }
