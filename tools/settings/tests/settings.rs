@@ -219,6 +219,37 @@ fn shows_the_keys_of_the_game_and_those_that_the_player_changed() {
 }
 
 #[test]
+fn shows_the_keys_of_enb_and_reshade() {
+    let data = Data::new("graphics/Data");
+    let enb = "[PROXY]\r\nKeyEditor=65\r\n[INPUT]\r\n//shift\r\nKeyCombination=16\r\nKeyUseEffect=123 // F12\r\n\
+               KeyFPSLimit=0\r\nKeyShowFPS=106\r\nKeyEditor=13\r\nKeyNew=65\r\nKeyFreeVRAM=x\r\n";
+    data.write("../enblocal.ini", enb);
+    let shade = "[GENERAL]\nKeyEffects=36,0,0,0\n[INPUT]\nForceShortcutModifiers=1\nKeyOverlay=36,0,0,0\n\
+                 KeyEffects=145,1,0,1\nKeyReload=0,0,0,0\nKeyScreenshot=44\n";
+    data.write("../ReShade.ini", shade);
+    let dlls = ["../d3d11.dll", "../dxgi.dll"].map(|dll| data.0.join(dll));
+    dlls.iter().for_each(|dll| drop(fs::remove_file(dll)));
+    // Somebody took them out again, and left these files.
+    assert_eq!(data.list()["game"], json!([]));
+    fs::write(&dlls[1], "").unwrap();
+    let shades = json!([
+        { "title": "Open its window", "key": 199, "by": "ReShade" },
+        { "title": "Turn it on or off", "key": "29+56+70", "by": "ReShade" },
+        { "title": "Take a picture", "key": 183, "by": "ReShade" },
+    ]);
+    assert_eq!(data.list()["game"], shades);
+    fs::write(&dlls[0], "").unwrap();
+    let game = &data.list()["game"];
+    let enbs = json!([
+        { "title": "Turn it on or off", "key": "42+88", "by": "ENB" },
+        { "title": "Show the frame rate", "key": 55, "by": "ENB" },
+        { "title": "Open its window", "key": "42+28", "by": "ENB" },
+    ]);
+    assert_eq!(game.as_array().unwrap()[..3], enbs.as_array().unwrap()[..]);
+    assert_eq!(game.as_array().unwrap()[3..], shades.as_array().unwrap()[..]);
+}
+
+#[test]
 fn shows_the_texts_of_the_game() {
     let data = Data::new("texts");
     let utf16 = |text: &str| -> Vec<u8> {

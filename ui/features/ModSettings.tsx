@@ -146,6 +146,10 @@ type Use = { menu: ModMenu; setting: ModSetting; value: Value }
 const isMeant = (...both: [Use, Use]) =>
   both[0].menu.name === both[1].menu.name &&
   both.every(({ setting, value }) => value === setting.default)
+type Beside = Found['game'][number]
+const makerOf = ({ by }: Beside) => by ?? 'Skyrim'
+/** No setting has such an ID. */
+const idBeside = ({ by, title }: Beside) => '\n' + (by ? by + ': ' : '') + title
 /** Two that have the same key. With another key, they are another pair. */
 const pairOf = (value: Value, ...both: [string, string]) =>
   [pressOf(value), ...both.sort()].join('\n')
@@ -795,9 +799,9 @@ export function ModSettings({
   /** What each key does, by its number, and those that nothing uses, also nothing that is off. */
   const [keys, free] = useMemo(() => {
     const keys = new Map<number, Use[]>()
-    const taken = new Set(all?.game.map(({ key }) => key))
+    const taken = new Set(all?.game.map(({ key }) => chordOf(key).key))
     // Without the keys of Skyrim, nobody knows.
-    const known = taken.size > 0
+    const known = all?.game.some(({ by }) => !by)
     for (const menu of all?.mods ?? [])
       for (const { settings } of menu.pages)
         for (const setting of settings) {
@@ -840,7 +844,7 @@ export function ModSettings({
         .map(({ menu, own }) => ({ menu, setting: own, value: own.value }))
       return (
         all?.game.some(
-          ({ key, title }) => String(key) === code && uses.some((one) => isNew(one, '\n' + title)),
+          (other) => pressOf(other.key) === code && uses.some((one) => isNew(one, idBeside(other))),
         ) ||
         uses.some((one, i) =>
           uses
@@ -1041,8 +1045,8 @@ export function ModSettings({
     if (!(key > 0) || idle(menu, setting)) return { same: [], near: [], pairs: [], calm: [] }
     const uses = [
       ...all.game
-        .filter((one) => one.key === key)
-        .map(({ title }) => ({ id: '\n' + title, value: key as Value, mod: 'Skyrim', title })),
+        .filter((one) => chordOf(one.key).key === key)
+        .map((one) => ({ ...one, id: idBeside(one), value: one.key, mod: makerOf(one) })),
       ...(keys.get(key) ?? [])
         .filter(
           (other) =>
@@ -1072,18 +1076,22 @@ export function ModSettings({
     }
   }
   const isTwice = (line: Line) => alsoOf(line).same.length > 0
+  /** Only if others are held with it. */
+  const pressing = (value: Value) => (chordOf(value).held.length ? keyName(value) + ': ' : '')
   /** What the picture of the keyboard says about each key. */
   const usesOf = () => {
     const uses = new Map<number, KeyUse>()
-    for (const { key, title } of all.game) {
-      const says = [...(uses.get(key)?.says ?? []), `${title}, in Skyrim`]
-      uses.set(key, { by: 'game', says })
+    for (const one of all.game) {
+      const { key } = chordOf(one.key)
+      const before = uses.get(key)
+      const says = [...(before?.says ?? []), `${pressing(one.key)}${one.title}, in ${makerOf(one)}`]
+      uses.set(key, { by: one.by ? 'mods' : (before?.by ?? 'game'), says })
     }
     for (const [key, own] of keys) {
-      const says = own.map(({ menu, setting, value }) => {
-        const press = chordOf(value).held.length ? `${keyName(value)}: ` : ''
-        return `${press}${nameOf(setting)}, in ${plain(menu.title)}`
-      })
+      const says = own.map(
+        ({ menu, setting, value }) =>
+          `${pressing(value)}${nameOf(setting)}, in ${plain(menu.title)}`,
+      )
       const by = own.some(isTwice) ? 'twice' : 'mods'
       uses.set(key, { by, says: [...(uses.get(key)?.says ?? []), ...says] })
     }
@@ -1520,7 +1528,12 @@ export function ModSettings({
               <KeySheet
                 profile={profile.name}
                 groups={[
-                  ['Skyrim', all.game.map(({ title, key }) => [title, key])],
+                  ...[...new Set(['Skyrim', ...all.game.map(makerOf)])].map((maker): KeysOf => [
+                    maker,
+                    all.game
+                      .filter((one) => makerOf(one) === maker)
+                      .map(({ title, key }) => [title, key]),
+                  ]),
                   ...all.mods
                     .map((menu): KeysOf => [
                       plain(menu.title),
@@ -1534,15 +1547,15 @@ export function ModSettings({
               />
               <Keyboard
                 uses={usesOf()}
-                isKnown={all.game.length > 0}
+                isKnown={all.game.some(({ by }) => !by)}
                 chosen={picked}
                 choose={setPicked}
               />
               {picked !== undefined && (
                 <p className="t-small muted" role="status">
                   {all.game
-                    .filter(({ key }) => key === picked)
-                    .map(({ title }) => `Skyrim uses ${keyName(picked)} for “${title}”. `)}
+                    .filter(({ key }) => chordOf(key).key === picked)
+                    .map((one) => `${makerOf(one)} uses ${keyName(one.key)} for “${one.title}”. `)}
                   <Tool onClick={() => setPicked(undefined)}>Show all keys</Tool>
                 </p>
               )}

@@ -1,6 +1,9 @@
-//! The keys that Skyrim uses itself, with those that the player changed in the game.
+//! The keys that Skyrim uses itself, with those that the player changed in the game, and those of
+//! ENB and ReShade.
+use crate::{chords, ini, letters};
 use atrium_plugins::archive;
 use serde::Serialize;
+use serde_json::Value;
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -15,7 +18,11 @@ const NONE: u32 = 0xff;
 #[derive(Serialize)]
 pub struct Use {
     title: String,
-    key: u32,
+    /// As for a setting: a number, or a text if others are held with it.
+    key: Value,
+    /// Without it, it is Skyrim.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    by: Option<&'static str>,
 }
 
 /// Something that the player can do, with its keys on the keyboard and on the mouse.
@@ -24,9 +31,102 @@ struct Event {
     keys: [Vec<u32>; 2],
 }
 
-/// Without the map of the game there is nothing to say.
+/// Without the map of the game there is nothing to say about Skyrim.
 pub fn read(data: &Path, problems: &mut Vec<String>) -> Vec<Use> {
-    events(data, problems).iter().flat_map(uses).collect()
+    let mut all: Vec<_> = events(data, problems).iter().flat_map(uses).collect();
+    if let Some(game) = data.parent() {
+        all.extend(of_enb(game));
+        all.extend(of_reshade(game));
+    }
+    all
+}
+
+/// What `[INPUT]` of such a file has, if one of these DLLs is there too. Without it, nothing reads
+/// the file.
+fn inputs(game: &Path, file: &str, dlls: &[&str]) -> Vec<(String, String)> {
+    if !dlls.iter().any(|dll| game.join(dll).is_file()) {
+        return Vec::new();
+    }
+    let bytes = fs::read(game.join(file)).unwrap_or_default();
+    let text = letters::read(&bytes).unwrap_or_default();
+    let all = ini::entries(&text).into_iter();
+    all.filter(|one| one.section.eq_ignore_ascii_case("INPUT"))
+        .map(|one| (one.key.to_owned(), one.value.trim().to_owned()))
+        .collect()
+}
+
+/// Each key is a number of Windows. The one that is held counts for some of them.
+fn of_enb(game: &Path) -> Vec<Use> {
+    let all = inputs(game, "enblocal.ini", &["d3d11.dll"]);
+    // As in `123 // F12`.
+    let number = |text: &str| {
+        let end = text.find(|c: char| !c.is_ascii_digit());
+        let digits = &text[..end.unwrap_or(text.len())];
+        digits.parse().ok().and_then(chords::from_windows)
+    };
+    let held = all.iter().find(|(name, _)| name == "KeyCombination");
+    let held = held.and_then(|(_, key)| number(key));
+    let uses = all.iter().filter_map(|(name, key)| {
+        let (title, with) = match &**name {
+            "KeyUseEffect" => ("Turn it on or off", true),
+            "KeyEditor" => ("Open its window", true),
+            "KeyFPSLimit" => ("Limit the frame rate", true),
+            "KeyBruteForce" => ("Brute force", true),
+            "KeyShowFPS" => ("Show the frame rate", false),
+            "KeyScreenshot" => ("Take a picture", false),
+            "KeyFreeVRAM" => ("Free video memory", false),
+            "KeyDepthOfField" | "KeyDof" => ("Depth of field", false),
+            "KeyShowWireframe" => ("Show the wireframe", false),
+            _ => return None,
+        };
+        let held = held.filter(|_| with);
+        beside("ENB", title, held.as_slice(), number(key)?)
+    });
+    uses.collect()
+}
+
+/// Each is a number of Windows, and whether Ctrl, Shift and Alt are held.
+fn of_reshade(game: &Path) -> Vec<Use> {
+    let all = inputs(game, "ReShade.ini", &["dxgi.dll", "d3d11.dll"]);
+    let uses = all.iter().filter_map(|(name, keys)| {
+        let title = match &**name {
+            "KeyOverlay" => "Open its window",
+            "KeyEffects" => "Turn it on or off",
+            "KeyScreenshot" => "Take a picture",
+            "KeyNextPreset" => "Next preset",
+            "KeyPreviousPreset" => "Previous preset",
+            "KeyReload" => "Load its effects again",
+            "KeyFPS" => "Show the frame rate",
+            "KeyFrameTime" => "Show the frame time",
+            _ => return None,
+        };
+        let mut keys = keys.split(',').map(|key| key.trim().parse::<i64>().ok());
+        let key = chords::from_windows(keys.next()??)?;
+        let held = [17, 16, 18].into_iter().zip(keys);
+        let held = held.filter(|(_, on)| on.is_some_and(|on| on != 0));
+        let held: Vec<_> = held
+            .filter_map(|(key, _)| chords::from_windows(key))
+            .collect();
+        beside("ReShade", title, &held, key)
+    });
+    uses.collect()
+}
+
+fn beside(by: &'static str, title: &str, held: &[i64], key: i64) -> Option<Use> {
+    let mut keys: Vec<_> = held
+        .iter()
+        .filter(|key| **key > 0)
+        .map(i64::to_string)
+        .collect();
+    keys.push(key.to_string());
+    (key > 0).then(|| Use {
+        title: title.into(),
+        key: match &keys[..] {
+            [_] => key.into(),
+            _ => keys.join("+").into(),
+        },
+        by: Some(by),
+    })
 }
 
 /// The first key on the keyboard for each thing that the player can do, by the name of the game in
@@ -67,7 +167,8 @@ fn uses(event: &Event) -> impl Iterator<Item = Use> {
     let mouse = mouse.iter().filter(|key| **key < 10).map(|key| MOUSE + key);
     board.chain(mouse).map(|key| Use {
         title: title(&event.name),
-        key,
+        key: key.into(),
+        by: None,
     })
 }
 

@@ -113,8 +113,9 @@ export type InSaves =
 export type Theirs = { name: string; id: string; value: Value }
 export type ModSettings = {
   mods: ModMenu[]
-  /** What Skyrim itself does with a key, also after the player changed it in the game. */
-  game: { title: string; key: number }[]
+  /** What Skyrim itself does with a key, also after the player changed it in the game, or what ENB or
+   * ReShade does with it. */
+  game: { title: string; key: number | string; by?: string }[]
   /** Files that cannot be read, and why. */
   problems: string[]
   /** Absent if there is no such part. */

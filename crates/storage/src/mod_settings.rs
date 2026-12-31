@@ -117,9 +117,9 @@ pub struct SettingsMod {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct ModSettings {
     mods: Vec<Mod>,
-    /// The keys that Skyrim uses itself.
+    /// The keys that Skyrim, ENB and ReShade use. Only the page needs to know them.
     #[serde(default)]
-    game: Vec<Use>,
+    game: Vec<Value>,
     /// Files that cannot be read, and why.
     problems: Vec<String>,
     /// How it stands with settings that are set in every save. Only the page needs to know it.
@@ -145,11 +145,6 @@ pub struct Theirs {
     name: String,
     id: String,
     value: Value,
-}
-#[derive(Debug, Deserialize, Serialize)]
-struct Use {
-    title: String,
-    key: u32,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Mod {

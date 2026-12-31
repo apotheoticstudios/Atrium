@@ -838,6 +838,39 @@ test('a picture of the keyboard shows what is used, and a key in it shows only w
   expect(sums).toEqual([6 * 60, 6 * 30])
 })
 
+test('the keys of ENB are in the picture, and say so if a mod has them too', async () => {
+  const mods = structuredClone(MODS)
+  const lamp = mods.mods[0].pages[0].settings
+  lamp.push(own({ id: 'x', kind: 'key', title: 'Far', value: '54+88', combo: true }))
+  lamp.push(own({ id: 'y', kind: 'key', title: 'Near', value: 28 }))
+  mods.game.push(
+    { title: 'Turn it on or off', key: '42+88', by: 'ENB' },
+    { title: 'Open its window', key: '42+28', by: 'ENB' },
+    { title: 'Show the frame rate', key: 55, by: 'ENB' },
+  )
+  await open({ mods })
+  await act(async () => lineOf('All keys')!.click())
+  const key = (name: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('.at-keys button')].find(
+      (one) => one.textContent === name,
+    )!
+  expect(['F12', 'Enter', '*'].map((name) => key(name).dataset.by)).toEqual([
+    'twice',
+    'mods',
+    'mods',
+  ])
+  expect(key('Enter').dataset.hint).toBe(
+    'Enter\nLeft Shift + Enter: Open its window, in ENB\nNear, in Magic Lamp',
+  )
+  // Both Shift keys are the same to ENB. Enter alone is another key.
+  expect(row('Far').textContent).toContain('Also used by ENB (“Turn it on or off”).')
+  expect(row('Near').textContent).not.toContain('Also used by')
+  await act(async () => key('F12').click())
+  expect(text('.at-mcm')).toContain('ENB uses Left Shift + F12 for “Turn it on or off”.')
+  const paper = [...document.querySelectorAll('.at-paper h2')].map((one) => one.textContent)
+  expect(paper).toEqual(['Skyrim', 'ENB', 'Magic Lamp', 'Quiet Rain'])
+})
+
 test('a text with known words is a choice, and a clear colour keeps how clear it is', async () => {
   const mods = structuredClone(MODS)
   const lamp = mods.mods[0].pages[0].settings
