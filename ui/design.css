@@ -4344,6 +4344,25 @@ p.at-fail2:not(.warning) {
   color: var(--ink-muted);
   font-variant-numeric: tabular-nums;
 }
+/* The high contrast of Windows takes the backgrounds away that show what is chosen. */
+@media (forced-colors: active) {
+  :is(
+    [aria-current]:not([aria-current='false']),
+    [aria-pressed='true'],
+    [aria-selected='true'],
+    [role='radio'][aria-checked='true']
+  ):not(:focus-visible) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  :is(.primary, .at-launch, input, select, textarea):not(:focus-visible, .sr) {
+    outline: 1px solid;
+    outline-offset: -1px;
+  }
+  .at-track i {
+    background: Highlight !important;
+  }
+}
 @media (prefers-reduced-motion: reduce) {
   .at-turn .at-track i {
     transition: none;
