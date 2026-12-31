@@ -597,6 +597,44 @@ fn the_check_gives_way_to_whatever_needs_the_library() {
     assert!(again.is_ok());
 }
 
+#[test]
+fn keys_that_a_mod_resets_at_each_start_are_a_problem() {
+    let mut world = World::new();
+    world.choose_game(&[("Data/Skyrim.esm", &plugin(1, &[]))]);
+    let found = |world: &mut World| {
+        let target = world.target();
+        let places = Places {
+            documents: None,
+            local: None,
+            ..Places::default()
+        };
+        let all = world.store.problems(&target, &places, &mut |_| true);
+        let mut all = all.unwrap().into_iter();
+        all.find(|problem| problem.key == "LOST_KEYS")
+    };
+    let keys = world.add("Keys", &[("ControlMap_Custom.txt", b"theirs")]);
+    // Nobody changed a key in the game yet, or they are the same.
+    assert!(found(&mut world).is_none());
+    let own = world
+        .dir
+        .path()
+        .join("Skyrim Special Edition/ControlMap_Custom.txt");
+    fs::write(&own, "theirs").unwrap();
+    assert!(found(&mut world).is_none());
+    fs::write(&own, "mine").unwrap();
+    let problem = found(&mut world).unwrap();
+    assert_eq!((problem.level, problem.fix), ("warning", Some("disable")));
+    assert_eq!(problem.mods, [keys.as_str()]);
+    // Another one wins, but it does more than that.
+    let more: [(&str, &[u8]); 2] = [("controlmap_custom.txt", b"other"), ("a.txt", b"1")];
+    let more = world.add("More", &more);
+    let problem = found(&mut world).unwrap();
+    assert_eq!((problem.mods, problem.fix), (vec![more], None));
+    world.rows.iter_mut().for_each(|row| row.enabled = false);
+    world.save();
+    assert!(found(&mut world).is_none());
+}
+
 const SKYHUD: &[u8] = br#"<config><moduleName>SkyHUD</moduleName>
 <requiredInstallFiles><file source="SkyHUD.bsa"/><file source="SkyHUD.esp"/></requiredInstallFiles>
 <installSteps><installStep name="Example Presets"><optionalFileGroups>

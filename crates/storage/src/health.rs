@@ -15,7 +15,7 @@ use crate::{
     path_key::fold,
     place::{at_once, OPENING},
     plugins,
-    preview::{at_top, forget, is_linked, Analysis, Provider, Winners, PLUGINS},
+    preview::{at_top, digest, forget, is_linked, Analysis, Provider, Winners, PLUGINS},
     priority, read_rows,
     runs::{Certainty, Places, MADE},
     unpack::{
@@ -155,7 +155,9 @@ impl Store {
             all.extend(self.outdated(&target.id, &analysis)?);
             all.extend(self.update_due(target)?);
             all.extend(self.skyhud(&analysis)?);
-            let data = state.game.map(|game| Path::new(&game.folder).join("Data"));
+            let game = state.game.map(|game| PathBuf::from(game.folder));
+            all.extend(game.as_deref().and_then(|game| lost_keys(&analysis, game)));
+            let data = game.map(|game| game.join("Data"));
             let logger = LOGGERS.iter().any(|name| {
                 analysis.files.iter().any(|file| file.key == *name)
                     // Somebody can have put it there without Atrium.
@@ -864,6 +866,37 @@ fn idle_mods(analysis: &Analysis) -> Option<Problem> {
     problem.map(|problem| Problem {
         fix: Some("disable"),
         ..problem
+    })
+}
+
+/// Keys that somebody changed in the game, if a mod has a file for them too. Skyrim writes its own
+/// beside its program, but at each start the one in Data counts.
+fn lost_keys(analysis: &Analysis, game: &Path) -> Option<Problem> {
+    let own = digest(&game.join("ControlMap_Custom.txt"))?;
+    let mut files = analysis.files.iter();
+    let file = files.find(|file| file.key == "controlmap_custom.txt")?;
+    if winner(file).digest == own {
+        return None;
+    }
+    let brought = analysis.files.iter().flat_map(|file| &file.providers);
+    let is_all = brought
+        .filter(|one| one.variant_id == file.winner_id)
+        .count()
+        == 1;
+    let text = "You changed keys in the game, but this mod brings a file with its own. Skyrim uses that one at each start.";
+    let more = match is_all {
+        true => "Turn the mod off to keep yours.",
+        false => "It brings other files too, so look on its page how to leave out this one.",
+    };
+    Some(Problem {
+        key: "LOST_KEYS".into(),
+        level: "warning",
+        title: "Your keys in the game are reset at each start".into(),
+        text: format!("{text} {more}"),
+        files: vec![file.path.clone()],
+        mods: vec![file.winner_id.clone()],
+        fix: is_all.then_some("disable"),
+        ..Problem::default()
     })
 }
 
