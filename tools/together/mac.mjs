@@ -44,7 +44,9 @@ const PATIENCE = 10 * 60_000
 
 /** Runs in the window. It asks this program for scripts, because nothing can reach into a window of WebKit. */
 async function driver() {
-  const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
+  // The server waits, since macOS nearly halts the timers of a window that nobody sees.
+  const sleep = (ms) =>
+    fetch('/try/sleep?' + ms).catch(() => new Promise((done) => setTimeout(done, ms)))
   const size = async (width, height) => {
     const value = { Logical: { width, height } }
     await __TAURI_INTERNALS__.invoke('plugin:window|set_size', { label: 'main', value })
@@ -165,6 +167,8 @@ function serve(world, session) {
   }
   const server = http.createServer(async (question, answer) => {
     const path = new URL(question.url, at).pathname
+    if (path === '/try/sleep')
+      return setTimeout(() => answer.end(), Number(question.url.split('?')[1]))
     if (path === '/try/next') {
       next = answer
       // A page that loads again leaves its question behind.
