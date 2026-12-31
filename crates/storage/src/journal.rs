@@ -65,6 +65,7 @@ use std::{
     fs::{self, File},
     io::{self, ErrorKind},
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 /// One file to change. Digests are lowercase SHA-256 and None means no file.
@@ -535,30 +536,32 @@ impl Area {
 
     /// Returns the new files that are links into the library, by step.
     fn fill(&self, journal: &Journal, progress: &mut Report<'_>) -> Result<Links> {
-        let mut links = Links::new();
-        let total = journal.steps.len() as u64;
         create_folder(&self.stage).map_err(fault)?;
         for index in 0..journal.dirs.len() {
             create_folder(&self.staged(index, DIR)).map_err(fault)?;
         }
-        for (index, step) in journal.steps.iter().enumerate() {
-            report(progress, COPYING, index as u64, total)?;
-            if let Some(digest) = &step.after {
-                let new = self.staged(index, NEW);
-                let source = self.source(step, digest);
-                let found = written(&source).filter(|_| step.link);
-                let bring = if step.link { link } else { copy };
-                if !at(step, bring(&source, &new, digest))? {
-                    return at(step, Err(damaged_source(step)));
-                }
-                links.extend(found.map(|found| (index, found)));
+        let steps: Vec<_> = journal.steps.iter().enumerate().collect();
+        let links = Mutex::new(Links::new());
+        let bring = |(index, step): &(usize, &Step)| {
+            let Some(digest) = &step.after else {
+                return Ok(());
+            };
+            let source = self.source(step, digest);
+            let found = written(&source).filter(|_| step.link);
+            let bring = if step.link { link } else { copy };
+            if !at(step, bring(&source, &self.staged(*index, NEW), digest))? {
+                return at(step, Err(damaged_source(step)));
             }
-        }
+            threads::lock(&links).extend(found.map(|found| (*index, found)));
+            Ok(())
+        };
+        side_by_side(&steps, bring, COPYING, progress)?;
         hand_over_folder(&self.root).map_err(fault)?;
         sync_folder(&self.stage).map_err(fault)?;
         // Flushing takes a while. This is the last moment to stop.
+        let total = steps.len() as u64;
         report(progress, COPYING, total, total)?;
-        Ok(links)
+        Ok(threads::unlock(links))
     }
 
     fn apply(
@@ -574,17 +577,26 @@ impl Area {
                 .map_err(|error| conflict(error, changed).about(dir))?;
             touch(&mut touched, &place.path);
         }
-        for (index, step) in journal.steps.iter().enumerate() {
-            announce(progress, MOVING, index as u64, journal.steps.len() as u64);
-            let links = links.map(|links| links.get(&index).copied());
-            touch(&mut touched, &at(step, self.swap(index, step, links))?);
+        for step in &journal.steps {
+            touch(&mut touched, &self.under(&step.path));
         }
+        let steps: Vec<_> = journal.steps.iter().enumerate().collect();
+        let swap = |(index, step): &(usize, &Step)| {
+            let links = links.map(|links| links.get(index).copied());
+            at(step, self.swap(*index, step, links))
+        };
+        let mut tell = |now: Progress| {
+            announce(progress, now.stage, now.done, now.total);
+            true
+        };
+        // Every step can be undone without the others, so their order does not matter.
+        side_by_side(&steps, swap, MOVING, &mut tell)?;
         self.flush_moves(&touched)
     }
 
     /// Takes the old file away and puts the new one in its place, checking both. `links` says how
     /// they were if they are links.
-    fn swap(&self, index: usize, step: &Step, links: [Option<Written>; 2]) -> Result<PathBuf> {
+    fn swap(&self, index: usize, step: &Step, links: [Option<Written>; 2]) -> Result<()> {
         let is_same = |path: &Path, digest: &str, link: Option<Written>| -> Result<bool> {
             Ok(link.is_some() && written(path) == link || holds(path, digest)?)
         };
@@ -616,7 +628,7 @@ impl Area {
             }
             preview::learn(&target.path, after);
         }
-        Ok(target.path)
+        Ok(())
     }
 
     /// Makes every move so far survive power loss.
@@ -843,23 +855,28 @@ fn try_clear(stage: &Path, each: &mut dyn FnMut(u64, u64)) -> io::Result<()> {
     }
     // Finish listing first, since some systems skip names while others are deleted.
     let entries: Vec<_> = fs::read_dir(stage)?.collect::<io::Result<_>>()?;
-    let total = entries.len() as u64;
-    let mut result = Ok(());
-    for (entry, done) in entries.into_iter().zip(1..) {
-        each(done, total);
+    let result = Mutex::new(Ok(()));
+    let remove = |entry: &fs::DirEntry| {
         let name = entry.file_name();
-        let Some((index, kind)) = name.to_str().and_then(|name| name.split_once('.')) else {
-            continue;
+        let part = name.to_str().and_then(|name| name.split_once('.'));
+        let removed = match part.filter(|(index, _)| index.parse::<usize>().is_ok()) {
+            Some((_, DIR)) => remove_empty(&entry.path()),
+            Some((_, NEW | OLD | GONE | BACK | FLUSH)) => remove_file(&entry.path()),
+            _ => Ok(()),
         };
-        if index.parse::<usize>().is_ok() {
-            result = result.and(match kind {
-                DIR => remove_empty(&entry.path()),
-                NEW | OLD | GONE | BACK | FLUSH => remove_file(&entry.path()),
-                _ => Ok(()),
-            });
+        // One that is locked does not keep the others.
+        if let Err(error) = removed {
+            *threads::lock(&result) = Err(error);
         }
-    }
-    result?;
+        Ok(())
+    };
+    let mut tell = |now: Progress| {
+        each(now.done, now.total);
+        true
+    };
+    // `remove` never fails.
+    let _ = side_by_side(&entries, remove, CLEARING, &mut tell);
+    threads::unlock(result)?;
     let done = stage.join(DONE);
     if peek(&done)?.is_some() {
         remove_file(&done)?;
@@ -878,6 +895,31 @@ fn clear_finished(root: &Path) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+/// Does this for each of them, several at once. Links and moves mostly wait for the drive.
+fn side_by_side<T: Sync>(
+    items: &[T],
+    work: impl Fn(&T) -> Result<()> + Sync,
+    stage: &'static str,
+    progress: &mut Report<'_>,
+) -> Result<()> {
+    let total = items.len() as u64;
+    // Only this thread has the probe of a test.
+    #[cfg(test)]
+    if probe::is_on() {
+        for (item, done) in items.iter().zip(0..) {
+            report(progress, stage, done, total)?;
+            work(item)?;
+        }
+        return Ok(());
+    }
+    let work = |shared: &Shared, item: &T| {
+        work(item)?;
+        shared.add(1);
+        Ok(())
+    };
+    Shared::default().each(threads::FOLDER, items, work, stage, total, progress)
 }
 
 /// Inside a transaction, journal writes would vanish with it.

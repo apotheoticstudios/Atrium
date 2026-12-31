@@ -349,6 +349,80 @@ fn an_interruption_anywhere_can_be_undone_even_if_the_undo_is_interrupted() {
     assert!(points.0 >= 40 && points.1 >= 400, "{points:?}");
 }
 
+/// Several threads move files, so a stop leaves any mix of steps that are done, half done or not begun.
+#[test]
+fn any_mix_of_steps_can_be_undone() {
+    let original = World::new().tree();
+    let steps = plan();
+    for mix in 0..3_usize.pow(steps.len() as u32) {
+        let world = World::new();
+        // The fifth is the first one after all files moved.
+        let mut left = 5;
+        PROBE.set(Some(Box::new(move |name| {
+            left -= usize::from(name == "journal");
+            if left == 0 {
+                resume_unwind(Box::new(Crash));
+            }
+            Ok(())
+        })));
+        assert!(catch_unwind(AssertUnwindSafe(|| world.execute(&steps))).is_err());
+        PROBE.set(None);
+        let stage = staging(&world.data()).unwrap();
+        for (index, step) in steps.iter().enumerate() {
+            let place = world.data().join(&step.path);
+            let done = mix / 3_usize.pow(index as u32) % 3;
+            if done < 2 && step.after.is_some() {
+                fs::rename(&place, stage.join(format!("{index}.new"))).unwrap();
+            }
+            if done == 0 && step.before.is_some() {
+                fs::rename(stage.join(format!("{index}.old")), &place).unwrap();
+            }
+        }
+        world.rollback().unwrap();
+        assert_eq!(world.tree(), original, "{mix}");
+        assert_eq!(world.journal().unwrap().phase, Phase::Undone);
+    }
+}
+
+#[test]
+fn a_change_among_many_files_undoes_all_that_moved() {
+    let world = World::new();
+    let name = |i: usize| format!("textures/{}/{i}.dds", i % 7);
+    let mut steps = Vec::new();
+    for i in 0..300 {
+        let (old, new) = (format!("old {i}"), format!("new {i}"));
+        world.put(&name(i), &old);
+        world.store("blobs", &new);
+        steps.push(Step {
+            link: true,
+            ..step(&name(i), Some(&old), Some(&new))
+        });
+    }
+    let mut expected = world.tree();
+    let run = |edit: bool| {
+        let mut progress = |now: Progress| {
+            if edit && now.stage == MOVING && now.done == 0 {
+                world.put(&name(250), "edit");
+            }
+            true
+        };
+        let (library, data) = (world.library(), world.data());
+        execute(&world.db, &library, &data, ID, &steps, &mut progress)
+    };
+    assert_eq!(code(run(true)), "TARGET_CHANGED");
+    world.rollback().unwrap();
+    expected.insert(name(250), Some("edit".into()));
+    assert_eq!(world.tree(), expected);
+    world.commit();
+
+    world.put(&name(250), "old 250");
+    run(false).unwrap();
+    for i in 0..300 {
+        assert_eq!(world.read(&name(i)), Some(format!("new {i}")));
+    }
+    assert_eq!(staging(&world.data()), None);
+}
+
 #[test]
 fn an_error_anywhere_can_be_undone() {
     let original = World::new().tree();

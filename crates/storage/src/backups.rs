@@ -192,9 +192,11 @@ pub(crate) fn note(db: &Connection) -> Result<()> {
     let copies = OUTSIDE
         .map(|table| format!("CREATE TABLE noted.{table} AS SELECT * FROM main.{table};"))
         .concat();
-    // Nobody reads it before it is complete, so it needs no file to undo changes.
+    // Nobody reads it before it is complete, so it needs no file to undo changes. A long list of
+    // files takes seconds in many small writes, so it gets large pages and 32 MB to collect them.
     let copied = db.execute_batch(&format!(
-        "PRAGMA noted.journal_mode=MEMORY; BEGIN; {copies} COMMIT;"
+        "PRAGMA noted.page_size=65536; PRAGMA noted.cache_size=-32768;
+         PRAGMA noted.journal_mode=MEMORY; BEGIN; {copies} COMMIT;"
     ));
     if !db.is_autocommit() {
         db.execute_batch("ROLLBACK")?;

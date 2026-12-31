@@ -10,19 +10,23 @@ use super::{distinct, install::Installation, small_text, version::Image, Check, 
 use crate::{
     archives,
     deployment::InData,
+    events::from_hex,
+    health::winner,
     library,
     path_key::fold,
     plugins::Plugin,
     preview::{at_top, Analysis, PreviewFile, ROOT},
     profile_data::{self, Group},
+    unpack::threads::lock,
     Store,
 };
 use serde::Serialize;
 use std::{
-    collections::HashSet,
+    collections::{BTreeMap, HashSet},
     fs::{self, File},
     io::{BufReader, Read, Seek},
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 /// Major, minor and build, such as 1.6.1170.
@@ -123,9 +127,7 @@ fn warning(code: &'static str, label: &str, files: Vec<Owned>, text: [&str; 2]) 
 
 /// Where the library keeps the file that the winning mod supplies.
 fn blob(library: &Path, file: &PreviewFile) -> Option<PathBuf> {
-    let mut providers = file.providers.iter();
-    let winner = providers.find(|p| p.variant_id == file.winner_id)?;
-    library::object(library, &winner.digest, false).ok()
+    library::object(library, &winner(file).digest, false).ok()
 }
 
 struct Candidate {
@@ -345,14 +347,27 @@ impl Store {
     }
 }
 
-// shortcut: opens every mesh, 4 s for 100,000 of them. Remember the answer for each digest if that
-// is too slow. More threads did not help.
+/// Whether each mesh has strips, by digest. Opening 100,000 of them takes 4 s, and Problems asks
+/// again after every change. More threads did not help.
+static STRIPS: Mutex<BTreeMap<[u8; 32], bool>> = Mutex::new(BTreeMap::new());
+
 fn meshes(library: &Path, analysis: &Analysis) -> Option<Check> {
+    let mut known = lock(&STRIPS);
     let mut files: Vec<_> = analysis.files.iter().collect();
     files.retain(|file| {
-        let is_mesh = file.key.starts_with("meshes/") && file.key.ends_with(".nif");
-        let open = || File::open(blob(library, file)?).ok();
-        is_mesh && open().and_then(has_strips).unwrap_or(false)
+        if !file.key.starts_with("meshes/") || !file.key.ends_with(".nif") {
+            return false;
+        }
+        let digest = from_hex(&winner(file).digest).and_then(|bytes| bytes.try_into().ok());
+        if let Some(found) = digest.and_then(|digest| known.get(&digest)) {
+            return *found;
+        }
+        let Some(mesh) = blob(library, file).and_then(|path| File::open(path).ok()) else {
+            return false;
+        };
+        let found = has_strips(mesh).unwrap_or(false);
+        known.extend(digest.map(|digest| (digest, found)));
+        found
     });
     warning(
         "mesh_strips",

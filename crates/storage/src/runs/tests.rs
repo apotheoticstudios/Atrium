@@ -1096,27 +1096,27 @@ fn a_deployment_right_after_a_tool_is_no_part_of_its_run() {
                 let plan = store.preview_deployment(Some(target), |_| true).unwrap();
                 let events = store.events();
                 let done = store.apply_deployment(&plan.id, |progress| {
-                    if progress.stage != "Moving files into place" || progress.done < 1 {
-                        return true;
-                    }
-                    // The look at the game begins now, and nothing waits for the output any more.
-                    halfway.send(()).unwrap_or_default();
-                    while awaited(&events) {
-                        thread::sleep(Duration::from_millis(5));
-                    }
-                    thread::sleep(Duration::from_millis(200));
-                    if fails {
-                        // Then it cannot move the next file, and takes the first one back.
+                    let moving = progress.stage == "Moving files into place";
+                    if fails && moving && progress.done == 0 {
+                        // Then it cannot move the second file, and takes the first one back.
                         let stage = fs::read_dir(&game).unwrap().flatten();
-                        let stage = stage.map(|entry| entry.path());
+                        let mut stage = stage.map(|entry| entry.path());
                         let name = |path: &PathBuf| path.file_name().unwrap().to_owned();
                         let ours = |path: &PathBuf| name(path).to_string_lossy().starts_with(STAGE);
-                        for file in fs::read_dir(stage.filter(ours).next().unwrap()).unwrap() {
-                            let file = file.unwrap().path();
-                            if file.extension().is_some_and(|end| end == "new") {
-                                fs::remove_file(file).unwrap();
-                            }
+                        // The stage begins with two reports.
+                        let _ = fs::remove_file(stage.find(ours).unwrap().join("1.new"));
+                    }
+                    let halfway_there = match fails {
+                        true => progress.stage == "Restoring files",
+                        false => moving && progress.done > 0,
+                    };
+                    if halfway_there {
+                        // The look at the game begins now, and nothing waits for the output any more.
+                        halfway.send(()).unwrap_or_default();
+                        while awaited(&events) {
+                            thread::sleep(Duration::from_millis(5));
                         }
+                        thread::sleep(Duration::from_millis(200));
                     }
                     true
                 });

@@ -558,6 +558,9 @@ pub(crate) mod probe {
         /// Exhaustive tests simulate interruptions, not power loss.
         pub static SKIP_FLUSH: Cell<bool> = const { Cell::new(false) };
     }
+    pub fn is_on() -> bool {
+        PROBE.with_borrow(Option::is_some)
+    }
     pub fn checkpoint(name: &str) -> io::Result<()> {
         PROBE.with_borrow_mut(|probe| probe.as_mut().map_or(Ok(()), |probe| probe(name)))
     }

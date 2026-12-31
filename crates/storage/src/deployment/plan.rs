@@ -26,7 +26,7 @@ use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 const BACKUPS: &str = "Checking backups";
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, PartialEq, Serialize)]
 pub(super) struct Owned {
     pub path: String,
     pub digest: String,
@@ -199,6 +199,25 @@ fn owned(db: &Connection) -> Result<BTreeMap<String, Owned>> {
         ))
     })?;
     Ok(items.collect::<rusqlite::Result<_>>()?)
+}
+
+/// Saves which files are deployed now. Most of a long list is the same as before.
+pub(super) fn save_owned(db: &Connection, files: &BTreeMap<String, Owned>) -> Result<()> {
+    let old = owned(db)?;
+    let mut delete = db.prepare("DELETE FROM managed_files WHERE path_key=?1")?;
+    for key in old.keys().filter(|key| !files.contains_key(*key)) {
+        delete.execute([key])?;
+    }
+    let sql = "INSERT OR REPLACE INTO managed_files(path_key,path,digest,original)
+        VALUES(?1,?2,?3,?4)";
+    let mut save = db.prepare(sql)?;
+    for (key, file) in files
+        .iter()
+        .filter(|(key, file)| old.get(*key) != Some(file))
+    {
+        save.execute(params![key, file.path, file.digest, file.original])?;
+    }
+    Ok(())
 }
 
 // If a new folder has not yet been created, all providers need the same

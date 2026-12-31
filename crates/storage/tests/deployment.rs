@@ -1272,7 +1272,7 @@ fn files_of_a_profile_that_the_backup_does_not_have_can_be_purged() {
 /// The drive fails in the middle of a deployment, which is when a catalogue most likely breaks.
 #[test]
 fn a_deployment_that_never_ended_can_be_undone_after_a_backup_came_back() {
-    // The first file is moved and the second is not, or all are and only their record is missing.
+    // Files are moving, or all are in place and only their record is missing.
     for moment in [("Moving files into place", 1), ("Cleaning up", 0)] {
         for present in ALL {
             let mut f = Fixture::new();
@@ -1284,7 +1284,9 @@ fn a_deployment_that_never_ended_can_be_undone_after_a_backup_came_back() {
                 .unwrap();
             let died = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 f.store.apply_deployment(&plan.id, |progress| {
-                    assert_ne!((progress.stage, progress.done), moment, "Atrium ends here");
+                    let (stage, done) = moment;
+                    let is_now = progress.stage == stage && progress.done >= done;
+                    assert!(!is_now, "Atrium ends here");
                     true
                 })
             }));

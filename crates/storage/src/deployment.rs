@@ -22,7 +22,7 @@ pub(crate) use location::{change_time, file_number, path_id};
 pub(crate) use location::{is_reserved, GAME_FILES};
 pub(crate) use plan::free;
 pub use plan::DeploymentPlan;
-use plan::{prepare, Prepared};
+use plan::{prepare, save_owned, Prepared};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior::Immediate};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
@@ -495,20 +495,12 @@ impl Store {
             "UPDATE deployment SET profile_id=?1,revision=?2,operation=?3",
             params![next.map(|p| &p.id), next.map(|p| p.revision), work.plan.id],
         )?;
-        tx.execute("DELETE FROM managed_files", [])?;
         if next.is_some() {
             // Each of them was settled before, or nobody knows what else was there.
             let sql = "DELETE FROM releases WHERE identity=?1";
             tx.execute(sql, [&work.location.identity])?;
         }
-        {
-            let mut q = tx.prepare(
-                "INSERT INTO managed_files(path_key,path,digest,original) VALUES(?1,?2,?3,?4)",
-            )?;
-            for (key, f) in &work.files {
-                q.execute(params![key, f.path, f.digest, f.original])?;
-            }
-        }
+        save_owned(&tx, &work.files)?;
         work.settings.save(&tx)?;
         remember_folders(&tx, &created)?;
         clear_operation(&tx, &work.plan.id)?;
@@ -725,6 +717,7 @@ mod restart {
                 false
             })
             .unwrap();
+        stages.dedup();
         assert_eq!(stages, ["Restoring files", "Cleaning up"]);
         assert!(state.recovery.is_none());
         assert_eq!(state.deployed.unwrap().id, "default");

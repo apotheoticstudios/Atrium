@@ -18,7 +18,7 @@ use std::{
     fs::{self, File, Metadata},
     io::{self, ErrorKind, Read},
     path::{Path, PathBuf},
-    sync::{Mutex, MutexGuard},
+    sync::{Arc, Mutex, MutexGuard, OnceLock},
     time::{Duration, SystemTime, UNIX_EPOCH},
 };
 
@@ -27,11 +27,14 @@ const CHUNK: usize = 128 * 1024;
 pub(super) struct Target {
     /// None when the library itself cannot be used.
     blobs: Option<PathBuf>,
-    /// Listings by comparison key, with Data itself under "". None is blocked.
-    folders: Mutex<HashMap<String, Option<Folder>>>,
+    /// Listings by comparison key, with Data itself under "".
+    folders: Mutex<HashMap<String, Listing>>,
     /// Library checks by digest and size, since mods often share files.
     verified: Mutex<HashMap<(String, u64), bool>>,
 }
+
+/// None is blocked. Reading a folder takes a while, so only those wait that need the same one.
+type Listing = Arc<OnceLock<Option<Folder>>>;
 
 struct Folder {
     path: PathBuf,
@@ -72,7 +75,7 @@ impl Target {
             }
         };
         let blobs = library.join("blobs");
-        let usable = idle || (inspect(library, true).is_ok() && inspect(&blobs, true).is_ok());
+        let usable = idle || (real_directory(library) && real_directory(&blobs));
         if !usable {
             report.add(
                 "INVALID_LIBRARY",
@@ -82,7 +85,7 @@ impl Target {
         }
         Self {
             blobs: usable.then_some(blobs),
-            folders: Mutex::new(HashMap::from([(String::new(), data)])),
+            folders: Mutex::new(HashMap::from([(String::new(), Arc::new(data.into()))])),
             verified: Mutex::default(),
         }
     }
@@ -116,14 +119,14 @@ impl Target {
     fn observe(
         &self,
         file: &mut PreviewFile,
-        existing: Option<PathBuf>,
+        existing: Option<(PathBuf, Seen)>,
         report: &mut Report,
         expected: Option<&String>,
     ) -> &'static str {
-        let Some(path) = existing else {
+        let Some((path, seen)) = existing else {
             return "add";
         };
-        match fingerprint(&path, CHUNK) {
+        match read(&path, &seen, CHUNK) {
             Ok(digest) => {
                 let same = Some(&digest) == expected;
                 file.before_digest = Some(digest);
@@ -142,15 +145,18 @@ impl Target {
 
     /// Walks from Data to the file and adopts names already on disk. Returns None
     /// when blocked and Some(None) when nothing exists there yet.
-    fn locate(&self, file: &mut PreviewFile, report: &mut Report) -> Option<Option<PathBuf>> {
+    fn locate(
+        &self,
+        file: &mut PreviewFile,
+        report: &mut Report,
+    ) -> Option<Option<(PathBuf, Seen)>> {
         let key = file.key.as_str();
-        let mut parent = 0;
         let mut start = 0;
         let mut spelling = file.path.as_str();
         let mut found = String::new();
-        let mut folders = lock(&self.folders);
+        let mut listing = self.listing("");
         loop {
-            let folder = folders.get(&key[..parent])?.as_ref()?;
+            let folder = listing.get()?.as_ref()?;
             let end = key[start..].find('/').map_or(key.len(), |i| start + i);
             let Some(names) = folder.names.get(&key[start..end]) else {
                 file.path = format!("{found}{spelling}");
@@ -179,29 +185,35 @@ impl Target {
             }
             let path = folder.path.join(name);
             if end == key.len() {
-                drop(folders);
                 file.path = found;
-                if let Err(fault) = inspect(&path, false) {
-                    explain(fault, false, &file.path, report);
-                    return None;
-                }
-                return Some(Some(path));
-            }
-            if !folders.contains_key(&key[..end]) {
-                let next = match Folder::read(path) {
-                    Ok(folder) => Some(folder),
+                return match see(&path) {
+                    Ok(seen) => Some(Some((path, seen))),
                     Err(fault) => {
-                        explain(fault, true, &found, report);
+                        explain(fault, false, &file.path, report);
                         None
                     }
                 };
-                folders.insert(key[..end].to_owned(), next);
             }
+            let next = self.listing(&key[..end]);
+            next.get_or_init(|| match Folder::read(path) {
+                Ok(folder) => Some(folder),
+                Err(fault) => {
+                    explain(fault, true, &found, report);
+                    None
+                }
+            });
+            listing = next;
             found.push('/');
             spelling = rest;
-            parent = end;
             start = end + 1;
         }
+    }
+    fn listing(&self, key: &str) -> Listing {
+        let mut folders = lock(&self.folders);
+        if let Some(known) = folders.get(key) {
+            return known.clone();
+        }
+        folders.entry(key.to_owned()).or_default().clone()
     }
 
     fn verify(&self, winner: &Provider) -> bool {
@@ -213,8 +225,10 @@ impl Target {
             return *valid;
         }
         let path = blobs.join(&winner.digest);
-        let valid = inspect(&path, false).is_ok_and(|meta| meta.len() == winner.bytes)
-            && fingerprint(&path, CHUNK).is_ok_and(|digest| digest == winner.digest);
+        let valid = see(&path).is_ok_and(|seen| {
+            seen.meta.len() == winner.bytes
+                && read(&path, &seen, CHUNK).is_ok_and(|digest| digest == winner.digest)
+        });
         lock(&self.verified).insert(object, valid);
         valid
     }
@@ -222,7 +236,7 @@ impl Target {
 
 impl Folder {
     fn read(path: PathBuf) -> Result<Self, Fault> {
-        inspect(&path, true)?;
+        check_kind(&path.symlink_metadata()?, true)?;
         let mut names: HashMap<String, Vec<String>> = HashMap::new();
         for entry in fs::read_dir(&path)? {
             // A name that check_path refuses cannot match a path that it accepted.
@@ -266,10 +280,9 @@ fn explain(fault: Fault, folder: bool, path: &str, report: &mut Report) {
     report.add(code, path, message);
 }
 
-/// Accepts only a real directory or a regular file, without following a final link.
-fn inspect(path: &Path, folder: bool) -> Result<Metadata, Fault> {
-    let meta = path.symlink_metadata()?;
-    if is_link(&meta) {
+/// Accepts only a real directory or a regular file.
+fn check_kind(meta: &Metadata, folder: bool) -> Result<(), Fault> {
+    if is_link(meta) {
         return Err(Fault::Link);
     }
     let expected = if folder {
@@ -277,11 +290,35 @@ fn inspect(path: &Path, folder: bool) -> Result<Metadata, Fault> {
     } else {
         meta.is_file()
     };
-    if expected {
-        Ok(meta)
-    } else {
-        Err(Fault::Kind)
-    }
+    expected.then_some(()).ok_or(Fault::Kind)
+}
+
+/// What the system says about a regular file.
+struct Seen {
+    meta: Metadata,
+    stamp: Option<Stamp>,
+}
+/// Asks about a file only once and never reads it, because a long list has 100,000 of them. Whatever
+/// is opened for reading also has to wait on Windows until a virus scanner is done with it.
+fn see(path: &Path) -> Result<Seen, Fault> {
+    #[cfg(unix)]
+    let (meta, stamp) = {
+        let meta = path.symlink_metadata()?;
+        let stamp = stamp_of(&meta);
+        (meta, stamp)
+    };
+    #[cfg(windows)]
+    let (meta, stamp) = {
+        use std::os::windows::fs::OpenOptionsExt;
+        let mut options = File::options();
+        // No access to the contents. FILE_FLAG_OPEN_REPARSE_POINT opens a link itself, and
+        // FILE_FLAG_BACKUP_SEMANTICS a folder, so that `check_kind` can tell.
+        options.read(true).access_mode(0).custom_flags(0x0220_0000);
+        let file = options.open(path)?;
+        (file.metadata()?, stamp_now(&file))
+    };
+    check_kind(&meta, false)?;
+    Ok(Seen { meta, stamp })
 }
 
 /// The numbers of a drive and a file, its size and when anything about it last changed. Writing
@@ -315,7 +352,7 @@ impl Known {
             *seen = today();
             self.new.insert(*stamp);
         }
-        Some(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+        Some(to_hex(digest))
     }
     fn insert(&mut self, stamp: Stamp, digest: &str) {
         let bytes = from_hex(digest).and_then(|bytes| bytes.try_into().ok());
@@ -407,7 +444,15 @@ pub(crate) fn recalled(drive: u64, number: u128, bytes: u64, changed: i64) -> Op
     };
     let known = known();
     let (_, (digest, _)) = known.files.range(time(ticks)..time(ticks + 1)).next()?;
-    Some(digest.iter().map(|byte| format!("{byte:02x}")).collect())
+    Some(to_hex(digest))
+}
+/// Every file of a long list needs this several times, so it has to be fast.
+fn to_hex(digest: &[u8; 32]) -> String {
+    let mut text = String::with_capacity(64);
+    for digit in digest.iter().flat_map(|byte| [byte >> 4, byte & 15]) {
+        text.push(char::from(b"0123456789abcdef"[usize::from(digit)]));
+    }
+    text
 }
 
 /// Notes what the journal has just put in place and read back.
@@ -467,64 +512,59 @@ pub(crate) fn is_linked(a: &Path, b: &Path) -> bool {
     number(a).is_some_and(|a| Some(a) == number(b))
 }
 
-/// Opens a file only to ask about it. Whatever is opened for reading has to wait on Windows until
-/// a virus scanner is done with it.
-fn ask(path: &Path) -> io::Result<File> {
-    let mut options = File::options();
-    options.read(true);
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt;
-        // No access to the contents, and FILE_FLAG_OPEN_REPARSE_POINT.
-        options.access_mode(0).custom_flags(0x0020_0000);
-    }
-    options.open(path)
-}
 fn glance(path: &Path) -> Option<Stamp> {
-    stamp_now(&ask(path).ok()?)
+    see(path).ok()?.stamp
 }
 
 /// None for a file that has to be read every time.
-fn stamp(file: &File) -> Option<Stamp> {
-    let stamp = stamp_now(file)?;
+fn settled(stamp: Option<Stamp>) -> Option<Stamp> {
+    let stamp = stamp?;
     // A second change within one tick of the clock would go unnoticed.
     let age = SystemTime::now()
         .duration_since(UNIX_EPOCH + stamp.3)
         .ok()?;
     (age > Duration::from_secs(2)).then_some(stamp)
 }
+#[cfg(unix)]
+fn stamp_of(meta: &Metadata) -> Option<Stamp> {
+    use std::os::unix::fs::MetadataExt;
+    let changed = Duration::new(meta.ctime().try_into().ok()?, meta.ctime_nsec() as u32);
+    Some((meta.dev(), u128::from(meta.ino()), meta.len(), changed))
+}
+#[cfg(unix)]
 fn stamp_now(file: &File) -> Option<Stamp> {
-    let meta = file.metadata().ok()?;
-    #[cfg(unix)]
-    let ((drive, number), changed) = {
-        use std::os::unix::fs::MetadataExt;
-        let changed = Duration::new(meta.ctime().try_into().ok()?, meta.ctime_nsec() as u32);
-        ((meta.dev(), u128::from(meta.ino())), changed)
-    };
-    #[cfg(windows)]
-    let ((drive, number), changed) = {
-        const FROM_1601_TO_1970: Duration = Duration::from_secs(11_644_473_600);
-        let ticks: u64 = crate::deployment::change_time(file)?.try_into().ok()?;
-        let changed = Duration::new(ticks / 10_000_000, (ticks % 10_000_000) as u32 * 100);
-        let numbers = crate::deployment::file_number(file)?;
-        (numbers, changed.checked_sub(FROM_1601_TO_1970)?)
-    };
-    Some((drive, number, meta.len(), changed))
+    stamp_of(&file.metadata().ok()?)
+}
+#[cfg(windows)]
+fn stamp_now(file: &File) -> Option<Stamp> {
+    const FROM_1601_TO_1970: Duration = Duration::from_secs(11_644_473_600);
+    let ticks: u64 = crate::deployment::change_time(file)?.try_into().ok()?;
+    let changed = Duration::new(ticks / 10_000_000, (ticks % 10_000_000) as u32 * 100);
+    let (drive, number) = crate::deployment::file_number(file)?;
+    let bytes = file.metadata().ok()?.len();
+    Some((
+        drive,
+        number,
+        bytes,
+        changed.checked_sub(FROM_1601_TO_1970)?,
+    ))
 }
 
-/// Streams a regular file through SHA-256, this many bytes at a time.
+/// What a regular file holds.
 fn fingerprint(path: &Path, chunk: usize) -> Result<String, Fault> {
-    let seen = inspect(path, false)?;
-    // Check the handle too, in case a link took the file's place after the first look.
-    let check = |file: &File| match file.metadata()? {
-        opened if is_link(&opened) || !same_file(&seen, &opened) => Err(Fault::Changed),
-        opened => Ok(opened),
-    };
-    let file = ask(path)?;
-    check(&file)?;
-    if let Some(digest) = stamp(&file).and_then(|stamp| known().get(&stamp)) {
+    read(path, &see(path)?, chunk)
+}
+/// The same for a file that was `seen` just now. Streams it through SHA-256, this many bytes at a
+/// time, unless it is known.
+fn read(path: &Path, seen: &Seen, chunk: usize) -> Result<String, Fault> {
+    if let Some(digest) = settled(seen.stamp).and_then(|stamp| known().get(&stamp)) {
         return Ok(digest);
     }
+    // Check the handle too, in case a link took the file's place after the first look.
+    let check = |file: &File| match file.metadata()? {
+        opened if is_link(&opened) || !same_file(&seen.meta, &opened) => Err(Fault::Changed),
+        opened => Ok(opened),
+    };
     let mut options = File::options();
     options.read(true);
     #[cfg(windows)]
@@ -535,7 +575,7 @@ fn fingerprint(path: &Path, chunk: usize) -> Result<String, Fault> {
     }
     let mut file = options.open(path)?;
     let opened = check(&file)?;
-    let before = stamp(&file);
+    let before = settled(stamp_now(&file));
     let mut buffer = vec![0; chunk];
     let mut hash = Sha256::new();
     let mut done = 0;
@@ -556,7 +596,7 @@ fn fingerprint(path: &Path, chunk: usize) -> Result<String, Fault> {
         return Err(Fault::Changed);
     }
     let digest = hex(hash);
-    if let Some(stamp) = before.filter(|_| before == stamp(&file)) {
+    if let Some(stamp) = before.filter(|_| before == stamp_now(&file)) {
         known().insert(stamp, &digest);
     }
     Ok(digest)
@@ -602,7 +642,8 @@ fn upper(c: char) -> char {
 }
 
 pub(crate) fn real_directory(dir: &Path) -> bool {
-    inspect(dir, true).is_ok()
+    dir.symlink_metadata()
+        .is_ok_and(|meta| check_kind(&meta, true).is_ok())
 }
 
 pub(crate) fn verified_backup(root: &Path, digest: &str) -> bool {
@@ -717,7 +758,7 @@ mod tests {
         store.0.execute_batch(&sql).unwrap();
         std::thread::sleep(Duration::from_millis(2100));
         // As if the edit had not changed the time of the last change.
-        known().insert(stamp(&File::open(&file).unwrap()).unwrap(), &snow);
+        known().insert(glance(&file).unwrap(), &snow);
 
         let plan = store.preview_deployment(None, |_| true).unwrap();
         assert!(plan.blockers.is_empty());
@@ -821,14 +862,14 @@ mod tests {
                 also: None,
             };
             let found = target.locate(&mut file, &mut report);
-            (file.path, found)
+            (file.path, found.map(|file| file.is_some()))
         };
         let first = locate("textures/rocks/a.dds", "textures/ROCKS/a.dds");
-        assert_eq!(first, ("Textures/Rocks/a.dds".into(), Some(None)));
+        assert_eq!(first, ("Textures/Rocks/a.dds".into(), Some(false)));
         // The cached listing predates this file.
         fs::write(data.join("Textures/Rocks/b.dds"), "new").unwrap();
         let second = locate("textures/rocks/b.dds", "textures/rocks/b.dds");
-        assert_eq!(second, ("Textures/Rocks/b.dds".into(), Some(None)));
+        assert_eq!(second, ("Textures/Rocks/b.dds".into(), Some(false)));
         locate("meshes/deep/a.nif", "meshes/deep/a.nif");
         let folders = lock(&target.folders);
         let mut listed: Vec<_> = folders.keys().map(String::as_str).collect();
