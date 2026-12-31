@@ -37,8 +37,9 @@ const CHOICES: RangeInclusive<usize> = 1..=10;
 /// The file with that number.
 const LIMIT: &str = "limit.json";
 const TRIES: u32 = 3;
-/// About ten minutes, in which a router can start again or a PC find its network after a sleep.
-const TRIES_OFFLINE: u32 = 20;
+/// About an hour, in which a server can come back while a collection arrives at night. The page
+/// says why nothing happens.
+const TRIES_OFFLINE: u32 = if cfg!(test) { 20 } else { 120 };
 const PAUSE: Duration = Duration::from_millis(if cfg!(test) { 5 } else { 1000 });
 const TICK: Duration = Duration::from_millis(100);
 const PART: &str = "part";
