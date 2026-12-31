@@ -126,7 +126,7 @@ fn write(active: &[&str], rules: &str, output: &Path) -> Value {
         for (name, other) in [("First", "Second"), ("Second", "First")] {
             let mut one = json!({
                 "id": id(name), "other_records": [id(other)],
-                "name": format!("{name} of the {group}"), "rule": group
+                "name": format!("{name} of the {group}"), "rule": group, "group": group
             });
             let never = people["never"].as_array().unwrap().contains(&one["id"]);
             if never || (name == "Second" && people["followers"] != true) {
@@ -152,7 +152,8 @@ fn write(active: &[&str], rules: &str, output: &Path) -> Value {
     let gown = |name| json!({ "id": format!("0x804~{name}"), "name": "Gown", "men": false, "women": true });
     let bare = mods.iter().filter(|_| rules["covered"] == true).map(gown);
     let bare: Vec<_> = bare.collect();
-    json!({ "problems": Vec::from_iter(none), "npcs": npcs, "not": not, "bare": bare, "left_out": 1 })
+    let picked = json!({ "Bandits": 1 });
+    json!({ "problems": Vec::from_iter(none), "npcs": npcs, "not": not, "as_picked": picked, "bare": bare, "left_out": 1 })
 }
 
 /// The real one looks at the race.

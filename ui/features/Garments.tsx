@@ -20,7 +20,8 @@ export const KINDS: Record<Kind, string> = {
   simple: 'Simple clothes',
 }
 export const kinds = Object.entries(KINDS) as [Kind, string][]
-export const title = (plugin: string) => plugin.replace(/\.es[mpl]$/i, '')
+export const title = ({ name, title }: Pick<ClothingMod, 'name' | 'title'>) =>
+  title ?? name.replace(/\.es[mpl]$/i, '')
 /** Why it can be fine or simple clothes. */
 export const FINE_OR_SIMPLE = 'nothing says if it is fine or simple'
 /** Why the program cannot sort clothes that somebody can wear all the same, such as a plain coat. */
@@ -66,6 +67,8 @@ export function alike<One extends Garment>(all: One[]) {
 
 type Own = Garment & {
   mod: string
+  /** What that mod is called. */
+  from: string
   game: boolean
   kind?: Kind
   /** Why the program does not know its kind. */
@@ -74,10 +77,9 @@ type Own = Garment & {
   left: boolean
 }
 /** What the clothes of a mod are, with what the user says about each and about the whole mod. */
-export function sorted(
-  { name: mod, game, clothes: own = {}, unsorted = {} }: ClothingMod,
-  clothes: ClothingRules['clothes'],
-): Own[] {
+export function sorted(is: ClothingMod, clothes: ClothingRules['clothes']): Own[] {
+  const { name: mod, game, clothes: own = {}, unsorted = {} } = is
+  const from = game ? 'Skyrim' : title(is)
   const whole = clothes[mod]
   const all: (Garment & { kind?: Kind; why?: string })[] = [
     ...kinds.flatMap(([kind]) => (own[kind] ?? []).map((one) => ({ ...one, kind }))),
@@ -87,7 +89,7 @@ export function sorted(
     const said = clothes[one.id]
     // Whoever calls a whole mod fine does not mean its underwear.
     const usual = !one.why || WEARABLE.includes(one.why) ? (whole ?? kind) : undefined
-    return { ...one, mod, game, kind: said ?? usual, left: whole === null || said === null }
+    return { ...one, mod, from, game, kind: said ?? usual, left: whole === null || said === null }
   })
 }
 /** Whether its place is with those that the user said the kind of, all together. */
@@ -290,9 +292,8 @@ export function Pick({
     .map((id) => [id, known.flat().find((one) => one.id === id)] as const)
   const tiles = [...others.flatMap(([, one]) => (one && !one.left ? [one] : [])), ...all]
     .filter((one) => !kind || one.kind === kind || chosen.includes(one.id))
-    .map(({ id, name, mod, game, kind }) => {
+    .map(({ id, name, from, kind }) => {
       const is = pictures.all.get(id)
-      const from = game ? 'Skyrim' : title(mod)
       return {
         value: id,
         name: nameOf(name),

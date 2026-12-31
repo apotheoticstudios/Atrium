@@ -41,17 +41,20 @@ import {
 } from './Garments'
 import {
   apart,
+  begin,
   Everybody,
   Kept,
   LastGame,
   ONE,
   Other,
+  OWN,
   put,
   rest,
   ruleOf,
   knownAs,
   Partly,
   pressed,
+  several,
   signOf,
   sizeOf,
   together,
@@ -252,7 +255,7 @@ export function Clothing({
   const shared = rules.filter(({ who }) => !who.npcs)
   // The new ones come first, and those without anything to give last.
   const order = (mod: ClothingMod) => (hasClothes(mod) ? +!!mod.worn : 2)
-  mods.sort((a, b) => order(a) - order(b) || a.name.localeCompare(b.name))
+  mods.sort((a, b) => order(a) - order(b) || title(a).localeCompare(title(b)))
   // What the user says about a mod counts too.
   const kindsIn = (mod: ClothingMod) => closets.get(mod.name)!.kinds
   const gives = (mod: ClothingMod) => Object.keys(kindsIn(mod)).length > 0
@@ -375,14 +378,27 @@ export function Clothing({
     name: name.split(', ').map(nameOf).join(', '),
     of: pieces?.join('|') ?? id,
   })
+  const alone = new Set(personal.map(({ name }) => name))
+  /** Those in a group who have a choice of their own. They are not in its rule. */
+  const chosenIn = (group: string) =>
+    everybody.filter((one) => alone.has(one.rule) && one.group === group)
+  /** Somebody can have several records, and not each of them is in a group. */
+  const groupOf = (one: ClothingPerson) =>
+    one.group ?? everybody.find(({ id, group }) => group && one.other_records.includes(id))?.group
+  const membersOf = (group: string) => [
+    ...chosenIn(group),
+    ...everybody.filter(({ rule }) => rule === group),
+  ]
   const lines = (all: typeof everybody, group: boolean) =>
     all.map((one): [ClothingPerson, string, string, { name: string; of: string }[]?] => {
-      const isOwn = personal.some(({ name }) => name === one.rule)
-      const name = one.name + (group && !isOwn ? ` (${one.rule})` : '')
-      if (!('gets' in one)) return [one, name, 'Keeps: ' + one.why]
+      const isOwn = alone.has(one.rule)
+      // A rule that is gone since then was one of their own.
+      const of = groupOf(one) ?? (shared.some(({ name }) => name === one.rule) && one.rule)
+      const name = one.name + (group && of ? ` (${of})` : '')
+      if (!('gets' in one)) return [one, name, 'Keeps their clothes: ' + one.why]
       const things = [one.gets, ...(one.or ?? [])].map(thing)
       const keeps = one.keeps?.length ? `. Keeps ${list(one.keeps.map(({ name }) => name))}` : ''
-      return [one, name, things[0]!.name + keeps, things]
+      return [one, name, (isOwn ? OWN : '') + things[0]!.name + keeps, things]
     })
   const craft = { is, saving, neverChange, person }
   const meet = (who: Chosen) => {
@@ -395,18 +411,18 @@ export function Clothing({
     pictures,
     give: { name: 'Choose clothes', go: (who: Chosen) => meet(together(personal, who)) },
   }
+  /** Those that the game makes from others who are in the list. */
+  const asPicked = (group: string) => plan?.as_picked?.[group] ?? 0
   /** "285 of 316 get new clothes" */
   const getting = (group: string) => {
-    const n = plan?.npcs.filter((one) => one.rule === group).length ?? 0
+    const n = membersOf(group).filter((one) => 'gets' in one).length + asPicked(group)
     return (
       <span className="t-small muted">
         {looking || !plan ? '' : `${n.toLocaleString('en-US')} of ${people(size(group))}`}
       </span>
     )
   }
-  const named = mods.filter(({ name }) =>
-    title(name).toLowerCase().includes(wanted.trim().toLowerCase()),
-  )
+  const named = mods.filter((mod) => title(mod).toLowerCase().includes(wanted.trim().toLowerCase()))
   const go = (to: string) => {
     setQuery('')
     setWanted('')
@@ -552,7 +568,7 @@ export function Clothing({
       <>
         <Part title="What it is">
           <Tiles
-            label={`What ${title(mod.name)} is`}
+            label={`What ${title(mod)} is`}
             all={[
               {
                 value: '',
@@ -575,7 +591,7 @@ export function Clothing({
                 key={kind}
                 title={name}
                 about="Press one that nobody should wear."
-                label={`${name} of ${title(mod.name)}`}
+                label={`${name} of ${title(mod)}`}
                 find="Find clothes"
                 many
                 large
@@ -735,7 +751,7 @@ export function Clothing({
         .sort((a, b) => +fits(b) - +fits(a))
         .map((mod) => ({
           value: mod.name,
-          name: title(mod.name),
+          name: title(mod),
           about: has(kindsIn(mod), rule.kinds) || has(kindsIn(mod)),
           picture: like(fits(mod) ? rule.kinds : [], [mod]),
           off:
@@ -745,7 +761,7 @@ export function Clothing({
                 ? undefined
                 : 'It has nothing of this kind',
         })),
-      ...gone.map((name) => ({ value: name, name: title(name), about: 'Not in this profile' })),
+      ...gone.map((name) => ({ value: name, name: title({ name }), about: 'Not in this profile' })),
     ]
     const press = (name: string) => {
       if (name === NEW || rule.mods.includes(NEW)) return change({ mods: [name] })
@@ -754,20 +770,17 @@ export function Clothing({
         : [...rule.mods, name]
       change({ mods: left.length ? left : [NEW] })
     }
-    const got = plan?.npcs ?? []
-    const not = (plan?.not ?? []).filter((one) => one.rule === rule.name)
+    const members = membersOf(rule.name)
+    const not = members.flatMap((one) => ('why' in one ? [one] : []))
+    // The program says a reason as of one person, so the number stands apart from it.
     const whys = [...new Set(not.map(({ why }) => why))].map(
-      (why) => `${people(not.filter((one) => one.why === why).length)}: ${why}.`,
+      (why) => `${begin(why)}: ${people(not.filter((one) => one.why === why).length)}.`,
     )
-    /** The program does not name those whose kind of clothes these mods do not have, */
-    const missed = size(rule.name) - got.filter((one) => one.rule === rule.name).length - not.length
-    /** nor the group of those with clothes of their own. */
-    const alone = [...got, ...(plan?.not ?? [])].filter((one) =>
-      personal.some(({ name }) => name === one.rule),
-    ).length
-    if (!picks && !rule.kinds.length && missed > alone)
+    /** The program does not name those whose kind of clothes these mods do not have. */
+    const missed = size(rule.name) - members.length - asPicked(rule.name)
+    if (!picks && !rule.kinds.length && missed > 0)
       whys.push(
-        `${alone ? 'Some people' : people(missed)}: these mods have nothing of the kind that they wear now.${from.some(gives) ? ' Choose a kind here, and they get it too.' : ''}`,
+        `These mods have nothing of the kind that they wear now: ${people(missed)}.${from.some(gives) ? ' Choose a kind here, and they get it too.' : ''}`,
       )
     return (
       <>
@@ -919,7 +932,7 @@ export function Clothing({
               ? 'People'
               : (one?.name ??
                 (mod
-                  ? title(mod.name)
+                  ? title(mod)
                   : at === BARE
                     ? 'Clothes that cover too little'
                     : at.startsWith(MODS)
@@ -1013,7 +1026,7 @@ export function Clothing({
                 />
                 <div>
                   <button className="at-link t-body" onClick={() => go(MOD + mod.name)}>
-                    {title(mod.name)}
+                    {title(mod)}
                   </button>
                   <span className="t-small muted">
                     {clothes[mod.name] === null ? 'Nobody gets its clothes' : about(mod)}
@@ -1035,14 +1048,16 @@ export function Clothing({
             <>
               {choices(rule)}
               <Part title="People" aside={getting(rule.name)}>
-                <Everybody
-                  lines={lines(
-                    everybody.filter((one) => one.rule === rule.name),
-                    false,
-                  )}
-                  query=""
-                  {...persons}
-                />
+                <Everybody lines={lines(membersOf(rule.name), false)} query="" {...persons} />
+              </Part>
+            </>
+          ) : chosenIn(group.name).length ? (
+            <>
+              <p className="t-body muted">
+                They wear their own clothes from the game. Those below have a choice of their own.
+              </p>
+              <Part title="People">
+                <Everybody lines={lines(chosenIn(group.name), false)} query="" {...persons} />
               </Part>
             </>
           ) : (
@@ -1151,7 +1166,9 @@ export function Clothing({
                           : now
                             ? wear(now.kinds)
                             : 'Their own clothes'}
-                        {!own && !mods.includes(NEW) && ` from ${list(mods.map(title))}`}
+                        {!own &&
+                          !mods.includes(NEW) &&
+                          ` from ${several(mods.map((name) => title(is.mods.find((mod) => mod.name === name) ?? { name })))}`}
                       </span>
                       {rule && getting(group.name)}
                     </li>
@@ -1189,7 +1206,7 @@ export function Clothing({
     const { kinds } = past
     return (
       <Switch
-        label={`Clothes of ${title(mod.name)}`}
+        label={`Clothes of ${title(mod)}`}
         on={clothes[mod.name] !== null}
         disabled={saving}
         set={(on) => {

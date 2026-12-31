@@ -6739,10 +6739,6 @@ body {
 .at-pane .card > .tiles > li {
   background: var(--ground);
 }
-.at-pane .card > .picture {
-  width: 132px;
-  height: 132px;
-}
 .at-pane .card > .row {
   display: flex;
   gap: var(--space-2);

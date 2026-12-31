@@ -24,7 +24,10 @@ export type ClothingRules = {
   covered?: boolean
 }
 export type ClothingMod = {
+  /** Its plugin. */
   name: string
+  /** What it is called in Atrium. Nothing if it came from somewhere else. */
+  title?: string
   /** It is one of the files of Skyrim. */
   game: boolean
   /** How many people wear something of it without these rules. */
@@ -74,7 +77,11 @@ export type ClothingModel =
     }
   | { why: string }
 /** Somebody a rule is about. */
-export type ClothingPerson = Person & { rule: string }
+export type ClothingPerson = Person & {
+  rule: string
+  /** The first group that they are in. */
+  group?: string | null
+}
 /** What the program for clothing says about the deployed profile. */
 export type Clothing = {
   /** What is deployed is not what the rules give now. */
@@ -94,6 +101,9 @@ export type Clothing = {
      * some of them wear one of `or` instead. `keeps` are shields and weapons of the old clothes. */
     npcs: (ClothingPerson & { gets: Worn; or?: Worn[]; keeps?: Garment[] })[]
     not: (ClothingPerson & { why: string })[]
+    /** How many of a group are in neither list although they change, because the game makes them
+     * from others who are there. */
+    as_picked?: Record<string, number>
     /** Clothes that stay away because of `covered`, and on whom they cover too little. If `clothes`
      * says what one of them is, by its ID, it comes back. */
     bare?: (Garment & { men: boolean; women: boolean })[]

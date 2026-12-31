@@ -138,10 +138,10 @@ test('one press dresses everyone, and nothing changes before the second one', as
   ])
   await find('of the')
   expect(lines()).toEqual([
-    ['First of the Guards (Guards)', 'Silk.esp, Wool.esp or Robe'],
-    ['First of the Farmers (Farmers)', 'Silk.esp, Wool.esp or Robe'],
-    ['Second of the Guards (Guards)', 'Keeps: They can follow you.'],
-    ['Second of the Farmers (Farmers)', 'Keeps: They can follow you.'],
+    ['First of the Guards (Guards)', 'One of these, by your list: Silk.esp, Wool.esp; Robe'],
+    ['First of the Farmers (Farmers)', 'One of these, by your list: Silk.esp, Wool.esp; Robe'],
+    ['Second of the Guards (Guards)', 'Keeps their clothes: They can follow you.'],
+    ['Second of the Farmers (Farmers)', 'Keeps their clothes: They can follow you.'],
   ])
   expect(existsSync(data(INI))).toBe(false)
 
@@ -183,7 +183,10 @@ test('each group can have something else, or nothing', async () => {
   go()
   await until(() => status().startsWith('1 person'))
   expect(status()).toBe('1 person gets new clothes once you save.')
-  expect(lines()[0]).toEqual(['First of the Guards', 'Wool.esp, fine or Robe'])
+  expect(lines()[0]).toEqual([
+    'First of the Guards',
+    'One of these, by your list: Wool.esp, fine; Robe',
+  ])
   expect(document.querySelectorAll('nav .ln.own')).toHaveLength(1)
   await press('Save and deploy')
   await until(() => document.querySelector('.at-note'))
@@ -231,10 +234,10 @@ test('one press leaves somebody alone, in the next deploy too', async () => {
   await until(() => status().startsWith('1 person'))
   // It counts for all records of this person, and nobody else moves to this place.
   expect(lines()).toEqual([
-    ['First of the Guards (Guards)', 'Keeps: You chose it.', 'Never changes'],
-    ['Second of the Guards (Guards)', 'Keeps: You chose it.', 'Never changes'],
-    ['First of the Farmers (Farmers)', 'Silk.esp, Wool.esp or Robe'],
-    ['Second of the Farmers (Farmers)', 'Keeps: They can follow you.'],
+    ['First of the Guards (Guards)', 'Keeps their clothes: You chose it.', 'Never changes'],
+    ['Second of the Guards (Guards)', 'Keeps their clothes: You chose it.', 'Never changes'],
+    ['First of the Farmers (Farmers)', 'One of these, by your list: Silk.esp, Wool.esp; Robe'],
+    ['Second of the Farmers (Farmers)', 'Keeps their clothes: They can follow you.'],
   ])
   await open('Everyone')
   expect(followers()).toBe('Off')
@@ -279,7 +282,7 @@ test('a group comes to its place, and a mod can be for nobody', async () => {
   expect(text('.at-pane')).toBe('Nobody gets clothes of this mod.')
   await looked()
   await open('Guards')
-  expect(lines()[0]![1]).toBe('Wool.esp or Robe')
+  expect(lines()[0]![1]).toBe('One of these, by your list: Wool.esp, Robe')
   expect(tile('Mods for Guards', 'Silk').disabled).toBe(true)
   await open('Your mods')
   await press('Clothes of Wool')
@@ -299,10 +302,17 @@ test('a group comes to its place, and a mod can be for nobody', async () => {
   await open('Guards')
   await press('New clothes for Guards')
   await looked()
-  expect(lines()[0]![1]).toBe('Silk.esp or Robe')
+  expect(lines()[0]![1]).toBe('One of these, by your list: Silk.esp, Robe')
   // What the user says about a mod counts for all of it.
   expect(tile('Clothes for Guards', 'Robes').textContent).toContain('3 outfits')
   expect(tile('Clothes for Guards', 'Fine clothes').disabled).toBe(true)
+  // A list for nobody can be saved, and it does not say that people wear something.
+  await open('Your mods')
+  await press('Clothes of Silk')
+  await looked()
+  await press('Save and deploy')
+  await until(() => document.querySelector('.at-note'))
+  expect(text('.at-note')).toContain('Nobody can wear them now. The rules wait.')
 })
 
 test('changes of the profile are deployed first', async () => {
@@ -318,7 +328,7 @@ test('changes of the profile are deployed first', async () => {
   await press('Dress everyone')
   await looked()
   await open('Guards')
-  expect(lines()[0]![1]).toBe('Wool.esp or Robe')
+  expect(lines()[0]![1]).toBe('One of these, by your list: Wool.esp, Robe')
   await turn(true)
   await show()
   await until(() => button('Save and deploy'))
@@ -647,31 +657,100 @@ test('a group says who keeps their own clothes, and why', async () => {
   const plan = PLAN.plan!
   const why = 'can follow you, and keeps the gear that you give'
   const not = [{ id: '0x900', other_records: [], name: 'Lydia', rule: 'Guards', why }]
+  const coat = { id: '0x3~Shop.esp', name: 'Velvet Coat' }
   await made(({ rules }) => {
-    const npcs = plan.npcs.slice(0, 100).map((one) => {
+    const npcs = plan.npcs.slice(0, 100).flatMap((one) => {
       const own = rules.find(({ who }) => who.npcs?.includes(one.id))
-      return own ? { ...one, rule: own.name } : one
+      const rule = own?.name ?? 'Guards'
+      return own || rules.some(({ name }) => name === rule)
+        ? [{ ...one, rule, group: 'Guards', or: own?.outfits?.[0] === coat.id ? [coat] : [] }]
+        : []
     })
     return { ...SHOP, groups: PLAN.groups, plan: { ...plan, npcs, not } }
   })
   await press('Dress everyone')
   await looked()
   await open('Guards')
-  const kind = 'these mods have nothing of the kind that they wear now.'
+  const kind = 'These mods have nothing of the kind that they wear now'
   expect(text('.at-pane .part')).toContain(
-    `Who keeps their own clothes1 person: ${why}. 49 people: ${kind}`,
+    `Who keeps their own clothesCan follow you, and keeps the gear that you give: 1 person. ${kind}: 49 people.`,
   )
-  // Somebody with clothes of their own is in no group for the program, so the number is not known.
+  expect(lines()[0]).toEqual(['Guard 0', 'Plate'])
+  // Somebody with clothes of their own is still one of the group, and first in its list.
   await press('Guard 3')
   await press('Choose clothes: Guard 3')
   await choose('Clothes for Guard 3', 'Silk Dress')
   await looked()
   await open('Guards')
-  expect(text('.at-pane .part')).toContain(`Some people: ${kind}`)
+  expect(text('.at-pane .part')).toContain(`${kind}: 49 people.`)
+  expect(text('.at-pane')).toContain('People100 of 150 people')
+  expect(lines()[0]).toEqual(['Guard 3', 'Own choice: Plate'])
+  await act(async () => document.querySelector<HTMLElement>('.people button')!.click())
+  await until(() => document.querySelector('.card .gets'))
+  expect(text('.card .gets')).toBe('Plate')
+  await find('guard 3')
+  expect(lines()[0]).toEqual(['Guard 3 (Guards)', 'Own choice: Plate'])
+  // They keep it if all others get their own clothes back.
+  await open('Guards')
+  await press('New clothes for Guards')
+  const left = 'They wear their own clothes from the game. Those below have a choice of their own.'
+  expect(text('.at-pane')).toContain(left)
+  await looked()
+  expect(lines()).toEqual([['Guard 3', 'Own choice: Plate']])
+  expect(text('.at-pane')).toContain(left)
+  await press('New clothes for Guards')
+  await open('Guard 3')
+  await choose('Clothes for Guard 3', 'Velvet Coat')
+  await looked()
+  await open('Guards')
+  expect(lines()[0]![1]).toBe('Own choice, one of these: Plate, Velvet Coat')
   // With a kind of their own they all get it, or the program says why not.
   await choose('Clothes for Guards', 'Fine clothes')
   await looked()
   expect(text('.at-pane .part')).not.toContain(kind)
+})
+
+test('a crowd with a choice of its own gets each outfit once, and whoever it is made from counts', async () => {
+  const coat = { id: '0x3~Shop.esp', name: 'Velvet Coat' }
+  const dress = { id: '0x1~Shop.esp', name: 'Silk Dress' }
+  const shield = { id: '0x9~Skyrim.esm', name: 'Shield' }
+  await made(({ rules }) => {
+    const own = rules.find(({ who }) => who.npcs)?.name
+    const one = { name: 'Bandit', other_records: [], rule: own ?? 'Guards', group: 'Guards' }
+    const npcs = [
+      { ...one, id: '1', gets: coat, or: [dress] },
+      { ...one, id: '2', gets: dress, or: [coat] },
+      // Only one of her records is in a group.
+      { ...one, id: '3', other_records: ['4'], name: 'Ulfa', gets: coat, keeps: [shield] },
+      { ...one, id: '4', other_records: ['3'], name: 'Ulfa', group: undefined, gets: coat },
+    ]
+    const groups = [{ name: 'Guards', npcs: 9 }]
+    const plan = { problems: [], npcs, not: [], as_picked: { Guards: 2 } }
+    return { ...SHOP, groups, plan }
+  })
+  await press('Dress everyone')
+  await looked()
+  await open('Guards')
+  // Two more change with those who are there, so only three do not.
+  expect(text('.at-pane .part')).toContain('that they wear now: 3 people.')
+  expect(text('.at-pane')).toContain('People6 of 9 people')
+  await press('Bandit')
+  await press('Choose clothes: Bandit')
+  await choose('Clothes for Bandit', 'Velvet Coat')
+  await looked()
+  await open('Guards')
+  const both = 'Own choice: Velvet Coat and Own choice: Silk Dress'
+  expect(lines()[0]!.slice(0, 2)).toEqual(['Bandit', both])
+  await press('Bandit')
+  await until(() => document.querySelector('.card .gets'))
+  expect(text('.gets')).toBe('Own choice: Velvet Coat1 personOwn choice: Silk Dress1 person')
+  await find('ulfa')
+  expect(lines()).toHaveLength(1)
+  expect(lines()[0]![0]).toBe('Ulfa (Guards)')
+  await press('Ulfa (Guards)')
+  await until(() => document.querySelector('.card .gets'))
+  // The picture is of the coat alone.
+  expect(labelled('Turn Velvet Coat around')).toBeTruthy()
 })
 
 test('one person can get exactly one outfit, by its picture', async () => {
@@ -808,7 +887,10 @@ test('a cloak goes over what was picked, or over their own clothes', async () =>
   const cape = { id: '0x7~Shop.esp', name: 'Red Cape' }
   const why = 'nothing says if it is fine or simple'
   const unsorted = { ...shop.unsorted, [why]: [...shop.unsorted![why]!, cloak, cape] }
-  const mods = [...SHOP.mods.slice(0, -1), { ...shop, unsorted, cloaks: [cloak, cape] }]
+  const mods = [
+    ...SHOP.mods.slice(0, -1),
+    { ...shop, title: 'The Shop', unsorted, cloaks: [cloak, cape] },
+  ]
   const sent = await made(() => ({ ...SHOP, mods }))
   const picked = async () => {
     await looked()
@@ -820,7 +902,7 @@ test('a cloak goes over what was picked, or over their own clothes', async () =>
   await choose('Clothes for Guards', 'Your pick')
   // It is no outfit of its own.
   expect(choices('Outfits for Guards').join()).not.toContain('Cloak')
-  expect(choices('Cloak for Guards')).toEqual(['None', 'Fur CloakShop', 'Red CapeShop'])
+  expect(choices('Cloak for Guards')).toEqual(['None', 'Fur CloakThe Shop', 'Red CapeThe Shop'])
   await choose('Cloak for Guards', 'Fur Cloak')
   expect(await picked()).toEqual([cloak.id])
   expect(text('.at-pane')).toContain('with the cloak over them')
@@ -841,7 +923,7 @@ test('a cloak goes over what was picked, or over their own clothes', async () =>
   await looked()
   expect(sent.at(-1)!.rules.map(({ name }) => name)).toEqual(['Guards'])
   await open('Your mods')
-  await press('Shop')
+  await press('The Shop')
   expect(text('.at-pane')).toContain('Nobody gets one by itself.')
 })
 
@@ -1156,7 +1238,7 @@ test('a press on a name says who decides what somebody wears', async () => {
   await open('Guards')
   await press(name)
   await until(() => card().startsWith('Clothes'))
-  const later = 'This is how it is now. New changes show here after you save.'
+  const later = 'This is how it is now. After you save:'
   const gets = 'Silk.esp, Wool.esp. Keeps ShieldMany of themRobeSome of them'
   expect(card()).toBe('ClothesRags, their own' + 'Choose clothesNever change' + later + gets)
   await press('Save and deploy')

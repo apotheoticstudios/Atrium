@@ -107,6 +107,9 @@ struct Plan {
     problems: Vec<String>,
     npcs: Vec<Dressed>,
     not: Vec<NotDressed>,
+    /// How many of a group change without being in `npcs`.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    as_picked: BTreeMap<String, usize>,
     /// What stays away because it covers too little.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     bare: Vec<Value>,
@@ -134,6 +137,9 @@ struct Who {
     /// None if the game decides it.
     #[serde(default)]
     woman: Option<bool>,
+    /// The first group that they are in, also if a rule names them.
+    #[serde(default)]
+    group: Option<String>,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Named {
@@ -183,6 +189,31 @@ pub(crate) fn reads(key: &str) -> bool {
 
 pub(crate) type Files = BTreeMap<String, (String, PathBuf, String, bool)>;
 
+impl Choices {
+    /// The program calls a mod by its plugin. The window shows the name that it has in Atrium, and
+    /// the plugin too if the mod has several of them.
+    fn name_mods(&mut self, analysis: &Analysis, names: &HashMap<String, String>) {
+        let files = analysis.files.iter();
+        let files: HashMap<_, _> = files.map(|file| (&*file.key, file)).collect();
+        let name_of = |one: &Value| {
+            let (_, key) = data_path(one["name"].as_str()?)?;
+            names.get(&winner(files.get(&*key)?).variant_id)
+        };
+        let named: Vec<_> = self.mods.iter().map(name_of).collect();
+        for (one, name) in self.mods.iter_mut().zip(&named) {
+            let Some(name) = name else { continue };
+            let count = named.iter().flatten().filter(|other| *other == name);
+            one["title"] = if count.count() > 1 {
+                let plugin = Path::new(one["name"].as_str().unwrap_or_default());
+                let plugin = plugin.file_stem().unwrap_or_default().to_string_lossy();
+                format!("{name} ({plugin})").into()
+            } else {
+                (*name).clone().into()
+            };
+        }
+    }
+}
+
 impl Store {
     /// What the rules do with the mods that are deployed, and what they can name.
     pub(crate) fn clothing(
@@ -205,10 +236,12 @@ impl Store {
             people: None,
             ..rules
         });
+        let mut choices: Choices = PROGRAM.parse(&choices?)?;
+        choices.name_mods(&ready.analysis, &self.mod_names()?);
         Ok(Clothing {
             needed,
             distributor: ready.data.join(DISTRIBUTOR).is_file(),
-            choices: PROGRAM.parse(&choices?)?,
+            choices,
             plan,
             saved,
             people,
@@ -578,6 +611,29 @@ mod tests {
     }
 
     #[test]
+    fn a_mod_has_the_name_that_it_has_in_atrium() {
+        let mut world = world();
+        let own = plugin(0, &["Skyrim.esm"]);
+        world.add("Robes of the North", &[("RobesNorth.esp", &own)]);
+        world.add("Wardrobe", &[("One.esp", &own), ("data/Two.esp", &own)]);
+        // Only one of these two files is in the game, and that is the one of the last mod.
+        world.add("Better Wool", &[("WOOL.esp", &own), ("a.txt", b"made up")]);
+        deploy(&mut world);
+        let is = ask(&mut world, &Rules::default()).unwrap();
+        let mods = is["mods"].as_array().unwrap().iter();
+        let named = mods.map(|one| (one["name"].as_str().unwrap(), one["title"].as_str()));
+        let named: BTreeMap<_, _> = named.collect();
+        let wool = named
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("Wool.esp"));
+        assert_eq!(wool.unwrap().1, &Some("Better Wool"));
+        assert_eq!(named["Silk.esp"], Some("Silk"));
+        assert_eq!(named["RobesNorth.esp"], Some("Robes of the North"));
+        assert_eq!(named["One.esp"], Some("Wardrobe (One)"));
+        assert_eq!(named["Two.esp"], Some("Wardrobe (Two)"));
+    }
+
+    #[test]
     fn it_says_what_the_last_game_did() {
         let world = world();
         let documents = world.dir.path().join("Documents");
@@ -614,13 +670,14 @@ mod tests {
         assert_eq!(all["needed"], true);
         let first = json!({
             "id": "0xFirst~Guards.esp", "other_records": ["0xSecond~Guards.esp"],
-            "name": "First of the Guards", "rule": "Guards", "woman": null,
+            "name": "First of the Guards", "rule": "Guards", "woman": null, "group": "Guards",
             "gets": { "id": "0x800", "name": "Silk.esp, Wool.esp", "pieces": ["0x801~Silk.esp"] },
             "or": [{ "id": "0x802~Silk.esp", "name": "Robe" }],
             "keeps": [{ "id": "0x803~Guards.esp", "name": "Shield" }]
         });
         assert_eq!(all["plan"]["npcs"], json!([first]));
         assert_eq!(all["plan"]["not"][0]["why"], "They can follow you.");
+        assert_eq!(all["plan"]["as_picked"], json!({ "Bandits": 1 }));
         // Only looking changes nothing.
         assert_eq!(read_rows(&world.store.0, "default").unwrap(), world.rows);
 

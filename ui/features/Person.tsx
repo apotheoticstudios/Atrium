@@ -7,7 +7,7 @@ import { failure } from './failure'
 import { nameOf, Picture, type Pictures } from './Garments'
 import { hint } from './Hint'
 import type { LooksPlayed } from '../looks'
-import { count, list, moment } from './words'
+import { list, moment } from './words'
 
 /** How many lines there are at once. */
 const MOST = 100
@@ -19,8 +19,10 @@ type Craft = Pick<Wardrobe | Mirror, 'saving' | 'neverChange' | 'person'> & {
 
 /** One thing that somebody gets, with the ID that a picture is of. */
 type Thing = { name: string; of: string }
-/** The game makes several people of some, and those can get one of `things` that are not the first. */
+/** The game makes several people of some, and those can get one of `things` that are not the first.
+ * `more` starts with `OWN` if they have a rule of their own. */
 type Line = [one: Person, name: string, more: string, things?: Thing[]]
+export const OWN = 'Own choice: '
 /** Everybody with one name in the list, whether they are all women or men, and how many they are. */
 export type Chosen = { name: string; ids: string[]; woman?: boolean | null; size?: number }
 /** What a button does that opens the window of another tool, maybe at one place or person. */
@@ -128,13 +130,14 @@ export const apart = <One extends Rule>(rules: One[], groups: { name: string }[]
     const before = groups.slice(0, at).map(({ name }) => name)
     return { ...rule, except: { ...rule.except, groups: before } }
   })
-/** What several people of one line get. A comma can be part of one of these. */
-const several = (names: string[]) =>
-  !names.some((name) => name.includes(', '))
-    ? list(names)
-    : names.length > 3
-      ? [...names.slice(0, 2), `${names.length - 2} more`].join('; ')
-      : names.join('; ')
+/** A comma can be part of one of these. */
+const few = (names: string[]) =>
+  (names.length > 3 ? [...names.slice(0, 2), `${names.length - 2} more`] : names).join(
+    names.some((name) => name.includes(', ')) ? '; ' : ', ',
+  )
+/** What several people of one line get, or several mods. */
+export const several = (names: string[]) =>
+  names.some((name) => name.includes(', ')) ? few(names) : list(names)
 /** The people of a page as the program knows them now, or else as they were found. */
 export const knownAs = (who: Chosen, now: Person[]): Chosen =>
   now.length ? { ...who, woman: sexOf(now), size: sizeOf(now) } : who
@@ -231,7 +234,8 @@ export function Everybody({
             const gets = often(all)
             const rest = gets.slice(FEW).reduce((sum, { size }) => sum + size, 0)
             const woman = sexOf(all.map(([one]) => one))
-            const [, , , things = []] = all[0]!
+            const [, , more, things = []] = all[0]!
+            const shown = many || things.length > (pictures ? 0 : 1)
             return (
               <li key={name}>
                 <button
@@ -248,7 +252,9 @@ export function Everybody({
                 <span className="t-small muted">
                   {many || things.length < 2
                     ? several(gets.map(({ name }) => name))
-                    : `${things[0]!.name} or ${things.length > 2 ? count(things.length - 1, 'other') : things[1]!.name}`}
+                    : (more.startsWith(OWN)
+                        ? 'Own choice, one of these: '
+                        : 'One of these, by your list: ') + few(things.map(({ name }) => name))}
                 </span>
                 {(stays || many) && (
                   <span className={'t-small' + (stays ? '' : ' muted')}>
@@ -294,20 +300,29 @@ export function Everybody({
                     </div>
                     {own.is && is.needed && (
                       <p className="muted">
-                        This is how it is now. New changes show here after you save.
+                        {shown
+                          ? 'This is how it is now. After you save:'
+                          : 'This is how it is now. New changes show here after you save.'}
                       </p>
                     )}
-                    {(many || things.length > 1) && (
+                    {shown && (
                       <ul className={'gets' + (pictures ? ' tiles large' : '')}>
-                        {gets.slice(0, FEW).map(({ name, of, woman, size }) => (
+                        {gets.slice(0, FEW).map(({ name, thing, woman, size }) => (
                           <li key={name}>
                             {pictures && (
-                              <Picture of={of} name={name} woman={woman} pictures={pictures} />
+                              <Picture
+                                of={thing?.of}
+                                name={thing?.name ?? name}
+                                woman={woman}
+                                pictures={pictures}
+                              />
                             )}
-                            <span className="name">{name}</span>
-                            <span className="muted">
-                              {!size ? 'Some of them' : many ? people(size) : 'Many of them'}
-                            </span>
+                            <span className="name">{many ? name : name.replace(OWN, '')}</span>
+                            {(many || things.length > 1) && (
+                              <span className="muted">
+                                {!size ? 'Some of them' : many ? people(size) : 'Many of them'}
+                              </span>
+                            )}
                           </li>
                         ))}
                         {gets.length > FEW && (
@@ -318,14 +333,6 @@ export function Everybody({
                           </li>
                         )}
                       </ul>
-                    )}
-                    {!many && pictures && things.length === 1 && (
-                      <Picture
-                        of={things[0]!.of}
-                        name={things[0]!.name}
-                        woman={woman}
-                        pictures={pictures}
-                      />
                     )}
                   </div>
                 )}
@@ -353,16 +360,17 @@ const ids = (all: Line[]) => all.flatMap(([{ id, other_records }]) => [id, ...ot
 
 /** What they get, each once, with how many surely get it. The most common one comes first. */
 function often(all: Line[]) {
-  type One = { name: string; of?: string; woman: Person['woman']; size: number }
+  type One = { name: string; thing?: Thing; woman: Person['woman']; size: number }
   const found = new Map<string, One>()
-  const add = (name: string, { woman }: Person, size: number, of?: string) => {
+  const add = (name: string, { woman }: Person, size: number, thing?: Thing) => {
     const same = found.get(name)
     if (same) same.size += size
-    else found.set(name, { name, of, woman, size })
+    else found.set(name, { name, thing, woman, size })
   }
   for (const [one, , more, things = []] of all) {
-    add(more, one, 1, things[0]?.of)
-    for (const { name, of } of things.slice(1)) add(name, one, 0, of)
+    const own = more.startsWith(OWN) ? OWN : ''
+    add(more, one, 1, things[0])
+    for (const thing of things.slice(1)) add(own + thing.name, one, 0, thing)
   }
   return [...found.values()].sort((a, b) => b.size - a.size)
 }
@@ -408,6 +416,7 @@ function reason({ gives, place, sure, chance }: Reason) {
   return `${nameOf(gives.name) || 'Clothes without a name'}, ${by}${when}`
 }
 
+export const begin = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 /** Says why some or all of the people of a page stay as they are. */
 export function Kept<One extends Person>({
   all,
@@ -433,7 +442,7 @@ export function Kept<One extends Person>({
               ? 'Nothing changes yet'
               : `${stay.toLocaleString('en-US')} of ${people(size)} stay as they are`
           }
-          about={whys.map((why) => why.charAt(0).toUpperCase() + why.slice(1) + '.').join(' ')}
+          about={whys.map((why) => begin(why) + '.').join(' ')}
           aside={children?.(whys)}
         />
       )}

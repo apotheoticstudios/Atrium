@@ -29,7 +29,7 @@ const CLOTHES: Craft<ClothingRules, Clothing> = {
   played: (desk) => desk.ask('clothingPlayed', {}),
   gives: ({ plan }) => !!plan?.npcs.length,
   words: {
-    nobody: 'Nobody gets new clothes with this list.',
+    nobody: 'Nobody can wear them now. The rules wait.',
     saved: 'The clothes are saved',
     failed: 'Can’t save the clothes',
     gone: 'Everybody wears their own clothes again.',
@@ -47,7 +47,7 @@ const LOOKS: Craft<LooksRules, Looks> = {
     !!heights ||
     !!plan?.npcs.some(({ shape, skin, paints }) => shape || skin || paints.length),
   words: {
-    nobody: 'Nobody gets a new look with this list.',
+    nobody: 'Nobody can have them now. The rules wait.',
     saved: 'The looks are saved',
     failed: 'Can’t save the looks',
     gone: 'Everybody looks as before again.',
