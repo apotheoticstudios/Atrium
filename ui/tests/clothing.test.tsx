@@ -706,6 +706,19 @@ test('it says who changes with the next save, and one person can get something e
   expect(sent.at(-1)!.turns).toBeUndefined()
 })
 
+test('a mod whose list has none of its clothes says what is missing', async () => {
+  const idle = [
+    { name: 'Coats_DISTR.ini', title: 'Coats for Farmers', needs: ['Warm Coats.esp'] },
+    { name: 'Old_DISTR.ini', needs: [] },
+  ]
+  await made(() => ({ ...SHOP, idle }))
+  await open('Your mods')
+  const part = [...document.querySelectorAll('.at-pane .part')].at(-1)!.textContent
+  expect(part).toContain('Mods that dress nobody')
+  expect(part).toContain('Coats for FarmersThey are in Warm Coats.esp, which is not on')
+  expect(part).toContain('Old_DISTR.iniNo mod that is on has them')
+})
+
 test('a few people show what they wear, and a press opens the page of one', async () => {
   const [first, ...others] = PLAN.plan!.npcs
   let npcs = PLAN.plan!.npcs
@@ -1055,7 +1068,7 @@ test('a crowd with a choice of its own gets each outfit once, and whoever it is 
   await looked()
   await open('Guards')
   // Two more change with those who are there, so only three do not.
-  expect(text('.at-pane .part')).toContain('that they wear now: 3 people.')
+  expect(text('.at-pane')).toContain('that they wear now: 3 people.')
   expect(text('.at-pane')).toContain('People6 of 9 people')
   await press('Bandit')
   await press('Choose clothes: Bandit')

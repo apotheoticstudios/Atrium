@@ -992,10 +992,7 @@ fn it_names_files_that_dress_nobody() {
             "Named_DISTR.ini",
             "Keyword = Rich|NONE\nOutfit = LostOutfit|NONE",
         ),
-        (
-            "Half_DISTR.ini",
-            "Outfit = 0x800~Coats.esp\nOutfit = TownOutfit",
-        ),
+        ("Half_DISTR.ini", "Outfit = 0x800~Coats.esp\nOutfit = Iron"),
         ("Gold_DISTR.ini", "Item = 0x800~Coats.esp"),
     ] {
         other_mod(&folder, file, text);
