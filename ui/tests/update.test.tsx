@@ -168,7 +168,8 @@ test('a check of the mods that an update overtakes starts again', async () => {
     if (type === 'update') {
       // The library has the new clothes already, and the page only hears of them later.
       go()
-      await wait(300)
+      // Not `wait`: a test is waiting already, and React cannot do two at once.
+      await new Promise((later) => setTimeout(later, 300))
     }
     return done
   }) as Desk['ask']
