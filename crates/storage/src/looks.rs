@@ -53,6 +53,9 @@ pub struct Rules {
     /// Everybody is a little smaller or taller. An older program does not know this one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     heights: bool,
+    /// Shapes, skins and tattoos that nobody gets by chance. The same goes for this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    without: Option<Value>,
     /// The record of the profile, only for the program and in the list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     people: Option<People>,
@@ -437,13 +440,16 @@ mod tests {
 
         // Other rules, or other mods, take the place of the last ones.
         let everybody = rules(json!({ "everybody": true, "rules": [] }));
-        let heights = rules(json!({ "rules": [], "heights": true }));
+        let heights = json!({ "rules": [], "heights": true, "without": { "skins": ["Rough"] } });
+        let heights = rules(heights);
         assert_eq!(ask(&mut world, &heights).unwrap()["needed"], true);
         assert_eq!(keep(&mut world, &heights).unwrap().made, Made::Updated);
         deploy(&mut world);
         let now = ask(&mut world, &Rules::default()).unwrap();
         assert_eq!(now["saved"], json!(heights));
-        assert!(json!(everybody).get("heights").is_none());
+        assert_eq!(now["saved"]["without"]["skins"][0], "Rough");
+        let all = json!(everybody);
+        assert!(all.get("heights").is_none() && all.get("without").is_none());
         assert_eq!(ask(&mut world, &everybody).unwrap()["needed"], true);
         assert_eq!(keep(&mut world, &everybody).unwrap().made, Made::Updated);
         assert_eq!(world.rows.len(), 4);

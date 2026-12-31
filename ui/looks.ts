@@ -24,6 +24,9 @@ export type LooksRules = {
   player: string | null
   /** Adults are up to 4 percent smaller or taller, always the same for each of them. */
   heights?: boolean
+  /** By their names, what nobody gets by chance: not with `everybody`, and not by `*`. A rule that
+   * names one still gives it. */
+  without?: { presets?: string[]; skins?: string[]; paints?: string[] }
 }
 /** A tattoo on a plain ground, never on a body. */
 export type TattooPicture = {
