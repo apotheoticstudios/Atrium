@@ -91,7 +91,7 @@ export function Quick({
       tabIndex={tabIndex}
       aria-label={`${word ?? label} ${name}`}
       disabled={!!word}
-      {...hint(enable ? 'It is in the library, but not on in this profile' : undefined)}
+      {...hint(enable ? 'It is in the library, but not active in this profile' : undefined)}
       onClick={() => {
         before?.()
         if (enable) void nexus.enable(id)

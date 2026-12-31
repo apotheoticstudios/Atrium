@@ -134,7 +134,7 @@ export function EventDetails({
         {tab === 'files' && writes(event) && (
           <button
             className="at-btn t-strong"
-            {...hint('Copies them into the library, so that you can turn them off or undo them')}
+            {...hint('Copies them into the library, so that you can disable or undo them')}
             onClick={() => setMaking(true)}
           >
             Make a mod

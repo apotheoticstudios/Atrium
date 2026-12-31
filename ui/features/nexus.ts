@@ -824,7 +824,7 @@ export function useNexus(
           show({
             kind: 'warning',
             title: 'Nothing to check',
-            text: 'Atrium does not know of any mod in the library that it is from Nexus Mods.',
+            text: 'Atrium knows no page on Nexus Mods for your mods. In Library, choose a mod and press Find.',
           })
       } catch (err) {
         show({ kind: 'cross', title: 'Can’t check for updates', text: failure(err).message })

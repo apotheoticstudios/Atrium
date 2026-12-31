@@ -35,19 +35,19 @@ export const LACKS: Record<Lack, Words> = {
   resources: {
     status: 'Needs Resources SE',
     title: 'needs DynDOLOD Resources SE',
-    text: 'DynDOLOD Resources SE is not on in this profile.',
+    text: 'DynDOLOD Resources SE is not active in this profile.',
     page: 52897,
   },
   dll: {
     status: 'Needs DLL NG',
     title: 'needs DynDOLOD DLL NG',
-    text: 'DynDOLOD DLL NG is not on in this profile.',
+    text: 'DynDOLOD DLL NG is not active in this profile.',
     page: 97720,
   },
   texgen: {
     status: 'Run TexGen first',
     title: 'Run TexGen first',
-    text: 'DynDOLOD works with the output of TexGen, which this profile does not have or has off.',
+    text: 'DynDOLOD needs the output of TexGen, which is not active in this profile.',
   },
   deploy: {
     status: 'Deploy first',

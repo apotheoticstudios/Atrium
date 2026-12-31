@@ -182,7 +182,7 @@ export function useHealth({
         show({
           kind: 'warning',
           title: 'Nothing to check',
-          text: 'Atrium does not know of any mod in this profile that it is from Nexus Mods.',
+          text: 'Atrium knows no page on Nexus Mods for the mods of this profile. In Library, choose a mod and press Find.',
         })
     } catch (err) {
       show({ kind: 'cross', title: 'Can’t check requirements', text: failure(err).message })
