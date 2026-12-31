@@ -1,5 +1,5 @@
-import { expect, test } from 'vitest'
-import { drawn, dummy, modelOf } from '../features/dummy'
+import { expect, test, vi } from 'vitest'
+import { drawn, dummy, modelOf, still } from '../features/dummy'
 import { around, unpack } from '../features/model'
 import type { Form, Ring } from '../looks'
 
@@ -102,4 +102,17 @@ test('the picture of a dummy is as wide as the dummy, with soft edges and no hol
     return last - first
   })
   expect(wider! - plain!).toBeGreaterThan(8)
+})
+
+test('a shape is drawn once, however often the window asks for it', async () => {
+  let drawings = 0
+  const to = {
+    createImageData: (wide: number, tall: number) => ({ data: new Uint8Array(wide * tall * 4) }),
+    putImageData: () => drawings++,
+  }
+  const canvas = { getContext: () => to, toDataURL: () => `picture ${drawings}` }
+  vi.stubGlobal('document', { createElement: () => canvas })
+  const all = [await still(form()), await still(form(130)), await still(form()), await still()]
+  vi.unstubAllGlobals()
+  expect(all).toEqual(['picture 1', 'picture 2', 'picture 1', null])
 })

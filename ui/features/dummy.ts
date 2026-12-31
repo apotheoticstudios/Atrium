@@ -174,20 +174,32 @@ export function modelOf(form: Form): Model {
 const [WIDE, TALL] = [160, 280]
 /** Each pixel is this many dots wide and tall, for soft edges. */
 const DOTS = 2
+/** Those that were drawn before. The window asks for all it shows after each choice, and when it opens again.
+ * shortcut: they stay until Atrium is closed, 5 KB each, which is little for some hundred shapes. */
+const pictures = new Map<string, string>()
+/** When the one before is drawn. */
+let free = Promise.resolve()
 /** The first picture of it, for `src` of an image, with the same light as in 3D. All have one scale, so a
  * wider one looks wider. Null without a form, or if this computer cannot draw. */
 export async function still(form?: Form) {
   if (!form) return null
-  // Many can be asked for at once, and the window has to go on meanwhile.
-  await new Promise((go) => setTimeout(go))
+  const name = JSON.stringify(form)
+  const known = pictures.get(name)
+  if (known) return known
+  // Many can be asked for at once, and the window has to go on meanwhile, so each is a turn of its own.
+  free = free.then(() => new Promise((go) => setTimeout(go)))
+  await free
   const canvas = document.createElement('canvas')
-  const to = canvas.getContext('2d')
+  // It is only read, so the graphics card would be a detour.
+  const to = canvas.getContext('2d', { willReadFrequently: true })
   if (!to) return null
   Object.assign(canvas, { width: WIDE, height: TALL })
   const image = to.createImageData(WIDE, TALL)
   image.data.set(drawn(form))
   to.putImageData(image, 0, 0)
-  return canvas.toDataURL()
+  const picture = canvas.toDataURL()
+  pictures.set(name, picture)
+  return picture
 }
 
 /** Its pixels. A canvas takes twenty times as long for these thousands of triangles. */
