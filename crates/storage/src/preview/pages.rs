@@ -5,8 +5,9 @@ use crate::path_key::{check_path, fold};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
 
-/// Files in one answer. The page shows fewer than 40 at once.
-const ROWS: usize = 200;
+/// Files in one answer. The page asks for all conflicts in such parts, and each time this goes
+/// through every file of the profile.
+const ROWS: usize = 2000;
 pub(crate) const PLUGINS: [&str; 3] = [".esp", ".esm", ".esl"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
@@ -441,9 +442,9 @@ mod tests {
     #[test]
     fn a_page_holds_the_rows_around_the_selected_file_or_the_place_asked_for() {
         // Snow also has every second file.
-        let files = (0..1000).map(|i| {
+        let files = (0..10_000).map(|i| {
             let owners = [("Snow", "b"), ("Stone", "a")];
-            file(&format!("Meshes/{i:03}.nif"), &owners[1 - i % 2..])
+            file(&format!("Meshes/{i:04}.nif"), &owners[1 - i % 2..])
         });
         let all = analysis(files.collect());
         let ask = |text: &str, filters: Value, selected: Value, around: Option<usize>| {
@@ -456,7 +457,7 @@ mod tests {
             assert!(page.files.len() == ROWS || page.files.len() == page.total);
             (page.total, page.offset, first, selected)
         };
-        let key = |i: usize| format!("meshes/{i:03}.nif");
+        let key = |i: usize| format!("meshes/{i:04}.nif");
         let page = |total, offset, first, selected: (Option<usize>, usize)| {
             let selected = Some((selected.0, key(selected.1)));
             (total, offset, Some(key(first)), selected)
@@ -465,39 +466,39 @@ mod tests {
         let every = || json!([]);
         assert_eq!(
             ask("", every(), none.clone(), None),
-            page(1000, 0, 0, (Some(0), 0))
+            page(10_000, 0, 0, (Some(0), 0))
         );
-        let far = json!({ "key": key(500) });
+        let far = json!({ "key": key(5000) });
         assert_eq!(
             ask("", every(), far.clone(), None),
-            page(1000, 400, 400, (Some(500), 500))
+            page(10_000, 4000, 4000, (Some(5000), 5000))
         );
         assert_eq!(
-            ask("", every(), far.clone(), Some(990)),
-            page(1000, 800, 800, (Some(500), 500))
+            ask("", every(), far.clone(), Some(9900)),
+            page(10_000, 8000, 8000, (Some(5000), 5000))
         );
         assert_eq!(
-            ask("", every(), json!({ "index": 5000 }), None),
-            page(1000, 800, 800, (Some(999), 999))
+            ask("", every(), json!({ "index": 50_000 }), None),
+            page(10_000, 8000, 8000, (Some(9999), 9999))
         );
         // Only odd files have two providers, so this one is outside the filter but still shown.
         let shared = || json!(["all", "conflict"]);
-        assert_eq!(ask("", shared(), far, None), page(500, 0, 1, (None, 500)));
+        assert_eq!(ask("", shared(), far, None), page(5000, 0, 1, (None, 5000)));
         assert_eq!(
-            ask("", shared(), json!({ "index": 250 }), None),
-            page(500, 150, 301, (Some(250), 501))
+            ask("", shared(), json!({ "index": 2500 }), None),
+            page(5000, 1500, 3001, (Some(2500), 5001))
         );
         // A file that is gone gives way to the first match.
         assert_eq!(
             ask("", shared(), json!({ "key": "gone" }), None),
-            page(500, 0, 1, (Some(0), 1))
+            page(5000, 0, 1, (Some(0), 1))
         );
 
         // Either kind of slash, any case, and mods whose file loses.
         for (text, total) in [
-            (" MESHES\\00 ", 10),
-            ("snow 1", 500),
-            ("STONE", 1000),
+            (" MESHES\\00 ", 100),
+            ("snow 1", 5000),
+            ("STONE", 10_000),
             ("moss", 0),
         ] {
             assert_eq!(ask(text, every(), none.clone(), None).0, total, "{text}");

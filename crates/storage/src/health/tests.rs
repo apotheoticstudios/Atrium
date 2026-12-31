@@ -384,7 +384,7 @@ fn a_mod_without_effect_says_why() {
     assert_eq!(
         story.reasons,
         [
-            "Other mods replace 1 of its 3 files, Ash 1 most of them (1).",
+            "Ash 1 replaces 1 of its 3 files.",
             "Its plugin Oak.esp needs Gone.esm, which is missing.",
             "Nothing is deployed, so Skyrim does not see any mod."
         ]

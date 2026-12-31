@@ -521,10 +521,13 @@ impl Store {
             ));
         } else if let Some((name, count)) = story.lost.first() {
             let all: usize = story.lost.iter().map(|(_, count)| count).sum();
-            reasons.push(format!(
-                "Other mods replace {all} of its {} files, {name} most of them ({count}).",
-                story.files
-            ));
+            let files = story.files;
+            reasons.push(match story.lost.len() {
+                1 => format!("{name} replaces {all} of its {files} files."),
+                _ => format!(
+                    "Other mods replace {all} of its {files} files, {name} most of them ({count})."
+                ),
+            });
         }
         let plugins = {
             let _guard = library::lock(&self.1)?;
