@@ -276,8 +276,12 @@ fn is_switch(id: &str, help: &str) -> bool {
                 .unwrap_or_default();
             words.iter().any(|w| word.eq_ignore_ascii_case(w))
         };
-        return is(off, &["off", "disabled", "no", "false"])
-            && is(on, &["on", "enabled", "yes", "true"]);
+        let is_said = words(help)
+            .iter()
+            .any(|word| ["boolean", "bool"].contains(&&**word));
+        return is_said
+            || is(off, &["off", "disabled", "no", "false"])
+                && is(on, &["on", "enabled", "yes", "true"]);
     }
     let own = words(own_name(id));
     let own = own.strip_prefix(&["force".to_owned()][..]).unwrap_or(&own);
@@ -615,14 +619,23 @@ fn names_of(help: &str, plain: bool) -> Vec<(i64, String)> {
         }
         for (at, &(_, name, number)) in starts.iter().enumerate() {
             let end = starts.get(at + 1).map_or(line.len(), |next| next.0);
-            let name = short(&line[name..end]);
-            if name.is_empty() || all.iter().any(|(_, other)| *other == name) {
-                return Vec::new();
-            }
-            all.push((number, name));
+            all.push((number, short(&line[name..end])));
         }
     }
-    if !is_whole(&all) {
+    // Here with one number in each line.
+    let (first, second) = all.split_at(all.len() / 2);
+    if first
+        .iter()
+        .map(|one| one.0)
+        .eq(second.iter().map(|one| one.0))
+    {
+        all.truncate(first.len());
+    }
+    let mut names: Vec<_> = all.iter().map(|(_, name)| name).collect();
+    names.sort();
+    names.dedup();
+    let is_clear = names.len() == all.len() && !names.iter().any(|name| name.is_empty());
+    if !is_whole(&all) || !is_clear {
         return Vec::new();
     }
     all.sort();
@@ -782,6 +795,10 @@ mod tests {
             ("0 lamps, 1 candle", ""),
             ("0 = far, 1 = near\n0 = both", ""),
             (
+                "Wo:\n0 = fern\n1 = nah\nWhere:\n0 = far\n1 = near",
+                "0 Fern | 1 Nah",
+            ),
+            (
                 "0: \"[name]\"\n1: \"[name]. [title]\"",
                 "0 [name] | 1 [name]. [title]",
             ),
@@ -914,6 +931,7 @@ mod tests {
             ("ForceEnableLamp", "", true),
             ("Lamp:Main", "0 = office, 1 = on the road", false),
             ("Lamp:Main", "1 = off, 2 = on", false),
+            ("Lamp:Main", "Boolean. 1 = lights it, 0 = does not", true),
             ("Lamp:Main", "", false),
             ("Enable:Main", "", true),
             ("EnableLamp", "Lights it, since 1.2.", false),
