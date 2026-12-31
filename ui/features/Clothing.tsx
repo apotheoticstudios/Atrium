@@ -68,6 +68,7 @@ import {
   ONE,
   Other,
   OWN,
+  ownOnes,
   parted as divided,
   People,
   put,
@@ -1356,8 +1357,8 @@ export function Clothing({
         all={is!.earlier ?? []}
         now={[all, is!.saved]}
         about={({ rules, general }) => {
-          const own = rules.filter(({ who }) => who.npcs).length
-          const groups = rules.length - own
+          const own = ownOnes(rules, everybody)
+          const groups = rules.filter(({ who }) => !who.npcs).length
           return list([
             ...(general
               ? [starts.find(({ value }) => isStart(value, general))?.name ?? 'Your own sliders']
@@ -1447,7 +1448,7 @@ export function Clothing({
         )}
         {!shared.length && !general && personal.length > 0 && (
           <Part
-            title={`${list(personal.map(({ name }) => name))} ${personal.length === 1 ? 'keeps' : 'keep'} what you chose`}
+            title={`${list(personal.map(({ name }) => name))} ${ownOnes(personal, everybody) === 1 ? 'keeps' : 'keep'} what you chose`}
             about="You chose clothes for them alone, so they do not count as everyone."
             aside={
               <button

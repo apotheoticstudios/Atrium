@@ -594,6 +594,11 @@ export const ShowMore = ({ left, go }: { left: number; go: () => void }) =>
 const whose = ({ id, other_records }: Person) => [id, ...other_records].sort()[0]
 /** How many people these are. */
 export const sizeOf = (all: Person[]) => new Set(all.map(whose)).size
+/** How many people have a choice of their own. Several can share one. */
+export function ownOnes(rules: { who: { npcs?: string[] } }[], all: Person[]) {
+  const ids = new Set(rules.flatMap(({ who }) => who.npcs ?? []))
+  return sizeOf(all.filter(({ id }) => ids.has(id)))
+}
 
 const ids = (all: Line[]) => all.flatMap(([{ id, other_records }]) => [id, ...other_records])
 /** All people whose name has this in it, by their names. Those that begin with it come first. */

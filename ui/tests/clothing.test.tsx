@@ -761,6 +761,16 @@ test('a list that was saved before comes back with one press', async () => {
   expect(asked.at(-1)).toEqual(saved)
 })
 
+test('people who share a choice count one by one', async () => {
+  const both = { name: 'Hilde and Olaf', who: { npcs: ['1', '2', '3'] }, mods: ['*'], kinds: [] }
+  const saved = { ...PLAN.saved, rules: [both], clothes: {} }
+  const earlier = [{ at: 2e12, rules: { ...saved, clothes: { 'Shop.esp': null } } }]
+  await made(() => ({ ...SHOP, saved, earlier }))
+  await looked()
+  expect(text('.earlier li')).toContain('2 people')
+  expect(text('.at-pane')).toContain('Hilde and Olaf keep what you chose')
+})
+
 test('a mod whose list has none of its clothes says what is missing', async () => {
   const idle = [
     { name: 'Coats_DISTR.ini', title: 'Coats for Farmers', needs: ['Warm Coats.esp'] },
