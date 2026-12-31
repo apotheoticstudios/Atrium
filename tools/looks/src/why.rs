@@ -29,6 +29,9 @@ pub struct PersonGets {
     /// From where the shape is, or why there is none.
     shape_by: String,
     skin_by: String,
+    /// `again` in the rules gives them another one.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    is_rolled: bool,
 }
 
 pub struct Known<'a> {
@@ -76,6 +79,7 @@ impl Known<'_> {
             paints: look.paints.iter().filter_map(paint).collect(),
             shape_by,
             skin_by,
+            is_rolled: look.is_rolled,
         }
     }
 

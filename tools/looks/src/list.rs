@@ -2,7 +2,7 @@
 //!
 //! It names each NPC who is surely an adult, also those without a look, and the engine touches
 //! nobody else. So who is left out is decided here, with all tests, and not in the game.
-use crate::dice::{Share, dice, one_of};
+use crate::dice::{Share, another, dice, one_of};
 use crate::others::{Others, SkinRule};
 use crate::paints::{Area, Paints, sexes_of};
 use crate::rules::{Kept, Rules, Sex, Source, is_old, is_person, lists, sex};
@@ -117,6 +117,8 @@ pub struct Look<'a> {
     pub example: Option<usize>,
     pub skin: (Vec<usize>, From),
     pub paints: Vec<Painted>,
+    /// Chance decided something of it for this one person, so there is another look for them.
+    pub is_rolled: bool,
 }
 
 fn is_unique(game: &Game, npc: &Npc) -> bool {
@@ -273,7 +275,23 @@ pub fn make<'a, 'n>(
         let person = records.get(&npc.id).map(|all| all[0]);
         let person = person.or_else(|| is_unique(game, npc).then_some(npc.id));
         let person = person.filter(|_| game.picks(npc).is_empty());
-        let who = person.map(number_of);
+        let several = |all: &[Share]| all.iter().map(|(_, all)| all.len()).sum::<usize>() > 1;
+        let shape = split(from, 0, shape, &shape_name);
+        let skin = split(skin_from, 1, skin, &|at| &skins[at].name);
+        let by_chance = [is_ours[0] && several(&shape), is_ours[1] && several(&skin)];
+        let who = person.map(|id| {
+            let all = records.get(&id).map_or(slice::from_ref(&id), |all| all);
+            let mut again = all
+                .iter()
+                .filter_map(|id| rules.again.get(&*game.text_id(*id)));
+            let look = |who| match by_chance {
+                [true, _] => one_of(&shape, who, "shape", |at| plain(shape_name(at))),
+                [_, true] => one_of(&skin, who, "skin", |at| plain(&skins[at].name)),
+                _ => None,
+            };
+            let times = again.next().copied().unwrap_or(0);
+            (0..times).fold(number_of(id), |who, _| another(who, look))
+        });
         // Only one is left for somebody who is there once, or none.
         let only =
             |all: &[Share], what: &str, ours: bool, name: &dyn Fn(usize) -> &'n str| match who {
@@ -283,8 +301,6 @@ pub fn make<'a, 'n>(
                 }
                 _ => all.iter().flat_map(|(_, all)| all).copied().collect(),
             };
-        let shape = split(from, 0, shape, &shape_name);
-        let skin = split(skin_from, 1, skin, &|at| &skins[at].name);
         let shapes_now = only(&shape, "shape", is_ours[0], &shape_name);
         // The numbers for the types only count with our engine.
         let as_often = [(1, shapes_now.clone())];
@@ -302,6 +318,7 @@ pub fn make<'a, 'n>(
                 skin_from,
             ),
             paints: Vec::new(),
+            is_rolled: who.is_some() && by_chance.contains(&true),
         };
         counts[count_of(from)].shapes += usize::from(!look.shape.0.is_empty());
         counts[count_of(skin_from)].skins += usize::from(!look.skin.0.is_empty());
@@ -337,6 +354,7 @@ pub fn make<'a, 'n>(
                         sure: who.is_some() || rule.chance == 100,
                     });
                 }
+                look.is_rolled |= who.is_some() && (rule.chance < 100 || several(all));
                 number += 1;
                 let color = rule.color.as_ref().map_or("-", |color| &color[1..]);
                 let numbers = used_paints.shares(all);
@@ -372,7 +390,7 @@ pub fn make<'a, 'n>(
             number.to_string()
         };
         let lines = npcs.entry(&home.name).or_default();
-        let person = person.map_or(String::new(), |id| format!("\t{}", own_id(id)));
+        let person = who.map_or(String::new(), |who| format!("\t{who:X}"));
         let _ = writeln!(lines, "npc\t{}\t{number}{person}", own_id(npc.id));
         count += 1;
     }

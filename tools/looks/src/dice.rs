@@ -32,6 +32,16 @@ pub fn one_of(
     mine.next()?.1.iter().max_by_key(roll).copied()
 }
 
+/// A number for somebody who shall have another look: `look` gives something else for it, if it can.
+pub fn another<T: PartialEq>(who: u32, look: impl Fn(u32) -> T) -> u32 {
+    let number = |n: u8| dice(who, &format!("another look {n}"));
+    let now = look(who);
+    let mut others = (0..=u8::MAX).map(number);
+    others
+        .find(|who| look(*who) != now)
+        .unwrap_or_else(|| number(0))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -56,6 +66,20 @@ mod tests {
         let shared = of(&[(5000, vec![1]), (2000, vec![0, 2]), (3000, vec![])]);
         assert_eq!(shared, [-1, -1, -1, -1, 1, 1, 1, 1, 0, 1, 1, -1]);
         assert_eq!(of(&[]), [-1; 12]);
+    }
+
+    #[test]
+    fn another_look_is_another_one_each_time() {
+        // One of them is rare.
+        let shares = [(1, vec![0]), (30, vec![1]), (0, vec![2])];
+        let look = |who| one_of(&shares, who, "shape", |at| at.to_string());
+        for who in 1..200 {
+            let next = another(who, look);
+            assert_ne!(look(next), look(who));
+            assert_ne!(look(another(next, look)), look(next));
+            assert_eq!(another(who, look), next);
+        }
+        assert_ne!(another(7, |_| 0), 7);
     }
 
     #[test]

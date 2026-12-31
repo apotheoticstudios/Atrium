@@ -646,8 +646,8 @@ fn write(
     let title = format!(
         "{} of {} people with a shape can wear clothes that do not follow it yet. Build them in \
          BodySlide with \"Build Morphs\"",
-        clothes.people,
-        shaped.len()
+        with_commas(clothes.people),
+        with_commas(shaped.len())
     );
     if !pieces.is_empty() {
         plan.problem(&title, pieces);
@@ -760,7 +760,15 @@ impl Plan {
 fn people(count: usize, one: &str, more: &str) -> String {
     match count {
         1 => format!("1 person {one}"),
-        _ => format!("{count} people {more}"),
+        _ => format!("{} people {more}", with_commas(count)),
+    }
+}
+
+/// "8,040", as the window writes all numbers.
+fn with_commas(count: usize) -> String {
+    match count {
+        0..1000 => count.to_string(),
+        _ => format!("{},{:03}", with_commas(count / 1000), count % 1000),
     }
 }
 
@@ -812,5 +820,14 @@ fn say(title: &str, lines: &[String]) {
     if !lines.is_empty() {
         println!("\n{title}:");
         lines.iter().for_each(|line| println!("  {line}"));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn long_numbers_have_commas() {
+        let all = [0, 999, 1000, 8040, 1_020_003].map(super::with_commas);
+        assert_eq!(all, ["0", "999", "1,000", "8,040", "1,020,003"]);
     }
 }

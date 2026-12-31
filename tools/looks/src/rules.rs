@@ -39,6 +39,9 @@ pub struct Rules {
     /// By chance, people get a shape that fits their work more often, see `general::WORK`.
     #[serde(default)]
     pub work: bool,
+    /// Who had enough of what chance gave them, by the ID, and how often.
+    #[serde(default)]
+    pub again: HashMap<String, u8>,
     /// See `clothes::own_bodies`.
     #[serde(skip)]
     pub own_bodies: HashSet<Id>,

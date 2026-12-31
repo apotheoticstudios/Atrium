@@ -49,6 +49,8 @@ export type LooksRules = {
   old?: boolean
   /** By chance, people get a shape that fits their work more often, such as guards an athletic one. */
   work?: boolean
+  /** By the ID, who shall have another look than the one by chance, and how often that was pressed. */
+  again?: Record<string, number>
   /** By the name of a look, or by the file that a mod has them in. */
   types?: Partial<Record<Bag | 'files', Record<string, LookTags>>>
 }
@@ -158,6 +160,8 @@ export type Looks = {
       shape: string | null
       /** If the game chooses one of several shapes: one of them, as often as in the game. */
       example?: string
+      /** Chance decided something of it for this one person, so there is another look for them. */
+      is_rolled?: boolean
       skin: string | null
       paints: string[]
       /** From where it is, or why there is none. */

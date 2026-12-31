@@ -779,7 +779,19 @@ export function Looks({
           </>
         )}
         {warnings(rule.name)}
-        {!looking && now.length > 0 && <Now all={now} inkOf={inkOf} pictures={pictures} />}
+        {now.length > 0 && (
+          <Now all={now} inkOf={inkOf} pictures={pictures} old={looking}>
+            {now.some((one) => one.is_rolled) && (
+              <button
+                className="at-btn t-small"
+                disabled={saving}
+                onClick={() => choose({ ...all, again: anew(now, all.again) })}
+              >
+                Another look
+              </button>
+            )}
+          </Now>
+        )}
         {(shapes.length > 0 || rule.presets.length > 0) && (
           <ByType
             {...by}
@@ -1350,7 +1362,10 @@ function Problems({
             // Such as "KnightSet: 132", the clothes with how many can wear them.
             const clothes = lines.some((line) => /: \d+$/.test(line))
             const own = lines.map((line) =>
-              line.replace(/^(.*): (\d+)$/, (_, of: string, n: string) => `${nameOf(of)} (${n})`),
+              line.replace(
+                /^(.*): (\d+)$/,
+                (_, of: string, n: string) => `${nameOf(of)} (${(+n).toLocaleString('en-US')})`,
+              ),
             )
             return (
               <li key={title}>
@@ -1480,13 +1495,25 @@ function summary(is: Answer, { presets, skins, paints, chance, stay }: LooksRule
   ].join('. ')
 }
 
+/** They roll once more. After as many times as the program counts, it is the first look again. */
+function anew(all: Gets[], again: LooksRules['again'] = {}) {
+  const next = { ...again }
+  for (const { id, is_rolled } of all) if (is_rolled) next[id] = ((next[id] ?? 0) + 1) % 256
+  return next
+}
+
 /** All that somebody gets, each with what decided it. */
 function Now({
   all,
   inkOf,
   pictures,
+  old,
+  children,
 }: {
   all: Gets[]
+  /** The new ones are on their way. It stays, so that nothing below it jumps. */
+  old: boolean
+  children: ReactNode
   inkOf: Map<string, Answer['paints'][0]>
   pictures: Pictures
 }) {
@@ -1507,8 +1534,8 @@ function Now({
     ).map((one) => ({ ...one, title: 'Tattoo' })),
   ]
   return (
-    <Part title="What they get now">
-      <ul className="at-facts groups" aria-label="What they get now">
+    <Part title="What they get now" aside={children}>
+      <ul className="at-facts groups" aria-label="What they get now" aria-busy={old}>
         {rows.slice(0, MOST).map(({ title, what, by }) => {
           const ink = inkOf.get(what ?? '')
           return (

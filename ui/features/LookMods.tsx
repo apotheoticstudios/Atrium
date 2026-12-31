@@ -55,7 +55,7 @@ function reasons(all: Item[]) {
   for (const { out } of all) counts.set(out!, (counts.get(out!) ?? 0) + 1)
   return [...counts]
     .sort(([, a], [, b]) => b - a)
-    .map(([why, n]) => `${why[0]!.toUpperCase()}${why.slice(1)}: ${n}`)
+    .map(([why, n]) => `${why[0]!.toUpperCase()}${why.slice(1)}: ${n.toLocaleString('en-US')}`)
     .join('. ')
 }
 type Row = ReturnType<typeof sorted>[number]

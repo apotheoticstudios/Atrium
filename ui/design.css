@@ -7148,6 +7148,9 @@ body {
   margin-right: 6px;
   vertical-align: -3px;
 }
+.at-pane .groups[aria-busy='true'] {
+  opacity: 0.5;
+}
 .at-pane .groups > li > .picture {
   justify-self: end;
 }
@@ -7178,7 +7181,8 @@ body {
 }
 .tiles {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(180px, 1fr));
+  /* Three fit beside each other in the smallest window. */
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
   gap: var(--space-2);
 }
 :is(.tiles, .tile) > button:not(.turn) {

@@ -702,6 +702,38 @@ test('Tools says when the looks did not work in the last game, until somebody ha
   played = null
 })
 
+test('one person can have another look by chance', async () => {
+  const sent = await made(({ again }) => {
+    const [hilde, ...others] = TWO.plan!.npcs
+    const shape = again?.['0xHilde'] ? 'Slim' : 'Strong'
+    const npcs = [{ ...hilde!, shape, is_rolled: true }, ...others]
+    return { ...TWO, plan: { ...TWO.plan!, npcs } }
+  })
+  await press('Give everyone a look')
+  await looked()
+  await find('Hilde')
+  await press('Hilde')
+  await press('Choose a look: Hilde')
+  expect(lines('What they get now')[0]![1]).toMatch(/^Strong/)
+  const again = button('Another look')!
+  await press('Another look')
+  await looked()
+  // It stays there meanwhile, so the keyboard can press it once more.
+  expect(button('Another look')).toBe(again)
+  expect(sent.at(-1)!.again).toEqual({ '0xHilde': 1 })
+  expect(sent.at(-1)!.rules).toEqual([])
+  expect(lines('What they get now')[0]![1]).toMatch(/^Slim/)
+  await press('Another look')
+  await looked()
+  expect(sent.at(-1)!.again).toEqual({ '0xHilde': 2 })
+  // Nothing is left to chance for the other one.
+  await find('Olaf')
+  await press('Olaf')
+  await press('Choose a look: Olaf')
+  expect(lines('What they get now').length).toBeGreaterThan(0)
+  expect(button('Another look')).toBeUndefined()
+})
+
 test('one person can have a look of their own', async () => {
   const sent = await made(({ rules }) => {
     const has = rules.some(({ name }) => name === 'Hilde')

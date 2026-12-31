@@ -341,7 +341,7 @@ export function ByType({
       (one) => isOf(one, kindIn(value)) && one.fits !== false && !one.out && !one.made_for,
     )
     const n = new Set(own.map(({ name }) => name)).size
-    const now = n > 1 ? `Any of these ${n}` : 'The only one there is'
+    const now = n > 1 ? `Any of these ${n.toLocaleString('en-US')}` : 'The only one there is'
     const about = n ? `${now}, and those of new mods` : 'Your mods have none now'
     const picture = isDrawn && (samples(bag, own, draw) || <Sign icon="suggested" />)
     const name = `Any ${typeName(is, kindIn(value)).toLowerCase()}`

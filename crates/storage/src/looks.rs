@@ -71,6 +71,9 @@ pub struct Rules {
     /// By chance, shapes go by what somebody does. This one too.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     work: bool,
+    /// Who shall have another look than the one by chance, and how often they were asked for. This one too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    again: Option<Value>,
     /// What the user corrected: which kind a look is, and whom it is made for. And this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     types: Option<Value>,
@@ -159,6 +162,9 @@ struct Person {
     /// From where it is, or why there is none.
     shape_by: String,
     skin_by: String,
+    /// Chance decided something of it for this one person.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    is_rolled: bool,
 }
 
 impl Choices {
@@ -499,7 +505,7 @@ mod tests {
             "id": "0xFirst~Guards.esp", "other_records": ["0xSecond~Guards.esp"],
             "name": "First of the Guards", "group": "Guards", "woman": true,
             "shape": "Slim", "example": "Slim", "shape_by": "by a rule",
-            "skin": "Fair, Rough", "skin_by": "by a rule", "paints": []
+            "skin": "Fair, Rough", "skin_by": "by a rule", "paints": [], "is_rolled": true
         });
         assert_eq!(all["plan"]["npcs"][0], first);
         // Only looking changes nothing.
@@ -527,11 +533,13 @@ mod tests {
         assert_eq!(now["saved"], json!(heights));
         assert_eq!(now["saved"]["without"]["skins"][0], "Rough");
         let all = json!(everybody);
-        for new in ["heights", "without", "shares", "old", "work", "types"] {
+        for new in [
+            "heights", "without", "shares", "old", "work", "again", "types",
+        ] {
             assert!(all.get(new).is_none(), "{new}");
         }
         let shares = json!({ "start": "natural", "women": { "paints": { "Tattoos/Arms": 10 } } });
-        let general = json!({ "everybody": true, "rules": [], "player": null, "shares": shares, "old": true, "work": true, "heights": true,
+        let general = json!({ "everybody": true, "rules": [], "player": null, "shares": shares, "old": true, "work": true, "again": { "0x1A~A.esp": 2 }, "heights": true,
             "types": { "presets": { "Slim": { "kind": "curvy", "for": "" } } } });
         assert_eq!(json!(rules(general.clone())), general);
         assert_eq!(ask(&mut world, &everybody).unwrap()["needed"], true);

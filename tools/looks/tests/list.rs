@@ -1868,6 +1868,24 @@ fn one_person_with_several_records_is_one() {
     assert_eq!(linked, expected.iter().collect::<Vec<_>>(), "{text}{list}");
     assert!(!list.contains("B11"), "{list}");
 
+    // Another look for one of the records is one for all of them.
+    let _ = setup.plan(&json!({ "rules": [], "again": { "0xA12~Skyrim.esm": 1 } }));
+    let file = setup.0.0.join("output/SKSE/Plugins/AtriumLooks.txt");
+    let again = fs::read_to_string(file).unwrap();
+    let number = |id: &str| {
+        let mut lines = again
+            .lines()
+            .map(|line| line.split('\t').collect::<Vec<_>>());
+        let line = lines.find(|line| line[0] == "npc" && line[1] == id);
+        line.unwrap()[3].to_owned()
+    };
+    assert_ne!(number("A11"), "A11");
+    assert_eq!(
+        [number("A12"), number("801")],
+        [number("A11"), number("A11")]
+    );
+    assert_eq!(number("A23"), "A23");
+
     // A page can leave all of them alone at once, and says why.
     let rules = setup.0.0.join("rules.json");
     let people = json!({ "never": ["0xA11~Skyrim.esm"] });
@@ -1980,6 +1998,22 @@ fn a_page_names_the_look_that_the_engine_chooses() {
     for name in ["Guard", "SomeWoman"] {
         assert!(all.contains(&format!("{name}: {open}")), "{all:#?}");
     }
+
+    // Another look for one of them is another shape, and nobody else has a new one. The page only
+    // offers it where it can do something.
+    let mut again = rules.clone();
+    again["again"] = json!({ "0xA10~Skyrim.esm": 1, "0xA20~Skyrim.esm": 1 });
+    let (_, plan) = setup.plan(&again);
+    let npcs = plan["npcs"].as_array().unwrap();
+    for (npc, before) in npcs.iter().zip(&all) {
+        let (name, shape) = (npc["name"].as_str().unwrap(), npc["shape"].as_str());
+        assert_eq!(npc["is_rolled"] == true, name.starts_with("One"), "{npc}");
+        let is_same = before.starts_with(&format!("{name}: {},", shape.unwrap()));
+        assert_eq!(is_same, name != "OneA10", "{before} {npc}");
+    }
+    let own = json!({ "rules": [{ "name": "Own", "who": {}, "presets": ["Slim"] }] });
+    let (_, plan) = setup.plan(&own);
+    assert_eq!(plan["npcs"][0].get("is_rolled"), None);
 
     // OBody NG and OSkin NG choose in their own way.
     setup.write("SKSE/Plugins/autoBodyAE.dll", b"");
