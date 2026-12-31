@@ -21,7 +21,11 @@ use crate::{
     preview::{data_path, real_directory},
     priority::Hidden,
     profile_data::{self, Group},
-    unpack::{self, hex, Report},
+    unpack::{
+        self, hex,
+        threads::{Shared, FOLDER},
+        Report,
+    },
     Action, Failure, Policy, Result, Row, Store, Target, Workspace,
 };
 use rusqlite::{Connection, TransactionBehavior};
@@ -31,6 +35,7 @@ use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fs::{self, File},
     path::{Path, PathBuf},
+    sync::OnceLock,
 };
 
 const HIDDEN: &str = ".mohidden";
@@ -520,14 +525,30 @@ impl Store {
     ) -> Result<String> {
         let _guard = library::lock(&self.1)?;
         let stage = library::stage(&self.1)?;
+        let before = *done;
+        // The bar shows the bytes of all mods.
+        let mut tell = |step: Progress| {
+            f(Progress {
+                done: before + step.done,
+                ..step
+            })
+        };
+        let copied: Vec<_> = files.values().map(|file| (file, OnceLock::new())).collect();
+        let copy = |shared: &Shared, ((_, source, _), answer): &(&(_, PathBuf, _), OnceLock<_>)| {
+            let input = File::open(source)?;
+            let bytes = input.metadata()?.len();
+            let digest = unpack::unpack(&mut shared.watch(input), bytes, stage.path())
+                .map_err(|failure| failure.about(source.display()))?;
+            let _ = answer.set((digest, bytes));
+            Ok(())
+        };
+        Shared::default().each(FOLDER, &copied, copy, "Copying mods", total, &mut tell)?;
         let mut new = Vec::new();
         let mut hash = Sha256::new_with_prefix(format!("{}\n", fold(&found.folder)));
-        for (key, (path, source, _)) in files {
-            unpack::report(f, "Copying mods", *done, total)?;
-            let mut input = File::open(source)?;
-            let bytes = input.metadata()?.len();
-            let digest = unpack::unpack(&mut input, bytes, stage.path())
-                .map_err(|failure| failure.about(source.display()))?;
+        let copied = copied
+            .into_iter()
+            .filter_map(|(_, answer)| answer.into_inner());
+        for ((key, (path, ..)), (digest, bytes)) in files.iter().zip(copied) {
             hash.update(format!("{key}\n{digest}\n"));
             *done += bytes;
             new.push(NewFile {

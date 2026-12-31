@@ -11,7 +11,7 @@ use crate::{
     path_key::fold,
     preview::{data_path, real_directory},
     priority, read_rows, select,
-    unpack::{self, hex},
+    unpack::{self, hex, threads},
     Action, Failure, Progress, Result, Row, Store, Target,
 };
 use rusqlite::{params, OptionalExtension, TransactionBehavior};
@@ -445,15 +445,19 @@ impl Store {
         let asked = files.keys().filter(|_| from.asked).cloned();
         let asked: HashSet<_> = asked.collect();
         let stage = library::stage(&self.1)?;
-        let (mut new, mut placed) = (Vec::new(), Vec::new());
-        let mut hash = Sha256::new();
-        let total = files.len() as u64;
-        for ((key, (path, source, spelled, added)), done) in files.into_iter().zip(0..) {
-            unpack::report(progress, "Copying files", done, total)?;
-            let mut input = File::open(&source)?;
+        let files: Vec<_> = files.into_iter().collect();
+        let copy = |(_, (_, source, spelled, _)): &(_, (_, PathBuf, String, _))| {
+            let mut input = File::open(source)?;
             let bytes = input.metadata()?.len();
             let digest = unpack::unpack(&mut input, bytes, stage.path())
-                .map_err(|failure| failure.about(&spelled))?;
+                .map_err(|failure| failure.about(spelled))?;
+            Ok((digest, bytes))
+        };
+        // A tool can make 10,000 files, and each of them waits for the drive and a virus scanner.
+        let copied = threads::look(&files, copy, "Copying files", progress)?;
+        let (mut new, mut placed) = (Vec::new(), Vec::new());
+        let mut hash = Sha256::new();
+        for ((key, (path, _, spelled, added)), (digest, bytes)) in files.into_iter().zip(copied) {
             hash.update(format!("{key}\n{digest}\n"));
             placed.push((spelled, digest.clone(), added));
             new.push(NewFile {
