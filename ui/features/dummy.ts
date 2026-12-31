@@ -3,7 +3,7 @@ import { FRONT, type Model } from './model'
 
 /** Half of its width, its middle from back to front, half of its depth, and its height. */
 type Row = [wide: number, middle: number, deep: number, up: number]
-/** From where to where the program measures, in thousandths of the body: `TOP` and `BOTTOM` in `size.rs`. */
+/** From where to where the program measures, in thousandths of the body: `TOP` and `BOTTOM` in `form.rs`. */
 const [TOP, BOTTOM] = [960, 470]
 const AROUND = 48
 /** The rows between two rings, so that nobody sees the rings. */

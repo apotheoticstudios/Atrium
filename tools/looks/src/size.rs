@@ -1,6 +1,6 @@
 //! How a preset changes the body, as a few numbers. The names of presets rarely say that.
-use crate::drawn::Parts;
 use crate::files::{Files, below};
+use crate::form::{Parts, Ring, form};
 use crate::kinds::Build;
 use crate::nif::{self, Moves, Point, Surface};
 use crate::rules::Sex;
@@ -13,14 +13,6 @@ pub struct Body {
     surface: Surface,
     morphs: HashMap<String, Moves>,
 }
-
-/// How many rings a figure has, and between which heights they are: from the neck to the hips. The window
-/// draws a plain dummy from them, as a tailor has it, and never the body itself.
-const RINGS: usize = 18;
-const TOP: f32 = 0.96;
-const BOTTOM: f32 = 0.47;
-/// In thousandths of the height of the body: half of its width, its front and its back.
-pub type Ring = [i16; 3];
 
 impl Body {
     /// `None` without a body that has morphs, or if this cannot read it.
@@ -62,41 +54,10 @@ impl Body {
 
     /// How wide and how deep the trunk is at each height, from the top. `None` if something is missing.
     pub fn form(&self, sliders: &[Slider]) -> Option<Vec<Ring>> {
-        let points = self.with(sliders)?;
-        let parts = Parts::of(&self.surface)?;
-        let ring_of =
-            |point: &Point| (TOP - parts.up(*point)) / (TOP - BOTTOM) * (RINGS - 1) as f32;
-        let mut rings = [[0., f32::MIN, f32::MAX]; RINGS];
-        for corners in &self.surface.triangles {
-            let at = corners.map(usize::from);
-            if at.iter().any(|at| parts.is_arm(self.surface.points[*at])) {
-                continue;
-            }
-            for side in [[0, 1], [1, 2], [2, 0]] {
-                let [a, b] = side.map(|end| &points[at[end]]);
-                let [from, to] = [ring_of(a), ring_of(b)];
-                // Each ring that this side of the triangle goes through.
-                let first = from.min(to).ceil().max(0.) as usize;
-                for (at, ring) in rings.iter_mut().enumerate().skip(first) {
-                    let at = at as f32;
-                    if at > from.max(to) {
-                        break;
-                    }
-                    let share = if from == to {
-                        0.
-                    } else {
-                        (at - from) / (to - from)
-                    };
-                    let [x, y] = [0, 1].map(|i| a[i] + (b[i] - a[i]) * share);
-                    let [wide, front, back] = ring;
-                    (*wide, *front, *back) = (wide.max(x.abs()), front.max(y), back.min(y));
-                }
-            }
-        }
-        let is_whole = |[wide, front, back]: &[f32; 3]| *wide > 0. && front > back;
-        let share = |number: f32| (number / parts.height() * 1000.).round() as i16;
-        let rings = rings.iter().all(is_whole).then_some(rings)?;
-        Some(rings.map(|ring| ring.map(share)).to_vec())
+        let Surface {
+            points, triangles, ..
+        } = &self.surface;
+        form(points, &self.with(sliders)?, triangles)
     }
 
     /// How much more there is of the body with these sliders, in percent of what it is now. `None` if
@@ -121,7 +82,7 @@ impl Body {
     fn around(&self, points: &[Point]) -> [f32; 3] {
         const HEIGHTS: [[f32; 2]; 3] = [[0.76, 0.86], [0.64, 0.72], [0.48, 0.58]];
         // By where a point was before, so that a wide hip does not become an arm.
-        let Some(parts) = Parts::of(&self.surface) else {
+        let Some(parts) = Parts::of(&self.surface.points) else {
             return [0.; 3];
         };
         HEIGHTS.map(|[from, to]| {
@@ -167,6 +128,7 @@ impl Body {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::form::RINGS;
 
     /// Not a body, only a straight post from the ground to 100, and an arm of one triangle beside it.
     fn post() -> Body {

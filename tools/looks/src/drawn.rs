@@ -1,6 +1,7 @@
 //! Where on the body a tattoo is, and whether there is anything to see, from its texture and the body that
 //! is installed. Names do not say it for most of them.
 use crate::files::Files;
+use crate::form::Parts;
 use crate::nif::{self, Surface};
 use crate::paints::{Area, Paints};
 use crate::rules::{Sex, in_parallel, is_fine};
@@ -63,7 +64,7 @@ impl Map {
     }
 
     fn of(surface: &Surface) -> Option<Self> {
-        let parts = Parts::of(surface)?;
+        let parts = Parts::of(&surface.points)?;
         let mut counts: Vec<HashMap<&'static str, usize>> = vec![HashMap::new(); SIDE * SIDE];
         for corners in &surface.triangles {
             let at = corners.map(usize::from);
@@ -112,80 +113,6 @@ impl Map {
         // Two thirds, since a drawing seldom ends where a part does.
         let most = most.filter(|(_, sum)| *sum > 0 && sum * 3 >= on_body * 2);
         Drawn::On(most.map(|(part, _)| part))
-    }
-}
-
-/// The parts of a body that stands as in all meshes of the game: upright, with the arms a little out, and
-/// its face to the front. As shares of its height, measured on the bodies of the game, of CBBE and 3BA.
-pub struct Parts {
-    low: f32,
-    height: f32,
-    /// From front to back, the middle of the trunk at each height.
-    middle: Vec<f32>,
-}
-
-const STEPS: usize = 24;
-
-impl Parts {
-    pub fn of(surface: &Surface) -> Option<Self> {
-        let heights = || surface.points.iter().map(|point| point[2]);
-        let low = heights().fold(f32::MAX, f32::min);
-        let height = heights().fold(f32::MIN, f32::max) - low;
-        if height.is_nan() || height <= 0. {
-            return None;
-        }
-        let mut parts = Self {
-            low,
-            height,
-            middle: vec![0.; STEPS],
-        };
-        let mut edges = vec![[f32::MAX, f32::MIN]; STEPS];
-        for point in &surface.points {
-            if !parts.is_arm(*point) {
-                let [front, back] = &mut edges[parts.step(*point)];
-                *front = front.min(point[1]);
-                *back = back.max(point[1]);
-            }
-        }
-        for (middle, [front, back]) in parts.middle.iter_mut().zip(edges) {
-            *middle = if front <= back {
-                f32::midpoint(front, back)
-            } else {
-                0.
-            };
-        }
-        Some(parts)
-    }
-
-    pub fn height(&self) -> f32 {
-        self.height
-    }
-
-    /// From 0 at the feet to 1 at the neck.
-    pub fn up(&self, point: [f32; 3]) -> f32 {
-        (point[2] - self.low) / self.height
-    }
-
-    fn step(&self, point: [f32; 3]) -> usize {
-        ((self.up(point) * STEPS as f32) as usize).min(STEPS - 1)
-    }
-
-    pub fn is_arm(&self, point: [f32; 3]) -> bool {
-        let (up, side) = (self.up(point), point[0].abs() / self.height);
-        up > 0.55 && side > if up > 0.7 { 0.12 } else { 0.165 }
-    }
-
-    fn at(&self, point: [f32; 3]) -> &'static str {
-        let up = self.up(point);
-        let is_behind = point[1] < self.middle[self.step(point)];
-        match up {
-            _ if self.is_arm(point) => "arms",
-            _ if up < 0.5 || is_behind && up < 0.6 => "legs",
-            _ if up > 0.95 => "neck",
-            _ if is_behind => "back",
-            _ if up < 0.73 => "belly",
-            _ => "chest",
-        }
     }
 }
 

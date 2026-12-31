@@ -4,7 +4,7 @@ use crate::files::Files;
 use crate::paints::{self, Area};
 use crate::rules::{Sex, Who, is_fine, is_person, look_up, sex};
 use crate::special::Special;
-use crate::{catalog, check, colours, kinds, presets, size, skins, write};
+use crate::{catalog, check, colours, kinds, presets, skins, write};
 use atrium_plugins::{Data, Game};
 use serde::Serialize;
 use shared::bodies::named_in;
@@ -27,7 +27,7 @@ struct PresetChoice {
     size: Option<i32>,
     /// How wide and deep the trunk is, from the neck down.
     #[serde(skip_serializing_if = "Option::is_none")]
-    form: Option<Vec<size::Ring>>,
+    form: Option<Vec<crate::form::Ring>>,
     #[serde(flatten)]
     about: ForPage,
 }

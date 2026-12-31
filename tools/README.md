@@ -453,7 +453,8 @@ The rules, from top to bottom:
 - `src/skins.rs`: the skins, and for whom they are
 - `src/clothes.rs`: finds clothing without morphs
 - `src/shapes.rs`: the sliders of a preset, compared with the body
-- `src/size.rs`: how much larger or smaller they make it, and how wide at each height
+- `src/size.rs`: how much larger or smaller they make it
+- `src/form.rs`: where the parts of a body are, and how wide its trunk is at each height, also for `outfits`
 - `src/played.rs`: what the log of the engine says about the last game
 - `src/list.rs`: the list for our engine
 - `src/write.rs`: the files for OBody NG and OSkin NG

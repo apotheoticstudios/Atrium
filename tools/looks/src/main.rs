@@ -10,6 +10,7 @@ mod colours;
 mod dice;
 mod drawn;
 mod files;
+mod form;
 mod general;
 mod kinds;
 mod list;
