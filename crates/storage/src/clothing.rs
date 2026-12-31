@@ -60,6 +60,9 @@ pub struct Rules {
     rules: Vec<Value>,
     #[serde(default)]
     clothes: BTreeMap<String, Value>,
+    /// Only clothes that cover more of the body than they leave bare.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    covered: bool,
     /// The record of the profile, only for the program and in the list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     people: Option<People>,
@@ -596,6 +599,16 @@ mod tests {
         assert!(!fs::read_to_string(data(&world).join(INI))
             .unwrap()
             .contains("Silk.esp"));
+
+        // What is off is not in the list, so that lists of before stay the same.
+        assert_eq!(json!(both).get("covered"), None);
+        let covered = Rules {
+            covered: true,
+            ..both
+        };
+        assert_eq!(keep(&mut world, &covered).unwrap().made, Made::Updated);
+        let saved = &ask(&mut world, &Rules::default()).unwrap()["saved"];
+        assert_eq!((saved, &saved["covered"]), (&json!(covered), &json!(true)));
     }
 
     #[test]

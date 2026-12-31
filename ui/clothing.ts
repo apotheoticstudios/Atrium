@@ -18,6 +18,8 @@ export type ClothingRules = {
   rules: ClothingRule[]
   /** What a mod, or one thing by its ID, is if the user knows better. Null is for nobody. */
   clothes: Record<string, Kind | null>
+  /** Only clothes that cover more of the body than they leave bare. */
+  covered?: boolean
 }
 export type ClothingMod = {
   name: string
