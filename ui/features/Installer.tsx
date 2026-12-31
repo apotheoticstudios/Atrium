@@ -182,12 +182,7 @@ export function Installer({
     } catch (err) {
       if (request !== asked.current) return
       setChoices(before)
-      const { code, message } = failure(err)
-      setError(
-        code === 'CHANGED_ZIP' || code === 'EXPIRED'
-          ? 'This file changed after you opened it. Choose it again.'
-          : message,
-      )
+      setError(failure(err).message)
     } finally {
       if (request === asked.current) setBusy(false)
     }

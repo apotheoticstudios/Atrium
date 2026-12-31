@@ -113,18 +113,7 @@ export type Damage = {
 export type Verified = { files: number; bytes: number; damaged: Damage[] }
 /** What Steam's list says about the folder of Skyrim. */
 export type GameFiles = { missing: string[]; changed: string[]; same: number }
-export type EventQuery = {
-  /** Every kind if there is none. */
-  kinds?: string[]
-  profileId?: string
-  search?: string
-  since?: number
-  until?: number
-  /** At most 1,000. */
-  limit: number
-}
 /** A profile right after an event, or as it is now. */
-export type Moment = { profileId: string; event: number | null }
 export type Changes = {
   added: string[]
   removed: string[]

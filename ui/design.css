@@ -1835,7 +1835,7 @@ ol {
 }
 .at-inst .opt {
   display: grid;
-  grid-template-columns: 18px fit-content(calc(100% - 90px)) auto;
+  grid-template-columns: 18px minmax(0, max-content) auto;
   justify-content: start;
   align-items: center;
   gap: 10px;
