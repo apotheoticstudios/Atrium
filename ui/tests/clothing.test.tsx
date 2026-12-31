@@ -54,6 +54,8 @@ const open = async (name: string) =>
       .find((line) => line.querySelector('span')!.textContent === name)!
       .click(),
   )
+const choices = (label: string) =>
+  [...labelled(label).querySelectorAll('button')].map((tile) => tile.textContent)
 const tile = (label: string, name: string) =>
   [...labelled(label).querySelectorAll<HTMLButtonElement>('button')].find(
     (tile) => tile.querySelector('.name')!.textContent === name,
@@ -745,6 +747,49 @@ test('a group can wear what was picked for it, and single clothes can be for nob
   await type(select('What Hat is'), '')
   await looked()
   expect(sent.at(-1)!.clothes).toEqual({})
+})
+
+test('a cloak goes over what was picked, or over their own clothes', async () => {
+  const shop = SHOP.mods.at(-1)!
+  const cloak = { id: '0x6~Shop.esp', name: 'Fur Cloak' }
+  const cape = { id: '0x7~Shop.esp', name: 'Red Cape' }
+  const why = 'nothing says if it is fine or simple'
+  const unsorted = { ...shop.unsorted, [why]: [...shop.unsorted![why]!, cloak, cape] }
+  const mods = [...SHOP.mods.slice(0, -1), { ...shop, unsorted, cloaks: [cloak, cape] }]
+  const sent = await made(() => ({ ...SHOP, mods }))
+  const picked = async () => {
+    await looked()
+    return sent.at(-1)!.rules[0]!.outfits
+  }
+  await press('Dress everyone')
+  await looked()
+  await open('Guards')
+  await choose('Clothes for Guards', 'Your pick')
+  // It is no outfit of its own.
+  expect(choices('Outfits for Guards').join()).not.toContain('Cloak')
+  expect(choices('Cloak for Guards')).toEqual(['None', 'Fur CloakShop', 'Red CapeShop'])
+  await choose('Cloak for Guards', 'Fur Cloak')
+  expect(await picked()).toEqual([cloak.id])
+  expect(text('.at-pane')).toContain('with the cloak over them')
+  await choose('Outfits for Guards', 'Velvet Coat')
+  await choose('Cloak for Guards', 'Red Cape')
+  expect(await picked()).toEqual(['0x3~Shop.esp', cloak.id, cape.id])
+  expect(tile('Clothes for Guards', 'Your pick').textContent).toContain('1 outfit, 2 cloaks')
+  await choose('Cloak for Guards', 'None')
+  expect(await picked()).toEqual(['0x3~Shop.esp'])
+  // One person has one cloak at most.
+  await press('Hilde')
+  await press('Choose clothes: Hilde')
+  await choose('Cloak for Hilde', 'Red Cape')
+  await choose('Cloak for Hilde', 'Fur Cloak')
+  expect(await picked()).toEqual([cloak.id])
+  expect(chosen('Clothes for Hilde')).toEqual(['Their own clothes'])
+  await choose('Cloak for Hilde', 'None')
+  await looked()
+  expect(sent.at(-1)!.rules.map(({ name }) => name)).toEqual(['Guards'])
+  await open('Your mods')
+  await press('Shop')
+  expect(text('.at-pane')).toContain('Nobody gets one by itself.')
 })
 
 test('revealing clothes can stay away, and one of them can come back', async () => {

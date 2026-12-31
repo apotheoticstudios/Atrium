@@ -193,7 +193,32 @@ export function Clothing({
   const known = useMemo(() => [...closets.values()].map(({ all }) => all), [closets])
   /** Nobody gets it but those that it is chosen for. */
   const bared = (id: string) => !!covered && !!past.bare[id] && !clothes[id]
-  const single = useMemo(() => garments(known), [known])
+  /** Nobody gets one by itself, so they are chosen apart from all else. */
+  const cloaks = useMemo(() => {
+    const ids = new Set(is?.mods.flatMap(({ cloaks = [] }) => cloaks.map(({ id }) => id)))
+    const all = known
+      .flatMap((own) => alike(own.filter(({ id, left }) => ids.has(id) && !left)))
+      .map(({ all }) => all[0]!)
+      .sort((a, b) => +a.game - +b.game)
+    return { ids, all }
+  }, [is, known])
+  const single = useMemo(
+    () => garments(known).filter(({ id }) => !cloaks.ids.has(id)),
+    [known, cloaks],
+  )
+  /** "2 outfits, 1 cloak" */
+  const picked = (outfits: string[]) => {
+    const { under, over } = parted(outfits)
+    return [
+      ...(under.length ? [count(under.length, 'outfit')] : []),
+      ...(over.length ? [count(over.length, 'cloak')] : []),
+    ].join(', ')
+  }
+  /** The clothes that were chosen, and the cloaks over them. */
+  const parted = (outfits: string[] = []) => ({
+    under: outfits.filter((id) => !cloaks.ids.has(id)),
+    over: outfits.filter((id) => cloaks.ids.has(id)),
+  })
   if (deploy || !is)
     return (
       <Bench
@@ -377,11 +402,38 @@ export function Clothing({
     setAt(to)
   }
 
+  /** Which cloak goes over the clothes that somebody chose. */
+  const cloak = (
+    name: string,
+    chosen: string[],
+    many: boolean,
+    woman: boolean | null | undefined,
+    press: (id: string) => void,
+  ) =>
+    (cloaks.all.length > 0 || chosen.length > 0) && (
+      <Pick
+        title="Cloak"
+        about={`It goes over the clothes.${many ? ' Of several, each person always gets the same one.' : ''}`}
+        find="Find a cloak or a mod"
+        label={`Cloak for ${name}`}
+        all={cloaks.all}
+        chosen={chosen}
+        first={{ value: '', name: 'None', picture: <Picture pictures={pictures} /> }}
+        known={known}
+        bare={() => false}
+        woman={woman}
+        pictures={pictures}
+        many={many}
+        disabled={saving}
+        press={press}
+      />
+    )
   /** The clothes for one person, or for all with one name. */
   function own(rule: ClothingRule) {
     const now = those
     const { woman, size = 1 } = knownAs(guest!, now)
     const outfits = rule.outfits ?? []
+    const { under, over } = parted(outfits)
     const many = size > 1
     const partly = !!theirs && guest!.ids.some((id) => !theirs.who.npcs!.includes(id))
     const usual = lines(now, false)[0]?.[3]?.[0]?.of
@@ -416,11 +468,11 @@ export function Clothing({
         <Pick
           label={`Clothes for ${rule.name}`}
           all={single}
-          chosen={outfits}
+          chosen={under}
           first={{
             value: AUTOMATIC,
-            name: 'Automatic',
-            about: 'What their group gets',
+            name: over.length ? 'Their own clothes' : 'Automatic',
+            about: over.length ? 'From the game, below the cloak' : 'What their group gets',
             picture: (
               <Picture of={outfits.length ? undefined : usual} woman={woman} pictures={pictures} />
             ),
@@ -432,9 +484,15 @@ export function Clothing({
           many={many}
           disabled={saving}
           press={(id) =>
-            give(rule, id === AUTOMATIC ? [] : !many ? [id] : pressed(outfits, id, partly))
+            give(rule, [
+              ...(id === AUTOMATIC ? [] : !many ? [id] : pressed(under, id, partly)),
+              ...over,
+            ])
           }
         />
+        {cloak(rule.name, over, many, woman, (id) =>
+          give(rule, [...under, ...(!id ? [] : !many ? [id] : pressed(over, id, partly))]),
+        )}
       </>
     )
   }
@@ -477,6 +535,8 @@ export function Clothing({
     const all = closets
       .get(mod.name)!
       .all.map((one) => (one.left && old[one.id] ? { ...one, kind: old[one.id] } : one))
+    // One that has a kind is with the others of that kind.
+    const over = alike(all.filter((one) => cloaks.ids.has(one.id) && !isPlaced(one, clothes)))
     return (
       <>
         <Part title="What it is">
@@ -536,8 +596,27 @@ export function Clothing({
             )
           )
         })}
+        {over.length > 0 && (
+          <Part
+            title="Cloaks"
+            about="Nobody gets one by itself. Open a group or a person, choose their clothes, and then the cloak."
+          >
+            <ul className="tiles large">
+              {over.map(({ name, all }) => (
+                <li key={all[0]!.id}>
+                  <Picture of={all[0]!.id} pictures={pictures} />
+                  <span className="t-strong name">{name}</span>
+                </li>
+              ))}
+            </ul>
+          </Part>
+        )}
         {Object.keys(mod.unsorted ?? {}).map((why) => {
-          const own = alike(all.filter((one) => one.why === why && !isPlaced(one, clothes)))
+          const own = alike(
+            all.filter(
+              (one) => one.why === why && !cloaks.ids.has(one.id) && !isPlaced(one, clothes),
+            ),
+          )
           return (
             own.length > 0 && (
               <Part key={why} title="Not sure" about={`Nobody gets these: ${why}.`}>
@@ -567,6 +646,7 @@ export function Clothing({
   function choices(rule: ClothingRule) {
     const usual = everyone.find(({ name }) => name === rule.name)
     const outfits = rule.outfits ?? []
+    const { under, over } = parted(outfits)
     const picks = outfits.length > 0 || picking === rule.name
     const old = past
     const to = (now: ClothingRule) => setRules(rules.map((one) => (one === rule ? now : one)))
@@ -614,7 +694,7 @@ export function Clothing({
     wears.push({
       value: PICK,
       name: 'Your pick',
-      about: outfits.length ? count(outfits.length, 'outfit') : 'Choose them by picture',
+      about: picked(outfits) || 'Choose them by picture',
       picture: <Picture of={outfits[0]} pictures={pictures} />,
       off: single.length ? undefined : 'No mod has clothes',
     })
@@ -707,13 +787,16 @@ export function Clothing({
             {!outfits.length && (
               <p className="t-body muted">Choose one or more. Nothing changes before that.</p>
             )}
-            {outfits.length === 1 && rule.name === ARMIES && (
+            {!under.length && over.length > 0 && (
+              <p className="t-body">They keep the clothes of the game, with the cloak over them.</p>
+            )}
+            {under.length === 1 && rule.name === ARMIES && (
               <p className="t-body">
                 The two armies never look the same. Choose one more, or one of them keeps its own
                 clothes.
               </p>
             )}
-            {outfits.length > 1 && rule.uniform && (
+            {under.length > 1 && rule.uniform && (
               <p className="t-body">
                 {rule.name === ARMIES
                   ? 'All soldiers of one army wear the same, so each army gets one of these.'
@@ -725,14 +808,15 @@ export function Clothing({
               all={single}
               bare={bared}
               known={known}
-              chosen={outfits}
+              chosen={under}
               pictures={pictures}
               many
               disabled={saving}
-              press={(id) =>
-                pick(outfits.includes(id) ? outfits.filter((one) => one !== id) : [...outfits, id])
-              }
+              press={(id) => pick([...pressed(under, id, false), ...over])}
             />
+            {cloak(rule.name, over, true, undefined, (id) =>
+              pick([...under, ...(id ? pressed(over, id, false) : [])]),
+            )}
           </>
         ) : (
           <Choices
@@ -1044,7 +1128,7 @@ export function Clothing({
                       </button>
                       <span className="t-small muted">
                         {own
-                          ? `Your pick, ${count(own.length, 'outfit')}`
+                          ? `Your pick, ${picked(own)}`
                           : now
                             ? wear(now.kinds)
                             : 'Their own clothes'}
@@ -1064,8 +1148,10 @@ export function Clothing({
 
   /** "8 fine clothes, 4 robes. Not sure about 3: nothing says if it is fine or simple." */
   function about(mod: ClothingMod) {
-    const all = has(kindsIn(mod))
-    const own = closets.get(mod.name)!.all.filter((one) => !one.kind && !one.left)
+    const left = closets.get(mod.name)!.all.filter((one) => !one.kind && !one.left)
+    const over = alike(left.filter(({ id }) => cloaks.ids.has(id))).length
+    const own = left.filter(({ id }) => !cloaks.ids.has(id))
+    const all = [has(kindsIn(mod)), over ? count(over, 'cloak') : ''].filter(Boolean).join(', ')
     const odd = Object.entries(mod.unsure).flatMap(([why, n]) => {
       const left = mod.unsorted ? alike(own.filter((one) => one.why === why)).length : n
       return !left

@@ -36,6 +36,9 @@ export type ClothingMod = {
   /** The same as `kinds` and `unsure`, one by one. An older program does not say them. */
   clothes?: Partial<Record<Kind, Garment[]>>
   unsorted?: Record<string, Garment[]>
+  /** Cloaks, capes and scarves. In `outfits` of a rule they go over the others there, and alone
+   * over what people have on now. Nobody gets one by itself. */
+  cloaks?: Garment[]
 }
 /** An outfit or a piece. `clothingPictures` draws it. */
 export type Garment = { id: string; name: string }

@@ -186,6 +186,8 @@ export function Picture({
 
 /** Single outfits to choose from, all with a picture. */
 export function Pick({
+  title: name = 'Clothes',
+  find = 'Find clothes or a mod',
   label,
   all,
   known,
@@ -196,6 +198,9 @@ export function Pick({
   pictures,
   ...more
 }: {
+  title?: string
+  about?: string
+  find?: string
   label: string
   all: Own[]
   /** What there is of all mods, also what nobody can have. */
@@ -248,9 +253,9 @@ export function Pick({
   return (
     <Choices
       {...more}
-      title="Clothes"
+      title={name}
       label={label}
-      find="Find clothes or a mod"
+      find={find}
       large
       tools={
         there.length > 1 && (
