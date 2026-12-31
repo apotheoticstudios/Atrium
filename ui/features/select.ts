@@ -19,6 +19,22 @@ export function goal(
   }[key]
 }
 
+/** Goes with the keys of `goal` to the next line in which `same` finds a button like this one. */
+export function walk(
+  e: KeyboardEvent<HTMLElement>,
+  same: (button: Element, line: HTMLElement) => HTMLElement | null,
+) {
+  const button = (e.target as Element).closest('.at-mod button')
+  if (!button || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+  const line = button.closest<HTMLElement>('.at-mod')!
+  const every = [...e.currentTarget.querySelectorAll<HTMLElement>('.at-mod')]
+  const lines = every.filter((one) => one === line || same(button, one))
+  const to = goal(e.key, lines.indexOf(line), lines.length, line, e.currentTarget)
+  if (to === undefined) return
+  e.preventDefault()
+  if (lines[to]) same(button, lines[to])?.focus()
+}
+
 /** Picks rows as Explorer does. Rows carry their id in `data-id`. */
 export function useSelect(
   table: RefObject<HTMLElement | null>,

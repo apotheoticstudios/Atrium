@@ -12,6 +12,7 @@ import { MakeMod } from './MakeMod'
 import type { Note } from './Notice'
 import { SaveReport } from './Report'
 import { Changed, Release, RunReport } from './RunReport'
+import { shortGame } from './skyrim'
 import { Tool } from './Toolbar'
 import { count, fileName, lasted, moment } from './words'
 
@@ -239,7 +240,7 @@ function About({
         hasReport(event) ? more : ended && ended - started > 999 && lasted(ended - started),
       )}
       {isRun(event) && fact('Program', text('program'))}
-      {event.kind === 'game' && fact('Version', text('version'))}
+      {event.kind === 'game' && fact('Version', shortGame(text('version')))}
       {event.kind !== 'profile' && fact('Profile', profile)}
       {fact('Folder', event.kind === 'deploy' && String(event.details.folder ?? ''))}
       <label className="label t-small" htmlFor="at-eventnote">

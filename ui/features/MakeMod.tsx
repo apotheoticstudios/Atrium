@@ -137,7 +137,7 @@ export function MakeMod({
         }),
       )
       await refresh()
-      tell({ kind: 'check', title: 'Added ' + capture.name, text: `It is on in ${profile}.` })
+      tell({ kind: 'check', title: 'Added ' + capture.name, text: `It is active in ${profile}.` })
       close(true)
     } catch (err) {
       const { code, message } = failure(err)

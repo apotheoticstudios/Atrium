@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useImperativeHandle,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -81,6 +82,19 @@ export function Lines({
     },
   }))
   const count = heights.length
+  // The line with the focus can have moved. If it is gone, the one in its place gets the focus.
+  useLayoutEffect(() => {
+    if (focus < 0) return
+    const now = document.activeElement
+    const line = own.current!.contains(now) && now!.closest<HTMLElement>('[data-line]')
+    if (line) setFocus(Number(line.dataset.line))
+    if (now !== document.body) return
+    const next = own.current!.querySelector<HTMLElement>(
+      `[data-line="${Math.min(focus, count - 1)}"]`,
+    )
+    const button = next?.matches('[tabindex]') ? next : next?.querySelector<HTMLElement>('button')
+    button?.focus({ preventScroll: true })
+  })
   // A list that got shorter scrolls back a moment later.
   const top = Math.min(view.top, tops[count] - view.height)
   const from = lineAt(tops, top - SPARE)

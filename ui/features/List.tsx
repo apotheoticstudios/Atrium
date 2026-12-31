@@ -69,6 +69,8 @@ export function useList<T>(
   text: (item: T) => string,
   /** Its sorting and its place come back under this name. */
   place?: string,
+  /** Something else than the search leaves only a part of them, so there is no place to keep. */
+  part = false,
 ) {
   const [sort, setSort] = useState<Sort>(() => (place && left.get(place)?.sort) || null)
   const [query, setQuery] = useState('')
@@ -88,16 +90,25 @@ export function useList<T>(
 
   const titles = useRef<HTMLDivElement>(null)
   const box = () => titles.current?.parentElement
-  const now = useRef({ place, sort, wanted })
-  now.current = { place, sort, wanted }
+  const some = !!wanted || part
+  const now = useRef({ place, sort, some })
+  now.current = { place, sort, some }
+  const back = useRef(false)
   useLayoutEffect(() => {
-    if (place && box()) box()!.scrollTop = left.get(place)?.top ?? 0
-    return () => {
-      const { place, sort, wanted } = now.current
+    // The rows can come later than the page.
+    if (back.current || !items.length || !box()) return
+    back.current = true
+    if (place && !some) box()!.scrollTop = left.get(place)?.top ?? 0
+  })
+  useLayoutEffect(
+    () => () => {
+      const { place, sort, some } = now.current
       // A search does not come back, and neither does a place in what it found.
-      if (place && box()) left.set(place, { sort, top: wanted ? 0 : box()!.scrollTop })
-    }
-  }, [])
+      if (place && back.current && box())
+        left.set(place, { sort, top: some ? 0 : box()!.scrollTop })
+    },
+    [],
+  )
 
   // Up, then down, then back to the real order.
   function press(at: number) {

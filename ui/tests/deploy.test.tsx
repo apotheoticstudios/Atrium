@@ -930,6 +930,20 @@ test('tools run, and the person can name, order and pin them', async () => {
   await wait(100)
   expect(text('[role=alert]')).toBe('This program is in the list already.')
 
+  // The arrow keys stay on the same kind of button, and pass Purge while it is off.
+  const go = async (...keys: string[]) => {
+    for (const one of keys) await key(document.activeElement!, one)
+    return document.activeElement!.getAttribute('aria-label') ?? document.activeElement!.textContent
+  }
+  button('Edit SSEEdit')!.focus()
+  expect(await go('ArrowDown')).toBe('Edit Nemesis')
+  expect(await go('End')).toBe('Edit Mine')
+  button('Run Mine')!.focus()
+  expect(await go('ArrowUp', 'ArrowUp')).toBe('Run SSEEdit')
+  expect(await go('ArrowUp')).toBe('Run SSEEdit')
+  button('Move Mine')!.focus()
+  expect(await go('ArrowUp')).toBe('Move Nemesis')
+
   await press('Edit Mine')
   expect(button('Use suggested')).toBeUndefined()
   expect(button('Auto-find')!.disabled).toBe(true)

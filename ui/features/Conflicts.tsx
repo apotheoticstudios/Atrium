@@ -509,7 +509,6 @@ function Files({
   const [menu, setMenu] = useState<{ at: MenuAt; line: string; items: FileItem[] } | null>(null)
   const table = useRef<HTMLDivElement>(null)
   const drawn = useRef<LinesApi>(null)
-  const going = useRef(false)
   // As in the other view, files stay where they are until a filter is pressed.
   const still = useMemo(() => {
     const keys = (want: Want) =>
@@ -547,11 +546,6 @@ function Files({
     0,
     lines.findIndex(({ key }) => key === active),
   )
-  useEffect(() => {
-    if (!going.current) return
-    going.current = false
-    table.current?.querySelector<HTMLElement>(`[data-line="${at}"]`)?.focus({ preventScroll: true })
-  })
   if (!shown) return null
 
   const setWays = (next: Ways) => setTurned({ ...turned, [mode]: next })
@@ -562,9 +556,12 @@ function Files({
   }
   function goTo(to: number) {
     if (!lines[to]) return
-    going.current = true
-    setActive(lines[to].key)
-    drawn.current!.show(to)
+    // Only the lines in view are there to take the focus.
+    flushSync(() => {
+      setActive(lines[to].key)
+      drawn.current!.show(to)
+    })
+    table.current?.querySelector<HTMLElement>(`[data-line="${to}"]`)?.focus({ preventScroll: true })
   }
   function onKeyDown(e: KeyboardEvent<HTMLElement>) {
     const target = e.target as HTMLElement

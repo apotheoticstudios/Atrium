@@ -2421,6 +2421,11 @@ ol {
     14px 26px 28px minmax(156px, 1fr) var(--w5, 124px) var(--w6, minmax(100px, 200px))
     var(--w7, 120px) 104px;
 }
+/* Room for the ring of its button, which begins 6px further left. */
+.at-toollist .at-mod > .last {
+  overflow: clip;
+  overflow-clip-margin: 10px;
+}
 .at-app .at-toollist {
   align-self: start;
   max-height: 100%;
@@ -4344,7 +4349,12 @@ p.at-fail2:not(.warning) {
     outline: 1px solid;
     outline-offset: -1px;
   }
-  .at-track i {
+  :is(.at-moment, .at-inst .pics .opt):has(:checked) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .at-track i,
+  :is(.at-inst .opt, .at-filters .tk) input:checked::before {
     background: Highlight !important;
   }
 }
@@ -5121,7 +5131,7 @@ body {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto 72px;
 }
 /* Every page still fits beside the smallest window. */
-@media (max-height: 660px) {
+@media (max-height: 684px) {
   .at-court a:not(.gear) {
     min-height: 28px;
   }

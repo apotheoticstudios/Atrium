@@ -174,13 +174,7 @@ export function Plugins({
     () => (names ? items.filter(({ plugin }) => names.has(plugin.name)) : items),
     [items, names],
   )
-  const list = useList(
-    'plugins',
-    columns,
-    filtered,
-    text,
-    filter.kind === 'all' ? 'plugins ' + profile.id : undefined,
-  )
+  const list = useList('plugins', columns, filtered, text, 'plugins ' + profile.id, !!names)
   const visible = list.shown.map(({ plugin }) => plugin.name)
   const { chosen, setPicked, pick, focus, onKeyDown, start } = useSelect(table, visible)
   const filterBy = (wanted: (item: Item) => boolean, kind: Filter, group?: string) => {

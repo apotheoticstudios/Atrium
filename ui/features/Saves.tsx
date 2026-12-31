@@ -251,7 +251,8 @@ export function Saves({
           go={remove}
           close={() => setRemoving(false)}
         >
-          They move to the folder “removed” of this profile, which only keeps the last ones.
+          {files.length === 1 ? 'It moves' : 'They move'} to the folder “removed” of this profile,
+          which only keeps the last ones.
         </Confirm>
       )}
     </Dialog>

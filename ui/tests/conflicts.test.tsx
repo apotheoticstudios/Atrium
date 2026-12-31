@@ -243,10 +243,12 @@ test('the keyboard goes through the folders', async () => {
   expect(await go('Home')).toBe('Textures6')
   expect(await go('ArrowUp')).toBe('Textures6')
 
-  // The search keeps these keys for itself.
+  // The search keeps these keys for itself, also after one that led nowhere.
+  await go('Home')
   const search = labelled('Search files and mods')
   await act(async () => search.focus())
   await key(search, 'End')
+  await type(search, 'oak')
   expect(document.activeElement).toBe(search)
 })
 

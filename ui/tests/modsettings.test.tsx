@@ -1097,6 +1097,16 @@ test('it works with the library and a program, from the file and back into it', 
   await wait(300)
   const wishes = join(folder, 'SKSE', 'Plugins', 'AtriumSettings.txt')
   expect(readFileSync(wishes, 'utf8')).toBe('take true\n')
+
+  // In Mods, the ones that Atrium made say what they are for.
+  await mount()
+  await visit('mods')
+  const said = [...document.querySelectorAll<HTMLElement>('.at-modlist .name[data-hint]')]
+  expect(said.map((el) => el.dataset.hint).sort()).toEqual([
+    'Mod settings Output\nMade by Atrium. It puts what you chose in Mod settings into every save.',
+    'Quiet Rain',
+    'Settings of Default\nMade by Atrium, to share what you changed in Mod settings.',
+  ])
 })
 
 test('names from files become words, and all others stay as they are', () => {

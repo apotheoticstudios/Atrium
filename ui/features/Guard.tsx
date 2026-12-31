@@ -9,6 +9,8 @@ type Props = {
   /** Of a window that a tool has. */
   title?: string
   close?: () => void
+  /** It is there while another page shows, which it must not take away. */
+  hidden?: boolean
 }
 const LEFT = 'What you saved is not lost, and the rest of Atrium still works.'
 
@@ -23,8 +25,9 @@ export class Guard extends Component<Props, { failed: boolean; page?: string }> 
     return page === state.page ? null : { page, failed: false }
   }
   override render() {
-    const { title, close, page, children } = this.props
+    const { title, close, page, hidden, children } = this.props
     if (!this.state.failed) return children
+    if (hidden) return null
     const again = (
       <button className="at-btn t-strong primary" onClick={() => this.setState({ failed: false })}>
         Try again

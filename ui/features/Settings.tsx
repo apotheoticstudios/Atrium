@@ -14,6 +14,7 @@ import { bytes } from './format'
 import { VersionDialog } from './GameVersion'
 import { hint } from './Hint'
 import type { Nexus as NexusState } from './nexus'
+import { shortGame } from './skyrim'
 import { useTask } from './task'
 import { count, list, moment } from './words'
 
@@ -127,7 +128,9 @@ function Game({
         ? ''
         : game.source === 'demo'
           ? 'Demo folder'
-          : [find && game.runtime, game.skse ? 'SKSE' : 'no SKSE'].filter(Boolean).join(', ')
+          : [find && shortGame(game.runtime ?? ''), game.skse ? 'SKSE' : 'no SKSE']
+              .filter(Boolean)
+              .join(', ')
   const lost = game && !game.valid && 'Skyrim is not in this folder any more.'
   return (
     <Line label="Skyrim" path={game?.folder} about={about} message={message || lost}>

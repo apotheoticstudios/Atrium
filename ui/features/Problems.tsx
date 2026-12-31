@@ -141,13 +141,7 @@ export function Problems({
   // The last one of a group can be gone.
   const view = groups.has(wanted) ? wanted : 'All'
   const items = groups.get(view)!
-  const list = useList(
-    'problems',
-    columns,
-    items,
-    text,
-    view === 'All' ? 'problems ' + profile.id : undefined,
-  )
+  const list = useList('problems', columns, items, text, 'problems ' + profile.id, view !== 'All')
 
   // Only one row is in the way of Tab, and the arrow keys go to the others.
   const [here, setHere] = useState<string>()

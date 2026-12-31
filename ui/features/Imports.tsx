@@ -297,7 +297,8 @@ export function Imports(props: {
     ])
   // Only its page can help with a damaged one, and nobody wants many pages at once.
   const lost = (job: Job) => !!job.site && !!job.damaged
-  const many = failed.length > FEW ? failed.filter((job) => !lost(job)) : []
+  const rest = failed.filter((job) => !lost(job))
+  const many = rest.length > FEW ? rest : []
   const same = many.every((job) => job.failed === many[0].failed)
   const { front } = props
   useEffect(() => {

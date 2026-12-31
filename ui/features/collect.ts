@@ -489,7 +489,8 @@ export function useCollections({
       setRuns(await api!.run(action))
       await read()
     } catch (err) {
-      wrong(action.type === 'choose' ? 'Not saved' : `Can’t ${action.type} the installation`)(err)
+      const verb = action.type === 'continue' ? 'resume' : action.type
+      wrong(action.type === 'choose' ? 'Not saved' : `Can’t ${verb} the installation`)(err)
     }
   }
   /** Goes on with all of it, or tries one mod again. */

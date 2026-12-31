@@ -18,7 +18,7 @@ import type { Notes } from './notes'
 import { hint } from './Hint'
 import type { Newer, Nexus } from './nexus'
 import { NameSection } from './NameSection'
-import { goal } from './select'
+import { walk } from './select'
 import { endOf, landing, layout, moveLine, split, step, type Line } from './sections'
 import type { Page } from './Sidebar'
 import { idOf, useDetails, Versions } from './Versions'
@@ -79,6 +79,17 @@ const columns: Column<Item>[] = [
     value: ({ mod }) => (mod.archive ? space([mod]) : undefined),
   },
 ]
+/** What the mods are for that Atrium makes itself, by the file they are from. */
+const puts = (tool: string, into = 'the game') =>
+  `Made by Atrium. It puts what you chose in ${tool} into ${into}.`
+const made: Record<string, string> = {
+  'Files that Clothing wrote': puts('NPC clothing'),
+  'Files that Looks wrote': puts('NPC looks'),
+  'Files that Outfits wrote': puts('Outfit builder'),
+  'Files that Mod settings wrote': puts('Mod settings', 'every save'),
+  'Settings that were changed in Atrium':
+    'Made by Atrium, to share what you changed in Mod settings.',
+}
 const text = ({ mod, plugins, mark, note }: Item) => [mod.name, plugins, mark, note].join(' ')
 
 /** The names of the plugins that each version has in the load order. */
@@ -369,17 +380,11 @@ export function Mods({
           const own = rowOf(e.target) && lineOf(rowOf(e.target)!).row
           if (own) setDetailed(own.variantId)
         }}
-        onKeyDown={(e) => {
-          const button = (e.target as Element).closest('.at-mod button')
-          if (!button || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
-          const every = [...e.currentTarget.querySelectorAll<HTMLElement>('.at-mod')]
-          const row = rowOf(button)!
-          const to = goal(e.key, every.indexOf(row), every.length, row, e.currentTarget)
-          if (to === undefined) return
-          e.preventDefault()
-          const same = button.matches('.at-grip') ? '.at-grip' : '.at-state, .at-open'
-          every[to]?.querySelector<HTMLElement>(same)?.focus()
-        }}
+        onKeyDown={(e) =>
+          walk(e, (button, line) =>
+            line.querySelector(button.matches('.at-grip') ? '.at-grip' : '.at-state, .at-open'),
+          )
+        }
         onContextMenu={(e) => {
           const row = rowOf(e.target)
           if (!row) return
@@ -618,7 +623,11 @@ const ModRow = memo(function ModRow({
       <span role="cell" className="t-num muted">
         {i + 1}
       </span>
-      <span role="cell" className="name t-strong" data-hint={mod.name}>
+      <span
+        role="cell"
+        className="name t-strong"
+        data-hint={[mod.name, made[mod.archive?.filename ?? '']].filter(Boolean).join('\n')}
+      >
         {mark || note ? <span>{mod.name}</span> : mod.name}
         {mark && <i className="at-tag t-small">{mark}</i>}
         {note && <Sign name="note" text={note.length > 400 ? note.slice(0, 400) + '…' : note} />}

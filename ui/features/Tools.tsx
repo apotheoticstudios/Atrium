@@ -11,6 +11,7 @@ import type { Note } from './Notice'
 import { move } from './order'
 import type { ProgramsShelf } from './programs'
 import { Release } from './RunReport'
+import { walk } from './select'
 import { below, Tool } from './Toolbar'
 import type { Desk } from '../requests'
 import { ToolEdit } from './ToolEdit'
@@ -256,6 +257,13 @@ export function Tools({
           'at-sheet table at-mods at-toollist' + (rows.sorted || rows.query ? ' resorted' : '')
         }
         style={rows.style}
+        onKeyDown={(e) =>
+          walk(e, (button, line) => {
+            const cell = '.' + button.closest('[role=cell]')!.classList[0]
+            const place = button.matches(':last-child') ? ':last-child' : ':first-child'
+            return line.querySelector(`${cell} button${place}:not(:disabled)`)
+          })
+        }
       >
         {rows.head}
         {shown.map(({ tool, status, lack, calm, last }, i) => {
@@ -317,7 +325,11 @@ export function Tools({
                   <Mark tool={tool} />
                 </span>
               </span>
-              <span role="cell" className="name t-strong" data-hint={tool.path || undefined}>
+              <span
+                role="cell"
+                className="name t-strong"
+                data-hint={[uses(tool), tool.path].filter(Boolean).join('\n')}
+              >
                 {tool.name}
               </span>
               <span role="cell" className="status t-small">

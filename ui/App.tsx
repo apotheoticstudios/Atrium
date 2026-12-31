@@ -1410,25 +1410,27 @@ export function App(props: AppProps) {
             />
           )}
           {browsed.current && (
-            <Browse
-              hidden={page !== 'browse'}
-              at={page === 'browse' ? at : undefined}
-              nexus={nexus}
-              variants={data.variants}
-              rows={profile.rows}
-              links={data.bookmarks}
-              openLink={library?.open}
-              perform={perform}
-              settings={() => go('settings', 'Downloads')}
-              collections={
-                props.collections && {
-                  api: props.collections,
-                  shelf: collections,
-                  runtime,
-                  show: () => go('collections'),
+            <Guard page="browse" hidden={page !== 'browse'}>
+              <Browse
+                hidden={page !== 'browse'}
+                at={page === 'browse' ? at : undefined}
+                nexus={nexus}
+                variants={data.variants}
+                rows={profile.rows}
+                links={data.bookmarks}
+                openLink={library?.open}
+                perform={perform}
+                settings={() => go('settings', 'Downloads')}
+                collections={
+                  props.collections && {
+                    api: props.collections,
+                    shelf: collections,
+                    runtime,
+                    show: () => go('collections'),
+                  }
                 }
-              }
-            />
+              />
+            </Guard>
           )}
           {page === 'downloads' && (
             <Downloads
