@@ -650,6 +650,19 @@ fn a_program_that_unpacks_itself_gives_its_archive() {
         assert_eq!(lab.code(&other), "PROGRAM");
         assert_eq!(copy(&other).unwrap_err().code, "PROGRAM");
     }
+    // Getting the archive out can take long, and stops at once.
+    let large = vec![7; 3 * CHUNK];
+    let archive = solid(&[("Oak.bsa", &large)], vec![EncoderMethod::COPY.into()]);
+    let path = lab.0.path().join("Large.exe");
+    fs::write(&path, program(&archive)).unwrap();
+    let mut copied = 0;
+    let stopped = open(&path, lab.0.path(), &mut |step| {
+        assert_eq!(step.stage, "Copying archive");
+        copied = step.done;
+        copied == 0
+    });
+    assert_eq!(stopped.err().unwrap().code, "CANCELLED");
+    assert_eq!(copied, CHUNK as u64);
     // Everything in the header that Atrium reads.
     for at in (0..2).chain(0x3C..0x40).chain(0x80..0xC0) {
         for byte in [0, 1, 0x7F, 0x80, 0xFF] {

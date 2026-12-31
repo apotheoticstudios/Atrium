@@ -92,6 +92,16 @@ fn several_archives_do_not_count_on_the_same_space() {
     assert!(room('C', 50, 40).is_ok());
     first.used(50);
     drop((first, other));
+    // Half of a large file is written, and so half of the drive is free.
+    let large = room('C', 100, 100).unwrap();
+    let mut file = super::Noted {
+        input: &mut std::io::repeat(7),
+        room: &large,
+    };
+    std::io::Read::read_exact(&mut file, &mut [0; 50]).unwrap();
+    assert!(room('C', 50, 1).is_err());
+    assert!(room('C', 51, 1).is_ok());
+    drop(large);
     let huge = Room::of(&PLANNED, 'C', None, u64::MAX).unwrap();
     let more = Room::of(&PLANNED, 'C', None, 5).unwrap();
     drop((huge, more));

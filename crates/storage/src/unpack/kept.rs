@@ -267,8 +267,17 @@ mod tests {
         let id = world.import(&package, "1").unwrap();
         assert_eq!(world.files(&id).len(), 5);
         assert_eq!(world.store.verify(|_| true).unwrap().damaged, []);
-        assert!(world.store.stored_package(&id, |_| true).is_ok());
         drop(package);
+
+        // Many can wait to be installed again, and only the one that is open takes up space.
+        world.store.stored_archive(&id).unwrap();
+        assert_eq!(world.staged(), 0);
+        let again = world.store.stored_package(&id, |_| true).unwrap();
+        assert_eq!(world.staged(), 1);
+        again.unpack(&staging, true, |_| true).unwrap();
+        // The library has the archive, so nobody copies it.
+        assert_eq!(world.staged(), 1);
+        drop(again);
         assert_eq!(world.staged(), 0);
     }
 

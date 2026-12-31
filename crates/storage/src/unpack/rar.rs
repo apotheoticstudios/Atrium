@@ -541,8 +541,8 @@ fn unpack_by(
             }
         };
         // A long number is in folders of its own.
-        let made = |folder: &Path| real.keys().any(|at| at != folder && at.starts_with(folder));
-        for folder in folders.iter().skip(1).filter(|folder| !made(folder)) {
+        let made: HashSet<_> = real.keys().flat_map(|at| at.ancestors().skip(1)).collect();
+        for folder in folders.iter().skip(1).filter(|at| !made.contains(&***at)) {
             names.add(&[&slashes(folder)], true, 0)?;
         }
         for (path, bytes) in &found {
@@ -651,6 +651,9 @@ mod tests {
             let (promised, foreign) = promised(&path).unwrap();
             let names: Vec<_> = foreign.iter().map(|foreign| &*foreign.name).collect();
             assert_eq!(names, [files[1].0, files[2].0, files[3].0]);
+            // Its copy with the numbers can be large.
+            let stopped = numbered(&path, &foreign, dir.path(), &mut |_| false);
+            assert_eq!(stopped.err().unwrap().code, "CANCELLED");
             let unpacked = unpack_by(vec![], &path, promised, &foreign, dir.path(), &mut |_| true);
             let ((members, _), Reader::Unpacked(unpacked)) = unpacked.unwrap() else {
                 panic!("another program unpacks it");
