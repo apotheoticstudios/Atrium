@@ -2531,6 +2531,20 @@ fn community_shaders_says_itself_what_it_starts_with() {
 }
 
 #[test]
+fn a_read_only_file_gets_the_value_and_stays_read_only() {
+    let data = Data::new("read-only");
+    data.write("SKSE/Plugins/Lamp.dll", "");
+    data.write("SKSE/Plugins/Lamp.ini", "iSize=1\n");
+    let file = data.0.join("SKSE/Plugins/Lamp.ini");
+    let mut only = file.metadata().unwrap().permissions();
+    only.set_readonly(true);
+    fs::set_permissions(&file, only).unwrap();
+    data.run("set", &["Lamp.ini", "iSize", "5"]).unwrap();
+    assert_eq!(data.text("SKSE/Plugins/Lamp.ini"), "iSize=5\n");
+    assert!(file.metadata().unwrap().permissions().readonly());
+}
+
+#[test]
 fn a_thousand_files_take_a_moment() {
     let data = Data::new("thousand");
     for n in 0..1000 {

@@ -1,7 +1,7 @@
 //! The settings files of SKSE plugins, INI and TOML. No menu describes them, so the value that is
 //! there now says what kind of setting it is, and the comments beside it are the help.
 use crate::chords::Form;
-use crate::menus::{Look, Menus, Mod, Page, Place, Setting, at, is_wanted, save};
+use crate::menus::{Look, Menus, Mod, Page, Place, Setting, at, is_wanted, replace, save};
 use crate::value::Kind;
 use crate::{chords, comments, entries, ini, letters, presets};
 use serde_json::Value;
@@ -152,8 +152,8 @@ pub fn repair(data: &Path, first: Option<&Path>, name: &str) -> Result<(), Strin
     let done = match &brought {
         Some(brought) => fs::write(&new, brought)
             .and_then(|()| fs::copy(&file, &old))
-            .and_then(|_| fs::rename(&new, &file)),
-        None => fs::rename(&file, &old),
+            .and_then(|_| replace(&new, &file)),
+        None => replace(&file, &old),
     };
     done.map_err(|e| {
         let _ = fs::remove_file(&new);

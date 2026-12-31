@@ -7,7 +7,8 @@ use crate::{comments, dmenu, entries, ini, json, keys, letters, plugins, saves};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
-use std::{fs, io};
+use std::time::Duration;
+use std::{fs, io, thread};
 
 #[derive(Serialize)]
 pub struct Menus {
@@ -697,11 +698,37 @@ pub fn save(file: &Path, text: &str) -> Result<(), String> {
     ))?;
     let saved = fs::create_dir_all(folder)
         .and_then(|()| fs::write(&new, text))
-        .and_then(|()| fs::rename(&new, file));
+        .and_then(|()| replace(&new, file));
     saved.map_err(|e| {
         let _ = fs::remove_file(&new);
         at(file, e)
     })
+}
+
+/// Puts `new` in the place of `file`, which stays read-only if somebody made it so. Many guides say
+/// so, to keep a game or a plugin from writing there, and Windows does not replace such a file.
+pub fn replace(new: &Path, file: &Path) -> io::Result<()> {
+    let old = file.metadata().map(|data| data.permissions());
+    let old = old.ok().filter(|old| old.readonly());
+    if let Some(mut open) = old.clone().filter(|_| cfg!(windows)) {
+        #[expect(clippy::permissions_set_readonly_false, reason = "only on Windows")]
+        open.set_readonly(false);
+        fs::set_permissions(file, open)?;
+    }
+    // A virus scanner or OneDrive can hold a file for a moment there. These are access denied, and
+    // that somebody else uses it.
+    let is_busy = |e: &io::Error| cfg!(windows) && matches!(e.raw_os_error(), Some(5 | 32 | 33));
+    let mut pauses = [10, 50, 200, 700].into_iter();
+    let done = loop {
+        match (fs::rename(new, file), pauses.next()) {
+            (Err(e), Some(pause)) if is_busy(&e) => thread::sleep(Duration::from_millis(pause)),
+            (done, _) => break done,
+        }
+    };
+    if let Some(old) = old {
+        fs::set_permissions(file, old)?;
+    }
+    done
 }
 
 #[cfg(test)]
