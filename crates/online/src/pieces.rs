@@ -1,14 +1,17 @@
 //! One file over several connections, as Vortex does it. A server often gives each of them only so
 //! much, however fast the line is. The pieces come out in their order, so nobody else has to know.
 use crate::{
-    downloads::content_range,
+    downloads::{content_range, stopped, TICK},
     http::{self, OFFLINE, UNEXPECTED},
     Failure, Result,
 };
 use std::{
     collections::VecDeque,
     io::Read,
-    sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Condvar, Mutex, MutexGuard, PoisonError,
+    },
     thread,
 };
 use ureq::{http::Response, Body, BodyReader};
@@ -61,10 +64,10 @@ impl Source {
         }
     }
     /// As for any reader, nothing is the end.
-    pub fn read(&mut self, buffer: &mut [u8]) -> Result<usize> {
+    pub fn read(&mut self, buffer: &mut [u8], stop: &AtomicBool) -> Result<usize> {
         match self {
             Self::One(body) => body.read(buffer).map_err(|_| OFFLINE),
-            Self::Several(pieces) => pieces.read(buffer),
+            Self::Several(pieces) => pieces.read(buffer, stop),
         }
     }
     /// How much is here that nobody has read yet.
@@ -146,6 +149,9 @@ impl Shared {
         let (start, end) = self.rest.place(number);
         let mut start = {
             let state = self.state();
+            if state.over {
+                return Ok(());
+            }
             start + state.pieces[at(&state)].len() as u64
         };
         let ends = answer.is_none();
@@ -193,9 +199,13 @@ impl Pieces {
         }
         pieces
     }
-    fn read(&self, buffer: &mut [u8]) -> Result<usize> {
+    fn read(&self, buffer: &mut [u8], stop: &AtomicBool) -> Result<usize> {
         let mut state = self.0.state();
         loop {
+            // A server that sends nothing must not hold up a pause.
+            if stop.load(Ordering::Relaxed) {
+                return Err(stopped());
+            }
             let (start, end) = self.0.rest.place(state.past);
             let read = state.read;
             let here = state.pieces.front().map_or(&[][..], |piece| &piece[read..]);
@@ -217,7 +227,8 @@ impl Pieces {
                 Some((number, failure)) if *number == state.past => return Err(failure.clone()),
                 _ => (),
             }
-            state = self.0.wait(state);
+            let waited = self.0.changed.wait_timeout(state, TICK);
+            state = waited.unwrap_or_else(PoisonError::into_inner).0;
         }
     }
     fn ahead(&self) -> u64 {

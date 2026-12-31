@@ -41,7 +41,7 @@ const TRIES: u32 = 3;
 /// says why nothing happens.
 const TRIES_OFFLINE: u32 = if cfg!(test) { 20 } else { 120 };
 const PAUSE: Duration = Duration::from_millis(if cfg!(test) { 5 } else { 1000 });
-const TICK: Duration = Duration::from_millis(100);
+pub(crate) const TICK: Duration = Duration::from_millis(100);
 const PART: &str = "part";
 const DETAILS: &str = "details.json";
 const LOG: &str = "log.json";
@@ -258,7 +258,7 @@ fn parts(folder: &Path) -> impl Iterator<Item = PathBuf> {
 fn length(path: &Path) -> u64 {
     path.symlink_metadata().map_or(0, |meta| meta.len())
 }
-fn stopped() -> Failure {
+pub(crate) fn stopped() -> Failure {
     Failure::new("CANCELLED", "Cancelled. Nothing was changed.")
 }
 fn missing() -> Failure {
@@ -832,14 +832,15 @@ impl Downloads {
         let (mut server, mut damaged) = (0, false);
         // How often several connections may break off before one has to do. Nexus Mods limits the
         // speed of a free account, which gets mods with a pass and can also get a collection.
-        let mut chances: u8 = match pass.is_none() && collection.is_none() {
+        let most: u8 = match pass.is_none() && collection.is_none() {
             true => 3,
             false => 0,
         };
+        let mut chances = most;
         let mut sum = Sum::default();
         loop {
             let from = &mirrors[server % mirrors.len()];
-            let received = self.receive(&part, from, &mut details, &mut sum, chances > 0, stop);
+            let received = self.receive(&part, from, &mut details, &mut sum, &mut chances, stop);
             let Err(failure) = received.and_then(|()| {
                 details.sums = std::mem::take(&mut sum).finish(&part.symlink_metadata()?);
                 self.complete(&part, details.clone(), stop)
@@ -859,15 +860,16 @@ impl Downloads {
                 // everything starts over.
                 server += 1;
             }
-            chances = match failure.code == UNEXPECTED.code {
-                true => 0,
-                false => chances.saturating_sub(1),
-            };
+            if failure.code == UNEXPECTED.code {
+                chances = 0;
+            }
             // The servers stop accepting their addresses after a few hours.
             let expired = failure.code == LINK_EXPIRED.code;
             self.pause_after(failure, id, &mut tries, stop)?;
             if expired {
                 mirrors = ask(&mut tries)?;
+                // Several connections do not say that this was all.
+                chances = most;
             }
         }
     }
@@ -987,8 +989,6 @@ impl Downloads {
                 }
             }
         };
-        // What is true if nothing more happens, such as after a restart of Atrium.
-        details.error = Some(STOPPED.into());
         let id = details.id();
         if entries.iter().any(|e| e.details.id() == id && e.busy) {
             return Err(Failure::new(
@@ -1003,7 +1003,10 @@ impl Downloads {
             }
         }
         fs::create_dir_all(&folder)?;
+        // What is true if nothing more happens, such as after a restart of Atrium.
+        details.error = Some(STOPPED.into());
         self.write(&details)?;
+        details.error = None;
         entries.retain(|entry| entry.details.id() != id);
         entries.push(Entry {
             state: State::Running,
@@ -1144,14 +1147,15 @@ impl Downloads {
         Ok(())
     }
 
-    /// Fetches what is missing of the file, over `several` connections if that is worth it.
+    /// Fetches what is missing of the file, over several connections if that is worth it and
+    /// there are `chances` left.
     fn receive(
         &self,
         part: &Path,
         server: &Url,
         details: &mut Details,
         sum: &mut Sum,
-        several: bool,
+        chances: &mut u8,
         stop: &AtomicBool,
     ) -> Result<()> {
         let mut done = length(part);
@@ -1208,12 +1212,15 @@ impl Downloads {
         let ranges = answer.status() == 206 || header("accept-ranges") == Some("bytes");
         let known = details.partial.as_ref();
         let validator = known.and_then(|known| known.validator.clone());
-        let validator = validator.filter(|_| several && ranges && missing >= LEAST);
-        let rest = validator.map(|validator| Rest {
-            server: server.clone(),
-            validator,
-            from: done,
-            total,
+        let validator = validator.filter(|_| *chances > 0 && ranges && missing >= LEAST);
+        let rest = validator.map(|validator| {
+            *chances -= 1;
+            Rest {
+                server: server.clone(),
+                validator,
+                from: done,
+                total,
+            }
         });
         let mut source = Source::new(answer, rest);
         let mut buffer = vec![0; 128 * 1024];
@@ -1239,7 +1246,7 @@ impl Downloads {
                 let id = id.clone();
                 (self.tell)(Event::Progress { id, done, total });
             }
-            match source.read(&mut buffer) {
+            match source.read(&mut buffer, stop) {
                 Ok(0) if done == total => break Ok(()),
                 Ok(0) => break Err(OFFLINE),
                 Err(failure) => break Err(failure),

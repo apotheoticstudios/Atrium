@@ -806,6 +806,49 @@ fn several_connections_can_fail_and_change_their_mind() {
     same(&setup.ready().path, large());
     assert!(ranges(&server).last().unwrap().ends_with('-'));
 
+    // The connection is away for a while, and afterwards there are several again.
+    let calls = Mutex::new(0);
+    let (server, api) = shop(PLAIN, &["cdn"], move |_, request| {
+        let mut calls = calls.lock().unwrap();
+        *calls += 1;
+        let whole = file(request, large(), "a");
+        match *calls {
+            1 => Reply {
+                cut: 100_000,
+                ..whole
+            },
+            2..=12 => Reply {
+                head: String::new(),
+                cut: 0,
+                ..whole
+            },
+            _ => whole,
+        }
+    });
+    let setup = Setup::new(api);
+    setup.downloads.add(7, 8, None).unwrap();
+    same(&setup.ready().path, large());
+    assert!(!ranges(&server).last().unwrap().ends_with('-'));
+
+    // The same once the address is too old, which only one connection can tell.
+    let old = AtomicBool::new(true);
+    let (server, api) = shop(PLAIN, &["cdn"], move |_, request| {
+        let whole = file(request, large(), "a");
+        let Some(range) = field(request, "range") else {
+            let cut = 100_000;
+            return Reply { cut, ..whole };
+        };
+        if !old.load(Ordering::Relaxed) {
+            return whole;
+        }
+        old.store(!range.ends_with('-'), Ordering::Relaxed);
+        reply(403, "", "")
+    });
+    let setup = Setup::new(api);
+    setup.downloads.add(7, 8, None).unwrap();
+    same(&setup.ready().path, large());
+    assert!(!ranges(&server).last().unwrap().ends_with('-'));
+
     // The file changes while its pieces arrive.
     let new = || [&b"new"[..], large()].concat();
     let calls = Mutex::new(0);
@@ -820,6 +863,25 @@ fn several_connections_can_fail_and_change_their_mind() {
     let setup = Setup::new(api);
     setup.downloads.add(7, 8, None).unwrap();
     same(&setup.ready().path, &new());
+}
+
+#[test]
+fn a_server_that_sends_nothing_holds_up_no_cancel() {
+    let (_server, api) = shop(PLAIN, &["cdn"], |_, request| Reply {
+        pause: Duration::from_secs(field(request, "range").map_or(0, |_| 25)),
+        ..file(request, large(), "a")
+    });
+    let setup = Setup::new(api);
+    setup.downloads.add(7, 8, None).unwrap();
+    setup.wait(|_, event| matches!(event, Event::Progress { done: 1.., .. }).then_some(()));
+    // By then it waits for the second piece.
+    thread::sleep(Duration::from_millis(300));
+    let started = Instant::now();
+    setup.downloads.remove("7-8").unwrap();
+    while setup.downloads.add(7, 8, None).is_err() {
+        assert!(started.elapsed() < Duration::from_secs(15));
+        thread::sleep(Duration::from_millis(20));
+    }
 }
 
 #[test]
@@ -904,6 +966,8 @@ fn a_file_from_the_window_of_a_site_is_checked_and_kept() {
         (own.state, own.outside, own.total),
         (State::Running, true, None)
     );
+    // Only a restart would find it stopped.
+    assert!(own.details.error.is_none());
     // Windows says how large it will be. What it has is never less than before.
     assert!(setup.downloads.received("site-2", 5, Some(13)));
     let own = find(&setup, "site-2");
