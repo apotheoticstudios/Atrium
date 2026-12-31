@@ -149,16 +149,20 @@ export function shareOf(
   })
   const comes = Object.fromEntries(sides) as Record<Side, Map<string, number>>
   const value = (sex: Side, kind: string) => Math.round(comes[sex].get(kind) ?? 0)
-  /** What the user chose for the types beside this one. */
-  const beside = (numbers: Numbers, kind: string) =>
+  /** What the user chose for the types beside this one, if there is still something of them. */
+  const beside = (sex: Side, numbers: Numbers, kind: string) =>
     Object.entries(numbers).reduce(
-      (sum, [one, n]) => sum + (one !== kind && above(one) === above(kind) ? n : 0),
+      (sum, [one, n]) =>
+        sum + (one !== kind && above(one) === above(kind) && comes[sex].has(one) ? n : 0),
       0,
     )
-  const most = (sex: Side, kind: string): number =>
-    isFree(kind)
-      ? 100
-      : Math.max(0, (above(kind) ? most(sex, above(kind)) : 100) - beside(numbersOf(sex), kind))
+  const most = (sex: Side, kind: string): number => {
+    // Such as shapes for men, if all are for women.
+    if (!comes[sex].has(kind)) return 0
+    if (isFree(kind)) return 100
+    const whole = above(kind) ? most(sex, above(kind)) : 100
+    return Math.max(0, whole - beside(sex, numbersOf(sex), kind))
+  }
   return {
     value,
     most,
@@ -173,7 +177,7 @@ export function shareOf(
       if (sum > share)
         for (const one of below) numbers[one] = Math.floor((numbers[one]! * share) / sum)
       for (let one = kind; above(one); one = above(one)) {
-        const all = beside(numbers, one) + numbers[one]!
+        const all = beside(sex, numbers, one) + numbers[one]!
         if (all <= value(sex, above(one))) break
         numbers[above(one)] = all
       }
