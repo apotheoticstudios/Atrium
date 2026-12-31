@@ -573,8 +573,15 @@ pub(crate) fn write(lines: &[Line]) -> Vec<u8> {
 }
 
 /// Skyrim writes Windows-1252. Some tools save UTF-8, which accents in Windows-1252 hardly ever
-/// look like by accident.
+/// look like by accident. Skyrim's own launcher writes UTF-16 on some PCs.
 pub(crate) fn decode(bytes: &[u8]) -> String {
+    if let Some(wide) = bytes.strip_prefix(b"\xFF\xFE") {
+        let units = wide.chunks_exact(2);
+        let units = units.map(|c| u16::from_le_bytes([c[0], c[1]]));
+        return char::decode_utf16(units)
+            .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
+            .collect();
+    }
     match std::str::from_utf8(bytes) {
         Ok(text) => text.trim_start_matches('\u{FEFF}').to_owned(),
         Err(_) => bytes

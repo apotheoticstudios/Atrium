@@ -439,16 +439,5 @@ pub(crate) fn text(events: &Events, library: &Path, digest: &str) -> Option<Stri
     let bytes = bytes
         .or_else(|| in_library("blobs"))
         .or_else(|| in_library("backups"))?;
-    // Skyrim's own launcher writes UTF-16 on some PCs.
-    Some(match bytes.strip_prefix(b"\xFF\xFE") {
-        Some(wide) => {
-            let units = wide
-                .chunks_exact(2)
-                .map(|c| u16::from_le_bytes([c[0], c[1]]));
-            char::decode_utf16(units)
-                .map(|c| c.unwrap_or(char::REPLACEMENT_CHARACTER))
-                .collect()
-        }
-        None => crate::plugins::decode(&bytes),
-    })
+    Some(crate::plugins::decode(&bytes))
 }

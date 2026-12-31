@@ -1,8 +1,11 @@
 //! Changes single settings in an INI file and leaves every other byte as it is.
 //!
 //! Windows reads the first of several equal keys, so that is the one that changes.
+//! A file in UTF-16 becomes one like those that Skyrim itself writes.
+use crate::plugins;
 use atrium_scan::settings;
 use serde::{Deserialize, Serialize};
+use std::borrow::Cow;
 
 /// One setting. None as a value means that there is none.
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
@@ -16,6 +19,12 @@ pub struct IniSetting {
 /// Each byte becomes one letter, so that any text comes back as it was.
 fn letters(bytes: &[u8]) -> String {
     bytes.iter().copied().map(char::from).collect()
+}
+fn plain(bytes: &[u8]) -> Cow<'_, [u8]> {
+    match bytes.starts_with(b"\xFF\xFE") {
+        true => plugins::encode(&plugins::decode(bytes)).into(),
+        false => bytes.into(),
+    }
 }
 
 /// All settings in the order of their sections and keys.
@@ -32,13 +41,16 @@ pub(crate) fn read(text: &str) -> Vec<IniSetting> {
 /// What has to be set in `old` to say the same as `new`. None if they cannot be compared.
 pub(crate) fn difference(old: &[u8], new: &[u8]) -> Option<Vec<(String, String, Option<Vec<u8>>)>> {
     let bytes = |text: &str| text.chars().map(|c| c as u8).collect();
-    let (old, new) = (letters(old), letters(new));
+    let (old, new) = (letters(&plain(old)), letters(&plain(new)));
     let all = settings(&old, &new).ok()?.into_iter();
     let all = all.map(|s| (s.section.into(), s.key.into(), s.after.map(bytes)));
     Some(all.collect())
 }
 
 pub(crate) fn set(text: &mut Vec<u8>, section: &str, key: &str, value: Option<&[u8]>) {
+    if let Cow::Owned(plain) = plain(text) {
+        *text = plain;
+    }
     let is = |a: &[u8], b: &str| letters(a.trim_ascii()).eq_ignore_ascii_case(b.trim());
     let end: &[u8] = match text.windows(2).any(|two| two == b"\r\n") || !text.contains(&b'\n') {
         true => b"\r\n",
@@ -170,6 +182,25 @@ mod tests {
         let mut text = odd.clone();
         set(&mut text, "A", "b", Some(b"1"));
         assert_eq!(text, [&odd[..], b"b=1\r\n"].concat());
+    }
+
+    #[test]
+    fn a_file_of_the_launcher_in_utf_16_says_the_same() {
+        let wide = |text: &str| {
+            let units = text.encode_utf16().flat_map(u16::to_le_bytes);
+            [b"\xFF\xFE".to_vec(), units.collect()].concat()
+        };
+        let text = "[A]\r\nx=1\r\nname=\u{e9}\r\n";
+        let mut changed = wide(text);
+        set(&mut changed, "a", "X", Some(b"2"));
+        assert_eq!(changed, b"[A]\r\nX=2\r\nname=\xE9\r\n");
+        assert_eq!(
+            difference(b"[A]\r\nx=1\r\nname=\xE9\r\n", &wide(text)),
+            Some(vec![])
+        );
+        let new = wide("[A]\r\nx=5\r\nname=\u{e9}\r\n");
+        let x = ("A".to_owned(), "x".to_owned(), Some(b"5".to_vec()));
+        assert_eq!(difference(&wide(text), &new), Some(vec![x]));
     }
 
     #[test]
