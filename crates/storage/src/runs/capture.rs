@@ -3,7 +3,7 @@
 use super::watch::{since_1970, Folder};
 use crate::{
     deployment::is_reserved,
-    events::{now, Event, FileChange, Happened},
+    events::{now, Event, Happened},
     journal::retry,
     launcher::{is_regular, kind_of},
     library::{self, ImportResult, Metadata, NewFile, NewVersion},
@@ -117,7 +117,7 @@ impl Store {
         let name = output.file_name().unwrap_or_default().to_string_lossy();
         match kind_of(program) {
             Some("texgen") => (),
-            Some("xlodgen") if self.is_saved(&target.id, &name)? => (),
+            Some("xlodgen") if self.waiting(&target.id, &name, i64::MAX)?.is_empty() => (),
             _ => return Ok(()),
         }
         for entry in fs::read_dir(output)? {
@@ -129,8 +129,9 @@ impl Store {
         }
         Ok(())
     }
-    /// Whether the mod has all that good runs wrote into this folder.
-    fn is_saved(&self, profile: &str, output: &str) -> Result<bool> {
+    /// What good runs before this one wrote into this folder, but the mod never got, such as after a
+    /// full drive. The answer has folded paths.
+    fn waiting(&self, profile: &str, output: &str, before: i64) -> Result<HashSet<String>> {
         let runs = {
             let db = self.2.db();
             let mut find = db.prepare(
@@ -139,27 +140,28 @@ impl Store {
                      AND json_extract(c.details,'$.from')=e.id AND c.outcome='done'),
                  COALESCE(json_extract(details,'$.said'),json_extract(details,'$.verdict'),'unclear')
                  FROM events e WHERE kind='tool' AND profile_id=?1
-                 AND json_extract(details,'$.output')=?2 ORDER BY id DESC",
+                 AND json_extract(details,'$.output')=?2 AND id<?3 ORDER BY id DESC",
             )?;
-            let runs = find.query_map([profile, output], |r| {
+            let runs = find.query_map(params![profile, output, before], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get::<_, String>(2)?))
             })?;
             runs.collect::<rusqlite::Result<Vec<(i64, bool, String)>>>()?
         };
         let folder = format!("{OUTPUT}/{output}/");
+        let mut files = HashSet::new();
         for (id, captured, verdict) in runs {
             if captured {
                 break;
             }
-            let wrote = |change: &FileChange| {
-                change.kind != Happened::Removed && change.path.starts_with(&folder)
-            };
-            let worked = matches!(&*verdict, "good" | "unclear");
-            if worked && self.2.all_files(id)?.iter().any(wrote) {
-                return Ok(false);
+            if !matches!(&*verdict, "good" | "unclear") {
+                continue;
             }
+            let wrote = self.2.all_files(id)?.into_iter().filter(|change| {
+                change.kind != Happened::Removed && change.path.starts_with(&folder)
+            });
+            files.extend(wrote.map(|change| fold(&change.path)));
         }
-        Ok(true)
+        Ok(files)
     }
 
     /// Adds the files as a new version of a mod with this name and turns it on in the profile, in
@@ -224,6 +226,7 @@ impl Store {
         // All tools of a profile used to share one folder.
         let own = run.details.get("output").and_then(|v| v.as_str());
         let mut own = own.unwrap_or_default().to_owned();
+        let waiting = self.waiting(&target.id, &own, event)?;
         let lods = matches!(kind, Some("dyndolod" | "texgen"));
         let folder = folder.filter(|folder| {
             run.profile_id.as_ref() == Some(&target.id) && folder.path.join(&own).is_dir()
@@ -260,7 +263,8 @@ impl Store {
                 }
                 let old = || data_path(&path).is_some_and(|(_, key)| had.contains_key(&key));
                 // `make_room` left only what is not in the mod yet.
-                if new || kind == Some("xlodgen") || old() {
+                let missing = kind == Some("xlodgen") || waiting.contains(&fold(&spelled));
+                if new || missing || old() {
                     wrote |= new && !is_clutter(&fold(&path));
                     files.push((spelled, false));
                 }

@@ -948,6 +948,33 @@ fn the_output_of_pandora_keeps_its_mod_up_to_date() {
     assert_eq!((made.count(), families.len()), (2, 1));
 }
 
+/// Such as after a full drive, or when nobody saw how it ended.
+#[test]
+fn a_mod_gets_what_it_lacks_from_the_runs_before() {
+    let mut lab = Lab::new();
+    lab.add_pandora();
+    let target = lab.world.target();
+    let pause = || std::thread::sleep(Duration::from_millis(100));
+    lab.pandora(&target, &[("meshes/failed.hkx", "one")], 1);
+    pause();
+    lab.pandora(&target, &[("meshes/a.hkx", "one")], 0);
+    pause();
+    let event = lab.pandora(&target, &[("meshes/b.hkx", "one")], 0);
+    assert_eq!(lab.output(&event, &target).1, Made::Added);
+    let made = lab.profile("default").rows[0].variant_id.clone();
+    assert_eq!(lab.paths(&made), ["meshes/a.hkx", "meshes/b.hkx"]);
+
+    // Somebody took that mod away, so nothing waits for it any more.
+    lab.world.saved();
+    lab.world.save();
+    pause();
+    let target = lab.world.target();
+    let event = lab.pandora(&target, &[("meshes/c.hkx", "one")], 0);
+    assert_eq!(lab.output(&event, &target).1, Made::Added);
+    let made = lab.profile("default").rows[0].variant_id.clone();
+    assert_eq!(lab.paths(&made), ["meshes/c.hkx"]);
+}
+
 const XLODGEN: &str = "local.library/profiles/default/output/xlodgen_output/textures";
 
 /// xLODGen skips every terrain texture that is there already, and TexGen has to start without the
