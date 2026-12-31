@@ -334,7 +334,7 @@ async function made(
       sent.push(body.rules)
       const is = answer(body.rules)
       if (typeof is === 'string') throw { code: 'LOOKS', message: is }
-      const some = body.rules.everybody || body.rules.rules.length
+      const some = body.rules.everybody || body.rules.heights || body.rules.rules.length
       return some ? is : { ...is, plan: null, needed: false }
     }
     if (type === 'keepLooks') throw { code: 'LOOKS', message: 'The disk is full.' }
@@ -480,7 +480,7 @@ test('a look for one person says what comes of it', async () => {
   expect(await meet('Plain', 'Shape', 'Lean')).toBe('Nothing changes yetNo rule that fits has one.')
   // Several people can have one of several shapes.
   await meet('Bandit', 'Shape', 'Lean')
-  expect(text('.at-logbar:has(h2)')).toBe('Bandit2 people')
+  expect(text('.at-logbar:has(h2)')).toBe('Bandit2 peopleChoose clothes')
   await choose('Shape of Bandit', 'Slim')
   await looked()
   expect(sent.at(-1)!.rules[0]!.presets).toEqual(['Lean', 'Slim'])
@@ -626,6 +626,35 @@ test('a pinned one opens its own window from every page', async () => {
   await press('Run NPC clothing')
   expect(document.querySelectorAll('.at-bench')).toHaveLength(1)
   expect(text('.at-bench h2')).toBe('NPC clothing')
+})
+
+test('people can have a height of their own, also without anything else', async () => {
+  const sent = await made(() => ({ ...IS, needed: true, plan: { ...IS.plan!, npcs: [] } }))
+  await press('Different heights')
+  await looked()
+  expect(sent.at(-1)).toEqual({ everybody: false, rules: [], player: null, heights: true })
+  expect(status()).toBe('Everybody gets a height of their own once you save.')
+  await press('Different heights')
+  await looked()
+  expect(text('.at-bench footer')).not.toContain('Undo changes')
+})
+
+test('the clothes of the same person are one press away', async () => {
+  await made(() => TWO)
+  await press('Give everyone a look')
+  await looked()
+  await find('hilde')
+  await press('Hilde')
+  await press('Choose a look: Hilde')
+  await choose('Shape of Hilde', 'Slim')
+  await press('Choose clothes')
+  await until(() => document.querySelector('.at-bench h2')?.textContent === 'NPC clothing')
+  await until(() => document.querySelector('.at-logbar h2')?.textContent === 'Hilde')
+  await press('Choose a look')
+  await until(() => document.querySelector('.at-bench h2')?.textContent === 'NPC looks')
+  // What was chosen is still there, and so is the page.
+  expect(text('.at-logbar h2')).toBe('Hilde')
+  expect(chosen('Shape of Hilde')).toEqual(['Slim'])
 })
 
 test('a problem that another tool can repair opens that tool', async () => {

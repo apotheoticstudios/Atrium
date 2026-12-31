@@ -28,12 +28,14 @@ import {
   Everybody,
   Kept,
   ONE,
+  Other,
   put,
   ruleOf,
   sexOf,
   sizeOf,
   together,
   type Chosen,
+  type Open,
 } from './Person'
 import { RailLine } from './Rail'
 import { people, same, type Wardrobe } from './dress'
@@ -66,6 +68,8 @@ export function Clothing({
   name,
   off,
   deploy,
+  open,
+  who,
   supply,
   close,
   children,
@@ -77,6 +81,10 @@ export function Clothing({
   off?: string
   /** Puts the profile into the game first. It is there already without this. */
   deploy?: () => void
+  /** Opens the window of another tool, maybe for one person. Nothing if that tool is not there. */
+  open: Open
+  /** Whose page is open first. */
+  who?: Chosen
   /** The button that brings a mod from Nexus Mods into the game. */
   supply: (page: number, name: string) => ReactNode
   close: () => void
@@ -85,7 +93,8 @@ export function Clothing({
 }) {
   const { is, looking, error, saving, busy, rules: all, choose } = maker
   const { neverChange, person, followersToo } = maker
-  const [at, setAt] = useState(EVERYONE)
+  const [first] = useState(() => who && together(all.rules, who))
+  const [at, setAt] = useState(first ? ONE + first.ids[0] : EVERYONE)
   const [query, setQuery] = useState('')
   const [wanted, setWanted] = useState('')
   /** The group whose clothes are chosen one by one, as long as none is. */
@@ -103,7 +112,7 @@ export function Clothing({
     plain: {} as Record<string, ClothingRule | undefined>,
     outfits: {} as Record<string, string[] | undefined>,
     /** Those whose page was open. */
-    people: {} as Record<string, Chosen>,
+    people: (first ? { [ONE + first.ids[0]]: first } : {}) as Record<string, Chosen>,
   })
   const everybody = useMemo(() => (is ? inOrder(is) : []), [is])
   const closets = useMemo(
@@ -658,8 +667,8 @@ export function Clothing({
                 (mod ? title(mod.name) : at.startsWith(MODS) ? 'Your mods' : group?.name) ??
                 'Everyone')}
           </h2>
-          {!found && sizeOf(those) > 1 && (
-            <span className="t-small muted">{people(sizeOf(those))}</span>
+          {!found && guest && (
+            <Other name="Choose a look" n={sizeOf(those)} go={open('looks', undefined, guest)} />
           )}
           {!found && mod && turnMod(mod)}
           {!found && at.startsWith(MODS) && !mod && mods.length > FEW && (

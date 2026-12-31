@@ -20,6 +20,19 @@ type Thing = { name: string; of: string }
 type Line = [one: Person, name: string, more: string, things?: Thing[]]
 /** Everybody with one name in the list. */
 export type Chosen = { name: string; ids: string[]; woman?: boolean | null }
+/** What a button does that opens the window of another tool, maybe at one place or person. */
+export type Open = (kind: string, at?: string, who?: Chosen) => (() => void) | undefined
+/** How many people the page is about, and the button that opens them in the other window for people. */
+export const Other = ({ name, n, go }: { name: string; n: number; go?: () => void }) => (
+  <div className="every">
+    {n > 1 && <span className="t-small muted">{people(n)}</span>}
+    {go && (
+      <button className="at-btn t-small" onClick={go}>
+        {name}
+      </button>
+    )}
+  </div>
+)
 /** What the place of one person starts with. No group has a name like that. */
 export const ONE = '\n'
 type Rule = { name: string; who: { groups?: string[]; npcs?: string[] }; except?: object }

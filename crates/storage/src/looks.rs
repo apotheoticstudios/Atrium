@@ -119,6 +119,9 @@ struct Person {
     #[serde(default)]
     other_records: Vec<String>,
     name: String,
+    /// None if the game decides it.
+    #[serde(default)]
+    woman: Option<bool>,
     /// The first of the groups that they are in. A program from before does not say it.
     #[serde(default)]
     group: Option<String>,
@@ -420,7 +423,8 @@ mod tests {
         assert_eq!(all["needed"], true);
         let first = json!({
             "id": "0xFirst~Guards.esp", "other_records": ["0xSecond~Guards.esp"],
-            "name": "First of the Guards", "group": "Guards", "shape": "Slim", "shape_by": "by a rule",
+            "name": "First of the Guards", "group": "Guards", "woman": true,
+            "shape": "Slim", "shape_by": "by a rule",
             "skin": "Fair, Rough", "skin_by": "by a rule", "paints": []
         });
         assert_eq!(all["plan"]["npcs"][0], first);

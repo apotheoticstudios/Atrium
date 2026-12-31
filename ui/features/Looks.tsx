@@ -6,6 +6,7 @@ import {
   Everybody,
   Kept,
   ONE,
+  Other,
   plainer,
   put,
   ruleOf,
@@ -13,6 +14,7 @@ import {
   sizeOf,
   together,
   type Chosen,
+  type Open,
 } from './Person'
 import { RailLine } from './Rail'
 import { people, same, type Mirror } from './dress'
@@ -46,6 +48,7 @@ export function Looks({
   off,
   deploy,
   open,
+  who,
   supply,
   close,
   children,
@@ -58,7 +61,9 @@ export function Looks({
   /** Puts the profile into the game first. It is there already without this. */
   deploy?: () => void
   /** Opens the window of another tool, maybe at one place. Nothing if that tool is not there. */
-  open: (kind: string, at?: string) => (() => void) | undefined
+  open: Open
+  /** Whose page is open first. */
+  who?: Chosen
   /** The button that brings a mod from Nexus Mods into the game. */
   supply: (page: number, name: string) => ReactNode
   close: () => void
@@ -67,7 +72,8 @@ export function Looks({
 }) {
   const { is, looking, error, saving, busy, rules: all, choose } = maker
   const { neverChange, person, followersToo } = maker
-  const [at, setAt] = useState(EVERYONE)
+  const [first] = useState(() => who && together(all.rules, who))
+  const [at, setAt] = useState(first ? ONE + first.ids[0] : EVERYONE)
   const [query, setQuery] = useState('')
   const frame = { title: 'NPC looks', close, note: children }
   const acts = { maker, none: NONE, off, deploy }
@@ -76,7 +82,7 @@ export function Looks({
     /** What a group had before it was turned off in this window. */
     rules: {} as Record<string, LooksRule | undefined>,
     /** Those whose page was open. */
-    people: {} as Record<string, Chosen>,
+    people: (first ? { [ONE + first.ids[0]]: first } : {}) as Record<string, Chosen>,
   })
   if (deploy || !is)
     return (
@@ -91,8 +97,8 @@ export function Looks({
       />
     )
 
-  const { everybody, rules, player } = all
-  const empty = !everybody && !rules.length && player === null
+  const { everybody, rules, player, heights = false } = all
+  const empty = !everybody && !rules.length && player === null && !heights
   const { plan, needed } = is
   const [shapes, skins] = [merge(is.presets), is.skins].map(
     (list) => list.filter(({ fits }) => fits).length,
@@ -117,13 +123,15 @@ export function Looks({
                 ? is.presets.some(({ name }) => name === player)
                   ? `Only your character gets a shape${done}`
                   : 'The shape of your character is not in this profile any more.'
-                : !empty
-                  ? 'Nobody gets a look with this list.'
-                  : needed
-                    ? 'Everybody looks as before again once you save.'
-                    : shapes || skins
-                      ? `${count(shapes!, 'shape')} and ${count(skins!, 'skin')} fit the bodies of this profile.`
-                      : 'No shape or skin fits the bodies of this profile. Install one, then deploy.'
+                : heights
+                  ? `Everybody gets a height of their own${done}`
+                  : !empty
+                    ? 'Nobody gets a look with this list.'
+                    : needed
+                      ? 'Everybody looks as before again once you save.'
+                      : shapes || skins
+                        ? `${count(shapes!, 'shape')} and ${count(skins!, 'skin')} fit the bodies of this profile.`
+                        : 'No shape or skin fits the bodies of this profile. Install one, then deploy.'
   const why = off ?? (needs.length ? 'Install what is missing first' : undefined)
 
   const place = ({ name }: { name: string }) => is.groups.findIndex((one) => one.name === name)
@@ -464,8 +472,12 @@ export function Looks({
                 ? 'Your character'
                 : ((one ?? group)?.name ?? 'Everyone')}
           </h2>
-          {!found && sizeOf(those) > 1 && (
-            <span className="t-small muted">{people(sizeOf(those))}</span>
+          {!found && guest && (
+            <Other
+              name="Choose clothes"
+              n={sizeOf(those)}
+              go={open('clothing', undefined, guest)}
+            />
           )}
           {!found && group && (everybody || rule) && (
             <Switch
@@ -646,6 +658,18 @@ export function Looks({
               />
             )}
             <Part
+              title="Heights"
+              about="Each adult is up to 4 percent smaller or taller, and always stays the same. Your character does not change."
+              aside={
+                <Switch
+                  label="Different heights"
+                  on={heights}
+                  disabled={saving}
+                  set={(on) => choose({ ...all, heights: on || undefined })}
+                />
+              }
+            />
+            <Part
               title="Groups"
               about={
                 own.length
@@ -703,7 +727,7 @@ function Problems({
 }: {
   plan: Answer['plan']
   disabled: boolean
-  open: (kind: string, at?: string) => (() => void) | undefined
+  open: Open
 }) {
   const { needs = [], notes = [] } = plan ?? {}
   // What is missing stands at the bottom of the window.

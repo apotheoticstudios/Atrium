@@ -44,6 +44,7 @@ import { useClothing, useLooks } from './features/dress'
 import { Looks } from './features/Looks'
 import { ModSettings } from './features/ModSettings'
 import { Outfits } from './features/Outfits'
+import type { Chosen } from './features/Person'
 import { BUILDING, useOutfits } from './features/builds'
 import { Mods } from './features/Mods'
 import { useNotes } from './features/notes'
@@ -231,8 +232,14 @@ export function App(props: AppProps) {
 
   /** How often it changed who never changes. */
   const [told, tell] = useReducer((n: number) => n + 1, 0)
-  /** The window of a tool from `BESIDE` that is open, at which place, and what stood in the corner before. */
-  const [popup, setPopup] = useState<{ kind: string; at?: string; note: Note | null }>()
+  /** The window of a tool from `BESIDE` that is open, at which place or person, and what stood in the
+   * corner before. */
+  const [popup, setPopup] = useState<{
+    kind: string
+    at?: string
+    who?: Chosen
+    note: Note | null
+  }>()
   const go = useCallback((next: Page, item?: string) => {
     setPage(next)
     setAt(item)
@@ -1086,10 +1093,11 @@ export function App(props: AppProps) {
   }
   const ran = (tool: string) =>
     setRuns({ ...runs, [profile!.id]: { ...runs[profile!.id], [tool]: Date.now() } })
-  /** What a button does that opens the window of a tool, maybe at one place. Without the tool, nothing. */
-  const opener = (kind: string, at?: string) =>
+  /** What a button does that opens the window of a tool, maybe at one place or person. Without the
+   * tool, nothing. */
+  const opener = (kind: string, at?: string, who?: Chosen) =>
     launch?.tools.some((tool) => tool.kind === kind && tool.status === 'ready')
-      ? () => setPopup({ kind, at, note })
+      ? () => setPopup({ kind, at, who, note })
       : undefined
   const run = (id: string) => {
     const tool = launch?.tools.find((tool) => tool.id === id)
@@ -1593,12 +1601,12 @@ export function App(props: AppProps) {
         </Outfits>
       )}
       {popup?.kind === 'clothing' && (
-        <Clothing clothing={clothing} {...frame}>
+        <Clothing clothing={clothing} who={popup.who} open={opener} {...frame}>
           {inside && notice}
         </Clothing>
       )}
       {popup?.kind === 'looks' && (
-        <Looks looks={looks} open={opener} {...frame}>
+        <Looks looks={looks} who={popup.who} open={opener} {...frame}>
           {inside && notice}
         </Looks>
       )}
