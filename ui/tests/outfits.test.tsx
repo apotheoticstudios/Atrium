@@ -518,6 +518,33 @@ test('choices that the program fails with can be taken back', async () => {
   expect(button('Try again')).toBeDefined()
 })
 
+test('one answer is enough for all outfits of a mod with the same versions', async () => {
+  const choices = ['Iron', 'Steel'].map((name) => {
+    const sets = [name, name + ' (HDT)']
+    const from = Object.fromEntries(sets.map((set) => [set, 'Knights']))
+    return {
+      ...{ mesh: name, chosen: name, automatic: { name, why: null }, sets, from },
+      versions: ['', '(HDT)'],
+    }
+  })
+  const { sent } = await show({ ...PLAN, choices })
+  await go('Several versions')
+  expect(text('.ln[aria-current=true] i')).toBe('2')
+  const all = () => labelled('Versions of Knights') as HTMLSelectElement
+  const names = () => [...all().options].map((one) => one.textContent)
+  expect(names()).toEqual(['Automatic', 'Plain', 'HDT: moves with physics'])
+  await type(all(), '1')
+  await wait()
+  expect(sent.at(-1)!.answers!.sets).toEqual(['Iron (HDT)', 'Steel (HDT)'])
+  await type(labelled('Version of Iron'), 'Iron')
+  await wait()
+  expect(sent.at(-1)!.answers!.sets).toEqual(['Steel (HDT)', 'Iron'])
+  expect(all().selectedOptions[0]!.textContent).toBe('Not the same for all')
+  await type(all(), '-1')
+  await wait()
+  expect(sent.at(-1)!.answers!.sets).toEqual([])
+})
+
 test('what was not built stands with its reason, and what to do', async () => {
   const sets = Array.from({ length: 120 }, (_, i) => `Coat ${i}`)
   const failed = [...sets, 'Silk 3BA'].map((set) => ({ set, why: 'Unable to load input nif' }))

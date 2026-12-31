@@ -4,7 +4,7 @@ import { Bench, Choices, FEW, Find, Part, Select, Tiles, type Tile } from './Ben
 import { Track } from './Downloads'
 import { hint } from './Hint'
 import { RailLine } from './Rail'
-import type { OutfitShelf } from './builds'
+import { together, type OutfitShelf } from './builds'
 import { count } from './words'
 
 const NO_REASON = 'BodySlide does not say why. It must be version 6.1 or newer.'
@@ -234,34 +234,71 @@ export function Outfits({
       about:
         'Several mods or versions make these. Atrium takes one of them. Choose another one if it looks wrong in the game.',
       own: choices.some(({ sets }) => mine(choice, sets)),
-      // Where nothing told which one is right, somebody should look first.
-      lines: [...choices]
-        .sort((a, b) => +!!a.automatic.why - +!!b.automatic.why)
-        .map(({ mesh, chosen, automatic, sets, from }): Line => ({
-          key: mesh,
-          name: chosen,
-          more: mine(choice, sets)
-            ? 'Your own choice'
-            : (automatic.why ?? 'Nothing says which one is right'),
-          aside: (
-            <Select
-              label={`Version of ${chosen}`}
-              value={mine(choice, sets) ?? ''}
-              disabled={building}
-              all={[
-                ['', `Automatic: ${automatic.name}`],
-                ...sets.map((set): [string, string] => [
-                  set,
-                  set + (from[set] ? ` (${from[set]})` : ''),
-                ]),
-              ]}
-              set={(set) => {
-                const others = (choice.sets ?? []).filter((one) => !sets.includes(one))
-                choose({ ...choice, sets: set ? [...others, set] : others })
-              }}
-            />
-          ),
-        })),
+      size: choices.length,
+      lines: [
+        // One answer for all outfits of a mod that have the same versions.
+        ...together(choices)
+          .filter(({ of }) => of.length > 1)
+          .map(({ mod, versions, of }): Line => {
+            const now = new Set(of.map(({ sets }) => sets.indexOf(mine(choice, sets)!)))
+            const [at] = now.size === 1 ? now : [MIXED]
+            const name = mod ?? versions.join()
+            return {
+              key: name + versions.join(),
+              name,
+              more: `${count(of.length, 'outfit')}. One choice for all of them`,
+              aside: (
+                <Select
+                  label={`Versions of ${name}`}
+                  value={String(at)}
+                  disabled={building}
+                  all={[
+                    ['-1', 'Automatic'],
+                    ...versions.map((one, i): [string, string] => [String(i), version(one)]),
+                    ...(at === MIXED
+                      ? [[String(MIXED), 'Not the same for all'] as [string, string]]
+                      : []),
+                  ]}
+                  set={(to) => {
+                    const old = new Set(of.flatMap(({ sets }) => sets))
+                    const others = (choice.sets ?? []).filter((one) => !old.has(one))
+                    if (+to === MIXED) return
+                    const sets = +to < 0 ? [] : of.map(({ sets }) => sets[+to]!)
+                    choose({ ...choice, sets: [...others, ...sets] })
+                  }}
+                />
+              ),
+            }
+          }),
+        // Where nothing told which one is right, somebody should look first.
+        ...[...choices]
+          .sort((a, b) => +!!a.automatic.why - +!!b.automatic.why)
+          .map(({ mesh, chosen, automatic, sets, from }): Line => ({
+            key: mesh,
+            name: chosen,
+            more: mine(choice, sets)
+              ? 'Your own choice'
+              : (automatic.why ?? 'Nothing says which one is right'),
+            aside: (
+              <Select
+                label={`Version of ${chosen}`}
+                value={mine(choice, sets) ?? ''}
+                disabled={building}
+                all={[
+                  ['', `Automatic: ${automatic.name}`],
+                  ...sets.map((set): [string, string] => [
+                    set,
+                    set + (from[set] ? ` (${from[set]})` : ''),
+                  ]),
+                ]}
+                set={(set) => {
+                  const others = (choice.sets ?? []).filter((one) => !sets.includes(one))
+                  choose({ ...choice, sets: set ? [...others, set] : others })
+                }}
+              />
+            ),
+          })),
+      ],
     },
     {
       title: 'Not built',
@@ -304,7 +341,7 @@ export function Outfits({
   ]
     .map((list) => ({
       ...list,
-      size: list.lines.length + (list.parts ?? []).flatMap(({ sets }) => sets).length,
+      size: list.size ?? list.lines.length + (list.parts ?? []).flatMap(({ sets }) => sets).length,
     }))
     .filter(({ size }) => size)
   const list = lists.find(({ title }) => title === at)
@@ -474,6 +511,13 @@ export function Outfits({
 const SEXES = ['Women', 'Men']
 /** No body and no preset has this name. */
 const AUTOMATIC = ''
+/** Outfits with the same versions that do not all have the same one. */
+const MIXED = -2
+/** What stands in the names of outfits for their versions, such as "" and "(HDT)". */
+function version(text: string) {
+  const name = text.replace(/^\((.*)\)$/, '$1')
+  return !name ? 'Plain' : /hdt|smp|physics/i.test(name) ? `${name}: moves with physics` : name
+}
 /** Which of these outfits for the same mesh the user chose. */
 const mine = ({ sets = [] }: Choice, all: string[]) => all.find((set) => sets.includes(set))
 

@@ -899,16 +899,24 @@ function inOrder(is?: Answer) {
 
 /** Those for another body come last. */
 function byFit(
-  all: { name: string; sexes?: Sex[]; fits: boolean; mod?: string; now?: boolean }[],
+  all: {
+    name: string
+    sexes?: Sex[]
+    fits: boolean
+    mod?: string
+    now?: boolean
+    size?: number
+  }[],
   whose = false,
 ): Tile[] {
   return [...all]
     .sort((a, b) => +b.fits - +a.fits)
-    .map(({ name, sexes, fits, mod, now }) => ({
+    .map(({ name, sexes, fits, mod, now, size }) => ({
       value: name,
       name,
       about:
         [
+          ...(fits && size !== undefined ? [sized(size)] : []),
           ...(whose && sexes ? [`For ${sexes.map((sex) => SEXES[sex]).join(' and ')}`] : []),
           ...(now ? ['The one that people have now'] : []),
           ...(fits ? [] : ['Made for another body']),
@@ -918,12 +926,27 @@ function byFit(
     }))
 }
 
+/** The names of shapes rarely say it. */
+const sized = (percent: number) =>
+  Math.abs(percent) < 1
+    ? 'About the size of now'
+    : `${Math.abs(Math.round(percent))}% ${percent < 0 ? 'slimmer' : 'fuller'}`
+
 /** One line for each name. */
 function merge(all: Answer['presets']) {
-  const found = new Map<string, { name: string; sexes: Sex[]; fits: boolean; mod?: string }>()
-  for (const { name, sex, fits, mod } of all) {
-    const one = found.get(name) ?? { name, sexes: [], fits: false, mod }
-    found.set(name, { ...one, sexes: [...one.sexes, sex], fits: one.fits || fits })
+  type One = { name: string; sexes: Sex[]; fits: boolean; mod?: string; size?: number }
+  const found = new Map<string, One>()
+  for (const { name, sex, fits, mod, size } of all) {
+    const one = found.get(name)
+    // For women and for men it is not the same.
+    if (one)
+      found.set(name, {
+        ...one,
+        sexes: [...one.sexes, sex],
+        fits: one.fits || fits,
+        size: undefined,
+      })
+    else found.set(name, { name, sexes: [sex], fits, mod, size })
   }
   return [...found.values()]
 }

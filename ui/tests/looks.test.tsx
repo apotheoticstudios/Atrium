@@ -394,8 +394,8 @@ const TWO: Looks = {
   ...IS,
   groups: [{ name: 'Guards', npcs: 2, women: 2, men: 0 }],
   presets: [
-    { name: 'Lean', sex: 'male', fits: true },
-    { name: 'Slim', sex: 'female', fits: true, mod: 'Shapes of the North' },
+    { name: 'Lean', sex: 'male', fits: true, size: 0.4 },
+    { name: 'Slim', sex: 'female', fits: true, mod: 'Shapes of the North', size: -11.7 },
   ],
   skins: [
     { name: 'Fair', sexes: ['female'], fits: true, mod: 'Fair' },
@@ -462,7 +462,7 @@ test('one person can have a look of their own', async () => {
   expect(text('.at-logbar h2')).toBe('Hilde')
   expect(choices('Shape of Hilde')).toEqual([
     'AutomaticWhat their group gets: one of A, B',
-    'SlimFrom Shapes of the North',
+    'Slim12% slimmer. From Shapes of the North',
   ])
   expect(choices('Skin of Hilde')).toEqual(['AutomaticWhat their group gets', 'Fair'])
   // Each tattoo has a picture, and those that are only for men are not here.
