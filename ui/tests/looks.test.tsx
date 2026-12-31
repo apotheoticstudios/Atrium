@@ -355,7 +355,7 @@ const KINDS: Looks['kinds'] = {
   names: {
     ...{ slim: 'Slim', athletic: 'Athletic', toned: 'Toned', muscular: 'Muscular', curvy: 'Curvy' },
     ...{ other: 'Other', light: 'Light', dark: 'Dark', tattoos: 'Tattoos', back: 'Back' },
-    ...{ arms: 'Arms', dragons: 'Dragons', makeup: 'Makeup', large: 'Large' },
+    ...{ arms: 'Arms', dragons: 'Dragons', makeup: 'Makeup', small: 'Small', large: 'Large' },
   },
   made_for: ['Orcs', 'Guards'],
 }
@@ -1003,6 +1003,11 @@ test('a choice for one person that comes to nothing says so', async () => {
   await looked()
   await go('Guards')
   expect(lines('People')).toEqual([['Hilde', 'Own choice does not count. They get A']])
+  await press('Hilde')
+  await press('Choose a look: Hilde')
+  expect(text('.at-pane .part')).toBe(
+    'Not all of it countsGone is not in this profile, so they get what their group gets.',
+  )
 })
 
 test('a look for one person says what comes of it', async () => {
@@ -1041,7 +1046,9 @@ test('a look for one person says what comes of it', async () => {
   expect(await meet('Other', 'Shape', 'Lean')).toBe(
     'Not all of it countsShape: by the settings for OBody NG.',
   )
-  expect(await meet('Plain', 'Shape', 'Lean')).toBe('Nothing changes yetNo rule that fits has one.')
+  expect(await meet('Plain', 'Shape', 'Lean')).toBe(
+    'Nothing changes yetWhat you chose does not fit them.',
+  )
   // Several people can have one of several shapes.
   expect(await meet('Bandit', 'Shape', 'Lean')).toBe(
     'Not all of it countsShape: it fits 1 of 2 people.',
@@ -1200,13 +1207,23 @@ test('who can get one of many looks has no wall of names', async () => {
     paints: [paint('Iris'), paint('Kelp')],
   }
   const all = { ...guard, id: '0xAll', name: 'All', shape: 'Slim', paints: [many('Iris', 7)] }
-  await made(() => ({ ...TWO, plan: { ...TWO.plan!, npcs: [guard, all] } }))
+  const few = (names: string) => [`one of ${names}, by chance, from General, for 15 of 100`]
+  const some = (name: string, names: string) => ({
+    ...all,
+    id: '0x' + name,
+    name,
+    paints: few(names),
+  })
+  const npcs = [guard, all, some('Three', 'Oak, Leaf, Vine'), some('Two', 'Oak, Leaf')]
+  await made(() => ({ ...TWO, plan: { ...TWO.plan!, npcs } }))
   await press('Give everyone a look')
   await looked()
   await go('People')
   expect(lines()).toEqual([
     ['Guard', 'One of 102 shapes with one of 31 skins, some with a tattoo'],
     ['All', 'Slim with one of 31 skins, each with a tattoo'],
+    ['Three', 'Slim with one of 31 skins, some with a tattoo'],
+    ['Two', 'Slim with one of 31 skins and one of Oak, Leaf, with a chance of 15%'],
   ])
   await press('Guard')
   await press('Choose a look: Guard')
@@ -1308,6 +1325,16 @@ test('a list that the program refuses can be cleared', async () => {
   await until(() => status() === 'This rule is damaged.')
   await press('Clear the list')
   await until(() => button('Give everyone a look'))
+  expect(button('Clear the list')).toBeUndefined()
+})
+
+test('nobody clears the list because of a damaged plugin', async () => {
+  const said = 'A.esp is damaged. Nobody knows which people in it are children.'
+  await made(({ rules }) => (rules.length ? said : IS))
+  await go('Guards')
+  await choose('Shape of men for Guards', 'Lean')
+  await until(() => status() === said)
+  expect(button('Try again')).toBeDefined()
   expect(button('Clear the list')).toBeUndefined()
 })
 
@@ -1647,7 +1674,7 @@ const TYPED: Rough = {
     })),
     { name: 'C', sex: 'female', fits: true, kind: 'athletic/muscular', tags: ['large'] },
     { name: 'D', sex: 'female', fits: true, kind: 'curvy', made_for: 'Orcs' },
-    { name: 'E', sex: 'female', fits: true, kind: 'curvy' },
+    { name: 'E', sex: 'female', fits: true, kind: 'curvy', tags: ['small'] },
   ],
   paints: [
     { name: 'Pack: Wyrm', label: 'Wyrm', places: ['body'], kind: 'tattoos/back/dragons' },
@@ -1819,6 +1846,7 @@ test('the user knows better what a look is, and whom it is for', async () => {
       ['Slim', '1'],
       ['Athletic', '3', 'Toned 2', 'Muscular 1'],
       ['Curvy', '2'],
+      ['Small', '1'],
       ['Large', '1'],
     ],
   ])

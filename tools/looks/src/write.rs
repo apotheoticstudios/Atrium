@@ -8,6 +8,7 @@ use crate::others::{OBODY, OSKIN, OWN, Others};
 use crate::paints::{Paints, bodies_of};
 use crate::rules::{Kept, Rules, Sex, Source, is_old, is_person, lists, sex};
 use crate::skins::{self, Skin, people_of};
+use crate::why::some;
 use crate::{check, presets};
 use atrium_plugins::{Game, Id, Npc};
 use serde::Serialize;
@@ -86,13 +87,18 @@ pub fn can_read(game: &Game) -> Result<(), String> {
     if game.plugins.is_empty() {
         return Err("No active plugin is in the Data folder. Nothing was written.".into());
     }
-    match game.plugins.iter().find(|p| p.broken) {
-        Some(plugin) => Err(format!(
-            "{} cannot be read, so nobody knows which of its NPCs are children. Nothing was written.",
-            plugin.name
-        )),
-        None => Ok(()),
-    }
+    let broken = game.plugins.iter().filter(|p| p.broken);
+    let broken: Vec<_> = broken.map(|p| p.name.clone()).collect();
+    let (what, them) = match &broken[..] {
+        [] => return Ok(()),
+        [one] => (format!("{one} is damaged"), "it"),
+        _ => (format!("Damaged plugins: {}", some(&broken)), "them"),
+    };
+    // The window knows it by these words.
+    Err(format!(
+        "{what}. Nobody knows which people in {them} are children, so nobody gets a look. \
+         Turn {them} off in Plugins, or install the mod again."
+    ))
 }
 
 /// `all` are the presets that OBody NG knows, and `packs` the skins. An error

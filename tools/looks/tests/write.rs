@@ -340,7 +340,7 @@ fn what_cannot_be_read_stops_it() {
     let setup = Setup::new("a_damaged_plugin", &[("Skyrim.esm", half)]);
     setup.refuses(
         &json!({ "rules": everybody() }),
-        "Skyrim.esm cannot be read",
+        "Skyrim.esm is damaged. Nobody knows which people in it are children",
     );
 }
 

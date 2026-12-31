@@ -165,7 +165,9 @@ export function Looks({
   const [wanted, setWanted] = useState('')
   const works = percent ?? (is ? saving || looking : !error && !deploy)
   const nothing = !all.everybody && !all.rules.length && all.player === null && !all.heights
-  const acts = { maker, none: NONE, idle: nothing && !is?.saved, off, deploy }
+  // A damaged plugin is no reason to clear the list.
+  const none = error.includes('Nobody knows which people in ') ? all : NONE
+  const acts = { maker, none, idle: nothing && !is?.saved, off, deploy }
   const { lines, dressed } = useMemo(() => inOrder(is), [is])
   const pictures = usePictures(async (textures) => {
     const all = await maker.tattoos(textures)
@@ -787,11 +789,21 @@ export function Looks({
     const partly = !!theirs && guest!.ids.some((id) => !theirs.who.npcs!.includes(id))
     const sexes: Sex[] = woman === undefined || woman === null ? ['female', 'male'] : []
     if (!sexes.length) sexes.push(woman ? 'female' : 'male')
+    /** That all of what was chosen is gone. */
+    const gone = (...bags: Bag[]) => {
+      const own = bags.flatMap((bag) => rule[bag].map((name) => ({ bag, name })))
+      const isThere = own.some(
+        ({ bag, name }) => isType(name) || is![bag].some((one) => one.name === name),
+      )
+      const names = list(own.map(({ name }) => name))
+      return isThere ? undefined : `${names} ${own.length === 1 ? 'is' : 'are'} not in this profile`
+    }
     /** What was chosen and does not fit, or what the settings for other mods decide instead. */
     const lost = [
-      { what: 'Shape', on: rule.presets.length, by: now.map(({ shape_by }) => shape_by) },
-      { what: 'Skin', on: rule.skins.length, by: now.map(({ skin_by }) => skin_by) },
-    ].flatMap(({ what, on, by }) => {
+      { what: 'Shape', bag: 'presets', by: now.map(({ shape_by }) => shape_by) } as const,
+      { what: 'Skin', bag: 'skins', by: now.map(({ skin_by }) => skin_by) } as const,
+    ].flatMap(({ what, bag, by }) => {
+      const on = rule[bag].length
       const other = by.filter((by) => on && !/^(by the|no) rule /.test(by))
       const unfit = now.filter(
         // The rest says that the game chooses, for the many who are one bandit.
@@ -804,7 +816,7 @@ export function Looks({
           ? []
           : fits
             ? [`${what}: it fits ${fits} of ${people(size)}.`]
-            : [`${what}: it does not fit, so they get what their group gets.`]),
+            : [`${gone(bag) ?? `${what}: it does not fit`}, so they get what their group gets.`]),
       ]
     })
     /** With what that is now, if it is one thing. */
@@ -860,7 +872,9 @@ export function Looks({
               why={(one) =>
                 one.shape_by !== one.skin_by || one.shape || one.skin || one.paints.length
                   ? undefined
-                  : plainer(one.shape_by)
+                  : one.shape_by === NOBODY
+                    ? (gone('presets', 'skins', 'paints') ?? 'What you chose does not fit them')
+                    : plainer(one.shape_by)
               }
             />
             <Partly rule={theirs} all={now} />
@@ -1922,7 +1936,8 @@ function about(one: Gets) {
   const shape = one.shape && readable(one.shape, 'presets')
   const skin = one.skin && readable(one.skin, 'skins')
   // The game chooses from very many tattoos, of several types.
-  const isLong = (paint: string) => /^one of .* and \d+ more\b/.test(paint)
+  const isLong = (paint: string) =>
+    /^one of .* and \d+ more\b/.test(paint) || /^one of ([^,]*, ){2}(?!by |made for )/.test(paint)
   const long = one.paints.filter(isLong)
   const isRare = long.every((paint) => /\bfor \d+ of 100\b/.test(paint))
   // That it is by chance is nothing special.

@@ -64,6 +64,8 @@ export const shortName = (is: Looks, kind: string) => typeName(is, kind.replace(
 export const isType = (value: string) => value.startsWith('*') && value.includes('/')
 export const kindIn = (value: string) => value.slice(value.indexOf('/') + 1)
 
+/** The tags of shapes, in the order to show them. */
+const SIZES = ['small', 'medium-size', 'large']
 /** The types that there is something of. */
 export function typesOf(is: Looks, bag: Bag, all: Tagged[]): [kind: string, name: string][] {
   const parts = is.kinds[bag].map((kind) => kind.split('/'))
@@ -74,6 +76,7 @@ export function typesOf(is: Looks, bag: Bag, all: Tagged[]): [kind: string, name
     return own.map((one) => (one.length < 3 ? one.join('/') : `${main}/${one[2]}`))
   })
   const tags = all.flatMap(({ tags = [] }) => tags)
+  tags.sort((a, b) => SIZES.indexOf(a) - SIZES.indexOf(b))
   return [...new Set([...kinds, ...tags])]
     .filter((kind) => all.some((one) => isOf(one, kind)))
     .map((kind) => [kind, typeName(is, kind)])
