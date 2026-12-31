@@ -1113,6 +1113,25 @@ impl Store {
     }
     fn delete_version(&mut self, id: &str) -> Result<()> {
         let _guard = lock(&self.1)?;
+        // Other versions have some of these files too. If something wrote to one, this can be the last
+        // archive with the original. Reading all of them would take minutes.
+        let shared = {
+            let sql = "SELECT DISTINCT f.digest,f.bytes,a.added FROM variant_files f
+                JOIN archives a USING(variant_id) WHERE f.variant_id=?1 AND EXISTS(
+                    SELECT 1 FROM variant_files o WHERE o.digest=f.digest AND o.variant_id<>?1)";
+            let mut find = self.0.prepare(sql)?;
+            let mut rows = find.query([id])?;
+            let mut shared = Vec::new();
+            while let Some(r) = rows.next()? {
+                let digest: String = r.get(0)?;
+                let blob = object(&self.1, &digest, false)?;
+                if !blob.exists() || folders::is_touched(&blob, r.get(1)?, r.get(2)?) {
+                    shared.push(digest);
+                }
+            }
+            shared
+        };
+        self.heal(&shared, &mut |_| true)?;
         let tx = self
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;

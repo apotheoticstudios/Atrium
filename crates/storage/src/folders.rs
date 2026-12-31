@@ -18,7 +18,7 @@ use std::{
 use unicode_normalization::UnicodeNormalization;
 
 mod files;
-pub(crate) use files::{drop_links, links_of};
+pub(crate) use files::{drop_links, is_touched, links_of};
 pub use files::{Edited, Keep, Tidy};
 
 const PROFILES: &str = "profiles";

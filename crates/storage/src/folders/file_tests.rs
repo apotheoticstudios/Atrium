@@ -8,7 +8,7 @@ fn tidy(world: &World) -> Tidy {
 }
 /// Calls it again and again like the worker, because the other tests also count as something that
 /// goes first.
-fn finish(world: &World, tidy: &mut Tidy) {
+pub(super) fn finish(world: &World, tidy: &mut Tidy) {
     for _ in 0..2000 {
         if world.store.tidy_folders(tidy).unwrap() {
             return;
@@ -18,7 +18,7 @@ fn finish(world: &World, tidy: &mut Tidy) {
     panic!("the folders are never done");
 }
 /// What a tool made or another manager had never had an archive.
-fn lose_archive(world: &World, id: &str) {
+pub(super) fn lose_archive(world: &World, id: &str) {
     let digest: String = world
         .store
         .0
@@ -228,6 +228,42 @@ fn a_file_that_an_archive_has_again_is_not_read_only_in_the_game() {
 }
 
 #[test]
+fn the_only_copy_of_a_file_is_read_only_once_the_other_mod_is_gone() {
+    let mut world = World::new();
+    let oak = world.add("Oak", &[("a.dds", b"one")]);
+    let ash = world.add("Ash", &[("b.dds", b"one")]);
+    lose_archive(&world, &oak);
+    let mut state = tidy(&world);
+    assert!(!is_read_only(&blob(&world, "one")));
+    world.rows.retain(|row| row.variant_id != ash);
+    world.save();
+    world.store.remove_version(&ash).unwrap();
+    finish(&world, &mut state);
+    assert!(is_read_only(&blob(&world, "one")));
+}
+
+#[test]
+fn a_mod_that_goes_repairs_what_others_have_from_it() {
+    let mut world = World::new();
+    let oak = world.add("Oak", &[("a.dds", b"one")]);
+    let ash = world.add("Ash", &[("b.dds", b"one"), ("c.dds", b"two")]);
+    lose_archive(&world, &oak);
+    age(&world);
+    let mut state = tidy(&world);
+    // This is also the file of Oak, and only the archive of Ash still has the original.
+    edit(&world.store.1.join("Mods/Ash 1/b.dds"), "new", true);
+    world.rows.retain(|row| row.variant_id != ash);
+    world.save();
+    world.store.remove_version(&ash).unwrap();
+    assert_eq!(read(&blob(&world, "one")), "one");
+    assert!(!blob(&world, "two").exists());
+    state.checked.clear();
+    state.again = true;
+    finish(&world, &mut state);
+    assert_eq!(state.edited(), [&file_in(&oak, "a.dds")]);
+}
+
+#[test]
 fn nothing_leaves_the_folders() {
     let mut world = World::new();
     let oak = world.add("Oak", &[("deep/a.dds", b"one"), ("deep/long.dds", b"two")]);
@@ -301,7 +337,7 @@ fn everything_else_goes_first() {
 }
 
 /// Somebody saves this text long enough ago, into the same file or as a new one in its place.
-fn edit(file: &Path, text: &str, in_place: bool) {
+pub(super) fn edit(file: &Path, text: &str, in_place: bool) {
     if !in_place {
         fs::remove_file(file).unwrap();
     }
@@ -310,15 +346,15 @@ fn edit(file: &Path, text: &str, in_place: bool) {
     file.set_modified(SystemTime::now() - Duration::from_secs(20))
         .unwrap();
 }
-fn read(path: &Path) -> String {
+pub(super) fn read(path: &Path) -> String {
     fs::read_to_string(path).unwrap()
 }
 /// As if everything was installed long ago.
-fn age(world: &World) {
+pub(super) fn age(world: &World) {
     let sql = "UPDATE archives SET added=1000";
     world.store.0.execute(sql, []).unwrap();
 }
-fn keep(world: &World, name: &str) -> Keep {
+pub(super) fn keep(world: &World, name: &str) -> Keep {
     let mut target = world.target();
     let sql = "SELECT revision FROM profiles WHERE id=?1";
     let revision = world.store.0.query_row(sql, [&target.id], |r| r.get(0));

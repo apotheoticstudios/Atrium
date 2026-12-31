@@ -213,7 +213,7 @@ fn set_read_only(file: &Path) -> io::Result<()> {
 }
 /// Whether a file does not look as the installation left it, by its size and by when that was. This
 /// does not read it.
-fn is_touched(file: &Path, bytes: u64, added: Option<i64>) -> bool {
+pub(crate) fn is_touched(file: &Path, bytes: u64, added: Option<i64>) -> bool {
     let Ok(meta) = file.symlink_metadata() else {
         return false;
     };
@@ -377,9 +377,12 @@ impl Store {
             .filter_map(|one| one.archive.as_ref())
             .any(|a| !archives.contains(a))
         {
-            let open = listed.iter().filter(|one| one.archive.is_none());
-            for one in open {
-                tidy.checked.remove(&one.id);
+            for one in &listed {
+                let own = one.archive.as_ref();
+                let own = own.map(|(digest, _)| library::stored(&self.1, digest));
+                if own.transpose()?.flatten().is_none() {
+                    tidy.checked.remove(&one.id);
+                }
             }
         }
         preview::recall(&self.2);
@@ -937,6 +940,9 @@ fn has_links(library: &Path) -> Result<bool> {
     Ok(fs::hard_link(&file, stage.path().join("two")).is_ok())
 }
 
+#[cfg(test)]
+#[path = "random_tests.rs"]
+mod random_tests;
 #[cfg(test)]
 #[path = "file_tests.rs"]
 mod tests;
