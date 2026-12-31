@@ -981,7 +981,11 @@ export function App(props: AppProps) {
   if (!data || !saved || !profile)
     return (
       <div className="at-first" aria-busy={!failed}>
-        {failed && <Rescue failed={failed} desk={props.desk} open={() => void begin()} />}
+        {failed ? (
+          <Rescue failed={failed} desk={props.desk} open={() => void begin()} />
+        ) : (
+          <Empty late text="Opening your library" />
+        )}
       </div>
     )
 
