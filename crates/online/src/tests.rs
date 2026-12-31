@@ -10,6 +10,7 @@ use crate::{
 use atrium_storage::nexus::{origin, Outcome, Source};
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeSet,
     fs,
     io::{Read, Write},
     net::{TcpListener, TcpStream},
@@ -1565,30 +1566,37 @@ fn refused_collections_have_their_own_reasons_and_the_key_stays_here() {
 
 #[test]
 fn only_as_many_downloads_run_at_once_as_the_user_wants() {
-    // How many run now, how many ran at once, and how many should.
-    let running = Arc::new(Mutex::new((0, 0, 5)));
+    // Which run now, how many ran at once, and how many should. One that waits for too long here
+    // asks again, and still is the same.
+    let running = Arc::new(Mutex::new((BTreeSet::new(), 0, 5)));
     let counter = running.clone();
     let (_server, api) = nexus(move |path, request| {
         let host = field(request, "host").unwrap();
-        if path.ends_with("download_link.json") {
-            return reply(200, "", format!(r#"[{{"URI":"http://{host}/cdn"}}]"#));
+        if let Some(file) = path.strip_suffix("/download_link.json") {
+            return reply(
+                200,
+                "",
+                format!(r#"[{{"URI":"http://{host}/cdn/{file}"}}]"#),
+            );
         }
-        if path != "/cdn" {
+        if !path.starts_with("/cdn/") {
             return reply(200, "", r#"{"name":"x","file_name":"x.zip"}"#);
         }
         let mut now = counter.lock().unwrap();
-        (now.0, now.1) = (now.0 + 1, now.1.max(now.0 + 1));
+        now.0.insert(path.to_owned());
+        now.1 = now.1.max(now.0.len());
         drop(now);
         // The first one waits for company, and then a moment for one more than allowed.
         for _ in 0..500 {
-            let now = *counter.lock().unwrap();
+            let now = counter.lock().unwrap();
             if now.1 >= now.2 {
                 break;
             }
+            drop(now);
             thread::sleep(Duration::from_millis(10));
         }
         thread::sleep(Duration::from_millis(50));
-        counter.lock().unwrap().0 -= 1;
+        counter.lock().unwrap().0.remove(path);
         file(request, b"zip", "a")
     });
     let mut setup = Setup::new(api);
@@ -1609,7 +1617,7 @@ fn only_as_many_downloads_run_at_once_as_the_user_wants() {
     setup.downloads.set_at_once(2).unwrap();
     setup.restart();
     assert_eq!(setup.downloads.at_once(), 2);
-    *running.lock().unwrap() = (0, 0, 2);
+    *running.lock().unwrap() = (BTreeSet::new(), 0, 2);
     all(&setup, 11);
     assert_eq!(running.lock().unwrap().1, 2);
 }
