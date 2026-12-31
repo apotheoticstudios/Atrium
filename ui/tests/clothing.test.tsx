@@ -79,7 +79,7 @@ async function sort(mod: string, kind: string) {
 }
 async function find(name: string) {
   await open('People')
-  await type(labelled('Find a person or a faction'), name)
+  await type(labelled('Find people or clothes'), name)
 }
 /** Moves a slider, and lets it go. */
 const slide = (label: string, to: number) =>
@@ -1546,6 +1546,11 @@ test('the card of a bandit shows what each of those wears that the game makes of
   await press('Orc')
   expect(text('.gets')).toBe('Velvet CoatMany of themSilk DressSome of them')
   expect(document.querySelectorAll('.card .picture')).toHaveLength(2)
+  // From somebody who looks wrong to what nobody should wear.
+  await act(async () => document.querySelector<HTMLElement>('.gets .at-link')!.click())
+  expect(text('.at-logbar h2')).toBe('All clothes')
+  expect(labelled<HTMLInputElement>('Find clothes or a mod').value).toBe('Velvet Coat')
+  expect(choices('Fine clothes')).toHaveLength(1)
 })
 
 test('a picture that cannot be drawn now is drawn later', async () => {

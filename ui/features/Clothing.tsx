@@ -252,6 +252,11 @@ export function Clothing({
       ),
     [is, clothes, bare],
   )
+  /** What All clothes can find. */
+  const shown = useMemo(
+    () => new Set([...closets.values()].flatMap(({ things }) => things.map(({ name }) => name))),
+    [closets],
+  )
   /** What each piece is without what the user says about it alone. */
   const usually = useMemo(() => {
     const all = (covered && is?.mods) || []
@@ -570,6 +575,13 @@ export function Clothing({
         const turns = { ...all.turns }
         for (const id of ids) turns[id] = (turns[id] ?? 0) + 1
         choose({ ...all, turns })
+      },
+    },
+    show: {
+      is: (name: string) => shown.has(name),
+      go: (name: string) => {
+        go(CLOTHES)
+        setWanted(name)
       },
     },
   }
@@ -1614,7 +1626,7 @@ export function Clothing({
             />
           )}
           {mod && turnMod(mod)}
-          {at === PEOPLE && <Find text="Find a person or a faction" value={query} set={setQuery} />}
+          {at === PEOPLE && <Find text="Find people or clothes" value={query} set={setQuery} />}
           {at === MODS && mods.length > 0 && (
             <Find text="Find a mod or an item" value={wanted} set={setWanted} />
           )}

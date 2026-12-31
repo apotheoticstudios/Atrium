@@ -365,6 +365,7 @@ export function Everybody({
   pictures,
   give,
   other,
+  show,
   craft: { is, saving, neverChange, person },
 }: {
   lines: Line[]
@@ -377,6 +378,8 @@ export function Everybody({
   give?: { name: string; go: (who: Chosen) => void }
   /** Gives one person something else, if there is more for them. */
   other?: { is: (id: string) => boolean; go: (ids: string[]) => void }
+  /** Where a thing with this name can be changed for everybody. */
+  show?: { is: (name: string) => boolean; go: (name: string) => void }
   craft: Craft
 }) {
   const [card, setCard] = useState<{ id: string; is?: Card; error?: string }>()
@@ -388,6 +391,14 @@ export function Everybody({
   /** Whose card shows all that they get. */
   const [whole, setWhole] = useState('')
   const never = new Set(is.people.never)
+  const link = (name: string | undefined, text = name) =>
+    name && show?.is(name) ? (
+      <button className="at-link" {...hint('Find it in All clothes')} onClick={() => show.go(name)}>
+        {text}
+      </button>
+    ) : (
+      text
+    )
   async function open(id: string) {
     const next = { id }
     setCard(next)
@@ -522,13 +533,21 @@ export function Everybody({
                               />
                             )}
                             <span className="name">
-                              {thing?.parts ? thing.name : many ? name : name.replace(OWN, '')}
+                              {thing?.parts
+                                ? thing.name
+                                : link(thing?.name, many ? name : name.replace(OWN, ''))}
                             </span>
                             {thing?.parts && (
                               <span className="muted">
-                                {thing.parts.map((part) => (
-                                  <span key={part}>{part}</span>
-                                ))}
+                                {thing.parts.map((part) => {
+                                  const at = part.indexOf(': ') + 2
+                                  return (
+                                    <span key={part}>
+                                      {part.slice(0, at)}
+                                      {link(part.slice(at))}
+                                    </span>
+                                  )
+                                })}
                               </span>
                             )}
                             {(many || things.length > 1) && (
