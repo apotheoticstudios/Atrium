@@ -6,6 +6,7 @@
 //   node tools/together/mac.mjs picture <png>   takes a picture of its window. It can be empty while the screen is locked
 //   node tools/together/mac.mjs page            keeps what the window shows as a page without a program, to look at in
 //                                             any browser, in any size. This works while the screen is locked too
+//   node tools/together/mac.mjs check [light]   goes through all pages, and says which text or button is hard to read or use
 //   node tools/together/mac.mjs play            leaves behind what a game would, for the clothes and looks saved before
 //   node tools/together/mac.mjs stop
 //
@@ -29,6 +30,7 @@ import {
 } from 'node:fs'
 import http from 'node:http'
 import { extname, join, resolve } from 'node:path'
+import { check } from './check.mjs'
 
 const root = resolve(import.meta.dirname, '../..')
 const home = join(root, 'target/mac')
@@ -302,8 +304,12 @@ else if (command === 'page') {
   const answer = await fetch(`${at}/try/ask`, { method: 'POST', body: `return (${still})()` })
   writeFileSync(join(root, 'dist/page.html'), (await answer.json()).is)
   console.log(`${at}/page.html`)
-} else if (command === 'do') {
-  const answer = await fetch(`${at}/try/ask`, { method: 'POST', body: given })
+} else if (command === 'do' || command === 'check') {
+  const theme = given === 'light' ? given : 'dark'
+  const all = `document.documentElement.dataset.theme = '${theme}'
+    return (${check})({ press, sleep, front })`
+  const script = command === 'do' ? given : all
+  const answer = await fetch(`${at}/try/ask`, { method: 'POST', body: script })
   const { is, fault, faults } = await answer.json()
   if (is !== undefined) console.log(typeof is === 'string' ? is : JSON.stringify(is, null, 1))
   if (faults) console.error('Faults in the page:\n' + faults.join('\n'))
@@ -313,4 +319,7 @@ else if (command === 'page') {
   const pid = await fetch(`${at}/try/window`).then((answer) => answer.text())
   execFileSync('screencapture', ['-x', '-o', `-l${windowOf(pid)}`, resolve(given)])
 } else if (command === 'stop') await fetch(`${at}/try/stop`)
-else console.error('start [new | large] | do "<script>" | picture <png> | page | stop')
+else
+  console.error(
+    'start [new | large] | do "<script>" | picture <png> | page | check [light] | play | stop',
+  )
