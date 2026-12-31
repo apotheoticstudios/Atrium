@@ -63,12 +63,16 @@ fn main() {
     let without = without.map(|list| list.lines().map(str::to_owned).collect::<Vec<_>>());
     let beneath = fs::read_to_string(after("--beneath").unwrap()).unwrap();
     let asks = preset.is_none();
+    let left = args.windows(2).filter(|two| two[0] == "--leave");
+    let left: Vec<_> = left
+        .map(|two| json!({ "mesh": two[1], "sets": [] }))
+        .collect();
     let answer = json!({
         "needed": if asks { Value::Null } else { json!(!same) },
         "installed": [["3BA"], []],
         "builds": if asks { json!([]) } else { json!([build]) },
         "questions": if asks { json!([question]) } else { json!([]) },
-        "failed": [], "guessed": [], "without": [], "unknownBodies": [], "noFiles": without,
+        "failed": [], "guessed": [], "without": [], "left": left, "unknownBodies": [], "noFiles": without,
         "children": [], "twice": [], "unreadable": [],
         // For the tests of the library.
         "beneath": beneath,

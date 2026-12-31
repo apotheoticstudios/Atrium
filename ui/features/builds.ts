@@ -12,15 +12,13 @@ import { count, lasted } from './words'
 export const BUILDING = 'Wait until the outfits are built'
 const NONE: Choice = { bodies: [], presets: {} }
 // Presets of several bodies often have the same name, so each says for which one it is.
-const sent = ({ bodies, presets, sets }: Choice): OutfitAnswers => ({
-  bodies,
-  sets,
+const sent = ({ presets, ...rest }: Choice): OutfitAnswers => ({
+  ...rest,
   presets: Object.entries(presets).map(([body, preset]) => `${body}=${preset}`),
 })
 
-const read = ({ bodies, presets, sets }: OutfitAnswers): Choice => ({
-  bodies,
-  sets,
+const read = ({ presets, ...rest }: OutfitAnswers): Choice => ({
+  ...rest,
   presets: Object.fromEntries(
     presets.map((one) => [one.split('=', 1)[0], one.slice(one.indexOf('=') + 1)]),
   ),

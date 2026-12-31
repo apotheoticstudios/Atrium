@@ -34,12 +34,16 @@ export type Outfits = {
   /** Each reason for that once, in plain words, and what to do. The most frequent one is first. */
   causes?: { why: string; fix: string; mod: string | null; sets: string[] }[]
   /** Built, although it is not certain that they are the right ones. */
-  guessed: { set: string; why: string }[]
+  guessed: { set: string; why: string; mesh?: string | null }[]
   /** Meshes that only have files for other bodies. */
   without: { mesh: string; sets: string[] }[]
+  /** Meshes that the user left out, see `Choice`. */
+  left?: { mesh: string; sets: string[] }[]
+  /** Everything that is built, sorted by name. */
+  pieces?: { set: string; mesh: string; mod: string | null }[]
   /** Meshes that have none for BodySlide at all. Null before the first build. */
   noFiles: string[] | null
-  /** The mods that these two kinds of meshes are from, as far as Atrium knows. */
+  /** The mods that these kinds of meshes are from, as far as Atrium knows. */
   mods: Record<string, string>
   /** The answers that the profile was built with, such as after somebody copied it. */
   saved: OutfitAnswers | null
@@ -50,8 +54,14 @@ export type Outfits = {
 }
 /**
  * What the user chose for a profile: one body for each sex, one preset for each body, and one of
- * the outfits that make the same mesh. Nothing of it is needed.
+ * the outfits that make the same mesh. The meshes in `leave` stay as their mod made them. Nothing
+ * of it is needed.
  */
-export type Choice = { bodies: string[]; presets: Record<string, string>; sets?: string[] }
+export type Choice = {
+  bodies: string[]
+  presets: Record<string, string>
+  sets?: string[]
+  leave?: string[]
+}
 /** A preset is sent as `3BA=Mine`. */
-export type OutfitAnswers = { bodies: string[]; presets: string[]; sets?: string[] }
+export type OutfitAnswers = Omit<Choice, 'presets'> & { presets: string[] }

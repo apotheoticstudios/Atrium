@@ -75,13 +75,16 @@ pub struct Answers {
     /// Which one to build where several outfits make the same mesh.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sets: Vec<String>,
+    /// Meshes that stay as their mod made them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    leave: Vec<String>,
 }
 
 impl Answers {
     /// Those in the list of a profile. A damaged one has none, so that the program asks again.
     pub(crate) fn saved(list: &[u8]) -> Self {
         let mut all: Map<_, _> = serde_json::from_slice(list).unwrap_or_default();
-        all.retain(|key, _| ["bodies", "presets", "sets"].contains(&&**key));
+        all.retain(|key, _| ["bodies", "presets", "sets", "leave"].contains(&&**key));
         serde_json::from_value(all.into()).unwrap_or_default()
     }
     /// The list for the mod with the outfits.
@@ -100,6 +103,9 @@ pub struct Outfits {
     pub needed: Option<bool>,
     /// Meshes that only have files for other bodies.
     without: Vec<Without>,
+    /// Meshes that the user does not want to be built.
+    #[serde(default)]
+    left: Vec<Without>,
     /// Meshes that have none for BodySlide at all, if there was a build already.
     no_files: Option<Vec<String>>,
     /// The mods that these meshes are from.
@@ -403,12 +409,15 @@ impl Ready {
         for set in &answers.sets {
             command.args(["--set", set]);
         }
+        for mesh in &answers.leave {
+            command.args(["--leave", mesh]);
+        }
         command
     }
 
     fn read(&self, answer: &[u8]) -> Result<Outfits> {
         let mut all: Outfits = PROGRAM.parse(answer)?;
-        let without = all.without.iter().map(|one| &one.mesh);
+        let without = all.without.iter().chain(&all.left).map(|one| &one.mesh);
         for mesh in without.chain(all.no_files.iter().flatten()) {
             let ends = ["_1.nif", ".nif", "_0.nif"];
             let mut keys = ends.iter().map(|end| fold(&format!("{mesh}{end}")));
@@ -471,7 +480,7 @@ mod tests {
         Answers {
             bodies: vec!["3BA".into()],
             presets: presets.iter().map(|name| format!("3BA={name}")).collect(),
-            sets: Vec::new(),
+            ..Answers::default()
         }
     }
     fn ask(world: &World, presets: &[&str]) -> Result<Value> {
@@ -671,12 +680,16 @@ mod tests {
 
         let own = Answers {
             sets: vec!["Iron 3BA".into()],
+            leave: vec!["meshes\\silk\\robe".into()],
             ..answers(&["Mine"])
         };
         let all = world.store.outfits(stand_in(), &world.target(), &own);
         let all = all.unwrap();
-        let given = json!(["--body", "3BA", "--preset", "3BA=Mine", "--set", "Iron 3BA"]);
-        assert_eq!(all.rest["answers"], given);
+        let given = "--body 3BA --preset 3BA=Mine --set Iron 3BA --leave meshes\\silk\\robe";
+        let program = all.rest["answers"].as_array().unwrap().iter();
+        let program: Vec<_> = program.map(|one| one.as_str().unwrap()).collect();
+        assert_eq!(program.join(" "), given);
+        assert_eq!(all.mods["meshes\\silk\\robe"], "Shapes 1");
         let list = own.list(&all);
         assert_eq!(json!(Answers::saved(list.as_bytes())), json!(own));
     }
