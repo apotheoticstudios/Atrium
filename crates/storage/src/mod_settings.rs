@@ -13,7 +13,7 @@ use crate::{
     preview::{self, Analysis, Provider},
     read_rows,
     runs::Gathered,
-    unpack,
+    unpack::{self, threads::lock},
     update::{Own, OWN},
     Failure, Inspect, Result, Row, Store, Target,
 };
@@ -27,6 +27,7 @@ use std::{
     io::ErrorKind,
     path::{Path, PathBuf},
     process::Command,
+    sync::Mutex,
     time::Duration,
 };
 use tempfile::TempDir;
@@ -62,6 +63,28 @@ const SAVED: &str = "Settings that were changed in Atrium";
 
 /// Before the name of the file, as the page Problems knows it too.
 const DAMAGED: &str = "DAMAGED_SETTINGS:";
+
+/// The files with settings as their mods brought them, in a folder like Data.
+struct Originals {
+    library: PathBuf,
+    folder: TempDir,
+    /// The digest of each file, by its path in small letters.
+    digests: HashMap<String, String>,
+    /// The ID of the version that each file of an SKSE plugin is from.
+    from: HashMap<String, String>,
+}
+/// From the last time. With hundreds of mods, copying them all takes longer than everything else.
+static ORIGINALS: Mutex<Option<Originals>> = Mutex::new(None);
+
+impl Originals {
+    fn path(&self) -> &Path {
+        self.folder.path()
+    }
+    /// For the next time. Two at once each have their own, and the last one stays.
+    fn keep(self) {
+        *lock(&ORIGINALS) = Some(self);
+    }
+}
 
 /// What the user wants in every save.
 const IN_SAVES: &str = "skse/plugins/atriumsettings.txt";
@@ -213,7 +236,7 @@ impl Store {
         let program = program.ok_or(MISSING)?;
         let data = self.deployed_data(&target.id, false)?;
         let analysis = self.checked(target)?;
-        let (first, from) = self.originals(&analysis, &data)?;
+        let first = self.originals(&analysis, &data)?;
         let mut all = list(&program, &data, first.path())?;
         for (folder, files) in self.earlier(&analysis, &data)? {
             let old = list(&program, &data, folder.path())?;
@@ -226,7 +249,8 @@ impl Store {
             one.shared = !managed.query_row([one.file()], |r| r.get(0))?;
         }
         drop(managed);
-        self.name_plugins(&from, &mut all.mods)?;
+        self.name_plugins(&first.from, &mut all.mods)?;
+        first.keep();
         Ok(all)
     }
 
@@ -240,10 +264,10 @@ impl Store {
     ) -> Vec<Problem> {
         let found = |program: PathBuf| -> Result<Vec<Problem>> {
             let data = self.deployed_data(&target.id, false)?;
-            let (first, from) = self.originals(analysis, &data)?;
+            let first = self.originals(analysis, &data)?;
             let mut mods = list(&program, &data, first.path())?.mods;
             mods.retain(|one| one.damaged.is_some());
-            self.name_plugins(&from, &mut mods)?;
+            self.name_plugins(&first.from, &mut mods)?;
             let problem = |one: Mod| {
                 let said = one.damaged.unwrap_or_default();
                 let file = said.split(": ").next().unwrap_or_default();
@@ -254,7 +278,8 @@ impl Store {
                     title: format!("The settings of {} are damaged", one.title),
                     text: text.into(),
                     files: vec![file.replace('\\', "/")],
-                    mods: from
+                    mods: first
+                        .from
                         .get(&one.name.to_lowercase())
                         .cloned()
                         .into_iter()
@@ -262,7 +287,9 @@ impl Store {
                     ..Problem::default()
                 }
             };
-            Ok(mods.into_iter().map(problem).collect())
+            let all = mods.into_iter().map(problem).collect();
+            first.keep();
+            Ok(all)
         };
         // The window for them says what went wrong.
         let all = program.map(found);
@@ -364,7 +391,7 @@ impl Store {
         if changes.iter().any(|one| one.missing || one.value.is_none()) {
             let data = self.deployed_data(&target.id, false)?;
             let analysis = self.checked(target)?;
-            first = Some(self.originals(&analysis, &data)?.0);
+            first = Some(self.originals(&analysis, &data)?);
         }
         let _guard = library::lock(&self.1)?;
         let data = self.deployed_data(&target.id, true)?;
@@ -374,9 +401,12 @@ impl Store {
         let folder = tempfile::tempdir()?;
         let list = folder.path().join("changes.json");
         fs::write(&list, json!(all.collect::<Vec<_>>()).to_string())?;
-        let first = first.iter().map(|first| first.path().as_os_str());
-        let rest = [list.as_os_str()].into_iter().chain(first);
+        let folder = first.iter().map(|first| first.path().as_os_str());
+        let rest = [list.as_os_str()].into_iter().chain(folder);
         let answer = run(&program, &["change"], &data, rest, PATIENCE)?;
+        if let Some(first) = first {
+            first.keep();
+        }
         let refused: Vec<Option<String>> = PROGRAM.parse(&answer)?;
         if refused.len() != changes.len() {
             return Err(PROGRAM.failed("Its answer has another length.".into()));
@@ -560,24 +590,49 @@ impl Store {
         Ok(all.collect::<rusqlite::Result<_>>()?)
     }
 
-    /// The settings as their mods brought them, in a folder like Data, and the ID of the version
-    /// that each file of an SKSE plugin is from.
-    fn originals(
+    /// The files with settings as their mods brought them. `Originals::keep` keeps them.
+    fn originals(&self, analysis: &Analysis, data: &Path) -> Result<Originals> {
+        let kept = lock(&ORIGINALS).take();
+        self.renew(kept, analysis, data)
+    }
+
+    /// Copies only what is not in `kept`, and takes out what no mod has any more.
+    fn renew(
         &self,
+        kept: Option<Originals>,
         analysis: &Analysis,
         data: &Path,
-    ) -> Result<(TempDir, HashMap<String, String>)> {
+    ) -> Result<Originals> {
         let saved = self.saved_settings()?;
-        let folder = tempfile::tempdir()?;
-        let mut from = HashMap::new();
+        let mut all = match kept.filter(|kept| kept.library == self.1) {
+            Some(kept) => kept,
+            None => Originals {
+                library: self.1.clone(),
+                // If Atrium ends before it goes, the next start deletes it there.
+                folder: self.staging().and_then(|_| library::stage(&self.1))?,
+                digests: HashMap::new(),
+                from: HashMap::new(),
+            },
+        };
+        all.from.clear();
+        let mut old = std::mem::take(&mut all.digests);
         for (key, winner) in brought(analysis, &saved, &known(data)) {
             let name = key.strip_prefix("skse/plugins/");
             if let Some(name) = name.or(key.starts_with(LOOKS).then_some(key)) {
-                from.insert(name.to_owned(), winner.variant_id.clone());
+                all.from.insert(name.to_owned(), winner.variant_id.clone());
             }
-            self.lay(folder.path(), key, &winner.digest)?;
+            let file = all.folder.path().join(key);
+            let is_same = old.remove(key).as_ref() == Some(&winner.digest);
+            if !is_same || !is_regular(&file) {
+                clear(&file)?;
+                self.lay(all.folder.path(), key, &winner.digest)?;
+            }
+            all.digests.insert(key.to_owned(), winner.digest.clone());
         }
-        Ok((folder, from))
+        for key in old.keys() {
+            clear(&all.folder.path().join(key))?;
+        }
+        Ok(all)
     }
 
     /// The same for files that are not as their mod brought them now, from the versions before. Each
@@ -830,6 +885,14 @@ fn note_stale(mods: &mut [Mod], old: Vec<Mod>, files: &HashSet<String>) {
                 setting.rest.insert("stale".into(), true.into());
             }
         }
+    }
+}
+
+/// Deletes a file, if it is there.
+fn clear(file: &Path) -> Result<()> {
+    match fs::remove_file(file) {
+        Err(error) if error.kind() != ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
     }
 }
 
@@ -1315,6 +1378,41 @@ mod tests {
     }
 
     #[test]
+    fn what_the_mods_brought_is_only_copied_if_it_is_new() {
+        let mut world = world();
+        let [lamp, rain] = ["skse/plugins/lamp.ini", "skse/plugins/rain.ini"];
+        let renew = |world: &mut World, kept| {
+            let target = world.target();
+            deploy(world, Some(target.clone()));
+            let analysis = world.store.checked(&target).unwrap();
+            world.store.renew(kept, &analysis, &data(world)).unwrap()
+        };
+        let text = |all: &Originals, key| fs::read_to_string(all.path().join(key)).ok();
+        let first = renew(&mut world, None);
+        let brought = text(&first, rain);
+        assert_eq!(text(&first, lamp).unwrap(), "bOn=1\nfSize=2");
+        // One that is still there is not copied again, and one that is gone is.
+        clear(&first.path().join(lamp)).unwrap();
+        fs::write(first.path().join(lamp), "kept").unwrap();
+        clear(&first.path().join(rain)).unwrap();
+        let same = renew(&mut world, Some(first));
+        assert_eq!(text(&same, lamp).unwrap(), "kept");
+        assert_eq!((brought.is_some(), text(&same, rain)), (true, brought));
+        // Another version, and a mod that is gone.
+        world.rows.clear();
+        world.add("Lamps", &[(lamp, b"bOn=3")]);
+        let other = renew(&mut world, Some(same));
+        assert_eq!(text(&other, lamp).unwrap(), "bOn=3");
+        assert_eq!(text(&other, rain), None);
+        assert_eq!(other.from.keys().collect::<Vec<_>>(), ["lamp.ini"]);
+        // Another library has its own.
+        let folder = other.path().to_owned();
+        let mut next = super::tests::world();
+        assert_ne!(renew(&mut next, Some(other)).path(), folder);
+        assert!(!folder.exists());
+    }
+
+    #[test]
     fn only_a_setting_with_the_value_of_before_is_stale() {
         let setting = |id: &str, place: &str, value: Value, default: Value| json!({ "id": id, "place": place, "value": value, "default": default });
         let mods = |settings: Value| -> Vec<Mod> {
@@ -1440,7 +1538,8 @@ mod tests {
 
         // The program gets them as the mods brought them.
         let analysis = world.store.checked(&target).unwrap();
-        let (first, from) = world.store.originals(&analysis, &folder).unwrap();
+        let first = world.store.originals(&analysis, &folder).unwrap();
+        let from = &first.from;
         for key in [
             "communityshaders/settingsuser.json",
             "hdtskinnedmeshconfigs/configs.json",
@@ -1541,7 +1640,8 @@ mod tests {
         deploy(&mut world, Some(target.clone()));
         let folder = data(&world);
         let analysis = world.store.checked(&target).unwrap();
-        let (first, from) = world.store.originals(&analysis, &folder).unwrap();
+        let first = world.store.originals(&analysis, &folder).unwrap();
+        let from = &first.from;
         let json: Vec<_> = from.keys().filter(|key| key.ends_with(".json")).collect();
         assert_eq!(json, ["lamp/config.json"]);
         let looks: Vec<_> = from.keys().filter(|key| key.starts_with(LOOKS)).collect();
@@ -1553,7 +1653,7 @@ mod tests {
         let mods = json!([{ "name": "Lamp/Config.json", "title": "Lamp: Config",
             "pages": [{ "title": "", "settings": settings }] }]);
         let mut all: Vec<Mod> = serde_json::from_value(mods).unwrap();
-        world.store.name_plugins(&from, &mut all).unwrap();
+        world.store.name_plugins(from, &mut all).unwrap();
         assert_eq!(all[0].title, "Bright Lamp: Config");
         let file = folder.join(config);
         fs::remove_file(&file).unwrap();
