@@ -4277,16 +4277,19 @@ fn boots_of_others_are_for_nobody_else() {
 fn it_says_for_whom_the_clothes_are_instead() {
     let own = 0x0100_0000;
     let robes = ["ThalmorRobe", "MonkRobe", "NecromancerRobe"];
-    let says = |count: usize| {
+    let plan = |count: usize, kinds: &[&str]| {
         let wears = robes.map(|name| (name, 0x4, NO_ARMOUR, 0, 50, 0));
         let new = clothes(of_mod(), own, &wears[..count]);
         let folder = city_with(&format!("instead{count}"), &[("New.esp", new.bytes())]);
         let who = json!({"npcs": ["Wizard"]});
         let rules = json!({
             "clothes": {"Tailor.esp": null},
-            "rules": [{"name": "New", "who": who, "mods": ["*"], "kinds": ["robes"]}],
+            "rules": [{"name": "New", "who": who, "mods": ["*"], "kinds": kinds}],
         });
-        let plan = run(&folder, "plan", Some(rules)).unwrap();
+        run(&folder, "plan", Some(rules)).unwrap()
+    };
+    let says = |count| {
+        let plan = plan(count, &[]);
         problems(&plan)[0].split('.').next().unwrap().to_owned()
     };
     assert_eq!(says(1), "The mods have robes only for the Thalmor");
@@ -4296,6 +4299,10 @@ fn it_says_for_whom_the_clothes_are_instead() {
     );
     let all = "The mods have robes only for necromancers and cultists, priests and others";
     assert_eq!(says(3), all);
+    // Whoever chooses robes gets them all the same.
+    let chosen = plan(1, &["robes"]);
+    assert_eq!(problems(&chosen), [""; 0]);
+    assert!(looks(&chosen)[0].2.contains(&"ThalmorRobe".to_owned()));
 }
 
 #[test]

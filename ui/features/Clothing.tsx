@@ -1085,9 +1085,12 @@ export function Clothing({
     /** The program does not name those whose type of clothes these mods do not have. */
     const missed = members.filter((one) => !('why' in one || 'gets' in one)).length
     const isMatch = rule ? !rule.kinds.length : all.general?.others
-    if (!picks && isMatch && missed > 0)
+    const other = from.some(gives)
+      ? ` Choose ${isMatch ? 'a' : 'another'} type here, and they get it too.`
+      : ''
+    if (!picks && (isMatch || rule) && missed > 0)
       whys.push(
-        `These mods have nothing of the type that they wear now: ${people(missed)}.${from.some(gives) ? ' Choose a type here, and they get it too.' : ''}`,
+        `These mods have nothing for them of the type that ${isMatch ? 'they wear now' : 'you chose'}: ${people(missed)}.${other}`,
       )
     return (
       <>

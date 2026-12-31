@@ -160,6 +160,17 @@ pub fn expand(
             expanded.extend(for_owner(game, &rule, *owner, kinds));
         }
         if !rule.kinds.is_empty() {
+            // Whoever chooses a type wants it, also if all of it is made for others.
+            let has = |rule: &Rule| {
+                let mut all = rule.kinds.iter();
+                all.any(|kind| !bodies(game, rule, kinds, *kind).is_empty())
+            };
+            if !has(&rule) {
+                let all = std::mem::take(&mut rule.auto.all);
+                if !has(&rule) {
+                    rule.auto.all = all;
+                }
+            }
             expanded.push(rule);
             continue;
         }

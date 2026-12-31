@@ -1069,11 +1069,22 @@ test('a group says who keeps their own clothes, and why', async () => {
   await press('Dress everyone')
   await looked()
   await open('Guards')
-  const kind = 'These mods have nothing of the type that they wear now'
+  const kind = 'These mods have nothing for them of the type that they wear now'
   expect(text('.at-pane .part')).toContain(
     `Who keeps their own clothesCan follow you, and keeps the gear that you give: 1 person. ${kind}: 49 people.`,
   )
   expect(lines()[0]).toEqual(['Guard 0', 'Plate'])
+  // The same if that type was chosen here.
+  await choose('Clothes for Guards', 'Fine clothes')
+  await looked()
+  expect(text('.at-pane .part')).toContain(
+    'These mods have nothing for them of the type that you chose: 49 people. Choose another type',
+  )
+  await press('Undo changes')
+  await looked()
+  await press('Dress everyone')
+  await looked()
+  await open('Guards')
   // Somebody with clothes of their own is still one of the group, and first in its list.
   await press('Guard 3')
   await press('Choose clothes: Guard 3')
