@@ -1,7 +1,7 @@
 /** Goes through all pages and the four windows of the tools, and says what somebody could not read or use: buttons
  * without a name or outside the window, text that is cut off without a hint, squeezed or touches another one, and text
  * with too little contrast. It runs in the window, in the size that it has. */
-export async function check({ press, sleep, front }) {
+export async function check({ press, sleep, wait, front }) {
   /** `rgb(1, 2, 3)` or `color(srgb 0.1 0.2 0.3 / 0.5)`, which are all that WebKit and WebView2 give for our colours. */
   function colour(text) {
     const [r, g, b, a = 1] = text.match(/[\d.e-]+(?=[\s,/)])/g).map(Number)
@@ -95,8 +95,11 @@ export async function check({ press, sleep, front }) {
   for (const tool of ['NPC clothing', 'NPC looks', 'Outfit builder', 'Mod settings']) {
     await press('Tools', 'nav')
     await press('Run ' + tool)
-    await sleep(4000)
-    const names = [...front().querySelectorAll('.at-librail .ln')].filter(isSeen)
+    // While others compile, a window can take half a minute.
+    await wait(tool, () => front().querySelector('.at-librail .ln'), 90)
+    await sleep(1500)
+    // shortcut: the first 40 lines, since the large world has 300 mods that look alike.
+    const names = [...front().querySelectorAll('.at-librail .ln')].filter(isSeen).slice(0, 40)
     for (const name of names) {
       if (name.isConnected) name.click()
       await sleep(500)

@@ -350,7 +350,7 @@ else if (command === 'page') {
 } else if (command === 'do' || command === 'check') {
   const theme = given === 'light' ? given : 'dark'
   const all = `document.documentElement.dataset.theme = '${theme}'
-    return (${check})({ press, sleep, front })`
+    return (${check})({ press, sleep, wait, front })`
   const script = command === 'do' ? given : all
   const answer = await fetch(`${at}/try/ask`, { method: 'POST', body: script })
   const { is, fault, faults } = await answer.json()
