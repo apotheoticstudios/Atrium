@@ -2117,6 +2117,51 @@ fn settings_over_the_ones_of_the_mod_go_into_the_own_file() {
 }
 
 #[test]
+fn a_mod_can_bring_ready_choices() {
+    let data = Data::new("presets");
+    let _ = fs::remove_dir_all(data.0.join("MCM"));
+    let presets = || {
+        let list = data.list();
+        assert_eq!(list["problems"], json!([]));
+        let mods = list["mods"].as_array().unwrap().iter();
+        let mods = mods.map(|one| json!([one["name"], one["presets"]]));
+        Value::Array(mods.collect())
+    };
+    let smp = "SKSE/Plugins/hdtSkinnedMeshConfigs";
+    data.write(
+        &format!("{smp}/configs.json"),
+        r#"{ "smp": { "budgetMs": 3.0, "hair": true, "names": [] }, "wind": { "to": 9 } }"#,
+    );
+    // It leaves out one setting, has one that this version lacks, and one that is a text here.
+    data.write(
+        &format!("{smp}/configsPresets/Quality.json"),
+        r#"{ "smp": { "budgetMs": 5.0, "hair": false, "old": 1 }, "wind": { "to": "far" } }"#,
+    );
+    data.write(&format!("{smp}/configsPresets/Odd.json"), "{ \"smp\": ");
+    data.write(&format!("{smp}/configsPresets/Other.json"), r#"{ "a": 1 }"#);
+    data.write(&format!("{smp}/configsPresets/Read me.txt"), "a");
+    let quality = json!([{
+        "title": "Quality", "values": [["smp/budgetMs", 5.0], ["smp/hair", false]]
+    }]);
+    let fsmp = json!(["hdtSkinnedMeshConfigs/userConfigs.json", quality]);
+    assert_eq!(presets(), json!([fsmp]));
+
+    // A switch is a number in the file, and a key is nothing that a mod chooses.
+    data.write(
+        "SKSE/Plugins/Lamp.ini",
+        "; 0 = off, 1 = on\nGlow=0\niSize=1\n; DirectX scan code\nKey=30\n",
+    );
+    data.write(
+        "SKSE/Plugins/Lamp presets/Bright.ini",
+        "Glow=1\niSize=9\nKey=31\n",
+    );
+    // Nobody can say whose these are.
+    data.write("SKSE/Plugins/Presets/Dark.ini", "Glow=1\niSize=1\n");
+    let bright = json!([{ "title": "Bright", "values": [["Glow", true], ["iSize", 9]] }]);
+    assert_eq!(presets(), json!([["Lamp.ini", bright], fsmp]));
+}
+
+#[test]
 fn a_json_file_can_have_comments() {
     let data = Data::new("json-comments");
     let _ = fs::remove_dir_all(data.0.join("MCM"));

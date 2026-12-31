@@ -2,7 +2,7 @@
 //! there now says what kind of setting it is, and the comments beside it are the help.
 use crate::menus::{Look, Menus, Mod, Page, Place, Setting, at, is_wanted, save};
 use crate::value::Kind;
-use crate::{chords, comments, entries, ini, letters};
+use crate::{chords, comments, entries, ini, letters, presets};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -83,13 +83,18 @@ pub fn read(
         }
         note_held(&mut settings);
         if !settings.is_empty() {
+            let pages = vec![Page {
+                title: String::new(),
+                settings,
+            }];
+            let presets = presets::read(file, &pages, |file| {
+                merged(&[text(file).unwrap_or_default()], toml)
+            });
             menus.mods.push(Mod {
                 title: title(&name),
                 name,
-                pages: vec![Page {
-                    title: String::new(),
-                    settings,
-                }],
+                pages,
+                presets,
                 ..Mod::default()
             });
         }

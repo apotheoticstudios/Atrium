@@ -1482,6 +1482,30 @@ export function ModSettings({
                   }
                 />
               )}
+              {!hits && open.menu.presets && (
+                <div className="presets" role="group" aria-label="From the mod">
+                  <span className="t-small muted">From the mod</span>
+                  {open.menu.presets.map(({ title, values }) => {
+                    const lines = values.flatMap(([id, value]) => {
+                      const setting = byId.get(keyOf(open.menu, id))?.setting
+                      if (!setting || isFixed(setting)) return []
+                      return [{ setting, value, same: valueOf(open.menu, setting) === value }]
+                    })
+                    const from = [{ menu: open.menu, lines }]
+                    const left = leftOf(from)
+                    return (
+                      <Tool
+                        key={title}
+                        pressed={!left}
+                        title={left ? `Changes ${count(left, 'setting')}` : 'In use'}
+                        onClick={() => takeAll(from)}
+                      >
+                        {nameOf({ title, id: title })}
+                      </Tool>
+                    )
+                  })}
+                </div>
+              )}
               {hits ? (
                 hits.map((page, i) => (
                   <Settings key={i} settings={page.settings} above={plain(page.title)}>

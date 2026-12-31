@@ -114,6 +114,7 @@ Three other kinds of files are read too:
 - **Pages of dMenu**, `dMenu\customSettings\*.json`. They describe settings in an INI file with names, limits and defaults, as a menu does, so these are not shown a second time from the file itself.
   Such a mod has the name `dMenu/<page>.json`, and `file` says where its settings are. Without the INI file, the first change writes one with all defaults, as dMenu does. A page that leads out of `SKSE\Plugins` is refused.
 - **How a menu looks that a plugin draws itself:** the INI files in `Data\Interface\Lamp` of `Lamp.dll` or `po3_Lamp.dll`, as Photo Mode and Floating Subtitles have them, and Modex's `Interface\Modex\user\settings.json`. Such a mod has the path from Data as its name.
+- **Ready-made choices:** files of the same form in a folder beside the settings that has `preset` in its name, as `configsPresets\Quality.json` of FSMP. `presets` has them, each with the settings that it names and the mod has. Keys are never among them.
 
 - `src/ini.rs`: INI files, changing one line and keeping the others
 - `src/value.rs`: what the game makes of a text, and which values are allowed
@@ -121,6 +122,7 @@ Three other kinds of files are read too:
 - `src/menus.rs`: the menus, where a setting is kept, and saving
 - `src/plugins.rs`: the INI and TOML files of SKSE plugins, and what kind of setting a value is
 - `src/letters.rs`: files in other letters than UTF-8
+- `src/presets.rs`: ready-made choices that a mod brings
 - `src/keys.rs`: the keys of the game
 - `src/chords.rs`: one key or several at once, in each form that files have for them, and the numbers of Windows for keys
 - `src/comments.rs`: what the comments there say about a number

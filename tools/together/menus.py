@@ -201,7 +201,10 @@ def files(plugin):
                          b'// How the window looks\n{\n  // How many lines it has. Range: 3 - 20\n  "lines": 7,\n  /* "old": 1, */\n  "showWeight": true // beside each thing\n}\n'}),
         # The defaults, and beside them what somebody changed. An update replaces the first one.
         ('Cloth and Hair that move', {'SKSE/Plugins/hdtSkinnedMeshConfigs/configs.json':
-                                      json.dumps({'smp': {'names': [], 'moveHair': True, 'budgetMs': 3.0, 'mostPeople': 5}, 'wind': {'enabled': True, 'strength': 2.0}}, indent=2).encode()}),
+                                      json.dumps({'smp': {'names': [], 'moveHair': True, 'budgetMs': 3.0, 'mostPeople': 5}, 'wind': {'enabled': True, 'strength': 2.0}}, indent=2).encode(),
+                                      # Choices for many settings at once.
+                                      **{f'SKSE/Plugins/hdtSkinnedMeshConfigs/configsPresets/{name}.json': json.dumps({'smp': {'moveHair': hair, 'budgetMs': budget, 'mostPeople': most}}).encode()
+                                         for name, hair, budget, most in [('Performance', False, 1.5, 3), ('Reasonable', True, 3.0, 5), ('Quality', True, 5.0, 40)]}}),
         ('Light and Shadow', {'SKSE/Plugins/CommunityShaders/SettingsUser.json':
                               json.dumps({'Version': '2-2-2-0', 'Menu': {'ToggleKey': 35}, 'Clouds': {'Opacity': 0.800000011920929}}, indent=4).encode()}),
         # Keys that are held together: as one text, and as a key with switches beside it. Both are Shift + O.

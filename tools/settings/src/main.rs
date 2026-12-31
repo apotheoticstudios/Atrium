@@ -12,6 +12,7 @@ mod menus;
 mod needs;
 mod papyrus;
 mod plugins;
+mod presets;
 mod saves;
 mod scripts;
 mod texts;

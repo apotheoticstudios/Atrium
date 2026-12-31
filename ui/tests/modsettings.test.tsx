@@ -1634,6 +1634,49 @@ test('one page has what is set in every save, and what was not', async () => {
   expect(row('Twin').textContent).toContain('Only in the game')
 })
 
+test('a mod brings ready choices, which only change what they name', async () => {
+  const [lamp, ...rest] = MODS.mods
+  const presets = [
+    {
+      title: 'Bright',
+      values: [
+        ['fSize', 2],
+        ['bOn', true],
+        ['bFollow', true],
+        ['gone', 1],
+      ],
+    },
+    {
+      title: 'high_quality',
+      values: [
+        ['fSize', 2.5],
+        ['bOn', false],
+      ],
+    },
+  ] as ModMenu['presets']
+  const { sent } = await open({ mods: { ...MODS, mods: [{ ...lamp!, presets }, ...rest] } })
+  await act(async () => lineOf('Magic Lamp')!.click())
+  const choices = () =>
+    [...document.querySelectorAll<HTMLElement>('.at-mcm .presets button')].map((one) => [
+      one.textContent,
+      one.getAttribute('aria-pressed'),
+      one.dataset.hint,
+    ])
+  expect(choices()).toEqual([
+    ['Bright', 'false', 'Changes 1 setting'],
+    ['High quality', 'false', 'Changes 2 settings'],
+  ])
+  await press('High quality')
+  await press('Bright')
+  expect(choices()).toEqual([
+    ['Bright', 'true', 'In use'],
+    ['High quality', 'false', 'Changes 2 settings'],
+  ])
+  expect(sent).toEqual([])
+  await saveAll()
+  expect(sent.map(({ id, value }) => [id, value])).toEqual([['fSize', '2']])
+})
+
 test('the page counts what is set, and forgets the settings of a mod that is gone', async () => {
   const gone = [
     { name: 'OldLamps', title: 'Old Lamps', settings: 4 },

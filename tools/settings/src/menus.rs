@@ -1,5 +1,6 @@
 //! The menus of MCM Helper with all their settings, and changing one of them.
 use crate::needs::{Groups, Needs};
+use crate::presets::Preset;
 use crate::texts::{self, Texts};
 use crate::value::{self, Kind};
 use crate::{comments, dmenu, entries, ini, json, keys, letters, plugins, saves};
@@ -26,6 +27,8 @@ pub struct Mod {
     pub name: String,
     pub title: String,
     pub pages: Vec<Page>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub presets: Vec<Preset>,
     /// Where its settings are, from the Data folder, if the name does not say it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,

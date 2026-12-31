@@ -72,6 +72,8 @@ export type ModMenu = {
   pages: { title: string; settings: ModSetting[] }[]
   /** All profiles have the same file, because no mod brought it. */
   shared: boolean
+  /** What the mod brings as a choice for many settings at once: the IDs, each with its value. */
+  presets?: { title: string; values: [string, Value][] }[]
   /** Its file only has what somebody changed in the game. */
   partly?: true
   /** Somebody wants it to stay as each save has it. */

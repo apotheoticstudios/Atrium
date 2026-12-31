@@ -3,7 +3,7 @@
 use crate::chords::{self, Form, from_windows};
 use crate::menus::{Look, Menus, Mod, Page, Place, Setting, at, is_wanted, save};
 use crate::value::Kind;
-use crate::{comments, letters, plugins};
+use crate::{comments, letters, plugins, presets};
 use serde_json::{Value, value::RawValue};
 use std::collections::BTreeMap;
 use std::mem::discriminant;
@@ -88,8 +88,15 @@ pub fn read(data: &Path, first: Option<&Path>, only: Option<&str>, menus: &mut M
         // Those that are in no object come first.
         pages.sort_by_key(|page| !page.title.is_empty());
         if !pages.is_empty() {
+            let presets = presets::read(&plugins::path(data, name), &pages, |file| {
+                let text = fs::read(file).ok().and_then(|bytes| letters::read(&bytes));
+                let text = without_comments(&text.unwrap_or_default());
+                let lines = self::lines(name, &text).unwrap_or_default();
+                lines.into_iter().map(|line| line.setting).collect()
+            });
             menus.mods.push(Mod {
                 name: name.into(),
+                presets,
                 title,
                 pages,
                 partly: name == SHADERS
