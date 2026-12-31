@@ -50,8 +50,8 @@ const SAVED: &str = "Settings that were changed in Atrium";
 const IN_SAVES: &str = "skse/plugins/atriumsettings.txt";
 /// The menus that it saw in the game, and itself.
 const SEEN: &str = "skse/plugins/atriumsettings.menus.txt";
-const IN_GAME: &str = "skse/plugins/atriumsettings.dll";
-/// The settings of plugins that are JSON. Most other files like these are rules and data.
+/// The settings of plugins that are JSON, whatever plugin they belong to. Most other files like these
+/// are rules and data.
 const JSON: [&str; 3] = [
     "SKSE/Plugins/CommunityShaders/SettingsUser.json",
     "SKSE/Plugins/QuickLootIE/DefaultConfig.json",
@@ -62,8 +62,22 @@ const HOTKEYS: &str = "mcm/settings/keybinds.json";
 const EARLIER: i64 = 5;
 /// Mods have pages for dMenu here. Each names the INI file with its settings.
 const PAGES: &str = "SKSE/Plugins/dMenu/customSettings";
-/// These INI files, by the key of the path in Data.
-type Paged = BTreeMap<String, String>;
+/// These INI files, by the key of the path in Data, and what belongs to a plugin by its name.
+#[derive(Default)]
+struct Known {
+    paged: BTreeMap<String, String>,
+    /// The names of all SKSE plugins, without their ending.
+    plugins: HashSet<String>,
+}
+/// What the files with settings have in their names, in the folder of a plugin.
+const WORDS: [&str; 6] = [
+    "setting",
+    "config",
+    "option",
+    "control",
+    "style",
+    "preference",
+];
 
 /// A mod with changed settings.
 #[derive(Debug, Serialize)]
@@ -221,7 +235,7 @@ impl Store {
             let is_plugin = [".esp", ".esm", ".esl"]
                 .iter()
                 .any(|end| key.ends_with(end));
-            let is_sign = is_plugin && !key.contains('/') || key == IN_GAME;
+            let is_sign = is_plugin && !key.contains('/') || dll(key).is_some();
             if !is_menu && !is_sign {
                 others.push((key, path, winner));
                 continue;
@@ -235,9 +249,9 @@ impl Store {
                 let _ = fs::copy(self.1.join("blobs").join(&winner.digest), to);
             }
         }
-        let paged = paged(data.path());
+        let known = known(data.path());
         for (key, path, winner) in others {
-            if !is_settings(key, &paged) {
+            if !is_settings(key, &known) {
                 continue;
             }
             let to = data.path().join(path);
@@ -346,14 +360,19 @@ impl Store {
         check(&self.0, target)?;
         let data = self.deployed_data(&target.id, true)?;
         let saved = self.saved_settings()?;
-        let paged = paged(&data);
-        let brought = brought(&analysis, &saved, &paged);
+        let known = known(&data);
+        let brought = brought(&analysis, &saved, &known);
         let (mut files, mut private) = (BTreeMap::new(), Vec::new());
         let deep = JSON.into_iter().map(str::to_owned);
-        let mut there: Paged = deep.map(|path| (fold(&path), path)).collect();
-        there.extend(paged.clone());
-        for folder in ["MCM/Settings", "SKSE/Plugins"] {
-            let inside = match fs::read_dir(data.join(folder)) {
+        let mut there: BTreeMap<_, _> = deep.map(|path| (fold(&path), path)).collect();
+        there.extend(known.paged.clone());
+        let of_plugins = known
+            .plugins
+            .iter()
+            .map(|name| format!("SKSE/Plugins/{name}"));
+        let folders = ["MCM/Settings".into(), "SKSE/Plugins".into()];
+        for folder in folders.into_iter().chain(of_plugins) {
+            let inside = match fs::read_dir(data.join(&folder)) {
                 Err(error) if error.kind() == ErrorKind::NotFound => continue,
                 inside => inside?,
             };
@@ -364,7 +383,7 @@ impl Store {
         }
         for (key, path) in there {
             let file = data.join(&path);
-            if !is_settings(&key, &paged) || !is_regular(&file) {
+            if !is_settings(&key, &known) || !is_regular(&file) {
                 continue;
             }
             let of_mod = brought.get(&*key).map(|winner| &winner.digest);
@@ -474,7 +493,7 @@ impl Store {
         let saved = self.saved_settings()?;
         let folder = tempfile::tempdir()?;
         let mut from = HashMap::new();
-        for (key, winner) in brought(analysis, &saved, &paged(data)) {
+        for (key, winner) in brought(analysis, &saved, &known(data)) {
             if let Some(name) = key.strip_prefix("skse/plugins/") {
                 from.insert(name.to_owned(), winner.variant_id.clone());
             }
@@ -496,7 +515,7 @@ impl Store {
              GROUP BY f.digest ORDER BY max(v.rowid) DESC LIMIT ?3",
         )?;
         let mut all = Vec::new();
-        for (key, winner) in brought(analysis, &saved, &paged(data)) {
+        for (key, winner) in brought(analysis, &saved, &known(data)) {
             let file = data.join(key);
             if !is_regular(&file) || preview::digest(&file).as_ref() == Some(&winner.digest) {
                 continue;
@@ -533,7 +552,13 @@ impl Store {
             let name: String = self.0.query_row(sql, [variant], |r| r.get(0))?;
             names.insert(variant, name);
         }
-        let is_nameless = |one: &&mut Mod| one.is_plugin() && !one.name.ends_with(".json");
+        let has_name = |name: &str| {
+            let known = JSON
+                .iter()
+                .filter_map(|path| path.strip_prefix("SKSE/Plugins/"));
+            name.starts_with("dMenu/") || known.into_iter().any(|own| own == name)
+        };
+        let is_nameless = |one: &&mut Mod| one.is_plugin() && !has_name(&one.name);
         for one in mods.iter_mut().filter(is_nameless) {
             if let Some(variant) = from.get(&one.name.to_lowercase()) {
                 let named = &names[variant];
@@ -547,9 +572,34 @@ impl Store {
     }
 }
 
-/// Where the settings of the pages for dMenu are that this folder has, as the program finds them.
-fn paged(data: &Path) -> Paged {
-    let mut all = Paged::new();
+/// The name of the SKSE plugin with this path.
+fn dll(key: &str) -> Option<&str> {
+    let name = key.strip_prefix("skse/plugins/")?.strip_suffix(".dll")?;
+    (!name.contains('/')).then_some(name)
+}
+
+/// Where the settings of the pages for dMenu are that this folder has, as the program finds them, and
+/// its plugins.
+fn known(data: &Path) -> Known {
+    let plugins = fs::read_dir(data.join("SKSE/Plugins"))
+        .into_iter()
+        .flatten()
+        .flatten();
+    let plugins = plugins.filter_map(|file| {
+        let key = fold(&format!(
+            "SKSE/Plugins/{}",
+            file.file_name().to_string_lossy()
+        ));
+        dll(&key).map(str::to_owned)
+    });
+    Known {
+        plugins: plugins.collect(),
+        paged: paged(data),
+    }
+}
+
+fn paged(data: &Path) -> BTreeMap<String, String> {
+    let mut all = BTreeMap::new();
     for page in fs::read_dir(data.join(PAGES))
         .into_iter()
         .flatten()
@@ -581,8 +631,12 @@ fn paged(data: &Path) -> Paged {
 }
 
 /// Whether the page shows the settings in this file, or it is the list of a tool.
-fn is_settings(key: &str, paged: &Paged) -> bool {
-    if paged.contains_key(key) || JSON.iter().any(|path| fold(path) == key) {
+fn is_settings(key: &str, known: &Known) -> bool {
+    if known.paged.contains_key(key) || JSON.iter().any(|path| fold(path) == key) {
+        return true;
+    }
+    let of_plugin = key.strip_prefix("skse/plugins/");
+    if of_plugin.is_some_and(|name| is_of_plugin(name, &known.plugins)) {
         return true;
     }
     let (folder, name) = key.rsplit_once('/').unwrap_or_default();
@@ -594,12 +648,28 @@ fn is_settings(key: &str, paged: &Paged) -> bool {
     }
 }
 
+/// `Lamp.json`, `Lamp/Lamp.json` and `Lamp/Settings.ini` beside `Lamp.dll`. `of_plugin` in
+/// `tools/settings/src/plugins.rs` is the same rule.
+fn is_of_plugin(name: &str, plugins: &HashSet<String>) -> bool {
+    let Some((path, end)) = name.rsplit_once('.') else {
+        return false;
+    };
+    let is_own = match path.split_once('/') {
+        Some((folder, file)) => {
+            let is_named = file == folder || WORDS.iter().any(|word| file.contains(word));
+            plugins.contains(folder) && !file.contains('/') && is_named
+        }
+        None => plugins.contains(path),
+    };
+    is_own && ["ini", "toml", "json"].contains(&end)
+}
+
 /// The settings as the mods brought them, by the path in Data. A mod that Atrium made of changed
 /// settings brought none.
 fn brought<'a>(
     analysis: &'a Analysis,
     saved: &HashMap<String, String>,
-    paged: &Paged,
+    known: &Known,
 ) -> HashMap<&'a str, &'a Provider> {
     let mut all = HashMap::new();
     for file in &analysis.files {
@@ -608,7 +678,7 @@ fn brought<'a>(
         let mut others = others.filter(|p| !saved.contains_key(&p.variant_id));
         let winner = others.clone().find(|p| p.variant_id == file.winner_id);
         if let Some(winner) = winner.or_else(|| others.next_back()) {
-            if is_settings(key, paged) {
+            if is_settings(key, known) {
                 all.insert(key, winner);
             }
         }
@@ -1251,6 +1321,70 @@ mod tests {
         ] {
             assert_eq!(is_private(text), private, "{text}");
         }
+    }
+
+    #[test]
+    fn files_that_belong_to_a_plugin_by_their_names_are_settings_too() {
+        let plugins = ["lamp", "oil.can"].map(str::to_owned).into();
+        for (name, expected) in [
+            ("lamp.json", true),
+            ("lamp/lamp.toml", true),
+            ("lamp/usersettings.ini", true),
+            ("oil.can/config.json", true),
+            ("lamp/rules.json", false),
+            ("lamp/deep/settings.json", false),
+            ("other/settings.json", false),
+            ("other.json", false),
+            ("lamp/settings.txt", false),
+            ("lamp.dll", false),
+            ("lamp", false),
+        ] {
+            assert_eq!(is_of_plugin(name, &plugins), expected, "{name}");
+        }
+        let mut world = world();
+        let config = "SKSE/Plugins/Lamp/Config.json";
+        let ours = [
+            ("SKSE/Plugins/Lamp.dll", &b"dll"[..]),
+            (config, b"{\"oil\": 1}"),
+            ("SKSE/Plugins/Lamp/Rules.json", b"{}"),
+            ("SKSE/Plugins/Other/Config.json", b"{}"),
+        ];
+        world.add("Bright Lamp", &ours);
+        let target = world.target();
+        deploy(&mut world, Some(target.clone()));
+        let folder = data(&world);
+        let analysis = world.store.checked(&target).unwrap();
+        let (first, from) = world.store.originals(&analysis, &folder).unwrap();
+        let json: Vec<_> = from.keys().filter(|key| key.ends_with(".json")).collect();
+        assert_eq!(json, ["lamp/config.json"]);
+        assert!(first.path().join("skse/plugins/lamp/config.json").is_file());
+
+        // They get the name of their mod, and a change goes into the mod with all changes.
+        let settings = json!([{ "id": "oil", "place": "plugin", "value": 1, "default": null }]);
+        let mods = json!([{ "name": "Lamp/Config.json", "title": "Lamp: Config",
+            "pages": [{ "title": "", "settings": settings }] }]);
+        let mut all: Vec<Mod> = serde_json::from_value(mods).unwrap();
+        world.store.name_plugins(&from, &mut all).unwrap();
+        assert_eq!(all[0].title, "Bright Lamp");
+        let file = folder.join(config);
+        fs::remove_file(&file).unwrap();
+        fs::write(&file, "{\"oil\": 2}").unwrap();
+        let made = world
+            .store
+            .save_mod_settings(&target, &mut |_| true)
+            .unwrap();
+        // The other one is `Ash.ini`, which no mod brought.
+        assert_eq!((made.files, made.private.len()), (2, 0));
+        let rows = read_rows(&world.store.0, "default").unwrap();
+        let files = world.store.list_files(&rows.last().unwrap().variant_id);
+        let has = |file: &str| {
+            files
+                .as_ref()
+                .unwrap()
+                .iter()
+                .any(|own| fold(&own.path) == file)
+        };
+        assert!(has("skse/plugins/lamp/config.json"));
     }
 
     #[test]
