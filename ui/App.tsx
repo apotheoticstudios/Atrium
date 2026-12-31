@@ -61,7 +61,7 @@ import { ProfileSwitch, useSwitch } from './features/ProfileSwitch'
 import { MoveLibrary, Rescue } from './features/Rescue'
 import { shortGame } from './features/skyrim'
 import { useSections } from './features/sections'
-import { FirstStart, Settings, type Theme } from './features/Settings'
+import { FirstStart, resized, Settings, type Theme } from './features/Settings'
 import { Sidebar, type Page } from './features/Sidebar'
 import { Mark, PURGE, setUpNote, sortTools, Tools, type Waits } from './features/Tools'
 import { count, list } from './features/words'
@@ -103,6 +103,8 @@ export type AppProps = {
   desk?: Desk
   collections?: CollectionsApi
   sites?: SitesApi
+  /** Makes everything as many times as large. */
+  zoom?: (size: number) => Promise<void>
   onCloseGuard?: (guard: (close: () => void) => boolean) => () => void
 }
 type Step = Draft & { sections?: Section[]; page: Page; view: View }
@@ -221,6 +223,7 @@ export function App(props: AppProps) {
   const [turns, setTurns] = useState<PluginLine[][]>([])
   const [started, setStarted] = useKept('started', false)
   const [theme, setTheme] = useKept<Theme>('theme', 'dark')
+  const [size, setSize] = useKept('size', 1)
   /** The library keeps the pins of the tools. Purge is not one of them. */
   const [pins, setPins] = useKept('pins', [PURGE])
   const [runs, setRuns] = useKept<Record<string, Record<string, number>>>('runs', {})
@@ -673,6 +676,20 @@ export function App(props: AppProps) {
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme
   }, [theme])
+  const { zoom } = props
+  useEffect(() => {
+    // A window that cannot do it stays as it is.
+    void zoom?.(size).catch(() => {})
+    if (!zoom) return
+    const press = (e: KeyboardEvent) => {
+      const next = (e.ctrlKey || e.metaKey) && !e.altKey && resized(size, e.key)
+      if (!next) return
+      e.preventDefault()
+      setSize(next)
+    }
+    document.addEventListener('keydown', press)
+    return () => document.removeEventListener('keydown', press)
+  }, [zoom, size, setSize])
 
   // Works out files and load order again after every save.
   const id = saved?.id
@@ -1603,6 +1620,8 @@ export function App(props: AppProps) {
             <Settings
               at={at}
               {...{ ...settings, theme, setTheme, save, replace, lock }}
+              size={zoom && size}
+              setSize={setSize}
               variants={data.variants}
               refresh={() => perform({ type: 'load' })}
             />

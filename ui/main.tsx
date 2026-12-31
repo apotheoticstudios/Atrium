@@ -243,6 +243,9 @@ const problems: ProblemsApi | undefined = desktop
 const sites: SitesApi | undefined = desktop
   ? (action) => desktop.core.invoke('site', { action })
   : undefined
+const zoom = desktop
+  ? (value: number) => desktop.core.invoke<void>('plugin:webview|set_webview_zoom', { value })
+  : undefined
 let guard: ((close: () => void) => boolean) | undefined
 function onCloseGuard(handler: typeof guard) {
   guard = handler
@@ -271,6 +274,7 @@ createRoot(document.getElementById('root')!).render(
       desk={desk}
       collections={collections}
       sites={sites}
+      zoom={zoom}
       onCloseGuard={onCloseGuard}
     />
   </Guard>,

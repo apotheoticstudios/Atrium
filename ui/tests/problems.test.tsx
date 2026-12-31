@@ -775,7 +775,7 @@ test('a missing master turns Problems red on every page, until a fix clears it',
   }
   await mount(fake(list))
   expect(isRed()).toBe(false)
-  expect(link('problems').dataset.hint).toBeUndefined()
+  expect(link('problems').dataset.hint).toBe('Problems')
   await checked()
   expect(isRed()).toBe(true)
   expect(link('problems').dataset.hint).toBe('2 stop Skyrim')

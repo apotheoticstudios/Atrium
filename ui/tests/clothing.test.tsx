@@ -13,6 +13,7 @@ import {
   desk,
   dispatch,
   hold,
+  isOff,
   labelled,
   launcher,
   mount,
@@ -283,7 +284,12 @@ test('a group comes to its place, and a mod can be for nobody', async () => {
   // Guards come first, whenever somebody turns them on.
   const kept = JSON.parse(localStorage.getItem('atrium.clothing')!) as Record<string, ClothingRules>
   expect(kept.default!.rules.map(({ name }) => name)).toEqual(['Guards', 'Farmers'])
-  expect(tile('Clothes for Guards', 'Robes').disabled).toBe(true)
+  expect(isOff(tile('Clothes for Guards', 'Robes'))).toBe(true)
+  // The keyboard gets there too, and learns why. A press changes nothing.
+  tile('Clothes for Guards', 'Robes').focus()
+  expect(document.activeElement).toBe(tile('Clothes for Guards', 'Robes'))
+  await choose('Clothes for Guards', 'Robes')
+  expect(chosen('Clothes for Guards')).not.toContain('Robes')
   expect(tile('Clothes for Guards', 'Robes').dataset.hint).toBe('These mods have no robes')
   await open('Your mods')
   expect(wardrobe()[0]).toEqual(['Silk', 'Fine clothes: 2', '1 without a type'])
@@ -293,7 +299,7 @@ test('a group comes to its place, and a mod can be for nobody', async () => {
   await looked()
   await open('Guards')
   expect(lines()[0]![1]).toBe('One of these, by your list: Wool.esp, Robe')
-  expect(tile('Mods for Guards', 'Silk').disabled).toBe(true)
+  expect(isOff(tile('Mods for Guards', 'Silk'))).toBe(true)
   await open('Your mods')
   await press('Clothes of Wool')
   await looked()
@@ -315,7 +321,7 @@ test('a group comes to its place, and a mod can be for nobody', async () => {
   expect(lines()[0]![1]).toBe('One of these, by your list: Silk.esp, Robe')
   // What the user says about a mod counts for all of it.
   expect(tile('Clothes for Guards', 'Robes').textContent).toContain('3 outfits')
-  expect(tile('Clothes for Guards', 'Fine clothes').disabled).toBe(true)
+  expect(isOff(tile('Clothes for Guards', 'Fine clothes'))).toBe(true)
   // A list for nobody can be saved, and it does not say that people wear something.
   await open('Your mods')
   await press('Clothes of Silk')
@@ -852,7 +858,7 @@ test('one person can get exactly one outfit, by its picture', async () => {
   await open('Guards')
   await press('Olaf')
   await press('Choose clothes: Olaf')
-  await until(() => tile('Clothes for Olaf', 'Silk Dress').disabled)
+  await until(() => isOff(tile('Clothes for Olaf', 'Silk Dress')))
   expect(tile('Clothes for Olaf', 'Silk Dress').dataset.hint).toBe('It is only made for women')
   await open('Guards')
   await press('Lydia')
@@ -1117,7 +1123,7 @@ test('what is for nobody is for nobody, also if somebody has it already', async 
   await press('Choose clothes: Bandit')
   // They are men and women, so nothing is only for the others.
   await until(() => pictured('Silk Dress'))
-  expect(tile('Clothes for Bandit', 'Silk Dress').disabled).toBe(false)
+  expect(isOff(tile('Clothes for Bandit', 'Silk Dress'))).toBe(false)
   // Two with one name are two, and several people can have several outfits.
   const names = [...labelled('Clothes for Bandit').querySelectorAll('.name')]
   expect(names.filter(({ textContent }) => textContent === 'Fur Armor')).toHaveLength(2)
@@ -1214,9 +1220,13 @@ test('the arrow keys go through the tiles, and the Tab key stops once', async ()
       document.activeElement!.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }))
     })
   await key('ArrowRight')
-  // What cannot be chosen is no stop.
-  expect(stops()).toEqual(['Fine clothes'])
-  await key('ArrowRight')
+  // What cannot be chosen is a stop too, because it says why.
+  expect(stops()).toEqual(['Heavy armor'])
+  const heavy = tile('Clothes for Guards', 'Heavy armor')
+  expect(document.activeElement).toBe(heavy)
+  expect([isOff(heavy), heavy.dataset.hint]).toEqual([true, 'These mods have no heavy armor'])
+  await key('ArrowLeft')
+  await key('ArrowLeft')
   expect(stops()).toEqual(['As in General'])
 })
 
@@ -1441,7 +1451,7 @@ test('a type has its subtypes below it, and a search finds each of them', async 
   expect(tile(label, 'Light armor').textContent).toContain('5 outfits')
   // Without plain ones, it says what there is.
   expect(tile(label, 'Robes').textContent).toContain('Only skimpy ones, 4 outfits')
-  expect(tile(label, 'Heavy armor').disabled).toBe(true)
+  expect(isOff(tile(label, 'Heavy armor'))).toBe(true)
   await choose(label, 'Light armor')
   expect(await kinds()).toEqual(['light'])
   const below = 'Light armor: ' + label

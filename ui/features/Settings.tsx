@@ -19,6 +19,14 @@ import { useTask } from './task'
 import { count, list, moment } from './words'
 
 export type Theme = 'dark' | 'light'
+/** How large everything can be. */
+const SIZES = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]
+/** The size after one of the keys that browsers have for this. */
+export function resized(size: number, key: string) {
+  const step = { '+': 1, '=': 1, '-': -1 }[key]
+  if (step) return SIZES[SIZES.indexOf(size) + step] ?? size
+  return key === '0' ? 1 : undefined
+}
 export type SetupProps = {
   launch: LaunchState | undefined
   installed: DeploymentState | undefined
@@ -922,6 +930,8 @@ export function Settings({
   at,
   theme,
   setTheme,
+  size,
+  setSize,
   save,
   replace,
   refresh,
@@ -933,6 +943,9 @@ export function Settings({
   at: string | undefined
   theme: Theme
   setTheme: (theme: Theme) => void
+  /** Only where it can change. */
+  size?: number
+  setSize: (size: number) => void
   /** Every version of a mod in the library. */
   variants: Variant[]
   /** Saves the open profile. */
@@ -1080,6 +1093,22 @@ export function Settings({
               value={theme}
               set={setTheme}
             />
+            {size && (
+              <Line label="Size" about="Ctrl with + or − does the same">
+                <select
+                  className="t-small"
+                  aria-label="Size"
+                  value={size}
+                  onChange={(e) => setSize(Number(e.currentTarget.value))}
+                >
+                  {SIZES.map((one) => (
+                    <option key={one} value={one}>
+                      {Math.round(one * 100)}%
+                    </option>
+                  ))}
+                </select>
+              </Line>
+            )}
             {desk && <Detailed desk={desk} />}
             {desk && <Solved desk={desk} />}
           </>

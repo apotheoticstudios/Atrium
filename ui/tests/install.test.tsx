@@ -253,6 +253,30 @@ test('Settings has categories, and opens the one that was used last', async () =
   expect(labels()).toEqual(['Library', 'Backups', 'Import'])
 })
 
+test('everything can be larger, with the keys of a browser too, and it stays so', async () => {
+  const sizes: number[] = []
+  const zoom = async (size: number) => void sizes.push(size)
+  await mount({ zoom })
+  await visit('settings', 'App')
+  const size = labelled<HTMLSelectElement>('Size')
+  const chosen = () => size.selectedOptions[0].textContent
+  expect(chosen()).toBe('100%')
+  await type(size, '1.5')
+  expect(sizes).toEqual([1, 1.5])
+  const ctrl = { ctrlKey: true }
+  for (const name of ['+', '=', '+']) await key(document.body, name, ctrl)
+  expect(chosen()).toBe('200%')
+  await key(document.body, '-', ctrl)
+  expect(chosen()).toBe('175%')
+  // Without Ctrl they are only signs.
+  await key(document.body, '-')
+  expect(chosen()).toBe('175%')
+  await mount({ zoom })
+  expect(sizes.at(-1)).toBe(1.75)
+  await key(document.body, '0', ctrl)
+  expect(sizes.at(-1)).toBe(1)
+})
+
 test('Settings say how many downloads run at once', async () => {
   const own = nexus()
   await mount({ nexus: own.api })

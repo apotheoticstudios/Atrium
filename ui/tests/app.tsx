@@ -247,9 +247,12 @@ export const button = (label: string) =>
   [...document.querySelectorAll<HTMLButtonElement>('button')]
     .reverse()
     .find((b) => (b.getAttribute('aria-label') ?? b.textContent?.trim()) === label)
+/** Some of these can still have the focus, because they say why they cannot be used. */
+export const isOff = (one: HTMLButtonElement) =>
+  one.disabled || one.getAttribute('aria-disabled') === 'true'
 export async function press(label: string) {
   const found = button(label)
-  if (!found || found.disabled) throw Error('Missing or disabled button ' + label)
+  if (!found || isOff(found)) throw Error('Missing or disabled button ' + label)
   await act(async () => found.click())
   await wait()
 }

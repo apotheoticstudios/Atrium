@@ -204,7 +204,7 @@ ol {
   border-color: var(--action);
   color: var(--on-action);
 }
-.at-btn.primary:hover {
+.at-btn.primary:hover:not(:disabled, [aria-disabled='true']) {
   background: var(--action-hover);
   border-color: var(--action-hover);
 }
@@ -215,7 +215,7 @@ ol {
 .at-btn.quiet:hover {
   background: var(--well);
 }
-.at-btn:disabled {
+.at-btn:is(:disabled, [aria-disabled='true']) {
   border-style: dashed;
   border-color: var(--line-strong);
   background: none;
@@ -2246,7 +2246,7 @@ ol {
   text-overflow: ellipsis;
 }
 .at-set select {
-  width: 64px;
+  min-width: 64px;
   /* The row makes room for buttons without an edge. */
   margin-right: 8px;
 }
@@ -2791,6 +2791,14 @@ p.at-fail2:not(.warning) {
     display: block;
   }
 }
+@container (max-width:600px) {
+  .at-toollist :is(.at-mod, .at-mod-head) {
+    grid-template-columns: 14px 26px 28px minmax(0, 1fr) 100px 90px;
+  }
+  .at-toollist :is(.at-mod, .at-mod-head) > :nth-child(7) {
+    display: none;
+  }
+}
 @container (max-width:420px) {
   .at-sort svg {
     display: none;
@@ -2814,6 +2822,14 @@ p.at-fail2:not(.warning) {
   }
   .at-modlist :is(.at-mod, .at-mod-head) > :nth-child(9) {
     display: block;
+  }
+}
+@container (max-width:600px) {
+  .at-modlist :is(.at-mod, .at-mod-head) {
+    grid-template-columns: 14px 64px 34px minmax(0, 1fr) 64px 60px;
+  }
+  .at-modlist :is(.at-mod, .at-mod-head) > :nth-child(5) {
+    display: none;
   }
 }
 @container (max-width:420px) {
@@ -7155,7 +7171,7 @@ body {
   width: 14px;
   height: 14px;
 }
-:is(.tiles, .tile) > button:not(.turn):disabled {
+:is(.tiles, .tile) > button:not(.turn):is(:disabled, [aria-disabled='true']) {
   border-style: dashed;
   background: none;
   color: var(--ink-muted);
@@ -7568,4 +7584,68 @@ button.picture:hover {
   display: block;
   overflow-wrap: anywhere;
   white-space: normal;
+}
+/* Only a window with larger text is this narrow. The pages have only their symbols then. */
+@media (max-width: 800px) {
+  .at-app {
+    grid-template-columns: 64px minmax(0, 1fr);
+  }
+  .at-court {
+    padding: 12px 6px 6px;
+  }
+  .at-court .top {
+    flex-direction: column;
+    gap: var(--space-2);
+    height: auto;
+    padding: 0 0 var(--space-1);
+  }
+  .at-court .at-lockup > span {
+    display: none;
+  }
+  .at-court .links {
+    margin: 0 -6px;
+    scrollbar-width: none;
+  }
+  /* The name begins where the button ends, so its hint knows that nobody sees it. */
+  .at-court a:not(.gear),
+  .at-deploy,
+  .at-launch {
+    position: relative;
+    justify-content: flex-start;
+    gap: 13px;
+    padding: 0 13px;
+    overflow: hidden;
+    white-space: nowrap;
+  }
+  .at-court a > .news {
+    position: absolute;
+    top: 4px;
+    right: 4px;
+  }
+  .at-who {
+    height: 1px;
+    padding: 0;
+    clip-path: inset(50%);
+  }
+  .at-pins {
+    grid-template-columns: 1fr;
+    gap: var(--space-1);
+  }
+  .at-pins button {
+    aspect-ratio: auto;
+    height: 28px;
+  }
+  .at-bench > .body {
+    grid-template-columns: 168px minmax(0, 1fr);
+  }
+  .at-pane .sliders > li {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    row-gap: 2px;
+  }
+  .at-pane .sliders > li > :first-child {
+    grid-column: 1/-1;
+  }
+  .at-pane .sliders > li > .muted:last-child:nth-child(2) {
+    grid-column: 1/-1;
+  }
 }

@@ -128,7 +128,12 @@ export function Acts<Rules>({
 }) {
   if (deploy)
     return (
-      <button className="at-btn t-strong primary" disabled={!!off} {...hint(off)} onClick={deploy}>
+      <button
+        className="at-btn t-strong primary"
+        aria-disabled={!!off || undefined}
+        {...hint(off)}
+        onClick={off ? undefined : deploy}
+      >
         Deploy
       </button>
     )
@@ -168,9 +173,10 @@ export function Acts<Rules>({
         (is.needed && (
           <button
             className="at-btn t-strong primary"
-            disabled={saving || looking || !!off}
+            disabled={saving || looking}
+            aria-disabled={!!off || undefined}
             {...hint(off)}
-            onClick={save}
+            onClick={off ? undefined : save}
           >
             Save and deploy
           </button>
@@ -284,11 +290,14 @@ export function Tiles({
   press: (value: string) => void
 }) {
   const [last, setLast] = useState<string>()
+  // The keyboard still gets to these, since they say why they are off.
   const isOff = (one: Tile) => !!one.off && !chosen(one.value)
-  const can = all.filter((one) => !isOff(one))
   // The Tab key stops once here, and the arrows go on from there.
   const stop =
-    can.find(({ value }) => value === last) ?? can.find(({ value }) => chosen(value)) ?? can[0]
+    all.find(({ value }) => value === last) ??
+    all.find(({ value }) => chosen(value)) ??
+    all.find((one) => !isOff(one)) ??
+    all[0]
   function onKeyDown(e: KeyboardEvent<HTMLDivElement>) {
     const here = document.activeElement as HTMLElement
     const tiles = [...e.currentTarget.querySelectorAll<HTMLElement>('[role]:not(:disabled)')]
@@ -322,11 +331,12 @@ export function Tiles({
             key={value}
             role={many ? 'checkbox' : 'radio'}
             aria-checked={chosen(value)}
-            disabled={disabled || isOff(one)}
+            disabled={disabled}
+            aria-disabled={isOff(one) || undefined}
             tabIndex={goes}
             onFocus={() => setLast(value)}
             {...hint(off)}
-            onClick={() => press(value)}
+            onClick={() => isOff(one) || press(value)}
           >
             {picture}
             <span className="t-strong name">{name}</span>
@@ -342,7 +352,7 @@ export function Tiles({
               <button
                 className="turn"
                 aria-label={`Turn ${name} around`}
-                tabIndex={isOff(one) ? 0 : goes}
+                tabIndex={goes}
                 {...hint(TURN)}
                 onClick={turn}
               >

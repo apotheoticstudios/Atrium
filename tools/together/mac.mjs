@@ -45,7 +45,7 @@ async function driver() {
       const found = ask()
       if (found) return found
     }
-    throw new Error(`Waited ${seconds} s for ${what}. The window says:\n${words()}`)
+    throw new Error(`Waited ${seconds} s for ${what}. The window says:\n${words().slice(0, 600)}`)
   }
   const until = (text, seconds) => wait(`“${text}”`, () => words().includes(text), seconds)
   const named = (name) => (e) =>
@@ -225,8 +225,9 @@ function start() {
 function windowOf(pid) {
   const script = `ObjC.import('CoreGraphics')
     const all = ObjC.deepUnwrap(ObjC.castRefToObject($.CGWindowListCopyWindowInfo(0, 0)))
-    all.filter((w) => w.kCGWindowOwnerPID === ${pid} && w.kCGWindowLayer === 0)
-      .sort((a, b) => b.kCGWindowBounds.Height - a.kCGWindowBounds.Height)[0]?.kCGWindowNumber`
+    // It also has one that nobody sees, without a name.
+    const own = all.filter((w) => w.kCGWindowOwnerPID === ${pid} && w.kCGWindowLayer === 0)
+    ;(own.find((w) => w.kCGWindowIsOnscreen) ?? own.find((w) => w.kCGWindowName))?.kCGWindowNumber`
   return execFileSync('osascript', ['-l', 'JavaScript', '-e', script], { encoding: 'utf8' }).trim()
 }
 

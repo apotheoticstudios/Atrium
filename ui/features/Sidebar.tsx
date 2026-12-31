@@ -105,6 +105,7 @@ export function Sidebar({
         aria-label={gear ? 'Settings' : left && `${pages[key]}, ${left}`}
         aria-disabled={covered || undefined}
         {...hint(covered ? HOLDS.deploy : gear ? 'Settings' : left)}
+        {...(!covered && !left && { 'data-hint': pages[key] })}
         onClick={(e) => {
           e.preventDefault()
           if (!covered) go(key)

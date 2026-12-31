@@ -13,6 +13,7 @@ import {
   desk,
   dispatch,
   hold,
+  isOff,
   labelled,
   mount,
   press,
@@ -88,7 +89,7 @@ const see = async (what: string) => {
   await go('Your mods')
   await press('All ' + what)
 }
-const off = (label: string) => (button(label) as HTMLButtonElement).disabled
+const off = (label: string) => isOff(button(label)!)
 const looked = () => until(() => dialog() && !status().startsWith('Looking'))
 
 /** A plugin with only its first record, which says that it needs nothing. */
@@ -550,7 +551,7 @@ test('what is only for tests is left out, until somebody says what it is', async
   await go('Your mods')
   await press('Left out')
   expect(choices('Shapes')).toHaveLength(1)
-  expect(tiles('Shapes')[0].disabled).toBe(true)
+  expect(isOff(tiles('Shapes')[0])).toBe(true)
   await press('Change the type of Zeroed')
   await select('Type of Zeroed', 'slim')
   await looked()
@@ -574,7 +575,7 @@ test('what nobody should get by chance can be turned off', async () => {
   expect(text('.at-logbar h2')).toBe('Shapes')
   expect(chosen('Shapes')).toEqual(['Lean', 'Slim', 'Curvy'])
   const tall = tiles('Shapes').at(-1)!
-  expect([tall.disabled, tall.textContent]).toEqual([true, 'TallFor women. Made for another body'])
+  expect([isOff(tall), tall.textContent]).toEqual([true, 'TallFor women. Made for another body'])
   await choose('Shapes', 'Slim')
   await looked()
   expect(sent.at(-1)!.without).toEqual({ presets: ['Slim'] })
