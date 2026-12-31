@@ -383,10 +383,7 @@ fn pages(
             (setting.value, setting.default) = (shown(&line[2]).into(), Value::Null);
         } else if twin || !on || left_out(&[]) || !can_change(&setting.kind) {
             setting.place = Place::Game;
-            if !can_change(&setting.kind) && setting.value.is_string() {
-                // Nobody knows its choices, so nobody can look up what this one is called.
-                setting.value = shown(&line[2]).into();
-            } else if (!on || left_out(&[])) && can_change(&setting.kind) {
+            if (!on || left_out(&[])) && can_change(&setting.kind) {
                 setting.value = Value::Null;
             }
             (setting.default, setting.kept, setting.failed) = Default::default();
@@ -396,6 +393,16 @@ fn pages(
                 // Somebody switched it off.
                 () => None,
             };
+        }
+        // `labels` only has the names of its choices, and this can be none of them, such as "Select".
+        if let Kind::List { options, .. } = &setting.kind {
+            for value in [&mut setting.value, &mut setting.default] {
+                if let Value::String(value) = value
+                    && !options.contains(value)
+                {
+                    *value = shown(value);
+                }
+            }
         }
         match pages
             .iter_mut()

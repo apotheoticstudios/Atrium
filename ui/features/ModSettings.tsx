@@ -2313,7 +2313,7 @@ function Row({
           tabIndex={setting.why ? 0 : undefined}
           {...hint(setting.why)}
         >
-          {isSetting(setting) && setting.value === null ? (
+          {setting.value === null ? (
             'Only in the game'
           ) : (
             <Shown {...{ setting }} value={setting.value} />
