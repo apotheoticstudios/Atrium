@@ -15,6 +15,21 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 const SKSE: u32 = 30379;
 /// Backported Extended ESL Support, which Skyrim has itself since 1.6.1130.
 const BEES: u32 = 106441;
+const FNIS: u32 = 3038;
+const NEMESIS: u32 = 60033;
+const PANDORA: u32 = 133_232;
+/// Dynamic and Open Animation Replacer.
+const DAR: u32 = 33746;
+const OAR: u32 = 92109;
+const HDT_SMP: u32 = 30872;
+const FSMP: u32 = 57339;
+/// Newer mods that also do the job of an older one. Authors rarely change what their page lists.
+const SUCCESSORS: [(u32, &[u32]); 4] = [
+    (FNIS, &[NEMESIS, PANDORA]),
+    (NEMESIS, &[PANDORA]),
+    (DAR, &[OAR]),
+    (HDT_SMP, &[FSMP]),
+];
 const MOST: usize = 100;
 
 /// Either a mod of the library or a page on Nexus Mods.
@@ -271,6 +286,20 @@ impl Store {
             let same = notes::BODIES.iter().filter(|(_, own, _)| own == body);
             pages.extend(same.map(|(page, ..)| *page).take(1));
         }
+        // These can also be in a folder that Atrium did not make.
+        for (tool, page) in [("fnis", FNIS), ("nemesis", NEMESIS), ("pandora", PANDORA)] {
+            let sql = "SELECT 1 FROM events WHERE kind='tool' AND profile_id=?1
+                AND json_extract(details,'$.tool')=?2
+                AND COALESCE(json_extract(details,'$.said'),json_extract(details,'$.verdict'))='good'";
+            if self.2.db().prepare(sql)?.exists([profile, tool])? {
+                pages.insert(page);
+            }
+        }
+        for (page, newer) in SUCCESSORS {
+            if newer.iter().any(|page| pages.contains(page)) {
+                pages.insert(page);
+            }
+        }
         let mut owned = self.0.prepare(
             "SELECT 1 FROM variants v LEFT JOIN nexus_files n ON n.variant_id=v.id
              WHERE v.mod_id=?1 OR n.mod_id=?2",
@@ -502,6 +531,57 @@ mod tests {
         }
         world.store.set_needs(&family(&oak), &[]).unwrap();
         assert!(!world.store.needs().unwrap().contains_key(&family(&oak)));
+    }
+
+    #[test]
+    fn a_newer_mod_does_the_job_of_an_older_one() {
+        let mut world = World::new();
+        world.choose_game(&[("Data/Skyrim.esm", b"made up")]);
+        let hair = world.add("Hair", &[("textures/a.dds", b"1")]);
+        let other = world.add("Other", &[("textures/b.dds", b"1")]);
+        let source = |world: &mut World, id: &str, page| {
+            let source = world.store.set_nexus_source(id, Some((page, None)));
+            source.unwrap();
+        };
+        source(&mut world, &hair, 5);
+        let listed = [FNIS, NEMESIS, DAR, HDT_SMP].map(|page| Need {
+            nexus_mod: Some(page),
+            name: page.to_string(),
+            ..Need::default()
+        });
+        let pages = [(5, listed.to_vec())];
+        world.store.save_page_needs(&pages).unwrap();
+        let missing = |world: &World, id| {
+            let all = world.store.lacks(id).unwrap().into_iter();
+            all.map(|lack| lack.names()).collect::<Vec<_>>()
+        };
+        let id = world.target().id;
+        for (page, left) in [
+            (1, &[FNIS, NEMESIS, DAR, HDT_SMP][..]),
+            // An older one is no newer one.
+            (FNIS, &[NEMESIS, DAR, HDT_SMP]),
+            (NEMESIS, &[DAR, HDT_SMP]),
+            (PANDORA, &[DAR, HDT_SMP]),
+            (OAR, &[FNIS, NEMESIS, HDT_SMP]),
+            (FSMP, &[FNIS, NEMESIS, DAR]),
+        ] {
+            source(&mut world, &other, page);
+            let left: Vec<_> = left.iter().map(u32::to_string).collect();
+            assert_eq!(missing(&world, &id), left, "{page}");
+        }
+
+        // Pandora also works from a folder of its own.
+        source(&mut world, &other, 1);
+        let sql = "INSERT INTO events(kind,subject,profile_id,started,outcome,details)
+            VALUES('tool','Pandora',?1,1,'done',json_object('tool','pandora','verdict',?2))";
+        let run = |verdict: &str| world.store.2.db().execute(sql, [&id, verdict]).unwrap();
+        run("crashed");
+        assert_eq!(missing(&world, &id).len(), 4);
+        run("good");
+        assert_eq!(
+            missing(&world, &id),
+            [DAR, HDT_SMP].map(|page| page.to_string())
+        );
     }
 
     #[test]
