@@ -39,7 +39,7 @@ const NO_SETS: Failure = Failure::new(
 );
 const NO_BODYSLIDE: Failure = Failure::new(
     "NO_BODYSLIDE",
-    "Building needs the mod “BodySlide and Outfit Studio”. Install it or turn it on in this profile, press Deploy, then build again.",
+    "Building needs the mod “BodySlide and Outfit Studio”. Install it or enable it in this profile, press Deploy, then build again.",
 );
 const NOT_CONFIRMED: Failure = Failure::new(
     "STALE_TOOL",

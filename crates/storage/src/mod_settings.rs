@@ -410,7 +410,7 @@ impl Store {
                 }
                 true => {
                     "All settings are as the mods brought them. The mod to share still has older \
-                     ones, so turn it off in Mods."
+                     ones, so disable it in Mods."
                 }
                 false => "All settings are as the mods brought them.",
             };
@@ -1453,15 +1453,15 @@ mod tests {
         let ash = data(&world).join("MCM/Settings/Ash.ini");
         fs::remove_file(ash).unwrap();
         let why = |world: &mut World| save(world).unwrap_err().message;
-        assert!(!why(&mut world).contains("turn it off"));
+        assert!(!why(&mut world).contains("disable it"));
         set(&mut world, "Lamp.ini", "fSize", Some("9")).unwrap();
         save(&mut world).unwrap();
         set(&mut world, "Lamp.ini", "fSize", Some("2")).unwrap();
-        assert!(why(&mut world).contains("still has older ones, so turn it off in Mods"));
+        assert!(why(&mut world).contains("still has older ones, so disable it in Mods"));
         world.rows = read_rows(&world.store.0, "default").unwrap();
         world.rows.last_mut().unwrap().enabled = false;
         world.save();
-        assert!(!why(&mut world).contains("turn it off"));
+        assert!(!why(&mut world).contains("disable it"));
     }
 
     #[test]
