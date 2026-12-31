@@ -426,7 +426,10 @@ fn has_name_of_key(id: &str, help: &str, has_many: bool) -> bool {
     let mut words = words(own_name(id));
     // As in `iKey1`.
     if let Some(last) = words.last_mut() {
-        last.truncate(last.trim_end_matches(|c: char| c.is_ascii_digit()).len());
+        let length = last.trim_end_matches(|c: char| c.is_ascii_digit()).len();
+        // `iKeyAlt2` is another key for the same, but `iKeyAlt` says whether Alt is held.
+        let is_other = length < last.len() && last[..length] == *"alt";
+        last.truncate(if is_other { 0 } else { length });
     }
     words.retain(|word| !word.is_empty());
     let has_many = has_many || help.to_lowercase().contains("combination");
@@ -906,6 +909,8 @@ mod tests {
             ("iToggleKey2:Main", "Lights it", 34, true),
             ("Menu/openKeyCode", "", 199, true),
             ("light_key", "", -1, true),
+            ("iLeftHandKeyAlt2:Main", "", 281, true),
+            ("iToggleKeyAlt:Main", "", 56, false),
             ("Hotkey:Main", "", 0, false),
             ("Hotkey:Main", "", 1, false),
             // F1 of Windows.
