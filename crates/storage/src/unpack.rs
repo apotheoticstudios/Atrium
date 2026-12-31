@@ -343,6 +343,13 @@ fn read_md5(input: &mut dyn Read) -> io::Result<(String, u64)> {
     }
 }
 
+/// Other systems allow dots and spaces at the end of a name, which Windows leaves out.
+fn without_ends(name: &str) -> String {
+    let parts = name.split(['/', '\\']);
+    let parts = parts.map(|part| part.trim_end_matches(['.', ' ']));
+    parts.collect::<Vec<_>>().join("/")
+}
+
 /// Collects the names in an archive and refuses the ones that cannot be told apart or could
 /// lead somewhere else.
 #[derive(Default)]
@@ -355,7 +362,10 @@ struct Names {
 impl Names {
     fn add(&mut self, names: &[&str], folder: bool, bytes: u64) -> Result<()> {
         // Some programs begin every name with the folder that they pack.
-        let plain = |name: &&str| check_path(name.strip_prefix("./").unwrap_or(name), folder);
+        let plain = |name: &&str| {
+            let name = name.strip_prefix("./").unwrap_or(name);
+            check_path(name, folder).or_else(|| check_path(&without_ends(name), folder))
+        };
         if folder && matches!(names[0], "." | "./") {
             return Ok(());
         }

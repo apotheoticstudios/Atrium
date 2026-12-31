@@ -432,11 +432,15 @@ fn unsafe_names_and_links_in_a_7z_archive_are_refused() {
         "NUL",
         "a\u{202E}b",
         "",
+        "a/.. /b",
+        "a/.../b",
+        "nul ./b",
+        " ",
     ] {
         let archive = single(vec![(entry(name), Some(b"x"))]);
         assert_eq!(lab.code(&archive), "UNSAFE_ENTRY", "{name}");
     }
-    for names in [["a", "A"], ["a/b", "a"], ["a", "a/b"]] {
+    for names in [["a", "A"], ["a/b", "a"], ["a", "a/b"], ["a", "A. "]] {
         let archive = single(names.map(|name| (entry(name), Some(b"x" as &[u8]))).into());
         assert_eq!(lab.code(&archive), "UNSAFE_ENTRY", "{names:?}");
     }
@@ -453,6 +457,10 @@ fn unsafe_names_and_links_in_a_7z_archive_are_refused() {
     let found = lab.all(&single(entries)).unwrap();
     let names: Vec<_> = found.iter().map(|(name, _)| &**name).collect();
     assert_eq!(names, ["Textures/a", "textures/b"]);
+    // What Windows leaves out of a name.
+    let entries = vec![folder("Oak 1. "), file("Oak 1. /Textures /a.dds .")];
+    let found = lab.all(&single(entries)).unwrap();
+    assert_eq!(found[0].0, "Oak 1/Textures/a.dds");
     let marked = |attributes: u32| {
         let mut link = entry("link");
         link.has_windows_attributes = true;
