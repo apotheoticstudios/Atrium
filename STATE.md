@@ -16,7 +16,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-Nothing.
+- Last polish of the tools Outfit builder, NPC clothing, NPC looks and Mod settings, on 2026-12-31: their windows, `Bench.tsx`, `Garments.tsx`, `Person.tsx`, `Rail.tsx`, `Turned.tsx`, `dress.ts`, `builds.ts`, `icons.tsx`, their parts of `design.css`, and in `crates/storage/src` `outfits.rs`, `update.rs`, `clothing.rs`, `looks.rs`, `mod_settings.rs` and `helper.rs`, with their tests. Four sessions work on it, each on its own files.
 
 ## Hands-on queue for Codex
 
