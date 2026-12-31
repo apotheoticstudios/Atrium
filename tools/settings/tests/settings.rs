@@ -612,6 +612,12 @@ fn the_custom_file_of_a_plugin_wins() {
     data.run("set", &["Torch.ini", "Level", "x"]).unwrap_err();
     data.run("set", &["Torch.ini", "Level", "8"]).unwrap();
     assert_eq!(data.text(custom), "Level=8\n");
+    let mut all = fs::read_dir(data.0.join("SKSE/Plugins")).unwrap();
+    let is_it = |file: fs::DirEntry| file.file_name() == "Torch_Custom.ini";
+    assert!(
+        all.any(|file| is_it(file.unwrap())),
+        "its name is as it was"
+    );
 
     data.write(custom, b"Level=\0\n");
     assert!(

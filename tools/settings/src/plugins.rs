@@ -437,7 +437,7 @@ pub fn set(data: &Path, name: &str, setting: &Setting, input: &str) -> Result<()
         let text = text(&custom)?;
         let mut lines = lines(&text, is_toml(&custom)).into_iter();
         if lines.any(|line| line.setting.id.eq_ignore_ascii_case(id)) {
-            return change(&custom, setting, input);
+            return change(&as_spelled(custom), setting, input);
         }
     }
     change(&file, setting, input)
@@ -498,6 +498,15 @@ fn custom<'a>(files: &'a [PathBuf], file: &Path) -> Option<&'a PathBuf> {
 }
 
 pub const EMPTY: &str = "It is empty.";
+
+/// With the capitals that it has in its folder. Windows would give it those of a new name.
+fn as_spelled(file: PathBuf) -> PathBuf {
+    let folder = file.parent().and_then(|folder| fs::read_dir(folder).ok());
+    let mut all = folder.into_iter().flatten().flatten();
+    let name = file.file_name().unwrap_or_default();
+    all.find(|one| one.file_name().eq_ignore_ascii_case(name))
+        .map_or_else(|| file.clone(), |one| one.path())
+}
 
 fn custom_name(file: &Path) -> Option<String> {
     let (name, end) = (file.file_stem()?.to_str()?, file.extension()?.to_str()?);
