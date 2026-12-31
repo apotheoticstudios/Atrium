@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Tiles } from './Bench'
 import { Dialog } from './Dialog'
+import { Track } from './Downloads'
 import { failure } from './failure'
 import { Picture, type Pictures } from './Garments'
 import { FRONT, paint, turned, zoomed, type View } from './model'
@@ -33,6 +34,7 @@ function Shown({
           done={setState}
         />
         {state !== '' && <Picture of={of} woman={female} pictures={pictures} />}
+        {state === undefined && <Track name="Progress" at={undefined} />}
       </div>
       {both && woman !== false && woman !== true && (
         <Tiles

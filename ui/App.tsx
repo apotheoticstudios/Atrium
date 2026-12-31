@@ -1240,6 +1240,7 @@ export function App(props: AppProps) {
   const frame = {
     name: saved.name,
     off: running.includes('game') ? 'Close Skyrim to save this.' : (held ?? off),
+    percent: deploy.run?.percent,
     deploy: current ? undefined : () => void deploy.press(),
     supply: (page: number, name: string) => {
       const files = ownFiles(data.variants).get(page) ?? []
@@ -1635,6 +1636,7 @@ export function App(props: AppProps) {
               wardrobe={clothing}
               name={saved.name}
               off={running.includes('game') ? 'Close Skyrim to build outfits.' : (held ?? off)}
+              percent={frame.percent}
               deploy={current ? undefined : () => void deploy.press()}
               browse={frame.browse}
               close={() => setPopup(undefined)}

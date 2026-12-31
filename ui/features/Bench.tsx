@@ -1,6 +1,7 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { Arrow, Icon } from '../icons'
 import { Dialog } from './Dialog'
+import { Track } from './Downloads'
 import { same } from './dress'
 import { hint } from './Hint'
 
@@ -10,6 +11,7 @@ export function Bench({
   rail,
   head,
   state,
+  works = false,
   note,
   buttons,
   close,
@@ -22,6 +24,8 @@ export function Bench({
   head?: ReactNode
   /** One line that says where the whole thing stands. */
   state: ReactNode
+  /** Something goes on now. If anybody knows how far it is, that is its percentage. */
+  works?: number | boolean
   /** What Atrium says or asks meanwhile. */
   note?: ReactNode
   /** The main one comes last. */
@@ -42,6 +46,7 @@ export function Bench({
     if (document.activeElement === document.body && last.current?.isConnected === false)
       main.current?.focus({ preventScroll: true })
   })
+  const bar = works !== false && <Track name="Progress" at={works === true ? undefined : works} />
   const line = (
     <p className="t-body" role="status">
       {state}
@@ -60,10 +65,15 @@ export function Bench({
       ) : (
         <div className="none">
           {line}
+          {bar}
+          {works === true && (
+            <p className="t-small muted at-late">This can take longer with many mods.</p>
+          )}
           {buttons && <div className="row">{buttons}</div>}
         </div>
       )}
       {note}
+      {children && bar}
       <footer>
         {children && line}
         <button className="at-btn t-strong quiet" onClick={close}>

@@ -2,7 +2,6 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { Choice, Outfits as Plan } from '../outfits'
 import { Bench, Choices, FEW, Find, Part, Select, Tiles, type Tile } from './Bench'
 import type { IconName } from '../icons'
-import { Track } from './Downloads'
 import { Figure, nameOf, Picture, Sign, type Pictures, usePictures } from './Garments'
 import { hint } from './Hint'
 import { RailLine } from './Rail'
@@ -36,6 +35,7 @@ export function Outfits({
   wardrobe,
   name,
   off,
+  percent,
   deploy,
   browse,
   close,
@@ -48,6 +48,8 @@ export function Outfits({
   name: string
   /** Why nothing can be built now. */
   off?: string
+  /** How far a deploy is, in percent. */
+  percent?: number
   /** Puts the profile into the game first. It is there already without this. */
   deploy?: () => void
   /** Opens Browse, where whoever has no body for the outfits finds one. */
@@ -94,6 +96,8 @@ export function Outfits({
       )}
       You can close this window.
     </>
+  ) : percent !== undefined ? (
+    'Putting it into the game'
   ) : !plan ? (
     (error?.message ?? 'Looking at the outfits')
   ) : looking ? (
@@ -176,12 +180,14 @@ export function Outfits({
   )
   const note = (
     <>
-      {building && <Track name="Building outfits" at={far?.done && (far.done / far.total) * 100} />}
       {children}
       <Turned pictures={pictures} />
     </>
   )
-  const frame = { title: 'Outfit builder', state, note, buttons, close }
+  const works = building
+    ? !far?.done || (far.done / far.total) * 100
+    : (percent ?? (plan ? looking : !error && !deploy))
+  const frame = { title: 'Outfit builder', state, works, note, buttons, close }
   if (!plan) return <Bench {...frame} />
 
   const people = plan.installed.flatMap((bodies, i) => {

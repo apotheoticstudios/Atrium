@@ -96,6 +96,7 @@ export function Clothing({
   clothing: maker,
   name,
   off,
+  percent,
   deploy,
   open,
   who,
@@ -109,6 +110,8 @@ export function Clothing({
   name: string
   /** Why nothing can be saved now. */
   off?: string
+  /** How far a deploy is, in percent. */
+  percent?: number
   /** Puts the profile into the game first. It is there already without this. */
   deploy?: () => void
   /** Opens the window of another tool, maybe for one person. Nothing if that tool is not there. */
@@ -138,7 +141,8 @@ export function Clothing({
       <Turned pictures={pictures} />
     </>
   )
-  const frame = { title: 'NPC clothing', close, note }
+  const works = percent ?? (is ? saving || looking : !error && !deploy)
+  const frame = { title: 'NPC clothing', works, close, note }
   const acts = { maker, none: NONE, idle: !all.rules.length && !is?.saved, off, deploy }
   const { rules, clothes } = all
   const [past] = useState(() => {

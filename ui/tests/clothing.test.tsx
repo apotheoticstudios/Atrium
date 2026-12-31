@@ -179,6 +179,7 @@ test('each group can have something else, or nothing', async () => {
   await choose('Mods for Guards', 'Wool')
   // What is on the page is still about the old list.
   expect(status()).toBe('Looking at who gets what')
+  expect(document.querySelector('.at-bench > [role=progressbar]')).not.toBeNull()
   expect((button('Save and deploy') as HTMLButtonElement | undefined)?.disabled).not.toBe(false)
   go()
   await until(() => status().startsWith('1 person'))

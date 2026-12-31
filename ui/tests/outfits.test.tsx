@@ -810,6 +810,7 @@ test('nothing else changes the game folder during a build, which can be stopped'
   await press(build()!.textContent!)
   await until(() => button('Stop'))
   expect(status()).toBe('Building outfits. This can take minutes. You can close this window.')
+  expect(document.querySelectorAll('.at-bench [role=progressbar]')).toHaveLength(1)
   expect(labelled('Shape for 3BA').querySelectorAll('button:not(:disabled)')).toHaveLength(0)
   expect(build()).toBeUndefined()
   await press('Stop')

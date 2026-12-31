@@ -252,6 +252,7 @@ test('one press leaves somebody alone, in the next deploy too', async () => {
   await press('Never change: Second of the Guards')
   await until(() => status().startsWith('Looking'))
   expect(status()).toBe('Looking at who gets what')
+  expect(document.querySelector('.at-bench > [role=progressbar]')).not.toBeNull()
   answer()
   await until(() => status().startsWith('2 people'))
   // It counts for all records of this person, and nobody else moves to this place.

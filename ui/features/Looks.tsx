@@ -76,6 +76,7 @@ export function Looks({
   looks: maker,
   name,
   off,
+  percent,
   deploy,
   open,
   who,
@@ -89,6 +90,8 @@ export function Looks({
   name: string
   /** Why nothing can be saved now. */
   off?: string
+  /** How far a deploy is, in percent. */
+  percent?: number
   /** Puts the profile into the game first. It is there already without this. */
   deploy?: () => void
   /** Opens the window of another tool, maybe at one place. Nothing if that tool is not there. */
@@ -108,7 +111,8 @@ export function Looks({
   const [first] = useState(() => who && together(all.rules, who))
   const [at, setAt] = useState(first ? ONE + first.ids[0] : EVERYONE)
   const [query, setQuery] = useState('')
-  const frame = { title: 'NPC looks', close, note: children }
+  const works = percent ?? (is ? saving || looking : !error && !deploy)
+  const frame = { title: 'NPC looks', works, close, note: children }
   const nothing = !all.everybody && !all.rules.length && all.player === null && !all.heights
   const acts = { maker, none: NONE, idle: nothing && !is?.saved, off, deploy }
   const { lines, dressed } = useMemo(() => inOrder(is), [is])

@@ -26,6 +26,7 @@ import type { Desk } from '../requests'
 import type { Profile, Target } from '../types'
 import { Icon, type IconName } from '../icons'
 import { Bench, Find, Part, Switch } from './Bench'
+import { Track } from './Downloads'
 import { failure } from './failure'
 import { hint } from './Hint'
 import { codeOf, GOOD, keyName } from './keys'
@@ -238,6 +239,8 @@ export function ModSettings({
   const [refused, setRefused] = useState(new Map<string, string>())
   /** What goes on now. */
   const [state, setState] = useState('')
+  /** How much of what is saved now is done, in percent. */
+  const [percent, setPercent] = useState<number>()
   const [saved, setSaved] = useState(false)
   /** The profile whose settings stand beside the own ones. Of two, it can only be the other one. */
   const [source, setSource] = useState(others.length === 1 ? others[0].id : undefined)
@@ -383,7 +386,7 @@ export function ModSettings({
     RUNNING.set(profile.id, work)
   }
   async function saveNow() {
-    setState('Saving')
+    setState(waiting.length > 1 ? `Saving ${count(waiting.length, 'change')}` : 'Saving')
     setError('')
     const done = new Map<string, Draft>()
     const reasons = new Map<string, string>()
@@ -392,7 +395,9 @@ export function ModSettings({
     try {
       const target = await save()
       // shortcut: one start of the program for each change, all at once if hundreds take too long.
-      for (const { key, draft, line } of [...waiting].sort((a, b) => turnOf(a) - turnOf(b)))
+      for (const { key, draft, line } of [...waiting].sort((a, b) => turnOf(a) - turnOf(b))) {
+        const sum = done.size + reasons.size
+        if (sum) setPercent((sum / waiting.length) * 100)
         try {
           if ('on' in draft) {
             const [name, id = ''] = key.split('\n')
@@ -420,6 +425,7 @@ export function ModSettings({
           const text = line && message.replace(line.setting.id, nameOf(line.setting))
           reasons.set(line ? key : '', text ?? message)
         }
+      }
       // What is in the files now, also other new settings of the same mod.
       const now = await desk.ask('modSettings', { target }).catch(() => undefined)
       if (now) setFiles(now)
@@ -439,6 +445,7 @@ export function ModSettings({
     setRefused(reasons)
     setSaved(!reasons.size)
     setState('')
+    setPercent(undefined)
     const [text] = reasons.values()
     if (text && !here.current)
       tell({ kind: 'cross', title: 'Not everything is saved in Mod settings', text })
@@ -667,6 +674,7 @@ export function ModSettings({
               ? 'No mod in this profile has settings.'
               : error || 'Reading the settings'
         }
+        works={there && !all && !error}
         buttons={
           (!there || (error && !all)) && (
             <button
@@ -816,6 +824,7 @@ export function ModSettings({
         close()
       }}
       note={children}
+      works={!!state && (percent ?? true)}
       state={
         error || refused.has('') || unsaved.length ? (
           <span className="warning" role="alert">
@@ -1351,7 +1360,10 @@ function Compare({
       {!name ? (
         <p className="t-body">Choose a profile to compare with.</p>
       ) : !read ? (
-        <p className="t-body">Reading the settings of {name}</p>
+        <>
+          <p className="t-body">Reading the settings of {name}</p>
+          <Track name="Progress" at={undefined} />
+        </>
       ) : !different.length ? (
         <p className="t-body">Nothing is different in {name}.</p>
       ) : (
