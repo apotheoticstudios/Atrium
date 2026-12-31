@@ -1687,6 +1687,15 @@ test('settings in saves say what is missing', async () => {
   await show({ seen: false })
   expect(marked()).toBe(false)
   expect(say()).toContain('Start Skyrim and load a save once.')
+  await show({}, { crashed: true, leftOut: true })
+  expect(marked()).toBe(true)
+  expect(say()).toContain(
+    'Frost: Skyrim closed twice while Atrium was at this mod, so it is left out.',
+  )
+  // Somebody turned it on again, and has not played yet.
+  await show({}, { crashed: true })
+  expect(marked()).toBe(false)
+  expect(say()).not.toContain('Skyrim closed twice')
   await show({ take: true, others: ['MCM Memory'] }, { silent: true })
   expect(say()).toContain('MCM Memory does the same, so Atrium sets nothing.')
   expect(say()).toContain('The next save you load gives its settings to all others.')

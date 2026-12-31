@@ -78,6 +78,8 @@ export type ModMenu = {
   leftOut?: true
   /** It did not answer in the game, so nothing was set there. */
   silent?: true
+  /** The game ended twice while it was read or set, so our part in the game left it out. */
+  crashed?: true
   /** No save had it yet, so the values are those of a new game. */
   unseen?: true
 }

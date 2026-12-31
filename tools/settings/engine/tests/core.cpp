@@ -632,6 +632,30 @@ static void presses_a_text_until_it_is_right()
 	CHECK(own.all.size() == 1 && own.all[0].value == "Some");
 }
 
+static void leaves_out_a_menu_at_which_the_game_ended_twice()
+{
+	const std::string lamps{ "LampMenu" };
+	auto              last = attempt({}, lamps);
+	CHECK(last.times == 1 && !is_bad({}, lamps) && !is_bad(last, lamps));
+	// Another menu had its turn at the end, so it was not this one.
+	CHECK(attempt(last, "RainMenu").times == 1);
+	last = attempt(last, "lampmenu");
+	CHECK(last.times == 2 && is_bad(last, lamps) && !is_bad(last, "RainMenu"));
+
+	Wishes wishes{ {}, { wish("", "Lamps", Kind::toggle, "1") } };
+	Menu   menu{ lamps, "", "", "", {}, {} };
+	CHECK(!is_left_out(wishes, menu));
+	leave_out(wishes, menu);
+	leave_out(wishes, menu);
+	CHECK(is_left_out(wishes, menu) && wishes.off.size() == 1 && wishes.all.size() == 1);
+	// Both files know it, and the user can turn it on again.
+	const auto text = Lines::write(Seen{ {}, { menu } });
+	CHECK(text.ends_with("failed\t\t\t\tcrashed\n") && Lines::read_menus(text).menus[0].failed[0].why == Verdict::crashed);
+	CHECK(is_left_out(Lines::read_wishes(Lines::write(wishes)), menu));
+	wishes.off.clear();
+	CHECK(!is_left_out(wishes, menu));
+}
+
 int main(int, char** a_args)
 {
 	const std::string folder{ a_args[1] };
@@ -650,5 +674,6 @@ int main(int, char** a_args)
 	says_what_could_not_be_set();
 	never_goes_in_a_circle();
 	presses_a_text_until_it_is_right();
+	leaves_out_a_menu_at_which_the_game_ended_twice();
 	std::puts("All tests passed.");
 }

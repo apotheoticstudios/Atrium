@@ -85,10 +85,12 @@ namespace atrium
 		// The menu took it, and then had another value.
 		refused,
 		// The script of the menu did not answer. This one is for the whole menu, without a place.
-		silent
+		silent,
+		// The game ended at this menu, more than once. It has no place either.
+		crashed
 	};
-	inline constexpr std::array<std::string_view, 10> verdicts{ "set", "same", "gone", "kind", "limits", "entry", "twice", "locked", "refused",
-		"silent" };
+	inline constexpr std::array<std::string_view, 11> verdicts{ "set", "same", "gone", "kind", "limits", "entry", "twice", "locked", "refused",
+		"silent", "crashed" };
 
 	struct Failed
 	{
@@ -348,6 +350,36 @@ namespace atrium
 	}
 
 	inline bool is_off(const Wishes& a_wishes, const Wish& a_wish) { return is_off(a_wishes, a_wish.script, a_wish.place); }
+
+	// The menu that is read or set now. It is only found at the next start if the game ended there.
+	struct Attempt
+	{
+		std::string script;
+		// In a row.
+		int times = 0;
+	};
+
+	inline Attempt attempt(const Attempt& a_last, const std::string& a_script)
+	{
+		return { a_script, lower(a_last.script) == lower(a_script) ? a_last.times + 1 : 1 };
+	}
+
+	// Another mod can end the game at such a moment too, so once is not enough.
+	inline bool is_bad(const Attempt& a_last, const std::string& a_script) { return attempt(a_last, a_script).times > 2; }
+
+	// It stays as each save has it, until the user turns it on again.
+	inline void leave_out(Wishes& a_wishes, Menu& a_menu)
+	{
+		if (!is_off(a_wishes, a_menu.script, {})) {
+			a_wishes.off.push_back({ a_menu.script, {} });
+		}
+		a_menu.failed = { { {}, Verdict::crashed } };
+	}
+
+	inline bool is_left_out(const Wishes& a_wishes, const Menu& a_menu)
+	{
+		return is_off(a_wishes, a_menu.script, {}) && std::ranges::any_of(a_menu.failed, [](const Failed& failed) { return failed.why == Verdict::crashed; });
+	}
 
 	// The option at this place, and whether there is another one with the same names.
 	inline std::pair<const Option*, bool> find(const Menu& a_menu, const Place& a_place)

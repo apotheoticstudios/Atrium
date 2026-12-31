@@ -133,12 +133,15 @@ Two other kinds of files are read too:
 `src/saves.rs` reads the first file and changes the second. In `list`, such a setting has the place `save`, `kept` says whether it is set in every save, `failed` why that did not work the last time, and `why` is there if only the game can change it.
 `saves` says how it stands with the part in the game: `ready` if it can be added, `old` if a newer one is here, `on`.
 
+`crashed` is a menu at which the game ended twice in a row. The part in the game leaves it out then, as `keep` does, until somebody turns it on again.
+
 A menu that the game did not show yet is read from the scripts of its mod, and has the values of a new game (`unseen`). A value that only the game knows is null. A text that shows its next value with each press is a list.
 The game says best what a menu has, so what it saw wins, and the scripts only add how it looks.
 
 - `set` and `reset` change what is wanted in every save. `reset` goes back to the value before the first change, and that counts in every save too.
 - `keep` leaves one setting as each save has it, a whole mod without a setting, or everything without a mod. What was wanted is still known.
 - `take`: all settings of the next save that is loaded count in the others too.
+- `forget` drops all that is wanted for a mod. `saves.gone` names those whose plugin is not in Data any more, with the number of their settings.
 - `make` writes a mod with `AtriumSettings.dll`, if that is beside the program. The two files are in it, so that Atrium keeps them for each profile.
 
 ## plugins

@@ -38,6 +38,10 @@ Whoever gets the DLL also gets `LICENSE`, `EXCEPTIONS.md`, this file, its source
 Everything that waits counts the time in which the game goes on, and gives up after 20 seconds for each answer. A script that does not answer is
 left alone until the next save is loaded.
 
+While it reads or sets a menu, `AtriumSettings.attempt.txt` beside its log has the name of it. If the game ends there, the file is still there at the
+next start. After two times in a row at the same menu, it leaves this menu out (`off`) and writes `crashed` behind it. Once is not
+enough, because something else can end the game at that moment. With "In every save" for this mod in Atrium, it tries again.
+
 Lists hand their entries only to the journal, which is closed. So the one function of SKSE that takes them there (`UI.InvokeStringA`) gets a
 table of its own, and we look at what passes. A question of a menu is answered there too: Yes while something is set, No otherwise.
 Nothing is written into the save.
@@ -55,14 +59,14 @@ and `\\` stand for a tab, two kinds of new line and `\`. A file with an odd line
 | `AtriumSettings.menus.txt` | The game                                                 | All menus with their pages, headlines, options, values and limits, and what could not be set |
 | `AtriumSettings.txt`       | The game, and `atrium-settings` while the game is closed | What the user wants in every save                                                            |
 
-| Line of the first file                                     | What                                                                                                                     |
-| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| `other`, name                                              | Another mod that restores settings. With one of them, nothing is set                                                     |
-| `menu`, script, plugin, title, stamp                       | The stamp is the size and time of its files, `/`, and the number of pages. It says whether the menu has to be read again |
-| `page`, `group`                                            | The page and the headline of all that follow                                                                             |
-| `toggle`, `key`, `text`, `shown`, name, value, help        | `shown` is a text that can be a button, so it is only set by a `turn`                                                    |
-| `color`, `list`, `slider`, name, value, help, normal value | A list has its entries after that, a slider its limits and its step                                                      |
-| `failed`, page, headline, name, reason                     | What could not be set in the last save. `silent`, without a place, is a menu that did not answer                         |
+| Line of the first file                                     | What                                                                                                                                              |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `other`, name                                              | Another mod that restores settings. With one of them, nothing is set                                                                              |
+| `menu`, script, plugin, title, stamp                       | The stamp is the size and time of its files, `/`, and the number of pages. It says whether the menu has to be read again                          |
+| `page`, `group`                                            | The page and the headline of all that follow                                                                                                      |
+| `toggle`, `key`, `text`, `shown`, name, value, help        | `shown` is a text that can be a button, so it is only set by a `turn`                                                                             |
+| `color`, `list`, `slider`, name, value, help, normal value | A list has its entries after that, a slider its limits and its step                                                                               |
+| `failed`, page, headline, name, reason                     | What could not be set in the last save. `silent`, without a place, is a menu that did not answer, and `crashed` one at which the game ended twice |
 
 | Line of the second file                                                         | What                                                                                                                                                                 |
 | ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |

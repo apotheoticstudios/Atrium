@@ -602,6 +602,34 @@ namespace
 		}
 	}
 
+	// Where it says which menu it is at, beside the log.
+	std::filesystem::path attempt_file;
+	// The one at which the last game ended.
+	atrium::Attempt last_attempt;
+
+	class Attempt
+	{
+	public:
+		explicit Attempt(const std::string& a_script) :
+			now(atrium::attempt(last_attempt, a_script))
+		{
+			std::ofstream{ attempt_file, std::ios::trunc } << now.times << ' ' << now.script;
+		}
+		Attempt(const Attempt&) = delete;
+		Attempt& operator=(const Attempt&) = delete;
+		~Attempt()
+		{
+			std::error_code error;
+			std::filesystem::remove(attempt_file, error);
+			if (now.times > 1) {
+				last_attempt = {};
+			}
+		}
+
+	private:
+		atrium::Attempt now;
+	};
+
 	class Game
 	{
 	public:
@@ -647,7 +675,7 @@ namespace
 					std::set<std::string> now;
 					for (const auto& menu : *menus) {
 						now.insert(menu.script);
-						if (last.contains(menu.script)) {
+						if (last.contains(menu.script) && !is_left_out(menu)) {
 							ready.push_back(menu);
 						}
 					}
@@ -733,8 +761,28 @@ namespace
 			return seen.menus.back();
 		}
 
+		bool is_left_out(const Found& a_menu)
+		{
+			auto& known = entry(a_menu);
+			if (atrium::is_bad(last_attempt, a_menu.script)) {
+				last_attempt = {};
+				if (auto wishes = load_wishes()) {
+					atrium::leave_out(*wishes, known);
+					save(kWishes, Lines::write(*wishes));
+					changed = true;
+					SKSE::log::warn("{}: left out from now on, because the game ended there twice.", a_menu.script);
+				}
+			}
+			if (known.failed.size() != 1 || known.failed[0].why != Verdict::crashed) {
+				return false;
+			}
+			const auto wishes = load_wishes();
+			return wishes && atrium::is_left_out(*wishes, known);
+		}
+
 		std::size_t set_all(const Found& a_menu, const atrium::Wishes& a_wishes)
 		{
+			const Attempt           attempt{ a_menu.script };
 			Script                  script{ waiting, a_menu };
 			atrium::Session::Result result;
 			try {
@@ -772,13 +820,14 @@ namespace
 		// False if the menu did not answer, and what is known of it can be from another save.
 		bool read_again(const Found& a_menu)
 		{
-			Script     script{ waiting, a_menu };
-			const auto start = Clock::now();
+			const Attempt attempt{ a_menu.script };
+			Script        script{ waiting, a_menu };
+			const auto    start = Clock::now();
 			auto&      known = entry(a_menu);
 			bool       answered = false;
 			try {
 				known.options = atrium::Session{ script }.read_all();
-				std::erase_if(known.failed, [](const auto& each) { return each.why == Verdict::silent; });
+				std::erase_if(known.failed, [](const auto& each) { return each.why == Verdict::silent || each.why == Verdict::crashed; });
 				known.stamp = stamp(a_menu);
 				answered = true;
 			} catch (const atrium::Silent&) {
@@ -935,6 +984,8 @@ namespace
 				file.open(*folder / "AtriumSettings.log", std::ios::trunc);
 				spdlog::set_default_logger(std::make_shared<spdlog::logger>("global", std::make_shared<spdlog::sinks::ostream_sink_mt>(file, true)));
 				spdlog::set_pattern("[%T.%e] [%L] %v");
+				attempt_file = *folder / "AtriumSettings.attempt.txt";
+				std::ifstream{ attempt_file } >> last_attempt.times >> last_attempt.script;
 			}
 		} catch (const std::exception&) {
 			// Then there is no log.

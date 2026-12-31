@@ -38,6 +38,9 @@ pub struct Mod {
     /// It did not answer in the game, so nothing was set and there can be more settings.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub silent: bool,
+    /// The game ended twice while it was read or set, so our part in the game left it out.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub crashed: bool,
     /// Our part in the game did not see it in a save yet, so it is as in a new game.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub unseen: bool,
@@ -272,8 +275,8 @@ impl Menus {
         let found = self.mods.iter().find(|found| {
             let mut settings = found.pages.iter().flat_map(|page| &page.settings);
             is_wanted(&found.name, Some(mod_name))
-                && settings
-                    .any(|setting| setting.kept.is_some() && setting.id == id || id.is_empty())
+                && (id.is_empty()
+                    || settings.any(|setting| setting.kept.is_some() && setting.id == id))
         });
         let found = found.ok_or(format!("There is nothing to keep of {mod_name}."))?;
         saves::keep(data, &found.name, id, on)

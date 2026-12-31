@@ -1005,13 +1005,14 @@ fn menus_that_live_in_the_save_are_shown_and_changed() {
     // Without its plugin, the mod is gone. What is wanted waits for it, until somebody forgets it.
     assert_eq!(data.list()["mods"][0]["name"], "LampMenu");
     assert_eq!(data.list()["mods"][1], Value::Null);
-    let gone = json!([{ "name": "RainMenu", "title": "Rain", "settings": 1 }]);
+    data.write(WISHES, &wishes);
+    let gone = json!([{ "name": "RainMenu", "title": "Quiet Rain", "settings": 1 }]);
     assert_eq!(data.list()["saves"]["gone"], gone);
     data.run("forget", &["RainMenu"]).unwrap();
     assert_eq!(data.list()["saves"]["gone"], json!([]));
     let line = "set\tRainMenu\t$Rain\t\tDrops\tslider\t0.3\t0.1\n";
     assert_eq!(data.text(WISHES), wishes.replace(line, ""));
-    data.write(WISHES, &wishes);
+    fs::remove_file(data.0.join(WISHES)).unwrap();
     data.write("Rain.esm", "");
     let mut texts = vec![0xff, 0xfe];
     let words = "$Lamp\tMagic Lamp\r\n$Rain\tWeather\r\n";
@@ -1165,11 +1166,25 @@ fn menus_that_live_in_the_save_are_shown_and_changed() {
     let list = data.list();
     let saves = json!({
         "engine": "on", "lacks": ["skyui"], "on": true, "take": false, "seen": true,
-        "others": ["MCM Memory"]
+        "others": ["MCM Memory"], "gone": [],
     });
     assert_eq!(list["saves"], saves);
     assert_eq!(list["mods"][0]["silent"], Value::Null);
     assert_eq!(list["mods"][1]["silent"], true);
+    // The game ended there twice, and nobody knows what it has.
+    data.write(
+        SEEN,
+        "Atrium menus 1\nmenu\tRainMenu\tRain.esm\t$Rain\t\nfailed\t\t\t\tcrashed\n",
+    );
+    data.write(WISHES, "Atrium wishes 1\noff\tRainMenu\n");
+    let rain = &data.list()["mods"][0];
+    assert_eq!(
+        (&rain["crashed"], &rain["leftOut"]),
+        (&json!(true), &json!(true))
+    );
+    data.run("keep", &["RainMenu", "", "true"]).unwrap();
+    assert_eq!(data.text(WISHES), "Atrium wishes 1\n");
+    data.write(WISHES, &all);
     data.write(SEEN, &seen);
 
     // A menu that is left out only shows what it has.
@@ -1299,7 +1314,8 @@ fn our_part_in_the_game_becomes_a_mod() {
     );
     make().unwrap();
     let new = json!({
-        "engine": "on", "lacks": [], "on": true, "take": false, "seen": false, "others": []
+        "engine": "on", "lacks": [], "on": true, "take": false, "seen": false, "others": [],
+        "gone": [],
     });
     assert_eq!(engine(), new);
     assert_eq!(data.text(SEEN), "Atrium menus 1\n");

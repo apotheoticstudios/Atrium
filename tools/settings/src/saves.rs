@@ -164,13 +164,17 @@ pub fn read(
             }
             page.arrange();
         }
-        if !pages.is_empty() {
+        let has = |what| menu.iter().any(|line| failure(line) == Some(what));
+        let left_out = own.iter().any(|line| line[..] == ["off", &*line[1]]);
+        // Without any page, somebody can still turn it on again.
+        if !pages.is_empty() || (has("crashed") && left_out) {
             menus.mods.push(Mod {
                 name: script.clone(),
                 title,
                 pages,
-                left_out: own.iter().any(|line| line[..] == ["off", &*line[1]]),
-                silent: menu.iter().any(|line| failure(line) == Some("silent")),
+                left_out,
+                silent: has("silent"),
+                crashed: has("crashed"),
                 unseen,
                 ..Mod::default()
             });

@@ -1088,6 +1088,7 @@ export function ModSettings({
     (saves.others.length > 0 ||
       saves.lacks.length > 0 ||
       saves.engine === 'old' ||
+      all.mods.some(({ crashed, leftOut }) => crashed && leftOut) ||
       kept.some(({ failed }) => failed))
   /** The switch in the head: for everything, or for the open mod. */
   const every = onSaves
@@ -1507,7 +1508,10 @@ export function ModSettings({
                 </p>
               )}
               {open.menu.leftOut && (
-                <p className="t-small muted">Each save keeps its own settings.</p>
+                <p className="t-small muted">
+                  {open.menu.crashed && CRASHED + ' Turn it on to try again. '}
+                  Each save keeps its own settings.
+                </p>
               )}
             </>
           ) : (
@@ -1597,6 +1601,7 @@ const LACKS: Record<Saves['lacks'][number], string> = {
   library: 'Needs Address Library for your version of Skyrim.',
   runtime: 'Needs the newest Visual C++ Redistributable (x64). Without it, Skyrim can crash.',
 }
+const CRASHED = 'Skyrim closed twice while Atrium was at this mod, so it is left out.'
 const ADDS = 'Add a small mod to this profile and deploy it'
 /** What is set in every save, and what could not be. */
 function EverySave({
@@ -1678,7 +1683,8 @@ function EverySave({
   )
   const names = (some: ModMenu[]) => list(some.map(({ title }) => plain(title)))
   const silent = mods.filter(({ silent, leftOut }) => silent && !leftOut)
-  const leftOut = mods.filter(({ leftOut }) => leftOut)
+  const leftOut = mods.filter(({ leftOut, crashed }) => leftOut && !crashed)
+  const crashed = mods.filter(({ leftOut, crashed }) => leftOut && crashed)
   const sum = rows.reduce((sum, { kept }) => sum + kept.length, 0)
   const { gone = [] } = saves
   return (
@@ -1695,6 +1701,11 @@ function EverySave({
           {list(saves.others)} does the same, so Atrium sets nothing. Use only one of them.
         </p>
       )}
+      {crashed.map((menu) => (
+        <p className="t-body warning" key={menu.name}>
+          {plain(menu.title)}: {CRASHED} Its own page can turn it on again.
+        </p>
+      ))}
       {sum > 0 && !saves.others.length && (
         <p className="t-body">
           {`${count(sum, 'setting')} of ${count(rows.length, 'mod')} ${sum > 1 ? 'count' : 'counts'} in every save.`}
