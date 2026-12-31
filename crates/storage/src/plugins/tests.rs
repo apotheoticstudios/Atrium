@@ -723,7 +723,7 @@ fn a_missing_master_blocks_the_launch_check() {
     let plugins = checks.into_iter().find(is_about_plugins).unwrap();
     assert_eq!(plugins.1, "ok");
     assert!(
-        plugins.2.starts_with("3 are on, 1 of them light."),
+        plugins.2.starts_with("3 are active, 1 of them light."),
         "{}",
         plugins.2
     );

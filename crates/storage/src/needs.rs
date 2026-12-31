@@ -384,8 +384,8 @@ impl Store {
                 _ => "list it as required on Nexus Mods",
             };
             let place = match lack.in_library {
-                _ if choice => "None of them is on in this profile.",
-                true => "It is in your library but not on in this profile.",
+                _ if choice => "None of them is active in this profile.",
+                true => "It is in your library, but not active in this profile.",
                 false => "It is not in your library.",
             };
             let missing = match lack.check {

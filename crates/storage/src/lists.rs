@@ -125,7 +125,7 @@ impl Store {
                         Some(link) => format!("[{name}]({link})"),
                         None => name,
                     };
-                    let off = if listed.enabled { "" } else { " (off)" };
+                    let off = if listed.enabled { "" } else { " (disabled)" };
                     let _ = writeln!(text, "{at}. {name} {}{off}", plain(&listed.version));
                 }
                 text.trim_start().to_owned()
@@ -175,7 +175,7 @@ mod tests {
         );
         assert_eq!(
             list(Format::Markdown),
-            format!("1. [=Oak \"1\"]({link}) 1\n\n## Trees\n\n2. Ash\\_\\[SE\\] 1 (off)\n")
+            format!("1. [=Oak \"1\"]({link}) 1\n\n## Trees\n\n2. Ash\\_\\[SE\\] 1 (disabled)\n")
         );
         let json: serde_json::Value = serde_json::from_str(&list(Format::Json)).unwrap();
         assert_eq!(json[0]["link"], link);

@@ -119,7 +119,7 @@ fn put(path: &Path, now: Option<&[u8]>, original: Option<&[u8]>) -> Result<()> {
     match original {
         _ if now == original => Ok(()),
         Some(original) => write(path, original),
-        None => Ok(fs::remove_file(path)?),
+        None => Ok(journal::retry(|| fs::remove_file(path))?),
     }
 }
 
@@ -277,6 +277,15 @@ impl Store {
                 let mine = profile_data::folder(&self.1, &target.id, Group::Saves)?;
                 fs::create_dir_all(&saves)?;
                 let (here, there) = (self::saves(&mine)?, self::saves(&saves)?);
+                // Somebody can delete a save while the profile is not in the game, which still has
+                // its copy. Without another one in `removed`, it stays.
+                let removed = self::saves(&mine.join("removed")).unwrap_or_default();
+                for (name, file) in &there {
+                    let old = removed.get(name).filter(|_| !here.contains_key(name));
+                    if old.is_some_and(|old| !old.differs(file)) {
+                        journal::retry(|| fs::remove_file(saves.join(&file.name)))?;
+                    }
+                }
                 for (name, file) in &here {
                     if there.get(name).is_none_or(|known| known.differs(file)) {
                         copy(&mine.join(&file.name), &saves.join(&file.name))?;
@@ -459,7 +468,7 @@ impl Store {
                 for file in &gone {
                     let copy = handed.path.join(&file.name);
                     if copy.try_exists()? {
-                        fs::remove_file(copy)?;
+                        journal::retry(|| fs::remove_file(&copy))?;
                     }
                 }
             }
@@ -574,7 +583,7 @@ fn set_aside(mine: &Path, files: &[&SaveFile]) -> Result<()> {
     let removed = mine.join("removed");
     fs::create_dir_all(&removed)?;
     for file in files {
-        fs::rename(mine.join(&file.name), removed.join(&file.name))?;
+        journal::retry(|| fs::rename(mine.join(&file.name), removed.join(&file.name)))?;
     }
     let mut old: Vec<_> = saves(&removed)?.into_values().collect();
     old.sort_by_key(|file| std::cmp::Reverse(file.written));

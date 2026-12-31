@@ -168,7 +168,7 @@ For each row: its ID and build, what you did, what you expected, what happened, 
 - DynDOLOD keeps the files of its last output, as its documentation wants for updates. Whoever wants none of the old ones empties its folder first.
 - `folder_arguments_and_environment_arrive_as_they_are` in `crates/run` failed once on a busy Mac and passed afterwards, also 120 times in a row on a busy one.
 - Nothing in the page uses the commands `compare_folder`, `inspect_package` and `related_mods` of `src-tauri` any more.
-- Some messages of `crates/storage` still use other words than the pages: ZIP for every archive (`preview.rs`, `preview/target.rs`), on and off instead of active and disabled (`health.rs`, `needs.rs`, `runs/causes.rs`), "then continue" beside a button called **Resume** (`collections/run.rs`), and Skyrim 1.6.1170.0 with four numbers (`launcher.rs`).
+- One message of `crates/storage` still uses another word than the pages: "then continue" beside a button called **Resume** (`collections/run.rs`).
 
 ## Next
 

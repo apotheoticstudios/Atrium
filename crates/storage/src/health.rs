@@ -467,7 +467,7 @@ impl Store {
         story.files = self.0.query_row(sql, [id], |r| r.get(0))?;
         let reasons = &mut story.reasons;
         if !row.enabled {
-            reasons.push("It is off in this profile.".into());
+            reasons.push("It is disabled in this profile.".into());
         }
         let Some(analysis) = report.analysis.filter(|_| row.enabled) else {
             if row.enabled {
@@ -538,7 +538,7 @@ impl Store {
             .filter(|p| names.contains(&fold(&p.name)))
         {
             if !plugin.enabled {
-                reasons.push(format!("Its plugin {} is off.", plugin.name));
+                reasons.push(format!("Its plugin {} is disabled.", plugin.name));
             } else if let Some(master) = plugin.missing.first() {
                 reasons.push(format!(
                     "Its plugin {} needs {master}, which is missing.",
@@ -811,7 +811,7 @@ fn about_mods<'a>(
 fn idle_mods(analysis: &Analysis) -> Option<Problem> {
     let used: HashSet<_> = analysis.files.iter().map(|file| &file.winner_id).collect();
     let idle = analysis.order.iter().filter(|id| !used.contains(id));
-    let text = "Other mods replace all of their files, or this profile leaves them out. Turn them off if that is what you want.";
+    let text = "Other mods replace all of their files, or this profile leaves them out. Disable them if that is what you want.";
     let problem = about_mods("IDLE_MODS", "Mods without effect", text, idle, analysis);
     problem.map(|problem| Problem {
         fix: Some("disable"),

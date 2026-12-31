@@ -396,7 +396,7 @@ fn a_mod_without_effect_says_why() {
     world.save();
     let target = world.target();
     let story = world.store.explain_mod(&target, &oak).unwrap();
-    assert_eq!(story.reasons[0], "It is off in this profile.");
+    assert_eq!(story.reasons[0], "It is disabled in this profile.");
     let none = world.store.explain_mod(&target, "gone").unwrap_err();
     assert_eq!(none.code, "MISSING_MOD");
 }

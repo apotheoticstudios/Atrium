@@ -199,7 +199,7 @@ impl Store {
         if suspects.len() < 2 {
             return Err(Failure::new(
                 "NO_SUSPECTS",
-                "A search needs at least two mods that are on in this profile.",
+                "A search needs at least two mods that are active in this profile.",
             ));
         }
         let state = State {

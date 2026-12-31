@@ -337,7 +337,11 @@ impl Shelf {
         let done = written(&self.folder.join(RECORD)).map(|(_, time)| time);
         for folder in &record.downloads {
             let ours = folder.parent().is_some_and(|up| up.ends_with(DOWNLOADS));
-            if ours && real_directory(folder) && steam::touched(folder) <= done {
+            if !ours || !real_directory(folder) {
+                continue;
+            }
+            let unknown = || fault(io::Error::other("the download changes right now"));
+            if Some(steam::touched(folder).ok_or_else(unknown)?) <= done {
                 checkpoint("clear").map_err(fault)?;
                 retry(|| fs::remove_dir_all(folder)).map_err(fault)?;
             }

@@ -340,7 +340,7 @@ impl Store {
             unused,
             [
                 "Skyrim ignores these archives, because it only loads one along with a plugin of the same name",
-                "Turn that plugin on, or disable the mod if you do not need it.",
+                "Enable that plugin, or disable the mod if you do not need it.",
             ],
         );
         unreadable.into_iter().chain(unused).collect()

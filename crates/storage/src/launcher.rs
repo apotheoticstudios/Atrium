@@ -127,6 +127,10 @@ pub struct Found {
     #[serde(skip)]
     pub mods: Vec<String>,
 }
+/// A version of Skyrim as people write it, without the last of its four numbers.
+fn short(version: &str) -> &str {
+    version.strip_suffix(".0").unwrap_or(version)
+}
 /// Each of them once, and no more than 100.
 pub(crate) fn distinct(ids: impl Iterator<Item = String>) -> Vec<String> {
     let ids: std::collections::BTreeSet<_> = ids.collect();
@@ -469,7 +473,7 @@ impl Store {
                     "Found SkyrimSE.exe and Data/Skyrim.esm.",
                 ));
                 checks.push(match &g.runtime {
-                    Some(v) => Check::new("Runtime", "ok", format!("Skyrim SE {v}")),
+                    Some(v) => Check::new("Runtime", "ok", format!("Skyrim SE {}", short(v))),
                     None => Check::new(
                         "Runtime",
                         "blocked",
@@ -481,7 +485,7 @@ impl Store {
                         "SKSE",
                         "warning",
                         match &g.runtime {
-                            Some(v) => format!("Many mods need it. Get the file for Skyrim {v} and unpack it next to SkyrimSE.exe."),
+                            Some(v) => format!("Many mods need it. Get the file for Skyrim {} and unpack it next to SkyrimSE.exe.", short(v)),
                             None => "Many mods need it. It belongs next to SkyrimSE.exe.".into(),
                         },
                     ),
@@ -582,7 +586,7 @@ impl Store {
                                 "Plugins",
                                 "ok",
                                 format!(
-                                    "{} are on, {light} of them light. Nothing they need is missing.",
+                                    "{} are active, {light} of them light. Nothing they need is missing.",
                                     on().count()
                                 ),
                             ));
@@ -625,7 +629,7 @@ impl Store {
                 }
                 let plural = |n| if n == 1 { "" } else { "s" };
                 report = Some(format!(
-                    "{enabled} enabled mod{} · {total} winning file{} · {blockers} blocker{}. No files were deployed and no game was started.",
+                    "{enabled} active mod{} · {total} winning file{} · {blockers} blocker{}. No files were deployed and no game was started.",
                     plural(enabled), plural(total), plural(blockers)
                 ));
             } else {
@@ -716,7 +720,7 @@ mod tests {
         assert_eq!(failure.code, "LAUNCH_BLOCKED");
         assert_eq!(
             failure.message,
-            "Skyrim was not started. Files: Mod 0 1 has no file list in the library. Import its ZIP or disable it. Open Problems to see all 30."
+            "Skyrim was not started. Files: Mod 0 1 has no file list in the library. Import its archive again, or disable it. Open Problems to see all 30."
         );
         let state = store.launcher(target(1), LaunchAction::Check {}, None);
         let state = state.unwrap();

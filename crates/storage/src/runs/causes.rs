@@ -103,7 +103,7 @@ pub(super) fn of_crash(crash: &Crash, owners: &Owners) -> Vec<Cause> {
     for missing in &crash.missing_masters {
         let needs = missing.needed_by.first().map_or("A plugin", String::as_str);
         let text = format!(
-            "{needs} needs {}, which Skyrim does not load. Turn it on, or turn {needs} off.",
+            "{needs} needs {}, which Skyrim does not load. Enable it, or disable {needs}.",
             missing.master
         );
         causes.push(Cause::new(Proved, text).about(needs, owners));

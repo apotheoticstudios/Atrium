@@ -321,6 +321,32 @@ fn saves_can_leave_a_profile_and_go_to_another() {
     assert_eq!(gone.code, "MISSING_SAVE");
 }
 
+/// The folder of the game keeps its copies after a purge, for the next time.
+#[test]
+fn a_save_that_was_deleted_after_a_purge_stays_deleted() {
+    let mut lab = Lab::new();
+    let target = lab.world.target();
+    lab.world.store.set_own_saves(&target, true).unwrap();
+    fs::create_dir_all(lab.mine("saves")).unwrap();
+    for name in ["Save1.ess", "Save1.skse", "Save2.ess", "Save3.ess"] {
+        fs::write(lab.mine("saves").join(name), name).unwrap();
+    }
+    lab.hand_over();
+    lab.beside().give_back().unwrap();
+
+    let gone = ["Save1.ess".to_owned()];
+    lab.world.store.remove_saves(&target, &gone).unwrap();
+    // Atrium did not do this, so the copy in the game can be the last one.
+    fs::remove_file(lab.mine("saves/Save3.ess")).unwrap();
+    lab.hand_over();
+    lab.beside().take_back().unwrap();
+    for folder in [lab.mine("saves"), lab.path("Saves/Atrium/default")] {
+        let left: Vec<_> = saves(&folder).unwrap().into_keys().collect();
+        assert_eq!(left, ["save2.ess", "save3.ess"]);
+    }
+    assert!(lab.mine("saves/removed/Save1.skse").exists());
+}
+
 #[test]
 fn a_purge_gives_the_settings_back() {
     let mut lab = Lab::new();

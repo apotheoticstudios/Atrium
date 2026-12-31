@@ -683,6 +683,20 @@ fn a_download_that_stayed_goes_before_the_next_one() {
     lab.fetch("1.6.640");
     lab.world.store.finish_change().unwrap();
     assert!(!is_empty(&lab.path(CONTENT)));
+
+    // Nobody can say how old it is while Steam moves files in there.
+    #[cfg(unix)]
+    {
+        lab.fill();
+        stay(&mut lab);
+        let odd = lab.path(CONTENT).join("depot_489831/odd");
+        std::os::unix::fs::symlink("nowhere", &odd).unwrap();
+        assert_eq!(code(lab.world.store.finish_change()), "TARGET_IO");
+        assert!(!is_empty(&lab.path(CONTENT).join("depot_489833")));
+        fs::remove_file(odd).unwrap();
+        lab.world.store.finish_change().unwrap();
+        assert!(is_empty(&lab.path(CONTENT)));
+    }
 }
 fn is_empty(folder: &Path) -> bool {
     walk(folder).map_or(true, |(_, files)| files.is_empty())

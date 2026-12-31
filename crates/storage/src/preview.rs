@@ -328,7 +328,7 @@ fn collect(
                 report.add(
                     "DAMAGED_INDEX",
                     &path,
-                    format!("The library index entry for this file in {label} is damaged. Remove that version and import its ZIP again."),
+                    format!("The library index entry for this file in {label} is damaged. Remove that version and import its archive again."),
                 );
             }
             let provider = Provider {
@@ -343,13 +343,15 @@ fn collect(
             report.add(
                 "MISSING_MANIFEST",
                 "",
-                format!("{label} has no file list in the library. Import its ZIP or disable it."),
+                format!("{label} has no file list in the library. Import its archive again, or disable it."),
             );
         } else if expected != Some(found) {
             report.add(
                 "MISSING_MANIFEST",
                 "",
-                format!("{label} has an incomplete file list. Remove it and import its ZIP again."),
+                format!(
+                    "{label} has an incomplete file list. Remove it and import its archive again."
+                ),
             );
         }
         labels.insert(id.clone(), label);

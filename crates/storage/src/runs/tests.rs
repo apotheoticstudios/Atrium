@@ -1027,6 +1027,47 @@ fn old_output_is_out_of_the_way_before_textures_are_made_again() {
     }
 }
 
+/// The next version of its mod takes the other worldspaces from the library, which can lose one.
+#[test]
+fn a_file_that_the_library_lost_does_not_keep_new_output_out_of_its_mod() {
+    let mut lab = Lab::new();
+    lab.write("Tools/xLODGenx64.exe", "tool");
+    let dir = lab.world.dir.path().to_owned();
+    let tool = dir.join("Tools/xLODGenx64.exe");
+    let add = LaunchAction::AddTool {};
+    lab.world.store.launcher(None, add, Some(&tool)).unwrap();
+    let mut run = |files: &[&str]| {
+        let target = target_of(&lab.profile("default"));
+        let store = &lab.world.store;
+        let run = store.begin_run(false, "xLODGen", &tool, Some(&target), &lab.places);
+        for file in files {
+            lab.write(&format!("{XLODGEN}/{file}"), file);
+        }
+        let event = lab.finish(run.unwrap(), 0);
+        let made = lab.output(&event, &target).1;
+        std::thread::sleep(Duration::from_millis(100));
+        let id = lab
+            .profile("default")
+            .rows
+            .last()
+            .unwrap()
+            .variant_id
+            .clone();
+        (made, lab.world.store.list_files(&id).unwrap())
+    };
+    let (_, files) = run(&["a.dds", "b.dds", "c.dds"]);
+    let lost = files.iter().find(|file| file.path == "textures/b.dds");
+    let lost = format!("local.library/blobs/{}", lost.unwrap().digest);
+    fs::remove_file(dir.join(lost)).unwrap();
+    let (made, files) = run(&["d.dds"]);
+    assert_eq!(made, Made::Updated);
+    let files: Vec<_> = files.into_iter().map(|file| file.path).collect();
+    assert_eq!(
+        files,
+        ["a.dds", "c.dds", "d.dds"].map(|file| format!("textures/{file}"))
+    );
+}
+
 /// It can take hours, so what is not in the mod yet stays, such as after a full drive.
 #[test]
 fn xlodgen_loses_nothing_that_is_not_in_its_mod() {

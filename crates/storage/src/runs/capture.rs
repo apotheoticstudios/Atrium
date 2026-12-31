@@ -7,7 +7,7 @@ use crate::{
     journal::retry,
     launcher::{is_regular, kind_of},
     library::{self, ImportResult, Metadata, NewFile, NewVersion},
-    mutate,
+    logs, mutate,
     path_key::fold,
     preview::{data_path, real_directory},
     priority, read_rows, select,
@@ -422,6 +422,11 @@ impl Store {
         }
         for (key, (path, digest)) in kept {
             let blob = library::object(&self.1, digest, false)?;
+            // Nothing can bring back what the tool made, so it must not keep the rest out.
+            if !blob.exists() {
+                logs::error(format!("{}: the library lost {path}", capture.name));
+                continue;
+            }
             let old = (path.clone(), blob, path.clone(), false);
             files.entry(key.clone()).or_insert(old);
         }
