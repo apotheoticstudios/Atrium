@@ -822,18 +822,19 @@ fn order(
             *over.entry((winner, loser)).or_default() += 1;
         }
     }
-    let mut left = on.clone();
+    for ((winner, _), count) in &over {
+        *wins.entry(winner).or_default() += count;
+    }
     let mut rows = Vec::new();
-    while !left.is_empty() {
-        // The next one loses all of its files to those still to come. In a circle, as many as
-        // possible.
-        for id in &left {
-            let taken = left.iter().filter_map(|other| over.get(&(*id, *other)));
-            wins.insert(id, taken.sum());
+    // The next one loses all of its files to those still to come. In a circle, as many as possible.
+    while let Some(next) = wins.iter().min_by_key(|(_, count)| **count) {
+        let next = *next.0;
+        wins.remove(next);
+        for ((winner, _), count) in over.iter().filter(|((_, loser), _)| *loser == next) {
+            if let Some(left) = wins.get_mut(winner) {
+                *left -= count;
+            }
         }
-        let next = left.iter().min_by_key(|id| wins[**id]).copied();
-        let Some(next) = next else { break };
-        left.remove(next);
         rows.push(Row {
             variant_id: next.clone(),
             enabled: true,
