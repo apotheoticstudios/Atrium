@@ -706,6 +706,28 @@ test('it says who changes with the next save, and one person can get something e
   expect(sent.at(-1)!.turns).toBeUndefined()
 })
 
+test('three ready starts only move the sliders that there are clothes for', async () => {
+  const [game, ...mods] = PLAN.mods
+  const all = [{ ...game!, common: { fine: 9 } }, ...mods]
+  const sent = await made(() => ({ ...PLAN, mods: all }))
+  expect(document.querySelector('[aria-label="How people dress"]')).toBeNull()
+  await press('Dress everyone')
+  await looked()
+  expect(chosen('How people dress')).toEqual(['Close to the game'])
+  expect(choices('How people dress')).toHaveLength(2)
+  await choose('How people dress', 'Well dressed')
+  await looked()
+  // No mod has jewelry here, and nothing that goes on top.
+  expect(sent.at(-1)!.general).toEqual({ women: { fine: 30 }, men: { fine: 30 }, others: true })
+  expect(chosen('How people dress')).toEqual(['Well dressed'])
+  await slide('Women: Fine clothes', 40)
+  await looked()
+  expect(chosen('How people dress')).toEqual([])
+  await choose('How people dress', 'Close to the game')
+  await looked()
+  expect(sent.at(-1)!.general).toEqual(ALL)
+})
+
 test('a town has a page of its own, behind the work of its people', async () => {
   const usual = (name: string, except?: string[]) => ({
     ...{ name, who: { groups: [name] }, mods: ['*'], kinds: [] },

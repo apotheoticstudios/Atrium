@@ -93,6 +93,23 @@ const NEXT: Record<Kind, Kind[]> = { strong: ['heavy', 'light'], heavy: ['light'
 const NONE: ClothingRules = { rules: [], clothes: {} }
 const ALL: General = { women: {}, men: {}, others: true }
 const NEW = '*'
+/** Ready numbers for the sliders, the same for women and men. */
+const STARTS: (Tile & { numbers: Record<Kind, number> })[] = [
+  {
+    value: 'game',
+    name: 'Close to the game',
+    about: 'New clothes like their old ones',
+    numbers: {},
+  },
+  {
+    ...{ value: 'variety', name: 'More variety', about: 'Some add a hat, a cloak or jewelry' },
+    numbers: { hats: 15, cloaks: 15, jewelry: 15 },
+  },
+  {
+    ...{ value: 'fine', name: 'Well dressed', about: 'More fine clothes and jewelry' },
+    numbers: { fine: 30, jewelry: 30 },
+  },
+]
 /** What there is to choose for a group, apart from the types. */
 const GENERAL = '*general'
 const AUTOMATIC = '*automatic'
@@ -1261,6 +1278,15 @@ export function Clothing({
         setGeneral({ [sex]: share ? { ...own, [kind]: share } : own })
       },
     }
+    /** Without the types that there are no clothes for. */
+    const startOf = (value: string) => {
+      const { numbers } = STARTS.find((one) => one.value === value)!
+      const known = tree.flatMap(({ kind, n }) => (n ? [kind] : []))
+      return Object.fromEntries(Object.entries(numbers).filter(([kind]) => known.includes(kind)))
+    }
+    const starts = STARTS.filter(
+      ({ value, numbers }) => same(numbers, {}) || !same(startOf(value), {}),
+    )
     const problems = plan?.problems ?? []
     const lacking = (['women', 'men'] as const)
       .flatMap((sex) =>
@@ -1289,6 +1315,25 @@ export function Clothing({
           </p>
         )}
         {lastGame()}
+        {!zero && starts.length > 1 && (
+          <Part
+            title="How people dress"
+            about="A start for the sliders. You can still change each of them below."
+          >
+            <Tiles
+              label="How people dress"
+              all={starts}
+              chosen={(value) => {
+                const numbers = startOf(value)
+                return others && same(women, numbers) && same(men, numbers)
+              }}
+              disabled={saving}
+              press={(value) =>
+                setGeneral({ women: startOf(value), men: startOf(value), others: true })
+              }
+            />
+          </Part>
+        )}
         <Sliders
           {...sliders}
           title="Clothing types"
