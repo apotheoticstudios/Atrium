@@ -73,7 +73,7 @@ fn main() {
         "installed": [["3BA"], []],
         "builds": if asks { json!([]) } else { json!([build]) },
         "questions": if asks { json!([question]) } else { json!([]) },
-        "failed": [], "guessed": [], "without": [], "left": left, "unknownBodies": [], "noFiles": without,
+        "failed": [], "guessed": [], "without": [], "withoutGame": ["3BA"], "left": left, "unknownBodies": [], "noFiles": without,
         "children": [], "twice": [], "unreadable": [],
         // For the tests of the library.
         "beneath": beneath,

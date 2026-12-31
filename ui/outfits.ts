@@ -41,6 +41,8 @@ export type Outfits = {
   guessed: { set: string; why: string; mesh?: string | null }[]
   /** Meshes that only have files for other bodies. */
   without: { mesh: string; sets: string[] }[]
+  /** Bodies for which the clothes of Skyrim itself have no version. Nearly everybody wears these. */
+  withoutGame?: string[]
   /** Meshes that the user left out, see `Choice`. */
   left?: { mesh: string; sets: string[] }[]
   /** Everything that is built, sorted by name. */
