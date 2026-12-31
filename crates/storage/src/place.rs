@@ -6,7 +6,7 @@
 use crate::{
     deployment::{free, on_one_drive},
     folders,
-    journal::{is_link, retry},
+    journal::{is_link, put, retry},
     library::{self, Progress},
     preview::real_directory,
     unpack::{hex, report},
@@ -54,9 +54,7 @@ fn point(catalogue: &Path, folder: &Path) -> Result<()> {
     let mut file = tempfile::NamedTempFile::new_in(parent)?;
     file.write_all(text.as_bytes())?;
     file.as_file().sync_all()?;
-    file.persist(pointer(catalogue))
-        .map_err(|error| error.error)?;
-    Ok(())
+    Ok(put(file, &pointer(catalogue))?)
 }
 
 /// Says where the library is now, after its drive got another letter or somebody moved the folder.

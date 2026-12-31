@@ -51,6 +51,7 @@ use crate::{
 pub(crate) use disk::can_move;
 #[cfg(test)]
 pub(crate) use disk::probe;
+pub use disk::put;
 pub(crate) use disk::{
     checkpoint, create_folder, exists, fault, hand_over, hand_over_folder, is_link, linked,
     move_new, peek, place, remove_file, retry, sync_folder, written, Written,

@@ -16,7 +16,7 @@ use super::{
 use crate::{
     check,
     folders::{free, key, safe},
-    journal::{hand_over_folder, retry},
+    journal::{hand_over_folder, put, retry},
     library::{self, object, PROGRAM},
     logs,
     path_key::{fold, plain_path},
@@ -163,9 +163,7 @@ impl Book {
         let mut file = tempfile::NamedTempFile::new_in(library.join("staging"))?;
         file.write_all(&serde_json::to_vec(self).expect("plain data"))?;
         file.as_file().sync_all()?;
-        file.persist(library.join(BOOK))
-            .map_err(|error| error.error)?;
-        Ok(())
+        Ok(put(file, &library.join(BOOK))?)
     }
     /// The folder that has this program. Its path is as Windows resolves it.
     fn of(&self, program: &Path) -> Option<&Made> {

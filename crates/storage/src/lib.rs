@@ -8,6 +8,7 @@ pub mod events;
 pub mod folders;
 pub mod history;
 mod journal;
+pub use journal::put;
 pub mod launcher;
 pub mod log;
 pub mod logs;

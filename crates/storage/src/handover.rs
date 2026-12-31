@@ -23,6 +23,7 @@ use crate::{
     events::{FileChange, Happened},
     ini,
     ini::IniSetting,
+    journal,
     launcher::is_regular,
     library, logs,
     path_key::fold,
@@ -105,7 +106,7 @@ pub(crate) fn write(path: &Path, text: &[u8]) -> Result<()> {
             .tempfile_in(folder)?;
         file.write_all(text)?;
         file.as_file().sync_all()?;
-        file.persist(path).map(drop).map_err(|error| error.error)
+        journal::put(file, path)
     };
     put().map_err(|error: std::io::Error| {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
@@ -655,6 +656,5 @@ pub(crate) fn copy(from: &Path, to: &Path) -> Result<()> {
     std::io::copy(&mut input, file.as_file_mut())?;
     file.as_file().set_modified(input.metadata()?.modified()?)?;
     file.as_file().sync_all()?;
-    file.persist(to).map_err(|error| error.error)?;
-    Ok(())
+    Ok(journal::put(file, to)?)
 }

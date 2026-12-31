@@ -14,7 +14,7 @@
 use super::{free, safe};
 use crate::{
     deployment,
-    journal::{is_link, retry},
+    journal::{is_link, put, retry},
     library, logs,
     path_key::{check_path, plain_path},
     preview,
@@ -57,9 +57,7 @@ impl Names {
     fn write(&self, library: &Path) -> Result<()> {
         let mut file = tempfile::NamedTempFile::new_in(library.join("staging"))?;
         file.write_all(&serde_json::to_vec(self).expect("plain data"))?;
-        file.persist(library.join(NAMES))
-            .map_err(|error| error.error)?;
-        Ok(())
+        Ok(put(file, &library.join(NAMES))?)
     }
 }
 

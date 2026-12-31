@@ -611,7 +611,7 @@ impl Store {
                 let folder = path.parent().unwrap_or(path);
                 let mut file = tempfile::NamedTempFile::new_in(folder)?;
                 file.write_all(list.as_bytes())?;
-                file.persist(path).map_err(|error| error.error)?;
+                crate::put(file, path)?;
                 json!(true)
             }
             Request::Sections { profile_id } => json!(self.sections(&profile_id)?),

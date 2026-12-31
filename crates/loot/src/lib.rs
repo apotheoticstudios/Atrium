@@ -13,6 +13,7 @@ pub use collected::{rules, Collected};
 use atrium_storage::{
     plugins::{is_plugin, Line, Plugin},
     preview::Analysis,
+    put,
     view::View,
     Failure, Store, Target,
 };
@@ -459,8 +460,7 @@ fn save_rules(db: &Database, path: &Path) -> Result<()> {
 /// Replaces a file in one step, so that a power cut leaves the old one or the new one.
 fn keep(file: NamedTempFile, path: &Path) -> Result<()> {
     file.as_file().sync_all()?;
-    file.persist(path).map_err(|error| error.error)?;
-    Ok(())
+    Ok(put(file, path)?)
 }
 
 /// Every file that LOOT looks at to decide what applies to these plugins.

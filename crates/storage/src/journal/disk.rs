@@ -11,6 +11,7 @@ use std::{
     thread,
     time::{Duration, SystemTime},
 };
+use tempfile::NamedTempFile;
 
 const CHUNK: usize = 128 * 1024;
 /// Pauses in milliseconds while a virus scanner or indexer lets go of a file.
@@ -464,6 +465,26 @@ pub(crate) fn retry<T>(mut action: impl FnMut() -> io::Result<T>) -> io::Result<
         }
     }
     action()
+}
+
+/// Puts a finished file in the place of another one, in one step. A virus scanner, or a program such
+/// as OneDrive, can hold either of them for a moment.
+pub fn put(file: NamedTempFile, path: &Path) -> io::Result<()> {
+    // Waiting does not help against write protection.
+    let protected = path.metadata().is_ok_and(|m| m.permissions().readonly());
+    let mut left = Some(file);
+    let mut put = || match left.take().map(|file| file.persist(path)) {
+        Some(Err(failed)) => {
+            left = Some(failed.file);
+            Err(failed.error)
+        }
+        _ => Ok(()),
+    };
+    if protected {
+        put()
+    } else {
+        retry(put)
+    }
 }
 
 /// Windows reports a file in use as ERROR_ACCESS_DENIED, ERROR_SHARING_VIOLATION

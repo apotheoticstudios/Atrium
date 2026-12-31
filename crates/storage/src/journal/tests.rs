@@ -1307,6 +1307,27 @@ mod windows {
     }
 
     #[test]
+    fn a_file_that_something_holds_for_a_moment_is_replaced() {
+        let dir = TempDir::new().unwrap();
+        let path = dir.path().join("Skyrim.ini");
+        let put = |text: &str| {
+            let file = tempfile::NamedTempFile::new_in(dir.path()).unwrap();
+            fs::write(file.path(), text).unwrap();
+            crate::put(file, &path)
+        };
+        put("old").unwrap();
+        let mut options = fs::File::options();
+        let held = options.read(true).share_mode(1).open(&path).unwrap();
+        let scanner = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(200));
+            drop(held);
+        });
+        put("new").unwrap();
+        scanner.join().unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+    }
+
+    #[test]
     fn read_only_files_can_be_replaced_and_restored() {
         let world = World::new();
         let original = world.tree();
