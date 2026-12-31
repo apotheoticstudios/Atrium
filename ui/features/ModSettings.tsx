@@ -2582,6 +2582,7 @@ function Field({ id, setting, value, idle, told, set }: Control & { told: boolea
   const choice = (more?: ReactNode) => (
     <select
       {...says}
+      className={names.some(([, name]) => name.length > 20) ? 'wide' : undefined}
       value={now}
       onChange={({ currentTarget: { value: text } }) => {
         const one = names.find(([value]) => String(value) === text)
