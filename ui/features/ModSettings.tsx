@@ -202,9 +202,9 @@ const ICONS: Record<ModSetting['kind'], IconName | undefined> = {
 }
 /** What nobody can set is no setting. */
 const isSetting = ({ kind }: ModSetting) => kind !== 'shown'
-/** Nobody knows what it is in a save that our part in the game has not seen. It can still be set. */
-const isFixed = ({ place, value }: ModSetting) =>
-  place === 'game' || (value === null && place !== 'save')
+/** Any other can be set, also if nobody knows its value yet: in a save that our part in the game has
+ * not seen, or if the mod only writes its file in the game. */
+const isFixed = ({ place }: ModSetting) => place === 'game'
 /** A value as it looks in its control: a key as a key, and a colour with the colour itself. */
 const Shown = ({
   setting,

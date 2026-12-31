@@ -45,7 +45,14 @@ impl Texts {
     /// `$Size{$Big}` is the text of `$Size{}` with the text of `$Big` in it.
     pub fn translate(&self, plugin: &str, text: &str) -> String {
         if !text.starts_with('$') {
-            return text.to_owned();
+            // As in `{$Up}/{$Down}`.
+            return match text.split_once("{$") {
+                Some((before, rest)) if let Some((key, after)) = rest.split_once('}') => {
+                    let text = self.translate(plugin, &format!("${key}"));
+                    format!("{before}{text}{}", self.translate(plugin, after))
+                }
+                _ => text.to_owned(),
+            };
         }
         let (mut key, mut inner) = (String::new(), Vec::new());
         let (mut depth, mut start) = (0, 0);
@@ -117,6 +124,21 @@ fn parse(bytes: &[u8]) -> HashMap<String, String> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_text_can_have_others_in_it() {
+        let own = [("$up", "Up"), ("$size{}", "Size {}"), ("$big", "big")];
+        let own = own.map(|(key, text)| (key.to_owned(), text.to_owned()));
+        let all = super::Texts([("lamp".to_owned(), own.into())].into());
+        for (text, expected) in [
+            ("$Size{$Big}", "Size big"),
+            ("{$Up}/{$Gone} now", "Up/Gone now"),
+            ("{0} up", "{0} up"),
+            ("{$Up", "{$Up"),
+        ] {
+            assert_eq!(all.translate("Lamp", text), expected);
+        }
+    }
+
     #[test]
     fn a_format_keeps_the_place_for_its_number() {
         for (text, shown, expected) in [

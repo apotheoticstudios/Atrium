@@ -44,8 +44,8 @@ impl Data {
                     option("color", "rGlow:Look", json!({"sourceType": "ModSettingInt"})),
                     option("input", "sName:Look", json!({})),
                     option("keymap", "Toggle", json!({})),
-                    option("slider", "",
-                        json!({"sourceType": "GlobalValue", "sourceForm": "Lamp.esp|800"})),
+                    {"type": "slider", "id": "", "text": "Burns",
+                        "valueOptions": {"sourceType": "GlobalValue", "sourceForm": "Lamp.esp|800"}},
                     {"type": "empty"},
                 ],
             }],
@@ -246,7 +246,10 @@ fn shows_the_keys_of_enb_and_reshade() {
         { "title": "Open its window", "key": "42+28", "by": "ENB" },
     ]);
     assert_eq!(game.as_array().unwrap()[..3], enbs.as_array().unwrap()[..]);
-    assert_eq!(game.as_array().unwrap()[3..], shades.as_array().unwrap()[..]);
+    assert_eq!(
+        game.as_array().unwrap()[3..],
+        shades.as_array().unwrap()[..]
+    );
 }
 
 #[test]
@@ -882,6 +885,35 @@ fn a_change_does_not_reach_the_library_through_a_link() {
     data.run("set", &["Lamp", "bOn:Main", "false"]).unwrap();
     assert_eq!(data.text(USER), "[Main]\nbOn=0\n");
     assert_eq!(data.text("library.ini"), "[Main]\nbOn=1\n");
+}
+
+/// MCM Helper takes what is in the file of the user, also without a default of the mod.
+#[test]
+fn a_menu_without_names_or_defaults_can_be_set() {
+    let data = Data::new("nameless");
+    let switch = |id: &str, text: &str, source: &str| json!({ "type": "toggle", "id": id, "text": text, "valueOptions": { "sourceType": source } });
+    let content = json!([
+        switch("bOn:Main", "On", "ModSettingBool"),
+        switch("", "", "GlobalValue"),
+        switch("", "Burns", "GlobalValue"),
+    ]);
+    data.write(
+        "MCM/Config/Bare/config.json",
+        json!({ "pages": [{ "content": content }] }).to_string(),
+    );
+    let last = || data.list()["mods"].as_array().unwrap()[0].clone();
+    let bare = last();
+    assert_eq!(
+        (&bare["title"], &bare["name"]),
+        (&json!("Bare"), &json!("Bare"))
+    );
+    let settings = &bare["pages"][0]["settings"];
+    assert_eq!(settings.as_array().unwrap().len(), 2);
+    assert_eq!(settings[0]["value"], Value::Null);
+    data.run("set", &["Bare", "bOn:Main", "true"]).unwrap();
+    assert_eq!(last()["pages"][0]["settings"][0]["value"], true);
+    data.run("reset", &["Bare", "bOn:Main"]).unwrap();
+    assert_eq!(last()["pages"][0]["settings"][0]["value"], Value::Null);
 }
 
 #[test]

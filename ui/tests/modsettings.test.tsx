@@ -1802,6 +1802,19 @@ test('the arrows go through the mods, and Tab leaves them', async () => {
   expect(document.activeElement).toBe(lineOf('Quiet Rain'))
 })
 
+test('a mod that brings no values can still be set, and what only the game knows cannot', async () => {
+  const mods = structuredClone(MODS)
+  const lamp = mods.mods[0].pages[0].settings
+  lamp.push(own({ id: 'bNew', kind: 'toggle', title: 'New lamp', value: null }))
+  const { sent } = await open({ mods })
+  await act(async () => lines()[0].click())
+  expect(row('New lamp').textContent).toContain('?')
+  expect(row('Follows').textContent).toContain('Only in the game')
+  await act(async () => row('New lamp').querySelector<HTMLElement>('[role=switch]')!.click())
+  await saveAll()
+  expect(sent.map(({ id, value }) => [id, value])).toEqual([['bNew', 'true']])
+})
+
 test('a damaged file says so, and gives way to the one of the mod', async () => {
   const mods = structuredClone(MODS)
   const rain = mods.mods[1]

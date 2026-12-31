@@ -133,6 +133,7 @@ pub enum Place {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Config {
+    #[serde(default)]
     display_name: String,
     #[serde(default)]
     content: Vec<Control>,
@@ -145,6 +146,7 @@ struct Config {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ConfigPage {
+    #[serde(default)]
     page_display_name: String,
     #[serde(default)]
     content: Vec<Control>,
@@ -258,7 +260,7 @@ impl Menus {
             );
             pages.retain(|page| !page.settings.is_empty());
             let title = texts.translate(&name, &config.display_name);
-            let is_unknown = texts::is_unknown(&config.display_name, &title);
+            let is_unknown = title.is_empty() || texts::is_unknown(&config.display_name, &title);
             menus.mods.push(Mod {
                 title: if is_unknown { name.clone() } else { title },
                 pages,
@@ -427,7 +429,10 @@ impl Reader<'_> {
             } else if let Some(kind) = self.kind(control) {
                 let mut setting = self.setting(control, kind, &group, &groups);
                 (setting.look.at, setting.look.head) = (Some(at), head);
-                settings.push(setting);
+                // Without a name, nobody knows what the game does there.
+                if setting.place != Place::Game || !setting.title.is_empty() {
+                    settings.push(setting);
+                }
             }
         }
         let mut page = Page {
