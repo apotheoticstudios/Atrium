@@ -167,6 +167,9 @@ pub fn read(
                 setting.look = look.map(|(_, look)| look.clone()).unwrap_or_default();
                 let format = &setting.look.format;
                 setting.look.format = texts::format(format, &shown(format));
+                if std::mem::take(&mut setting.look.is_unknown) && unseen {
+                    setting.value = Value::Null;
+                }
             }
             page.arrange();
         }
@@ -380,7 +383,10 @@ fn pages(
             (setting.value, setting.default) = (shown(&line[2]).into(), Value::Null);
         } else if twin || !on || left_out(&[]) || !can_change(&setting.kind) {
             setting.place = Place::Game;
-            if (!on || left_out(&[])) && can_change(&setting.kind) {
+            if !can_change(&setting.kind) && setting.value.is_string() {
+                // Nobody knows its choices, so nobody can look up what this one is called.
+                setting.value = shown(&line[2]).into();
+            } else if (!on || left_out(&[])) && can_change(&setting.kind) {
                 setting.value = Value::Null;
             }
             (setting.default, setting.kept, setting.failed) = Default::default();

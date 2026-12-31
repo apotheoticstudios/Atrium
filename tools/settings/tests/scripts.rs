@@ -699,3 +699,35 @@ fn the_menus_are_only_read_again_after_a_change() {
     data.write(kept, &text[..text.len() / 2]);
     assert_eq!(list(), new);
 }
+
+#[test]
+fn a_line_is_there_once_even_if_its_headline_is_not_always_there() {
+    let data = Data::new("unseen-headline");
+    let code = r#"
+        function - OnPageReset string page | bool is string text int none
+            call IsRunning ::Main_var is
+            unless is 2
+            call AddHeaderOption self none "Lamp" 0
+            call AddToggleOption self oidBurns "Burns" true 0
+            call GetName ::Main_var text
+            call AddTextOption self none "Called" text 0
+        function - OnOptionHighlight int option | bool is int none
+            equal is option oidBurns
+            unless is 2
+            call SetInfoText self none "Whether it burns"
+    "#;
+    let menu = Pex::made(
+        "LampMenu",
+        "SKI_ConfigBase",
+        "int oidBurns 0",
+        "LampMain Main",
+        code,
+    );
+    data.write("Scripts/lampmenu.pex", menu);
+    let short = data.short();
+    let lines = short.as_array().unwrap().iter();
+    let lines: Vec<_> = lines.map(|line| json!([line[0][2], line[2]])).collect();
+    // The name of the lamp is only known in the game, and nothing says that both are one line.
+    let called = json!(["Called", null]);
+    assert_eq!(json!(lines), json!([["Burns", true], called, called]));
+}

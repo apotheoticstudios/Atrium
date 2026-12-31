@@ -674,8 +674,11 @@ impl Menu {
     /// Adds what only the other one has, behind the line that it follows there.
     fn join(&mut self, other: Self) {
         let same = |a: &Found, b: &Found| a.group == b.group && a.name == b.name;
-        for (title, page) in other.pages {
+        for (title, mut page) in other.pages {
             let own = self.pages.iter().position(|(own, _)| *own == title);
+            if let Some(own) = own {
+                one_headline(&self.pages[own].1, &mut page);
+            }
             let is_new = |found: &&Found| {
                 own.is_none_or(|own| !self.pages[own].1.iter().any(|old| same(old, found)))
             };
@@ -734,6 +737,7 @@ impl Menu {
                     head: found.head,
                     format: format.unwrap_or_default(),
                     clears: found.line.kind == Kind::Key && found.line.flags & 4 != 0,
+                    is_unknown: found.line.kind == Kind::Text && found.line.shown.is_unknown(),
                     ..Look::default()
                 };
                 looks.push(([page.clone(), group.clone(), found.name.clone()], look));
@@ -741,6 +745,24 @@ impl Menu {
             }
         }
         Read { lines, looks }
+    }
+}
+
+/// The only one with its name can be below another headline there, or below none. It is the same
+/// if the script says the same about it.
+fn one_headline(own: &[Found], page: &mut [Found]) {
+    let same = |a: &Found, b: &Found| a.name == b.name && a.line.kind == b.line.kind;
+    for i in 0..page.len() {
+        let found = &page[i];
+        let mut old = own.iter().filter(|old| same(old, found));
+        if let (Some(old), None) = (old.next(), old.next())
+            && page.iter().filter(|other| same(other, found)).count() == 1
+            && old.line.state == found.line.state
+            && old.help == found.help
+            && !(found.line.state.is_empty() && found.help.is_empty())
+        {
+            page[i].group.clone_from(&old.group);
+        }
     }
 }
 

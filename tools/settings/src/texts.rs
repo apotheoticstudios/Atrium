@@ -123,8 +123,10 @@ fn parse(bytes: &[u8]) -> HashMap<String, String> {
     let pairs = text
         .lines()
         .filter_map(|line| line.trim_start().split_once('\t'));
+    // The game writes these two letters as a new line.
+    let shown = |text: &str| text.trim().replace("\\n", "\n");
     pairs
-        .map(|(key, text)| (key.trim_end().to_lowercase(), text.trim().to_owned()))
+        .map(|(key, text)| (key.trim_end().to_lowercase(), shown(text)))
         .collect()
 }
 
@@ -148,6 +150,13 @@ mod tests {
         ] {
             assert_eq!(all.translate("Lamp", text), expected);
         }
+    }
+
+    #[test]
+    fn a_text_can_have_more_lines() {
+        let units = "\u{feff}$Up \tUp\\nand down \r\n$Big\tbig".encode_utf16();
+        let all = super::parse(&units.flat_map(u16::to_le_bytes).collect::<Vec<_>>());
+        assert_eq!((&*all["$up"], &*all["$big"]), ("Up\nand down", "big"));
     }
 
     #[test]

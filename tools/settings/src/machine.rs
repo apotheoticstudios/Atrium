@@ -185,7 +185,7 @@ pub struct Line {
     pub number: Value,
     pub flags: i32,
     /// The state of the script that is about this line, or nothing.
-    state: Name,
+    pub state: Name,
     /// The place of the one that the menu fills before it, in the same row or column.
     pub after: Option<usize>,
 }

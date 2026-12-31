@@ -226,7 +226,11 @@ const Shown = ({
   )
 }
 /** Menus can have the tags for colours and sizes in a text that the game knows. */
-const plain = (text: string) => text.replace(/<\/?(font|b|i|u|p|br|img)\b[^>]*>/gi, '').trim()
+const plain = (text: string) =>
+  text
+    .replace(/<br\b[^>]*>/gi, '\n')
+    .replace(/<\/?(font|b|i|u|p|img)\b[^>]*>/gi, '')
+    .trim()
 /** Many files have their lines cut at one width, in the middle of a sentence. */
 const joined = (text: string) => text.replace(/(\S.{40,}[\w,"')])\n(?=[a-z("'])/g, '$1 ')
 const CODES =
