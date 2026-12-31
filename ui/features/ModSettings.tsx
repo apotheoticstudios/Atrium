@@ -54,6 +54,8 @@ type Line = { menu: ModMenu; setting: ModSetting }
 const inWords = (setting: ModSetting, value: Value) => {
   if (setting.kind === 'toggle') return value ? 'On' : 'Off'
   if (setting.kind === 'key') return keyName(Number(value))
+  if (setting.kind === 'number')
+    return setting.names?.find(([number]) => number === value)?.[1] ?? String(value)
   if (setting.kind !== 'list') return String(value)
   const at = typeof value === 'number' ? value : setting.options.indexOf(String(value))
   return plain(setting.labels[at] ?? String(value))
@@ -1196,6 +1198,8 @@ const settled =
 
 function Field({ id, setting, value, disabled, idle, set }: Control) {
   const [draft, setDraft] = useState(String(value))
+  /** Somebody wants a number that has no name. */
+  const [other, setOther] = useState(false)
   useEffect(() => setDraft(String(value)), [value])
   const name = nameOf(setting)
   const about = [setting.help && id + 'help', idle && id + 'idle'].filter(Boolean)
@@ -1216,7 +1220,11 @@ function Field({ id, setting, value, disabled, idle, set }: Control) {
       autoComplete="off"
       value={draft}
       onChange={(e) => setDraft(e.currentTarget.value)}
-      onBlur={() => draft !== String(value) && finish(draft)}
+      autoFocus={other}
+      onBlur={() => {
+        setOther(false)
+        if (draft !== String(value)) finish(draft)
+      }}
       onKeyDown={(e) => {
         if (e.key === 'Enter') e.currentTarget.blur()
         // It would close the dialog too.
@@ -1274,6 +1282,24 @@ function Field({ id, setting, value, disabled, idle, set }: Control) {
               {plain(setting.labels[i] ?? setting.options[i])}
             </option>
           ))}
+        </select>
+      )
+    }
+    case 'number': {
+      const { names } = setting
+      if (other || !names?.some(([number]) => number === value)) return field()
+      return (
+        <select
+          {...says}
+          value={String(value)}
+          onChange={({ currentTarget: { value } }) => (value ? set(Number(value)) : setOther(true))}
+        >
+          {names.map(([number, name]) => (
+            <option key={number} value={number}>
+              {name}
+            </option>
+          ))}
+          <option value="">Another number</option>
         </select>
       )
     }

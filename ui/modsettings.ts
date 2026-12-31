@@ -4,7 +4,8 @@ export type Value = boolean | number | string | null
 type Kind =
   | { kind: 'toggle' | 'color' | 'key' | 'text' }
   | { kind: 'slider'; min: number | null; max: number | null; step: number | null }
-  | { kind: 'number'; whole: boolean }
+  /** Some files say what a number means, but others can be possible too. */
+  | { kind: 'number'; whole: boolean; names?: [number, string][] }
   /** The value is a place in the list, or the text itself. */
   | { kind: 'list'; options: string[]; labels: string[] }
 /** When a setting counts: as long as the switch with this ID is on. Null is what only the game

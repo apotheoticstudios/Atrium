@@ -717,6 +717,43 @@ test('a setting that does nothing now is off, and says which switch it needs', a
   expect(button('Reset Size')).toHaveProperty('disabled', false)
 })
 
+test('a number whose file says what it means can be chosen by its name', async () => {
+  const mods = structuredClone(MODS)
+  const drops = mods.mods[1].pages[0].settings[0]
+  const names: [number, string][] = [
+    [1, 'Off'],
+    [2, 'Only outside'],
+    [3, 'Everywhere'],
+  ]
+  Object.assign(drops, { names, default: 2 })
+  const { sent } = await open({ mods })
+  await act(async () => lineOf('Quiet Rain')!.click())
+  const list = () => row('Drops').querySelector('select')!
+  const field = () => row('Drops').querySelector('input')
+  const choose = (value: string) =>
+    act(async () => {
+      list().value = value
+      list().dispatchEvent(new Event('change', { bubbles: true }))
+    })
+  expect(list().selectedOptions[0].text).toBe('Everywhere')
+  expect(field()).toBeNull()
+  await choose('1')
+  expect(list().selectedOptions[0].text).toBe('Off')
+  // The file does not have to know all of them.
+  await choose('')
+  expect(document.activeElement).toBe(field())
+  await act(async () => field()!.blur())
+  expect(list().selectedOptions[0].text).toBe('Off')
+  await choose('')
+  await type(field()!, '7')
+  await act(async () => field()!.blur())
+  expect(field()!.value).toBe('7')
+  await wait()
+  expect(sent.map(({ value }) => value)).toEqual(['1', '7'])
+  await press('Undo Drops')
+  expect(list().selectedOptions[0].text).toBe('Everywhere')
+})
+
 test('what a setting needs is said in few words', () => {
   const switches: Record<string, Value> = { a: false, b: true, c: false, d: null }
   const of = (id: string) => (id in switches ? { title: id, value: switches[id] } : undefined)
