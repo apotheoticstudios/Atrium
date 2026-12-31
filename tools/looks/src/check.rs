@@ -122,7 +122,7 @@ pub fn check(files: &Files, project: &Project, skins: &[String]) -> io::Result<R
 
 const XPMSSE: &str = "Install XP32 Maximum Skeleton (XPMSSE)";
 /// No mod brings a skeleton for a body that moves.
-pub const NO_SKELETON: &str = "The body moves with physics, and that needs XP32 Maximum Skeleton";
+pub const NO_SKELETON: &str = "The body needs XP32 Maximum Skeleton to move in the right way";
 const OBODY: &str = "SKSE\\Plugins\\OBody.dll";
 const AUTOBODY: &str = "SKSE\\Plugins\\autoBodyAE.dll";
 

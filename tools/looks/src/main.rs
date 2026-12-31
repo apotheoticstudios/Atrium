@@ -510,7 +510,7 @@ fn write(
     }
     let clothes = clothes::check(&game, &all_files, &shaped).map_err(named(&place))?;
     if clothes.old > 0 {
-        let why = "NPC clothing still goes by your mods from before. Deploy makes its files again";
+        let why = "NPC clothing does not know your newest mods yet. It does after Deploy";
         plan.note(why.into());
     }
     let [shares, of_skins] = rules.shares.are_set();
@@ -536,7 +536,7 @@ fn write(
     if !files.not_found.is_empty() {
         let names = why::some(&files.not_found);
         plan.note(format!(
-            "OBody NG has settings for these names, but a rule here may win: {names}"
+            "OBody NG has settings for these names, but your choices here may come first: {names}"
         ));
     }
     let mut own = list.counts.iter().zip(&rules.rules);
@@ -566,7 +566,7 @@ fn write(
     }
     for (sex, people) in [(Sex::Female, "women"), (Sex::Male, "men")] {
         if !changes(sex) && !shapes[sex as usize].is_empty() {
-            let why = "That of the game cannot change its shape";
+            let why = "The one of the game cannot change its shape";
             unknown.push(format!("A body from a mod for {people}. {why}"));
         }
     }
@@ -663,7 +663,7 @@ fn write(
     let is_skeleton = |line: &String| line == check::NO_SKELETON;
     let (skeleton, wrong): (Vec<_>, Vec<_>) = report.wrong.into_iter().partition(is_skeleton);
     if !skeleton.is_empty() {
-        let why = "The body moves with physics, and that needs it";
+        let why = "The body mod needs it to move in the right way";
         plan.problem("XP32 Maximum Skeleton is missing", vec![why.into()]);
     }
     plan.problem("Does not fit", wrong);
@@ -682,7 +682,7 @@ fn write(
         pieces.push(format!("and {} more", clothes.stiff.len() - SHOWN));
     }
     let title = format!(
-        "{} of {} people with a shape can wear clothes that do not follow it yet. Build them in \
+        "The clothes of {} of {} people may not fit their new shape yet. Build them in \
          BodySlide with \"Build Morphs\"",
         with_commas(clothes.people),
         with_commas(shaped.len())
@@ -843,7 +843,7 @@ fn with_commas(count: usize) -> String {
 /// Why nobody gets a paint in this game. Our engine leaves them out from 1.7 on.
 fn no_paints(version: Option<[u32; 3]>, engine: bool) -> Option<&'static str> {
     let is_new = version.is_none_or(|version| version >= [1, 7, 0]);
-    let why = "Skyrim 1.7 gets no tattoos yet, since RaceMenu can stop the game there";
+    let why = "Skyrim 1.7 gets no tattoos yet, since RaceMenu can crash the game there";
     (engine && is_new).then_some(why)
 }
 

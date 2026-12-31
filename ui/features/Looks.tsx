@@ -197,7 +197,7 @@ export function Looks({
     looking,
     async (name, woman) => {
       const form = formOf(name, woman ? 'female' : 'male')
-      return form ? modelOf(form) : { why: 'has no measures any more' }
+      return form ? modelOf(form) : { why: 'is not in this profile any more' }
     },
   )
   const note = (
@@ -279,7 +279,7 @@ export function Looks({
                 : heights
                   ? `Everybody gets a height of their own${done}`
                   : !nothing
-                    ? 'Nobody gets a new look with this list.'
+                    ? 'Your choices give nobody a new look.'
                     : needed
                       ? 'Everybody looks as before again once you save.'
                       : shapes || skins
@@ -1404,7 +1404,7 @@ export function Looks({
                 {hasTypes && (
                   <Part
                     title="Bodies fit the work"
-                    about="Guards and smiths are athletic more often, mages and beggars slim, and shopkeepers average or heavy. What you choose for a group or a person still counts."
+                    about="Guards and smiths are more often athletic, mages and beggars slim, shopkeepers average or heavy. Your own choices come first."
                     aside={
                       <Switch
                         label="Bodies fit the work"
@@ -1418,7 +1418,7 @@ export function Looks({
                 {sliders(
                   'presets',
                   'Shapes',
-                  'How many of 100 people get each type. Those that you do not set share the rest. What is made for a person, a race or a faction always comes first.',
+                  'How many of 100 people get each type. Types on Automatic share the rest.',
                 )}
                 {bodies}
                 {sliders('skins', 'Skins', 'How many of 100 people get a skin of each type.')}
@@ -1432,7 +1432,7 @@ export function Looks({
             {!everybody && !shared.length && personal.length > 0 && (
               <Part
                 title={`${list(personal.map(({ name }) => name))} ${ownOnes(personal, lines) === 1 ? 'keeps' : 'keep'} what you chose`}
-                about="You chose a look for them alone, so they do not count as everyone."
+                about="You chose a look for them alone, and that is still on."
                 aside={
                   <button
                     className="at-btn t-small"
@@ -1450,7 +1450,7 @@ export function Looks({
             {(!zero || is.people.followers) && (
               <Part
                 title="Followers"
-                about="They can get a look too. It also counts in NPC clothing."
+                about="They can get a look too. NPC clothing has the same switch."
                 aside={
                   <Switch
                     label="A look for followers"
@@ -1463,7 +1463,7 @@ export function Looks({
             )}
             <Part
               title="Heights"
-              about="Each adult is smaller or taller by chance, most only a little, and always stays the same. Your character does not change."
+              about="Each adult is smaller or taller by chance, most only a little. Your character does not change."
               aside={
                 <Switch
                   label="Different heights"
@@ -1484,7 +1484,7 @@ export function Looks({
             {(old || shapes! > 0) && (
               <Part
                 title="Old people"
-                about="They keep the body that they have, unless you choose a shape for them. If this is on, they get one by chance too."
+                about="If this is on, they get a shape by chance too. Else they keep theirs, unless you choose one."
                 aside={
                   <Switch
                     label="Shapes for old people"

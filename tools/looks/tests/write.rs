@@ -291,7 +291,10 @@ fn others_can_write_ids_and_names_in_their_way() {
         text.contains("OSkin NG: a shape for 1 people, a skin for 0\n"),
         "{text}"
     );
-    assert!(text.contains("a rule here may win: Ghost\n"), "{text}");
+    assert!(
+        text.contains("your choices here may come first: Ghost\n"),
+        "{text}"
+    );
 }
 
 #[test]

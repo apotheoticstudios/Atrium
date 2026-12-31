@@ -179,7 +179,7 @@ fn a_skeleton_must_have_the_bones_of_the_body() {
     data.skeletons(&["npc spine [spn0]", "l breast01"]);
     assert_eq!(data.check(&["--skin", "CBBE"]).1, ALL_WELL);
     data.remove(&format!("{WOMEN}/skeletonbeast_female.nif"));
-    data.is_wrong("The body moves with physics, and that needs XP32 Maximum Skeleton");
+    data.is_wrong("The body needs XP32 Maximum Skeleton to move in the right way");
     data.skeletons(&[SPINE]);
     data.remove(&format!("{WOMEN}/skeletonbeast_female.nif"));
     let name = |file: &str| format!("{WOMEN}/{file}.nif").replace('/', "\\");

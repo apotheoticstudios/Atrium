@@ -597,7 +597,7 @@ fn it_says_why_somebody_gets_a_look() {
         setup.json(OBODY, json!({ "blacklistedNpcs": names }));
         let text = setup.looks(None).text;
         assert!(
-            text.contains(&format!("a rule here may win: {end}")),
+            text.contains(&format!("your choices here may come first: {end}")),
             "{text}"
         );
     }

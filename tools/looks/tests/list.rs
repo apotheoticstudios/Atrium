@@ -760,7 +760,7 @@ fn the_body_of_the_game_keeps_its_shape() {
     let rules = json!([{ "name": "All", "presets": ["Slim", "Tall"] }]);
     let (code, text, _) = setup.list(rules);
     assert_eq!(code, 2, "{text}");
-    let why = "nobody gets it:\n  A body from a mod for women. That of the game cannot change its shape\n";
+    let why = "nobody gets it:\n  A body from a mod for women. The one of the game cannot change its shape\n";
     assert!(text.ends_with(why), "{text}");
     // One for women with the name of one for men does not matter if only men get any.
     let twin = format!(
@@ -1746,7 +1746,7 @@ fn clothing_without_morphs_is_named() {
     assert_eq!(code, 0, "{text}");
     let pieces = "\"Build Morphs\":\n  Plain: 3\n  0xD15~Skyrim.esm: 1\n  Lost: 1\n  Packed: 1\n";
     assert!(
-        text.contains("\n3 of 7 people with a shape can wear"),
+        text.contains("\nThe clothes of 3 of 7 people may not fit"),
         "{text}"
     );
     assert!(text.ends_with(pieces), "{text}");
@@ -1767,9 +1767,12 @@ fn clothing_without_morphs_is_named() {
     setup.write("~Atrium clothing_DISTR.ini", last.as_bytes());
     let (code, text) = setup.run(&rules);
     assert_eq!(code, 0, "{text}");
-    let old = "goes by your mods from before. Deploy makes its files again\n";
+    let old = "does not know your newest mods yet. It does after Deploy\n";
     assert!(text.contains(old), "{text}");
-    assert!(text.contains("\n3 of 7 people with a shape"), "{text}");
+    assert!(
+        text.contains("\nThe clothes of 3 of 7 people may not fit"),
+        "{text}"
+    );
     let pieces = "\"Build Morphs\":\n  Plain: 2\n  Lost: 1\n  Packed: 1\n";
     assert!(text.ends_with(pieces), "{text}");
 
@@ -1799,7 +1802,10 @@ fn clothing_without_morphs_is_named() {
     setup.write("Others_DISTR.ini", others.as_bytes());
     let (code, text) = setup.run(&rules);
     assert_eq!(code, 0, "{text}");
-    assert!(text.contains("\n5 of 7 people with a shape"), "{text}");
+    assert!(
+        text.contains("\nThe clothes of 5 of 7 people may not fit"),
+        "{text}"
+    );
     assert!(!text.contains("mods from before"), "{text}");
     let pieces = "\"Build Morphs\":\n  Plain: 5\n  Lost: 4\n  0xD15~Skyrim.esm: 2\n  Packed: 2\n";
     assert!(text.ends_with(pieces), "{text}");
@@ -1824,7 +1830,10 @@ fn clothing_without_morphs_is_named() {
     setup.write("Others_DISTR.ini", others.as_bytes());
     let (code, text) = setup.run(&rules);
     assert_eq!(code, 0, "{text}");
-    assert!(text.contains("\n4 of 7 people with a shape"), "{text}");
+    assert!(
+        text.contains("\nThe clothes of 4 of 7 people may not fit"),
+        "{text}"
+    );
     let pieces = "\"Build Morphs\":\n  Plain: 4\n  Lost: 2\n  0xD15~Skyrim.esm: 1\n  Packed: 1\n";
     assert!(text.ends_with(pieces), "{text}");
 }
