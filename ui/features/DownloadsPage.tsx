@@ -538,16 +538,18 @@ function Now({ nexus, api, active }: { nexus: Nexus; api: NexusApi; active: Load
                 <span className="t-small muted">
                   {total ? part(done, total) : done ? bytes(done) : ''}
                 </span>
-                <span className="t-small muted">
+                <span className="t-small muted" {...hint(runs ? load.error?.message : undefined)}>
                   {paused
                     ? 'Paused'
                     : !runs
                       ? 'Waiting'
-                      : !total && !(load.outside && done)
-                        ? 'Starting'
-                        : !total || done < total
-                          ? speedOf(speed)
-                          : 'Checking'}
+                      : load.error
+                        ? 'Retrying'
+                        : !total && !(load.outside && done)
+                          ? 'Starting'
+                          : !total || done < total
+                            ? speedOf(speed)
+                            : 'Checking'}
                 </span>
                 <span className="t-small muted">{runs && total && left(total - done, speed)}</span>
                 {load.outside ? (

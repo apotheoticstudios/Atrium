@@ -98,6 +98,11 @@ test('Downloads shows what is on its way, and each can stop, go on or go away', 
   own.known.speed = { ...own.known.speed }
   await wait(1050)
   expect(rows()[0]).toBe('Oak4 of 4 MBChecking')
+  // Atrium tries for minutes, and the row says so.
+  await own.set('1-1', { error: OFFLINE })
+  expect(rows()[0]).toBe('Oak4 of 4 MBRetrying')
+  expect(query(`.at-active [data-hint="${OFFLINE.message}"]`)).toBeTruthy()
+  await own.set('1-1', { error: undefined })
 
   await press('Pause Oak')
   await press('Resume Snow')

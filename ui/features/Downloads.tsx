@@ -132,11 +132,13 @@ function useFar(nexus: Nexus, load: Load) {
     waiting: 'Waiting',
     running: load.outside
       ? 'Downloading'
-      : !total
-        ? 'Starting'
-        : done < total
-          ? part
-          : 'Checking the file',
+      : load.error
+        ? 'Retrying'
+        : !total
+          ? 'Starting'
+          : done < total
+            ? part
+            : 'Checking the file',
     paused: part ? 'Paused at ' + part : 'Paused',
     failed: load.error?.message ?? '',
   }
@@ -263,7 +265,9 @@ export function Running({ nexus, load }: { nexus: Nexus; load: Load }) {
   const name = nexus.name(load)
   return (
     <div className="now" data-load={load.id} role={failed ? 'alert' : undefined}>
-      <span className="t-small">{failed ? text : `${name}, ${lower(text)}`}</span>
+      <span className="t-small" {...hint(failed ? undefined : load.error?.message)}>
+        {failed ? text : `${name}, ${lower(text)}`}
+      </span>
       {at !== undefined && <Track at={at} name={name} />}
       {(failed || load.state === 'paused') && (
         <div className="row">
