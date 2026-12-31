@@ -158,7 +158,11 @@ const doing = { deploy: 'Deploying', purge: 'Purging', recover: 'Undoing' }
 /** Large profiles take a while, and only one check runs at a time. */
 const CHECKING = 'Checking files'
 const far = (run: Run) =>
-  run.percent || run.kind === 'recover' ? `${doing[run.kind]} ${run.percent}%` : CHECKING
+  run.makes
+    ? run.makes
+    : run.percent || run.kind === 'recover'
+      ? `${doing[run.kind]} ${run.percent}%`
+      : CHECKING
 const filled = (run: Run) => ({ '--at': run.percent + '%' }) as CSSProperties
 
 function LaunchButton({

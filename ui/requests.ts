@@ -32,6 +32,19 @@ export type Backup = {
   update: boolean
 }
 
+/** What one step of an update did. */
+export type Updated = {
+  /** What was made again, such as `clothes`. The profile has it, but the game does not yet. */
+  made: string | null
+  /** Outfits that wait for a yes. `count` is null if a yes is not enough. `reads` stays the same as
+   * long as there is nothing else to build. */
+  outfits: { count: number | null; reads: string } | null
+  /** How many outfits could not be built. */
+  lost: number
+  /** What did not work. It is `off` if Skyrim would not start with the last one. */
+  failed: { makes: string; message: string; off: boolean } | null
+}
+
 /** A file that somebody changed in the folder of a mod. */
 export type Edited = { variantId: string; path: string }
 
@@ -235,6 +248,9 @@ export type Answers = {
   keepLooks: MadeMod
   /** Why somebody wears what they wear and looks as they do. */
   person: Card
+  /** Makes one result of the three above again that is out of date, or none if there is none. The
+   * profile has to be deployed. For `outfits: 'yes'` the desktop asks as for `buildOutfits`. */
+  update: Updated | null
   /** These NPCs stay as they are, whatever the rules for clothes and looks say. */
   neverChange: null
   /** The rules are also about those who can follow the player. */

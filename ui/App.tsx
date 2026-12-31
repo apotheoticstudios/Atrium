@@ -337,6 +337,8 @@ export function App(props: AppProps) {
     if (lost.current) throw lost.current
   }
 
+  /** The outfits that the person did not want to build before Skyrim starts, by profile. */
+  const [refused, setRefused] = useKept<Record<string, string>>('unbuilt', {})
   const sent = useRef<Row[]>([])
   const deploy = useDeploy({
     api: deployment,
@@ -369,6 +371,18 @@ export function App(props: AppProps) {
         const text = `${paths.length === 1 ? 'The change is a mod' : 'The changes are mods'} now, which you can disable.`
         return { kind: 'check', title: 'Added ' + list(names), text }
       }
+    },
+    update: async (outfits) => {
+      const target = await save()
+      const done = (await props.desk?.ask('update', { target, outfits })) ?? null
+      // The profile has the results already, so a change on the page has to know them.
+      if (done?.made || done?.failed?.off) await perform({ type: 'load' })
+      return done
+    },
+    stopUpdate: () => void props.desk?.cancel(),
+    refused: {
+      has: (reads) => refused[saved!.id] === reads,
+      add: (reads) => setRefused({ ...refused, [saved!.id]: reads }),
     },
     onDone: ({ deployed: own }) => {
       const mods = new Map(now.current.data!.variants.map((v) => [v.id, v.modId]))
@@ -1040,6 +1054,7 @@ export function App(props: AppProps) {
     held,
     run: (id) => void run(id),
     recover: () => void deploy.check(),
+    update: () => void deploy.update('update').then(health.again),
     find: () => void findGame(),
     report: () => void showRun(),
   })
@@ -1086,7 +1101,7 @@ export function App(props: AppProps) {
         setLaunching(false)
       }
     }
-    let first = false
+    let [first, made] = [false, false]
     await attempt('game', async () => {
       await outputs()
       const state = (await act({ type: 'check' }))!
@@ -1096,11 +1111,14 @@ export function App(props: AppProps) {
       const other = checks.find((c) => c.level === 'blocked' && !own.includes(c))
       if (other) return setNote(cannotLaunch(other, state.blockers - blocked))
       first = !bare && (blocked > 0 || (own.length > 0 && !off))
-      if (!first) await launchIt(state)
+      // What Atrium made of the mods can be older than them.
+      made = !bare && !first && !off && !!current && Object.keys(waits).some(has)
+      if (!first && !made) await launchIt(state)
     })
     // SKSE can be one of the mods, so it is only there after that.
     const after = () => attempt('game', async () => launchIt((await act({ type: 'status' }))!))
-    if (first) await deploy.before(after)
+    if (first) await deploy.before(after, 'launch')
+    else if (made) await deploy.update('launch', after)
   }
   function cannotLaunch({ label, detail }: Check, blockers: number): Note {
     const known = health.problems?.find((p) => p.level === 'blocked' && p.text === detail)

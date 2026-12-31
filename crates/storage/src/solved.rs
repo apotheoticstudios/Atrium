@@ -361,7 +361,7 @@ impl Store {
         })
     }
     /// Somebody looks for a broken mod in this copy of a profile, and changes it all the time.
-    fn is_trial(&self, profile: &str) -> Result<bool> {
+    pub(crate) fn is_trial(&self, profile: &str) -> Result<bool> {
         let sql = "SELECT EXISTS(SELECT 1 FROM searches WHERE trial=?1)";
         Ok(self.0.query_row(sql, [profile], |r| r.get(0))?)
     }

@@ -3,7 +3,7 @@
 The handoff between agents. Read it before you start and update it before you stop.
 Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT.md). Git has the history.
 
-**Updated:** 2026-12-30, at commit `a4a6016`
+**Updated:** 2026-12-31, at commit `73aeb19`
 
 ## How to use this file
 
@@ -16,7 +16,6 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-- Outfit builder: whose results count for "should run again", and Update behind Deploy. `health.rs`, `outfits.rs`, `runs.rs` (one line), new `update.rs` and `update.sql`, `lib.rs`, `requests.rs`, `deploy.ts`, `fixes.ts`, `builds.ts`, `App.tsx` (Launch and Deploy).
 - Night work on the windows of NPC clothing, NPC looks and the Outfit builder, until 06:00: `Bench.tsx`, `Clothing.tsx`, `Looks.tsx`, `Outfits.tsx`, `Person.tsx`, `Rail.tsx`, their tests, and the end of `design.css`.
 - Night work on Mod settings, until 06:00: `ModSettings.tsx`, `modsettings.ts`, `keys.ts`, their test, `mod_settings.rs`, `deployment/settings.rs`, the example `atrium-settings.rs`, its requests in `requests.rs`, and the rules for `.at-mcm` in `design.css`.
 - Night work on the pages, until 06:00: all pages and dialogs in `ui/features` except the windows of the tools and what other rows name, with single words in the tests of these pages, and small and quick changes in `App.tsx` and `design.css`.
@@ -137,6 +136,7 @@ For each row: its ID and build, what you did, what you expected, what happened, 
 - One frame for the windows of Outfit builder, NPC clothing and NPC looks. The tests pass on the Mac, and all three were used there in a browser with the real programs, a made-up game and made-up mods, except for a build. It was never used on Windows.
 - The tool Outfit builder (`96d44e0`): H48. It is in Tools and opens a window. Atrium only has it with a program beside it that no release has. The tests pass on the Mac with a stand-in for that program, and the window was also used there in a browser with the stand-in. While it was still a page (`f51ffa2`), it was used in the same way with the real program, made-up mods and a script in place of BodySlide. It was never used on Windows. The question before BodySlide starts was never seen: its code compiles, and a test shows that nothing starts without a yes.
 - The tool NPC clothing (`0c1075e`): H51, after H39. It is in Tools and opens a window. Atrium only has it with a program beside it that no release has. The tests pass on the Mac with a stand-in for that program. On the Mac, the window was also used in a browser with the real one, a made-up game with 572 people and made-up mods. It was never used on Windows or with the real Spell Perk Item Distributor.
+- Update, which makes outfits, clothes and looks again when the mods change (schema 14): part of H48. It is behind Deploy, Launch, saving in the window of a tool, and a button in Problems. The tests pass on the Mac with stand-ins for the three programs. It was also used in a browser there with the stand-ins and made-up mods. It was never used in the app itself or on Windows, and nobody measured how much longer a deployment takes with it.
 - The tool NPC looks (`58ceae1`): H52. It gives adult NPCs shapes, skins and tattoos, and is built like NPC clothing. Atrium only has it with a program beside it that no release has. The tests pass on the Mac with a stand-in for that program. On the Mac, the window was also used in a browser with the real one, a made-up game with 572 people and made-up mods. **Never change** beside a name and the choice about followers are kept for the profile in `people`, a new table (schema 13). A press on a name says who decides how somebody looks and what they wear, in the window of NPC clothing too. It sees mods before they are deployed. The window was never used on Windows, and nothing of it was seen in the game.
 - The screen for a switch of profile, Launch and tools that wait for a deploy, the bar above websites, the page of a collection, the folders in Conflicts, and one of several requirements, all in the app itself: H40 to H46. The tests pass on the Mac. There, the pages were also looked at in a browser with made-up data. The bar is only on Windows and was never seen: its code compiles there, and nothing more is known.
 - H15 to H18 in the app itself. Deleting 300 made-up mods took 5.5 s on the Mac, one by one.

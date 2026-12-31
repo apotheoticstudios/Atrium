@@ -21,7 +21,7 @@ use crate::{
     report::{self, Part},
     runs::{Capture, Places, Seen, Verdict},
     search::Answer,
-    Failure, Inspect, Progress, Result, Store, Target,
+    update, Failure, Inspect, Progress, Result, Store, Target,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -225,6 +225,11 @@ pub enum Request {
     KeepOutfits {
         target: Target,
     },
+    /// Makes the results again that are out of date, with the lists that the profile has.
+    Update {
+        target: Target,
+        outfits: update::Build,
+    },
     /// Who wears what with these rules. It changes nothing.
     Clothing {
         target: Target,
@@ -424,6 +429,7 @@ impl Request {
                 | Self::CaptureOutput { .. }
                 | Self::BuildOutfits { .. }
                 | Self::KeepOutfits { .. }
+                | Self::Update { .. }
                 | Self::KeepClothing { .. }
                 | Self::KeepLooks { .. }
                 | Self::MoveLibrary
@@ -433,6 +439,12 @@ impl Request {
                 | Self::ChangeVersion { .. }
                 | Self::ChangeBack { .. }
         )
+    }
+    /// It starts BodySlide, which reads the deployed files for minutes.
+    pub fn starts_program(&self) -> bool {
+        let yes = update::Build::Yes;
+        matches!(self, Self::BuildOutfits { .. })
+            || matches!(self, Self::Update { outfits, .. } if *outfits == yes)
     }
     /// The answer is a folder to show in Explorer or Finder.
     pub fn opens_folder(&self) -> bool {
@@ -473,7 +485,11 @@ impl Store {
     /// hands it back as `picked`.
     pub fn program_of(&self, request: &Request) -> Result<Option<PathBuf>> {
         match request {
-            Request::BuildOutfits { target, .. } => self.outfits_start(target).map(Some),
+            Request::BuildOutfits { target, .. } | Request::Update { target, .. }
+                if request.starts_program() =>
+            {
+                self.outfits_start(target).map(Some)
+            }
             _ => Ok(None),
         }
     }
@@ -614,6 +630,10 @@ impl Store {
                 let program = outfits::PROGRAM.find();
                 let confirmed = context.picked;
                 json!(self.build_outfits(program, confirmed, &target, &answers, &mut progress)?)
+            }
+            Request::Update { target, outfits } => {
+                let (programs, yes) = (update::programs(), context.picked);
+                json!(self.update(programs, &target, outfits, yes, &mut progress)?)
             }
             Request::KeepOutfits { target } => json!(self.keep_outfits(&target, progress)?),
             Request::Clothing { target, rules } => {

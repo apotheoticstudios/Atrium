@@ -189,7 +189,7 @@ impl From<rusqlite::Error> for Failure {
 }
 type Result<T> = std::result::Result<T, Failure>;
 /// The version of the catalogue.
-const VERSION: i64 = 13;
+const VERSION: i64 = 14;
 /// The catalogue, the folder of the library and the record of events.
 pub struct Store(Connection, std::path::PathBuf, Events);
 
@@ -285,6 +285,10 @@ impl Store {
             // Its saves stay apart if those of the original do, but it starts without any.
             let own = "INSERT INTO own_saves SELECT ?1 FROM own_saves WHERE profile_id=?2";
             tx.execute(own, [clone, &source])?;
+            // The same mods and results need no new ones.
+            let own =
+                "INSERT INTO seen SELECT ?1,kind,reads,variant_id FROM seen WHERE profile_id=?2";
+            tx.execute(own, [clone, &source])?;
             let own = "INSERT INTO people SELECT ?1,choices FROM people WHERE profile_id=?2";
             tx.execute(own, [clone, &source])?;
         }
@@ -367,6 +371,9 @@ fn update(db: &mut Connection, sample: bool) -> Result<()> {
     }
     if schema < 13 {
         tx.execute_batch(include_str!("people.sql"))?;
+    }
+    if schema < 14 {
+        tx.execute_batch(include_str!("update.sql"))?;
     }
     tx.commit()?;
     Ok(())

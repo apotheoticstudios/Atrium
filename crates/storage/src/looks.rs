@@ -8,7 +8,9 @@ use crate::{
     outfits::Kept,
     people::People,
     preview::data_path,
-    unpack, Failure, Result, Store, Target,
+    unpack,
+    update::OWN,
+    Failure, Result, Store, Target,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -136,6 +138,7 @@ impl Store {
     ) -> Result<Kept> {
         crate::check(&self.0, target)?;
         rules.people = Some(self.people(&target.id)?);
+        let reads = self.sees(&target.id, &OWN[2])?;
         let ready = self.ready_for(&PROGRAM, program.ok_or(MISSING)?, target, true)?;
         let (plan, files) = write(&ready, &rules)?;
         let needs = plan.map(|plan| plan.needs.join(". ")).unwrap_or_default();
@@ -147,7 +150,9 @@ impl Store {
         }
         let _guard = library::wait(&self.1, progress)?;
         crate::check(&self.0, target)?;
-        self.keep_files(target, SUBJECT, files, progress)
+        let kept = self.keep_files(target, SUBJECT, files, progress)?;
+        self.saw(&target.id, &OWN[2], reads.as_deref(), kept.on())?;
+        Ok(kept)
     }
 }
 

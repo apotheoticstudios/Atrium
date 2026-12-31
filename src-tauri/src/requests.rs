@@ -52,7 +52,7 @@ pub async fn request(app: AppHandle, request: Request) -> Result<Value, Failure>
         return Ok(Value::Null);
     }
     let mut program = None;
-    if matches!(request, Request::BuildOutfits { .. }) {
+    if request.starts_program() {
         program = beside(&app)?.program_of(&request)?;
     }
     if let Some(program) = program.clone() {
@@ -75,8 +75,8 @@ pub async fn request(app: AppHandle, request: Request) -> Result<Value, Failure>
             let _ = app.emit("request-progress", progress);
         });
         // BodySlide reads the files of a deployment for minutes, and nothing else has to wait.
-        let builds = matches!(request, Request::BuildOutfits { .. });
-        let _deployed = builds
+        let _deployed = request
+            .starts_program()
             .then(|| db(&app).map(|_library| starting()))
             .transpose()?;
         let looks = matches!(request, Request::LookAtManager);

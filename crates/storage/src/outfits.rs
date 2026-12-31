@@ -12,6 +12,7 @@ use crate::{
     runs::{is_clutter, made_from, Gathered, Made},
     unpack, update, Failure, Progress, Result, Row, Store, Target,
 };
+use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::{
@@ -71,13 +72,21 @@ impl Answers {
         all.retain(|key, _| ["bodies", "presets"].contains(&&**key));
         serde_json::from_value(all.into()).unwrap_or_default()
     }
+    /// The list for the mod with the outfits.
+    pub(crate) fn list(&self, all: &Outfits) -> String {
+        json!({
+            "bodies": self.bodies, "presets": self.presets,
+            "without": all.without, "noFiles": all.no_files.as_deref().unwrap_or_default(),
+        })
+        .to_string()
+    }
 }
 
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Outfits {
     /// Not known as long as there is a question.
-    needed: Option<bool>,
+    pub needed: Option<bool>,
     /// Meshes that only have files for other bodies.
     without: Vec<Without>,
     /// Meshes that have none for BodySlide at all, if there was a build already.
@@ -92,6 +101,19 @@ pub struct Outfits {
     #[serde(flatten)]
     rest: Map<String, Value>,
 }
+impl Outfits {
+    /// How many are new or not as they were.
+    pub(crate) fn changed(&self) -> u64 {
+        let builds = self.rest.get("builds").and_then(Value::as_array);
+        let changed = |build: &Value| build["changed"].as_u64();
+        builds.into_iter().flatten().filter_map(changed).sum()
+    }
+    /// How many BodySlide could not build.
+    pub(crate) fn failed(&self) -> usize {
+        let failed = self.rest.get("failed").and_then(Value::as_array);
+        failed.map_or(0, Vec::len)
+    }
+}
 #[derive(Debug, Deserialize, Serialize)]
 struct Without {
     mesh: String,
@@ -105,6 +127,12 @@ pub struct Kept {
     pub made: Made,
     /// The version in the profile, also if nothing is left to be in it.
     pub id: Option<String>,
+}
+impl Kept {
+    /// The version that the profile has now, unless nothing was made.
+    pub(crate) fn on(&self) -> Option<&str> {
+        self.id.as_deref().filter(|_| self.made != Made::Nothing)
+    }
 }
 
 impl Store {
@@ -153,6 +181,7 @@ impl Store {
         progress: &mut unpack::Report<'_>,
     ) -> Result<Outfits> {
         check(&self.0, target)?;
+        let reads = self.sees(&target.id, &update::OWN[0])?;
         let ready = self.ready_outfits(program, target, true)?;
         let bodyslide = self.outfits_start(target)?;
         if confirmed != Some(&bodyslide) {
@@ -169,12 +198,17 @@ impl Store {
             unpack::report(progress, "Building outfits", 0, 0)
         })?;
         let all = ready.read(&answer)?;
-        let list = json!({
-            "bodies": answers.bodies, "presets": answers.presets,
-            "without": all.without, "noFiles": all.no_files.as_deref().unwrap_or_default(),
-        });
-        fs::write(ready.output.join(LIST), list.to_string())?;
+        if all.needed.is_some() {
+            let reads = reads.unwrap_or_default();
+            self.note_outfits(target, &answers.list(&all), &reads)?;
+        }
         Ok(all)
+    }
+
+    /// Says what the next `keep_outfits` is made of.
+    pub(crate) fn note_outfits(&self, target: &Target, list: &str, reads: &str) -> Result<()> {
+        fs::write(self.outfits_folder(target)?.join(LIST), list)?;
+        self.saw(&target.id, &update::OWN[0], Some(reads), None)
     }
 
     /// Makes a mod of everything that was built and turns it on in the profile, in place of the
@@ -204,8 +238,10 @@ impl Store {
             }
         }
         let kept = self.keep_files(target, SUBJECT, files, &mut progress)?;
-        let on = kept.id.as_ref().filter(|_| kept.made != Made::Nothing);
-        fs::write(folder.join(KEPT), on.map_or("", |id| id))?;
+        fs::write(folder.join(KEPT), kept.on().unwrap_or_default())?;
+        let sql = "UPDATE seen SET variant_id=?3 WHERE profile_id=?1 AND kind=?2";
+        let args = params![target.id, update::OWN[0].kind, kept.on()];
+        self.0.execute(sql, args)?;
         Ok(kept)
     }
 

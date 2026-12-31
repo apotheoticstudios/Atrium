@@ -1,36 +1,114 @@
 //! Outfits, clothes and looks are made by programs beside Atrium, each into a mod of its own. What
 //! the user decided is a list in that mod, so a profile has everything that such a tool needs.
 use crate::{
-    clothing, looks, outfits, path_key::fold, preview::Winners, priority, read_rows, Result, Store,
+    clothing,
+    health::{Basis, Problem},
+    helper::Helper,
+    library, looks,
+    outfits::{self, Answers, Kept},
+    path_key::fold,
+    preview::Winners,
+    priority, read_rows,
+    runs::Made,
+    select,
+    unpack::{self, hex},
+    Action, Failure, Inspect, Result, Store, Target,
 };
 use rusqlite::{params, OptionalExtension};
-use std::fs;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    borrow::Cow,
+    fs,
+    path::{Path, PathBuf},
+};
 
 pub(crate) struct Own {
     pub kind: &'static str,
+    pub program: Helper,
     /// Its mod has files that this wrote.
     pub subject: &'static str,
     /// The file with what the user decided, at the top of its mod.
     pub list: &'static str,
+    /// What it makes, in a sentence.
+    makes: &'static str,
 }
 /// In the order in which they run, because each one looks at what those before it made.
 pub(crate) const OWN: [Own; 3] = [
     Own {
         kind: "outfits",
+        program: outfits::PROGRAM,
         subject: outfits::SUBJECT,
         list: outfits::LIST,
+        makes: "outfits",
     },
     Own {
         kind: "clothing",
+        program: clothing::PROGRAM,
         subject: clothing::SUBJECT,
         list: clothing::LIST,
+        makes: "clothes",
     },
     Own {
         kind: "looks",
+        program: looks::PROGRAM,
         subject: looks::SUBJECT,
         list: looks::LIST,
+        makes: "looks",
     },
 ];
+/// Whether a tool finds its list there: in its own mod or in one with settings.
+pub(crate) fn is_list(key: &str) -> bool {
+    key.starts_with("atrium lists/") || OWN.iter().any(|own| fold(own.list) == key)
+}
+/// Where the program of each one is, if it is there.
+pub(crate) type Programs = [Option<PathBuf>; OWN.len()];
+pub(crate) fn programs() -> Programs {
+    OWN.map(|own| own.program.find())
+}
+
+/// Whether to build outfits, which starts BodySlide and can take long.
+#[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub enum Build {
+    Yes,
+    No,
+    /// If some are new, nothing at all happens yet, unless a yes is not enough to build them.
+    Ask,
+}
+
+/// What one step of an update did.
+#[derive(Debug, Default, Serialize)]
+pub struct Updated {
+    /// What was made again, as in `Own::makes`. The profile has it now, so another step can follow.
+    made: Option<&'static str>,
+    /// Outfits that wait for a yes.
+    outfits: Option<NewOutfits>,
+    /// How many outfits BodySlide could not build.
+    lost: usize,
+    /// What did not work. The tools after it wait.
+    failed: Option<Broken>,
+}
+#[derive(Debug, Serialize)]
+pub struct NewOutfits {
+    /// Nothing if only the user knows which body or preset it is.
+    count: Option<u64>,
+    /// The same as long as there is nothing else to build.
+    reads: String,
+}
+#[derive(Debug, Serialize)]
+pub struct Broken {
+    makes: &'static str,
+    message: Cow<'static, str>,
+    /// Skyrim would not start with the last result, so that is off now.
+    off: bool,
+}
+
+/// One of these tools that has not seen all of a profile yet.
+struct Due {
+    list: List,
+    reads: String,
+}
 
 /// What the user decided for one of these tools.
 pub(crate) struct List {
@@ -70,5 +148,650 @@ impl Store {
             .map(|(_, file)| read(file.digest.clone()))
             .transpose()?;
         Ok(list.map(|text| List { text, made: None }))
+    }
+
+    /// The version with the plugin for clothes, if an update repairs or removes it before Skyrim
+    /// starts. It can need mods that are gone.
+    pub(crate) fn repairs(&self, profile: &str) -> Result<Option<String>> {
+        if programs()[1].is_none() || self.is_trial(profile)? {
+            return Ok(None);
+        }
+        Ok(self.list_of(profile, &OWN[1])?.and_then(|list| list.made))
+    }
+
+    /// Whether a tool is in use in a profile and has not seen all of it. `basis` is only worked out
+    /// if that matters.
+    fn due(&self, profile: &str, own: &Own, basis: &mut Option<Basis>) -> Result<Option<Due>> {
+        let Some(list) = self.list_of(profile, own)? else {
+            return Ok(None);
+        };
+        let Some(reads) = self.reads_of(profile, own, basis)? else {
+            return Ok(None);
+        };
+        let sql = "SELECT reads,variant_id FROM seen WHERE profile_id=?1 AND kind=?2";
+        let mut find = self.0.prepare_cached(sql)?;
+        let seen: Option<(String, Option<String>)> = find
+            .query_row([profile, own.kind], |r| Ok((r.get(0)?, r.get(1)?)))
+            .optional()?;
+        let same = seen.is_some_and(|(then, made)| then == reads && made == list.made);
+        // Outfits always make a mod, so one that is not there yet got lost on its way.
+        let due = !same || (own.kind == "outfits" && list.made.is_none());
+        Ok(due.then_some(Due { list, reads }))
+    }
+    fn reads_of(
+        &self,
+        profile: &str,
+        own: &Own,
+        basis: &mut Option<Basis>,
+    ) -> Result<Option<String>> {
+        let basis = match basis {
+            Some(basis) => basis,
+            none => none.insert(self.basis(profile)?),
+        };
+        let reads = self.reads(basis, own.kind, profile)?;
+        if own.kind == "outfits" {
+            return Ok(reads);
+        }
+        // These leave out whom the user names.
+        let people = serde_json::to_string(&self.people(profile)?).unwrap_or_default();
+        Ok(reads.map(|reads| hex(Sha256::new().chain_update(reads).chain_update(people))))
+    }
+    /// What a tool is about to work with. `saw` keeps it, once that went well.
+    pub(crate) fn sees(&self, profile: &str, own: &Own) -> Result<Option<String>> {
+        self.reads_of(profile, own, &mut None)
+    }
+    /// Also if nothing had to change, a tool has now seen all this. Until its result is in the
+    /// profile, `made` is none.
+    pub(crate) fn saw(
+        &self,
+        profile: &str,
+        own: &Own,
+        reads: Option<&str>,
+        made: Option<&str>,
+    ) -> Result<()> {
+        if let Some(reads) = reads {
+            let sql = "INSERT OR REPLACE INTO seen VALUES(?1,?2,?3,?4)";
+            self.0
+                .execute(sql, params![profile, own.kind, reads, made])?;
+        }
+        Ok(())
+    }
+
+    /// Says that results are out of date, if the profile is in the game. Else the deployment does
+    /// it anyway.
+    pub(crate) fn update_due(&mut self, target: &Target) -> Result<Option<Problem>> {
+        if !self.deployment_state()?.has(target) || self.is_trial(&target.id)? {
+            return Ok(None);
+        }
+        let (mut makes, mut basis) = (Vec::new(), None);
+        for (own, program) in OWN.iter().zip(programs()) {
+            if program.is_some() && self.due(&target.id, own, &mut basis)?.is_some() {
+                makes.push(own.makes);
+            }
+        }
+        let names = match &*makes {
+            [] => return Ok(None),
+            [one] => (*one).to_owned(),
+            [first @ .., last] => format!("{} and {last}", first.join(", ")),
+        };
+        Ok(Some(Problem {
+            key: "OUTDATED_OUTPUT:own".into(),
+            level: "warning",
+            title: format!("The {names} are out of date"),
+            text: "Mods changed since Atrium made them. Update makes them again and deploys them."
+                .into(),
+            fix: Some("update"),
+            ..Problem::default()
+        }))
+    }
+
+    /// Runs these tools with their saved lists, if they are in use and out of date, until one of them
+    /// makes something else than before. The page does that again until nothing is left, so that it
+    /// always knows the newest profile. That has to be deployed at the start. `confirmed` is the
+    /// BodySlide that the user said yes to.
+    pub(crate) fn update(
+        &mut self,
+        programs: Programs,
+        target: &Target,
+        build: Build,
+        confirmed: Option<&Path>,
+        progress: &mut unpack::Report<'_>,
+    ) -> Result<Updated> {
+        crate::check(&self.0, target)?;
+        let (mut done, mut basis) = (Updated::default(), None);
+        // A search for a mod compares the same results again and again.
+        if self.is_trial(&target.id)? {
+            return Ok(done);
+        }
+        for (own, program) in OWN.iter().zip(programs) {
+            let Some(program) = program else { continue };
+            let Some(due) = self.due(&target.id, own, &mut basis)? else {
+                continue;
+            };
+            unpack::report(progress, "Updating", 0, 0)?;
+            let kept = match own.kind {
+                "outfits" => {
+                    let made =
+                        self.update_outfits(program, target, &due, build, confirmed, progress);
+                    made.map(|made| match made {
+                        Outcome::Kept(kept, lost) => {
+                            done.lost = lost;
+                            Some(kept)
+                        }
+                        Outcome::Waits(count) => {
+                            let reads = due.reads.clone();
+                            done.outfits = Some(NewOutfits { count, reads });
+                            None
+                        }
+                        Outcome::Nothing => None,
+                    })
+                }
+                "clothing" => rules(&due.list)
+                    .and_then(|rules| self.keep_clothing(Some(program), target, &rules, progress))
+                    .map(Some),
+                _ => rules(&due.list)
+                    .and_then(|rules| self.keep_looks(Some(program), target, rules, progress))
+                    .map(Some),
+            };
+            match kept {
+                Ok(None) => {
+                    let asks = |news: &NewOutfits| build == Build::Ask && news.count.is_some();
+                    if done.outfits.as_ref().is_some_and(asks) {
+                        return Ok(done);
+                    }
+                }
+                Ok(Some(Kept { made, .. })) => {
+                    let made = if made == Made::Nothing && due.list.made.is_some() {
+                        self.keep_list(target, own, &due, progress)?
+                    } else {
+                        made
+                    };
+                    if matches!(made, Made::Added | Made::Updated) {
+                        done.made = Some(own.makes);
+                        return Ok(done);
+                    }
+                }
+                // The page knows what to do about these.
+                Err(failure) if ["CANCELLED", "STALE_PROFILE"].contains(&failure.code) => {
+                    return Err(failure)
+                }
+                Err(Failure { message, .. }) => {
+                    let mut off = false;
+                    if let Some(id) = due.list.made {
+                        off = self.is_stuck(target, &id)?;
+                        if off {
+                            self.turn_off(target, &id)?;
+                        }
+                    }
+                    let makes = own.makes;
+                    done.failed = Some(Broken {
+                        makes,
+                        message,
+                        off,
+                    });
+                    return Ok(done);
+                }
+            }
+        }
+        Ok(done)
+    }
+
+    fn update_outfits(
+        &mut self,
+        program: PathBuf,
+        target: &Target,
+        due: &Due,
+        build: Build,
+        confirmed: Option<&Path>,
+        progress: &mut unpack::Report<'_>,
+    ) -> Result<Outcome> {
+        let own = &OWN[0];
+        let answers = Answers::saved(&due.list.text);
+        let program = Some(program);
+        if build == Build::Yes {
+            let all = self.build_outfits(program, confirmed, target, &answers, progress)?;
+            if all.needed.is_none() {
+                return Ok(Outcome::Waits(None));
+            }
+            // The user can have changed the profile during a long build.
+            let sql = "SELECT revision FROM profiles WHERE id=?1";
+            let revision = self.0.query_row(sql, [&target.id], |r| r.get(0))?;
+            let id = target.id.clone();
+            let kept = self.keep_outfits(&Target { id, revision }, progress)?;
+            return Ok(Outcome::Kept(kept, all.failed()));
+        }
+        let all = match self.outfits(program, target, &answers) {
+            Ok(all) => all,
+            // Nothing can be built any more, so there is nothing to do.
+            Err(failure) if failure.code == "NO_SETS" => {
+                let made = due.list.made.as_deref();
+                self.saw(&target.id, own, Some(&due.reads), made)?;
+                return Ok(Outcome::Nothing);
+            }
+            // Its window says why, and the button Update too.
+            Err(_) => return Ok(Outcome::Nothing),
+        };
+        match all.needed {
+            None => Ok(Outcome::Waits(None)),
+            Some(true) if self.outfits_start(target).is_err() => Ok(Outcome::Nothing),
+            Some(true) => Ok(Outcome::Waits(Some(all.changed()))),
+            Some(false) => {
+                let list = answers.list(&all);
+                if list.as_bytes() == due.list.text {
+                    let made = due.list.made.as_deref();
+                    self.saw(&target.id, own, Some(&due.reads), made)?;
+                    return Ok(Outcome::Nothing);
+                }
+                // Clothes came that cannot be built, which the clothing tool wants to know.
+                self.note_outfits(target, &list, &due.reads)?;
+                Ok(Outcome::Kept(self.keep_outfits(target, progress)?, 0))
+            }
+        }
+    }
+
+    /// Leaves only the list in the mod of a tool if nobody gets anything now. So the tool goes on as
+    /// soon as the mods for that are back.
+    fn keep_list(
+        &mut self,
+        target: &Target,
+        own: &Own,
+        due: &Due,
+        progress: &mut unpack::Report<'_>,
+    ) -> Result<Made> {
+        let folder = tempfile::tempdir()?;
+        let file = folder.path().join(own.list);
+        fs::write(&file, &due.list.text)?;
+        let name = own.list.to_owned();
+        let files = [(fold(own.list), (name.clone(), file, name, false))];
+        let _guard = library::wait(&self.1, progress)?;
+        let kept = self.keep_files(target, own.subject, files.into(), progress)?;
+        self.saw(&target.id, own, Some(&due.reads), kept.on())?;
+        Ok(kept.made)
+    }
+
+    /// Whether Skyrim would not start because of a plugin in this version.
+    fn is_stuck(&mut self, target: &Target, id: &str) -> Result<bool> {
+        let request = Inspect {
+            target: target.clone(),
+            draft: None,
+        };
+        let Some(analysis) = self.inspect(request, None)?.analysis else {
+            return Ok(false);
+        };
+        let order = self.load_order(&target.id, &analysis)?;
+        let mut own = order
+            .iter()
+            .filter(|plugin| plugin.variant_id.as_deref() == Some(id));
+        Ok(own.any(|p| p.enabled && (p.problem.is_some() || !p.missing.is_empty())))
+    }
+
+    fn turn_off(&mut self, target: &Target, id: &str) -> Result<()> {
+        let mut rows = read_rows(&self.0, &target.id)?;
+        for row in rows.iter_mut().filter(|row| row.variant_id == id) {
+            row.enabled = false;
+        }
+        let mut policy = priority::read(&self.0, &target.id)?;
+        policy.overrides.retain(|_, own| own != id);
+        let sql = "SELECT selected_id FROM settings";
+        let open: Option<String> = self.0.query_row(sql, [], |r| r.get(0))?;
+        self.execute(Action::Save {
+            target: target.clone(),
+            rows,
+            policy: Some(policy),
+        })?;
+        // Saving a profile opens it, but the user can be in another one.
+        select(&self.0, open.as_ref().unwrap_or(&target.id))
+    }
+}
+
+enum Outcome {
+    /// What was built is in the profile, without this many that failed.
+    Kept(Kept, usize),
+    /// This many are new, or only the user knows what to build.
+    Waits(Option<u64>),
+    Nothing,
+}
+
+fn rules<T: serde::de::DeserializeOwned>(list: &List) -> Result<T> {
+    serde_json::from_slice(&list.text).map_err(|_| {
+        Failure::new(
+            "DAMAGED_LIST",
+            "Its saved list is damaged. Open its window and save it again.",
+        )
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        health::SHAPES,
+        helper::stand_in,
+        plugins::tests::{plugin, World},
+    };
+    use serde_json::{json, Value};
+
+    const SETS: &str = "CalienteTools/BodySlide/SliderSets";
+    const CLOTHES: &str = "~Atrium clothing_DISTR.ini";
+    const LOOKS: &str = "SKSE/Plugins/AtriumLooks.txt";
+
+    fn deploy(world: &mut World) {
+        let target = Some(world.target());
+        let plan = world.store.preview_deployment(target, |_| true).unwrap();
+        assert_eq!(plan.blockers.len(), 0, "{:?}", plan.blockers);
+        world.store.apply_deployment(&plan.id, |_| true).unwrap();
+    }
+    fn data(world: &World) -> PathBuf {
+        world.dir.path().join("Skyrim Special Edition/Data")
+    }
+    fn read(world: &World, file: &str) -> String {
+        fs::read_to_string(data(world).join(file)).unwrap()
+    }
+    fn all() -> Programs {
+        OWN.map(|own| stand_in(own.program.file))
+    }
+    /// A mod with clothes that BodySlide can build.
+    fn clothes(world: &mut World, name: &str) -> String {
+        let mesh = format!("meshes/{name}/robe_1.nif");
+        let set = format!("{SETS}/{name}.osp");
+        let own = plugin(0, &["Skyrim.esm"]);
+        let files: [(&str, &[u8]); 3] = [
+            (&mesh, b"of the mod"),
+            (&set, mesh.as_bytes()),
+            (&format!("{name}.esp"), &own),
+        ];
+        world.add(name, &files)
+    }
+    /// A profile in the game that uses all three tools with the lists of somebody else.
+    fn world() -> World {
+        let mut world = World::new();
+        world.choose_game(&[("Data/Skyrim.esm", &plugin(1, &[]))]);
+        world.store.choose_game().unwrap();
+        let needs: [(&str, &[u8]); 3] = [
+            ("CalienteTools/BodySlide/BodySlide x64.exe", b"made up"),
+            ("SKSE/Plugins/po3_SpellPerkItemDistributor.dll", b"made up"),
+            ("SKSE/Plugins/skee64.dll", b"made up"),
+        ];
+        world.add("Needs", &needs);
+        clothes(&mut world, "Silk");
+        let outfits = json!({ "bodies": ["3BA"], "presets": ["3BA=Mine"] });
+        let guards = json!({ "groups": ["Guards"] });
+        let clothing = json!({
+            "rules": [{ "name": "Guards", "who": guards, "mods": ["*"], "kinds": [] }],
+            "clothes": {}
+        });
+        let looks = json!({
+            "rules": [{ "name": "Guards", "presets": ["Slim"], "skins": ["*"], "paints": [] }]
+        });
+        let lists = [
+            ("outfits", outfits),
+            ("clothing", clothing),
+            ("looks", looks),
+        ];
+        let lists =
+            lists.map(|(kind, list)| (format!("Atrium lists/{kind}.json"), list.to_string()));
+        let lists = lists
+            .each_ref()
+            .map(|(name, list)| (&**name, list.as_bytes()));
+        world.add("Setup", &lists);
+        deploy(&mut world);
+        world
+    }
+    fn step(world: &mut World, programs: Programs, build: Build) -> Value {
+        let target = world.target();
+        let bodyslide = world.store.outfits_start(&target).unwrap();
+        let yes = Some(&*bodyslide);
+        let done = world
+            .store
+            .update(programs, &target, build, yes, &mut |_| true);
+        let done = json!(done.unwrap());
+        world.rows = read_rows(&world.store.0, &target.id).unwrap();
+        let sql = "SELECT revision FROM profiles WHERE id='default'";
+        let now: i64 = world.store.0.query_row(sql, [], |r| r.get(0)).unwrap();
+        (target.revision..now).for_each(|_| world.saved());
+        done
+    }
+    /// All steps, as the page does them: what was made, and the last answer.
+    fn update(world: &mut World, programs: Programs, build: Build) -> (Vec<String>, Value) {
+        let mut made = Vec::new();
+        loop {
+            let done = step(world, programs.clone(), build);
+            match done["made"].as_str() {
+                Some(name) => made.push(name.to_owned()),
+                None => return (made, done),
+            }
+            assert!(made.len() <= OWN.len(), "{made:?}");
+        }
+    }
+    fn due(world: &World) -> Vec<&'static str> {
+        let mut basis = None;
+        let own = OWN.iter().filter(|own| {
+            let due = world.store.due("default", own, &mut basis);
+            due.unwrap().is_some()
+        });
+        own.map(|own| own.makes).collect()
+    }
+
+    #[test]
+    fn one_new_mod_is_in_every_result_after_one_update() {
+        let all_made = ["outfits", "clothes", "looks"];
+        let mut world = world();
+        assert_eq!(due(&world), all_made);
+        // Without a program there is nothing to do.
+        let none = update(&mut world, Default::default(), Build::Yes);
+        assert_eq!(none.0, [""; 0]);
+        let (made, done) = update(&mut world, all(), Build::Yes);
+        assert_eq!(
+            (&*made, &done["failed"]),
+            (&all_made.map(String::from)[..], &Value::Null)
+        );
+        // Not even before the deployment, and not after it.
+        assert_eq!(due(&world), [""; 0]);
+        deploy(&mut world);
+        assert_eq!(due(&world), [""; 0]);
+
+        clothes(&mut world, "Wool");
+        deploy(&mut world);
+        assert_eq!(due(&world), all_made);
+        assert_eq!(update(&mut world, all(), Build::Yes).0, all_made);
+        deploy(&mut world);
+        assert_eq!(read(&world, "meshes/wool/robe_1.nif"), "Mine: Wool");
+        assert!(read(&world, CLOTHES).contains("Silk.esp, Wool.esp"));
+        assert!(read(&world, LOOKS).contains("Wool"));
+        assert_eq!(due(&world), [""; 0]);
+        assert_eq!(update(&mut world, all(), Build::Yes).0, [""; 0]);
+        // A mod that none of them cares about is no reason.
+        world.add("Music", &[("music/song.xwm", b"made up")]);
+        deploy(&mut world);
+        assert_eq!(due(&world), [""; 0]);
+    }
+
+    #[test]
+    fn outfits_wait_for_a_yes_and_nothing_else_does() {
+        let mut world = world();
+        let ask = step(&mut world, all(), Build::Ask);
+        assert_eq!(
+            (&ask["made"], &ask["outfits"]["count"]),
+            (&Value::Null, &json!(1))
+        );
+        let (made, no) = update(&mut world, all(), Build::No);
+        assert_eq!(made, ["clothes", "looks"]);
+        assert_eq!(no["outfits"], ask["outfits"]);
+        assert_eq!(due(&world), ["outfits"]);
+        deploy(&mut world);
+        // The question is only another one if there is something else to build.
+        assert_eq!(
+            step(&mut world, all(), Build::Ask)["outfits"],
+            ask["outfits"]
+        );
+        clothes(&mut world, "Wool");
+        deploy(&mut world);
+        let more = step(&mut world, all(), Build::Ask);
+        assert_ne!(more["outfits"]["reads"], ask["outfits"]["reads"]);
+        let (made, _) = update(&mut world, all(), Build::Yes);
+        assert_eq!(made, ["outfits", "clothes", "looks"]);
+        assert_eq!(due(&world), [""; 0]);
+    }
+
+    #[test]
+    fn a_question_about_the_body_holds_nothing_up() {
+        let mut world = world();
+        let list = br#"{ "bodies": ["3BA"], "presets": [] }"#;
+        world.add("Later", &[("Atrium lists/outfits.json", list)]);
+        deploy(&mut world);
+        let (made, done) = update(&mut world, all(), Build::Ask);
+        assert_eq!(made, ["clothes", "looks"]);
+        assert_eq!(done["outfits"]["count"], Value::Null);
+    }
+
+    #[test]
+    fn if_one_fails_those_after_it_wait_and_keep_what_they_have() {
+        let mut world = world();
+        let silk = world.rows[1].variant_id.clone();
+        update(&mut world, all(), Build::Yes);
+        deploy(&mut world);
+        let before = (read(&world, CLOTHES), read(&world, LOOKS));
+        clothes(&mut world, "Wool");
+        // The one for clothes refuses, so nobody asks the one for looks.
+        let mut programs = all();
+        programs[2] = Some("this would fail in another way".into());
+        let odd = world.add("Odd", &[("refuse", b"")]);
+        deploy(&mut world);
+        let (made, done) = update(&mut world, programs, Build::Yes);
+        assert_eq!(made, ["outfits"]);
+        let failed =
+            json!({ "makes": "clothes", "message": "There is a file refuse.", "off": false });
+        assert_eq!(done["failed"], failed);
+        deploy(&mut world);
+        assert_eq!((read(&world, CLOTHES), read(&world, LOOKS)), before);
+        assert_eq!(due(&world), ["clothes", "looks"]);
+
+        // The last clothes need a mod that is gone, so Skyrim would not start with them.
+        let gone = world.rows.iter_mut().find(|row| row.variant_id == silk);
+        gone.unwrap().enabled = false;
+        world.save();
+        deploy(&mut world);
+        let (made, done) = update(&mut world, all(), Build::No);
+        assert_eq!((made.len(), &done["failed"]["off"]), (0, &json!(true)));
+        deploy(&mut world);
+        assert!(!data(&world).join(CLOTHES).exists());
+        // The list of the setup is still there, so they come back as soon as that works.
+        world.rows.retain(|row| row.variant_id != odd);
+        world.save();
+        deploy(&mut world);
+        assert_eq!(update(&mut world, all(), Build::No).0, ["clothes", "looks"]);
+        deploy(&mut world);
+        assert!(read(&world, CLOTHES).contains("Wool.esp"));
+    }
+
+    #[test]
+    fn the_list_stays_while_nobody_gets_anything() {
+        let mut world = world();
+        update(&mut world, all(), Build::Yes);
+        // Without the mod with settings, only the own mods have the lists.
+        let setup = world.rows[2].clone();
+        world.rows.remove(2);
+        let silk = world.rows[1].clone();
+        world.rows[1].enabled = false;
+        world.save();
+        deploy(&mut world);
+        let (made, _) = update(&mut world, all(), Build::No);
+        assert!(made.contains(&"clothes".to_owned()), "{made:?}");
+        deploy(&mut world);
+        assert!(!data(&world).join(CLOTHES).exists());
+        assert!(data(&world).join(clothing::LIST).exists());
+        assert!(!due(&world).contains(&"clothes"));
+        // It looks again after a change, but there is still nothing to deploy.
+        world.add("More", &[("More_DISTR.ini", b"made up")]);
+        deploy(&mut world);
+        assert!(due(&world).contains(&"clothes"));
+        let (made, _) = update(&mut world, all(), Build::No);
+        assert!(!made.contains(&"clothes".to_owned()), "{made:?}");
+        // Now somebody gets something again, and nobody had to open a window for that.
+        world.rows[1] = silk;
+        world.save();
+        deploy(&mut world);
+        let (made, _) = update(&mut world, all(), Build::No);
+        assert!(made.contains(&"clothes".to_owned()), "{made:?}");
+        deploy(&mut world);
+        assert!(read(&world, CLOTHES).contains("Silk.esp"));
+        assert!(world
+            .rows
+            .iter()
+            .all(|row| row.variant_id != setup.variant_id));
+    }
+
+    #[test]
+    fn a_list_without_rules_is_done_after_one_look() {
+        let mut world = world();
+        update(&mut world, all(), Build::Yes);
+        let none = br#"{ "rules": [], "clothes": {} }"#;
+        let setup = [("Atrium lists/clothing.json", &none[..])];
+        world.add("Later", &setup);
+        // The last clothes go with their list, and the empty one counts now.
+        let id = world
+            .store
+            .list_of("default", &OWN[1])
+            .unwrap()
+            .unwrap()
+            .made;
+        let target = world.target();
+        world.store.turn_off(&target, &id.unwrap()).unwrap();
+        world.saved();
+        world.rows = read_rows(&world.store.0, "default").unwrap();
+        deploy(&mut world);
+        assert!(due(&world).contains(&"clothes"));
+        let (made, done) = update(&mut world, all(), Build::No);
+        assert!(!made.contains(&"clothes".to_owned()), "{made:?}");
+        assert_eq!(done["failed"], Value::Null);
+        assert_eq!(due(&world), [""; 0]);
+    }
+
+    #[test]
+    fn people_shapes_and_copies_count_but_no_trial() {
+        let mut world = world();
+        update(&mut world, all(), Build::Yes);
+        deploy(&mut world);
+        // A copy has the same results, so it needs no new ones.
+        let copy = Action::Create {
+            name: "Copy".into(),
+            source: Some(world.target()),
+        };
+        let copy = world.store.execute(copy).unwrap().selected_id.unwrap();
+        let mut basis = None;
+        for own in &OWN {
+            assert!(world.store.due(&copy, own, &mut basis).unwrap().is_none());
+        }
+        // Whom the user leaves alone matters to clothes and looks, but no outfit changes for that.
+        let first = vec!["0xFirst~Guards.esp".to_owned()];
+        let never = |world: &World, on| {
+            let store = &world.store;
+            store.never_change("default", first.clone(), on).unwrap();
+        };
+        never(&world, true);
+        assert_eq!(due(&world), ["clothes", "looks"]);
+        assert_eq!(update(&mut world, all(), Build::No).0, ["clothes", "looks"]);
+        assert_eq!(due(&world), [""; 0]);
+        deploy(&mut world);
+
+        // With the part in the game for shapes, outfits have to be those of the plain body.
+        world.add("Shapes", &[(SHAPES[0], b"made up")]);
+        deploy(&mut world);
+        assert_eq!(due(&world), ["outfits"]);
+        update(&mut world, all(), Build::Yes);
+        assert_eq!(due(&world), [""; 0]);
+
+        // A search for a mod compares results that nobody makes again meanwhile.
+        never(&world, false);
+        clothes(&mut world, "Wool");
+        deploy(&mut world);
+        let sql = "INSERT INTO searches VALUES('default','{}')";
+        world.store.0.execute(sql, []).unwrap();
+        assert_eq!(update(&mut world, all(), Build::Yes).0, [""; 0]);
+        world.store.0.execute("DELETE FROM searches", []).unwrap();
+        assert_eq!(
+            update(&mut world, all(), Build::Yes).0,
+            ["outfits", "clothes", "looks"]
+        );
     }
 }

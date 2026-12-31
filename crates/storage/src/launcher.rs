@@ -567,7 +567,14 @@ impl Store {
                     .filter(|f| f.operation.as_deref() == Some("replace"))
                     .count();
                 let mut problems = match self.load_order(&id, &analysis) {
-                    Ok(list) => {
+                    Ok(mut list) => {
+                        // An update comes before Skyrim. Only right before that it counts too.
+                        if let Some(ours) = self.repairs(&id)?.filter(|_| warnings) {
+                            let own = |plugin: &&mut plugins::Plugin| {
+                                plugin.variant_id.as_ref() == Some(&ours)
+                            };
+                            list.iter_mut().filter(own).for_each(|p| p.missing.clear());
+                        }
                         let problems = plugins::problems(&list);
                         let on = || list.iter().filter(|plugin| plugin.enabled);
                         if problems.is_empty() && list.iter().any(|plugin| !plugin.fixed) {

@@ -70,6 +70,7 @@ export function fixesOf({
   run,
   reinstall,
   recover,
+  update,
   find,
   report,
 }: {
@@ -91,6 +92,8 @@ export function fixesOf({
   /** Opens the stored ZIPs of these versions. */
   reinstall: (ids: string[]) => Promise<void>
   recover: () => void
+  /** Makes everything again that Atrium itself made of the mods. */
+  update: () => void
   /** Looks for the folder of Skyrim. */
   find: () => void
   /** Shows the last run of Skyrim. */
@@ -228,6 +231,13 @@ export function fixesOf({
         label: key === 'SKYHUD_PRESET' ? 'Choose a preset' : 'Reinstall',
         title: 'Install the stored file again with other choices',
         go: () => reinstall(mods),
+      }
+    if (fix === 'update')
+      return {
+        label: 'Update',
+        title: 'Makes them again and deploys them',
+        off: held,
+        go: update,
       }
     if (fix === 'run') {
       const kinds = key.startsWith(OUTDATED) ? [key.slice(OUTDATED.length)] : BEHAVIOUR

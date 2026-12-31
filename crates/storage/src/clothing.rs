@@ -8,7 +8,9 @@ use crate::{
     people::People,
     plugins::{self, Line},
     preview::{data_path, digest, Analysis},
-    read_rows, unpack, Failure, Inspect, Result, Row, Store, Target,
+    read_rows, unpack,
+    update::OWN,
+    Failure, Inspect, Result, Row, Store, Target,
 };
 use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
@@ -281,6 +283,7 @@ impl Store {
     ) -> Result<Kept> {
         crate::check(&self.0, target)?;
         let rules = &rules.with(&self.people(&target.id)?);
+        let reads = self.sees(&target.id, &OWN[1])?;
         let ready = self.ready_for(&PROGRAM, program.ok_or(MISSING)?, target, true)?;
         let (_, files) = ready.write(rules)?;
         if !files.is_empty() && !ready.data.join(DISTRIBUTOR).is_file() {
@@ -288,7 +291,9 @@ impl Store {
         }
         let _guard = library::wait(&self.1, progress)?;
         crate::check(&self.0, target)?;
-        self.keep_files(target, SUBJECT, files, progress)
+        let kept = self.keep_files(target, SUBJECT, files, progress)?;
+        self.saw(&target.id, &OWN[1], reads.as_deref(), kept.on())?;
+        Ok(kept)
     }
 
     /// For a program that reads Data and the load order.

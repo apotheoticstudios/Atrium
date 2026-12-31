@@ -133,7 +133,7 @@ The tool **Outfit builder** builds all clothing for the body of a profile with i
 
 - BodySlide is a program from a mod, so the desktop [asks before it starts](#starting-programs-1), as for every tool. `Store::program_of` names it. The build resolves it again, and starts nothing without a yes or if it is another one by then.
 - A build can take minutes. It holds `starting()` all that time, so no deployment changes the files under it, and nothing else has to wait. **Stop** and the end of Atrium close the input of the program, which then ends BodySlide too.
-- The output is in `output/outfits_output` of the profile and stays there, because only what has changed is built the next time. `keep_outfits` makes the version `Outfits Output` of it, which wins like the output of every tool, and deploys it. If nothing is left to build, it turns that version off.
+- The output is in `output/outfits_output` of the profile and stays there, because only what has changed is built the next time. `keep_outfits` makes the version `Outfits Output` of it, which wins like the output of every tool, and deploys it. If nothing is left to build, only the answers of the user are in it, as `Atrium outfits.json`. A copy of the profile starts with them (`saved`).
 - `Atrium mod.txt` in that folder has the version that was made of the last build. If the profile does not have it on, a build is needed, even if nothing else has changed.
 - After a deployment, Data has the meshes of the last build in place of those of the mods. `--beneath` therefore names the file in `blobs` that would win without them.
 - Atrium looks again after each deployment and whenever its window comes to the front, since BodySlide can have changed something. The tests use `crates/storage/examples/atrium-outfits.rs`, a small program with the same commands.
@@ -161,6 +161,16 @@ The tool **NPC looks** gives adult NPCs a shape of the body, a skin and tattoos 
 - A press on a name in the windows of NPC clothing and NPC looks says who decides the clothes, the shape, the skin and the tattoos of this person, and why (`ui/features/Person.tsx`). The request `person` asks both programs with `why`. It goes by the lists that are saved, deployed or not. Without a list of NPC looks that part is left out, but the clothes are always there, because other mods give some too. Both programs refuse whoever is not surely an adult, and then there is only that sentence.
 - A problem that another tool can repair has `open`, with the kind of that tool and maybe a place in it. The window shows a button for it if that tool is there (`opener` in `App.tsx`).
 - The tests use `crates/storage/examples/atrium-looks.rs`.
+
+**Update** makes the results of these three again when the mods change (`crates/storage/src/update.rs`, `refresh` in `ui/features/deploy.ts`). It is behind Deploy, Launch, saving in one of their windows, and a button in Problems.
+
+- A tool is in use if the profile has its list: the one in its own mod if that is on, else the one that wins as `Atrium lists/<kind>.json` (`list_of`).
+- `inputs` in `health.rs` has a digest of what a kind of tool reads. The table `seen` keeps it for each profile after every good run, with the version that was on then. If either is different, the tool is out of date.
+- Results of other tools are left out of that digest as if they were off, except those in `counted`. So new outfits do not ask for another hour of DynDOLOD, but PGPatcher, which works with their meshes, should run again.
+- One request `update` makes one result at most, and the page asks again until nothing is left. In between, the page loads the profile, so that a change of the user meanwhile is kept. The order is outfits, clothes, looks. At the end comes one more deployment, if anything is different.
+- Outfits need BodySlide and minutes. Deploy leaves them out, Launch asks once for the same outfits, and the button in Problems is a yes. The question of the desktop before a program of a mod comes in addition.
+- If a tool fails, its last result stays, those after it wait, and one note says why. If Skyrim would not start with the last clothes, because a mod is gone that their plugin needs, they are turned off. A check before Launch says nothing about such a plugin, because this comes first.
+- A copy for the [search for a mod](#finding-a-broken-mod) keeps the results as they are.
 
 ### Reference notes
 

@@ -55,8 +55,8 @@ export function ProfileSwitch({ profile, run }: { profile: Profile; run: Run | n
   // The deploy can be over a moment before the screen goes.
   const last = useRef(run)
   if (run) last.current = run
-  const { percent = 0, cancelling, at } = last.current ?? {}
-  const [step, files] = cancelling ? ['Cancelling'] : wordsOf(at)
+  const { percent = 0, cancelling, makes, at } = last.current ?? {}
+  const [step, files] = cancelling ? ['Cancelling'] : makes ? [makes] : wordsOf(at)
   return (
     <main>
       <div className="at-turn" role="status">

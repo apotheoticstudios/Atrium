@@ -27,6 +27,9 @@ fn problems_name_the_mods_and_can_be_silenced() {
         &[("textures/a.dds", b"2"), ("SKSE/Plugins/new.dll", b"2")],
     );
     let deep = world.add("Deep", &[("Deep files/more/a.dds", b"3")]);
+    // Skyrim does not read the lists of the tools of Atrium, but these do.
+    world.add("Lists", &[("Atrium lists/looks.json", b"5")]);
+    world.add("Only the list", &[(crate::clothing::LIST, b"6")]);
     world.add(
         "Moves",
         &[("meshes/actors/character/animations/FNIS_x_list.txt", b"4")],
@@ -256,6 +259,31 @@ fn only_some_results_make_a_tool_run_again() {
     world.rows.retain(|row| !at(row));
     world.save();
     assert_eq!(out_of_date(&mut world), [""; 0]);
+}
+
+#[test]
+fn outfits_only_ask_whether_atrium_has_shapes_for_people() {
+    let mut world = World::new();
+    world.choose_game(&[("Data/Skyrim.esm", &plugin(1, &[]))]);
+    let robe = "meshes/robe_1.nif";
+    world.add("Robes", &[(robe, b"robe")]);
+    let reads = |world: &World| {
+        let basis = world.store.basis("default").unwrap();
+        let reads = world.store.reads(&basis, "outfits", "default");
+        reads.unwrap().unwrap()
+    };
+    let before = reads(&world);
+    made(&mut world, "Outfits", &[(robe, b"robe that fits")]);
+    let list = ("SKSE/Plugins/AtriumLooks.txt", &b"list"[..]);
+    made(&mut world, "Looks", &[list]);
+    assert_eq!(reads(&world), before);
+    let shapes = "SKSE/Plugins/AtriumLooks.dll";
+    made(&mut world, "Looks", &[list, (shapes, b"one")]);
+    let with = reads(&world);
+    assert_ne!(with, before);
+    // Another version of it is no reason to build for hours.
+    made(&mut world, "Looks", &[list, (shapes, b"another")]);
+    assert_eq!(reads(&world), with);
 }
 
 #[test]

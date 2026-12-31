@@ -16,7 +16,7 @@ use crate::{
     priority, read_rows,
     runs::{Certainty, Places, MADE},
     unpack::{self, hex},
-    update::OWN,
+    update::{is_list, OWN},
     Failure, Inspect, Result, Store, Target,
 };
 use rusqlite::{params, OptionalExtension};
@@ -141,6 +141,7 @@ impl Store {
             all.extend(idle_mods(&analysis));
             all.extend(self.odd_mods(&analysis)?);
             all.extend(self.outdated(&target.id, &analysis)?);
+            all.extend(self.update_due(target)?);
             all.extend(self.skyhud(&analysis)?);
             let has = |name: &str| analysis.files.iter().any(|file| file.key == name);
             let loggers = ["crashlogger.dll", "crashloggersse.dll", "trainwreck.dll"];
@@ -251,7 +252,7 @@ impl Store {
     fn odd_mods(&self, analysis: &Analysis) -> Result<Option<Problem>> {
         let mut odd: BTreeSet<&String> = analysis.order.iter().collect();
         for file in &analysis.files {
-            if is_known(&file.key) {
+            if is_known(&file.key) || is_list(&file.key) {
                 for provider in &file.providers {
                     odd.remove(&provider.variant_id);
                 }
@@ -817,6 +818,19 @@ fn folder_problems(game: &str, places: &Places) -> Vec<Problem> {
     all
 }
 
+/// Files that say who gives people their shape in the game, or changes meshes there. Ours is the
+/// first.
+pub(crate) const SHAPES: [&str; 8] = [
+    "skse/plugins/atriumlooks.dll",
+    "skse/plugins/obody.dll",
+    "skse/plugins/autobodyae.dll",
+    "skse/plugins/skee64.dll",
+    "skse/plugins/skee64.ini",
+    "skse/plugins/skee64_custom.ini",
+    "skse/plugins/autoslide.dll",
+    "skse/plugins/autoslide.ini",
+];
+
 /// A digest of everything that a kind of tool works with: what mods have for each path with the one
 /// that wins, and the plugins that are on. None if its output does not depend on mods, or if there
 /// is nothing for it. What tools themselves made is left out as if it were off, so the files below
@@ -840,6 +854,13 @@ fn inputs<'a>(
         }
         "pgpatcher" => &|key| key.starts_with("meshes/") || key.starts_with("textures/"),
         "clothing" => &clothing::reads,
+        // It compares the meshes of mods with those that it can build.
+        "outfits" => &|key| {
+            key.starts_with("calientetools/bodyslide/")
+                || key.starts_with("meshes/")
+                || SHAPES.contains(&key)
+        },
+        "looks" => &|key| at_top(key, &PLUGINS),
         _ => return None,
     };
     let counts =
@@ -856,6 +877,10 @@ fn inputs<'a>(
         hash.update(format!("{key}\n{}\n", file.digest));
         any = true;
     }
+    // With our own shapes it builds the plain body, whatever is in them.
+    if gone.contains(SHAPES[0]) {
+        hash.update(SHAPES[0]);
+    }
     if takes("a.esp") {
         let left = plugins.iter().filter(|key| !gone.contains(key.as_str()));
         hash.update(left.map(String::as_str).collect::<Vec<_>>().join("\n"));
@@ -863,7 +888,32 @@ fn inputs<'a>(
     any.then(|| hex(hash))
 }
 
+pub(crate) struct Basis {
+    winners: Winners,
+    /// The keys of the plugins that are on.
+    plugins: Vec<String>,
+}
+
 impl Store {
+    /// What tools can work with in a profile as it is saved.
+    pub(crate) fn basis(&self, profile: &str) -> Result<Basis> {
+        let policy = priority::read(&self.0, profile)?;
+        let order = priority::resolve(&self.0, &read_rows(&self.0, profile)?, &policy.rules)?;
+        let winners = Winners::read(&self.0, &self.1, &order.order, &policy)?;
+        let lines = self.saved_lines(profile)?.into_iter();
+        let lines = lines.filter(|line| line.enabled).map(|line| line.key());
+        Ok(Basis {
+            winners,
+            plugins: lines.collect(),
+        })
+    }
+    /// The digest of what a kind of tool works with.
+    pub(crate) fn reads(&self, basis: &Basis, kind: &str, profile: &str) -> Result<Option<String>> {
+        let counted = self.counted(kind, profile)?;
+        let files = basis.winners.all();
+        Ok(inputs(kind, files, &basis.plugins, &counted))
+    }
+
     /// Which known tool a program is, and what it is about to work with.
     pub(crate) fn tool_inputs(
         &self,
@@ -873,17 +923,8 @@ impl Store {
         let Some(kind) = kind_of(program) else {
             return Ok((None, None));
         };
-        let policy = priority::read(&self.0, profile)?;
-        let order = priority::resolve(&self.0, &read_rows(&self.0, profile)?, &policy.rules)?;
-        let winners = Winners::read(&self.0, &self.1, &order.order, &policy)?;
-        let lines = self.saved_lines(profile)?;
-        let lines: Vec<_> = lines
-            .iter()
-            .filter(|line| line.enabled)
-            .map(plugins::Line::key)
-            .collect();
-        let counted = self.counted(kind, profile)?;
-        Ok((Some(kind), inputs(kind, winners.all(), &lines, &counted)))
+        let reads = self.reads(&self.basis(profile)?, kind, profile)?;
+        Ok((Some(kind), reads))
     }
 
     /// The results of other tools that a kind of tool works with. DynDOLOD needs an hour, so new

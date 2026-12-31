@@ -1,0 +1,287 @@
+import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { act } from 'react'
+import { expect, test } from 'vitest'
+import type { DeploymentApi } from '../deployment'
+import type { LauncherApi } from '../launcher'
+import type { Desk, Updated } from '../requests'
+import {
+  app,
+  bridge,
+  button,
+  deployment,
+  desk,
+  dispatch,
+  launcher,
+  mount,
+  press,
+  profile,
+  query,
+  text,
+  until,
+  visit,
+  wait,
+} from './app'
+
+app.own = true
+
+const SETS = 'CalienteTools/BodySlide/SliderSets'
+const CLOTHES = '~Atrium clothing_DISTR.ini'
+const LOOKS = 'SKSE/Plugins/AtriumLooks.txt'
+const data = (file: string) => join(app.dir, 'test-data', file)
+const read = (file: string) => readFileSync(data(file), 'utf8')
+const bytes = (text: string) => [...Buffer.from(text)]
+const note = () => text('.at-note')
+const label = () => text('.at-deploy')
+
+/** A plugin with only its first record, which says that it needs nothing. */
+const PLUGIN = [
+  ...Buffer.from('TES4'),
+  ...[18, 0, 0, 0, 44].flatMap((n) => [n, 0, 0, 0]),
+  ...[...Buffer.from('HEDR'), 12, 0, ...Array<number>(12).fill(0)],
+]
+let fixture = 0
+function mod(name: string, files: Record<string, number[]>) {
+  const details = { name, version: '1', category: '', author: '' }
+  const list = Object.entries(files)
+  const { variantId } = bridge({ fixture: ++fixture, details, files: list }) as {
+    variantId: string
+  }
+  return { variantId, enabled: true }
+}
+/** A mod with clothes that BodySlide can build. */
+const clothes = (name: string) =>
+  mod(name, {
+    [`meshes/${name}/robe_1.nif`]: bytes('of the mod'),
+    [`${SETS}/${name}.osp`]: bytes(`meshes/${name}/robe_1.nif`),
+    [name + '.esp']: PLUGIN,
+  })
+async function put(change: (rows: { variantId: string; enabled: boolean }[]) => typeof rows) {
+  const { id, revision, rows } = await profile()
+  await dispatch({ type: 'save', target: { id, revision }, rows: change(rows) })
+}
+/** What is asked of the library, and how often it deploys. */
+function watch() {
+  const asked: string[] = []
+  let deploys = 0
+  const ask = (async (type: string, more: Record<string, unknown>) => {
+    if (type === 'update') asked.push(more.outfits as string)
+    return desk.ask(type as never, more)
+  }) as Desk['ask']
+  const api: DeploymentApi = {
+    ...deployment,
+    apply: async (id) => {
+      deploys++
+      return deployment.apply(id)
+    },
+  }
+  return { asked, deploys: () => deploys, props: { desk: { ...desk, ask }, deployment: api } }
+}
+/** Skyrim, which starts whenever nothing is in the way. */
+function skyrim() {
+  let starts = 0
+  const api: LauncherApi = async (target, action) => {
+    if (action.type === 'runGame') starts++
+    const now = await launcher(target, action.type === 'runGame' ? { type: 'status' } : action)
+    const checks = now!.checks.filter((c) => c.label === 'Deployment' && c.level !== 'ok')
+    return { ...now!, checks: checks.map((c) => ({ ...c, level: 'blocked' })), blockers: 0 }
+  }
+  return { api, starts: () => starts }
+}
+/** A profile that uses all three tools with the lists of a mod, not deployed yet. */
+async function setup() {
+  await dispatch({ type: 'load' })
+  const rule = { name: 'Guards', presets: ['Slim'], skins: ['*'], paints: [] }
+  const who = { name: 'Guards', who: { groups: ['Guards'] }, mods: ['*'], kinds: [] }
+  const lists = {
+    outfits: { bodies: ['3BA'], presets: ['3BA=Mine'] },
+    clothing: { rules: [who], clothes: {} },
+    looks: { rules: [rule] },
+  }
+  const files = Object.entries(lists).map(([kind, list]) => [
+    `Atrium lists/${kind}.json`,
+    bytes(JSON.stringify(list)),
+  ])
+  const rows = [
+    mod('Needs', {
+      'CalienteTools/BodySlide/BodySlide x64.exe': bytes('made up'),
+      'SKSE/Plugins/po3_SpellPerkItemDistributor.dll': bytes('made up'),
+      'SKSE/Plugins/skee64.dll': bytes('made up'),
+    }),
+    clothes('Silk'),
+    mod('Setup', Object.fromEntries(files)),
+  ]
+  await put(() => rows)
+  bridge({ deployment: { type: 'choose' } })
+}
+/** Presses the button and waits until all of it is over. */
+async function over(name: string) {
+  await press(name)
+  await until(() => !document.querySelector('.at-deploy.busy') && !button('Cancel'))
+  await wait(100)
+}
+
+test('Deploy renews clothes and looks with one more deploy, and outfits wait in Problems', async () => {
+  await setup()
+  const { asked, deploys, props } = watch()
+  await mount(props)
+  await over('Deploy')
+  expect(note()).toContain('Updated the clothes and looks')
+  expect(label()).toBe('Deployed')
+  expect(deploys()).toBe(2)
+  // One for each of them, and the last one finds nothing.
+  expect(asked.splice(0)).toEqual(['no', 'no', 'no'])
+  expect([read(CLOTHES), read(LOOKS)].map((text) => /silk/i.test(text))).toEqual([true, true])
+  expect(read('meshes/Silk/robe_1.nif')).toBe('of the mod')
+
+  await visit('problems')
+  await until(() => text('main').includes('The outfits are out of date'))
+  expect(text('main')).toContain('The outfits are out of date')
+  await over('Update')
+  expect(read('meshes/Silk/robe_1.nif')).toBe('Mine: Silk')
+  // The desktop asks before BodySlide starts, and once is enough.
+  expect(asked.splice(0)).toEqual(['ask', 'yes', 'no'])
+  // Clothes and looks know the new outfits already.
+  expect(deploys()).toBe(3)
+  await until(() => !text('main').includes('out of date'))
+  expect(text('main')).not.toContain('out of date')
+
+  // Without anything new, one deploy is enough and nothing is said.
+  await put((rows) => [...rows, mod('Music', { 'music/song.xwm': bytes('made up') })])
+  await mount(props)
+  await over('Deploy')
+  expect(asked.splice(0)).toEqual(['no'])
+  expect(deploys()).toBe(4)
+  expect(note()).not.toContain('Updated')
+})
+
+test('Launch asks once before it builds outfits', async () => {
+  await setup()
+  const { api, starts } = skyrim()
+  const { props } = watch()
+  await mount({ ...props, launcher: api })
+  await over('Launch')
+  expect(note()).toContain('1 outfit is new')
+  expect(starts()).toBe(0)
+  await over('Launch without them')
+  await until(starts)
+  expect(starts()).toBe(1)
+  expect(read(CLOTHES)).toContain('Silk')
+  expect(read('meshes/Silk/robe_1.nif')).toBe('of the mod')
+  // The same outfits are no question any more, also after a restart.
+  await mount({ ...props, launcher: api })
+  await over('Launch')
+  await until(() => starts() > 1)
+  expect(starts()).toBe(2)
+  expect(note()).not.toContain('new')
+
+  // Whom the person leaves alone is no change of a mod, but Skyrim starts with it.
+  const never = 'you chose it'
+  expect(read(LOOKS)).not.toContain(never)
+  await desk.ask('neverChange', { profileId: 'default', ids: ['0xFirst~Guards.esp'], on: true })
+  await over('Launch')
+  await until(() => starts() > 2)
+  expect(starts()).toBe(3)
+  expect(read(LOOKS)).toContain(never)
+  await desk.ask('neverChange', { profileId: 'default', ids: ['0xFirst~Guards.esp'], on: false })
+
+  await put((rows) => [...rows, clothes('Wool')])
+  await mount({ ...props, launcher: api })
+  await over('Launch')
+  expect(note()).toContain('2 outfits are new')
+  await over('Build them first')
+  await until(() => starts() > 3)
+  expect(starts()).toBe(4)
+  expect(read('meshes/Wool/robe_1.nif')).toBe('Mine: Wool')
+  expect(read(CLOTHES)).toContain('Wool')
+  await over('Launch')
+  await until(() => starts() > 4)
+  expect(starts()).toBe(5)
+})
+
+test('what fails keeps its last result, and Skyrim still starts', async () => {
+  await setup()
+  const { api, starts } = skyrim()
+  const { asked, deploys, props } = watch()
+  await mount({ ...props, launcher: api })
+  await over('Deploy')
+  const before = [read(CLOTHES), read(LOOKS)]
+  await put((rows) => [...rows, clothes('Wool'), mod('Odd', { refuse: [] })])
+  asked.length = 0
+  await mount({ ...props, launcher: api })
+  await over('Launch')
+  await over('Launch without them')
+  await until(starts)
+  expect(starts()).toBe(1)
+  await until(() => document.querySelector('.at-note'))
+  expect(note()).toContain('Can’t update the clothes')
+  expect(note()).toContain('There is a file refuse. The last clothes stay as they are.')
+  expect([read(CLOTHES), read(LOOKS)]).toEqual(before)
+  expect(asked).toEqual(['ask', 'no'])
+  expect(deploys()).toBe(3)
+})
+
+test('clothes that need a mod that is gone do not keep Skyrim from starting', async () => {
+  await setup()
+  await launcher(null, { type: 'demo' })
+  await mount()
+  await put((rows) => [...rows, clothes('Wool')])
+  await mount()
+  await over('Deploy')
+  expect(read('Atrium clothing.esp')).toContain('Silk.esp')
+  await put((rows) => rows.map((row, i) => ({ ...row, enabled: i !== 1 })))
+  const { id, revision } = await profile()
+  const { checks } = (await launcher({ id, revision }, { type: 'check' }))!
+  expect(checks.filter(({ level, label }) => level === 'blocked' && label === 'Silk.esp')).toEqual(
+    [],
+  )
+  await mount()
+  await over('Deploy')
+  expect(read('Atrium clothing.esp')).not.toContain('Silk.esp')
+  expect(read('Atrium clothing.esp')).toContain('Wool.esp')
+})
+
+test('an update can be cancelled, and a change meanwhile is not lost', async () => {
+  await setup()
+  let answer = (_: () => Updated | null) => {}
+  let cancelled = 0
+  const asked: { target: { revision: number } }[] = []
+  const ask = (async (type: string, more: never) => {
+    if (type !== 'update') return desk.ask(type as never, more)
+    asked.push(more)
+    return new Promise((done, fail) => {
+      answer = (what) => {
+        try {
+          done(what() as never)
+        } catch (err) {
+          fail(err)
+        }
+      }
+    })
+  }) as Desk['ask']
+  const cancel = async () => void cancelled++
+  await mount({ desk: { ...desk, ask, cancel } })
+  await press('Deploy')
+  await until(() => label() === 'Updating')
+  expect(label()).toBe('Updating')
+  // Somebody turns a mod off, so the answer is about an old profile.
+  await visit('mods')
+  await press('Silk')
+  await wait(400)
+  await act(async () =>
+    answer(() => {
+      throw { code: 'STALE_PROFILE', message: 'The profile changed.' }
+    }),
+  )
+  await until(() => asked.length > 1)
+  expect(asked[1].target.revision).toBe(asked[0].target.revision + 1)
+  await press('Updating')
+  expect(cancelled).toBe(1)
+  expect(label()).toBe('Cancelling')
+  // It was just done with one of them, and does not go on.
+  await act(async () => answer(() => ({ made: 'clothes', outfits: null, lost: 0, failed: null })))
+  await until(() => label() !== 'Cancelling')
+  expect(asked).toHaveLength(2)
+  expect(note()).not.toContain('Can’t')
+  expect((await profile()).rows.filter(({ enabled }) => !enabled)).toHaveLength(1)
+})
