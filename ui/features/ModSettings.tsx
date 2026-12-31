@@ -42,7 +42,7 @@ const FRESH = '\f'
 const THEIRS = '\v'
 /** The page for what is set in every save. The window can open there too. */
 const SAVES = '\r'
-/** What a setting was until a change here, kept for the next time that the window opens. */
+/** What a setting was until a change here was saved. */
 type Before = { at: number; profile: string; id: string; value: Value }
 const LOG = 'changed-settings'
 const LATEST = 500
@@ -50,6 +50,14 @@ const TWICE: Worst = { icon: 'warning', name: 'A key does two things', color: 'w
 const TWICE_NOW = 'Keys that do more than one thing'
 const NOT_SET: Worst = { icon: 'warning', name: 'Something is not set', color: 'warning' }
 const idOf = (menu: ModMenu, setting: ModSetting) => menu.name + '\n' + setting.id
+/** A change that waits for Save: a value, or whether something is set in every save. */
+type Draft = { value: Value; reset?: boolean } | { on: boolean }
+/** In the order in which they were made, by `idOf`. A mod has no ID there, and everything no name. */
+type Drafts = Record<string, Draft>
+const DRAFTS = 'unsaved-settings'
+const EVERYTHING = '\n'
+/** The next save that is loaded gives its settings to all others. */
+const TAKE = '\t'
 /** Two versions of a mod can write its name in different ways. */
 const theirId = (name: string, id: string) => (name + '\n' + id).toLowerCase()
 const order = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
@@ -137,7 +145,44 @@ export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
-/** The settings of all mods, which count from the next start of Skyrim. Each change saves itself. */
+/** Whether something is set in every save. Nothing if there is no such thing. */
+const isOn = ({ mods, saves }: Found, key: string) => {
+  if (key === TAKE) return saves?.take
+  if (key === EVERYTHING) return saves?.on
+  const menu = mods.find(({ name }) => key.startsWith(name + '\n'))
+  if (!menu || key === menu.name + '\n') return menu && !menu.leftOut
+  const all = menu.pages.flatMap(({ settings }) => settings)
+  return all.find((setting) => idOf(menu, setting) === key)?.kept
+}
+/** The same list, with what the drafts say about every save. */
+const withDrafts = (all: Found, drafts: Drafts): Found => {
+  const on = (key: string) => {
+    const draft = drafts[key]
+    return draft && 'on' in draft ? draft.on : undefined
+  }
+  const mods = all.mods.map((menu) => {
+    const own = on(menu.name + '\n')
+    const keptOf = (setting: ModSetting) => {
+      const draft = setting.kept === undefined ? undefined : drafts[idOf(menu, setting)]
+      // A new value goes into every save.
+      return draft ? !('on' in draft) || draft.on : setting.kept
+    }
+    const pages = menu.pages.map((page) => {
+      if (page.settings.every((setting) => keptOf(setting) === setting.kept)) return page
+      return {
+        ...page,
+        settings: page.settings.map((setting) => ({ ...setting, kept: keptOf(setting) })),
+      }
+    })
+    return { ...menu, pages, leftOut: (own ?? !menu.leftOut) ? undefined : (true as const) }
+  })
+  const { saves } = all
+  if (!saves) return { ...all, mods }
+  const now = { on: on(EVERYTHING) ?? saves.on, take: on(TAKE) ?? saves.take }
+  return { ...all, mods, saves: { ...saves, ...now } }
+}
+
+/** The settings of all mods. What changes here waits for Save, and Skyrim has it from its next launch. */
 export function ModSettings({
   at: place = '',
   profile,
@@ -154,32 +199,36 @@ export function ModSettings({
   children,
 }: Props) {
   const there = installed?.deployed?.id === profile.id
-  const [all, setAll] = useState<Found>()
+  /** As the files have it. */
+  const [files, setFiles] = useState<Found>()
   const [error, setError] = useState('')
   const [turn, setTurn] = useState(0)
   const [chosen, setChosen] = useState(place === SAVES ? SAVES : undefined)
   const [at, setAt] = useState(0)
   const [query, setQuery] = useState(place === SAVES ? '' : place)
-  /** What changed since the list came. */
-  const [values, setValues] = useState(new Map<string, Value>())
-  /** What each setting was before its first change here. */
-  const [first, setFirst] = useState(new Map<string, Value>())
-  /** Changes from before this window opened. The new ones do not get in between. */
-  const [log] = useState(() => read<Before[]>(LOG, []))
-  const logged = useRef(new Set<string>())
+  /** They are still there after the window was closed. */
+  const [drafts, setDrafts] = useState(
+    () => read<Record<string, Drafts>>(DRAFTS, {})[profile.id] ?? {},
+  )
+  const latest = useRef(drafts)
+  /** Everything that changed since the window opened. It stays where it is, so that no line jumps. */
+  const [touched, setTouched] = useState(new Set(Object.keys(drafts)))
+  const [log, setLog] = useState(() => read<Before[]>(LOG, []))
+  /** Why something could not be saved. Without a key, it is not about one setting. */
   const [refused, setRefused] = useState(new Map<string, string>())
+  /** What goes on now. */
   const [state, setState] = useState('')
+  const [saved, setSaved] = useState(false)
   /** The profile whose settings stand beside the own ones. Of two, it can only be the other one. */
   const [source, setSource] = useState(others.length === 1 ? others[0].id : undefined)
   const [theirs, setTheirs] = useState<Map<string, Value>>()
-  const writes = useRef(0)
+  /** How often something was saved. */
+  const rounds = useRef(0)
   const here = useRef(true)
   useEffect(() => {
     here.current = true
     return () => void (here.current = false)
   }, [])
-  /** The newest value for each setting that is on its way. */
-  const next = useRef(new Map<string, { value: Value; reset: boolean }>())
   // Skyrim changes settings too, so they are read again when somebody comes back from it.
   useEffect(() => {
     const again = () => setTurn((n) => n + 1)
@@ -189,16 +238,15 @@ export function ModSettings({
   useEffect(() => {
     if (!there) return
     let wanted = true
-    const before = writes.current
+    const before = rounds.current
     save()
       .then((target) => desk.ask('modSettings', { target }))
       .then(
         (all) => {
-          if (!wanted) return
-          setAll(all)
+          // Saving reads them itself, and a list from before or during that is older.
+          if (!wanted || rounds.current !== before) return
+          setFiles(all)
           setError('')
-          // A list from before or during a change does not have it.
-          if (writes.current === before && !next.current.size) setValues(new Map())
         },
         (err) => wanted && setError(failure(err).message),
       )
@@ -225,77 +273,138 @@ export function ModSettings({
     }
   }, [desk, compares, source])
 
-  async function change(menu: ModMenu, setting: ModSetting, value: Value, reset = false) {
-    const key = idOf(menu, setting)
-    const show = (value: Value) => setValues((all) => new Map(all).set(key, value))
-    let saved = values.get(key) ?? setting.value
-    const busy = next.current.has(key)
-    if (!busy && value === saved) return
-    next.current.set(key, { value, reset })
-    writes.current++
-    show(value)
-    if (busy) return
-    setFirst((all) => (all.has(key) ? all : new Map(all).set(key, saved)))
-    setRefused((all) => {
-      const rest = new Map(all)
-      rest.delete(key)
-      return rest
-    })
-    setState('Saving')
-    try {
-      for (let sent; sent !== next.current.get(key);) {
-        sent = next.current.get(key)!
-        // Nobody but Atrium knows the default in the file of a plugin.
-        const own = sent.reset && setting.place !== 'plugin'
-        await desk.ask('setModSetting', {
-          target: await save(),
-          name: menu.name,
-          id: setting.id,
-          value: own ? null : String(sent.value),
-          missing: setting.missing,
-        })
-        if (!logged.current.has(key)) {
-          logged.current.add(key)
-          const before = { at: Date.now(), profile: profile.id, id: key, value: saved }
-          keep(LOG, [...read<Before[]>(LOG, []), before].slice(-LATEST))
-        }
-        saved = sent.value
+  const all = useMemo(() => files && withDrafts(files, drafts), [files, drafts])
+  const byId = useMemo(() => {
+    const lines = (all?.mods ?? []).flatMap((menu) =>
+      menu.pages.flatMap(({ settings }) => settings.map((setting): Line => ({ menu, setting }))),
+    )
+    return new Map(lines.map((line) => [idOf(line.menu, line.setting), line]))
+  }, [all])
+  /** The drafts that change something. */
+  const waiting = useMemo(
+    () =>
+      Object.entries(drafts).flatMap(([key, draft]) => {
+        const line = byId.get(key)
+        const was = 'on' in draft ? files && isOn(files, key) : line?.setting.value
+        const isSame = was === ('on' in draft ? draft.on : draft.value)
+        // The mod can be gone, or only the game can change it now.
+        if (was === undefined || was === null || isSame || line?.setting.place === 'game') return []
+        return [{ key, draft, line }]
+      }),
+    [files, byId, drafts],
+  )
+
+  function put(change: (drafts: Drafts) => Drafts) {
+    const kept = read<Record<string, Drafts>>(DRAFTS, {})
+    // Saving goes on after the window was closed, and the next window can have changed them.
+    latest.current = change(here.current ? latest.current : (kept[profile.id] ?? {}))
+    keep(DRAFTS, { ...kept, [profile.id]: latest.current })
+    setDrafts(latest.current)
+  }
+  const set = (some: [key: string, draft: Draft, isSaved: boolean][]) => {
+    put((drafts) => {
+      const next = { ...drafts }
+      for (const [key, draft, isSaved] of some) {
+        delete next[key]
+        // What goes into the files right now can be another value.
+        if (!isSaved || state) next[key] = draft
       }
+      return next
+    })
+    const keys = some.map(([key]) => key)
+    setTouched((all) => new Set([...all, ...keys]))
+    setRefused((all) => new Map([...all].filter(([key]) => key && !keys.includes(key))))
+    setSaved(false)
+  }
+  const change = (some: (Use & { reset?: boolean })[]) =>
+    set(
+      some.map(({ menu, setting, value, reset }) => [
+        idOf(menu, setting),
+        { value, reset },
+        value === setting.value,
+      ]),
+    )
+  const undo = () => {
+    put(() => ({}))
+    setRefused(new Map())
+  }
+  const flip = (key: string, on: boolean) => set([[key, { on }, on === isOn(files!, key)]])
+
+  async function saveAll() {
+    setState('Saving')
+    const done = new Map<string, Draft>()
+    const reasons = new Map<string, string>()
+    const before: Before[] = []
+    try {
+      const target = await save()
+      // shortcut: one start of the program for each change, all at once if hundreds take too long.
+      for (const { key, draft, line } of waiting)
+        try {
+          if ('on' in draft) {
+            const [name, id = ''] = key.split('\n')
+            const { on } = draft
+            const change: InSaves =
+              key === TAKE ? { kind: 'take', on } : { kind: 'keep', name, id, on }
+            await desk.ask('setInSaves', { target, change })
+          } else {
+            const { menu, setting } = line!
+            // Nobody but Atrium knows the default in the file of a plugin.
+            const own = draft.reset && setting.place !== 'plugin'
+            await desk.ask('setModSetting', {
+              target,
+              name: menu.name,
+              id: setting.id,
+              value: own ? null : String(draft.value),
+              missing: setting.missing,
+            })
+            before.push({ at: Date.now(), profile: profile.id, id: key, value: setting.value })
+          }
+          done.set(key, draft)
+        } catch (err) {
+          const { message } = failure(err)
+          const text = line && message.replace(line.setting.id, nameOf(line.setting))
+          reasons.set(line ? key : '', text ?? message)
+        }
+      const all = [...read<Before[]>(LOG, []), ...before].slice(-LATEST)
+      keep(LOG, all)
+      setLog(all)
+      // What is in the files now, also other new settings of the same mod.
+      setFiles(await desk.ask('modSettings', { target: await save() }))
     } catch (err) {
-      show(saved)
-      const name = nameOf(setting)
-      const message = failure(err).message.replace(setting.id, name)
-      setRefused((all) => new Map(all).set(key, message))
-      // Leaving a field changes it too, and that can be the click that closes all this.
-      if (!here.current) tell({ kind: 'cross', title: 'Can’t change ' + name, text: message })
+      reasons.set('', failure(err).message)
+      setTurn((n) => n + 1)
     }
-    next.current.delete(key)
-    rest()
-    writes.current++
-    // The other new ones of this mod are in its file now as well, and one in a save is in all now.
-    if (setting.missing || (setting.place === 'save' && !setting.kept)) setTurn((n) => n + 1)
+    rounds.current++
+    // Somebody can have changed one of them again meanwhile.
+    put((drafts) => {
+      const isDone = ([key, draft]: [string, Draft]) =>
+        JSON.stringify(done.get(key)) === JSON.stringify(draft)
+      return Object.fromEntries(Object.entries(drafts).filter((one) => !isDone(one)))
+    })
+    setRefused(reasons)
+    setSaved(!reasons.size)
+    setState('')
+    const [text] = reasons.values()
+    if (text && !here.current)
+      tell({ kind: 'cross', title: 'Not everything is saved in Mod settings', text })
   }
 
-  /** Others can still be on their way. */
-  const rest = () => setState(next.current.size ? 'Saving' : '')
-
-  async function inSaves(change: InSaves) {
-    setState('Saving')
+  /** Puts the part for the game into the profile, or a newer one. */
+  async function add() {
+    setState('Adding it')
     try {
-      await desk.ask('setInSaves', { target: await save(), change })
-      if (change.kind === 'add') {
-        await refresh()
-        deploy.go(SAVES)
-      }
+      await desk.ask('setInSaves', { target: await save(), change: { kind: 'add' } })
+      await refresh()
+      deploy.go(SAVES)
       setTurn((n) => n + 1)
     } catch (err) {
       setError(failure(err).message)
     }
-    rest()
+    setState('')
   }
 
   async function makeMod() {
-    setState('Saving')
+    setState('Making the mod')
     try {
       const made = await desk.ask('saveModSettings', { target: await save() })
       await refresh()
@@ -306,7 +415,7 @@ export function ModSettings({
       ]
       const text = [
         `It is in your list of mods now, with ${what.filter(Boolean).join(' and ')}.`,
-        'Add it to a collection to share it. After later changes, press the button again.',
+        'Add it to a collection to share it. After new changes, make it again.',
       ]
       if (made.private.length)
         text.push(
@@ -318,12 +427,15 @@ export function ModSettings({
     } catch (err) {
       setError(failure(err).message)
     }
-    rest()
+    setState('')
   }
 
   const valueOf = useCallback(
-    (menu: ModMenu, setting: ModSetting) => values.get(idOf(menu, setting)) ?? setting.value,
-    [values],
+    (menu: ModMenu, setting: ModSetting) => {
+      const draft = drafts[idOf(menu, setting)]
+      return draft && 'value' in draft ? draft.value : setting.value
+    },
+    [drafts],
   )
   /** The switches that others need, by the name of the mod and their ID. */
   const switches = useMemo(() => {
@@ -412,13 +524,11 @@ export function ModSettings({
       .sort((a, b) => order.compare(plain(a.menu.title), plain(b.menu.title)))
   }, [all, wanted])
 
-  /** Not as the mod brought it. If nobody knows that, not as it was when the window opened. */
+  /** Not as the mod brought it. If nobody knows that, not as it was saved. */
   const differs = useCallback(
-    (menu: ModMenu, setting: ModSetting) => {
-      const now = valueOf(menu, setting)
-      return now !== (setting.default ?? first.get(idOf(menu, setting)) ?? now)
-    },
-    [first, valueOf],
+    (menu: ModMenu, setting: ModSetting) =>
+      valueOf(menu, setting) !== (setting.default ?? setting.value),
+    [valueOf],
   )
   const changedOf = (menus: ModMenu[]) =>
     menus.reduce((sum, menu) => {
@@ -430,7 +540,7 @@ export function ModSettings({
     const mods = found.flatMap(({ menu, pages }) => {
       const settings = pages
         .flatMap(({ settings }) => settings)
-        .filter((setting) => differs(menu, setting) || first.has(idOf(menu, setting)))
+        .filter((setting) => differs(menu, setting) || touched.has(idOf(menu, setting)))
       return settings.length ? [{ menu, settings }] : []
     })
     const total = mods.reduce(
@@ -438,13 +548,9 @@ export function ModSettings({
       0,
     )
     return { total, mods }
-  }, [found, first, differs])
+  }, [found, touched, differs])
   /** The newest first, as long as there is something to undo. */
   const earlier = useMemo(() => {
-    const lines = (all?.mods ?? []).flatMap((menu) =>
-      menu.pages.flatMap(({ settings }) => settings.map((setting) => ({ menu, setting }))),
-    )
-    const byId = new Map(lines.map((line) => [idOf(line.menu, line.setting), line]))
     return log
       .filter((before) => before.profile === profile.id)
       .reverse()
@@ -452,11 +558,11 @@ export function ModSettings({
         const line = byId.get(before.id)
         if (!line || line.setting.place === 'game') return []
         const differs = valueOf(line.menu, line.setting) !== before.value
-        return differs || first.has(before.id) ? [{ ...line, before, differs }] : []
+        return differs || touched.has(before.id) ? [{ ...line, before, differs }] : []
       })
-  }, [all, log, profile.id, first, valueOf])
+  }, [byId, log, profile.id, touched, valueOf])
 
-  /** What is set differently in the other profile. One that was taken over here stays, as above. */
+  /** What is set differently in the other profile. */
   const different = useMemo(() => {
     if (!theirs) return []
     return (all?.mods ?? []).flatMap((menu) => {
@@ -466,11 +572,11 @@ export function ModSettings({
           const value = theirs.get(theirId(menu.name, setting.id))
           if (value === undefined || setting.place === 'game' || setting.value === null) return []
           const same = value === valueOf(menu, setting)
-          return same && !first.has(idOf(menu, setting)) ? [] : [{ setting, value, same }]
+          return same && !touched.has(idOf(menu, setting)) ? [] : [{ setting, value, same }]
         })
       return lines.length ? [{ menu, lines }] : []
     })
-  }, [all, theirs, first, valueOf])
+  }, [all, theirs, touched, valueOf])
 
   /** What an update of its mod changed, and the file of the user does not have. Whoever went back to
    * the old value here wants that one. */
@@ -500,10 +606,10 @@ export function ModSettings({
         note={children}
         state={
           !there
-            ? `Deploy ${profile.name} to see the settings of its mods here.`
+            ? `Deploy ${profile.name} to see its settings.`
             : all
-              ? 'No mod of this profile has settings to change here.'
-              : error || 'Reading the settings of all mods'
+              ? 'No mod in this profile has settings.'
+              : error || 'Reading the settings'
         }
         buttons={
           (!there || (error && !all)) && (
@@ -528,7 +634,7 @@ export function ModSettings({
     setChosen(page)
   }
   const onKeys = chosen === KEYS && !wanted
-  const onChanged = chosen === CHANGED && !wanted && changed.mods.length > 0
+  const onChanged = chosen === CHANGED && !wanted
   const onEarlier = chosen === EARLIER && !wanted && earlier.length > 0
   const onFresh = chosen === FRESH && !wanted && fresh.length > 0
   const onTheirs = compares && !wanted && others.length > 0
@@ -540,15 +646,6 @@ export function ModSettings({
       : (found.find(({ menu }) => menu.name === chosen) ?? found[0])
   const pages = open?.pages.filter(({ settings }) => settings.length) ?? []
   const page = pages[at] ?? pages[0]
-  /** What changed since the window opened and can go back at once. */
-  const undo = all.mods.flatMap((menu) =>
-    menu.pages
-      .flatMap(({ settings }) => settings)
-      .flatMap((setting) => {
-        const was = first.get(idOf(menu, setting))
-        return was === undefined || was === valueOf(menu, setting) ? [] : [{ menu, setting, was }]
-      }),
-  )
   /** What else the key of a setting does now. */
   const alsoOf = ({ menu, setting }: Line) => {
     if (setting.kind !== 'key' || idle(menu, setting)) return []
@@ -578,7 +675,7 @@ export function ModSettings({
       <Row
         key={before ? id + before.at : id}
         {...{ setting, value }}
-        first={before ? before.value : first.get(id)}
+        first={before ? before.value : setting.value}
         use={use}
         note={note}
         error={refused.get(id)}
@@ -597,18 +694,18 @@ export function ModSettings({
           )
         }
         idle={idle(menu, setting)}
-        disabled={!!off}
-        set={(value, reset) => void change(menu, setting, value, reset)}
-        keep={(on) => void inSaves({ kind: 'keep', name: menu.name, id: setting.id, on })}
+        set={(value, reset) => change([{ menu, setting, value, reset }])}
+        keep={(on) => flip(id, on)}
       />
     )
   }
-  // shortcut: one start of the program for each setting, all at once if it takes too long.
   const takeAll = (from: Offers) =>
-    from.forEach(({ menu, lines }) =>
-      lines.forEach(({ setting, value }) => void change(menu, setting, value)),
+    change(
+      from.flatMap(({ menu, lines }) =>
+        lines.map(({ setting, value }) => ({ menu, setting, value })),
+      ),
     )
-  const busy = off ?? (state === 'Saving' ? 'Saving' : undefined)
+  const busy = off ?? (state || undefined)
   const sum = changedOf(all.mods)
   const kept = all.mods.flatMap(({ pages }) =>
     pages.flatMap(({ settings }) => settings.filter(({ kept }) => kept)),
@@ -624,15 +721,15 @@ export function ModSettings({
   /** The switch in the head: for everything, or for the open mod. */
   const every = onSaves
     ? isIn
-      ? { name: '', on: saves.on }
+      ? { key: EVERYTHING, on: saves.on }
       : undefined
     : running && open && (open.menu.leftOut || inASave(open.menu))
-      ? { name: open.menu.name, on: !open.menu.leftOut }
+      ? { key: open.menu.name + '\n', on: !open.menu.leftOut }
       : undefined
   /** Settings in files are the same for all saves. For those in a save, there is a switch. */
   const counts =
     open && open.menu.pages.some(({ settings }) => settings.some(isInAFile))
-      ? 'Counts in every save'
+      ? 'Same in every save'
       : undefined
   const title = onKeys
     ? 'All keys'
@@ -650,47 +747,48 @@ export function ModSettings({
   return (
     <Bench
       title="Mod settings"
-      close={close}
+      close={() => {
+        if (waiting.length && !state)
+          tell({
+            kind: 'warning',
+            title: `${count(waiting.length, 'change')} not saved`,
+            text: 'Open Mod settings again and press Save to use them.',
+          })
+        close()
+      }}
       note={children}
       state={
-        error ? (
+        error || refused.size ? (
           <span className="warning" role="alert">
-            {error}
+            {error ||
+              refused.get('') ||
+              `${count(refused.size, 'change')} not saved. The reason is beside each.`}
           </span>
         ) : (
-          off ||
-          (state === 'Saving'
-            ? 'Saving'
-            : sum
-              ? `${count(sum, 'setting')} changed, all saved.`
-              : 'Nothing is changed. A change here saves itself.')
+          busy ||
+          (waiting.length
+            ? `${count(waiting.length, 'change')}. Save to use them from the next launch.`
+            : saved
+              ? 'Saved for the next launch.'
+              : sum
+                ? `${count(sum, 'setting')} changed, all saved.`
+                : 'Nothing changed yet.')
         )
       }
       buttons={
         <>
-          {undo.length > 0 && (
-            <button
-              className="at-btn t-strong"
-              disabled={!!off || state === 'Saving'}
-              {...hint(
-                'Put everything back as it was when this window opened, also what you reset',
-              )}
-              onClick={() =>
-                undo.forEach(({ menu, setting, was }) => void change(menu, setting, was))
-              }
-            >
-              Undo {count(undo.length, 'change')}
+          {waiting.length > 0 && (
+            <button className="at-btn t-strong" disabled={!!state} onClick={undo}>
+              Undo changes
             </button>
           )}
           <button
-            className="at-btn t-strong"
-            disabled={!!off || state === 'Saving'}
-            {...hint(
-              'Your settings are already saved. This puts them, and your choices in the tools for outfits and NPCs, into one mod that a collection can bring to others.',
-            )}
-            onClick={() => void makeMod()}
+            className="at-btn t-strong primary"
+            disabled={!waiting.length || !!busy}
+            {...hint(busy ?? (waiting.length ? undefined : 'Change a setting first'))}
+            onClick={() => void saveAll()}
           >
-            Make a mod to share
+            Save
           </button>
         </>
       }
@@ -709,7 +807,7 @@ export function ModSettings({
               <RailLine
                 name="All keys"
                 icon="key"
-                about="The keys of all mods, first those that do more than one thing"
+                about="Every key that your mods use"
                 here={onKeys}
                 worst={allKeys.parts.some(({ lines }) => lines.some(isTwice)) ? TWICE : undefined}
                 end={allKeys.count.toLocaleString('en-US')}
@@ -720,7 +818,7 @@ export function ModSettings({
               <RailLine
                 name="In every save"
                 icon="save"
-                about="For mods that keep their settings in the save: set them once for all saves"
+                about="Set them once for all your saves"
                 here={onSaves}
                 worst={troubled ? NOT_SET : undefined}
                 end={running ? kept.length.toLocaleString('en-US') : 'Off'}
@@ -731,17 +829,17 @@ export function ModSettings({
               <RailLine
                 name="New from updates"
                 icon="downloads"
-                about="What an update of a mod changed, and you never did"
+                about="New defaults from mod updates"
                 here={onFresh}
                 end={leftOf(fresh).toLocaleString('en-US')}
                 go={() => goTo(FRESH)}
               />
             )}
-            {changed.mods.length > 0 && pinned && (
+            {pinned && (
               <RailLine
                 name="Changed"
                 icon="changed"
-                about="All settings that are not as their mods brought them"
+                about="Settings that are not at their default"
                 here={onChanged}
                 end={changed.total.toLocaleString('en-US')}
                 go={() => goTo(CHANGED)}
@@ -751,7 +849,7 @@ export function ModSettings({
               <RailLine
                 name="Earlier changes"
                 icon="earlier"
-                about="What you changed here before, the newest first"
+                about="What you saved before, newest first"
                 here={onEarlier}
                 end={earlier.filter(({ differs }) => differs).length.toLocaleString('en-US')}
                 go={() => goTo(EARLIER)}
@@ -761,7 +859,7 @@ export function ModSettings({
               <RailLine
                 name="From another profile"
                 icon="profiles"
-                about="What is set differently in your other profiles"
+                about="Copy settings from another profile"
                 here={onTheirs}
                 go={() => goTo(THEIRS)}
               />
@@ -826,8 +924,7 @@ export function ModSettings({
               <Switch
                 label={onSaves ? 'In every save' : title + ' in every save'}
                 on={every.on}
-                disabled={!!off || state === 'Saving'}
-                set={(on) => void inSaves({ kind: 'keep', name: every.name, id: '', on })}
+                set={(on) => flip(every.key, on)}
               />
             </div>
           )}
@@ -845,31 +942,45 @@ export function ModSettings({
         }
       >
         {onChanged ? (
-          changed.mods.map(({ menu, settings }) => (
-            <Settings key={menu.name} settings={settings} above={plain(menu.title)}>
-              {(setting) => {
-                const was = first.get(idOf(menu, setting))
-                const now = was === undefined || was === valueOf(menu, setting)
-                const { default: brought } = setting
-                const note = (!now || brought !== null) && (
-                  <>
-                    {!now && (
-                      <>
-                        Was <Shown {...{ setting }} value={was} />
-                        {brought !== null && '. '}
-                      </>
-                    )}
-                    {brought !== null && (
-                      <>
-                        From the mod: <Shown {...{ setting }} value={brought} />
-                      </>
-                    )}
-                  </>
-                )
-                return rowOf(menu, setting, { note })
-              }}
-            </Settings>
-          ))
+          <>
+            <Part
+              title="Share your settings"
+              about="Makes one mod with them, for a collection. Your choices in the other tools go in too."
+              aside={
+                <Tool
+                  off={busy ?? (waiting.length ? 'Save your changes first' : undefined)}
+                  onClick={() => void makeMod()}
+                >
+                  Make a mod
+                </Tool>
+              }
+            />
+            {changed.mods.map(({ menu, settings }) => (
+              <Settings key={menu.name} settings={settings} above={plain(menu.title)}>
+                {(setting) => {
+                  const was = setting.value
+                  const now = was === valueOf(menu, setting)
+                  const { default: brought } = setting
+                  const note = (!now || brought !== null) && (
+                    <>
+                      {!now && (
+                        <>
+                          Was <Shown {...{ setting }} value={was} />
+                          {brought !== null && '. '}
+                        </>
+                      )}
+                      {brought !== null && (
+                        <>
+                          Default: <Shown {...{ setting }} value={brought} />
+                        </>
+                      )}
+                    </>
+                  )
+                  return rowOf(menu, setting, { note })
+                }}
+              </Settings>
+            ))}
+          </>
         ) : onEarlier ? (
           <Group title="">
             {earlier.map(({ menu, setting, before }) => {
@@ -900,7 +1011,7 @@ export function ModSettings({
           ))
         ) : onSaves ? (
           <EverySave
-            {...{ saves, mods: all.mods, rowOf, supply }}
+            {...{ saves, mods: all.mods, rowOf, supply, add }}
             page={() =>
               desk
                 .ask('runtimePage', { dotnet: false })
@@ -908,24 +1019,22 @@ export function ModSettings({
             }
             off={busy}
             held={deploy.off}
-            change={(change) => void inSaves(change)}
+            take={(on) => flip(TAKE, on)}
           />
         ) : onFresh ? (
           <Take
             {...{ rowOf, from: fresh }}
-            off={busy}
             title={
               leftOf(fresh)
-                ? `${count(leftOf(fresh), 'setting')} with a new value`
-                : 'All new values are in use'
+                ? `${count(leftOf(fresh), 'setting')} with a new default`
+                : 'All new defaults are in use'
             }
-            about="An update of the mod brought it. You never changed these, so they still have the old one."
+            about="Mod updates brought new defaults. You still have the old ones."
             all={() => takeAll(fresh)}
           />
         ) : onTheirs ? (
           <Compare
             {...{ others, source, different, rowOf }}
-            off={busy}
             read={!!theirs || !!error}
             choose={setSource}
             all={() => takeAll(different)}
@@ -937,17 +1046,14 @@ export function ModSettings({
                 {(setting) => rowOf(open.menu, setting)}
               </Settings>
             ))}
-            {open.menu.shared && (
-              <p className="t-small muted">These settings are the same in all profiles.</p>
-            )}
+            {open.menu.shared && <p className="t-small muted">Same in all profiles.</p>}
             {running && !open.menu.leftOut && inASave(open.menu) && (
               <p className="t-small muted">
-                What stands here is from the save that you played last. What you change is set in
-                every save.
+                These are from the save you played last. Your changes go into every save.
               </p>
             )}
             {open.menu.leftOut && (
-              <p className="t-small muted">These settings stay as each save has them.</p>
+              <p className="t-small muted">Each save keeps its own settings.</p>
             )}
           </>
         ) : (
@@ -964,11 +1070,10 @@ const inASave = ({ pages }: ModMenu) =>
   pages.some(({ settings }) => settings.some(({ place, kept }) => place === 'save' || kept))
 
 const LACKS: Record<Saves['lacks'][number], string> = {
-  skyrim: 'It needs Skyrim 1.6.1170 or newer, and yours is older.',
-  skyui: 'It needs SkyUI, which has the menus of these mods.',
-  library: 'It needs Address Library with the file for your version of Skyrim.',
-  runtime:
-    'It needs the newest Visual C++ Redistributable for x64. Without it, Skyrim can crash at the start.',
+  skyrim: 'Needs Skyrim 1.6.1170 or newer. Yours is older.',
+  skyui: 'Needs SkyUI.',
+  library: 'Needs Address Library for your version of Skyrim.',
+  runtime: 'Needs the newest Visual C++ Redistributable (x64). Without it, Skyrim can crash.',
 }
 /** What is set in every save, and what could not be. */
 function EverySave({
@@ -979,7 +1084,8 @@ function EverySave({
   page,
   off,
   held,
-  change,
+  add,
+  take,
 }: {
   saves: Saves
   mods: ModMenu[]
@@ -990,15 +1096,16 @@ function EverySave({
   off?: string
   /** Why nothing can be deployed now. */
   held?: string
-  change: (change: InSaves) => void
+  add: () => Promise<void>
+  take: (on: boolean) => void
 }) {
   const why = off ?? held ?? (saves.lacks.length ? 'Something is missing for it' : undefined)
-  const add = (label: string) => (
+  const button = (label: string) => (
     <button
       className={'at-btn t-strong' + (saves.lacks.length ? '' : ' primary')}
       disabled={!!why}
       {...hint(why ?? 'Add a small mod to this profile and deploy it')}
-      onClick={() => change({ kind: 'add' })}
+      onClick={() => void add()}
     >
       {label}
     </button>
@@ -1019,21 +1126,19 @@ function EverySave({
     return (
       <div className="first">
         <p className="t-body">
-          Many mods keep their settings in the save. A new character starts without them, and you
-          set everything again.
+          Some mods keep their settings inside each save. A new character then starts without them.
         </p>
         <p className="t-body">
-          Turn this on, and Atrium remembers what you change in the menus in the game. It sets that
-          in all your saves, also for a new character.
+          Turn this on, and what you set here or in the game counts in every save.
         </p>
         {lacks}
-        {add('Turn on')}
+        {button('Turn on')}
       </div>
     )
   if (!saves.on)
     return (
       <p className="t-body">
-        Off. All settings stay as each save has them. Atrium still knows what you chose.
+        Off. Each save keeps its own settings. Your choices are still here when you turn it on.
       </p>
     )
   const rows = mods.flatMap((menu) => {
@@ -1052,20 +1157,17 @@ function EverySave({
       {lacks.length > 0 && <div className="first">{lacks}</div>}
       {saves.engine === 'old' && (
         <div className="first">
-          <p className="t-body">Atrium has a newer version of the small mod that does this.</p>
-          {add('Update')}
+          <p className="t-body">There is a newer version of the small mod for this.</p>
+          {button('Update')}
         </div>
       )}
       {saves.others.length > 0 && (
         <p className="t-body warning">
-          {list(saves.others)} also sets settings when you load a save, so Atrium sets none. Turn
-          off one of them.
+          {list(saves.others)} does the same, so Atrium sets nothing. Use only one of them.
         </p>
       )}
       {!saves.seen && (
-        <p className="t-body">
-          Start Skyrim and load a save. Atrium then knows the menus and shows their settings here.
-        </p>
+        <p className="t-body">Start Skyrim and load a save once. Then the settings are here.</p>
       )}
       {failed.length > 0 && (
         <Group title="Not set the last time">
@@ -1078,15 +1180,11 @@ function EverySave({
         title="From one save to all others"
         about={
           saves.take
-            ? 'Start Skyrim and load that save. All its settings then count in the others too.'
-            : 'Does one save have everything as you like it? Its settings can count in all others.'
+            ? 'The next save you load gives its settings to all others.'
+            : 'Copies the settings of one save into all others.'
         }
         aside={
-          <Tool
-            pressed={saves.take}
-            disabled={!!off}
-            onClick={() => change({ kind: 'take', on: !saves.take })}
-          >
+          <Tool pressed={saves.take} onClick={() => take(!saves.take)}>
             Use the next save I load
           </Tool>
         }
@@ -1103,16 +1201,16 @@ function EverySave({
       })}
       {saves.seen && !rows.length && (
         <p className="t-body">
-          Nothing yet. Change a setting in the game or here, and it is set in all your saves.
+          Nothing yet. Change a setting here or in the game, and every save gets it.
         </p>
       )}
       {silent.length > 0 && (
         <p className="t-small muted">
-          Did not answer in the game, so nothing was set there: {names(silent)}
+          Did not answer in the game, so nothing was set: {names(silent)}
         </p>
       )}
       {leftOut.length > 0 && (
-        <p className="t-small muted">Stay as each save has them: {names(leftOut)}</p>
+        <p className="t-small muted">Each save keeps its own: {names(leftOut)}</p>
       )}
     </>
   )
@@ -1128,14 +1226,12 @@ function Take({
   title,
   about,
   from,
-  off,
   rowOf,
   all,
 }: {
   title: string
   about: string
   from: Offers
-  off?: string
   rowOf: (menu: ModMenu, setting: ModSetting, more: { use: Value }) => ReactNode
   all: () => void
 }) {
@@ -1145,7 +1241,7 @@ function Take({
         title={title}
         about={about}
         aside={
-          <Tool disabled={!!off || !leftOf(from)} onClick={all}>
+          <Tool disabled={!leftOf(from)} onClick={all}>
             Use all
           </Tool>
         }
@@ -1172,7 +1268,6 @@ function Compare({
   different,
   read,
   rowOf,
-  off,
   choose,
   all,
 }: {
@@ -1182,7 +1277,7 @@ function Compare({
   /** Whether the settings of the other profile are here. */
   read: boolean
   choose: (id: string) => void
-} & Pick<ComponentProps<typeof Take>, 'rowOf' | 'off' | 'all'>) {
+} & Pick<ComponentProps<typeof Take>, 'rowOf' | 'all'>) {
   const name = others.find(({ id }) => id === source)?.name
   const left = leftOf(different)
   return (
@@ -1197,21 +1292,21 @@ function Compare({
         </div>
       )}
       {!name ? (
-        <p className="t-body">Choose a profile to see what is set differently there.</p>
+        <p className="t-body">Choose a profile to compare with.</p>
       ) : !read ? (
         <p className="t-body">Reading the settings of {name}</p>
       ) : !different.length ? (
-        <p className="t-body">{name} has no other settings for the mods of this profile.</p>
+        <p className="t-body">Nothing is different in {name}.</p>
       ) : (
         <Take
-          {...{ rowOf, off, all }}
+          {...{ rowOf, all }}
           from={different}
           title={
             left
               ? `${count(left, 'setting')} of ${name} ${left > 1 ? 'are' : 'is'} different`
               : `As in ${name} now`
           }
-          about="Here you see your own. The button beside each one says what it is there."
+          about="These are your values. The buttons take the other ones."
         />
       )}
     </>
@@ -1250,7 +1345,6 @@ type Control = {
   id: string
   setting: ModSetting
   value: Value
-  disabled: boolean
   idle?: string
   set: (value: Value) => void
 }
@@ -1265,8 +1359,8 @@ function Row({
   keep,
   ...control
 }: Omit<Control, 'id' | 'set' | 'idle'> & {
-  /** What it was before it changed here. */
-  first: Value | undefined
+  /** What Undo goes back to. */
+  first: Value
   /** What another profile has there. */
   use?: Value
   /** What it was before, or what the mod has. */
@@ -1280,12 +1374,12 @@ function Row({
   /** Whether it is set in every save. */
   keep: (on: boolean) => void
 }) {
-  const { setting, value, disabled } = control
+  const { setting, value } = control
   const id = useId()
   const name = nameOf(setting)
   const help = joined(plain(setting.help))
   const [open, setOpen] = useState(false)
-  const changed = first !== undefined && first !== value
+  const changed = first !== value
   const fixed = setting.place === 'game' || value === null
   const other = !changed && setting.default !== null && setting.default !== value
   return (
@@ -1324,7 +1418,7 @@ function Row({
             {open ? 'Less' : 'More'}
           </button>
         )}
-        {setting.missing && <span className="t-small muted">New in this version of the mod</span>}
+        {setting.missing && <span className="t-small muted">New in this version</span>}
       </div>
       {fixed ? (
         <span
@@ -1335,12 +1429,7 @@ function Row({
           Only in the game
         </span>
       ) : (
-        <Field
-          {...control}
-          {...{ id, set, idle }}
-          told={!!(note || help)}
-          disabled={disabled || !!idle}
-        />
+        <Field {...control} {...{ id, set, idle }} told={!!(note || help)} />
       )}
       {use !== undefined ? (
         <Tool
@@ -1348,7 +1437,7 @@ function Row({
           label={`Use ${inWords(setting, use)} for ${name}`}
           title={inWords(setting, use)}
           pressed={use === value}
-          disabled={disabled || use === value}
+          disabled={use === value}
           onClick={() => set(use)}
         >
           <span>
@@ -1360,9 +1449,8 @@ function Row({
           <Tool
             className="kept"
             label={`${name} in every save`}
-            title={setting.kept ? 'Leave it as each save has it' : 'Set it in all your saves'}
+            title={setting.kept ? 'Let each save keep its own' : 'Set it in all your saves'}
             pressed={setting.kept}
-            disabled={disabled}
             onClick={() => keep(!setting.kept)}
           >
             In every save
@@ -1377,10 +1465,9 @@ function Row({
             changed
               ? undefined
               : setting.place === 'save'
-                ? 'Go back to what it was before'
-                : 'Go back to the default of the mod'
+                ? 'Use what it was before'
+                : 'Use the default of the mod'
           }
-          disabled={disabled}
           onClick={() => (changed ? set(first) : set(setting.default, true))}
         >
           {changed ? 'Undo' : 'Reset'}
@@ -1412,15 +1499,17 @@ const settled =
     return () => el.removeEventListener('change', change)
   }
 
-function Field({ id, setting, value, disabled, idle, told, set }: Control & { told: boolean }) {
+function Field({ id, setting, value, idle, told, set }: Control & { told: boolean }) {
   const [draft, setDraft] = useState(String(value))
   /** Somebody wants a number that has no name. */
   const [other, setOther] = useState(false)
   useEffect(() => setDraft(String(value)), [value])
   const name = nameOf(setting)
   const about = [told && id + 'help', idle && id + 'idle'].filter(Boolean)
+  const disabled = !!idle
   const says = { id, disabled, 'aria-describedby': about.join(' ') || undefined }
-  const number = typeof value === 'number'
+  // A refused value can be anything.
+  const number = typeof setting.value === 'number'
   const finish = (text: string) => {
     const typed = number ? Number(text.trim().replace(',', '.')) : text
     // What is no number goes as it is, and the answer says what it has to be.
@@ -1543,7 +1632,14 @@ function Field({ id, setting, value, disabled, idle, told, set }: Control & { to
   }
 }
 
-function Key({ id, setting, value, disabled, set, name }: Control & { name: string }) {
+function Key({
+  id,
+  setting,
+  value,
+  disabled,
+  set,
+  name,
+}: Control & { name: string; disabled: boolean }) {
   const [waiting, setWaiting] = useState(false)
   const [unknown, setUnknown] = useState(false)
   const now = keyName(Number(value))

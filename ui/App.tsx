@@ -1660,7 +1660,7 @@ export function App(props: AppProps) {
               profile={saved}
               others={data.profiles.filter(({ id }) => id !== saved.id)}
               installed={installed}
-              off={running.includes('game') ? 'Close Skyrim to change settings.' : held}
+              off={running.includes('game') ? 'Close Skyrim to save your changes.' : held}
               deploy={{
                 off: held ?? off,
                 go: (at = popup.at) => {

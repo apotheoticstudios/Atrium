@@ -130,7 +130,7 @@ const SAVES: Saves = {
   ...{ engine: 'on', lacks: [], on: true },
   ...{ take: false, seen: true, others: [] },
 }
-/** A deployed profile whose mods have these settings. A change takes until `answer` is called. */
+/** A deployed profile whose mods have these settings. If it is slow, each change takes until `answer`. */
 async function open(
   more: {
     slow?: boolean
@@ -142,6 +142,8 @@ async function open(
     others?: Record<string, Theirs[]>
     /** What these wait for. */
     theirs?: () => Promise<void> | void
+    /** Without it, a change is in the list afterwards, as in the files. */
+    asIs?: boolean
   } = {},
 ) {
   await dispatch({ type: 'load' })
@@ -157,6 +159,7 @@ async function open(
     others.set(selectedId!, theirs)
   }
   if (others.size) await dispatch({ type: 'select', id: 'default' })
+  const mods = more.mods ?? structuredClone(MODS)
   const sent: Sent[] = []
   const saves: InSaves[] = []
   const waiting: (() => void)[] = []
@@ -164,7 +167,7 @@ async function open(
   const ask = (async (type: string, body: Sent) => {
     if (type === 'modSettings') {
       if (lists++) await more.list?.()
-      return structuredClone(more.mods ?? MODS)
+      return structuredClone(mods)
     }
     if (type === 'saveModSettings') return more.made!()
     if (type === 'otherSettings') await more.theirs?.()
@@ -177,6 +180,12 @@ async function open(
     sent.push({ name, id, value, missing })
     if (more.slow) await new Promise<void>((done) => waiting.push(done))
     if (more.refuse) throw { code: 'MOD_SETTINGS', message: more.refuse }
+    if (more.asIs) return null
+    const all = mods.mods.find((menu) => menu.name === name)!.pages.flatMap((page) => page.settings)
+    const one = all.find((setting) => setting.id === id)!
+    if (value === null) one.value = one.default
+    else if (typeof one.value === 'number') one.value = Number(value)
+    else one.value = typeof one.value === 'boolean' ? value === 'true' : value
     return null
   }) as Desk['ask']
   await mount({ desk: { ...desk, ask } })
@@ -219,13 +228,18 @@ async function enter(el: HTMLElement, value: string) {
   await act(async () => el.blur())
   await wait()
 }
+const saveAll = async () => {
+  await press('Save')
+  await wait()
+}
+const status = () => text('.at-bench footer [role=status]')
 const settle = async (el: HTMLElement, value: string) => {
   await type(el, value)
   await act(async () => el.dispatchEvent(new Event('change', { bubbles: true })))
   await wait()
 }
 
-test('every kind of setting saves itself, as the program takes it', async () => {
+test('every kind of setting is saved with one button, as the program takes it', async () => {
   const { sent } = await open()
   expect(mods()).toEqual(['Magic Lamp7', 'Quiet Rain2'])
   expect(text('.at-logbar h2')).toBe('Magic Lamp')
@@ -242,19 +256,24 @@ test('every kind of setting saves itself, as the program takes it', async () => 
   await type(row('Shape').querySelector('select')!, '0')
   await settle(row('Glow').querySelector('[type=color]')!, '#00ff00')
   await press('Names')
+  expect(button('Save')!.disabled).toBe(false)
   await enter(row('Name').querySelector('input')!, 'a = "b"')
+  expect(sent).toEqual([])
+  expect(status()).toBe('5 changes. Save to use them from the next launch.')
+  await saveAll()
   expect(sent.map(({ id, value }) => [id, value])).toEqual([
     ['bOn', 'false'],
-    ['fSize', '2'],
     ['fSize', '0.5'],
     ['iShape', '0'],
     ['iGlow', '#00ff00'],
     ['sName', 'a = "b"'],
   ])
-  expect(text('.at-bench [role=status]')).toBe('6 settings changed, all saved.')
-  // Leaving a field as it was saves nothing.
+  expect(status()).toBe('Saved for the next launch.')
+  expect(button('Save')!.disabled).toBe(true)
+  expect(button('Undo changes')).toBeUndefined()
+  // Leaving a field as it was is no change.
   await enter(row('Name').querySelector('input')!, 'a = "b"')
-  expect(sent).toHaveLength(6)
+  expect(button('Save')!.disabled).toBe(true)
 })
 
 test('a change can be undone, and an older one goes back to the default', async () => {
@@ -270,9 +289,8 @@ test('a change can be undone, and an older one goes back to the default', async 
   await act(async () => lines()[1].click())
   // Only Atrium knows what the file of a plugin had at first.
   await press('Reset Drops')
+  await saveAll()
   expect(sent.map(({ id, value }) => [id, value])).toEqual([
-    ['bOn', 'false'],
-    ['bOn', 'true'],
     ['fSize', null],
     ['iDrops:Main', '5'],
   ])
@@ -287,6 +305,7 @@ test('all settings that are not as the mods brought them are on one page', async
   await act(async () => changed()!.click())
   expect(text('.at-logbar h2')).toBe('Changed')
   const all = [
+    ['Share your settings'],
     ['Magic Lamp', 'Lamp burns'],
     ['Magic Lamp · Light', 'Size'],
     ['Quiet Rain', 'Drops'],
@@ -297,102 +316,147 @@ test('all settings that are not as the mods brought them are on one page', async
   // Both stay below the mouse, but they do not count any more.
   expect(groups()).toEqual(all)
   expect(changed()!.textContent).toBe('Changed1')
-  expect(sent.map(({ name, value }) => [name, value])).toEqual([
-    ['Lamp', 'false'],
-    ['Rain.ini', '5'],
-    ['Lamp', 'true'],
-  ])
+  await saveAll()
+  expect(groups()).toEqual(all)
+  expect(sent.map(({ name, value }) => [name, value])).toEqual([['Rain.ini', '5']])
   await type(query<HTMLInputElement>('.at-bench [type=search]'), 'rain')
   expect(changed()).toBeUndefined()
   expect(text('.at-logbar h2')).toBe('Quiet Rain')
 })
 
-test('everything that changed since the window opened can go back at once', async () => {
+test('all changes that are not saved can go back at once', async () => {
   const { sent } = await open()
   const marks = () => lines().map((ln) => ln.classList.contains('own'))
   expect(marks()).toEqual([true, true])
   expect(text('.at-bench > footer')).not.toContain('Undo')
   await press('Reset Size')
-  expect(button('Undo 1 change')).toBeDefined()
+  expect(button('Undo changes')).toBeDefined()
   expect(marks()).toEqual([false, true])
   await type(row('Shape').querySelector('select')!, '0')
   await act(async () => lines()[1].click())
   await enter(row('Drops').querySelector('input')!, '9')
-  sent.length = 0
-  await press('Undo 3 changes')
-  await wait()
-  expect(sent.map(({ id, value }) => [id, value])).toEqual([
-    ['fSize', '1.5'],
-    ['iShape', '1'],
-    ['iDrops:Main', '3'],
-  ])
+  await press('Undo changes')
   expect(row('Drops').querySelector('input')!.value).toBe('3')
   expect(text('.at-bench > footer')).not.toContain('Undo')
   expect(marks()).toEqual([true, true])
-  expect(text('.at-bench [role=status]')).toBe('2 settings changed, all saved.')
+  expect(status()).toBe('2 settings changed, all saved.')
+  expect(button('Save')!.disabled).toBe(true)
+  expect(sent).toEqual([])
 })
 
-test('without a change there is no line for it', async () => {
+test('without a change there is nothing to save', async () => {
   const mods = structuredClone(MODS)
   for (const { pages } of mods.mods)
     for (const setting of pages.flatMap(({ settings }) => settings)) setting.default = setting.value
   await open({ mods })
-  expect(changed()).toBeUndefined()
-  expect(text('.at-bench [role=status]')).toBe('Nothing is changed. A change here saves itself.')
+  expect(changed()!.textContent).toBe('Changed0')
+  expect(status()).toBe('Nothing changed yet.')
+  expect(button('Save')!.dataset.hint).toBe('Change a setting first')
 })
 
-test('a refused value says why, and the old one is back', async () => {
+test('a refused value says why, and waits for a better one', async () => {
   const { sent } = await open({ refuse: 'fSize must be a number from 0 to 2.5.' })
   await enter(labelled('Size, as a number'), 'big')
+  await saveAll()
   expect(sent).toEqual([{ name: 'Lamp', id: 'fSize', value: 'big' }])
-  expect(row('Size').querySelector('[role=alert]')!.textContent).toBe(
-    'Size must be a number from 0 to 2.5.',
-  )
-  expect(labelled<HTMLInputElement>('Size, as a number').value).toBe('1.5')
+  const says = () => row('Size').querySelector('[role=alert]')?.textContent
+  expect(says()).toBe('Size must be a number from 0 to 2.5.')
+  expect(status()).toBe('1 change not saved. The reason is beside each.')
+  expect(labelled<HTMLInputElement>('Size, as a number').value).toBe('big')
+  expect(button('Save')!.disabled).toBe(false)
+  // The next one is a number again, and what was right before is no change.
+  await enter(labelled('Size, as a number'), '1.5')
+  expect(says()).toBeUndefined()
   expect(row('Size').dataset.changed).toBeUndefined()
-  expect(text('.at-bench [role=status]')).toBe('2 settings changed, all saved.')
+  expect(button('Save')!.disabled).toBe(true)
 })
 
-test('only the last of many quick changes follows the one on its way', async () => {
+test('what changes while it saves waits for the next time', async () => {
   const { sent, answer, lists } = await open({ slow: true })
-  for (const value of ['0', '0.5', '2', '2.5'])
-    await settle(row('Size').querySelector('[type=range]')!, value)
-  expect(sent.map(({ value }) => value)).toEqual(['0'])
-  expect(text('.at-bench [role=status]')).toBe('Saving')
-  // A list that is older than the change does not take it back.
+  const size = (value: string) => settle(row('Size').querySelector('[type=range]')!, value)
+  await size('0')
+  await press('Lamp burns')
+  await press('Save')
+  await wait()
+  expect(status()).toBe('Saving')
+  expect([button('Save')!.disabled, button('Undo changes')!.disabled]).toEqual([true, true])
+  // One is on its way, and somebody wants both as they were.
+  await size('1.5')
+  await press('Lamp burns')
+  // A list from before the end takes nothing back.
   const before = lists()
   await act(async () => window.dispatchEvent(new Event('focus')))
   await wait()
   expect(lists()).toBe(before + 1)
   await answer()
-  expect(sent.map(({ value }) => value)).toEqual(['0', '2.5'])
+  await wait()
+  expect(status()).toBe('Saving')
   await answer()
   await wait()
-  expect(text('.at-bench [role=status]')).toBe('2 settings changed, all saved.')
-  expect(labelled<HTMLInputElement>('Size, as a number').value).toBe('2.5')
-  await press('Undo Size')
-  await answer()
-  expect(sent.at(-1)!.value).toBe('1.5')
+  expect(sent.map(({ value }) => value)).toEqual(['0', 'false'])
+  expect(status()).toBe('2 changes. Save to use them from the next launch.')
+  expect(labelled<HTMLInputElement>('Size, as a number').value).toBe('1.5')
+  expect(labelled('Lamp burns').getAttribute('aria-checked')).toBe('true')
 })
 
-test('a list from before a change does not take it back', async () => {
+test('a list from before saving does not take it back', async () => {
   let arrive = () => {}
-  const { sent } = await open({ list: () => new Promise((done) => (arrive = done)) })
+  let first = true
+  const mods = structuredClone(MODS)
+  const old = structuredClone(MODS)
+  const { sent } = await open({
+    mods,
+    list: () => (first ? new Promise((done) => (arrive = done)) : undefined!),
+  })
   await act(async () => window.dispatchEvent(new Event('focus')))
+  first = false
   await press('Lamp burns')
+  await saveAll()
   expect(sent).toHaveLength(1)
-  expect(text('.at-bench [role=status]')).toBe('3 settings changed, all saved.')
+  expect(status()).toBe('Saved for the next launch.')
+  // The slow one comes now, as it was.
+  const now = structuredClone(mods.mods)
+  mods.mods = old.mods
   await act(async () => arrive())
   expect(labelled('Lamp burns').getAttribute('aria-checked')).toBe('false')
   // The next one is newer, and what Skyrim wrote counts.
   await act(async () => window.dispatchEvent(new Event('focus')))
-  await act(async () => arrive())
+  await wait()
   expect(labelled('Lamp burns').getAttribute('aria-checked')).toBe('true')
+  mods.mods = now
+})
+
+test('changes that are not saved are still there the next time', async () => {
+  const { sent } = await open()
+  await press('Lamp burns')
+  await act(async () => lines()[1].click())
+  await press('Reset Drops')
+  await press('Close')
+  expect(text('.at-note')).toContain('2 changes not saved')
+  await openMenus()
+  await wait(100)
+  expect(status()).toBe('2 changes. Save to use them from the next launch.')
+  // Also one that is at its default again.
+  await act(async () => changed()!.click())
+  expect(groups().slice(1)).toEqual([
+    ['Magic Lamp', 'Lamp burns'],
+    ['Magic Lamp · Light', 'Size'],
+    ['Quiet Rain', 'Drops'],
+  ])
+  await saveAll()
+  expect(sent.map(({ id, value }) => [id, value])).toEqual([
+    ['bOn', 'false'],
+    ['iDrops:Main', '5'],
+  ])
+  await press('Close')
+  await openMenus()
+  await wait(100)
+  expect(status()).toBe('2 settings changed, all saved.')
 })
 
 test('a key is pressed, and says what else it does', async () => {
   const { sent } = await open()
-  const press = (code: string) =>
+  const hit = (code: string) =>
     act(async () => {
       const event = new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true })
       row('Lamp key').querySelector('button')!.dispatchEvent(event)
@@ -402,21 +466,21 @@ test('a key is pressed, and says what else it does', async () => {
     return (key.querySelector('kbd') ?? key).textContent
   }
   expect(says()).toBe('L')
-  await press('KeyP')
+  await hit('KeyP')
   expect(sent).toEqual([])
   await act(async () => row('Lamp key').querySelector('button')!.click())
-  await press('BrowserBack')
+  await hit('BrowserBack')
   expect(says()).toBe('Skyrim has no such key')
-  await press('Escape')
+  await hit('Escape')
   expect(says()).toBe('L')
   await act(async () => row('Lamp key').querySelector('button')!.click())
   expect(says()).toBe('Press a key, Esc to cancel')
   // The same key again is no change.
-  await press('KeyL')
+  await hit('KeyL')
   expect(sent).toEqual([])
   await act(async () => row('Lamp key').querySelector('button')!.click())
-  await press('KeyP')
-  await wait()
+  await hit('KeyP')
+  await saveAll()
   expect(sent).toEqual([{ name: 'Lamp', id: 'iKey', value: '25' }])
   expect(says()).toBe('P')
   const also = 'Also used by Skyrim (“Magic”) and Quiet Rain (“Rain key”)'
@@ -455,7 +519,7 @@ test('all keys are on one page, and those that do two things come first', async 
     row('Rain key').querySelector('button')!.dispatchEvent(event)
   })
   await wait()
-  expect(sent).toEqual([{ name: 'Rain.ini', id: 'iRainKey', value: '48' }])
+  expect(sent).toEqual([])
   // It stays where it is, so that Undo is still below the mouse.
   expect(groups()).toEqual(before)
   expect(row('Rain key').textContent).not.toContain('Also')
@@ -534,7 +598,7 @@ test('the search looks through all mods', async () => {
   await type(labelled('Search all settings'), '')
   expect(mods()).toHaveLength(2)
   expect(text('.at-bench nav > p')).toBe('1 file cannot be read')
-  expect(text('.at-mcm')).toContain('These settings are the same in all profiles.')
+  expect(text('.at-mcm')).toContain('Same in all profiles.')
 })
 
 test('changed settings can be saved as a mod', async () => {
@@ -545,7 +609,13 @@ test('changed settings can be saved as a mod', async () => {
     private: [],
   })
   await open({ made: () => made() })
-  await press('Make a mod to share')
+  await press('Lamp burns')
+  await act(async () => changed()!.click())
+  // It would not have what is not saved.
+  expect(button('Make a mod')!.dataset.hint).toBe('Save your changes first')
+  expect(button('Make a mod')!.disabled).toBe(true)
+  await press('Undo changes')
+  await press('Make a mod')
   // The window stays open and says it itself, because nothing behind it can be pressed.
   expect(text('.at-bench .at-note')).toContain('Made the mod “Settings of Default”')
   const where = 'It is in your list of mods now, with 2 files with changed settings.'
@@ -554,7 +624,7 @@ test('changed settings can be saved as a mod', async () => {
   expect(text('body')).not.toContain('Not in it')
   expect(button('Show files')).toBeUndefined()
   made = () => ({ name: 'Mine', files: 1, lists: [], private: ['SKSE/Plugins/Talk.ini'] })
-  await press('Make a mod to share')
+  await press('Make a mod')
   expect(text('body')).toContain('Not in it: SKSE/Plugins/Talk.ini, because of a key')
   expect(button('Show files')).toBeUndefined()
   made = () => ({
@@ -563,23 +633,23 @@ test('changed settings can be saved as a mod', async () => {
     lists: [],
     private: ['1.ini', '2.ini', '3.ini', '4.ini'],
   })
-  await press('Make a mod to share')
+  await press('Make a mod')
   expect(text('body')).toContain('Not in it: 1.ini, 2.ini and 2 more, because of a key')
   expect(button('Show files')).toBeTruthy()
   made = () => ({ name: 'Mine', files: 0, lists: ['outfits', 'clothing', 'looks'], private: [] })
-  await press('Make a mod to share')
+  await press('Make a mod')
   const three = 'Outfit builder, NPC clothing and NPC looks'
   expect(text('body')).toContain(`now, with your choices in ${three}.`)
   expect(text('body')).not.toContain('0 files')
   made = () => ({ name: 'Mine', files: 1, lists: ['looks'], private: [] })
-  await press('Make a mod to share')
+  await press('Make a mod')
   expect(text('body')).toContain('1 file with changed settings and your choices in NPC looks.')
   made = () => {
     throw { code: 'NO_CHANGED_SETTINGS', message: 'All settings are as the mods brought them.' }
   }
-  await press('Make a mod to share')
+  await press('Make a mod')
   expect(text('.at-bench')).toContain('All settings are as the mods brought them.')
-  expect(button('Make a mod to share')!.disabled).toBe(false)
+  expect(button('Make a mod')!.disabled).toBe(false)
 })
 
 test('it is a window that Tools and its pin open, and that closes without losing anything', async () => {
@@ -593,12 +663,14 @@ test('it is a window that Tools and its pin open, and that closes without losing
   // The dialog stays, and only the text goes back.
   expect([escape.defaultPrevented, field.value]).toEqual([true, '3'])
   await enter(field, '99')
+  await press('Save')
+  await wait()
   await press('Close')
   expect(document.querySelector('.at-bench')).toBeNull()
   expect(sent).toHaveLength(1)
   await answer()
   await wait()
-  expect(text('.at-note')).toContain('Can’t change Drops')
+  expect(text('.at-note')).toContain('Not everything is saved in Mod settings')
   expect(text('.at-note')).toContain('From 0 to 9.')
 
   await press('Pin Mod settings')
@@ -616,7 +688,7 @@ test('it is a window that Tools and its pin open, and that closes without losing
 
 test('what was changed before can still be undone after the window was closed', async () => {
   const mods = structuredClone(MODS)
-  const [lamp, rain] = mods.mods.map(({ pages }) => pages[0].settings)
+  const [lamp] = mods.mods.map(({ pages }) => pages[0].settings)
   const { sent } = await open({ mods })
   const early = () =>
     [...document.querySelectorAll<HTMLElement>('.at-bench .ln')].find((ln) =>
@@ -631,12 +703,11 @@ test('what was changed before can still be undone after the window was closed', 
   await enter(row('Drops').querySelector('input')!, '4')
   await enter(row('Drops').querySelector('input')!, '6')
   await act(async () => lines()[0].click())
-  await act(async () => row('Shape').querySelector('select')!.focus())
   await press('Lamp burns')
-  // The window itself still has Undo for these.
+  // Until they are saved, the window itself has Undo for these.
   expect(early()).toBeUndefined()
-  Object.assign(rain[0], { value: 6 })
-  Object.assign(lamp[0], { value: false })
+  await saveAll()
+  expect(early()!.textContent).toBe('Earlier changes2')
   await again()
   expect(early()!.textContent).toBe('Earlier changes2')
   await act(async () => early()!.click())
@@ -647,13 +718,12 @@ test('what was changed before can still be undone after the window was closed', 
   expect(row('Drops').textContent).toContain('Was 3 until')
   sent.length = 0
   await press('Undo Drops')
-  await wait()
-  expect(sent).toEqual([{ name: 'Rain.ini', id: 'iDrops:Main', value: '3' }])
   // It stays below the mouse, but there is nothing left to undo.
   expect(row('Drops').querySelector('input')!.value).toBe('3')
   expect(button('Undo Drops')).toBeUndefined()
   expect(early()!.textContent).toBe('Earlier changes1')
-  Object.assign(rain[0], { value: 3 })
+  await saveAll()
+  expect(sent).toEqual([{ name: 'Rain.ini', id: 'iDrops:Main', value: '3' }])
   // One whose mod is gone, and one of another profile, cannot be undone here.
   lamp.shift()
   const kept = JSON.parse(localStorage.getItem('atrium.changed-settings')!) as object[]
@@ -696,9 +766,8 @@ test('settings of another profile can be taken over', async () => {
   await wait()
   expect(text('.at-mcm h3')).toBe('As in Quest now')
   expect(button('Use all')).toHaveProperty('disabled', true)
+  await saveAll()
   expect(sent.map(({ id, value }) => [id, value])).toEqual([
-    ['bOn', 'false'],
-    ['bOn', 'true'],
     ['bOn', 'false'],
     ['iShape', '0'],
     ['iDrops:Main', '9'],
@@ -719,7 +788,7 @@ test('what an update changed and nobody chose can be taken over', async () => {
   const line = () => lineOf('New from updates')!
   expect(line().textContent).toBe('New from updates3')
   await act(async () => line().click())
-  expect(text('.at-mcm h3')).toBe('3 settings with a new value')
+  expect(text('.at-mcm h3')).toBe('3 settings with a new default')
   expect(groups().slice(1)).toEqual([
     ['Magic Lamp', 'Lamp burns'],
     ['Magic Lamp · Light', 'Size'],
@@ -730,11 +799,12 @@ test('what an update changed and nobody chose can be taken over', async () => {
   expect(line().textContent).toBe('New from updates2')
   await press('Use all')
   await wait()
-  expect(text('.at-mcm h3')).toBe('All new values are in use')
+  expect(text('.at-mcm h3')).toBe('All new defaults are in use')
   expect(button('Use all')).toHaveProperty('disabled', true)
+  await saveAll()
   expect(sent.map(({ id, value }) => [id, value])).toEqual([
-    ['fSize', '2'],
     ['bOn', 'false'],
+    ['fSize', '2'],
     ['iDrops:Main', '5'],
   ])
   // After the next look into the files, there is nothing new any more.
@@ -827,9 +897,8 @@ test('a number whose file says what it means can be chosen by its name', async (
   await type(field()!, '7')
   await act(async () => field()!.blur())
   expect(field()!.value).toBe('7')
-  await wait()
-  expect(sent.map(({ value }) => value)).toEqual(['1', '7'])
-  drops.value = 7
+  await saveAll()
+  expect(sent.map(({ value }) => value)).toEqual(['7'])
   await press('Close')
   await openMenus()
   await wait(100)
@@ -856,8 +925,8 @@ test('a number whose file says its limits has a slider, but can be any other', a
   await type(field(), '-1')
   await act(async () => field().blur())
   expect(slider()).toBeNull()
-  await wait()
-  expect(sent.map(({ value }) => value)).toEqual(['12', '-1'])
+  await saveAll()
+  expect(sent.map(({ value }) => value)).toEqual(['-1'])
 })
 
 test('a long explanation opens on demand, and lines cut by hand are joined', async () => {
@@ -948,9 +1017,7 @@ test('with more than two profiles, somebody says which one is meant', async () =
   expect(text('.at-mcm .t-body')).toContain('Choose a profile')
   await press('Quest')
   await wait()
-  expect(text('.at-mcm > .t-body')).toBe(
-    'Quest has no other settings for the mods of this profile.',
-  )
+  expect(text('.at-mcm > .t-body')).toBe('Nothing is different in Quest.')
   await press('Winter')
   await wait()
   expect(button('Winter')!.getAttribute('aria-pressed')).toBe('true')
@@ -998,7 +1065,7 @@ test('it opens with the search for one setting', async () => {
   host.remove()
 })
 
-test('new settings of an update are marked, and go into the file with the first change', async () => {
+test('new settings of an update are marked, and go into the file with the others', async () => {
   const mods = structuredClone(MODS)
   const fresh = { kind: 'number', whole: true, place: 'plugin', missing: true } as const
   const rain = mods.mods[1].pages[0].settings
@@ -1013,8 +1080,9 @@ test('new settings of an update are marked, and go into the file with the first 
     ['Drops', 'Wind', 'Fog'].map((name) => row(name).textContent!.includes('New in this version'))
   expect(marked()).toEqual([false, true, true])
   await enter(row('Drops').querySelector('input')!, '4')
-  expect(lists()).toBe(1)
   await enter(row('Wind').querySelector('input')!, '7')
+  expect(lists()).toBe(1)
+  await saveAll()
   expect(sent.map(({ id, missing }) => [id, missing])).toEqual([
     ['iDrops:Main', undefined],
     ['iWind', true],
@@ -1023,7 +1091,7 @@ test('new settings of an update are marked, and go into the file with the first 
   expect(marked()).toEqual([false, false, false])
 })
 
-test('nothing changes while Skyrim runs, and the window needs a deploy', async () => {
+test('while Skyrim runs, changes wait, and the window needs a deploy', async () => {
   await open()
   const live = { id: 1, game: true, subject: 'Skyrim', hung: false, processes: [] }
   const ask = (async (type: string, body: object) => {
@@ -1035,16 +1103,17 @@ test('nothing changes while Skyrim runs, and the window needs a deploy', async (
   await wait(200)
   await openMenus()
   await wait(100)
-  expect(text('.at-bench')).toContain('Close Skyrim to change settings.')
-  const controls = document.querySelectorAll<HTMLInputElement>('.at-mcm li :is(input, button)')
-  expect(controls.length).toBeGreaterThan(5)
-  expect([...controls].every((control) => control.disabled)).toBe(true)
+  await press('Lamp burns')
+  expect(row('Lamp burns').dataset.changed).toBe('true')
+  expect(status()).toBe('Close Skyrim to save your changes.')
+  expect(button('Save')!.disabled).toBe(true)
+  await press('Close')
 
   const { id } = bridge({ deployment: { type: 'preview', target: null } }) as { id: string }
   bridge({ deployment: { type: 'apply', id } })
   await mount({ desk: { ...desk, ask } })
   await openMenus()
-  expect(text('.at-bench')).toContain('Deploy Default to see the settings of its mods here.')
+  expect(text('.at-bench')).toContain('Deploy Default to see its settings.')
   expect(button('Deploy')!.disabled).toBe(true)
 })
 
@@ -1069,10 +1138,12 @@ test('it works with the library and a program, from the file and back into it', 
   expect(mods()).toEqual(['Oak1', 'Quiet Rain1'])
   await act(async () => lines()[1].click())
   await enter(row('Drops').querySelector('input')!, '9')
-  await wait(300)
+  await press('Save')
+  await wait(500)
   const file = join(folder, 'SKSE', 'Plugins', 'Rain.ini')
   expect(readFileSync(file, 'utf8')).toBe('iDrops=9')
-  await press('Make a mod to share')
+  await act(async () => changed()!.click())
+  await press('Make a mod')
   await wait(300)
   expect(text('body')).toContain('2 files with changed settings')
   const { variants } = await dispatch({ type: 'load' })
@@ -1084,20 +1155,24 @@ test('it works with the library and a program, from the file and back into it', 
   await act(async () => lines()[1].click())
   expect(row('Drops').querySelector('input')!.value).toBe('9')
   await enter(row('Drops').querySelector('input')!, 'refuse')
-  await wait(300)
+  await press('Save')
+  await wait(500)
   expect(row('Drops').textContent).toContain('Not this value.')
+  await press('Undo Drops')
   await press('Reset Drops')
-  await wait(300)
+  await press('Save')
+  await wait(500)
   expect(readFileSync(file, 'utf8')).toBe('iDrops=3')
 
   // One press puts the part for the game into the profile, deploys it and comes back to its page.
   await act(async () => lineOf('In every save')!.click())
   await press('Turn on')
-  await until(() => say().includes('Start Skyrim and load a save.'))
+  await until(() => say().includes('Start Skyrim and load a save once.'))
   expect(lineOf('In every save')!.textContent).toBe('In every save0')
   expect(existsSync(join(folder, 'SKSE', 'Plugins', 'InGame.dll'))).toBe(true)
   await press('Use the next save I load')
-  await wait(300)
+  await press('Save')
+  await wait(500)
   const wishes = join(folder, 'SKSE', 'Plugins', 'AtriumSettings.txt')
   expect(readFileSync(wishes, 'utf8')).toBe('take true\n')
 
@@ -1173,23 +1248,36 @@ test('one page has what is set in every save, and what was not', async () => {
   await press('Cold hurts in every save')
   await press('Use the next save I load')
   await press('In every save')
+  expect(saves).toEqual([])
+  expect(say()).toContain('Off. Each save keeps its own settings.')
+  await press('In every save')
+  expect(labelled('Cold hurts in every save').getAttribute('aria-pressed')).toBe('false')
+  expect(status()).toBe('2 changes. Save to use them from the next launch.')
+  await press('In every save')
+  await saveAll()
   const cold = { kind: 'keep', name: 'FrostMenu', id: 'a\tb\tCold', on: false }
   const none = { kind: 'keep', name: '', id: '', on: false }
   expect(saves).toEqual([cold, { kind: 'take', on: true }, none])
-  expect(lists()).toBe(4)
+  expect(lists()).toBe(2)
 
   // The mod has its own switch, and what is changed there is set in every save.
   await act(async () => lineOf('Frost')!.click())
   expect(button('Snow in every save')).toBeUndefined()
   await act(async () => labelled('Snow').click())
-  await until(() => sent.length)
-  expect(sent).toEqual([{ name: 'FrostMenu', id: 'a\tb\tSnow', value: 'true' }])
-  await until(() => lists() === 5)
-  expect(lists()).toBe(5)
+  // A new value goes into every save again, and leaving it to each save takes the value back.
+  await act(async () => labelled('Ice').click())
+  expect(labelled('Ice in every save').getAttribute('aria-pressed')).toBe('true')
+  await press('Ice in every save')
+  expect(labelled('Ice').getAttribute('aria-checked')).toBe('true')
   await press('Frost in every save')
-  expect(saves.at(-1)).toEqual({ kind: 'keep', name: 'FrostMenu', id: '', on: false })
+  expect(say()).toContain('Each save keeps its own settings.')
+  await saveAll()
+  expect(sent).toEqual([{ name: 'FrostMenu', id: 'a\tb\tSnow', value: 'true' }])
+  expect(saves.slice(3)).toEqual([
+    { ...cold, id: 'a\tb\tIce' },
+    { kind: 'keep', name: 'FrostMenu', id: '', on: false },
+  ])
   expect(row('Twin').textContent).toContain('Only in the game')
-  expect(say()).toContain('from the save that you played last')
 })
 
 test('settings in saves say what is missing', async () => {
@@ -1197,7 +1285,7 @@ test('settings in saves say what is missing', async () => {
   await open({ mods, list: async () => {} })
   await act(async () => lineOf('In every save')!.click())
   expect(lineOf('In every save')!.textContent).toContain('Off')
-  expect(say()).toContain('A new character starts without them')
+  expect(say()).toContain('A new character then starts without them')
   expect(button('Turn on')).toBeDefined()
   expect(document.querySelector('.at-bench [role=switch][aria-label="In every save"]')).toBeNull()
   const show = async (saves: Partial<Saves>, menu?: Partial<ModMenu>) => {
@@ -1207,7 +1295,7 @@ test('settings in saves say what is missing', async () => {
     await wait(50)
   }
   await show({ on: false })
-  expect(say()).toContain('Off. All settings stay as each save has them.')
+  expect(say()).toContain('Off. Each save keeps its own settings.')
   const marked = () => lineOf('In every save')!.textContent!.includes('Something is not set')
   expect(marked()).toBe(false)
   await show({ others: ['MCM Memory'] })
@@ -1216,15 +1304,15 @@ test('settings in saves say what is missing', async () => {
   expect(marked()).toBe(true)
   await show({ seen: false })
   expect(marked()).toBe(false)
-  expect(say()).toContain('Start Skyrim and load a save.')
+  expect(say()).toContain('Start Skyrim and load a save once.')
   await show({ take: true, others: ['MCM Memory'] }, { silent: true })
-  expect(say()).toContain('MCM Memory also sets settings when you load a save')
-  expect(say()).toContain('Start Skyrim and load that save.')
-  expect(say()).toContain('nothing was set there: Frost')
+  expect(say()).toContain('MCM Memory does the same, so Atrium sets nothing.')
+  expect(say()).toContain('The next save you load gives its settings to all others.')
+  expect(say()).toContain('nothing was set: Frost')
   await show({ engine: 'old' }, { leftOut: true, silent: true })
-  expect(say()).not.toContain('nothing was set there')
+  expect(say()).not.toContain('nothing was set')
   expect(button('Update')).toBeDefined()
-  expect(say()).toContain('Stay as each save has them: Frost')
+  expect(say()).toContain('Each save keeps its own: Frost')
 })
 
 test('the page of a mod says whether its settings count in every save', async () => {
@@ -1233,7 +1321,7 @@ test('the page of a mod says whether its settings count in every save', async ()
   const here = () => text('.at-bench .at-logbar')
   await open({ mods, list: async () => {} })
   await act(async () => lineOf('Magic Lamp')!.click())
-  expect(here()).toBe('Magic LampCounts in every save')
+  expect(here()).toBe('Magic LampSame in every save')
   await act(async () => lineOf('Frost')!.click())
   expect(here()).toBe('FrostIn every saveOn')
   await act(async () => lineOf('All keys')!.click())
@@ -1264,7 +1352,7 @@ test('a key can be taken away, in the way of its file', async () => {
   expect(button('No key for In a save')).toBeUndefined()
   await act(async () => lineOf('Quiet Rain')!.click())
   await press('No key for Rain key')
-  await wait()
+  await saveAll()
   expect(sent.map(({ id, value }) => [id, value])).toEqual([
     ['uKey', '0'],
     ['iKey2', '-1'],
@@ -1291,13 +1379,13 @@ test('the page with the changes says what each setting was, and what the mod has
   await open()
   await act(async () => lineOf('Changed')!.click())
   const about = (name: string) => row(name).querySelector('span.muted')?.textContent
-  expect(about('Size')).toBe('From the mod: 1\nOf the light')
+  expect(about('Size')).toBe('Default: 1\nOf the light')
   await enter(row('Size').querySelectorAll('input')[1], '2')
   await wait()
-  expect(about('Size')).toBe('Was 1.5. From the mod: 1\nOf the light')
+  expect(about('Size')).toBe('Was 1.5. Default: 1\nOf the light')
   await press('Undo Size')
   await wait()
-  expect(about('Size')).toBe('From the mod: 1\nOf the light')
+  expect(about('Size')).toBe('Default: 1\nOf the light')
   await act(async () => lineOf('Magic Lamp')!.click())
   await type(row('Shape').querySelector('select')!, '0')
   await wait()
@@ -1314,7 +1402,7 @@ test('the page for all saves says what it needs, and leads to it', async () => {
   expect(lineOf('In every save')!.textContent).toContain('Off')
   await act(async () => lineOf('In every save')!.click())
   // What it does comes first.
-  expect(say()).toMatch(/A new character starts.*needs SkyUI.*needs Address Library.*Visual C\+\+/s)
+  expect(say()).toMatch(/A new character.*Needs SkyUI.*Needs Address Library.*Visual C\+\+/s)
   const names = () => [...document.querySelectorAll('.at-mcm button')].map((b) => b.textContent)
   expect(names()).toEqual(['Install', 'Install', 'Open Microsoft’s page', 'Turn on'])
   expect(button('Turn on')!.disabled).toBe(true)
@@ -1326,7 +1414,7 @@ test('what is missing for the page for all saves is also said when it is on', as
   await open({ mods: { ...MODS, saves: { ...SAVES, lacks: ['skyrim'] } } })
   expect(lineOf('In every save')!.textContent).toContain('Something is not set')
   await act(async () => lineOf('In every save')!.click())
-  expect(text('.at-mcm .first')).toBe('It needs Skyrim 1.6.1170 or newer, and yours is older.')
+  expect(text('.at-mcm .first')).toBe('Needs Skyrim 1.6.1170 or newer. Yours is older.')
 })
 
 test('a key that was moved away takes its warning along', async () => {
@@ -1359,7 +1447,7 @@ test('a key that was moved away takes its warning along', async () => {
 test('without any settings, the page for all saves is still there', async () => {
   const saves: Saves = { ...SAVES, engine: 'ready', seen: false }
   await open({ mods: { mods: [], game: [], problems: [], saves } })
-  expect(say()).toContain('A new character starts without them')
+  expect(say()).toContain('A new character then starts without them')
   expect(button('Turn on')!.disabled).toBe(false)
 })
 
@@ -1401,22 +1489,7 @@ test('the kind of a setting, a key and a colour are seen at a glance', async () 
   const patch = row('Glow').querySelector<HTMLElement>('.patch')!
   expect(patch.style.backgroundColor).toBe('rgb(51, 102, 204)')
   // The words are always there too.
-  expect(row('Glow').textContent).toContain('From the mod: #3366cc')
+  expect(row('Glow').textContent).toContain('Default: #3366cc')
   const about = row('Glow').querySelector('input')!.getAttribute('aria-describedby')!
-  expect(document.getElementById(about.split(' ')[0])!.textContent).toBe('From the mod: #3366cc')
-})
-
-test('it only says that all is saved when the last of several changes is', async () => {
-  const { answer } = await open({ slow: true })
-  const status = () => text('.at-bench footer [role=status]')
-  await press('Lamp burns')
-  await type(row('Shape').querySelector('select')!, '0')
-  await wait()
-  expect(status()).toBe('Saving')
-  await answer()
-  await wait()
-  expect(status()).toBe('Saving')
-  await answer()
-  await wait()
-  expect(status()).toBe('4 settings changed, all saved.')
+  expect(document.getElementById(about.split(' ')[0])!.textContent).toBe('Default: #3366cc')
 })
