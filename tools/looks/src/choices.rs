@@ -79,6 +79,9 @@ struct SkinChoice {
     /// About how it looks in the game, like `#e2b59e`.
     #[serde(skip_serializing_if = "Option::is_none")]
     colour: Option<String>,
+    /// Of all its files. Nothing if that is less than one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    megabytes: Option<u64>,
     #[serde(flatten)]
     about: ForPage,
 }
@@ -253,6 +256,7 @@ pub fn choices(data: &Data, plugins: Option<&Path>, mods: Option<&Path>) -> io::
                 of_mod: skin.of_mod.as_ref().map(|_| skin.name.clone()),
                 now: skin.sexes().into_iter().all(|sex| skin.is_now(sex)),
                 about: catalog::skin(&files, &skin, colour.as_deref(), &special).into(),
+                megabytes: Some(skins::size(&skin.files(&files)) / 1_000_000).filter(|mb| *mb > 0),
                 name: skin.name,
                 colour,
             })

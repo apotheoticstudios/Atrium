@@ -13,6 +13,7 @@ pub struct Body {
     surface: Surface,
     cuts: Option<Cuts>,
     morphs: HashMap<String, Moves>,
+    is_man: bool,
 }
 
 impl Body {
@@ -34,6 +35,7 @@ impl Body {
             cuts: Cuts::of(&surface.points, &surface.triangles),
             surface,
             morphs,
+            is_man: sex == Sex::Male,
         }))
     }
 
@@ -97,7 +99,8 @@ impl Body {
         size.is_finite().then_some(Build {
             size: size.round() as i32,
             waist: waist.round() as i32,
-            curves: chest.max(hips).round() as i32,
+            curves: if self.is_man { chest } else { chest.max(hips) }.round() as i32,
+            is_man: self.is_man,
         })
     }
 

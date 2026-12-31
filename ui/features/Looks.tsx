@@ -1505,19 +1505,21 @@ function tilesOf(
     fits: boolean
     now?: boolean
     size?: number
+    megabytes?: number
   })[],
   words: (one: Tagged) => string,
   whose: boolean,
 ): Tile[] {
   return [...all]
     .sort((a, b) => +b.fits - +a.fits)
-    .map(({ name, sexes, fits, now, size, ...tags }) => ({
+    .map(({ name, sexes, fits, now, size, megabytes, ...tags }) => ({
       value: name,
       name,
       about:
         [
           ...(fits && !tags.out && size !== undefined ? [sized(size, 'now')] : []),
           ...(whose && sexes ? [`For ${sexes.map((sex) => SEXES[sex]).join(' and ')}`] : []),
+          ...(whose && megabytes ? [`${megabytes.toLocaleString('en-US')} MB`] : []),
           ...(now ? ['The one that people have now'] : []),
           ...(tags.made_for ? [`Made for ${tags.made_for}`] : []),
           ...(fits ? [] : ['Made for another body']),

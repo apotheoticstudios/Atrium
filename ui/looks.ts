@@ -123,6 +123,8 @@ export type Looks = {
     now?: boolean
     /** Of the face, such as `#c49a80`. */
     colour?: string
+    /** Of all its files. The graphics card needs about as much. */
+    megabytes?: number
   })[]
   /** `sexes` and `fits` go by the names. Without them a tattoo is for all. `texture` is for its
    * picture. `label` is the name without the marks of its pack. */

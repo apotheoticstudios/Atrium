@@ -105,6 +105,16 @@ impl Skin {
         Some((path, of_mod.and_then(|skin| skin.copies.get(path))))
     }
 
+    /// Where its files are now.
+    // shortcut: without those in an archive, so such a skin seems smaller. Nearly all skins are loose files.
+    pub fn files(&self, files: &Files) -> BTreeSet<PathBuf> {
+        let worn = self.of_mod.iter().flat_map(|skin| &skin.worn);
+        let copy = |path: &String| self.of_mod.as_ref()?.copies.get(path).cloned();
+        let all = self.textures.iter().chain(worn);
+        all.filter_map(|(_, path)| copy(path).or_else(|| files.data.find(path)))
+            .collect()
+    }
+
     /// Whether it has something for one of them.
     pub fn is_for(&self, people: &People) -> bool {
         let has = |sex, of: &'static str| self.people.contains(&(sex, of));
@@ -112,6 +122,12 @@ impl Skin {
             .iter()
             .any(|(female, of)| has(Some(*female), of) || has(None, of))
     }
+}
+
+/// In bytes. A texture needs as much graphics memory as its file is large.
+pub fn size(all: &BTreeSet<PathBuf>) -> u64 {
+    let sizes = all.iter().filter_map(|file| fs::metadata(file).ok());
+    sizes.map(|about| about.len()).sum()
 }
 
 pub fn people_of(game: &Game, npc: &Npc) -> People {

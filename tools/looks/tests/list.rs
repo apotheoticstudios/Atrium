@@ -10,6 +10,7 @@ use serde_json::{Value, json};
 use setup::made_up::{LIGHT, Made, TRAITS, base, field, link, text};
 use setup::{CHILD, ELF, MAN, NORD, PERSON, SLIDER, Setup, WOLF, WOMAN, children, game, npc, race};
 use std::fs;
+use std::path::PathBuf;
 use std::process::Command;
 
 const PACK: &str = "Actors\\Character\\Overlays\\Pack";
@@ -2031,6 +2032,39 @@ fn a_page_names_the_look_that_the_engine_chooses() {
 }
 
 /// Most skin mods write over the same files, so Data only has those of one of them.
+#[test]
+fn a_skin_says_how_large_it_is() {
+    let setup = Setup::new("a_skin_says_how_large_it_is", &[]);
+    fs::remove_file(setup.0.data().join("SKSE/Plugins/OSkin.dll")).unwrap();
+    let empty = |path: PathBuf, size: u64| {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::File::create(&path).unwrap().set_len(size).unwrap();
+        path
+    };
+    // One skin is in the game already, and the other is still where its mod is.
+    let women = "textures/actors/character/female";
+    let [mut now, mut other] = [String::new(), String::new()];
+    for file in ["femalebody_1", "femalehands_1", "femalehead"] {
+        let place = format!("{women}/{file}.dds");
+        empty(setup.0.data().join(&place), 900_000);
+        let from = empty(setup.0.0.join(format!("library/{file}.dds")), 1_200_000);
+        now += &format!("Now\t{place}\t\n");
+        other += &format!("Other\t{place}\t{}\n", from.display());
+    }
+    let file = setup.0.0.join("skins.txt");
+    fs::write(&file, now + &other).unwrap();
+    let mut program = Command::new(env!("CARGO_BIN_EXE_atrium-looks"));
+    program.arg("choices").arg(setup.0.data());
+    let output = program.arg("--skins").arg(&file).output().unwrap();
+    let choices: Value = serde_json::from_slice(&output.stdout).unwrap();
+    let skins = choices["skins"].as_array().unwrap().iter();
+    let sizes: Vec<_> = skins
+        .map(|skin| (skin["name"].as_str().unwrap(), skin["megabytes"].as_u64()))
+        .filter(|(_, size)| size.is_some())
+        .collect();
+    assert_eq!(sizes, [("Now", Some(2)), ("Other", Some(3))]);
+}
+
 #[test]
 fn each_skin_mod_is_a_choice() {
     let game = npc(children(game()), 0xA11, "Khaj", WOMAN, CAT, &[]);

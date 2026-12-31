@@ -488,7 +488,7 @@ const TWO: Rough = {
     { name: 'Slim', sex: 'female', fits: true, mod: 'Shapes of the North', size: -11.7 },
   ],
   skins: [
-    { name: 'Fair', sexes: ['female'], fits: true, mod: 'Fair' },
+    { name: 'Fair', sexes: ['female'], fits: true, mod: 'Fair', megabytes: 1234 },
     { name: 'Rough', sexes: ['male'], fits: true, now: true },
   ],
   paints: [
@@ -585,6 +585,9 @@ test('what nobody should get by chance can be turned off', async () => {
   expect(chosen('Shapes')).toEqual(['Lean', 'Slim', 'Curvy'])
   const tall = tiles('Shapes').at(-1)!
   expect([isOff(tall), tall.textContent]).toEqual([true, 'TallFor women. Made for another body'])
+  await see('skins')
+  expect(choices('Skins')).toContain('FairFor women. 1,234 MB')
+  await see('shapes')
   await choose('Shapes', 'Slim')
   await looked()
   expect(sent.at(-1)!.without).toEqual({ presets: ['Slim'] })

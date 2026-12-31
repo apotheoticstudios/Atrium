@@ -360,6 +360,8 @@ Each of them also says what it is:
 
 - `kind` is its type, from the main one to the smallest, such as `athletic/muscular`, `light`, `tattoos/back/dragons` or `makeup/lips`. `kinds` has all types there are, in the order of a page, and `names` for the user in it. This is the only place with these names. `other` means that nothing says what it is. For a tattoo only its place can be unknown: `tattoos/body`.
 - `tags` are what it is besides, for shapes `small`, `medium-size` or `large`, as measured.
+- `megabytes` of a skin is how large its files are, about what the graphics card needs for it. `write` has a note if the skins that people get are 2 GB or more. Files in an archive do not count.
+- For a man, a broad chest above a narrow waist is athletic, where the same numbers for a woman are curvy.
 - `by` says what decided it, so that a wrong one can be found: its name, its file, its folder, its sliders, its size, its colour, its place in RaceMenu, or the drawing. For a shape the name counts first, then the sliders for muscles, then the body as measured with the shape. For a tattoo the name says more than the place in RaceMenu, and if both say only "body", the drawing is compared with the surface of the body.
 - `made_for` is the race, the group or the person that a mod made it for, by its name. `kinds.made_for` has all but the persons.
 - `out` says why nobody should have it: it is only for tests, for clothes or for creatures, has no shape, has nothing on it, or is a part of a set that is there as a whole.

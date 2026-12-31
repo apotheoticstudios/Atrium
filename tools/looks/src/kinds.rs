@@ -343,12 +343,20 @@ pub struct Build {
     /// All of the body.
     pub size: i32,
     pub waist: i32,
-    /// The wider one of chest and hips.
+    /// The wider one of chest and hips. Of a man only the chest.
     pub curves: i32,
+    pub is_man: bool,
 }
 
 impl Build {
     fn kind(self) -> &'static str {
+        // A broad chest above a narrow waist is strong, also if all of him is large.
+        // shortcut: chosen without real shapes for men. Compare with some of HIMBO once they are there.
+        match self.curves - self.waist {
+            more if self.is_man && more >= 16 => return "athletic/muscular",
+            more if self.is_man && more >= 7 && self.waist < 14 => return "athletic/toned",
+            _ => {}
+        }
         // Rounder than the waist grows is curvy, and all of it rounder is heavy.
         match self.curves - self.waist {
             _ if self.waist >= 14 => "heavy/chubby",
@@ -700,6 +708,7 @@ mod tests {
                 size,
                 waist,
                 curves,
+                is_man: false,
             })
         };
         for (name, build, kind) in [
@@ -720,6 +729,24 @@ mod tests {
     }
 
     #[test]
+    fn a_man_with_a_broad_chest_is_not_curvy() {
+        for (size, waist, curves, kind) in [
+            (12, 2, 20, "athletic/muscular"),
+            (30, 15, 35, "athletic/muscular"),
+            (5, 0, 8, "athletic/toned"),
+            (20, 18, 26, "heavy/chubby"),
+            (25, 30, 20, "heavy/chubby"),
+            (-6, -5, -4, "slim/slender"),
+            (1, 1, 3, "average"),
+        ] {
+            let is_man = true;
+            #[rustfmt::skip]
+            let build = Build { size, waist, curves, is_man };
+            assert_eq!(build.kind(), kind, "{build:?}");
+        }
+    }
+
+    #[test]
     fn sliders_say_it_if_nothing_else_does() {
         let of = |sliders: &[(&str, f32)], build, file| {
             let sliders = sliders.iter();
@@ -736,6 +763,7 @@ mod tests {
             size: -12,
             waist: 0,
             curves: 0,
+            is_man: false,
         };
         for (sliders, build, file, kind, by) in [
             // How large it is does not say this.

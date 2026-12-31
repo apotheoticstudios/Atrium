@@ -569,6 +569,11 @@ fn write(
         let why = "can change the shape of the same people too, and both add up. Keep only one";
         plan.note(format!("{} {why}", shapers.join(" and ")));
     }
+    let used: BTreeSet<_> = list.looks.iter().flat_map(|look| &look.skin.0).collect();
+    let files = used.iter().flat_map(|at| packs[**at].files(&all_files));
+    if let Some(why) = large(used.len(), skins::size(&files.collect())) {
+        plan.note(why);
+    }
     if let Some(why) = no_paints(version, engine).filter(|_| painted) {
         plan.note(why.into());
     }
@@ -678,6 +683,18 @@ fn write(
         plan.print();
     }
     Ok(is_fine)
+}
+
+/// A graphics card with little memory gets slow if many people near have different large skins.
+fn large(skins: usize, bytes: u64) -> Option<String> {
+    let much = 2_000_000_000;
+    (skins > 1 && bytes >= much).then(|| {
+        format!(
+            "The {skins} skins that people get are {:.1} GB large. The graphics card needs those of \
+             everybody near you at once. If the game gets slow in towns, turn off some of the largest under Your mods",
+            bytes as f64 / 1e9
+        )
+    })
 }
 
 /// Of a rule, how many NPCs get a shape, a skin and about how many a paint.
@@ -853,5 +870,13 @@ mod tests {
     fn long_numbers_have_commas() {
         let all = [0, 999, 1000, 8040, 1_020_003].map(super::with_commas);
         assert_eq!(all, ["0", "999", "1,000", "8,040", "1,020,003"]);
+    }
+
+    #[test]
+    fn only_many_large_skins_are_worth_a_note() {
+        assert_eq!(super::large(30, 1_999_999_999), None);
+        assert_eq!(super::large(1, 5_000_000_000), None);
+        let note = super::large(30, 2_540_000_000).unwrap();
+        assert!(note.starts_with("The 30 skins that people get are 2.5 GB large."));
     }
 }
