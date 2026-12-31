@@ -19,6 +19,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 - Session NPC clothing, 2026-12-31: more clothing types, the page General with sliders (the owner wants Skimpy there as a slider like all others), the list of people. Files: `tools/clothing`, `tools/plugins`, `crates/storage/src/clothing.rs`, `ui/clothing.ts`, `ui/features/Clothing.tsx`, and what both windows share: `ui/features/{Bench,Person,Garments}.tsx`, `ui/features/dress.ts`, `crates/storage/src/people.rs`. **Not** the files of NPC looks: the owner gave that part to the other session.
 - Session NPC looks, 2026-12-31: the same for shapes, skins and tattoos. Files: `tools/looks`, `crates/storage/src/looks.rs`, `ui/looks.ts`, `ui/features/Looks.tsx`. It takes the shared parts from `main` when they are there.
+- Session Outfit builder, 2026-12-31: a page General with rules for versions, Enabled and Disabled for outfits and whole mods, clearer names. Files: `tools/outfits`, `crates/storage/src/outfits.rs`, `crates/storage/examples/atrium-outfits.rs`, `ui/outfits.ts`, `ui/features/{Outfits.tsx,builds.ts}`, the question about outfits in `ui/features/deploy.ts`, and their tests.
 
 ## Hands-on queue for Codex
 
