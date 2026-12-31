@@ -748,6 +748,7 @@ pub const STYLES: &[Style] = &[
             "mask",
             "veil",
             "facemask",
+            "facewrap",
             "faceguard",
             "bandana",
             "eyepatch",
@@ -958,7 +959,7 @@ pub fn is_garment(words: &[String]) -> bool {
 }
 
 /// Clothes that leave much bare. Also as a part of a word, as in `SilkBikinitop`.
-const REVEALING: [&str; 16] = [
+const REVEALING: [&str; 22] = [
     "bikini",
     "monokini",
     "microkini",
@@ -973,11 +974,17 @@ const REVEALING: [&str; 16] = [
     "harem",
     "thong",
     "gstring",
+    "cstring",
     "topless",
     "seductive",
+    "transparent",
+    "seethrough",
+    "croptop",
+    "hotpants",
+    "pasties",
 ];
 /// What nobody wears in the street, whatever else it is.
-const BELOW: [&str; 21] = [
+const BELOW: [&str; 24] = [
     "underwear",
     "underpants",
     "undies",
@@ -999,18 +1006,39 @@ const BELOW: [&str; 21] = [
     "pyjama",
     "sleepwear",
     "loincloth",
+    "brassiere",
+    "bodystocking",
+    "garter",
 ];
 /// These are in other words too, such as `bracers`.
 const BELOW_WORDS: [&str; 2] = ["bra", "bras"];
 
+/// If one of these is in a word, or is some whole words together, such as "G-String". A "Snake
+/// Dress" is not naked.
 fn has_part(name: &str, parts: &[&str]) -> bool {
-    let name = name.chars().filter(|letter| letter.is_alphanumeric());
-    let name = name.collect::<String>().to_lowercase();
-    parts.iter().any(|part| name.contains(part))
+    let words = words(name);
+    let is_from = |at: usize, part: &str| {
+        let mut rest = part;
+        words[at..].iter().any(|word| {
+            // There can be more than one.
+            let is_end = rest == word || word.strip_suffix('s') == Some(rest);
+            rest = rest.strip_prefix(&**word).unwrap_or("\0");
+            is_end
+        })
+    };
+    let is_there = |part: &&str| {
+        let mut all = words.iter().zip(0..);
+        all.any(|(word, at)| word.contains(part) || is_from(at, part))
+    };
+    parts.iter().any(is_there)
 }
 
 pub fn is_skimpy(name: &str) -> bool {
-    has_part(name, &REVEALING) || has(&words(name), &["no top", "no bottom"])
+    has_part(name, &REVEALING)
+        || has(
+            &words(name),
+            &["no top", "no bottom", "nude", "naked", "fishnet"],
+        )
 }
 
 pub fn is_underwear(name: &str) -> bool {
@@ -1035,6 +1063,7 @@ const OF_A_BODY: &[&str] = &[
     "tail",
     "tails",
     "wings",
+    "horn",
     "horns",
     "nails",
     "beard",
@@ -1162,12 +1191,16 @@ pub fn is_no_clothes(name: &str, editor_id: &str, meshes: &[&str]) -> bool {
     is_none || !meshes.is_empty() && meshes.iter().all(in_folder)
 }
 
-/// `ClothesFineDress01` is "clothes", "fine" and "dress". In lower case.
+/// `ClothesFineDress01` is "clothes", "fine" and "dress", and `KSWigs` is "ks" and "wigs". In lower
+/// case.
 pub fn words(text: &str) -> Vec<String> {
     let mut words = vec![String::new()];
     let mut before = ' ';
-    for letter in text.chars() {
-        if !letter.is_alphabetic() || letter.is_uppercase() && before.is_lowercase() {
+    let mut letters = text.chars().peekable();
+    while let Some(letter) = letters.next() {
+        let starts =
+            before.is_lowercase() || letters.peek().is_some_and(|next| next.is_lowercase());
+        if !letter.is_alphabetic() || letter.is_uppercase() && starts {
             words.push(String::new());
         }
         if let (true, Some(word)) = (letter.is_alphabetic(), words.last_mut()) {
@@ -1489,6 +1522,8 @@ const CREATURES: &[&str] = &[
     "skeever",
     "horse",
     "horses",
+    "saddle",
+    "horseshoe",
     "dog",
     "dogs",
     "husky",
@@ -1576,6 +1611,10 @@ mod tests {
         let all = words("ClothesFineDress01 King's Robe");
         assert_eq!(all, ["clothes", "fine", "dress", "king", "s", "robe"]);
         assert_eq!(words("VikingStockingsX2"), ["viking", "stockings", "x"]);
+        // Many makers begin with their letters.
+        assert_eq!(words("KSWigsAnna"), ["ks", "wigs", "anna"]);
+        assert_eq!(words("NPCRobeHDT"), ["npc", "robe", "hdt"]);
+        assert_eq!(words("IRON SWORD"), ["iron", "sword"]);
         assert!(words("").is_empty());
     }
 
@@ -1681,6 +1720,8 @@ mod tests {
             "RedBra01",
             "G-String",
             "bathing suit",
+            "Red Crop Tops",
+            "Garter Belt",
         ] {
             assert!(is_private(name), "{name}");
         }
@@ -1689,6 +1730,8 @@ mod tests {
             "Fine Dress",
             "Embroidered Shirt",
             "Umbral Robes",
+            "Snake Dress",
+            "Bard's Lute",
             "",
         ] {
             assert!(!is_private(name), "{name}");
