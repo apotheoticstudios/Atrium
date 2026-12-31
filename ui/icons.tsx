@@ -616,33 +616,41 @@ const shapes = {
   switch: (
     <path
       fillRule="evenodd"
-      d="M8 5.5h8a6.5 6.5 0 0 1 0 13H8a6.5 6.5 0 0 1 0-13zm8 3a3.5 3.5 0 1 0 0 7 3.5 3.5 0 0 0 0-7z"
+      d="M5.5 2.5h13a3 3 0 0 1 3 3v13a3 3 0 0 1-3 3h-13a3 3 0 0 1-3-3v-13a3 3 0 0 1 3-3zm.6 9.9 4.6 4.8 7.4-8.6-2.2-1.9-5.3 6.1-2.4-2.4z"
     />
   ),
   number: (
     <>
-      <rect x="2" y="10.25" width="6" height="3.5" rx="1" />
-      <rect x="9.5" y="5" width="5" height="14" rx="1.5" />
-      <rect x="16" y="10.25" width="6" height="3.5" rx="1" />
+      <rect x="2" y="5.3" width="8.2" height="3.4" rx="1" />
+      <circle cx="15" cy="7" r="4" />
+      <rect x="19.8" y="5.3" width="2.2" height="3.4" rx="1" />
+      <rect x="2" y="15.3" width="2.2" height="3.4" rx="1" />
+      <circle cx="9" cy="17" r="4" />
+      <rect x="13.8" y="15.3" width="8.2" height="3.4" rx="1" />
     </>
   ),
   choice: (
-    <path
-      fillRule="evenodd"
-      d="M5 4h14a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2zm1.8 5.2 5.2 6.3 5.2-6.3z"
-    />
+    <>
+      <rect x="2.5" y="3" width="4.4" height="4.4" rx="1.2" />
+      <rect x="9.2" y="3.5" width="12.3" height="3.4" rx="1" />
+      <rect x="2.5" y="9.8" width="4.4" height="4.4" rx="1.2" />
+      <rect x="9.2" y="10.3" width="12.3" height="3.4" rx="1" />
+      <rect x="2.5" y="16.6" width="4.4" height="4.4" rx="1.2" />
+      <rect x="9.2" y="17.1" width="12.3" height="3.4" rx="1" />
+    </>
   ),
   text: (
     <>
-      <rect x="4" y="3.5" width="16" height="4" rx="1" />
-      <rect x="10" y="5" width="4" height="15.5" rx="1" />
+      <rect x="3" y="3" width="18" height="4.4" rx="1" />
+      <rect x="9.8" y="4" width="4.4" height="17.5" rx="1" />
     </>
   ),
-  colour: <path d="M12 2c3.5 4.3 7 8 7 12.6a7 7 0 0 1-14 0C5 10 8.5 6.3 12 2z" />,
+  colour: <path d="M12 1.5c4 4.6 8 8.6 8 13a8 8 0 0 1-16 0c0-4.4 4-8.4 8-13z" />,
+  /** One key of a keyboard, seen from above. */
   key: (
     <path
       fillRule="evenodd"
-      d="M5 2.5h14a2 2 0 0 1 2 2v15a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-15a2 2 0 0 1 2-2zM6.7 5A1.2 1.2 0 0 0 5.5 6.2v8.6A1.2 1.2 0 0 0 6.7 16h10.6a1.2 1.2 0 0 0 1.2-1.2V6.2A1.2 1.2 0 0 0 17.3 5zM9 9h6v3H9z"
+      d="M5 2h14a3 3 0 0 1 3 3v14a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3V5a3 3 0 0 1 3-3zm.6 2.4a1.2 1.2 0 0 0-1.2 1.2v11.2A1.2 1.2 0 0 0 5.6 18h12.8a1.2 1.2 0 0 0 1.2-1.2V5.6a1.2 1.2 0 0 0-1.2-1.2zM10.6 6.5h2.800l3 9.300h-2.700l-.5-1.700h-2.400l-.5 1.700H7.600zm1.400 3-.7 2.600h1.400z"
     />
   ),
   // What happened to settings.
@@ -654,6 +662,10 @@ const shapes = {
   ),
   changed: (
     <path d="M15.4 3.6a2 2 0 0 1 2.8 0l2.2 2.2a2 2 0 0 1 0 2.8L9 20l-5.4 1.4a.8.8 0 0 1-1-1L4 15z" />
+  ),
+  /** Back to what it was. */
+  undo: (
+    <path d="M9.5 3.2v4H14a6.9 6.9 0 0 1 0 13.800H7.5v-3.400H14a3.5 3.5 0 0 0 0-7H9.5v4a.8.8 0 0 1-1.300.6L2 9.5a.8.8 0 0 1 0-1.200l6.200-5.700a.8.8 0 0 1 1.300.6z" />
   ),
   earlier: (
     <path

@@ -208,7 +208,7 @@ async function openMenus() {
   await press('Run Mod settings')
 }
 const row = (name: string) =>
-  [...document.querySelectorAll<HTMLElement>('.at-mcm li')].find(
+  [...document.querySelectorAll<HTMLElement>('.at-mcm li[data-id]')].find(
     (li) => li.querySelector('label')!.textContent === name,
   )!
 /** The lines at the left for the mods. */
@@ -225,10 +225,14 @@ const changed = () => lineOf('Changed')
 const mods = () => lines().map((ln) => ln.textContent)
 /** The headlines at the right, each with its settings. */
 const groups = () =>
-  [...document.querySelectorAll('.at-mcm > *')].map((group) => [
-    group.querySelector('h3')?.textContent,
-    ...[...group.querySelectorAll('label')].map((label) => label.textContent),
-  ])
+  [...document.querySelectorAll('.at-mcm > *')].flatMap((group) => {
+    const all: (string | null | undefined)[][] = []
+    for (const one of group.querySelectorAll('h3, label'))
+      if (one.tagName === 'H3') all.push([one.textContent])
+      else if (all.length) all.at(-1)!.push(one.textContent)
+      else all.push([undefined, one.textContent])
+    return all.length ? all : [[undefined]]
+  })
 /** Types into a field and leaves it. */
 async function enter(el: HTMLElement, value: string) {
   await act(async () => el.focus())
@@ -236,6 +240,8 @@ async function enter(el: HTMLElement, value: string) {
   await act(async () => el.blur())
   await wait()
 }
+/** Searches in the open mod. */
+const seek = (words: string) => type(query('.at-logbar [type=search]'), words)
 const saveAll = async () => {
   await press('Save')
   await wait()
@@ -544,11 +550,11 @@ test('a key is pressed, and says what else it does', async () => {
   expect(sent).toEqual([])
   await act(async () => row('Lamp key').querySelector('button')!.click())
   await hit('BrowserBack')
-  expect(says()).toBe('Skyrim has no such key')
+  expect(says()).toBe('Skyrim lacks this key')
   await hit('Escape')
   expect(says()).toBe('L')
   await act(async () => row('Lamp key').querySelector('button')!.click())
-  expect(says()).toBe('Press a key, Esc to cancel')
+  expect(says()).toBe('Press a key, or Esc')
   // The same key again is no change.
   await hit('KeyL')
   expect(sent).toEqual([])
@@ -598,7 +604,7 @@ test('all keys are on one page, and those that do two things come first', async 
   expect(groups()).toEqual(before)
   expect(row('Rain key').textContent).not.toContain('Also')
   // G and H are used too, and now B.
-  expect(row('Other key').textContent).toContain('Also used by Skyrim (“Magic”). Free: V N U')
+  expect(row('Other key').textContent).toContain('Also used by Skyrim (“Magic”). Free:VNU')
   await press('Undo Rain key')
   await wait()
   expect(row('Rain key').textContent).toContain(
@@ -932,7 +938,7 @@ test('a key that is off now is in nobody’s way, but nobody calls it free', asy
   expect(before[0]).toEqual(['Keys that do more than one thing', 'Rain key'])
   expect(lineOf('All keys')!.textContent).toContain('A key does two things')
   // The switch of Magic Lamp is on, so its key G does nothing.
-  expect(row('Rain key').textContent).toContain('Also used by Skyrim (“Magic”). Free: H V B')
+  expect(row('Rain key').textContent).toContain('Also used by Skyrim (“Magic”). Free:HVB')
   expect(row('Other key').textContent).not.toContain('Also')
   await act(async () => lineOf('Magic Lamp')!.click())
   await press('Lamp burns')
@@ -1020,6 +1026,9 @@ test('a long explanation opens on demand, and lines cut by hand are joined', asy
     line + ' at all.\n1 = few\n2 = many\n' + list + '\nWindhelm\nor nowhere',
   )
   expect(row('Drops').querySelector('.more')).toBeNull()
+  // As in the game, the page has no room for it. The line below has.
+  expect(row('Rain key').querySelector('.more')).toBeNull()
+  await seek('rain')
   const short = () => row('Rain key').querySelector('[data-short]')
   expect(short()).not.toBeNull()
   await press('More about Rain key')
@@ -1560,9 +1569,12 @@ test('the kind of a setting, a key and a colour are seen at a glance', async () 
   lamp.push(own({ id: 'iNew', kind: 'key', title: 'New key', value: 50, default: -1 }))
   lamp.push(own({ id: 'sLamp', kind: 'text', title: 'Lamp name', value: 'Old Lamp' }))
   await open({ mods: all })
+  // A page as in the game has none, because the controls say it.
+  expect(row('Shape').querySelector('.kind')).toBeNull()
+  await seek('l')
   const sign = (name: string) => row(name).querySelector('.kind')!.innerHTML
-  const kinds = ['Lamp burns', 'Size', 'Shape', 'Glow', 'Lamp key', 'Lamp name'].map(sign)
-  expect(new Set(kinds).size).toBe(6)
+  const kinds = ['Lamp burns', 'Size', 'Glow', 'Lamp key', 'Lamp name'].map(sign)
+  expect(new Set(kinds).size).toBe(5)
   // The same kind has the same symbol, also if it can only be changed in the game.
   expect(sign('Follows')).toBe(kinds[0])
   await act(async () => lineOf('Changed')!.click())
@@ -1578,4 +1590,273 @@ test('the kind of a setting, a key and a colour are seen at a glance', async () 
   expect(row('Glow').textContent).toContain('Default: #3366cc')
   const about = row('Glow').querySelector('input')!.getAttribute('aria-describedby')!
   expect(document.getElementById(about.split(' ')[0])!.textContent).toBe('Default: #3366cc')
+})
+
+/** One mod with these settings. */
+const only = (settings: ModSetting[], more: Partial<ModSettings> = {}): ModSettings => ({
+  ...{ problems: [], game: [], ...more },
+  mods: [{ name: 'Lamp', title: 'Lamp', shared: false, pages: [{ title: '', settings }] }],
+})
+
+test('a page has the two columns of the game, and rows without anything take no room', async () => {
+  const at = (id: string, group: string, at: number, head?: number) =>
+    own({ id, kind: 'toggle', group, value: true, at, head })
+  const settings = [
+    ...[at('One', 'Light', 2, 0), at('Two', 'Light', 8)],
+    ...[at('Three', 'Oil', 3, 1), at('Four', 'Oil', 5)],
+  ]
+  await open({ mods: only(settings) })
+  const place = (el: HTMLElement) => [el.style.gridRow, el.style.gridColumn]
+  const heads = [...document.querySelectorAll<HTMLElement>('.at-mcm .headline')]
+  expect(heads.map((head) => [head.textContent, ...place(head)])).toEqual([
+    ['Light', '1', '1'],
+    ['Oil', '1', '2'],
+  ])
+  const places = ['One', 'Two', 'Three', 'Four'].map((name) => place(row(name)))
+  // The fourth row of the game is empty.
+  expect(places).toEqual([
+    ['2', '1'],
+    ['4', '1'],
+    ['2', '2'],
+    ['3', '2'],
+  ])
+})
+
+test('the line below a page says what the setting under the pointer is for', async () => {
+  await open()
+  const told = () => text('.at-told')
+  expect(told()).toBe('Point at a setting to see what it is for.')
+  const point = (name: string) =>
+    act(async () => row(name).dispatchEvent(new Event('pointerover', { bubbles: true })))
+  await point('Size')
+  expect(told()).toBe('SizeDefault: 1Of the light')
+  // Beside the settings, the last one stays.
+  await act(async () => query('.at-mcm').dispatchEvent(new Event('pointerover', { bubbles: true })))
+  expect(told()).toContain('Of the light')
+  // The keyboard has it too.
+  await act(async () => labelled('Lamp burns').focus())
+  expect(told()).toBe('Lamp burnsDefault: On')
+  await act(async () => changed()!.click())
+  expect(document.querySelector('.at-told')).toBeNull()
+})
+
+test('a switch is a switch, also if its mod has numbers or two words for it', async () => {
+  const settings = [
+    own({
+      ...{ id: 'iSave', kind: 'number', whole: true, title: 'Autosave', value: 1 },
+      ...{ place: 'plugin', help: '1 = enabled, 2 = disabled', default: 1 },
+      names: [
+        [1, 'Enabled'],
+        [2, 'Disabled'],
+      ],
+    }),
+    own({
+      ...{ id: 'iSmoke', kind: 'list', title: 'Smoke', value: 0 },
+      ...{ options: ['Off', 'On'], labels: ['Off', 'On'] },
+    }),
+    own({
+      ...{ id: 'a\tb\tOil', kind: 'list', title: 'Oil', value: 'Yes', place: 'save' },
+      ...{ options: ['Yes', 'No'], labels: ['Yes', 'No'] },
+    }),
+    // The file has another number than its explanation.
+    own({
+      ...{ id: 'iOdd', kind: 'number', whole: true, title: 'Odd', value: 7, place: 'plugin' },
+      names: [
+        [0, 'Off'],
+        [1, 'On'],
+      ],
+    }),
+    own({
+      ...{ id: 'iWhen', kind: 'slider', title: 'When', value: 1, min: 0, max: 2, step: 1 },
+      names: [
+        [0, 'Never'],
+        [1, 'At night'],
+        [2, 'Always'],
+      ],
+    }),
+  ]
+  const { sent } = await open({ mods: { ...only(settings), saves: SAVES } })
+  const is = (name: string) => labelled(name).getAttribute('aria-checked')
+  expect(['Autosave', 'Smoke', 'Oil'].map(is)).toEqual(['true', 'false', 'true'])
+  expect(row('Odd').querySelector('input')!.value).toBe('7')
+  // Nobody needs the numbers for words.
+  expect(row('Autosave').textContent).toContain('enabled, disabled')
+  for (const name of ['Autosave', 'Smoke', 'Oil']) await press(name)
+  await act(async () => labelled('Autosave').focus())
+  expect(text('.at-told')).toContain('Default: On')
+  const when = row('When').querySelector('select')!
+  expect([...when.options].map(({ text }) => text)).toEqual(['Never', 'At night', 'Always'])
+  await type(when, '2')
+  await saveAll()
+  expect(sent.map(({ id, value }) => [id, value])).toEqual([
+    ['iSave', '2'],
+    ['iSmoke', '1'],
+    ['a\tb\tOil', 'No'],
+    ['iWhen', '2'],
+  ])
+})
+
+test('a slider writes its number as the game does', async () => {
+  const slider = (id: string, value: number, format?: string) =>
+    own({ id, kind: 'slider', value, min: 0, max: 100, step: 0.05, format })
+  const settings = [
+    ...[slider('Speed', 1, '{1}x'), slider('Chance', 25, '{0}%'), slider('Plain', 0.1 + 0.2)],
+    // The game would show 1 for it.
+    slider('Half', 0.55, '{0} hours'),
+  ]
+  const { sent } = await open({ mods: only(settings) })
+  const field = (name: string) => labelled<HTMLInputElement>(name + ', as a number')
+  const says = () => ['Speed', 'Chance', 'Plain', 'Half'].map((name) => field(name).value)
+  expect(says()).toEqual(['1.0x', '25%', '0.3', '0.55 hours'])
+  // Only the number is there to be changed.
+  await act(async () => field('Speed').focus())
+  expect(field('Speed').value).toBe('1')
+  await type(field('Speed'), '1.5')
+  await act(async () => field('Chance').focus())
+  expect(field('Speed').value).toBe('1.5x')
+  const range = row('Chance').querySelector('[type=range]')!
+  await settle(range as HTMLInputElement, '30')
+  expect(range.getAttribute('aria-valuetext')).toBe('30%')
+  await saveAll()
+  expect(sent.map(({ value }) => value)).toEqual(['1.5', '30'])
+})
+
+test('what nobody knows yet can be set, and what is only shown is no setting', async () => {
+  const save = { place: 'save', value: null } as const
+  const settings = [
+    own({ id: 'a\tb\tOn', kind: 'toggle', title: 'Lamp', ...save }),
+    own({ id: 'a\tb\tSize', kind: 'slider', title: 'Size', min: 1, max: 9, step: 1, ...save }),
+    own({
+      ...{ id: 'a\tb\tOil', kind: 'list', title: 'Oil', options: ['Fish', 'Olive'] },
+      ...{ labels: ['Fish', 'Olive'], ...save },
+    }),
+    own({ id: 'a\tb\tKey', kind: 'key', title: 'Key', clears: true, ...save }),
+    own({ id: 'a\tb\t', kind: 'color', title: '', ...save }),
+    own({ id: 'a\tb\tBurnt', kind: 'shown', title: 'Burnt', place: 'game', value: '3 hours' }),
+    own({ id: 'a\tb\tReset', kind: 'shown', title: 'Reset', place: 'game', value: '' }),
+  ]
+  const all = { ...only(settings), saves: SAVES }
+  all.mods[0].unseen = true
+  const { sent } = await open({ mods: all })
+  expect(mods()).toEqual(['Lamp5'])
+  expect(status()).toBe('Nothing changed yet.')
+  expect(row('Burnt').textContent).toBe('Burnt3 hours')
+  expect(row('Reset').textContent).toBe('Reset')
+  expect(row('Reset').querySelector('button')).toBeNull()
+  expect(row('Without a name')).toBeDefined()
+  expect(text('.at-mcm')).toContain('These are the values of a new game.')
+  expect(labelled('Lamp, not known').textContent).toBe('?')
+  expect(row('Oil').querySelector('select')!.selectedOptions[0].text).toBe('Not known')
+  expect(row('Key').textContent).toBe('KeyNot known')
+  await press('Lamp, not known')
+  await enter(labelled('Size, as a number'), '4')
+  await type(row('Oil').querySelector('select')!, 'Olive')
+  // Undo goes back to what nobody knows, and then there is nothing to save.
+  await press('Undo Size')
+  expect(labelled<HTMLInputElement>('Size, as a number').value).toBe('')
+  expect(status()).toBe('2 changes. Save to use them from the next launch.')
+  await saveAll()
+  expect(sent.map(({ id, value }) => [id, value])).toEqual([
+    ['a\tb\tOn', 'true'],
+    ['a\tb\tOil', 'Olive'],
+  ])
+  // Nobody knows a way back.
+  expect(lineOf('Earlier changes')).toBeUndefined()
+  await seek('burnt')
+  expect(text('.at-mcm')).toContain('Nothing in Lamp matches.')
+})
+
+test('the search in a mod looks at all its pages, for all words', async () => {
+  await open()
+  await seek('light half')
+  expect(text('.at-mcm')).toContain('Nothing in Magic Lamp matches.')
+  const found = () => groups().filter((group) => group.length > 1)
+  await seek('light size')
+  expect(found()).toEqual([['Light', 'Size']])
+  await seek('names')
+  expect(found()).toEqual([['Names', 'Name']])
+  // Also by the key that it has now, before it is saved.
+  await seek('key num')
+  expect(found()).toEqual([])
+  await seek('lamp key')
+  await act(async () => row('Lamp key').querySelector<HTMLElement>('button.key')!.click())
+  await act(async () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { code: 'Numpad5', cancelable: true }))
+  })
+  await seek('key num')
+  expect(found()).toEqual([[undefined, 'Lamp key']])
+  await seek('')
+  await press('Names')
+  expect(found()).toEqual([[undefined, 'Name']])
+  await seek('lamp key')
+  // Another page or mod ends it.
+  await press('Names')
+  expect(query<HTMLInputElement>('.at-logbar [type=search]').value).toBe('')
+  await seek('lamp')
+  await act(async () => lineOf('Quiet Rain')!.click())
+  expect(found()).toEqual([[undefined, 'Drops', 'Rain key']])
+  // The search at the left finds a mod, and this one goes on in it.
+  await type(query<HTMLInputElement>('.at-bench [type=search]'), 'lamp')
+  await seek('glow')
+  expect(found()).toEqual([[undefined, 'Glow']])
+})
+
+test('a key can be a button of the mouse, or one that nothing uses', async () => {
+  const { sent } = await open()
+  const key = () => row('Lamp key').querySelector<HTMLElement>('button.key')!
+  const click = async (button: number, on: EventTarget = document.body) => {
+    const event = new MouseEvent('mousedown', { button, bubbles: true, cancelable: true })
+    await act(async () => void on.dispatchEvent(event))
+    return event.defaultPrevented
+  }
+  // Nobody waits for one.
+  expect(await click(3)).toBe(false)
+  await act(async () => key().click())
+  expect(await click(3)).toBe(true)
+  expect(key().textContent).toBe('Mouse 4')
+  await act(async () => key().click())
+  await click(2)
+  expect(key().textContent).toBe('Right mouse button')
+  // Its menu would open next, and only that one stays away.
+  const menu = () => {
+    const event = new MouseEvent('contextmenu', { bubbles: true, cancelable: true })
+    document.body.dispatchEvent(event)
+    return event.defaultPrevented
+  }
+  expect([menu(), menu()]).toEqual([true, false])
+  // A click somewhere else ends it.
+  await act(async () => key().click())
+  expect(key().textContent).toBe('Press a key, or Esc')
+  await click(0)
+  expect(key().textContent).toBe('Right mouse button')
+  await act(async () => key().click())
+  await act(async () => {
+    const event = new KeyboardEvent('keydown', { code: 'KeyP', bubbles: true, cancelable: true })
+    window.dispatchEvent(event)
+  })
+  expect(row('Lamp key').textContent).toContain('Also used by Skyrim (“Magic”)')
+  const [free] = row('Lamp key').querySelectorAll<HTMLElement>('.also button')
+  const name = free.textContent
+  await act(async () => free.click())
+  expect(key().textContent).toBe(name)
+  expect(row('Lamp key').textContent).not.toContain('Also used')
+  await saveAll()
+  expect(sent).toHaveLength(1)
+  expect(keyName(Number(sent[0].value))).toBe(name)
+})
+
+test('without our part in the game, a menu in a save says how to change it', async () => {
+  const settings = [
+    own({
+      ...{ id: 'a\tb\tOn', kind: 'toggle', title: 'Lamp', place: 'game', value: true },
+      why: 'Turn on “In every save” to change it here.',
+    }),
+  ]
+  const saves: Saves = { ...SAVES, engine: 'ready', seen: false }
+  await open({ mods: { ...only(settings), saves } })
+  expect(row('Lamp').textContent).toBe('LampOn')
+  expect(row('Lamp').querySelector('button')).toBeNull()
+  expect(groups()[0]).toEqual(['These are in your save'])
+  await press('Turn on')
+  expect(text('.at-logbar h2')).toBe('In every save')
 })

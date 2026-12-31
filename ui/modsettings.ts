@@ -3,7 +3,16 @@ export type Value = boolean | number | string | null
 /** What a setting can be. The program for them has the last word on every value. */
 type Kind =
   | { kind: 'toggle' | 'color' | 'key' | 'text' }
-  | { kind: 'slider'; min: number | null; max: number | null; step: number | null }
+  | {
+      kind: 'slider'
+      min: number | null
+      max: number | null
+      step: number | null
+      /** What each number means, if the menu says it. */
+      names?: [number, string][]
+      /** How the game writes it, such as `{1} seconds` with one decimal. */
+      format?: string
+    }
   /** Some files say what a number means or its limits, but others can be possible too. */
   | {
       kind: 'number'
@@ -13,6 +22,8 @@ type Kind =
     }
   /** The value is a place in the list, or the text itself. */
   | { kind: 'list'; options: string[]; labels: string[] }
+  /** The game only shows it, or it is a button there. */
+  | { kind: 'shown' }
 /** When a setting counts: as long as the switch with this ID is on. Null is what only the game
  * knows. */
 export type Needs = string | boolean | null | { not: Needs } | { any: Needs[] }
@@ -41,6 +52,12 @@ export type ModSetting = Kind & {
   why?: string
   /** The game greys it out or hides it without this. */
   needs?: Needs
+  /** Its place in the two columns of the game. 0 and 1 are the first row. */
+  at?: number
+  /** The place of its headline, for the first one below it. */
+  head?: number
+  /** The game can take this key away. */
+  clears?: true
 }
 export type ModMenu = {
   name: string
@@ -53,6 +70,8 @@ export type ModMenu = {
   leftOut?: true
   /** It did not answer in the game, so nothing was set there. */
   silent?: true
+  /** No save had it yet, so the values are those of a new game. */
+  unseen?: true
 }
 /** How it stands with settings that are set in every save. */
 export type Saves = {

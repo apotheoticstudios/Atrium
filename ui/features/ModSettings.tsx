@@ -9,6 +9,8 @@ import {
   type ReactNode,
   type RefCallback,
   type ComponentProps,
+  type CSSProperties,
+  type SyntheticEvent,
 } from 'react'
 import type { DeploymentState } from '../deployment'
 import { keep, read } from '../kept'
@@ -29,7 +31,7 @@ import { Bench, Find, Part, Switch } from './Bench'
 import { Track } from './Downloads'
 import { failure } from './failure'
 import { hint } from './Hint'
-import { codeOf, GOOD, keyName } from './keys'
+import { codeOf, GOOD, keyName, mouseCode } from './keys'
 import type { Note } from './Notice'
 import { RailLine, type Worst } from './Rail'
 import { Tool } from './Toolbar'
@@ -68,19 +70,54 @@ type Use = { menu: ModMenu; setting: ModSetting; value: Value }
 const isMeant = (...both: [Use, Use]) =>
   both[0].menu.name === both[1].menu.name &&
   both.every(({ setting, value }) => value === setting.default)
+/** All that a setting can be, if each value has a name. */
+const namesOf = (setting: ModSetting): [Value, string][] => {
+  if (setting.kind === 'slider' || setting.kind === 'number') return setting.names ?? []
+  if (setting.kind !== 'list') return []
+  const isPlace = typeof setting.value === 'number'
+  return setting.options.map((option, i) => [
+    isPlace ? i : option,
+    plain(setting.labels[i] ?? option),
+  ])
+}
+const ON = /^(on|yes|true|enabled?|active)$/i
+const OFF = /^(off|no|false|disabled?|inactive)$/i
+/** What off and on are. Some mods write a switch as a number, or as a list of two words. */
+const switchOf = (setting: ModSetting): [off: Value, on: Value] | undefined => {
+  if (setting.kind === 'toggle') return [false, true]
+  const names = namesOf(setting)
+  const find = (words: RegExp) => names.find(([, name]) => words.test(name.trim()))?.[0]
+  const [off, on] = [find(OFF), find(ON)]
+  if (names.length !== 2 || off === undefined || on === undefined) return
+  // A file can have another number than its explanation says.
+  return [off, on, null].includes(setting.value) ? [off, on] : undefined
+}
+/** A number as the game writes it, but never without a decimal that counts. */
+const written = (setting: ModSetting, value: Value) => {
+  if (typeof value !== 'number') return String(value ?? '')
+  const short = String(Number(value.toFixed(6)))
+  if (setting.kind !== 'slider' || !setting.format) return short
+  return setting.format.replace(/\{(\d*)\}/, (_, digits: string) => {
+    const text = value.toFixed(Math.min(Number(digits), 6))
+    return Number(text) === Number(short) ? text : short
+  })
+}
 const inWords = (setting: ModSetting, value: Value) => {
-  if (setting.kind === 'toggle') return value ? 'On' : 'Off'
+  if (value === null) return 'not known'
+  const both = switchOf(setting)
+  if (both?.includes(value)) return value === both[1] ? 'On' : 'Off'
   if (setting.kind === 'key') return keyName(Number(value))
-  if (setting.kind === 'number')
-    return setting.names?.find(([number]) => number === value)?.[1] ?? String(value)
-  if (setting.kind !== 'list') return String(value)
-  const at = typeof value === 'number' ? value : setting.options.indexOf(String(value))
-  return plain(setting.labels[at] ?? String(value))
+  return namesOf(setting).find(([own]) => own === value)?.[1] ?? written(setting, value)
 }
-const ICONS: Record<ModSetting['kind'], IconName> = {
+const ICONS: Record<ModSetting['kind'], IconName | undefined> = {
   ...{ toggle: 'switch', slider: 'number', number: 'number', list: 'choice' },
-  ...{ text: 'text', color: 'colour', key: 'key' },
+  ...{ text: 'text', color: 'colour', key: 'key', shown: undefined },
 }
+/** What nobody can set is no setting. */
+const isSetting = ({ kind }: ModSetting) => kind !== 'shown'
+/** Nobody knows what it is in a save that our part in the game has not seen. It can still be set. */
+const isFixed = ({ place, value }: ModSetting) =>
+  place === 'game' || (value === null && place !== 'save')
 /** A value as it looks in its control: a key as a key, and a colour with the colour itself. */
 const Shown = ({
   setting,
@@ -92,7 +129,7 @@ const Shown = ({
   /** There is no room for the code of a colour. */
   short?: boolean
 }) => {
-  const words = inWords(setting, value) || 'nothing'
+  const words = inWords(setting, value) || (isSetting(setting) ? 'nothing' : '')
   if (setting.kind === 'key' && Number(value) > 0) return <kbd>{words}</kbd>
   if (setting.kind !== 'color' || !value) return words
   return (
@@ -106,6 +143,12 @@ const Shown = ({
 const plain = (text: string) => text.replace(/<\/?(font|b|i|u|p|br|img)\b[^>]*>/gi, '').trim()
 /** Many files have their lines cut at one width, in the middle of a sentence. */
 const joined = (text: string) => text.replace(/(\S.{40,}[\w,"')])\n(?=[a-z("'])/g, '$1 ')
+/** What a setting is for. Where a list has the names, nobody needs the numbers for them. */
+const helpOf = (setting: ModSetting) => {
+  const help = joined(plain(setting.help))
+  const hasNames = 'names' in setting && !!setting.names?.length
+  return hasNames ? help.replace(/(^|[\s,;(])-?\d+\s*=\s*/g, '$1') : help
+}
 /** Longer explanations open on demand, so that the list can be looked through. */
 const LONG = 240
 
@@ -134,7 +177,8 @@ type Props = {
 }
 /** Files have names such as `bShowNumbers` or `max_size`, with a letter for the kind before them. */
 export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
-  const name = plain(title).replace(/\s*:$/, '') || id
+  // In a save, the ID is its place in the menu.
+  const name = plain(title).replace(/\s*:$/, '') || (id.includes('\t') ? 'Without a name' : id)
   if (!/^[a-z]+([A-Z_]|\d+[A-Z_])\w*$|^[A-Z][a-z\d]+[A-Z_]\w*$/.test(name)) return name
   const words = name
     .replace(/^([bfisu]|str)(?=[A-Z])/, '')
@@ -225,6 +269,8 @@ export function ModSettings({
   const [chosen, setChosen] = useState(place === SAVES ? SAVES : undefined)
   const [at, setAt] = useState(0)
   const [query, setQuery] = useState(place === SAVES ? '' : place)
+  /** The search in the open mod. */
+  const [inside, setInside] = useState('')
   /** They are still there after the window was closed. */
   const [drafts, setDrafts] = useState(
     () => read<Record<string, Drafts>>(DRAFTS, {})[profile.id] ?? {},
@@ -330,8 +376,8 @@ export function ModSettings({
         const was = 'on' in draft ? files && isOn(files, key) : line?.setting.value
         const isSame = was === ('on' in draft ? draft.on : draft.value)
         // The mod can be gone, or only the game can change the value now.
-        const isFixed = 'value' in draft && line?.setting.place === 'game'
-        if (was === undefined || was === null || isSame || isFixed) return []
+        const isOff = 'value' in draft && !!line && isFixed(line.setting)
+        if (was === undefined || isSame || isOff) return []
         return [{ key, draft, line }]
       }),
     [files, byId, drafts],
@@ -569,23 +615,32 @@ export function ModSettings({
     }
   }, [all, idle])
   const wanted = query.trim().toLowerCase()
+  const has = useCallback(
+    (menu: ModMenu, page: string, setting: ModSetting, wanted: string) => {
+      const { title, help, group, id } = setting
+      const key = setting.kind === 'key' ? inWords(setting, valueOf(menu, setting)) : ''
+      const all = [nameOf(setting), title, help, group, page, id, key].join('\n').toLowerCase()
+      return isSetting(setting) && wanted.split(/\s+/).every((word) => all.includes(word))
+    },
+    [valueOf],
+  )
   /** The mods with what the search finds in each, and all of them without one. */
   const found = useMemo(() => {
     const mods = (all?.mods ?? []).map((menu) => {
       const own = menu.title.toLowerCase().includes(wanted)
-      const has = (setting: ModSetting) => {
-        const { title, help, group, id } = setting
-        const all = [nameOf(setting), title, help, group, id].join('\n')
-        return own || all.toLowerCase().includes(wanted)
-      }
-      const pages = menu.pages.map((page) => ({ ...page, settings: page.settings.filter(has) }))
-      const total = pages.reduce((sum, { settings }) => sum + settings.length, 0)
-      return { menu, pages, total }
+      const pages = own
+        ? menu.pages
+        : menu.pages.map((page) => ({
+            ...page,
+            settings: page.settings.filter((one) => has(menu, page.title, one, wanted)),
+          }))
+      const all = pages.flatMap(({ settings }) => settings)
+      return { menu, pages, any: all.length > 0, total: all.filter(isSetting).length }
     })
     return mods
-      .filter(({ total }) => total)
+      .filter(({ any }) => any)
       .sort((a, b) => order.compare(plain(a.menu.title), plain(b.menu.title)))
-  }, [all, wanted])
+  }, [all, wanted, has])
 
   /** Not as the mod brought it. If nobody knows that, not as it was saved. */
   const differs = useCallback(
@@ -619,7 +674,8 @@ export function ModSettings({
       .reverse()
       .flatMap((before) => {
         const line = byId.get(before.id)
-        if (!line || line.setting.place === 'game') return []
+        // Nobody knew what it was before.
+        if (!line || line.setting.place === 'game' || before.value === null) return []
         const differs = valueOf(line.menu, line.setting) !== before.value
         return differs || touched.has(before.id) ? [{ ...line, before, differs }] : []
       })
@@ -710,6 +766,17 @@ export function ModSettings({
       : (found.find(({ menu }) => menu.name === chosen) ?? found[0])
   const pages = open?.pages.filter(({ settings }) => settings.length) ?? []
   const page = pages[at] ?? pages[0]
+  const sought = inside.trim().toLowerCase()
+  /** What the searches find, or nothing without one. */
+  const hits =
+    open && (sought || wanted)
+      ? pages
+          .map(({ title, settings }) => ({
+            title,
+            settings: settings.filter((one) => !sought || has(open.menu, title, one, sought)),
+          }))
+          .filter(({ settings }) => settings.length)
+      : undefined
   /** What else the key of a setting does now. */
   const alsoOf = ({ menu, setting }: Line) => {
     if (setting.kind !== 'key' || idle(menu, setting)) return []
@@ -730,30 +797,34 @@ export function ModSettings({
   const rowOf = (
     menu: ModMenu,
     setting: ModSetting,
-    { before, use, note }: { before?: Before; use?: Value; note?: ReactNode } = {},
+    more: { before?: Before; use?: Value; note?: ReactNode; game?: CSSProperties } = {},
   ) => {
     const id = idOf(menu, setting)
     const value = valueOf(menu, setting)
     const others = alsoOf({ menu, setting })
+    const { before, ...rest } = more
     return (
       <Row
         key={before ? id + before.at : id}
-        {...{ setting, value }}
+        {...{ id, setting, value }}
+        {...rest}
         first={before ? before.value : setting.value}
-        use={use}
-        note={note}
         error={refused.get(id)}
         also={
           others.length > 0 && (
             <>
-              Also used by {list(others)}
-              {free.length > 0 && '. Free:'}
-              {free.map((key) => (
-                <Fragment key={key}>
-                  {' '}
-                  <kbd>{keyName(key)}</kbd>
-                </Fragment>
-              ))}
+              Also used by {list(others)}.{free.length > 0 && !isFixed(setting) && ' Free:'}
+              {!isFixed(setting) &&
+                free.map((key) => (
+                  <Tool
+                    key={key}
+                    label={`Use ${keyName(key)} for ${nameOf(setting)}`}
+                    title="Use this key"
+                    onClick={() => change([{ menu, setting, value: key }])}
+                  >
+                    <kbd>{keyName(key)}</kbd>
+                  </Tool>
+                ))}
             </>
           )
         }
@@ -761,6 +832,30 @@ export function ModSettings({
         set={(value, reset) => change([{ menu, setting, value, reset }])}
         keep={(on) => flip(id, on)}
       />
+    )
+  }
+  /** What the line below a page says about one of its settings. */
+  const about = (key: string) => {
+    const line = byId.get(key)
+    if (!line) return
+    const { menu, setting } = line
+    const { default: brought, why } = setting
+    const isSame = setting.place === 'save' && brought === valueOf(menu, setting)
+    const isKnown = isSetting(setting) && !isFixed(setting) && brought !== null && !isSame
+    const off = !isFixed(setting) && idle(menu, setting)
+    return (
+      <>
+        <b className="t-small">{nameOf(setting)}</b>
+        {isKnown && (
+          <span className="t-small muted">
+            {setting.place === 'save' ? 'Before: ' : 'Default: '}
+            <Shown {...{ setting }} value={brought} />
+          </span>
+        )}
+        <p className="t-small">
+          {[helpOf(setting), off, isSetting(setting) && why].filter(Boolean).join('\n')}
+        </p>
+      </>
     )
   }
   const takeAll = (from: Offers) =>
@@ -798,6 +893,8 @@ export function ModSettings({
     open && open.menu.pages.some(({ settings }) => settings.some(isInAFile))
       ? 'Same in every save'
       : undefined
+  /** Our part in the game is not there, so nothing in a save can be set. */
+  const held = !!open && !isIn && open.menu.pages.every((page) => page.settings.every(isFixed))
   const title = onKeys
     ? 'All keys'
     : onChanged
@@ -942,6 +1039,7 @@ export function ModSettings({
                       go={() => {
                         setChosen(menu.name)
                         setAt(0)
+                        setInside('')
                       }}
                     />
                     {menu === open?.menu && !wanted && pages.length > 1 && (
@@ -953,10 +1051,11 @@ export function ModSettings({
                         {pages.map(({ title }, i) => (
                           <Tool
                             key={i}
-                            pressed={pages[i] === page}
+                            pressed={pages[i] === page && !hits}
                             onClick={() => {
                               setChosen(menu.name)
                               setAt(i)
+                              setInside('')
                             }}
                           >
                             {plain(title) || 'Start'}
@@ -979,154 +1078,241 @@ export function ModSettings({
       head={
         <>
           <h2 className="t-strong">{title ?? 'Settings'}</h2>
-          {counts && (
+          {(open || every) && (
             <div className="every">
-              <span className="t-small muted">{counts}</span>
-            </div>
-          )}
-          {every && (
-            <div className="every">
-              {!onSaves && <span className="t-small muted">In every save</span>}
-              <Switch
-                label={onSaves ? 'In every save' : title + ' in every save'}
-                on={every.on}
-                set={(on) => flip(every.key, on)}
-              />
+              {open && <Find text={`Search in ${title}`} value={inside} set={setInside} />}
+              {counts && <span className="t-small muted">{counts}</span>}
+              {every && (
+                <>
+                  {!onSaves && <span className="t-small muted">In every save</span>}
+                  <Switch
+                    label={onSaves ? 'In every save' : title + ' in every save'}
+                    on={every.on}
+                    set={(on) => flip(every.key, on)}
+                  />
+                </>
+              )}
             </div>
           )}
         </>
       }
     >
-      {/* A new one for each page, so that it starts at its top. */}
-      <section
-        className="at-pane at-mcm"
-        aria-label={title}
-        key={
-          onKeys || onChanged || onEarlier || onSaves || onFresh || onTheirs
-            ? chosen
-            : open?.menu.name + '\n' + pages.indexOf(page!)
-        }
-      >
-        {onChanged ? (
-          <>
-            <Part
-              title="Share your settings"
-              about="Makes one mod with all your changes, for a collection."
-              aside={
-                <Tool
-                  off={busy ?? (waiting.length ? 'Save your changes first' : undefined)}
-                  onClick={() => void makeMod()}
-                >
-                  Make a mod
-                </Tool>
-              }
-            />
-            {changed.mods.map(({ menu, settings }) => (
-              <Settings key={menu.name} settings={settings} above={plain(menu.title)}>
-                {(setting) => {
-                  const was = setting.value
-                  const now = was === valueOf(menu, setting)
-                  const { default: brought } = setting
-                  const note = (!now || brought !== null) && (
-                    <>
-                      {!now && (
-                        <>
-                          Was <Shown {...{ setting }} value={was} />
-                          {brought !== null && '. '}
-                        </>
-                      )}
-                      {brought !== null && (
-                        <>
-                          Default: <Shown {...{ setting }} value={brought} />
-                        </>
-                      )}
-                    </>
-                  )
-                  return rowOf(menu, setting, { note })
-                }}
-              </Settings>
-            ))}
-          </>
-        ) : onEarlier ? (
-          <Group title="">
-            {earlier.map(({ menu, setting, before }) => {
-              const note = (
-                <>
-                  {plain(menu.title) + '\n'}
-                  Was <Shown {...{ setting }} value={before.value} /> until {moment(before.at)}
-                </>
-              )
-              return rowOf(menu, { ...setting, help: '' }, { before, note })
-            })}
-          </Group>
-        ) : onKeys ? (
-          allKeys.parts.map(({ title, lines }, i) => (
-            <Group
-              key={i}
-              title={
-                title === TWICE_NOW && !lines.some(isTwice)
-                  ? 'Keys that did more than one thing'
-                  : title
-              }
-            >
-              {lines.map(({ menu, setting }) => {
-                const help = [plain(menu.title), plain(setting.help)].filter(Boolean).join('\n')
-                return rowOf(menu, { ...setting, help })
+      <Told of={open && !hits ? about : undefined}>
+        {/* A new one for each page, so that it starts at its top. */}
+        <section
+          className="at-pane at-mcm"
+          aria-label={title}
+          key={open ? open.menu.name + '\n' + (hits ? '' : pages.indexOf(page!)) : chosen}
+        >
+          {onChanged ? (
+            <>
+              <Part
+                title="Share your settings"
+                about="Makes one mod with all your changes, for a collection."
+                aside={
+                  <Tool
+                    off={busy ?? (waiting.length ? 'Save your changes first' : undefined)}
+                    onClick={() => void makeMod()}
+                  >
+                    Make a mod
+                  </Tool>
+                }
+              />
+              {changed.mods.map(({ menu, settings }) => (
+                <Settings key={menu.name} settings={settings} above={plain(menu.title)}>
+                  {(setting) => {
+                    const was = setting.value
+                    const now = was === valueOf(menu, setting)
+                    const { default: brought } = setting
+                    const note = (!now || brought !== null) && (
+                      <>
+                        {!now && (
+                          <>
+                            Was <Shown {...{ setting }} value={was} />
+                            {brought !== null && '. '}
+                          </>
+                        )}
+                        {brought !== null && (
+                          <>
+                            Default: <Shown {...{ setting }} value={brought} />
+                          </>
+                        )}
+                      </>
+                    )
+                    return rowOf(menu, setting, { note })
+                  }}
+                </Settings>
+              ))}
+            </>
+          ) : onEarlier ? (
+            <Group title="">
+              {earlier.map(({ menu, setting, before }) => {
+                const note = (
+                  <>
+                    {plain(menu.title) + '\n'}
+                    Was <Shown {...{ setting }} value={before.value} /> until {moment(before.at)}
+                  </>
+                )
+                return rowOf(menu, { ...setting, help: '' }, { before, note })
               })}
             </Group>
-          ))
-        ) : onSaves ? (
-          <EverySave
-            {...{ saves, mods: all.mods, rowOf, supply, add }}
-            page={() =>
-              desk
-                .ask('runtimePage', { dotnet: false })
-                .catch((err) => setError(failure(err).message))
-            }
-            off={busy}
-            held={deploy.off}
-            take={(on) => flip(TAKE, on)}
-          />
-        ) : onFresh ? (
-          <Take
-            {...{ rowOf, from: fresh }}
-            title={
-              leftOf(fresh)
-                ? `${count(leftOf(fresh), 'setting')} with a new default`
-                : 'All new defaults are in use'
-            }
-            about="Mod updates brought new defaults. You still have the old ones."
-            all={() => takeAll(fresh)}
-          />
-        ) : onTheirs ? (
-          <Compare
-            {...{ others, source, different, rowOf }}
-            read={!!theirs || !!error}
-            choose={setSource}
-            all={() => takeAll(different)}
-          />
-        ) : open ? (
-          <>
-            {(wanted ? pages : [page!]).map((page, i) => (
-              <Settings key={i} settings={page.settings} above={wanted ? plain(page.title) : ''}>
-                {(setting) => rowOf(open.menu, setting)}
-              </Settings>
-            ))}
-            {open.menu.shared && <p className="t-small muted">Same in all profiles.</p>}
-            {running && !open.menu.leftOut && inASave(open.menu) && (
-              <p className="t-small muted">
-                These are from the save you played last. Your changes go into every save.
-              </p>
-            )}
-            {open.menu.leftOut && (
-              <p className="t-small muted">Each save keeps its own settings.</p>
-            )}
-          </>
-        ) : (
-          <p className="t-body">No settings match.</p>
-        )}
-      </section>
+          ) : onKeys ? (
+            allKeys.parts.map(({ title, lines }, i) => (
+              <Group
+                key={i}
+                title={
+                  title === TWICE_NOW && !lines.some(isTwice)
+                    ? 'Keys that did more than one thing'
+                    : title
+                }
+              >
+                {lines.map(({ menu, setting }) => {
+                  const help = [plain(menu.title), plain(setting.help)].filter(Boolean).join('\n')
+                  return rowOf(menu, { ...setting, help })
+                })}
+              </Group>
+            ))
+          ) : onSaves ? (
+            <EverySave
+              {...{ saves, mods: all.mods, rowOf, supply, add }}
+              page={() =>
+                desk
+                  .ask('runtimePage', { dotnet: false })
+                  .catch((err) => setError(failure(err).message))
+              }
+              off={busy}
+              held={deploy.off}
+              take={(on) => flip(TAKE, on)}
+            />
+          ) : onFresh ? (
+            <Take
+              {...{ rowOf, from: fresh }}
+              title={
+                leftOf(fresh)
+                  ? `${count(leftOf(fresh), 'setting')} with a new default`
+                  : 'All new defaults are in use'
+              }
+              about="Mod updates brought new defaults. You still have the old ones."
+              all={() => takeAll(fresh)}
+            />
+          ) : onTheirs ? (
+            <Compare
+              {...{ others, source, different, rowOf }}
+              read={!!theirs || !!error}
+              choose={setSource}
+              all={() => takeAll(different)}
+            />
+          ) : open ? (
+            <>
+              {held && (
+                <Part
+                  title="These are in your save"
+                  about={
+                    saves
+                      ? 'Turn on “In every save” to change them here.'
+                      : 'Change them in the game. Here you only see them.'
+                  }
+                  aside={saves && <Tool onClick={() => goTo(SAVES)}>Turn on</Tool>}
+                />
+              )}
+              {hits ? (
+                hits.map((page, i) => (
+                  <Settings key={i} settings={page.settings} above={plain(page.title)}>
+                    {(setting) => rowOf(open.menu, setting)}
+                  </Settings>
+                ))
+              ) : (
+                <Columns settings={page!.settings}>
+                  {(setting, game) => rowOf(open.menu, setting, { game })}
+                </Columns>
+              )}
+              {hits && !hits.length && <p className="t-body">Nothing in {title} matches.</p>}
+              {open.menu.shared && <p className="t-small muted">Same in all profiles.</p>}
+              {running && !open.menu.leftOut && inASave(open.menu) && (
+                <p className="t-small muted">
+                  {open.menu.unseen
+                    ? 'These are the values of a new game.'
+                    : 'These are from the save you played last.'}{' '}
+                  Your changes go into every save.
+                </p>
+              )}
+              {open.menu.leftOut && (
+                <p className="t-small muted">Each save keeps its own settings.</p>
+              )}
+            </>
+          ) : (
+            <p className="t-body">No settings match.</p>
+          )}
+        </section>
+      </Told>
     </Bench>
+  )
+}
+
+/** Below a page, as in the game: what the setting under the pointer is for. */
+function Told({ of, children }: { of?: (key: string) => ReactNode; children: ReactNode }) {
+  const [key, setKey] = useState('')
+  const point = ({ target }: SyntheticEvent) => {
+    const line = (target as Element).closest<HTMLElement>('li[data-id]')
+    if (line) setKey(line.dataset.id!)
+  }
+  return (
+    <>
+      <div className="told" onPointerOver={point} onFocus={point}>
+        {children}
+      </div>
+      {of && (
+        // Each control has this text itself.
+        <div className="at-told" aria-hidden="true">
+          {of(key) ?? <p className="t-small muted">Point at a setting to see what it is for.</p>}
+        </div>
+      )}
+    </>
+  )
+}
+
+/** The settings of a page in two columns. Menus of the game say where each one is. */
+function Columns({
+  settings,
+  children,
+}: {
+  settings: ModSetting[]
+  children: (setting: ModSetting, place: CSSProperties) => ReactNode
+}) {
+  const isPlaced = settings.every(({ at }) => at !== undefined)
+  // A row without anything takes no room.
+  const places = settings.flatMap(({ at, head }) => [at, head].filter((at) => at !== undefined))
+  const rows = [...new Set(places.map((at) => at >> 1))].sort((a, b) => a - b)
+  const placeOf = (at: number | undefined) =>
+    at === undefined || !isPlaced
+      ? {}
+      : { gridRow: rows.indexOf(at >> 1) + 1, gridColumn: (at % 2) + 1 }
+  let last = ''
+  return (
+    <ul className="at-facts game">
+      {settings.map((setting, i) => {
+        const title = plain(setting.group)
+        const isNew = isPlaced ? setting.head !== undefined : title !== last
+        last = title
+        return (
+          <Fragment key={i}>
+            {isNew && title && (
+              <li
+                className={
+                  'headline' +
+                  (isPlaced ? '' : ' wide') +
+                  (i && placeOf(setting.head).gridRow !== 1 ? '' : ' top')
+                }
+                style={placeOf(setting.head)}
+              >
+                <h3 className="t-strong">{title}</h3>
+              </li>
+            )}
+            {children(setting, placeOf(setting.at))}
+          </Fragment>
+        )
+      })}
+    </ul>
   )
 }
 
@@ -1418,6 +1604,8 @@ type Control = {
   set: (value: Value) => void
 }
 function Row({
+  id: key,
+  game,
   first,
   use,
   note,
@@ -1427,7 +1615,9 @@ function Row({
   set,
   keep,
   ...control
-}: Omit<Control, 'id' | 'set' | 'idle'> & {
+}: Omit<Control, 'set' | 'idle'> & {
+  /** Its place on a page as in the game. There, the line below all of them explains it. */
+  game?: CSSProperties
   /** What Undo goes back to. */
   first: Value
   /** What another profile has there. */
@@ -1445,21 +1635,28 @@ function Row({
 }) {
   const { setting, value } = control
   const id = useId()
-  const name = nameOf(setting)
-  const help = joined(plain(setting.help))
+  // A text can go on in the next line, without a name.
+  const name = isSetting(setting) ? nameOf(setting) : plain(setting.title)
+  const help = helpOf(setting)
   const [open, setOpen] = useState(false)
   const changed = first !== value
-  const fixed = setting.place === 'game' || value === null
+  const fixed = isFixed(setting)
   const other = !changed && setting.default !== null && setting.default !== value
+  const icon = game ? undefined : switchOf(setting) ? 'switch' : ICONS[setting.kind]
   return (
-    <li data-changed={changed || undefined}>
+    <li
+      data-changed={changed || undefined}
+      data-idle={(!!idle && !fixed) || undefined}
+      data-id={key}
+      style={game}
+    >
       <div>
-        <Icon name={ICONS[setting.kind]} className="kind" />
+        {icon && <Icon name={icon} className="kind" />}
         <label
           className="t-body"
           htmlFor={fixed ? undefined : id}
           {...hint(
-            setting.place === 'save' || name === plain(setting.title)
+            setting.place === 'save' || !isSetting(setting) || name === plain(setting.title)
               ? undefined
               : `In its file: ${setting.id}`,
           )}
@@ -1468,16 +1665,16 @@ function Row({
         </label>
         {(note || help) && (
           <span
-            className="t-small muted"
+            className="t-small muted help"
             id={id + 'help'}
-            data-short={(help.length > LONG && !open) || undefined}
+            data-short={(!game && help.length > LONG && !open) || undefined}
           >
             {note}
             {note && help && '\n'}
             {help}
           </span>
         )}
-        {help.length > LONG && (
+        {!game && help.length > LONG && (
           <button
             className="more t-small"
             aria-expanded={open}
@@ -1491,11 +1688,15 @@ function Row({
       </div>
       {fixed ? (
         <span
-          className="t-small muted"
+          className="t-small muted fixed"
           tabIndex={setting.why ? 0 : undefined}
           {...hint(setting.why)}
         >
-          Only in the game
+          {isSetting(setting) && setting.value === null ? (
+            'Only in the game'
+          ) : (
+            <Shown {...{ setting }} value={setting.value} />
+          )}
         </span>
       ) : (
         <Field {...control} {...{ id, set, idle }} told={!!(note || help)} />
@@ -1522,29 +1723,30 @@ function Row({
             pressed={setting.kept}
             onClick={() => keep(!setting.kept)}
           >
-            In every save
+            {game ? <Icon name="save" /> : 'In every save'}
           </Tool>
         )
       )}
       {/* It would do the same as the button for the new value. */}
       {!fixed && (changed || (other && use !== setting.default)) && (
         <Tool
+          className="back"
           label={(changed ? 'Undo ' : 'Reset ') + name}
           title={
             changed
-              ? undefined
+              ? game && `Back to ${inWords(setting, first)}`
               : setting.place === 'save'
                 ? 'Use what it was before'
                 : 'Use the default of the mod'
           }
           onClick={() => (changed ? set(first) : set(setting.default, true))}
         >
-          {changed ? 'Undo' : 'Reset'}
+          {game ? <Icon name="undo" /> : changed ? 'Undo' : 'Reset'}
         </Tool>
       )}
-      {also && <p className="t-small warning">{also}</p>}
+      {also && <div className="t-small warning also">{also}</div>}
       {idle && !fixed && (
-        <p className="t-small muted" id={id + 'idle'}>
+        <p className="t-small muted idle" id={id + 'idle'}>
           {idle}
         </p>
       )}
@@ -1568,22 +1770,27 @@ const settled =
     return () => el.removeEventListener('change', change)
   }
 
+const UNKNOWN = 'Not known'
 function Field({ id, setting, value, idle, told, set }: Control & { told: boolean }) {
-  const [draft, setDraft] = useState(String(value))
+  const now = value === null ? '' : String(value)
+  const [draft, setDraft] = useState(now)
+  const [typing, setTyping] = useState(false)
   /** Somebody wants a number that has no name. */
   const [other, setOther] = useState(false)
-  useEffect(() => setDraft(String(value)), [value])
+  useEffect(() => setDraft(now), [now])
   const name = nameOf(setting)
   const about = [told && id + 'help', idle && id + 'idle'].filter(Boolean)
   const disabled = !!idle
   const says = { id, disabled, 'aria-describedby': about.join(' ') || undefined }
-  // A refused value can be anything.
-  const number = typeof setting.value === 'number'
+  // A refused value can be anything, and nobody knows some of them.
+  const number =
+    setting.kind === 'slider' || setting.kind === 'number' || typeof setting.value === 'number'
   const finish = (text: string) => {
     const typed = number ? Number(text.trim().replace(',', '.')) : text
     // What is no number goes as it is, and the answer says what it has to be.
     set(number && (!text.trim() || Number.isNaN(typed)) ? text : typed)
   }
+  const isNumber = number && !!draft.trim() && !Number.isNaN(Number(draft))
   const field = (more: { id?: string; 'aria-label'?: string } = {}) => (
     <input
       {...says}
@@ -1592,19 +1799,25 @@ function Field({ id, setting, value, idle, told, set }: Control & { told: boolea
       inputMode={number ? 'decimal' : undefined}
       spellCheck={false}
       autoComplete="off"
-      value={draft}
-      onChange={(e) => setDraft(e.currentTarget.value)}
+      placeholder={value !== null ? undefined : setting.kind === 'slider' ? '?' : UNKNOWN}
+      value={typing || !isNumber ? draft : written(setting, Number(draft))}
+      onFocus={() => setTyping(true)}
+      onChange={(e) => {
+        setTyping(true)
+        setDraft(e.currentTarget.value)
+      }}
       autoFocus={other}
       onBlur={() => {
+        setTyping(false)
         setOther(false)
-        if (draft !== String(value)) finish(draft)
+        if (draft !== now) finish(draft)
       }}
       onKeyDown={(e) => {
         if (e.key === 'Enter') e.currentTarget.blur()
         // It would close the dialog too.
-        if (e.key === 'Escape' && draft !== String(value)) {
+        if (e.key === 'Escape' && draft !== now) {
           e.preventDefault()
-          setDraft(String(value))
+          setDraft(now)
         }
       }}
     />
@@ -1616,70 +1829,69 @@ function Field({ id, setting, value, idle, told, set }: Control & { told: boolea
         type="range"
         {...{ min, max }}
         {...hint(`From ${min} to ${max}`)}
+        aria-valuetext={isNumber ? written(setting, Number(draft)) : UNKNOWN}
         step={step || 'any'}
-        value={draft}
+        value={draft || min}
         onChange={(e) => setDraft(e.currentTarget.value)}
         ref={settled(finish)}
       />
       {field({ id: undefined, 'aria-label': name + ', as a number' })}
     </div>
   )
+  const both = switchOf(setting)
+  if (both) {
+    const [off, on] = both
+    const is = value === on
+    return (
+      <button
+        {...says}
+        className={(is ? 'at-state' : 'at-use') + ' t-small tick'}
+        role="switch"
+        aria-checked={is}
+        aria-label={value === null ? `${name}, not known` : name}
+        onClick={() => set(is ? off : on)}
+      >
+        {value === null ? '?' : is ? 'On' : 'Off'}
+      </button>
+    )
+  }
+  const names = namesOf(setting)
+  const choice = (more?: ReactNode) => (
+    <select
+      {...says}
+      value={now}
+      onChange={({ currentTarget: { value: text } }) => {
+        const one = names.find(([value]) => String(value) === text)
+        if (one) set(one[0])
+        else setOther(true)
+      }}
+    >
+      {!names.some(([value]) => String(value) === now) && (
+        <option value={now}>{now || UNKNOWN}</option>
+      )}
+      {names.map(([value, name], i) => (
+        <option key={i} value={String(value)}>
+          {name}
+        </option>
+      ))}
+      {more}
+    </select>
+  )
   switch (setting.kind) {
-    case 'toggle':
-      return (
-        <button
-          {...says}
-          className={(value ? 'at-state' : 'at-use') + ' t-small'}
-          role="switch"
-          aria-checked={!!value}
-          aria-label={name}
-          onClick={() => set(!value)}
-        >
-          {value ? 'On' : 'Off'}
-        </button>
-      )
     case 'slider': {
       const { min, max, step } = setting
+      if (names.length) return choice()
       if (min === null || max === null || max <= min) return field()
       return slider(min, max, step)
     }
-    case 'list': {
-      if (!setting.options.length) return field()
-      const values = setting.options.map((option, i) => (number ? String(i) : option))
-      return (
-        <select
-          {...says}
-          value={draft}
-          onChange={({ currentTarget: { value } }) => set(number ? Number(value) : value)}
-        >
-          {!values.includes(draft) && <option value={draft}>{draft}</option>}
-          {values.map((option, i) => (
-            <option key={i} value={option}>
-              {plain(setting.labels[i] ?? setting.options[i])}
-            </option>
-          ))}
-        </select>
-      )
-    }
+    case 'list':
+      return names.length ? choice() : field()
     case 'number': {
-      const { names, limits } = setting
+      const { limits } = setting
       if (limits && Number(value) >= limits.min && Number(value) <= limits.max)
         return slider(limits.min, limits.max, limits.step)
-      if (other || !names?.some(([number]) => number === value)) return field()
-      return (
-        <select
-          {...says}
-          value={String(value)}
-          onChange={({ currentTarget: { value } }) => (value ? set(Number(value)) : setOther(true))}
-        >
-          {names.map(([number, name]) => (
-            <option key={number} value={number}>
-              {name}
-            </option>
-          ))}
-          <option value="">Another number</option>
-        </select>
-      )
+      if (other || !names.some(([number]) => number === value)) return field()
+      return choice(<option value="other">Another number</option>)
     }
     case 'color':
       return (
@@ -1687,7 +1899,7 @@ function Field({ id, setting, value, idle, told, set }: Control & { told: boolea
           <input
             {...says}
             type="color"
-            value={draft}
+            value={draft || '#000000'}
             onChange={(e) => setDraft(e.currentTarget.value)}
             ref={settled(finish)}
           />
@@ -1711,49 +1923,78 @@ function Key({
 }: Control & { name: string; disabled: boolean }) {
   const [waiting, setWaiting] = useState(false)
   const [unknown, setUnknown] = useState(false)
-  const now = keyName(Number(value))
+  const button = useRef<HTMLButtonElement>(null)
+  const done = useRef(set)
+  done.current = set
+  const now = value === null ? UNKNOWN : keyName(Number(value))
   const none = !(Number(value) > 0)
   // MCM Helper and SkyUI count -1 as no key, and most files of plugins 0.
   const nothing = setting.place === 'plugin' || setting.id.startsWith('u') ? 0 : -1
+  // As in the game, the next thing that somebody presses is the key, wherever the pointer is.
+  useEffect(() => {
+    if (!waiting) return
+    const all = { capture: true }
+    const take = (code: number | undefined) => {
+      if (code) done.current(code)
+      setWaiting(!code)
+      setUnknown(!code)
+    }
+    const stop = (e: Event) => {
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    const press = (e: KeyboardEvent) => {
+      stop(e)
+      if (e.repeat) return
+      if (e.code === 'Escape') setWaiting(false)
+      else take(codeOf(e.code))
+    }
+    const click = (e: MouseEvent) => {
+      if (!e.button) return button.current?.contains(e.target as Node) || setWaiting(false)
+      stop(e)
+      // The rest of this press would open a menu, or go back to the last page.
+      addEventListener(e.button === 2 ? 'contextmenu' : 'mouseup', stop, { ...all, once: true })
+      take(mouseCode(e.button))
+    }
+    const away = () => setWaiting(false)
+    addEventListener('keydown', press, all)
+    addEventListener('mousedown', click, all)
+    addEventListener('blur', away)
+    return () => {
+      removeEventListener('keydown', press, all)
+      removeEventListener('mousedown', click, all)
+      removeEventListener('blur', away)
+    }
+  }, [waiting])
   return (
     <div className="keys">
       <button
+        ref={button}
         id={id}
         className="at-use t-small key"
         disabled={disabled}
         aria-label={waiting ? `Press a key for ${name}` : `${name}, now ${now}`}
         aria-pressed={waiting}
+        {...hint(waiting ? undefined : 'Click, then press the new key')}
         onClick={() => {
-          setWaiting(true)
+          setWaiting(!waiting)
           setUnknown(false)
         }}
         onBlur={() => setWaiting(false)}
-        onKeyDown={(e) => {
-          if (!waiting) return
-          // Enter and Space would press the button again.
-          e.preventDefault()
-          e.stopPropagation()
-          const code = codeOf(e.code)
-          if (e.code !== 'Escape' && !code) return setUnknown(true)
-          setWaiting(false)
-          if (e.code !== 'Escape') set(code!)
-        }}
       >
         {waiting ? (
           unknown ? (
-            'Skyrim has no such key'
+            'Skyrim lacks this key'
           ) : (
-            'Press a key, Esc to cancel'
+            'Press a key, or Esc'
           )
-        ) : none ? (
+        ) : value !== null && none ? (
           'Set a key'
         ) : (
-          <>
-            <kbd>{now}</kbd> Change
-          </>
+          <kbd>{now}</kbd>
         )}
       </button>
-      {!none && setting.place !== 'save' && (
+      {!none && !waiting && (setting.place !== 'save' || setting.clears) && (
         <Tool
           label={'No key for ' + name}
           title="No key"

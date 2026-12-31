@@ -25,6 +25,8 @@ const codes = new Map(
 )
 /** The number of the key that was pressed, by its place on the keyboard as in the game. */
 export const codeOf = (key: string) => codes.get(key)
+/** The same for the buttons of the mouse. The left one is for the window itself. */
+export const mouseCode = (button: number) => [undefined, 258, 257, 259, 260][button]
 const good = [
   'KeyG KeyH KeyV KeyB KeyN KeyU KeyY KeyO KeyL KeyX KeyK KeyZ',
   'F6 F7 F8 F3 F4 F2 F1 F10 F11 Numpad0 Numpad1 Numpad2 Numpad3 Numpad4 Numpad5',
