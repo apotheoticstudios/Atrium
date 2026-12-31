@@ -2288,7 +2288,7 @@ fn a_damaged_file_gets_the_one_of_its_mod() {
 fn keys_with_names_and_those_below_a_title_are_keys() {
     let data = Data::new("named");
     let _ = fs::remove_dir_all(data.0.join("MCM"));
-    for name in ["Lamp", "Rain", "Snow"] {
+    for name in ["Lamp", "Rain", "Snow", "Oak"] {
         data.write(&format!("SKSE/Plugins/{name}.dll"), "");
     }
     let lamp = "[Hotkeys]\n; Lights it.\nsLight = RCtrl+N\nsAll=rctrl + rshift + Backspace\nsOne = Insert\n\
@@ -2298,13 +2298,19 @@ fn keys_with_names_and_those_below_a_title_are_keys() {
         "SKSE/Plugins/Rain.toml",
         "[Rain.Key]\nToggle = 211 # Opens it (default: 87 = F11)\nOther = \"Ctrl+R\"\n",
     );
+    // Its remarks are below, as in some files.
+    let oak = "[GamePad]\nOpen = 274\n; A button.\n\n[Main]\niBarColor = 0x9966FF\n; How it looks.\n\n\
+               Event = Left\n; What it does. Options: Left, Right or Both. Can be empty.\n\n\
+               Lamp = 1\n; Lamp=0 : dark\n; Lamp=1 (default) : light\n\n\
+               MoveUp_scan_key_code = 0\n[EditorKeyBinds]\nTurn = 264\n";
+    data.write("SKSE/Plugins/Oak.ini", oak);
     // Where its windows stood is nothing to set.
     let places = "[Window][Debug##Default]\nPos=60,60\nCollapsed=0\n\n[Docking][Data]\nSize=4\n";
     data.write("SKSE/Plugins/Snow_ImGui.ini", places);
     let all = data.list();
     let mods = all["mods"].as_array().unwrap();
     let names: Vec<_> = mods.iter().map(|one| &one["name"]).collect();
-    assert_eq!(names, ["Lamp.ini", "Rain.toml"]);
+    assert_eq!(names, ["Lamp.ini", "Oak.ini", "Rain.toml"]);
     let of = |at: usize| {
         let settings = mods[at]["pages"][0]["settings"].as_array().unwrap().iter();
         let all = settings.map(|one| json!([one["kind"], one["value"], one["combo"]]));
@@ -2322,18 +2328,38 @@ fn keys_with_names_and_those_below_a_title_are_keys() {
             ["text", "Insert", null],
         ])
     );
-    assert_eq!(of(1), json!([["key", 211, null], ["key", "29+19", true]]));
+    assert_eq!(of(2), json!([["key", 211, null], ["key", "29+19", true]]));
+    assert_eq!(
+        of(1),
+        json!([
+            ["number", 274, null],
+            ["color", "#9966ff", null],
+            ["text", "Left", null],
+            ["number", 1, null],
+            ["number", 0, null],
+            ["key", 264, null],
+        ])
+    );
+    let oaks = mods[1]["pages"][0]["settings"].as_array().unwrap();
+    assert_eq!(oaks[0]["names"][9], json!([274, "LB"]));
+    assert_eq!(oaks[1]["help"], "How it looks.");
+    assert_eq!(oaks[2]["words"], json!(["Left", "Right", "Both"]));
+    assert_eq!(oaks[3]["names"], json!([[0, "Dark"], [1, "Light"]]));
     for (name, id, value) in [
         ("Lamp.ini", "sLight:Hotkeys", "42+87"),
         ("Lamp.ini", "sAll:Hotkeys", "0"),
         ("Rain.toml", "Other:Rain.Key", "157+29+200"),
         ("Rain.toml", "Toggle:Rain.Key", "88"),
+        ("Oak.ini", "Open:GamePad", "280"),
+        ("Oak.ini", "iBarColor:Main", "#0a0b0c"),
     ] {
         data.run("set", &[name, id, value]).unwrap();
     }
     let new = lamp.replace("RCtrl+N", "Shift+F11");
     let new = new.replace("rctrl + rshift + Backspace", "");
     assert_eq!(data.text("SKSE/Plugins/Lamp.ini"), new);
+    let new = oak.replace("274", "280").replace("9966FF", "0A0B0C");
+    assert_eq!(data.text("SKSE/Plugins/Oak.ini"), new);
     let rain = data.text("SKSE/Plugins/Rain.toml");
     assert!(rain.contains("Toggle = 88 #"), "{rain}");
     assert!(rain.contains("\"RCtrl+Ctrl+Up\""), "{rain}");

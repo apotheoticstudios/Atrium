@@ -611,7 +611,9 @@ fn kind(key: &str, raw: &str, toml: bool) -> Option<(Kind, Value)> {
     if on || raw.eq_ignore_ascii_case("false") || raw == "0" && starts(&['b']) {
         return Some((Kind::Toggle, on.into()));
     }
-    if let Some(color) = color(key, raw, toml).filter(|_| !starts(&['i', 'u', 'f'])) {
+    // `iColor=100000` is a number, and `0x100000` is not.
+    let is_number = starts(&['i', 'u', 'f']) && !raw.starts_with("0x");
+    if let Some(color) = color(key, raw, toml).filter(|_| !is_number) {
         return Some((Kind::Color, format!("#{}", color.to_lowercase()).into()));
     }
     // An ID, which would be rounded as a number.
@@ -645,6 +647,7 @@ fn color<'a>(key: &str, raw: &'a str, toml: bool) -> Option<&'a str> {
     let is_named = key.contains("color") || key.contains("colour");
     let digits = match text.strip_prefix('#') {
         Some(digits) => digits,
+        None if is_named && !toml && text.starts_with("0x") => &text[2..],
         None if is_named && !(toml && text == raw) => text,
         None => return None,
     };
@@ -673,7 +676,7 @@ fn written(line: &Line, input: &str, toml: bool, is_key: bool) -> String {
             format!("{input}.0")
         }
         Kind::Color => {
-            let digits = old.trim_start_matches('#');
+            let digits = old.trim_start_matches('#').trim_start_matches("0x");
             let is_small = digits.contains(|c: char| c.is_ascii_lowercase());
             let color = input.parse::<u32>().unwrap_or(0);
             let width = digits.len();

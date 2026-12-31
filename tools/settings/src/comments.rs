@@ -37,7 +37,14 @@ pub fn of_windows(text: &str) -> Option<bool> {
     }
     let text = text.to_lowercase();
     let has = |some: &[&str]| some.iter().any(|one| text.contains(one));
-    let of_windows = has(&["virtual key", "virtual-key", "virtualkey", "vk_", "vk code"]);
+    let of_windows = has(&[
+        "virtual key",
+        "virtual-key",
+        "virtualkey",
+        "vk_",
+        "vk code",
+        "windows key code",
+    ]);
     (of_windows != has(&OF_SKSE)).then_some(of_windows)
 }
 
@@ -102,7 +109,22 @@ pub fn explain(setting: &mut Setting, windows: Option<bool>) {
             return;
         }
     }
-    if let Some(on @ (0 | 1)) = value.as_i64().filter(|_| is_switch(id, help)) {
+    // Nobody can press those here, but they have names.
+    let is_button = |code: &i64| (266..=281).contains(code) && is_of_controller(id);
+    if whole(value).as_ref().is_some_and(is_button) && value.is_i64() {
+        let buttons = (266..).zip(BUTTONS.map(str::to_owned));
+        let names = [(-1, "None".to_owned())]
+            .into_iter()
+            .chain(buttons)
+            .collect();
+        if let Kind::Number { names: old, .. } = kind {
+            *old = names;
+        }
+        return;
+    }
+    // As in `Lamp=1 : it burns`.
+    let said = help.replace(&format!("{}=", own_name(id)), "");
+    if let Some(on @ (0 | 1)) = value.as_i64().filter(|_| is_switch(id, &said)) {
         (*kind, *value) = (Kind::Toggle, (on == 1).into());
         return;
     }
@@ -110,7 +132,7 @@ pub fn explain(setting: &mut Setting, windows: Option<bool>) {
         look.words = choices(help, now);
     }
     if let Kind::Number { names, limits, .. } = kind {
-        *names = self::names(help);
+        *names = self::names(&said);
         // Else these are about something else.
         if !names
             .iter()
@@ -121,6 +143,32 @@ pub fn explain(setting: &mut Setting, windows: Option<bool>) {
             *limits = self::limits(help, !value.is_i64()).filter(is_in);
         }
     }
+}
+
+/// The buttons of a controller, as SKSE counts them from 266 on.
+const BUTTONS: [&str; 16] = [
+    "D-pad up",
+    "D-pad down",
+    "D-pad left",
+    "D-pad right",
+    "Start",
+    "Back",
+    "Left stick",
+    "Right stick",
+    "LB",
+    "RB",
+    "A button",
+    "B button",
+    "X button",
+    "Y button",
+    "LT",
+    "RT",
+];
+
+fn is_of_controller(text: &str) -> bool {
+    let has = |word: &String| ["gamepad", "controller", "xinput"].contains(&&**word);
+    let text = text.replace("GamePad", "Gamepad");
+    words(&text).iter().any(has)
 }
 
 /// The words that the explanation names for a text, in one line or below each other. Only if the
@@ -137,25 +185,27 @@ fn choices(help: &str, now: &str) -> Vec<String> {
     let is_it = |all: &Vec<String>| {
         (2..=20).contains(&all.len()) && all.iter().any(|one| one.eq_ignore_ascii_case(now))
     };
+    let is_said = |rest: &str| rest.starts_with("  ") || rest.trim_start().starts_with("- ");
     let mut below = Vec::new();
+    // A list can go on in the next line.
+    let help = help.replace(",\n", ", ");
     for line in help.lines().chain([""]) {
-        // As in `Options: Hold, Press or OFF.`
+        // As in `Options: Hold, Press or OFF. Hold is slower.`
         let line = line.trim().trim_end_matches('.');
-        let list = line.rsplit(':').next().unwrap_or_default();
-        let list = list.replace(" or ", ",").replace(",,", ",");
-        let mut signs = [',', '|', '/'].into_iter();
-        let all = signs.find_map(|sign| {
-            let all: Option<Vec<_>> = list.split(sign).map(word).collect();
-            all.filter(is_it)
+        let all = line.split(". ").find_map(|line| {
+            let list = line.rsplit(':').next().unwrap_or_default();
+            let list = list.replace(" or ", ",").replace(",,", ",");
+            [',', '|', '/'].into_iter().find_map(|sign| {
+                let all: Option<Vec<_>> = list.split(sign).map(word).collect();
+                all.filter(is_it)
+            })
         });
         if let Some(all) = all {
             return all;
         }
         // As in `auto - takes the best one`.
         match line.split([' ', '\t']).next().and_then(word) {
-            Some(first) if line == first || line[first.len()..].trim_start().starts_with("- ") => {
-                below.push(first);
-            }
+            Some(first) if line == first || is_said(&line[first.len()..]) => below.push(first),
             _ if is_it(&below) => return below,
             _ => below.clear(),
         }
@@ -177,14 +227,7 @@ fn is_switch(id: &str, help: &str) -> bool {
         return is(off, &["off", "disabled", "no", "false"])
             && is(on, &["on", "enabled", "yes", "true"]);
     }
-    let own = words(
-        id.split(':')
-            .next()
-            .unwrap_or_default()
-            .rsplit('/')
-            .next()
-            .unwrap_or_default(),
-    );
+    let own = words(own_name(id));
     let own = own.strip_prefix(&["force".to_owned()][..]).unwrap_or(&own);
     let said = words(help);
     let is_plain = matches!(own, [one] if ["enable", "enabled"].contains(&&**one));
@@ -219,6 +262,12 @@ fn is_switch(id: &str, help: &str) -> bool {
             && !has_digit(&said)
 }
 
+/// The name of a setting in its file, without its section or the objects around it.
+fn own_name(id: &str) -> &str {
+    let name = id.split(':').next().unwrap_or_default();
+    name.rsplit('/').next().unwrap_or_default()
+}
+
 fn is_counted(name: &[String]) -> bool {
     name.iter().any(|word| COUNTED.contains(&&**word))
 }
@@ -245,7 +294,13 @@ const SWITCHES: [&str; 12] = [
     "bool",
 ];
 /// The same, but others can be numbers.
-const OFF: [&str; 6] = [
+const OFF: [&str; 12] = [
+    "set to 1",
+    "set to 0",
+    "set it to 1",
+    "set it to 0",
+    "set this to 1",
+    "set this to 0",
     "0 to disable",
     "0 to turn",
     "0 disable",
@@ -308,7 +363,13 @@ pub fn code(text: &str) -> Option<i64> {
     i64::from_str_radix(digits, 16).ok().filter(|_| is_code)
 }
 
-const OF_SKSE: [&str; 4] = ["scancode", "scan code", "scan-code", "directinput"];
+const OF_SKSE: [&str; 5] = [
+    "scancode",
+    "scan code",
+    "scan-code",
+    "scan_code",
+    "directinput",
+];
 /// Only if it is clear that the code is that of SKSE. Windows has other ones.
 fn is_key(id: &str, help: &str, code: i64) -> bool {
     let (id, help) = (id.to_lowercase(), help.to_lowercase());
@@ -326,20 +387,13 @@ fn is_key(id: &str, help: &str, code: i64) -> bool {
 fn seems_key(id: &str, help: &str, code: i64) -> bool {
     let is_other = |word: &String| ["virtual", "vk"].contains(&&**word);
     has_name_of_key(id, help, false)
-        && (code == -1 || code > 1 && windows_of(code).is_some())
+        && (code == -1 || code > 1 && windows_of(code).is_some() || (256..=281).contains(&code))
         && ![words(id), words(help)].concat().iter().any(is_other)
 }
 
 /// `has_many` if its value is several keys, as in `0x2A+0x2F`.
 fn has_name_of_key(id: &str, help: &str, has_many: bool) -> bool {
-    let name = id
-        .split(':')
-        .next()
-        .unwrap_or_default()
-        .rsplit('/')
-        .next()
-        .unwrap_or_default();
-    let mut words = words(name);
+    let mut words = words(own_name(id));
     // As in `iKey1`.
     if let Some(last) = words.last_mut() {
         last.truncate(last.trim_end_matches(|c: char| c.is_ascii_digit()).len());
@@ -348,7 +402,7 @@ fn has_name_of_key(id: &str, help: &str, has_many: bool) -> bool {
     let is_key = |word: &String| {
         matches!(
             &**word,
-            "key" | "hotkey" | "keycode" | "keybind" | "keybinding" | "shortcut"
+            "key" | "hotkey" | "keycode" | "hotkeycode" | "keybind" | "keybinding" | "shortcut"
         )
     };
     let has_many = has_many || help.to_lowercase().contains("combination");
@@ -360,13 +414,14 @@ fn has_name_of_key(id: &str, help: &str, has_many: bool) -> bool {
         || matches!(&words[..], [.., a, b] if is_key(a) && b == "code");
     // As in `Toggle` below `[Hotkeys]`, where a time can stand too.
     let place = id.split_once(':').map_or("", |(_, section)| section);
-    let is_among_keys = self::words(place).last().is_some_and(|word| {
-        is_key(word) || ["keys", "hotkeys", "keybinds", "keybindings"].contains(&&**word)
-    });
+    let all = ["keys", "hotkeys", "keybinds", "keybindings"];
+    let is_among_keys = match &self::words(place)[..] {
+        [.., key, binds] if key == "key" && ["binds", "bindings"].contains(&&**binds) => true,
+        [.., last] => is_key(last) || all.contains(&&**last),
+        [] => false,
+    };
     let is_named = is_named || is_among_keys && !is_counted(&words);
-    let not = ["gamepad", "controller", "xinput"];
-    let all = [self::words(id), self::words(help)].concat();
-    is_named && !all.iter().any(|word| not.contains(&&**word))
+    is_named && !is_of_controller(id) && !is_of_controller(help)
 }
 
 /// The smallest and the largest number, if the text names only two that can be them.
@@ -452,9 +507,32 @@ fn number(line: &str, digit: usize) -> (usize, usize) {
 
 /// The numbers with their names, or nothing if it is not clear that these are all.
 fn names(help: &str) -> Vec<(i64, String)> {
+    let clear = names_of(help, false);
+    if !clear.is_empty() || help.contains([':', '=']) {
+        return clear;
+    }
+    // As in `0 always, 1 at night, 2 never`. Only two could be about anything.
+    let all = names_of(help, true);
+    if all.len() > 2 { all } else { Vec::new() }
+}
+
+fn names_of(help: &str, plain: bool) -> Vec<(i64, String)> {
     let mut all = Vec::<(i64, String)>::new();
+    let is_whole = |all: &[(i64, String)]| {
+        let mut numbers: Vec<_> = all.iter().map(|(number, _)| *number).collect();
+        numbers.sort_unstable();
+        let first = numbers.first().map_or(2, |number| *number);
+        (-1..=1).contains(&first)
+            && numbers.len() > 1
+            && numbers.iter().copied().eq(first..first + all.len() as i64)
+    };
     for line in help.lines() {
-        let starts = starts(line);
+        let starts = starts(line, plain);
+        // The same once more, in another language.
+        let is_again = |(_, _, number): &_| all.iter().any(|(old, _)| old == number);
+        if is_whole(&all) && starts.len() > 1 && starts.iter().all(is_again) {
+            break;
+        }
         for (at, &(_, name, number)) in starts.iter().enumerate() {
             let end = starts.get(at + 1).map_or(line.len(), |next| next.0);
             let name = short(&line[name..end]);
@@ -464,20 +542,15 @@ fn names(help: &str) -> Vec<(i64, String)> {
             all.push((number, name));
         }
     }
-    all.sort();
-    let first = all.first().map_or(0, |(number, _)| *number);
-    let is_whole = all
-        .iter()
-        .map(|(number, _)| *number)
-        .eq(first..first + all.len() as i64);
-    if all.len() < 2 || !is_whole || !(-1..=1).contains(&first) {
+    if !is_whole(&all) {
         return Vec::new();
     }
+    all.sort();
     all
 }
 
-/// Where each `0 = ` starts and ends in a line, and its number.
-fn starts(line: &str) -> Vec<(usize, usize, i64)> {
+/// Where each `0 = ` starts and ends in a line, and its number. If `plain`, also `0 off, 1 on`.
+fn starts(line: &str, plain: bool) -> Vec<(usize, usize, i64)> {
     let mut all = Vec::new();
     let mut from = 0;
     while let Some(at) = line[from..].find(|c: char| c.is_ascii_digit()) {
@@ -497,13 +570,23 @@ fn starts(line: &str) -> Vec<(usize, usize, i64)> {
             continue;
         };
         let after = line[end..].trim_start();
+        // As in `0 (default) = off`.
+        let word = after
+            .strip_prefix('(')
+            .and_then(|after| after.split_once(')'));
+        let after = match word.map(|(_, after)| after.trim_start()) {
+            Some(rest) if rest.starts_with(['=', ':']) => rest,
+            _ => after,
+        };
         let signs = ["=>", "->", "=", ":", ")", "-", "–", "—"];
         let Some(sign) = signs.iter().find(|sign| after.starts_with(**sign)) else {
             // A table, as in `0  Left   1  Right`.
             let is_wide = |space: &str| space.starts_with("  ") || space.starts_with('\t');
             let is_first = before.trim().is_empty() || is_wide(&before[before.trim_end().len()..]);
             let is_table = is_first && is_wide(&line[end..line.len() - after.len()]);
-            if is_table && after.starts_with(char::is_alphabetic) {
+            let is_plain =
+                plain && (before.trim().is_empty() || before.trim_end().ends_with([',', ';', '.']));
+            if (is_table || is_plain) && after.starts_with(char::is_alphabetic) {
                 all.push((start, line.len() - after.len(), number));
             }
             continue;
@@ -547,6 +630,11 @@ fn short(name: &str) -> String {
     let name = end.map_or(name, |(at, _)| &name[..at]);
     let words: Vec<_> = name.split_whitespace().collect();
     let name = words.join(" ");
+    // What goes on in the next line is not there.
+    let name = match name.rfind('(') {
+        Some(at) if at > 0 && open > 0 => &name[..at],
+        _ => &*name,
+    };
     let name = name.trim_end_matches([',', ';', '|', '.', '/', ':', '-', ' ']);
     let name = [" or", " and"]
         .iter()
@@ -602,6 +690,17 @@ mod tests {
                 "0 Left | 1 Middle (default) | 2 Right | 3 Nowhere",
             ),
             ("0 - Errors\n1 - + Warnings", "0 Errors | 1 + Warnings"),
+            (
+                "(EN) 0=nothing; 1=some\n(DE) 0=nichts; 1=einige",
+                "0 Nothing | 1 Some",
+            ),
+            ("0 (default) = far (as\nbefore). 1 = near", "0 Far | 1 Near"),
+            (
+                "Views. 0 Lit, 1 By level, 2 None at all.",
+                "0 Lit | 1 By level | 2 None at all",
+            ),
+            ("0 lamps, 1 candle", ""),
+            ("0 = far, 1 = near\n0 = both", ""),
             (
                 "0: \"[name]\"\n1: \"[name]. [title]\"",
                 "0 [name] | 1 [name]. [title]",
@@ -752,6 +851,8 @@ mod tests {
             ("Lamp:Main", "If the lamp should burn at night", true),
             ("Lamp:Main", "Whether it burns", true),
             ("Lamp:Main", "If it is 0, nothing should burn", false),
+            ("Lamp:Main", "Set this to 0 if you like it dark", true),
+            ("MaxLamps:Main", "Set to 0 for no limit", false),
         ] {
             assert_eq!(is_switch(id, help), expected, "{id} {help}");
         }

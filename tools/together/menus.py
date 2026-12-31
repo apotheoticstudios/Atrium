@@ -195,6 +195,9 @@ def files(plugin):
         # This one counts keys as Windows does, and says so.
         ('Wide View', {'SKSE/Plugins/WideView.dll': b'made up', 'SKSE/Plugins/WideView.ini':
                        b'[Keys]\r\n; Opens the menu. 0x24 is Home, and F1-F12 are 0x70 to 0x7B\r\nMenuKey=0x24\r\n; Looks far away\r\nFarKey=0x76\r\n[View]\r\n; How wide, from 60 to 120\r\nfWidth=90\r\n'}),
+        # Keys by their names, buttons of a controller, and remarks below what they are about.
+        ('Night Walk', {'SKSE/Plugins/NightWalk.dll': b'made up', 'SKSE/Plugins/NightWalk.ini':
+                        b'[Hotkeys]\n; Lights the lamp\nsLamp = RCtrl+N\n; Calls the dog\nsDog =\n[GamePad]\nLampButton = 274\n[Walk]\niPace = 1\n; How fast one walks.\n;   0  Slow     1  As the others (default)\n;   2  In a hurry\n\niStaySeconds = 0\n; How many seconds one stands still at a corner (0 = off).\n\nLampColor = 0xFFCC66\n; The light of the lamp.\n\nsCorner = TL\n; Where the map is. Options: TL, TR, BL or BR. At 1080p.\n\n'}),
         # An old editor on Windows wrote this one.
         ('Old Songs', {'SKSE/Plugins/OldSongs.dll': b'made up', 'SKSE/Plugins/OldSongs.ini': '[Songs]\r\n; Für jede Taverne\r\nbPlay=1\r\nsFirst=Räuberlied\r\n'.encode('cp1252')}),
         ('Loot Window', {'SKSE/Plugins/LootWindow.dll': b'made up', 'SKSE/Plugins/LootWindow.json':

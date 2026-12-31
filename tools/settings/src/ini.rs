@@ -26,27 +26,48 @@ pub struct Entry<'a> {
     pub section: &'a str,
     pub key: &'a str,
     pub value: &'a str,
-    /// The lines right above it.
+    /// The lines right above it, or below it if the file has them there.
     pub comment: Vec<&'a str>,
 }
 
 /// Everything with a value, from top to bottom.
 pub fn entries(text: &str) -> Vec<Entry<'_>> {
-    let (mut section, mut comment, mut all) = ("", Vec::new(), Vec::new());
-    for text in text.trim_start_matches(BOM).lines() {
+    let (mut section, mut comment, mut all) = ("", Vec::new(), Vec::<Entry>::new());
+    // Remarks right below a setting, with nothing right below them, and how many are the other way.
+    let (mut below, mut above, mut is_near) = (Vec::new(), 0, false);
+    for text in text.trim_start_matches(BOM).lines().chain([""]) {
         match line(text) {
-            Line::Section(name) => {
-                section = name;
-                comment.clear();
+            Line::Value(key, value) => {
+                above += usize::from(!is_near && !comment.is_empty());
+                is_near = true;
+                all.push(Entry {
+                    section,
+                    key,
+                    value,
+                    comment: std::mem::take(&mut comment),
+                });
             }
-            Line::Value(key, value) => all.push(Entry {
-                section,
-                key,
-                value,
-                comment: std::mem::take(&mut comment),
-            }),
-            Line::Other if text.trim().is_empty() => comment.clear(),
-            Line::Other => comment.push(text.trim().trim_start_matches([';', '#']).trim()),
+            Line::Other if !text.trim().is_empty() => {
+                comment.push(text.trim().trim_start_matches([';', '#']).trim());
+            }
+            other => {
+                let said = std::mem::take(&mut comment);
+                if is_near && !said.is_empty() {
+                    below.push((all.len() - 1, said));
+                }
+                is_near = false;
+                if let Line::Section(name) = other {
+                    section = name;
+                }
+            }
+        }
+    }
+    // Some files have each remark below its setting. One alone can be about anything.
+    if below.len() > 1 && below.len() > 2 * above {
+        for (at, said) in below {
+            if all[at].comment.is_empty() {
+                all[at].comment = said;
+            }
         }
     }
     all
@@ -150,6 +171,20 @@ mod tests {
         assert_eq!(get(FILE, "Main", "bOn"), Some("1"));
         assert_eq!(get(FILE, "Other", "bOn"), None);
         assert_eq!(get("a=1\n[x\n=2\nb\n", "", "a"), Some("1"));
+    }
+
+    #[test]
+    fn a_remark_is_above_its_setting_or_below_it() {
+        let said = |text: &str| {
+            let all = entries(text).into_iter().map(|one| one.comment.join("+"));
+            all.collect::<Vec<_>>()
+        };
+        let below = "[Main]\n;b=1\n;Old.\n\na=1\n;A.\n;More.\n\nc=1\n;C.\n[Other]\nd=1\n";
+        assert_eq!(said(below), ["A.+More.", "C.", ""]);
+        assert_eq!(said(";A.\na=1\n\n;B.\nb=1\n;End.\n"), ["A.", "B."]);
+        // Without empty lines, they are above.
+        assert_eq!(said("a=1\n;B.\nb=1\n;C.\nc=1\n;End."), ["", "B.", "C."]);
+        assert_eq!(said("a=1\n;End."), [""]);
     }
 
     #[test]
