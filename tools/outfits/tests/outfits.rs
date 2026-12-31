@@ -2058,54 +2058,114 @@ fn shows_an_outfit_in_its_shape_before_the_build() {
 }
 
 #[test]
-fn says_where_the_body_comes_through_the_clothes() {
+fn puts_skin_that_comes_through_back_below_the_clothes() {
     let data = Data::new("through");
-    let slider = "<Shape target=\"Skin\">Skin</Shape><Slider name=\"Arms\" small=\"0\" big=\"0\">\
-                  <Data name=\"x\" target=\"Skin\">Dress.osd\\SkinArms</Data></Slider>";
+    let slider = |name: &str, more: &str| {
+        format!(
+            "<Slider name=\"{name}\" {more}><Data name=\"x\" target=\"Skin\">Dress.osd\\{name}</Data></Slider>"
+        )
+    };
+    let sliders_of = [
+        "<Shape target=\"Skin\">Skin</Shape>".into(),
+        slider("Arms", "small=\"0\" big=\"0\""),
+        slider(
+            "Cut",
+            "small=\"100\" big=\"100\" zap=\"true\" hidden=\"true\"",
+        ),
+    ];
     let dress = set("Dress 3BA", "meshes\\dress", "dress");
     let dress = dress.replace(
         "</DataFolder>",
         "</DataFolder><SourceFile>Dress.nif</SourceFile>",
     );
-    data.sets("Dress", &[dress.replace("<Slider name=\"Arms\"/>", slider)]);
+    data.sets(
+        "Dress",
+        &[dress.replace("<Slider name=\"Arms\"/>", &sliders_of.concat())],
+    );
     let shapes = data.0.join("CalienteTools/BodySlide/ShapeData/x");
     fs::create_dir_all(&shapes).unwrap();
     let plate = |half: f32, front: f32| {
         [(half, 89.), (-half, 89.), (half, 109.), (-half, 109.)].map(|(x, z)| [x, front, z])
     };
-    let (skin, cloth) = (plate(5., 5.), plate(20., 5.5));
-    let corners = [0, 1, 2, 2, 1, 3];
-    let own = clothes(&[
-        ("Skin", true, &skin, &corners),
-        ("Cloth", false, &cloth, &corners),
-    ]);
-    fs::write(shapes.join("Dress.nif"), own).unwrap();
+    let (corners, cloth) = ([0, 1, 2, 2, 1, 3], plate(20., 5.5));
+    let mesh = |skin: &[[f32; 3]], own: &[u16]| {
+        clothes(&[
+            ("Skin", true, skin, own),
+            ("Cloth", false, &cloth, &corners),
+        ])
+    };
+    // The first point of the skin is cut off, so the others have other numbers afterwards.
+    let start = [&[[0., 0., 50.]], &plate(5., 5.)[..]].concat();
+    fs::write(
+        shapes.join("Dress.nif"),
+        mesh(&start, &corners.map(|at| at + 1)),
+    )
+    .unwrap();
     // The shape moves the skin by one, but not the cloth, which is only half of that above it.
     let far = [0., 25., 0.];
-    let moves: Moves = &[(0, far), (1, far), (2, far), (3, far)];
-    fs::write(shapes.join("Dress.osd"), sliders(&[("SkinArms", moves)])).unwrap();
+    let moves: Moves = &[(1, far), (2, far), (3, far), (4, far)];
+    let cut: Moves = &[(0, far)];
+    fs::write(
+        shapes.join("Dress.osd"),
+        sliders(&[("Arms", moves), ("Cut", cut)]),
+    )
+    .unwrap();
+
     let found = |text: &str| {
         let (_, all) = text.split_once("\"through\":[").unwrap();
         all.split_once(']').unwrap().0.to_owned()
     };
-    let body = "meshes/actors/character/character assets/femalebody";
-    let all =
-        [body, "meshes/dress/dress"].map(|mesh| [format!("{mesh}_0.nif"), format!("{mesh}_1.nif")]);
-    let all: Vec<_> = all.as_flattened().iter().map(String::as_str).collect();
-    let build = || {
-        let (code, text, _) = data.build_again(&all, &["--json"]);
+    let expected = |size: u32| {
+        format!(
+            "{{\"set\":\"Dress 3BA\",\"mesh\":\"meshes\\\\dress\\\\dress\",\
+             \"size\":{size},\"where\":\"chest\",\"part\":\"body\"}}"
+        )
+    };
+    let all = [
+        "meshes/actors/character/character assets/femalebody_0.nif",
+        "meshes/actors/character/character assets/femalebody_1.nif",
+        "meshes/dress/dress_0.nif",
+        "meshes/dress/dress_1.nif",
+    ];
+    let new = data.0.with_file_name("new.nif");
+    // Only the heavy one is moved.
+    let build = |mesh: &[u8]| {
+        let _ = fs::remove_dir_all(data.output());
+        fs::write(&new, mesh).unwrap();
+        let mut command = data.stand_in();
+        command
+            .arg("--json")
+            .env("STAND_IN_MESH", &new)
+            .env("STAND_IN_MAKES", lines(&data.output(), &all));
+        let (code, text) = finish(command);
         assert_eq!(code, 0, "{text}");
+        assert_eq!(found(&data.json()), found(&text));
         found(&text)
     };
-    let expected = "{\"set\":\"Dress 3BA\",\"mesh\":\"meshes\\\\dress\\\\dress\",\
-                    \"size\":408,\"where\":\"chest\",\"part\":\"body\"}";
-    assert_eq!(build(), expected);
-    assert_eq!(found(&data.json()), expected);
+    let built = |at: usize| fs::read(data.output().join(all[at])).unwrap();
+    let (comes_through, mended) = (
+        mesh(&plate(5., 6.), &corners),
+        mesh(&plate(5., 5.3), &corners),
+    );
+    assert_eq!(build(&comes_through), expected(0));
+    assert!(built(3) == mended);
+    // Nothing comes through there, and nobody wears a body.
+    assert!(built(2) == comes_through && built(1) == comes_through);
+    assert_eq!(
+        fs::read_dir(data.output().join("meshes/dress"))
+            .unwrap()
+            .count(),
+        2
+    );
+
+    // This is not the mesh that it knows, so it stays as it is.
+    let other = mesh(&plate(6., 6.), &corners);
+    assert_eq!(build(&other), expected(408));
+    assert!(built(3) == other);
     // It says nothing about another shape, and in that one all is well.
     data.presets(&[preset("Mine", "3BA").replace("\"4\"", "\"1\"")]);
     assert_eq!(found(&data.json()), "");
-    assert_eq!(build(), "");
-    assert_eq!(found(&data.json()), "");
+    assert_eq!(build(&comes_through), "");
 }
 
 #[test]

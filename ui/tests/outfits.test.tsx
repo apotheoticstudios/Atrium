@@ -417,11 +417,12 @@ test('the page says what does not fit, and names the mods', async () => {
   expect(button('Retry failed')).toBeDefined()
 })
 
-test('outfits that the body may come through are listed, the worst first', async () => {
+test('outfits that the body may come through are listed, but not those that are fixed', async () => {
   const through: NonNullable<Outfits['through']> = [
     { set: 'Plate', mesh: 'meshes\\plate', size: 320, where: 'chest' },
     { set: 'Coat', mesh: 'meshes\\coat', size: 90, where: 'hips' },
     { set: 'Shirt', mesh: 'meshes\\shirt', size: 30, where: 'arms' },
+    { set: 'Robe', mesh: 'meshes\\robe', size: 0, where: 'back' },
   ]
   const pieces = [...through, { set: 'Hat', mesh: 'meshes\\hat' }].map(({ set, mesh }) => {
     return { set, mesh, mod: null, body: '3BA' }
@@ -433,10 +434,13 @@ test('outfits that the body may come through are listed, the worst first', async
     ['Shirt', 'A small spot at the arms'],
   ])
   // All outfits says it too, where the search looks.
-  const all = await lines('All outfits')
-  expect(all.map((one) => one.slice(0, 2)).filter(([, says]) => says?.includes('show'))).toEqual([
+  // The first line is the group.
+  const [, ...all] = await lines('All outfits')
+  expect(all.map((one) => one.slice(0, 2))).toEqual([
     ['Coat', 'The body may show through at the hips'],
+    ['Hat', 'Up to date'],
     ['Plate', 'The body may show through at the chest'],
+    ['Robe', 'Up to date. A gap at the back was closed'],
     ['Shirt', 'The body may show through at the arms'],
   ])
 })

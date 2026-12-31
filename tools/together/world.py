@@ -97,8 +97,9 @@ def game():
 # Meshes and textures
 # No clothes have more plates.
 MOST = 24
-# A plate of the body below the cloth, which wide shapes move through it, for the list Poor fit. From right to left, it looks to the front.
-UNDER = {'Green Plate': [(8, -8, 90, 108, 'Skin')]}
+# A plate of the body below the cloth, which wide shapes move through it. From right to left, it looks to the front.
+# How far the stand-in for BodySlide moves it: as the sliders say, so it can be repaired, or not at all.
+UNDER = {'Red Plate': (8, -8, 90, 108, 1.05), 'Green Plate': (8, -8, 90, 108, 0)}
 
 
 def cut(name, wide=0):
@@ -136,17 +137,17 @@ def meshes(names, wide=0, skin={}):
     with tempfile.TemporaryDirectory() as folder:
         files = {name: pathlib.Path(folder, f'{n}.nif') for n, name in enumerate(names)}
         # Each plate has a name, or no slider could mean it.
-        lines = [f'{file}\t' + ';'.join(','.join(map(str, plate if plate[4:] else (*plate, f'Plate {n}'))) for n, plate in enumerate(cut(name, wide) + skin.get(name, [])))
+        lines = [f'{file}\t' + ';'.join(','.join(map(str, plate if plate[4:] else (*plate, f'Plate {n}'))) for n, plate in enumerate(cut(name, wide) + [(*at[:4], 'Skin') for at in [skin.get(name)] if at]))
                  for name, file in files.items()]
         subprocess.run([MESH], input='\n'.join(lines), text=True, check=True)
         # At its end, a mesh says how many roots it has, and which these are.
         made = {name: file.read_bytes() + struct.pack('<II', 1, 0) for name, file in files.items()}
     # All plates have the same distance from the middle, and skin is a little closer to it.
     for name in made.keys() & skin.keys():
-        for left, right, low, high, _ in skin[name]:
-            for x, z in itertools.product((left, right), (low, high)):
-                at = made[name].rindex(struct.pack('<fff', x, 5, z)) + 4
-                made[name] = made[name][:at] + struct.pack('<f', 4.5) + made[name][at + 4:]
+        *sides, low, high, far = skin[name]
+        for x, z in itertools.product(sides, (low, high)):
+            at = made[name].rindex(struct.pack('<fff', x, 5, z)) + 4
+            made[name] = made[name][:at] + struct.pack('<f', 4.5 + (far if wide == 2 else 0)) + made[name][at + 4:]
     return made
 
 

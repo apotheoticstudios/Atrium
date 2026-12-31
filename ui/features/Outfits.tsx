@@ -312,7 +312,8 @@ export function Outfits({
   const lost = new Map(causes.flatMap(({ sets, why }) => sets.map((set) => [set, why] as const)))
   const doubts = new Map(plan.guessed.map(({ mesh, why }) => [mesh?.toLowerCase(), why]))
   const through = (plan.through ?? []).filter((one) => !isGone(one))
-  const places = new Map(through.map(({ mesh, where }) => [mesh.toLowerCase(), where]))
+  const poor = through.filter(({ size }) => size > 0)
+  const gaps = new Map(through.map((one) => [one.mesh.toLowerCase(), one]))
   /** What is to know about one outfit, such as if it looks wrong in the game. */
   const stateOf = (one: Piece) => {
     const key = one.mesh.toLowerCase()
@@ -323,8 +324,11 @@ export function Outfits({
     // The build itself is not in the game, whatever each outfit says.
     if ((needed && !changed) || !built.has(key)) return ''
     if (hiddenBy(one)) return `Overridden by ${hiddenBy(one)}`
-    const place = places.get(key)
-    if (place && !doubts.has(key)) return `The body may show through at the ${place}`
+    const gap = gaps.get(key)
+    if (gap && !doubts.has(key))
+      return gap.size > 0
+        ? `The body may show through at the ${gap.where}`
+        : `Up to date. A gap at the ${gap.where} was closed`
     return capital(doubts.get(key) ?? 'Up to date')
   }
   const lineOf = (one: Piece, mod?: string | null): Line => ({
@@ -556,8 +560,8 @@ export function Outfits({
         title: 'Poor fit',
         icon: 'skimpy',
         about:
-          'With the shape you chose, the body may show through these outfits. The worst come first. Look at them in the game. Another shape or version may fit better.',
-        lines: through.map(({ set, mesh, size, where }) => ({
+          'With the shape you chose, the body may show through these outfits, and Atrium could not fix it. The worst come first. Another shape or version may fit better.',
+        lines: poor.map(({ set, mesh, size, where }) => ({
           ...{ key: mesh, of: mesh, name: set },
           more: `${size < 60 ? 'A small spot' : size < 200 ? 'An area like a hand' : 'A large area'} at the ${where}`,
         })),

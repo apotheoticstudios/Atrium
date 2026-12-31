@@ -1,24 +1,36 @@
 //! Where a build lets the body come through an outfit, since a shape does not move the cloth as far
-//! as the skin below it. Only for skin that is a part of the outfit, and for somebody who stands
-//! still.
+//! as the skin below it. The skin there is put back below the cloth. Only for skin that is a part of
+//! the outfit, and for somebody who stands still.
 use crate::mesh::Point;
 use crate::plan::Build;
-use crate::project::{Project, Set};
+use crate::project::{Project, Set, local};
 use crate::shape::{Change, places};
+use crate::size::values;
 use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
 use std::{fs, io};
 
 /// How far above the skin something still covers it. One is 1.43 cm.
 const ABOVE: f32 = 6.;
-/// How deep below the skin the cloth is that should be above it. Less is hard to see, and more is
-/// something else, such as the other side of a sleeve.
-const BELOW: [f32; 2] = [0.1, 1.5];
+/// How deep below the skin the cloth can be that should be above it. What is deeper is something
+/// else, such as the other side of a sleeve.
+const BELOW: f32 = 2.5;
+/// Less is hard to see.
+const SEEN: f32 = 0.1;
+/// How far below the cloth the skin is put.
+const UNDER: f32 = 0.2;
 /// In square centimetres, so that a list only has what somebody notices.
 const LEAST: f32 = 25.;
 
-/// How much of the body comes through, in square centimetres, and where most of it is, such as
-/// "321 chest". `None` if it is nothing to talk about, or if this cannot tell.
-pub fn through(project: &Project, build: &Build, set: &Set) -> io::Result<Option<String>> {
+/// Puts the skin of a new outfit back below its cloth, where that is possible. Says how much of the
+/// body still comes through, in square centimetres, or 0 if that is nothing to talk about any more,
+/// and where most of it was, such as "321 chest". `None` if all was well, or if this cannot tell.
+pub fn mend(
+    project: &Project,
+    build: &Build,
+    set: &Set,
+    output: &Path,
+) -> io::Result<Option<String>> {
     let source = project.shapes(set).filter(|file| file.is_file());
     let Some(file) = source.map(fs::read).transpose()? else {
         return Ok(None);
@@ -29,62 +41,134 @@ pub fn through(project: &Project, build: &Build, set: &Set) -> io::Result<Option
     if !places.iter().any(|place| place.skin == Some(true)) {
         return Ok(None);
     }
-    let mut change = Change::of(project, build, set)?;
+    let (change, values, none) = (Change::of(project, set)?, values(build)?, HashMap::new());
+    let mut worst: Option<(f32, f32, &str)> = None;
     let bodies = if set.weights { &[0, 1][..] } else { &[1] };
-    let mut shapes = |heavy: usize| -> Vec<Shape> {
-        let all = |change: &Change| {
-            let seen = places.iter().filter(|place| place.skin.is_some());
-            let all = seen.map(|place| {
-                let mut points = place.points(&file);
-                let gone = change.apply(&place.name, heavy, &mut points);
-                (
-                    place,
-                    points.into_iter().map(|at| place.on_body(at)).collect(),
-                    gone,
-                )
-            });
-            all.collect::<Vec<(_, Vec<Point>, _)>>()
-        };
-        let after = all(&change);
-        // As its maker made it.
-        let values = std::mem::take(&mut change.values);
-        let before = all(&change);
-        change.values = values;
-        let both = after.into_iter().zip(before);
-        let both = both.map(|((place, after, gone), (_, before, _))| {
+    for (heavy, mesh) in bodies.iter().zip(set.meshes()) {
+        let seen = places.iter().filter(|place| place.skin.is_some());
+        let shapes = seen.map(|place| {
+            let (mut own, mut before) = (place.points(&file), place.points(&file));
+            let gone = change.apply(&place.name, *heavy, &values, &mut own);
+            change.apply(&place.name, *heavy, &none, &mut before);
+            let on_body = |points: &[Point]| points.iter().map(|at| place.on_body(*at)).collect();
             let mut triangles = place.triangles(&file);
             triangles.retain(|corners| corners.iter().all(|at| gone.get(*at) == Some(&false)));
             Shape {
+                name: &place.name,
                 skin: place.skin == Some(true),
-                before,
-                after,
+                before: on_body(&before),
+                after: on_body(&own),
+                own,
+                gone,
                 triangles,
             }
         });
-        both.collect()
-    };
-    let worst = bodies.iter().filter_map(|heavy| {
-        let parts = found(&shapes(*heavy))?;
-        let all: f32 = parts.values().sum();
-        let most = parts.into_iter().max_by(|a, b| a.1.total_cmp(&b.1))?;
-        Some((all, most.0))
-    });
-    let worst = worst
-        .max_by(|a, b| a.0.total_cmp(&b.0))
-        .filter(|(all, _)| *all >= LEAST);
-    Ok(worst.map(|(all, part)| format!("{all:.0} {part}")))
+        let mut shapes: Vec<_> = shapes.collect();
+        let Some(spots) = found(&shapes) else {
+            continue;
+        };
+        let (was, part) = sum(&spots);
+        let mut left = was;
+        if !spots.is_empty() {
+            let built = output.join(local(&mesh));
+            if let Some(new) = mended(fs::read(&built)?, &mut shapes, spots) {
+                // A file that is only half there can stop the game.
+                let beside = built.with_extension("new");
+                let done = fs::write(&beside, new).and_then(|()| fs::rename(&beside, &built));
+                if done.is_err() {
+                    let _ = fs::remove_file(&beside);
+                }
+                done?;
+                left = found(&shapes).map_or(was, |spots| sum(&spots).0);
+            }
+        }
+        if worst.is_none_or(|(old_left, old_was, _)| (left, was) > (old_left, old_was)) {
+            worst = Some((left, was, part));
+        }
+    }
+    let worst = worst.filter(|(_, was, _)| *was >= LEAST);
+    Ok(worst.map(|(left, _, part)| {
+        let left = if left < LEAST { 0. } else { left };
+        format!("{left:.0} {part}")
+    }))
 }
 
-struct Shape {
+struct Shape<'a> {
+    name: &'a str,
     skin: bool,
     /// As its maker made it, and as the build makes it.
     before: Vec<Point>,
     after: Vec<Point>,
+    /// The same as `after`, but as the file has it.
+    own: Vec<Point>,
+    gone: Vec<bool>,
     triangles: Vec<[usize; 3]>,
 }
 
-/// How much comes through at each part of the body.
-fn found(shapes: &[Shape]) -> Option<BTreeMap<&'static str, f32>> {
+/// A point of the skin that comes through.
+struct Spot {
+    shape: usize,
+    at: usize,
+    /// How it gets below the cloth again.
+    way: Point,
+    /// How much of the skin somebody sees there.
+    size: f32,
+    part: &'static str,
+}
+
+/// How much comes through, and where most of it is.
+fn sum(spots: &[Spot]) -> (f32, &'static str) {
+    let mut parts = BTreeMap::new();
+    for spot in spots {
+        *parts.entry(spot.part).or_insert(0.) += spot.size;
+    }
+    let most = parts.iter().max_by(|a, b| a.1.total_cmp(b.1));
+    (parts.values().sum(), most.map_or("", |(part, _)| part))
+}
+
+/// The finished mesh with these spots below the cloth. `None` if nothing changes.
+fn mended(mut file: Vec<u8>, shapes: &mut [Shape], mut spots: Vec<Spot>) -> Option<Vec<u8>> {
+    let places = places(&file)?;
+    // Which point of a shape each one in the file is. Without those that BodySlide cut off.
+    let own = shapes.iter().map(|shape| {
+        let place = places.iter().find(|place| place.name == shape.name)?;
+        let kept = (0..shape.own.len()).filter(|at| !shape.gone[*at]);
+        let (points, kept) = (place.points(&file), kept.collect::<Vec<_>>());
+        // If a single point is not where it should be, this is not the mesh that it knows.
+        let is_near = |(a, b): (&f32, &f32)| (a - b).abs() < 0.05;
+        let is_same =
+            |(point, at): (&Point, &usize)| point.iter().zip(&shape.own[*at]).all(is_near);
+        let all = points.len() == kept.len() && points.iter().zip(&kept).all(is_same);
+        all.then_some((place, kept))
+    });
+    let own: Vec<_> = own.collect();
+    let mut is_new = false;
+    // Moved skin looks to another side than before.
+    for _ in 0..4 {
+        let mut again = false;
+        for spot in spots {
+            let there = own[spot.shape].as_ref();
+            let there =
+                there.and_then(|(place, kept)| Some((place, kept.binary_search(&spot.at).ok()?)));
+            let Some((place, at)) = there else {
+                continue;
+            };
+            place.shift(&mut file, at, spot.way);
+            let point = &mut shapes[spot.shape].after[spot.at];
+            *point = [0, 1, 2].map(|i| point[i] + spot.way[i]);
+            again = true;
+        }
+        if !again {
+            break;
+        }
+        is_new = true;
+        spots = found(shapes)?;
+    }
+    is_new.then_some(file)
+}
+
+/// The skin that comes through and did not before.
+fn found(shapes: &[Shape]) -> Option<Vec<Spot>> {
     let cloth = |after: bool| {
         let cloth = shapes.iter().filter(|shape| !shape.skin);
         Grid::new(cloth.flat_map(move |shape| {
@@ -96,18 +180,18 @@ fn found(shapes: &[Shape]) -> Option<BTreeMap<&'static str, f32>> {
         }))
     };
     let (now, mut then) = (cloth(true)?, None);
-    let mut parts = BTreeMap::new();
-    for skin in shapes.iter().filter(|shape| shape.skin) {
+    let mut spots = Vec::new();
+    for (shape, skin) in shapes.iter().enumerate().filter(|(_, shape)| shape.skin) {
         let (ways, old_ways) = (
             ways(&skin.after, &skin.triangles),
             ways(&skin.before, &skin.triangles),
         );
         for (at, (way, size)) in ways.iter().enumerate() {
             let (point, old) = (skin.after[at], skin.before[at]);
-            let is_below = now
-                .hit(point, way.map(|to| -to), BELOW[1])
-                .is_some_and(|far| far > BELOW[0]);
-            if !is_below || now.hit(point, *way, ABOVE).is_some() {
+            let Some(far) = now.hit(point, way.map(|to| -to), BELOW) else {
+                continue;
+            };
+            if now.hit(point, *way, ABOVE).is_some() {
                 continue;
             }
             // What its maker already left open is no news.
@@ -115,11 +199,17 @@ fn found(shapes: &[Shape]) -> Option<BTreeMap<&'static str, f32>> {
                 then = Some(cloth(false)?);
             }
             if then.as_ref()?.hit(old, old_ways[at].0, ABOVE).is_some() {
-                *parts.entry(part(point)).or_default() += size;
+                spots.push(Spot {
+                    shape,
+                    at,
+                    way: way.map(|to| -to * (far + UNDER)),
+                    size: if far > SEEN { *size } else { 0. },
+                    part: part(point),
+                });
             }
         }
     }
-    Some(parts)
+    Some(spots)
 }
 
 /// Where a point is on somebody of the usual size, who looks along Y.
@@ -251,15 +341,18 @@ mod tests {
     use super::*;
 
     /// A plate that looks to the front, so far away from the middle, before and after the build.
-    fn plate(skin: bool, half: f32, before: f32, after: f32) -> Shape {
+    fn plate(skin: bool, half: f32, before: f32, after: f32) -> Shape<'static> {
         let at = |front: f32| {
             let corners = [(half, 85.), (-half, 85.), (half, 105.), (-half, 105.)];
             corners.map(|(x, z)| [x, front, z]).to_vec()
         };
         Shape {
+            name: "",
             skin,
             before: at(before),
             after: at(after),
+            own: Vec::new(),
+            gone: Vec::new(),
             triangles: vec![[0, 1, 2], [2, 1, 3]],
         }
     }
@@ -267,7 +360,7 @@ mod tests {
     #[test]
     fn only_counts_what_the_build_uncovers() {
         let skin = |after| plate(true, 5., 5., after);
-        let sum = |shapes: &[Shape]| found(shapes).unwrap().values().sum::<f32>().round();
+        let sum = |shapes: &[Shape]| sum(&found(shapes).unwrap()).0.round();
         assert_eq!(sum(&[skin(6.), plate(false, 20., 5.5, 5.5)]), 408.);
         // It is still covered, or so close that nobody can see it.
         assert_eq!(sum(&[skin(5.4), plate(false, 20., 5.5, 5.5)]), 0.);

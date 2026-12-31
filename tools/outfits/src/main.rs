@@ -693,6 +693,15 @@ fn build<'a>(
             .iter()
             .map(|set| set.meshes().iter().all(is_built) && has_morphs(set))
             .collect();
+        // The meshes are fine without this, so a fault here is no fault of the build.
+        let mend = |(set, built): &(&Set, bool)| {
+            // The body itself is not worn.
+            let is_worn = *built && !plan::is_body(set);
+            let through = is_worn.then(|| through::mend(project, build, set, state.folder()));
+            Some((set.key(), through?.ok()??))
+        };
+        let all: Vec<_> = sets.iter().copied().zip(built.iter().copied()).collect();
+        let through = project::in_parallel(&all, mend);
         // If it wrote nothing at all, the fault is not in the sets, so they stay new.
         let works = finished && built.contains(&true);
         for (set, built_now) in sets.iter().zip(&built) {
@@ -706,21 +715,11 @@ fn build<'a>(
                 state.note(build, set, None);
             }
         }
+        state.through.extend(through.into_iter().flatten());
         state.write()?;
         if !finished {
             return Err(io::Error::other("The build was stopped."));
         }
-        // The meshes are fine without this, so a fault here is no fault of the build.
-        let seen = |(set, built): &(&Set, bool)| {
-            // The body itself is not worn.
-            let worn = *built && !plan::is_body(set);
-            let seen = worn.then(|| through::through(project, build, set));
-            Some((set.key(), seen?.ok()??))
-        };
-        let all: Vec<_> = sets.iter().copied().zip(built.iter().copied()).collect();
-        let seen = project::in_parallel(&all, seen);
-        state.through.extend(seen.into_iter().flatten());
-        state.write()?;
         progress.done += sets.len();
         let not_built = sets.iter().zip(&built).filter(|(_, built)| !**built);
         missing.extend(not_built.map(|(set, _)| *set));

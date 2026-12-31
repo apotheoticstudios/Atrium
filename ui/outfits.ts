@@ -56,8 +56,8 @@ export type Outfits = {
   /** Built, although it is not certain that they are the right ones. */
   guessed: { set: string; why: string; mesh?: string | null; part?: Part }[]
   /**
-   * Where the last build lets the body come through an outfit that was fine before, for how many
-   * square centimetres. The worst is first.
+   * Where the last build let the body come through an outfit that was fine before. `size` is how
+   * many square centimetres are left, and 0 if it could be repaired. The worst is first.
    */
   through?: {
     set: string

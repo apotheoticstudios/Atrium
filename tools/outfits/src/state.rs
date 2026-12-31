@@ -39,7 +39,7 @@ pub struct State {
     pub lost: BTreeMap<String, String>,
     /// The file that says how the cloth of our mesh moves. By our mesh.
     pub physics: BTreeMap<String, String>,
-    /// How much of the body comes through our mesh, and where. By our mesh.
+    /// How much of the body still comes through our mesh, and where most of it was. By our mesh.
     pub through: BTreeMap<String, String>,
     /// The preset that each body was built with, as a number.
     shapes: BTreeMap<String, u64>,

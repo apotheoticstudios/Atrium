@@ -17,37 +17,37 @@ pub fn shaped(project: &Project, build: &Build, set: &Set) -> io::Result<Option<
     let Some(mut file) = source.map(fs::read).transpose()? else {
         return Ok(None);
     };
-    let change = Change::of(project, build, set)?;
-    let change = |shape: &str, points: &mut [Point]| change.apply(shape, 1, points);
+    let (change, values) = (Change::of(project, set)?, values(build)?);
+    let change = |shape: &str, points: &mut [Point]| change.apply(shape, 1, &values, points);
     Ok(reshape(&mut file, change).map(|()| file))
 }
 
-/// What a build does with the points of an outfit.
+/// What the sliders do with the points of an outfit.
 pub struct Change<'a> {
     set: &'a Set,
     shapes: HashMap<String, Sliders>,
     names: HashMap<String, String>,
-    pub values: HashMap<String, Values>,
 }
 
 impl<'a> Change<'a> {
-    pub fn of(project: &Project, build: &Build, set: &'a Set) -> io::Result<Self> {
+    pub fn of(project: &Project, set: &'a Set) -> io::Result<Self> {
         let (shapes, names) = sliders(project, set)?;
-        let values = values(build)?;
-        Ok(Self {
-            set,
-            shapes,
-            names,
-            values,
-        })
+        Ok(Self { set, shapes, names })
     }
 
-    /// Moves the points of a shape in the mesh, and says which of them are cut off.
-    pub fn apply(&self, shape: &str, heavy: usize, points: &mut [Point]) -> Vec<bool> {
+    /// Moves the points of a shape in the mesh, and says which of them are cut off. Without a value,
+    /// a slider is where the maker of the outfit left it.
+    pub fn apply(
+        &self,
+        shape: &str,
+        heavy: usize,
+        values: &HashMap<String, Values>,
+        points: &mut [Point],
+    ) -> Vec<bool> {
         let mut gone = vec![false; points.len()];
         let shape = self.names.get(shape).map_or(shape, |name| name);
         for (name, slider) in self.shapes.get(shape).into_iter().flatten() {
-            let share = slider.on(heavy, self.values.get(name));
+            let share = slider.on(heavy, values.get(name));
             match slider.cuts {
                 None => slider.shift(points, share),
                 Some(ticked) if ticked || share > 0. || self.set.off.contains(name) => {
@@ -82,6 +82,18 @@ impl Place {
         let (first, size, count) = self.points;
         let points = (0..count).map(|at| &file[first + at * size..]);
         points.map(point).collect()
+    }
+
+    /// Moves a point in the file this far, as `on_body` sees it.
+    pub fn shift(&self, file: &mut [u8], at: usize, far: Point) {
+        let own = self.against.map_or(far, |[turn @ .., _, _, _, scale]| {
+            [0, 3, 6].map(|n| (0..3).map(|i| turn[n + i] * far[i]).sum::<f32>() * scale)
+        });
+        let (first, size, _) = self.points;
+        let place = &mut file[first + at * size..][..12];
+        let old = point(place);
+        let new = [0, 1, 2].map(|i| old[i] + own[i]);
+        place.copy_from_slice(new.map(f32::to_le_bytes).as_flattened());
     }
 
     pub fn triangles(&self, file: &[u8]) -> Vec<[usize; 3]> {
