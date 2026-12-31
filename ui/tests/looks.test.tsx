@@ -463,6 +463,21 @@ test('all tattoos that were searched for can be turned off at once', async () =>
   expect(button('Turn off these 28')).toBeUndefined()
 })
 
+test('nobody gets the body without a shape by chance, but somebody can choose it', async () => {
+  const zero = { name: 'Zeroed', sex: 'female' as const, fits: true, size: -4, plain: true }
+  const sent = await made(() => ({ ...TWO, presets: [...TWO.presets, zero] }))
+  await press('Give everyone a look')
+  await looked()
+  await press('2 shapes')
+  expect(choices('Shapes').join()).not.toContain('Zeroed')
+  await go('Guards')
+  const label = 'Shape of women for Guards'
+  expect(choices(label).at(-1)).toBe('ZeroedThe body without a shape')
+  await choose(label, 'Zeroed')
+  await looked()
+  expect(sent.at(-1)!.rules[0]!.presets).toEqual(['Zeroed'])
+})
+
 test('what nobody should get by chance can be turned off', async () => {
   const curvy = { name: 'Curvy', sex: 'female' as const, fits: true }
   const presets = [...TWO.presets, curvy, { name: 'Tall', sex: 'female' as const, fits: false }]

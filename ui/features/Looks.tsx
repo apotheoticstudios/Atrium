@@ -134,7 +134,9 @@ export function Looks({
   const choose = (next: LooksRules) =>
     maker.choose({ ...next, rules: apart(next.rules, is.groups) })
   const { plan, needed } = is
-  const [shapes, skins] = [merge(is.presets), is.skins].map(
+  /** Nobody gets the body without a shape by chance, so it does not count. */
+  const real = is.presets.filter(({ plain }) => !plain)
+  const [shapes, skins] = [merge(real), is.skins].map(
     (list) => list.filter(({ fits }) => fits).length,
   )
   // Without it, everybody can still look as before again.
@@ -227,7 +229,7 @@ export function Looks({
   }
   /** The shapes that somebody can get by chance. */
   const fitting = (sex: Sex, out = outOf('presets')) =>
-    is.presets
+    real
       .filter((one) => one.sex === sex && one.fits && !out.includes(one.name))
       .map(({ name }) => name)
   /** Whether these are all of them, and no other. */
@@ -437,7 +439,7 @@ export function Looks({
   /** All that the mods bring, where each can be turned off. */
   const bags = (
     [
-      ['presets', 'shape', 'Shapes', byFit(merge(is.presets), true), is.presets],
+      ['presets', 'shape', 'Shapes', byFit(merge(real), true), real],
       ['skins', 'skin', 'Skins', byFit(is.skins, true), is.skins],
       ['paints', 'tattoo', 'Tattoos', paints(['female', 'male']), is.paints],
     ] as [Bag, string, string, Tile[], { name: string; fits?: boolean }[]][]
@@ -1064,17 +1066,19 @@ function byFit(
     mod?: string
     now?: boolean
     size?: number
+    plain?: boolean
   }[],
   whose = false,
 ): Tile[] {
   return [...all]
     .sort((a, b) => +b.fits - +a.fits)
-    .map(({ name, sexes, fits, mod, now, size }) => ({
+    .map(({ name, sexes, fits, mod, now, size, plain }) => ({
       value: name,
       name,
       about:
         [
-          ...(fits && size !== undefined ? [sized(size, 'now')] : []),
+          ...(plain ? ['The body without a shape'] : []),
+          ...(fits && !plain && size !== undefined ? [sized(size, 'now')] : []),
           ...(whose && sexes ? [`For ${sexes.map((sex) => SEXES[sex]).join(' and ')}`] : []),
           ...(now ? ['The one that people have now'] : []),
           ...(fits ? [] : ['Made for another body']),
@@ -1096,9 +1100,10 @@ const Patch = ({ colour }: { colour?: string }) =>
 
 /** One line for each name. */
 function merge(all: Answer['presets']) {
-  type One = { name: string; sexes: Sex[]; fits: boolean; mod?: string; size?: number }
+  type One = Omit<Answer['presets'][0], 'sex'> & { sexes: Sex[] }
   const found = new Map<string, One>()
-  for (const { name, sex, fits, mod, size } of all) {
+  for (const { sex, ...more } of all) {
+    const { name, fits, mod } = more
     const one = found.get(name)
     // For women and for men it is not the same.
     if (one)
@@ -1109,7 +1114,7 @@ function merge(all: Answer['presets']) {
         fits: one.fits || fits,
         size: undefined,
       })
-    else found.set(name, { name, sexes: [sex], fits, mod, size })
+    else found.set(name, { ...more, sexes: [sex] })
   }
   return [...found.values()]
 }
