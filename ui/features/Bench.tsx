@@ -77,7 +77,7 @@ export function Bench({
 
 /** The buttons of a window that makes a mod by the rules of the user. */
 export function Acts<Rules>({
-  maker: { is, looking, error, saving, rules, choose, again, save },
+  maker: { is, looking, error, saving, rules, choose, undo, again, save },
   none,
   off,
   deploy,
@@ -92,6 +92,7 @@ export function Acts<Rules>({
     saving: boolean
     rules: Rules
     choose: (rules: Rules) => void
+    undo?: () => void
     again: () => void
     save: () => void
   }
@@ -131,12 +132,8 @@ export function Acts<Rules>({
     )
   return (
     <>
-      {!idle && !same(rules, is.saved ?? none) && (
-        <button
-          className="at-btn t-strong"
-          disabled={saving}
-          onClick={() => choose(is.saved ?? none)}
-        >
+      {!idle && undo && (
+        <button className="at-btn t-strong" disabled={saving} onClick={undo}>
           Undo changes
         </button>
       )}

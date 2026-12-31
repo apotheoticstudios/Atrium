@@ -91,6 +91,11 @@ export function put<One extends Rule>(rules: One[], now: One, give: boolean, tak
   for (let n = 2; names.has(name); n++) name = `${plain} (${n})`
   return [...others.slice(0, at), { ...now, name }, ...others.slice(at)]
 }
+/** The rules of `old` that can come back, since nobody of them has another one in `now`. */
+export const rest = <One extends Rule>(old: One[], now: Rule[]) => {
+  const ids = new Set(now.flatMap(({ who }) => who.npcs ?? []))
+  return old.filter(({ who }) => !who.npcs!.some((id) => ids.has(id)))
+}
 /** An innkeeper is also one of the townspeople. Only the first group counts, also if it has no
  * rule, so each rule leaves out the groups before its own. */
 export const apart = <One extends Rule>(rules: One[], groups: { name: string }[]) =>
@@ -100,6 +105,13 @@ export const apart = <One extends Rule>(rules: One[], groups: { name: string }[]
     const before = groups.slice(0, at).map(({ name }) => name)
     return { ...rule, except: { ...rule.except, groups: before } }
   })
+/** What several people of one line get. A comma can be part of one of these. */
+const several = (names: string[]) =>
+  !names.some((name) => name.includes(', '))
+    ? list(names)
+    : names.length > 3
+      ? [...names.slice(0, 2), `${names.length - 2} more`].join('; ')
+      : names.join('; ')
 /** The people of a page as the program knows them now, or else as they were found. */
 export const knownAs = (who: Chosen, now: Person[]): Chosen =>
   now.length ? { ...who, woman: sexOf(now), size: sizeOf(now) } : who
@@ -212,9 +224,7 @@ export function Everybody({
                 </button>
                 <span className="t-small muted">
                   {many || things.length < 2
-                    ? gets.some(({ name }) => name.includes(', '))
-                      ? gets.map(({ name }) => name).join('; ')
-                      : list(gets.map(({ name }) => name))
+                    ? several(gets.map(({ name }) => name))
                     : `${things[0]!.name} or ${things.length > 2 ? count(things.length - 1, 'other') : things[1]!.name}`}
                 </span>
                 {(stays || many) && (

@@ -394,6 +394,19 @@ async function made(
   return sent
 }
 
+test('a choice about a mod alone is nothing that is in the game', async () => {
+  await made(() => PLAN)
+  await open('Your mods')
+  await press('New')
+  await act(async () =>
+    [...document.querySelectorAll<HTMLElement>('.at-logbar button')].at(-1)!.click(),
+  )
+  await looked()
+  expect(JSON.parse(localStorage.getItem('atrium.clothing')!)).not.toEqual({})
+  await press('Close')
+  expect(state()).toBe('Not used yet')
+})
+
 test('it says who came near in the last game, and what went wrong there', async () => {
   const last = () =>
     [...document.querySelectorAll('.at-pane .part')].find((part) =>
@@ -659,6 +672,30 @@ test('one person can get exactly one outfit, by its picture', async () => {
   await press('Choose clothes: Lydia')
   expect(text('.at-pane')).toContain('Can follow you, and keeps the gear that you give.')
   expect(button('Dress followers too')).toBeDefined()
+})
+
+test('what somebody takes back does not come again with the others', async () => {
+  const hilde = {
+    ...{ name: 'Hilde', who: { npcs: ['0x1~Skyrim.esm'] }, mods: [], kinds: [] },
+    outfits: ['0x2~Shop.esp'],
+  }
+  const saved = { rules: [hilde], clothes: {} }
+  const sent = await made(() => ({ ...SHOP, saved, needed: false }))
+  const names = async () => {
+    await looked()
+    return sent.at(-1)!.rules.map(({ name }) => name)
+  }
+  await until(() => text('.at-pane').includes('Hilde keeps what you chose'))
+  await press('Turn off too')
+  expect(await names()).toEqual([])
+  await press('Undo changes')
+  expect(await names()).toEqual(['Hilde'])
+  await open('Hilde')
+  await choose('Clothes for Hilde', 'Automatic')
+  expect(await names()).toEqual([])
+  await open('Everyone')
+  await press('New clothes for everyone')
+  expect(await names()).toEqual(['Guards'])
 })
 
 test('a group can wear what was picked for it, and single clothes can be for nobody', async () => {

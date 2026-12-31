@@ -544,6 +544,27 @@ test('after "Leave out" the keyboard stays there, and the body itself has no suc
   expect(button('Undo changes')).toBeUndefined()
 })
 
+test('what was left out before can come back, and a body that is gone cannot', async () => {
+  const body = 'meshes\\actors\\character\\character assets\\femalebody'
+  const guessed = [{ set: 'Cape', mesh: 'cape', why: 'Its name is odd' }]
+  await show({
+    ...PLAN,
+    guessed,
+    pieces: [{ set: 'One', mesh: 'One', mod: null }],
+    left: [{ mesh: body, sets: ['3BA Body'] }],
+    saved: { bodies: ['Gone'], presets: [], leave: [body] },
+  })
+  expect(await lines('Left out')).toEqual([['3BA Body', 'The body itself', 'Bring back']])
+  // The choices are those of the last build, without the body that no mod brings any more.
+  await wait()
+  expect(button('Undo changes')).toBeUndefined()
+  // What the program says about something stays beside it.
+  await go('Look at them')
+  await act(async () => labelled('Leave out Cape').click())
+  await wait()
+  expect(text('.at-pane li')).toBe('CapeIts name is oddBring back')
+})
+
 test('a choice that is not there any more counts as automatic', async () => {
   const automatic = { name: 'Mine', why: null }
   const build = { ...PLAN.builds[0]!, automatic }

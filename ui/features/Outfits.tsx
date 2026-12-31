@@ -62,7 +62,7 @@ export function Outfits({
   const [at, setAt] = useState<string>()
   const [wanted, setWanted] = useState('')
   /** What was left out or brought back on this page. It stays in its place, to take it back. */
-  const [here, setHere] = useState<Piece[]>([])
+  const [here, setHere] = useState<(Piece & { why?: string })[]>([])
   const { builds = [], questions = [], failed = [], needed } = plan ?? {}
   const changed = builds.reduce((sum, build) => sum + (build.changed ?? 0), 0)
   const total = builds.reduce((sum, { sets }) => sum + sets, 0)
@@ -197,7 +197,7 @@ export function Outfits({
     choose({ ...choice, leave: out ? [...others, ...those.map(({ mesh }) => mesh)] : others })
   }
   /** A button to leave out this piece, or to build it all the same. */
-  const leave = (one: Piece) => {
+  const leave = (one: Piece & { why?: string }) => {
     const text = isGone(one) ? 'Bring back' : 'Leave out'
     return (
       <button
@@ -235,14 +235,14 @@ export function Outfits({
   const linesOf = (out: boolean) =>
     [...pieces, ...left]
       .filter((one) => isGone(one) === out && !here.some(isOne(one.mesh)))
-      .concat(here.map((one) => pieces.find(isOne(one.mesh)) ?? one))
+      .concat(here.map((one) => ({ ...one, mod: pieces.find(isOne(one.mesh))?.mod ?? one.mod })))
       .sort((a, b) => a.set.localeCompare(b.set))
       .map((one): Line => {
-        const line = { key: one.mesh, name: one.set, more: one.mod ?? plan.mods[one.mesh] ?? '' }
+        const isBody = BODY.test(one.mesh)
+        const more = isBody ? 'The body itself' : (one.mod ?? plan.mods[one.mesh] ?? '')
+        const line = { key: one.mesh, name: one.set, more }
         // Without it, no clothes fit and no skin does.
-        return BODY.test(one.mesh)
-          ? { ...line, more: 'The body itself' }
-          : { ...line, piece: one, aside: leave(one) }
+        return isBody && !isGone(one) ? line : { ...line, piece: one, aside: leave(one) }
       })
   const lists = [
     {
@@ -378,11 +378,19 @@ export function Outfits({
     {
       title: 'Look at them',
       about: 'These were built, but look at them in the game once.',
-      lines: plan.guessed
+      // The program does not name what is left out, but it stays where it was.
+      lines: [
+        ...plan.guessed.filter(({ mesh }) => !mesh || !here.some(isOne(mesh))),
+        ...here.filter(({ why }) => why),
+      ]
         .filter(({ mesh }) => !mesh || !isGone({ mesh }) || here.some(isOne(mesh)))
-        .map(({ set, why, mesh }) => ({
+        .sort((a, b) => a.set.localeCompare(b.set))
+        .map(({ set, why = '', mesh }) => ({
           ...{ key: mesh ? mesh + why : undefined, name: set, more: why },
-          aside: mesh ? leave({ set, mesh, mod: null }) : undefined,
+          aside:
+            mesh && (!BODY.test(mesh) || isGone({ mesh }))
+              ? leave({ set, mesh, mod: null, why })
+              : undefined,
         })),
     },
   ]

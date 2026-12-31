@@ -11,6 +11,7 @@ import {
   Other,
   plainer,
   put,
+  rest,
   ruleOf,
   knownAs,
   Partly,
@@ -239,6 +240,8 @@ export function Looks({
     old[at] = rule
     setRule(everybody ? { ...plain, chance: 25, stay: true } : undefined)
   }
+  /** Names that no rule for single people can have. */
+  const taken = [...is.groups.map(({ name }) => name), 'Women', 'Men']
   /** Single people keep what was chosen for them alone. */
   const turnAll = (on: boolean) => {
     const back = past.groups.filter((old) => !shared.some(({ name }) => name === old.name))
@@ -248,16 +251,20 @@ export function Looks({
       // Each of them can come back alone too.
       for (const rule of shared) if (!rule.stay) past.rules[rule.name] = rule
     }
+    if (!on) return choose({ ...all, everybody: false, rules: personal })
     // Single people get their own choice again too, if they have no other one by now.
-    const now = new Set(personal.flatMap(({ who }) => who.npcs!))
-    const single = past.single.filter(({ who }) => !who.npcs!.some((id) => now.has(id)))
-    if (on) past.single = []
-    choose({ ...all, everybody: on, rules: on ? [...personal, ...single, ...groups] : personal })
+    const single = rest(past.single, personal).reduce(
+      (all, one) => put(all, one, true, taken),
+      personal,
+    )
+    past.single = []
+    choose({ ...all, everybody: true, rules: [...single, ...groups] })
   }
   /** Exactly this for the people of a rule, or what others get without any. */
   const give = (rule: LooksRule, now: Partial<LooksRule>) => {
     const next = { ...rule, ...now }
-    const taken = [...is.groups.map(({ name }) => name), 'Women', 'Men']
+    // What was turned off before does not come back any more.
+    past.single = rest(past.single, [rule])
     choose({ ...all, rules: put(rules, next, !isEmpty(next), taken) })
   }
   /** The tiles for the skins or the tattoos of a group. */
@@ -822,7 +829,7 @@ export function Looks({
                     className="at-btn t-small"
                     disabled={saving}
                     onClick={() => {
-                      past.single = personal
+                      past.single = [...personal, ...rest(past.single, personal)]
                       choose({ ...all, rules: [] })
                     }}
                   >

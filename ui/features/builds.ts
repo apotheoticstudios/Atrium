@@ -207,11 +207,14 @@ export function useOutfits({
   }
   const is = there && deployed && plan?.profile === profile ? plan?.is : undefined
   const lost = is?.failed.length
-  const before = is?.saved ? read(is.saved) : NONE
+  const built = is?.saved ? read(is.saved) : NONE
+  // A body that is not there any more cannot come back.
+  const bodies = built.bodies.filter((body) => is!.installed.flat().includes(body))
+  const before = { ...built, bodies }
   return {
     plan: is,
-    /** Something was built or chosen in this profile. */
-    used: is && (!!is.saved || !isEmpty(choice)),
+    /** Something was built in this profile. */
+    used: is && !!is.saved,
     /** Something has changed since the program looked. */
     looking: !!is && !building && (plan!.choice !== choice || plan!.of !== deployed),
     /** What Tools says about it. */
@@ -233,7 +236,10 @@ export function useOutfits({
     choice,
     choose,
     /** Back to the choices of the last build, if there are others now. */
-    undo: is && written(before) !== written(choice) ? () => choose({ ...before }) : undefined,
+    undo:
+      is && !busy && plan!.of === deployed && written(before) !== written(choice)
+        ? () => choose(before)
+        : undefined,
     /** Back to what Atrium chooses, if there is anything else. */
     clear: isEmpty(choice)
       ? undefined

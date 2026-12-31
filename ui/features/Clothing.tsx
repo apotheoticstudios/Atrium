@@ -44,6 +44,7 @@ import {
   ONE,
   Other,
   put,
+  rest,
   ruleOf,
   knownAs,
   Partly,
@@ -277,10 +278,13 @@ export function Clothing({
     setRules(rules.map((one) => (one === rule ? { ...one, ...now } : one)))
   /** Single people get their own choice again too, if they have no other one by now. */
   const back = () => {
-    const now = new Set(personal.flatMap(({ who }) => who.npcs!))
-    const old = past.single.filter(({ who }) => !who.npcs!.some((id) => now.has(id)))
+    const taken = is.groups.map(({ name }) => name)
+    const all = rest(past.single, personal).reduce(
+      (all, one) => put(all, one, true, taken),
+      personal,
+    )
     past.single = []
-    return [...personal, ...old]
+    return all
   }
   /** All groups get something, and those with a choice of their own keep it. */
   const dress = () => {
@@ -307,6 +311,8 @@ export function Clothing({
   /** Exactly these clothes for the people of a rule, or what others get without any. */
   const give = (rule: ClothingRule, outfits: string[]) => {
     const taken = is.groups.map(({ name }) => name)
+    // What was turned off before does not come back any more.
+    past.single = rest(past.single, [rule])
     setRules(put(rules, { ...rule, outfits }, outfits.length > 0, taken))
   }
   /** What the program says about this rule alone. */
@@ -591,7 +597,7 @@ export function Clothing({
     const next = usual?.kinds.find((kind) => from.some((mod) => kindsIn(mod)[kind]))
     const instead =
       next && next !== usual!.kinds[0]
-        ? `${KINDS[next]}. Your mods have no ${KINDS[usual!.kinds[0]!].toLowerCase()}`
+        ? `${KINDS[next]}. These mods have no ${KINDS[usual!.kinds[0]!].toLowerCase()}`
         : undefined
     const wears: Tile[] = WEAR.filter(([kinds]) => !same(kinds, usual?.kinds)).map(
       ([kinds, name]) => {
@@ -707,7 +713,7 @@ export function Clothing({
                 clothes.
               </p>
             )}
-            {outfits.length > 1 && usual?.uniform && (
+            {outfits.length > 1 && rule.uniform && (
               <p className="t-body">
                 {rule.name === ARMIES
                   ? 'All soldiers of one army wear the same, so each army gets one of these.'
@@ -969,7 +975,7 @@ export function Clothing({
                     className="at-btn t-small"
                     disabled={saving}
                     onClick={() => {
-                      past.single = personal
+                      past.single = [...personal, ...rest(past.single, personal)]
                       setRules([])
                     }}
                   >

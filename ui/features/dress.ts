@@ -33,7 +33,7 @@ const CLOTHES: Craft<ClothingRules, Clothing> = {
     saved: 'The clothes are saved',
     failed: 'Can’t save the clothes',
     gone: 'Everybody wears their own clothes again.',
-    used: 'People wear them from the next start of Skyrim. In an old save, some only change later. To go back, turn Everyone off and save.',
+    used: 'People wear them from the next start of Skyrim. In an old save, some only change later. To go back, turn it off here and save.',
   },
 }
 const LOOKS: Craft<LooksRules, Looks> = {
@@ -51,7 +51,7 @@ const LOOKS: Craft<LooksRules, Looks> = {
     saved: 'The looks are saved',
     failed: 'Can’t save the looks',
     gone: 'Everybody looks as before again.',
-    used: 'People have them from the next start of Skyrim. To go back, turn Everyone off and save.',
+    used: 'People have them from the next start of Skyrim. To go back, turn it off here and save.',
   },
 }
 /** Somebody who changes several things does not wait for each of them. */
@@ -99,7 +99,13 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
   const { none, words } = craft
   const { desk, there, profile, deployed, version, told, busy, playing, done } = maker
   const { save, newest, added, turnOff, deploy, show } = maker
-  const [now, setNow] = useState<{ profile: string; is: Is; rules: Rules; turn: number }>()
+  const [now, setNow] = useState<{
+    profile: string
+    is: Is
+    rules: Rules
+    turn: number
+    of: object
+  }>()
   const [error, setError] = useState('')
   const [saving, setSaving] = useState(false)
   const [turn, setTurn] = useState(0)
@@ -133,7 +139,7 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
           setError('')
           // A copy of a profile starts with the list of the first one.
           if (rules === none && is.saved) return put(is.saved)
-          setNow({ profile, is, rules, turn })
+          setNow({ profile, is, rules, turn, of: deployed! })
         },
         (err) => {
           if (!wanted) return
@@ -217,14 +223,19 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
   const failed = on && played && !played.people && played.at > seen
   return {
     is,
-    /** Something was chosen in this profile. */
-    used: is && !same(rules, none),
+    /** Something was chosen in this profile, and saved. */
+    used: is && !!is.saved,
     /** What it did in the last game. */
     played,
     /** What went wrong there, until somebody has seen it. */
     failed: failed ? played.problems[0] : undefined,
     /** The rules have changed since the program looked at them. */
-    looking: !!is && (now!.rules !== rules || now!.turn !== turn),
+    looking: !!is && (now!.rules !== rules || now!.turn !== turn || now!.of !== deployed),
+    /** Back to what was saved last, if there is anything else now. */
+    undo:
+      is && !busy && now!.of === deployed && !same(rules, is.saved ?? none)
+        ? () => choose(is.saved ?? none)
+        : undefined,
     error,
     saving,
     /** A deploy or purge goes on. */
