@@ -4273,6 +4273,32 @@ fn boots_of_others_are_for_nobody_else() {
     assert!(gets("New.esp").contains("ThievesGuildBoots"));
 }
 
+/// Or a whole town has the same gloves, because one mod brings one pair.
+#[test]
+fn few_people_wear_the_only_gloves() {
+    let gets = |name: &str, slots: u32, mods: &str| {
+        let wears = [(name, slots, NO_ARMOUR, 0, 5, 0)];
+        let new = clothes(of_mod(), 0x0100_0000, &wears);
+        let folder = city_with(&format!("few-{name}"), &[("New.esp", new.bytes())]);
+        let rules = json!({
+            "clothes": {"Armoury.esp": null, "Tailor.esp": null},
+            "rules": [{"name": "New", "who": {}, "mods": [mods], "kinds": ["simple"]}],
+        });
+        let plan = run(&folder, "plan", Some(rules)).unwrap();
+        let why = "only single pieces such as gloves are there for them";
+        let not = plan["not"].as_array().unwrap().iter();
+        let keeps = not.filter(|one| one["why"].as_str().unwrap().starts_with(why));
+        (looks(&plan).len(), keeps.count())
+    };
+    let (some, others) = gets("PlainGloves", 0x8, "*");
+    let all = some + others;
+    assert!(all > 10 && (1..=all / 4).contains(&some), "{some} of {all}");
+    // Nobody in this town has shoes.
+    assert_eq!(gets("PlainBoots", 0x80, "*"), (all, 0));
+    // Whoever chooses the mod for them means all of them.
+    assert_eq!(gets("PlainGloves", 0x8, "New.esp"), (all, 0));
+}
+
 #[test]
 fn it_says_for_whom_the_clothes_are_instead() {
     let own = 0x0100_0000;

@@ -742,6 +742,8 @@ fn chance_id(game: &Game, thing: Id) -> String {
 /// How many NPCs a line names.
 const NAMES: usize = 100;
 const NO_OUTFIT: &str = "has no outfit, and SPID gives one only in place of another";
+const FEW: &str =
+    "only single pieces such as gloves are there for them, and only some people get those";
 
 /// What a rule gives to an NPC.
 #[derive(Clone, Copy)]
@@ -1807,8 +1809,10 @@ impl<'a> Planner<'a> {
                 if all.any(|id| rule.fit(game, looks(game, person), *id) == Fit::Bare) {
                     return "all that would fit leaves more of the body bare than it covers";
                 }
+                let suits = |id: &Id| suits_person(game, rule, person, *id);
                 match rule.combine.is_empty() || what != What::Outfit {
                     true => "has a race or sex that none of these is made for",
+                    false if rule.rule.by_kind && rule.combine.iter().any(suits) => FEW,
                     false => "none of these pieces fits their race, sex and clothes",
                 }
             });

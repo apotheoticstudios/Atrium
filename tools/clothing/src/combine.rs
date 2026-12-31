@@ -56,6 +56,9 @@ type Key = (usize, u64, usize, Wearers, Option<Id>, Wish);
 /// If something warm is better, and if it is for a leader.
 type Wish = (bool, bool);
 
+/// So far from each other are two of one mod whose names have nothing in common.
+const ALIKE: usize = 20;
+
 /// How many a uniform can choose from, because somebody else may have the first one.
 const CHOICES: usize = 4;
 
@@ -387,7 +390,7 @@ fn combine(
     let mut on_body = own.iter().filter(|(_, slots)| slots & BODY != 0);
     let kept = on_body.clone().fold(0, |all, (_, slots)| all | slots);
 
-    let look = look.to_string();
+    let (number, look) = (look, look.to_string());
     // Not if a picked outfit has something there already.
     let first = able.iter().filter(|(_, armor)| armor.slots & BODY != 0);
     let mut first: Vec<_> = first.filter(|_| kept == 0).collect();
@@ -440,18 +443,43 @@ fn combine(
         .chain(pieces.into_iter().map(|(_, armor)| *armor));
     let pieces: Vec<_> = pieces.collect();
 
+    // Of a mod that nobody chose for these people, and part of no set. If there are only few of
+    // these for a place, few wear them.
+    let is_found =
+        |armor: &Armor| home(armor).is_some_and(|name| rule.rule.auto.all.contains(name));
+    let is_loose = |armor: &Armor| {
+        let in_common =
+            |body: &Armor| body.id == armor.id || far(armor).is_some_and(|far| far < ALIKE);
+        is_found(armor) && !first.is_some_and(in_common)
+    };
+    let mut loose: HashMap<u32, u64> = HashMap::new();
+    for armor in pieces.iter().filter(|armor| is_loose(armor)) {
+        *loose.entry(armor.slots.trailing_zeros()).or_default() += 1;
+    }
+    let has_shoes = own.iter().any(|(_, slots)| slots & FEET != 0);
+    let is_needed = |armor: &Armor| {
+        let has_own = first.is_none() && has_shoes && armor.slots & FEET != 0;
+        armor.slots & NEEDED != 0 && !(has_own && is_found(armor))
+    };
+
     let is_new = |id: &Id| own.iter().all(|(own, _)| own != id);
     let (mut worn, mut taken) = (Vec::new(), 0);
-    // Somebody who would have nothing new after the first round gets all of it.
+    // Somebody who would have nothing new after the first round gets all of what the user chose.
     for only_some in [true, false] {
         for armor in &pieces {
-            let place = armor.slots.trailing_zeros().to_string();
+            let place = armor.slots.trailing_zeros();
+            let few = loose.get(&place).filter(|few| **few < 4 && is_loose(armor));
+            let place = place.to_string();
+            // Evenly, since there are only ten looks for those who keep their clothes.
+            let is_lucky = || match few {
+                Some(few) => by_chance(&place, "few").wrapping_add(number) % 8 < *few,
+                None => by_chance(&look, &place).is_multiple_of(2),
+            };
             let mut worn_with = body.iter().map(|body| body.id).chain(worn.iter().copied());
-            let wants = !only_some
-                || armor.slots & NEEDED != 0
+            let wants = !only_some && !is_found(armor)
+                || is_needed(armor)
                 || rule.named.contains(&armor.id)
-                || by_chance(&look, &place).is_multiple_of(2)
-                    && !worn_with.any(|other| is_ugly(other, armor.id));
+                || is_lucky() && !worn_with.any(|other| is_ugly(other, armor.id));
             if armor.slots & (kept | taken) == 0 && wants {
                 worn.push(armor.id);
                 taken |= armor.slots;
