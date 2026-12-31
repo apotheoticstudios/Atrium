@@ -14,6 +14,8 @@
 //! shortcut: saves take their space twice. A junction from Documents into the library would avoid
 //! that, once somebody can test it on Windows.
 #[cfg(test)]
+mod random_tests;
+#[cfg(test)]
 mod tests;
 
 use crate::{
@@ -279,12 +281,12 @@ impl Store {
                         copy(&mine.join(&file.name), &saves.join(&file.name))?;
                     }
                 }
-                let names: Vec<_> = self::saves(&saves)?.into_keys().collect();
+                let written = marks(&self::saves(&saves)?);
                 self.record(&Handed {
                     path: saves,
                     profile: target.id.clone(),
                     name: SAVES.into(),
-                    written: serde_json::json!(names).to_string().into_bytes(),
+                    written: serde_json::json!(written).to_string().into_bytes(),
                     original: None,
                 })?;
             }
@@ -417,24 +419,27 @@ impl Store {
         Ok(())
     }
     fn take_saves(&self, mut handed: Handed) -> Result<()> {
-        let known: Vec<String> = serde_json::from_slice(&handed.written).unwrap_or_default();
+        let known: BTreeMap<String, Mark> =
+            serde_json::from_slice(&handed.written).unwrap_or_default();
         let mine = profile_data::folder(&self.1, &handed.profile, Group::Saves)?;
         // Nothing at all there is more likely a missing drive than a wish.
         let there = match saves(&handed.path) {
             Ok(there) if !there.is_empty() => there,
             _ => return Ok(()),
         };
-        let here = saves(&mine)?;
+        let (here, now) = (saves(&mine)?, marks(&there));
         for (name, file) in &there {
-            if here.get(name).is_none_or(|known| known.differs(file)) {
+            // Somebody can put another one of this name into the profile, which the game did not
+            // write to since.
+            let played = known.get(name) != now.get(name);
+            if here.get(name).is_none_or(|own| played && own.differs(file)) {
                 copy(&handed.path.join(&file.name), &mine.join(&file.name))?;
             }
         }
-        let gone = known.iter().filter(|name| !there.contains_key(*name));
+        let gone = known.keys().filter(|name| !there.contains_key(*name));
         let gone: Vec<_> = gone.filter_map(|name| here.get(name)).collect();
         set_aside(&mine, &gone)?;
-        let names: Vec<_> = there.into_keys().collect();
-        handed.written = serde_json::json!(names).to_string().into_bytes();
+        handed.written = serde_json::json!(now).to_string().into_bytes();
         self.record(&handed)
     }
 
@@ -606,6 +611,17 @@ impl SaveFile {
         });
         self.bytes != other.bytes || apart.is_none_or(|seconds| seconds > 2)
     }
+}
+/// The size of a save and when it was written, in milliseconds since 1970.
+type Mark = (u64, Option<u64>);
+fn marks(saves: &BTreeMap<String, SaveFile>) -> BTreeMap<String, Mark> {
+    let mark = |file: &SaveFile| {
+        let since = file.written?.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+        Some(since.as_millis() as u64)
+    };
+    let all = saves.iter();
+    all.map(|(name, file)| (name.clone(), (file.bytes, mark(file))))
+        .collect()
 }
 /// The saves directly in a folder, by the key of their name.
 fn saves(folder: &Path) -> Result<BTreeMap<String, SaveFile>> {

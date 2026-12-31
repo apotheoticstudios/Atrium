@@ -639,7 +639,7 @@ mod game_tests;
 #[cfg(test)]
 mod gone_tests;
 #[cfg(test)]
-mod random_tests;
+pub(crate) mod random_tests;
 #[cfg(test)]
 mod restart {
     use super::*;

@@ -4,12 +4,12 @@ use crate::plugins::tests::{plugin, World};
 /// The name of a file, what Atrium wrote into it, and what was there before.
 type Original = (String, Vec<u8>, Option<Vec<u8>>);
 
-struct Lab {
-    world: World,
-    places: Places,
+pub(super) struct Lab {
+    pub(super) world: World,
+    pub(super) places: Places,
 }
 impl Lab {
-    fn new() -> Self {
+    pub(super) fn new() -> Self {
         let mut world = World::new();
         world.choose_game(&[("Data/Skyrim.esm", &plugin(1, &[]))]);
         let dir = world.dir.path();
@@ -20,7 +20,7 @@ impl Lab {
         };
         Self { world, places }
     }
-    fn path(&self, name: &str) -> PathBuf {
+    pub(super) fn path(&self, name: &str) -> PathBuf {
         let folder = match name {
             "Plugins.txt" => "Local",
             _ => "Documents/My Games",
@@ -28,7 +28,7 @@ impl Lab {
         let dir = self.world.dir.path();
         dir.join(folder).join("Skyrim Special Edition").join(name)
     }
-    fn write(&self, name: &str, text: &str) {
+    pub(super) fn write(&self, name: &str, text: &str) {
         write(&self.path(name), text.as_bytes()).unwrap();
     }
     fn read(&self, name: &str) -> Option<String> {
@@ -43,7 +43,7 @@ impl Lab {
             .join(name)
     }
     /// Runs of the game have a connection of their own.
-    fn beside(&self) -> Store {
+    pub(super) fn beside(&self) -> Store {
         let store = &self.world.store;
         Store::beside(&store.catalogue(), &store.events()).unwrap()
     }
@@ -198,6 +198,30 @@ fn a_profile_can_keep_its_saves_for_itself() {
         "[General]\nsLanguage=GERMAN\n"
     );
     assert!(lab.mine("saves/Save1.ess").exists());
+}
+
+#[test]
+fn a_save_that_somebody_puts_into_the_profile_goes_to_the_game() {
+    let mut lab = Lab::new();
+    let target = lab.world.target();
+    lab.world.store.set_own_saves(&target, true).unwrap();
+    fs::create_dir_all(lab.mine("saves")).unwrap();
+    for name in ["Quick.ess", "Auto.ess"] {
+        fs::write(lab.mine("saves").join(name), "old").unwrap();
+    }
+    lab.hand_over();
+    lab.beside().take_back().unwrap();
+
+    // The game goes on with the other one meanwhile.
+    fs::write(lab.mine("saves/Quick.ess"), "from a backup").unwrap();
+    lab.write("Saves/Atrium/default/Auto.ess", "played on");
+    lab.hand_over();
+    for (name, text) in [("Quick.ess", "from a backup"), ("Auto.ess", "played on")] {
+        let given = lab.read(&format!("Saves/Atrium/default/{name}"));
+        assert_eq!(given.as_deref(), Some(text));
+        let mine = lab.mine("saves").join(name);
+        assert_eq!(fs::read_to_string(mine).unwrap(), text);
+    }
 }
 
 #[test]

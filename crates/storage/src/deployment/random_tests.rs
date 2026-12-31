@@ -43,15 +43,15 @@ fn is_setting(key: &str) -> bool {
     key.ends_with(".ini") || key.ends_with(".json")
 }
 
-struct Random(u64);
+pub(crate) struct Random(pub(crate) u64);
 impl Random {
-    fn below(&mut self, limit: usize) -> usize {
+    pub(crate) fn below(&mut self, limit: usize) -> usize {
         self.0 ^= self.0 << 13;
         self.0 ^= self.0 >> 7;
         self.0 ^= self.0 << 17;
         (self.0 % limit as u64) as usize
     }
-    fn chance(&mut self, percent: usize) -> bool {
+    pub(crate) fn chance(&mut self, percent: usize) -> bool {
         self.below(100) < percent
     }
     /// Some files are the same in different places.
@@ -63,6 +63,23 @@ impl Random {
         }
     }
 }
+
+/// What a deployment writes into the catalogue.
+const WRITES: [&str; 13] = [
+    "INSERT ON deployment_operation",
+    "DELETE ON deployment_operation",
+    "DELETE ON deployment_plan",
+    "UPDATE ON deployment",
+    "INSERT ON managed_files",
+    "DELETE ON managed_files",
+    "INSERT ON created_dirs",
+    "DELETE ON created_dirs",
+    "INSERT ON kept_settings",
+    "DELETE ON releases",
+    "INSERT ON file_journal",
+    "UPDATE ON file_journal",
+    "DELETE ON file_journal",
+];
 
 /// Texts by lowercase path.
 type Files = BTreeMap<String, String>;
@@ -346,6 +363,8 @@ impl Lab {
     /// Deploys a profile or purges, and sometimes something fails or Atrium is killed.
     fn deploy(&mut self, next: Option<usize>) -> bool {
         let id = self.plan(next);
+        let refused = self.random.chance(20);
+        let refused = refused.then(|| WRITES[self.random.below(WRITES.len())]);
         let disturbed = self.random.chance(40);
         let (at, kill) = (self.random.below(120), self.random.chance(60));
         let mut count = 0;
@@ -358,6 +377,11 @@ impl Lab {
             }
         })));
         let store = &mut self.world.store;
+        if let Some(write) = refused {
+            let sql = "BEGIN SELECT RAISE(ABORT,'no space'); END";
+            let sql = format!("CREATE TEMP TRIGGER refuse BEFORE {write} {sql}");
+            store.0.execute_batch(&sql).unwrap();
+        }
         let result = catch_unwind(AssertUnwindSafe(|| {
             store.apply_deployment(&id, |_| true).is_ok()
         }));
@@ -369,9 +393,19 @@ impl Lab {
         let store = &mut self.world.store;
         let done: bool = store.0.query_row(sql, [&id], |r| r.get(0)).unwrap();
         self.log.push(format!(
-            "deploy {next:?}, disturbed {disturbed} at {at}, kill {kill}, done {done}"
+            "deploy {next:?}, refused {refused:?}, disturbed {disturbed} at {at}, kill {kill}, done {done}"
         ));
         assert_eq!(result.unwrap_or(done), done);
+        if refused.is_some() {
+            // Trying again does not help yet, but must not make it worse.
+            if let Some(recovery) = store.deployment_state().unwrap().recovery {
+                let _ = store.recover_deployment(&recovery.id, |_| true);
+            }
+            store
+                .0
+                .execute_batch("DROP TRIGGER IF EXISTS refuse")
+                .unwrap();
+        }
         if let Some(recovery) = store.deployment_state().unwrap().recovery {
             assert!(!done);
             store.recover_deployment(&recovery.id, |_| true).unwrap();
@@ -379,7 +413,7 @@ impl Lab {
         if done {
             self.expect(next);
         }
-        done && !disturbed
+        done && !disturbed && refused.is_none()
     }
     /// What a deployment makes of everything. None is a purge.
     fn expect(&mut self, next: Option<usize>) {
