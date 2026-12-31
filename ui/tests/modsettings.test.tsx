@@ -754,6 +754,41 @@ test('a number whose file says what it means can be chosen by its name', async (
   expect(list().selectedOptions[0].text).toBe('Everywhere')
 })
 
+test('a number whose file says its limits has a slider, but can be any other', async () => {
+  const mods = structuredClone(MODS)
+  Object.assign(mods.mods[1].pages[0].settings[0], { limits: { min: 0, max: 10, step: 1 } })
+  const { sent } = await open({ mods })
+  await act(async () => lineOf('Quiet Rain')!.click())
+  const slider = () => row('Drops').querySelector<HTMLInputElement>('[type=range]')
+  const field = () => row('Drops').querySelector<HTMLInputElement>('.t-path')!
+  expect([slider()!.min, slider()!.max, slider()!.value]).toEqual(['0', '10', '3'])
+  await act(async () => field().focus())
+  await type(field(), '12')
+  await act(async () => field().blur())
+  expect(field().value).toBe('12')
+  expect(slider()).toBeNull()
+  await wait()
+  expect(sent.map(({ value }) => value)).toEqual(['12'])
+})
+
+test('a long explanation opens on demand, and lines cut by hand are joined', async () => {
+  const mods = structuredClone(MODS)
+  const [drops, key] = mods.mods[1].pages[0].settings
+  const line = 'How many drops there are in one second of rain, if it rains'
+  drops.help = line + '\nat all.\n1 = few\n2 = many'
+  key.help = (line + '.\n').repeat(9)
+  await open({ mods })
+  await act(async () => lineOf('Quiet Rain')!.click())
+  expect(row('Drops').textContent).toContain(line + ' at all.\n1 = few\n2 = many')
+  expect(row('Drops').querySelector('.more')).toBeNull()
+  const short = () => row('Rain key').querySelector('[data-short]')
+  expect(short()).not.toBeNull()
+  await press('More about Rain key')
+  expect(short()).toBeNull()
+  await press('Less about Rain key')
+  expect(short()).not.toBeNull()
+})
+
 test('what a setting needs is said in few words', () => {
   const switches: Record<string, Value> = { a: false, b: true, c: false, d: null }
   const of = (id: string) => (id in switches ? { title: id, value: switches[id] } : undefined)

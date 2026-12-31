@@ -6451,6 +6451,22 @@ body {
 .at-mcm li span.muted {
   white-space: pre-line;
 }
+.at-mcm li > div > [data-short] {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  line-clamp: 3;
+}
+.at-mcm li .more {
+  padding: 2px 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  cursor: pointer;
+}
 @container (max-width:800px) {
   .at-mcm li {
     grid-template-columns: 220px minmax(0, 1fr);

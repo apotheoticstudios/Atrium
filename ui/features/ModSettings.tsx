@@ -62,6 +62,10 @@ const inWords = (setting: ModSetting, value: Value) => {
 }
 /** Menus can have the tags for colours and sizes in a text that the game knows. */
 const plain = (text: string) => text.replace(/<\/?(font|b|i|u|p|br|img)\b[^>]*>/gi, '').trim()
+/** Many files have their lines cut at one width, in the middle of a sentence. */
+const joined = (text: string) => text.replace(/(\S.{40,}[\w,"')])\n(?=[a-z("'])/g, '$1 ')
+/** Longer explanations open on demand, so that the list can be looked through. */
+const LONG = 240
 
 type Props = {
   /** What the search has from the start, such as the name of one setting. */
@@ -1090,7 +1094,8 @@ function Row({
   const { setting, value, disabled } = control
   const id = useId()
   const name = nameOf(setting)
-  const help = plain(setting.help)
+  const help = joined(plain(setting.help))
+  const [open, setOpen] = useState(false)
   const changed = first !== undefined && first !== value
   const fixed = setting.place === 'game' || value === null
   const other = !changed && setting.default !== null && setting.default !== value
@@ -1109,9 +1114,23 @@ function Row({
           {name}
         </label>
         {help && (
-          <span className="t-small muted" id={id + 'help'}>
+          <span
+            className="t-small muted"
+            id={id + 'help'}
+            data-short={(help.length > LONG && !open) || undefined}
+          >
             {help}
           </span>
+        )}
+        {help.length > LONG && (
+          <button
+            className="more t-small"
+            aria-expanded={open}
+            aria-label={(open ? 'Less about ' : 'More about ') + name}
+            onClick={() => setOpen(!open)}
+          >
+            {open ? 'Less' : 'More'}
+          </button>
         )}
         {setting.missing && (
           <span className="t-small muted">New from the mod, not in your file yet</span>
@@ -1235,6 +1254,20 @@ function Field({ id, setting, value, disabled, idle, set }: Control) {
       }}
     />
   )
+  const slider = (min: number, max: number, step: number | null) => (
+    <div className="two">
+      <input
+        {...says}
+        type="range"
+        {...{ min, max }}
+        step={step || 'any'}
+        value={draft}
+        onChange={(e) => setDraft(e.currentTarget.value)}
+        ref={settled(finish)}
+      />
+      {field({ id: undefined, 'aria-label': name + ', as a number' })}
+    </div>
+  )
   switch (setting.kind) {
     case 'toggle':
       return (
@@ -1252,20 +1285,7 @@ function Field({ id, setting, value, disabled, idle, set }: Control) {
     case 'slider': {
       const { min, max, step } = setting
       if (min === null || max === null || max <= min) return field()
-      return (
-        <div className="two">
-          <input
-            {...says}
-            type="range"
-            {...{ min, max }}
-            step={step || 'any'}
-            value={draft}
-            onChange={(e) => setDraft(e.currentTarget.value)}
-            ref={settled(finish)}
-          />
-          {field({ id: undefined, 'aria-label': name + ', as a number' })}
-        </div>
-      )
+      return slider(min, max, step)
     }
     case 'list': {
       if (!setting.options.length) return field()
@@ -1286,7 +1306,9 @@ function Field({ id, setting, value, disabled, idle, set }: Control) {
       )
     }
     case 'number': {
-      const { names } = setting
+      const { names, limits } = setting
+      if (limits && Number(value) >= limits.min && Number(value) <= limits.max)
+        return slider(limits.min, limits.max, limits.step)
       if (other || !names?.some(([number]) => number === value)) return field()
       return (
         <select
