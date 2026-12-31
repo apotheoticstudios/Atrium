@@ -35,6 +35,7 @@ export type ClothingMod = {
 }
 /** An outfit or a piece. `clothingPictures` draws it. */
 export type Garment = { id: string; name: string }
+export type Worn = Garment & { pieces?: string[] }
 /** Clothes from the front in plain grey on a clear background, without anybody in them. */
 export type ClothingPicture = {
   id: string
@@ -60,8 +61,9 @@ export type Clothing = {
   plan: {
     problems: string[]
     /** `pieces` is there if the program made the outfit. A picture of it is one of them all, with
-     * a `|` in between, and else one of its `id`. */
-    npcs: (ClothingPerson & { gets: Garment & { pieces?: string[] } })[]
+     * a `|` in between, and else one of its `id`. The game makes several people of one bandit, and
+     * some of them wear one of `or` instead. */
+    npcs: (ClothingPerson & { gets: Worn; or?: Worn[] })[]
     not: (ClothingPerson & { why: string })[]
   } | null
   /** The rules that the clothing in the profile was made with. */

@@ -105,6 +105,9 @@ struct Dressed {
     who: Who,
     rule: String,
     gets: Named,
+    /// The game makes several people of this one, and some of them wear one of these instead.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    or: Vec<Named>,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Who {
@@ -510,8 +513,9 @@ mod tests {
         assert_eq!(all["needed"], true);
         let first = json!({
             "id": "0xFirst~Guards.esp", "other_records": ["0xSecond~Guards.esp"],
-            "name": "First of the Guards", "rule": "Guards",
-            "gets": { "id": "0x800", "name": "Silk.esp, Wool.esp", "pieces": ["0x801~Silk.esp"] }
+            "name": "First of the Guards", "rule": "Guards", "woman": null,
+            "gets": { "id": "0x800", "name": "Silk.esp, Wool.esp", "pieces": ["0x801~Silk.esp"] },
+            "or": [{ "id": "0x802~Silk.esp", "name": "Robe" }]
         });
         assert_eq!(all["plan"]["npcs"], json!([first]));
         assert_eq!(all["plan"]["not"][0]["why"], "They can follow you.");

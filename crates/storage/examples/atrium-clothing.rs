@@ -110,6 +110,7 @@ fn write(active: &[&str], rules: &str, output: &Path) -> Value {
             } else if !mods.is_empty() {
                 let piece = format!("0x801~{}", mods[0]);
                 one["gets"] = json!({ "id": "0x800", "name": gets.join(", "), "pieces": [piece] });
+                one["or"] = json!([{ "id": format!("0x802~{}", mods[0]), "name": "Robe" }]);
                 npcs.push(one);
             }
         }
