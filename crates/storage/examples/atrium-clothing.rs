@@ -154,6 +154,7 @@ fn write(active: &[&str], rules: &str, output: &Path) -> Value {
         let people = &rules["people"];
         for mut one in self::people(group) {
             one["rule"] = rule["name"].clone();
+            one["what"] = json!("outfit");
             let never = people["never"].as_array().unwrap().contains(&one["id"]);
             let is_second = one["name"].as_str().unwrap().starts_with("Second");
             if never || (is_second && people["followers"] != true) {

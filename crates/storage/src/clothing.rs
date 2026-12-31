@@ -697,7 +697,7 @@ mod tests {
         assert_eq!(all["needed"], true);
         let first = json!({
             "id": "0xFirst~Guards.esp", "other_records": ["0xSecond~Guards.esp"],
-            "name": "First of the Guards", "rule": "Guards", "woman": null, "group": "Guards",
+            "name": "First of the Guards", "rule": "Guards", "what": "outfit", "woman": null, "group": "Guards",
             "gets": { "id": "0x800", "name": "Silk.esp, Wool.esp", "pieces": ["0x801~Silk.esp"] },
             "or": [{ "id": "0x802~Silk.esp", "name": "Robe" }],
             "keeps": [{ "id": "0x803~Guards.esp", "name": "Shield" }]
