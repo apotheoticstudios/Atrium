@@ -606,16 +606,15 @@ export function Outfits({
                     ? [
                         {
                           ...first(AUTOMATIC, who.build.automatic),
-                          picture: who.build.sizes && <Sign icon="suggested" />,
+                          picture: isSized(who.build) && <Sign icon="suggested" />,
                         },
                       ]
                     : []),
                   ...who.shapes.map((name) => ({
                     value: name,
                     name,
-                    // Without their sizes, they would all be the same.
-                    picture: who.build?.sizes && (
-                      <Figure size={who.build.sizes[name]} woman={who.name === SEXES[0]} />
+                    picture: isSized(who.build) && (
+                      <Figure size={who.build!.sizes![name]} woman={who.name === SEXES[0]} />
                     ),
                     about:
                       [
@@ -658,6 +657,8 @@ const SIGNS: Record<string, IconName> = { Women: 'woman', Men: 'figure' }
 const PARTS: Record<NonNullable<Piece['part']>, IconName> = {
   ...{ body: 'outfits', boots: 'boots', gloves: 'gloves', helmet: 'helmet', cloak: 'cloak' },
 }
+/** Without their sizes, the figures of all shapes would be the same. */
+const isSized = (build?: Plan['builds'][number]) => !!Object.keys(build?.sizes ?? {}).length
 /** No body and no preset has this name. */
 const AUTOMATIC = ''
 /** Outfits with the same versions that do not all have the same one. */
