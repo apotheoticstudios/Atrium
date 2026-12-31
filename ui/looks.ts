@@ -1,7 +1,7 @@
 import type { Person } from './people'
 
 export type Sex = 'female' | 'male'
-/** In these three lists `*` is all that fit. */
+/** In these three lists `*` is all that fit. In `presets`, `*women` and `*men` are all for them. */
 export type LooksRule = {
   name: string
   /** Groups by their names, or single people by all their IDs. */

@@ -182,7 +182,7 @@ test('a group has its own look, and stands in its place', async () => {
   // Guards come first, whenever somebody gives them a look.
   expect(lines('Groups')).toEqual([
     ['Guards', 'Slim. Fair', '2 of 2 people'],
-    ['Farmers', 'Any shape', '2 of 2 people'],
+    ['Farmers', 'Any shape for women', '2 of 2 people'],
   ])
   expect(lines('What your mods bring')).toEqual([
     ['1 shape', 'Slim', ''],
@@ -502,10 +502,10 @@ test('what nobody should get by chance can be turned off', async () => {
   await go('Guards')
   await choose('Shape of women for Guards', 'Any shape')
   await looked()
-  expect(sent.at(-1)!.rules[0]!.presets).toEqual(['Curvy'])
+  expect(sent.at(-1)!.rules[0]!.presets).toEqual(['*women'])
   await choose('Shape of women for Guards', 'Slim')
   await looked()
-  expect(sent.at(-1)!.rules[0]!.presets).toContain('Slim')
+  expect(sent.at(-1)!.rules[0]!.presets).toEqual(['*women', 'Slim'])
 
   await go('Everyone')
   await press('3 shapes')
@@ -514,17 +514,16 @@ test('what nobody should get by chance can be turned off', async () => {
   expect(sent.at(-1)!.without).toBeUndefined()
 })
 
-test('a group with any shape follows what is turned off, and only that stays after Undo', async () => {
+test('a shape that is turned off comes on top of any shape, and only that stays after Undo', async () => {
   const more = ['Curvy', 'Tall'].map((name) => ({ name, sex: 'female' as const, fits: true }))
   const men = ['Broad', 'Thin'].map((name) => ({ name, sex: 'male' as const, fits: true }))
   const sent = await made(() => ({ ...TWO, presets: [...TWO.presets, ...more, ...men] }))
   const label = 'Shape of women for Guards'
   const now = () => [...(sent.at(-1)!.rules[0]?.presets ?? [])].sort()
-  const names = ['Curvy', 'Slim', 'Tall']
   await go('Guards')
   await choose(label, 'Any shape')
   await looked()
-  expect(now()).toEqual(names)
+  expect(now()).toEqual(['*women'])
   const turn = async (name: string) => {
     await go('Everyone')
     await press('6 shapes')
@@ -532,19 +531,22 @@ test('a group with any shape follows what is turned off, and only that stays aft
     await looked()
   }
   await turn('Curvy')
-  expect(now()).toEqual(['Slim', 'Tall'])
+  expect(now()).toEqual(['*women'])
   await go('Guards')
   expect(chosen(label)).toEqual(['Any shape'])
   // It comes beside the others.
   await choose(label, 'Curvy')
   await looked()
-  expect(now()).toEqual(names)
-  expect(chosen(label).sort()).toEqual(names)
+  expect(now()).toEqual(['*women', 'Curvy'])
+  expect(chosen(label)).toEqual(['Any shape', 'Curvy'])
   await choose(label, 'Curvy')
-  await turn('Curvy')
-  expect(now()).toEqual(names)
+  await looked()
+  expect(now()).toEqual(['*women'])
+  // Another one stands in the place of any.
+  await choose(label, 'Slim')
+  await looked()
+  expect(now()).toEqual(['Slim'])
 
-  await turn('Curvy')
   await press('Undo changes')
   await looked()
   expect(sent.at(-1)).toEqual({ everybody: false, player: null, rules: [] })
@@ -627,6 +629,13 @@ test('one person can have a look of their own', async () => {
   await choose('Skin for Guards', 'Fair')
   await looked()
   expect(sent.at(-1)!.rules.map(({ name }) => name)).toEqual(['Hilde', 'Guards'])
+  // Whoever has a choice of their own is still there, also if the group stays as it is.
+  const theirs = [['Hilde', 'Own choice: A or B']]
+  expect(lines('People')).toEqual(theirs)
+  await press('A look for Guards')
+  expect(text('.at-pane > p')).toContain('except for those below.')
+  expect(lines('People')).toEqual(theirs)
+  await press('A look for Guards')
   await go('Hilde')
   expect(chosen('Shape of Hilde')).toEqual(['Slim'])
   await choose('Shape of Hilde', 'Automatic')
@@ -762,6 +771,25 @@ test('a group can stay as it is', async () => {
   expect(sent.at(-1)!.rules).toEqual([])
 })
 
+test('two shapes with one name say that they count together', async () => {
+  const both = (['female', 'male'] as const).map((sex) => ({ name: 'Twin', sex, fits: true }))
+  const sent = await made(() => ({ ...IS, presets: [...IS.presets, ...both] }))
+  await go('Guards')
+  const [women, men] = ['Shape of women for Guards', 'Shape of men for Guards'] as const
+  const about = (label: string) => choices(label).find((text) => text!.startsWith('Twin'))
+  expect(about(women)).toBe('TwinCounts for the men too')
+  expect(about(men)).toBe('TwinCounts for the women too')
+  // One of these does not fit, so nobody gets it.
+  expect(choices(women)).toContain('Both')
+  await choose(women, 'Twin')
+  expect([chosen(women), chosen(men)]).toEqual([['Twin'], ['Twin']])
+  await choose(men, 'Twin')
+  expect(sent.at(-1)!.rules).toEqual([])
+  await go('Everyone')
+  await press('2 shapes')
+  expect(choices('Shapes')).toContain('TwinFor women and men. One press counts for both')
+})
+
 test('any shape for the women leaves the men theirs', async () => {
   const presets = (['female', 'male'] as const).flatMap((sex) =>
     ['Slim', 'Strong', 'Odd'].map((name) => ({
@@ -777,14 +805,21 @@ test('any shape for the women leaves the men theirs', async () => {
   await choose(men, 'Slim male')
   await choose(women, 'Any shape')
   await looked()
-  const both = ['Slim male', 'Slim female', 'Strong female']
-  expect(has()).toEqual([['Any shape'], ['Slim male'], both])
+  expect(has()).toEqual([['Any shape'], ['Slim male'], ['Slim male', '*women']])
   await choose(men, 'Any shape')
   await looked()
-  expect(has()).toEqual([['Any shape'], ['Any shape'], ['*']])
+  expect(has()).toEqual([['Any shape'], ['Any shape'], ['*women', '*men']])
+  await go('Everyone')
+  expect(lines('Groups')).toEqual([['Guards', 'Any shape', '0 of 150 people']])
+  await go('Guards')
   await choose(women, 'Odd female')
   await looked()
-  expect(has()).toEqual([['Odd female'], ['Any shape'], ['Slim male', 'Strong male', 'Odd female']])
+  expect(has()).toEqual([['Odd female'], ['Any shape'], ['*men', 'Odd female']])
+  await go('Everyone')
+  expect(lines('Groups')).toEqual([
+    ['Guards', 'Any shape for men and Odd female', '0 of 150 people'],
+  ])
+  await go('Guards')
   await choose(men, 'Automatic')
   await choose(women, 'Automatic')
   await looked()
@@ -800,6 +835,10 @@ test('what is chosen can be gone, and what is missing has to come first', async 
   expect(status()).toContain('RaceMenu is missing.')
   expect(button('Save and deploy')).toBeUndefined()
   expect(button('Install RaceMenu')).toBeDefined()
+  const library = 'Address Library for this version of Skyrim, which Atrium looks needs'
+  await made(() => ({ ...IS, plan: { ...IS.plan!, needs: [library] } }), false)
+  expect(status()).toContain('Address Library for this version of Skyrim is missing.')
+  expect(button('Install Address Library')).toBeDefined()
   await made(() => ({ ...IS, presets: [] }), false)
   expect(off('A look for everyone')).toBe(true)
   await go('Guards')

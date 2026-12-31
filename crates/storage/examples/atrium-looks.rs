@@ -107,7 +107,8 @@ fn write(data: &Path, skins: &[&str], rules: &Value, output: &Path) -> Value {
     let all = |list: &Value, known: &[&str]| -> Option<String> {
         let names = list.as_array()?.iter().map(|name| name.as_str().unwrap());
         let names = names.flat_map(|name| match name {
-            "*" => known.to_vec(),
+            "*" | "*women" => known.to_vec(),
+            "*men" => vec![],
             name => vec![name],
         });
         let names: Vec<_> = names.collect();
