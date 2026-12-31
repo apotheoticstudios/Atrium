@@ -306,7 +306,9 @@ export function useDeploy({
     else if (made.length) {
       const title = `Updated the ${list(made)}`
       const text = news
-        ? `${people(news.people)} now ${news.people === 1 ? 'wears' : 'wear'} something from ${list(news.mods)}.`
+        ? news.people
+          ? `${people(news.people)} now ${news.people === 1 ? 'wears' : 'wear'} something from ${list(news.mods)}.`
+          : 'Nobody gets new clothes any more. Open NPC clothing to see why.'
         : 'They fit the mods of this profile again.'
       show((now) => now ?? { kind: 'check', title, text })
     }

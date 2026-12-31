@@ -150,7 +150,8 @@ test('Deploy renews clothes and looks with one more deploy, and outfits wait in 
   expect(text('main')).not.toContain('out of date')
 
   // Whoever adds clothes wants to know who wears them.
-  await put((rows) => [...rows, clothes('Wool')])
+  const wool = clothes('Wool')
+  await put((rows) => [...rows, wool])
   await mount(props)
   await over('Deploy')
   expect(note()).toContain('Updated the clothes and looks')
@@ -167,7 +168,18 @@ test('Deploy renews clothes and looks with one more deploy, and outfits wait in 
   expect(asked.splice(0)).toEqual(['no'])
   expect(deploys()).toBe(7)
   expect(note()).not.toContain('Updated')
-})
+
+  // Nor should they find out in the game that all of it is gone.
+  await put((rows) => rows.map((row, i) => ({ ...row, enabled: i !== 1 && row.enabled })))
+  await mount(props)
+  await over('Deploy')
+  expect(note()).toContain('They fit the mods of this profile again.')
+  await put((rows) => rows.filter(({ variantId }) => variantId !== wool.variantId))
+  await mount(props)
+  await over('Deploy')
+  expect(note()).toContain('Nobody gets new clothes any more.')
+  // It is long, and a busy computer needs more than the usual time for it.
+}, 120_000)
 
 test('a check of the mods that an update overtakes starts again', async () => {
   await setup()

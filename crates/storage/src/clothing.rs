@@ -492,7 +492,7 @@ impl Store {
         let news = plan
             .zip(last)
             .map(|(plan, last)| self.news(&ready, &plan, last));
-        let news = news.transpose()?.filter(|news| news.people > 0);
+        let news = news.transpose()?.flatten();
         let _guard = library::wait(&self.1, progress)?;
         crate::check(&self.0, target)?;
         let kept = self.keep_files(target, SUBJECT, files, progress)?;
@@ -500,14 +500,16 @@ impl Store {
         Ok((kept, news))
     }
 
-    /// Which mods the files of the last version do not name.
-    fn news(&self, ready: &Ready, plan: &Plan, last: &str) -> Result<News> {
+    /// Which mods the files of the last version do not name. Without any mod if it dressed people,
+    /// and this one nobody.
+    fn news(&self, ready: &Ready, plan: &Plan, last: &str) -> Result<Option<News>> {
         let sql = "SELECT digest FROM variant_files WHERE variant_id=?1";
         let mut find = self.0.prepare(sql)?;
-        let mut before = String::new();
+        let (mut before, mut count) = (String::new(), 0);
         for digest in find.query_map([last], |r| r.get::<_, String>(0))? {
             let bytes = fs::read(self.1.join("blobs").join(digest?))?;
             before += &String::from_utf8_lossy(&bytes);
+            count += 1;
         }
         let names = self.mod_names()?;
         let files = &ready.analysis.files;
@@ -528,8 +530,10 @@ impl Store {
                 }
             }
         }
+        // If nobody gets anything, there is only the list with the choices.
+        let is_over = plan.npcs.is_empty() && count > 1;
         let people = people.len();
-        Ok(News { mods, people })
+        Ok((people > 0 || is_over).then_some(News { mods, people }))
     }
 
     /// What the clothes did when Skyrim ran last, and when that was. None if Spell Perk Item

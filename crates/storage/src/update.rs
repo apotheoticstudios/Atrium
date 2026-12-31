@@ -725,8 +725,10 @@ mod tests {
         world.rows[1].enabled = false;
         world.save();
         deploy(&mut world);
-        let (made, _) = update(&mut world, all(), Build::No);
-        assert!(made.contains(&"clothes".to_owned()), "{made:?}");
+        let done = step(&mut world, all(), Build::No);
+        assert_eq!(done["made"], "clothes");
+        assert_eq!(done["news"], json!({ "mods": [], "people": 0 }));
+        update(&mut world, all(), Build::No);
         deploy(&mut world);
         assert!(!data(&world).join(CLOTHES).exists());
         assert!(data(&world).join(clothing::LIST).exists());

@@ -39,7 +39,7 @@ export type Updated = {
   /** Outfits that wait for a yes, or for one to BodySlide after `'yes'`, when nothing is kept yet.
    * `reads` stays the same as long as there is nothing else to build. */
   outfits: { count: number; reads: string } | null
-  /** The mods whose clothes people wear for the first time. */
+  /** The mods whose clothes people wear for the first time, or no mod if nobody gets any now. */
   news: { mods: string[]; people: number } | null
   /** How many outfits could not be built. */
   lost: number

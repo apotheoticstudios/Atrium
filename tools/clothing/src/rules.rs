@@ -876,7 +876,8 @@ pub fn plan(
         let name = &plugin.name;
         if plugin.broken {
             plan.problems.push(format!(
-                "{name} is damaged. Nobody from it, and from the plugins that it changes, gets anything."
+                "{name} is damaged. Install its mod again. Until then nobody from it, and from the \
+                 plugins that it changes, gets anything."
             ));
         }
         for missing in &plugin.missing {
