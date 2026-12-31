@@ -18,12 +18,12 @@ type Craft = Pick<Wardrobe | Mirror, 'saving' | 'neverChange' | 'person'> & {
 type Thing = { name: string; of: string }
 /** The game makes several people of some, and those can get one of `things` that are not the first. */
 type Line = [one: Person, name: string, more: string, things?: Thing[]]
-/** Everybody with one name in the list. */
-export type Chosen = { name: string; ids: string[]; woman?: boolean | null }
+/** Everybody with one name in the list, whether they are all women or men, and how many they are. */
+export type Chosen = { name: string; ids: string[]; woman?: boolean | null; size?: number }
 /** What a button does that opens the window of another tool, maybe at one place or person. */
 export type Open = (kind: string, at?: string, who?: Chosen) => (() => void) | undefined
 /** How many people the page is about, and the button that opens them in the other window for people. */
-export const Other = ({ name, n, go }: { name: string; n: number; go?: () => void }) => (
+export const Other = ({ name, n = 1, go }: { name: string; n?: number; go?: () => void }) => (
   <div className="every">
     {n > 1 && <span className="t-small muted">{people(n)}</span>}
     {go && (
@@ -71,6 +71,25 @@ export const apart = <One extends Rule>(rules: One[], groups: { name: string }[]
     const before = groups.slice(0, at).map(({ name }) => name)
     return { ...rule, except: { ...rule.except, groups: before } }
   })
+/** The people of a page as the program knows them now, or else as they were found. */
+export const knownAs = (who: Chosen, now: Person[]): Chosen =>
+  now.length ? { ...who, woman: sexOf(now), size: sizeOf(now) } : who
+/** One of several choices is on or off after a press. It stays on if some did not have it yet. */
+export const pressed = (own: string[], value: string, partly: boolean) =>
+  !own.includes(value) ? [...own, value] : partly ? own : own.filter((one) => one !== value)
+/** If only some of these people have the rule, the first press gives what it has to all of them. */
+export const Partly = ({ rule, all }: { rule?: Rule; all: Person[] }) => {
+  const [size, own] = [all, all.filter(({ id }) => rule?.who.npcs!.includes(id))].map(sizeOf)
+  return (
+    rule &&
+    own! < size! && (
+      <Part
+        title={`Only for ${own} of ${people(size!)}`}
+        about="Others with this name do not have this choice yet. Press it to give it to all of them."
+      />
+    )
+  )
+}
 /** Whether they are all women or all men, if that is known. */
 export const sexOf = (all: Person[]) =>
   all.every(({ woman }) => woman === all[0]!.woman) ? all[0]?.woman : undefined
@@ -191,7 +210,7 @@ export function Everybody({
                           className="at-btn t-small"
                           aria-label={`${give.name}: ${one.name}`}
                           disabled={saving}
-                          onClick={() => give.go({ name: one.name, ids: ids(all), woman })}
+                          onClick={() => give.go({ name: one.name, ids: ids(all), woman, size })}
                         >
                           {give.name}
                         </button>

@@ -93,9 +93,10 @@ export const garments = (all: Own[][]) =>
 
 /** How many pictures one question is about. Each has to be drawn the first time. */
 const AT_ONCE = 12
-/** Pictures of the clothes that are on the screen. While the game folder changes, there are none. */
-export function usePictures(ask: (things: string[]) => Promise<ClothingPicture[]>, busy: boolean) {
-  const [all, setAll] = useState(() => new Map<string, ClothingPicture | null>())
+type Views = Pick<ClothingPicture, 'women' | 'men' | 'why'>
+/** Pictures of what is on the screen. While the game folder changes, there are none. */
+export function usePictures(ask: (things: string[]) => Promise<Views[]>, busy: boolean) {
+  const [all, setAll] = useState(() => new Map<string, Views | null>())
   const known = useRef(new Set<string>())
   const wanted = useRef<string[]>([])
   /** Where each of these is on the screen. Two tiles can show the same thing. */
@@ -148,16 +149,19 @@ export function usePictures(ask: (things: string[]) => Promise<ClothingPicture[]
 }
 export type Pictures = ReturnType<typeof usePictures>
 
-/** Clothes in plain grey, without anybody in them. The name of the thing always stands beside it. */
+/** Clothes or a tattoo, without anybody in them. The name of the thing always stands beside it. */
 export function Picture({
   of,
   woman,
+  icon = 'clothing',
   pictures: { all, want, drop },
 }: {
   /** Nothing if there is no single thing to show. */
   of?: string
   /** Who wears it. Nothing if it can be both. */
   woman?: boolean | null
+  /** Instead of a picture, if there is none. */
+  icon?: 'clothing' | 'looks'
   pictures: Pictures
 }) {
   const box = useRef<HTMLSpanElement>(null)
@@ -177,7 +181,7 @@ export function Picture({
   const src = woman === false ? (one?.men ?? one?.women) : (one?.women ?? one?.men)
   return (
     <span ref={box} className={'picture' + (one === undefined ? ' waits' : '')} aria-hidden="true">
-      {src ? <img src={src} alt="" /> : one === null || one ? <Icon name="clothing" /> : null}
+      {src ? <img src={src} alt="" /> : one === null || one ? <Icon name={icon} /> : null}
     </span>
   )
 }

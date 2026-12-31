@@ -31,7 +31,9 @@ import {
   Other,
   put,
   ruleOf,
-  sexOf,
+  knownAs,
+  Partly,
+  pressed,
   sizeOf,
   together,
   type Chosen,
@@ -103,16 +105,20 @@ export function Clothing({
   const frame = { title: 'NPC clothing', close, note: children }
   const acts = { maker, none: NONE, off, deploy }
   const { rules, clothes } = all
-  /** What was turned off in this window. Turned on again, it is as it was. */
-  const past = useRef({
-    all: [] as ClothingRule[],
-    rules: {} as Record<string, ClothingRule>,
-    kinds: {} as Record<string, Kind | undefined>,
-    /** What a group had before its clothes were chosen one by one, and the other way round. */
-    plain: {} as Record<string, ClothingRule | undefined>,
-    outfits: {} as Record<string, string[] | undefined>,
-    /** Those whose page was open. */
-    people: (first ? { [ONE + first.ids[0]]: first } : {}) as Record<string, Chosen>,
+  const [past] = useState(() => {
+    /** What was turned off in this window. Turned on again, it is as it was. */
+    const past = maker.memory({
+      all: [] as ClothingRule[],
+      rules: {} as Record<string, ClothingRule>,
+      kinds: {} as Record<string, Kind | undefined>,
+      /** What a group had before its clothes were chosen one by one, and the other way round. */
+      plain: {} as Record<string, ClothingRule | undefined>,
+      outfits: {} as Record<string, string[] | undefined>,
+      /** Those whose page was open. */
+      people: {} as Record<string, Chosen>,
+    })
+    if (first) past.people[ONE + first.ids[0]] = first
+    return past
   })
   const everybody = useMemo(() => (is ? inOrder(is) : []), [is])
   const closets = useMemo(
@@ -162,7 +168,7 @@ export function Clothing({
     ...usual,
     ...shared.filter((rule) => !usual.some(({ name }) => name === rule.name)),
   ]
-  const guest = past.current.people[at]
+  const guest = past.people[at]
   const theirs = guest && ruleOf(personal, guest.ids)
   const one: ClothingRule | undefined = guest && {
     ...{ name: guest.name, mods: [], kinds: [] },
@@ -173,9 +179,7 @@ export function Clothing({
   const mod = mods.find(({ name }) => MOD + name === at)
   // One that is gone stays there as long as it is open, so that turning it off can be taken back.
   if (at !== EVERYONE && !at.startsWith(MOD) && !one && !groups.some(({ name }) => name === at))
-    groups.push(
-      past.current.rules[at] ?? { name: at, who: { groups: [at] }, mods: [NEW], kinds: [] },
-    )
+    groups.push(past.rules[at] ?? { name: at, who: { groups: [at] }, mods: [NEW], kinds: [] })
   const rule = shared.find((one) => one.name === at)
   const group = groups.find((one) => one.name === at)
 
@@ -202,7 +206,7 @@ export function Clothing({
   const setRules = (rules: ClothingRules['rules']) =>
     choose({ ...all, rules: apart(rules, is.groups) })
   const turn = (group: ClothingRule, on: boolean) => {
-    const { rules: old } = past.current
+    const { rules: old } = past
     if (on)
       // The first rule counts, so special people come before the townspeople.
       return setRules([...rules, old[group.name] ?? group].sort((a, b) => place(a) - place(b)))
@@ -213,7 +217,7 @@ export function Clothing({
     setRules(rules.map((one) => (one === rule ? { ...one, ...now } : one)))
   /** All groups get something, and those with a choice of their own keep it. */
   const dress = () => {
-    const old = [...shared, ...Object.values(past.current.rules)]
+    const old = [...shared, ...Object.values(past.rules)]
     setRules([
       ...personal,
       ...usual.map((one) => old.find(({ name }) => name === one.name) ?? one),
@@ -221,9 +225,9 @@ export function Clothing({
     ])
   }
   const turnAll = (on: boolean) => {
-    if (on) return past.current.all.length ? setRules([...personal, ...past.current.all]) : dress()
-    past.current.all = shared
-    for (const rule of shared) past.current.rules[rule.name] = rule
+    if (on) return past.all.length ? setRules([...personal, ...past.all]) : dress()
+    past.all = shared
+    for (const rule of shared) past.rules[rule.name] = rule
     setRules(personal)
   }
   const isOwn = (rule?: ClothingRule) => {
@@ -270,7 +274,7 @@ export function Clothing({
   const craft = { is, saving, neverChange, person }
   const meet = (who: Chosen) => {
     const to = ONE + who.ids[0]
-    past.current.people[to] = who
+    past.people[to] = { ...past.people[to], ...who }
     go(to)
   }
   const persons = {
@@ -299,10 +303,13 @@ export function Clothing({
   /** The clothes for one person, or for all with one name. */
   function own(rule: ClothingRule) {
     const now = those
-    const woman = now.length ? sexOf(now) : guest?.woman
+    const { woman, size = 1 } = knownAs(guest!, now)
     const outfits = rule.outfits ?? []
-    const many = sizeOf(now) > 1
+    const many = size > 1
+    const partly = !!theirs && guest!.ids.some((id) => !theirs.who.npcs!.includes(id))
     const usual = lines(now, false)[0]?.[3]?.[0]?.of
+    if (plan && !looking && !now.length && !outfits.length)
+      return <p className="t-body muted">Nobody with this name can get clothes in this profile.</p>
     return (
       <>
         {!looking && (
@@ -321,10 +328,11 @@ export function Clothing({
             }
           </Kept>
         )}
+        {!looking && outfits.length > 0 && <Partly rule={theirs} all={now} />}
         {!looking && plan && outfits.length > 0 && !now.length && (
           <Part
             title="Nothing changes yet"
-            about="Nobody with this name is in this profile any more."
+            about="Nobody with this name can get clothes in this profile."
           />
         )}
         {troubles(rule)}
@@ -346,16 +354,7 @@ export function Clothing({
           many={many}
           disabled={saving}
           press={(id) =>
-            give(
-              rule,
-              id === AUTOMATIC
-                ? []
-                : !many
-                  ? [id]
-                  : outfits.includes(id)
-                    ? outfits.filter((one) => one !== id)
-                    : [...outfits, id],
-            )
+            give(rule, id === AUTOMATIC ? [] : !many ? [id] : pressed(outfits, id, partly))
           }
         />
       </>
@@ -366,15 +365,19 @@ export function Clothing({
   function closet(mod: ClothingMod) {
     if (clothes[mod.name] === null)
       return <p className="t-body muted">Nobody gets clothes of this mod.</p>
-    const { kinds: old } = past.current
+    const { kinds: old } = past
     // What was left out stays in its place, so that it can come back.
     const all = closets
       .get(mod.name)!
       .all.map((one) => (one.left && old[one.id] ? { ...one, kind: old[one.id] } : one))
-    const set = (those: Garment[], to: Kind | null | undefined) => {
-      const others = Object.entries(clothes).filter(([id]) => !those.some((one) => one.id === id))
-      const own = to === undefined ? [] : those.map(({ id }) => [id, to] as const)
-      choose({ rules, clothes: Object.fromEntries([...others, ...own]) })
+    const set = (those: Garment[], to: (id: string) => Kind | null | undefined) => {
+      const next = { ...clothes }
+      for (const { id } of those) {
+        const kind = to(id)
+        if (kind === undefined) delete next[id]
+        else next[id] = kind
+      }
+      choose({ rules, clothes: next })
     }
     return (
       <>
@@ -416,9 +419,9 @@ export function Clothing({
                 disabled={saving}
                 press={(id) => {
                   const { all } = own.find(({ all }) => all[0]!.id === id)!
-                  if (clothes[id] === null) return set(all, old[id])
-                  old[id] = clothes[id] ?? undefined
-                  set(all, null)
+                  if (clothes[id] === null) return set(all, (id) => old[id])
+                  for (const { id } of all) old[id] = clothes[id] ?? undefined
+                  set(all, () => null)
                 }}
               />
             )
@@ -436,10 +439,10 @@ export function Clothing({
                       <span className="t-strong name">{name}</span>
                       <Select
                         label={`What ${name} is`}
-                        value={all[0]!.kind ?? ''}
+                        value={all[0]!.left ? '' : (all[0]!.kind ?? '')}
                         all={[['', 'For nobody'], ...kinds]}
                         disabled={saving}
-                        set={(kind) => set(all, (kind as Kind) || undefined)}
+                        set={(kind) => set(all, () => (kind as Kind) || undefined)}
                       />
                     </li>
                   ))}
@@ -456,7 +459,7 @@ export function Clothing({
     const usual = everyone.find(({ name }) => name === rule.name)
     const outfits = rule.outfits ?? []
     const picks = outfits.length > 0 || picking === rule.name
-    const old = past.current
+    const old = past
     const to = (now: ClothingRule) => setRules(rules.map((one) => (one === rule ? now : one)))
     const plain = () => {
       const { outfits: _, ...own } = rule
@@ -668,7 +671,11 @@ export function Clothing({
                 'Everyone')}
           </h2>
           {!found && guest && (
-            <Other name="Choose a look" n={sizeOf(those)} go={open('looks', undefined, guest)} />
+            <Other
+              name="Choose a look"
+              n={knownAs(guest, those).size}
+              go={open('looks', undefined, knownAs(guest, those))}
+            />
           )}
           {!found && mod && turnMod(mod)}
           {!found && at.startsWith(MODS) && !mod && mods.length > FEW && (
@@ -843,7 +850,7 @@ export function Clothing({
     return [...texts, ...(mod.worn ? [`${people(mod.worn)} may wear it already.`] : [])].join(' ')
   }
   function turnMod(mod: ClothingMod) {
-    const { kinds } = past.current
+    const { kinds } = past
     return (
       <Switch
         label={`Clothes of ${title(mod.name)}`}
@@ -895,11 +902,16 @@ function kindsOf(
   return Object.fromEntries(kinds.map(([kind]) => [kind, of(kind)]).filter(([, n]) => n))
 }
 
-/** "8 fine clothes, 4 robes", or only of the kinds that count. */
+const SINGLE: Partial<Record<Kind, string>> = {
+  robes: 'robe',
+  fine: 'fine outfit',
+  simple: 'simple outfit',
+}
+/** "8 fine clothes, 1 robe", or only of the kinds that count. */
 const has = (own: ClothingMod['kinds'], only: Kind[] = []) =>
   kinds
     .filter(([kind]) => !only.length || only.includes(kind))
     .flatMap(([kind, text]) =>
-      own[kind] ? [`${own[kind].toLocaleString('en-US')} ${text.toLowerCase()}`] : [],
+      own[kind] ? [count(own[kind], SINGLE[kind] ?? text.toLowerCase(), text.toLowerCase())] : [],
     )
     .join(', ')

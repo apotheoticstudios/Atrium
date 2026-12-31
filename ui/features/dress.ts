@@ -91,6 +91,7 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
   const [kept, setKept] = useKept<Record<string, Rules>>(craft.key, {})
   const rules = (profile && kept[profile]) || none
   const choose = (rules: Rules) => setKept({ ...kept, [profile!]: rules })
+  const memory = useRef<Record<string, object>>({})
   const works = useRef(false)
   const latest = useRef(rules)
   latest.current = rules
@@ -178,12 +179,16 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
     busy,
     rules,
     choose,
+    /** What the window still knows about this profile when it opens again. At first it is this. */
+    memory: <Past extends object>(first: Past) => (memory.current[profile!] ??= first) as Past,
     neverChange: (ids: string[], on: boolean) => void tell('neverChange', { ids, on }),
     followersToo: (on: boolean) => void tell('followersToo', { on }),
     /** Who decides the clothes, the shape and so on of somebody. */
     person: (id: string) => desk!.ask('person', { target: { id: profile!, revision: 0 }, id }),
     pictures: (things: string[]) =>
       desk!.ask('clothingPictures', { target: { id: profile!, revision: 0 }, things }),
+    tattoos: (textures: string[]) =>
+      desk!.ask('tattooPictures', { target: { id: profile!, revision: 0 }, textures }),
     again: () => setTurn((n) => n + 1),
     save: () => void (done ? work() : deploy(work)),
   }

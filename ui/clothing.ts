@@ -55,6 +55,7 @@ export type Clothing = {
   distributor: boolean
   /** Rules that dress everybody. */
   everyone: ClothingRule[]
+  /** In the same order. Whoever is in several is in the first one. */
   groups: { name: string; npcs: number }[]
   mods: ClothingMod[]
   /** Null without rules. */

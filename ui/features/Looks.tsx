@@ -10,7 +10,9 @@ import {
   plainer,
   put,
   ruleOf,
-  sexOf,
+  knownAs,
+  Partly,
+  pressed,
   sizeOf,
   together,
   type Chosen,
@@ -18,6 +20,7 @@ import {
 } from './Person'
 import { RailLine } from './Rail'
 import { people, same, type Mirror } from './dress'
+import { Picture, usePictures } from './Garments'
 import { count, list } from './words'
 
 const ALL = '*'
@@ -70,7 +73,7 @@ export function Looks({
   /** What Atrium says or asks meanwhile. */
   children: ReactNode
 }) {
-  const { is, looking, error, saving, busy, rules: all, choose } = maker
+  const { is, looking, error, saving, busy, rules: all } = maker
   const { neverChange, person, followersToo } = maker
   const [first] = useState(() => who && together(all.rules, who))
   const [at, setAt] = useState(first ? ONE + first.ids[0] : EVERYONE)
@@ -78,11 +81,19 @@ export function Looks({
   const frame = { title: 'NPC looks', close, note: children }
   const acts = { maker, none: NONE, off, deploy }
   const { lines, dressed } = useMemo(() => inOrder(is), [is])
-  const past = useRef({
-    /** What a group had before it was turned off in this window. */
-    rules: {} as Record<string, LooksRule | undefined>,
-    /** Those whose page was open. */
-    people: (first ? { [ONE + first.ids[0]]: first } : {}) as Record<string, Chosen>,
+  const pictures = usePictures(async (textures) => {
+    const all = await maker.tattoos(textures)
+    return all.map(({ file, why }) => ({ women: file, men: null, why }))
+  }, saving || busy)
+  const [past] = useState(() => {
+    const past = maker.memory({
+      /** What a group had before it was turned off in this window. */
+      rules: {} as Record<string, LooksRule | undefined>,
+      /** Those whose page was open. */
+      people: {} as Record<string, Chosen>,
+    })
+    if (first) past.people[ONE + first.ids[0]] = first
+    return past
   })
   if (deploy || !is)
     return (
@@ -98,6 +109,8 @@ export function Looks({
     )
 
   const { everybody, rules, player, heights = false } = all
+  const choose = (next: LooksRules) =>
+    maker.choose({ ...next, rules: apart(next.rules, is.groups) })
   const empty = !everybody && !rules.length && player === null && !heights
   const { plan, needed } = is
   const [shapes, skins] = [merge(is.presets), is.skins].map(
@@ -121,7 +134,9 @@ export function Looks({
               ? `${people(dressed)} ${dressed === 1 ? 'gets' : 'get'} a look${done}`
               : player !== null
                 ? is.presets.some(({ name }) => name === player)
-                  ? `Only your character gets a shape${done}`
+                  ? heights
+                    ? `Your character gets a shape, and everybody a height of their own${done}`
+                    : `Only your character gets a shape${done}`
                   : 'The shape of your character is not in this profile any more.'
                 : heights
                   ? `Everybody gets a height of their own${done}`
@@ -141,7 +156,7 @@ export function Looks({
   const shared = rules.filter(({ who }) => !who.npcs)
   const gone = shared.filter(({ name }) => !usual.some((group) => group.name === name))
   const groups: Answer['groups'] = [...usual, ...gone.map(({ name }) => ({ name, npcs: 0 }))]
-  const guest = past.current.people[at]
+  const guest = past.people[at]
   const theirs = guest && ruleOf(personal, guest.ids)
   const one: LooksRule | undefined = guest && {
     ...{ name: guest.name, presets: [], skins: [], paints: [], chance: 100 },
@@ -157,7 +172,7 @@ export function Looks({
     const others = rules.filter((one) => one !== rule)
     // The first rule counts, so special people come before the townspeople.
     const now = [...others, ...(next ? [next] : [])].sort((a, b) => place(a) - place(b))
-    choose({ ...all, rules: apart(now, is.groups) })
+    choose({ ...all, rules: now })
   }
   const plain = { name: at, who: { groups: [at] }, presets: [], skins: [], paints: [] }
   /** Without anything of its own, a group gets what everybody gets. */
@@ -166,7 +181,7 @@ export function Looks({
     setRule(isEmpty(next) ? undefined : next)
   }
   const turn = (on: boolean) => {
-    const old = past.current.rules
+    const old = past.rules
     if (on) return setRule(old[at])
     old[at] = rule
     setRule({ ...plain, chance: 25, stay: true })
@@ -278,7 +293,7 @@ export function Looks({
   const those = one ? lines.filter(({ id }) => one.who.npcs!.includes(id)) : []
   const meet = (who: Chosen) => {
     const to = ONE + who.ids[0]
-    past.current.people[to] = who
+    past.people[to] = { ...past.people[to], ...who }
     go(to)
   }
   const persons = {
@@ -288,26 +303,63 @@ export function Looks({
   const found = query.trim()
   const zero = empty && !needed
   const own = groups.flatMap(({ name }) => shared.find((one) => one.name === name) ?? [])
-  const paints = is.paints.map(({ name, places, mod }) => ({
-    value: name,
-    name,
-    about: `For the ${list(places)}` + (mod ? `. From ${mod}` : ''),
-    words: mod,
-  }))
+  /** Tattoos to choose from, with those for another body at the end. */
+  const paints = (sexes: Sex[]) =>
+    [...is.paints]
+      .filter((one) => !one.sexes || one.sexes.some((sex) => sexes.includes(sex)))
+      .sort((a, b) => +(a.fits === false) - +(b.fits === false))
+      .map(({ name, places, mod, sexes, fits }) => ({
+        value: name,
+        name,
+        about: [
+          `For the ${list(places)}` + (sexes?.length === 1 ? ` of ${SEXES[sexes[0]!]}` : ''),
+          ...(fits === false ? ['Made for another body'] : []),
+          ...(mod ? [`From ${mod}`] : []),
+        ].join('. '),
+        words: mod,
+      }))
+  const textures = new Map(is.paints.map(({ name, texture }) => [name, texture]))
+  /** The same with a picture of each, if the program can draw them. */
+  const drawn = <Set extends { all: Tile[] }>(set: Set) =>
+    is.paints.some(({ texture }) => texture)
+      ? {
+          ...set,
+          large: true,
+          all: set.all.map((one) => ({
+            ...one,
+            picture: <Picture of={textures.get(one.value)} icon="looks" pictures={pictures} />,
+          })),
+        }
+      : set
 
   /** The look of one person, or of all with one name. */
   function single(rule: LooksRule) {
     const now = those
-    const many = sizeOf(now) > 1
-    const woman = now.length ? sexOf(now) : guest?.woman
+    const { woman, size = 1 } = knownAs(guest!, now)
+    const many = size > 1
+    const partly = !!theirs && guest!.ids.some((id) => !theirs.who.npcs!.includes(id))
     const sexes: Sex[] = woman === undefined || woman === null ? ['female', 'male'] : []
     if (!sexes.length) sexes.push(woman ? 'female' : 'male')
-    /** What the user chose, and the settings for other mods decide. */
-    const others = (by: string) => !by.startsWith('by the rule "')
-    const lost = now.flatMap(({ shape_by, skin_by }) => [
-      ...(rule.presets.length && others(shape_by) ? [`Shape: ${shape_by}`] : []),
-      ...(rule.skins.length && others(skin_by) ? [`Skin: ${skin_by}`] : []),
-    ])
+    /** What was chosen and does not fit, or what the settings for other mods decide instead. */
+    const lost = [
+      { what: 'Shape', on: rule.presets.length, by: now.map(({ shape_by }) => shape_by) },
+      { what: 'Skin', on: rule.skins.length, by: now.map(({ skin_by }) => skin_by) },
+    ].flatMap(({ what, on, by }) => {
+      const other = by.filter((by) => on && !/^(by the|no) rule /.test(by))
+      const unfit = now.filter(
+        // The rest says that the game chooses, for the many who are one bandit.
+        (_, i) => on && !other.includes(by[i]!) && !by[i]!.startsWith(`by the rule "${rule.name}"`),
+      )
+      const fits = size - sizeOf(unfit)
+      return [
+        ...[...new Set(other)].map((by) => `${what}: ${by}.`),
+        ...(!unfit.length
+          ? []
+          : fits
+            ? [`${what}: it fits ${fits} of ${people(size)}.`]
+            : [`${what}: it does not fit, so they get what their group gets.`]),
+      ]
+    })
     /** With what that is now, if it is one thing. */
     const auto = (gets: (string | null)[]) => {
       const [one, ...others] = new Set(looking ? [] : gets)
@@ -331,17 +383,13 @@ export function Looks({
         disabled: saving,
         press: (value: string) =>
           give(rule, {
-            [key]:
-              value === AUTOMATIC
-                ? []
-                : !many
-                  ? [value]
-                  : own.includes(value)
-                    ? without(own, value)
-                    : [...own, value],
+            [key]: value === AUTOMATIC ? [] : !many ? [value] : pressed(own, value, partly),
           }),
       }
     }
+    if (plan && !looking && !now.length && isEmpty(rule))
+      return <p className="t-body muted">Nobody with this name can get a look in this profile.</p>
+    const inks = paints(sexes)
     const shapes = merge(is!.presets.filter(({ sex }) => sexes.includes(sex)))
     const skins = is!.skins.filter((skin) => skin.sexes.some((sex) => sexes.includes(sex)))
     return (
@@ -356,17 +404,15 @@ export function Looks({
                   : plainer(one.shape_by)
               }
             />
+            <Partly rule={theirs} all={now} />
             {plan && !now.length && (
               <Part
                 title="Nothing changes yet"
-                about="Nobody with this name is in this profile any more."
+                about="Nobody with this name can get a look in this profile."
               />
             )}
             {lost.length > 0 && now.some((one) => one.shape || one.skin || one.paints.length) && (
-              <Part
-                title="Something else comes first"
-                about={[...new Set(lost)].join('. ') + '.'}
-              />
+              <Part title="Not all of it counts" about={lost.join(' ')} />
             )}
           </>
         )}
@@ -394,13 +440,13 @@ export function Looks({
             )}
           />
         )}
-        {(paints.length > 0 || rule.paints.length > 0) && (
+        {(inks.length > 0 || rule.paints.length > 0) && (
           <Choices
             title="Tattoos"
             label={`Tattoos of ${rule.name}`}
             find="Find a tattoo"
             about={rule.paints.length > 0 && 'They can have one of their group as well.'}
-            {...some('paints', paints, [])}
+            {...drawn(some('paints', inks, []))}
           />
         )}
       </>
@@ -475,8 +521,8 @@ export function Looks({
           {!found && guest && (
             <Other
               name="Choose clothes"
-              n={sizeOf(those)}
-              go={open('clothing', undefined, guest)}
+              n={knownAs(guest, those).size}
+              go={open('clothing', undefined, knownAs(guest, those))}
             />
           )}
           {!found && group && (everybody || rule) && (
@@ -596,10 +642,12 @@ export function Looks({
                 title="Tattoos"
                 label={`Tattoos for ${at}`}
                 find="Find a tattoo"
-                {...pick('paints', paints, [
-                  { value: AUTOMATIC, name: 'None' },
-                  { value: ALL, name: 'Any tattoo' },
-                ])}
+                {...drawn(
+                  pick('paints', paints(['female', 'male']), [
+                    { value: AUTOMATIC, name: 'None' },
+                    { value: ALL, name: 'Any tattoo' },
+                  ]),
+                )}
               />
             )}
             {!!rule?.paints.length && (

@@ -138,7 +138,7 @@ fn write(data: &Path, skins: &[&str], rules: &Value, output: &Path) -> Value {
             let by = if gets { by } else { "you chose it" };
             npcs.push(json!({
                 "id": ids[at], "other_records": [ids[1 - at]],
-                "name": format!("{name} of the {group}"), "group": group, "woman": true,
+                "name": format!("{name} of the {group}"), "group": group, "woman": at == 0,
                 "shape": shape.as_ref().filter(|_| gets), "shape_by": by,
                 "skin": skin.as_ref().filter(|_| gets), "skin_by": by,
                 "paints": Vec::from_iter(paint.as_ref().filter(|_| gets))

@@ -284,8 +284,8 @@ test('a group comes to its place, and a mod can be for nobody', async () => {
   expect(status()).toBe('Nobody gets new clothes with this list.')
   await open('Everyone')
   expect(text('.at-pane .part li')).toBe('There is no mod with clothes.')
-  // Nothing was saved, so there is nothing to take back.
-  expect(button('Save and deploy')).toBeUndefined()
+  // The list can be saved all the same, for when these clothes are back.
+  expect(button('Save and deploy')).toBeDefined()
   await press('New clothes for everyone')
   await looked()
   expect(status()).toBe('No mod has clothes that nobody wears yet. Install one, then deploy.')
@@ -648,13 +648,23 @@ test('what is for nobody is for nobody, also if somebody has it already', async 
   })
   const [shop] = SHOP.mods
   const lace = 'it looks like something for the night, for swimming or below clothes'
+  const both = {
+    'nothing says if it is fine or simple': [
+      { id: '0x4~Shop.esp', name: 'Coat' },
+      { id: '0x9~Shop.esp', name: 'CoatOutfit' },
+    ],
+  }
   const furs = ['0x6~Shop.esp', '0x7~Shop.esp'].map((id) => ({ id, name: 'Fur Armor' }))
   const mods = [
     {
       ...shop!,
       unsure: { ...shop!.unsure, [lace]: 1 },
       clothes: { ...shop!.clothes, light: furs },
-      unsorted: { ...shop!.unsorted, [lace]: [{ id: '0x8~Shop.esp', name: 'Lace' }] },
+      unsorted: {
+        ...shop!.unsorted,
+        [lace]: [{ id: '0x8~Shop.esp', name: 'Lace' }],
+        ...both,
+      },
     },
   ]
   const problem = 'Rule "Bandit": You said that Velvet Coat is for nobody.'
@@ -691,11 +701,14 @@ test('what is for nobody is for nobody, also if somebody has it already', async 
   await press('Shop')
   await type(select('What Coat is'), 'heavy')
   await sort('Shop', 'Robes')
-  // What was said about one of them is still there after it was for nobody.
-  await choose('Heavy armour of Shop', 'Coat')
+  // What was said about it is still there after it was for nobody, for the piece and the outfit.
+  const coats = () => ['0x4~Shop.esp', '0x9~Shop.esp'].map((id) => sent.at(-1)!.clothes[id])
   await choose('Heavy armour of Shop', 'Coat')
   await looked()
-  expect(sent.at(-1)!.clothes['0x4~Shop.esp']).toBe('heavy')
+  expect(coats()).toEqual([null, null])
+  await choose('Heavy armour of Shop', 'Coat')
+  await looked()
+  expect(coats()).toEqual(['heavy', 'heavy'])
   expect(chosen('Robes of Shop')).toEqual(['Fur Armor', 'Fur Armor', 'Silk Dress'])
   expect(tile('Robes of Shop', 'Velvet Coat').textContent).toContain('Nobody wears it')
   expect(select('What Lace is').value).toBe('')
