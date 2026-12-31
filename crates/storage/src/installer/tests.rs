@@ -160,6 +160,10 @@ fn a_plain_mod_goes_into_data_whatever_is_wrapped_around_it() {
     );
     // Nothing but settings still is a mod.
     assert_eq!(installed(&["Oak 1.2/Oak_KID.ini"]).0, ["Oak_KID.ini"]);
+    for folder in layout::FOLDERS {
+        let file = format!("{folder}/oak.any");
+        assert_eq!(installed(&[&format!("Oak 1.2/{file}")]).0, [file]);
+    }
     // Newer versions of some plugins have a folder for theirs.
     let own = [
         "BaseObjectSwapper/Oak_SWAP.ini",

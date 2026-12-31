@@ -14,7 +14,7 @@ use std::{
 
 /// Folders that Skyrim, SKSE and common tools read in Data. No word that a folder of any other
 /// kind could have as well, such as tools or docs.
-const FOLDERS: [&str; 55] = [
+pub(super) const FOLDERS: [&str; 58] = [
     "animobjectswapper",
     "asi",
     "autobody",
@@ -55,16 +55,19 @@ const FOLDERS: [&str; 55] = [
     "osa",
     "ostim",
     "pandora_engine",
+    "particlelights",
     "pbrmaterialobjects",
     "pbrnifpatcher",
     "pbrtexturesets",
     "platform",
     "prismaui",
     "scripts",
+    "seasons",
     "seq",
     "shaders",
     "shadersfx",
     "skse",
+    "skyproc patchers",
     "sound",
     "strings",
     "textures",
