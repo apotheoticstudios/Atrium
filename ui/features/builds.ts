@@ -24,6 +24,27 @@ const read = ({ presets, ...rest }: OutfitAnswers): Choice => ({
   ),
 })
 
+type Several = NonNullable<Outfits['choices']>[number]
+/**
+ * Mods often have the same versions of many outfits, such as each one with and without physics. One
+ * answer is enough for all of these. `sets` has one outfit for each of the `versions`.
+ */
+export function together(choices: Several[]) {
+  const all = new Map<string, { mod?: string; versions: string[]; of: Several[] }>()
+  for (const one of choices) {
+    const names = one.versions ?? one.sets
+    const order = names.map((_, i) => i).sort((a, b) => (names[a]! < names[b]! ? -1 : 1))
+    const versions = order.map((i) => names[i]!)
+    const mod = one.from[one.sets[0]!]
+    const same = mod && one.sets.every((set) => one.from[set] === mod)
+    const key = JSON.stringify([same ? mod : [one.mesh], versions])
+    const group = all.get(key) ?? { mod: same ? mod : undefined, versions, of: [] }
+    group.of.push({ ...one, versions, sets: order.map((i) => one.sets[i]!) })
+    all.set(key, group)
+  }
+  return [...all.values()]
+}
+
 /** How far a build is, and once that can be said, how long it still takes. */
 function useFar(progress: Progress | undefined) {
   const first = useRef<{ at: number; done: number }>(undefined)

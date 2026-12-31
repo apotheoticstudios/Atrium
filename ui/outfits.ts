@@ -26,6 +26,8 @@ export type Outfits = {
     chosen: string
     automatic: Automatic
     sets: string[]
+    /** What is different in the name of each, such as "" and "(HDT)". */
+    versions?: string[]
     from: Record<string, string>
   }[]
   questions: { answer: '--body' | '--preset'; body: string | null; choices: string[] }[]

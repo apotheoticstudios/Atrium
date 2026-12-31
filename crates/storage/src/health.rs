@@ -821,7 +821,7 @@ fn folder_problems(game: &str, places: &Places) -> Vec<Problem> {
 
 /// Files that say who gives people their shape in the game, or changes meshes there. Ours is the
 /// first.
-pub(crate) const SHAPES: [&str; 8] = [
+pub(crate) const SHAPES: [&str; 9] = [
     "skse/plugins/atriumlooks.dll",
     "skse/plugins/obody.dll",
     "skse/plugins/autobodyae.dll",
@@ -830,6 +830,8 @@ pub(crate) const SHAPES: [&str; 8] = [
     "skse/plugins/skee64_custom.ini",
     "skse/plugins/autoslide.dll",
     "skse/plugins/autoslide.ini",
+    // Moves cloth, so it takes other versions of some outfits.
+    "skse/plugins/hdtsmp64.dll",
 ];
 
 /// A digest of everything that a kind of tool works with: what mods have for each path with the one

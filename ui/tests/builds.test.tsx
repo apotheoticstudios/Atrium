@@ -1,7 +1,7 @@
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, expect, test, vi } from 'vitest'
-import { useOutfits } from '../features/builds'
+import { together, useOutfits } from '../features/builds'
 import type { Outfits } from '../outfits'
 import type { Desk } from '../requests'
 import type { Progress } from '../types'
@@ -71,4 +71,40 @@ test('a build says how far it is, how long it takes, and can be stopped', async 
   expect(notes).toEqual([])
   expect(asked).toEqual(['outfits', 'buildOutfits', 'outfits'])
   await act(async () => root.unmount())
+})
+
+test('the same versions of many outfits of a mod are one choice', () => {
+  const several = (mesh: string, sets: string[], versions: string[], mods: string[]) => ({
+    ...{ mesh, sets, versions, chosen: sets[0]!, automatic: { name: sets[0]!, why: null } },
+    from: Object.fromEntries(mods.map((mod, i) => [sets[i]!, mod])),
+  })
+  const groups = together([
+    several('iron', ['Iron', 'Iron SMP'], ['', 'SMP'], ['Knights', 'Knights']),
+    // The mod has them in another order here.
+    several('steel', ['Steel SMP', 'Steel'], ['SMP', ''], ['Knights', 'Knights']),
+    several('elven', ['Elven', 'Elven Short'], ['', 'Short'], ['Knights', 'Knights']),
+    several('hide', ['Hide', 'Hide SMP'], ['', 'SMP'], ['Hunters', 'Hunters']),
+    // Which of two mods is right can be another one for each outfit.
+    several('robe', ['Robe', 'Robe SMP'], ['', 'SMP'], ['Knights', 'Hunters']),
+    several('hood', ['Hood', 'Hood SMP'], ['', 'SMP'], ['Knights', 'Hunters']),
+    several('cape', ['Cape', 'Cape SMP'], ['', 'SMP'], []),
+    several('belt', ['Belt', 'Belt SMP'], ['', 'SMP'], []),
+  ])
+  const is = groups.map(({ mod, versions, of }) => [mod, versions, of.map(({ sets }) => sets)])
+  expect(is).toEqual([
+    [
+      'Knights',
+      ['', 'SMP'],
+      [
+        ['Iron', 'Iron SMP'],
+        ['Steel', 'Steel SMP'],
+      ],
+    ],
+    ['Knights', ['', 'Short'], [['Elven', 'Elven Short']]],
+    ['Hunters', ['', 'SMP'], [['Hide', 'Hide SMP']]],
+    [undefined, ['', 'SMP'], [['Robe', 'Robe SMP']]],
+    [undefined, ['', 'SMP'], [['Hood', 'Hood SMP']]],
+    [undefined, ['', 'SMP'], [['Cape', 'Cape SMP']]],
+    [undefined, ['', 'SMP'], [['Belt', 'Belt SMP']]],
+  ])
 })
