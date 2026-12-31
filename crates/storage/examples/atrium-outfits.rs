@@ -1,7 +1,7 @@
 // Test-only stand-in for the program that builds outfits. Each `.osp` file names a mesh, and a build
 // writes the preset and the first letters of that name into it. Files with other names in the same
 // folder make it hang or refuse, or are the list of what has no set.
-use serde_json::{json, Value};
+use serde_json::json;
 use std::{env, fs, io, path::Path, process::exit};
 
 fn main() {
@@ -30,13 +30,13 @@ fn main() {
         let name = file.file_stem().unwrap().to_string_lossy().into_owned();
         (!mesh.is_empty()).then_some((mesh, name))
     });
-    let preset = after("--preset").map(|answer| answer.trim_start_matches("3BA="));
+    let preset = after("--preset").map_or("Mine", |answer| answer.trim_start_matches("3BA="));
     let meshes: Vec<_> = meshes
-        .map(|(mesh, name)| (mesh, format!("{}: {name}", preset.map_or("", |name| name))))
+        .map(|(mesh, name)| (mesh, format!("{preset}: {name}")))
         .collect();
     let record = output.join("Atrium build.txt");
     let wanted = format!("{meshes:?}");
-    if args[0] == "build" && preset.is_some() {
+    if args[0] == "build" {
         if sets.join("hang").exists() {
             fs::write(output.join("Atrium progress.txt"), "1 2").unwrap();
             fs::write(sets.join("begun"), "").unwrap();
@@ -53,17 +53,15 @@ fn main() {
         fs::write(&record, &wanted).unwrap();
     }
     let same = fs::read_to_string(&record).unwrap_or_default() == wanted;
-    let presets = json!(["Mine", "Other"]);
-    let question = json!({ "answer": "--preset", "body": "3BA", "choices": presets });
     let build = json!({
-        "body": "3BA", "preset": preset, "presets": presets, "sets": meshes.len(),
+        "body": "3BA", "preset": preset, "presets": ["Mine", "Other"], "sets": meshes.len(),
+        "automatic": { "name": "Mine", "why": "The last one in BodySlide" }, "from": {},
         "sizes": { "Mine": -4, "Other": 12 },
         "changed": if same { 0 } else { meshes.len() }
     });
     let without = fs::read_to_string(sets.join("without")).ok();
     let without = without.map(|list| list.lines().map(str::to_owned).collect::<Vec<_>>());
     let beneath = fs::read_to_string(after("--beneath").unwrap()).unwrap();
-    let asks = preset.is_none();
     let given = after("--answers").map(|file| fs::read_to_string(file).unwrap());
     let given = given.unwrap_or_default();
     let left = given
@@ -73,11 +71,8 @@ fn main() {
         .map(|mesh| json!({ "mesh": mesh, "sets": [], "mod": null, "bare": false, "part": "body" }))
         .collect();
     let answer = json!({
-        "needed": if asks { Value::Null } else { json!(!same) },
-        "installed": [["3BA"], []],
-        "builds": if asks { json!([]) } else { json!([build]) },
-        "questions": if asks { json!([question]) } else { json!([]) },
-        "failed": [], "guessed": [], "without": [], "withoutGame": ["3BA"], "left": left, "unknownBodies": [], "noFiles": without,
+        "needed": !same, "installed": [["3BA"], []], "automatic": [null, null],
+        "builds": [build], "choices": [], "pieces": [], "failed": [], "causes": [], "guessed": [], "without": [], "withoutGame": ["3BA"], "left": left, "unknownBodies": [], "noFiles": without,
         "children": [], "twice": [], "unreadable": [], "bodySlide": true,
         // For the tests of the library.
         "beneath": beneath,
@@ -90,5 +85,4 @@ fn main() {
         }).collect::<Vec<_>>(),
     });
     println!("{answer}");
-    exit(if asks { 3 } else { 0 });
 }

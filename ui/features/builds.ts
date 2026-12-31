@@ -3,7 +3,7 @@ import { useKept } from '../kept'
 import type { Choice, OutfitAnswers, Outfits } from '../outfits'
 import type { Desk } from '../requests'
 import type { Progress, Target } from '../types'
-import { failure } from './failure'
+import { failure, type Failure } from './failure'
 import type { Note } from './Notice'
 import { useTask } from './task'
 import { count, lasted } from './words'
@@ -32,7 +32,7 @@ const written = ({ sets = [], leave = [], ...rest }: Choice) => {
   return JSON.stringify([bodies, presets, sets, leave].map((all) => [...all].sort()))
 }
 
-type Several = NonNullable<Outfits['choices']>[number]
+type Several = Outfits['choices'][number]
 /**
  * Mods often have the same versions of many outfits, such as each one with and without physics. One
  * answer is enough for all of these. `sets` has one outfit for each of the `versions`.
@@ -40,7 +40,7 @@ type Several = NonNullable<Outfits['choices']>[number]
 export function together(choices: Several[]) {
   const all = new Map<string, { mod?: string; versions: string[]; of: Several[] }>()
   for (const one of choices) {
-    const names = one.versions ?? one.sets
+    const names = one.versions
     const order = names.map((_, i) => i).sort((a, b) => (names[a]! < names[b]! ? -1 : 1))
     const versions = order.map((i) => names[i]!)
     const mod = one.from[one.sets[0]!]
@@ -100,7 +100,7 @@ export function useOutfits({
   show: Dispatch<SetStateAction<Note | null>>
 }) {
   const [plan, setPlan] = useState<{ profile: string; is: Outfits; choice: Choice; of: object }>()
-  const [error, setError] = useState('')
+  const [error, setError] = useState<Failure>()
   const [building, setBuilding] = useState(false)
   const [turn, setTurn] = useState(0)
   const [kept, setKept] = useKept<Record<string, Choice>>('outfits', {})
@@ -128,7 +128,7 @@ export function useOutfits({
     if (!free || !profile) return
     let wanted = true
     // It can be about another profile.
-    setError('')
+    setError(undefined)
     // It only looks at what is deployed, so no change has to be saved first.
     const target = { id: profile, revision: 0 }
     // One after the other, and after several quick choices only for the last one.
@@ -140,7 +140,7 @@ export function useOutfits({
       (is) => {
         // An answer to the same question is still right when it is asked again meanwhile.
         if (!is || about.some((one, i) => one !== open.current[i])) return
-        setError('')
+        setError(undefined)
         // A copy of a profile starts with the answers of the first one.
         if (choice === NONE && is.saved) return put(read(is.saved))
         setPlan({ profile, is, choice, of: deployed! })
@@ -151,7 +151,7 @@ export function useOutfits({
       (err) => {
         if (!wanted) return
         setPlan(undefined)
-        setError(failure(err).message)
+        setError(failure(err))
       },
     )
     return () => {
@@ -167,12 +167,15 @@ export function useOutfits({
     try {
       const target = await save()
       const { choice, plan } = latest.current
-      const new_ = plan?.is.builds.reduce((sum, { changed }) => sum + (changed ?? 0), 0) ?? 0
+      const new_ = plan?.is.builds.reduce((sum, { changed }) => sum + changed, 0) ?? 0
       const built = await task.run(() =>
         desk!.ask('buildOutfits', { target, answers: sent(choice) }),
       )
       if (!built) return
-      const { failed, causes: [first] = [] } = built
+      const {
+        failed,
+        causes: [first],
+      } = built
       const own = await newest(target.id)
       if (!own) return
       const { name, made } = await desk!.ask('keepOutfits', { target: own.target })
@@ -220,7 +223,7 @@ export function useOutfits({
     /** What Tools says about it. */
     waits: building
       ? { status: 'Building', text: 'Open it to see more, or to stop' }
-      : is && is.needed !== false
+      : is?.needed
         ? {
             status: 'New to build',
             text: 'Some outfits are new or changed',

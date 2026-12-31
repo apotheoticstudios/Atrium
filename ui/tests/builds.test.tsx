@@ -9,7 +9,7 @@ import type { Progress } from '../types'
 
 // What says to React that `act` is meant.
 Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
-const PLAN = { needed: true, installed: [['3BA'], []], builds: [], questions: [], failed: [] }
+const PLAN = { needed: true, installed: [['3BA'], []], builds: [], failed: [], causes: [] }
 const target = { id: 'default', revision: 1 }
 
 afterEach(() => vi.useRealTimers())

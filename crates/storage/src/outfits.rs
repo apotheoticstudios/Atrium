@@ -47,8 +47,8 @@ const NOT_CONFIRMED: Failure = Failure::new(
 );
 /// Usually it takes a second, but a slow drive with thousands of outfits needs more.
 const PATIENCE: Duration = Duration::from_secs(120);
-/// It is done, it could not build everything, or it has a question.
-const FINE: [i32; 3] = [0, 2, 3];
+/// It is done, or it could not build everything.
+const FINE: [i32; 2] = [0, 2];
 pub(crate) const SUBJECT: &str = "Outfits";
 /// What the user decided, and what the clothing tool wants to know, in the mod with the outfits.
 pub(crate) const LIST: &str = "Atrium outfits.json";
@@ -81,7 +81,7 @@ pub struct Answers {
 }
 
 impl Answers {
-    /// Those in the list of a profile. A damaged one has none, so that the program asks again.
+    /// Those in the list of a profile. A damaged one has none, so that the program chooses.
     pub(crate) fn saved(list: &[u8]) -> Self {
         let mut all: Map<_, _> = serde_json::from_slice(list).unwrap_or_default();
         all.retain(|key, _| ["bodies", "presets", "sets", "leave"].contains(&&**key));
@@ -103,8 +103,8 @@ impl Answers {
 #[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Outfits {
-    /// Not known as long as there is a question.
-    pub needed: Option<bool>,
+    /// A build would change something.
+    pub needed: bool,
     /// Meshes that only have files for other bodies.
     without: Vec<Without>,
     /// Meshes that the user does not want to be built.
@@ -175,7 +175,7 @@ impl Store {
         let kept = fs::read_to_string(ready.output.join(KEPT)).ok();
         let built = ready.output.join(RECORD).exists();
         if built && kept.as_deref() != Some(ready.on.as_deref().unwrap_or_default()) {
-            all.needed = all.needed.map(|_| true);
+            all.needed = true;
         }
         let list = self.list_of(&target.id, &update::OWN[0])?;
         all.saved = list.map(|list| Answers::saved(&list.text));
@@ -228,10 +228,8 @@ impl Store {
             unpack::report(progress, "Building outfits", now.0, now.1)
         })?;
         let all = ready.read(&answer)?;
-        if all.needed.is_some() {
-            let reads = reads.unwrap_or_default();
-            self.note_outfits(target, &answers.list(&all), &reads)?;
-        }
+        let reads = reads.unwrap_or_default();
+        self.note_outfits(target, &answers.list(&all), &reads)?;
         Ok(all)
     }
 
@@ -716,11 +714,16 @@ mod tests {
     }
 
     #[test]
-    fn a_question_comes_before_a_build() {
-        let world = world();
+    fn without_an_answer_the_program_chooses() {
+        let mut world = world();
         let all = ask(&world, &[]).unwrap();
-        assert_eq!(all["needed"], Value::Null);
-        assert_eq!(all["questions"][0]["choices"], json!(["Mine", "Other"]));
+        assert_eq!(
+            (&all["needed"], &all["builds"][0]["preset"]),
+            (&json!(true), &json!("Mine"))
+        );
+        build(&world, &[]).unwrap();
+        keep(&mut world);
+        assert_eq!(ask(&world, &[]).unwrap()["needed"], false);
     }
 
     #[test]

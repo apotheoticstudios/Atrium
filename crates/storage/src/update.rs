@@ -73,7 +73,7 @@ pub(crate) fn programs() -> Programs {
 pub enum Build {
     Yes,
     No,
-    /// If some are new, nothing at all happens yet, unless a yes is not enough to build them.
+    /// If some are new, nothing at all happens yet.
     Ask,
 }
 
@@ -91,8 +91,8 @@ pub struct Updated {
 }
 #[derive(Debug, Serialize)]
 pub struct NewOutfits {
-    /// Nothing if only the user knows which body or preset it is.
-    count: Option<u64>,
+    /// It can be 0, such as if some are not wanted any more.
+    count: u64,
     /// The same as long as there is nothing else to build.
     reads: String,
 }
@@ -295,8 +295,7 @@ impl Store {
             };
             match kept {
                 Ok(None) => {
-                    let asks = |news: &NewOutfits| build == Build::Ask && news.count.is_some();
-                    if done.outfits.as_ref().is_some_and(asks) {
+                    if build == Build::Ask && done.outfits.is_some() {
                         return Ok(done);
                     }
                 }
@@ -350,9 +349,6 @@ impl Store {
         let program = Some(program);
         if build == Build::Yes {
             let all = self.build_outfits(program, confirmed, target, &answers, progress)?;
-            if all.needed.is_none() {
-                return Ok(Outcome::Waits(None));
-            }
             // The user can have changed the profile during a long build.
             let sql = "SELECT revision FROM profiles WHERE id=?1";
             let revision = self.0.query_row(sql, [&target.id], |r| r.get(0))?;
@@ -371,22 +367,21 @@ impl Store {
             // Its window says why, and the button Update too.
             Err(_) => return Ok(Outcome::Nothing),
         };
-        match all.needed {
-            None => Ok(Outcome::Waits(None)),
-            Some(true) if self.outfits_start(target).is_err() => Ok(Outcome::Nothing),
-            Some(true) => Ok(Outcome::Waits(Some(all.changed()))),
-            Some(false) => {
-                let list = answers.list(&all);
-                if list.as_bytes() == due.list.text {
-                    let made = due.list.made.as_deref();
-                    self.saw(&target.id, own, Some(&due.reads), made)?;
-                    return Ok(Outcome::Nothing);
-                }
-                // Clothes came that cannot be built, which the clothing tool wants to know.
-                self.note_outfits(target, &list, &due.reads)?;
-                Ok(Outcome::Kept(self.keep_outfits(target, progress)?, 0))
-            }
+        if all.needed {
+            return Ok(match self.outfits_start(target) {
+                Ok(_) => Outcome::Waits(all.changed()),
+                Err(_) => Outcome::Nothing,
+            });
         }
+        let list = answers.list(&all);
+        if list.as_bytes() == due.list.text {
+            let made = due.list.made.as_deref();
+            self.saw(&target.id, own, Some(&due.reads), made)?;
+            return Ok(Outcome::Nothing);
+        }
+        // Clothes came that cannot be built, which the clothing tool wants to know.
+        self.note_outfits(target, &list, &due.reads)?;
+        Ok(Outcome::Kept(self.keep_outfits(target, progress)?, 0))
     }
 
     /// Leaves only the list in the mod of a tool if nobody gets anything now. So the tool goes on as
@@ -447,8 +442,8 @@ impl Store {
 enum Outcome {
     /// What was built is in the profile, without this many that failed.
     Kept(Kept, usize),
-    /// This many are new, or only the user knows what to build.
-    Waits(Option<u64>),
+    /// This many are new.
+    Waits(u64),
     Nothing,
 }
 
@@ -631,17 +626,6 @@ mod tests {
         let (made, _) = update(&mut world, all(), Build::Yes);
         assert_eq!(made, ["outfits", "clothes", "looks"]);
         assert_eq!(due(&world), [""; 0]);
-    }
-
-    #[test]
-    fn a_question_about_the_body_holds_nothing_up() {
-        let mut world = world();
-        let list = br#"{ "bodies": ["3BA"], "presets": [] }"#;
-        world.add("Later", &[("Atrium lists/outfits.json", list)]);
-        deploy(&mut world);
-        let (made, done) = update(&mut world, all(), Build::Ask);
-        assert_eq!(made, ["clothes", "looks"]);
-        assert_eq!(done["outfits"]["count"], Value::Null);
     }
 
     #[test]

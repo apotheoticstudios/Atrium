@@ -11,7 +11,7 @@ import { together, type OutfitShelf } from './builds'
 import type { Wardrobe } from './dress'
 import { count, fileName, sized } from './words'
 
-const NO_REASON = 'BodySlide does not say why. It must be version 6.1 or newer.'
+const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 /** How many lines a list has at once. */
 const MOST = 100
 /** Pieces of the same mod in one line. Those of no mod have the name of their file, and its folder. */
@@ -24,9 +24,7 @@ function byMod({ mods }: Plan, meshes: string[]): Line[] {
       ? [{ name: mod, more: count(own.length, 'piece'), of: own[0] }]
       : own.map((mesh) => ({
           of: mesh,
-          name: nameOf(fileName(mesh).replace(/(_[01])?(\.nif)?$/i, '')).replace(/^./, (a) =>
-            a.toUpperCase(),
-          ),
+          name: capital(nameOf(fileName(mesh).replace(/(_[01])?(\.nif)?$/i, ''))),
           more: mesh.replace(/^meshes[\\/]/i, '').replace(/[\\/]?[^\\/]*$/, ''),
         })),
   )
@@ -74,10 +72,15 @@ export function Outfits({
   const [at, setAt] = useState<string>()
   const [wanted, setWanted] = useState('')
   /** What was left out or brought back on this page. It stays in its place, to take it back. */
-  const [here, setHere] = useState<(Piece & { why?: string })[]>([])
-  const { builds = [], questions = [], failed = [], needed } = plan ?? {}
-  const changed = builds.reduce((sum, build) => sum + (build.changed ?? 0), 0)
+  const [here, setHere] = useState<Piece[]>([])
+  const { builds = [], failed = [], needed } = plan ?? {}
+  const changed = builds.reduce((sum, build) => sum + build.changed, 0)
   const total = builds.reduce((sum, { sets }) => sum + sets, 0)
+  const good = total - failed.length
+  /** Nothing was ever built in this profile. */
+  const isFirst = !plan?.saved && !plan?.noFiles
+  /** Without BodySlide, there is no use in the button. */
+  const lacks = plan && !plan.bodySlide && total > 0 && (needed || failed.length > 0)
   const state = deploy ? (
     (off ?? `Deploy ${name} to build its outfits here.`)
   ) : building ? (
@@ -94,22 +97,35 @@ export function Outfits({
       You can close this window.
     </>
   ) : !plan ? (
-    error || 'Looking at the outfits'
+    (error?.message ?? 'Looking at the outfits')
   ) : looking ? (
     'Looking at the outfits'
-  ) : plan.bodySlide === false && total ? (
+  ) : lacks ? (
     'BodySlide is missing. Install the mod “BodySlide and Outfit Studio”, then deploy.'
-  ) : questions.length ? (
-    'Choose first, then build.'
   ) : needed ? (
     (off ??
-    (changed
-      ? `${changed.toLocaleString('en-US')} of ${count(total, 'outfit')} are new or changed.`
-      : 'Something changed since the last build.'))
+    (changed && changed === total && isFirst
+      ? `${count(total, 'outfit')} ${total === 1 ? 'is' : 'are'} not built yet.`
+      : changed
+        ? `${changed.toLocaleString('en-US')} of ${count(total, 'outfit')} ${changed === 1 ? 'is' : 'are'} new or changed.`
+        : total
+          ? 'Something changed since the last build.'
+          : 'The outfits of the last build are not needed any more.'))
   ) : total ? (
-    `${count(total - failed.length, 'outfit')} ${total - failed.length === 1 ? 'is' : 'are'} up to date.`
+    [
+      good > 0 && `${count(good, 'outfit')} ${good === 1 ? 'is' : 'are'} up to date.`,
+      failed.length > 0 &&
+        `${good > 0 ? failed.length.toLocaleString('en-US') : count(failed.length, 'outfit')} could not be built.`,
+    ]
+      .filter(Boolean)
+      .join(' ')
   ) : (
     'There is nothing to build.'
+  )
+  const more = (
+    <button className="at-btn t-strong primary" onClick={browse}>
+      Browse mods
+    </button>
   )
   const buttons = deploy ? (
     <button className="at-btn t-strong primary" disabled={!!off} onClick={deploy}>
@@ -119,6 +135,8 @@ export function Outfits({
     <button className="at-btn t-strong" onClick={stop}>
       Stop
     </button>
+  ) : error?.code === 'NO_SETS' ? (
+    more
   ) : !plan ? (
     error && (
       <>
@@ -133,10 +151,8 @@ export function Outfits({
         </button>
       </>
     )
-  ) : plan.bodySlide === false || (!needed && !builds.length && !plan.installed.flat().length) ? (
-    <button className="at-btn t-strong primary" onClick={browse}>
-      Browse mods
-    </button>
+  ) : lacks || (!needed && !builds.length && !plan.installed.flat().length) ? (
+    more
   ) : (
     <>
       {undo && (
@@ -144,23 +160,20 @@ export function Outfits({
           Undo changes
         </button>
       )}
-      {(needed !== false || failed.length > 0) && (
+      {(needed || failed.length > 0) && (
         <button
           className={'at-btn t-strong' + (needed ? ' primary' : '')}
-          disabled={!!off || looking || questions.length > 0}
-          {...hint(
-            off ??
-              (questions.length
-                ? `Choose a ${questions.some((q) => q.answer === '--body') ? 'body' : 'shape'} first`
-                : undefined),
-          )}
+          disabled={!!off || looking}
+          {...hint(off)}
           onClick={build}
         >
-          {needed === false
-            ? 'Try the rest again'
+          {!needed
+            ? `Try ${failed.length === 1 ? 'it' : 'them'} again`
             : changed
               ? `Build ${count(changed, 'outfit')}`
-              : 'Build outfits'}
+              : total
+                ? 'Build outfits'
+                : 'Remove them'}
         </button>
       )}
     </>
@@ -176,31 +189,22 @@ export function Outfits({
   if (!plan) return <Bench {...frame} />
 
   const people = plan.installed.flatMap((bodies, i) => {
-    const asks = questions.find((q) => q.answer === '--body' && bodies.includes(q.choices[0]!))
-    const now = bodies.find((body) => [...builds, ...questions].some((b) => b.body === body))
+    const build = builds.find(({ body }) => bodies.includes(body))
     const mine = bodies.find((body) => choice.bodies.includes(body))
-    const body = asks ? undefined : (now ?? mine)
-    const build = builds.find((one) => one.body === body)
-    const asked = questions.find((q) => q.answer === '--preset' && q.body === body)
-    const shapes = [...new Set(build?.presets ?? asked?.choices ?? [])]
-    // Without a word about it, the program is one from before and has to be told.
-    const auto = plan.automatic?.[i]
-    return bodies.length
-      ? { name: SEXES[i]!, bodies, body, mine, auto, build, shapes, open: !!asks || !!asked }
-      : []
+    const auto = plan.automatic[i]
+    const body = build?.body ?? mine ?? auto?.name ?? bodies[0]
+    return body ? { name: SEXES[i]!, man: i > 0, bodies, body, mine, auto, build } : []
   })
   // Some bodies are no choice, since they stand beside the other ones.
   for (const build of builds.filter((one) => !people.some(({ body }) => body === one.body))) {
     const { body } = build
-    people.push({
-      ...{ name: body, bodies: [body], body, mine: undefined, auto: null, build },
-      ...{ shapes: [...new Set(build.presets)], open: false },
-    })
+    const man = body.endsWith('(men)')
+    people.push({ name: body, man, bodies: [body], body, mine: undefined, auto: null, build })
   }
   /** The shape that the user chose, if it is still one. */
   const own = (build?: Plan['builds'][number]) =>
     build?.presets.find((name) => name === choice.presets[build.body])
-  const { causes = [], choices = [] } = plan
+  const { causes, choices } = plan
   // The same file can be written in two ways.
   const gone = new Set(choice.leave?.map((mesh) => mesh.toLowerCase()))
   const isGone = ({ mesh }: { mesh: string }) => gone.has(mesh.toLowerCase())
@@ -212,7 +216,7 @@ export function Outfits({
     choose({ ...choice, leave: out ? [...others, ...those.map(({ mesh }) => mesh)] : others })
   }
   /** A button to leave out this piece, or to build it all the same. */
-  const leave = (one: Piece & { why?: string }) => {
+  const leave = (one: Piece) => {
     const text = isGone(one) ? 'Bring back' : 'Leave out'
     return (
       <button
@@ -238,29 +242,25 @@ export function Outfits({
       )
     )
   }
-  /** One that is left out has several names, of which only one is for the body that is built. */
-  const nameIn = (sets: string[]) =>
-    sets.find((set) => builds.some(({ body }) => set.includes(body))) ?? sets[0]
-  const pieces = plan.pieces ?? []
+  const { pieces } = plan
   // Until the program has looked again, they are still where they were.
-  const left = (plan.left ?? [])
+  const left: Piece[] = plan.left
     .filter(({ mesh }) => !pieces.some(isOne(mesh)))
-    .map(({ sets, ...one }) => ({ mod: null, ...one, set: nameIn(sets) ?? one.mesh }))
-  const worn = [plan.pieces, plan.choices, plan.guessed, plan.without, plan.left]
+    .map(({ sets, ...one }) => ({ ...one, set: sets[0] ?? one.mesh }))
+  const worn = [pieces, choices, plan.guessed, plan.without, plan.left]
   const parts = new Map(
-    worn.flatMap((all = []) => all.map(({ mesh, part }) => [mesh?.toLowerCase(), part] as const)),
+    worn.flatMap((all) => all.map(({ mesh, part }) => [mesh?.toLowerCase(), part] as const)),
   )
   /** With those that were there when the page was opened. */
   const linesOf = (out: boolean) =>
-    [...pieces, ...left]
+    [...(pieces as Piece[]), ...left]
       .filter((one) => isGone(one) === out && !here.some(isOne(one.mesh)))
       .concat(here.map((one) => ({ ...one, mod: pieces.find(isOne(one.mesh))?.mod ?? one.mod })))
       .sort((a, b) => a.set.localeCompare(b.set))
       .map((one): Line => {
         const isBody = BODY.test(one.mesh)
         const mod = one.mod ?? plan.mods[one.mesh]
-        const bare =
-          'bare' in one && one.bare && 'Its mod only has files to build it, so nobody sees it'
+        const bare = one.bare && 'Invisible in the game until you bring it back'
         const more = isBody ? 'The body itself' : [mod, bare].filter(Boolean).join('. ')
         const line = { key: one.mesh, name: one.set, more, of: one.mesh }
         // Without it, no clothes fit and no skin does.
@@ -289,7 +289,7 @@ export function Outfits({
         title: 'Several versions',
         icon: 'conflicts',
         about:
-          'Several mods or versions make these. Atrium takes one of them. Choose another one if it looks wrong in the game.' +
+          'These come in several versions, and Atrium takes one. Choose another one if it looks wrong in the game.' +
           (choices.some(({ versions }) => versions?.some((one) => version(one).startsWith(MOVES)))
             ? ' Moving cloth needs a mod for physics in the game, such as Faster HDT-SMP.'
             : ''),
@@ -377,15 +377,15 @@ export function Outfits({
       {
         title: 'Not built',
         icon: 'cross',
-        about: 'Everything else is in the game all the same.',
+        about: 'Something is wrong with these. All the others can be built.',
         warns: true,
         parts: causes,
         lines: [
           ...plan.unknownBodies.map((name) => ({ name, more: 'Atrium does not know this body.' })),
-          ...failed
-            .filter(({ set }) => !causes.some(({ sets }) => sets.includes(set)))
-            .map(({ set, why }) => ({ name: set, more: why ?? NO_REASON })),
-          ...plan.twice.map((name) => ({ name, more: 'Another outfit has the same name.' })),
+          ...plan.twice.map((name) => ({
+            name,
+            more: 'Another outfit has the same name, and BodySlide only takes one.',
+          })),
           ...plan.unreadable.map((name) => ({ name, more: 'Its file is damaged.' })),
         ],
       },
@@ -403,13 +403,13 @@ export function Outfits({
         title: 'Keep their shape',
         icon: 'pin',
         about:
-          'These mods have no files for BodySlide. Their clothes fit, but do not follow the shape.',
+          'These mods have no files for BodySlide. Their clothes stay as they are, whatever shape you choose.',
         lines: byMod(plan, plan.noFiles ?? []),
       },
       {
         title: 'Look at them',
         icon: 'note',
-        about: 'These were built, but look at them in the game once.',
+        about: 'Atrium is not sure about these. Look at them in the game once.',
         // The program does not name what is left out, but it stays where it was.
         lines: [
           ...plan.guessed.filter(({ mesh }) => !mesh || !here.some(isOne(mesh))),
@@ -418,7 +418,8 @@ export function Outfits({
           .filter(({ mesh }) => !mesh || !isGone({ mesh }) || here.some(isOne(mesh)))
           .sort((a, b) => a.set.localeCompare(b.set))
           .map(({ set, why = '', mesh }) => ({
-            ...{ key: mesh ? mesh + why : undefined, of: mesh, name: set, more: why },
+            ...{ key: mesh ? mesh + why : undefined, of: mesh ?? undefined },
+            ...{ name: set, more: capital(why) },
             aside:
               mesh && (!BODY.test(mesh) || isGone({ mesh }))
                 ? leave({ set, mesh, mod: null, why })
@@ -439,14 +440,14 @@ export function Outfits({
     setHere([])
     setAt(to)
   }
-  // What has to be chosen comes first.
-  const who = people.find(({ name }) => name === at) ?? people.find(({ open }) => open) ?? people[0]
-  /** There are no clothes for this body, for women or for men. */
-  const isBare =
-    who?.build?.sets === 1 &&
-    pieces.some(({ set, mesh }) => BODY.test(mesh) && set.includes(who.build!.body))
-  /** Nothing was ever built in this profile. */
-  const isFirst = !plan.saved && !plan.noFiles
+  const who = people.find(({ name }) => name === at) ?? people[0]
+  const now = who?.build
+  const shapes = [...new Set(now?.presets)]
+  const ofBody = pieces.filter(({ body }) => body === who?.body)
+  /** There are no clothes for this body. */
+  const isBare = ofBody.length > 0 && ofBody.every(({ mesh }) => BODY.test(mesh))
+  const names = new Set(failed.map(({ set }) => set))
+  const lost = ofBody.filter(({ set }) => names.has(set)).length
   /** What the user says of one body, or that Atrium chooses. */
   const setPreset = (body: string, preset?: string) => {
     const { [body]: _, ...others } = choice.presets
@@ -462,14 +463,13 @@ export function Outfits({
       {...frame}
       rail={
         <div className="scroll">
-          {people.map(({ name, body, open, mine, auto, build }) => (
+          {people.map(({ name, man, body, mine, auto, build }) => (
             <RailLine
               key={name}
               name={name}
-              icon={SIGNS[name] ?? 'person'}
+              icon={man ? 'figure' : 'woman'}
               here={!list && who?.name === name}
-              own={(!!auto && !!mine) || (!!build?.automatic && !!own(build))}
-              worst={open ? { icon: 'warning', name: 'Choose first', color: 'warning' } : undefined}
+              own={(!!auto && !!mine) || !!own(build)}
               end={body === name ? undefined : body}
               go={() => go(name)}
             />
@@ -526,28 +526,38 @@ export function Outfits({
           </>
         ) : who ? (
           <>
-            {who.build && (
+            {now && (
               <Part
-                title={count(who.build.sets, 'outfit')}
+                title={isBare ? 'Only the body itself' : count(now.sets, 'outfit')}
                 about={[
                   isBare
-                    ? `Only the body itself. None of your mods has clothes for ${who.build.body}.`
-                    : `Atrium builds clothes and armour again, so that they fit the body ${who.build.body}${who.shapes[0] === PLAIN ? '' : ' and the shape below'}.`,
-                  building
+                    ? plan.left.length
+                      ? `Atrium builds nothing else for ${who.body}.`
+                      : `None of your mods has clothes for ${who.body}.`
+                    : `Atrium makes clothes and armour fit the body ${who.body}${shapes[0] === PLAIN ? '' : ' and the shape below'}.`,
+                  // It stands beside the other one, and most people do not have it.
+                  who.name === who.body && 'Only the people of its own races have this body.',
+                  // The line below says the rest, which can be about another body.
+                  building || (needed && !changed)
                     ? ''
-                    : isFirst && who.build.changed === who.build.sets
-                      ? `${who.build.sets === 1 ? 'It is' : 'They are'} not built yet.`
-                      : who.build.changed
-                        ? `${who.build.changed.toLocaleString('en-US')} ${who.build.changed === 1 ? 'is' : 'are'} new or changed since the last build.`
-                        : needed
-                          ? 'Something changed since the last build.'
-                          : 'All of them are up to date.',
+                    : isFirst && now.changed === now.sets
+                      ? `${now.sets === 1 ? 'It is' : 'They are'} not built yet.`
+                      : now.changed
+                        ? `${now.changed.toLocaleString('en-US')} ${now.changed === 1 ? 'is' : 'are'} new or changed since the last build.`
+                        : lost
+                          ? `${lost.toLocaleString('en-US')} could not be built. All others are up to date.`
+                          : now.sets === 1
+                            ? 'It is up to date.'
+                            : 'All of them are up to date.',
                 ]
-                  .join(' ')
-                  .trim()}
+                  .filter(Boolean)
+                  .join(' ')}
               />
             )}
-            {(who.bodies.length > 1 || !who.body) && (
+            {!now && (
+              <Part title="Nothing to build" about={`You left out everything for ${who.body}.`} />
+            )}
+            {who.bodies.length > 1 && (
               <Part title="Body">
                 <Tiles
                   label={`Body of ${who.name.toLowerCase()}`}
@@ -558,7 +568,7 @@ export function Outfits({
                       name: body,
                     })),
                   ]}
-                  chosen={(body) => body === (who.auto ? (who.mine ?? AUTOMATIC) : who.body)}
+                  chosen={(body) => body === (who.mine ?? AUTOMATIC)}
                   disabled={building}
                   press={(body) => {
                     setAt(who.name)
@@ -571,13 +581,13 @@ export function Outfits({
                 />
               </Part>
             )}
-            {who.body && plan.withoutGame?.includes(who.body) && (
+            {plan.withoutGame.includes(who.body) && (
               <Part
                 title="Skyrim’s own clothes"
                 about={`Nearly everybody wears them, but no mod has files that fit them to ${who.body}, so they keep their old shape. Most bodies have such files in their installer, or as another mod with “vanilla outfits” in its name.`}
               />
             )}
-            {who.body && who.shapes[0] === PLAIN && (
+            {shapes[0] === PLAIN && (
               <Part
                 title="Shape"
                 about={
@@ -590,51 +600,36 @@ export function Outfits({
                 }
               />
             )}
-            {who.body && who.shapes[0] !== PLAIN && (
+            {now && shapes[0] !== PLAIN && (
               <Choices
                 key={who.body}
                 title="Shape"
-                about={
-                  who.shapes.length
-                    ? undefined
-                    : 'Choose the other body too, then its shapes are here.'
-                }
                 label={`Shape for ${who.body}`}
                 find="Find a shape"
                 all={[
-                  ...(who.build?.automatic
-                    ? [
-                        {
-                          ...first(AUTOMATIC, who.build.automatic),
-                          picture: isSized(who.build) && <Sign icon="suggested" />,
-                        },
-                      ]
-                    : []),
-                  ...who.shapes.map((name) => ({
+                  {
+                    ...first(AUTOMATIC, now.automatic),
+                    picture: isSized(now) && <Sign icon="suggested" />,
+                  },
+                  ...shapes.map((name) => ({
                     value: name,
                     name,
-                    picture: isSized(who.build) && (
-                      <Figure size={who.build!.sizes![name]} woman={who.name === SEXES[0]} />
-                    ),
+                    picture: isSized(now) && <Figure size={now.sizes[name]} woman={!who.man} />,
                     about:
                       [
-                        ...(who.build?.sizes?.[name] === undefined
-                          ? []
-                          : [sized(who.build.sizes[name], 'the body itself')]),
-                        ...(who.build?.from?.[name] ? [`From ${who.build.from[name]}`] : []),
-                      ].join('. ') || undefined,
-                    words: who.build?.from?.[name],
+                        now.sizes[name] !== undefined && sized(now.sizes[name], 'the body itself'),
+                        now.from[name] && `From ${now.from[name]}`,
+                      ]
+                        .filter(Boolean)
+                        .join('. ') || undefined,
+                    words: now.from[name],
                   })),
                 ]}
-                chosen={(name) =>
-                  who.build?.automatic
-                    ? name === (own(who.build) ?? AUTOMATIC)
-                    : name === who.build?.preset
-                }
+                chosen={(name) => name === (own(now) ?? AUTOMATIC)}
                 disabled={building}
                 press={(preset) => {
                   setAt(who.name)
-                  setPreset(who.body!, preset === AUTOMATIC ? undefined : preset)
+                  setPreset(who.body, preset === AUTOMATIC ? undefined : preset)
                 }}
               />
             )}
@@ -642,9 +637,9 @@ export function Outfits({
         ) : (
           <p className="t-body muted">
             {plan.unknownBodies.length
-              ? `Atrium does not know the body ${plan.unknownBodies[0]}. `
-              : 'No mod with a body is on. '}
-            Install one, such as CBBE 3BA for women or HIMBO for men, then deploy.
+              ? `Atrium does not know the body ${plan.unknownBodies[0]}. Install another one`
+              : 'No mod with a body is on. Install one'}
+            , such as CBBE 3BA for women or HIMBO for men, then deploy.
           </p>
         )}
       </section>
@@ -652,13 +647,12 @@ export function Outfits({
   )
 }
 const SEXES = ['Women', 'Men']
-const SIGNS: Record<string, IconName> = { Women: 'woman', Men: 'figure' }
 /** Until there is a picture, or if there is none. */
 const PARTS: Record<NonNullable<Piece['part']>, IconName> = {
   ...{ body: 'outfits', boots: 'boots', gloves: 'gloves', helmet: 'helmet', cloak: 'cloak' },
 }
 /** Without their sizes, the figures of all shapes would be the same. */
-const isSized = (build?: Plan['builds'][number]) => !!Object.keys(build?.sizes ?? {}).length
+const isSized = ({ sizes }: Plan['builds'][number]) => !!Object.keys(sizes).length
 /** No body and no preset has this name. */
 const AUTOMATIC = ''
 /** Outfits with the same versions that do not all have the same one. */
@@ -678,9 +672,14 @@ const mine = ({ sets = [] }: Choice, all: string[]) => all.find((set) => sets.in
 
 const ALL = 'All outfits'
 const LEFT = 'Left out'
-type Piece = NonNullable<Plan['pieces']>[number]
-/** The body and its hands and feet. */
-const BODY = /[\\/]character assets[\\/]/i
+/** One that is built, or that is left out. */
+type Piece = Omit<Plan['left'][number], 'sets' | 'bare'> & {
+  set: string
+  bare?: boolean
+  why?: string
+}
+/** The body and its hands and feet. Those of UBE have a folder of their own. */
+const BODY = /[\\/](character assets|!ube[\\/]body)[\\/]/i
 
 type Line = {
   name: string
@@ -699,7 +698,7 @@ type List = {
   warns?: boolean
   size?: number
   every?: (found: Line[]) => ReactNode
-  parts?: NonNullable<Plan['causes']>
+  parts?: Plan['causes']
   lines: Line[]
 }
 /** A long list, with only those that are searched for. */
@@ -736,7 +735,7 @@ function Lines({
               <Picture
                 of={BODY.test(of) ? undefined : of}
                 name={name}
-                icon={PARTS[partOf?.(of) ?? 'body']}
+                icon={BODY.test(of) ? 'person' : PARTS[partOf?.(of) ?? 'body']}
                 pictures={pictures}
               />
             )}

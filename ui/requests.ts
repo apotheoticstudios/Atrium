@@ -36,9 +36,8 @@ export type Backup = {
 export type Updated = {
   /** What was made again, such as `clothes`. The profile has it, but the game does not yet. */
   made: string | null
-  /** Outfits that wait for a yes. `count` is null if a yes is not enough. `reads` stays the same as
-   * long as there is nothing else to build. */
-  outfits: { count: number | null; reads: string } | null
+  /** Outfits that wait for a yes. `reads` stays the same as long as there is nothing else to build. */
+  outfits: { count: number; reads: string } | null
   /** How many outfits could not be built. */
   lost: number
   /** What did not work. It is `off` if Skyrim would not start with the last one. */

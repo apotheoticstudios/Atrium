@@ -248,7 +248,7 @@ export function useDeploy({
       }
       if (cancelled.current) throw { code: 'CANCELLED', message: 'Cancelled.' }
       const news = step?.outfits
-      if (build === 'ask' && news && news.count !== null) {
+      if (build === 'ask' && news) {
         if (asker.current === 'launch' && !refused.has(news.reads)) {
           show(question(news.count, news.reads))
           return false
