@@ -103,6 +103,7 @@ TOML files with texts of several lines. A file in UTF-16 or from an old editor s
 
 A comment in these files can say more about a number, and then the number has it too: `names` for `0 - off, 1 - player only`, `limits` for `Range 0.5 - 3.0`, the kind `key` for a
 "DirectInput scan code", also one like `0x2A`, for one that Windows counts in its own way, such as `0x24 is Home`, and `toggle` for `0 = off, 1 = on` or a name such as `EnableRain`. `#ff8000` is a `color`, and `FF8000` too if the name says so. A comment can be old, so other numbers are never refused.
+For a text, `words` are what it can be, as in `Options: Hold, Press, OFF` or one below the other, if the one that is there now is one of them. Another text is still possible.
 
 Two other kinds of files are read too:
 

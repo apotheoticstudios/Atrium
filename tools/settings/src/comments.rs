@@ -70,6 +70,7 @@ pub fn explain(setting: &mut Setting, windows: Option<bool>) {
         help,
         value,
         kind,
+        look,
         ..
     } = setting;
     let windows = of_windows(help).or(windows);
@@ -105,6 +106,9 @@ pub fn explain(setting: &mut Setting, windows: Option<bool>) {
         (*kind, *value) = (Kind::Toggle, (on == 1).into());
         return;
     }
+    if let (Kind::Text, Some(now)) = (&*kind, value.as_str()) {
+        look.words = choices(help, now);
+    }
     if let Kind::Number { names, limits, .. } = kind {
         *names = self::names(help);
         // Else these are about something else.
@@ -117,6 +121,46 @@ pub fn explain(setting: &mut Setting, windows: Option<bool>) {
             *limits = self::limits(help, !value.is_i64()).filter(is_in);
         }
     }
+}
+
+/// The words that the explanation names for a text, in one line or below each other. Only if the
+/// one that is there now is one of them.
+fn choices(help: &str, now: &str) -> Vec<String> {
+    let word = |text: &str| {
+        let text = text.trim().trim_matches(['"', '\'', '`']);
+        let is_word = text.starts_with(|c: char| c.is_ascii_alphabetic())
+            && text
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || "_-".contains(c));
+        is_word.then(|| text.to_owned())
+    };
+    let is_it = |all: &Vec<String>| {
+        (2..=20).contains(&all.len()) && all.iter().any(|one| one.eq_ignore_ascii_case(now))
+    };
+    let mut below = Vec::new();
+    for line in help.lines().chain([""]) {
+        // As in `Options: Hold, Press or OFF.`
+        let line = line.trim().trim_end_matches('.');
+        let list = line.rsplit(':').next().unwrap_or_default();
+        let list = list.replace(" or ", ",").replace(",,", ",");
+        let mut signs = [',', '|', '/'].into_iter();
+        let all = signs.find_map(|sign| {
+            let all: Option<Vec<_>> = list.split(sign).map(word).collect();
+            all.filter(is_it)
+        });
+        if let Some(all) = all {
+            return all;
+        }
+        // As in `auto - takes the best one`.
+        match line.split([' ', '\t']).next().and_then(word) {
+            Some(first) if line == first || line[first.len()..].trim_start().starts_with("- ") => {
+                below.push(first);
+            }
+            _ if is_it(&below) => return below,
+            _ => below.clear(),
+        }
+    }
+    Vec::new()
 }
 
 /// Whether 0 and 1 are off and on, and nothing else is possible.

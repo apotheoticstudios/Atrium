@@ -135,7 +135,10 @@ pub fn write(kind: &Kind, name: &str, input: &str) -> Result<String, String> {
             _ => Err("true or false".into()),
         },
         Kind::Color => {
-            let hex = input.strip_prefix('#').filter(|hex| hex.len() == 6);
+            // Only files of plugins have two more digits.
+            let is_long = |hex: &str| name.is_empty() && hex.len() == 8;
+            let hex = input.strip_prefix('#');
+            let hex = hex.filter(|hex| hex.len() == 6 || is_long(hex));
             let hex = hex.filter(|hex| hex.bytes().all(|b| b.is_ascii_hexdigit()));
             let color = hex.and_then(|hex| u32::from_str_radix(hex, 16).ok());
             let color = color.ok_or("a colour such as #ff8000")?;

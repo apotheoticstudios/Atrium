@@ -33,6 +33,7 @@ import { Track } from './Downloads'
 import { failure } from './failure'
 import { hint } from './Hint'
 import { chordOf, codeOf, GOOD, isHeld, keyName, kindOf, mouseCode, pressOf } from './keys'
+import { Keyboard, type KeyUse } from './Keyboard'
 import type { Note } from './Notice'
 import { RailLine, type Worst } from './Rail'
 import { Tool } from './Toolbar'
@@ -89,6 +90,10 @@ const pairOf = (value: Value, ...both: [string, string]) =>
 /** All that a setting can be, if each value has a name. */
 const namesOf = (setting: ModSetting): [Value, string][] => {
   if (setting.kind === 'slider' || setting.kind === 'number') return setting.names ?? []
+  // The file can have another spelling than its explanation.
+  const isNow = (word: string) => String(setting.value).toLowerCase() === word.toLowerCase()
+  if (setting.kind === 'text')
+    return (setting.words ?? []).map((word) => [isNow(word) ? setting.value : word, word])
   if (setting.kind !== 'list') return []
   const isPlace = typeof setting.value === 'number'
   return setting.options.map((option, i) => [
@@ -319,6 +324,8 @@ export function ModSettings({
   /** The double keys that the person wants, and those from before the page, so that no line moves away below the mouse. */
   const [fine, setFine] = useKept<string[]>('fine-keys', [])
   const [calm, setCalm] = useState(fine)
+  /** The key that was pressed in the picture. Only what it does is shown then. */
+  const [picked, setPicked] = useState<number>()
   /** The search in the open mod. */
   const [inside, setInside] = useState('')
   /** They are still there after the window was closed. */
@@ -864,6 +871,7 @@ export function ModSettings({
   const pinned = !wanted || !found.length
   const goTo = (page: string) => {
     setCalm(fine)
+    setPicked(undefined)
     setQuery('')
     setChosen(page)
   }
@@ -931,6 +939,26 @@ export function ModSettings({
     }
   }
   const isTwice = (line: Line) => alsoOf(line).same.length > 0
+  /** What the picture of the keyboard says about each key. */
+  const usesOf = () => {
+    const uses = new Map<number, KeyUse>()
+    for (const { key, title } of all.game) {
+      const says = [...(uses.get(key)?.says ?? []), `${title}, in Skyrim`]
+      uses.set(key, { by: 'game', says })
+    }
+    for (const [key, own] of keys) {
+      const says = own.map(({ menu, setting, value }) => {
+        const press = chordOf(value).held.length ? `${keyName(value)}: ` : ''
+        return `${press}${nameOf(setting)}, in ${plain(menu.title)}`
+      })
+      const by = own.some(isTwice) ? 'twice' : 'mods'
+      uses.set(key, { by, says: [...(uses.get(key)?.says ?? []), ...says] })
+    }
+    return uses
+  }
+  const isPicked = ({ menu, setting }: Line) =>
+    picked === undefined ||
+    [setting.value, valueOf(menu, setting)].some((value) => chordOf(value).key === picked)
   const rowOf = (
     menu: ModMenu,
     plainly: ModSetting,
@@ -1340,30 +1368,51 @@ export function ModSettings({
                 profile={profile.name}
                 groups={[
                   ['Skyrim', all.game.map(({ title, key }) => [title, key])],
-                  ...all.mods.map((menu): KeysOf => [
-                    plain(menu.title),
-                    menu.pages
-                      .flatMap(({ settings }) => settings)
-                      .filter((one) => one.kind === 'key' && !idle(menu, one))
-                      .map((one) => [nameOf(one), wholeOf(menu, one, valueOf)]),
-                  ]),
+                  ...all.mods
+                    .map((menu): KeysOf => [
+                      plain(menu.title),
+                      menu.pages
+                        .flatMap(({ settings }) => settings)
+                        .filter((one) => one.kind === 'key' && !idle(menu, one))
+                        .map((one) => [nameOf(one), wholeOf(menu, one, valueOf)]),
+                    ])
+                    .sort(([a], [b]) => order.compare(a, b)),
                 ]}
               />
-              {allKeys.parts.map(({ title, lines }, i) => (
-                <Group
-                  key={i}
-                  title={
-                    title === TWICE_NOW && !lines.some((line) => alsoOf(line).pairs.length)
-                      ? 'Keys that did more than one thing'
-                      : title
-                  }
-                >
-                  {lines.map(({ menu, setting }) => {
-                    const help = [plain(menu.title), plain(setting.help)].filter(Boolean).join('\n')
-                    return rowOf(menu, { ...setting, help })
-                  })}
-                </Group>
-              ))}
+              <Keyboard
+                uses={usesOf()}
+                isKnown={all.game.length > 0}
+                chosen={picked}
+                choose={setPicked}
+              />
+              {picked !== undefined && (
+                <p className="t-small muted" role="status">
+                  {all.game
+                    .filter(({ key }) => key === picked)
+                    .map(({ title }) => `Skyrim uses ${keyName(picked)} for “${title}”. `)}
+                  <Tool onClick={() => setPicked(undefined)}>Show all keys</Tool>
+                </p>
+              )}
+              {allKeys.parts
+                .map(({ title, lines }) => ({ title, lines: lines.filter(isPicked) }))
+                .filter(({ lines }) => lines.length)
+                .map(({ title, lines }, i) => (
+                  <Group
+                    key={i}
+                    title={
+                      title === TWICE_NOW && !lines.some((line) => alsoOf(line).pairs.length)
+                        ? 'Keys that did more than one thing'
+                        : title
+                    }
+                  >
+                    {lines.map(({ menu, setting }) => {
+                      const help = [plain(menu.title), plain(setting.help)]
+                        .filter(Boolean)
+                        .join('\n')
+                      return rowOf(menu, { ...setting, help })
+                    })}
+                  </Group>
+                ))}
             </>
           ) : onSaves ? (
             <EverySave
@@ -2152,15 +2201,19 @@ function Field({ id, setting, value, idle, told, set }: Control & { told: boolea
           <input
             {...says}
             type="color"
-            value={draft || '#000000'}
-            onChange={(e) => setDraft(e.currentTarget.value)}
-            ref={settled(finish)}
+            value={(draft || '#000000').slice(0, 7)}
+            // Two more digits say how much one can see through it.
+            onChange={(e) => setDraft(e.currentTarget.value + now.slice(7))}
+            ref={settled((color) => finish(color + now.slice(7)))}
           />
           {field({ id: undefined, 'aria-label': name + ', as a code' })}
         </div>
       )
     case 'key':
       return <Key {...{ id, setting, value, disabled, set }} name={name} />
+    case 'text':
+      if (other || !names.some(([word]) => word === value)) return field()
+      return choice(<option value="">Another text</option>)
     default:
       return field()
   }

@@ -555,7 +555,9 @@ fn color<'a>(key: &str, raw: &'a str, toml: bool) -> Option<&'a str> {
         None if is_named && !(toml && text == raw) => text,
         None => return None,
     };
-    let is_color = digits.len() == 6 && digits.chars().all(|c| c.is_ascii_hexdigit());
+    // With two more, the last ones say how much one can see through it.
+    let is_long = text.starts_with('#') && digits.len() == 8;
+    let is_color = (digits.len() == 6 || is_long) && digits.chars().all(|c| c.is_ascii_hexdigit());
     is_color.then_some(digits)
 }
 
@@ -581,10 +583,11 @@ fn written(line: &Line, input: &str, toml: bool, is_key: bool) -> String {
             let digits = old.trim_start_matches('#');
             let is_small = digits.contains(|c: char| c.is_ascii_lowercase());
             let color = input.parse::<u32>().unwrap_or(0);
+            let width = digits.len();
             let new = if is_small {
-                format!("{color:06x}")
+                format!("{color:0width$x}")
             } else {
-                format!("{color:06X}")
+                format!("{color:0width$X}")
             };
             line.raw.replace(digits, &new)
         }

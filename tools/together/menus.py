@@ -207,7 +207,8 @@ def files(plugin):
         # Keys that are held together: as one text, and as a key with switches beside it. Both are Shift + O.
         ('Photo Album', {'SKSE/Plugins/PhotoAlbum.dll': b'made up', 'SKSE/Plugins/PhotoAlbum.ini':
                          b'[Keys]\r\n; Opens the album. DirectX scan codes, several with +, as in 0x1D+0x2F\r\nOpenKeys=0x2A+0x18\r\n'
-                         b'; Takes a picture (DirectX scan code)\r\nPictureKey=0x44\r\nPictureKeyShift=1\r\nPictureKeyCtrl=0\r\n'}),
+                         b'; Takes a picture (DirectX scan code)\r\nPictureKey=0x44\r\nPictureKeyShift=1\r\nPictureKeyCtrl=0\r\n'
+                         b'[Look]\r\n; Options: Plain, Wood, Gold\r\nFrame=WOOD\r\n; What one can see through it\r\nTintColor=#918A81AD\r\n'}),
         ('Quick Notes', {'SKSE/Plugins/QuickNotes.dll': b'made up', 'SKSE/Plugins/QuickNotes.ini':
                          b'[Keys]\r\n; DirectX scan code\r\nNoteKey=0x18\r\nNoteKeyShift=1\r\nNoteKeyAlt=0\r\n'}),
         # Skyrim takes these keys at each start: Sneak, the 14th in controlmap.txt, is C. The mouse and the controller have none.

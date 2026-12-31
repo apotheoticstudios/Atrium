@@ -100,6 +100,9 @@ pub struct Look {
     /// Other settings that say what is held with this key: their IDs, and the key for each value.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub with: Vec<(String, Vec<(i64, i64)>)>,
+    /// What a text can be, if its explanation says it. Others are not refused.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub words: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -301,6 +304,12 @@ impl Menus {
             Place::Plugin => ("", id),
             _ => (id, id),
         };
+        // With or without the digits for seeing through it, as it was.
+        let old = setting.value.as_str().unwrap_or_default();
+        let is_other = |input: &&str| typed.is_empty() && input.len() != old.len();
+        if matches!(setting.kind, value::Kind::Color) && input.as_ref().is_some_and(is_other) {
+            return Err(format!("{shown} must be a colour such as {old}."));
+        }
         let input = input
             .map(|input| value::write(&setting.kind, typed, input))
             .transpose();

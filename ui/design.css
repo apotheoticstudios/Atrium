@@ -7721,6 +7721,65 @@ button.picture:hover {
   }
 }
 
+/* A picture of the keyboard. A key is 4 columns wide. */
+.at-keys {
+  display: grid;
+  container-type: inline-size;
+  grid-template-columns: repeat(90, minmax(0, 1fr));
+  align-items: center;
+  max-width: 860px;
+  row-gap: 3px;
+}
+.at-keys :is(button, b) {
+  box-sizing: border-box;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--radius-xs);
+  background: none;
+}
+.at-keys button {
+  height: 26px;
+  margin-right: 3px;
+  padding: 0;
+  overflow: hidden;
+  color: var(--ink-muted);
+  font: inherit;
+  font-size: clamp(8px, 1.6cqi, 11px);
+  white-space: nowrap;
+}
+.at-keys [data-by='game'] {
+  border-color: transparent;
+  background: var(--line);
+  color: var(--ink);
+}
+.at-keys [data-by='mods'] {
+  border-color: var(--ink);
+  background: var(--ink);
+  color: var(--ground);
+}
+.at-keys [data-by='twice'] {
+  border-color: var(--warning);
+  background: var(--warning);
+  color: var(--ground);
+}
+.at-keys [data-chosen] {
+  outline: 2px solid var(--focus);
+  outline-offset: 1px;
+}
+.at-keys p {
+  display: flex;
+  grid-column: 1/-1;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 0;
+}
+.at-keys b {
+  width: 14px;
+  height: 14px;
+}
+.at-keys b:not(:first-child) {
+  margin-left: 10px;
+}
+
 /* All keys of the mods on paper. */
 .at-paper {
   display: none;
@@ -7730,7 +7789,8 @@ button.picture:hover {
   html:has(.at-paper) > body {
     height: auto;
     overflow: visible;
-    background: #fff;
+    /* The page has one of its own, for the moment before this file is there. */
+    background: #fff !important;
   }
   body:has(> .at-paper) > :not(.at-paper) {
     display: none;

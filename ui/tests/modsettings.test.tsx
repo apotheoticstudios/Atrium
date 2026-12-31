@@ -225,7 +225,7 @@ const changed = () => lineOf('Changed')
 const mods = () => lines().map((ln) => ln.textContent)
 /** The headlines at the right, each with its settings. */
 const groups = () =>
-  [...document.querySelectorAll('.at-mcm > *')].flatMap((group) => {
+  [...document.querySelectorAll('.at-mcm > :not(.at-keys, [role=status])')].flatMap((group) => {
     const all: (string | null | undefined)[][] = []
     for (const one of group.querySelectorAll('h3, label'))
       if (one.tagName === 'H3') all.push([one.textContent])
@@ -743,7 +743,8 @@ test('a double key can be fine, and is a warning again with another key', async 
 
 test('all keys are ready for the printer, and only on their page', async () => {
   const sheet = () => document.querySelector('.at-paper')
-  await open()
+  // The mods are there by name.
+  await open({ mods: { ...MODS, mods: [...MODS.mods].reverse() } })
   expect(sheet()).toBeNull()
   await act(async () => lineOf('All keys')!.click())
   expect([...sheet()!.querySelectorAll('h2, li')].map((one) => one.textContent)).toEqual([
@@ -758,6 +759,67 @@ test('all keys are ready for the printer, and only on their page', async () => {
   expect(button('Print')).toBeTruthy()
   await act(async () => lines()[0].click())
   expect(sheet()).toBeNull()
+})
+
+test('a picture of the keyboard shows what is used, and a key in it shows only what it does', async () => {
+  const mods = structuredClone(MODS)
+  const lamp = mods.mods[0].pages[0].settings
+  lamp.push(own({ id: 'x', kind: 'key', title: 'Far', value: '42+34', combo: true }))
+  await open({ mods })
+  await act(async () => lineOf('All keys')!.click())
+  const key = (name: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('.at-keys button')].find(
+      (one) => one.textContent === name,
+    )!
+  expect(['L', 'G', 'P', 'Ctrl', 'H'].map((name) => key(name).dataset.by)).toEqual([
+    'mods',
+    'mods',
+    'twice',
+    'game',
+    undefined,
+  ])
+  expect(key('H').disabled).toBe(true)
+  expect(key('P').dataset.hint).toBe('P\nMagic, in Skyrim\nRain key, in Quiet Rain')
+  expect(key('G').dataset.hint).toBe('G\nLeft Shift + G: Far, in Magic Lamp')
+  await act(async () => key('P').click())
+  expect(groups()).toEqual([['Keys that do more than one thing', 'Rain key']])
+  expect(text('.at-mcm')).toContain('Skyrim uses P for “Magic”.')
+  await act(async () => key('G').click())
+  expect(groups()).toEqual([['Other keys', 'Far']])
+  await press('Show all keys')
+  expect(groups()).toHaveLength(2)
+  // Every row has the same width, or the picture falls apart.
+  const spans = [...document.querySelectorAll<HTMLElement>('.at-keys > :is(button, i, span)')]
+  const sum = spans.reduce((sum, one) => sum + Number(one.style.gridColumn.match(/\d+/)![0]), 0)
+  expect(sum).toBe(7 * 90)
+})
+
+test('a text with known words is a choice, and a clear colour keeps how clear it is', async () => {
+  const mods = structuredClone(MODS)
+  const lamp = mods.mods[0].pages[0].settings
+  const words = ['Hold', 'Press', 'OFF']
+  lamp.push(own({ id: 'mode', kind: 'text', title: 'Mode', value: 'HOLD', words }))
+  lamp.push(own({ id: 'tint', kind: 'color', title: 'Tint', value: '#918a81ad' }))
+  const { sent } = await open({ mods })
+  const select = () => row('Mode').querySelector('select')!
+  expect([...select().options].map((one) => one.text)).toEqual([...words, 'Another text'])
+  expect(select().selectedOptions[0].text).toBe('Hold')
+  const choose = (value: string) =>
+    act(async () => {
+      select().value = value
+      select().dispatchEvent(new Event('change', { bubbles: true }))
+    })
+  await choose('Press')
+  const picker = row('Tint').querySelector<HTMLInputElement>('[type=color]')!
+  expect(picker.value).toBe('#918a81')
+  await settle(picker, '#102030')
+  await saveAll()
+  expect(sent.map(({ id, value }) => [id, value])).toEqual([
+    ['mode', 'Press'],
+    ['tint', '#102030ad'],
+  ])
+  await choose('')
+  expect(row('Mode').querySelector('input')).toBeTruthy()
 })
 
 test('a value that its author warns about says so', async () => {
@@ -1617,7 +1679,7 @@ test('the page of a mod says whether its settings count in every save', async ()
   await act(async () => lineOf('Frost')!.click())
   expect(here()).toBe('FrostIn every saveOn')
   await act(async () => lineOf('All keys')!.click())
-  expect(here()).toBe('All keys')
+  expect(here()).toBe('All keysPrint')
   // Without the part in the game, these stay as each save has them.
   mods.saves = { ...SAVES, on: false }
   await act(async () => dispatchEvent(new Event('focus')))

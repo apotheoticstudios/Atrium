@@ -753,7 +753,7 @@ fn a_color_in_a_plugin_file_stays_as_it_is_written() {
         ["number", 999_999],
         ["text", "B3232B"],
         ["text", "255 0 0"],
-        ["text", "#12345678"],
+        ["color", "#12345678"],
         ["color", "#00ffff"],
         ["number", 100_000],
     ]);
@@ -2156,5 +2156,54 @@ fn keys_that_are_held_belong_to_the_key() {
     assert_eq!(
         data.text(SHADERS),
         r#"{ "Menu": { "ToggleKey": [17, 16, 112], "EditorKey": 112, "Keys": [1, 2] }, "Version": "2-2-2-0" }"#
+    );
+}
+
+#[test]
+fn words_of_an_explanation_are_a_choice_and_a_colour_can_be_clear() {
+    let data = Data::new("words");
+    let _ = fs::remove_dir_all(data.0.join("MCM"));
+    data.write("SKSE/Plugins/One.dll", "");
+    data.write(
+        "SKSE/Plugins/One.ini",
+        "; SinglePress, Hold, DoublePress, OFF\nMode = SINGLEPRESS\n; Use fast, slow or none.\nPace=slow\n\
+         ; Level of the log\n;\n;   debug\n;   verbose\n;   error\n;\nLogLevel=debug\n\
+         ; How it is drawn\n; auto - takes the best one, or none\n; flip  - faster\nSwap=auto\n\
+         ; Beside bread, cheese and milk\nFood=cheese\n; Plain, Wood\nFrame=Iron\n\
+         ; The first one, or another\nWho=first\nTintColor=#918A81AD\n",
+    );
+    let mods = data.list()["mods"].clone();
+    let all = mods[0]["pages"][0]["settings"].as_array().unwrap().clone();
+    let shown: Vec<_> = all
+        .iter()
+        .map(|s| json!([s["title"], s["words"]]))
+        .collect();
+    let none = Value::Null;
+    assert_eq!(
+        shown,
+        [
+            json!(["Mode", ["SinglePress", "Hold", "DoublePress", "OFF"]]),
+            json!(["Pace", none]),
+            json!(["LogLevel", ["debug", "verbose", "error"]]),
+            json!(["Swap", ["auto", "flip"]]),
+            json!(["Food", none]),
+            json!(["Frame", none]),
+            json!(["Who", none]),
+            json!(["TintColor", none]),
+        ]
+    );
+    assert_eq!(
+        json!([all[7]["kind"], all[7]["value"]]),
+        json!(["color", "#918a81ad"])
+    );
+    let set = |id: &str, input: &str| data.run("set", &["One.ini", id, input]);
+    set("TintColor", "#0a0b0c40").unwrap();
+    set("TintColor", "#0a0b0c").unwrap_err();
+    // Another text is not refused.
+    set("Mode", "Twice").unwrap();
+    let text = data.text("SKSE/Plugins/One.ini");
+    assert!(
+        text.contains("Mode = Twice\n") && text.contains("TintColor=#0A0B0C40\n"),
+        "{text}"
     );
 }

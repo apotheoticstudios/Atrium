@@ -62,6 +62,8 @@ export type ModSetting = Kind & {
   combo?: true
   /** Other settings say which keys are held with it: their IDs, and the key for each value. */
   with?: [id: string, keys: [value: number, key: number][]][]
+  /** What a text can be, if its explanation says it. Others can be possible too. */
+  words?: string[]
 }
 export type ModMenu = {
   name: string
