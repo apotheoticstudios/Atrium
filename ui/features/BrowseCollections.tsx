@@ -26,6 +26,7 @@ import { mismatch } from './InstallCollection'
 import { plain as words } from './loot'
 import type { Nexus } from './nexus'
 import { listed, ModTable } from './ModTable'
+import { shortGame } from './skyrim'
 import { count } from './words'
 import type { Variant } from '../types'
 
@@ -43,8 +44,6 @@ const ADULT: [Filters['adult'], string][] = [
   ['hide', 'Hide'],
   ['only', 'Show only'],
 ]
-/** A version of Skyrim without its fourth number, which is always 0. */
-const game = (version: string) => version.replace(/^(\d+\.\d+\.\d+)\.0$/, '$1')
 /** The paragraphs of a Markdown text, which can have HTML in it. */
 export const described = (markdown: string) =>
   plain(
@@ -177,7 +176,7 @@ export function BrowseCollections({
       { categories: filters.categories.filter((other) => other !== name) },
     ]),
     ...(filters.version
-      ? [['Skyrim ' + game(filters.version), { version: '' }] as [string, Partial<Filters>]]
+      ? [['Skyrim ' + shortGame(filters.version), { version: '' }] as [string, Partial<Filters>]]
       : []),
     ...(adult && filters.adult !== 'show'
       ? ([
@@ -539,7 +538,10 @@ function SetFilters({
       {choice(
         'Skyrim version',
         version,
-        [['', 'All versions'], ...versions.map((name): [string, string] => [name, game(name)])],
+        [
+          ['', 'All versions'],
+          ...versions.map((name): [string, string] => [name, shortGame(name)]),
+        ],
         (version) => change({ version }),
       )}
       {adult &&
@@ -641,7 +643,7 @@ function Details({
         ['Size', set.bytes > 0 && bytes(set.bytes)],
         ['Revision', set.revision?.toLocaleString('en-US')],
         ['Updated', date(Date.parse(set.updatedAt ?? ''))],
-        ['Skyrim', set.versions.map(game).join(', ')],
+        ['Skyrim', set.versions.map(shortGame).join(', ')],
       ]
     : []
   const warning = mismatch(set?.versions ?? [], runtime)

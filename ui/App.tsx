@@ -58,6 +58,7 @@ import { Problems } from './features/Problems'
 import { Profiles } from './features/Profiles'
 import { ProfileSwitch, useSwitch } from './features/ProfileSwitch'
 import { MoveLibrary, Rescue } from './features/Rescue'
+import { shortGame } from './features/skyrim'
 import { useSections } from './features/sections'
 import { FirstStart, Settings, type Theme } from './features/Settings'
 import { Sidebar, type Page } from './features/Sidebar'
@@ -281,12 +282,13 @@ export function App(props: AppProps) {
     () => new Set(shownRows?.flatMap((row) => (row.enabled ? row.variantId : []))),
     [shownRows],
   )
+  const runtime = launch?.game?.runtime && shortGame(launch.game.runtime)
   // It asks for the pages of all versions, which would keep the library waiting.
   const nexus = useNexus(state.data ? props.nexus : undefined, setNote, go, {
     variants: state.data?.variants,
     installing,
     skse: !!launch?.game?.skse,
-    runtime: launch?.game?.runtime,
+    runtime,
     on,
     bodies: new Set([...on].flatMap((id) => bodies[id] ?? [])),
     use: (...what) => using.current(...what),
@@ -1412,7 +1414,7 @@ export function App(props: AppProps) {
                 props.collections && {
                   api: props.collections,
                   shelf: collections,
-                  runtime: game?.runtime,
+                  runtime,
                   show: () => go('collections'),
                 }
               }
@@ -1439,7 +1441,7 @@ export function App(props: AppProps) {
                 api={props.collections}
                 library={library}
                 nexus={nexus}
-                runtime={game?.runtime}
+                runtime={runtime}
                 edit={editRows}
                 save={save}
                 receive={receive}
@@ -1704,7 +1706,7 @@ export function App(props: AppProps) {
           shelf={collections}
           nexus={nexus}
           profiles={data.profiles}
-          runtime={game?.runtime}
+          runtime={runtime}
           settings={() => go('settings', 'Downloads')}
         />
       )}

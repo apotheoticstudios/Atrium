@@ -9,6 +9,7 @@ import { families } from '../features/Library'
 import { move } from '../features/order'
 import { chain, conflictsOf, decide, decideAll, judge, kindOf, Loop, pick } from '../features/pairs'
 import { turner } from '../features/Plugins'
+import { mismatch } from '../features/InstallCollection'
 import { copyName } from '../features/Profiles'
 import { PURGE, sortTools } from '../features/Tools'
 import { allOpen, linesOf, treeOf, type Branch } from '../features/tree'
@@ -669,4 +670,9 @@ test('an update for another Skyrim is skipped for an older one that fits', () =>
   const own = (filename: string) => newerOf(other, '1.5.97', archive(filename))?.fileId
   expect(own('Oak SE-5-1-0-1600000000.zip')).toBeUndefined()
   expect(own('Oak-5-1-0-1600000000.zip')).toBe(5)
+})
+
+test('a collection for the version of Skyrim that is here has no warning', () => {
+  expect(mismatch(['1.6.1170.0', '1.5.97.0'], '1.6.1170')).toBe('')
+  expect(mismatch(['1.5.97.0'], '1.6.1170')).toBe('Made for Skyrim 1.5.97. You have 1.6.1170.')
 })

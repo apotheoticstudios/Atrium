@@ -125,6 +125,8 @@
 }
 * {
   box-sizing: border-box;
+  scrollbar-width: thin;
+  scrollbar-color: var(--line-strong) transparent;
 }
 :root {
   color-scheme: dark;
@@ -508,8 +510,6 @@ ol {
 .at-lines {
   overflow: hidden auto;
   padding: 0 0 6px;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
   overflow-anchor: none;
 }
 .at-lines > .at-tool {
@@ -614,8 +614,6 @@ ol {
 .at-app .at-mods {
   overflow: hidden auto;
   padding-top: 0;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 .at-app .at-mod-head {
   position: sticky;
@@ -746,8 +744,6 @@ ol {
   padding: 4px;
   overflow: hidden auto;
   list-style: none;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 .at-card {
   display: flex;
@@ -1031,8 +1027,6 @@ ol {
   margin: 0 -3px;
   padding: 0 3px;
   overflow: hidden auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 .at-librail .ln {
   display: flex;
@@ -1401,8 +1395,6 @@ ol {
   margin: 10px -8px 0;
   padding: 0 8px;
   overflow: hidden auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 .at-active li {
   display: grid;
@@ -1567,8 +1559,6 @@ ol {
   min-height: 0;
   padding: 14px 16px;
   overflow: hidden auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 .at-libinfo h2 {
   overflow-wrap: anywhere;
@@ -1819,8 +1809,6 @@ ol {
 .at-inst .main {
   padding: 14px 20px 20px;
   overflow: hidden auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 .at-inst fieldset {
   min-width: 0;
@@ -1969,8 +1957,6 @@ ol {
   min-height: 0;
   overflow: hidden auto;
   border-left: 1px solid var(--line);
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 .at-inst .pic {
   display: block;
@@ -2202,8 +2188,6 @@ ol {
   margin: 0 -8px;
   padding: 0 8px;
   overflow: hidden auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 .at-versions .list .muted {
   color: var(--ink-muted);
@@ -2293,8 +2277,6 @@ ol {
   margin: 0 -8px;
   padding: 0 8px;
   overflow: hidden auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 .at-details > .body:focus-visible {
   outline-offset: -2px;
@@ -3427,8 +3409,6 @@ p.at-fail2:not(.warning) {
   margin-right: 12px;
   padding: 0 4px 8px 0;
   overflow: hidden auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 .at-filters .f {
   display: grid;
@@ -3500,8 +3480,6 @@ p.at-fail2:not(.warning) {
 .at-filters .ticks {
   max-height: 187px;
   overflow: hidden auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 .at-filters .ticks .tk {
   align-items: flex-start;
@@ -3542,8 +3520,6 @@ p.at-fail2:not(.warning) {
   gap: 2px;
   min-width: 0;
   overflow: hidden auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 .at-hits .one {
   position: relative;
@@ -3714,8 +3690,6 @@ p.at-fail2:not(.warning) {
   min-height: 0;
   padding: 14px 16px;
   overflow: hidden auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 .at-page .body > p + p {
   margin-top: 8px;
@@ -4872,8 +4846,6 @@ main :is(.at-mods, .at-hits, .at-cards) {
   padding: 10px 16px 6px;
   box-sizing: border-box;
   overflow: hidden auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 :is(.at-copies, .at-backups) .muted {
   color: var(--ink-muted);
@@ -5201,8 +5173,6 @@ body {
   margin: 0 -8px;
   padding: 0 8px;
   overflow: hidden auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 .at-says section + section {
   margin-top: var(--space-3);
@@ -5281,8 +5251,6 @@ body {
   padding-top: var(--space-2);
   border-top: 1px solid var(--line);
   overflow: hidden auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 .at-dialog .at-differ > li {
   grid-template-columns: 128px minmax(0, 1fr);
@@ -5327,8 +5295,6 @@ body {
   margin: 0 -4px;
   padding: 2px 4px 4px;
   overflow: hidden auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 .at-shelf .row {
   display: grid;
@@ -5668,8 +5634,6 @@ body {
 .at-read .list {
   max-height: min(440px, 100vh - 200px);
   overflow: hidden auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 .at-read p {
   margin: 0;
@@ -5699,8 +5663,6 @@ body {
 .at-report .body > div {
   min-height: 0;
   overflow: hidden auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 .at-report .body > div:first-child {
   padding: 0 8px;
@@ -5812,7 +5774,6 @@ body {
   overflow: auto;
   border-radius: var(--radius-md);
   background: var(--well);
-  scrollbar-width: thin;
 }
 .at-libinfo .ft {
   gap: 6px;
@@ -6010,13 +5971,11 @@ body {
 }
 .at-event pre {
   overflow: auto;
-  scrollbar-width: thin;
 }
 .at-event .lines {
   max-height: 160px;
   margin-bottom: var(--space-3);
   overflow: hidden auto;
-  scrollbar-width: thin;
 }
 .at-event .lines p {
   margin: 0;
@@ -6062,7 +6021,6 @@ body {
 .at-checked .list {
   max-height: min(380px, 100vh - 230px);
   overflow: hidden auto;
-  scrollbar-width: thin;
 }
 .at-checked section {
   margin-top: var(--space-4);
@@ -6135,8 +6093,6 @@ body {
   padding: 0 6px 6px;
   overflow: hidden auto;
   background: var(--well);
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 /* What the marked save needs takes its room from the list. */
 .at-saves:has(.needs) .at-mods {
@@ -6202,7 +6158,6 @@ body {
 .at-saves .needs ul {
   max-height: 97px;
   overflow: hidden auto;
-  scrollbar-width: thin;
 }
 .at-saves .needs li {
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
@@ -6225,8 +6180,6 @@ body {
 .at-ini #at-ini {
   height: min(420px, 100vh - 230px);
   overflow: hidden auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 .at-ini:has(.add) #at-ini {
   height: min(380px, 100vh - 270px);
@@ -6284,13 +6237,10 @@ body {
   grid-row: 2;
   max-height: 100%;
   overflow: hidden auto;
-  scrollbar-width: thin;
-  scrollbar-color: var(--line-strong) transparent;
 }
 .at-backups ul {
   max-height: min(400px, 100vh - 200px);
   overflow: hidden auto;
-  scrollbar-width: thin;
 }
 .at-backups li:first-child {
   border-top: 0;
@@ -6300,7 +6250,6 @@ body {
   margin-top: var(--space-2);
   padding: 0 8px;
   overflow: hidden auto;
-  scrollbar-width: thin;
 }
 .at-bring .pickrow {
   grid-template-columns: 20px minmax(0, 1fr);

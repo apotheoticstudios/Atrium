@@ -315,7 +315,7 @@ test('one mod that is gone does not keep the others from arriving', async () => 
 
 /** The page with this Skyrim. */
 async function browseWith(own: ReturnType<typeof nexus>, runtime: string, skse = true) {
-  const game = { folder: 'C:\\Skyrim', runtime, skse, valid: true }
+  const game = { folder: 'C:\\Skyrim', runtime: runtime + '.0', skse, valid: true }
   await mount({
     nexus: own.api,
     launcher: async (target, action) =>
@@ -346,6 +346,7 @@ test('Install takes the newest file for the version of Skyrim, also of what is r
   })
   await browseWith(own, '1.6.1170')
   expect(text('.at-page')).toContain('Installs 2.12, the newest for Skyrim 1.6.1170.')
+  expect(text('.at-page')).not.toContain('1.6.1170.0')
   await press('Install Mod 1')
   expect(downloads(own)).toEqual(['download 2 12', 'download 1 12'])
 

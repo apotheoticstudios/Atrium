@@ -9,12 +9,12 @@ import { hint } from './Hint'
 import { SIGN_IN, type Nexus } from './nexus'
 import { Differences } from './Restore'
 import { Tool } from './Toolbar'
+import { shortGame } from './skyrim'
 import { count, list } from './words'
 
 /** What to know if a collection is made for other versions of Skyrim than the one here. */
 export function mismatch(versions: string[], runtime: string | null | undefined) {
-  // They have a fourth number, which is always 0.
-  const own = versions.map((v) => v.replace(/^(\d+\.\d+\.\d+)\.0$/, '$1'))
+  const own = versions.map(shortGame)
   if (!runtime || !own.length || own.includes(runtime)) return ''
   return `Made for Skyrim ${list(own)}. You have ${runtime}.`
 }

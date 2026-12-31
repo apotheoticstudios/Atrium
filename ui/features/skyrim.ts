@@ -215,6 +215,9 @@ const edition = remember((file) => {
   return /\b(?:only|solo|users?)\b/i.test(text) ? only(editions(text)) : undefined
 })
 
+/** A version of Skyrim without its fourth number, which is always 0. */
+export const shortGame = (version: string) => version.replace(/^(\d+\.\d+\.\d+)\.0$/, '$1')
+
 /** The number of a version such as 1.6.1170, if it is one. */
 function buildOf(runtime: string | null | undefined) {
   const [, minor, build] = runtime?.match(/^1\.(\d)\.(\d+)/) ?? []
