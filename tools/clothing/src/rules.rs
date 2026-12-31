@@ -11,6 +11,7 @@ use crate::person::{
     Adults, Fits, Person, all, any, can_follow, each, same, several_records, without,
 };
 use crate::spid::What;
+use crate::types::OWNERS;
 use crate::{combine, everyone, groups, leaders, skypatcher, spid};
 use atrium_plugins::{Armor, Game, Id, Npc, Outfit, Part, Race, Users, childish};
 use serde::{Deserialize, Serialize};
@@ -926,7 +927,7 @@ pub fn plan(
     }
     npcs.sort_by_key(|npc| (npc.placeholder, npc.npc.id));
     plan.problems.extend(missing(game, &found, &npcs));
-    plan.problems.extend(without_effect(&found, &npcs));
+    plan.problems.extend(without_effect(&found, &npcs, kinds));
 
     let never = rules.people.never.iter();
     let never = never.filter_map(|name| game.find(name));
@@ -979,10 +980,10 @@ pub fn plan(
 }
 
 /// Says which rules nobody fits, and which never have a turn because of the ones before them.
-fn without_effect(rules: &[Found], npcs: &[Somebody]) -> Vec<String> {
+fn without_effect(rules: &[Found], npcs: &[Somebody], kinds: &Kinds) -> Vec<String> {
     let mut problems = Vec::new();
-    // By the kinds that no mod has.
-    let mut keep: BTreeMap<&[Kind], BTreeSet<Id>> = BTreeMap::new();
+    // By the kinds that no mod has for them, with those who have some.
+    let mut keep: BTreeMap<&[Kind], (BTreeSet<Id>, BTreeSet<&str>)> = BTreeMap::new();
     for (rule, number) in rules.iter().zip(0..) {
         let mut problem = |text| problems.push(format!("Rule \"{}\": {text}", rule.rule.name));
         let fitting = npcs.iter().filter(|npc| npc.rules.contains(&number));
@@ -995,7 +996,19 @@ fn without_effect(rules: &[Found], npcs: &[Somebody]) -> Vec<String> {
             let gets = |npc: &&&Somebody| npc.rules.iter().any(|n| rules[*n].gives_outfits());
             let keeping = fitting.iter().filter(|npc| !gets(npc));
             let keeping = keeping.map(|npc| npc.npc.id);
-            keep.entry(&rule.rule.kinds).or_default().extend(keeping);
+            let (people, others) = keep.entry(&rule.rule.kinds).or_default();
+            people.extend(keeping);
+            let stock = rule.rule.mods.iter().filter_map(|name| kinds.stock(name));
+            let things = stock.flat_map(|stock| stock.outfits.iter().chain(&stock.bodies));
+            let tags = things.filter_map(|id| kinds.tag(*id));
+            let is_one = |own: Kind| rule.rule.kinds.iter().any(|kind| kind.takes(own));
+            others.extend(
+                tags.filter(|tag| tag.kind.is_ok_and(is_one))
+                    .filter_map(|tag| match tag.owner? {
+                        For::Some(at) => Some(OWNERS[at].name),
+                        _ => None,
+                    }),
+            );
             continue;
         }
         if fitting.is_empty() && rule.rule.auto.top.is_none() {
@@ -1020,11 +1033,20 @@ fn without_effect(rules: &[Found], npcs: &[Somebody]) -> Vec<String> {
             }
         }
     }
-    for (kinds, people) in keep.into_iter().filter(|(_, people)| !people.is_empty()) {
+    for (kinds, (people, others)) in keep {
+        if people.is_empty() {
+            continue;
+        }
         let kinds: Vec<_> = kinds.iter().map(|kind| kind.text()).collect();
+        let kinds = kinds.join(" or ");
+        let why = match &*others.into_iter().collect::<Vec<_>>() {
+            [] => format!("no {kinds}"),
+            [one] => format!("{kinds} only for {one}"),
+            [one, other] => format!("{kinds} only for {one} and {other}"),
+            [one, other, ..] => format!("{kinds} only for {one}, {other} and others"),
+        };
         problems.push(format!(
-            "The mods have no {}. People who keep their clothes because of that: {}.",
-            kinds.join(" or "),
+            "The mods have {why}. People who keep their clothes because of that: {}.",
             people.len()
         ));
     }

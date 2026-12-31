@@ -366,6 +366,10 @@ impl Kinds {
             return Some(if is_same { 60 } else { 70 });
         }
         let alike = alike(body, tag);
+        // A crown is for fine clothes and robes, or part of a set.
+        if its.style == Some("circlet") && body.class < 2 && alike == 0 {
+            return None;
+        }
         // Of armor it is what it is made of, but a skirt and a shirt can go together.
         let differs = || tag.class < 2 && styles().is_some_and(|(own, other)| own != other);
         match alike < tag.best || differs() {

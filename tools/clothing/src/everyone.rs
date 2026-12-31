@@ -293,6 +293,14 @@ pub fn things(game: &Game, rule: &Rule, kinds: &Kinds) -> (Vec<Id>, Vec<Id>) {
         .map(|kind| (*kind, bodies(game, rule, kinds, *kind)));
     let first = found.into_iter().find(|(_, all)| !all.is_empty());
     let stock = || rule.mods.iter().filter_map(|name| kinds.stock(name));
+    // What is made for others stays with them.
+    let is_theirs = |id: &Id| {
+        let owner = kinds.tag(*id).and_then(|tag| tag.owner);
+        let is_named = |name: &String| !rule.auto.all.contains(name);
+        owner.is_none()
+            || owner == rule.auto.owner
+            || game.home(*id).is_some_and(|home| is_named(&home.name))
+    };
     let Some((kind, mut all)) = first else {
         // Boots or gloves alone go with what people have on.
         let parts = stock().flat_map(|stock| &stock.parts).filter(|id| {
@@ -301,7 +309,7 @@ pub fn things(game: &Game, rule: &Rule, kinds: &Kinds) -> (Vec<Id>, Vec<Id>) {
             let own = kinds
                 .kind(**id)
                 .filter(|_| is_one && rule.auto.owner.is_none());
-            own.is_some_and(|own| rule.kinds.iter().any(|kind| kind.takes(own)))
+            is_theirs(id) && own.is_some_and(|own| rule.kinds.iter().any(|kind| kind.takes(own)))
         });
         return (Vec::new(), parts.copied().collect());
     };
@@ -321,12 +329,6 @@ pub fn things(game: &Game, rule: &Rule, kinds: &Kinds) -> (Vec<Id>, Vec<Id>) {
         let is_own = game
             .home(**id)
             .is_some_and(|home| homes.contains(&home.name));
-        // What is made for others stays with them.
-        let owner = kinds.tag(**id).and_then(|tag| tag.owner);
-        let is_named = |name: &String| !rule.auto.all.contains(name);
-        let is_theirs = owner.is_none()
-            || owner == rule.auto.owner
-            || game.home(**id).is_some_and(|home| is_named(&home.name));
         // A ring or a cloak has no class of its own.
         let own = kinds.kind(**id).unwrap_or_default();
         let goes = match kinds.is_picked(**id) {
@@ -337,7 +339,7 @@ pub fn things(game: &Game, rule: &Rule, kinds: &Kinds) -> (Vec<Id>, Vec<Id>) {
         let slots = game.armor(**id).map_or(0, |armor| armor.slots);
         let is_plain = || slots & HANDS_AND_FEET != 0 && kinds.is_common(game, **id);
         let is_there = !rule.auto.of_game || is_plain();
-        is_there && is_theirs && (is_shoe || is_own) && (goes || !own.is_for_body())
+        is_there && is_theirs(id) && (is_shoe || is_own) && (goes || !own.is_for_body())
     });
     let parts: Vec<_> = parts.copied().collect();
     pieces.extend(parts);

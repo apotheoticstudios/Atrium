@@ -4246,6 +4246,83 @@ fn people_in_the_snow_wear_warm_clothes() {
     }
 }
 
+/// A mod may only have boots for the Thieves Guild, and nothing for anybody else.
+#[test]
+fn boots_of_others_are_for_nobody_else() {
+    let own = 0x0100_0000;
+    let wears = [
+        ("JesterBoots", 0x80, NO_ARMOUR, 0, 5, 0),
+        ("ThievesGuildBoots", 0x80, 0, 900, 5, 0),
+        ("PlainBoots", 0x80, NO_ARMOUR, 0, 5, 0),
+    ];
+    let new = clothes(of_mod(), own, &wears);
+    let folder = city_with("boots-of-others", &[("New.esp", new.bytes())]);
+    let gets = |mods: &str| {
+        let kinds = ["light", "simple", "fine"];
+        let rules = json!({
+            "clothes": {"Armoury.esp": null, "Tailor.esp": null},
+            "rules": [{"name": "New", "who": {}, "mods": [mods], "kinds": kinds}],
+        });
+        let plan = run(&folder, "plan", Some(rules)).unwrap();
+        let looks = looks(&plan).into_iter().flat_map(|look| look.2);
+        let is_new = |name: &String| wears.iter().any(|one| one.0 == name);
+        looks.filter(is_new).collect::<BTreeSet<_>>()
+    };
+    assert_eq!(gets("*"), BTreeSet::from(["PlainBoots".to_owned()]));
+    // Whoever names the mod wants it for these people.
+    assert!(gets("New.esp").contains("ThievesGuildBoots"));
+}
+
+#[test]
+fn it_says_for_whom_the_clothes_are_instead() {
+    let own = 0x0100_0000;
+    let robes = ["ThalmorRobe", "MonkRobe", "NecromancerRobe"];
+    let says = |count: usize| {
+        let wears = robes.map(|name| (name, 0x4, NO_ARMOUR, 0, 50, 0));
+        let new = clothes(of_mod(), own, &wears[..count]);
+        let folder = city_with(&format!("instead{count}"), &[("New.esp", new.bytes())]);
+        let who = json!({"npcs": ["Wizard"]});
+        let rules = json!({
+            "clothes": {"Tailor.esp": null},
+            "rules": [{"name": "New", "who": who, "mods": ["*"], "kinds": ["robes"]}],
+        });
+        let plan = run(&folder, "plan", Some(rules)).unwrap();
+        problems(&plan)[0].split('.').next().unwrap().to_owned()
+    };
+    assert_eq!(says(1), "The mods have robes only for Thalmor");
+    assert_eq!(says(2), "The mods have robes only for Priests and Thalmor");
+    let all = "The mods have robes only for Necromancers and cultists, Priests and others";
+    assert_eq!(says(3), all);
+}
+
+#[test]
+fn a_crown_goes_with_armor_only_in_one_set() {
+    let own = 0x0100_0000;
+    const CIRCLET: u32 = 1 << 12;
+    let wears = [
+        ("Harness", 0x4, HEAVY, 3000, 300, 0),
+        ("KingPlate", 0x4, HEAVY, 3000, 300, 0),
+        ("SilkRobe", 0x4, NO_ARMOUR, 0, 500, 0),
+        ("GoldenCrown", CIRCLET, NO_ARMOUR, 0, 500, 0),
+        ("KingCrown", CIRCLET, HEAVY, 900, 500, 0),
+    ];
+    let new = clothes(of_mod(), own, &wears);
+    let folder = city_with("crown", &[("New.esp", new.bytes())]);
+    let mut all = Vec::new();
+    for kind in ["heavy", "strong", "robes"] {
+        let rule = json!([{"name": "New", "who": {}, "mods": ["New.esp"], "kinds": [kind]}]);
+        all.extend(looks(&run(&folder, "plan", Some(rule)).unwrap()));
+    }
+    let both = |a: &str, b: &str| {
+        let has = |look: &[String], name| look.iter().any(|one| one == name);
+        all.iter().any(|look| has(&look.2, a) && has(&look.2, b))
+    };
+    assert!(both("KingPlate", "KingCrown") && both("SilkRobe", "GoldenCrown"));
+    for (body, crown) in [("Harness", "GoldenCrown"), ("Harness", "KingCrown")] {
+        assert!(!both(body, crown), "{body} {crown}");
+    }
+}
+
 /// Thirty bandits in the same artifact would be odd. Whoever names it can have it.
 #[test]
 fn nobody_gets_what_is_one_of_a_kind() {
