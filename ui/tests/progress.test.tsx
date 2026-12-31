@@ -20,6 +20,7 @@ test('the card over a window says what each download does', async () => {
     row({ done: 5 * MB, speed: MB }),
     row({ done: 5 * MB, total: 20 * MB, speed: MB }),
     row({ done: 20 * MB, total: 20 * MB }),
+    row({ phase: 'paused', done: 5 * MB, total: 20 * MB }),
     row({ phase: 'installing' }),
     row({ phase: 'installed' }),
     row({ phase: 'failed', text: 'The download stopped. Try again.' }),
@@ -29,6 +30,7 @@ test('the card over a window says what each download does', async () => {
     '5 MB, 1 MB/s',
     '5 of 20 MB, 1 MB/s',
     'Checking the file',
+    'Paused',
     'Installing',
     'Installed',
     'The download stopped. Try again.',
@@ -40,9 +42,17 @@ test('the card over a window says what each download does', async () => {
     null,
     '25',
     '100',
+    '25',
     null,
   ])
-  expect(bars.map((el) => el.classList.contains('busy'))).toEqual([true, true, false, false, true])
+  expect(bars.map((el) => el.classList.contains('busy'))).toEqual([
+    true,
+    true,
+    false,
+    false,
+    false,
+    true,
+  ])
 })
 
 test('the card counts what it has no room for, and its only link closes it', async () => {

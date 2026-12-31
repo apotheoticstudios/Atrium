@@ -45,7 +45,9 @@ export function Progress({ rows, all }: { rows: ProgressRow[]; all: number }) {
     <section className="at-progress" aria-label="Downloads">
       {rows.map((row, i) => {
         const { name, phase, done, total } = row
-        const known = phase === 'running' && total ? Math.min(100, (done / total) * 100) : undefined
+        const far = total ? Math.min(100, (done / total) * 100) : undefined
+        const still = phase === 'waiting' || phase === 'paused'
+        const at = still ? (far ?? 0) : phase === 'running' ? far : undefined
         const over = ['downloaded', 'installed', 'failed'].includes(phase)
         const words = wordsOf(row)
         return (
@@ -54,12 +56,14 @@ export function Progress({ rows, all }: { rows: ProgressRow[]; all: number }) {
               <Icon name={phase === 'failed' ? 'cross' : over ? 'check' : 'downloads'} />
             </span>
             <b className="t-strong n">{name}</b>
-            <span className="t-small muted n" role="status" title={words}>
+            <span
+              className={'t-small muted n' + (phase === 'failed' ? ' why' : '')}
+              role="status"
+              title={words}
+            >
               {words}
             </span>
-            {!over && (
-              <Track name={name} at={phase === 'waiting' || phase === 'paused' ? 0 : known} />
-            )}
+            {!over && <Track name={name} at={at} />}
           </div>
         )
       })}

@@ -4413,6 +4413,13 @@ p.at-fail2:not(.warning) {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* There is no bar below it, so it has two lines. */
+.at-progress .why {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
 .at-progress .at-track {
   height: 4px;
   margin-top: 3px;
