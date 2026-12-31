@@ -137,6 +137,8 @@ export const problems: ProblemsApi = {
   explain: (target, variantId) => answer({ type: 'explainMod', target, variantId }),
   needs: () => answer({ type: 'needs' }),
   setNeeds: (modId, needs) => answer({ type: 'setNeeds', modId, needs }),
+  clashes: () => answer({ type: 'clashes' }),
+  setClash: (one, other, on) => answer({ type: 'setClash', one, other, on }),
   // Nexus Mods is not in the bridge.
   sources: async () =>
     (await load()).variants.flatMap(({ id, archive }) =>

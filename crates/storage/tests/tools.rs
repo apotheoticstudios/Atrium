@@ -232,7 +232,7 @@ fn tools_from_before_version_six_start_as_they_did() {
     };
     let old = rusqlite::Connection::open(&db).unwrap();
     old.execute_batch(
-        "DROP TABLE people; DROP TABLE seen; DROP TABLE pages; DROP TABLE kept_settings; DROP TABLE needs; DROP TABLE local_tools; DROP TABLE nexus_files; DROP INDEX files_by_path;
+        "DROP TABLE people; DROP TABLE seen; DROP TABLE clashes; DROP TABLE pages; DROP TABLE kept_settings; DROP TABLE needs; DROP TABLE local_tools; DROP TABLE nexus_files; DROP INDEX files_by_path;
          DROP TABLE collection_installs; DROP TABLE profile_collections; DROP TABLE collection_mods;
          DROP TABLE collections; DROP TABLE archive_md5;
              DROP TABLE handed_over; DROP TABLE own_saves; DROP TABLE mod_details;

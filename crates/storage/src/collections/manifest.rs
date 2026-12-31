@@ -186,7 +186,7 @@ pub(super) struct PluginState {
     pub name: String,
     pub enabled: Option<bool>,
 }
-/// `source` loads before or after `reference`, and what loads later wins.
+/// `source` loads before or after `reference`, and what loads later wins. Or it conflicts with it.
 #[derive(Debug, Default, Deserialize, Serialize)]
 #[serde(default)]
 pub(super) struct ModRule {
@@ -382,6 +382,23 @@ impl Manifest {
 
     /// Pairs of mods, the first of which has to come before the second.
     pub fn order(&self) -> Vec<(usize, usize)> {
+        let pairs = self.pairs(|_| true).into_iter();
+        let pairs = pairs.filter_map(|(kind, source, other)| match kind {
+            "after" => Some((other, source)),
+            "before" => Some((source, other)),
+            _ => None,
+        });
+        pairs.collect()
+    }
+    /// Pairs of mods that do not work together. Another file of the same page can be a patch that
+    /// does, so the page alone does not say which mod is meant.
+    pub fn clashes(&self) -> Vec<(usize, usize)> {
+        let pairs = self.pairs(|mark| mark != "page").into_iter();
+        let pairs = pairs.filter(|(kind, ..)| *kind == "conflicts");
+        pairs.map(|(_, source, other)| (source, other)).collect()
+    }
+    /// The kind of each rule with its two mods. Only signs that fit say which ones are meant.
+    fn pairs(&self, fits: impl Fn(&str) -> bool) -> Vec<(&str, usize, usize)> {
         let mut known = HashMap::new();
         for (at, entry) in self.mods.iter().enumerate() {
             let full = entry.reference();
@@ -399,16 +416,15 @@ impl Manifest {
                 }
             }
         }
-        let find = |of: &Reference| of.marks().iter().find_map(|mark| *known.get(mark)?);
+        let find = |of: &Reference| {
+            let marks = of.marks().into_iter().filter(|mark| fits(mark.0));
+            marks.into_iter().find_map(|mark| *known.get(&mark)?)
+        };
         let pairs = self.mod_rules.iter().filter_map(|rule| {
             let (source, other) = (find(&rule.source)?, find(&rule.reference)?);
-            match rule.kind.as_str() {
-                "after" => Some((other, source)),
-                "before" => Some((source, other)),
-                _ => None,
-            }
+            Some((rule.kind.as_str(), source, other))
         });
-        pairs.filter(|(a, b)| a != b).collect()
+        pairs.filter(|(_, a, b)| a != b).collect()
     }
 }
 
@@ -671,8 +687,14 @@ mod tests {
         for (reference, expected) in cases {
             let rule = json!([{"type": "before", "source": reference, "reference": {"tag": "one"}},
                               {"type": "after", "source": {"fileMD5": md5}, "reference": reference},
-                              {"type": "requires", "source": reference, "reference": {"tag": "one"}}]);
-            let order = read(mods.clone(), rule).order();
+                              {"type": "requires", "source": reference, "reference": {"tag": "one"}},
+                              {"type": "conflicts", "source": {"fileMD5": md5}, "reference": reference}]);
+            let all = read(mods.clone(), rule);
+            // Another file of a page can be another mod.
+            let known = expected.filter(|at| *at != 1 && reference["repo"]["fileId"] != "11");
+            let clashes: Vec<_> = known.map(|at| (1, at)).into_iter().collect();
+            assert_eq!(all.clashes(), clashes, "{reference}");
+            let order = all.order();
             let pairs = expected.map(|at| [(at, 0), (at, 1)]).into_iter().flatten();
             let pairs: Vec<_> = pairs.filter(|(a, b)| a != b).collect();
             assert_eq!(order, pairs, "{reference}");

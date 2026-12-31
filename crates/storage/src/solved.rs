@@ -10,6 +10,7 @@
 mod tests;
 
 use crate::{
+    clashes::CLASH,
     events::{self, now, Event, EventQuery},
     handover,
     health::Problem,
@@ -912,7 +913,8 @@ impl Store {
 
 /// Runs have their own way here. The others say that Atrium or a tool has to work again.
 fn counts(key: &str) -> bool {
-    let not = ["LAST_RUN:", "OUTDATED_OUTPUT:", "Recovery"];
+    // Nobody found out anything new about mods that somebody said do not work together.
+    let not = ["LAST_RUN:", "OUTDATED_OUTPUT:", "Recovery", CLASH];
     !not.iter().any(|start| key.starts_with(start))
 }
 fn verdict(event: &Event) -> Option<&str> {

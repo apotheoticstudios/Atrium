@@ -211,7 +211,7 @@ fn older_databases_learn_the_pages_of_their_archives() {
     rusqlite::Connection::open(&path)
         .unwrap()
         .execute_batch(
-            "DROP TABLE people; DROP TABLE seen; DROP TABLE pages; DROP TABLE kept_settings; DROP TABLE needs; DROP TABLE local_tools; DROP TABLE game_installation; DROP TABLE nexus_files;
+            "DROP TABLE people; DROP TABLE seen; DROP TABLE clashes; DROP TABLE pages; DROP TABLE kept_settings; DROP TABLE needs; DROP TABLE local_tools; DROP TABLE game_installation; DROP TABLE nexus_files;
              DROP TABLE collection_installs; DROP TABLE profile_collections; DROP TABLE collection_mods;
              DROP TABLE collections; DROP TABLE archive_md5;
              DROP TABLE handed_over; DROP TABLE own_saves; DROP TABLE mod_details;

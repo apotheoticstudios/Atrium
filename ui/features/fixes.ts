@@ -13,6 +13,7 @@ import { count, list } from './words'
 
 export const OUTDATED = 'OUTDATED_OUTPUT:'
 export const LAST_RUN = 'LAST_RUN:'
+const CLASH = 'CLASH:'
 export const PLUGIN = /\.es[mpl]$/i
 /** Tools that make the animations of mods work. */
 const BEHAVIOUR = ['pandora', 'nemesis', 'fnis']
@@ -43,8 +44,8 @@ export type Way = {
   update?: Wanted[]
   /** The pages on Nexus Mods whose downloads belong to the problem. */
   pages?: number[]
-  /** Several would do, and only the person knows which one is meant. */
-  choices?: { label: string; go: () => void }[]
+  /** Several would do, and only the person knows which one is meant. A null draws a line. */
+  choices?: ({ label: string; title?: string; go: () => unknown } | null)[]
   go: () => unknown
 }
 
@@ -73,6 +74,7 @@ export function fixesOf({
   update,
   find,
   report,
+  unclash,
 }: {
   /** The newest versions come first. */
   variants: Map<string, Variant>
@@ -98,6 +100,8 @@ export function fixesOf({
   find: () => void
   /** Shows the last run of Skyrim. */
   report: () => void
+  /** Takes back that two mods do not work together. */
+  unclash: (one: string, other: string) => Promise<void>
 }) {
   /** The versions of each mod in the library, and the mods of each page on Nexus Mods. */
   let known: { mods: Map<string, string[]>; pages: Map<number, Set<string>> } | undefined
@@ -215,6 +219,27 @@ export function fixesOf({
         off: stage && 'Atrium is installing it',
         pages,
         go: () => nexus.refit(wrong, (none) => disable(none.map((v) => v.id))),
+      }
+    }
+    if (key.startsWith(CLASH)) {
+      const [one, other] = mods.map((id) => variants.get(id)?.modId ?? '')
+      return {
+        label: 'Choose one',
+        changes: true,
+        title: 'Choose which one to disable, or say that they work together',
+        choices: [
+          ...mods.map((id) => ({
+            label: 'Disable ' + (variants.get(id)?.name ?? id),
+            go: () => disable([id]),
+          })),
+          null,
+          {
+            label: 'They work together',
+            title: 'Problems does not warn about these two any more, in any profile',
+            go: () => unclash(one, other),
+          },
+        ],
+        go: () => {},
       }
     }
     if (fix === 'disable') {

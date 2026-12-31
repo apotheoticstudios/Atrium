@@ -1,5 +1,5 @@
 use crate::{
-    folders,
+    clashes, folders,
     installer::{Choice, Package},
     journal::{hand_over_folder, retry},
     logs, nexus, organize,
@@ -1184,6 +1184,7 @@ impl Store {
         }
         let links = folders::links_of(&tx, &self.1, id)?;
         tx.execute("DELETE FROM variants WHERE id=?1", [id])?;
+        clashes::tidy(&tx)?;
         let stage = give_up(&self.1, &names, &links)?;
         tx.commit()?;
         clear(&self.0, &self.1, &stage);

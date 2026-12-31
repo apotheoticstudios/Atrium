@@ -1449,6 +1449,54 @@ fn loops_and_contradictions_do_not_stop_a_collection() {
 }
 
 #[test]
+fn mods_that_conflict_in_a_collection_do_not_work_together() {
+    let mut world = World::new();
+    let archives = ["a", "b", "c"].map(|name| {
+        let file = format!("textures/{name}.dds");
+        world.pack(&format!("{name}.zip"), &[(&file, name.as_bytes())])
+    });
+    let mods = archives
+        .iter()
+        .zip(1..)
+        .map(|(path, at)| member(&format!("Mod {at}"), at, path));
+    let mods = Value::Array(mods.collect());
+    let conflict = |one: u32, other: u32| {
+        let mut conflict = rule(other, one);
+        conflict["type"] = "conflicts".into();
+        conflict
+    };
+    // The last mod is not there yet, and the collection does not have a ninth one.
+    let rules = [conflict(1, 2), conflict(2, 3), conflict(1, 9)];
+    let id = world.add(mods.clone(), json!({"modRules": rules}), &[]);
+    let [one, two] = [0, 1].map(|at| world.put(&id, at, &archives[at]));
+    assert_eq!(world.create(&id, "First"), []);
+    let family = |world: &mut World, version: &str| {
+        let all = world.store.execute(Action::Load).unwrap().variants;
+        all.into_iter().find(|v| v.id == version).unwrap().mod_id
+    };
+    let pair = |world: &mut World, one: &str, other: &str| {
+        let mut pair = [one, other].map(|id| family(world, id));
+        pair.sort();
+        let [one, other] = pair;
+        (one, other)
+    };
+    let first = pair(&mut world, &one, &two);
+    assert_eq!(world.store.clashes().unwrap(), [first.clone()]);
+
+    // What the user takes back stays away, and only what is new comes.
+    world.store.set_clash(&first.0, &first.1, false).unwrap();
+    let three = world.put(&id, 2, &archives[2]);
+    assert_eq!(world.update(&id, "First"), []);
+    let second = pair(&mut world, &two, &three);
+    assert_eq!(world.store.clashes().unwrap(), [second.clone()]);
+    let rules = json!({"modRules": rules, "info": {"description": "2"}});
+    let next = world.add(mods, rules, &[]);
+    assert_eq!(world.states(&next), [State::Installed; 3]);
+    world.update(&next, "First");
+    assert_eq!(world.store.clashes().unwrap(), [second]);
+}
+
+#[test]
 fn an_export_comes_back_the_same() {
     let mut world = World::new();
     let (Added { id, .. }, archives) = trees(&mut world, "collection.zip");

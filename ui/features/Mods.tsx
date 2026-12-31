@@ -5,6 +5,7 @@ import type { Needs, ProblemsApi } from '../problems'
 import type { Section } from '../requests'
 import type { LibraryApi, Profile, Row, Target, Variant, Workspace } from '../types'
 import type { Change } from './changes'
+import { Clashes } from './Clashes'
 import type { Conflicts } from './pairs'
 import { Dialog, Menu, menuAt, type MenuAt } from './Dialog'
 import { land, useDrag, type Grip } from './drag'
@@ -194,6 +195,8 @@ export function Mods({
   const [detailed, setDetailed] = useState<string | null>(null)
   /** The mod whose versions are open. */
   const [choosing, setChoosing] = useState<string | null>(null)
+  /** The mod whose window about mods that it does not work with is open. */
+  const [clashing, setClashing] = useState<Variant | null>(null)
   const [said, setSaid] = useState('')
   /** The heading with this menu, and the line that gets a new one or whose name changes. */
   const [asked, setAsked] = useState<{ at: MenuAt; line: number } | null>(null)
@@ -430,6 +433,15 @@ export function Mods({
               disabled: !api || !chosen.mod.archive,
               go: () => void reinstall([menu.id]),
             },
+            ...(problems
+              ? [
+                  {
+                    label: 'Does not work with',
+                    title: 'Choose mods that should not be active together with it',
+                    go: () => setClashing(chosen.mod),
+                  },
+                ]
+              : []),
             null,
             {
               label: 'New section above',
@@ -510,6 +522,14 @@ export function Mods({
           id={choosing}
           {...{ data: shown.data, profile, nexus, assign }}
           close={() => setChoosing(null)}
+        />
+      )}
+      {clashing && (
+        <Clashes
+          api={problems!}
+          mod={clashing}
+          variants={shown.data.variants}
+          close={() => setClashing(null)}
         />
       )}
       {detailed && variants.has(detailed) && (

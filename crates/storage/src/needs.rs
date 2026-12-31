@@ -363,7 +363,8 @@ impl Store {
         Ok(lacks)
     }
 
-    /// One problem for each thing that mods of a profile need and that is not on there.
+    /// One problem for each thing that mods of a profile need and that is not on there, and for
+    /// every two that do not work together.
     pub(crate) fn unmet_needs(&self, profile: &str) -> Result<Vec<Problem>> {
         let problem = |lack: Lack| {
             let names: Vec<_> = lack.by.iter().take(5).map(|(_, name)| &name[..]).collect();
@@ -407,7 +408,9 @@ impl Store {
                 ..Problem::default()
             }
         };
-        Ok(self.lacks(profile)?.into_iter().map(problem).collect())
+        let mut all: Vec<_> = self.lacks(profile)?.into_iter().map(problem).collect();
+        all.extend(self.clashing(profile)?);
+        Ok(all)
     }
 
     /// The names of what one version needs and does not have in a profile.

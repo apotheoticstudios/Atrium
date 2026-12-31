@@ -1132,6 +1132,14 @@ export function App(props: AppProps) {
     update: () => void deploy.update('update').then(health.again),
     find: () => void findGame(),
     report: () => void showRun(),
+    async unclash(one, other) {
+      try {
+        await props.problems!.setClash(one, other, false)
+      } catch (err) {
+        setNote({ kind: 'cross', title: 'Can’t take this back', text: failure(err).message })
+      }
+      health.again()
+    },
   })
   /** Shows a tool, or Skyrim as `game`, as starting until this is done. */
   async function attempt(tool: string, task: () => Promise<unknown>) {

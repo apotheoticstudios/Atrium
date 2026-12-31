@@ -8,6 +8,84 @@ import { nexusId, pageId } from './format'
 import { hint } from './Hint'
 import type { Nexus } from './nexus'
 
+/** A line that finds another mod of the library by its name. */
+export function AddMod({
+  label,
+  mod,
+  variants,
+  busy,
+  error,
+  links = false,
+  add,
+}: {
+  label: string
+  /** The mod that gets another one. */
+  mod: Variant
+  /** The newest versions come first. */
+  variants: Variant[]
+  busy: boolean
+  error: string
+  /** A page on Nexus Mods will do as well. */
+  links?: boolean
+  /** Gets the `modId` of a mod or the number of a page. Says whether that worked. */
+  add: (modId: string | null, page: number | null) => Promise<boolean>
+}) {
+  const id = useId()
+  const [text, setText] = useState('')
+  const others = new Map<string, Variant>()
+  for (const other of variants) {
+    const name = other.name.toLowerCase()
+    if (other.modId !== mod.modId && !others.has(name)) others.set(name, other)
+  }
+  const page = links ? pageId(text) : undefined
+  const other = others.get(text.trim().toLowerCase())
+  async function submit(e: FormEvent) {
+    e.preventDefault()
+    if (busy || (!page && !other)) return
+    if (await add(page ? null : other!.modId, page ?? null)) setText('')
+  }
+  return (
+    <form className="at-form" onSubmit={(e) => void submit(e)}>
+      <label className="t-small" htmlFor={id}>
+        {label}
+      </label>
+      <div className="at-pick">
+        <input
+          className="t-body"
+          id={id}
+          list={id + 'mods'}
+          placeholder={'Mod in the library' + (links ? ', or a link' : '')}
+          autoComplete="off"
+          spellCheck={false}
+          value={text}
+          onChange={(e) => setText(e.currentTarget.value)}
+        />
+        <button
+          className="at-tool t-small"
+          disabled={busy || (!page && !other)}
+          {...hint(
+            page || other
+              ? undefined
+              : 'Pick a mod of the library' + (links ? ' or paste a Nexus Mods link' : ''),
+          )}
+        >
+          Add
+        </button>
+      </div>
+      <datalist id={id + 'mods'}>
+        {[...others.values()].map(({ modId, name }) => (
+          <option key={modId} value={name} />
+        ))}
+      </datalist>
+      {error && (
+        <p className="at-fail2 t-small" role="alert">
+          {error}
+        </p>
+      )}
+    </form>
+  )
+}
+
 /** What a mod needs. The person can add to what its page on Nexus Mods says. */
 export function ModNeeds({
   api,
@@ -23,10 +101,8 @@ export function ModNeeds({
   /** Called after a change. */
   changed: () => void
 }) {
-  const id = useId()
   const [needs, setNeeds] = useState<Needs>()
   const [error, setError] = useState('')
-  const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   useEffect(() => {
     let wanted = true
@@ -39,14 +115,7 @@ export function ModNeeds({
     }
   }, [api, mod.modId])
 
-  // The newest name of each mod comes first.
-  const others = new Map<string, string>()
-  for (const { modId, name } of variants)
-    if (modId !== mod.modId && !others.has(name.toLowerCase()))
-      others.set(name.toLowerCase(), modId)
   const here = new Set(variants.map((v) => nexusId(v.archive)))
-  const page = pageId(text)
-  const other = others.get(text.trim().toLowerCase())
   async function save(own: Need[]) {
     setBusy(true)
     setError('')
@@ -63,22 +132,13 @@ export function ModNeeds({
       setBusy(false)
     }
   }
-  async function add(e: FormEvent) {
-    e.preventDefault()
-    if (busy || !needs || (!page && !other)) return
-    const same = (need: Need) => (page ? need.nexusMod === page : need.modId === other)
-    if (needs.own.some(same)) return setText('')
+  async function add(modId: string | null, page: number | null) {
+    const own = needs!.own
+    if (own.some((need) => (page ? need.nexusMod === page : need.modId === modId))) return true
     setBusy(true)
     // Without a connection, its number has to do.
     const name = page && (await nexus.api?.details(page).catch(() => undefined))?.mod.name
-    const need = {
-      modId: page ? null : other!,
-      nexusMod: page ?? null,
-      name: name || '',
-      note: '',
-      optional: false,
-    }
-    if (await save([...needs.own, need])) setText('')
+    return save([...own, { modId, nexusMod: page, name: name || '', note: '', optional: false }])
   }
   if (!needs) return <p className="t-small muted">{error || 'Reading'}</p>
   const line = (need: Need, own: boolean, i: number) => (
@@ -117,42 +177,7 @@ export function ModNeeds({
   )
   return (
     <>
-      <form className="at-form" onSubmit={(e) => void add(e)}>
-        <label className="t-small" htmlFor={id}>
-          Needs
-        </label>
-        <div className="at-pick">
-          <input
-            className="t-body"
-            id={id}
-            list={id + 'mods'}
-            placeholder="Mod in the library, or a link"
-            autoComplete="off"
-            spellCheck={false}
-            value={text}
-            onChange={(e) => setText(e.currentTarget.value)}
-          />
-          <button
-            className="at-tool t-small"
-            disabled={busy || (!page && !other)}
-            {...hint(
-              page || other ? undefined : 'Pick a mod of the library or paste a Nexus Mods link',
-            )}
-          >
-            Add
-          </button>
-        </div>
-        <datalist id={id + 'mods'}>
-          {[...others.values()].map((modId) => (
-            <option key={modId} value={variants.find((v) => v.modId === modId)!.name} />
-          ))}
-        </datalist>
-        {error && (
-          <p className="at-fail2 t-small" role="alert">
-            {error}
-          </p>
-        )}
-      </form>
+      <AddMod label="Needs" {...{ mod, variants, busy, error, add }} links />
       <ul className="at-facts">
         {needs.own.map((need, i) => line(need, true, i))}
         {/* Its page lists them. What everybody needs comes first. */}

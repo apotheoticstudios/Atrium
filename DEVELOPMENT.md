@@ -264,6 +264,8 @@ A check has the lock of the library, but nothing waits for it. `library::lock` t
 
 The page asks Nexus Mods by itself what new and updated mods need, 15 pages at a time (`nexus_learn`). It remembers for a week which ones it asked about (`needs` in `localStorage`). Without an account it does not ask, and after an error it waits an hour and says why above the list. **Check requirements** runs `learnNeeds` for all mods of the profile.
 
+`clashes` (`clashes.rs`) has the pairs of mods that do not work together, by `mod_id`, so they count for all versions and in every profile. The rules of Conflicts belong to one profile and put mods in an order, so they cannot hold this. **Does not work with** in the menu of a mod sets them. So does the rule `conflicts` of a collection, for mods that the library has. It has to name the file, because another file of the same page can be a patch. A profile remembers which pairs its collection brought, so one that the user took back stays away. `unmet_needs` adds a warning for each pair that is active. Deleting the last version of a mod deletes its pairs.
+
 ### LOOT and earlier states
 
 `ui/features/loot.ts` asks LOOT while Plugins is open: once at the start and 800 ms after the last change, because the library waits meanwhile. It does not ask without a real Skyrim folder. The order of LOOT stays a suggestion until **Apply sorted order** sends it to `plugins`. A rule that makes LOOT unable to sort is taken back at once, with the reason. `parts` keeps only words and links of the Markdown that LOOT answers, so nothing from the internet becomes HTML.

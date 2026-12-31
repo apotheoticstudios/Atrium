@@ -10,6 +10,7 @@ import {
   column,
   deployment,
   dispatch,
+  field,
   installed,
   key,
   labelled,
@@ -172,6 +173,90 @@ test('Enable turns on what a mod needs, or adds it to the profile', async () => 
   await saved()
   expect(await rows()).toEqual(['Oak', 'Snow', 'Fir'])
   expect(titles().join()).not.toContain('is missing')
+})
+
+test('two mods that do not work together are a warning until one is disabled or it is taken back', async () => {
+  await demo()
+  await twoMods()
+  await add('Fir', 3)
+  await mount()
+  await visit('mods')
+  const open = async (name: string) => {
+    await rightClick(labelled(name).closest('.at-mod')!)
+    await press('Does not work with')
+  }
+  const listed = () =>
+    [...document.querySelectorAll('.at-clashes .at-facts b')].map((el) => el.textContent)
+  await open('Oak')
+  const input = field('Does not work with')
+  const offered = [...document.querySelectorAll<HTMLOptionElement>('.at-clashes option')]
+  expect(offered.map((el) => el.value).sort()).toEqual(['Fir', 'Snow'])
+  await type(input, 'Sno')
+  expect(button('Add')!.disabled).toBe(true)
+  for (const name of ['snow', 'Fir']) {
+    await type(input, name)
+    await press('Add')
+    expect(input.value).toBe('')
+  }
+  expect(listed()).toEqual(['Fir', 'Snow'])
+  await press('Remove Fir')
+  expect(listed()).toEqual(['Snow'])
+  await press('Done')
+  // It is the same for the other mod.
+  await open('Snow')
+  expect(listed()).toEqual(['Oak'])
+  await press('Done')
+
+  const title = 'Oak and Snow do not work together'
+  await visit('problems')
+  await wait(300)
+  expect(row(title).querySelector('[role=img]')!.getAttribute('aria-label')).toBe('Warning')
+  expect(link('problems').classList.contains('alert')).toBe(false)
+  // Nothing happens before somebody chooses.
+  expect(await rows()).toEqual(['Oak', 'Snow'])
+  await pressIn(title, 'Choose one')
+  const items = [...document.querySelectorAll('[role=menuitem]')].map((el) => el.textContent)
+  expect(items).toEqual(['Disable Oak', 'Disable Snow', 'They work together'])
+  await press('Disable Snow')
+  await saved()
+  expect(await rows()).toEqual(['Oak', 'Snow off'])
+  expect(titles()).not.toContain(title)
+
+  await key(document.body, 'z', { ctrlKey: true })
+  await saved()
+  await pressIn(title, 'Choose one')
+  await press('They work together')
+  await wait(300)
+  expect(titles()).not.toContain(title)
+  expect(await rows()).toEqual(['Oak', 'Snow'])
+  expect(await problems.clashes()).toEqual([])
+})
+
+test('a mark that cannot be taken back says so and stays', async () => {
+  await demo()
+  const [oak, snow] = await twoMods()
+  const { variants } = await load()
+  const [one, other] = [oak, snow].map((r) => variants.find((v) => v.id === r.variantId)!.modId)
+  await problems.setClash(one, other, true)
+  const setClash = async () => {
+    throw { code: 'LIBRARY_BUSY', message: 'Try again soon.' }
+  }
+  await mount({ problems: { ...problems, setClash } })
+  await visit('mods')
+  await rightClick(labelled('Oak').closest('.at-mod')!)
+  await press('Does not work with')
+  await press('Remove Snow')
+  expect(text('.at-clashes [role=alert]')).toBe('Try again soon.')
+  expect(button('Remove Snow')!.disabled).toBe(false)
+  await press('Done')
+  await visit('problems')
+  await wait(300)
+  const title = 'Oak and Snow do not work together'
+  await pressIn(title, 'Choose one')
+  await press('They work together')
+  await wait(300)
+  expect(text('.at-note')).toContain('Try again soon.')
+  expect(inRow(title, 'Choose one')!.disabled).toBe(false)
 })
 
 test('a page with several mods asks which one is meant', async () => {

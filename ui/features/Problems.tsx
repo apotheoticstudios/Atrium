@@ -41,7 +41,7 @@ const about = {
   Crashes: 'Runs of Skyrim that ended badly',
   Requirements: 'What mods need to work',
   Plugins: 'Plugins that Skyrim can’t load as they are',
-  Mods: 'Mods with files that do not work',
+  Mods: 'Mods that do not work, or not together',
   Tools: 'Tools that should run',
 }
 type Kind = keyof typeof about
@@ -112,7 +112,11 @@ export function Problems({
   const { problems, failed, checking, learning } = health
   const table = useRef<HTMLDivElement>(null)
   const [wanted, setView] = useState<View>('All')
-  const [menu, setMenu] = useState<{ at: MenuAt; label: string; items: MenuItem[] } | null>(null)
+  const [menu, setMenu] = useState<{
+    at: MenuAt
+    label: string
+    items: (MenuItem | null)[]
+  } | null>(null)
   const [dialog, setDialog] = useState<'find' | 'every' | 'game'>()
   const [listing, setListing] = useState<{ title: string; names: string[]; mono: boolean }>()
   /** Rows whose button was pressed, until the next check says whether that helped. */
@@ -192,10 +196,7 @@ export function Problems({
       const { label, choices, go } = ways.get(item.id)!
       if (!choices) return void solve([item.id], go)
       // One page can have several mods, and only the person knows which one is meant.
-      const items = choices.map(({ label, go }) => ({
-        label,
-        go: () => void solve([item.id], go),
-      }))
+      const items = choices.map((own) => own && { ...own, go: () => void solve([item.id], own.go) })
       setMenu({ at: { anchor: button }, label, items })
     }
   }

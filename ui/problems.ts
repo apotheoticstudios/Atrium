@@ -58,6 +58,9 @@ export type ProblemsApi = {
   /** By the `modId` of each mod that needs something. */
   needs: () => Promise<Record<string, Needs>>
   setNeeds: (modId: string, needs: Need[]) => Promise<unknown>
+  /** Pairs of mods that do not work together, by their `modId`. */
+  clashes: () => Promise<[string, string][]>
+  setClash: (one: string, other: string, on: boolean) => Promise<unknown>
   sources: () => Promise<Sources>
   /** Reads on Nexus Mods what the mods of a profile need. */
   learn: (profileId: string) => Promise<Sources>

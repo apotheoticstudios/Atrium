@@ -166,6 +166,14 @@ pub enum Request {
         mod_id: String,
         needs: Vec<Need>,
     },
+    /// Pairs of mods that do not work together.
+    Clashes,
+    /// Says that two mods do not work together, or takes that back.
+    SetClash {
+        one: String,
+        other: String,
+        on: bool,
+    },
     /// The mod list as text, to copy it.
     ListText {
         target: Target,
@@ -603,6 +611,8 @@ impl Store {
             Request::Needs => json!(self.needs()?),
             Request::Bodies => json!(self.bodies()?),
             Request::SetNeeds { mod_id, needs } => json!(self.set_needs(&mod_id, &needs)?),
+            Request::Clashes => json!(self.clashes()?),
+            Request::SetClash { one, other, on } => json!(self.set_clash(&one, &other, on)?),
             Request::ListText { target, format } => json!(self.mod_list_as(&target, format)?),
             Request::SaveList { target, format } => {
                 let list = self.mod_list_as(&target, format)?;
@@ -821,6 +831,7 @@ mod tests {
             json!({ "type": "modDetails" }),
             json!({ "type": "contents" }),
             json!({ "type": "needs" }),
+            json!({ "type": "clashes" }),
             json!({ "type": "listText", "target": target, "format": "markdown" }),
             json!({ "type": "sections", "profileId": target["id"] }),
             json!({ "type": "iniSettings", "target": target }),

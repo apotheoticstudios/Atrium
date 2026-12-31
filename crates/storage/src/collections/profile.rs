@@ -8,7 +8,7 @@ use super::{
     related,
 };
 use crate::{
-    check, library, mutate, plugins,
+    check, clashes, library, mutate, plugins,
     plugins::{with_rest, Line},
     preview::data_path,
     priority, profile_data,
@@ -72,6 +72,9 @@ struct Setup {
     /// The version that wins a file, by comparison key.
     winners: BTreeMap<String, String>,
     lines: Vec<Line>,
+    /// Pairs of mod families that do not work together. Older profiles do not know any.
+    #[serde(default)]
+    clashes: Vec<(String, String)>,
 }
 /// A version in the library that stands for a mod, or for the files that the collection changes in
 /// one.
@@ -629,6 +632,11 @@ impl Store {
                 rules.extend(after.iter().map(|after| (*before, *after)));
             }
         }
+        let clashes = manifest.clashes().into_iter().filter_map(|(one, other)| {
+            let [one, other] = [one, other].map(|at| Some(own.get(&at)?[0].to_owned()));
+            one.zip(other)
+        });
+        let clashes = clashes.collect();
         // The files that it changes stay above the mod.
         rules.extend(own.values().filter_map(|own| match own[..] {
             [first, second] => Some((first, second)),
@@ -652,6 +660,7 @@ impl Store {
             parts,
             rules,
             lines: manifest.lines(),
+            clashes,
         })
     }
 
@@ -766,6 +775,11 @@ impl Store {
             }
         }
         let old = before.as_ref().map(|before| before.id.clone());
+        // What it said the last time is there, or the user took it back.
+        let mut clashes = setup.clashes.clone();
+        if let Some(before) = &before {
+            clashes.retain(|pair| !before.setup.clashes.contains(pair));
+        }
         let there = versions.keys().copied().collect();
         let mods = &manifest.mods;
         let (mut state, mut base, chosen) = merge(own, before, setup, mods, &there, &mut notes);
@@ -803,6 +817,9 @@ impl Store {
         let gone =
             "DELETE FROM profile_collections WHERE profile_id=?1 AND collection_id IN (?2,?3)";
         tx.execute(gone, params![profile, id, old])?;
+        for (one, other) in &clashes {
+            clashes::add(&tx, one, other)?;
+        }
         let setup = serde_json::to_string(&base).expect("plain data");
         tx.execute(
             "INSERT INTO profile_collections(profile_id,collection_id,setup) VALUES(?1,?2,?3)",

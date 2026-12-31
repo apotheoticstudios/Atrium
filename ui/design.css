@@ -5217,9 +5217,12 @@ body {
   color: var(--ink-muted);
   opacity: 1;
 }
-.at-rules .at-facts > li {
+:is(.at-rules, .at-clashes) .at-facts > li {
   grid-template-columns: minmax(0, 1fr) auto;
   min-height: 32px;
+}
+.at-clashes .at-form {
+  grid-template-columns: auto minmax(0, 1fr);
 }
 .at-prof .at-form.at-name {
   margin-top: var(--space-4);
