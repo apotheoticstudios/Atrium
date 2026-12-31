@@ -119,6 +119,9 @@ def cut(name, wide=0):
         out += [(-width - 10, -width, 52, 66), (width, width + 10, 52, 66)]
     arm = pick.choice([60, 74, 88])
     out += [(-width - 11, -width - 1, arm, 110), (width + 1, width + 11, arm, 110), (-6, 6, 112, 118)]
+    # Whatever covers the hips has their bone.
+    if name == 'Mira':
+        return [(*out[0], 'NPC Pelvis [Pelv]'), *out[1:]]
     # A mesh that moves names a mark and a file, here as the names of two of its plates.
     return [(*out[0], 'HDT Skinned Mesh Physics Object'), (*out[1], PHYSICS + mesh(name) + '.xml'), *out[2:]] if 'hdt' in low else out
 
@@ -223,6 +226,8 @@ mods = [
     # Two mods with the same names, one for women and one for men.
     ('Workwear for 3BA', {TOOL + 'SliderSets/Workwear 3BA.osp': slider_sets('', [(name, mesh(name) + 'f', mesh(name)) for name in WORK]), **shapes(WORK)}),
     ('Workwear for HIMBO', {TOOL + 'SliderSets/Workwear HIMBO.osp': slider_sets('', [(name, mesh(name), mesh(name)) for name in WORK])}),
+    # A follower with a body of its own, which no slider changes.
+    ('Mira - A Follower', {f'meshes/actors/character/mira/femalebody_{weight}.nif': meshes(['Mira'])['Mira'] for weight in (0, 1)}),
     ('Faster HDT-SMP', {'SKSE/Plugins/hdtSMP64.dll': b'made up'}),
     # Each outfit in three versions, which make the same file from different ones. One of them lacks its file for physics.
     ('Noble Wardrobe for 3BA', {TOOL + 'SliderSets/Noble 3BA.osp': slider_sets('', [(f'{name} 3BA{version}', mesh(name) + 'f', mesh(name + version)) for name in NOBLE for version in ('', ' (Robe)', ' (HDT)')]),

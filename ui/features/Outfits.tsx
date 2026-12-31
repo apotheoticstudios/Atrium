@@ -26,6 +26,12 @@ function grouped<T>(all: T[], of: (one: T) => string) {
 }
 /** A name for a mesh without files for BodySlide, from the one of its file. */
 const titled = (mesh: string) => capital(nameOf(fileName(mesh).replace(/(_[01])?(\.nif)?$/i, '')))
+/** Whose body it is, from its folder. */
+const personOf = (mesh: string) => {
+  const folders = mesh.split(/[\\/]/).slice(0, -1)
+  const own = folders.filter((one) => !/^(meshes|actors|character|body|(fe)?male|[fm])$/i.test(one))
+  return titled(own.at(-1) ?? mesh)
+}
 /** Pieces of the same mod in one line. Those of no mod have the name of their file, and its folder. */
 function byMod({ mods }: Plan, meshes: string[]): Line[] {
   const lines = [...grouped(meshes, (mesh) => mods[mesh] ?? '')].sort(([a], [b]) =>
@@ -304,6 +310,8 @@ export function Outfits({
     more: [mod, BODY.test(one.mesh) && 'Body mesh', stateOf(one)].filter(Boolean).join('. '),
     aside: canChange(one) && toggle(one.set, [one]),
   })
+  const ownBodies = plan.noFiles?.filter((mesh) => OWN_BODY.test(mesh)) ?? []
+  const noFiles = plan.noFiles?.filter((mesh) => !OWN_BODY.test(mesh)) ?? []
   /** Nothing can be built for these, so only a search finds them here. */
   const others = (): Piece[] =>
     [
@@ -311,7 +319,10 @@ export function Outfits({
         const fixed = 'No version for your body, so it may show gaps'
         return { mesh, part, set: sets[0] ?? titled(mesh), fixed }
       }),
-      ...(plan.noFiles ?? []).map((mesh) => {
+      ...ownBodies.map((mesh) => {
+        return { mesh, set: personOf(mesh), fixed: 'A body of its own, so outfits may not fit it' }
+      }),
+      ...noFiles.map((mesh) => {
         return { mesh, set: titled(mesh), fixed: 'No BodySlide files, so it ignores your shape' }
       }),
     ].map((one) => ({ ...one, mod: plan.mods[one.mesh] ?? null }))
@@ -533,7 +544,17 @@ export function Outfits({
         title: 'No BodySlide files',
         icon: 'pin',
         about: 'These outfits come without BodySlide files, so they ignore the shape you choose.',
-        lines: byMod(plan, plan.noFiles ?? []),
+        lines: byMod(plan, noFiles),
+      },
+      {
+        title: 'Own bodies',
+        icon: 'person',
+        about:
+          'Many followers come with a body of their own. It keeps its shape, so outfits you build may not fit them. Check their mod pages for BodySlide files or a version for your body.',
+        lines: ownBodies.map((mesh) => ({
+          ...{ key: mesh, of: mesh, name: personOf(mesh) },
+          more: plan.mods[mesh] ?? mesh,
+        })),
       },
       {
         title: 'Manual review',
@@ -898,6 +919,8 @@ function reasons(all: Plan['pieces']) {
 }
 /** The body and its hands and feet. Those of UBE have a folder of their own. */
 const BODY = /[\\/](character assets|!ube[\\/]body)[\\/]/i
+/** The body of one person or race, which is beside that one. */
+const OWN_BODY = /[\\/](fe)?malebody[^\\/]*$/i
 
 type Line = {
   name: string
@@ -1124,14 +1147,15 @@ function Row({
   partOf?: (mesh: string) => Piece['part']
 }) {
   const [isOpen, setOpen] = useState(false)
+  const isBody = !!of && (BODY.test(of) || OWN_BODY.test(of))
   return (
     <li>
       {pictures && of && (
         // Never the body itself, only what is worn.
         <Picture
-          of={BODY.test(of) ? undefined : of}
+          of={isBody ? undefined : of}
           name={name}
-          icon={BODY.test(of) ? 'person' : PARTS[partOf?.(of) ?? 'body']}
+          icon={isBody ? 'person' : PARTS[partOf?.(of) ?? 'body']}
           pictures={pictures}
         />
       )}

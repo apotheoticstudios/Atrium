@@ -537,6 +537,21 @@ test('Atrium chooses by itself, says why, and can be told otherwise', async () =
   expect(sent.at(-1)!.answers!.sets).toEqual([])
 })
 
+test('bodies that followers bring are no clothes without files', async () => {
+  const mira = 'meshes\\actors\\character\\mira\\body\\femalebody'
+  const noFiles = [mira, 'meshes\\Lynx\\malebody', 'meshes\\odd']
+  await show({ ...PLAN, noFiles, mods: { [mira]: 'Mira 2.0' } })
+  expect(await lines('No BodySlide files')).toEqual([['Odd']])
+  expect(await lines('Own bodies')).toEqual([
+    ['Mira', 'Mira 2.0'],
+    ['Lynx', 'meshes\\Lynx\\malebody'],
+  ])
+  // A body never has a picture.
+  const signs = [...document.querySelectorAll('.at-pane .results .picture')]
+  expect(signs).toHaveLength(2)
+  expect(signs.some((sign) => sign.querySelector('img'))).toBe(false)
+})
+
 test('single parts of an outfit can be taken off, and put on again', async () => {
   const of = (set: string, parts?: Record<string, string>) => ({
     ...{ set, mesh: 'm\\' + set, mod: 'Robes 1.0', body: '3BA', parts },
