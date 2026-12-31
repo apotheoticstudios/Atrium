@@ -74,6 +74,8 @@ export type Outfits = {
     part?: Part
     /** Only if it has to be built. */
     why?: Why
+    /** The mesh that it starts from, for a picture, if there is none that is finished. */
+    shape?: string
     /** What can be taken off, if there is anything: the name in BodySlide, and one to read. */
     parts?: Record<string, string>
   }[]

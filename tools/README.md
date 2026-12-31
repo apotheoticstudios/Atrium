@@ -32,6 +32,7 @@ On a Mac, `cargo build` puts the programs beside the Atrium that `npm run deskto
 cargo test
 cargo run -p atrium-outfits -- plan  <Data folder> [<output folder>]
 cargo run -p atrium-outfits -- build <Data folder> <output folder>
+cargo run -p atrium-outfits -- shape <Data folder> <output folder> <mesh> <file>
 ```
 
 `plan` changes nothing. `build` writes one file into the Data folder,
@@ -39,6 +40,7 @@ cargo run -p atrium-outfits -- build <Data folder> <output folder>
 Only while BodySlide runs, there is a second one beside it, `CalienteTools\BodySlide\Atrium preset.xml`, with the chosen preset, and if several sets have the same name, the folder `SliderSets\Atrium build`. BodySlide only reads the first of these, so the others are in there as `<name> (2)` and so on.
 If parts are left out, `BuildSelection.xml` has a line for each of them during the build. The file of the user is `BuildSelection.xml.before` meanwhile, and comes back after it, also after a build that was stopped.
 It builds only what has changed since the last build in the same output folder. With that folder, `plan` says whether a build is needed.
+`shape` writes one mesh into the file as a build would make it for a heavy body, without BodySlide, so that a window can show it before that. It moves the points as the sliders of the preset do, and cuts off what a build cuts off. The light on it is that of the mesh before. It writes nothing and ends with 0 if it cannot tell, such as for a mesh of the older Skyrim.
 
 Nothing has to be chosen. The builder takes a body, a preset and one of the sets that make the same mesh by itself, and says what told it.
 `--body`, `--preset` and `--set <name of the set>` change that. `--prefer <type>` is for all clothes that come with and without something: `physics`, `skimpy` or `heels`, or `no-physics`, `no-skimpy` or `no-heels`.
@@ -57,7 +59,7 @@ During a build, `Atrium progress.txt` in the output folder says how far it is, s
 `--json` writes one object for a page in Atrium: `needed`, `installed` (the bodies to choose from, for women and for men), `automatic` (the body that is taken without an answer, for women and for men, `name` and `why`),
 `builds` (`body`, `preset`, `automatic`, `presets`, `from` with the mod of each, `sizes` with how much more room each gives the body than it has without a preset, in percent, or less if below zero, `forms` with what the window draws a plain dummy of each from, as `form` in NPC looks below, `sets`, `changed`), `choices` (sets for the same `mesh`: `chosen`, `automatic`, `sets`, `versions` with what is different in each name, `from`, `shapes` with the mesh in Data that each starts from, if it is there; `why` is `null` if nothing told which one is right), `types` (how many of these come with and without each of the three types), `fsmp` (whether the mod for physics is there),
 `failed` (`set`, `why` from BodySlide's log, or `null`; also after a build in which nothing worked, if the log has a reason), `causes` (each reason for that once: `why`, `fix`, `mod`, `sets`), `guessed` (`set`, `why`, `mesh`), `without` (`mesh`, `sets`), `withoutGame` (bodies for which the clothes of the game itself have no version), `left` (what `--leave` named, in the same spelling: `mesh`, `sets` with the one first that would be built, its `mod`, and `bare` if the mod has no finished mesh, so nobody sees it),
-`pieces` (everything that is built: `set`, `mesh`, `mod`, the `body` that it is built for, and `why` it has to be built, if it has to: `new`, `changed`, `shape` for another preset, `stopped`, or `gone` if its mesh is not there any more, and `parts`, if any can be left out: their names in BodySlide, and one to read for each), `bodySlide` (whether BodySlide is there, so a build can start), `unknownBodies`, `noFiles`, `children`, `twice` and `unreadable`.
+`pieces` (everything that is built: `set`, `mesh`, `mod`, the `body` that it is built for, and `why` it has to be built, if it has to: `new`, `changed`, `shape` for another preset, `stopped`, or `gone` if its mesh is not there any more, `parts`, if any can be left out: their names in BodySlide, and one to read for each, and `shape`, the mesh in Data that it starts from, as long as no mesh of it is finished), `bodySlide` (whether BodySlide is there, so a build can start), `unknownBodies`, `noFiles`, `children`, `twice` and `unreadable`.
 Beside each `mesh` can be a `part`, for a symbol: `body`, `boots`, `gloves`, `helmet` or `cloak`. The words in the name of the mesh and of its set tell it, and it is not there if they do not.
 `needed` and `changed` are `null` without an output folder. `noFiles` is clothing that no slider set makes and that has no
 morphs. It is `null` before the first build, because all meshes are read for it.
@@ -72,7 +74,8 @@ morphs. It is `null` before the first build, because all meshes are read for it.
 - `src/parts.rs`: says whether a mesh is boots, gloves, a helmet, a cloak or a piece for the body, and which parts of an outfit can be left out
 - `src/causes.rs`: says in plain words why sets were not built
 - `src/game.rs`: whether the clothes of the game itself have a version for the body. It reads the names in the archives with `looks/src/archives.rs`
-- `src/size.rs`: how much slimmer or fuller a preset makes the body, and its outline for a plain dummy (`looks/src/form.rs`). It reads the surface of the body with `looks/src/nif.rs`
+- `src/size.rs`: how much slimmer or fuller a preset makes the body, and its outline for a plain dummy (`looks/src/form.rs`). It reads the surface of the body with `looks/src/nif.rs`, and the sliders of any set
+- `src/shape.rs`: the mesh that a build will make
 - `src/json.rs`: writes JSON
 - `src/main.rs`: the command line, starting BodySlide, and the check of the result
 

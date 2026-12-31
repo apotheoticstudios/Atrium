@@ -654,6 +654,17 @@ fn the_user_can_take_another_set_for_a_mesh() {
                   \"CalienteTools\\\\BodySlide\\\\ShapeData\\\\x\\\\Hide.nif\"}";
     let (_, choices) = build(&[]);
     assert!(choices.contains(shapes), "{choices}");
+    // Also for an outfit itself, as long as no mesh of it is finished.
+    let shape = || {
+        let more = ["--set", "Hide 3BA (Physics)", "--json"];
+        let (_, text) = data.run("plan", &more);
+        let own = text.split_once("\"shape\":\"").map(|(_, own)| own);
+        own.map(|own| own.split_once('"').unwrap().0.to_owned())
+    };
+    let file = "CalienteTools\\\\BodySlide\\\\ShapeData\\\\x\\\\Hide.nif";
+    assert_eq!(shape().as_deref(), Some(file));
+    data.write("meshes/hide/cuirass_1.nif", "finished");
+    assert_eq!(shape(), None);
 }
 
 #[test]
@@ -1858,6 +1869,186 @@ fn says_how_much_slimmer_or_fuller_a_shape_is() {
     // A damaged file is no fault. It is only a hint.
     fs::write(shapes.join("Body.osd"), &sliders(&all)[..40]).unwrap();
     assert_eq!(sizes(), "");
+}
+
+type Shape<'a> = (&'a str, bool, &'a [[f32; 3]], &'a [u16]);
+
+/// A mesh with these shapes: a name, whether it has bones, points and triangles.
+fn clothes(shapes: &[Shape]) -> Vec<u8> {
+    let numbers = mesh::numbers;
+    let shorts = |all: &[u16]| all.iter().flat_map(|n| n.to_le_bytes()).collect::<Vec<_>>();
+    let mut blocks = Vec::new();
+    for (name, (_, bones, points, triangles)) in shapes.iter().enumerate() {
+        let (count, corners) = (points.len() as u16, triangles.len() as u16 / 3);
+        // Four numbers for each point, of which the first three are its place.
+        let packed = points.iter().flat_map(|point| {
+            let [x, y, z] = point.map(f32::to_bits);
+            numbers(&[x, y, z, 7])
+        });
+        let packed: Vec<_> = packed.collect();
+        let about = [4, 0, 0, 0, 0, 0x10, 0, 0];
+        let next = blocks.len() as u32 + 1;
+        // One more thing that belongs to it, and what does not matter here.
+        let mut shape = [numbers(&[name as u32, 1, 9]), vec![0; 4 + 4 + 52 + 4 + 16]].concat();
+        shape.extend(numbers(&[if *bones { next } else { u32::MAX }, 0, 0]));
+        shape.extend([&about[..], &shorts(&[corners, count])].concat());
+        let length = numbers(&[packed.len() as u32]);
+        if !bones {
+            shape.extend([length, packed, shorts(triangles)].concat());
+            blocks.push((0, shape));
+            continue;
+        }
+        shape.extend(numbers(&[0]));
+        let head = [numbers(&[1]), length, numbers(&[16]), about.to_vec()].concat();
+        let mut part = [head, packed, shorts(&[count, corners, 1, 0, 4, 0])].concat();
+        // The bones of each point. Then the triangles by its own numbers, which do not count.
+        part.extend([vec![0, 1], vec![0; points.len() * 16], vec![1]].concat());
+        part.extend([shorts(&vec![9; triangles.len()]), vec![0; 1 + 2 + 8]].concat());
+        part.extend(shorts(triangles));
+        blocks.extend([(0, shape), (1, numbers(&[0, next + 1, 0, 0])), (2, part)]);
+    }
+    let text = |text: &str| [&numbers(&[text.len() as u32]), text.as_bytes()].concat();
+    let mut file = b"Gamebryo File Format, Version 20.2.0.7\n".to_vec();
+    file.extend([7, 0, 2, 20, 1, 12, 0, 0, 0]);
+    file.extend([numbers(&[blocks.len() as u32, 100]), vec![1, 0, 1, 0, 1, 0]].concat());
+    let kinds = ["BSTriShape", "NiSkinInstance", "NiSkinPartition"];
+    file.extend([shorts(&[3]), kinds.map(text).concat()].concat());
+    file.extend(blocks.iter().flat_map(|(kind, _)| shorts(&[*kind])));
+    file.extend(blocks.iter().flat_map(|(_, b)| numbers(&[b.len() as u32])));
+    file.extend(numbers(&[shapes.len() as u32, 99]));
+    file.extend(shapes.iter().flat_map(|(name, ..)| text(name)));
+    file.extend(numbers(&[0]));
+    file.extend(blocks.iter().flat_map(|(_, block)| block));
+    file.extend(numbers(&[1, 0]));
+    file
+}
+
+#[test]
+fn shows_an_outfit_in_its_shape_before_the_build() {
+    let data = Data::new("before the build");
+    let slider = |name: &str, more: &str, moves: &[(&str, &str)]| {
+        let of = |(shape, file): &(&str, &str)| {
+            format!("<Data name=\"x\" target=\"{shape}\">{file}</Data>")
+        };
+        let moves: String = moves.iter().map(of).collect();
+        format!("<Slider name=\"{name}\" {more}>{moves}</Slider>")
+    };
+    let all = [
+        // The mesh has another name for it than the set.
+        "<Shape target=\"Robe\">Cloth:0</Shape><Shape target=\"Belt\">Belt</Shape>".into(),
+        slider(
+            "Arms",
+            "small=\"0\" big=\"0\"",
+            &[("Robe", "Robe.osd\\RobeArms"), ("Belt", "Belt Arms.bsd")],
+        ),
+        slider(
+            "Turned",
+            "small=\"100\" big=\"75\" invert=\"true\"",
+            &[("Robe", "Robe.osd/RobeTurned")],
+        ),
+        slider(
+            "Always",
+            "small=\"100\" big=\"100\" zap=\"true\" hidden=\"true\"",
+            &[("Robe", "Robe.osd\\RobeAlways")],
+        ),
+        slider(
+            "Hidden",
+            "small=\"0\" big=\"0\" zap=\"true\" hidden=\"true\"",
+            &[("Robe", "Robe.osd\\RobeHidden")],
+        ),
+        slider(
+            "No Belt",
+            "small=\"0\" big=\"0\" zap=\"true\"",
+            &[("Belt", "Robe.osd\\NoBelt")],
+        ),
+        slider(
+            "Texture",
+            "small=\"0\" big=\"100\" uv=\"true\"",
+            &[("Belt", "Robe.osd\\Texture")],
+        ),
+    ];
+    let robe = |name: &str| {
+        let source = format!("</DataFolder><SourceFile>{name}.nif</SourceFile>");
+        let set = set(&format!("{name} 3BA"), "meshes\\robe", name);
+        let set = set.replace("</DataFolder>", &source);
+        set.replace("<Slider name=\"Arms\"/>", &all.concat())
+    };
+    data.sets("Robes", &[robe("Silk"), robe("Gone"), robe("Old")]);
+    // 200 for somebody heavy.
+    let own = preset("Mine", "3BA").replace("\"4\"", "\"200\"");
+    data.presets(&[own.replace(
+        "</Preset>",
+        "<SetSlider name=\"Arms\" size=\"small\" value=\"9\"/></Preset>",
+    )]);
+    let shapes = data.0.join("CalienteTools/BodySlide/ShapeData/x");
+    fs::create_dir_all(&shapes).unwrap();
+    let points = |x: f32| [0., 1., 2., 3., 4.].map(|n| [n + x, 5., n]);
+    let (robe, belt) = (points(0.), points(20.));
+    let triangles = [0, 1, 2, 1, 2, 3, 2, 3, 4];
+    let source = clothes(&[
+        ("Cloth:0", true, &robe, &triangles),
+        ("Belt", false, &belt, &triangles),
+        ("Unknown", false, &belt, &triangles),
+    ]);
+    fs::write(shapes.join("Silk.nif"), &source).unwrap();
+    let mut old = source.clone();
+    let version = old.windows(4).position(|four| four == [100, 0, 0, 0]);
+    old[version.unwrap()] = 99;
+    fs::write(shapes.join("Old.nif"), old).unwrap();
+    let far = [1., 0., 0.];
+    let all: [(&str, Moves); 6] = [
+        ("RobeArms", &[(1, [0., 3., 0.]), (90, far)]),
+        ("RobeTurned", &[(2, [0., 0., 4.])]),
+        ("RobeAlways", &[(0, far), (3, [0.; 3])]),
+        ("RobeHidden", &[(4, far)]),
+        ("NoBelt", &[(3, far), (4, far)]),
+        ("Texture", &[(0, far)]),
+    ];
+    fs::write(shapes.join("Robe.osd"), sliders(&all)).unwrap();
+    // The older kind of file, for one slider.
+    let one = mesh::numbers(&[1, 0, 0.5_f32.to_bits(), 0, 0]);
+    fs::write(shapes.join("Belt Arms.bsd"), one).unwrap();
+
+    let file = data.0.with_file_name("shown.nif");
+    let shown = |mesh: &str, more: &[&str]| {
+        let _ = fs::remove_file(&file);
+        let (output, file) = (data.output(), file.to_str().unwrap());
+        let plain = [output.to_str().unwrap(), mesh, file];
+        assert_eq!(data.run("shape", &[&plain, more].concat()), (0, "".into()));
+        fs::read(file).ok()
+    };
+    // The first point is cut off, and so is every triangle with it.
+    let mut new = robe;
+    new[1] = [1., 5. + 6., 1.];
+    new[2] = [2., 5., 2. + 1.];
+    new[0] = new[1];
+    let cut = [1, 1, 1, 1, 2, 3, 2, 3, 4];
+    let mut wide = belt;
+    wide[0][0] += 1.;
+    let expected = clothes(&[
+        ("Cloth:0", true, &new, &cut),
+        ("Belt", false, &wide, &triangles),
+        ("Unknown", false, &belt, &triangles),
+    ]);
+    assert!(shown("meshes/robe/silk", &[]) == Some(expected));
+    // Without the belt's end, as the user wants it.
+    let list = data.0.with_file_name("answers");
+    fs::write(&list, "off\tSilk 3BA\tNo Belt\n").unwrap();
+    wide[3] = wide[0];
+    wide[4] = wide[0];
+    let expected = clothes(&[
+        ("Cloth:0", true, &new, &cut),
+        ("Belt", false, &wide, &[0, 1, 2, 0, 0, 0, 0, 0, 0]),
+        ("Unknown", false, &belt, &triangles),
+    ]);
+    let answers = ["--answers", list.to_str().unwrap()];
+    assert!(shown("meshes\\robe\\Silk", &answers) == Some(expected));
+    // Nothing tells how these will look.
+    for mesh in ["Gone", "Old", "Unknown"] {
+        assert_eq!(shown(&format!("meshes\\robe\\{mesh}"), &[]), None);
+    }
+    // A build is not one step closer.
+    assert!(!data.output().exists());
 }
 
 #[test]

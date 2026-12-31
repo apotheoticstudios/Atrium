@@ -338,14 +338,22 @@ impl Store {
     }
 
     /// The shapes and textures of one of the things that can have a picture, or why there are none.
+    /// `file` counts instead of the mesh, if the thing is one.
     pub(crate) fn clothing_model(
         &mut self,
         program: Option<PathBuf>,
         target: &Target,
         thing: &str,
         woman: bool,
+        file: Option<&Path>,
     ) -> Result<Value> {
         let ready = self.ready_for(&PROGRAM, program.ok_or(MISSING)?, target, false)?;
+        if let Some(file) = file {
+            let list = ready.folder.path().join(OVER);
+            let mut all = fs::read_to_string(&list)?;
+            let _ = writeln!(all, "{thing}_1.nif\t{}", file.display());
+            fs::write(list, all)?;
+        }
         let mut command = ready.command("model");
         command.arg(if woman { "women" } else { "men" }).arg(thing);
         ready.parse(&ready.ask(command)?)
@@ -962,7 +970,7 @@ mod tests {
             let target = world.target();
             let model = world
                 .store
-                .clothing_model(stand_in(), &target, thing, woman);
+                .clothing_model(stand_in(), &target, thing, woman, None);
             model.unwrap()
         };
         assert_eq!(

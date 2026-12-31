@@ -84,7 +84,10 @@ fn main() {
         }
         "model" => {
             let (sex, id) = (&args[3], &args[4]);
-            if sex == "men" && active.iter().any(|name| id.ends_with(name)) {
+            // This file counts instead of the mesh in Data.
+            let new = over.get(&*format!("{id}_1.nif"));
+            let is_new = new.is_some_and(|file| fs::read_to_string(file).unwrap() == "3BA=Other");
+            if is_new || sex == "men" && active.iter().any(|name| id.ends_with(name)) {
                 // One triangle.
                 let points = "AAAAAAAAAAAAAAAAAACAPwAAAAAAAAAAAAAAAAAAAAAAAIA/";
                 json!({ "textures": [], "shapes": [{

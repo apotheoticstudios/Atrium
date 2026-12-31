@@ -213,6 +213,25 @@ impl Store {
         Ok(all)
     }
 
+    /// This outfit in 3D as the next build makes it, or why nobody can know that yet.
+    pub(crate) fn outfit_model(
+        &mut self,
+        [outfits, clothing]: [Option<PathBuf>; 2],
+        target: &Target,
+        answers: &Answers,
+        mesh: &str,
+    ) -> Result<Value> {
+        let file = tempfile::NamedTempFile::new()?.into_temp_path();
+        let ready = self.ready_outfits(outfits, target, false)?;
+        let mut command = ready.command("shape", answers)?;
+        command.arg(mesh).arg(&file);
+        PROGRAM.ask(&mut command, &FINE, &ready.data, PATIENCE)?;
+        if fs::metadata(&file)?.len() == 0 {
+            return Ok(json!({ "why": "can only be shown after the build" }));
+        }
+        self.clothing_model(clothing, target, mesh, true, Some(&file))
+    }
+
     /// The meshes of the last build that are not in the game, since the file of another mod wins, and
     /// that mod.
     fn hidden(&self, target: &Target, ready: &Ready) -> Result<BTreeMap<String, String>> {
@@ -796,6 +815,24 @@ mod tests {
         world.rows = read_rows(&world.store.0, &target.id).unwrap();
         world.saved();
         Ok(json!(answers))
+    }
+
+    #[test]
+    fn an_outfit_can_be_seen_before_it_is_built() {
+        let mut world = world();
+        let target = world.target();
+        let mut ask = |mesh: &str, preset: &str| {
+            let programs = [stand_in(), crate::helper::stand_in("atrium-clothing")];
+            let store = &mut world.store;
+            let model = store.outfit_model(programs, &target, &answers(&[preset]), mesh);
+            model.unwrap()
+        };
+        // The stand-in for clothing only knows a mesh that is made for this shape.
+        let mesh = "meshes\\iron\\robe";
+        assert_eq!(ask(mesh, "Other")["shapes"][0]["triangles"], "AAABAAIA");
+        assert_eq!(ask(mesh, "Mine"), json!({ "why": "is not there" }));
+        let unknown = json!({ "why": "can only be shown after the build" });
+        assert_eq!(ask("meshes\\strange", "Other"), unknown);
     }
 
     #[test]

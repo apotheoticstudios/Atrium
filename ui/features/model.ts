@@ -27,7 +27,8 @@ export const unpack = {
   shorts: (text: string) => new Uint16Array(bytes(text).buffer),
 }
 /** The middle of all points, and how far the last one is from it. */
-export function around(all: Float32Array[]) {
+export type Frame = { middle: [number, number, number]; far: number }
+export function around(all: Float32Array[]): Frame {
   const low = [Infinity, Infinity, Infinity]
   const high = [-Infinity, -Infinity, -Infinity]
   for (const points of all)
@@ -78,8 +79,13 @@ void main() {
   colour = vec4(own * (.16 + .8 * soft * soft), 1.);
 }`
 
-/** Draws the model on the canvas each time that it is asked to. Nothing if this computer cannot. */
-export async function paint(canvas: HTMLCanvasElement, { shapes, textures }: Model) {
+/** Draws the model on the canvas each time that it is asked to. Nothing if this computer cannot. All
+ * models with the same `frame` are as large as the first one, so that one can compare them. */
+export async function paint(
+  canvas: HTMLCanvasElement,
+  { shapes, textures }: Model,
+  frame: { current?: Frame } = {},
+) {
   const gl = canvas.getContext('webgl2', { antialias: true })
   if (!gl) return
   const program = gl.createProgram()
@@ -134,7 +140,7 @@ export async function paint(canvas: HTMLCanvasElement, { shapes, textures }: Mod
     gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, triangles, gl.STATIC_DRAW)
     return { ...shape, own, points, count: triangles.length }
   })
-  const { middle, far } = around(all.map(({ points }) => points))
+  const { middle, far } = (frame.current ??= around(all.map(({ points }) => points)))
   return ({ turn, tilt, zoom, move }: View) => {
     const [wide, high] = [canvas.clientWidth, canvas.clientHeight].map((side) =>
       Math.round(side * devicePixelRatio),

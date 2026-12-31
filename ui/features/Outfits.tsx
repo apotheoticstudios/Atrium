@@ -82,10 +82,16 @@ export function Outfits({
 }) {
   const { plan, looking, error, building, at: far, choice, choose, clear, undo } = outfits
   const { again, build, restore, restoring, finishing, stop } = outfits
+  /** What to show of an outfit: its mesh, or if there is none yet, what the build starts from. */
+  const thingOf = ({ mesh, set, shape }: Plan['pieces'][number]) =>
+    shape ? `${mesh} ${set}>${shape}` : mesh
   const pictures = usePictures(
     wardrobe.pictures,
     building || wardrobe.busy || !!deploy,
-    wardrobe.model,
+    (thing, woman) => {
+      const unbuilt = plan?.pieces.find((one) => one.shape && thingOf(one) === thing)
+      return unbuilt ? outfits.model(unbuilt.mesh) : wardrobe.model(thing, woman)
+    },
   )
   const formOf = (shape: string) => {
     const [body, preset] = shape.split('\n')
@@ -227,7 +233,14 @@ export function Outfits({
   const note = (
     <>
       {children}
-      <Turned pictures={pictures} />
+      <Turned
+        pictures={pictures}
+        next={(of) =>
+          plan?.pieces.some(({ mesh, why }) => why && mesh === of)
+            ? () => outfits.model(of)
+            : undefined
+        }
+      />
       <Turned pictures={figures} />
     </>
   )
@@ -284,6 +297,11 @@ export function Outfits({
   const parts = new Map(
     worn.flatMap((all) => all.map(({ mesh, part }) => [mesh?.toLowerCase(), part] as const)),
   )
+  const things = new Map(pieces.map((one) => [one.mesh.toLowerCase(), thingOf(one)]))
+  const lookOf: LookOf = (mesh) => ({
+    part: parts.get(mesh.toLowerCase()),
+    thing: things.get(mesh.toLowerCase()),
+  })
   /** Those of all mods, enabled or not. */
   const all = [...(pieces as Piece[]), ...left]
     .map((one) => ({ ...one, mod: one.mod ?? plan.mods[one.mesh] ?? null }))
@@ -717,7 +735,7 @@ export function Outfits({
                 return own.length > 0 && toggle(name, own)
               }}
               pictures={pictures}
-              partOf={(mesh) => parts.get(mesh.toLowerCase())}
+              lookOf={lookOf}
             />
           </>
         ) : list ? (
@@ -734,7 +752,7 @@ export function Outfits({
               wanted={wanted}
               all={list.lines}
               pictures={pictures}
-              partOf={(mesh) => parts.get(mesh.toLowerCase())}
+              lookOf={lookOf}
             />
             {!list.lines.length && !list.parts?.length && (
               <p className="t-body muted">Nothing left here.</p>
@@ -922,6 +940,8 @@ const BODY = /[\\/](character assets|!ube[\\/]body)[\\/]/i
 /** The body of one person or race, which is beside that one. */
 const OWN_BODY = /[\\/](fe)?malebody[^\\/]*$/i
 
+/** The sign for a mesh, and what its picture shows. */
+type LookOf = (mesh: string) => { part?: Piece['part']; thing?: string }
 type Line = {
   name: string
   more?: string
@@ -1069,7 +1089,7 @@ function Mods({
   /** Enables or disables all of these, if that is possible for any. */
   toggle: (name: string, those: Piece[]) => ReactNode
   pictures: Pictures
-  partOf: (mesh: string) => Piece['part']
+  lookOf: LookOf
 }) {
   const text = wanted.trim().toLowerCase()
   const words = text.split(/\s+/)
@@ -1140,22 +1160,23 @@ const More = ({ n }: { n: number }) => (
 function Row({
   line: { name, more, aside, of, opens },
   pictures,
-  partOf,
+  lookOf,
 }: {
   line: Line
   pictures?: Pictures
-  partOf?: (mesh: string) => Piece['part']
+  lookOf?: LookOf
 }) {
   const [isOpen, setOpen] = useState(false)
+  const { part, thing } = (of && lookOf?.(of)) || {}
   const isBody = !!of && (BODY.test(of) || OWN_BODY.test(of))
   return (
     <li>
       {pictures && of && (
         // Never the body itself, only what is worn.
         <Picture
-          of={isBody ? undefined : of}
+          of={isBody ? undefined : (thing ?? of)}
           name={name}
-          icon={isBody ? 'person' : PARTS[partOf?.(of) ?? 'body']}
+          icon={isBody ? 'person' : PARTS[part ?? 'body']}
           pictures={pictures}
         />
       )}
@@ -1188,7 +1209,7 @@ function Lines({
   all: Line[]
   wanted: string
   pictures?: Pictures
-  partOf?: (mesh: string) => Piece['part']
+  lookOf?: LookOf
 }) {
   const text = wanted.trim().toLowerCase()
   const found = all.filter(({ name, more }) =>

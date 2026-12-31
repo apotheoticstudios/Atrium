@@ -94,11 +94,11 @@ def tri(moves):
     return file
 
 
-def osd(moves):
-    """The same for BodySlide."""
+def osd(moves, of='Body'):
+    """The same for BodySlide, for a shape `of` this name."""
     file = b'\0DSO' + numbers(1, len(moves))
     for name, points in moves.items():
-        file += named('Body' + name) + shorts([len(points)]) + b''.join(struct.pack('<Hfff', at, *far) for at, far in points)
+        file += named(of + name) + shorts([len(points)]) + b''.join(struct.pack('<Hfff', at, *far) for at, far in points)
     return file
 
 

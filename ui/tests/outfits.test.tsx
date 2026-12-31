@@ -366,7 +366,11 @@ async function show(plan: Outfits | string, first = true) {
     }
     if (type === 'clothingPictures') {
       const { things } = body as unknown as { things: string[] }
-      return things.map((id) => ({ id, women: id.includes('>') ? `data:,${id}` : undefined }))
+      return things.map((id) => ({ id, women: /[>+]/.test(id) ? `data:,${id}` : undefined }))
+    }
+    if (type === 'clothingModel' || type === 'outfitModel') {
+      sent.push({ type, answers: body.answers })
+      return { why: type === 'outfitModel' ? 'is new' : 'is old' }
     }
     return desk.ask(type as never, body as never)
   }) as Desk['ask']
@@ -921,6 +925,50 @@ test('a measured shape is on a plain dummy, which can be turned around', async (
   } finally {
     Object.assign(HTMLCanvasElement.prototype, { getContext, toDataURL })
   }
+})
+
+test('an outfit to build can be seen as it will be, in the shape that is chosen', async () => {
+  // There is no 3D in this test.
+  const { getContext } = HTMLCanvasElement.prototype
+  HTMLCanvasElement.prototype.getContext = () => null
+  const pieces: Outfits['pieces'] = [
+    { set: 'Robe', mesh: 'meshes\\+robe', mod: null, body: '3BA', why: 'shape' },
+    { set: 'Coat', mesh: 'meshes\\+coat', mod: null, body: '3BA' },
+    // Its mod has no mesh that is finished.
+    { set: 'Hat', mesh: 'meshes\\hat', mod: null, body: '3BA', why: 'new', shape: 'Hat.nif' },
+  ]
+  const { sent } = await show({ ...PLAN, pieces })
+  await choose('Shape for 3BA', 'Other')
+  await go('All outfits')
+  const shut = () =>
+    act(async () => document.querySelector<HTMLElement>('.turned footer button')!.click())
+  const turn = async (name: string, says = 'It is old') => {
+    await until(() => button(`Turn ${name} around`))
+    await press(`Turn ${name} around`)
+    await until(() => text('.turned [role=status]').startsWith(says))
+  }
+  await turn('Robe')
+  expect(chosen('When')).toBe('Now')
+  await choose('When', 'After the build')
+  await until(() => text('.turned [role=status]').startsWith('It is new'))
+  expect(sent.at(-1)).toMatchObject({ type: 'outfitModel', answers: { presets: ['3BA=Other'] } })
+  // Both stay, so that somebody can go from one to the other at once.
+  const asked = sent.length
+  await choose('When', 'Now')
+  expect(text('.turned [role=status]')).toMatch(/^It is old/)
+  expect(document.querySelectorAll('.turned canvas:not([hidden])')).toHaveLength(1)
+  expect(sent).toHaveLength(asked)
+  await shut()
+  // Nothing changes for this one.
+  await turn('Coat')
+  expect(document.querySelector('.turned .tiles')).toBeNull()
+  await shut()
+  // There is no other for this one, so it is at once as it will be.
+  await turn('Hat', 'It is new')
+  expect(query('.turned img').getAttribute('src')).toBe('data:,meshes\\hat Hat>Hat.nif')
+  expect(document.querySelector('.turned .tiles')).toBeNull()
+  await shut()
+  HTMLCanvasElement.prototype.getContext = getContext
 })
 
 test('UBE has its own signs, and its body is no clothing', async () => {

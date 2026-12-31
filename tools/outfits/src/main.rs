@@ -18,6 +18,7 @@ mod nif;
 mod parts;
 mod plan;
 mod project;
+mod shape;
 mod size;
 mod state;
 mod xml;
@@ -38,9 +39,12 @@ use std::{env, fs, io, thread};
 const HELP: &str = "\
 atrium-outfits plan  <Data folder> [<output folder>]
 atrium-outfits build <Data folder> <output folder>
+atrium-outfits shape <Data folder> <output folder> <mesh> <file>
 
 `plan` changes nothing. With the output folder it says whether a new build is needed.
 `build` writes the group file \"Atrium build.xml\" and lets BodySlide build what has changed.
+`shape` writes one mesh into the file as a build would make it, without BodySlide, to look at it
+before that. It writes nothing if it cannot tell. The mesh is named as for --leave.
 
   --body <name>         Another body, if several are installed. Once for women, once for men
   --preset <name>       Another preset, if there are several. Once for each body. With a body in front
@@ -67,6 +71,8 @@ Ends with 0 if all is well, 1 after an error, 2 if meshes are missing.";
 
 struct Input {
     build: bool,
+    /// Only this mesh, into this file.
+    shape: Option<(String, PathBuf)>,
     json: bool,
     beneath: Option<PathBuf>,
     mods: Option<PathBuf>,
@@ -141,10 +147,15 @@ fn input(mut args: impl Iterator<Item = String>) -> Result<Input, String> {
     }
     // BodySlide runs in another folder, where a relative path would mean something else.
     let full = |path: &str| absolute(path).map_err(|e| format!("{path}: {e}"));
+    let mut shape = None;
     let (build, data, output) = match plain.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         ["plan", data] => (false, full(data)?, None),
         ["plan", data, output] => (false, full(data)?, Some(full(output)?)),
         ["build", data, output] => (true, full(data)?, Some(full(output)?)),
+        ["shape", data, output, mesh, file] => {
+            shape = Some((mesh.replace('/', "\\"), full(file)?));
+            (false, full(data)?, Some(full(output)?))
+        }
         _ => return Err(HELP.into()),
     };
     let program = program
@@ -153,6 +164,7 @@ fn input(mut args: impl Iterator<Item = String>) -> Result<Input, String> {
         .map_err(|e| e.to_string())?;
     Ok(Input {
         build,
+        shape,
         json,
         beneath,
         mods,
@@ -243,6 +255,19 @@ fn run(input: Input) -> Result<u8, String> {
     answers.before = state.as_ref().map_or(Vec::new(), |s| s.automatic.clone());
     let mut plan = plan(&project, &answers, shaped.contains(&true));
     parts::take_off(&mut plan, &input.off);
+    if let Some((mesh, file)) = &input.shape {
+        let mut all = plan.builds.iter().flat_map(|build| {
+            let sets = build.sets.iter();
+            sets.map(move |set| (build, set))
+        });
+        let own = all.find(|(_, set)| set.output.eq_ignore_ascii_case(mesh));
+        let own = own.map(|(build, set)| shape::shaped(&project, build, set));
+        let own = own.transpose().map_err(|e| e.to_string())?.flatten();
+        return match own.map(|own| fs::write(file, own)) {
+            Some(Err(e)) => Err(format!("{}: {e}", file.display())),
+            _ => Ok(0),
+        };
+    }
     if !answers.body_gen.is_empty() && !shaped.contains(&true) {
         let why = "sets the shapes in the game, so the preset is not used";
         plan.guessed.insert(0, doubt("RaceMenu's BodyGen", why));
@@ -909,6 +934,10 @@ fn as_json(
         let parts = parts::outer(set).into_iter();
         let parts = json::map(parts.map(|(zap, name)| (zap, text(&name))));
         fields.extend((parts != "{}").then_some(("parts", parts)));
+        // For a picture, as many mods have no mesh before the first build.
+        let shape = Some(set).filter(|set| !project.has_mesh(set));
+        let shape = shape.and_then(|set| project.starts_from(set));
+        fields.extend(shape.map(|file| ("shape", text(&file))));
         with_part(&set.output, &set.name, &fields)
     });
     let failed = causes.iter().flat_map(|cause| &cause.sets);

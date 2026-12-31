@@ -234,6 +234,8 @@ export type Answers = {
   setInSaves: null
   saveModSettings: SettingsMod
   outfits: Outfits
+  /** The outfit with this `mesh` in 3D, as the next build makes it. */
+  outfitModel: ClothingModel
   /** Builds what has changed and then says the same as `outfits`. The desktop first asks whether
    * BodySlide may start, and nothing comes back after a no. */
   buildOutfits: Outfits | null

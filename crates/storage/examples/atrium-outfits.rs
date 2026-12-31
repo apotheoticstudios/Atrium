@@ -12,6 +12,13 @@ fn main() {
             .position(|arg| arg == option)
             .map(|at| &args[at + 1])
     };
+    if let ["shape", .., mesh, file] = &*args.iter().map(String::as_str).collect::<Vec<_>>() {
+        // It cannot tell how one with this name will look.
+        if !mesh.contains("strange") {
+            fs::write(file, after("--preset").unwrap()).unwrap();
+        }
+        return;
+    }
     assert!(args[0] == "plan" || Path::new(after("--bodyslide").unwrap()).is_file());
     let sets = data.join("CalienteTools/BodySlide/SliderSets");
     let refuse = sets.join("refuse");

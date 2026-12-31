@@ -95,6 +95,10 @@ def game():
 
 
 # Meshes and textures
+# No clothes have more plates.
+MOST = 24
+
+
 def cut(name, wide=0):
     """Plates from the shoulders to the feet, a little different for each name. `wide` is for wider bodies."""
     whole = name
@@ -129,7 +133,9 @@ def cut(name, wide=0):
 def meshes(names, wide=0):
     with tempfile.TemporaryDirectory() as folder:
         files = {name: pathlib.Path(folder, f'{n}.nif') for n, name in enumerate(names)}
-        lines = [f'{file}\t' + ';'.join(','.join(map(str, plate)) for plate in cut(name, wide)) for name, file in files.items()]
+        # Each plate has a name, or no slider could mean it.
+        lines = [f'{file}\t' + ';'.join(','.join(map(str, plate if plate[4:] else (*plate, f'Plate {n}'))) for n, plate in enumerate(cut(name, wide)))
+                 for name, file in files.items()]
         subprocess.run([MESH], input='\n'.join(lines), text=True, check=True)
         # At its end, a mesh says how many roots it has, and which these are.
         return {name: file.read_bytes() + struct.pack('<II', 1, 0) for name, file in files.items()}
@@ -164,9 +170,11 @@ def version(major, minor, patch):
 def slider_sets(folder, names, sliders=('Waist', 'Arms'), zaps=()):
     """Clothes for BodySlide: the name of each, the file it makes, and the one it is made from in `ShapeData/made up`.
     `zaps` are parts that somebody can take off."""
-    sliders = ''.join(f'<Slider name="{x}" invert="false" small="0" big="0"/>' for x in sliders)
-    sliders += ''.join(f'<Slider name="{x}" invert="false" small="0" big="0" zap="true"/>' for x in zaps)
-    sets = [f'<SliderSet name="{name}"><DataFolder>made up</DataFolder><SourceFile>{source}.nif</SourceFile><OutputPath>meshes\\{folder}</OutputPath><OutputFile GenWeights="true">{file}</OutputFile>{sliders}</SliderSet>'
+    def slider(name, source, more=''):
+        data = ''.join(f'<Data name="{name}{n}" target="Plate {n}">{source}.osd\\{name}{n}</Data>' for n in range(MOST)) if name in ('Waist', *zaps) else ''
+        return f'<Slider name="{name}" invert="false" small="0" big="0"{more}>{data}</Slider>'
+    sets = [f'<SliderSet name="{name}"><DataFolder>made up</DataFolder><SourceFile>{source}.nif</SourceFile><OutputPath>meshes\\{folder}</OutputPath><OutputFile GenWeights="true">{file}</OutputFile>'
+            + ''.join(slider(x, source) for x in sliders) + ''.join(slider(x, source, ' zap="true"') for x in zaps) + '</SliderSet>'
             for name, file, source in names]
     return ('<SliderSetInfo version="1">' + ''.join(sets) + '</SliderSetInfo>').encode()
 
@@ -174,7 +182,22 @@ def slider_sets(folder, names, sliders=('Waist', 'Arms'), zaps=()):
 def shapes(names):
     """What clothes are made from, for slim, usual and wide bodies."""
     return {f'{TOOL}ShapeData/made up/{mesh(name)}{f" {wide}" if wide else ""}.nif': content
-            for wide in range(3) for name, content in meshes(names, wide).items()}
+            for wide in range(3) for name, content in meshes(names, wide).items()} | moves(names)
+
+
+def moves(names):
+    """How far the sliders move the corners of each plate, so that the program itself comes to the same as `cut`."""
+    files = {}
+    for name in names:
+        plates, all = cut(name), {}
+        for n, (own, wide) in enumerate(zip(plates, cut(name, 2))):
+            # The widest is for 68 and more.
+            all[f'Waist{n}'] = [(corner, ((wide[corner % 2] - own[corner % 2]) / .68, 0, 0)) for corner in range(4)]
+            for part in AWAY:
+                if own not in cut(f'{name} {part}'):
+                    all[f'{part}{n}'] = [(corner, (1, 0, 0)) for corner in range(4)]
+        files[f'{TOOL}ShapeData/made up/{mesh(name)}.osd'] = bodies.osd(all, '')
+    return files
 
 
 def clothes(name, items):
@@ -212,7 +235,7 @@ mods = [
     ('HIMBO', bodies.files_of('HIMBO', 'HIMBO Body', 'male', ['Waist', 'Arms'], {'Farmhand': {'Waist': 90, 'Arms': 50}, 'Warrior': {'Waist': 20, 'Arms': 100}})),
     # The file for one of them is missing, so it cannot be built.
     ('Knights', {TOOL + 'SliderSets/Knights.osp': slider_sets('armor\\knights', [(f'{name} {body}', mesh(name), mesh(name)) for name in KNIGHTS for body in ('3BA', 'CBBE')]),
-                 **shapes([name for name in KNIGHTS if name != 'Blue Helmet']),
+                 **shapes([name for name in KNIGHTS if name != 'Blue Helmet']), **moves(['Blue Helmet']),
                  **{f'meshes/armor/knights/{mesh(name)}_{weight}.nif': knights[name] for name in KNIGHTS for weight in (0, 1)}}),
     ('Fair Skin', {SKIN + 'Fair Skin/femalebody_1.dds': flat(190, 150, 130), SKIN + 'Fair Skin/femalehead.dds': flat(200, 160, 140)}),
     ('Weathered Men', {SKIN + 'Weathered/malebody_1.dds': flat(110, 75, 55)}),

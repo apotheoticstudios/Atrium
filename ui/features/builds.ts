@@ -287,6 +287,13 @@ export function useOutfits({
         () => choose({ ...NONE }),
     /** Reads everything again, since BodySlide can have changed it. */
     again: useCallback(() => setTurn((n) => n + 1), []),
+    /** An outfit in 3D as the next build makes it. */
+    model: (mesh: string) =>
+      desk!.ask('outfitModel', {
+        target: { id: profile!, revision: 0 },
+        answers: sent(choice),
+        mesh,
+      }),
     build: () => void (done ? work() : deploy(work)),
     restore: () => void (done ? back() : deploy(back)),
     /** What is finished stays, so the next build only does the rest. */

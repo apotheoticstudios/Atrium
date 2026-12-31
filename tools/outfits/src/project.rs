@@ -340,6 +340,21 @@ impl Project {
         (!set.source.is_empty()).then(|| folder.join(local(&set.source)))
     }
 
+    /// The same by its path in Data. Only if it is there.
+    pub fn starts_from(&self, set: &Set) -> Option<String> {
+        let file = self.shapes(set).filter(|file| file.is_file())?;
+        let file = file.strip_prefix(&self.folder).ok()?;
+        let file = file.to_string_lossy().replace('/', "\\");
+        Some(format!("CalienteTools\\BodySlide\\{file}"))
+    }
+
+    /// Whether Data has a mesh that this set makes, from its mod or from the last build.
+    pub fn has_mesh(&self, set: &Set) -> bool {
+        let data = self.folder.parent().and_then(Path::parent);
+        let mut meshes = set.meshes().into_iter();
+        data.is_some_and(|data| meshes.any(|mesh| data.join(local(&mesh)).is_file()))
+    }
+
     /// A file with sliders for this set.
     pub fn beside(&self, set: &Set, file: &str) -> Option<PathBuf> {
         let shapes = self.folder.join("ShapeData");
@@ -729,7 +744,8 @@ pub fn stays_inside(output: &str) -> bool {
         .any(|part| part == ".." || part.contains(is_wrong))
 }
 
-fn presets_in(file: &Path) -> io::Result<Vec<Preset>> {
+/// Also for NPC looks.
+pub fn presets_in(file: &Path) -> io::Result<Vec<Preset>> {
     let mut all: Vec<Preset> = Vec::new();
     for tag in tags(&text(file)?).filter(|t| !t.end) {
         if let Some(preset) = all.last_mut().filter(|_| tag.name != "Preset") {

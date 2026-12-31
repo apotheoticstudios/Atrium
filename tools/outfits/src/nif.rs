@@ -6,7 +6,8 @@ use std::path::Path;
 
 /// `None` if this is no mesh of Skyrim.
 pub fn names(file: &Path) -> Option<BTreeSet<Vec<u8>>> {
-    Some(start(&mut File::open(file).ok()?)?.names)
+    let names = start(&mut File::open(file).ok()?)?.names;
+    Some(names.into_iter().collect())
 }
 
 /// Whether a mesh with these names moves with FSMP.
@@ -54,8 +55,8 @@ fn limbs(file: &Path) -> Option<[(bool, bool); 4]> {
     let mut file = File::open(file).ok()?;
     let head = start(&mut file)?;
     let (mut at, mut parts) = (head.end, Vec::new());
-    for (is_skin, size) in head.blocks {
-        if is_skin {
+    for (kind, size) in head.blocks {
+        if kind == b"BSDismemberSkinInstance" {
             let mut skin = Vec::new();
             file.seek(SeekFrom::Start(at)).ok()?;
             file.by_ref().take(size).read_to_end(&mut skin).ok()?;
@@ -97,12 +98,13 @@ pub fn whole(file: &Path) -> Option<bool> {
 }
 
 /// What is before the shapes themselves.
-struct Head {
-    names: BTreeSet<Vec<u8>>,
+pub struct Head {
+    /// Blocks name them by their place here.
+    pub names: Vec<Vec<u8>>,
     /// Where it ends, and the first block starts.
-    end: u64,
-    /// Whether each block says which parts of the body a shape has, and its size.
-    blocks: Vec<(bool, u64)>,
+    pub end: u64,
+    /// The kind of each block, and its size.
+    pub blocks: Vec<(Vec<u8>, u64)>,
 }
 
 fn start(file: &mut File) -> Option<Head> {
@@ -114,7 +116,7 @@ fn start(file: &mut File) -> Option<Head> {
     })
 }
 
-fn head_in(bytes: &[u8]) -> Option<Head> {
+pub fn head_in(bytes: &[u8]) -> Option<Head> {
     let line = bytes.iter().position(|b| *b == b'\n')?;
     let mut rest = Rest(&bytes[line + 1..]);
     let (version, _endian, user) = (rest.number(4)?, rest.number(1)?, rest.number(4)?);
@@ -126,17 +128,16 @@ fn head_in(bytes: &[u8]) -> Option<Head> {
     for _ in 0..3 {
         rest.text(1)?;
     }
-    let kinds = (0..rest.number(2)?).map(|_| rest.text(4));
-    let skin = |kind: Option<&[u8]>| Some(kind? == b"BSDismemberSkinInstance");
-    let is_skin = kinds.map(skin).collect::<Option<Vec<_>>>()?;
+    let names = (0..rest.number(2)?).map(|_| rest.text(4));
+    let names = names.collect::<Option<Vec<_>>>()?;
     // The kind and the size of each block.
     let mut kinds = Rest(rest.take(blocks.checked_mul(2)?)?);
     let mut sizes = Rest(rest.take(blocks.checked_mul(4)?)?);
     let block = |_| {
         // The highest bit is for something else.
         let kind = kinds.number(2)? & 0x7fff;
-        let is_skin = is_skin.get(kind).copied().unwrap_or(false);
-        Some((is_skin, sizes.number(4)? as u64))
+        let kind = names.get(kind).copied().unwrap_or_default();
+        Some((kind.to_vec(), sizes.number(4)? as u64))
     };
     let blocks = (0..blocks).map(block).collect::<Option<_>>()?;
     let (count, _longest) = (rest.number(4)?, rest.number(4)?);
@@ -151,17 +152,17 @@ fn head_in(bytes: &[u8]) -> Option<Head> {
     })
 }
 
-struct Rest<'a>(&'a [u8]);
+pub struct Rest<'a>(pub &'a [u8]);
 
 impl<'a> Rest<'a> {
-    fn take(&mut self, length: usize) -> Option<&'a [u8]> {
+    pub fn take(&mut self, length: usize) -> Option<&'a [u8]> {
         let (taken, rest) = self.0.split_at_checked(length)?;
         self.0 = rest;
         Some(taken)
     }
 
     /// The lowest byte comes first.
-    fn number(&mut self, bytes: usize) -> Option<usize> {
+    pub fn number(&mut self, bytes: usize) -> Option<usize> {
         let bytes = self.take(bytes)?.iter().rev();
         Some(bytes.fold(0, |all, byte| all << 8 | usize::from(*byte)))
     }
@@ -192,10 +193,9 @@ mod tests {
         let head = head_in(&mesh).unwrap();
         assert_eq!(
             (head.end, head.blocks),
-            (mesh.len() as u64, vec![(false, 265)])
+            (mesh.len() as u64, vec![(b"N".to_vec(), 265)])
         );
-        let names = head.names;
-        assert!(names.contains(&b"Body"[..]) && names.contains(&b"Bra"[..]) && names.len() == 2);
+        assert_eq!(head.names, [&b"Body"[..], b"Bra"]);
         // Fallout 4 has another number there, and Skyrim's others are 12 and 20.2.0.7.
         for at in [40, 44, 52] {
             let mut other = mesh.clone();

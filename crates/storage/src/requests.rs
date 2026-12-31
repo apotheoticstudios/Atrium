@@ -224,6 +224,12 @@ pub enum Request {
         target: Target,
         answers: outfits::Answers,
     },
+    /// The outfit with this mesh in 3D, as the next build makes it.
+    OutfitModel {
+        target: Target,
+        answers: outfits::Answers,
+        mesh: String,
+    },
     /// Builds what has changed. `KeepOutfits` then makes a mod of it.
     BuildOutfits {
         target: Target,
@@ -655,6 +661,14 @@ impl Store {
             Request::Outfits { target, answers } => {
                 json!(self.outfits(outfits::PROGRAM.find(), &target, &answers)?)
             }
+            Request::OutfitModel {
+                target,
+                answers,
+                mesh,
+            } => {
+                let programs = [outfits::PROGRAM, clothing::PROGRAM].map(|own| own.find());
+                self.outfit_model(programs, &target, &answers, &mesh)?
+            }
             Request::BuildOutfits { target, answers } => {
                 let program = outfits::PROGRAM.find();
                 let confirmed = context.picked;
@@ -678,7 +692,7 @@ impl Store {
                 woman,
             } => {
                 let program = clothing::PROGRAM.find();
-                self.clothing_model(program, &target, &thing, woman)?
+                self.clothing_model(program, &target, &thing, woman, None)?
             }
             Request::KeepClothing { target, rules } => {
                 let program = clothing::PROGRAM.find();

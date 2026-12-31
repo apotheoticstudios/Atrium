@@ -258,12 +258,8 @@ pub fn plan(project: &Project, answers: &Answers, shaped_in_game: bool) -> Plan 
             let mut answers = equal.iter().filter(|s| answers.sets.contains(&s.name));
             set = answers.next().unwrap_or(&own);
             let sets = equal.iter().map(|s| (s.name.clone(), mod_of(project, s)));
-            let shapes = equal.iter().filter_map(|s| {
-                let file = project.shapes(s).filter(|file| file.is_file())?;
-                let file = file.strip_prefix(&project.folder).ok()?;
-                let file = file.to_string_lossy().replace('/', "\\");
-                Some((s.name.clone(), format!("CalienteTools\\BodySlide\\{file}")))
-            });
+            let shapes = equal.iter();
+            let shapes = shapes.filter_map(|s| Some((s.name.clone(), project.starts_from(s)?)));
             choice = Some(Choice {
                 mesh: set.output.clone(),
                 sets: sets.collect(),
