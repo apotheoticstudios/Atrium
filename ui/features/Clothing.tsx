@@ -24,6 +24,7 @@ import {
   Tiles,
   type Tile,
 } from './Bench'
+import { Row } from './Crowd'
 import {
   alike,
   CREATURES,
@@ -39,6 +40,7 @@ import {
   turnOf,
   usePictures,
   type Own,
+  type Pictures,
 } from './Garments'
 import {
   branches,
@@ -327,7 +329,7 @@ export function Clothing({
   const gives = (mod: ClothingMod) => closets.get(mod.name)!.counts.size > 0
   const fresh = mods.filter((mod) => !mod.worn && gives(mod))
   const used = mods.filter(({ name }) => clothes[name] !== null)
-  const towns = is.towns ?? []
+  const { towns = [], idle: lost = [] } = is
   const named = [...is.groups, ...towns.map(({ npcs, rule }) => ({ name: rule.name, npcs }))]
   const size = (group: string) => named.find(({ name }) => name === group)?.npcs ?? 0
   // Skyrim does not have all groups if it is another version.
@@ -563,6 +565,16 @@ export function Clothing({
       },
     },
   }
+  const few = (group?: string) => (
+    <Few
+      {...{ everybody, group, thing, pictures }}
+      go={(name) => {
+        const all = everybody.filter((one) => one.name === name)
+        const ids = all.flatMap(({ id, other_records }) => [id, ...other_records])
+        meet(together(personal, knownAs({ name, ids }, all)))
+      }}
+    />
+  )
   /** Those that the game makes from others who are in the list. */
   const asPicked = (group: string) => plan?.as_picked?.[group] ?? 0
   /** "285 of 316 get new clothes" */
@@ -1045,6 +1057,7 @@ export function Clothing({
     return (
       <>
         {rule && troubles(rule)}
+        {few(name)}
         {plan && !looking && whys.length > 0 && (
           <Part title="Who keeps their own clothes" about={whys.join(' ')} />
         )}
@@ -1334,6 +1347,7 @@ export function Clothing({
             />
           </Part>
         )}
+        {few()}
         <Sliders
           {...sliders}
           title="Clothing types"
@@ -1641,31 +1655,52 @@ export function Clothing({
             />
           )
         ) : at.startsWith(MODS) ? (
-          <ul className="at-facts mods" aria-label="Clothes of your mods">
-            {listed.map((mod) => (
-              <li key={mod.name}>
-                {cover(mod)}
-                <div>
-                  <button className="at-link t-body" onClick={() => go(MOD + mod.name)}>
-                    {title(mod)}
-                  </button>
-                  <span className="t-small muted">
-                    {clothes[mod.name] === null ? 'Nobody gets its clothes' : about(mod)}
+          <>
+            <ul className="at-facts mods" aria-label="Clothes of your mods">
+              {listed.map((mod) => (
+                <li key={mod.name}>
+                  {cover(mod)}
+                  <div>
+                    <button className="at-link t-body" onClick={() => go(MOD + mod.name)}>
+                      {title(mod)}
+                    </button>
+                    <span className="t-small muted">
+                      {clothes[mod.name] === null ? 'Nobody gets its clothes' : about(mod)}
+                    </span>
+                  </div>
+                  {turnMod(mod)}
+                </li>
+              ))}
+              {!listed.length && (
+                <li>
+                  <span className="t-body muted">
+                    {mods.length
+                      ? 'No mod and no item has this name.'
+                      : 'No mod in this profile has clothes.'}
                   </span>
-                </div>
-                {turnMod(mod)}
-              </li>
-            ))}
-            {!listed.length && (
-              <li>
-                <span className="t-body muted">
-                  {mods.length
-                    ? 'No mod and no item has this name.'
-                    : 'No mod in this profile has clothes.'}
-                </span>
-              </li>
+                </li>
+              )}
+            </ul>
+            {lost.length > 0 && !query.trim() && (
+              <Part
+                title="Mods that dress nobody"
+                about="They have a list of who wears what, but none of the clothes in it are here."
+              >
+                <ul className="at-facts">
+                  {lost.map(({ name, title = name, needs }) => (
+                    <li key={name}>
+                      <span className="t-body">{title}</span>
+                      <span className="t-small muted">
+                        {needs.length
+                          ? `They are in ${list(needs)}, which ${needs.length === 1 ? 'is' : 'are'} not on`
+                          : 'No mod that is on has them'}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              </Part>
             )}
-          </ul>
+          </>
         ) : group ? (
           <>
             {town && (
@@ -1797,6 +1832,36 @@ function Long<T>({ all, children }: { all: T[]; children: (one: T) => ReactNode 
       <ShowMore left={all.length - most} go={() => setMost(most * 2)} />
     </>
   )
+}
+
+/** A few of those who get new clothes. One alone, or the same for all of them, says nothing. */
+function Few({
+  everybody,
+  group,
+  thing,
+  pictures,
+  go,
+}: {
+  everybody: Somebody[]
+  /** Only these. */
+  group?: string
+  thing: (gets: Worn, more: Worn[]) => Thing
+  pictures: Pictures
+  go: (name: string) => void
+}) {
+  const all = useMemo(
+    () =>
+      everybody.flatMap((one) => {
+        if (!('gets' in one) || one.what === 'piece') return []
+        if (group !== undefined && ![one.group, one.town].includes(group)) return []
+        const { id, name, woman, or = [] } = one
+        const { name: about, of } = thing(one.gets, one.also)
+        return [{ id, name, of, about, woman, isExample: or.length > 0 }]
+      }),
+    [everybody, group],
+  )
+  if (new Set(all.map(({ of }) => of)).size < 2) return null
+  return <Row all={all} icon="clothing" pictures={pictures} go={({ name }) => go(name)} />
 }
 
 /** Those who get something come first, by their groups. Whoever never changes stays in their place.

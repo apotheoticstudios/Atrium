@@ -957,118 +957,57 @@ fn finds_files_that_no_program_reads() {
 }
 
 #[test]
-fn copies_files_to_where_they_are_read() {
-    let folder = folder("repair", town());
-    let output = folder.0.join("out");
-    let repair = || -> Value {
-        let mut program = Command::new(env!("CARGO_BIN_EXE_atrium-clothing"));
-        let done = program.arg("repair").arg(folder.data()).arg(&output);
-        let done = done.output().unwrap();
-        assert!(
-            done.status.success(),
-            "{}",
-            String::from_utf8_lossy(&done.stderr)
-        );
-        serde_json::from_slice(&done.stdout).unwrap()
-    };
-    let both = |copied: Value, removed: Value| json!({"copied": copied, "removed": removed});
-    let text = |name: &str| fs::read_to_string(output.join(name)).unwrap();
-    for (name, text) in [
-        ("A_KID.ini", "Keyword = A|Armor"),
-        ("B_SWAP.ini", "\u{feff}[Forms]\n"),
-        // Its mod has both.
-        ("C_KID.ini", "Keyword = Old|Armor"),
-        ("KeywordItemDistributor/C_KID.ini", "Keyword = New|Armor"),
-        // No version reads these.
-        ("D_kid.ini", ""),
-        ("SKSE/Plugins/E_KID.ini", ""),
-        ("F_DISTR.ini", ""),
-    ] {
-        other_mod(&folder, name, text);
-    }
-    // Without the programs nobody knows what they would read.
-    assert_eq!(repair(), both(json!([]), json!([])));
-    install(&folder, "Data\\", "Data\\");
-    assert_eq!(repair(), both(json!([]), json!([])));
-    assert!(!output.exists());
-
-    install(&folder, NEW[0], NEW[1]);
-    let (a, b) = (
-        "KeywordItemDistributor/A_KID.ini",
-        "BaseObjectSwapper/B_SWAP.ini",
-    );
-    assert_eq!(repair(), both(json!([a, b]), json!([])));
-    let mark = "; Copied by Atrium from the other folder. Changes are lost.\n";
-    assert_eq!(text(a), format!("{mark}Keyword = A|Armor"));
-    assert_eq!(text(b), format!("\u{feff}{mark}[Forms]\n"));
-
-    // As a mod in the game, the copies are no reason to stop making them.
-    for name in [a, b] {
-        other_mod(&folder, name, &text(name));
-    }
-    other_mod(&folder, "A_KID.ini", "Keyword = Changed|Armor");
-    assert_eq!(repair(), both(json!([a, b]), json!([])));
-    assert_eq!(text(a), format!("{mark}Keyword = Changed|Armor"));
-    let report = run(&folder, "check", None).unwrap();
-    assert_eq!(report["files"], 9);
-    let left: Vec<_> = check(&folder)
-        .iter()
-        .map(|file| file["file"].clone())
-        .collect();
-    assert_eq!(left, ["D_kid.ini", "SKSE/Plugins/E_KID.ini"]);
-
-    // The mod is gone. What is not from Atrium stays.
-    fs::remove_file(folder.data().join("A_KID.ini")).unwrap();
-    fs::write(output.join("KeywordItemDistributor/Mine_KID.ini"), "").unwrap();
-    assert_eq!(repair(), both(json!([b]), json!([a])));
-    assert!(output.join("KeywordItemDistributor/Mine_KID.ini").exists());
-
-    // Back to the old version, which reads the Data folder.
-    install(&folder, NEW[0], "Data\\");
-    assert_eq!(repair(), both(json!([]), json!([b])));
-    other_mod(&folder, "BaseObjectSwapper/New_SWAP.ini", "");
-    assert_eq!(repair(), both(json!(["New_SWAP.ini"]), json!([])));
-    let copy = text("New_SWAP.ini");
-    other_mod(&folder, "New_SWAP.ini", &copy);
-
-    // And to the new one again. A copy is never copied, even if it is all that is left.
-    install(&folder, NEW[0], NEW[1]);
-    fs::remove_file(folder.data().join("BaseObjectSwapper/New_SWAP.ini")).unwrap();
-    assert_eq!(repair(), both(json!([b]), json!(["New_SWAP.ini"])));
-
-    // Two more programs have a folder of their own now.
-    for (name, old) in [
+fn it_knows_the_folder_of_each_program() {
+    let folder = folder("folders", town());
+    for (name, file) in [
         ("AnimObjectSwapper", "G_ANIO.ini"),
         ("CraftingRecipeDistributor", "H_CRD.ini"),
     ] {
         let dll = format!("SKSE/Plugins/po3_{name}.dll");
         other_mod(&folder, &dll, &format!("Data\\{name}"));
-        other_mod(&folder, old, "");
+        other_mod(&folder, file, "");
     }
-    let unread = check(&folder);
-    let unread = unread.iter().find(|file| file["file"] == "G_ANIO.ini");
+    let faults = check(&folder);
+    let unread =
+        |file: &str| faults.iter().find(|one| one["file"] == file).unwrap()["unread"].clone();
     let only = "This version of AnimObject Swapper only reads the folder AnimObjectSwapper.";
-    assert_eq!(unread.unwrap()["unread"], only);
-    let (g, h) = (
-        "AnimObjectSwapper/G_ANIO.ini",
-        "CraftingRecipeDistributor/H_CRD.ini",
+    assert_eq!(unread("G_ANIO.ini"), only);
+    assert!(
+        unread("H_CRD.ini")
+            .as_str()
+            .unwrap()
+            .ends_with("CraftingRecipeDistributor.")
     );
-    assert_eq!(repair(), both(json!([b, g, h]), json!([])));
-    for name in [g, h] {
-        other_mod(&folder, name, "Nothing = 0x999~Skyrim.esm");
-    }
-    let wrong = check(&folder);
-    let wrong = wrong
-        .iter()
-        .filter(|file| file["file"] == g || file["file"] == h);
-    assert_eq!(wrong.count(), 2);
+}
 
-    // Never over a file of somebody else.
-    other_mod(&folder, "Mine_KID.ini", "");
-    let mut program = Command::new(env!("CARGO_BIN_EXE_atrium-clothing"));
-    let done = program.arg("repair").arg(folder.data()).arg(&output);
-    assert!(!done.output().unwrap().status.success());
-    assert_eq!(text("KeywordItemDistributor/Mine_KID.ini"), "");
+#[test]
+fn it_names_files_that_dress_nobody() {
+    let folder = folder("idle", town());
+    for (file, text) in [
+        (
+            "Coats_DISTR.ini",
+            "Outfit = 0x800~Coats.esp|NONE|0x1~Skyrim.esm\nOutfit = 0x801~Coats.esp",
+        ),
+        (
+            "Named_DISTR.ini",
+            "Keyword = Rich|NONE\nOutfit = LostOutfit|NONE",
+        ),
+        (
+            "Half_DISTR.ini",
+            "Outfit = 0x800~Coats.esp\nOutfit = TownOutfit",
+        ),
+        ("Gold_DISTR.ini", "Item = 0x800~Coats.esp"),
+    ] {
+        other_mod(&folder, file, text);
+    }
+    let choices = run(&folder, "choices", None).unwrap();
+    assert_eq!(
+        choices["idle"],
+        json!([
+            {"name": "Coats_DISTR.ini", "needs": ["Coats.esp"]},
+            {"name": "Named_DISTR.ini", "needs": []},
+        ])
+    );
 }
 
 /// What the check says about a file of another mod, as "line: why" and the missing plugins.

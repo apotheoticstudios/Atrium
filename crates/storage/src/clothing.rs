@@ -113,6 +113,9 @@ struct Choices {
     #[serde(default)]
     towns: Vec<Value>,
     mods: Vec<Value>,
+    /// Files of mods for SPID that dress nobody, because their clothes are not there.
+    #[serde(default)]
+    idle: Vec<Value>,
     /// All adults, also those whom no rule is about.
     npcs: Vec<Adult>,
 }
@@ -254,6 +257,11 @@ impl Choices {
             } else {
                 (*name).clone().into()
             };
+        }
+        for one in &mut self.idle {
+            if let Some(name) = name_of(one) {
+                one["title"] = (*name).clone().into();
+            }
         }
     }
 }

@@ -706,6 +706,29 @@ test('it says who changes with the next save, and one person can get something e
   expect(sent.at(-1)!.turns).toBeUndefined()
 })
 
+test('a few people show what they wear, and a press opens the page of one', async () => {
+  const [first, ...others] = PLAN.plan!.npcs
+  let npcs = PLAN.plan!.npcs
+  await made(() => ({ ...PLAN, plan: { ...PLAN.plan!, npcs } }))
+  await press('Dress everyone')
+  await looked()
+  // All of them wear the same.
+  expect(document.querySelector('.crowd')).toBeNull()
+  npcs = [{ ...first!, gets: { id: '0x9~Silk.esp', name: 'Silk' } }, ...others]
+  await press('New clothes for everyone else')
+  await looked()
+  const names = () =>
+    [...document.querySelectorAll('.crowd button')].map((one) => one.getAttribute('aria-label')!)
+  const some = names()
+  expect(some).toHaveLength(12)
+  await press('Show others')
+  expect(names()).not.toEqual(some)
+  await open('Guards')
+  expect(names()).toEqual(some)
+  await press(some[0]!)
+  expect(text('.at-logbar h2')).toBe(some[0])
+})
+
 test('the switch for followers moves before the program has looked again', async () => {
   await made(() => PLAN)
   await press('Dress everyone')

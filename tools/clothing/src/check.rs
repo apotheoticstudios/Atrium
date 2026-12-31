@@ -1,6 +1,5 @@
 //! Which rules of all mods do nothing, and why. The programs only write that into their logs.
 use crate::person::same;
-use crate::repair::shown;
 use atrium_plugins::{Data, Game, Id};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
@@ -105,7 +104,7 @@ pub fn check(game: &Game, data: &Path) -> io::Result<Report> {
                 let is_in = |folder: &str| path.parent() == Some(&data.join(folder));
                 let unread = match reads {
                     None => Some(format!("{name} is not installed.")),
-                    // Its mod or our `repair` has put it into the right folder too.
+                    // Its mod has it in the right folder too.
                     Some(reads) if !is_in(reads) && data.join(reads).join(&*file).is_file() => {
                         report.files += 1;
                         continue;
@@ -508,4 +507,9 @@ fn kid(text: &str) -> Option<String> {
     }
     // Upper and lower case count, and spaces too.
     (!TYPES.contains(&kind)).then(|| format!("KID does not know the type \"{kind}\"."))
+}
+
+/// The same on Windows and elsewhere.
+fn shown(path: &Path) -> String {
+    path.to_string_lossy().replace('\\', "/")
 }

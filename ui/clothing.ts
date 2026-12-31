@@ -147,6 +147,9 @@ export type Clothing = {
   /** In the same order. Whoever is in several is in the first one. */
   groups: { name: string; npcs: number }[]
   mods: ClothingMod[]
+  /** Files of mods that dress nobody, because the clothes in them are not there. `needs` are the
+   * plugins with these, if the file says it. `title` is the mod that the file is from. */
+  idle?: { name: string; title?: string; needs: string[] }[]
   /** All adults, also those whom no rule is about. */
   npcs: ClothingAdult[]
   /** Null without rules. */

@@ -18,7 +18,6 @@ mod model;
 mod person;
 mod picture;
 mod played;
-mod repair;
 mod rules;
 mod skypatcher;
 mod spid;
@@ -45,7 +44,6 @@ atrium-clothing check   <Data folder> <plugins.txt>
 atrium-clothing why     <Data folder> <plugins.txt> <NPC>
 atrium-clothing plan    <Data folder> <plugins.txt> <rules.json>
 atrium-clothing write   <Data folder> <plugins.txt> <rules.json> <output folder>
-atrium-clothing repair  <Data folder> <output folder>
 atrium-clothing picture <Data folder> <plugins.txt> <outfit or piece> ... <output folder>
 atrium-clothing model   <Data folder> <plugins.txt> <men|women> <outfit or piece>
 atrium-clothing played  <po3_SpellPerkItemDistributor.log>
@@ -64,8 +62,7 @@ files for SPID into the output folder. If a rule combines single pieces, a small
 outfits comes with them. `check` prints which rules of all mods do nothing: files
 of SPID, KID, Base Object Swapper, AnimObject Swapper, Crafting Recipe Distributor and SkyPatcher.
 `why` prints which mods and lines decide what an NPC wears, now that all files are installed.
-`repair` writes copies of the files that a newer version does not read any more into the output
-folder, in the folder where it reads them. `picture` draws clothes in their colours into small PNG files
+`picture` draws clothes in their colours into small PNG files
 and prints their names, for men and for women. It never shows a body, and has none of underwear, of
 swimwear and of what is for the night. One with the same name in the folder is still right and
 stays. With `@` and a file, that file has a thing in each line. `model` prints the shapes and the
@@ -92,10 +89,6 @@ fn main() -> ExitCode {
 }
 
 fn run(args: &[&str]) -> Result<String, String> {
-    if let ["repair", data, output] = *args {
-        let repaired = repair::repair(Path::new(data), Path::new(output));
-        return json(&repaired.map_err(|e| e.to_string())?);
-    }
     if let ["played", log] = *args {
         let log = Path::new(log);
         let played = File::open(log).and_then(|file| played::played(BufReader::new(file)));

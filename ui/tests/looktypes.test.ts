@@ -60,13 +60,13 @@ test('a row shows some of the people, always the same ones', () => {
     ({ id, name: id, shape, woman, example }) as NonNullable<Looks['plan']>['npcs'][0]
   const women = Array.from({ length: 30 }, (_, i) => one(`0x${i}~A.esm`, 'Slim', true))
   const { all, some } = someOf(women, presets)
-  expect([all, some.length]).toEqual([30, 12])
+  expect([all.length, some.length]).toEqual([30, 12])
   const names = (some: { one: { id: string } }[]) => some.map(({ one }) => one.id)
   expect(names(someOf([...women].reverse(), presets).some)).toEqual(names(some))
   expect(names(someOf(women, presets, 1).some)).not.toEqual(names(some))
   // Without a shape, or if nobody has measured it, there is nothing to draw.
   const others = [one('a', null, true), one('b', 'Slim', false), one('c', 'Gone', true)]
-  expect(someOf(others, presets).all).toBe(0)
+  expect(someOf(others, presets).all).toEqual([])
   // The game chooses for a guard, also whether it is a woman.
   const guards = [one('d', 'one of Slim, Wide', null, 'Wide'), one('e', 'x', false, 'Wide')]
   const drawn = someOf(guards, presets).some.map(({ shape, isWoman }) => [shape, isWoman])

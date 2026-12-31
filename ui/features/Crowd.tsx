@@ -1,4 +1,5 @@
 import { useMemo, useState } from 'react'
+import type { IconName } from '../icons'
 import type { Looks, Sex } from '../looks'
 import { Part } from './Bench'
 import { Picture, type Pictures } from './Garments'
@@ -16,7 +17,14 @@ const dice = (text: string) => {
   for (let i = 0; i < text.length; i++) number = Math.imul(number ^ text.charCodeAt(i), 16777619)
   return (number ^ (number >>> 15)) >>> 0
 }
-/** Some people who get a shape that can be drawn, always the same ones in each round. */
+/** Some of these, always the same ones in each round. */
+const few = <One extends { id: string }>(all: One[], round: number) =>
+  all
+    .map((one) => ({ one, at: dice(round + one.id) }))
+    .sort((a, b) => a.at - b.at)
+    .slice(0, ROOM)
+    .map(({ one }) => one)
+/** Some people who get a shape that can be drawn. */
 export function someOf(people: Gets[], presets: Looks['presets'], round = 0) {
   const drawn = new Set(presets.flatMap(({ name, sex, form }) => (form ? [sex + name] : [])))
   const has = (sex: Sex, shape?: string | null) => drawn.has(sex + shape)
@@ -24,42 +32,49 @@ export function someOf(people: Gets[], presets: Looks['presets'], round = 0) {
     const shape = one.example ?? one.shape
     const isWoman = one.woman ?? has('female', shape)
     return shape && has(isWoman ? 'female' : 'male', shape)
-      ? [{ one, shape, isWoman, at: dice(round + one.id) }]
+      ? [{ id: one.id, one, shape, isWoman }]
       : []
   })
-  return { all: all.length, some: all.sort((a, b) => a.at - b.at).slice(0, ROOM) }
+  return { all, some: few(all, round) }
 }
 
-/** A row of people as plain figures, which shows what the numbers and choices do. */
-export function Crowd({
-  is,
-  group,
+/** Somebody in a row, and what is drawn for them. */
+export type Figure = {
+  id: string
+  name: string
+  of: string
+  about: string
+  woman?: boolean | null
+  /** The game chooses for each of these. */
+  isExample: boolean
+}
+/** A few of these people in a row, which shows what the numbers and choices do. */
+export function Row({
+  all,
+  icon,
   pictures,
   go,
 }: {
-  is: Looks
-  /** Only these. */
-  group?: string
+  /** The same list as long as nobody changes. */
+  all: Figure[]
+  icon: IconName
   pictures: Pictures
-  go: (one: Gets) => void
+  go: (one: Figure) => void
 }) {
   const [round, setRound] = useState(0)
-  const { all, some } = useMemo(() => {
-    const people = is.plan?.npcs ?? []
-    const own = group === undefined ? people : people.filter((one) => isIn(one, group))
-    return someOf(own, is.presets, round)
-  }, [is, group, round])
+  const some = useMemo(() => few(all, round), [all, round])
   if (some.length < 2) return null
-  const isExample = some.some(({ one }) => one.example)
   return (
     <Part
       title="A few of them"
       about={
         'Press one to open their page.' +
-        (isExample ? ' The game chooses for each guard and bandit, so those are examples.' : '')
+        (some.some(({ isExample }) => isExample)
+          ? ' The game chooses for each guard and bandit, so those are examples.'
+          : '')
       }
       aside={
-        all > ROOM && (
+        all.length > ROOM && (
           <button className="at-btn t-small" onClick={() => setRound(round + 1)}>
             Show others
           </button>
@@ -67,18 +82,41 @@ export function Crowd({
       }
     >
       <ul className="crowd" aria-label="A few of them">
-        {some.map(({ one, shape, isWoman }) => (
+        {some.map((one) => (
           <li key={one.id}>
             <button
               aria-label={one.name}
-              {...hint(`${one.name}: ${shape}`)}
+              {...hint(`${one.name}: ${one.about}`)}
               onClick={() => go(one)}
             >
-              <Picture of={shape} woman={isWoman} icon="figure" pictures={pictures} />
+              <Picture of={one.of} woman={one.woman} icon={icon} pictures={pictures} />
             </button>
           </li>
         ))}
       </ul>
     </Part>
   )
+}
+
+/** The same for people as plain figures with their shapes. */
+export function Crowd({
+  is,
+  group,
+  ...row
+}: {
+  is: Looks
+  /** Only these. */
+  group?: string
+  pictures: Pictures
+  go: (one: Figure) => void
+}) {
+  const all = useMemo(() => {
+    const people = is.plan?.npcs ?? []
+    const own = group === undefined ? people : people.filter((one) => isIn(one, group))
+    return someOf(own, is.presets).all.map(({ one, shape, isWoman }) => ({
+      ...{ id: one.id, name: one.name, of: shape, about: shape },
+      ...{ woman: isWoman, isExample: !!one.example },
+    }))
+  }, [is, group])
+  return <Row {...row} all={all} icon="figure" />
 }

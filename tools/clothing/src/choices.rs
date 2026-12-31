@@ -140,6 +140,14 @@ struct Mod {
     left_out: usize,
 }
 
+/// A file for SPID of another mod that dresses nobody, because all its clothes are not there.
+#[derive(Serialize)]
+struct Idle {
+    name: String,
+    /// The plugins with these clothes, if it says which ones.
+    needs: BTreeSet<String>,
+}
+
 #[derive(Serialize)]
 pub struct Choices {
     /// Rules that dress everybody in a group with what the mods have.
@@ -148,6 +156,7 @@ pub struct Choices {
     groups: Vec<Group>,
     towns: Vec<Town>,
     mods: Vec<Mod>,
+    idle: Vec<Idle>,
     outfits: Vec<Choice>,
     pieces: Vec<Choice>,
     factions: Vec<Choice>,
@@ -318,6 +327,7 @@ pub fn choices(game: &Game, others: &Others) -> Choices {
         groups,
         towns,
         mods,
+        idle: idle(others),
         outfits,
         pieces,
         factions: counted(factions, &|id| Some(game.other(id)?.editor_id.clone())),
@@ -325,6 +335,32 @@ pub fn choices(game: &Game, others: &Others) -> Choices {
         npcs,
         plugins,
     }
+}
+
+/// shortcut: only for SPID, since the reader for SkyPatcher skips such lines.
+fn idle(others: &Others) -> Vec<Idle> {
+    let mut files: BTreeMap<&str, (bool, BTreeSet<String>)> = BTreeMap::new();
+    for line in &others.spid {
+        let file = line
+            .place
+            .rsplit_once(", line ")
+            .map_or("", |(file, _)| file);
+        match (&line.lacks, line.gives) {
+            (Some(plugin), _) => {
+                let (_, needs) = files.entry(file).or_default();
+                needs.extend(Some(plugin.clone()).filter(|name| !name.is_empty()));
+            }
+            (None, Some(_)) => files.entry(file).or_default().0 = true,
+            _ => (),
+        }
+    }
+    let files = files.into_iter().filter(|(_, (works, _))| !works);
+    files
+        .map(|(name, (_, needs))| Idle {
+            name: name.into(),
+            needs,
+        })
+        .collect()
 }
 
 fn types() -> Types {

@@ -122,6 +122,8 @@ struct Name {
 pub struct Line {
     pub place: String,
     pub gives: Option<(What, Id)>,
+    /// It is for clothes that are not there. The plugin with them, if the line says which one.
+    pub lacks: Option<String>,
     /// The keyword that it gives, in lower case.
     keyword: Option<String>,
     /// In lower case.
@@ -199,6 +201,16 @@ fn line(game: &Game, place: String, text: &str) -> Option<Line> {
         (None, None | Some(What::Piece)) => Some((What::Piece, id)),
         _ => None,
     });
+    let lacks = given.is_none() && [Some(What::Outfit), Some(What::Sleep)].contains(&what);
+    let lacks = lacks.then(|| {
+        let plugin = fields[0].split_once('~').map_or("", |(_, plugin)| plugin);
+        let is_gone = !plugin.is_empty() && game.plugin(plugin.trim()).is_none();
+        if is_gone {
+            plugin.trim().into()
+        } else {
+            String::new()
+        }
+    });
     let digits = |text: &&str| {
         let text = text.trim_end_matches(|c: char| !c.is_ascii_digit());
         text.parse()
@@ -210,6 +222,7 @@ fn line(game: &Game, place: String, text: &str) -> Option<Line> {
     Some(Line {
         place,
         gives: given,
+        lacks,
         keyword: (kind == "Keyword").then(|| fields[0].to_lowercase()),
         strings: filter(fields[1], true)?.map(|text| Name {
             text: text.to_lowercase(),
