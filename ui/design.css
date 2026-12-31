@@ -6666,6 +6666,7 @@ body {
 }
 .at-pane .groups > li > .at-link {
   justify-self: start;
+  text-align: left;
 }
 .at-pane .mods > li {
   grid-template-columns: 48px minmax(0, 1fr) 64px;
@@ -6821,7 +6822,7 @@ body {
   grid-template-columns: minmax(0, 1fr) auto;
 }
 .at-pane .results > li:has(> select) {
-  grid-template-columns: minmax(0, 1fr) 320px;
+  grid-template-columns: minmax(0, 1fr) minmax(200px, 40%);
 }
 .at-pane .results > li > :is(button, select) {
   grid-area: 1 / 2 / 3 / 3;

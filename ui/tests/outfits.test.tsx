@@ -428,7 +428,7 @@ test('Atrium chooses by itself, says why, and can be told otherwise', async () =
       [...line.querySelectorAll('span, option')].map((one) => one.textContent),
     )
   expect(versions()).toEqual([
-    ['Cape', 'Nothing says which one is right', 'Automatic: Cape', 'Cape', 'Cape 2'],
+    ['Cape', 'Atrium is not sure which one is right', 'Automatic: Cape', 'Cape', 'Cape 2'],
     ['Robe', 'It wins here', 'Automatic: Robe', 'Robe', 'Robe (HDT) (Robes 1.0)'],
   ])
   await type(labelled('Version of Robe'), 'Robe (HDT)')

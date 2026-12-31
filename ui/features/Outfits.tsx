@@ -278,7 +278,7 @@ export function Outfits({
             name: chosen,
             more: mine(choice, sets)
               ? 'Your own choice'
-              : (automatic.why ?? 'Nothing says which one is right'),
+              : (automatic.why ?? 'Atrium is not sure which one is right'),
             aside: (
               <Select
                 label={`Version of ${chosen}`}

@@ -414,6 +414,22 @@ const TWO: Looks = {
   },
 }
 
+test('an answer that the window cannot show does not take the rest of Atrium with it', async () => {
+  let broken = true
+  const report = console.error
+  console.error = () => {}
+  await made(() => (broken ? ({ ...IS, groups: undefined } as unknown as Looks) : IS))
+  await until(() => status()?.startsWith('Something in this window'))
+  expect(text('.at-bench h1, .at-bench h2')).toBe('NPC looks')
+  await press('Try again')
+  expect(status()).toContain('Something in this window')
+  await press('Close')
+  expect(dialog()).toBeNull()
+  expect(button('Run NPC looks')).toBeDefined()
+  broken = false
+  console.error = report
+})
+
 test('what nobody should get by chance can be turned off', async () => {
   const curvy = { name: 'Curvy', sex: 'female' as const, fits: true }
   const presets = [...TWO.presets, curvy, { name: 'Tall', sex: 'female' as const, fits: false }]

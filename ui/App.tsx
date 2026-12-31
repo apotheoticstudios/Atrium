@@ -26,6 +26,7 @@ import { useLoot } from './features/loot'
 import { Empty } from './features/Empty'
 import { failure, type Failure } from './features/failure'
 import { newestFirst, nexusId } from './features/format'
+import { Guard } from './features/Guard'
 import { hint, Hints } from './features/Hint'
 import { EventDetails } from './features/EventDetails'
 import { useEdited } from './features/edited'
@@ -70,6 +71,7 @@ import type { ProblemsApi } from './problems'
 import type { Desk, Section } from './requests'
 import { useSites, type SitesApi } from './sites'
 import { BESIDE, isOwn } from './launcher'
+import { TOOLS } from './modsettings'
 import type { Check, LaunchAction, LauncherApi, LaunchState } from './launcher'
 import type { LogsApi } from './logs'
 import type { LootApi } from './loot'
@@ -1589,48 +1591,56 @@ export function App(props: AppProps) {
           close={() => setEditing(null)}
         />
       )}
-      {popup?.kind === 'outfits' && (
-        <Outfits
-          outfits={outfits}
-          name={saved.name}
-          off={running.includes('game') ? 'Close Skyrim to build outfits.' : (held ?? off)}
-          deploy={current ? undefined : () => void deploy.press()}
+      {popup && (
+        <Guard
+          key={popup.kind}
+          title={{ ...TOOLS, settings: 'Mod settings' }[popup.kind as keyof typeof BESIDE]}
           close={() => setPopup(undefined)}
         >
-          {inside && notice}
-        </Outfits>
-      )}
-      {popup?.kind === 'clothing' && (
-        <Clothing clothing={clothing} who={popup.who} open={opener} {...frame}>
-          {inside && notice}
-        </Clothing>
-      )}
-      {popup?.kind === 'looks' && (
-        <Looks looks={looks} who={popup.who} open={opener} {...frame}>
-          {inside && notice}
-        </Looks>
-      )}
-      {popup?.kind === 'settings' && props.desk && (
-        <ModSettings
-          key={saved.id}
-          at={popup.at}
-          desk={props.desk}
-          profile={saved}
-          others={data.profiles.filter(({ id }) => id !== saved.id)}
-          installed={installed}
-          off={running.includes('game') ? 'Close Skyrim to change settings.' : held}
-          deploy={{
-            off: held ?? off,
-            go: (at = popup.at) => {
-              setPopup(undefined)
-              void deploy.before(() => setPopup({ ...popup, at, note: null }))
-            },
-          }}
-          save={save}
-          refresh={() => perform({ type: 'load' })}
-          tell={setNote}
-          close={() => setPopup(undefined)}
-        />
+          {popup?.kind === 'outfits' && (
+            <Outfits
+              outfits={outfits}
+              name={saved.name}
+              off={running.includes('game') ? 'Close Skyrim to build outfits.' : (held ?? off)}
+              deploy={current ? undefined : () => void deploy.press()}
+              close={() => setPopup(undefined)}
+            >
+              {inside && notice}
+            </Outfits>
+          )}
+          {popup?.kind === 'clothing' && (
+            <Clothing clothing={clothing} who={popup.who} open={opener} {...frame}>
+              {inside && notice}
+            </Clothing>
+          )}
+          {popup?.kind === 'looks' && (
+            <Looks looks={looks} who={popup.who} open={opener} {...frame}>
+              {inside && notice}
+            </Looks>
+          )}
+          {popup?.kind === 'settings' && props.desk && (
+            <ModSettings
+              key={saved.id}
+              at={popup.at}
+              desk={props.desk}
+              profile={saved}
+              others={data.profiles.filter(({ id }) => id !== saved.id)}
+              installed={installed}
+              off={running.includes('game') ? 'Close Skyrim to change settings.' : held}
+              deploy={{
+                off: held ?? off,
+                go: (at = popup.at) => {
+                  setPopup(undefined)
+                  void deploy.before(() => setPopup({ ...popup, at, note: null }))
+                },
+              }}
+              save={save}
+              refresh={() => perform({ type: 'load' })}
+              tell={setNote}
+              close={() => setPopup(undefined)}
+            />
+          )}
+        </Guard>
       )}
       {shown && (
         <EventDetails
