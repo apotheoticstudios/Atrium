@@ -19,6 +19,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 - Session Atrium pages, 2026-12-31: a beginner's guide and the text for the page on Nexus Mods, with pictures. Files: `docs/guide.md`, `docs/nexus-page.md`, `docs/pictures`, `README.md`.
 - A faster **Move library** and **Check library files**, 2026-12-31: in `crates/storage/src` `place.rs`, `unpack/threads.rs` and only `verify` with its tests in `health.rs`; in `ui/features` `CheckFiles.tsx`, `Rescue.tsx` and only `Bar` in `Dialog.tsx`.
+- Two mods that do not work together, 2026-12-31: a mark in the menu of a mod, a line on Problems, and the same rules of collections. It takes format 15 of the library. Files: in `crates/storage/src` `lib.rs`, `library.rs` (only `delete_version`), `needs.rs`, `clashes.*`, `requests.rs`, `solved.rs` (only `counts`), `backups.rs` (tests), `collections/manifest.rs`, `collections/profile.rs`; in `ui` `problems.ts`, `main.tsx`, `App.tsx`, `tests/app.tsx`, `features/ModNeeds.tsx`, `Clashes.tsx`, `Mods.tsx`, `Problems.tsx`, `fixes.ts`.
 
 ## Hands-on queue for Codex
 
