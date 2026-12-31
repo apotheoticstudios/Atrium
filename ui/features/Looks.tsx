@@ -165,8 +165,8 @@ export function Looks({
   const [wanted, setWanted] = useState('')
   const works = percent ?? (is ? saving || looking : !error && !deploy)
   const nothing = !all.everybody && !all.rules.length && all.player === null && !all.heights
-  // A damaged plugin is no reason to clear the list.
-  const none = error.includes('Nobody knows which people in ') ? all : NONE
+  // Nothing else gets better without the list.
+  const none = error.startsWith('Atrium cannot read your choices.') ? NONE : all
   const acts = { maker, none, idle: nothing && !is?.saved, off, deploy }
   const { lines, dressed } = useMemo(() => inOrder(is), [is])
   const pictures = usePictures(async (textures) => {

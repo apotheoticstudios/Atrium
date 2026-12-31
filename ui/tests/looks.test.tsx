@@ -1319,10 +1319,11 @@ test('a failure is in the window, and can be tried again', async () => {
 })
 
 test('a list that the program refuses can be cleared', async () => {
-  await made(({ rules }) => (rules.length ? 'This rule is damaged.' : IS))
+  const said = 'Atrium cannot read your choices. Clear the list.'
+  await made(({ rules }) => (rules.length ? said : IS))
   await go('Guards')
   await choose('Shape of men for Guards', 'Lean')
-  await until(() => status() === 'This rule is damaged.')
+  await until(() => status() === said)
   await press('Clear the list')
   await until(() => button('Give everyone a look'))
   expect(button('Clear the list')).toBeUndefined()

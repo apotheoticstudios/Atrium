@@ -379,7 +379,19 @@ fn write(ready: &Ready, rules: &Rules) -> Result<(Option<Plan>, Files)> {
     let mut command = ready.command("write");
     command.arg(&list).arg(&output).arg("--json");
     // It ends with 2 if something is not right, and says what.
-    let mut plan: Plan = PROGRAM.parse(&ready.ask_fine(&mut command, &[0, 2])?)?;
+    let said = ready.ask_fine(&mut command, &[0, 2]);
+    let said = said.map_err(|failure| {
+        let place = format!("{}: ", list.display());
+        let Some(why) = failure.message.strip_prefix(&place) else {
+            return failure;
+        };
+        // By these words the window knows that it helps to clear the list.
+        PROGRAM.failed(format!(
+            "Atrium cannot read your choices. Clear the list, then choose again or take back an \
+             earlier one. The reason: {why}"
+        ))
+    })?;
+    let mut plan: Plan = PROGRAM.parse(&said)?;
     let made = atrium_scan::list(&output, |_| false, |_| true);
     let made = made.map_err(|failure| Failure {
         code: failure.code,
@@ -846,6 +858,12 @@ mod tests {
         let said = "There is a file refuse.";
         assert_eq!((refused.code, &*refused.message), ("LOOKS", said));
         fs::remove_file(refuse).unwrap();
+        // Nobody has to see where the list was for a moment.
+        let mut never = guards();
+        never.rules[0]["chance"] = json!(0);
+        let refused = ask(&mut world, &never).unwrap_err().message.to_string();
+        assert!(refused.starts_with("Atrium cannot read your choices. "));
+        assert!(refused.ends_with(" The reason: The rule \"Guards\" has no chance."));
 
         world.rows[0].enabled = false;
         world.save();

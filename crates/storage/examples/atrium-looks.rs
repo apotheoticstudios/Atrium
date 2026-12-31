@@ -79,7 +79,12 @@ fn main() {
             println!("{answer}");
         }
         "write" if args[5] == "--json" => {
-            let rules = serde_json::from_slice(&fs::read(&args[3]).unwrap()).unwrap();
+            let rules: Value = serde_json::from_slice(&fs::read(&args[3]).unwrap()).unwrap();
+            let mut all = rules["rules"].as_array().unwrap().iter();
+            if let Some(rule) = all.find(|rule| rule["chance"] == 0) {
+                eprintln!("{}: The rule {} has no chance.", args[3], rule["name"]);
+                exit(1);
+            }
             let mut plan = write(data, &skins, &rules, Path::new(&args[4]));
             let used = plan["npcs"].to_string();
             let mut files = Vec::new();

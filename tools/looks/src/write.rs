@@ -94,7 +94,6 @@ pub fn can_read(game: &Game) -> Result<(), String> {
         [one] => (format!("{one} is damaged"), "it"),
         _ => (format!("Damaged plugins: {}", some(&broken)), "them"),
     };
-    // The window knows it by these words.
     Err(format!(
         "{what}. Nobody knows which people in {them} are children, so nobody gets a look. \
          Turn {them} off in Plugins, or install the mod again."
