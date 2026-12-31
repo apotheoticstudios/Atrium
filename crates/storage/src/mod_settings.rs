@@ -253,7 +253,7 @@ impl Store {
                     level: "warning",
                     title: format!("The settings of {} are damaged", one.title),
                     text: text.into(),
-                    files: vec![file.into()],
+                    files: vec![file.replace('\\', "/")],
                     mods: from
                         .get(&one.name.to_lowercase())
                         .cloned()
