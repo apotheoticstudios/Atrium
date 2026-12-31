@@ -98,6 +98,8 @@ const isMade = (mod: Variant) => mod.id.startsWith('made-')
 /** What Outfit builder built, and what somebody built with BodySlide. The library asks the same. */
 const isBuilt = (mod: Variant) => mod.archive?.filename === 'Files that Outfits wrote'
 const isBuiltByHand = (mod: Variant) => /bodyslide/i.test(mod.archive?.filename ?? '')
+/** The part of Mod settings for the game. It brings empty lists. */
+const isPart = (mod: Variant) => mod.archive?.filename === 'Files that Mod settings wrote'
 
 /** The keys under which there can be a choice for a file. The first one counts. */
 const keysOf = ({ key, also }: Shared) => (also === undefined ? [key] : [key, also])
@@ -106,12 +108,15 @@ const keysOf = ({ key, also }: Shared) => (also === undefined ? [key] : [key, al
 export function judge(policy: Policy) {
   const rules = new Set(policy.rules.map((rule) => rule.before + ' ' + rule.after))
   const losers = new Set(policy.rules.map((rule) => rule.before))
+  const winners = new Set(policy.rules.map((rule) => rule.after))
   const ruled = (winner: Variant, loser: Variant) => rules.has(loser.modId + ' ' + winner.modId)
   // The library puts the output of a tool behind the other mods, unless the rules lead elsewhere.
-  // Of two tools the later one wins, but only if neither has to lose to a mod.
+  // Of two tools the later one wins, but only if neither has to lose to a mod. The part for the game
+  // is before all mods, but only if it has to win over none.
   const beats = (winner: Variant, loser: Variant, later: boolean) => {
     if (ruled(winner, loser)) return true
-    if (!isMade(winner)) return false
+    if (isPart(loser) && !isPart(winner) && !winners.has(loser.modId)) return true
+    if (!isMade(winner) || isPart(winner)) return false
     if (!isMade(loser))
       return !(losers.has(winner.modId) && chain(policy.rules, winner.modId, loser.modId))
     if (losers.has(winner.modId) || losers.has(loser.modId)) return false

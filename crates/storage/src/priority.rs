@@ -1,7 +1,7 @@
 //! Keep the user's manual order independent of constraints. Removing a rule
 //! restores the previous tie order. Disabled rows retain their original slots.
 use crate::{
-    outfits,
+    mod_settings, outfits,
     path_key::fold,
     preview,
     runs::{made_from, MADE},
@@ -172,6 +172,7 @@ pub(super) fn resolve(db: &Connection, rows: &[Row], rules: &[Rule]) -> Result<R
                 "That version is unavailable. Reload the library.",
             ))?;
         match file.filter(|_| row.enabled && row.variant_id.starts_with(MADE)) {
+            Some(file) if file == made_from(mod_settings::SUBJECT) => built.part = Some(i),
             Some(file) if file == made_from(outfits::SUBJECT) => built.here = Some(i),
             Some(file) if fold(&file).contains("bodyslide") => built.by_hand.push(i),
             _ => {}
@@ -186,9 +187,12 @@ pub(super) fn resolve(db: &Connection, rows: &[Row], rules: &[Rule]) -> Result<R
     sort(rows, &index, rules, &built)
 }
 
-/// The meshes of outfits in a profile, by the places of their mods.
+/// What some tools made in a profile, by the places of their mods.
 #[derive(Default)]
 struct Built {
+    /// The part of Mod settings for the game. It brings empty lists, so any mod that has some counts
+    /// more.
+    part: Option<usize>,
     /// What Outfit builder built.
     here: Option<usize>,
     /// What somebody built with BodySlide.
@@ -226,11 +230,13 @@ fn sort(
         .filter_map(|(i, r)| r.enabled.then_some(i));
     // What a tool made from the other mods comes after them, unless a rule says otherwise. One that
     // has to lose to a mod goes first, so that this mod does not win over the others too. Of two
-    // tools the later one wins, since it works with what the other one made.
+    // tools the later one wins, since it works with what the other one made. The part for the game
+    // comes before all mods.
     let free: Vec<_> = graph.iter().map(Vec::is_empty).collect();
     let turn = |i: usize| {
-        let made = rows[i].variant_id.starts_with(MADE);
-        (made, made && free[i], i)
+        let part = built.part == Some(i);
+        let made = rows[i].variant_id.starts_with(MADE) && !part;
+        (!part, made, made && free[i], i)
     };
     // Outfit builder follows the profile, and BodySlide only what somebody chose there once.
     if let Some(here) = built.here.filter(|&here| free[here]) {
@@ -322,6 +328,7 @@ mod tests {
             .collect();
         let place = |name| names.iter().position(|one| *one == name);
         let built = Built {
+            part: place("made-part"),
             here: place("made-outfits"),
             by_hand: place("made-bodyslide").into_iter().collect(),
         };
@@ -385,6 +392,19 @@ mod tests {
         assert_eq!(order(&all), "made-bodyslide made-outfits made-patched");
         let all = ["made-outfits", "made-patched", "made-bodyslide"];
         assert_eq!(order(&all), "made-patched made-bodyslide made-outfits");
+    }
+
+    #[test]
+    fn the_part_for_the_game_loses_to_all_mods_with_settings() {
+        let names = ["a", "made-settings", "made-part", "list"];
+        let order = |rules| {
+            let order = resolve_names(&names, rules).unwrap().order;
+            let ids: Vec<_> = order.into_iter().map(|row| row.variant_id).collect();
+            ids.join(" ")
+        };
+        assert_eq!(order(&[]), "made-part a list made-settings");
+        let rule = [("list", "made-part")];
+        assert_eq!(order(&rule), "a list made-part made-settings");
     }
 
     #[test]

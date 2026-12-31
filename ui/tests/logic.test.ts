@@ -217,6 +217,18 @@ test('of two tools the one that ran last wins, since it works with what the othe
   expect(winner(patched, outfits)).toBe('outfits')
 })
 
+test('settings win over the empty lists of the part for the game', () => {
+  const variants = [variant('list'), made('part', 'Mod settings'), made('mine', 'Settings')]
+  const rows = variants.map(({ id }) => ({ variantId: id, enabled: true }))
+  const providers = variants.map(({ id }, i) => ({ variantId: id, digest: String(i) }))
+  const wishes = { ...file('SKSE/Plugins/AtriumSettings.txt', {}), providers }
+  const { pairs } = conflictsOf([wishes as unknown as PreviewFile], rows, variants)
+  // The first one with the part, the first one with the last one, and the part with the last one.
+  expect(pairs.map((one) => judge(nothing).winner(one))).toEqual([0, 1, 1])
+  const other = judge(decide(nothing, pairs[0], 1, new Set(['list', 'part', 'mine'])))
+  expect(pairs.map((one) => other.winner(one))).toEqual([1, 1, 1])
+})
+
 test('the folders of a list of paths become a tree', () => {
   const show = (branches: Branch<string>[], start = ''): string[] =>
     branches.flatMap(({ name, all, files, folders }) => [
