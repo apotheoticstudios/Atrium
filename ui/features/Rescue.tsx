@@ -95,7 +95,7 @@ export function Rescue({
           </button>
         )}
         <button
-          className={'at-btn t-strong' + (missing && desk ? '' : ' primary')}
+          className={'at-btn t-strong' + ((missing && desk) || backups.length ? '' : ' primary')}
           disabled={busy}
           onClick={open}
         >

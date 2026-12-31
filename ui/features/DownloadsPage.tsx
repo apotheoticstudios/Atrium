@@ -115,7 +115,7 @@ export function Downloads({
       })
     // The names and what is newer come from there.
   }, [loads, variants, nexus.sources])
-  const list = useList('downloads', columns, past, text)
+  const list = useList('downloads', columns, past, text, 'downloads')
   const heights = useMemo(() => list.shown.map(() => 32), [list.shown])
   if (!api) return <Empty text="Open the desktop app to download mods." />
 

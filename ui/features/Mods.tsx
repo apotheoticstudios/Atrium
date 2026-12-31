@@ -201,7 +201,7 @@ export function Mods({
       }
     })
   }, [rows, variants, plugins, changes, notes])
-  const list = useList('mods', columns, items, text)
+  const list = useList('mods', columns, items, text, 'mods ' + profile.id)
   const free = list.sorted || !!list.query
   const family = (row: Row) => variants.get(row.variantId)!.modId
   /** The list with its headings. Its numbers are the ones that rows carry. */

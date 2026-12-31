@@ -170,7 +170,7 @@ export function Library({
   // The last mod of a filter can be gone.
   const view = shelf !== 'updates' && !mods.some(matches(shelf)) ? 'all' : shelf
   const items = useMemo(() => mods.filter(matches(view)), [mods, view, updates])
-  const list = useList('library', columns, items, text)
+  const list = useList('library', columns, items, text, 'library ' + view)
   const visible = list.shown.map((mod) => mod.id)
   const { chosen, pick, focus, onKeyDown, start } = useSelect(table, visible, true)
   useEffect(() => {

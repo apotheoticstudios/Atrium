@@ -11,6 +11,7 @@ import {
   dispatch,
   installed,
   key,
+  labelled,
   library,
   load,
   mount,
@@ -501,4 +502,28 @@ test('a column keeps the width it was given, and a double click takes it back', 
   } finally {
     Object.defineProperty(HTMLElement.prototype, 'offsetWidth', width)
   }
+})
+
+test('a list comes back as it was left, but without its search', async () => {
+  await twoMods()
+  await mount()
+  await visit('mods')
+  const list = () => query('.at-modlist')
+  const names = () => [...list().querySelectorAll('.at-mod .name')].map((el) => el.textContent)
+  const order = names()
+  await press('Name')
+  await press('Name')
+  const sorted = names()
+  expect(sorted).toEqual([...order].sort().reverse())
+  list().scrollTop = 40
+  await visit('library')
+  await visit('mods')
+  expect(names()).toEqual(sorted)
+  expect(list().scrollTop).toBe(40)
+  await type(labelled('Search mods'), order[0]!)
+  await visit('library')
+  await visit('mods')
+  expect(labelled<HTMLInputElement>('Search mods').value).toBe('')
+  expect(names()).toEqual(sorted)
+  expect(list().scrollTop).toBe(0)
 })

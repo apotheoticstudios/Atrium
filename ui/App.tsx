@@ -37,6 +37,7 @@ import { Imports, type Job } from './features/Imports'
 import { Quick, Walk } from './features/Downloads'
 import { EditMods } from './features/ModEdit'
 import { Library, type Shelf } from './features/Library'
+import { left } from './features/List'
 import { Logs } from './features/Logs'
 import { Clothing } from './features/Clothing'
 import { useClothing, useLooks } from './features/dress'
@@ -637,6 +638,8 @@ export function App(props: AppProps) {
     if (deployment) void checking.current()
   }, [open, deployment])
   useEffect(() => void begin(), [begin])
+  // Lists remember their place only as long as this is open, so each test starts without it.
+  useEffect(() => () => left.clear(), [])
 
   useLayoutEffect(() => {
     document.documentElement.dataset.theme = theme

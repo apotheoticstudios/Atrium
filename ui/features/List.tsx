@@ -1,4 +1,5 @@
 import {
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -54,6 +55,10 @@ function Arrows() {
   )
 }
 
+type Sort = { at: number; down: boolean } | null
+/** How lists were left, for the next visit of their page. */
+export const left = new Map<string, { sort: Sort; top: number }>()
+
 /** The titles of a list: they sort, search and share out the width. None of it changes the data. */
 export function useList<T>(
   /** Remembers the widths under this name. */
@@ -62,8 +67,10 @@ export function useList<T>(
   items: T[],
   /** What the search looks in. */
   text: (item: T) => string,
+  /** Its sorting and its place come back under this name. */
+  place?: string,
 ) {
-  const [sort, setSort] = useState<{ at: number; down: boolean } | null>(null)
+  const [sort, setSort] = useState<Sort>(() => (place && left.get(place)?.sort) || null)
   const [query, setQuery] = useState('')
   const [widths, setWidths] = useKept<Record<number, number>>('columns.' + name, {})
   const drag = useRef<{ x: number; from: number[]; next?: Record<number, number> } | null>(null)
@@ -78,6 +85,19 @@ export function useList<T>(
       .sort((a, b) => compare(a.value, b.value, sort.down))
       .map(({ item }) => item)
   }, [items, wanted, sort, columns, text])
+
+  const titles = useRef<HTMLDivElement>(null)
+  const box = () => titles.current?.parentElement
+  const now = useRef({ place, sort, wanted })
+  now.current = { place, sort, wanted }
+  useLayoutEffect(() => {
+    if (place && box()) box()!.scrollTop = left.get(place)?.top ?? 0
+    return () => {
+      const { place, sort, wanted } = now.current
+      // A search does not come back, and neither does a place in what it found.
+      if (place && box()) left.set(place, { sort, top: wanted ? 0 : box()!.scrollTop })
+    }
+  }, [])
 
   // Up, then down, then back to the real order.
   function press(at: number) {
@@ -154,7 +174,7 @@ export function useList<T>(
   }
 
   const head = (
-    <div role="row" className="at-mod-head t-small">
+    <div ref={titles} role="row" className="at-mod-head t-small">
       {columns.map((column, i) => {
         const { label } = column
         const now = sort ? sort.at === i : column.home
