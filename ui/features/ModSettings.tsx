@@ -19,6 +19,7 @@ import {
   type ModSettings as Found,
   type Saves,
   type Value,
+  wanting,
 } from '../modsettings'
 import type { Desk } from '../requests'
 import type { Profile, Target } from '../types'
@@ -276,6 +277,24 @@ export function ModSettings({
     (menu: ModMenu, setting: ModSetting) => values.get(idOf(menu, setting)) ?? setting.value,
     [values],
   )
+  /** The switches that others need, by the name of the mod and their ID. */
+  const switches = useMemo(() => {
+    const mods = (all?.mods ?? []).map((menu) => {
+      const settings = menu.pages.flatMap(({ settings }) => settings)
+      const own = settings.filter(({ kind }) => kind === 'toggle')
+      return [menu.name, new Map(own.map((one) => [one.id, one]))] as const
+    })
+    return new Map(mods)
+  }, [all])
+  /** Why a setting does nothing now. */
+  const idle = useCallback(
+    (menu: ModMenu, { needs }: ModSetting) =>
+      wanting(needs, (id) => {
+        const one = switches.get(menu.name)?.get(id)
+        return one && { title: nameOf(one), value: valueOf(menu, one) }
+      }),
+    [switches, valueOf],
+  )
   /** What each key does, by its number. */
   const keys = useMemo(() => {
     const keys = new Map<Value, { id: string; name: string }[]>()
@@ -283,12 +302,12 @@ export function ModSettings({
       for (const { settings } of menu.pages)
         for (const setting of settings) {
           const code = setting.kind === 'key' ? valueOf(menu, setting) : null
-          if (typeof code !== 'number' || code < 1) continue
+          if (typeof code !== 'number' || code < 1 || idle(menu, setting)) continue
           const name = `${nameOf(setting)} (${plain(menu.title)})`
           keys.set(code, [...(keys.get(code) ?? []), { id: idOf(menu, setting), name }])
         }
     return keys
-  }, [all, valueOf])
+  }, [all, valueOf, idle])
   /**
    * The keys of all mods by their names, first those that do more than one thing. They stay in this
    * order until the list comes again, so that none jumps away while somebody changes it.
@@ -470,7 +489,8 @@ export function ModSettings({
     const id = idOf(menu, setting)
     const value = valueOf(menu, setting)
     const others: string[] = []
-    if (setting.kind === 'key') {
+    const why = idle(menu, setting)
+    if (setting.kind === 'key' && !why) {
       const same = (keys.get(value) ?? []).filter((other) => other.id !== id)
       // Only the first ones have room.
       for (const { title, key } of all.game) if (key === value) others.push(title + ' (Skyrim)')
@@ -484,6 +504,7 @@ export function ModSettings({
         use={use}
         error={refused.get(id)}
         also={others.length ? `Also ${list(others)}` : undefined}
+        idle={why}
         disabled={!!off}
         set={(value, reset) => void change(menu, setting, value, reset)}
         keep={(on) => void inSaves({ kind: 'keep', name: menu.name, id: setting.id, on })}
@@ -1038,6 +1059,7 @@ type Control = {
   setting: ModSetting
   value: Value
   disabled: boolean
+  idle?: string
   set: (value: Value) => void
 }
 function Row({
@@ -1045,10 +1067,11 @@ function Row({
   use,
   error,
   also,
+  idle,
   set,
   keep,
   ...control
-}: Omit<Control, 'id' | 'set'> & {
+}: Omit<Control, 'id' | 'set' | 'idle'> & {
   /** What it was before it changed here. */
   first: Value | undefined
   /** What another profile has there. */
@@ -1056,6 +1079,8 @@ function Row({
   error?: string
   /** What else the same key does. */
   also?: string
+  /** Why it does nothing now. */
+  idle?: string
   set: (value: Value, reset?: boolean) => void
   /** Whether it is set in every save. */
   keep: (on: boolean) => void
@@ -1099,7 +1124,7 @@ function Row({
           Only in the game
         </span>
       ) : (
-        <Field {...control} {...{ id, set }} />
+        <Field {...control} {...{ id, set, idle }} disabled={disabled || !!idle} />
       )}
       {use !== undefined ? (
         <Tool
@@ -1144,6 +1169,11 @@ function Row({
         </Tool>
       )}
       {also && <p className="t-small warning">{also}</p>}
+      {idle && !fixed && (
+        <p className="t-small muted" id={id + 'idle'}>
+          {idle}
+        </p>
+      )}
       {setting.failed && <p className="t-small warning">Not set. {setting.failed}</p>}
       {error && (
         <p className="t-small blocked" role="alert">
@@ -1164,11 +1194,12 @@ const settled =
     return () => el.removeEventListener('change', change)
   }
 
-function Field({ id, setting, value, disabled, set }: Control) {
+function Field({ id, setting, value, disabled, idle, set }: Control) {
   const [draft, setDraft] = useState(String(value))
   useEffect(() => setDraft(String(value)), [value])
   const name = nameOf(setting)
-  const says = { id, disabled, 'aria-describedby': setting.help ? id + 'help' : undefined }
+  const about = [setting.help && id + 'help', idle && id + 'idle'].filter(Boolean)
+  const says = { id, disabled, 'aria-describedby': about.join(' ') || undefined }
   const number = typeof value === 'number'
   const finish = (text: string) => {
     const typed = number ? Number(text.trim().replace(',', '.')) : text

@@ -468,7 +468,7 @@ impl Store {
             if let Some(name) = key.strip_prefix("skse/plugins/") {
                 from.insert(name.to_owned(), winner.variant_id.clone());
             }
-            self.lay(folder.path(), key, winner, &winner.digest)?;
+            self.lay(folder.path(), key, &winner.digest)?;
         }
         Ok((folder, from))
     }
@@ -482,34 +482,32 @@ impl Store {
             "SELECT f.digest FROM variants now
              JOIN variants v ON v.mod_id=now.mod_id AND v.rowid<now.rowid
              JOIN variant_files f ON f.variant_id=v.id AND f.path_key IN (?2,'data/'||?2)
-             WHERE now.id=?1 AND f.digest<>?3
-             GROUP BY f.digest ORDER BY max(v.rowid) DESC LIMIT ?4",
+             WHERE now.id=?1
+             GROUP BY f.digest ORDER BY max(v.rowid) DESC LIMIT ?3",
         )?;
         let mut all = Vec::new();
         for (key, winner) in brought(analysis, &saved, &paged(data)) {
-            let file = data.join(in_data(winner));
+            let file = data.join(key);
             if !is_regular(&file) || preview::digest(&file).as_ref() == Some(&winner.digest) {
                 continue;
             }
-            let of = params![winner.variant_id, key, winner.digest, EARLIER];
+            let of = params![winner.variant_id, key, EARLIER];
             let digests = find.query_map(of, |r| r.get::<_, String>(0))?;
             for (at, digest) in digests.enumerate() {
                 if at == all.len() {
                     all.push((tempfile::tempdir()?, HashSet::new()));
                 }
                 let (folder, files) = &mut all[at];
-                self.lay(folder.path(), key, winner, &digest?)?;
+                self.lay(folder.path(), key, &digest?)?;
                 files.insert(key.to_owned());
             }
         }
         Ok(all)
     }
 
-    /// Puts a file of the library where the program looks for it in a folder like Data.
-    fn lay(&self, folder: &Path, key: &str, of: &Provider, digest: &str) -> Result<()> {
-        // It knows the files of plugins by their names in small letters, the others by their mod.
-        let is_plugin = key.starts_with("skse/plugins/");
-        let to = folder.join(if is_plugin { key } else { in_data(of) });
+    /// Puts a file of the library into a folder like Data, with a name in small letters.
+    fn lay(&self, folder: &Path, key: &str, digest: &str) -> Result<()> {
+        let to = folder.join(key);
         fs::create_dir_all(to.parent().unwrap_or(folder))?;
         // One that the library has lost has no default either.
         let _ = fs::copy(self.1.join("blobs").join(digest), to);
@@ -637,14 +635,6 @@ fn is_private(text: &str) -> bool {
 }
 
 /// `first` has the files as the mods brought them.
-/// The path in Data of a file that a mod has.
-fn in_data(of: &Provider) -> &str {
-    match of.path.split_once('/') {
-        Some((data, path)) if fold(data) == "data" => path,
-        _ => &of.path,
-    }
-}
-
 /// Marks the settings that still have the value of an earlier version of one of these files, and
 /// not the one that its mod brings now. An update does not change a file that the user has changed.
 fn note_stale(mods: &mut [Mod], old: Vec<Mod>, files: &HashSet<String>) {
@@ -1028,6 +1018,44 @@ mod tests {
         set(&mut world, "Oak", "iAge", None).unwrap();
         let text = fs::read_to_string(data(&world).join(oak)).unwrap();
         assert_eq!(text, "bLeaves=7\niAge=4\nbOwn=1");
+    }
+
+    #[test]
+    fn only_earlier_versions_of_a_changed_file_count() {
+        let mut world = world();
+        let lamp = "SKSE/Plugins/Lamp.ini";
+        world.add("Others", &[(lamp, b"iOther=1")]);
+        world.rows.pop();
+        let version = |world: &mut World, at: i64| {
+            let text = format!("iAt={at}");
+            let files = [(lamp, text.as_bytes()), ("SKSE/Plugins/Next.ini", b"iNo=1")];
+            world.add("Lamps", &files);
+            world.rows.pop().unwrap()
+        };
+        let first = world.rows.remove(0);
+        let versions: Vec<_> = (1..=7).map(|at| version(&mut world, at)).collect();
+        world.rows.insert(0, first);
+        let mut earlier = |world: &mut World, row| {
+            world.rows[0] = row;
+            world.save();
+            let target = world.target();
+            deploy(world, Some(target.clone()));
+            let analysis = world.store.checked(&target).unwrap();
+            let all = world.store.earlier(&analysis, &data(world)).unwrap();
+            let texts = all.iter().map(|(folder, files)| {
+                assert_eq!(files.iter().collect::<Vec<_>>(), [&lamp.to_lowercase()]);
+                assert!(!folder.path().join("SKSE/Plugins/Next.ini").exists());
+                fs::read_to_string(folder.path().join(lamp)).unwrap()
+            });
+            texts.collect::<Vec<_>>()
+        };
+        // Nobody changed the file, so an update brings the new one.
+        assert_eq!(earlier(&mut world, versions[1].clone()), [""; 0]);
+        fs::write(data(&world).join(lamp), "iAt=9").unwrap();
+        let of_six = ["iAt=5", "iAt=4", "iAt=3", "iAt=2", "iAt=1"];
+        assert_eq!(earlier(&mut world, versions[5].clone()), of_six);
+        // The one after it is in the library too.
+        assert_eq!(earlier(&mut world, versions[0].clone()), ["bOn=1\nfSize=2"]);
     }
 
     #[test]

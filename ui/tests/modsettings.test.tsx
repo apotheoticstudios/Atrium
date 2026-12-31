@@ -5,14 +5,17 @@ import { createRoot } from 'react-dom/client'
 import { expect, test } from 'vitest'
 import { codeOf, keyName } from '../features/keys'
 import { ModSettings as ModSettingsWindow, nameOf } from '../features/ModSettings'
-import type {
-  InSaves,
-  ModMenu,
-  ModSetting,
-  ModSettings,
-  Saves,
-  SettingsMod,
-  Theirs,
+import {
+  type InSaves,
+  type ModMenu,
+  type ModSetting,
+  type ModSettings,
+  type Needs,
+  type Saves,
+  type SettingsMod,
+  type Theirs,
+  type Value,
+  wanting,
 } from '../modsettings'
 import type { Desk } from '../requests'
 import {
@@ -684,6 +687,63 @@ test('what an update changed and nobody chose can be taken over', async () => {
   await act(async () => dispatchEvent(new Event('focus')))
   await wait(50)
   expect(line()).toBeUndefined()
+})
+
+test('a setting that does nothing now is off, and says which switch it needs', async () => {
+  const mods = structuredClone(MODS)
+  const [, size, , glow, key, follows] = mods.mods[0].pages[0].settings
+  size.needs = 'bOn'
+  glow.needs = { not: 'bOn' }
+  key.needs = 'bOn'
+  follows.needs = { not: 'bOn' }
+  // The other mod uses the same key.
+  Object.assign(mods.mods[1].pages[0].settings[1], { value: 38 })
+  await open({ mods })
+  await act(async () => lineOf('Magic Lamp')!.click())
+  const control = (name: string) => row(name).querySelector('input, button') as HTMLInputElement
+  const off = () => ['Lamp burns', 'Size', 'Glow', 'Lamp key'].map((name) => control(name).disabled)
+  expect(off()).toEqual([false, false, true, false])
+  expect(row('Glow').textContent).toContain('Only with “Lamp burns” off')
+  expect(row('Follows').textContent).not.toContain('Only with')
+  expect(row('Lamp key').textContent).toContain('Also Rain key (Quiet Rain)')
+  await press('Lamp burns')
+  expect(off()).toEqual([false, true, false, true])
+  expect(row('Size').textContent).toContain('Only with “Lamp burns” on')
+  const about = row('Size').querySelector('input')!.getAttribute('aria-describedby')!.split(' ')
+  const said = about.map((id) => document.getElementById(id)!.textContent)
+  expect(said).toEqual(['Of the light', 'Only with “Lamp burns” on'])
+  // A key that does nothing is in nobody's way, but it can go back to its default.
+  expect(row('Lamp key').textContent).not.toContain('Also')
+  expect(button('Reset Size')).toHaveProperty('disabled', false)
+})
+
+test('what a setting needs is said in few words', () => {
+  const switches: Record<string, Value> = { a: false, b: true, c: false, d: null }
+  const of = (id: string) => (id in switches ? { title: id, value: switches[id] } : undefined)
+  const not = (needs: Needs): Needs => ({ not: needs })
+  const all = (...needs: Needs[]): Needs => not({ any: needs.map(not) })
+  const cases: [Needs, string | undefined][] = [
+    ['a', 'Only with “a” on'],
+    ['b', undefined],
+    [not('b'), 'Only with “b” off'],
+    [not('a'), undefined],
+    [{ any: ['a', 'c'] }, 'Only with “a” on or “c” on'],
+    [{ any: ['a', 'b'] }, undefined],
+    // Only those that are missing.
+    [all('a', 'b', 'c'), 'Only with “a” on and “c” on'],
+    [all('b', not('b')), 'Only with “b” off'],
+    [all('b', { any: ['a', 'c'] }), 'Only with “a” on or “c” on'],
+    // Nobody knows the last ones.
+    [all('a', 'd', null, 'gone'), 'Only with “a” on'],
+    [all('b', 'd'), undefined],
+    [{ any: ['a', 'd'] }, undefined],
+    [null, undefined],
+    [not('gone'), undefined],
+    [false, 'Its mod has switched it off'],
+    [true, undefined],
+  ]
+  for (const [needs, words] of cases) expect(wanting(needs, of)).toBe(words)
+  expect(wanting(undefined, of)).toBeUndefined()
 })
 
 test('whoever went back to the old value is not asked again', async () => {

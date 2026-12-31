@@ -7,6 +7,9 @@ type Kind =
   | { kind: 'number'; whole: boolean }
   /** The value is a place in the list, or the text itself. */
   | { kind: 'list'; options: string[]; labels: string[] }
+/** When a setting counts: as long as the switch with this ID is on. Null is what only the game
+ * knows. */
+export type Needs = string | boolean | null | { not: Needs } | { any: Needs[] }
 export type ModSetting = Kind & {
   id: string
   /** The headline above it. */
@@ -30,6 +33,8 @@ export type ModSetting = Kind & {
   failed?: string
   /** Why only the game can change it. */
   why?: string
+  /** The game greys it out or hides it without this. */
+  needs?: Needs
 }
 export type ModMenu = {
   name: string
@@ -72,6 +77,38 @@ export type ModSettings = {
   saves?: Saves
 }
 export const TOOLS = { outfits: 'Outfit builder', clothing: 'NPC clothing', looks: 'NPC looks' }
+/** What has to be on or off before a setting counts, in words. Nothing if it counts, or if only the
+ * game knows. */
+export function wanting(
+  needs: Needs | undefined,
+  of: (id: string) => { title: string; value: Value } | undefined,
+): string | undefined {
+  if (needs === undefined) return
+  const holds = (needs: Needs): boolean | null => {
+    if (needs === null || typeof needs === 'boolean') return needs
+    if (typeof needs === 'string') {
+      const value = of(needs)?.value
+      return typeof value === 'boolean' ? value : null
+    }
+    if ('not' in needs) {
+      const is = holds(needs.not)
+      return is === null ? null : !is
+    }
+    const all = needs.any.map(holds)
+    return all.includes(true) || (all.includes(null) ? null : false)
+  }
+  const say = (needs: Needs, on: boolean): string => {
+    if (needs === null || typeof needs === 'boolean') return ''
+    if (typeof needs === 'string') return `“${of(needs)!.title}” ${on ? 'on' : 'off'}`
+    if ('not' in needs) return say(needs.not, !on)
+    const those = on ? needs.any : needs.any.filter(holds)
+    const words = those.map((one) => say(one, on)).filter(Boolean)
+    return [...new Set(words)].join(on ? ' or ' : ' and ')
+  }
+  if (holds(needs) !== false) return
+  const what = say(needs, true)
+  return what ? `Only with ${what}` : 'Its mod has switched it off'
+}
 /** A mod that Atrium made of all changed settings. */
 export type SettingsMod = {
   name: string
