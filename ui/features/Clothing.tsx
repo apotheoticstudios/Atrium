@@ -74,6 +74,7 @@ import {
   rest,
   ruleOf,
   knownAs,
+  Others,
   Partly,
   pressed,
   several,
@@ -486,6 +487,12 @@ export function Clothing({
     past.single = rest(past.single, [rule])
     setRules(put(rules, { ...rule, outfits }, outfits.length > 0, taken))
   }
+  /** Now this rule is about these people. */
+  const share = (rule: ClothingRule, name: string, ids: string[]) => {
+    const others = rules.filter((one) => one !== rule)
+    const taken = named.map(({ name }) => name)
+    setRules(put(others, { ...rule, name, who: { npcs: ids } }, true, taken))
+  }
   /** What the program says about this rule alone. */
   const troubles = (rule: ClothingRule) => {
     const start = `Rule "${rule.name}": `
@@ -665,6 +672,17 @@ export function Clothing({
           </Kept>
         )}
         {!looking && outfits.length > 0 && <Partly rule={theirs} all={now} />}
+        {theirs && outfits.length > 0 && (
+          <Others
+            rule={theirs}
+            all={everybody}
+            disabled={saving}
+            set={({ name, ids }) => {
+              share(theirs, name, ids)
+              meet({ name, ids })
+            }}
+          />
+        )}
         {!looking && plan && outfits.length > 0 && !now.length && (
           <Part
             title="Nothing changes yet"

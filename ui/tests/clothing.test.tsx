@@ -1174,6 +1174,46 @@ test('one person can get exactly one outfit, by its picture', async () => {
   expect(button('Dress followers too')).toBeDefined()
 })
 
+test('what one person wears can go to others too, and away again', async () => {
+  const own = (name: string, npcs: string[], outfit: string) => ({
+    ...{ name, who: { npcs }, mods: [], kinds: [] },
+    outfits: [outfit],
+  })
+  const lydia = own('Lydia', ['4'], '0x4~Shop.esp')
+  const sent = await made(() => ({ ...SHOP, saved: { rules: [lydia], clothes: {} } }))
+  const rules = async () => {
+    await looked()
+    return sent.at(-1)!.rules
+  }
+  await open('People')
+  await press('Hilde')
+  await press('Choose clothes: Hilde')
+  // There is nothing to share yet.
+  expect(text('.at-pane')).not.toContain('The same for others')
+  await choose('Clothes for Hilde', 'Velvet Coat')
+  await type(labelled('Add a person'), 'nobody')
+  expect(text('.at-pane')).toContain('Nobody else has this name.')
+  // She has a choice of her own, and this one takes its place.
+  await type(labelled('Add a person'), 'lyd')
+  await press('Add: Lydia')
+  expect(await rules()).toEqual([own('Hilde and Lydia', ['1', '2', '4'], '0x3~Shop.esp')])
+  expect(text('.at-pane')).toContain('Nothing changes for Lydia')
+  expect(text('.at-logbar h2')).toBe('Hilde and Lydia')
+  await type(labelled('Add a person'), 'olaf')
+  await press('Add: Olaf')
+  // The next one can be typed at once.
+  expect(document.activeElement).toBe(labelled('Add a person'))
+  expect((await rules()).map(({ name }) => name)).toEqual(['Hilde and 2 others'])
+  // The page stays, also without the one that it began with.
+  await press('Take out: Hilde')
+  await press('Take out: Olaf')
+  expect(await rules()).toEqual([own('Lydia', ['4'], '0x3~Shop.esp')])
+  expect(text('.at-logbar h2')).toBe('Lydia')
+  expect(text('.at-pane')).not.toContain('Take out')
+  await press('Undo changes')
+  expect(await rules()).toEqual([lydia])
+})
+
 test('what somebody takes back does not come again with the others', async () => {
   const hilde = {
     ...{ name: 'Hilde', who: { npcs: ['0x1~Skyrim.esm'] }, mods: [], kinds: [] },
@@ -1483,11 +1523,24 @@ test('the card of a bandit shows what each of those wears that the game makes of
     bandit('2', 'Bandit', []),
     bandit('3', 'Orc', others),
   ]
-  await made(() => ({ ...SHOP, plan: { problems: [], npcs, not: [] } }))
+  const kept = { id: '4', other_records: [], name: 'Bandit', rule: 'Guards', why: 'one of a kind' }
+  let not: object[] = []
+  await made(() => ({ ...SHOP, plan: { problems: [], npcs, not } }) as Clothing)
   await press('Dress everyone')
   await looked()
   await open('Guards')
   expect(lines()[0]).toEqual(['Bandit', 'Velvet Coat and Silk Dress', '2 people'])
+  // Why one of them gets nothing would look like the name of clothes there.
+  not = [kept]
+  await press('New clothes for Guards')
+  await press('New clothes for Guards')
+  await looked()
+  const both = 'Velvet Coat and Silk Dress. 1 person keeps their clothes'
+  expect(lines()[0]).toEqual(['Bandit', both, '3 people'])
+  not = []
+  await press('New clothes for Guards')
+  await press('New clothes for Guards')
+  await looked()
   await press('Bandit')
   expect(text('.gets')).toBe('Velvet Coat2 peopleSilk DressSome of them')
   await press('Orc')

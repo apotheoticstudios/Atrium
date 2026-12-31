@@ -208,9 +208,98 @@ export const Partly = ({ rule, all }: { rule?: Rule; all: Person[] }) => {
     own! < size! && (
       <Part
         title={`Only for ${own} of ${people(size!)}`}
-        about="Others with this name do not have this choice yet. Press it to give it to all of them."
+        about="The others do not have this choice yet. Press it to give it to all of them."
       />
     )
+  )
+}
+/** Those who share the choice of one person, with a search for more. */
+export function Others({
+  rule,
+  all,
+  disabled,
+  set,
+}: {
+  rule: Rule
+  /** Everybody in this profile. */
+  all: Person[]
+  disabled: boolean
+  /** What the choice is called now, and whom it is about. */
+  set: (who: Chosen) => void
+}) {
+  const [query, setQuery] = useState('')
+  const ids = rule.who.npcs!
+  const own = new Set(ids)
+  const [mine, more] = [true, false].map((is) =>
+    all.filter((one) => [one.id, ...one.other_records].some((id) => own.has(id)) === is),
+  )
+  const sharing = search(mine!, '')
+  // The first one stays the first.
+  const at = ({ ids: some }: Chosen) => ids.findIndex((id) => some.includes(id))
+  sharing.sort((a, b) => at(a) - at(b))
+  const wanted = query.trim().toLowerCase()
+  const found = wanted ? search(more!, wanted) : []
+  const now = (some: Chosen[], ids: string[]) => {
+    const [first, ...others] = some.map(({ name }) => name)
+    const name =
+      others.length > 1 ? `${first} and ${others.length} others` : list([first!, ...others])
+    set({ name, ids })
+  }
+  const line = (one: Chosen, act: string, go: () => void) => (
+    <li key={one.ids[0]}>
+      <span className="t-body">{one.name}</span>
+      <span className="t-small muted">{one.size! > 1 && people(one.size!)}</span>
+      <button
+        className="at-btn t-small"
+        aria-label={`${act}: ${one.name}`}
+        disabled={disabled}
+        onClick={(e) => {
+          // This button goes away, and the next person comes from there.
+          e.currentTarget.closest('.part')!.querySelector('input')!.focus()
+          go()
+        }}
+      >
+        {act}
+      </button>
+    </li>
+  )
+  return (
+    <Part
+      title="The same for others"
+      aside={<Find text="Add a person" value={query} set={setQuery} />}
+      about={
+        wanted && !found.length
+          ? 'Nobody else has this name.'
+          : found.length > FEW
+            ? `The first ${FEW} of ${found.length.toLocaleString('en-US')}. Type more of the name.`
+            : undefined
+      }
+    >
+      {found.length > 0 ? (
+        <ul className="at-facts others" aria-label="People to add">
+          {found.slice(0, FEW).map((one) =>
+            line(one, 'Add', () => {
+              setQuery('')
+              now([...sharing, one], [...ids, ...one.ids])
+            }),
+          )}
+        </ul>
+      ) : (
+        !wanted &&
+        sharing.length > 1 && (
+          <ul className="at-facts others" aria-label="Who shares it">
+            {sharing.map((one) =>
+              line(one, 'Take out', () =>
+                now(
+                  sharing.filter((other) => other !== one),
+                  ids.filter((id) => !one.ids.includes(id)),
+                ),
+              ),
+            )}
+          </ul>
+        )
+      )}
+    </Part>
   )
 }
 /** Whether they are all women or all men, if that is known. */
@@ -352,7 +441,7 @@ export function Everybody({
                 </button>
                 <span className="t-small muted">
                   {many || things.length < 2
-                    ? several([...new Set(gets.map(({ name }) => name))])
+                    ? inShort(all, gets)
                     : (more.startsWith(OWN)
                         ? 'Own choice, one of these: '
                         : 'One of these, by your list: ') + few(things.map(({ name }) => name))}
@@ -523,6 +612,15 @@ function often(all: Line[]) {
   return [...found.values()].sort((a, b) => b.size - a.size)
 }
 
+/** The same in one line, which only counts those who get nothing. */
+function inShort(all: Line[], gets: ReturnType<typeof often>) {
+  const names = (some: typeof gets) => several([...new Set(some.map(({ name }) => name))])
+  const [some, none] = [true, false].map((is) => gets.filter(({ thing }) => !!thing === is))
+  if (!some!.length || !none!.length) return names(gets)
+  const stay = sizeOf(all.flatMap(([one, , , things]) => (things?.length ? [] : [one])))
+  return `${names(some!)}. ${people(stay)} ${stay === 1 ? 'keeps' : 'keep'} their clothes`
+}
+
 /** What the program says if no choice is about somebody. */
 export const NOBODY = 'no rule that fits has one'
 /** Who decides what, with the one that counts most first. */
@@ -581,6 +679,10 @@ export function Kept<One extends Person>({
   // Somebody can change in one place and stay in another.
   const stay = size - sizeOf(all.filter((one) => !kept.includes(one)))
   const whys = [...new Set(kept.map((one) => why(one)!))]
+  const names = [...new Set(kept.map(({ name }) => name))]
+  // Of those with one name, some can change.
+  const isAll =
+    names.length < 4 && !all.some((one) => !kept.includes(one) && names.includes(one.name))
   return (
     <>
       {stay > 0 && (
@@ -588,7 +690,9 @@ export function Kept<One extends Person>({
           title={
             stay === size
               ? 'Nothing changes yet'
-              : `${stay.toLocaleString('en-US')} of ${people(size)} stay as they are`
+              : isAll
+                ? `Nothing changes for ${list(names)}`
+                : `${stay.toLocaleString('en-US')} of ${people(size)} stay as they are`
           }
           about={whys.map((why) => begin(why) + '.').join(' ')}
           aside={children?.(whys)}

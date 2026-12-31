@@ -1036,6 +1036,13 @@ ol {
   padding: 0 3px;
   overflow: hidden auto;
 }
+/* A line can come there while it is open. WebKit then leaves the others under the new scroll bar,
+ * so that always has its place, between the list and the page. */
+.at-bench .at-librail .scroll {
+  margin-right: -9px;
+  padding-right: 0;
+  scrollbar-gutter: stable;
+}
 .at-librail .ln {
   display: flex;
   align-items: center;
@@ -7422,6 +7429,10 @@ button.picture:hover {
 }
 .at-pane .earlier > li {
   grid-template-columns: 112px minmax(0, 1fr) auto;
+  min-height: 40px;
+}
+.at-pane .others > li {
+  grid-template-columns: minmax(0, 1fr) auto 84px;
   min-height: 40px;
 }
 /* People as plain figures in one row, on one floor. */
