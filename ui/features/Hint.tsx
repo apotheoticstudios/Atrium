@@ -85,8 +85,11 @@ export function Hints() {
     // Above dialogs, and never cut off by a list.
     el.showPopover?.()
     const at = of.getBoundingClientRect()
-    const left = at.width < 60 ? at.left + (at.width - el.offsetWidth) / 2 : at.left
-    const below = at.bottom + 6
+    // Below a line of a list at the left, it would hide the next one.
+    const beside = of.matches('.at-lograil .ln')
+    const under = at.width < 60 ? at.left + (at.width - el.offsetWidth) / 2 : at.left
+    const left = beside ? at.right + 6 : under
+    const below = beside ? at.top : at.bottom + 6
     const top = below + el.offsetHeight <= innerHeight - 8 ? below : at.top - el.offsetHeight - 6
     el.style.left = Math.max(8, Math.min(left, innerWidth - el.offsetWidth - 8)) + 'px'
     el.style.top = Math.max(8, top) + 'px'
