@@ -24,7 +24,7 @@ function byMod({ mods }: Plan, meshes: string[]): Line[] {
 
 /** One button that builds all clothing for the body of the profile, and what to know about it. */
 export function Outfits({
-  outfits: { plan, error, building, at: far, choice, choose, again, build, stop },
+  outfits: { plan, looking, error, building, at: far, choice, choose, clear, again, build, stop },
   name,
   off,
   deploy,
@@ -52,22 +52,37 @@ export function Outfits({
   const { builds = [], questions = [], failed = [], needed } = plan ?? {}
   const changed = builds.reduce((sum, build) => sum + (build.changed ?? 0), 0)
   const total = builds.reduce((sum, { sets }) => sum + sets, 0)
-  const state = deploy
-    ? (off ?? `Deploy ${name} to build its outfits here.`)
-    : building
-      ? `Building ${far?.done ? `${far.done.toLocaleString('en-US')} of ${count(far.total, 'outfit')}` : changed ? count(changed, 'outfit') : 'outfits'}${far?.left ? `, ${far.left}` : ''}. ${far?.done ? '' : 'This can take minutes. '}You can close this window.`
-      : !plan
-        ? error || 'Looking at the outfits'
-        : questions.length
-          ? 'Choose first, then build.'
-          : needed
-            ? (off ??
-              (changed
-                ? `${changed.toLocaleString('en-US')} of ${count(total, 'outfit')} are new or changed.`
-                : 'Something changed since the last build.'))
-            : total
-              ? `${count(total - failed.length, 'outfit')} ${total - failed.length === 1 ? 'is' : 'are'} up to date.`
-              : 'There is nothing to build.'
+  const state = deploy ? (
+    (off ?? `Deploy ${name} to build its outfits here.`)
+  ) : building ? (
+    // A screen reader would say each number.
+    <>
+      {`Building ${changed ? count(changed, 'outfit') : 'outfits'}. `}
+      {far?.done ? (
+        <span aria-hidden="true">
+          {`${far.done.toLocaleString('en-US')} done${far.left ? `, ${far.left}` : ''}. `}
+        </span>
+      ) : (
+        'This can take minutes. '
+      )}
+      You can close this window.
+    </>
+  ) : !plan ? (
+    error || 'Looking at the outfits'
+  ) : looking ? (
+    'Looking at the outfits'
+  ) : questions.length ? (
+    'Choose first, then build.'
+  ) : needed ? (
+    (off ??
+    (changed
+      ? `${changed.toLocaleString('en-US')} of ${count(total, 'outfit')} are new or changed.`
+      : 'Something changed since the last build.'))
+  ) : total ? (
+    `${count(total - failed.length, 'outfit')} ${total - failed.length === 1 ? 'is' : 'are'} up to date.`
+  ) : (
+    'There is nothing to build.'
+  )
   const buttons = deploy ? (
     <button className="at-btn t-strong primary" disabled={!!off} onClick={deploy}>
       Deploy
@@ -78,15 +93,23 @@ export function Outfits({
     </button>
   ) : !plan ? (
     error && (
-      <button className="at-btn t-strong" onClick={again}>
-        Try again
-      </button>
+      <>
+        {/* What was chosen can be what the program fails with. */}
+        {clear && (
+          <button className="at-btn t-strong" onClick={clear}>
+            Clear your choices
+          </button>
+        )}
+        <button className="at-btn t-strong primary" onClick={again}>
+          Try again
+        </button>
+      </>
     )
   ) : (
     (needed !== false || failed.length > 0) && (
       <button
         className={'at-btn t-strong' + (needed ? ' primary' : '')}
-        disabled={!!off || questions.length > 0}
+        disabled={!!off || looking || questions.length > 0}
         {...hint(
           off ??
             (questions.length
@@ -126,10 +149,24 @@ export function Outfits({
       ? { name: SEXES[i]!, bodies, body, mine, auto, build, shapes, open: !!asks || !!asked }
       : []
   })
+  // Some bodies are no choice, since they stand beside the other ones.
+  for (const build of builds.filter((one) => !people.some(({ body }) => body === one.body))) {
+    const { body } = build
+    people.push({
+      ...{ name: body, bodies: [body], body, mine: undefined, auto: null, build },
+      ...{ shapes: [...new Set(build.presets)], open: false },
+    })
+  }
+  /** The shape that the user chose, if it is still one. */
+  const own = (build?: Plan['builds'][number]) =>
+    build?.presets.find((name) => name === choice.presets[build.body])
   const { causes = [], choices = [] } = plan
-  const gone = new Set(choice.leave)
+  // The same file can be written in two ways.
+  const gone = new Set(choice.leave?.map((mesh) => mesh.toLowerCase()))
+  const isGone = ({ mesh }: { mesh: string }) => gone.has(mesh.toLowerCase())
   const setOut = (meshes: string[], out: boolean) => {
-    const others = (choice.leave ?? []).filter((one) => !meshes.includes(one))
+    const those = new Set(meshes.map((mesh) => mesh.toLowerCase()))
+    const others = (choice.leave ?? []).filter((one) => !those.has(one.toLowerCase()))
     choose({ ...choice, leave: out ? [...others, ...meshes] : others })
   }
   /** A button to leave out this mesh, or to build it all the same. */
@@ -138,7 +175,14 @@ export function Outfits({
       className="at-btn t-small"
       disabled={building}
       aria-label={out ? `Leave out ${name}` : `Build ${name}`}
-      onClick={() => setOut([mesh], out)}
+      onClick={(e) => {
+        // Its line goes, and a second click would be for the one that takes its place.
+        if (e.detail > 1) return
+        const line = e.currentTarget.closest('li')
+        const beside = line?.nextElementSibling ?? line?.previousElementSibling
+        beside?.querySelector('button')?.focus()
+        setOut([mesh], out)
+      }}
     >
       {out ? 'Leave out' : 'Build it'}
     </button>
@@ -164,7 +208,7 @@ export function Outfits({
       about: 'Atrium builds these. What you leave out stays as its mod made it.',
       every: every(true),
       lines: (plan.pieces ?? [])
-        .filter(({ mesh }) => !gone.has(mesh))
+        .filter((one) => !isGone(one))
         .map(({ set, mesh, mod }): Line => ({
           ...{ key: mesh, name: set, more: mod ?? '', aside: leave(set, mesh) },
         })),
@@ -174,10 +218,16 @@ export function Outfits({
       about: 'You left these out, so they stay as their mods made them.',
       own: true,
       every: every(false),
-      lines: (plan.left ?? []).map(({ mesh, sets }): Line => {
-        const name = sets[0] ?? mesh
-        return { key: mesh, name, more: plan.mods[mesh] ?? '', aside: leave(name, mesh, false) }
-      }),
+      // Until the program has looked again, they are still where they were.
+      lines: [
+        ...(plan.left ?? []).map(({ mesh, sets }) => ({ mesh, set: sets[0] ?? mesh, mod: null })),
+        ...(plan.pieces ?? []),
+      ]
+        .filter(isGone)
+        .map(({ mesh, set, mod }): Line => ({
+          ...{ key: mesh, name: set, more: mod ?? plan.mods[mesh] ?? '' },
+          aside: leave(set, mesh, false),
+        })),
     },
     {
       title: 'Several versions',
@@ -246,7 +296,7 @@ export function Outfits({
       title: 'Look at them',
       about: 'These were built, but look at them in the game once.',
       lines: plan.guessed
-        .filter(({ mesh }) => !mesh || !gone.has(mesh))
+        .filter(({ mesh }) => !mesh || !isGone({ mesh }))
         .map(({ set, why, mesh }) => ({
           ...{ name: set, more: why, aside: mesh ? leave(set, mesh) : undefined },
         })),
@@ -279,14 +329,14 @@ export function Outfits({
       {...frame}
       rail={
         <div className="scroll">
-          {people.map(({ name, body, open, mine, auto }) => (
+          {people.map(({ name, body, open, mine, auto, build }) => (
             <RailLine
               key={name}
               name={name}
               here={!list && who?.name === name}
-              own={!!auto && (!!mine || (!!body && !!choice.presets[body]))}
+              own={(!!auto && !!mine) || (!!build?.automatic && !!own(build))}
               worst={open ? { icon: 'warning', name: 'Choose first', color: 'warning' } : undefined}
-              end={body}
+              end={body === name ? undefined : body}
               go={() => go(name)}
             />
           ))}
@@ -312,7 +362,9 @@ export function Outfits({
       head={
         <>
           <h2 className="t-strong">{list?.title ?? who?.name ?? 'No body'}</h2>
-          {list && list.size > FEW && <Find text="Find clothes" value={wanted} set={setWanted} />}
+          {list && (list.size > FEW || wanted) && (
+            <Find text="Find clothes" value={wanted} set={setWanted} />
+          )}
         </>
       }
     >
@@ -396,7 +448,7 @@ export function Outfits({
                 ]}
                 chosen={(name) =>
                   who.build?.automatic
-                    ? name === (choice.presets[who.body!] ?? AUTOMATIC)
+                    ? name === (own(who.build) ?? AUTOMATIC)
                     : name === who.build?.preset
                 }
                 disabled={building}
@@ -409,8 +461,10 @@ export function Outfits({
           </>
         ) : (
           <p className="t-body muted">
-            No mod with a body is on. Install one, such as CBBE 3BA for women or HIMBO for men, then
-            deploy.
+            {plan.unknownBodies.length
+              ? `Atrium does not know the body ${plan.unknownBodies[0]}. `
+              : 'No mod with a body is on. '}
+            Install one, such as CBBE 3BA for women or HIMBO for men, then deploy.
           </p>
         )}
       </section>
@@ -438,7 +492,9 @@ function Lines({
   every?: (found: Line[]) => ReactNode
 }) {
   const text = wanted.trim().toLowerCase()
-  const found = all.filter(({ name, more }) => `${name}\n${more}`.toLowerCase().includes(text))
+  const found = all.filter(({ name, more }) =>
+    `${name}\n${more ?? ''}`.toLowerCase().includes(text),
+  )
   if (!all.length) return null
   if (!found.length) return <p className="t-small muted">Nothing here has this name.</p>
   return (

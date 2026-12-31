@@ -459,15 +459,63 @@ test('an outfit can be left out, and comes back', async () => {
   expect(sent.at(-1)!.answers!.leave).toEqual(['m\\Coat', 'm\\Cape', 'm\\Robe'])
   expect(text('.at-pane')).toContain('Nothing here has this name.')
 
-  const left = ['m\\Coat', 'm\\Cape'].map((mesh) => ({ mesh, sets: [mesh.slice(2)] }))
-  await show({ ...plan, pieces: pieces.slice(2), left }, false)
+  // The search stays as long as there is something in it.
+  await type(labelled('Find clothes'), '')
   expect(await lines('Left out')).toEqual([
-    ['Coat', '', 'Build it'],
-    ['Cape', '', 'Build it'],
+    ['Coat', 'Robes', 'Build it'],
+    ['Cape', 'Robes', 'Build it'],
+    ['Robe', 'Robes', 'Build it'],
   ])
+  // The program can write the same file in another way.
+  const left = [{ mesh: 'M\\COAT', sets: ['Coat'] }]
+  await show({ ...plan, pieces: pieces.slice(3), left }, false)
+  expect(await all('Left out')).toEqual(['Coat'])
+  const coat = labelled('Build Coat')
+  // A double click is only one.
+  await act(async () => coat.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 })))
+  expect(await all('Left out')).toEqual(['Coat'])
   await act(async () => labelled('Build Coat').click())
   await wait()
+  expect(sent.length).toBeGreaterThan(0)
+  expect(document.querySelector('.at-bench nav')!.textContent).not.toContain('Left out')
   expect(await all('All outfits')).toHaveLength(30)
+})
+
+test('after "Leave out" the keyboard is on the next one', async () => {
+  const pieces = ['One', 'Two'].map((set) => ({ set, mesh: set, mod: null }))
+  await show({ ...PLAN, pieces })
+  await go('All outfits')
+  labelled('Leave out One').focus()
+  await act(async () => labelled('Leave out One').click())
+  expect(document.activeElement!.getAttribute('aria-label')).toBe('Leave out Two')
+})
+
+test('a choice that is not there any more counts as automatic', async () => {
+  const automatic = { name: 'Mine', why: null }
+  const build = { ...PLAN.builds[0]!, automatic }
+  await show({ ...PLAN, builds: [build] })
+  await choose('Shape for 3BA', 'Other')
+  expect(chosen('Shape for 3BA')).toBe('Other')
+  // UBE is no choice beside another body, and still has a page.
+  const ube = { body: 'UBE', preset: 'Wide', presets: ['Wide'], sets: 3, changed: 0 }
+  await show({ ...PLAN, builds: [{ ...build, presets: ['Mine'] }, ube] }, false)
+  expect(chosen('Shape for 3BA')).toBe('Automatic')
+  await go('UBE')
+  expect(text('.at-pane .part')).toContain('3 outfits')
+  expect(chosen('Shape for UBE')).toBe('Wide')
+})
+
+test('choices that the program fails with can be taken back', async () => {
+  await show(PLAN)
+  await choose('Shape for 3BA', 'Other')
+  expect(button('Clear your choices')).toBeUndefined()
+  const { sent } = await show('It broke.', false)
+  expect(status()).toBe('It broke.')
+  await press('Clear your choices')
+  await wait()
+  expect(sent.at(-1)!.answers).toEqual({ bodies: [], presets: [] })
+  expect(button('Clear your choices')).toBeUndefined()
+  expect(button('Try again')).toBeDefined()
 })
 
 test('what was not built stands with its reason, and what to do', async () => {

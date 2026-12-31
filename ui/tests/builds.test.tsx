@@ -108,3 +108,46 @@ test('the same versions of many outfits of a mod are one choice', () => {
     [undefined, ['', 'SMP'], [['Belt', 'Belt SMP']]],
   ])
 })
+
+test('after a build the note says why something failed, and only the last choice is looked at', async () => {
+  const fix = { why: 'The drive is full.', fix: 'Make room.', mod: null, sets: ['Robe'] }
+  const asked: { type: string; answers?: { bodies: string[] } }[] = []
+  let first: (plan: unknown) => void = () => {}
+  const desk = {
+    ask: async (type: string, { answers }: { answers?: { bodies: string[] } }) => {
+      asked.push({ type, answers })
+      if (type === 'keepOutfits') return { name: 'Outfits', made: 'same' }
+      if (type === 'buildOutfits') return { ...PLAN, failed: [{ set: 'Robe' }], causes: [fix] }
+      if (asked.length === 1) return new Promise((yes) => (first = yes))
+      return PLAN
+    },
+    progress: async () => () => {},
+  } as unknown as Desk
+  const deployed = {}
+  const notes: { title: string; text?: string }[] = []
+  let shelf: ReturnType<typeof useOutfits>
+  function Shelf() {
+    shelf = useOutfits({
+      ...{ there: true, desk, profile: 'other', deployed, busy: false, done: true },
+      save: async () => target,
+      newest: async () => ({ target, open: true, name: 'Default' }),
+      added: async () => {},
+      deploy: async () => {},
+      show: (note) => note && notes.push(note as (typeof notes)[number]),
+    })
+    return null
+  }
+  const root = createRoot(document.createElement('div'))
+  await act(async () => root.render(<Shelf />))
+  for (const body of ['CBBE', 'BHUNP', '3BA'])
+    await act(async () => shelf.choose({ bodies: [body], presets: {} }))
+  expect(asked).toHaveLength(1)
+  await act(async () => first(PLAN))
+  expect(asked.map(({ answers }) => answers!.bodies)).toEqual([[], ['3BA']])
+  expect(shelf!.looking).toBe(false)
+  await act(async () => shelf.build())
+  expect(notes).toMatchObject([
+    { title: '1 outfit could not be built', text: 'The drive is full. Make room.' },
+  ])
+  await act(async () => root.unmount())
+})

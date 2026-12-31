@@ -11,6 +11,8 @@ import { count, lasted } from './words'
 /** Why nothing else can change the game folder meanwhile. */
 export const BUILDING = 'Wait until the outfits are built'
 const NONE: Choice = { bodies: [], presets: {} }
+const isEmpty = ({ bodies, presets, sets = [], leave = [] }: Choice) =>
+  !(bodies.length + Object.keys(presets).length + sets.length + leave.length)
 // Presets of several bodies often have the same name, so each says for which one it is.
 const sent = ({ presets, ...rest }: Choice): OutfitAnswers => ({
   ...rest,
@@ -91,13 +93,15 @@ export function useOutfits({
   deploy: (after: () => unknown) => Promise<unknown>
   show: (note: Note | null) => void
 }) {
-  const [plan, setPlan] = useState<{ profile: string; is: Outfits }>()
+  const [plan, setPlan] = useState<{ profile: string; is: Outfits; choice: Choice; of: object }>()
   const [error, setError] = useState('')
   const [building, setBuilding] = useState(false)
   const [turn, setTurn] = useState(0)
   const [kept, setKept] = useKept<Record<string, Choice>>('outfits', {})
   const choice = (profile && kept[profile]) || NONE
   const works = useRef(false)
+  /** The last question to the program. */
+  const asked = useRef<Promise<unknown>>(Promise.resolve())
   const task = useTask(desk)
   const at = useFar(task.progress)
   const latest = useRef({ choice, plan })
@@ -110,13 +114,18 @@ export function useOutfits({
     let wanted = true
     // It only looks at what is deployed, so no change has to be saved first.
     const target = { id: profile, revision: 0 }
-    desk!.ask('outfits', { target, answers: sent(choice) }).then(
+    // One after the other, and after several quick choices only for the last one.
+    const answer = asked.current.then(() =>
+      wanted ? desk!.ask('outfits', { target, answers: sent(choice) }) : undefined,
+    )
+    asked.current = answer.catch(() => {})
+    answer.then(
       (is) => {
-        if (!wanted) return
+        if (!wanted || !is) return
         setError('')
         // A copy of a profile starts with the answers of the first one.
         if (choice === NONE && is.saved) return choose(read(is.saved))
-        setPlan({ profile, is })
+        setPlan({ profile, is, choice, of: deployed! })
         // Answers from the time of another body would build for that one.
         const bodies = choice.bodies.filter((body) => is.installed.flat().includes(body))
         if (bodies.length < choice.bodies.length) choose({ ...choice, bodies })
@@ -145,7 +154,7 @@ export function useOutfits({
         desk!.ask('buildOutfits', { target, answers: sent(choice) }),
       )
       if (!built) return
-      const { failed } = built
+      const { failed, causes: [first] = [] } = built
       const own = await newest(target.id)
       if (!own) return
       const { name, made } = await desk!.ask('keepOutfits', { target: own.target })
@@ -153,16 +162,22 @@ export function useOutfits({
       const say = (text: string) =>
         show(
           failed.length
-            ? { kind: 'warning', title: lost, text: 'The outfit builder in Tools says which.' }
+            ? {
+                kind: 'warning',
+                title: lost,
+                text: first
+                  ? `${first.why} ${first.fix}`
+                  : 'The outfit builder in Tools says which.',
+              }
             : { kind: 'check', title: 'The outfits fit your body', text },
         )
       if (made === 'same') return say('Nothing had to change.')
       await added()
-      const after = `${count(new_, 'outfit')} built.`
-      if (!own.open) return say(`${after} Deploy ${own.name} to use ${name}.`)
+      const after = new_ ? `${count(new_, 'outfit')} built.` : ''
+      if (!own.open) return say(`${after} Deploy ${own.name} to use ${name}.`.trim())
       works.current = false
       setBuilding(false)
-      await deploy(() => say(after))
+      await deploy(() => say(after || 'Your changes are in the game.'))
     } catch (err) {
       const { code, message } = failure(err)
       if (code !== 'CANCELLED')
@@ -176,6 +191,8 @@ export function useOutfits({
   const lost = is?.failed.length
   return {
     plan: is,
+    /** Something has changed since the program looked. */
+    looking: !!is && !building && (plan!.choice !== choice || plan!.of !== deployed),
     /** What Tools says about it. */
     waits: building
       ? { status: 'Building', text: 'Open it to see more, or to stop' }
@@ -194,6 +211,11 @@ export function useOutfits({
     at,
     choice,
     choose,
+    /** Back to what Atrium chooses, if there is anything else. */
+    clear: isEmpty(choice)
+      ? undefined
+      : // Another object than for a new profile, which starts with the answers of the last build.
+        () => choose({ ...NONE }),
     /** Reads everything again, since BodySlide can have changed it. */
     again: useCallback(() => setTurn((n) => n + 1), []),
     build: () => void (done ? work() : deploy(work)),
