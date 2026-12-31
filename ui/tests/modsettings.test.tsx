@@ -464,6 +464,47 @@ test('all keys are on one page, and those that do two things come first', async 
   expect(text('.at-logbar h2')).toBe('Magic Lamp')
 })
 
+test('two keys that the author of a mod made the same are no mistake', async () => {
+  const mods = structuredClone(MODS)
+  const lamp = mods.mods[0].pages[0].settings
+  const one = { kind: 'key', value: 34, default: 34 } as const
+  lamp.push(own({ ...one, id: 'iNext', title: 'Next page' }))
+  lamp.push(own({ ...one, id: 'iLarge', title: 'Larger' }))
+  const two = { kind: 'key', value: 35 } as const
+  lamp.push(own({ ...two, id: 'iOld', title: 'Old key', default: 35 }))
+  lamp.push(own({ ...two, id: 'iNew', title: 'New key', default: 36 }))
+  lamp.push(own({ ...two, id: 'iA', title: 'Key A', value: 46, default: null }))
+  lamp.push(own({ ...two, id: 'iB', title: 'Key B', value: 46, default: null }))
+  // Two authors did not ask each other.
+  lamp.push(own({ ...two, id: 'iC', title: 'Key C', value: 47, default: 47 }))
+  const rain = mods.mods[1].pages[0].settings
+  rain.push(own({ ...two, id: 'iD', title: 'Key D', value: 47, default: 47 }))
+  await open({ mods })
+  await act(async () => lineOf('All keys')!.click())
+  const first = () => groups()[0].slice(1)
+  const twice = ['Key A', 'Key B', 'Old key', 'New key', 'Rain key', 'Key C', 'Key D']
+  expect(first()).toEqual(twice)
+  expect(row('Key D').textContent).toContain('Also Key C (Magic Lamp)')
+  expect(row('Larger').textContent).not.toContain('Also')
+  // With a third one from another mod, all of them are named.
+  const change = async (name: string, code: string) => {
+    await act(async () => row(name).querySelector('button')!.click())
+    await act(async () => {
+      const event = new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true })
+      row(name).querySelector('button')!.dispatchEvent(event)
+    })
+    await wait()
+  }
+  await change('Rain key', 'KeyG')
+  const all = 'Also Next page (Magic Lamp) and Larger (Magic Lamp)'
+  expect(row('Rain key').textContent).toContain(all)
+  expect(row('Larger').textContent).toContain('Also Rain key (Quiet Rain).')
+  // Somebody who changes one to the other can have made a mistake.
+  await change('Rain key', 'KeyB')
+  await change('Lamp key', 'KeyG')
+  expect(row('Larger').textContent).toContain('Also Lamp key (Magic Lamp)')
+})
+
 test('no key is called free if those of Skyrim are not known', async () => {
   const mods = structuredClone({ ...MODS, game: [] })
   mods.mods[0].pages[0].settings.push(own({ id: 'iB', kind: 'key', title: 'Other key', value: 25 }))

@@ -51,6 +51,11 @@ const idOf = (menu: ModMenu, setting: ModSetting) => menu.name + '\n' + setting.
 const theirId = (name: string, id: string) => (name + '\n' + id).toLowerCase()
 const order = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 type Line = { menu: ModMenu; setting: ModSetting }
+type Use = { menu: ModMenu; setting: ModSetting; value: Value }
+/** Two keys of one mod that are the same from the start are meant so, such as for two menus. */
+const isMeant = (...both: [Use, Use]) =>
+  both[0].menu.name === both[1].menu.name &&
+  both.every(({ setting, value }) => value === setting.default)
 const inWords = (setting: ModSetting, value: Value) => {
   if (setting.kind === 'toggle') return value ? 'On' : 'Off'
   if (setting.kind === 'key') return keyName(Number(value))
@@ -303,14 +308,13 @@ export function ModSettings({
   )
   /** What each key does, by its number. */
   const keys = useMemo(() => {
-    const keys = new Map<Value, { id: string; name: string }[]>()
+    const keys = new Map<Value, Use[]>()
     for (const menu of all?.mods ?? [])
       for (const { settings } of menu.pages)
         for (const setting of settings) {
           const code = setting.kind === 'key' ? valueOf(menu, setting) : null
           if (typeof code !== 'number' || code < 1 || idle(menu, setting)) continue
-          const name = `${nameOf(setting)} (${plain(menu.title)})`
-          keys.set(code, [...(keys.get(code) ?? []), { id: idOf(menu, setting), name }])
+          keys.set(code, [...(keys.get(code) ?? []), { menu, setting, value: code }])
         }
     return keys
   }, [all, valueOf, idle])
@@ -333,9 +337,12 @@ export function ModSettings({
         }
     const sorted = [...byKey].sort(([a], [b]) => order.compare(keyName(a), keyName(b)))
     const lines = (some: typeof sorted) => some.flatMap(([, lines]) => lines)
+    const use = (line: Line) => ({ ...line, value: line.setting.value })
     const used = sorted.filter(([code]) => code)
     const twice = used.filter(
-      ([code, lines]) => lines.length > 1 || all?.game.some(({ key }) => key === code),
+      ([code, lines]) =>
+        all?.game.some(({ key }) => key === code) ||
+        lines.some((one, i) => lines.slice(i + 1).some((other) => !isMeant(use(one), use(other)))),
     )
     return {
       count: lines(sorted).length,
@@ -502,10 +509,13 @@ export function ModSettings({
     const others: string[] = []
     const why = idle(menu, setting)
     if (setting.kind === 'key' && !why) {
-      const same = (keys.get(value) ?? []).filter((other) => other.id !== id)
+      const same = (keys.get(value) ?? []).filter(
+        (other) =>
+          idOf(other.menu, other.setting) !== id && !isMeant(other, { menu, setting, value }),
+      )
       // Only the first ones have room.
       for (const { title, key } of all.game) if (key === value) others.push(title + ' (Skyrim)')
-      others.push(...same.map(({ name }) => name))
+      others.push(...same.map((o) => `${nameOf(o.setting)} (${plain(o.menu.title)})`))
     }
     return (
       <Row
