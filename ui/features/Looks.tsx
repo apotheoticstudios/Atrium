@@ -3,6 +3,7 @@ import type { Bag, Looks as Answer, LooksRule, LooksRules, LookTags, Sex, Tagged
 import type { IconName } from '../icons'
 import { Acts, Back, Bench, Choices, Find, Part, settled, Switch, Tiles, type Tile } from './Bench'
 import { Sliders, type Side } from './Kinds'
+import { Crowd } from './Crowd'
 import { LookBag, LookMods, type Bring } from './LookMods'
 import {
   Build,
@@ -473,6 +474,18 @@ export function Looks({
     craft: { is, saving, neverChange, person },
     give: { name: 'Choose a look', go: (who: Chosen) => meet(together(personal, who)) },
   }
+  /** Opens the page of whoever is pressed in the row, with all who have this name. */
+  const crowd = (group?: string) => (
+    <Crowd
+      {...{ is, group }}
+      pictures={figures}
+      go={({ name }) => {
+        const all = lines.filter((one) => one.name === name)
+        const ids = all.flatMap(({ id, other_records = [] }) => [id, ...other_records])
+        meet(together(personal, knownAs({ name, ids }, all)))
+      }}
+    />
+  )
   const alone = new Map(personal.flatMap((rule) => rule.who.npcs!.map((id) => [id, rule.name])))
   const told = (all: typeof lines) =>
     all.map((one): Line => [
@@ -608,28 +621,37 @@ export function Looks({
     )
   }
   const kindsOf = (side: Side) => byChance('presets', side).map(({ kind }) => kind)
-  const withStart = (start: Start, shares = all.shares) =>
-    withNumbers(shares, 'presets', {
-      women: startOf(start, kindsOf('women')),
-      men: startOf(start, kindsOf('men')),
-    })
-  const now = withNumbers(all.shares, 'presets', {})
+  const withStart = (start: Start, shares = all.shares) => {
+    const others = withNumbers(shares, 'presets', { women: {}, men: {} })
+    return start === 'mixed' ? others : { ...others, start }
+  }
+  const { start: ready } = all.shares ?? {}
+  /** With the numbers of the ready start, for the sliders. */
+  const numbered = ready
+    ? withNumbers(all.shares, 'presets', {
+        women: startOf(ready, kindsOf('women')),
+        men: startOf(ready, kindsOf('men')),
+      })
+    : all.shares
+  const has = (key: Bag) => !!(all.shares?.women?.[key] || all.shares?.men?.[key])
+  const start: Start | undefined = ready ?? (has('presets') ? undefined : 'mixed')
   /** With shapes of one type there is nothing to choose. */
   const hasTypes = (['women', 'men'] as const).some(
     (side) => new Set(kindsOf(side).map((kind) => kind.split('/')[0])).size > 1,
   )
   const sliders = (key: Bag, title: string, about: string) => {
     const usable = { women: byChance(key, 'women'), men: byChance(key, 'men') }
-    const isSet = Object.values(all.shares ?? {}).some((one) => one[key])
     return (
       <Sliders
-        {...shareOf(key, usable, all.shares, (shares) => choose({ ...all, shares }))}
+        {...shareOf(key, usable, key === 'presets' ? numbered : all.shares, (shares) =>
+          choose({ ...all, shares }),
+        )}
         title={title}
         about={about}
         all={tree(is, key, [...usable.women, ...usable.men])}
         disabled={saving}
         aside={
-          isSet &&
+          has(key) &&
           !(key === 'presets' && hasTypes) && (
             <button
               className="at-btn t-small"
@@ -1055,6 +1077,7 @@ export function Looks({
         ) : group ? (
           <>
             {warnings(at)}
+            {crowd(at)}
             {(['female', 'male'] as const).map(
               (sex) =>
                 shows(sex) && (
@@ -1130,10 +1153,7 @@ export function Looks({
                       {
                         value: AUTOMATIC,
                         name: 'Automatic',
-                        about:
-                          everybody && Object.values(all.shares ?? {}).some(({ paints }) => paints)
-                            ? 'As many as in General'
-                            : 'None',
+                        about: everybody && has('paints') ? 'As many as in General' : 'None',
                       },
                       { value: ALL, name: 'Any tattoo or paint' },
                     ],
@@ -1184,7 +1204,7 @@ export function Looks({
                       <Tiles
                         label="How people look"
                         all={STARTS}
-                        chosen={(start) => same(now, withStart(start as Start))}
+                        chosen={(value) => value === start}
                         disabled={saving}
                         press={(start) => choose({ ...all, shares: withStart(start as Start) })}
                       />
@@ -1203,6 +1223,7 @@ export function Looks({
                     />
                   </>
                 )}
+                {crowd()}
                 {sliders(
                   'presets',
                   'Shapes',

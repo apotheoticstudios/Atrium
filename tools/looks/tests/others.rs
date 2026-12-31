@@ -522,7 +522,8 @@ fn it_says_why_somebody_gets_a_look() {
     let answer: Value = serde_json::from_str(&text).unwrap();
     let anna = json!([{
         "id": "0xA01~Skyrim.esm", "name": "Anna Stone", "woman": true,
-        "shape": "one of Slim, Strong", "shape_by": format!("by the rule \"Guard\"{each}"),
+        "shape": "one of Slim, Strong", "example": "Slim",
+        "shape_by": format!("by the rule \"Guard\"{each}"),
         "skin": "Fair", "skin_by": "by the rule \"Rest\"",
         "paints": ["S: Dot, by the rule \"Guard\", for 30 of 100"]
     }]);

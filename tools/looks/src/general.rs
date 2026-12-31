@@ -15,9 +15,45 @@ use std::collections::{BTreeMap, BTreeSet, HashMap};
 /// those that have no number, as much for each look. Kinds that are not there do not count.
 pub type Numbers = BTreeMap<String, u8>;
 
+/// Ready numbers for shapes, for those that there are. So they still fit when the mods change.
+#[derive(Clone, Copy, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Start {
+    Natural,
+    Bold,
+}
+
+impl Start {
+    /// The window has the same in `LookTypes.tsx`. Average shapes, and those that nobody knows, have the rest.
+    fn numbers<'a>(self, kinds: impl Iterator<Item = &'a str>) -> Numbers {
+        let all = match self {
+            Self::Natural => [("slim", 20), ("athletic", 20), ("curvy", 10), ("heavy", 5)],
+            Self::Bold => [("slim", 10), ("athletic", 30), ("curvy", 35), ("heavy", 10)],
+        };
+        let mains: BTreeSet<_> = kinds.filter_map(|kind| kind.split('/').next()).collect();
+        let mut own = all.to_vec();
+        if !mains.contains("average") && !mains.contains("other") {
+            own.retain(|(kind, _)| mains.contains(kind));
+            let sum: u32 = own.iter().map(|(_, number)| number).sum();
+            own.sort_by_key(|(_, number)| Reverse(*number));
+            // Here the largest one has the rest, so that nobody goes without a shape.
+            let others = own.into_iter().skip(1);
+            own = others
+                .map(|(kind, n)| (kind, (n * 100 + sum / 2) / sum))
+                .collect();
+        }
+        let numbers = own.into_iter();
+        numbers
+            .map(|(kind, number)| (kind.to_owned(), number as u8))
+            .collect()
+    }
+}
+
 #[derive(Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Shares {
+    /// Instead of numbers for `presets`.
+    pub start: Option<Start>,
     pub women: OfSex,
     pub men: OfSex,
 }
@@ -44,7 +80,8 @@ impl Shares {
     pub fn are_set(&self) -> [bool; 2] {
         let both = [&self.women, &self.men];
         let some = |of: fn(&OfSex) -> &Numbers| both.iter().any(|sex| !of(sex).is_empty());
-        [some(|sex| &sex.presets), some(|sex| &sex.skins)]
+        let shapes = self.start.is_some() || some(|sex| &sex.presets);
+        [shapes, some(|sex| &sex.skins)]
     }
 
     fn of(&self, sex: Sex) -> &OfSex {
@@ -404,7 +441,11 @@ pub fn rules(all: &[Vec<Item>; 3], of: &Rules, wanted: [[bool; 2]; 2]) -> Vec<Ru
             };
             (split.given(&names), split)
         };
-        let (presets, shapes) = looks(0, &numbers.presets);
+        let start = shares.start.map(|start| {
+            let shapes = of_sex(&all[0]);
+            start.numbers(shapes.iter().map(|(_, kind)| &**kind))
+        });
+        let (presets, shapes) = looks(0, start.as_ref().unwrap_or(&numbers.presets));
         for work in WORK.iter().filter(|_| of.work && !presets.is_empty()) {
             let texts = |all: &[&str]| all.iter().map(|text| (*text).to_owned()).collect();
             let who = Who {
@@ -513,6 +554,36 @@ mod tests {
         };
         let all: Vec<_> = (0..6).filter(|at| KINDS[*at].starts_with(of)).collect();
         split.shares(&all, |at| names[at])
+    }
+
+    #[test]
+    fn nobody_goes_without_a_shape_by_a_ready_start() {
+        let numbers = |start: Start, kinds: &[&str]| -> Vec<(String, u8)> {
+            start.numbers(kinds.iter().copied()).into_iter().collect()
+        };
+        let is = |all: Vec<(String, u8)>, expected: &[(&str, u8)]| {
+            let all: Vec<_> = all.iter().map(|(kind, n)| (&**kind, *n)).collect();
+            assert_eq!(all, expected);
+        };
+        // The same as in the test of the window, `looktypes.test.ts`.
+        let natural = [("athletic", 20), ("curvy", 10), ("heavy", 5), ("slim", 20)];
+        is(
+            numbers(Start::Natural, &["average", "slim/petite"]),
+            &natural,
+        );
+        let bold = [("athletic", 30), ("curvy", 35), ("heavy", 10), ("slim", 10)];
+        is(numbers(Start::Bold, &["other"]), &bold);
+        let kinds = ["slim", "curvy/very-curvy", "heavy"];
+        is(
+            numbers(Start::Natural, &kinds),
+            &[("curvy", 29), ("heavy", 14)],
+        );
+        is(
+            numbers(Start::Natural, &["slim", "athletic"]),
+            &[("athletic", 50)],
+        );
+        is(numbers(Start::Bold, &["heavy"]), &[]);
+        is(numbers(Start::Bold, &[]), &[]);
     }
 
     #[test]

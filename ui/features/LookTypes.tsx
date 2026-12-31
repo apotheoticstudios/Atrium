@@ -248,7 +248,8 @@ export function shareOf(
     },
   }
 }
-/** Ready numbers for shapes. Average ones, and those without a type, have the rest. */
+/** Ready numbers for shapes, as in `tools/looks/src/general.rs`. Average ones, and those without a type,
+ * have the rest. */
 export const STARTS = {
   natural: { slim: 20, athletic: 20, curvy: 10, heavy: 5 },
   mixed: {},
@@ -267,13 +268,14 @@ export function startOf(start: Start, kinds: string[]): Numbers {
   return Object.fromEntries(others.map(([kind, n]) => [kind, Math.round((n * 100) / sum)]))
 }
 
-/** Without what says nothing. */
+/** Without what says nothing. Numbers for shapes take the place of a ready start. */
 export function withNumbers(
   shares: LooksRules['shares'],
   bag: Bag,
   now: Partial<Record<Side, Numbers>>,
 ): LooksRules['shares'] {
-  const next: Partial<Record<Side, LooksShares>> = {}
+  const next: LooksRules['shares'] = {}
+  if (shares?.start && bag !== 'presets') next.start = shares.start
   for (const sex of SEXES) {
     const own = { ...shares?.[sex], ...(now[sex] && { [bag]: now[sex] }) }
     const some = Object.entries(own).filter(([, numbers]) => Object.keys(numbers).length)

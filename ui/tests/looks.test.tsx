@@ -1362,21 +1362,31 @@ test('General says how many get each type, and a slider changes it', async () =>
   const shares = () => sent.at(-1)!.shares
   expect(shares()!.men).toEqual({ paints: { tattoos: 15, 'war-paint': 10, scars: 10 } })
   // The start is Natural, and without average shapes most are athletic. That for Orcs is not for everyone.
-  expect(shares()!.women!.presets).toEqual({ curvy: 33 })
+  expect([shares()!.start, shares()!.women!.presets]).toEqual(['natural', undefined])
   expect([share('Women: Athletic'), share('Women: Curvy')]).toEqual(['67', '33'])
   expect(share('Men: Slim')).toBe('100')
   expect(chosen('How people look')).toEqual(['Natural'])
   await choose('How people look', 'Bold')
   await looked()
-  expect(shares()!.women!.presets).toEqual({ athletic: 46 })
+  expect([shares()!.start, share('Women: Athletic')]).toEqual(['bold', '46'])
   expect(chosen('How people look')).toEqual(['Bold'])
   // Without a number, each shape counts as much.
   await choose('How people look', 'Mixed')
   await looked()
-  expect(shares()!.women!.presets).toBeUndefined()
+  expect([shares()!.start, shares()!.women!.presets]).toEqual([undefined, undefined])
+  expect(chosen('How people look')).toEqual(['Mixed'])
   expect([share('Women: Athletic'), share('Women: Curvy')]).toEqual(['75', '25'])
   expect(share('Women: Tattoos')).toBe('15')
   expect(share('Women: Makeup')).toBe('30')
+  await choose('How people look', 'Bold')
+  await looked()
+  await slide('Women: Curvy', 40)
+  await looked()
+  // Now it is the user's own list, with the numbers that Bold has for all others.
+  const own = [undefined, { athletic: 46, curvy: 40 }]
+  expect([shares()!.start, shares()!.women!.presets]).toEqual(own)
+  await choose('How people look', 'Mixed')
+  await looked()
   await slide('Women: Curvy', 60)
   await looked()
   expect(shares()!.women!.presets).toEqual({ curvy: 60 })
@@ -1585,12 +1595,24 @@ test('a shape is on a plain dummy, which can be turned around', async () => {
   const form: Form = [post(800, 0, 100), post(500, 60, 40), post(750, 170, 30)]
   const presets = TYPED.presets!.map((one) => ({ ...one, form }))
   try {
-    await made(() => ({ ...TYPED, presets }))
+    const [hilde, olaf] = TWO.plan!.npcs
+    const npcs = [
+      { ...hilde!, shape: 'one of A, B', example: 'B' },
+      { ...olaf!, shape: 'Lean' },
+    ]
+    const saved = { everybody: true, player: null, rules: [] }
+    await made(() => ({ ...TYPED, presets, saved, plan: { ...TWO.plan!, npcs } }))
     const image = (at: Element) => at.querySelector('img')?.getAttribute('src')
     await go('Your mods')
     const card = () => document.querySelector('.types > li')!
     await until(() => image(card()))
     expect([image(card()), n > 1000]).toEqual(['data:,dummy', true])
+    // One person alone is no crowd.
+    await go('Guards')
+    expect(document.querySelector('.crowd')).toBeNull()
+    await go('General')
+    await press('Hilde')
+    expect(text('.at-bench h2.t-strong')).toBe('Hilde')
     await go('Guards')
     const shape = () =>
       tiles('Shape of women for Guards').find(

@@ -61,6 +61,12 @@ fn gets(plan: &Value, name: &str) -> (Value, Value, Vec<String>) {
     )
 }
 
+/// The shape that a page shows for somebody whom the game rolls for.
+fn example(plan: &Value, name: &str) -> Value {
+    let mut people = plan["npcs"].as_array().unwrap().iter();
+    people.find(|one| one["name"] == name).unwrap()["example"].clone()
+}
+
 #[test]
 fn what_is_made_for_somebody_is_only_for_them() {
     let setup = setup("what_is_made_for_somebody");
@@ -234,17 +240,41 @@ fn a_shape_can_fit_the_work() {
     assert_eq!(plan["rules"], before["rules"]);
     // The slim one six times as often as the strong one.
     assert!(has("look\tf\t0,1\t0,1") && has("look\tf\t8571:0;1428:1\t0,1"));
+    let one_of_two = |plan| ["Slim", "Strong"].map(|name| example(plan, "Elenwen") == name);
+    assert!(one_of_two(&plan).contains(&true), "{plan}");
     let is_said = |plan: &Value| plan["notes"].to_string().contains("OBody NG is on and");
     assert!(!is_said(&plan));
 
     // The choice of the user counts, and OBody NG takes any of them.
     let own = json!([{ "name": "Own", "who": { "factions": ["ThalmorFaction"] }, "presets": ["Strong"] }]);
     rules["rules"] = own;
-    assert_eq!(gets(&setup.plan(&rules).1, "Elenwen").0, "Strong");
+    let (_, plan) = setup.plan(&rules);
+    assert_eq!(gets(&plan, "Elenwen").0, "Strong");
+    assert_eq!(example(&plan, "Elenwen"), Value::Null);
     fs::write(obody, b"").unwrap();
     assert!(is_said(&setup.plan(&rules).1));
+    rules["rules"] = json!([]);
+    assert!(one_of_two(&setup.plan(&rules).1).contains(&true));
     rules["work"] = json!(false);
     assert!(!is_said(&setup.plan(&rules).1));
+}
+
+#[test]
+fn a_ready_start_goes_by_the_shapes_that_there_are() {
+    let setup = setup("a_ready_start");
+    fs::remove_file(setup.0.data().join("SKSE/Plugins/OBody.dll")).unwrap();
+    let shares = json!({ "start": "natural" });
+    let mut rules = json!({ "rules": [], "everybody": true, "shares": shares });
+    setup.plan(&rules);
+    let has = |line: &str| list(&setup).lines().any(|one| one == line);
+    // Slim and Strong: slim ones have the rest, since there is nothing average.
+    assert!(has("look\tf\t5000:0;5000:1\t0,1"), "{}", list(&setup));
+    // Without strong ones nobody goes without a shape.
+    rules["without"] = json!({ "presets": ["Strong"] });
+    setup.plan(&rules);
+    assert!(has("look\tf\t0\t0,1"), "{}", list(&setup));
+    rules["shares"]["start"] = json!("Other");
+    assert_eq!(setup.run(&rules).0, 1);
 }
 
 #[test]

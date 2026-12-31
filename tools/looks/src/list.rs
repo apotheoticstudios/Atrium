@@ -113,6 +113,8 @@ pub struct Look<'a> {
     /// All records of this person, if there are several.
     pub records: Vec<Id>,
     pub shape: (Vec<usize>, From),
+    /// If there are several shapes, the one that somebody with the number of this record gets.
+    pub example: Option<usize>,
     pub skin: (Vec<usize>, From),
     pub paints: Vec<Painted>,
 }
@@ -283,10 +285,18 @@ pub fn make<'a, 'n>(
             };
         let shape = split(from, 0, shape, &shape_name);
         let skin = split(skin_from, 1, skin, &|at| &skins[at].name);
+        let shapes_now = only(&shape, "shape", is_ours[0], &shape_name);
+        // The numbers for the types only count with our engine.
+        let as_often = [(1, shapes_now.clone())];
+        let shares = if is_ours[0] { &shape } else { &as_often[..] };
+        let example = one_of(shares, number_of(npc.id), "shape", |at| {
+            plain(shape_name(at))
+        });
         let mut look = Look {
             npc,
             records: records.get(&npc.id).cloned().unwrap_or_default(),
-            shape: (only(&shape, "shape", is_ours[0], &shape_name), from),
+            example: example.filter(|_| shapes_now.len() > 1),
+            shape: (shapes_now, from),
             skin: (
                 only(&skin, "skin", is_ours[1], &|at| &skins[at].name),
                 skin_from,

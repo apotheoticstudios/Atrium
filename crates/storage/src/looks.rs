@@ -149,6 +149,9 @@ struct Person {
     #[serde(default)]
     group: Option<String>,
     shape: Option<String>,
+    /// If the game chooses one of several, one of them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    example: Option<String>,
     skin: Option<String>,
     paints: Vec<String>,
     /// From where it is, or why there is none.
@@ -492,7 +495,7 @@ mod tests {
         let first = json!({
             "id": "0xFirst~Guards.esp", "other_records": ["0xSecond~Guards.esp"],
             "name": "First of the Guards", "group": "Guards", "woman": true,
-            "shape": "Slim", "shape_by": "by a rule",
+            "shape": "Slim", "example": "Slim", "shape_by": "by a rule",
             "skin": "Fair, Rough", "skin_by": "by a rule", "paints": []
         });
         assert_eq!(all["plan"]["npcs"][0], first);
@@ -524,7 +527,7 @@ mod tests {
         for new in ["heights", "without", "shares", "old", "work", "types"] {
             assert!(all.get(new).is_none(), "{new}");
         }
-        let shares = json!({ "women": { "paints": { "Tattoos/Arms": 10 } } });
+        let shares = json!({ "start": "natural", "women": { "paints": { "Tattoos/Arms": 10 } } });
         let general = json!({ "everybody": true, "rules": [], "player": null, "shares": shares, "old": true, "work": true, "heights": true,
             "types": { "presets": { "Slim": { "kind": "curvy", "for": "" } } } });
         assert_eq!(json!(rules(general.clone())), general);

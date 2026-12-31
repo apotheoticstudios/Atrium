@@ -7380,6 +7380,37 @@ button.picture:hover {
   width: 76px;
   height: 76px;
 }
+/* People as plain figures in one row, on one floor. */
+.at-pane .crowd {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  overflow: hidden;
+  border-radius: var(--radius-md);
+  background: var(--well);
+}
+.at-pane .crowd > li > button {
+  display: block;
+  width: 100%;
+  padding: var(--space-2) 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background: none;
+  cursor: pointer;
+}
+.at-pane .crowd > li > button:hover {
+  background: var(--hover);
+}
+.at-pane .crowd .picture {
+  width: 100%;
+  height: 112px;
+  background: none;
+}
+.at-pane .crowd img {
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+}
 /* A whole card opens its type, and the types below it stand on top of that. */
 .at-pane .types {
   grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));

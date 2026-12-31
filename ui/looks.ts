@@ -38,7 +38,13 @@ export type LooksRules = {
    * names one still gives it. */
   without?: Partial<Record<Bag, string[]>>
   /** For those who get a look by `everybody`. Tattoos without a number are for nobody. */
-  shares?: { women?: LooksShares; men?: LooksShares }
+  shares?: {
+    /** Ready numbers for shapes, in place of those in `presets`. They go by the shapes that there are, so
+     * they still fit when the mods change. */
+    start?: 'natural' | 'bold'
+    women?: LooksShares
+    men?: LooksShares
+  }
   /** Old people get a shape by chance too. */
   old?: boolean
   /** By chance, people get a shape that fits their work more often, such as guards an athletic one. */
@@ -148,6 +154,8 @@ export type Looks = {
     /** All who are surely adults. */
     npcs: (Person & {
       shape: string | null
+      /** If the game chooses one of several shapes: one of them, as often as in the game. */
+      example?: string
       skin: string | null
       paints: string[]
       /** From where it is, or why there is none. */

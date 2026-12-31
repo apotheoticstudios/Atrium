@@ -20,6 +20,9 @@ pub struct PersonGets {
     #[serde(skip_serializing_if = "Option::is_none")]
     group: Option<&'static str>,
     shape: Option<String>,
+    /// One of them, if the game chooses, as often as in the game.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    example: Option<String>,
     skin: Option<String>,
     /// With the chance, where it is not decided yet.
     paints: Vec<String>,
@@ -68,6 +71,7 @@ impl Known<'_> {
             woman: sex.map(|sex| sex == Sex::Female),
             group: group.map(|(name, _)| *name),
             shape: one_of(&shapes),
+            example: look.example.map(|at| of_sex[at].0.to_string()),
             skin: one_of(&skins),
             paints: look.paints.iter().filter_map(paint).collect(),
             shape_by,
