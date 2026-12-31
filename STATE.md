@@ -17,7 +17,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-Nothing.
+- Session Atrium pages, 2026-12-31: a beginner's guide and the text for the page on Nexus Mods, with pictures. Files: `docs/guide.md`, `docs/nexus-page.md`, `docs/pictures`, `README.md`.
 
 ## Hands-on queue for Codex
 
