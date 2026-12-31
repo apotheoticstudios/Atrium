@@ -6,7 +6,8 @@
 //   node tools/together/mac.mjs picture <png>   takes a picture of its window
 //   node tools/together/mac.mjs stop
 //
-// A script can use, all with await: press(name, where?), type(name, text), until(text), words(), sleep(ms).
+// A script can use, all with await: press(name, where?), type(name, text), until(text), words(), sleep(ms),
+// size(width, height).
 //   do "await press('Tools'); await press('Run NPC clothing'); return words()"
 // After a change of the pages: `npx vite build`, then do "location.reload()". After a change of the Rust part: start.
 //
@@ -27,6 +28,11 @@ const [command, given] = process.argv.slice(2)
 /** Runs in the window. It asks this program for scripts, because nothing can reach into a window of WebKit. */
 async function driver() {
   const sleep = (ms) => new Promise((done) => setTimeout(done, ms))
+  const size = async (width, height) => {
+    const value = { Logical: { width, height } }
+    await __TAURI_INTERNALS__.invoke('plugin:window|set_size', { label: 'main', value })
+    await sleep(500)
+  }
   const front = () => [...document.querySelectorAll('dialog[open]')].at(-1) ?? document.body
   const words = () => front().innerText
   const faults = []
@@ -88,7 +94,7 @@ async function driver() {
       .catch(() => sleep(1000).then(() => ({})))
     if (!id) continue
     const answer = { id }
-    const tools = { press, type, until, words, wait, sleep, front, faults }
+    const tools = { press, type, until, words, wait, sleep, size, front, faults }
     try {
       const run = new Script(...Object.keys(tools), script)
       answer.is = await run(...Object.values(tools))
@@ -166,7 +172,22 @@ function start() {
     execFileSync(program, args, { cwd: root, stdio: 'inherit', env: { ...process.env, ...env } })
   // Atrium only opens once for each name.
   const identifier = `studio.apotheotic.atrium.try${port}`
-  const config = JSON.stringify({ identifier, productName: 'Atrium Try', build: { devUrl: at } })
+  // So that a script can also try the smallest window.
+  const sizes = {
+    identifier: 'try',
+    windows: ['main'],
+    permissions: ['core:window:allow-set-size'],
+  }
+  // It goes on behind other windows and on a locked screen, where macOS would halt it.
+  const real = JSON.parse(readFileSync(join(root, 'src-tauri/tauri.conf.json'), 'utf8'))
+  const windows = [{ ...real.app.windows[0], backgroundThrottling: 'disabled' }]
+  const app = { windows, security: { capabilities: ['main', sizes] } }
+  const config = JSON.stringify({
+    identifier,
+    productName: 'Atrium Try',
+    build: { devUrl: at },
+    app,
+  })
   run('npx', ['vite', 'build', '--logLevel', 'warn'])
   const parts = ['outfits', 'clothing', 'looks', 'settings'].flatMap((tool) => [
     '-p',
