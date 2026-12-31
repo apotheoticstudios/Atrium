@@ -9,9 +9,12 @@ const OWN: &str = "Atrium clothing.esp";
 
 fn main() {
     let mut args: Vec<_> = env::args().skip(1).collect();
-    let at = args.iter().position(|arg| arg == "--over").unwrap();
-    let over: Vec<_> = args.drain(at..at + 2).collect();
-    let over = fs::read_to_string(&over[1]).unwrap();
+    let mut file = |what| {
+        let at = args.iter().position(|arg| arg == what).unwrap();
+        args.drain(at..at + 2).next_back().unwrap()
+    };
+    let (over, colours) = (file("--over"), file("--colours"));
+    let over = fs::read_to_string(over).unwrap();
     let over = over.lines().map(|line| line.split_once('\t').unwrap());
     let over: HashMap<_, _> = over.collect();
     let data = Path::new(&args[1]);
@@ -56,7 +59,11 @@ fn main() {
             };
             list.lines().enumerate().map(picture).collect()
         }
-        "write" => write(&active, &args[3], Path::new(&args[4])),
+        "write" => {
+            fs::create_dir_all(Path::new(&colours).parent().unwrap()).unwrap();
+            fs::write(colours, "{}").unwrap();
+            write(&active, &args[3], Path::new(&args[4]))
+        }
         "why" => {
             let id = adult(&args[3]);
             // Its own file counts like those of other mods.

@@ -336,13 +336,17 @@ impl Store {
         let lines: Vec<_> = lines.map(Line::from).collect();
         fs::write(folder.path().join("plugins.txt"), plugins::write(&lines))?;
         fs::write(folder.path().join(OVER), self.not_deployed(&analysis)?)?;
-        let mut lists = vec![("--over", OVER)];
+        let mut lists = vec![("--over", OVER.into())];
         let mut mods = HashMap::new();
         if helper.file == looks::PROGRAM.file {
             mods = self.mod_names()?;
             let skins = looks::skins(&analysis, &mods, &self.1.join("blobs"));
             fs::write(folder.path().join(looks::SKINS), skins)?;
-            lists.push(("--skins", looks::SKINS));
+            lists.push(("--skins", looks::SKINS.into()));
+        }
+        if helper.file == PROGRAM.file {
+            // Reading the textures of hundreds of clothes can take a minute, so it does that once.
+            lists.push(("--colours", self.1.join(PICTURES).join("colours.json")));
         }
         Ok(Ready {
             helper,
@@ -418,8 +422,8 @@ pub(crate) struct Ready {
     pub data: PathBuf,
     /// For the load order, the rules and what the program writes.
     pub folder: TempDir,
-    /// Lists in it that each command gets.
-    lists: Vec<(&'static str, &'static str)>,
+    /// Files that each command gets, most of them in this folder.
+    lists: Vec<(&'static str, PathBuf)>,
     pub analysis: Analysis,
     /// The names of mods, by their variant IDs. Only for the looks.
     pub mods: HashMap<String, String>,
@@ -708,6 +712,10 @@ mod tests {
         }
         assert_eq!(ask(&mut world), first);
         assert_eq!(fs::read_dir(&folder).unwrap().count(), 2);
+        // Where the program keeps the colours of clothes.
+        let (target, guards) = (world.target(), rules(&["Guards"], json!({})));
+        world.store.clothing(stand_in(), &target, &guards).unwrap();
+        assert!(folder.join("colours.json").exists());
 
         for (bytes, text) in [
             (&b""[..], ""),
