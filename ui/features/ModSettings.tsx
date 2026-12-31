@@ -145,41 +145,59 @@ export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
-/** Whether something is set in every save. Nothing if there is no such thing. */
-const isOn = ({ mods, saves }: Found, key: string) => {
-  if (key === TAKE) return saves?.take
-  if (key === EVERYTHING) return saves?.on
+/** Saving goes on after its window was closed. By the ID of the profile. */
+const RUNNING = new Map<string, Promise<void>>()
+
+const settingOf = ({ mods }: Found, key: string) => {
   const menu = mods.find(({ name }) => key.startsWith(name + '\n'))
-  if (!menu || key === menu.name + '\n') return menu && !menu.leftOut
-  const all = menu.pages.flatMap(({ settings }) => settings)
-  return all.find((setting) => idOf(menu, setting) === key)?.kept
+  const all = menu?.pages.flatMap(({ settings }) => settings)
+  return all?.find((setting) => idOf(menu!, setting) === key)
 }
-/** The same list, with what the drafts say about every save. */
+/** Whether something is set in every save. Nothing if there is no such thing. */
+const isOn = (all: Found, key: string) => {
+  if (key === TAKE) return all.saves?.take
+  if (key === EVERYTHING) return all.saves?.on
+  const menu = all.mods.find(({ name }) => key === name + '\n')
+  return menu ? !menu.leftOut : settingOf(all, key)?.kept
+}
+/** The drafts without those that the files have by now, or that only the game can change now. Else
+ * one could come back much later, when the game has another value. */
+const cleaned = (drafts: Drafts, files: Found): Drafts =>
+  Object.fromEntries(
+    Object.entries(drafts).filter(([key, draft]) => {
+      if ('on' in draft) return isOn(files, key) !== draft.on
+      const setting = settingOf(files, key)
+      return !setting || (setting.value !== draft.value && setting.place !== 'game')
+    }),
+  )
+/** The same list, with what the drafts say about every save. What is as before stays the same object. */
 const withDrafts = (all: Found, drafts: Drafts): Found => {
   const on = (key: string) => {
     const draft = drafts[key]
     return draft && 'on' in draft ? draft.on : undefined
   }
   const mods = all.mods.map((menu) => {
-    const own = on(menu.name + '\n')
     const keptOf = (setting: ModSetting) => {
       const draft = setting.kept === undefined ? undefined : drafts[idOf(menu, setting)]
       // A new value goes into every save.
       return draft ? !('on' in draft) || draft.on : setting.kept
     }
-    const pages = menu.pages.map((page) => {
-      if (page.settings.every((setting) => keptOf(setting) === setting.kept)) return page
-      return {
-        ...page,
-        settings: page.settings.map((setting) => ({ ...setting, kept: keptOf(setting) })),
-      }
-    })
-    return { ...menu, pages, leftOut: (own ?? !menu.leftOut) ? undefined : (true as const) }
+    const isSame = (page: ModMenu['pages'][number]) =>
+      page.settings.every((setting) => keptOf(setting) === setting.kept)
+    const isIn = on(menu.name + '\n') ?? !menu.leftOut
+    if (isIn === !menu.leftOut && menu.pages.every(isSame)) return menu
+    const pages = menu.pages.map((page) =>
+      isSame(page)
+        ? page
+        : { ...page, settings: page.settings.map((one) => ({ ...one, kept: keptOf(one) })) },
+    )
+    return { ...menu, pages, leftOut: isIn ? undefined : (true as const) }
   })
   const { saves } = all
-  if (!saves) return { ...all, mods }
-  const now = { on: on(EVERYTHING) ?? saves.on, take: on(TAKE) ?? saves.take }
-  return { ...all, mods, saves: { ...saves, ...now } }
+  const now = saves && { on: on(EVERYTHING) ?? saves.on, take: on(TAKE) ?? saves.take }
+  const isSame = saves?.on === now?.on && saves?.take === now?.take
+  if (isSame && mods.every((menu, i) => menu === all.mods[i])) return all
+  return { ...all, mods, saves: saves && { ...saves, ...now } }
 }
 
 /** The settings of all mods. What changes here waits for Save, and Skyrim has it from its next launch. */
@@ -211,6 +229,8 @@ export function ModSettings({
     () => read<Record<string, Drafts>>(DRAFTS, {})[profile.id] ?? {},
   )
   const latest = useRef(drafts)
+  /** There was room to keep them. */
+  const fits = useRef(true)
   /** Everything that changed since the window opened. It stays where it is, so that no line jumps. */
   const [touched, setTouched] = useState(new Set(Object.keys(drafts)))
   const [log, setLog] = useState(() => read<Before[]>(LOG, []))
@@ -235,6 +255,24 @@ export function ModSettings({
     addEventListener('focus', again)
     return () => removeEventListener('focus', again)
   }, [])
+  // The window can open again before the last one has saved all.
+  useEffect(() => {
+    const going = RUNNING.get(profile.id)
+    if (!going) return
+    let wanted = true
+    setState('Saving')
+    void going.then(() => {
+      if (!wanted) return
+      rounds.current++
+      setLog(read<Before[]>(LOG, []))
+      put((drafts) => drafts)
+      setState('')
+      setTurn((n) => n + 1)
+    })
+    return () => {
+      wanted = false
+    }
+  }, [profile.id])
   useEffect(() => {
     if (!there) return
     let wanted = true
@@ -245,6 +283,7 @@ export function ModSettings({
         (all) => {
           // Saving reads them itself, and a list from before or during that is older.
           if (!wanted || rounds.current !== before) return
+          if (!RUNNING.has(profile.id)) put((drafts) => cleaned(drafts, all))
           setFiles(all)
           setError('')
         },
@@ -287,8 +326,9 @@ export function ModSettings({
         const line = byId.get(key)
         const was = 'on' in draft ? files && isOn(files, key) : line?.setting.value
         const isSame = was === ('on' in draft ? draft.on : draft.value)
-        // The mod can be gone, or only the game can change it now.
-        if (was === undefined || was === null || isSame || line?.setting.place === 'game') return []
+        // The mod can be gone, or only the game can change the value now.
+        const isFixed = 'value' in draft && line?.setting.place === 'game'
+        if (was === undefined || was === null || isSame || isFixed) return []
         return [{ key, draft, line }]
       }),
     [files, byId, drafts],
@@ -296,9 +336,9 @@ export function ModSettings({
 
   function put(change: (drafts: Drafts) => Drafts) {
     const kept = read<Record<string, Drafts>>(DRAFTS, {})
-    // Saving goes on after the window was closed, and the next window can have changed them.
-    latest.current = change(here.current ? latest.current : (kept[profile.id] ?? {}))
-    keep(DRAFTS, { ...kept, [profile.id]: latest.current })
+    // Two windows can work on them, if one was closed while it saved.
+    latest.current = change(fits.current ? (kept[profile.id] ?? {}) : latest.current)
+    fits.current = keep(DRAFTS, { ...kept, [profile.id]: latest.current })
     setDrafts(latest.current)
   }
   const set = (some: [key: string, draft: Draft, isSaved: boolean][]) => {
@@ -315,6 +355,7 @@ export function ModSettings({
     setTouched((all) => new Set([...all, ...keys]))
     setRefused((all) => new Map([...all].filter(([key]) => key && !keys.includes(key))))
     setSaved(false)
+    setError('')
   }
   const change = (some: (Use & { reset?: boolean })[]) =>
     set(
@@ -328,17 +369,30 @@ export function ModSettings({
     put(() => ({}))
     setRefused(new Map())
   }
-  const flip = (key: string, on: boolean) => set([[key, { on }, on === isOn(files!, key)]])
+  const flip = (key: string, on: boolean) => {
+    const own: Parameters<typeof set>[0] = [[key, { on }, on === isOn(files!, key)]]
+    const take = drafts[TAKE]
+    // Taking a save turns everything on again.
+    if (key === EVERYTHING && !on && take && 'on' in take && take.on)
+      own.push([TAKE, { on: false }, !files!.saves!.take])
+    set(own)
+  }
 
-  async function saveAll() {
+  function saveAll() {
+    const work = saveNow().finally(() => RUNNING.delete(profile.id))
+    RUNNING.set(profile.id, work)
+  }
+  async function saveNow() {
     setState('Saving')
+    setError('')
     const done = new Map<string, Draft>()
     const reasons = new Map<string, string>()
-    const before: Before[] = []
+    // A value cannot go into a mod that is off, so it comes after On and before Off.
+    const turnOf = ({ draft }: (typeof waiting)[number]) => ('on' in draft ? (draft.on ? 0 : 2) : 1)
     try {
       const target = await save()
       // shortcut: one start of the program for each change, all at once if hundreds take too long.
-      for (const { key, draft, line } of waiting)
+      for (const { key, draft, line } of [...waiting].sort((a, b) => turnOf(a) - turnOf(b)))
         try {
           if ('on' in draft) {
             const [name, id = ''] = key.split('\n')
@@ -357,7 +411,8 @@ export function ModSettings({
               value: own ? null : String(draft.value),
               missing: setting.missing,
             })
-            before.push({ at: Date.now(), profile: profile.id, id: key, value: setting.value })
+            const before = { at: Date.now(), profile: profile.id, id: key, value: setting.value }
+            keep(LOG, [...read<Before[]>(LOG, []), before].slice(-LATEST))
           }
           done.set(key, draft)
         } catch (err) {
@@ -365,22 +420,22 @@ export function ModSettings({
           const text = line && message.replace(line.setting.id, nameOf(line.setting))
           reasons.set(line ? key : '', text ?? message)
         }
-      const all = [...read<Before[]>(LOG, []), ...before].slice(-LATEST)
-      keep(LOG, all)
-      setLog(all)
       // What is in the files now, also other new settings of the same mod.
-      setFiles(await desk.ask('modSettings', { target: await save() }))
+      const now = await desk.ask('modSettings', { target }).catch(() => undefined)
+      if (now) setFiles(now)
+      else setTurn((n) => n + 1)
+      // Somebody can have changed one of them again meanwhile.
+      put((drafts) => {
+        const isDone = ([key, draft]: [string, Draft]) =>
+          JSON.stringify(done.get(key)) === JSON.stringify(draft)
+        const rest = Object.entries(drafts).filter((one) => !isDone(one))
+        return now ? cleaned(Object.fromEntries(rest), now) : Object.fromEntries(rest)
+      })
     } catch (err) {
       reasons.set('', failure(err).message)
-      setTurn((n) => n + 1)
     }
     rounds.current++
-    // Somebody can have changed one of them again meanwhile.
-    put((drafts) => {
-      const isDone = ([key, draft]: [string, Draft]) =>
-        JSON.stringify(done.get(key)) === JSON.stringify(draft)
-      return Object.fromEntries(Object.entries(drafts).filter((one) => !isDone(one)))
-    })
+    setLog(read<Before[]>(LOG, []))
     setRefused(reasons)
     setSaved(!reasons.size)
     setState('')
@@ -405,6 +460,7 @@ export function ModSettings({
 
   async function makeMod() {
     setState('Making the mod')
+    setError('')
     try {
       const made = await desk.ask('saveModSettings', { target: await save() })
       await refresh()
@@ -707,10 +763,9 @@ export function ModSettings({
     )
   const busy = off ?? (state || undefined)
   const sum = changedOf(all.mods)
-  const unsaved = [...refused.keys()].flatMap((key) => {
-    const line = byId.get(key)
-    return line ? [`“${nameOf(line.setting)}” of ${plain(line.menu.title)}`] : []
-  })
+  const unsaved = waiting.flatMap(({ key, line }) =>
+    line && refused.has(key) ? [`“${nameOf(line.setting)}” of ${plain(line.menu.title)}`] : [],
+  )
   const kept = all.mods.flatMap(({ pages }) =>
     pages.flatMap(({ settings }) => settings.filter(({ kept }) => kept)),
   )
@@ -762,7 +817,7 @@ export function ModSettings({
       }}
       note={children}
       state={
-        error || refused.size ? (
+        error || refused.has('') || unsaved.length ? (
           <span className="warning" role="alert">
             {error || refused.get('') || `Not saved: ${list(unsaved)}. The reason is beside it.`}
           </span>
@@ -788,7 +843,7 @@ export function ModSettings({
             className="at-btn t-strong primary"
             disabled={!waiting.length || !!busy}
             {...hint(busy ?? (waiting.length || saved ? undefined : 'Change a setting first'))}
-            onClick={() => void saveAll()}
+            onClick={saveAll}
           >
             Save
           </button>

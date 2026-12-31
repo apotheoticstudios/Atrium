@@ -162,6 +162,7 @@ async function open(
   const mods = more.mods ?? structuredClone(MODS)
   const sent: Sent[] = []
   const saves: InSaves[] = []
+  const order: string[] = []
   const waiting: (() => void)[] = []
   let lists = 0
   const ask = (async (type: string, body: Sent) => {
@@ -169,6 +170,7 @@ async function open(
       if (lists++) await more.list?.()
       return structuredClone(mods)
     }
+    if (type === 'setInSaves' || type === 'setModSetting') order.push(type)
     if (type === 'saveModSettings') return more.made!()
     if (type === 'otherSettings') await more.theirs?.()
     if (type === 'otherSettings')
@@ -192,7 +194,13 @@ async function open(
   await wait(200)
   await openMenus()
   await wait(100)
-  return { sent, saves, answer: () => act(async () => waiting.shift()!()), lists: () => lists }
+  return {
+    sent,
+    saves,
+    order,
+    answer: () => act(async () => waiting.shift()!()),
+    lists: () => lists,
+  }
 }
 async function openMenus() {
   await visit('tools')
@@ -426,6 +434,65 @@ test('a list from before saving does not take it back', async () => {
   mods.mods = now
 })
 
+test('a window that opens while the last one saves waits for it', async () => {
+  const { sent, answer } = await open({ slow: true })
+  await press('Lamp burns')
+  await enter(labelled('Size, as a number'), '2')
+  await press('Save')
+  await press('Close')
+  expect(document.querySelector('.at-note')).toBeNull()
+  await openMenus()
+  await wait(100)
+  expect(status()).toBe('Saving')
+  expect(button('Save')!.disabled).toBe(true)
+  // This one does not bring the others back.
+  await type(row('Shape').querySelector('select')!, '0')
+  await answer()
+  await answer()
+  await wait(100)
+  expect(sent).toHaveLength(2)
+  expect(status()).toBe('1 change. Save to use it from the next launch.')
+  const left = JSON.parse(localStorage.getItem('atrium.unsaved-settings')!) as object
+  expect(left).toEqual({ default: { 'Lamp\niShape': { value: 0 } } })
+  expect(lineOf('Earlier changes')!.textContent).toBe('Earlier changes2')
+  expect(labelled<HTMLInputElement>('Size, as a number').value).toBe('2')
+})
+
+test('a change that the files have by now does not come back later', async () => {
+  const mods = structuredClone(MODS)
+  const [on] = mods.mods[0].pages[0].settings
+  await open({ mods })
+  await press('Lamp burns')
+  const again = async (value: boolean) => {
+    on.value = value
+    await act(async () => window.dispatchEvent(new Event('focus')))
+    await wait()
+  }
+  await again(false)
+  expect(status()).toBe('3 settings changed, all saved.')
+  // The player turns it on in the game.
+  await again(true)
+  expect(labelled('Lamp burns').getAttribute('aria-checked')).toBe('true')
+  expect(button('Save')!.disabled).toBe(true)
+})
+
+test('what is off for every save stays off, and what the menu lacks can be left out', async () => {
+  const mods = { ...MODS, mods: [...MODS.mods, structuredClone(FROST)], saves: { ...SAVES } }
+  mods.saves.on = false
+  Object.assign(mods.mods[2].pages[0].settings[1], { place: 'game' })
+  const { saves } = await open({ mods })
+  await act(async () => lineOf('In every save')!.click())
+  // To take a save turns everything on, so it goes with the switch.
+  await press('In every save')
+  await press('Use the next save I load')
+  await press('Ice in every save')
+  expect(status()).toBe('3 changes. Save to use them from the next launch.')
+  await press('In every save')
+  expect(status()).toBe('1 change. Save to use it from the next launch.')
+  await saveAll()
+  expect(saves).toEqual([{ kind: 'keep', name: 'FrostMenu', id: 'a\tb\tIce', on: false }])
+})
+
 test('changes that are not saved are still there the next time', async () => {
   const { sent } = await open()
   await press('Lamp burns')
@@ -650,6 +717,9 @@ test('changed settings can be saved as a mod', async () => {
   await press('Make a mod')
   expect(text('.at-bench')).toContain('All settings are as the mods brought them.')
   expect(button('Make a mod')!.disabled).toBe(false)
+  await act(async () => lineOf('Magic Lamp')!.click())
+  await press('Lamp burns')
+  expect(status()).toBe('1 change. Save to use it from the next launch.')
 })
 
 test('it is a window that Tools and its pin open, and that closes without losing anything', async () => {
@@ -1233,7 +1303,7 @@ const say = () => text('.at-mcm')
 
 test('one page has what is set in every save, and what was not', async () => {
   const mods = { ...MODS, mods: [...MODS.mods, FROST], saves: { ...SAVES } }
-  const { saves, sent, lists } = await open({ mods })
+  const { saves, sent, lists, order } = await open({ mods })
   const line = lineOf('In every save')!
   expect(line.textContent).toBe('In every saveSomething is not set2')
   await act(async () => line.click())
@@ -1252,13 +1322,16 @@ test('one page has what is set in every save, and what was not', async () => {
   expect(say()).toContain('Off. Each save keeps its own settings.')
   await press('In every save')
   expect(labelled('Cold hurts in every save').getAttribute('aria-pressed')).toBe('false')
-  expect(status()).toBe('2 changes. Save to use them from the next launch.')
+  // The next save would turn everything on again, so that went with the switch.
+  expect(status()).toBe('1 change. Save to use it from the next launch.')
+  await press('Use the next save I load')
+  await saveAll()
   await press('In every save')
   await saveAll()
   const cold = { kind: 'keep', name: 'FrostMenu', id: 'a\tb\tCold', on: false }
   const none = { kind: 'keep', name: '', id: '', on: false }
-  expect(saves).toEqual([cold, { kind: 'take', on: true }, none])
-  expect(lists()).toBe(2)
+  expect(saves).toEqual([{ kind: 'take', on: true }, cold, none])
+  expect(lists()).toBe(3)
 
   // The mod has its own switch, and what is changed there is set in every save.
   await act(async () => lineOf('Frost')!.click())
@@ -1269,14 +1342,19 @@ test('one page has what is set in every save, and what was not', async () => {
   expect(labelled('Ice in every save').getAttribute('aria-pressed')).toBe('true')
   await press('Ice in every save')
   expect(labelled('Ice').getAttribute('aria-checked')).toBe('true')
+  // It is off in the end, but a value cannot go into a mod that is off.
   await press('Frost in every save')
+  await press('Undo Snow')
+  await act(async () => labelled('Snow').click())
   expect(say()).toContain('Each save keeps its own settings.')
+  order.length = 0
   await saveAll()
   expect(sent).toEqual([{ name: 'FrostMenu', id: 'a\tb\tSnow', value: 'true' }])
   expect(saves.slice(3)).toEqual([
     { ...cold, id: 'a\tb\tIce' },
     { kind: 'keep', name: 'FrostMenu', id: '', on: false },
   ])
+  expect(order).toEqual(['setModSetting', 'setInSaves', 'setInSaves'])
   expect(row('Twin').textContent).toContain('Only in the game')
 })
 
