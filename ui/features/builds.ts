@@ -11,8 +11,8 @@ import { count, lasted } from './words'
 /** Why nothing else can change the game folder meanwhile. */
 export const BUILDING = 'Wait until the outfits are built'
 const NONE: Choice = { bodies: [], presets: {} }
-const isEmpty = ({ bodies, presets, sets = [], leave = [] }: Choice) =>
-  !(bodies.length + Object.keys(presets).length + sets.length + leave.length)
+const isEmpty = ({ presets, ...lists }: Choice) =>
+  !Object.keys(presets).length && Object.values(lists).every((all) => !all?.length)
 // Presets of several bodies often have the same name, so each says for which one it is.
 const sent = ({ presets, ...rest }: Choice): OutfitAnswers => ({
   ...rest,
@@ -27,9 +27,9 @@ const read = ({ presets, ...rest }: OutfitAnswers): Choice => ({
 })
 
 /** The same choices always give the same text. */
-const written = ({ sets = [], leave = [], ...rest }: Choice) => {
+const written = ({ sets = [], prefer = [], leave = [], ...rest }: Choice) => {
   const { bodies, presets } = sent(rest)
-  return JSON.stringify([bodies, presets, sets, leave].map((all) => [...all].sort()))
+  return JSON.stringify([bodies, presets, sets, prefer, leave].map((all) => [...all].sort()))
 }
 
 type Several = Outfits['choices'][number]
@@ -179,7 +179,7 @@ export function useOutfits({
       const own = await newest(target.id)
       if (!own) return
       const { name, made } = await desk!.ask('keepOutfits', { target: own.target })
-      const lost = `${count(failed.length, 'outfit')} could not be built`
+      const lost = `${count(failed.length, 'outfit')} failed`
       const say = (text: string) =>
         show(
           failed.length
@@ -188,11 +188,11 @@ export function useOutfits({
                 title: lost,
                 text: first
                   ? `${first.why} ${first.fix}`
-                  : 'The outfit builder in Tools says which.',
+                  : 'Open the Outfit builder in Tools to see why.',
               }
-            : (said.current = { kind: 'check', title: 'The outfits fit your body', text }),
+            : (said.current = { kind: 'check', title: 'Outfits are up to date', text }),
         )
-      if (made === 'same') return say('Nothing had to change.')
+      if (made === 'same') return say('Nothing to change.')
       await added()
       const after = new_ ? `${count(new_, 'outfit')} built.` : ''
       if (!own.open) return say(`${after} Deploy ${own.name} to use ${name}.`.trim())
@@ -201,8 +201,7 @@ export function useOutfits({
       await deploy(() => say(after || 'Your changes are in the game.'))
     } catch (err) {
       const { code, message } = failure(err)
-      if (code !== 'CANCELLED')
-        show({ kind: 'cross', title: 'Can’t build the outfits', text: message })
+      if (code !== 'CANCELLED') show({ kind: 'cross', title: 'Can’t build outfits', text: message })
     } finally {
       works.current = false
       setBuilding(false)
@@ -222,15 +221,15 @@ export function useOutfits({
     looking: !!is && !building && (plan!.choice !== choice || plan!.of !== deployed),
     /** What Tools says about it. */
     waits: building
-      ? { status: 'Building', text: 'Open it to see more, or to stop' }
+      ? { status: 'Building', text: 'Open it to see progress or stop' }
       : is?.needed
         ? {
-            status: 'New to build',
+            status: 'Build needed',
             text: 'Some outfits are new or changed',
             news: 'new outfits to build',
           }
         : lost
-          ? { status: `${lost.toLocaleString('en-US')} not built`, text: 'Open it to see why' }
+          ? { status: `${lost.toLocaleString('en-US')} failed`, text: 'Open it to see why' }
           : undefined,
     error,
     building,

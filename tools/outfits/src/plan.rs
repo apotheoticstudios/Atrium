@@ -4,6 +4,11 @@ use crate::project::{Preset, Project, Set, Slider};
 use std::collections::{BTreeMap, HashSet};
 use std::io;
 
+// Here, since `looks` uses this file too.
+#[path = "types.rs"]
+pub mod types;
+use types::{Rule, TYPES, by_rules};
+
 /// What the user decided. Empty at first, since most setups leave nothing to decide.
 #[derive(Default)]
 pub struct Answers {
@@ -12,6 +17,8 @@ pub struct Answers {
     pub presets: Vec<String>,
     /// Names of sets. Each one counts for its mesh.
     pub sets: Vec<String>,
+    /// For all clothes that come in several versions, unless one of `sets` is about them.
+    pub rules: Vec<Rule>,
     /// Meshes, as a plan names them, that are not built. So they stay as their mod made them.
     pub leave: Vec<String>,
     /// Not from the user: RaceMenu's BodyGen gives these their shape in the game.
@@ -129,6 +136,8 @@ pub struct Plan {
     pub automatic: [Option<Automatic>; 2],
     pub builds: Vec<Build>,
     pub choices: Vec<Choice>,
+    /// How many of these come both with and without each of `TYPES`.
+    pub types: [usize; TYPES.len()],
     pub guessed: Vec<Doubt>,
     /// Meshes that only have sets for other bodies, with these sets.
     pub without: Vec<(String, Vec<String>)>,
@@ -240,7 +249,9 @@ pub fn plan(project: &Project, answers: &Answers, shaped_in_game: bool) -> Plan 
             .collect();
         let (mut set, mut choice) = (first, None);
         if equal.len() > 1 {
-            let (own, why) = pick(project, &equal);
+            // The body is no clothing.
+            let rules = if is_body(first) { &[] } else { &*answers.rules };
+            let (own, why) = pick(project, &equal, rules);
             // An old answer can be from the time of another body, so it only counts between equals.
             let mut answers = equal.iter().filter(|s| answers.sets.contains(&s.name));
             set = answers.next().unwrap_or(&own);
@@ -259,11 +270,16 @@ pub fn plan(project: &Project, answers: &Answers, shaped_in_game: bool) -> Plan 
             plan.left.push(left(mesh, set));
             continue;
         }
+        if choice.is_some() && !is_body(first) {
+            for ((kind, _), count) in TYPES.iter().zip(&mut plan.types) {
+                *count += usize::from(kind.split(project, &equal).is_some());
+            }
+        }
         plan.choices.extend(choice);
         let doubt = if best.1.0 == UNKNOWN {
-            Some("does not say for which body it is")
+            Some("its files do not say which body it is for")
         } else {
-            let why = "its mod lacks the files for its sliders, so it keeps one shape";
+            let why = "its slider files are missing, so its shape cannot change";
             // One without its mesh is not built at all, and in another list.
             let is_there = || project.shapes(set).is_none_or(|file| file.is_file());
             (set.stiff && !is_creature(set) && is_there()).then_some(why)
@@ -284,7 +300,7 @@ pub fn plan(project: &Project, answers: &Answers, shaped_in_game: bool) -> Plan 
         let shape = preset(project, answers, body, shaped_in_game);
         let (preset, automatic, presets) = shape.unwrap_or_else(|| {
             if !shaped_in_game {
-                let why = "no preset fits this body, so it has its plain shape";
+                let why = "no preset fits this body, so it keeps its default shape";
                 plan.guessed.push(Doubt {
                     name: body.name.into(),
                     why: why.into(),
@@ -295,7 +311,7 @@ pub fn plan(project: &Project, answers: &Answers, shaped_in_game: bool) -> Plan 
             let why = if shaped_in_game {
                 IN_THE_GAME
             } else {
-                "No mod has a shape for this body"
+                "No preset fits this body"
             };
             let automatic = Automatic {
                 name: plain.name.clone(),
@@ -339,7 +355,11 @@ fn mod_of(project: &Project, set: &Set) -> Option<String> {
 }
 
 /// One of several sets for the same mesh, and what told it.
-fn pick<'a>(project: &Project, equal: &[&'a Set]) -> (&'a Set, Option<String>) {
+fn pick<'a>(project: &Project, all: &[&'a Set], rules: &[Rule]) -> (&'a Set, Option<String>) {
+    let equal = &*by_rules(project, all, rules);
+    if equal.len() == 1 && all.len() > 1 {
+        return (equal[0], Some("Chosen by your rules in General".into()));
+    }
     let by_user = equal
         .iter()
         .find(|s| project.chosen.get(&s.key()) == Some(&s.name));
@@ -348,7 +368,7 @@ fn pick<'a>(project: &Project, equal: &[&'a Set]) -> (&'a Set, Option<String>) {
     }
     let installed = |sets: &[&'a Set]| {
         let set = project.installed(sets)?;
-        Some((set, Some("The same as in the game now".into())))
+        Some((set, Some("The installed version".into())))
     };
     // Mods for sliders often bring bodies too, which nobody wants in place of the own one.
     if let Some(found) = installed(equal).filter(|_| is_body(equal[0])) {
@@ -361,27 +381,33 @@ fn pick<'a>(project: &Project, equal: &[&'a Set]) -> (&'a Set, Option<String>) {
     let name = |set| mod_of(project, set).unwrap_or_default();
     match of_last[..] {
         [only] => {
-            let why = format!(
-                "From the mod {}, the last one of them in your list",
-                name(only)
-            );
+            let why = format!("From {}, the last of these mods in your list", name(only));
             (only, Some(why))
         }
-        _ => installed(&of_last).unwrap_or_else(|| {
+        _ => {
+            // Only the mesh tells it: in some mods, "(HDT)" means older physics.
             let (with, without): (Vec<_>, Vec<_>) =
                 of_last.iter().partition(|s| project.needs_physics(s));
             let fit = if project.physics { with } else { without };
-            let why = (fit.len() == 1).then_some(if project.physics {
-                "It can move, because you have the mod FSMP"
+            let fit = if fit.is_empty() { of_last.clone() } else { fit };
+            let why = if project.physics {
+                "With physics, since Faster HDT-SMP is installed"
             } else {
-                "The others need the mod FSMP, which is not here"
-            });
-            let fit = if fit.is_empty() { of_last } else { fit };
+                "Without physics, since that needs Faster HDT-SMP"
+            };
+            let is_told = fit.len() == 1 && of_last.len() > 1;
+            let told = is_told.then(|| (fit[0], Some(why.to_owned())));
+            // Whoever installed clothes without physics can lack the other files for it. But without
+            // FSMP nothing with physics can move.
+            let first = if project.physics {
+                installed(&of_last).or(told)
+            } else {
+                told.or_else(|| installed(&fit))
+            };
             // What the others have more often stands behind the name: "Robe (Long)".
             let plainest = fit.iter().min_by_key(|s| s.name.chars().count());
-            let why = why.map(str::to_owned);
-            (plainest.unwrap_or(&equal[0]), why)
-        }),
+            first.unwrap_or((plainest.unwrap_or(&equal[0]), None))
+        }
     }
 }
 
@@ -394,7 +420,7 @@ fn one_of(project: &Project, sex: Sex, installed: &[&'static Body]) -> (&'static
     let sets: Vec<_> = own_meshes(project, sex)
         .filter(|s| body(s).is_some())
         .collect();
-    let (set, why) = pick(project, &sets);
+    let (set, why) = pick(project, &sets, &[]);
     let body = body(set).unwrap_or(installed[0]);
     let name = body.name.into();
     (body, Automatic { name, why })
@@ -652,8 +678,8 @@ fn is_creature(set: &Set) -> bool {
     key.contains("\\actors\\") && !key.contains("\\actors\\character")
 }
 
-const IN_THE_GAME: &str = "People get their shape in the game";
-const LAST: &str = "The last one in BodySlide";
+const IN_THE_GAME: &str = "Shapes are applied in the game";
+const LAST: &str = "Last used in BodySlide";
 
 /// The preset for a body, the one that it has without an answer, and all that fit with their mods.
 /// `None` if none fits.
@@ -724,9 +750,9 @@ fn preset(
         _ if shaped_in_game => IN_THE_GAME.into(),
         _ if last(first) => LAST.into(),
         Some(_) if with_body(first) => "Comes with the body".into(),
-        Some(own) => format!("From the mod {}", own.name),
-        None if fit.len() == 1 => "The only one for this body".into(),
-        None => "The first one for this body".into(),
+        Some(own) => format!("From {}", own.name),
+        None if fit.len() == 1 => "The only preset for this body".into(),
+        None => "The first preset for this body".into(),
     };
     let named = |name: &str| fit.iter().find(|p| p.name == name);
     let mut answers = Answers::presets(&answers.presets, body).into_iter();

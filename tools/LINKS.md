@@ -19,13 +19,14 @@ What the user decided is in one file at the top of the tool's own mod: `Atrium o
   "bodies": [],
   "presets": [],
   "sets": [],
+  "prefer": [],
   "leave": [],
   "without": [{ "mesh": "", "sets": [] }],
   "noFiles": []
 }
 ```
 
-`bodies`, `presets`, `sets` and `leave` are the answers of the user, and all can be empty. The last two are only there if something was chosen. `without` are meshes that only have files for another body, `noFiles` those that have none. Both are from the last build, or from the last
+`bodies`, `presets`, `sets`, `prefer` and `leave` are the answers of the user, and all can be empty. The last three are only there if something was chosen. `without` are meshes that only have files for another body, `noFiles` those that have none. Both are from the last build, or from the last
 Update that had nothing to build.
 
 **In the code:** `list_of` in `update.rs` finds the list of a tool, `OWN` has the three tools with their files. Problems knows these files (`is_list`), so a mod with nothing else in it is fine.
@@ -70,7 +71,7 @@ One function behind the button Deploy, Launch, the button **Update** in Problems
 
 - If nothing is out of date it starts no program, says nothing and costs no time that anybody notices.
 - Each tool runs once at most, and the second deploy starts nothing again.
-- **`outfits` only runs after a yes.** Launch asks once: "12 outfits are new. Build them first?" After a no it asks again only when there is something else to build. A deploy alone never asks: the outfits wait, and Tools and Problems say so. The button Update is a yes. If only the user knows which body or preset it is, nobody asks here, because a yes would not help. The question of the desktop before a program of a mod starts stays, also here.
+- **`outfits` only runs after a yes.** Launch asks once: "12 outfits are new. Build them now so they fit your body?" After a no it asks again only when there is something else to build. A deploy alone never asks: the outfits wait, and Tools and Problems say so. The button Update is a yes. If only the user knows which body or preset it is, nobody asks here, because a yes would not help. The question of the desktop before a program of a mod starts stays, also here.
 - The windows stay as they are: each saves its own result and calls `maker.deploy`. Update is behind that.
 - In Rust it calls `keep_outfits`, `keep_clothing` and `keep_looks`, as the windows do.
 - If a step fails, its last result stays, and the steps that count that result wait. One note says what and why, and Problems keeps the button.
@@ -133,7 +134,7 @@ One record for each profile, kept by Atrium in its database. It goes away with t
 
 ## 9. The lists in "Make a mod to share"
 
-- `save_mod_settings` also writes `Atrium lists/outfits.json` (only the answers of the user: `bodies`, `presets`, `sets` and `leave`), `clothing.json` and `looks.json`, from the lists of section 1. The other place means that they never conflict with the results.
+- `save_mod_settings` also writes `Atrium lists/outfits.json` (only the answers of the user: `bodies`, `presets`, `sets`, `prefer` and `leave`), `clothing.json` and `looks.json`, from the lists of section 1. The other place means that they never conflict with the results.
 - Never a mesh, a plugin or a file for SPID: they come from the mods of others.
 - Lists alone are enough for such a mod. The window says in one line which go along.
 - A list that is as another mod brought it is left out. It would hide the newer list of that mod after an update.

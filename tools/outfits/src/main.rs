@@ -20,7 +20,7 @@ mod xml;
 
 use bodies::Sex;
 use causes::Cause;
-use plan::{Answers, Automatic, Build, Doubt, Named, Plan, no_files, plan};
+use plan::{Answers, Automatic, Build, Doubt, Named, Plan, no_files, plan, types};
 use project::{Mod, Project, Set};
 use state::{State, Status};
 use std::collections::{HashMap, HashSet};
@@ -42,6 +42,8 @@ atrium-outfits build <Data folder> <output folder>
   --preset <name>       Another preset, if there are several. Once for each body. With a body in front
                         of it, such as \"3BA=Mine\", it is only for that one
   --set <name>          Another set, if several make the same mesh. Once for each mesh
+  --prefer <type>       For all clothes that come with and without it: physics, skimpy or heels, or
+                        no-physics, no-skimpy or no-heels. Once for each of these
   --leave <mesh>        Does not build this one, so it stays as its mod made it. Such as
                         \"meshes\\armor\\iron\\cuirass\"
   --answers <file>      The same for many. Each line has \"set\" or \"leave\", a tab, and the name
@@ -91,6 +93,11 @@ fn input(mut args: impl Iterator<Item = String>) -> Result<Input, String> {
             }
             "--preset" => answers.presets.push(value()?),
             "--set" => answers.sets.push(value()?),
+            "--prefer" => {
+                let name = value()?;
+                let unknown = || format!("The type {name} is not known.");
+                answers.rules.push(types::rule(&name).ok_or_else(unknown)?);
+            }
             "--leave" => answers.leave.push(value()?),
             "--answers" => {
                 let file = value()?;
@@ -214,12 +221,12 @@ fn run(input: Input) -> Result<u8, String> {
     answers.before = state.as_ref().map_or(Vec::new(), |s| s.automatic.clone());
     let mut plan = plan(&project, &answers, shaped.contains(&true));
     if !answers.body_gen.is_empty() && !shaped.contains(&true) {
-        let why = "gives people their shape in the game, so the preset is not used";
+        let why = "sets the shapes in the game, so the preset is not used";
         plan.guessed.insert(0, doubt("RaceMenu's BodyGen", why));
     }
     let slide = plugins.join("AutoSlide.dll").exists();
     if slide && !switched_off(&[plugins.join("AutoSlide.ini")], "bEnabled") {
-        let why = "changes the same meshes when the game starts. Use only one of the two";
+        let why = "changes the same meshes when the game starts, so use only one of the two";
         plan.guessed.insert(0, doubt("AutoSlide", why));
     }
     plan.without_game = game::without(&plan, &input.data);
@@ -355,7 +362,7 @@ fn lost(plan: &Plan, state: &State) -> Vec<Doubt> {
         let parts = state.lost.get(&set.key())?;
         Some(Doubt {
             name: set.name.clone(),
-            why: format!("has no {parts}, but the one of the mod has"),
+            why: format!("the new mesh lacks {parts}, which the one of its mod has"),
             mesh: Some(set.output.clone()),
         })
     });
@@ -847,6 +854,17 @@ fn as_json(
         ),
         ("builds", list(builds)),
         ("choices", list(choices)),
+        // How many of them each rule can be about, and what the one for physics depends on.
+        (
+            "types",
+            json::map(
+                types::TYPES
+                    .iter()
+                    .zip(plan.types)
+                    .map(|((_, name), count)| (name, count.to_string())),
+            ),
+        ),
+        ("fsmp", project.physics.to_string()),
         ("failed", list(failed)),
         ("causes", list(causes)),
         ("guessed", list(guessed)),

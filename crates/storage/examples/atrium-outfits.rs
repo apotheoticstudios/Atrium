@@ -55,7 +55,7 @@ fn main() {
     let same = fs::read_to_string(&record).unwrap_or_default() == wanted;
     let build = json!({
         "body": "3BA", "preset": preset, "presets": ["Mine", "Other"], "sets": meshes.len(),
-        "automatic": { "name": "Mine", "why": "The last one in BodySlide" }, "from": {},
+        "automatic": { "name": "Mine", "why": "Last used in BodySlide" }, "from": {},
         "sizes": { "Mine": -4, "Other": 12 },
         "changed": if same { 0 } else { meshes.len() }
     });
@@ -72,7 +72,7 @@ fn main() {
         .collect();
     let answer = json!({
         "needed": !same, "installed": [["3BA"], []], "automatic": [null, null],
-        "builds": [build], "choices": [], "pieces": [], "failed": [], "causes": [], "guessed": [], "without": [], "withoutGame": ["3BA"], "left": left, "unknownBodies": [], "noFiles": without,
+        "builds": [build], "choices": [], "types": { "physics": 0, "skimpy": 0, "heels": 0 }, "fsmp": false, "pieces": [], "failed": [], "causes": [], "guessed": [], "without": [], "withoutGame": ["3BA"], "left": left, "unknownBodies": [], "noFiles": without,
         "children": [], "twice": [], "unreadable": [], "bodySlide": true,
         // For the tests of the library.
         "beneath": beneath,

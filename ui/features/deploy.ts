@@ -272,8 +272,8 @@ export function useDeploy({
       const title = `Can’t update the ${makes}`
       trouble.current = { kind: 'warning', title, text: `${message} ${then}` }
     } else if (lost) {
-      const title = `${count(lost, 'outfit')} could not be built`
-      const text = 'The outfit builder in Tools says which.'
+      const title = `${count(lost, 'outfit')} failed`
+      const text = 'Open the Outfit builder in Tools to see why.'
       trouble.current = { kind: 'warning', title, text }
     }
     if (changed) {
@@ -295,14 +295,14 @@ export function useDeploy({
       kind: 'warning',
       title: news
         ? `${count(news, 'outfit')} ${news === 1 ? 'is' : 'are'} new`
-        : 'The outfits have changed',
+        : 'Outfits are out of date',
       text: news
-        ? 'Build them first, so that they fit your body? This can take some minutes.'
-        : 'They do not match your mods any more. Update them first?',
+        ? 'Build them now so they fit your body? This can take a few minutes.'
+        : 'They no longer match your mods. Update them now?',
       actions: [
-        { label: news ? 'Build them first' : 'Update them first', go: go('yes') },
+        { label: news ? 'Build first' : 'Update first', go: go('yes') },
         {
-          label: 'Launch without them',
+          label: 'Launch anyway',
           go: () => {
             refused.add(reads)
             go('no')()

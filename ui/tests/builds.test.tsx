@@ -148,9 +148,7 @@ test('after a build the note says why something failed, and only the last choice
   expect(asked.map(({ answers }) => answers!.bodies)).toEqual([[], ['3BA']])
   expect(shelf!.looking).toBe(false)
   await act(async () => shelf.build())
-  expect(notes).toMatchObject([
-    { title: '1 outfit could not be built', text: 'The drive is full. Make room.' },
-  ])
+  expect(notes).toMatchObject([{ title: '1 outfit failed', text: 'The drive is full. Make room.' }])
   await act(async () => root.unmount())
 })
 
@@ -184,7 +182,7 @@ test('the note of a build stays when Atrium keeps the answers, and goes with a c
   await act(async () => shelf.build())
   await act(async () => new Promise((yes) => setTimeout(yes, 20)))
   expect(shelf!.choice.bodies).toEqual(['3BA'])
-  expect(note).toMatchObject({ title: 'The outfits fit your body' })
+  expect(note).toMatchObject({ title: 'Outfits are up to date' })
   await act(async () => shelf.choose({ bodies: ['3BA'], presets: { '3BA': 'Slim' } }))
   expect(note).toBeNull()
   await act(async () => root.unmount())

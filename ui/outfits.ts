@@ -37,6 +37,10 @@ export type Outfits = {
     versions: string[]
     from: Record<string, string>
   }[]
+  /** How many of `choices` come both with and without each of these. */
+  types: { physics: number; skimpy: number; heels: number }
+  /** Faster HDT-SMP is installed, which clothes with physics need. */
+  fsmp: boolean
   /** BodySlide could not build these. `why` is what it says itself, if anything. */
   failed: { set: string; why: string | null }[]
   /** Each reason for that once, in plain words, and what to do. The most frequent one is first. */
@@ -68,13 +72,15 @@ export type Outfits = {
 }
 /**
  * What the user chose for a profile: one body for each sex, one preset for each body, and one of
- * the outfits that make the same mesh. The meshes in `leave` stay as their mod made them. Nothing
- * of it is needed.
+ * the outfits that make the same mesh. `prefer` has rules for all others that come in several
+ * versions, such as `physics` or `no-physics`. The meshes in `leave` stay as their mod made them.
+ * Nothing of it is needed.
  */
 export type Choice = {
   bodies: string[]
   presets: Record<string, string>
   sets?: string[]
+  prefer?: string[]
   leave?: string[]
 }
 /** A preset is sent as `3BA=Mine`. */

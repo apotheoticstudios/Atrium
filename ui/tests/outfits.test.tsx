@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act } from 'react'
 import { expect, test } from 'vitest'
-import type { Outfits } from '../outfits'
+import type { OutfitAnswers, Outfits } from '../outfits'
 import type { Desk } from '../requests'
 import {
   app,
@@ -77,7 +77,7 @@ async function open(props: { desk?: Desk } = {}) {
   await deployed()
   await mount(props)
   await builder()
-  await until(() => !status().startsWith('Looking'))
+  await until(() => !status().startsWith('Checking'))
 }
 /** Opens one of the lines at the left. */
 const go = (name: string) =>
@@ -103,17 +103,17 @@ const build = () =>
 
 test('one press builds the outfits, makes them a mod and deploys it', async () => {
   await open()
-  expect(status()).toBe('2 outfits have to be built.')
+  expect(status()).toBe('2 outfits to build.')
   expect(text('.at-bench nav')).toContain('Women')
   expect(text('.at-bench nav')).toContain('3BA')
   expect(chosen('Shape for 3BA')).toBe('Automatic')
   expect(news()).not.toBeNull()
   await press(build()!.textContent!)
   await until(() => document.querySelector('.at-note'))
-  expect(text('.at-note')).toContain('The outfits fit your body2 outfits built.')
+  expect(text('.at-note')).toContain('Outfits are up to date2 outfits built.')
   expect([read(IRON), read(SILK)]).toEqual(['Mine: iron', 'Mine: silk'])
-  await until(() => status() === '2 outfits are up to date.')
-  expect(status()).toBe('2 outfits are up to date.')
+  await until(() => status() === '2 outfits up to date.')
+  expect(status()).toBe('2 outfits up to date.')
   expect(build()).toBeUndefined()
   expect(news()).toBeNull()
 
@@ -124,7 +124,7 @@ test('one press builds the outfits, makes them a mod and deploys it', async () =
   await until(() => read(IRON) === 'Other: iron')
   await mount()
   await builder()
-  await until(() => !status().startsWith('Looking'))
+  await until(() => !status().startsWith('Checking'))
   expect(chosen('Shape for 3BA')).toBe('Other')
   expect((await profile()).rows).toHaveLength(3)
 })
@@ -132,7 +132,7 @@ test('one press builds the outfits, makes them a mod and deploys it', async () =
 test('changes of the profile are deployed first', async () => {
   await open()
   await choose('Shape for 3BA', 'Mine')
-  await until(() => build() && !status().startsWith('Looking'))
+  await until(() => build() && !status().startsWith('Checking'))
   const own = await profile()
   const rows = own.rows.map((row, i) => ({ ...row, enabled: i > 0 }))
   await dispatch({ type: 'save', target: { id: own.id, revision: own.revision }, rows })
@@ -149,7 +149,7 @@ test('changes of the profile are deployed first', async () => {
 test('a question before the build is asked in the window, and not behind it', async () => {
   await open()
   await choose('Shape for 3BA', 'Mine')
-  await until(() => build() && !status().startsWith('Looking'))
+  await until(() => build() && !status().startsWith('Checking'))
   const own = await profile()
   const rows = own.rows.map((row, i) => ({ ...row, enabled: i > 0 }))
   await dispatch({ type: 'save', target: { id: own.id, revision: own.revision }, rows })
@@ -162,11 +162,11 @@ test('a question before the build is asked in the window, and not behind it', as
   expect(text('.at-bench .at-note')).toContain('A mod file was changed')
   expect(document.querySelectorAll('.at-note')).toHaveLength(1)
   await press('Use the original file')
-  await until(() => text('.at-note').includes('The outfits fit your body'))
+  await until(() => text('.at-note').includes('Outfits are up to date'))
   expect([read(IRON), read(SILK)]).toEqual(['Mine: iron', 'Mine: silk'])
   // Closed, the window leaves what Atrium says where it always is.
   await close()
-  expect(text('.at-corner .at-note')).toContain('The outfits fit your body')
+  expect(text('.at-corner .at-note')).toContain('Outfits are up to date')
   await press(OPEN)
   expect(document.querySelector('.at-bench .at-note')).toBeNull()
 })
@@ -174,10 +174,10 @@ test('a question before the build is asked in the window, and not behind it', as
 test('Tools says what the builder is waiting for', async () => {
   await open()
   await close()
-  expect(row()).toBe('New to build')
+  expect(row()).toBe('Build needed')
   await show(PLAN, false)
   await close()
-  expect(row()).toBe('2 not built')
+  expect(row()).toBe('2 failed')
   // A page that a message leads to is not behind the window.
   await press(OPEN)
   await visit('mods')
@@ -192,10 +192,10 @@ test('Deploy in the window shows the outfits after it', async () => {
   bridge({ deployment: { type: 'choose' } })
   await mount()
   await builder()
-  expect(status()).toBe('Deploy Default to build its outfits here.')
+  expect(status()).toBe('Deploy Default to build its outfits.')
   await press('Deploy')
-  await until(() => status() === '1 outfit has to be built.')
-  expect(status()).toBe('1 outfit has to be built.')
+  await until(() => status() === '1 outfit to build.')
+  expect(status()).toBe('1 outfit to build.')
   expect(read(SILK)).toBe('silk')
 })
 
@@ -208,7 +208,7 @@ test('a mod that is deleted during a build leaves the game after it', async () =
   }) as Desk['ask']
   await open({ desk: { ...desk, ask } })
   await choose('Shape for 3BA', 'Mine')
-  await until(() => !status().startsWith('Looking'))
+  await until(() => !status().startsWith('Checking'))
   await press(build()!.textContent!)
   await until(() => button('Stop'))
   // This has nothing to do with the build.
@@ -237,7 +237,7 @@ test('a mod that is deleted during a build leaves the game after it', async () =
 test('without anything to build, the meshes of the last build leave the game', async () => {
   await open()
   await choose('Shape for 3BA', 'Mine')
-  await until(() => build() && !status().startsWith('Looking'))
+  await until(() => build() && !status().startsWith('Checking'))
   await press(build()!.textContent!)
   await until(() => document.querySelector('.at-note'))
   const own = await profile()
@@ -249,18 +249,18 @@ test('without anything to build, the meshes of the last build leave the game', a
   await press('Deploy')
   await until(() => read(IRON) && !existsSync(data(SETS + '/iron.osp')))
   await builder()
-  await until(() => button('Remove them'))
-  await press('Remove them')
+  await until(() => button('Remove old outfits'))
+  await press('Remove old outfits')
   await until(() => read(IRON) === 'iron')
   expect(existsSync(data(SILK))).toBe(false)
-  await until(() => status() === 'There is nothing to build.')
-  expect(status()).toBe('There is nothing to build.')
+  await until(() => status() === 'Nothing to build.')
+  expect(status()).toBe('Nothing to build.')
 })
 
 test('a copy of the profile knows the answers', async () => {
   await open()
   await choose('Shape for 3BA', 'Other')
-  await until(() => build() && !status().startsWith('Looking'))
+  await until(() => build() && !status().startsWith('Checking'))
   await press(build()!.textContent!)
   await until(() => document.querySelector('.at-note'))
   const { id, revision } = await profile()
@@ -268,7 +268,7 @@ test('a copy of the profile knows the answers', async () => {
   await mount()
   await builder()
   await press('Deploy')
-  await until(() => status().endsWith('to be built.'))
+  await until(() => status().endsWith('to build.'))
   expect(chosen('Shape for 3BA')).toBe('Other')
 })
 
@@ -283,17 +283,19 @@ const PLAN: Outfits = {
   automatic: [{ name: '3BA', why: null }, null],
   builds: [{ ...of('3BA', 'Mine', 'Other'), sets: 1200 }, of('HIMBO', 'His')],
   choices: [],
+  types: { physics: 0, skimpy: 0, heels: 0 },
+  fsmp: true,
   failed: [
     { set: 'Silk 3BA', why: 'Unable to load input nif' },
     { set: 'Wool 3BA', why: null },
   ],
   causes: [
     {
-      ...{ why: 'The mod Coats is missing files for BodySlide.', fix: 'Install it again.' },
+      ...{ why: 'Coats is missing BodySlide files.', fix: 'Reinstall it.' },
       ...{ mod: 'Coats', sets: ['Silk 3BA', 'Wool 3BA'] },
     },
   ],
-  guessed: [{ set: 'Boots', why: 'does not say for which body it is' }],
+  guessed: [{ set: 'Boots', why: 'its files do not say which body it is for' }],
   without: [{ mesh: 'meshes\\cape\\cape', sets: ['Cape UNP'] }],
   withoutGame: [],
   left: [],
@@ -305,10 +307,7 @@ const PLAN: Outfits = {
   twice: ['Twin'],
   unreadable: ['Odd'],
 }
-type Sent = {
-  type: string
-  answers?: { bodies: string[]; presets: string[]; sets?: string[]; leave?: string[] }
-}
+type Sent = { type: string; answers?: OutfitAnswers }
 /** The page with this plan. A build waits until `answer` is called. */
 async function show(plan: Outfits | string, first = true) {
   const sent: Sent[] = []
@@ -352,24 +351,23 @@ const lines = async (name: string) => {
 
 test('the page says what does not fit, and names the mods', async () => {
   await show(PLAN)
-  expect(status()).toBe('1,199 outfits are up to date. 2 could not be built.')
+  expect(status()).toBe('1,199 outfits up to date, 2 failed.')
   expect(chosen('Body of women')).toBe('Automatic')
-  expect(await lines('Not built')).toEqual([
-    ['Oak Nude', 'Atrium does not know this body.'],
-    ['Twin', 'Another outfit has the same name, and BodySlide only takes one.'],
-    ['Odd', 'Its file is damaged.'],
+  expect(await lines('Failed')).toEqual([
+    ['Oak Nude', 'Unsupported body'],
+    ['Twin', 'Another outfit has the same name, and BodySlide only reads one of them'],
+    ['Odd', 'Damaged file'],
   ])
-  expect(await lines('For another body')).toEqual([['Cape', 'cape']])
-  expect(await lines('Keep their shape')).toEqual([
-    ['Odd', ''],
-    ['Old Robes 1.0', '2 pieces'],
+  expect(await lines('Incompatible')).toEqual([['Cape', 'cape']])
+  expect(await lines('No BodySlide files')).toEqual([['Odd'], ['Old Robes 1.0', '2 pieces']])
+  expect(await lines('Manual review')).toEqual([
+    ['Boots', 'Its files do not say which body it is for'],
   ])
-  expect(await lines('Look at them')).toEqual([['Boots', 'Does not say for which body it is']])
   // There is only one body for men, and one shape for it.
   await go('Men')
   expect(document.querySelector('[aria-label="Body of men"]')).toBeNull()
   expect(chosen('Shape for HIMBO')).toBe('Automatic')
-  expect(button('Try them again')).toBeDefined()
+  expect(button('Retry failed')).toBeDefined()
 })
 
 test('without a body there is nothing to build, but a way to one', async () => {
@@ -386,8 +384,8 @@ test('without a body there is nothing to build, but a way to one', async () => {
     twice: [],
     unreadable: [],
   })
-  expect(status()).toBe('There is nothing to build.')
-  expect(text('.at-pane')).toContain('No mod with a body is on.')
+  expect(status()).toBe('Nothing to build.')
+  expect(text('.at-pane')).toContain('No body mod is enabled.')
   expect(build()).toBeUndefined()
   await press('Browse mods')
   expect(document.querySelector('.at-bench')).toBeNull()
@@ -415,9 +413,9 @@ test('Atrium chooses by itself, says why, and can be told otherwise', async () =
       {
         ...{ ...PLAN.builds[0]!, changed: 12, from: { Other: 'Shapes 2.0' } },
         sizes: { Mine: 0.4, Other: 11.6 },
-        automatic: { name: 'Mine', why: 'The last one in BodySlide' },
+        automatic: { name: 'Mine', why: 'Last used in BodySlide' },
       },
-      { ...PLAN.builds[1]!, automatic: { name: 'His', why: 'The only one for this body' } },
+      { ...PLAN.builds[1]!, automatic: { name: 'His', why: 'The only preset for this body' } },
     ],
     choices: [
       {
@@ -432,10 +430,10 @@ test('Atrium chooses by itself, says why, and can be told otherwise', async () =
     ],
   }
   const { sent } = await show({ ...plan, withoutGame: ['HIMBO'] })
-  expect(text('.at-pane .part')).toContain('12 have to be built.')
+  expect(text('.at-pane .part')).toContain('12 to build.')
   // Only the body that lacks them says so.
-  const lacks = 'no mod has files that fit them to HIMBO'
-  expect(text('.at-pane')).not.toContain('Skyrim’s own clothes')
+  const lacks = 'None of your mods fits Skyrim’s original clothes to HIMBO'
+  expect(text('.at-pane')).not.toContain('Vanilla clothes')
   await go('Men')
   expect(text('.at-pane')).toContain(lacks)
   await go('Women')
@@ -446,8 +444,8 @@ test('Atrium chooses by itself, says why, and can be told otherwise', async () =
   ])
   expect(tiles('Shape for 3BA')).toEqual([
     ...[
-      'AutomaticMine. The last one in BodySlide',
-      'MineAbout as big as the body itself',
+      'AutomaticMine. Last used in BodySlide',
+      'MineAbout as big as the default body',
       'Other12% fuller. From Shapes 2.0',
     ],
   ])
@@ -464,106 +462,183 @@ test('Atrium chooses by itself, says why, and can be told otherwise', async () =
   expect(sent.at(-1)!.answers).toEqual({ bodies: [], presets: [] })
 
   // Of several versions of the same piece one can be chosen, those that nobody is sure of first.
-  await go('Several versions')
+  await go('Versions')
   const versions = () =>
     [...document.querySelectorAll('.at-pane li')].map((line) =>
       [...line.querySelectorAll('span:not(.picture), option')].map((one) => one.textContent),
     )
   expect(versions()).toEqual([
-    ['Cape', 'Atrium takes: Cape. Both fit', 'Automatic: Cape', 'Cape', 'Cape 2'],
-    ['Robe', 'It wins here', 'Automatic: Plain', 'Plain', 'Moving cloth (HDT) (Robes 1.0)'],
+    ['Cape', 'No clear match. Check it in the game', 'Automatic: Cape', 'Cape', 'Cape 2'],
+    ['Robe', 'It wins here', 'Automatic: Standard', 'Standard', 'Physics (HDT) (Robes 1.0)'],
   ])
   await type(labelled('Version of Robe'), 'Robe (HDT)')
   await wait()
   expect(sent.at(-1)!.answers!.sets).toEqual(['Robe (HDT)'])
-  expect(versions()[1]![1]).toBe('Your own choice')
+  expect(versions()[1]![1]).toBe('Your choice')
   await type(labelled('Version of Robe'), '')
   await wait()
   expect(sent.at(-1)!.answers!.sets).toEqual([])
 })
 
-test('an outfit can be left out, and comes back', async () => {
+/** The mods on the page with all outfits, and the outfits of those that are open. */
+const shelf = () =>
+  [...labelled('All outfits').querySelectorAll('li')].map((line) =>
+    [...line.children]
+      .filter((child) => !child.matches('.picture, ul'))
+      .map((child) => child.textContent),
+  )
+/** The last one with this name is the outfit, if its mod is called the same. */
+const flip = async (name: string, detail = 1) => {
+  const all = document.querySelectorAll(`.at-pane [role=switch][aria-label="${name}"]`)
+  await act(async () =>
+    [...all].at(-1)!.dispatchEvent(new MouseEvent('click', { bubbles: true, detail })),
+  )
+  await wait()
+}
+
+test('outfits and whole mods can be disabled and enabled', async () => {
   const names = ['Coat', 'Cape', 'Robe', ...Array.from({ length: 30 }, (_, i) => `Boots ${i}`)]
   const pieces = names.map((set, i) => ({
     ...{ set, mesh: 'm\\' + set, mod: i < 3 ? 'Robes' : null, body: '3BA' },
   }))
   const plan: Outfits = { ...PLAN, needed: true, pieces }
   const { sent } = await show(plan)
-  const all = async (name: string) => (await lines(name)).map(([set]) => set)
-  expect(await all('All outfits')).toHaveLength(33)
-  await act(async () => labelled('Leave out Coat').click())
-  await wait()
-  expect(sent.at(-1)!.answers!.leave).toEqual(['m\\Coat'])
-  expect(await all('All outfits')).not.toContain('Coat')
-  // All of one mod at once.
-  expect(button('Leave out all 2')).toBeUndefined()
-  await type(labelled('Find clothes'), 'robes')
-  await press('Leave out all 2')
-  await wait()
-  expect(sent.at(-1)!.answers!.leave).toEqual(['m\\Coat', 'm\\Cape', 'm\\Robe'])
-  // They stay in their place, so that one press takes it back.
-  await act(async () => labelled('Bring back Robe').click())
-  await wait()
-  expect(sent.at(-1)!.answers!.leave).toEqual(['m\\Coat', 'm\\Cape'])
-  await act(async () => labelled('Leave out Robe').click())
-  await wait()
-
-  // The search stays as long as there is something in it.
-  await type(labelled('Find clothes'), '')
-  expect(await lines('Left out')).toEqual([
-    ['Cape', 'Robes', 'Bring back'],
-    ['Coat', 'Robes', 'Bring back'],
-    ['Robe', 'Robes', 'Bring back'],
+  const leave = () => sent.at(-1)!.answers!.leave
+  await go('All outfits')
+  const loose = ['Not from a mod30 outfits', 'Enabled']
+  expect(shelf()).toEqual([['Robes3 outfits', 'Enabled'], loose])
+  await press('Robes3 outfits')
+  await flip('Coat')
+  expect(leave()).toEqual(['m\\Coat'])
+  // It stays in its place, so that one press takes it back.
+  const open = (coat: string, cape = 'Enabled') => [
+    ...[['Cape', cape], ['Coat', coat], ['Robe', cape], loose],
+  ]
+  expect(shelf()).toEqual([['Robes2 of 3 enabled', 'Enabled'], ...open('Disabled')])
+  await flip('Robes')
+  expect(leave()).toEqual(['m\\Cape', 'm\\Coat', 'm\\Robe'])
+  const none = ['Robes0 of 3 enabled', 'Disabled']
+  expect(shelf()).toEqual([none, ...open('Disabled', 'Disabled')])
+  expect(await lines('Disabled')).toEqual([
+    ['Cape', 'Robes', 'Disabled'],
+    ['Coat', 'Robes', 'Disabled'],
+    ['Robe', 'Robes', 'Disabled'],
   ])
-  // The program can write the same file in another way.
-  const left = [{ mesh: 'M\\COAT', sets: ['Coat 3BA', 'Coat BHUNP'], mod: null, bare: false }]
-  await show({ ...plan, pieces: pieces.slice(3), left }, false)
-  expect(await all('Left out')).toEqual(['Coat 3BA'])
-  const coat = labelled('Bring back Coat 3BA')
   // A double click is only one.
-  await act(async () => coat.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 })))
-  expect(await all('Left out')).toEqual(['Coat 3BA'])
-  await act(async () => labelled('Bring back Coat 3BA').click())
-  await wait()
-  expect(sent.length).toBeGreaterThan(0)
-  expect(labelled('Leave out Coat 3BA')).toBeDefined()
+  await flip('Coat', 2)
+  expect(leave()).toHaveLength(3)
+  await flip('Coat')
+  expect(leave()).toEqual(['m\\Cape', 'm\\Robe'])
+  expect((await lines('Disabled')).map(([name]) => name)).toEqual(['Cape', 'Robe'])
+  await go('All outfits')
+  await flip('Robes')
+  await flip('Robes')
+  expect(leave()).toEqual([])
   await go('Women')
-  expect(document.querySelector('.at-bench nav')!.textContent).not.toContain('Left out')
-  expect(await all('All outfits')).toHaveLength(31)
+  expect(text('.at-bench nav')).not.toContain('Disabled')
 })
 
-test('after "Leave out" the keyboard stays there, and the body itself has no such button', async () => {
+test('the search shows what it finds in all mods, and the program can write a mesh in another way', async () => {
+  const names = Array.from({ length: 130 }, (_, i) => `Boots ${i}`)
+  const pieces = names.map((set, i) => ({
+    ...{ set, mesh: 'm\\' + set, mod: i < 10 ? 'Shoes' : 'Travel', body: '3BA' },
+  }))
+  const left = [{ mesh: 'M\\COAT', sets: ['Coat 3BA', 'Coat BHUNP'], mod: 'Shoes', bare: false }]
+  const saved = { bodies: [], presets: [], leave: ['m\\coat'] }
+  const { sent } = await show({ ...PLAN, needed: true, pieces, left, saved })
+  await wait()
+  await go('All outfits')
+  const [shoes, travel] = [
+    ['Shoes10 of 11 enabled', 'Enabled'],
+    ['Travel120 outfits', 'Enabled'],
+  ]
+  expect(shelf()).toEqual([shoes, travel])
+  await type(labelled('Find outfits'), 'coat')
+  expect(shelf()).toEqual([shoes, ['Coat 3BA', 'Disabled']])
+  await flip('Coat 3BA')
+  expect(sent.at(-1)!.answers!.leave).toEqual([])
+  // The whole mod if it has this name, and never too many lines at once.
+  await type(labelled('Find outfits'), 'travel')
+  expect(shelf()).toHaveLength(101)
+  expect(text('.at-pane')).toContain('20 more. Search to find them.')
+  await press('Travel120 outfits')
+  expect(shelf()).toEqual([travel])
+  await type(labelled('Find outfits'), 'nothing')
+  expect(text('.at-pane')).toContain('No matches.')
+})
+
+test('the body has no switch, and Undo changes takes a choice back', async () => {
   const body = 'meshes\\actors\\character\\character assets\\femalebody'
   const pieces = ['One', 'Two', '3BA Body'].map((set, i) => ({
-    ...{ set, mesh: i < 2 ? set : body, mod: null, body: '3BA' },
+    ...{ set, mesh: i < 2 ? set : body, mod: i ? 'Mine' : '3BA', body: '3BA' },
   }))
-  await show({ ...PLAN, pieces })
-  expect(await lines('All outfits')).toEqual([
-    ['3BA Body', 'The body itself'],
-    ['One', '', 'Leave out'],
-    ['Two', '', 'Leave out'],
-  ])
-  labelled('Leave out One').focus()
-  await act(async () => labelled('Leave out One').click())
-  expect(document.activeElement!.getAttribute('aria-label')).toBe('Bring back One')
-  // Back to the last build, which had nothing left out.
+  const { sent } = await show({ ...PLAN, pieces })
+  await go('All outfits')
+  await press('Mine2 outfits')
+  const [mine, one, two] = [
+    ['Mine2 outfits', 'Enabled'],
+    ['3BA Body', 'Body mesh'],
+    ['Two', 'Enabled'],
+  ]
+  expect(shelf()).toEqual([['3BA1 outfit', 'Enabled'], mine, one, two])
+  labelled('Mine').focus()
+  // A whole mod goes without its body.
+  await flip('Mine')
+  expect(sent.at(-1)!.answers!.leave).toEqual(['Two'])
+  expect(document.activeElement!.getAttribute('aria-label')).toBe('Mine')
   await press('Undo changes')
-  expect(labelled('Leave out One')).toBeDefined()
+  expect(shelf()[1]).toEqual(mine)
   expect(button('Undo changes')).toBeUndefined()
+})
+
+test('rules in General choose between versions, and only one side of each counts', async () => {
+  const types = { physics: 12, skimpy: 1, heels: 0 }
+  const { sent } = await show({ ...PLAN, types })
+  await go('General')
+  expect(text('.at-logbar h2')).toBe('General')
+  expect(
+    [...document.querySelectorAll('.at-pane .part header')].map((one) => one.textContent),
+  ).toEqual([
+    'Physics12 outfits come with and without physics.',
+    'Coverage1 outfit comes in a regular and a skimpy version.',
+    'HeelsNone of your outfits comes with and without heels. This applies to mods you add later.',
+  ])
+  expect(labelled('Physics').textContent).toContain(
+    'Prefers physics, since Faster HDT-SMP is installed',
+  )
+  expect(['Physics', 'Coverage', 'Heels'].map(chosen)).toEqual(Array(3).fill('Automatic'))
+  expect(document.querySelector('.ln.own')).toBeNull()
+  await choose('Physics', 'Without physics')
+  await choose('Heels', 'With heels')
+  expect(sent.at(-1)!.answers!.prefer).toEqual(['no-physics', 'heels'])
+  await choose('Physics', 'With physics')
+  expect(sent.at(-1)!.answers!.prefer).toEqual(['heels', 'physics'])
+  expect(['Physics', 'Coverage', 'Heels'].map(chosen)).toEqual([
+    ...['With physics', 'Automatic', 'With heels'],
+  ])
+  expect(document.querySelector('.ln.own')!.textContent).toBe('General')
+  await choose('Physics', 'Automatic')
+  await choose('Heels', 'Automatic')
+  expect(sent.at(-1)!.answers!.prefer).toEqual([])
+  expect(button('Undo changes')).toBeUndefined()
+  // Without the mod for it, nothing with physics moves.
+  await show({ ...PLAN, fsmp: false }, false)
+  await go('General')
+  expect(labelled('Physics').textContent).toContain('Will not move, since Faster HDT-SMP is not')
 })
 
 test('without BodySlide it says what to install', async () => {
   await show({ ...PLAN, needed: true, bodySlide: false })
-  expect(status()).toContain('BodySlide is missing.')
+  expect(status()).toContain('BodySlide is not installed.')
   expect(button('Build outfits')).toBeUndefined()
   expect(button('Browse mods')).toBeDefined()
   // Without anything to do, nobody needs it.
   await show({ ...PLAN, failed: [], causes: [], bodySlide: false }, false)
-  expect(status()).toBe('1,201 outfits are up to date.')
+  expect(status()).toBe('1,201 outfits up to date.')
   expect(button('Browse mods')).toBeUndefined()
 })
 
-test('what was left out before can come back, and a body that is gone cannot', async () => {
+test('what was disabled before can come back, and a body that is gone cannot', async () => {
   const body = 'meshes\\actors\\character\\character assets\\femalebody'
   const guessed = [{ set: 'Cape', mesh: 'cape', why: 'Its name is odd' }]
   await show({
@@ -576,26 +651,24 @@ test('what was left out before can come back, and a body that is gone cannot', a
     ],
     saved: { bodies: ['Gone'], presets: [], leave: [body, 'Boots'] },
   })
-  expect(await lines('Left out')).toEqual([
-    ['3BA Body', 'The body itself', 'Bring back'],
-    ['Boots', 'Shoes. Invisible in the game until you bring it back', 'Bring back'],
+  expect(await lines('Disabled')).toEqual([
+    ['3BA Body', 'Body mesh', 'Disabled'],
+    ['Boots', 'Shoes. Invisible in the game while disabled', 'Disabled'],
   ])
   // The choices are those of the last build, without the body that no mod brings any more.
   await wait()
   expect(button('Undo changes')).toBeUndefined()
   // What the program says about something stays beside it.
-  await go('Look at them')
-  await act(async () => labelled('Leave out Cape').click())
-  await wait()
-  expect(text('.at-pane li')).toBe('CapeIts name is oddBring back')
+  await go('Manual review')
+  await flip('Cape')
+  expect(text('.at-pane li')).toBe('CapeIts name is oddDisabled')
   // What is back is not invisible any more.
-  await go('Left out')
-  await act(async () => labelled('Bring back Boots').click())
-  await wait()
+  await go('Disabled')
+  await flip('Boots')
   const boots = [...document.querySelectorAll('.at-pane li')].find((one) =>
     one.textContent!.startsWith('Boots'),
   )
-  expect(boots!.textContent).toBe('BootsShoesLeave out')
+  expect(boots!.textContent).toBe('BootsShoesEnabled')
 })
 
 test('a choice that is not there any more counts as automatic', async () => {
@@ -610,7 +683,7 @@ test('a choice that is not there any more counts as automatic', async () => {
   expect(chosen('Shape for 3BA')).toBe('Automatic')
   await go('UBE')
   expect(text('.at-pane .part')).toContain('3 outfits')
-  expect(text('.at-pane .part')).toContain('Only the people of its own races have this body.')
+  expect(text('.at-pane .part')).toContain('Only its own races use this body.')
   expect(chosen('Shape for UBE')).toBe('Automatic')
 })
 
@@ -643,45 +716,48 @@ test('UBE has its own signs, and its body is no clothing', async () => {
   for (const [name, title, isWoman] of [
     ['Women', '1 outfit', true],
     ['UBE', '1 outfit', true],
-    ['UBE (men)', 'Only the body itself', false],
+    ['UBE (men)', 'Body only', false],
   ] as const) {
     await go(name)
     expect(text('.at-pane .part')).toContain(title)
     expect(signs().map((sign) => sign === woman)).toEqual([isWoman, isWoman])
   }
-  expect(text('.at-pane')).toContain('None of your mods has clothes for UBE (men). ')
-  expect(text('.at-pane')).toContain('It is up to date.')
-  expect(await lines('All outfits')).toEqual([
-    ['Robe', '', 'Leave out'],
-    ['UBE Body', 'The body itself'],
-    ['UBE Body Male', 'The body itself'],
-    ['UBE Coat', '', 'Leave out'],
+  expect(text('.at-pane')).toContain('None of your mods has outfits for UBE (men). ')
+  expect(text('.at-pane')).toContain('Up to date.')
+  await go('All outfits')
+  // With only one group, it is open.
+  expect(shelf()).toEqual([
+    ['Not from a mod4 outfits', 'Enabled'],
+    ['Robe', 'Enabled'],
+    ['UBE Body', 'Body mesh'],
+    ['UBE Body Male', 'Body mesh'],
+    ['UBE Coat', 'Enabled'],
   ])
 })
 
-test('a page only says what is true if the clothes were left out', async () => {
+test('a page only says what is true if the clothes are disabled', async () => {
   const pieces = [{ set: '3BA Body', mesh: 'a\\character assets\\b', mod: null, body: '3BA' }]
   const left = [{ mesh: 'coat', sets: ['Coat'], mod: 'Coats', bare: false }]
   const plan = { ...PLAN, needed: true, failed: [], causes: [], pieces, left }
   await show({ ...plan, builds: [of('3BA', 'Mine')] })
   // It cannot tell for which body something changed.
-  expect(text('.at-pane .part')).toBe('Only the body itselfAtrium builds nothing else for 3BA.')
-  expect(status()).toBe('Something changed since the last build.')
-  // Also the body can be left out, by a list that somebody shared.
+  expect(text('.at-pane .part')).toBe('Body onlyNo other outfits are enabled for 3BA.')
+  expect(status()).toBe('The last build is out of date.')
+  // Also the body can be disabled, by a list that somebody shared.
   await show({ ...plan, builds: [], pieces: [] }, false)
-  expect(text('.at-pane .part')).toBe('Nothing to buildYou left out everything for 3BA.')
+  expect(text('.at-pane .part')).toBe('Nothing to buildAll outfits for 3BA are disabled.')
 })
 
 test('what is left of the last build can go, also without a body', async () => {
   const none = { failed: [], causes: [], unknownBodies: [], twice: [], unreadable: [] }
   await show({ ...PLAN, ...none, needed: true, installed: [[], []], automatic: [], builds: [] })
-  expect(status()).toBe('The outfits of the last build are not needed any more.')
-  expect(button('Remove them')).toBeDefined()
+  expect(status()).toBe('The last build left outfits that are no longer needed.')
+  expect(button('Remove old outfits')).toBeDefined()
   // Atrium starts BodySlide for that too.
   const gone = { needed: true, bodySlide: false, installed: [[], []], automatic: [], builds: [] }
   await show({ ...PLAN, ...none, ...(gone as Partial<Outfits>) }, false)
-  expect(status()).toContain('BodySlide is missing.')
-  expect(button('Remove them')).toBeUndefined()
+  expect(status()).toContain('BodySlide is not installed.')
+  expect(button('Remove old outfits')).toBeUndefined()
   expect(button('Browse mods')).toBeDefined()
 })
 
@@ -692,28 +768,28 @@ test('nothing is said about others if there are none', async () => {
   const plan = { ...PLAN, installed: [[], []], automatic: [], choices: [], left: [] }
   const ube = { ...of('UBE', 'Hers'), sets: 1 }
   await show({ ...plan, builds: [ube], failed, pieces } as Outfits)
-  expect(text('.at-pane .part')).toContain('races have this body. It could not be built.')
-  // An old choice can leave out the only body.
+  expect(text('.at-pane .part')).toContain('races use this body. 1 failed.')
+  // An old choice can disable the only body.
   const left = [{ mesh: body, sets: ['UBE Body'], mod: null, bare: false }]
   await show(
     { ...plan, builds: [], failed: [], causes: [], unknownBodies: [], left } as Outfits,
     false,
   )
-  expect(text('.at-pane')).toContain('You left out the body itself. Bring it back,')
-  await go('Not built')
-  expect(text('.at-pane p')).toBe('Something is wrong with these.')
+  expect(text('.at-pane')).toContain('The body mesh is disabled. Enable it,')
+  await go('Failed')
+  expect(text('.at-pane p')).toBe('These outfits could not be built.')
 })
 
 test('choices that the program fails with can be taken back', async () => {
   await show(PLAN)
   await choose('Shape for 3BA', 'Other')
-  expect(button('Clear your choices')).toBeUndefined()
+  expect(button('Reset choices')).toBeUndefined()
   const { sent } = await show('It broke.', false)
   expect(status()).toBe('It broke.')
-  await press('Clear your choices')
+  await press('Reset choices')
   await wait()
   expect(sent.at(-1)!.answers).toEqual({ bodies: [], presets: [] })
-  expect(button('Clear your choices')).toBeUndefined()
+  expect(button('Reset choices')).toBeUndefined()
   expect(button('Try again')).toBeDefined()
 })
 
@@ -727,18 +803,18 @@ test('one answer is enough for all outfits of a mod with the same versions', asy
     }
   })
   const { sent } = await show({ ...PLAN, choices })
-  await go('Several versions')
+  await go('Versions')
   expect(text('.ln[aria-current=true] i')).toBe('2')
   const all = () => labelled('Versions of Knights') as HTMLSelectElement
   const names = () => [...all().options].map((one) => one.textContent)
-  expect(names()).toEqual(['Automatic', 'Plain', 'Moving cloth (HDT)'])
+  expect(names()).toEqual(['Automatic', 'Standard', 'Physics (HDT)'])
   await type(all(), '1')
   await wait()
   expect(sent.at(-1)!.answers!.sets).toEqual(['Iron (HDT)', 'Steel (HDT)'])
   await type(labelled('Version of Iron'), 'Iron')
   await wait()
   expect(sent.at(-1)!.answers!.sets).toEqual(['Steel (HDT)', 'Iron'])
-  expect(all().selectedOptions[0]!.textContent).toBe('Not the same for all')
+  expect(all().selectedOptions[0]!.textContent).toBe('Mixed')
   await type(all(), '-1')
   await wait()
   expect(sent.at(-1)!.answers!.sets).toEqual([])
@@ -755,30 +831,30 @@ test('two kinds of versions of one mod can be told apart, and those without phys
     }),
   )
   await show({ ...PLAN, choices })
-  await go('Several versions')
-  const short = 'Moving cloth (HDT Short)'
+  await go('Versions')
+  const short = 'Physics (HDT Short)'
   const all = [...document.querySelectorAll('.at-pane .results li .t-body')]
   expect(all.slice(0, 2).map((one) => one.textContent)).toEqual([
-    'Knights: Plain or No Physics',
-    `Knights: Plain or ${short}`,
+    'Knights: Standard or No Physics',
+    `Knights: Standard or ${short}`,
   ])
-  expect(labelled(`Versions of Knights: Plain or ${short}`)).not.toBeNull()
+  expect(labelled(`Versions of Knights: Standard or ${short}`)).not.toBeNull()
 })
 
 test('what was not built stands with its reason, and what to do', async () => {
   const sets = Array.from({ length: 120 }, (_, i) => `Coat ${i}`)
   const failed = sets.map((set) => ({ set, why: 'Unable to load input nif' }))
   const pieces = sets.map((set) => ({ set, mesh: set, mod: null, body: '3BA' }))
-  const why = 'The mod Coats 1.0 is missing files for BodySlide.'
-  const causes = [{ why, fix: 'Install it again.', mod: 'Coats 1.0', sets }]
+  const why = 'Coats 1.0 is missing BodySlide files.'
+  const causes = [{ why, fix: 'Reinstall it.', mod: 'Coats 1.0', sets }]
   await show({ ...PLAN, unknownBodies: [], unreadable: [], failed, causes, pieces })
-  expect(text('.at-pane .part')).toContain('120 could not be built. All others are up to date.')
-  await go('Not built')
+  expect(text('.at-pane .part')).toContain('120 failed, the rest are up to date.')
+  await go('Failed')
   expect(text('.ln[aria-current=true]')).toContain('121')
-  expect(text('.at-pane .part header')).toBe(why + 'Install it again.')
+  expect(text('.at-pane .part header')).toBe(why + 'Reinstall it.')
   expect(labelled(why).querySelectorAll('li')).toHaveLength(100)
-  expect(text('.at-pane .part')).toContain('And 20 more.')
-  expect((await lines('Not built')).map(([name]) => name)).toEqual(['Twin'])
+  expect(text('.at-pane .part')).toContain('20 more.')
+  expect((await lines('Failed')).map(([name]) => name)).toEqual(['Twin'])
 })
 
 test('a long list of shapes has a search', async () => {
@@ -796,8 +872,8 @@ test('a long list of shapes has a search', async () => {
 })
 
 test.each([
-  ['Each person has their own shape in the game', []],
-  ['No mod has a shape for this body', [{ set: '3BA', why: 'no preset fits this body' }]],
+  ['Shapes are applied in the game', []],
+  ['No preset fits this body', [{ set: '3BA', why: 'no preset fits this body' }]],
 ])('without a shape to choose, it says: %s', async (says, guessed) => {
   const builds = [{ ...PLAN.builds[0]!, preset: 'Plain body', presets: ['Plain body'] }]
   await show({ ...PLAN, builds, guessed })
@@ -809,7 +885,7 @@ test('nothing else changes the game folder during a build, which can be stopped'
   const { stopped, answer } = await show({ ...PLAN, needed: true })
   await press(build()!.textContent!)
   await until(() => button('Stop'))
-  expect(status()).toBe('Building outfits. This can take minutes. You can close this window.')
+  expect(status()).toBe('Building outfits. This can take a few minutes. You can close this window.')
   expect(document.querySelectorAll('.at-bench [role=progressbar]')).toHaveLength(1)
   expect(labelled('Shape for 3BA').querySelectorAll('button:not(:disabled)')).toHaveLength(0)
   expect(build()).toBeUndefined()
@@ -828,7 +904,7 @@ test('nothing else changes the game folder during a build, which can be stopped'
   await until(() => button('Stop'))
   await answer({ code: 'OUTFITS', message: 'BodySlide is not in Data.' })
   await wait()
-  expect(text('.at-note')).toContain('Can’t build the outfitsBodySlide is not in Data.')
+  expect(text('.at-note')).toContain('Can’t build outfitsBodySlide is not in Data.')
 })
 
 test('without files for BodySlide, there is nothing to press', async () => {

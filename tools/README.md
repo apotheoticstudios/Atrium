@@ -39,17 +39,19 @@ Only while BodySlide runs, there is a second one beside it, `CalienteTools\BodyS
 It builds only what has changed since the last build in the same output folder. With that folder, `plan` says whether a build is needed.
 
 Nothing has to be chosen. The builder takes a body, a preset and one of the sets that make the same mesh by itself, and says what told it.
-`--body`, `--preset` and `--set <name of the set>` change that. `--leave <mesh>` does not build a mesh, so it stays as its mod made it. `--answers <file>` is for many of these two, since a command on Windows has room for about 600: each line has `set` or `leave`, a tab, and the name. `--mods <file>` has a line for each file of BodySlide, the file in Data, a tab, and its mod. A later mod wins.
+`--body`, `--preset` and `--set <name of the set>` change that. `--prefer <type>` is for all clothes that come with and without something: `physics`, `skimpy` or `heels`, or `no-physics`, `no-skimpy` or `no-heels`.
+The names of the sets tell which one is which, and for physics the mesh comes first. If two of these rules disagree, the first of the three counts. `--set` counts more than a rule, and a rule more than everything that the builder looks at by itself.
+`--leave <mesh>` does not build a mesh, so it stays as its mod made it. `--answers <file>` is for many of these two, since a command on Windows has room for about 600: each line has `set` or `leave`, a tab, and the name. `--mods <file>` has a line for each file of BodySlide, the file in Data, a tab, and its mod. A later mod wins.
 `--preset Mine` is for every body that has a preset with this name, and `--preset 3BA=Mine` only for 3BA.
 With OBody NG, AutoBody AE or our own engine `AtriumLooks.dll` neither counts: these add the shape in the game, so the mesh is built without one.
-A body without any preset is built without one too, and the list "look at them in the game" says so.
+A body without any preset is built without one too, and `guessed` says so.
 
 For Atrium: `--beneath <file>` has a line for each mesh of the last build that is in the Data folder, `<mesh>`, a tab, and the file of the mod below it or nothing.
 With `--until-closed`, a build and BodySlide end as soon as the input of the program is closed. What is finished then stays, and the next build only does the rest.
 During a build, `Atrium progress.txt` in the output folder says how far it is, such as `137 412`.
 
 `--json` writes one object for a page in Atrium: `needed`, `installed` (the bodies to choose from, for women and for men), `automatic` (the body that is taken without an answer, for women and for men, `name` and `why`),
-`builds` (`body`, `preset`, `automatic`, `presets`, `from` with the mod of each, `sizes` with how much more room each gives the body than it has without a preset, in percent, or less if below zero, `sets`, `changed`), `choices` (sets for the same `mesh`: `chosen`, `automatic`, `sets`, `versions` with what is different in each name, `from`; `why` is `null` if nothing told which one is right),
+`builds` (`body`, `preset`, `automatic`, `presets`, `from` with the mod of each, `sizes` with how much more room each gives the body than it has without a preset, in percent, or less if below zero, `sets`, `changed`), `choices` (sets for the same `mesh`: `chosen`, `automatic`, `sets`, `versions` with what is different in each name, `from`; `why` is `null` if nothing told which one is right), `types` (how many of these come with and without each of the three types), `fsmp` (whether the mod for physics is there),
 `failed` (`set`, `why` from BodySlide's log, or `null`; also after a build in which nothing worked, if the log has a reason), `causes` (each reason for that once: `why`, `fix`, `mod`, `sets`), `guessed` (`set`, `why`, `mesh`), `without` (`mesh`, `sets`), `withoutGame` (bodies for which the clothes of the game itself have no version), `left` (what `--leave` named, in the same spelling: `mesh`, `sets` with the one first that would be built, its `mod`, and `bare` if the mod has no finished mesh, so nobody sees it),
 `pieces` (everything that is built: `set`, `mesh`, `mod`, and the `body` that it is built for), `bodySlide` (whether BodySlide is there, so a build can start), `unknownBodies`, `noFiles`, `children`, `twice` and `unreadable`.
 Beside each `mesh` can be a `part`, for a symbol: `body`, `boots`, `gloves`, `helmet` or `cloak`. The words in the name of the mesh and of its set tell it, and it is not there if they do not.
@@ -60,6 +62,7 @@ morphs. It is `null` before the first build, because all meshes are read for it.
 - `src/bodies.rs`: the bodies, how to recognise them, whose clothing they can use, and the rule about children
 - `src/project.rs`: reads BodySlide's folder and writes the group file
 - `src/plan.rs`: chooses the set for each mesh, and the preset
+- `src/types.rs`: the types of versions, such as with and without physics, and the rules for them
 - `src/nif.rs`: reads the names in a mesh, to see which version of it is installed
 - `src/state.rs`: remembers what each mesh was built from
 - `src/parts.rs`: says whether a mesh is boots, gloves, a helmet, a cloak or a piece for the body

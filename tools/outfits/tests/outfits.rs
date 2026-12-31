@@ -230,7 +230,7 @@ fn each_mesh_gets_the_set_for_the_installed_body() {
     assert_eq!(data.chosen("3BA"), women);
     assert_eq!(data.chosen("HIMBO"), ["HIMBO Body", "Iron HIMBO"]);
     assert!(
-        text.contains("Nobody knows: does not say for which body it is"),
+        text.contains("Nobody knows: its files do not say which body it is for"),
         "{text}"
     );
     assert!(text.contains("meshes\\silk\\robe: Silk BHUNP"), "{text}");
@@ -307,8 +307,7 @@ fn one_of_two_bodies_is_taken_if_they_do_not_belong_together() {
     // CBBE is only there because 3BA needs it.
     data.mods(&["3BA.osp\tThree", "bhunp.osp\tHunt", "CBBE.osp\tCBBE"]);
     assert_eq!(data.run("plan", &["--mods", &mods, "--json"]).1, text);
-    let own =
-        "{\"name\":\"BHUNP\",\"why\":\"From the mod Hunt, the last one of them in your list\"}";
+    let own = "{\"name\":\"BHUNP\",\"why\":\"From Hunt, the last of these mods in your list\"}";
     assert!(
         text.contains(own) && text.contains("\"body\":\"BHUNP\""),
         "{text}"
@@ -458,7 +457,7 @@ fn a_body_without_a_preset_does_not_stop_the_other() {
     assert_eq!(code, 0, "{text}");
     let plain = "HIMBO: 1 sets with the preset \"Plain body\"";
     assert!(text.contains(plain), "{text}");
-    let why = "  HIMBO: no preset fits this body, so it has its plain shape\n";
+    let why = "  HIMBO: no preset fits this body, so it keeps its default shape\n";
     assert!(text.contains(why), "{text}");
     assert_eq!(calls.matches("-gbuild").count(), 2);
     // The stand-in writes down what the last one was built with: a preset, but without sliders.
@@ -532,7 +531,7 @@ fn finds_the_preset() {
     }
     assert!(data.run("plan", &[]).1.contains("preset \"Slim\""));
     data.write("SKSE/Plugins/AtriumLooks.dll", "");
-    let why = "\"why\":\"People get their shape in the game\"}";
+    let why = "\"why\":\"Shapes are applied in the game\"}";
     assert!(data.json().contains(why), "{}", data.json());
     data.presets(&all[1..]);
     assert!(data.json().contains(why), "{}", data.json());
@@ -573,7 +572,7 @@ fn a_choice_in_bodyslide_counts_between_equals() {
         data.build(&[], &[]);
         (data.chosen("3BA").pop().unwrap(), data.why("hide"))
     };
-    let last = "\"The last one in BodySlide\"";
+    let last = "\"Last used in BodySlide\"";
     assert_eq!(
         choose("Hide 3BA (Physics)"),
         ("Hide 3BA (Physics)".into(), last.into())
@@ -599,7 +598,7 @@ fn the_user_can_take_another_set_for_a_mesh() {
         data.build(&[], &more);
         let (_, text) = data.run("plan", &[&more[..], &["--json"]].concat());
         let choices = text.split_once("\"choices\":").unwrap().1;
-        let choices = choices.split_once(",\"failed\"").unwrap().0;
+        let choices = choices.split_once(",\"types\"").unwrap().0;
         (data.chosen("3BA").pop().unwrap(), choices.to_owned())
     };
     let list = |chosen: &str, own: &str, why: &str| {
@@ -625,7 +624,7 @@ fn the_user_can_take_another_set_for_a_mesh() {
     assert_eq!(build(&["--set", "Hide CBBE"]).0, own);
     // The mod that wins, also if it is the first in BodySlide's list.
     data.mods(&["cbbe.osp\tCBBE", "armor.osp\tArmor", "refit.osp\tRefit"]);
-    let why = "From the mod Refit, the last one of them in your list";
+    let why = "From Refit, the last of these mods in your list";
     assert_eq!(build(&[]), (better.into(), list(better, better, why)));
     assert_eq!(build(&["--set", own]), (own.into(), list(own, better, why)));
 }
@@ -653,7 +652,7 @@ fn clothing_that_moves_is_only_taken_with_the_mod_for_it() {
             data.why("\\cape\\\\cape"),
         )
     };
-    let without = "\"The others need the mod FSMP, which is not here\"";
+    let without = "\"Without physics, since that needs Faster HDT-SMP\"";
     assert_eq!(chosen(), ("Cape 3BA Plain".into(), without.into()));
     data.write("SKSE/Plugins/hdtSMP64.dll", "");
     let both = |source: &str| {
@@ -666,11 +665,114 @@ fn clothing_that_moves_is_only_taken_with_the_mod_for_it() {
     both("Moves");
     data.write("SKSE/Plugins/hdtSMP64.dll", "");
     data.sets("Cape", &[moves.clone(), stiff.clone()]);
-    let with = "\"It can move, because you have the mod FSMP\"";
+    let with = "\"With physics, since Faster HDT-SMP is installed\"";
     assert_eq!(chosen(), ("Cape 3BA".into(), with.into()));
     // Between two that move it still does not know which one is right.
     data.sets("Cape", &[long("Moves"), stiff, moves]);
     assert_eq!(chosen(), ("Cape 3BA".into(), "null".into()));
+}
+
+#[test]
+fn a_rule_is_for_all_clothes_with_versions() {
+    let data = Data::new("rules");
+    let robe = |name: &str| {
+        let file = format!("</DataFolder><SourceFile>{name}.nif</SourceFile>");
+        set(name, "meshes\\robe", "robe").replace("</DataFolder>", &file)
+    };
+    let (plain, moves, skimpy) = ("Robe 3BA", "Robe 3BA (HDT)", "Robe 3BA Skimpy");
+    data.sets("Robe", &[plain, moves, skimpy].map(robe));
+    let boots = |name: &str| set(name, "meshes\\boots", "boots");
+    data.sets("Boots", &["Boots 3BA", "Boots 3BA No Heels"].map(boots));
+    // The body has versions too, but it is no clothing.
+    let body = |name: &str| set(name, BODY, "femalebody");
+    let bodies = ["CBBE 3BBB Body", "CBBE 3BBB Body Physics"];
+    data.sets("3BA", &bodies.map(body));
+    let shapes = data.0.join("CalienteTools/BodySlide/ShapeData/x");
+    fs::create_dir_all(&shapes).unwrap();
+    for (name, own) in [(plain, "Lace"), (moves, "Rope"), (skimpy, "Strap")] {
+        fs::write(shapes.join(format!("{name}.nif")), mesh(&["Robe", own])).unwrap();
+    }
+    data.write("SKSE/Plugins/hdtSMP64.dll", "");
+    fs::create_dir_all(data.0.join("meshes/robe")).unwrap();
+    let installed = data.0.join("meshes/robe/robe_1.nif");
+    fs::write(installed, mesh(&["Robe", "Lace"])).unwrap();
+
+    let chosen = |more: &[&str]| {
+        data.build(&[], more);
+        let [body, boots, robe] = &data.chosen("3BA")[..] else {
+            panic!("three sets");
+        };
+        assert_eq!(body, "CBBE 3BBB Body", "{more:?}");
+        (boots.to_owned(), robe.to_owned())
+    };
+    let is = |boots: &str, robe: &str| (boots.to_owned(), robe.to_owned());
+    let boots = "Boots 3BA";
+    // Without a rule it is the one that is installed.
+    assert_eq!(chosen(&[]), is(boots, plain));
+    assert!(data.why("\\robe").contains("The installed version"));
+    let json = data.json();
+    let count = "\"types\":{\"physics\":1,\"skimpy\":1,\"heels\":1},\"fsmp\":true,";
+    assert!(json.contains(count), "{json}");
+
+    assert_eq!(chosen(&["--prefer", "physics"]), is(boots, moves));
+    assert_eq!(chosen(&["--prefer", "skimpy"]), is(boots, skimpy));
+    let both = ["--prefer", "skimpy", "--prefer", "physics"];
+    assert_eq!(chosen(&both), is(boots, moves), "physics comes first");
+    let flat = ["--prefer", "no-heels", "--prefer", "no-physics"];
+    assert_eq!(chosen(&flat), is("Boots 3BA No Heels", plain));
+    // What the user says of one outfit counts more than a rule, and a rule more than BodySlide.
+    let one = ["--prefer", "physics", "--set", skimpy];
+    assert_eq!(chosen(&one), is(boots, skimpy));
+    let choice = format!(
+        "<BuildSelection><OutputChoice path=\"meshes\\robe\\robe\" choice=\"{skimpy}\"/></BuildSelection>"
+    );
+    data.body_slide("BuildSelection.xml", &choice);
+    assert_eq!(chosen(&[]), is(boots, skimpy));
+    assert_eq!(chosen(&["--prefer", "no-skimpy"]), is(boots, plain));
+    assert_eq!(chosen(&["--prefer", "physics"]), is(boots, moves));
+    let (_, text) = data.run("plan", &["--prefer", "physics", "--json"]);
+    let why = format!("\"name\":\"{moves}\",\"why\":\"Chosen by your rules in General\"");
+    assert!(text.contains(&why), "{text}");
+
+    let (code, text) = data.run("plan", &["--prefer", "red"]);
+    assert!(
+        code == 1 && text.contains("The type red is not known"),
+        "{text}"
+    );
+}
+
+#[test]
+fn without_the_mod_for_physics_no_installed_version_needs_it() {
+    let data = Data::new("no_fsmp");
+    let robe = |name: &str| {
+        let file = format!("</DataFolder><SourceFile>{name}.nif</SourceFile>");
+        set(name, "meshes\\robe", "robe").replace("</DataFolder>", &file)
+    };
+    let (plain, moves) = ("Robe 3BA", "Robe 3BA SMP");
+    data.sets("Robe", &[plain, moves].map(robe));
+    fs::create_dir_all(data.0.join("meshes/robe")).unwrap();
+    fs::create_dir_all(data.0.join("CalienteTools/BodySlide/ShapeData/x")).unwrap();
+    let physics = "HDT Skinned Mesh Physics Object";
+    for (file, own) in [
+        (
+            format!("CalienteTools/BodySlide/ShapeData/x/{plain}.nif"),
+            "Lace",
+        ),
+        (
+            format!("CalienteTools/BodySlide/ShapeData/x/{moves}.nif"),
+            physics,
+        ),
+        ("meshes/robe/robe_1.nif".into(), physics),
+    ] {
+        fs::write(data.0.join(file), mesh(&["Robe", own])).unwrap();
+    }
+    let chosen = || {
+        data.build(&[], &[]);
+        data.chosen("3BA").pop().unwrap()
+    };
+    assert_eq!(chosen(), plain);
+    data.write("SKSE/Plugins/hdtSMP64.dll", "");
+    assert_eq!(chosen(), moves);
 }
 
 #[test]
@@ -758,12 +860,12 @@ fn a_shape_that_the_user_installed_comes_before_the_one_of_the_body() {
         "Mine",
         &[shape("Slim"), shape("Round"), preset("Old", "CBBE")],
     );
-    let why = "From the mod Shapes";
+    let why = "From Shapes";
     assert_eq!(plan(&[]), is("Round", "Round", why));
     assert_eq!(plan(&["--preset", "Body"]), is("Body", "Round", why));
     let last = "<BodySlideConfig><SelectedPreset>Slim</SelectedPreset></BodySlideConfig>";
     data.body_slide("BodySlide.xml", last);
-    assert_eq!(plan(&[]), is("Slim", "Slim", "The last one in BodySlide"));
+    assert_eq!(plan(&[]), is("Slim", "Slim", "Last used in BodySlide"));
     // One of the body is most likely only the first in its list.
     data.body_slide("BodySlide.xml", &last.replace("Slim", "Body"));
     assert_eq!(plan(&[]), is("Round", "Round", why));
@@ -865,7 +967,7 @@ fn runs_bodyslide_and_checks_every_mesh() {
     let (code, text, _) = data.build(&[&slim, "meshes/shoes/shoes.nif"], &[]);
     assert_eq!(code, 2);
     assert!(
-        text.contains("does not say why. Build again. ")
+        text.contains("without giving a reason. Build again. ")
             && text.contains("6.1 or newer:\n  CBBE 3BBB Body Amazing\n"),
         "{text}"
     );
@@ -879,7 +981,7 @@ fn its_own_group_file_is_the_only_one_that_it_writes() {
     // Its own groups name 3BA, but they are no proof that the robe is for 3BA.
     let (_, text, _) = data.build(&[], &[]);
     assert!(
-        text.contains("Plain robe: does not say for which body it is"),
+        text.contains("Plain robe: its files do not say which body it is for"),
         "{text}"
     );
 
@@ -1145,7 +1247,7 @@ fn what_cannot_be_built_does_not_ask_for_a_build_forever() {
     assert!(data.json().contains(why), "{}", data.json());
     // But whoever builds again gets another try.
     let (code, text, _) = data.build_again(&[], &[]);
-    let why = "newer version:\n  Silk 3BA\n  BodySlide: Unable to load input nif: robe.nif\n";
+    let why = "look for an update:\n  Silk 3BA\n  BodySlide: Unable to load input nif: robe.nif\n";
     assert!(code == 2 && text.contains(why), "{text}");
     assert!(!text.contains("6.1"), "the version is not at fault: {text}");
     assert_eq!(data.chosen("3BA"), ["Silk 3BA"]);
@@ -1203,10 +1305,10 @@ fn a_page_can_read_everything() {
         "\"installed\":[[\"3BA\"],[]],",
         "\"automatic\":[null,null],",
         "\"builds\":[{\"body\":\"3BA\",\"preset\":\"Mine\",",
-        "\"automatic\":{\"name\":\"Mine\",\"why\":\"The only one for this body\"},",
+        "\"automatic\":{\"name\":\"Mine\",\"why\":\"The only preset for this body\"},",
         "\"presets\":[\"Mine\"],\"from\":{},\"sizes\":{},\"sets\":2,\"changed\":null}],",
-        "\"choices\":[],\"failed\":[],\"causes\":[],",
-        "\"guessed\":[{\"set\":\"Plain\",\"why\":\"does not say for which body it is\",",
+        "\"choices\":[],\"types\":{\"physics\":0,\"skimpy\":0,\"heels\":0},\"fsmp\":false,\"failed\":[],\"causes\":[],",
+        "\"guessed\":[{\"set\":\"Plain\",\"why\":\"its files do not say which body it is for\",",
         "\"mesh\":\"meshes\\\\a\\\\robe\",\"part\":\"body\"}],",
         "\"without\":[{\"mesh\":\"meshes\\\\silk\\\\robe\",\"sets\":[\"Silk \\\"BHUNP\\\"\"],\"part\":\"body\"}],",
         "\"withoutGame\":[],\"left\":[],",
@@ -1225,7 +1327,7 @@ fn a_page_can_read_everything() {
     let (code, text) = data.run("plan", &["--json", "--preset", "B"]);
     assert!(text.contains("\"bodySlide\":true,"), "{text}");
     let answer = "\"preset\":\"B\",\"automatic\":{\"name\":\"A\",\
-                  \"why\":\"The first one for this body\"},\
+                  \"why\":\"The first preset for this body\"},\
                   \"presets\":[\"A\",\"B\"]";
     assert!(code == 0 && text.contains(answer), "{text}");
     // An answer does not change which bodies there are, so the page sees if it is an old one.
@@ -1349,7 +1451,7 @@ fn says_if_clothing_cannot_follow_the_shape() {
     data.body_slide("ShapeData/x/Robe Arms.BSD", "");
     let (_, text) = data.run("plan", &[]);
     let (_, found) = text.split_once("look at them in the game:\n").expect(&text);
-    let why = "its mod lacks the files for its sliders, so it keeps one shape";
+    let why = "its slider files are missing, so its shape cannot change";
     let expected = format!("  Stiff 3BA: {why}\n  Stiff too 3BA: {why}\n");
     assert_eq!(found, expected);
 }
@@ -1423,7 +1525,7 @@ fn what_is_inside_a_set_tells_the_body_too() {
     let (_, text, _) = data.build(&[], &[]);
     assert_eq!(data.chosen("3BA"), ["CBBE 3BBB Body Amazing", "c", "d"]);
     assert!(
-        text.contains("  d: does not say") && !text.contains("  c: "),
+        text.contains("  d: its files do not say") && !text.contains("  c: "),
         "{text}"
     );
 }
@@ -1488,7 +1590,7 @@ fn sliders_tell_the_body_if_no_name_does() {
     ]);
     let unsure = |text: &str| -> Vec<char> {
         let sets = "abcdefgh".chars();
-        sets.filter(|c| text.contains(&format!("  {c}: does not say")))
+        sets.filter(|c| text.contains(&format!("  {c}: its files do not say")))
             .collect()
     };
     let (_, text, _) = data.build(&[], &[]);
@@ -1798,19 +1900,19 @@ fn says_what_a_built_mesh_has_lost() {
         finish(command)
     };
     let found = |text: &str| {
-        let (_, found) = text.split_once("has no ").unwrap_or_default();
+        let (_, found) = text.split_once("mesh lacks ").unwrap_or_default();
         found.split(',').next().unwrap().to_owned()
     };
     // Its arms only belong to another part now, and the bones say that they are there.
     let (code, text) = build(mesh_with(&[32], &[arm]), &[]);
     assert_eq!((code, &*found(&text)), (0, "hands and feet"), "{text}");
     assert!(
-        text.contains("look at them in the game:\n  Robe 3BA: has no hands"),
+        text.contains("look at them in the game:\n  Robe 3BA: the new mesh lacks hands"),
         "{text}"
     );
     // It is still known later, and `--json` says it once in both commands.
     let json = data.json();
-    let why = "{\"set\":\"Robe 3BA\",\"why\":\"has no hands and feet, but the one of the mod has\",\
+    let why = "{\"set\":\"Robe 3BA\",\"why\":\"the new mesh lacks hands and feet, which the one of its mod has\",\
                \"mesh\":\"meshes\\\\robe\\\\cuirass\",\"part\":\"body\"}";
     assert_eq!(json.matches(why).count(), 1, "{json}");
     assert_eq!(
@@ -2128,8 +2230,8 @@ fn a_mesh_without_its_morphs_does_not_count() {
     data.body_slide("Log_BS.txt", log);
     let (code, text) = build(&[&body, &silk]);
     assert_eq!(code, 2, "{text}");
-    let why = "The new meshes could not be saved. Make room on the drive, or allow BodySlide in \
-               your virus scanner. Then build again:\n  Iron 3BA\n  BodySlide: Failed to create";
+    let why = "The new meshes could not be saved. Free up space on the drive or allow BodySlide in \
+               your antivirus, then build again:\n  Iron 3BA\n  BodySlide: Failed to create";
     assert!(text.contains(why), "{text}");
     assert!(!output.join(all[2]).exists() && output.join(all[3]).exists());
     // Only that one again. An old file with morphs does not count: it can be for another body.
@@ -2227,24 +2329,24 @@ fn says_each_reason_once_and_what_to_do() {
         "{\"set\":\"Silk 3BA\",",
         &format!("\"why\":\"No: {output}/meshes\\\\Silk\\\\robe_1.nif\"}},"),
         "{\"set\":\"Steel 3BA\",\"why\":\"Something odd\"},{\"set\":\"Wool 3BA\",\"why\":null}],",
-        "\"causes\":[{\"why\":\"The mod Armor 1.2 is missing files for BodySlide.\",",
-        "\"fix\":\"Install it again. If its installer asks, choose the files for BodySlide.\",",
+        "\"causes\":[{\"why\":\"Armor 1.2 is missing BodySlide files.\",",
+        "\"fix\":\"Reinstall it, and select the BodySlide files if its installer asks.\",",
         "\"mod\":\"Armor 1.2\",\"sets\":[\"Hide 3BA\",\"Iron 3BA\"]},",
-        "{\"why\":\"The mod Robes has a damaged file.\",\"fix\":\"Download and install it again.\",",
+        "{\"why\":\"Robes has a damaged file.\",\"fix\":\"Download it again and reinstall it.\",",
         "\"mod\":\"Robes\",\"sets\":[\"Fur 3BA\"]},",
-        "{\"why\":\"The new meshes could not be saved.\",\"fix\":\"Make room on the drive, or allow ",
-        "BodySlide in your virus scanner. Then build again.\",\"mod\":null,\"sets\":[\"Silk 3BA\"]},",
-        "{\"why\":\"BodySlide cannot use the files of Armor 1.2.\",\"fix\":\"Install the mod again, ",
-        "or look for a newer version.\",\"mod\":\"Armor 1.2\",\"sets\":[\"Steel 3BA\"]},",
-        "{\"why\":\"BodySlide ended before it was done, and does not say why.\",\"fix\":\"Build again. ",
-        "If that does not help, install BodySlide again. It must be version 6.1 or newer.\",",
+        "{\"why\":\"The new meshes could not be saved.\",\"fix\":\"Free up space on the drive or allow ",
+        "BodySlide in your antivirus, then build again.\",\"mod\":null,\"sets\":[\"Silk 3BA\"]},",
+        "{\"why\":\"BodySlide cannot read the files of Armor 1.2.\",\"fix\":\"Reinstall the mod, ",
+        "or look for an update.\",\"mod\":\"Armor 1.2\",\"sets\":[\"Steel 3BA\"]},",
+        "{\"why\":\"BodySlide stopped without giving a reason.\",\"fix\":\"Build again. ",
+        "If it keeps failing, reinstall BodySlide 6.1 or newer.\",",
         "\"mod\":null,\"sets\":[\"Wool 3BA\"]}],",
     ];
     assert!(text.contains(&expected.concat()), "{text}");
     // Without Atrium the mods have no names.
     let text = plan(&[]);
-    let why = "Not built. A mod is missing files for BodySlide. Install it again. If its installer asks, \
-               choose the files for BodySlide:\n  Hide 3BA\n  Iron 3BA\n  BodySlide: Entrada: Hide.nif\n";
+    let why = "Not built. A mod is missing BodySlide files. Reinstall it, and select the \
+               BodySlide files if its installer asks:\n  Hide 3BA\n  Iron 3BA\n  BodySlide: Entrada: Hide.nif\n";
     assert!(text.contains(why), "{text}");
 }
 
@@ -2802,7 +2904,7 @@ fn racemenus_own_bodygen_gives_the_shape_too() {
     assert_eq!(presets(), none);
     data.write("Shapes.esp", "");
     assert_eq!(presets(), women);
-    let why = "RaceMenu's BodyGen: gives people their shape in the game";
+    let why = "RaceMenu's BodyGen: sets the shapes in the game";
     assert!(data.run("plan", &[]).1.contains(why));
 
     assert_eq!(line("All|Male = Strong"), ["Mine", "Plain body"]);

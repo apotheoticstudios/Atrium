@@ -75,6 +75,9 @@ pub struct Answers {
     /// Which one to build where several outfits make the same mesh.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     sets: Vec<String>,
+    /// Which versions all other outfits have, such as `physics` or `no-physics`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    prefer: Vec<String>,
     /// Meshes that stay as their mod made them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     leave: Vec<String>,
@@ -84,7 +87,7 @@ impl Answers {
     /// Those in the list of a profile. A damaged one has none, so that the program chooses.
     pub(crate) fn saved(list: &[u8]) -> Self {
         let mut all: Map<_, _> = serde_json::from_slice(list).unwrap_or_default();
-        all.retain(|key, _| ["bodies", "presets", "sets", "leave"].contains(&&**key));
+        all.retain(|key, _| ["bodies", "presets", "sets", "prefer", "leave"].contains(&&**key));
         serde_json::from_value(all.into()).unwrap_or_default()
     }
     /// The list for the mod with the outfits.
@@ -415,6 +418,9 @@ impl Ready {
         for preset in &answers.presets {
             command.args(["--preset", preset]);
         }
+        for kind in &answers.prefer {
+            command.args(["--prefer", kind]);
+        }
         let sets = answers.sets.iter().map(|set| ("set", set));
         let mut list = String::new();
         for (what, name) in sets.chain(answers.leave.iter().map(|mesh| ("leave", mesh))) {
@@ -716,6 +722,7 @@ mod tests {
 
         let own = Answers {
             sets: vec!["Iron 3BA".into()],
+            prefer: vec!["physics".into(), "no-heels".into()],
             leave: vec!["meshes\\silk\\robe".into()],
             ..answers(&["Mine"])
         };
@@ -723,7 +730,8 @@ mod tests {
         let mut all = all.unwrap();
         let program = all.rest["answers"].as_array().unwrap().iter();
         let program: Vec<_> = program.map(|one| one.as_str().unwrap()).collect();
-        assert_eq!(program.join(" "), "--body 3BA --preset 3BA=Mine");
+        let expected = "--body 3BA --preset 3BA=Mine --prefer physics --prefer no-heels";
+        assert_eq!(program.join(" "), expected);
         let given = "set\tIron 3BA\nleave\tmeshes\\silk\\robe\n";
         assert_eq!(all.rest["answers given"], given);
         assert_eq!(all.mods["meshes\\silk\\robe"], "Shapes 1");

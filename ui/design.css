@@ -6715,21 +6715,30 @@ body {
 .at-pane .people > li {
   grid-template-columns: minmax(0, 0.7fr) minmax(0, 1fr) 100px;
 }
-.at-pane .people > li > .at-link {
+.at-pane .bymod > li {
+  grid-template-columns: minmax(0, 1fr) auto;
+  padding: 4px 0;
+}
+.at-pane .bymod > li > :is(.results, p) {
+  grid-column: 1 / -1;
+  overflow: visible;
+  padding-left: var(--space-4);
+}
+.at-pane :is(.people, .bymod) > li > .at-link {
   display: flex;
   align-items: baseline;
   gap: var(--space-2);
   justify-self: start;
   text-align: left;
 }
-.at-pane .people > li > .at-link > svg {
+.at-pane :is(.people, .bymod) > li > .at-link > svg {
   flex: none;
   fill: var(--ink-muted);
 }
-.at-pane .people > li > .at-link[aria-expanded='true'] {
+.at-pane :is(.people, .bymod) > li > .at-link[aria-expanded='true'] {
   background: none;
 }
-.at-pane .people > li > .at-link[aria-expanded='true'] > svg {
+.at-pane :is(.people, .bymod) > li > .at-link[aria-expanded='true'] > svg {
   transform: rotate(90deg);
 }
 .at-pane .people > li > .card {
@@ -7080,11 +7089,11 @@ button.picture:hover {
 .at-pane .results > li > .picture + .t-body {
   align-self: end;
 }
-.at-pane .results > li > .picture + .t-body:nth-last-child(1) {
+.at-pane .results > li > .picture + .t-body:not(:has(+ span)) {
   grid-row: 1 / 3;
   align-self: center;
 }
-.at-pane .results > li > .picture ~ .t-small {
+.at-pane .results > li > .picture ~ span.t-small {
   align-self: start;
 }
 .at-pane .results > li > .picture ~ :is(button, select) {
@@ -7092,7 +7101,7 @@ button.picture:hover {
   align-self: center;
 }
 .at-pane :is(.results, .groups, .people) > li > :is(span, .at-link),
-.at-pane .people > li > .at-link > span {
+.at-pane :is(.people, .bymod) > li > .at-link > span {
   overflow-wrap: anywhere;
   white-space: normal;
 }
