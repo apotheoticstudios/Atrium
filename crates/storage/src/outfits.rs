@@ -39,7 +39,7 @@ const NO_SETS: Failure = Failure::new(
 );
 const NO_BODYSLIDE: Failure = Failure::new(
     "NO_BODYSLIDE",
-    "BodySlide is not in the game folder. Install “BodySlide and Outfit Studio” or turn it on in this profile, then try again.",
+    "Building needs the mod “BodySlide and Outfit Studio”. Install it or turn it on in this profile, press Deploy, then build again.",
 );
 const NOT_CONFIRMED: Failure = Failure::new(
     "STALE_TOOL",
@@ -90,7 +90,11 @@ impl Answers {
     /// The list for the mod with the outfits.
     pub(crate) fn list(&self, all: &Outfits) -> String {
         let mut list = json!(self);
-        list["without"] = json!(all.without);
+        // The page gets more about each of them, but the clothing tool only reads these two.
+        let without = all.without.iter();
+        list["without"] = without
+            .map(|one| json!({ "mesh": one.mesh, "sets": one.sets }))
+            .collect();
         list["noFiles"] = json!(all.no_files.as_deref().unwrap_or_default());
         list.to_string()
     }
@@ -135,6 +139,9 @@ impl Outfits {
 struct Without {
     mesh: String,
     sets: Vec<String>,
+    /// Only the page needs to know these.
+    #[serde(flatten)]
+    rest: Map<String, Value>,
 }
 
 /// The mod with everything that a program made.
@@ -161,7 +168,7 @@ impl Store {
         answers: &Answers,
     ) -> Result<Outfits> {
         let ready = self.ready_outfits(program, target, false)?;
-        let mut command = ready.command("plan", answers);
+        let mut command = ready.command("plan", answers)?;
         let answer = PROGRAM.ask(&mut command, &FINE, &ready.data, PATIENCE)?;
         let mut all = ready.read(&answer)?;
         // A build that is not in the profile, or another version of it, does not count.
@@ -208,7 +215,7 @@ impl Store {
             Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
             _ => (),
         }
-        let mut command = ready.command("build", answers);
+        let mut command = ready.command("build", answers)?;
         command.arg("--bodyslide").arg(bodyslide);
         command.arg("--until-closed").stdin(Stdio::piped());
         let file = ready.output.join(PROGRESS);
@@ -369,6 +376,7 @@ impl Store {
         }
         let mods = tempfile::NamedTempFile::new()?.into_temp_path();
         fs::write(&mods, list)?;
+        let answers = tempfile::NamedTempFile::new()?.into_temp_path();
         Ok(Ready {
             program,
             data,
@@ -376,6 +384,7 @@ impl Store {
             on,
             beneath,
             mods,
+            answers,
             owners,
         })
     }
@@ -391,11 +400,13 @@ struct Ready {
     beneath: tempfile::TempPath,
     /// The mods of the outfits and presets for BodySlide. The last one wins.
     mods: tempfile::TempPath,
+    /// What the user decided about single outfits. A command on Windows only has room for some.
+    answers: tempfile::TempPath,
     /// The mod of each file, without the last build.
     owners: HashMap<String, String>,
 }
 impl Ready {
-    fn command(&self, what: &str, answers: &Answers) -> Command {
+    fn command(&self, what: &str, answers: &Answers) -> Result<Command> {
         let mut command = Command::new(&self.program);
         command.arg(what).arg(&self.data).arg(&self.output);
         command.arg("--json").arg("--beneath").arg(&self.beneath);
@@ -406,13 +417,16 @@ impl Ready {
         for preset in &answers.presets {
             command.args(["--preset", preset]);
         }
-        for set in &answers.sets {
-            command.args(["--set", set]);
+        let sets = answers.sets.iter().map(|set| ("set", set));
+        let mut list = String::new();
+        for (what, name) in sets.chain(answers.leave.iter().map(|mesh| ("leave", mesh))) {
+            let _ = writeln!(list, "{what}\t{}", name.replace(char::is_control, " "));
         }
-        for mesh in &answers.leave {
-            command.args(["--leave", mesh]);
+        if !list.is_empty() {
+            fs::write(&self.answers, list)?;
+            command.arg("--answers").arg(&self.answers);
         }
-        command
+        Ok(command)
     }
 
     fn read(&self, answer: &[u8]) -> Result<Outfits> {
@@ -684,13 +698,20 @@ mod tests {
             ..answers(&["Mine"])
         };
         let all = world.store.outfits(stand_in(), &world.target(), &own);
-        let all = all.unwrap();
-        let given = "--body 3BA --preset 3BA=Mine --set Iron 3BA --leave meshes\\silk\\robe";
+        let mut all = all.unwrap();
         let program = all.rest["answers"].as_array().unwrap().iter();
         let program: Vec<_> = program.map(|one| one.as_str().unwrap()).collect();
-        assert_eq!(program.join(" "), given);
+        assert_eq!(program.join(" "), "--body 3BA --preset 3BA=Mine");
+        let given = "set\tIron 3BA\nleave\tmeshes\\silk\\robe\n";
+        assert_eq!(all.rest["answers given"], given);
         assert_eq!(all.mods["meshes\\silk\\robe"], "Shapes 1");
+        // What only the page needs gets there, and not into the list for the clothing tool.
+        assert_eq!(json!(all)["left"][0]["part"], "body");
+        let boots = json!({ "mesh": "meshes\\a\\boots", "sets": ["Boots UNP"], "part": "boots" });
+        all.without = serde_json::from_value(json!([boots])).unwrap();
+        assert_eq!(json!(all)["without"][0], boots);
         let list = own.list(&all);
+        assert!(!list.contains("part"), "{list}");
         assert_eq!(json!(Answers::saved(list.as_bytes())), json!(own));
     }
 

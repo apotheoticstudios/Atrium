@@ -64,9 +64,13 @@ fn main() {
     let without = without.map(|list| list.lines().map(str::to_owned).collect::<Vec<_>>());
     let beneath = fs::read_to_string(after("--beneath").unwrap()).unwrap();
     let asks = preset.is_none();
-    let left = args.windows(2).filter(|two| two[0] == "--leave");
+    let given = after("--answers").map(|file| fs::read_to_string(file).unwrap());
+    let given = given.unwrap_or_default();
+    let left = given
+        .lines()
+        .filter_map(|line| line.strip_prefix("leave\t"));
     let left: Vec<_> = left
-        .map(|two| json!({ "mesh": two[1], "sets": [] }))
+        .map(|mesh| json!({ "mesh": mesh, "sets": [], "mod": null, "bare": false, "part": "body" }))
         .collect();
     let answer = json!({
         "needed": if asks { Value::Null } else { json!(!same) },
@@ -74,13 +78,14 @@ fn main() {
         "builds": if asks { json!([]) } else { json!([build]) },
         "questions": if asks { json!([question]) } else { json!([]) },
         "failed": [], "guessed": [], "without": [], "withoutGame": ["3BA"], "left": left, "unknownBodies": [], "noFiles": without,
-        "children": [], "twice": [], "unreadable": [],
+        "children": [], "twice": [], "unreadable": [], "bodySlide": true,
         // For the tests of the library.
         "beneath": beneath,
+        "answers given": given,
         "mods given": fs::read_to_string(after("--mods").unwrap()).unwrap(),
         "answers": args[3..].iter().filter(|arg| {
-            let own = ["--json", "--beneath", "--mods", "--until-closed", "--bodyslide"];
-            let files = ["--beneath", "--mods", "--bodyslide"].map(after);
+            let own = ["--json", "--beneath", "--mods", "--answers", "--until-closed", "--bodyslide"];
+            let files = ["--beneath", "--mods", "--answers", "--bodyslide"].map(after);
             !own.contains(&arg.as_str()) && !files.contains(&Some(*arg))
         }).collect::<Vec<_>>(),
     });

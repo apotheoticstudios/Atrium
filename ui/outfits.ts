@@ -1,9 +1,13 @@
 /** What is taken as long as the user chooses nothing, and what told it, in a short sentence. */
 export type Automatic = { name: string; why: string | null }
+/** What a mesh is worn as, for a symbol. It is not there if nothing tells it for certain. */
+export type Part = 'body' | 'boots' | 'gloves' | 'helmet' | 'cloak'
 /** What the program that builds outfits says about the deployed profile. */
 export type Outfits = {
   /** Null as long as there is a question. */
   needed: boolean | null
+  /** False if BodySlide is not in the game folder, so a build cannot start. */
+  bodySlide?: boolean
   /** The bodies to choose from, for women and for men. */
   installed: string[][]
   /** The body for women and the one for men, where several are installed. */
@@ -25,6 +29,7 @@ export type Outfits = {
   /** Where several outfits make the same mesh. `why` is null if nothing told which one is right. */
   choices?: {
     mesh: string
+    part?: Part
     chosen: string
     automatic: Automatic
     sets: string[]
@@ -38,15 +43,19 @@ export type Outfits = {
   /** Each reason for that once, in plain words, and what to do. The most frequent one is first. */
   causes?: { why: string; fix: string; mod: string | null; sets: string[] }[]
   /** Built, although it is not certain that they are the right ones. */
-  guessed: { set: string; why: string; mesh?: string | null }[]
+  guessed: { set: string; why: string; mesh?: string | null; part?: Part }[]
   /** Meshes that only have files for other bodies. */
-  without: { mesh: string; sets: string[] }[]
+  without: { mesh: string; sets: string[]; part?: Part }[]
   /** Bodies for which the clothes of Skyrim itself have no version. Nearly everybody wears these. */
   withoutGame?: string[]
-  /** Meshes that the user left out, see `Choice`. */
-  left?: { mesh: string; sets: string[] }[]
+  /**
+   * Meshes that the user left out, see `Choice`, in the same spelling. The set that would be built
+   * is the first one, and `mod` is its mod. If one is `bare`, its mod has no finished mesh, so
+   * nobody sees it in the game.
+   */
+  left?: { mesh: string; sets: string[]; mod?: string | null; bare?: boolean; part?: Part }[]
   /** Everything that is built, sorted by name. */
-  pieces?: { set: string; mesh: string; mod: string | null }[]
+  pieces?: { set: string; mesh: string; mod: string | null; part?: Part }[]
   /** Meshes that have none for BodySlide at all. Null before the first build. */
   noFiles: string[] | null
   /** The mods that these kinds of meshes are from, as far as Atrium knows. */
