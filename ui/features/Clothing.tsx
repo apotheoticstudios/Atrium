@@ -1728,31 +1728,31 @@ export function Clothing({
           )
         ) : at.startsWith(MODS) ? (
           <>
-            <ul className="at-facts mods" aria-label="Clothes of your mods">
-              {listed.map((mod) => (
-                <li key={mod.name}>
-                  {cover(mod)}
-                  <div>
-                    <button className="at-link t-body" onClick={() => go(MOD + mod.name)}>
-                      {title(mod)}
-                    </button>
-                    <span className="t-small muted">
-                      {clothes[mod.name] === null ? 'Nobody gets its clothes' : about(mod)}
-                    </span>
-                  </div>
-                  {turnMod(mod)}
-                </li>
-              ))}
-              {!listed.length && (
-                <li>
-                  <span className="t-body muted">
-                    {mods.length
-                      ? 'No mod and no item has this name.'
-                      : 'No mod in this profile has clothes.'}
-                  </span>
-                </li>
-              )}
-            </ul>
+            {!listed.length && (
+              <p className="t-body muted">
+                {mods.length
+                  ? 'No mod and no item has this name.'
+                  : 'No mod in this profile has clothes.'}
+              </p>
+            )}
+            {listed.length > 0 && (
+              <ul className="at-facts mods" aria-label="Clothes of your mods">
+                {listed.map((mod) => (
+                  <li key={mod.name}>
+                    {cover(mod)}
+                    <div>
+                      <button className="at-link t-body" onClick={() => go(MOD + mod.name)}>
+                        {title(mod)}
+                      </button>
+                      <span className="t-small muted">
+                        {clothes[mod.name] === null ? 'Nobody gets its clothes' : about(mod)}
+                      </span>
+                    </div>
+                    {turnMod(mod)}
+                  </li>
+                ))}
+              </ul>
+            )}
             {lost.length > 0 && !query.trim() && (
               <Part
                 title="Mods that dress nobody"
