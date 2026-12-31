@@ -343,7 +343,8 @@ impl Store {
         if self.handed()?.is_empty() {
             return Ok(());
         }
-        let _guard = library::lock(&self.1)?;
+        // Nobody asks again before the next Launch, and the user can change the same things until then.
+        let _guard = library::wait(&self.1, &mut |_| true)?;
         self.take_all()
     }
     fn take_all(&self) -> Result<()> {
@@ -509,7 +510,7 @@ impl Store {
         if self.handed()?.is_empty() {
             return Ok(());
         }
-        let _guard = library::lock(&self.1)?;
+        let _guard = library::wait(&self.1, &mut |_| true)?;
         let event = self.2.begin("settings", "Settings from before", None);
         let put = || -> Result<Vec<FileChange>> {
             self.take_all()?;

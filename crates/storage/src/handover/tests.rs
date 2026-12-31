@@ -224,6 +224,32 @@ fn a_save_that_somebody_puts_into_the_profile_goes_to_the_game() {
     }
 }
 
+/// An import can run while Skyrim ends, and nothing would ask again before the next Launch.
+#[test]
+fn what_the_game_changed_waits_for_the_library() {
+    let mut lab = Lab::new();
+    lab.world.add("Oak", &[("Oak.esp", &plugin(0, &[]))]);
+    lab.write("Plugins.txt", "*Old.esp\r\n");
+    let busy = |lab: &Lab| {
+        let guard = library::lock(&lab.world.store.1).unwrap();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(4));
+            drop(guard);
+        })
+    };
+    lab.hand_over();
+    lab.write("Plugins.txt", "Oak.esp\r\n");
+    let other = busy(&lab);
+    lab.beside().take_back().unwrap();
+    assert!(!lab.world.store.saved_lines("default").unwrap()[0].enabled);
+    other.join().unwrap();
+
+    let other = busy(&lab);
+    lab.beside().give_back().unwrap();
+    assert_eq!(lab.read("Plugins.txt").unwrap(), "*Old.esp\r\n");
+    other.join().unwrap();
+}
+
 #[test]
 fn a_copy_of_a_profile_keeps_its_saves_apart_only_if_the_profile_does() {
     let mut lab = Lab::new();
