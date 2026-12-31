@@ -30,7 +30,7 @@ const CLOTHES: Craft<ClothingRules, Clothing> = {
     saved: 'The clothes are saved',
     failed: 'Can’t save the clothes',
     gone: 'Everybody wears their own clothes again.',
-    used: 'People wear them from the next start of Skyrim. In an old save, some only change later.',
+    used: 'People wear them from the next start of Skyrim. In an old save, some only change later. To go back, turn Everyone off and save.',
   },
 }
 const LOOKS: Craft<LooksRules, Looks> = {
@@ -47,7 +47,7 @@ const LOOKS: Craft<LooksRules, Looks> = {
     saved: 'The looks are saved',
     failed: 'Can’t save the looks',
     gone: 'Everybody looks as before again.',
-    used: 'People have them from the next start of Skyrim.',
+    used: 'People have them from the next start of Skyrim. To go back, turn Everyone off and save.',
   },
 }
 /** Somebody who changes several things does not wait for each of them. */
@@ -214,6 +214,8 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
   const is = deployed && now?.profile === profile ? now?.is : undefined
   return {
     is,
+    /** Something was chosen in this profile. */
+    used: is && !same(rules, none),
     /** The rules have changed since the program looked at them. */
     looking: !!is && (now!.rules !== rules || now!.turn !== turn),
     error,

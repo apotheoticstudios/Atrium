@@ -26,6 +26,12 @@ const read = ({ presets, ...rest }: OutfitAnswers): Choice => ({
   ),
 })
 
+/** The same choices always give the same text. */
+const written = ({ sets = [], leave = [], ...rest }: Choice) => {
+  const { bodies, presets } = sent(rest)
+  return JSON.stringify([bodies, presets, sets, leave].map((all) => [...all].sort()))
+}
+
 type Several = NonNullable<Outfits['choices']>[number]
 /**
  * Mods often have the same versions of many outfits, such as each one with and without physics. One
@@ -201,8 +207,11 @@ export function useOutfits({
   }
   const is = there && deployed && plan?.profile === profile ? plan?.is : undefined
   const lost = is?.failed.length
+  const before = is?.saved ? read(is.saved) : NONE
   return {
     plan: is,
+    /** Something was built or chosen in this profile. */
+    used: is && (!!is.saved || !isEmpty(choice)),
     /** Something has changed since the program looked. */
     looking: !!is && !building && (plan!.choice !== choice || plan!.of !== deployed),
     /** What Tools says about it. */
@@ -223,6 +232,8 @@ export function useOutfits({
     at,
     choice,
     choose,
+    /** Back to the choices of the last build, if there are others now. */
+    undo: is && written(before) !== written(choice) ? () => choose({ ...before }) : undefined,
     /** Back to what Atrium chooses, if there is anything else. */
     clear: isEmpty(choice)
       ? undefined

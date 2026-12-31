@@ -5406,10 +5406,10 @@ body {
   border-radius: var(--radius-md);
   object-fit: cover;
 }
-.at-colpage .bk {
+.at-btn.bk {
   gap: 8px;
 }
-.at-colpage .bk svg {
+.at-btn.bk svg {
   fill: currentColor;
   transform: scaleX(-1);
 }
@@ -6473,8 +6473,12 @@ body {
   grid-template-columns: 216px minmax(0, 1fr);
 }
 /* It only has the focus so that the keyboard goes on from there. */
-.at-bench > .body > div:focus {
+.at-bench > .body > div:focus:not(:focus-visible) {
   outline: none;
+}
+.at-bench > .body > div:focus-visible {
+  border-radius: var(--radius-lg);
+  outline-offset: -2px;
 }
 .at-bench > .body.alone {
   grid-template-columns: minmax(0, 1fr);
@@ -6522,6 +6526,9 @@ body {
   margin: 0;
   min-height: 28px;
   padding: 0;
+}
+.at-bench .at-logbar:has(> .bk) {
+  grid-template-columns: auto minmax(0, 1fr) auto;
 }
 .at-bench .at-logbar > h2 {
   padding-left: 8px;
@@ -6669,6 +6676,21 @@ body {
 }
 .at-pane :is(.groups, .people) > li > span:nth-child(3) {
   text-align: right;
+}
+/* The whole line opens what its name says. */
+.at-pane :is(.groups, .people, .mods) > li,
+.at-pane .people > li > .card,
+.at-pane .mods > li > [role='switch'] {
+  position: relative;
+}
+.at-pane :is(.groups, .people, .mods) .at-link::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+}
+.at-pane .people > li > .card,
+.at-pane .mods > li > [role='switch'] {
+  z-index: 1;
 }
 .at-pane .groups > li > .at-link {
   justify-self: start;

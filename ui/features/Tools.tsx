@@ -29,6 +29,8 @@ export type Waits = {
   text: string
   /** Gives Tools a dot. */
   news?: string
+  /** Nothing has to be done about it. */
+  calm?: boolean
 }
 
 /** Common tools, by the name of their program. */
@@ -68,7 +70,13 @@ const first = (tools: Program[]) => [
 export const sortTools = (tools: Program[], pinned: boolean) =>
   first([{ ...purge, pinned }, ...tools])
 
-type Item = { tool: Program; status: string; lack?: string; last: number | undefined }
+type Item = {
+  tool: Program
+  status: string
+  lack?: string
+  calm?: boolean
+  last: number | undefined
+}
 const states = {
   ready: { label: 'Ready', title: 'The program is where it should be', className: 'muted' },
   missing: { label: 'Not found', title: 'The program was moved or deleted', className: 'cross' },
@@ -175,7 +183,8 @@ export function Tools({
                 ? 'Not responding'
                 : 'Running'
               : (lack?.status ?? states[tool.status].label)
-        return { tool, status, lack: live ? undefined : lack?.text, last: runs[tool.id] }
+        const calm = !!lack && 'calm' in lack && lack.calm
+        return { tool, status, lack: live ? undefined : lack?.text, calm, last: runs[tool.id] }
       }),
     [tools, live, runs, programs, waits],
   )
@@ -249,7 +258,7 @@ export function Tools({
         style={rows.style}
       >
         {rows.head}
-        {shown.map(({ tool, status, lack, last }, i) => {
+        {shown.map(({ tool, status, lack, calm, last }, i) => {
           const own = tool.id === PURGE
           const on = tool.pinned
           const state = states[tool.status]
@@ -314,7 +323,7 @@ export function Tools({
               <span role="cell" className="status t-small">
                 {status && (
                   <span
-                    className={runs ? '' : lack ? 'warning' : state.className}
+                    className={runs ? '' : calm ? 'muted' : lack ? 'warning' : state.className}
                     data-hint={runs ? '' : (lack ?? state.title)}
                   >
                     {status}

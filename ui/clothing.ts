@@ -12,6 +12,8 @@ export type ClothingRule = {
   kinds: Kind[]
   /** Exactly these, by their IDs. Each person always gets the same one. Then the other two are empty. */
   outfits?: string[]
+  /** All guards of one hold wear the same, or all soldiers of one army. */
+  uniform?: boolean
 }
 /** What the user chose for a profile. */
 export type ClothingRules = {

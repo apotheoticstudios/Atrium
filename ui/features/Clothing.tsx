@@ -9,7 +9,19 @@ import type {
   Kind,
   Worn,
 } from '../clothing'
-import { Acts, Bench, Choices, FEW, Find, Part, Select, Switch, Tiles, type Tile } from './Bench'
+import {
+  Acts,
+  Back,
+  Bench,
+  Choices,
+  FEW,
+  Find,
+  Part,
+  Select,
+  Switch,
+  Tiles,
+  type Tile,
+} from './Bench'
 import {
   alike,
   FINE_OR_SIMPLE,
@@ -124,6 +136,10 @@ export function Clothing({
       outfits: {} as Record<string, string[] | undefined>,
       /** What people wear all the same, although it covers too little. */
       worn: {} as Record<string, boolean>,
+      /** All that the program said this of. What somebody wears is not in its list any more. */
+      bare: {} as Record<string, boolean>,
+      /** The choices for single people that were turned off with all others. */
+      single: [] as ClothingRule[],
       /** Those whose page was open. */
       people: {} as Record<string, Chosen>,
     })
@@ -137,6 +153,7 @@ export function Clothing({
     () => new Map((covered && is?.plan?.bare?.map((one) => [one.id, one])) || []),
     [is, covered],
   )
+  for (const id of bare.keys()) past.bare[id] = true
   /** Nobody gets it for that, as long as the user does not say what it is. */
   const stays = (id: string) => bare.has(id) && !clothes[id]
   const closets = useMemo(
@@ -172,6 +189,8 @@ export function Clothing({
     return all
   }, [is])
   const known = useMemo(() => [...closets.values()].map(({ all }) => all), [closets])
+  /** Nobody gets it but those that it is chosen for. */
+  const bared = (id: string) => !!covered && !!past.bare[id] && !clothes[id]
   const single = useMemo(() => garments(known), [known])
   if (deploy || !is)
     return (
@@ -255,17 +274,27 @@ export function Clothing({
   }
   const change = (now: Partial<ClothingRule>) =>
     setRules(rules.map((one) => (one === rule ? { ...one, ...now } : one)))
+  /** Single people get their own choice again too, if they have no other one by now. */
+  const back = () => {
+    const now = new Set(personal.flatMap(({ who }) => who.npcs!))
+    const old = past.single.filter(({ who }) => !who.npcs!.some((id) => now.has(id)))
+    past.single = []
+    return [...personal, ...old]
+  }
   /** All groups get something, and those with a choice of their own keep it. */
   const dress = () => {
     const old = [...shared, ...Object.values(past.rules)]
     setRules([
-      ...personal,
+      ...back(),
       ...usual.map((one) => old.find(({ name }) => name === one.name) ?? one),
       ...shared.filter((rule) => !usual.some(({ name }) => name === rule.name)),
     ])
   }
   const turnAll = (on: boolean) => {
-    if (on) return past.all.length ? setRules([...personal, ...past.all]) : dress()
+    if (on) {
+      const single = back()
+      return past.all.length ? setRules([...single, ...past.all]) : dress()
+    }
     past.all = shared
     for (const rule of shared) past.rules[rule.name] = rule
     setRules(personal)
@@ -390,6 +419,7 @@ export function Clothing({
             ),
           }}
           known={known}
+          bare={bared}
           woman={woman}
           pictures={pictures}
           many={many}
@@ -556,6 +586,12 @@ export function Clothing({
       const one = own.find((one) => (kinds.length ? kind && one.kind === kind : true))
       return <Picture of={one?.id} pictures={pictures} />
     }
+    /** What automatic comes to if the mods do not have the first kind. */
+    const next = usual?.kinds.find((kind) => from.some((mod) => kindsIn(mod)[kind]))
+    const instead =
+      next && next !== usual!.kinds[0]
+        ? `${KINDS[next]}. Your mods have no ${KINDS[usual!.kinds[0]!].toLowerCase()}`
+        : undefined
     const wears: Tile[] = WEAR.filter(([kinds]) => !same(kinds, usual?.kinds)).map(
       ([kinds, name]) => {
         const n = from.reduce((n, mod) => n + (kindsIn(mod)[kinds[0]!] ?? 0), 0)
@@ -579,7 +615,7 @@ export function Clothing({
       wears.unshift({
         value: AUTOMATIC,
         name: 'Automatic',
-        about: wear(usual.kinds),
+        about: instead ?? wear(usual.kinds),
         picture: like(usual.kinds, from),
       })
     const fits = (mod: ClothingMod) => {
@@ -670,9 +706,17 @@ export function Clothing({
                 clothes.
               </p>
             )}
+            {outfits.length > 1 && usual?.uniform && (
+              <p className="t-body">
+                {rule.name === ARMIES
+                  ? 'All soldiers of one army wear the same, so each army gets one of these.'
+                  : 'All guards of one hold wear the same, so each hold gets one of these.'}
+              </p>
+            )}
             <Pick
               label={`Outfits for ${rule.name}`}
               all={single}
+              bare={bared}
               known={known}
               chosen={outfits}
               pictures={pictures}
@@ -686,6 +730,7 @@ export function Clothing({
         ) : (
           <Choices
             title="From these mods"
+            about="Choose one or more."
             label={`Mods for ${rule.name}`}
             find="Find a mod"
             many
@@ -759,6 +804,8 @@ export function Clothing({
       }
       head={
         <>
+          {!found && mod && <Back to="your mods" go={() => go(MODS)} />}
+          {!found && at === BARE && <Back to="everyone" go={() => go(EVERYONE)} />}
           <h2 className="t-strong">
             {found
               ? 'People'
@@ -826,7 +873,7 @@ export function Clothing({
         ) : at === BARE ? (
           revealing.length ? (
             <Choices
-              title="Press one that people may wear all the same"
+              title="Press one to allow it anyway"
               label="Clothes that cover too little"
               find="Find clothes"
               many
@@ -911,10 +958,28 @@ export function Clothing({
                 their own, such as quest characters, stay as they are.
               </p>
             )}
+            {!shared.length && personal.length > 0 && (
+              <Part
+                title={`${list(personal.map(({ name }) => name))} ${personal.length === 1 ? 'keeps' : 'keep'} what you chose`}
+                about="You chose clothes for them alone, so they do not count as everyone."
+                aside={
+                  <button
+                    className="at-btn t-small"
+                    disabled={saving}
+                    onClick={() => {
+                      past.single = personal
+                      setRules([])
+                    }}
+                  >
+                    Turn off too
+                  </button>
+                }
+              />
+            )}
             {(!zero || is.people.followers) && (
               <Part
                 title="Followers"
-                about="If this is on, they take off what you gave them each time the game starts. This switch is also the one for NPC looks."
+                about="If this is on, they take off what you gave them each time the game starts. It also counts in NPC looks."
                 aside={
                   <Switch
                     label="New clothes for followers"
@@ -998,7 +1063,9 @@ export function Clothing({
       return !left
         ? []
         : why === FINE_OR_SIMPLE
-          ? [`${left} more could be fine or simple.`]
+          ? [
+              `Not sure if ${left} ${left === 1 ? 'is' : 'are'} fine or simple. Say it, and people get ${left === 1 ? 'it' : 'them'}.`,
+            ]
           : [`Not sure about ${left}: ${why}.`]
     })
     if (!odd.length && !mod.worn) return all

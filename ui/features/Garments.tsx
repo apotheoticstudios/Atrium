@@ -189,6 +189,7 @@ export function Pick({
   label,
   all,
   known,
+  bare,
   chosen,
   first,
   woman,
@@ -199,6 +200,8 @@ export function Pick({
   all: Own[]
   /** What there is of all mods, also what nobody can have. */
   known: Own[][]
+  /** What covers too little, so that nobody gets it by chance. */
+  bare: (id: string) => boolean
   chosen: string[]
   /** What stands before the clothes. */
   first?: Tile
@@ -222,7 +225,7 @@ export function Pick({
       return {
         value: id,
         name: nameOf(name),
-        about: from,
+        about: bare(id) ? `Covers too little. ${from}` : from,
         words: `${name} ${kind ? KINDS[kind] : ''}`,
         picture: <Picture of={id} woman={woman} pictures={pictures} />,
         off:

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
-import { Icon } from '../icons'
+import { Arrow, Icon } from '../icons'
 import { Dialog } from './Dialog'
 import { same } from './dress'
 import { hint } from './Hint'
@@ -190,6 +190,14 @@ export function Find({
   )
 }
 
+/** From one thing to the page that it was opened from. */
+export const Back = ({ to, go }: { to: string; go: () => void }) => (
+  <button className="at-btn t-small bk" {...hint(`Back to ${to}`)} onClick={go}>
+    <Arrow />
+    Back
+  </button>
+)
+
 export function Part({
   title,
   about,
@@ -327,7 +335,7 @@ export function Choices({
   const [stay, setStay] = useState(() => all.map(({ value }) => value).filter(first))
   const wanted = query.trim().toLowerCase()
   const found = all.filter(({ name, about, words }) =>
-    [name, words, tiles.large && about].join('\n').toLowerCase().includes(wanted),
+    [name, words, about].join('\n').toLowerCase().includes(wanted),
   )
   const some = found.filter(({ value }, i) => i < most || first(value) || stay.includes(value))
   return (

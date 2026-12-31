@@ -99,6 +99,9 @@ struct Choices {
     presets: Vec<Value>,
     skins: Vec<Value>,
     paints: Vec<Value>,
+    /// Why nobody gets a tattoo in this game, whatever the rules say.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    no_paints: Option<String>,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Plan {
@@ -455,6 +458,7 @@ mod tests {
         let rough = json!({ "name": "Rough", "sexes": ["female"], "fits": true, "mod": "Rough" });
         assert_eq!(none["skins"][1], rough);
         assert_eq!(none["presets"][0]["mod"], "Fair");
+        assert_eq!(none["no_paints"], "Not in this game");
         // Nobody knows from where it is.
         let leaf = json!({
             "name": "Leaf", "places": ["hands"], "sexes": ["female"], "fits": true,

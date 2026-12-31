@@ -110,7 +110,7 @@ async function open() {
 test('one press gives everyone a look, and nothing changes before the second one', async () => {
   await open()
   expect(status()).toBe('Your mods have 1 shape and 2 skins that fit.')
-  expect(state()).toBe('Ready')
+  expect(state()).toBe('Not used yet')
   await press('Give everyone a look')
   await until(() => status().startsWith('4 people'))
   expect(status()).toBe('4 people get a look once you save.')
@@ -128,7 +128,7 @@ test('one press gives everyone a look, and nothing changes before the second one
   expect(read()).toContain('Fair, Rough')
   // The list for the clothes is another one.
   expect(localStorage.getItem('atrium.clothing')).toBeNull()
-  await until(() => state() === 'Ready')
+  await until(() => state() === 'In the game')
   await until(() => status().endsWith('it is saved.'))
   expect(button('Save and deploy')).toBeUndefined()
   // What was saved comes back in another order, and is the same all the same.
@@ -546,7 +546,7 @@ test('Tools says when the looks did not work in the last game, until somebody ha
   expect(lines('In your last game')).toEqual([problems])
   await press('Close')
   await wait()
-  expect(line()).toBe('Ready')
+  expect(line()).toBe('In the game')
   played = null
 })
 
@@ -944,6 +944,35 @@ test('everyone off and on again brings back what each group had', async () => {
     ['Guards', 'Both'],
     ['Farmers', 'Both'],
   ])
+
+  // Single people keep their own choice, as long as the user does not turn it off too.
+  await find('guard 7')
+  await press('Guard 7')
+  await press('Choose a look: Guard 7')
+  await choose('Shape of Guard 7', 'Both')
+  await looked()
+  await everyone()
+  expect(own()).toEqual([['Guard 7', 'Both']])
+  expect(text('.at-pane')).toContain('Guard 7 keeps what you chose')
+  await press('Turn off too')
+  await looked()
+  expect(own()).toEqual([])
+  await press('Give everyone a look')
+  await looked()
+  expect(own().map(([name]) => name)).toEqual(['Guard 7', 'Guards', 'Farmers'])
+})
+
+test('what is turned off says so where it can still be chosen, and if the game has no tattoos', async () => {
+  const paints = [{ name: 'Oak', places: ['hands'] }]
+  await made(() => ({ ...IS, paints, no_paints: 'Not in this game' }))
+  await press('1 tattoo')
+  await choose('Tattoos', 'Oak')
+  await looked()
+  await press('Back')
+  expect(text('.at-logbar h2')).toBe('Everyone')
+  await go('Guards')
+  expect(text('.at-pane')).toContain('Not in this game. Your choice is kept for later.')
+  expect(choices('Tattoos for Guards').at(-1)).toBe('OakTurned off for everyone. For the hands')
 })
 
 test('about a child the card only says that there is nothing', async () => {

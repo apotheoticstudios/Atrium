@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from 'react'
 import type { Looks as Answer, LooksRule, LooksRules, Sex } from '../looks'
-import { Acts, Bench, Choices, Find, Part, Switch, Tiles, type Tile } from './Bench'
+import { Acts, Back, Bench, Choices, Find, Part, Switch, Tiles, type Tile } from './Bench'
 import {
   apart,
   Everybody,
@@ -21,7 +21,7 @@ import {
 } from './Person'
 import { RailLine } from './Rail'
 import { people, same, type Mirror } from './dress'
-import { Picture, usePictures } from './Garments'
+import { nameOf, Picture, usePictures } from './Garments'
 import { count, list, moment, sized } from './words'
 
 const ALL = '*'
@@ -98,6 +98,8 @@ export function Looks({
       rules: {} as Record<string, LooksRule | undefined>,
       /** All groups that had something of their own before everybody was turned off. */
       groups: [] as LooksRule[],
+      /** The choices for single people that were turned off with all others. */
+      single: [] as LooksRule[],
       /** Those whose page was open. */
       people: {} as Record<string, Chosen>,
     })
@@ -190,6 +192,13 @@ export function Looks({
   }
   /** What nobody gets by chance. */
   const outOf = (key: Bag) => all.without?.[key] ?? []
+  /** Says of each that nobody gets it by chance, where somebody can still choose it. */
+  const marked = (key: Bag, tiles: Tile[]) =>
+    tiles.map((one) =>
+      outOf(key).includes(one.value)
+        ? { ...one, about: ['Turned off for everyone', one.about].filter(Boolean).join('. ') }
+        : one,
+    )
   const setOut = (key: Bag, names: string[]) => {
     const next = { ...all.without, [key]: names.length ? names.sort() : undefined }
     const any = Object.values(next).some(Boolean)
@@ -238,7 +247,11 @@ export function Looks({
       // Each of them can come back alone too.
       for (const rule of shared) if (!rule.stay) past.rules[rule.name] = rule
     }
-    choose({ ...all, everybody: on, rules: on ? [...personal, ...groups] : personal })
+    // Single people get their own choice again too, if they have no other one by now.
+    const now = new Set(personal.flatMap(({ who }) => who.npcs!))
+    const single = past.single.filter(({ who }) => !who.npcs!.some((id) => now.has(id)))
+    if (on) past.single = []
+    choose({ ...all, everybody: on, rules: on ? [...personal, ...single, ...groups] : personal })
   }
   /** Exactly this for the people of a rule, or what others get without any. */
   const give = (rule: LooksRule, now: Partial<LooksRule>) => {
@@ -289,7 +302,7 @@ export function Looks({
         ...automatic('shape').filter(
           ({ value }) => value !== ALL || (!everybody && (any || fitting(sex).length > 0)),
         ),
-        ...byFit(mine),
+        ...marked('presets', byFit(mine)),
       ],
       chosen: (value: string) =>
         value === ALL
@@ -379,6 +392,7 @@ export function Looks({
     return plan && !looking && `${some.length.toLocaleString('en-US')} of ${people(size)}`
   }
   const textures = new Map(is.paints.map(({ name, texture }) => [name, texture]))
+  const later = is.no_paints && `${is.no_paints}. Your choice is kept for later.`
   /** The same with a picture of each, if the program can draw them. */
   const drawn = <Set extends { all: Tile[] }>(set: Set) =>
     is.paints.some(({ texture }) => texture)
@@ -501,7 +515,7 @@ export function Looks({
             find="Find a shape"
             {...some(
               'presets',
-              byFit(shapes),
+              marked('presets', byFit(shapes)),
               now.map(({ shape }) => shape),
             )}
           />
@@ -513,7 +527,7 @@ export function Looks({
             find="Find a skin"
             {...some(
               'skins',
-              byFit(skins),
+              marked('skins', byFit(skins)),
               now.map(({ skin }) => skin),
             )}
           />
@@ -523,8 +537,10 @@ export function Looks({
             title="Tattoos"
             label={`Tattoos of ${rule.name}`}
             find="Find a tattoo"
-            about={rule.paints.length > 0 && 'They can also get a tattoo from their group.'}
-            {...drawn(some('paints', inks, []))}
+            about={
+              later || (rule.paints.length > 0 && 'They can also get a tattoo from their group.')
+            }
+            {...drawn(some('paints', marked('paints', inks), []))}
           />
         )}
       </>
@@ -590,6 +606,7 @@ export function Looks({
       }
       head={
         <>
+          {!found && bag && <Back to="everyone" go={() => go(EVERYONE)} />}
           <h2 className="t-strong">
             {found
               ? 'People'
@@ -654,13 +671,14 @@ export function Looks({
         ) : bag ? (
           <>
             <p className="t-body">
+              {bag.key === 'paints' && 'Nobody has a tattoo before you give some to a group. '}
               Press one to turn it off, then nobody gets it by chance. You can still choose it for a
               group or a person.
               {bag.key === 'skins' && ' People who get no other skin keep the one they have now.'}
-              {bag.key === 'paints' && ' Only groups that you give tattoos to have any.'}
             </p>
             <Choices
               title={`${count(bag.fit.size, bag.what)} for the bodies of this profile`}
+              about={bag.key === 'paints' && later}
               label={bag.title}
               find={`Find a ${bag.what}`}
               many
@@ -706,6 +724,7 @@ export function Looks({
                   <Choices
                     key={sex}
                     title={`Shape of the ${SEXES[sex]}`}
+                    about="Choose one or more. Each person always gets the same one of them."
                     label={`Shape of ${SEXES[sex]} for ${at}`}
                     find="Find a shape"
                     {...pickShape(sex)}
@@ -734,16 +753,17 @@ export function Looks({
                 title="Skin"
                 label={`Skin for ${at}`}
                 find="Find a skin"
-                {...pick('skins', byFit(is.skins, true), automatic('skin'))}
+                {...pick('skins', marked('skins', byFit(is.skins, true)), automatic('skin'))}
               />
             )}
             {(is.paints.length > 0 || !!rule?.paints.length) && (
               <Choices
                 title="Tattoos"
+                about={later}
                 label={`Tattoos for ${at}`}
                 find="Find a tattoo"
                 {...drawn(
-                  pick('paints', paints(['female', 'male']), [
+                  pick('paints', marked('paints', paints(['female', 'male'])), [
                     { value: AUTOMATIC, name: 'None' },
                     { value: ALL, name: 'Any tattoo' },
                   ]),
@@ -816,10 +836,28 @@ export function Looks({
                 )}
               </Part>
             )}
+            {!everybody && !shared.length && personal.length > 0 && (
+              <Part
+                title={`${list(personal.map(({ name }) => name))} ${personal.length === 1 ? 'keeps' : 'keep'} what you chose`}
+                about="You chose a look for them alone, so they do not count as everyone."
+                aside={
+                  <button
+                    className="at-btn t-small"
+                    disabled={saving}
+                    onClick={() => {
+                      past.single = personal
+                      choose({ ...all, rules: [] })
+                    }}
+                  >
+                    Turn off too
+                  </button>
+                }
+              />
+            )}
             {(!zero || is.people.followers) && (
               <Part
                 title="Followers"
-                about="They can get a look too. This switch is also the one for NPC clothing."
+                about="They can get a look too. It also counts in NPC clothing."
                 aside={
                   <Switch
                     label="A look for followers"
@@ -920,11 +958,20 @@ function Problems({
           {problems.map(({ title, lines, open: tool }) => {
             const go = tool && open(tool.kind, tool.at)
             const text = tool && OPEN[tool.kind]
+            // The button beside it says how.
+            const what = go
+              ? title.replace(/[.,][^.,]* in BodySlide with "Build Morphs"$/, '')
+              : title
+            // Such as "KnightSet: 132", the clothes with how many can wear them.
+            const clothes = lines.some((line) => /: \d+$/.test(line))
+            const own = lines.map((line) =>
+              line.replace(/^(.*): (\d+)$/, (_, of: string, n: string) => `${nameOf(of)} (${n})`),
+            )
             return (
               <li key={title}>
                 <div>
-                  <span className="t-body">{title}</span>
-                  <span className="t-small muted">{lines.join('. ')}</span>
+                  <span className="t-body">{what}</span>
+                  <span className="t-small muted">{own.join(clothes ? ', ' : '. ')}</span>
                 </div>
                 {go && (
                   <button
@@ -1004,6 +1051,7 @@ function merge(all: Answer['presets']) {
     if (one)
       found.set(name, {
         ...one,
+        mod: [...new Set([one.mod, mod])].filter(Boolean).join(' and '),
         sexes: [...one.sexes, sex],
         fits: one.fits || fits,
         size: undefined,
@@ -1033,7 +1081,7 @@ function about(one: NonNullable<NonNullable<Mirror['is']>['plan']>['npcs'][numbe
     (_, names: string, more: string) => `one of ${names.split(', ').length + +more} shapes`,
   )
   const things = [shape, one.skin, ...one.paints].filter(Boolean)
-  if (things.length) return things.join(' + ')
+  if (things.length) return plainer(things.join(' + '))
   const why = new Set([one.shape_by, one.skin_by].filter((by) => by !== NOBODY).map(plainer))
   return ['As in the game', ...(why.size ? [[...why].join('. ')] : [])].join(': ')
 }

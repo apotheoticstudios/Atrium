@@ -322,13 +322,14 @@ export const plainer = (text: string) =>
   text
     .replace(/by the rule "(Women|Men)"/g, 'because everyone gets a look')
     .replace(/by the rule "(.*?)"/g, 'by your choice for $1')
+    .replace(/for (\d+) of 100\b/g, 'with a chance of $1%')
 
 function reason({ gives, place, sure, chance }: Reason) {
   const by =
     place === 'the NPC itself'
       ? 'their own'
       : /^[!~]Atrium clothing_DISTR\.ini/.test(place)
-        ? 'by your list'
+        ? 'from NPC clothing'
         : 'by ' + place
   const when = sure
     ? ''

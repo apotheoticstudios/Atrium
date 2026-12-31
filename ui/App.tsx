@@ -604,19 +604,28 @@ export function App(props: AppProps) {
     { ...maker, there: has('looks'), playing: live.some((run) => run.game) },
     popup?.kind === 'looks',
   )
+  /** What Tools says about one of these windows if nothing waits for the user. */
+  const calm = (used: boolean | undefined): Waits | undefined =>
+    !current
+      ? { status: 'Deploy first', text: 'It looks at the mods that are in the game', calm: true }
+      : used
+        ? { status: 'In the game', text: 'All that you chose there is saved', calm: true }
+        : used === false
+          ? { status: 'Not used yet', text: 'Press Run to see what it does', calm: true }
+          : undefined
   const waits: Record<string, Waits | undefined> = {
-    outfits: outfits.waits,
+    outfits: outfits.waits ?? calm(outfits.used),
     clothing: clothing.is?.needed
       ? {
           status: 'Not saved yet',
-          text: 'The list has changed, or the mods with the clothes',
+          text: 'Something changed since the last save. Press Run, then Save and deploy',
           news: 'clothes not saved yet',
         }
-      : undefined,
+      : calm(clothing.used),
     looks: looks.is?.needed
       ? {
           status: 'Not saved yet',
-          text: 'The list has changed, or the mods with the looks',
+          text: 'Something changed since the last save. Press Run, then Save and deploy',
           news: 'looks not saved yet',
         }
       : looks.failed
@@ -625,7 +634,7 @@ export function App(props: AppProps) {
             text: `In your last game: ${looks.failed}`,
             news: 'looks that did not work',
           }
-        : undefined,
+        : calm(looks.used),
   }
   /** Why Skyrim and the tools cannot start now. */
   const held = deploy.run ? HOLDS[deploy.run.kind] : outfits.building ? BUILDING : undefined

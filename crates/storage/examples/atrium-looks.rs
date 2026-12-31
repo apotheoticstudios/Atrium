@@ -67,7 +67,8 @@ fn main() {
                 ],
                 "skins": skins.iter().map(skin).collect::<Vec<_>>(),
                 "paints": [{ "name": "Leaf", "places": ["hands"], "file": "Not there.esp",
-                    "sexes": ["female"], "fits": true, "texture": "textures\\leaf.dds" }]
+                    "sexes": ["female"], "fits": true, "texture": "textures\\leaf.dds" }],
+                "no_paints": "Not in this game"
             });
             println!("{answer}");
         }

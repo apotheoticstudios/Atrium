@@ -123,7 +123,7 @@ async function start() {
 test('one press dresses everyone, and nothing changes before the second one', async () => {
   await start()
   expect(status()).toBe('2 mods have clothes that nobody wears yet.')
-  expect(state()).toBe('Ready')
+  expect(state()).toBe('Not used yet')
   await press('Dress everyone')
   await until(() => status().startsWith('2 people'))
   expect(status()).toBe('2 people get new clothes once you save.')
@@ -151,7 +151,7 @@ test('one press dresses everyone, and nothing changes before the second one', as
   await until(() => status().endsWith('it is saved.'))
   expect(status()).toBe('2 people get new clothes, and it is saved.')
   expect(button('Save and deploy')).toBeUndefined()
-  expect(state()).toBe('Ready')
+  expect(state()).toBe('In the game')
 
   // A copy of the profile or another PC has the same list, and so has a restart.
   localStorage.removeItem('atrium.clothing')
@@ -511,7 +511,7 @@ test('what is turned off and on again is as it was, and the others can follow', 
 /** One mod with clothes that have pictures, and three people. */
 const SHOP: Clothing = {
   ...PLAN,
-  everyone: PLAN.everyone.slice(1),
+  everyone: PLAN.everyone.slice(1).map((one) => ({ ...one, uniform: true })),
   mods: [
     {
       ...{ name: 'Shop.esp', game: false, worn: 0, kinds: { fine: 3 } },
@@ -605,6 +605,15 @@ test('one person can get exactly one outfit, by its picture', async () => {
   // It is in the list at the left, and stays when all others get their own clothes back.
   await open('Everyone')
   await press('New clothes for everyone')
+  expect(text('.at-pane')).toContain('Hilde keeps what you chose')
+  // One more press, and nobody has anything. It comes back with all others.
+  await press('Turn off too')
+  await looked()
+  expect(sent.at(-1)!.rules).toEqual([])
+  await press('Dress everyone')
+  await looked()
+  expect(sent.at(-1)!.rules.map(({ name }) => name)).toEqual(['Hilde', 'Guards'])
+  await press('New clothes for everyone')
   await open('Hilde')
   expect(chosen('Clothes for Hilde')).toEqual(['Silk Dress'])
   await choose('Clothes for Hilde', 'Automatic')
@@ -641,6 +650,7 @@ test('a group can wear what was picked for it, and single clothes can be for nob
   await choose('Outfits for Guards', 'Coat')
   const own = { ...SHOP.everyone[0], mods: [] }
   expect(await rule()).toEqual({ ...own, outfits: ['0x3~Shop.esp', '0x4~Shop.esp'] })
+  expect(text('.at-pane')).toContain('so each hold gets one of these.')
   await choose('Outfits for Guards', 'Coat')
   await open('Everyone')
   await looked()
@@ -692,6 +702,9 @@ test('revealing clothes can stay away, and one of them can come back', async () 
   await open('Guards')
   expect(lines()[0]).toEqual(['Hilde', 'Velvet Coat. Keeps Shield'])
   expect(tile('Clothes for Guards', 'Fine clothes').textContent).toContain('1 outfit')
+  await choose('Clothes for Guards', 'Your pick')
+  expect(tile('Outfits for Guards', 'Silk Dress').textContent).toContain('Covers too little')
+  expect(tile('Outfits for Guards', 'Velvet Coat').textContent).not.toContain('Covers')
   await open('Everyone')
   await press('1 outfit stays away')
   const label = 'Clothes that cover too little'
@@ -970,7 +983,7 @@ test('it is a tool like the others, and stays away once it is removed', async ()
   writeFileSync(join(app.dir, 'tool'), old)
   await launcher(null, { type: 'addTool' })
   await show()
-  expect(state()).toBe('Ready')
+  expect(state()).toBe('Not used yet')
 })
 
 test('a press on a name says who decides what somebody wears', async () => {
@@ -990,7 +1003,7 @@ test('a press on a name says who decides what somebody wears', async () => {
   await press(name)
   await press(name)
   await until(() => card().startsWith('Clothes'))
-  const own = 'Silk.esp, Wool.esp, by your list, with a chance of 49%'
+  const own = 'Silk.esp, Wool.esp, from NPC clothing, with a chance of 49%'
   expect(card()).toBe(`Clothes${own}. Else Rags, their ownChoose clothesNever change${gets}`)
   await press(name)
   expect(document.querySelector('.card')).toBeNull()

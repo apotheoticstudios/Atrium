@@ -81,6 +81,8 @@ export type Looks = {
     fits?: boolean
     texture?: string
   }[]
+  /** Why nobody gets a tattoo in this game, whatever the rules say. */
+  no_paints?: string
   /** Null without rules. */
   plan: {
     /** How many people get something of each rule. */

@@ -417,6 +417,7 @@ test('Atrium chooses by itself, says why, and can be told otherwise', async () =
       {
         ...{ mesh: 'robe', chosen: 'Robe', automatic: { name: 'Robe', why: 'It wins here' } },
         ...{ sets: ['Robe', 'Robe (HDT)'], from: { 'Robe (HDT)': 'Robes 1.0' } },
+        versions: ['', '(HDT)'],
       },
       {
         ...{ mesh: 'cape', chosen: 'Cape', automatic: { name: 'Cape', why: null } },
@@ -463,8 +464,8 @@ test('Atrium chooses by itself, says why, and can be told otherwise', async () =
       [...line.querySelectorAll('span, option')].map((one) => one.textContent),
     )
   expect(versions()).toEqual([
-    ['Cape', 'Atrium is not sure which one is right', 'Automatic: Cape', 'Cape', 'Cape 2'],
-    ['Robe', 'It wins here', 'Automatic: Robe', 'Robe', 'Robe (HDT) (Robes 1.0)'],
+    ['Cape', 'Atrium takes: Cape. Both fit', 'Automatic: Cape', 'Cape', 'Cape 2'],
+    ['Robe', 'It wins here', 'Automatic: Plain', 'Plain', 'Moving cloth (HDT) (Robes 1.0)'],
   ])
   await type(labelled('Version of Robe'), 'Robe (HDT)')
   await wait()
@@ -492,37 +493,55 @@ test('an outfit can be left out, and comes back', async () => {
   await press('Leave out all 2')
   await wait()
   expect(sent.at(-1)!.answers!.leave).toEqual(['m\\Coat', 'm\\Cape', 'm\\Robe'])
-  expect(text('.at-pane')).toContain('Nothing here has this name.')
+  // They stay in their place, so that one press takes it back.
+  await act(async () => labelled('Bring back Robe').click())
+  await wait()
+  expect(sent.at(-1)!.answers!.leave).toEqual(['m\\Coat', 'm\\Cape'])
+  await act(async () => labelled('Leave out Robe').click())
+  await wait()
 
   // The search stays as long as there is something in it.
   await type(labelled('Find clothes'), '')
   expect(await lines('Left out')).toEqual([
-    ['Coat', 'Robes', 'Bring back'],
     ['Cape', 'Robes', 'Bring back'],
+    ['Coat', 'Robes', 'Bring back'],
     ['Robe', 'Robes', 'Bring back'],
   ])
   // The program can write the same file in another way.
-  const left = [{ mesh: 'M\\COAT', sets: ['Coat'] }]
+  const left = [{ mesh: 'M\\COAT', sets: ['Coat BHUNP', 'Coat 3BA'] }]
   await show({ ...plan, pieces: pieces.slice(3), left }, false)
-  expect(await all('Left out')).toEqual(['Coat'])
-  const coat = labelled('Bring back Coat')
+  expect(await all('Left out')).toEqual(['Coat 3BA'])
+  const coat = labelled('Bring back Coat 3BA')
   // A double click is only one.
   await act(async () => coat.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 })))
-  expect(await all('Left out')).toEqual(['Coat'])
-  await act(async () => labelled('Bring back Coat').click())
+  expect(await all('Left out')).toEqual(['Coat 3BA'])
+  await act(async () => labelled('Bring back Coat 3BA').click())
   await wait()
   expect(sent.length).toBeGreaterThan(0)
+  expect(labelled('Leave out Coat 3BA')).toBeDefined()
+  await go('Women')
   expect(document.querySelector('.at-bench nav')!.textContent).not.toContain('Left out')
-  expect(await all('All outfits')).toHaveLength(30)
+  expect(await all('All outfits')).toHaveLength(31)
 })
 
-test('after "Leave out" the keyboard is on the next one', async () => {
-  const pieces = ['One', 'Two'].map((set) => ({ set, mesh: set, mod: null }))
+test('after "Leave out" the keyboard stays there, and the body itself has no such button', async () => {
+  const body = 'meshes\\actors\\character\\character assets\\femalebody'
+  const pieces = ['One', 'Two', '3BA Body'].map((set, i) => ({
+    ...{ set, mesh: i < 2 ? set : body, mod: null },
+  }))
   await show({ ...PLAN, pieces })
-  await go('All outfits')
+  expect(await lines('All outfits')).toEqual([
+    ['3BA Body', 'The body itself'],
+    ['One', '', 'Leave out'],
+    ['Two', '', 'Leave out'],
+  ])
   labelled('Leave out One').focus()
   await act(async () => labelled('Leave out One').click())
-  expect(document.activeElement!.getAttribute('aria-label')).toBe('Leave out Two')
+  expect(document.activeElement!.getAttribute('aria-label')).toBe('Bring back One')
+  // Back to the last build, which had nothing left out.
+  await press('Undo changes')
+  expect(labelled('Leave out One')).toBeDefined()
+  expect(button('Undo changes')).toBeUndefined()
 })
 
 test('a choice that is not there any more counts as automatic', async () => {
