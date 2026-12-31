@@ -426,7 +426,8 @@ test('all keys are on one page, and those that do two things come first', async 
   lamp.push(own({ id: 'iNone', kind: 'key', title: 'No key yet', value: 0 }))
   lamp.push(own({ id: 'iGame', kind: 'key', title: 'In the game', value: null, place: 'game' }))
   rain.push(own({ id: 'iNo', kind: 'key', title: 'None either', value: -1 }))
-  rain.push(own({ id: 'iEarly', kind: 'key', title: 'Early key', value: 30 }))
+  rain.push(own({ id: 'iEarly', kind: 'key', title: 'Early key', value: 34 }))
+  mods.game.push({ title: 'Map', key: 35 })
   const { sent } = await open({ mods })
   const line = [...document.querySelectorAll<HTMLElement>('.at-bench .ln')][0]
   expect(line.textContent).toBe('All keysA key does two things6')
@@ -454,12 +455,22 @@ test('all keys are on one page, and those that do two things come first', async 
   // It stays where it is, so that Undo is still below the mouse.
   expect(groups()).toEqual(before)
   expect(row('Rain key').textContent).not.toContain('Also')
-  expect(row('Other key').textContent).toContain('Also Magic (Skyrim)')
+  // G and H are used too, and now B.
+  expect(row('Other key').textContent).toContain('Also Magic (Skyrim). Free: V, N and U')
   await press('Undo Rain key')
   await wait()
   expect(row('Rain key').textContent).toContain('Also Magic (Skyrim) and Other key (Magic Lamp)')
   await type(labelled('Search all settings'), 'key')
   expect(text('.at-logbar h2')).toBe('Magic Lamp')
+})
+
+test('no key is called free if those of Skyrim are not known', async () => {
+  const mods = structuredClone({ ...MODS, game: [] })
+  mods.mods[0].pages[0].settings.push(own({ id: 'iB', kind: 'key', title: 'Other key', value: 25 }))
+  await open({ mods })
+  await act(async () => lineOf('All keys')!.click())
+  expect(row('Rain key').textContent).toContain('Also Other key (Magic Lamp)')
+  expect(row('Rain key').textContent).not.toContain('Free')
 })
 
 test('the search looks through all mods', async () => {

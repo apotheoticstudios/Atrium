@@ -26,7 +26,7 @@ import type { Profile, Target } from '../types'
 import { Bench, Find, Part, Switch } from './Bench'
 import { failure } from './failure'
 import { hint } from './Hint'
-import { codeOf, keyName } from './keys'
+import { codeOf, GOOD, keyName } from './keys'
 import type { Note } from './Notice'
 import { RailLine, type Worst } from './Rail'
 import { Tool } from './Toolbar'
@@ -314,6 +314,11 @@ export function ModSettings({
         }
     return keys
   }, [all, valueOf, idle])
+  /** Keys that nothing uses. Without those of Skyrim, nobody knows. */
+  const free = useMemo(() => {
+    const game = new Set(all?.game.map(({ key }) => key))
+    return game.size ? GOOD.filter((key) => !game.has(key) && !keys.has(key)).slice(0, 3) : []
+  }, [all, keys])
   /**
    * The keys of all mods by their names, first those that do more than one thing. They stay in this
    * order until the list comes again, so that none jumps away while somebody changes it.
@@ -509,7 +514,11 @@ export function ModSettings({
         first={before ? before.value : first.get(id)}
         use={use}
         error={refused.get(id)}
-        also={others.length ? `Also ${list(others)}` : undefined}
+        also={
+          others.length
+            ? `Also ${list(others)}` + (free.length ? `. Free: ${list(free.map(keyName))}` : '')
+            : undefined
+        }
         idle={why}
         disabled={!!off}
         set={(value, reset) => void change(menu, setting, value, reset)}

@@ -25,6 +25,12 @@ const codes = new Map(
 )
 /** The number of the key that was pressed, by its place on the keyboard as in the game. */
 export const codeOf = (key: string) => codes.get(key)
+const good = [
+  'KeyG KeyH KeyV KeyB KeyN KeyU KeyY KeyO KeyL KeyX KeyK KeyZ',
+  'F6 F7 F8 F3 F4 F2 F1 F10 F11 Numpad0 Numpad1 Numpad2 Numpad3 Numpad4 Numpad5',
+]
+/** What to try for a hotkey, first the letters near the left hand. Steam takes pictures with F12. */
+export const GOOD = good.flatMap((keys) => keys.split(' ').map((key) => codes.get(key)!))
 
 const signs: Record<string, string> = {
   ...{ Minus: '-', Equal: '=', BracketLeft: '[', BracketRight: ']', Semicolon: ';', Quote: "'" },
