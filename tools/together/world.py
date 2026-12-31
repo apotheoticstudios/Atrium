@@ -1,10 +1,12 @@
-"""world.py <library folder> <bridge> <mesh>: a made-up game with about 300 people and a deployed library.
+"""world.py <library folder> <bridge> <mesh> [large]: a made-up game with about 300 people and a deployed library.
+`large` makes it as big as a long mod list: 8,000 people, 1,500 clothes and 300 mods with settings.
 
 `bridge` is the example of that name of Atrium's crate `storage`, `mesh` is made from mesh.rs. Nothing here
 comes from Skyrim or from a mod."""
 import json, math, pathlib, random, struct, subprocess, sys, tempfile
 
 lib, BRIDGE, MESH = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+LARGE = 'large' in sys.argv[4:]
 data = lib / 'test-data'
 data.mkdir(parents=True)
 random.seed(3)
@@ -55,6 +57,9 @@ GAME = [('Fine Clothes', BODY, CLOTH, 0, 90, RICH, 0), ('Farm Clothes', BODY, CL
 PEOPLE = [('JobJarlFaction', 'Jarl', 9, 'Fine Clothes', 1), ('JobHousecarlFaction', 'Housecarl', 9, 'Iron Armor', 1), ('JobInnkeeperFaction', 'Innkeeper', 15, 'Farm Clothes', 1),
           ('CollegeofWinterholdFaction', 'College Mage', 14, 'Mage Robes', 1), ('GuardDialogueFaction', 'Whiterun Guard', 90, 'Guard Armor', 0),
           ('BanditFaction', 'Bandit', 90, 'Hide Armor', 0), ('JobFarmerFaction', 'Farmer', 40, 'Farm Clothes', 1)]
+if LARGE:
+    PEOPLE = [(faction, name, count * 20, *rest) for faction, name, count, *rest in PEOPLE]
+    PEOPLE += [(f'Village{n}Faction', f'Villager of the {n}. Village', 30, 'Farm Clothes', 1) for n in range(90)]
 
 
 def game():
@@ -179,6 +184,19 @@ mods = [
         'MCM/Config/BetterCamera/settings.ini': b'[Main]\nbEnabled=1\nfDistance=120\n[Keys]\niToggle=48\n'}),
     ('Quiet Steps', {'SKSE/Plugins/QuietSteps.dll': b'made up', 'SKSE/Plugins/QuietSteps.ini': b'; How loud steps are, from 0 to 1\n[General]\nfVolume=0.6\nbSneakOnly=false\n'}),
 ]
+if LARGE:
+    kinds = [('Robes', BODY, CLOTH, 0, 60), ('Dress', BODY, CLOTH, 0, 90), ('Tunic', BODY, CLOTH, 0, 8), ('Leather Armor', BODY, LIGHT, 2200, 90), ('Steel Plate', BODY, HEAVY, 3300, 400),
+             ('Boots', FEET, LIGHT, 600, 20), ('Gloves', HANDS, LIGHT, 500, 15), ('Hood', HEAD, CLOTH, 0, 10), ('Cloak', CLOAK, CLOTH, 0, 30), ('Helmet', HEAD, HEAVY, 1500, 80)]
+    makers, colours = ('Amber', 'Birch', 'Cinder', 'Dune', 'Ember', 'Frost'), ('Red', 'Blue', 'Green', 'Grey', 'White')
+    for n in range(30):
+        maker = f'{makers[n % 6]} {("Tailor", "Smith", "Weaver", "Hunter", "Guard")[n // 6]}'
+        items = [(f'{maker} {colour} {kind}', slot, weight, rating, price, 0, 0) for colour in colours for kind, slot, weight, rating, price in kinds]
+        name, files = clothes(maker, items)
+        files[f'{TOOL}SliderSets/{maker}.osp'] = slider_sets('', [(f'{item[0]} {body}', mesh(item[0]) + end) for item in items for body, end in (('3BA', 'f'), ('HIMBO', ''))])
+        mods.append((name, files))
+    for n in range(300):
+        name, lines = f'Made-up Plugin {n}', '\n'.join(f'; How much of number {k} there is\nfNumber{k}={k}.5\nbSwitch{k}=true' for k in range(12))
+        mods.append((name, {f'SKSE/Plugins/MadeUp{n}.dll': b'made up', f'SKSE/Plugins/MadeUp{n}.ini': f'[General]\n{lines}\n[Keys]\niOpenKey={2 + n % 80}\n'.encode()}))
 (data / 'Skyrim.esm').write_bytes(game())
 (data / 'meshes').mkdir()
 for name, content in meshes([name for name, *_ in GAME]).items():
@@ -209,4 +227,6 @@ ask({'deployment': {'type': 'apply', 'id': plan['id']}})
 # All that Atrium keeps has the name of the catalogue, which is another one in the example.
 for file in list(lib.glob('library.*')):
     file.rename(file.with_name(file.name.replace('library', 'skyrim-se', 1)))
+for file in lib.glob('Pack v*.zip'):
+    file.unlink()
 print(len(mods), 'mods in', lib)

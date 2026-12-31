@@ -1,6 +1,7 @@
 // The real Atrium with its four tools on a Mac, in a made-up world, to look at and to try.
 //
-//   node tools/together/mac.mjs start [new]     builds and opens it, and stays until it is closed. `new`: a new world
+//   node tools/together/mac.mjs start [new | large]   builds and opens it, and stays until it is closed.
+//                                             `new` makes a new world, and `large` one like a long mod list
 //   node tools/together/mac.mjs do "<script>"   runs a script in its window and prints what it returns
 //   node tools/together/mac.mjs picture <png>   takes a picture of its window
 //   node tools/together/mac.mjs stop
@@ -10,7 +11,7 @@
 // After a change of the pages: `npx vite build`, then do "location.reload()". After a change of the Rust part: start.
 //
 // It has its own folder in `target/mac`, its own name and its own home, so it never sees the real library, the
-// real password store or a real Skyrim. Each checkout has its own port, so several can be open.
+// real password store or a real Skyrim. Each checkout has its own port and name, so several can be open.
 import { execFileSync, spawn } from 'node:child_process'
 import { createHash } from 'node:crypto'
 import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
@@ -163,7 +164,8 @@ function serve() {
 function start() {
   const run = (program, args, env) =>
     execFileSync(program, args, { cwd: root, stdio: 'inherit', env: { ...process.env, ...env } })
-  const identifier = 'studio.apotheotic.atrium.try'
+  // Atrium only opens once for each name.
+  const identifier = `studio.apotheotic.atrium.try${port}`
   const config = JSON.stringify({ identifier, productName: 'Atrium Try', build: { devUrl: at } })
   run('npx', ['vite', 'build', '--logLevel', 'warn'])
   const parts = ['outfits', 'clothing', 'looks', 'settings'].flatMap((tool) => [
@@ -182,11 +184,11 @@ function start() {
   for (const name of ['AtriumLooks.dll', 'AtriumSettings.dll'])
     writeFileSync(join(programs, name), 'made up')
   const library = join(home, 'home/Library/Application Support', identifier)
-  if (given === 'new') rmSync(join(home, 'home'), { recursive: true, force: true })
+  if (given) rmSync(join(home, 'home'), { recursive: true, force: true })
   if (!existsSync(library)) {
     const examples = join(root, 'target/debug/examples')
     const world = join(import.meta.dirname, 'world.py')
-    run('python3', [world, library, join(examples, 'bridge'), join(examples, 'mesh')])
+    run('python3', [world, library, join(examples, 'bridge'), join(examples, 'mesh'), given ?? ''])
   }
   const opened = serve()
   opened(
@@ -219,4 +221,4 @@ else if (command === 'do') {
   const pid = await fetch(`${at}/try/window`).then((answer) => answer.text())
   execFileSync('screencapture', ['-x', '-o', `-l${windowOf(pid)}`, resolve(given)])
 } else if (command === 'stop') await fetch(`${at}/try/stop`)
-else console.error('start [new] | do "<script>" | picture <png> | stop')
+else console.error('start [new | large] | do "<script>" | picture <png> | stop')
