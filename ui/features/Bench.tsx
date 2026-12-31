@@ -44,15 +44,22 @@ export function Bench({
 }) {
   const main = useRef<HTMLDivElement>(null)
   const last = useRef<Element>(null)
+  /** The line of a list that it was in. */
+  const place = useRef<Element>(null)
   useEffect(() => {
-    const keep = (e: FocusEvent) => (last.current = e.target as Element)
+    const keep = (e: FocusEvent) => {
+      last.current = e.target as Element
+      place.current = last.current.closest('li')
+    }
     document.addEventListener('focusin', keep)
     return () => document.removeEventListener('focusin', keep)
   }, [])
   useEffect(() => {
-    // A press can take its own button away. The keyboard then goes on beside the list.
-    if (document.activeElement === document.body && last.current?.isConnected === false)
-      main.current?.focus({ preventScroll: true })
+    // A press can take its own button away. The keyboard then goes on in the same line, or else beside the list.
+    if (document.activeElement !== document.body || last.current?.isConnected !== false) return
+    const line = place.current?.isConnected ? place.current : undefined
+    const next = line?.querySelector<HTMLElement>(':is(input, select, button):not(:disabled)')
+    ;(next ?? main.current)?.focus({ preventScroll: true })
   })
   const bar = works !== false && <Track name="Progress" at={works === true ? undefined : works} />
   const line = (

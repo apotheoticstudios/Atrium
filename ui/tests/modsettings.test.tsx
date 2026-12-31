@@ -747,7 +747,10 @@ test('a double key can be fine, and is a warning again with another key', async 
   await act(async () => lineOf('All keys')!.click())
   const before = groups()
   expect(before[0]).toEqual(['Keys that do more than one thing', 'Rain key'])
+  await act(async () => button('The key of Rain key is fine')!.focus())
   await press('The key of Rain key is fine')
+  // Its button is gone, and the keyboard stays in the same line.
+  expect(document.activeElement).toBe(row('Rain key').querySelector('button'))
   expect(isWarned()).toBe(false)
   expect(row('Rain key').querySelector('.warning')).toBeNull()
   const says = 'Also used by Skyrim (“Magic”), and you said that this is fine.'
