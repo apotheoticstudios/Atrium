@@ -166,9 +166,35 @@ const Shown = ({
 const plain = (text: string) => text.replace(/<\/?(font|b|i|u|p|br|img)\b[^>]*>/gi, '').trim()
 /** Many files have their lines cut at one width, in the middle of a sentence. */
 const joined = (text: string) => text.replace(/(\S.{40,}[\w,"')])\n(?=[a-z("'])/g, '$1 ')
+const CODES =
+  /scan[ -]?codes?\b|virtual[ -]?key|\bkey ?codes?\b|directx|directinput|\bdx\b|\bdik_|\b0x[\da-f]+|https?:|'\+'|with \+/i
+/** Nobody has to know how a file writes a key, since pressing the key is enough here. */
+const withoutCodes = (help: string) =>
+  help
+    .replace(/\s*[([][^()[\]]*[)\]]/g, (all) => (CODES.test(all) ? '' : all))
+    .split('\n')
+    .map((line) =>
+      line
+        .split(/(?<=[.!?;])\s+/)
+        .map((sentence) => {
+          const at = sentence.search(CODES)
+          if (at < 0) return /^(default\W+)?-?\d+\s*(=|:|-|is\b)/i.test(sentence) ? '' : sentence
+          // As in `Opens the menu, 0x24 is Home`.
+          const before = sentence.slice(0, sentence.lastIndexOf(',', at)).trim()
+          return !sentence.slice(0, at).includes(',') ||
+            /^(for example|e\.g|see|or)\b/i.test(before)
+            ? ''
+            : `${before}.`
+        })
+        .filter(Boolean)
+        .join(' '),
+    )
+    .filter(Boolean)
+    .join('\n')
 /** What a setting is for. Where a list has the names, nobody needs the numbers for them. */
-const helpOf = (setting: ModSetting) => {
+export const helpOf = (setting: ModSetting) => {
   const help = joined(plain(setting.help))
+  if (setting.kind === 'key') return withoutCodes(help)
   const hasNames = 'names' in setting && !!setting.names?.length
   return hasNames ? help.replace(/(^|[\s,;(])-?\d+\s*=\s*/g, '$1') : help
 }

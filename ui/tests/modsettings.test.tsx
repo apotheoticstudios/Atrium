@@ -4,7 +4,7 @@ import { act, type ComponentProps } from 'react'
 import { createRoot } from 'react-dom/client'
 import { expect, test } from 'vitest'
 import { codeOf, keyName } from '../features/keys'
-import { harmOf, ModSettings as ModSettingsWindow, nameOf } from '../features/ModSettings'
+import { harmOf, helpOf, ModSettings as ModSettingsWindow, nameOf } from '../features/ModSettings'
 import {
   type InSaves,
   type ModMenu,
@@ -1634,9 +1634,28 @@ test('one page has what is set in every save, and what was not', async () => {
   expect(row('Twin').textContent).toContain('Only in the game')
 })
 
+test('a key says what it is for, not how its file writes it', () => {
+  const said = (help: string) =>
+    helpOf(own({ id: 'Key', kind: 'key', title: 'Key', value: 36, help }))
+  for (const [help, expected] of [
+    ['DirectX scan codes, several with +, as in 0x1D+0x2F', ''],
+    ['Opens the album. DirectX scan codes, several with +', 'Opens the album.'],
+    ['Takes a picture (DirectX scan code)', 'Takes a picture'],
+    ['Key to open the menu, 0x24 is Home. F1-F12 are 0x70 to 0x7B', 'Key to open the menu.'],
+    ["One key, or several with a '+' sign.\nKeys are DX scan codes, see https://a.b", 'One key.'],
+    ['For example, Left Shift+V would be: Keys=0x2A+0x2F', ''],
+    ['210 = Insert.\nDefault: 57 is Space', ''],
+    ['Magic Lamp\nHold it (two seconds) to stop.', 'Magic Lamp\nHold it (two seconds) to stop.'],
+  ] as const)
+    expect(said(help), help).toBe(expected)
+  // Of another setting, the numbers are what somebody types.
+  const number = own({ id: 'n', kind: 'number', title: 'n', value: 1, help: 'A scan code' })
+  expect(helpOf(number)).toBe('A scan code')
+})
+
 test('a mod brings ready choices, which only change what they name', async () => {
-  const [lamp, ...rest] = MODS.mods
-  const presets = [
+  const mods = structuredClone(MODS)
+  mods.mods[0].presets = [
     {
       title: 'Bright',
       values: [
@@ -1654,7 +1673,7 @@ test('a mod brings ready choices, which only change what they name', async () =>
       ],
     },
   ] as ModMenu['presets']
-  const { sent } = await open({ mods: { ...MODS, mods: [{ ...lamp!, presets }, ...rest] } })
+  const { sent } = await open({ mods })
   await act(async () => lineOf('Magic Lamp')!.click())
   const choices = () =>
     [...document.querySelectorAll<HTMLElement>('.at-mcm .presets button')].map((one) => [
