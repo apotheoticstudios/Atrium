@@ -64,21 +64,48 @@ def shorts(all): return struct.pack(f'<{len(all)}H', *all)
 def long_text(text): return numbers(len(text)) + text.encode()
 
 
-def nif(sex, points, triangles):
-    """A mesh with one shape and bones, as Skyrim Special Edition has it."""
-    count = len(points)
-    part = numbers(1, count * 16, 16) + bytes([4, 0, 0, 0, 0, 0x10, 0, 0]) + b''.join(struct.pack('<ffff', *point, 0) for point in points)
-    part += shorts([count, len(triangles), 1, 0, 4, 0]) + b'\1' + shorts(range(count)) + b'\1' + bytes(count * 16) + b'\1' + shorts([0] * len(triangles) * 3)
-    part += b'\1' + bytes(count * 4 + 2 + 8) + shorts([at for corners in triangles for at in corners])
-    texts = ['Scene Root', 'Body', 'BODYTRI', f'{SHAPE}\\{sex}body.tri', 'NPC Spine [Spn0]', *(['L Breast01'] if sex == 'female' else [])]
-    bones = len(texts) - 4
-    texture = long_text(f'textures\\actors\\character\\{sex}\\{sex}body_1.dds') + long_text('')
-    blocks = [(0, numbers(0)), *((0, numbers(4 + bone)) for bone in range(bones)), (1, numbers(1, 0)),
-              (2, numbers(0, 0, 0, bones, *range(1, bones + 1))), (3, part), (4, numbers(2) + texture), (5, numbers(2, 3))]
-    kinds = ['NiNode', 'BSTriShape', 'BSDismemberSkinInstance', 'NiSkinPartition', 'BSShaderTextureSet', 'NiStringExtraData']
+NONE = 0xFFFFFFFF
+STRAIGHT = struct.pack('<9f', 1, 0, 0, 0, 1, 0, 0, 0, 1)
+
+
+def nif(shapes, bones, extra=None):
+    """A mesh of Skyrim Special Edition with all that a builder of outfits changes. Each of `shapes` has its name, its
+    points with their places on the texture, its triangles, its texture, and whether it is skin. The first bone holds
+    all of it. `extra` is a mark of the first shape and its text, such as the file with the morphs."""
+    names = ['Scene Root', *bones, *(shape[0] for shape in shapes), *(extra or [])]
+
+    def thing(name, *more):
+        return numbers(names.index(name), len(more), *more, NONE, 14) + bytes(12) + STRAIGHT + struct.pack('<f', 1) + numbers(NONE)
+    blocks = [('NiNode', b''), *(('NiNode', thing(bone) + numbers(0, 0)) for bone in bones)]
+    more = [len(blocks)] if extra else []
+    if extra:
+        blocks.append(('NiStringExtraData', numbers(*(names.index(text) for text in extra))))
+    roots = []
+    for name, points, triangles, texture, skin in shapes:
+        at, count = len(blocks), len(points)
+        roots.append(at)
+        # What each point has. A texture for the whole body says where the skin looks, all else says it here.
+        about = struct.pack('<Q', 0x4300050000408 if skin else 0x5B0007065040A)
+        looks = b'' if skin else bytes([128, 255, 128, 128, 255, 128, 128, 128])
+        packed = b''.join(struct.pack('<4f2e', *place, 0, *there) + looks + struct.pack('<4e4x', 1, 0, 0, 0) for place, there in points)
+        corners = shorts([at for all in triangles for at in all])
+        part = numbers(1, len(packed), len(packed) // count) + about + packed + shorts([count, len(triangles), len(bones), 0, 4, *range(len(bones))])
+        part += b'\1' + shorts(range(count)) + b'\1' + struct.pack('<4f', 1, 0, 0, 0) * count + b'\1' + corners + b'\1' + bytes(4 * count + 2) + about + corners
+        still = STRAIGHT + struct.pack('<4f', 0, 0, 0, 1)
+        weights = b''.join(struct.pack('<Hf', point, 1) for point in range(count))
+        held = [still + bytes(16) + shorts([own]) + weights[:own * 6] for own in (count, *[0] * (len(bones) - 1))]
+        light = numbers(5 if skin else 0, NONE, 0, NONE, 0x80401203 if skin else 0x80400203, 0x8001) + struct.pack('<4fI', 0, 0, 1, 1, at + 5)
+        light += struct.pack('<4fI9f', 0, 0, 0, 1, 3, 1, 0, 80, 1, 1, 1, 1, .3, 2) + (struct.pack('<3f', 1, 1, 1) if skin else b'')
+        blocks += [('BSTriShape', thing(name, *([] if roots[1:] else more)) + struct.pack('<4f', 0, 0, 70, 70) + numbers(at + 1, at + 4, NONE) + about + bytes(12)),
+                   ('BSDismemberSkinInstance', numbers(at + 2, at + 3, 0, len(bones), *range(1, len(bones) + 1), 1) + shorts([0x101, 32])),
+                   ('NiSkinData', still + numbers(len(bones)) + b'\1' + b''.join(held)), ('NiSkinPartition', part), ('BSLightingShaderProperty', light),
+                   ('BSShaderTextureSet', numbers(9) + long_text(texture) + bytes(32))]
+    kids = [*range(1, len(bones) + 1), *roots]
+    blocks[0] = 'NiNode', thing('Scene Root') + numbers(len(kids), *kids, 0)
+    kinds = sorted({kind for kind, _ in blocks})
     file = b'Gamebryo File Format, Version 20.2.0.7\n' + bytes([7, 0, 2, 20, 1, 12, 0, 0, 0]) + numbers(len(blocks), 100) + bytes([1, 0, 1, 0, 1, 0])
-    file += shorts([len(kinds)]) + b''.join(map(long_text, kinds)) + shorts([kind for kind, _ in blocks]) + numbers(*(len(block) for _, block in blocks))
-    file += numbers(len(texts), 99) + b''.join(map(long_text, texts)) + numbers(0) + b''.join(block for _, block in blocks)
+    file += shorts([len(kinds)]) + b''.join(map(long_text, kinds)) + shorts([kinds.index(kind) for kind, _ in blocks]) + numbers(*(len(block) for _, block in blocks))
+    file += numbers(len(names), max(map(len, names))) + b''.join(map(long_text, names)) + numbers(0) + b''.join(block for _, block in blocks)
     return file + numbers(1, 0)
 
 
@@ -112,7 +139,9 @@ def files_of(mod, name, sex, sliders, presets):
                f'<OutputFile GenWeights="true">{sex}body</OutputFile>{lines}</SliderSet></SliderSetInfo>')
     each = ''.join(f'<Preset name="{preset}" set="{name}">' + ''.join(f'<SetSlider name="{x}" size="both" value="{value}"/>' for x, value in values.items()) + '</Preset>'
                    for preset, values in presets.items())
-    plain = nif(sex, points, triangles)
+    points = [(place, (n % ROUND / ROUND, 1 - place[2] / 120)) for n, place in enumerate(points)]
+    bones = ['NPC Spine [Spn0]', *(['L Breast01'] if sex == 'female' else [])]
+    plain = nif([('Body', points, triangles, f'textures\\actors\\character\\{sex}\\{sex}body_1.dds', True)], bones, ('BODYTRI', f'{SHAPE}\\{sex}body.tri'))
     return {f'{TOOL}SliderSets/{mod}.osp': project.encode(), f'{TOOL}SliderPresets/{mod}.xml': f'<SliderPresets>{each}</SliderPresets>'.encode(), own + 'Body.nif': plain,
             own + 'Body.osd': osd(moves), path + '_0.nif': plain, path + '_1.nif': plain, path + '.tri': tri(moves)}
 
@@ -123,43 +152,27 @@ def program():
 
 
 def build():
-    """Does what BodySlide does with `-gbuild <group> -p <file>?<preset> -t <folder> -tri -q`, but slowly. The wider the
-    waist of the preset, the wider are the clothes: `ShapeData` has each of them as `<name>.nif`, `<name> 1.nif`
-    and `<name> 2.nif`. Without a part, it is `<name> <part>`. A set without its file fails."""
+    """Does as if it was BodySlide with `-gbuild <group> -p <file>?<preset> -t <folder> -tri -q`, but slowly, and no slider
+    moves anything. A set without its file fails."""
     given = dict(zip(sys.argv[1:], sys.argv[2:]))
     here, output = pathlib.Path.cwd(), pathlib.Path(given['-t'])
-    file, name = given['-p'].split('?')
-    text = pathlib.Path(file).read_text('utf-8')
-    preset = re.search(rf'<Preset name="{re.escape(name)}".*?(</Preset>|$)', text, re.S)
-    values = {slider: float(value) for slider, value in re.findall(r'<SetSlider name="(.*?)" size="\w+" value="(.*?)"', preset[0] if preset else '')}
     groups = (here / 'SliderGroups/Atrium build.xml').read_text('utf-8')
     group = re.search(rf'<Group name="{re.escape(given["-gbuild"])}">(.*?)</Group>', groups, re.S)[1]
-    choices = here / 'BuildSelection.xml'
-    off = re.findall(r'<ZapChoice project="(.*?)" zap="(.*?)" choice="true"', choices.read_text('utf-8') if choices.exists() else '')
     members, log = set(re.findall(r'<Member name="(.*?)"', group)), []
     for project in sorted((here / 'SliderSets').rglob('*.osp')):
         for own, inside in re.findall(r'<SliderSet name="(.*?)">(.*?)</SliderSet>', project.read_text('utf-8'), re.S):
             if own not in members:
                 continue
             members.remove(own)
-            time.sleep(min(.3, 20 / (len(members) + 1)))
-            folder, source, path, weights, mesh = re.search(
-                r'<DataFolder>(.*?)</DataFolder><SourceFile>(.*?)</SourceFile><OutputPath>(.*?)</OutputPath><OutputFile GenWeights="(\w+)">(.*?)</OutputFile>', inside).groups()
+            time.sleep(2)
+            folder, source, path, mesh = re.search(
+                r'<DataFolder>(.*?)</DataFolder><SourceFile>(.*?)</SourceFile><OutputPath>(.*?)</OutputPath><OutputFile .*?>(.*?)</OutputFile>', inside).groups()
             shapes = here / 'ShapeData' / folder / source
             if not shapes.is_file():
                 log.append(f"[Error] Failed to build '{own}': Unable to load input nif: {shapes}")
                 continue
             to = output / path.replace('\\', '/')
             to.mkdir(parents=True, exist_ok=True)
-            if source == 'Body.nif':
-                sex = mesh.removesuffix('body')
-                points, triangles, moves = body(sex, values)
-                made = nif(sex, points, triangles)
-                (to / f'{mesh}.tri').write_bytes(tri(moves))
-            else:
-                wide = min(2, int(values.get('Waist', 0) // 34))
-                stem = shapes.stem + ''.join(sorted(part.title().replace(' ', '') for name, part in off if name == own))
-                made = shapes.with_stem(f'{stem} {wide}' if wide else stem).read_bytes()
-            for end in ('_0', '_1') if weights == 'true' else ('',):
-                (to / f'{mesh}{end}.nif').write_bytes(made)
+            for end in '01':
+                (to / f'{mesh}_{end}.nif').write_bytes(shapes.read_bytes())
     (here / 'Log_BS.txt').write_text('\n'.join(log), 'utf-8')

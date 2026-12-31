@@ -97,9 +97,9 @@ def game():
 # Meshes and textures
 # No clothes have more plates.
 MOST = 24
-# A plate of the body below the cloth, which wide shapes move through it. From right to left, it looks to the front.
-# How far the stand-in for BodySlide moves it: as the sliders say, so it can be repaired, or not at all.
-UNDER = {'Red Plate': (8, -8, 90, 108, 1.05), 'Green Plate': (8, -8, 90, 108, 0)}
+# How far a wide shape moves a plate of the body that is below the cloth, so that it comes through. The second is too
+# far for a repair.
+UNDER = {'Red Plate': 1.5, 'Green Plate': 9}
 
 
 def cut(name, wide=0):
@@ -133,22 +133,13 @@ def cut(name, wide=0):
     return [(*out[0], 'HDT Skinned Mesh Physics Object'), (*out[1], PHYSICS + mesh(name) + '.xml'), *out[2:]] if 'hdt' in low else out
 
 
-def meshes(names, wide=0, skin={}):
+def meshes(names):
     with tempfile.TemporaryDirectory() as folder:
         files = {name: pathlib.Path(folder, f'{n}.nif') for n, name in enumerate(names)}
-        # Each plate has a name, or no slider could mean it.
-        lines = [f'{file}\t' + ';'.join(','.join(map(str, plate if plate[4:] else (*plate, f'Plate {n}'))) for n, plate in enumerate(cut(name, wide) + [(*at[:4], 'Skin') for at in [skin.get(name)] if at]))
-                 for name, file in files.items()]
+        lines = [f'{file}\t' + ';'.join(','.join(map(str, plate)) for plate in cut(name)) for name, file in files.items()]
         subprocess.run([MESH], input='\n'.join(lines), text=True, check=True)
         # At its end, a mesh says how many roots it has, and which these are.
-        made = {name: file.read_bytes() + struct.pack('<II', 1, 0) for name, file in files.items()}
-    # All plates have the same distance from the middle, and skin is a little closer to it.
-    for name in made.keys() & skin.keys():
-        *sides, low, high, far = skin[name]
-        for x, z in itertools.product(sides, (low, high)):
-            at = made[name].rindex(struct.pack('<fff', x, 5, z)) + 4
-            made[name] = made[name][:at] + struct.pack('<f', 4.5 + (far if wide == 2 else 0)) + made[name][at + 4:]
-    return made
+        return {name: file.read_bytes() + struct.pack('<II', 1, 0) for name, file in files.items()}
 
 
 def dds(size, pixel):
@@ -177,30 +168,39 @@ def version(major, minor, patch):
     return struct.pack('<IIHHHH', 0xFEEF04BD, 0x10000, minor, major, 0, patch)
 
 
-def slider_sets(folder, names, sliders=('Waist', 'Arms'), zaps=()):
+def slider_sets(folder, names, zaps=(), more=''):
     """Clothes for BodySlide: the name of each, the file it makes, and the one it is made from in `ShapeData/made up`.
-    `zaps` are parts that somebody can take off."""
+    `zaps` are parts that somebody can take off. With `more`, only BodySlide can make them."""
     def slider(name, source, more=''):
         data = ''.join(f'<Data name="{name}{n}" target="Plate {n}">{source}.osd\\{name}{n}</Data>' for n in range(MOST)) if name in ('Waist', *zaps) else ''
         data += f'<Data name="{name}Skin" target="Skin">{source}.osd\\{name}Skin</Data>'
         return f'<Slider name="{name}" invert="false" small="0" big="0"{more}>{data}</Slider>'
-    sets = [f'<SliderSet name="{name}"><DataFolder>made up</DataFolder><SourceFile>{source}.nif</SourceFile><OutputPath>meshes\\{folder}</OutputPath><OutputFile GenWeights="true">{file}</OutputFile>'
-            + ''.join(slider(x, source) for x in sliders) + ''.join(slider(x, source, ' zap="true"') for x in zaps) + '</SliderSet>'
+    sets = [f'<SliderSet name="{name}"><DataFolder>made up</DataFolder><SourceFile>{source}.nif</SourceFile><OutputPath>meshes\\{folder}</OutputPath><OutputFile GenWeights="true"{more}>{file}</OutputFile>'
+            + ''.join(slider(x, source) for x in ('Waist', 'Arms')) + ''.join(slider(x, source, ' zap="true"') for x in zaps) + '</SliderSet>'
             for name, file, source in names]
     return ('<SliderSetInfo version="1">' + ''.join(sets) + '</SliderSetInfo>').encode()
 
 
 def shapes(names):
-    """What clothes are made from, for slim, usual and wide bodies."""
-    return {f'{TOOL}ShapeData/made up/{mesh(name)}{f" {wide}" if wide else ""}.nif': content
-            for wide in range(3) for name, content in meshes(names, wide, UNDER).items()} | moves(names)
+    """What clothes are made from. Each plate has a name, or no slider could mean it."""
+    def shape(name, far, left, right, low, high):
+        points = [((x, far, z), (x == right, z == low)) for z in (low, high) for x in (left, right)]
+        return name, points, [(0, 1, 2), (1, 3, 2)], 'textures\\clothes\\coat.dds', name == 'Skin'
+    files = moves(names)
+    for name in names:
+        plates = cut(name)
+        all = [shape(f'Plate {n}', 5, *plate[:4]) for n, plate in enumerate(plates)] + ([shape('Skin', 4.5, 8, -8, 90, 108)] if name in UNDER else [])
+        # Those that move name a mark and a file.
+        marks = [plate[4] for plate in plates if plate[4:]]
+        files[f'{TOOL}ShapeData/made up/{mesh(name)}.nif'] = bodies.nif(all, ['NPC Spine [Spn0]'], marks)
+    return files
 
 
 def moves(names):
     """How far the sliders move the corners of each plate, so that the program itself comes to the same as `cut`."""
     files = {}
     for name in names:
-        plates, all = cut(name), {'WaistSkin': [(corner, (0, 1.5, 0)) for corner in range(4)]} if name in UNDER else {}
+        plates, all = cut(name), {'WaistSkin': [(corner, (0, UNDER[name], 0)) for corner in range(4)]} if name in UNDER else {}
         for n, (own, wide) in enumerate(zip(plates, cut(name, 2))):
             # The widest is for 68 and more.
             all[f'Waist{n}'] = [(corner, ((wide[corner % 2] - own[corner % 2]) / .68, 0, 0)) for corner in range(4)]
@@ -257,9 +257,9 @@ mods = [
     clothes('Northern Workwear', [('Work Shirt', BODY, CLOTH, 0, 4, POOR, 0), ('Patched Tunic', BODY, CLOTH, 0, 3, POOR, 0)]),
     # Its clothes are in a mod that is not here.
     ('Coats for Farmers', {'Coats for Farmers_DISTR.ini': b'Outfit = 0x800~Warm Coats.esp|NONE|0x2005~Skyrim.esm\n'}),
-    # Two mods with the same names, one for women and one for men.
+    # Two mods with the same names, one for women and one for men. The second needs BodySlide itself.
     ('Workwear for 3BA', {TOOL + 'SliderSets/Workwear 3BA.osp': slider_sets('', [(name, mesh(name) + 'f', mesh(name)) for name in WORK]), **shapes(WORK)}),
-    ('Workwear for HIMBO', {TOOL + 'SliderSets/Workwear HIMBO.osp': slider_sets('', [(name, mesh(name), mesh(name)) for name in WORK])}),
+    ('Workwear for HIMBO', {TOOL + 'SliderSets/Workwear HIMBO.osp': slider_sets('', [(name, mesh(name), mesh(name)) for name in WORK], more=' KeepZappedShapes="true"')}),
     # A follower with a body of its own, which no slider changes.
     ('Mira - A Follower', {f'meshes/actors/character/mira/femalebody_{weight}.nif': meshes(['Mira'])['Mira'] for weight in (0, 1)}),
     ('Faster HDT-SMP', {'SKSE/Plugins/hdtSMP64.dll': b'made up'}),
@@ -269,7 +269,7 @@ mods = [
                                 **shapes([name + version for name in NOBLE for version in ('', ' (Robe)', ' (HDT)')])}),
     # Its hood and its pouches can be taken off. Its skirt too, but Atrium does not offer that.
     ('Travel Clothes for 3BA', {TOOL + 'SliderSets/Travel 3BA.osp': slider_sets('travel', [(f'{name} 3BA', mesh(name), mesh(name)) for name in TRAVEL], zaps=(*AWAY, 'No Skirt')),
-                                **shapes([name + ''.join(f' {x}' for x in AWAY if x not in on) for name in TRAVEL for on in ((), AWAY, AWAY[:1], AWAY[1:])])}),
+                                **shapes(TRAVEL)}),
     clothes('Wild Leathers', [(f'{name} Leather', BODY, LIGHT, 2000 + 50 * n, 60 + n, 0, 0) for n, name in enumerate(('Wolf', 'Bear', 'Elk', 'Fox', 'Raven', 'Boar', 'Goat', 'Lynx', 'Hawk'))]),
     ('Better Camera', {'MCM/Config/BetterCamera/config.json': menu('BetterCamera', [
         {'id': 'bEnabled:Main', 'text': 'Enabled', 'type': 'toggle', 'help': 'Turns the camera on.', 'valueOptions': {'sourceType': 'ModSettingBool'}},
