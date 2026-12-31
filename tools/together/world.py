@@ -249,8 +249,6 @@ rows = [{'variantId': ask({'fixture': n + 1, 'details': {'name': name, 'version'
                            'files': [[path, list(content)] for path, content in files.items()]})['variantId'], 'enabled': True} for n, (name, files) in enumerate(mods)]
 ask({'type': 'save', 'target': profile(), 'rows': rows})
 ask({'deployment': {'type': 'choose'}})
-# Without a game, Atrium does not look for what the last one left behind.
-ask({'launcher': {'type': 'demo'}, 'target': profile()})
 plan = ask({'deployment': {'type': 'preview', 'target': profile()}})
 assert not plan['blockers'], plan['blockers']
 ask({'deployment': {'type': 'apply', 'id': plan['id']}})
@@ -271,7 +269,7 @@ if not (lib.parents[2] / 'Documents').exists():
     # Atrium only looks for it if it knows which Skyrim it is.
     ask({'launcher': {'type': 'demo'}, 'target': None})
 # All that Atrium keeps has the name of the catalogue, which is another one in the example.
-for file in set(lib.glob('library.*')) - {lib / 'library.demo'}:
+for file in list(lib.glob('library.*')):
     file.rename(file.with_name(file.name.replace('library', 'skyrim-se', 1)))
 for file in lib.glob('Pack v*.zip'):
     file.unlink()
