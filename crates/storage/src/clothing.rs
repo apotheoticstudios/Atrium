@@ -930,7 +930,7 @@ mod tests {
         deploy(&mut world);
         let file = "SKSE/Plugins/SkyPatcher/container/Atrium clothing.ini";
         let goods = fs::read_to_string(data(&world).join(file)).unwrap();
-        assert_eq!(goods, "Silk.espWool.esp");
+        assert_eq!(goods, r#"["Silk.esp", "Wool.esp"]"#);
         world.add("Patcher", &[(PATCHER, b"made up")]);
         deploy(&mut world);
         let now = ask(&mut world, &sold).unwrap();

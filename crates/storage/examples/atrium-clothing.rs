@@ -181,7 +181,7 @@ fn write(active: &[&str], rules: &str, output: &Path) -> Value {
     if rules["sold"] == true {
         let folder = output.join("SKSE/Plugins/SkyPatcher/container");
         fs::create_dir_all(&folder).unwrap();
-        fs::write(folder.join("Atrium clothing.ini"), mods.concat()).unwrap();
+        fs::write(folder.join("Atrium clothing.ini"), format!("{mods:?}")).unwrap();
     }
     // Skyrim does not start if this one needs a mod that is gone.
     fs::write(output.join(OWN), plugin(&mods)).unwrap();
