@@ -17,6 +17,7 @@ import {
 } from './collect'
 import { Bar, Dialog, Menu, menuAt, type Item, type MenuAt } from './Dialog'
 import { Empty } from './Empty'
+import { failure } from './failure'
 import { hint } from './Hint'
 import type { Shown } from './Mods'
 import type { Nexus } from './nexus'
@@ -89,7 +90,11 @@ export function Collections(props: CollectionsProps) {
       : data.profiles.find(({ id }) => here?.profiles.includes(id))
 
   const site = ({ slug }: Own) =>
-    void api.open({ type: 'collection', slug: slug! }).catch(() => undefined)
+    void api
+      .open({ type: 'collection', slug: slug! })
+      .catch((err) =>
+        tell({ kind: 'cross', title: 'Can’t open this page', text: failure(err).message }),
+      )
   /** Whatever is rarely needed. A page has some of it as buttons. */
   function rare(own: Own, mods: Member[], all: boolean): (Item | null)[] {
     const { here, slug, plan, name } = own

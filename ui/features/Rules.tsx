@@ -321,7 +321,7 @@ export function Messages({
                           key={i}
                           className="link"
                           {...hint('Open on Nexus Mods')}
-                          onClick={() => void nexus.api!.open(Number(page[1])).catch(() => {})}
+                          onClick={() => void nexus.visit(Number(page[1]))}
                         >
                           {text}
                         </button>

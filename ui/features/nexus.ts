@@ -149,6 +149,19 @@ export const SIGN_IN = 'Sign in to Nexus Mods in Settings first'
 
 export type Nexus = ReturnType<typeof useNexus>
 
+/** What cannot be done, for the card that says why. */
+const CANNOT: Partial<Record<NexusAction['type'], string>> = {
+  pause: 'pause this download',
+  resume: 'resume this download',
+  remove: 'remove this download',
+  pauseAll: 'pause the downloads',
+  clear: 'clear the list',
+  offer: 'install this',
+  importAll: 'install the downloads',
+  openFolder: 'open the folder',
+  openPage: 'open this page',
+  handleLinks: 'change Nexus links',
+}
 /** The account and the downloads, which both go on while other pages are open. */
 export function useNexus(
   desktop: NexusApi | undefined,
@@ -737,7 +750,9 @@ export function useNexus(
         take(await api!.act(action))
         return true
       } catch (err) {
-        show({ kind: 'cross', title: 'That did not work', text: failure(err).message })
+        const { type } = action
+        const what = type === 'pauseAll' && !action.on ? 'resume the downloads' : CANNOT[type]
+        show({ kind: 'cross', title: 'Can’t ' + (what ?? 'do this'), text: failure(err).message })
         return false
       }
     },
@@ -782,7 +797,7 @@ export function useNexus(
         if (!fileId || !windowed) await openPage(modId, fileId)
         else await queue([known ?? { id: modId, file: fileId, about: { name: load?.name } }])
       } catch (err) {
-        show({ kind: 'cross', title: 'That did not work', text: failure(err).message })
+        show({ kind: 'cross', title: 'Can’t open this page', text: failure(err).message })
       }
     },
     replaces,
