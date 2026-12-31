@@ -22,6 +22,8 @@ export type LooksRules = {
   rules: LooksRule[]
   /** The shape of the own character. */
   player: string | null
+  /** Adults are up to 4 percent smaller or taller, always the same for each of them. */
+  heights?: boolean
 }
 /** What the program for looks says about the deployed profile. */
 export type Looks = {
@@ -33,7 +35,8 @@ export type Looks = {
   presets: { name: string; sex: Sex; fits: boolean; mod?: string }[]
   /** `now` is the one that everybody has without a list. */
   skins: { name: string; sexes: Sex[]; fits: boolean; mod?: string; now?: boolean }[]
-  paints: { name: string; places: string[]; mod?: string }[]
+  /** `sexes` and `fits` go by the names. Without them a tattoo is for all. */
+  paints: { name: string; places: string[]; mod?: string; sexes?: Sex[]; fits?: boolean }[]
   /** Null without rules. */
   plan: {
     /** How many people get something of each rule. */
