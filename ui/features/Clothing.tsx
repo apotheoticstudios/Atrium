@@ -113,6 +113,8 @@ const MOD = '*'
 const ARMIES = 'Soldiers'
 /** Clothes that stay away because they cover too little. */
 const BARE = MODS + 'bare'
+/** Who changes with the next save. */
+const CHANGES = MODS + 'changes'
 /** What the pieces of an outfit are for. */
 const PLACES: Record<string, string> = {
   ...{ body: 'Body', head: 'Head', hands: 'Hands', feet: 'Feet', neck: 'Neck', back: 'Back' },
@@ -347,6 +349,11 @@ export function Clothing({
   const group = town ?? groups.find((one) => one.name === at)
 
   const dressed = everybody.filter((one) => 'gets' in one).length
+  const others = new Set(plan?.npcs.flatMap(({ id, more }) => (more ? [id] : [])))
+  const was = plan?.changes
+  const changed = was
+    ? everybody.filter((one) => [one.id, ...one.other_records].some((id) => id in was))
+    : undefined
   // Without it, people can still get their own clothes back.
   const missing = !distributor && (dressed > 0 || !needed)
   const state = saving
@@ -359,13 +366,30 @@ export function Clothing({
           ? 'Spell Perk Item Distributor (SPID) is missing. It dresses people in the game.'
           : rules.length || general
             ? dressed
-              ? `${people(dressed)} ${dressed === 1 ? 'gets' : 'get'} new clothes${needed ? ' once you save.' : ', and it is saved.'}`
+              ? stands()
               : 'Nobody gets new clothes with this list.'
             : needed
               ? 'Everybody gets their own clothes back once you save.'
               : fresh.length
                 ? `${count(fresh.length, 'mod')} ${fresh.length === 1 ? 'has' : 'have'} clothes that nobody wears yet.`
                 : 'No mod has clothes that nobody wears yet. Install one, then deploy.'
+  /** How many people get something, and for how many of them that is new. */
+  function stands() {
+    const all = `${people(dressed)} ${dressed === 1 ? 'gets' : 'get'} new clothes`
+    if (!needed) return all + ', and it is saved.'
+    if (!changed) return all + ' once you save.'
+    if (!changed.length) return all + '. Nobody changes once you save.'
+    const some = `${people(changed.length)} ${changed.length === 1 ? 'changes' : 'change'}`
+    return (
+      <>
+        {all}.{' '}
+        <button className="at-link" onClick={() => go(CHANGES)}>
+          {some}
+        </button>{' '}
+        once you save.
+      </>
+    )
+  }
   const setRules = (rules: ClothingRules['rules'], general = all.general) =>
     choose({ ...all, rules: apart(rules, is.groups), general })
   // The first rule counts, so special people come before the townspeople.
@@ -513,6 +537,14 @@ export function Clothing({
     craft,
     pictures,
     give: { name: 'Choose clothes', go: (who: Chosen) => meet(together(personal, who)) },
+    other: {
+      is: (id: string) => others.has(id),
+      go: (ids: string[]) => {
+        const turns = { ...all.turns }
+        for (const id of ids) turns[id] = (turns[id] ?? 0) + 1
+        choose({ ...all, turns })
+      },
+    },
   }
   /** Those that the game makes from others who are in the list. */
   const asPicked = (group: string) => plan?.as_picked?.[group] ?? 0
@@ -1384,7 +1416,7 @@ export function Clothing({
           <RailLine
             name="General"
             icon="settings"
-            here={at === EVERYONE || at === BARE}
+            here={at === EVERYONE || at === BARE || at === CHANGES}
             end={dressed && !looking ? dressed.toLocaleString('en-US') : undefined}
             go={() => go(EVERYONE)}
           />
@@ -1403,7 +1435,7 @@ export function Clothing({
           <RailLine
             name="Your mods"
             icon="mods"
-            here={at !== BARE && at !== CLOTHES && at.startsWith(MODS)}
+            here={at !== BARE && at !== CHANGES && at !== CLOTHES && at.startsWith(MODS)}
             end={mods.length ? mods.length.toLocaleString('en-US') : undefined}
             go={() => go(MODS)}
           />
@@ -1449,20 +1481,22 @@ export function Clothing({
       head={
         <>
           {mod && <Back to="your mods" go={() => go(MODS)} />}
-          {at === BARE && <Back to="General" go={() => go(EVERYONE)} />}
+          {(at === BARE || at === CHANGES) && <Back to="General" go={() => go(EVERYONE)} />}
           <h2 className="t-strong">
             {one?.name ??
               (mod
                 ? title(mod)
                 : at === BARE
                   ? 'Revealing clothes'
-                  : at === PEOPLE
-                    ? 'People'
-                    : at === CLOTHES
-                      ? 'All clothes'
-                      : at.startsWith(MODS)
-                        ? 'Your mods'
-                        : group?.name) ??
+                  : at === CHANGES
+                    ? 'What changes'
+                    : at === PEOPLE
+                      ? 'People'
+                      : at === CLOTHES
+                        ? 'All clothes'
+                        : at.startsWith(MODS)
+                          ? 'Your mods'
+                          : group?.name) ??
               'General'}
           </h2>
           {guest && (
@@ -1547,6 +1581,19 @@ export function Clothing({
             />
           ) : (
             <p className="t-body muted">No clothes stay away for this.</p>
+          )
+        ) : at === CHANGES ? (
+          !changed?.length ? (
+            <p className="t-body muted">Nobody changes.</p>
+          ) : (
+            <People
+              title="Once you save"
+              lines={lines(changed ?? [], true).map(([one, name, more, things]) => {
+                const had = [one.id, ...one.other_records].map((id) => was?.[id]).find(Boolean)
+                return [one, name, more + (had ? `. Until now: ${nameOf(had)}` : ''), things]
+              })}
+              {...persons}
+            />
           )
         ) : at.startsWith(MODS) ? (
           <ul className="at-facts mods" aria-label="Clothes of your mods">

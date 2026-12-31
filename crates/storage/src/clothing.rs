@@ -70,6 +70,9 @@ pub struct Rules {
     /// How many women and men wear which types of clothes, for those whom no rule is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     general: Option<Value>,
+    /// How often the user wanted something else for one person.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    turns: BTreeMap<String, usize>,
     /// The record of the profile, only for the program and in the list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     people: Option<People>,
@@ -141,6 +144,10 @@ struct Plan {
     /// Each piece of what somebody gets, by the ID of the outfit.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     looks: BTreeMap<String, Vec<Value>>,
+    /// Who gets something else than from the files in the game, and the outfit that they had from
+    /// those. None if there are no such files.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    changes: Option<BTreeMap<String, Option<String>>>,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Dressed {
@@ -157,6 +164,9 @@ struct Dressed {
     /// Shields and weapons of the old outfit.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     keeps: Vec<Named>,
+    /// The rule has something else for this one too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    more: bool,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Who {

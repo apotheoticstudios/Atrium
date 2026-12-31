@@ -233,6 +233,7 @@ export function Everybody({
   none = 'Nobody has this name.',
   pictures,
   give,
+  other,
   craft: { is, saving, neverChange, person },
 }: {
   lines: Line[]
@@ -243,6 +244,8 @@ export function Everybody({
   pictures?: Pictures
   /** The button that chooses something for these people alone. */
   give?: { name: string; go: (who: Chosen) => void }
+  /** Gives one person something else, if there is more for them. */
+  other?: { is: (id: string) => boolean; go: (ids: string[]) => void }
   craft: Craft
 }) {
   const [card, setCard] = useState<{ id: string; is?: Card; error?: string }>()
@@ -335,6 +338,17 @@ export function Everybody({
                       </>
                     )}
                     <div className="row">
+                      {other?.is(one.id) && !many && !stays && !own.error && (
+                        <button
+                          className="at-btn t-small"
+                          aria-label={`Not this one: ${one.name}`}
+                          disabled={saving}
+                          {...hint('They get the next one that fits')}
+                          onClick={() => other.go(ids(all))}
+                        >
+                          Not this one
+                        </button>
+                      )}
                       {give && !stays && !own.error && (
                         <button
                           className="at-btn t-small"

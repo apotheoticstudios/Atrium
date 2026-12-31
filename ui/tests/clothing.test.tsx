@@ -670,6 +670,42 @@ test('without that mod, people still get their own clothes back', async () => {
   expect((button('Save and deploy') as HTMLButtonElement).disabled).toBe(false)
 })
 
+test('it says who changes with the next save, and one person can get something else', async () => {
+  const sent = await made(({ turns }) => {
+    const npcs = PLAN.plan!.npcs.map((one, i) =>
+      i ? one : { ...one, other_records: ['0xBattle'], more: true },
+    )
+    const changes: Record<string, string | null> = turns
+      ? { '0xBattle': 'IronArmor', '0x7': null }
+      : {}
+    return { ...PLAN, plan: { ...PLAN.plan!, npcs, changes } }
+  })
+  await press('Dress everyone')
+  await looked()
+  expect(status()).toBe('150 people get new clothes. Nobody changes once you save.')
+  await open('Guards')
+  await press('Guard 1')
+  await until(() => button('Choose clothes: Guard 1'))
+  expect(button('Not this one: Guard 1')).toBeUndefined()
+  await press('Guard 0')
+  await until(() => button('Not this one: Guard 0'))
+  await press('Not this one: Guard 0')
+  await looked()
+  await press('Not this one: Guard 0')
+  await looked()
+  expect(sent.at(-1)!.turns).toEqual({ '0x0': 2, '0xBattle': 2 })
+  expect(status()).toBe('150 people get new clothes. 2 people change once you save.')
+  await press('2 people change')
+  expect(text('.at-logbar h2')).toBe('What changes')
+  expect(lines()).toEqual([
+    ['Guard 0 (Guards)', 'Plate. Until now: Iron Armor'],
+    ['Guard 7 (Guards)', 'Plate'],
+  ])
+  await press('Undo changes')
+  await looked()
+  expect(sent.at(-1)!.turns).toBeUndefined()
+})
+
 test('a town has a page of its own, behind the work of its people', async () => {
   const usual = (name: string, except?: string[]) => ({
     ...{ name, who: { groups: [name] }, mods: ['*'], kinds: [] },

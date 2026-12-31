@@ -14,6 +14,7 @@ use crate::spid::What;
 use crate::{combine, everyone, groups, skypatcher, spid};
 use atrium_plugins::{Armor, Game, Id, Npc, Outfit, Part, Race, Users, childish};
 use serde::{Deserialize, Serialize};
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::thread;
 
@@ -39,6 +40,9 @@ pub struct Rules {
     /// For all whom no rule is about.
     #[serde(default)]
     pub general: Option<General>,
+    /// How often the user wanted something else for one person.
+    #[serde(default)]
+    pub turns: BTreeMap<String, usize>,
     /// What that has found out about people.
     #[serde(skip)]
     pub shares: Option<Shares>,
@@ -239,6 +243,9 @@ pub struct Dressed {
     /// What may be in the way in the game, such as rules of others that fit by chance.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub unless: Vec<String>,
+    /// The rule has something else for this one too, for `turns`.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub more: bool,
     /// In how many of 100 cases it gets this, at most, because other mods roll dice before.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub chance: Option<u8>,
@@ -290,6 +297,10 @@ pub struct Plan {
     /// Each piece of what somebody gets, by the ID of the outfit.
     #[serde(skip_serializing_if = "BTreeMap::is_empty")]
     pub looks: BTreeMap<String, Vec<Item>>,
+    /// Who gets something else than from the files that are in Data now, and the name of the outfit
+    /// that they had from those. `None` if there are no such files.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changes: Option<BTreeMap<String, Option<String>>>,
     /// NPCs that are children, or may be.
     pub left_out: usize,
     /// The plugin with the outfits that were made of single pieces, if there are any.
@@ -480,6 +491,13 @@ impl Found<'_> {
     fn army(&self, person: &Person) -> Option<Id> {
         let mut armies = self.armies.iter().copied();
         armies.find(|id| person.has(*id, Some(false)) != Some(false))
+    }
+
+    /// How often the user wanted something else for this one. A uniform is not for one alone.
+    pub fn turn(&self, person: &Person) -> usize {
+        let turn = self.kinds.turns.get(&person.npc.id);
+        let turn = turn.filter(|_| !self.rule.uniform && self.gives_outfits());
+        turn.copied().unwrap_or(0)
     }
 
     /// Who gets the same: this person, or all with the same uniform. That is the army, or what
@@ -1376,7 +1394,7 @@ impl<'a> Planner<'a> {
             let rule = self.rules[number].rule.name.clone();
             let (mut unless, mut odds) = (Vec::new(), 1.0);
             match self.choose(what, number, somebody, &mut shared, &mut unless, &mut odds) {
-                Ok(thing) => {
+                Ok((thing, more)) => {
                     let first = self.wins(number, somebody, what);
                     let choice = Chosen {
                         rule: number,
@@ -1405,6 +1423,7 @@ impl<'a> Planner<'a> {
                         or: Vec::new(),
                         keeps: Vec::new(),
                         unless: by_file(&unless),
+                        more,
                         chance: (odds < 1.0).then_some((odds * 100.0).round() as u8),
                     };
                     dressed.push(npc);
@@ -1682,7 +1701,7 @@ impl<'a> Planner<'a> {
         (suited, uniforms): &mut (Suited, Uniforms),
         unless: &mut Vec<String>,
         odds: &mut f32,
-    ) -> Result<Id, String> {
+    ) -> Result<(Id, bool), String> {
         let (game, rule) = (self.game, &self.rules[number]);
         let person = &somebody.person;
         if let Some(why) = self.keeps(person.npc.id, person.can_follow()) {
@@ -1862,19 +1881,26 @@ impl<'a> Planner<'a> {
             What::Piece => &rule.rule.pieces,
         };
         // A whole mod counts as one thing, or one with many outfits would win nearly always.
-        let best = able.into_iter().max_by_key(|thing| {
+        able.sort_by_cached_key(|thing| {
             let id = chance_id(game, *thing);
             let home = game.home(*thing).map_or("", |home| &home.name);
             let mut names = names.iter().chain(&rule.rule.mods);
             let entry = names.find(|name| same(name, home));
             let entry = entry.map_or(&*id, |_| home);
-            (by_chance(&name, entry), by_chance(&name, &id))
+            Reverse((by_chance(&name, entry), by_chance(&name, &id)))
         });
+        // What is made of pieces is another one at each turn anyway.
+        let is_free = what == What::Outfit && !rule.rule.uniform;
+        let turn = rule.turn(person) % able.len().max(1);
+        let best = able.get(turn).copied();
+        let is_ours = best.is_some_and(|id| combine::is_ours(game, id));
+        let more = is_free && (able.len() > 1 || is_ours);
         if let Some(best) = best.filter(|_| rule.rule.uniform) {
             for id in on_body(best).chain([best]) {
                 uniforms.entry(id).or_default().insert(uniform.clone());
             }
         }
+        let best = best.map(|best| (best, more));
         best.ok_or_else(|| "has something for the same place already".into())
     }
 }

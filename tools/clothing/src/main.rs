@@ -27,7 +27,7 @@ mod types;
 mod warm;
 mod why;
 
-use atrium_plugins::{Data, Game};
+use atrium_plugins::{Data, Game, Id};
 use general::General;
 use kinds::Kinds;
 use rules::{Others, Rules, plan};
@@ -183,6 +183,10 @@ fn run(args: &[&str]) -> Result<String, String> {
     let (others, mut problems) = (others(&game)?, Vec::new());
     let mut kinds = Kinds::read(&game, &rules.clothes);
     kinds.meshes = fit::Meshes::read(&data, &mut problems);
+    let turns = rules.turns.iter();
+    kinds.turns = turns
+        .filter_map(|(id, turn)| Some((game.find(id)?, *turn)))
+        .collect();
     let rules = everyone::expand(&game, rules, &others, &kinds, &mut problems);
     let colours = colours.map(Path::new);
     if rules.covered {
@@ -203,6 +207,12 @@ fn run(args: &[&str]) -> Result<String, String> {
             );
         }
     }
+    let changes = spid::changes(&game, &data, [&plan.first, &plan.last]);
+    let name = |id: Id| rules::named(&game, id).name;
+    plan.changes = changes.map_err(error(&data.folder))?.map(|all| {
+        let all = all.into_iter();
+        all.map(|(id, had)| (id, had.map(name))).collect()
+    });
     if let Some(output) = output.map(Path::new) {
         fs::create_dir_all(output).map_err(error(output))?;
         for (name, text) in [(spid::FIRST, &plan.first), (spid::LAST, &plan.last)] {

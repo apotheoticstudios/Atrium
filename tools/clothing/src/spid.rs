@@ -2,7 +2,7 @@
 use crate::person::{Fits, Person, all, any, same, without};
 use atrium_plugins::{Data, Game, Id, Plugin};
 use serde::Serialize;
-use std::collections::{BTreeSet, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::{fs, io};
 
 /// SPID takes the first line that fits, in the order of the file names. So the rules of others
@@ -446,6 +446,49 @@ pub fn shares(game: &Game, data: &Data) -> io::Result<Vec<Share>> {
         }
     }
     Ok(all)
+}
+
+/// Whom these new files give something else than those of ours that are in Data now, and which
+/// outfit they had from them. `None` if there are none.
+pub fn changes(
+    game: &Game,
+    data: &Data,
+    now: [&str; 2],
+) -> io::Result<Option<BTreeMap<String, Option<Id>>>> {
+    let mut old = Vec::new();
+    for path in [FIRST, LAST].iter().filter_map(|name| data.find(name)) {
+        old.push(String::from_utf8_lossy(&fs::read(path)?).into_owned());
+    }
+    if old.is_empty() {
+        return Ok(None);
+    }
+    let old = given([&old[0], old.get(1).map_or("", |text| text)]);
+    let now = given(now);
+    let all: BTreeSet<_> = old.keys().chain(now.keys()).collect();
+    let all = all.into_iter().filter(|id| old.get(*id) != now.get(*id));
+    let had = |id: &str| {
+        let mut all = old.get(id)?.iter();
+        let (.., thing) = all.find(|(what, chance, _)| *what == "Outfit" && chance.is_empty())?;
+        find(game, thing).filter(|id| game.outfit(*id).is_some())
+    };
+    Ok(Some(all.map(|id| (id.to_string(), had(id))).collect()))
+}
+
+/// What our own lines give to each ID: what kind of thing, how likely, and which one.
+fn given(texts: [&str; 2]) -> HashMap<&str, BTreeSet<(&str, &str, &str)>> {
+    let mut all: HashMap<_, BTreeSet<_>> = HashMap::new();
+    for line in texts.iter().flat_map(|text| text.lines()) {
+        let Some((what, rest)) = line.split_once(" = ") else {
+            continue;
+        };
+        let fields: Vec<_> = rest.split('|').collect();
+        let one = (what, fields.get(6).copied().unwrap_or_default(), fields[0]);
+        let ids = fields.get(2).into_iter().flat_map(|ids| ids.split(','));
+        for id in ids.filter(|id| !id.starts_with('-')) {
+            all.entry(id).or_default().insert(one);
+        }
+    }
+    all
 }
 
 /// Reads a file of ours again, and says if one of its lines could reach somebody who is not

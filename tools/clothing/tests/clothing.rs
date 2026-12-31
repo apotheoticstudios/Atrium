@@ -2544,8 +2544,9 @@ fn combines_single_pieces_into_outfits() {
 #[test]
 fn an_outfit_of_ours_keeps_its_id() {
     let folder = with_wardrobe("combine-again", &PIECES);
-    let before = write(&folder, combined(&[WARDROBE]));
+    let mut before = write(&folder, combined(&[WARDROBE]));
     install_ours(&folder);
+    before.0["changes"] = json!({});
     assert_eq!(write(&folder, combined(&[WARDROBE])), before);
 
     // Without the hood, those who had none keep theirs.
@@ -3974,9 +3975,10 @@ fn mods_that_others_give_out_are_not_for_everyone() {
     assert!(!all.iter().any(|look| look.0 == "Guard"));
     // Our own files are not from others, so the next time it is the same.
     let folder = city_with("everyone-again", &[]);
-    let before = write(&folder, everyone(&folder));
+    let mut before = write(&folder, everyone(&folder));
     assert!(before.2.contains("Outfit"));
     install_ours(&folder);
+    before.0["changes"] = json!({});
     assert_eq!(write(&folder, everyone(&folder)), before);
 }
 
@@ -5687,6 +5689,58 @@ fn a_crowd_keeps_its_clothes_after_the_next_save() {
     assert!(dice(&now).len() <= 60);
     assert!(by_luck(&plan, "Horde899").len() >= 3);
     assert_eq!(write(&folder, rules(json!({}))).2, now);
+}
+
+#[test]
+fn it_says_who_changes_and_gives_one_person_something_else() {
+    let mut world = town();
+    for id in 0..5 {
+        world = world.man(0x2000 + id, &format!("Smith{id}"), BANDITS);
+        world = outfit(world, 0x840 + id, &format!("New{id}"), &[0x832]);
+    }
+    let new = ["New0", "New1", "New2", "New3", "New4"];
+    let folder = folder("turns", world);
+    let outfits = json!({"rules": [rule("All", json!({"factions": ["BanditFaction"]}), &new)]});
+    let with = |turns: Value| {
+        let mut rules = outfits.clone();
+        rules["turns"] = turns;
+        rules
+    };
+    let (plan, first, last) = write(&folder, outfits.clone());
+    assert_eq!(plan.get("changes"), None);
+    let one = |plan: &Value, id: &str| {
+        let mut all = plan["npcs"].as_array().unwrap().iter();
+        all.find(|npc| npc["id"] == id).unwrap().clone()
+    };
+    let id = "0x2001~Skyrim.esm";
+    let old = one(&plan, id);
+    assert_eq!(old["more"], true);
+    for (name, text) in [(FIRST, first), (LAST, last)] {
+        fs::write(folder.data().join(name), format!("; Ours\n{text}")).unwrap();
+    }
+    assert_eq!(write(&folder, outfits.clone()).0["changes"], json!({}));
+
+    // Each turn is another one, and nobody else changes.
+    let mut seen = vec![old["gets"]["name"].clone()];
+    for turn in 1..new.len() {
+        let (plan, ..) = write(&folder, with(json!({ id: turn, "0x1~Gone.esp": 1 })));
+        assert_eq!(plan["changes"], json!({ id: old["gets"]["name"] }));
+        let now = one(&plan, id)["gets"]["name"].clone();
+        assert!(!seen.contains(&now), "{now}");
+        seen.push(now);
+    }
+    // After the last one it starts again.
+    let (plan, ..) = write(&folder, with(json!({ id: new.len() })));
+    assert_eq!(plan["changes"], json!({}));
+    // Whoever keeps their own clothes from now on changes too.
+    let mut never = outfits.clone();
+    never["people"] = json!({"never": [id]});
+    let (plan, ..) = write(&folder, never);
+    assert_eq!(plan["changes"], json!({ id: old["gets"]["name"] }));
+    // With only one there is nothing else.
+    let single = rule("All", json!({"factions": ["BanditFaction"]}), &new[..1]);
+    let (plan, ..) = write(&folder, json!({ "rules": [single] }));
+    assert_eq!(one(&plan, id).get("more"), None);
 }
 
 /// What stands in our file is only a proposal. It is checked as if it were new.

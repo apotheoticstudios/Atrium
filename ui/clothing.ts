@@ -34,6 +34,8 @@ export type ClothingRules = {
   covered?: boolean
   /** For everybody whom no rule is about. */
   general?: General
+  /** How often the user wanted something else for one person, by the ID. */
+  turns?: Record<string, number>
 }
 /** What the sliders say: how many of 100, by type. The types for the body are 100 at most. */
 export type General = {
@@ -154,7 +156,14 @@ export type Clothing = {
      * a `|` in between, and else one of its `id`. The game makes several people of one bandit, and
      * some of them wear one of `or` instead. `keeps` are shields and weapons of the old clothes. */
     /** Somebody with an outfit and a hat is there twice. The hat is a "piece". */
-    npcs: (ClothingPerson & { what?: string; gets: Worn; or?: Worn[]; keeps?: Garment[] })[]
+    npcs: (ClothingPerson & {
+      what?: string
+      gets: Worn
+      or?: Worn[]
+      keeps?: Garment[]
+      /** The rule has something else for this one too. */
+      more?: boolean
+    })[]
     not: (ClothingPerson & { why: string })[]
     /** How many of a group are in neither list although they change, because the game makes them
      * from others who are there. */
@@ -165,6 +174,9 @@ export type Clothing = {
     general?: { women: Share; men: Share }
     /** Each piece of what somebody gets, by its ID. The game picks some of a list. */
     looks?: Record<string, Garment[]>
+    /** Who gets something else than from the files in the game, by the ID, and the outfit that they
+     * had from those. Nothing if there are no such files. */
+    changes?: Record<string, string | null> | null
   } | null
   /** The rules that the clothing in the profile was made with. */
   saved: ClothingRules | null

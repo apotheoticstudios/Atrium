@@ -85,8 +85,9 @@ fn keys(
     (combined, warm): (&Shared, &Warm),
 ) -> Vec<Key> {
     let name = rule.chooses_for(game, person);
-    let look = by_chance(&name, "look") % LOOKS;
-    let luck = (by_chance(&name, "under") >> 32) as usize;
+    let turn = rule.turn(person);
+    let look = by_chance(&name, "look").wrapping_add(turn as u64) % LOOKS;
+    let luck = (by_chance(&name, "under") >> 32) as usize + turn;
     let own = person.outfit();
     let own = own.filter(|own| person.wears(*own) == Some(true));
     let mut groups: Vec<Wearers> = vec![rules::looks(game, person).map(of_race).collect()];

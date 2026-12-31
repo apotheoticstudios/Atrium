@@ -113,6 +113,8 @@ pub struct Kinds {
     common: HashMap<Vec<Id>, Id>,
     pub meshes: Meshes,
     pub owners: Owners,
+    /// How often the user wanted something else for one person.
+    pub turns: HashMap<Id, usize>,
     /// Only if the user wants no others.
     pub covering: Option<Covering>,
 }
@@ -145,6 +147,7 @@ impl Kinds {
             common: common(game),
             meshes: Meshes::default(),
             owners: Owners::new(game),
+            turns: HashMap::new(),
             covering: None,
         };
         for (name, kind) in decided {
