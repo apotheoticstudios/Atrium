@@ -364,12 +364,14 @@ test('it offers only what is there, and finds somebody in a long list', async ()
   await go('Your character')
   expect(choices('Shape of your character')).toEqual([
     'As it is',
-    'BothFor women and men',
+    'BothFor women',
     'LeanFor men. Made for another body',
   ])
   await go('Guards')
   expect(document.querySelector('[aria-label="Skin for Guards"]')).toBeNull()
-  await choose('Shape of men for Guards', 'Both')
+  // For men it is made for another body, so there it does not count.
+  expect(choices('Shape of men for Guards').join()).not.toContain('Both')
+  await choose('Shape of women for Guards', 'Both')
   await looked()
   expect(sent.at(-1)).toEqual({
     everybody: false,
@@ -594,7 +596,17 @@ test('Tools says when the looks did not work in the last game, until somebody ha
 })
 
 test('one person can have a look of their own', async () => {
-  const sent = await made(() => TWO)
+  const sent = await made(({ rules }) => {
+    const has = rules.some(({ name }) => name === 'Hilde')
+    const [hilde, ...others] = TWO.plan!.npcs
+    const own = {
+      shape: 'Slim',
+      shape_by: 'by the rule "Hilde"',
+      paints: ['Oak, by the rule "Hilde"'],
+    }
+    const npcs = [{ ...hilde!, skin: 'Fair', skin_by: 'by the rule "Guards"', ...own }, ...others]
+    return has ? { ...TWO, plan: { ...TWO.plan!, npcs } } : TWO
+  })
   await press('Give everyone a look')
   await looked()
   await go('Guards')
@@ -630,10 +642,13 @@ test('one person can have a look of their own', async () => {
   await looked()
   expect(sent.at(-1)!.rules.map(({ name }) => name)).toEqual(['Hilde', 'Guards'])
   // Whoever has a choice of their own is still there, also if the group stays as it is.
-  const theirs = [['Hilde', 'Own choice: A or B']]
+  const theirs = [['Hilde', 'Own choice: Slim with Oak. Also Fair']]
   expect(lines('People')).toEqual(theirs)
   await press('A look for Guards')
-  expect(text('.at-pane > p')).toContain('except for those below.')
+  // Until the new answer is there, nobody knows what still comes from the choice.
+  expect(lines('People')[0]![1]).toBe('Slim with Fair and Oak, by your choice for Hilde')
+  await looked()
+  expect(text('.at-pane > p')).toBe('All others keep the look that they have in the game.')
   expect(lines('People')).toEqual(theirs)
   await press('A look for Guards')
   await go('Hilde')
@@ -651,6 +666,18 @@ test('one person can have a look of their own', async () => {
     'AutomaticWhat their group gets',
     'RoughThe one that people have now',
   ])
+})
+
+test('a choice for one person that comes to nothing says so', async () => {
+  const [hilde] = TWO.plan!.npcs
+  const npcs = [{ ...hilde!, shape: 'A', shape_by: 'by the rule "Guards"' }]
+  const choice = { name: 'Hilde', who: { npcs: ['0xHilde', '0xHilde2'] }, presets: ['Gone'] }
+  const rules = [{ ...choice, skins: [], paints: [], chance: 100 }]
+  const saved = { everybody: false, player: null, rules }
+  await made(() => ({ ...TWO, saved, needed: false, plan: { ...TWO.plan!, npcs } }))
+  await looked()
+  await go('Guards')
+  expect(lines('People')).toEqual([['Hilde', 'Own choice does not count. They get A']])
 })
 
 test('a look for one person says what comes of it', async () => {
@@ -779,8 +806,9 @@ test('two shapes with one name say that they count together', async () => {
   const about = (label: string) => choices(label).find((text) => text!.startsWith('Twin'))
   expect(about(women)).toBe('TwinCounts for the men too')
   expect(about(men)).toBe('TwinCounts for the women too')
-  // One of these does not fit, so nobody gets it.
+  // Only that for women fits, so it is for them alone.
   expect(choices(women)).toContain('Both')
+  expect(choices(men)).not.toContain('Both')
   await choose(women, 'Twin')
   expect([chosen(women), chosen(men)]).toEqual([['Twin'], ['Twin']])
   await choose(men, 'Twin')
@@ -788,6 +816,55 @@ test('two shapes with one name say that they count together', async () => {
   await go('Everyone')
   await press('2 shapes')
   expect(choices('Shapes')).toContain('TwinFor women and men. One press counts for both')
+})
+
+/** A list that was saved before, and the shapes that are there now. */
+const from = (presets: string[], known: Looks['presets']): Looks => {
+  const rule = { name: 'Guards', who: { groups: ['Guards'] }, presets, skins: [], paints: [] }
+  const saved = { everybody: false, player: null, rules: [{ ...rule, chance: 25 }] }
+  return { ...IS, presets: known, saved, needed: false }
+}
+const shape = (name: string, sex: 'female' | 'male') => ({ name, sex, fits: true })
+
+test('any shape for the men does not stay behind where there is none', async () => {
+  const women = [shape('Slim', 'female'), shape('Tall', 'female')]
+  const label = 'Shape of women for Guards'
+  // From before there was a word for one of them.
+  const sent = await made(() => from(['*'], women))
+  await looked()
+  await go('Guards')
+  expect(chosen(label)).toEqual(['Any shape'])
+  await choose(label, 'Slim')
+  await looked()
+  expect(sent.at(-1)!.rules[0]!.presets).toEqual(['Slim'])
+  await choose(label, 'Automatic')
+  await looked()
+  expect(sent.at(-1)!.rules).toEqual([])
+})
+
+test('any shape for the men can be left out if their mod is gone', async () => {
+  const sent = await made(() => from(['*men'], [shape('Slim', 'female')]))
+  await looked()
+  await go('Guards')
+  expect(text('.at-pane')).toContain('Any shape for men is not in this profile.')
+  await press('Leave out')
+  await looked()
+  expect(sent.at(-1)!.rules).toEqual([])
+})
+
+test('a look for everyone does not take any shape from a group', async () => {
+  const known = [shape('Slim', 'female'), shape('Broad', 'male'), shape('Thin', 'male')]
+  const sent = await made(() => from(['*men', 'Thin'], known))
+  await press('A look for everyone')
+  await go('Guards')
+  await choose('Shape of women for Guards', 'Slim')
+  await looked()
+  expect(sent.at(-1)!.rules[0]!.presets).toEqual(['*men', 'Thin', 'Slim'])
+  // Alone it is what everybody gets.
+  await choose('Shape of men for Guards', 'Thin')
+  await choose('Shape of women for Guards', 'Slim')
+  await looked()
+  expect(sent.at(-1)!.rules).toEqual([])
 })
 
 test('any shape for the women leaves the men theirs', async () => {
