@@ -52,7 +52,7 @@ fn main() {
         let game = json!([{ "title": "Sneak", "key": 29 }]);
         let engine = if part.exists() { "on" } else { "ready" };
         let saves = json!({
-            "engine": engine, "on": true, "take": false, "seen": false, "others": [],
+            "engine": engine, "lacks": [], "on": true, "take": false, "seen": false, "others": [],
             "text": read(&saves).unwrap_or_default(),
         });
         return println!(

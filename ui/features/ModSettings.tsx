@@ -261,21 +261,23 @@ export function ModSettings({
         }
         saved = sent.value
       }
-      setState('Saved')
     } catch (err) {
       show(saved)
       const name = nameOf(setting)
       const message = failure(err).message.replace(setting.id, name)
       setRefused((all) => new Map(all).set(key, message))
-      setState('')
       // Leaving a field changes it too, and that can be the click that closes all this.
       if (!here.current) tell({ kind: 'cross', title: 'Can’t change ' + name, text: message })
     }
     next.current.delete(key)
+    rest()
     writes.current++
     // The other new ones of this mod are in its file now as well, and one in a save is in all now.
     if (setting.missing || (setting.place === 'save' && !setting.kept)) setTurn((n) => n + 1)
   }
+
+  /** Others can still be on their way. */
+  const rest = () => setState(next.current.size ? 'Saving' : '')
 
   async function inSaves(change: InSaves) {
     setState('Saving')
@@ -289,7 +291,7 @@ export function ModSettings({
     } catch (err) {
       setError(failure(err).message)
     }
-    setState('')
+    rest()
   }
 
   async function makeMod() {
@@ -316,7 +318,7 @@ export function ModSettings({
     } catch (err) {
       setError(failure(err).message)
     }
-    setState('')
+    rest()
   }
 
   const valueOf = useCallback(
@@ -611,11 +613,14 @@ export function ModSettings({
   const kept = all.mods.flatMap(({ pages }) =>
     pages.flatMap(({ settings }) => settings.filter(({ kept }) => kept)),
   )
-  const isIn = !!saves && saves.engine !== 'ready' && saves.engine !== 'skyui'
+  const isIn = !!saves && saves.engine !== 'ready'
   const running = isIn && saves.on
   const troubled =
     running &&
-    (saves.others.length > 0 || kept.some(({ failed }) => failed) || saves.engine === 'old')
+    (saves.others.length > 0 ||
+      saves.lacks.length > 0 ||
+      saves.engine === 'old' ||
+      kept.some(({ failed }) => failed))
   /** The switch in the head: for everything, or for the open mod. */
   const every = onSaves
     ? isIn
@@ -667,7 +672,9 @@ export function ModSettings({
             <button
               className="at-btn t-strong"
               disabled={!!off || state === 'Saving'}
-              {...hint('Everything as it was when this window opened, also what you reset')}
+              {...hint(
+                'Put everything back as it was when this window opened, also what you reset',
+              )}
               onClick={() =>
                 undo.forEach(({ menu, setting, was }) => void change(menu, setting, was))
               }
@@ -713,7 +720,7 @@ export function ModSettings({
               <RailLine
                 name="In every save"
                 icon="save"
-                about="Settings that a mod keeps in the save, set in all your saves"
+                about="For mods that keep their settings in the save: set them once for all saves"
                 here={onSaves}
                 worst={troubled ? NOT_SET : undefined}
                 end={running ? kept.length.toLocaleString('en-US') : 'Off'}
@@ -894,6 +901,11 @@ export function ModSettings({
         ) : onSaves ? (
           <EverySave
             {...{ saves, mods: all.mods, rowOf, supply }}
+            page={() =>
+              desk
+                .ask('runtimePage', { dotnet: false })
+                .catch((err) => setError(failure(err).message))
+            }
             off={busy}
             held={deploy.off}
             change={(change) => void inSaves(change)}
@@ -951,12 +963,20 @@ const isInAFile = ({ place, value }: ModSetting) =>
 const inASave = ({ pages }: ModMenu) =>
   pages.some(({ settings }) => settings.some(({ place, kept }) => place === 'save' || kept))
 
+const LACKS: Record<Saves['lacks'][number], string> = {
+  skyrim: 'It needs Skyrim 1.6.1170 or newer, and yours is older.',
+  skyui: 'It needs SkyUI, which has the menus of these mods.',
+  library: 'It needs Address Library with the file for your version of Skyrim.',
+  runtime:
+    'It needs the newest Visual C++ Redistributable for x64. Without it, Skyrim can crash at the start.',
+}
 /** What is set in every save, and what could not be. */
 function EverySave({
   saves,
   mods,
   rowOf,
   supply,
+  page,
   off,
   held,
   change,
@@ -965,31 +985,36 @@ function EverySave({
   mods: ModMenu[]
   rowOf: (menu: ModMenu, setting: ModSetting) => ReactNode
   supply: Props['supply']
+  /** Opens the one of Microsoft with its runtime. */
+  page: () => void
   off?: string
   /** Why nothing can be deployed now. */
   held?: string
   change: (change: InSaves) => void
 }) {
+  const why = off ?? held ?? (saves.lacks.length ? 'Something is missing for it' : undefined)
   const add = (label: string) => (
     <button
-      className="at-btn t-strong primary"
-      disabled={!!(off ?? held)}
-      {...hint(off ?? held ?? 'Adds a small mod to this profile and deploys it')}
+      className={'at-btn t-strong' + (saves.lacks.length ? '' : ' primary')}
+      disabled={!!why}
+      {...hint(why ?? 'Add a small mod to this profile and deploy it')}
       onClick={() => change({ kind: 'add' })}
     >
       {label}
     </button>
   )
-  if (saves.engine === 'skyui')
-    return (
-      <div className="first">
-        <p className="t-body">
-          Mods that keep their settings in the save show them in a menu of SkyUI. This profile does
-          not have SkyUI, so there is nothing to set yet.
-        </p>
-        {supply(12604, 'SkyUI')}
-      </div>
-    )
+  const lacks = saves.lacks.map((what) => (
+    <div className="lack" key={what}>
+      <p className="t-body warning">{LACKS[what]}</p>
+      {what === 'skyui' && supply(12604, 'SkyUI')}
+      {what === 'library' && supply(32444, 'Address Library')}
+      {what === 'runtime' && (
+        <button className="at-btn t-strong primary" onClick={page}>
+          Open Microsoft’s page
+        </button>
+      )}
+    </div>
+  ))
   if (saves.engine === 'ready')
     return (
       <div className="first">
@@ -1001,6 +1026,7 @@ function EverySave({
           Turn this on, and Atrium remembers what you change in the menus in the game. It sets that
           in all your saves, also for a new character.
         </p>
+        {lacks}
         {add('Turn on')}
       </div>
     )
@@ -1023,9 +1049,10 @@ function EverySave({
   const leftOut = mods.filter(({ leftOut }) => leftOut)
   return (
     <>
+      {lacks.length > 0 && <div className="first">{lacks}</div>}
       {saves.engine === 'old' && (
         <div className="first">
-          <p className="t-body">A newer version of the part in the game is here.</p>
+          <p className="t-body">Atrium has a newer version of the small mod that does this.</p>
           {add('Update')}
         </div>
       )}
@@ -1179,7 +1206,11 @@ function Compare({
         <Take
           {...{ rowOf, off, all }}
           from={different}
-          title={left ? `${count(left, 'setting')} of ${name} are different` : `As in ${name} now`}
+          title={
+            left
+              ? `${count(left, 'setting')} of ${name} ${left > 1 ? 'are' : 'is'} different`
+              : `As in ${name} now`
+          }
           about="Here you see your own. The button beside each one says what it is there."
         />
       )}
@@ -1293,9 +1324,7 @@ function Row({
             {open ? 'Less' : 'More'}
           </button>
         )}
-        {setting.missing && (
-          <span className="t-small muted">New from the mod, not in your file yet</span>
-        )}
+        {setting.missing && <span className="t-small muted">New in this version of the mod</span>}
       </div>
       {fixed ? (
         <span
@@ -1331,7 +1360,7 @@ function Row({
           <Tool
             className="kept"
             label={`${name} in every save`}
-            title={setting.kept ? 'Press to leave it as each save has it' : undefined}
+            title={setting.kept ? 'Leave it as each save has it' : 'Set it in all your saves'}
             pressed={setting.kept}
             disabled={disabled}
             onClick={() => keep(!setting.kept)}
@@ -1348,8 +1377,8 @@ function Row({
             changed
               ? undefined
               : setting.place === 'save'
-                ? 'Back to what it was before'
-                : 'Back to the default of the mod'
+                ? 'Go back to what it was before'
+                : 'Go back to the default of the mod'
           }
           disabled={disabled}
           onClick={() => (changed ? set(first) : set(setting.default, true))}

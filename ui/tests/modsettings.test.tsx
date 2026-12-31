@@ -126,7 +126,10 @@ const FROST: ModMenu = {
     },
   ],
 }
-const SAVES: Saves = { engine: 'on', on: true, take: false, seen: true, others: [] }
+const SAVES: Saves = {
+  ...{ engine: 'on', lacks: [], on: true },
+  ...{ take: false, seen: true, others: [] },
+}
 /** A deployed profile whose mods have these settings. A change takes until `answer` is called. */
 async function open(
   more: {
@@ -1007,7 +1010,7 @@ test('new settings of an update are marked, and go into the file with the first 
   })
   await act(async () => lines()[1].click())
   const marked = () =>
-    ['Drops', 'Wind', 'Fog'].map((name) => row(name).textContent!.includes('New from the mod'))
+    ['Drops', 'Wind', 'Fog'].map((name) => row(name).textContent!.includes('New in this version'))
   expect(marked()).toEqual([false, true, true])
   await enter(row('Drops').querySelector('input')!, '4')
   expect(lists()).toBe(1)
@@ -1304,15 +1307,26 @@ test('the page with the changes says what each setting was, and what the mod has
   expect(row('Size').querySelector('input')!.dataset.hint).toBe('From 0 to 2.5')
 })
 
-test('without SkyUI, the page for all saves says so and leads to it', async () => {
-  const saves: Saves = { ...SAVES, engine: 'skyui', seen: false }
+test('the page for all saves says what it needs, and leads to it', async () => {
+  const lacks: Saves['lacks'] = ['skyui', 'library', 'runtime']
+  const saves: Saves = { ...SAVES, engine: 'ready', lacks, seen: false }
   await open({ mods: { ...MODS, saves } })
   expect(lineOf('In every save')!.textContent).toContain('Off')
   await act(async () => lineOf('In every save')!.click())
-  expect(say()).toContain('This profile does not have SkyUI')
-  expect(button('Turn on')).toBeUndefined()
+  // What it does comes first.
+  expect(say()).toMatch(/A new character starts.*needs SkyUI.*needs Address Library.*Visual C\+\+/s)
+  const names = () => [...document.querySelectorAll('.at-mcm button')].map((b) => b.textContent)
+  expect(names()).toEqual(['Install', 'Install', 'Open Microsoft’s page', 'Turn on'])
+  expect(button('Turn on')!.disabled).toBe(true)
+  expect(button('Turn on')!.dataset.hint).toBe('Something is missing for it')
   expect(document.querySelector('.at-bench [role=switch][aria-label="In every save"]')).toBeNull()
-  expect(document.querySelector('.at-mcm .first button')!.textContent).toBe('Install')
+})
+
+test('what is missing for the page for all saves is also said when it is on', async () => {
+  await open({ mods: { ...MODS, saves: { ...SAVES, lacks: ['skyrim'] } } })
+  expect(lineOf('In every save')!.textContent).toContain('Something is not set')
+  await act(async () => lineOf('In every save')!.click())
+  expect(text('.at-mcm .first')).toBe('It needs Skyrim 1.6.1170 or newer, and yours is older.')
 })
 
 test('a key that was moved away takes its warning along', async () => {
@@ -1390,4 +1404,19 @@ test('the kind of a setting, a key and a colour are seen at a glance', async () 
   expect(row('Glow').textContent).toContain('From the mod: #3366cc')
   const about = row('Glow').querySelector('input')!.getAttribute('aria-describedby')!
   expect(document.getElementById(about.split(' ')[0])!.textContent).toBe('From the mod: #3366cc')
+})
+
+test('it only says that all is saved when the last of several changes is', async () => {
+  const { answer } = await open({ slow: true })
+  const status = () => text('.at-bench footer [role=status]')
+  await press('Lamp burns')
+  await type(row('Shape').querySelector('select')!, '0')
+  await wait()
+  expect(status()).toBe('Saving')
+  await answer()
+  await wait()
+  expect(status()).toBe('Saving')
+  await answer()
+  await wait()
+  expect(status()).toBe('4 settings changed, all saved.')
 })

@@ -56,8 +56,10 @@ export type ModMenu = {
 }
 /** How it stands with settings that are set in every save. */
 export type Saves = {
-  /** The part that does it is not in the profile yet, or an older one is, or SkyUI is missing. */
-  engine: 'ready' | 'skyui' | 'old' | 'on'
+  /** The part that does it is not in the profile yet, or an older one is. */
+  engine: 'ready' | 'old' | 'on'
+  /** What it needs and is not there, such as a newer Skyrim, or Microsoft's runtime. */
+  lacks: ('skyrim' | 'skyui' | 'library' | 'runtime')[]
   on: boolean
   /** The next save that is loaded gives all its settings to the others. */
   take: boolean
