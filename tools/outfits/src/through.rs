@@ -64,14 +64,16 @@ pub fn mend(
             }
         });
         let mut shapes: Vec<_> = shapes.collect();
-        let Some(spots) = found(&shapes) else {
+        // Only the skin is moved, so this stays as it is.
+        let Some(cloth) = Cloth::of(&shapes) else {
             continue;
         };
+        let spots = found(&shapes, &cloth);
         let (was, part) = sum(&spots);
         let mut left = was;
         if !spots.is_empty() {
             let built = output.join(local(&mesh));
-            if let Some(new) = mended(fs::read(&built)?, &mut shapes, spots) {
+            if let Some(new) = mended(fs::read(&built)?, &mut shapes, &cloth, spots) {
                 // A file that is only half there can stop the game.
                 let beside = built.with_extension("new");
                 let done = fs::write(&beside, new).and_then(|()| fs::rename(&beside, &built));
@@ -79,7 +81,7 @@ pub fn mend(
                     let _ = fs::remove_file(&beside);
                 }
                 done?;
-                left = found(&shapes).map_or(was, |spots| sum(&spots).0);
+                left = sum(&found(&shapes, &cloth)).0;
             }
         }
         if worst.is_none_or(|(old_left, old_was, _)| (left, was) > (old_left, old_was)) {
@@ -127,7 +129,12 @@ fn sum(spots: &[Spot]) -> (f32, &'static str) {
 }
 
 /// The finished mesh with these spots below the cloth. `None` if nothing changes.
-fn mended(mut file: Vec<u8>, shapes: &mut [Shape], mut spots: Vec<Spot>) -> Option<Vec<u8>> {
+fn mended(
+    mut file: Vec<u8>,
+    shapes: &mut [Shape],
+    cloth: &Cloth,
+    mut spots: Vec<Spot>,
+) -> Option<Vec<u8>> {
     let places = places(&file)?;
     // Which point of a shape each one in the file is. Without those that BodySlide cut off.
     let own = shapes.iter().map(|shape| {
@@ -162,24 +169,30 @@ fn mended(mut file: Vec<u8>, shapes: &mut [Shape], mut spots: Vec<Spot>) -> Opti
             break;
         }
         is_new = true;
-        spots = found(shapes)?;
+        spots = found(shapes, cloth);
     }
     is_new.then_some(file)
 }
 
+/// The cloth as the build makes it, and as its maker made it.
+struct Cloth([Grid; 2]);
+
+impl Cloth {
+    fn of(shapes: &[Shape]) -> Option<Self> {
+        let cloth = |as_made: bool| {
+            let cloth = shapes.iter().filter(|shape| !shape.skin);
+            Grid::new(cloth.flat_map(move |shape| {
+                let points = if as_made { &shape.before } else { &shape.after };
+                let triangles = shape.triangles.iter();
+                triangles.map(|corners| corners.map(|at| points[at]))
+            }))
+        };
+        Some(Self([cloth(false)?, cloth(true)?]))
+    }
+}
+
 /// The skin that comes through and did not before.
-fn found(shapes: &[Shape]) -> Option<Vec<Spot>> {
-    let cloth = |after: bool| {
-        let cloth = shapes.iter().filter(|shape| !shape.skin);
-        Grid::new(cloth.flat_map(move |shape| {
-            let points = if after { &shape.after } else { &shape.before };
-            shape
-                .triangles
-                .iter()
-                .map(|corners| corners.map(|at| points[at]))
-        }))
-    };
-    let (now, mut then) = (cloth(true)?, None);
+fn found(shapes: &[Shape], Cloth([now, then]): &Cloth) -> Vec<Spot> {
     let mut spots = Vec::new();
     for (shape, skin) in shapes.iter().enumerate().filter(|(_, shape)| shape.skin) {
         let (ways, old_ways) = (
@@ -195,10 +208,7 @@ fn found(shapes: &[Shape]) -> Option<Vec<Spot>> {
                 continue;
             }
             // What its maker already left open is no news.
-            if then.is_none() {
-                then = Some(cloth(false)?);
-            }
-            if then.as_ref()?.hit(old, old_ways[at].0, ABOVE).is_some() {
+            if then.hit(old, old_ways[at].0, ABOVE).is_some() {
                 spots.push(Spot {
                     shape,
                     at,
@@ -209,7 +219,7 @@ fn found(shapes: &[Shape]) -> Option<Vec<Spot>> {
             }
         }
     }
-    Some(spots)
+    spots
 }
 
 /// Where a point is on somebody of the usual size, who looks along Y.
@@ -360,7 +370,7 @@ mod tests {
     #[test]
     fn only_counts_what_the_build_uncovers() {
         let skin = |after| plate(true, 5., 5., after);
-        let sum = |shapes: &[Shape]| sum(&found(shapes).unwrap()).0.round();
+        let sum = |shapes: &[Shape]| sum(&found(shapes, &Cloth::of(shapes).unwrap())).0.round();
         assert_eq!(sum(&[skin(6.), plate(false, 20., 5.5, 5.5)]), 408.);
         // It is still covered, or so close that nobody can see it.
         assert_eq!(sum(&[skin(5.4), plate(false, 20., 5.5, 5.5)]), 0.);
@@ -373,8 +383,8 @@ mod tests {
         assert_eq!(sum(&[skin(6.), plate(false, 20., 4.5, 5.5)]), 0.);
         // Nothing to compare, and a damaged mesh.
         assert_eq!(sum(&[skin(6.)]), 0.);
-        assert!(found(&[skin(6.), plate(false, f32::NAN, 5.5, 5.5)]).is_none());
-        assert!(found(&[skin(6.), plate(false, 9999., 5.5, 5.5)]).is_none());
+        assert!(Cloth::of(&[skin(6.), plate(false, f32::NAN, 5.5, 5.5)]).is_none());
+        assert!(Cloth::of(&[skin(6.), plate(false, 9999., 5.5, 5.5)]).is_none());
     }
 
     #[test]

@@ -5,7 +5,7 @@ use crate::mesh::{self, Moves, Point, Surface};
 use crate::plan::{Build, is_body};
 use crate::project::{Project, Set, text};
 use crate::xml::tags;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::{fs, io};
 
@@ -23,8 +23,8 @@ pub struct Slider {
     pub moves: Moves,
 }
 
-/// The sliders of a set, by their names.
-pub type Sliders = HashMap<String, Slider>;
+/// The sliders of a set, by their names. In a fixed order, so that all is rounded the same each time.
+pub type Sliders = BTreeMap<String, Slider>;
 
 impl Slider {
     /// How much of it there is, between somebody slim and somebody heavy.
@@ -208,19 +208,22 @@ pub fn sliders(
 ) -> io::Result<(HashMap<String, Sliders>, HashMap<String, String>)> {
     let (mut shapes, mut names) = (HashMap::<_, Sliders>::new(), HashMap::new());
     let mut files = HashMap::new();
-    let (mut inside, mut slider) = (false, None);
-    for tag in tags(&text(&set.path)?) {
+    let mut slider = None;
+    let source = text(&set.path)?;
+    // A file can have hundreds of others before and after it.
+    let own = source
+        .get(set.at..)
+        .filter(|own| own.starts_with("<SliderSet"));
+    let own = tags(own.unwrap_or_default());
+    for tag in own.take_while(|tag| !(tag.end && tag.name.starts_with("SliderSet"))) {
         let about = |what| tag.attribute(what).unwrap_or_default();
         let is = |what| matches!(&*about(what).to_lowercase(), "true" | "1");
         match (tag.name, tag.end) {
-            ("SliderSet" | "SliderSetAddOn", end) => {
-                inside = !end && tag.at == set.at;
-            }
-            ("Shape" | "BaseShapeName", false) if inside => {
+            ("Shape" | "BaseShapeName", false) => {
                 let target = tag.attribute("target");
                 names.insert(tag.text(), target.unwrap_or(tag.text()));
             }
-            ("Slider", false) if inside => {
+            ("Slider", false) => {
                 let own = set.sliders.iter().find(|own| own.name == about("name"));
                 // These only change the texture, or hold points where they are.
                 let own = own.filter(|_| !is("uv") && !is("clamp"));
@@ -231,7 +234,7 @@ pub fn sliders(
                     (own, is("invert"), is("zap").then_some(ticked))
                 });
             }
-            ("Data", false) if inside => {
+            ("Data", false) => {
                 let path = tag.text().replace('/', "\\");
                 // The older files are for one slider each.
                 let is_one = path.to_lowercase().ends_with(".bsd");

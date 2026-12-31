@@ -37,6 +37,12 @@ fn strange(name: &str, path: &str, file: &str) -> String {
     set(name, path, file).replace("Arms", "Fringe")
 }
 
+/// One of its three sliders is one of the body.
+fn both(name: &str, path: &str, file: &str) -> String {
+    let more = "<Slider name=\"Arms\"/><Slider name=\"Fringe\"/><Slider name=\"Hem\"/>";
+    set(name, path, file).replace("<Slider name=\"Arms\"/>", more)
+}
+
 fn preset(name: &str, group: &str) -> String {
     format!(
         "<Preset name=\"{name}\" set=\"x\"><Group name=\"{group}\"/>\
@@ -229,6 +235,8 @@ fn each_mesh_gets_the_set_for_the_installed_body() {
             set("Steel CBBE", "meshes\\steel", "cuirass"),
             set("Silk BHUNP", "meshes\\silk", "robe"),
             strange("Nobody knows", "meshes\\nobody", "robe"),
+            strange("Any hat", "meshes\\nobody", "hat"),
+            both("Half known", "meshes\\half", "robe"),
             set("From the group", "meshes\\group", "robe"),
         ],
     );
@@ -239,16 +247,24 @@ fn each_mesh_gets_the_set_for_the_installed_body() {
     assert_eq!(code, 2, "{text}");
     let women = [
         "CBBE 3BBB Body Amazing",
+        "Half known",
         "Iron 3BA",
+        "Any hat",
         "Nobody knows",
         "Steel CBBE",
     ];
     assert_eq!(data.chosen("3BA"), women);
     assert_eq!(data.chosen("HIMBO"), ["HIMBO Body", "Iron HIMBO"]);
     assert!(
-        text.contains("Nobody knows: its files do not say which body it is for"),
+        text.contains("Nobody knows: your shape does not change it, since it was not made for"),
         "{text}"
     );
+    assert!(
+        text.contains("Half known: its files do not say which body it is for"),
+        "{text}"
+    );
+    // No body matters for it.
+    assert!(!text.contains("Any hat: "), "{text}");
     assert!(text.contains("meshes\\silk\\robe: Silk BHUNP"), "{text}");
     assert!(
         text.contains("meshes\\group\\robe: From the group"),
@@ -1019,7 +1035,7 @@ fn its_own_group_file_is_the_only_one_that_it_writes() {
     // Its own groups name 3BA, but they are no proof that the robe is for 3BA.
     let (_, text, _) = data.build(&[], &[]);
     assert!(
-        text.contains("Plain robe: its files do not say which body it is for"),
+        text.contains("Plain robe: your shape does not change it, since it was not made for"),
         "{text}"
     );
 
@@ -1384,7 +1400,7 @@ fn a_page_can_read_everything() {
         "\"automatic\":{\"name\":\"Mine\",\"why\":\"The only preset for this body\"},",
         "\"presets\":[\"Mine\"],\"from\":{},\"sizes\":{},\"forms\":{},\"sets\":2,\"changed\":null}],",
         "\"choices\":[],\"types\":{\"physics\":0,\"skimpy\":0,\"heels\":0},\"fsmp\":false,\"failed\":[],\"causes\":[],",
-        "\"guessed\":[{\"set\":\"Plain\",\"why\":\"its files do not say which body it is for\",",
+        "\"guessed\":[{\"set\":\"Plain\",\"why\":\"your shape does not change it, since it was not made for your body\",",
         "\"mesh\":\"meshes\\\\a\\\\robe\",\"part\":\"body\"}],",
         "\"through\":[],",
         "\"without\":[{\"mesh\":\"meshes\\\\silk\\\\robe\",\"sets\":[\"Silk \\\"BHUNP\\\"\"],\"part\":\"body\"}],",
@@ -1602,7 +1618,7 @@ fn what_is_inside_a_set_tells_the_body_too() {
     let (_, text, _) = data.build(&[], &[]);
     assert_eq!(data.chosen("3BA"), ["CBBE 3BBB Body Amazing", "c", "d"]);
     assert!(
-        text.contains("  d: its files do not say") && !text.contains("  c: "),
+        text.contains("  d: your shape does not change it") && !text.contains("  c: "),
         "{text}"
     );
 }
@@ -1665,11 +1681,12 @@ fn sliders_tell_the_body_if_no_name_does() {
         preset("Strong", "HIMBO"),
         preset("Other", "BHUNP"),
     ]);
-    let unsure = |text: &str| -> Vec<char> {
+    let such = |text: &str, why: &str| -> String {
         let sets = "abcdefgh".chars();
-        sets.filter(|c| text.contains(&format!("  {c}: its files do not say")))
+        sets.filter(|c| text.contains(&format!("  {c}: {why}")))
             .collect()
     };
+    let unsure = |text: &str| such(text, "its files do not say");
     let (_, text, _) = data.build(&[], &[]);
     let women = [
         "a",
@@ -1687,7 +1704,9 @@ fn sliders_tell_the_body_if_no_name_does() {
     ];
     assert_eq!(data.chosen("CBBE"), women, "{text}");
     assert_eq!(data.chosen("HIMBO"), ["HIMBO Body", "b", "m Men", "n"]);
-    assert_eq!(unsure(&text), ['d', 'e', 'h'], "{text}");
+    assert_eq!(unsure(&text), "d", "{text}");
+    // They have nothing that the shape could move.
+    assert_eq!(such(&text, "your shape does not change it"), "eh", "{text}");
 
     // BHUNP has the sliders of CBBE too, so they do not tell which of the two it is.
     bodies("BHUNP Body");
@@ -1697,7 +1716,7 @@ fn sliders_tell_the_body_if_no_name_does() {
         ["HIMBO Body", "b", "m Men", "n"],
         "{text}"
     );
-    assert_eq!(unsure(&text), ['a', 'c', 'd', 'e', 'f', 'g', 'h'], "{text}");
+    assert_eq!(unsure(&text), "acdfg", "{text}");
 }
 
 #[test]

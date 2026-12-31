@@ -282,7 +282,7 @@ pub fn plan(project: &Project, answers: &Answers, shaped_in_game: bool) -> Plan 
         }
         plan.choices.extend(choice);
         let doubt = if best.1.0 == UNKNOWN {
-            Some("its files do not say which body it is for")
+            Some(UNSURE)
         } else {
             let why = "its slider files are missing, so its shape cannot change";
             // One without its mesh is not built at all, and in another list.
@@ -555,6 +555,9 @@ fn shared(set: &Set, own: &HashSet<&str>) -> Option<usize> {
     let shared = all.clone().filter(|s| own.contains(&*s.name)).count();
     (shared > 0 && shared * 2 >= all.count()).then_some(shared)
 }
+
+/// Why an outfit has to be looked at if nothing tells for which body it is.
+pub const UNSURE: &str = "its files do not say which body it is for";
 
 /// Behind every set that names its body.
 const UNKNOWN: usize = usize::MAX;

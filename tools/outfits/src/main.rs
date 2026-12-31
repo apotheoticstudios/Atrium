@@ -255,6 +255,11 @@ fn run(input: Input) -> Result<u8, String> {
     let mut state = state.map_err(|e| e.to_string())?;
     answers.before = state.as_ref().map_or(Vec::new(), |s| s.automatic.clone());
     let mut plan = plan(&project, &answers, shaped.contains(&true));
+    // No body matters for a hat.
+    let is_hat = |mesh: &str, set: &str| parts::part(mesh, set) == Some("helmet");
+    let is_hat = |doubt: &Doubt| doubt.mesh.as_ref().is_some_and(|m| is_hat(m, &doubt.name));
+    plan.guessed.retain(|doubt| !is_hat(doubt));
+    no_change(&mut plan);
     parts::take_off(&mut plan, &input.off);
     if let Some((mesh, file)) = &input.shape {
         let mut all = plan.builds.iter().flat_map(|build| {
@@ -407,6 +412,31 @@ fn give_up(build: &Build, set: &Set, state: &mut State) {
 }
 
 /// Notes a mesh that was built, and compares it with the one of the mod.
+/// Says so if neither the body nor the chosen shape has a slider of an outfit.
+fn no_change(plan: &mut Plan) {
+    let moved = |set: &Set| {
+        let own = set.sliders.iter().filter(|own| own.shapes);
+        own.map(|own| own.name.clone()).collect::<HashSet<_>>()
+    };
+    for build in plan.builds.iter().filter(|build| !build.preset.plain) {
+        let Ok(values) = size::values(build) else {
+            continue;
+        };
+        let bodies = build.sets.iter().filter(|set| plan::is_body(set));
+        let mut known: HashSet<_> = bodies.flat_map(moved).collect();
+        known.extend(values.into_keys());
+        let unsure = plan.guessed.iter_mut();
+        for doubt in unsure.filter(|doubt| doubt.why == plan::UNSURE) {
+            let is_it = |set: &&Set| Some(&set.output) == doubt.mesh.as_ref();
+            let set = build.sets.iter().find(is_it);
+            if set.is_some_and(|set| moved(set).is_disjoint(&known)) {
+                doubt.why =
+                    "your shape does not change it, since it was not made for your body".into();
+            }
+        }
+    }
+}
+
 fn note(project: &Project, build: &Build, set: &Set, state: &mut State) {
     state.note(build, set, Some(true));
     let mesh = set.meshes().pop().unwrap_or_default();
