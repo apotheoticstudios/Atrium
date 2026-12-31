@@ -76,7 +76,13 @@ const small = (key: string) => {
   return key.slice(0, key.length - own.length).toLowerCase() + own
 }
 const keyOf = (menu: Pick<ModMenu, 'name'>, id = '') => small(menu.name + '\n' + id)
-const idOf = (menu: ModMenu, setting: ModSetting) => keyOf(menu, setting.id)
+/** There can be 27,000 settings, and each change asks for all of their IDs several times. */
+const IDS = new WeakMap<ModSetting, string>()
+const idOf = (menu: ModMenu, setting: ModSetting) => {
+  const known = IDS.get(setting) ?? keyOf(menu, setting.id)
+  IDS.set(setting, known)
+  return known
+}
 /** A change that waits for Save: a value, or whether something is set in every save. */
 type Draft = { value: Value; reset?: boolean } | { on: boolean }
 /** In the order in which they were made, by `idOf`. A mod has no ID there, and everything no name. */
@@ -282,7 +288,7 @@ const WARNS = [
 export const harmOf = (setting: ModSetting, value: Value) => {
   const { default: brought } = setting
   // What the mod came with is what its author wants.
-  if (value === null || value === brought) return
+  if (value === null || value === brought || (brought === null && value !== false)) return
   const help = plain(setting.help)
   const isFix = /\bfix(es)?\b.*\bcrash/i.test(`${nameOf(setting)}: ${help}`)
   if (isFix && value === false) return 'This is off, but it fixes a crash.'
@@ -942,11 +948,15 @@ export function ModSettings({
       valueOf(menu, setting) !== (setting.default ?? setting.value),
     [valueOf],
   )
-  const changedOf = (menus: ModMenu[]) =>
-    menus.reduce((sum, menu) => {
-      const settings = menu.pages.flatMap(({ settings }) => settings)
-      return sum + settings.filter((setting) => differs(menu, setting)).length
-    }, 0)
+  /** How many of each mod differ. */
+  const changedOf = useMemo(() => {
+    const numberOf = (menu: ModMenu) =>
+      menu.pages.reduce(
+        (sum, { settings }) => sum + settings.filter((one) => differs(menu, one)).length,
+        0,
+      )
+    return new Map((all?.mods ?? []).map((menu) => [menu, numberOf(menu)]))
+  }, [all, differs])
   /** One that was undone here stays, so that no line jumps. */
   const changed = useMemo(() => {
     const mods = found.flatMap(({ menu, pages }) => {
@@ -955,12 +965,9 @@ export function ModSettings({
         .filter((setting) => differs(menu, setting) || touched.has(idOf(menu, setting)))
       return settings.length ? [{ menu, settings }] : []
     })
-    const total = mods.reduce(
-      (sum, { menu, settings }) => sum + settings.filter((one) => differs(menu, one)).length,
-      0,
-    )
+    const total = found.reduce((sum, { menu }) => sum + changedOf.get(menu)!, 0)
     return { total, mods }
-  }, [found, touched, differs])
+  }, [found, touched, differs, changedOf])
   /** The newest first, as long as there is something to undo. */
   const earlier = useMemo(() => {
     return log
@@ -1337,7 +1344,7 @@ export function ModSettings({
       ),
     )
   const busy = off ?? (state || undefined)
-  const sum = changedOf(all.mods)
+  const sum = [...changedOf.values()].reduce((sum, number) => sum + number, 0)
   const unsaved = waiting.flatMap(({ key, line }) =>
     line && refused.has(key) ? [`“${nameOf(line.setting)}” of ${plain(line.menu.title)}`] : [],
   )
@@ -1515,7 +1522,7 @@ export function ModSettings({
                     <RailLine
                       name={plain(menu.title)}
                       here={menu === open?.menu}
-                      own={changedOf([menu]) > 0}
+                      own={changedOf.get(menu)! > 0}
                       worst={menu.damaged ? DAMAGED : harmed.has(menu.name) ? HARM : undefined}
                       end={menu.damaged ? '' : total.toLocaleString('en-US')}
                       go={() => {
