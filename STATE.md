@@ -3,7 +3,7 @@
 The handoff between agents. Read it before you start and update it before you stop.
 Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT.md). Git has the history.
 
-**Updated:** 2026-12-31, at commit `e3da49d`
+**Updated:** 2026-12-31, at commit `1a04c82`
 
 ## How to use this file
 
@@ -17,7 +17,6 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-- Session Atrium pages, 2026-12-31: a beginner's guide and the text for the page on Nexus Mods, with pictures. Files: `docs/guide.md`, `docs/nexus-page.md`, `docs/pictures`, `README.md`.
 - A faster **Move library** and **Check library files**, 2026-12-31: in `crates/storage/src` `place.rs`, `unpack/threads.rs` and only `verify` with its tests in `health.rs`; in `ui/features` `CheckFiles.tsx`, `Rescue.tsx` and only `Bar` in `Dialog.tsx`.
 - Two mods that do not work together, 2026-12-31: a mark in the menu of a mod, a line on Problems, and the same rules of collections. It takes format 15 of the library. Files: in `crates/storage/src` `lib.rs`, `library.rs` (only `delete_version`), `needs.rs`, `clashes.*`, `requests.rs`, `solved.rs` (only `counts`), `backups.rs` (tests), `collections/manifest.rs`, `collections/profile.rs`; in `ui` `problems.ts`, `main.tsx`, `App.tsx`, `tests/app.tsx`, `features/ModNeeds.tsx`, `Clashes.tsx`, `Mods.tsx`, `Problems.tsx`, `fixes.ts`.
 
@@ -181,5 +180,6 @@ For each row: its ID and build, what you did, what you expected, what happened, 
 
 ## Waiting for the owner
 
+- The page on Nexus Mods: its text is in `docs/nexus-page.md`, and nothing is posted. `owner:` marks what to decide there. `limit:` marks what is only true for this version, also in `docs/guide.md`. A change that ends such a limit takes these lines out.
 - When may Atrium deploy to a real Skyrim folder? Normal builds cannot do it until this is decided.
 - "Newest" in the version changer updates the real Steam copy. Ask before testing it.
