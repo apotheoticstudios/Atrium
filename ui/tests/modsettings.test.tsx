@@ -2205,6 +2205,21 @@ test('a page has the two columns of the game, and rows without anything take no 
   ])
 })
 
+test('the open mod is in sight when the search ends', async () => {
+  const seen: string[] = []
+  Element.prototype.scrollIntoView = function () {
+    seen.push(this.textContent!)
+  }
+  await open()
+  await type(labelled('Search all settings'), 'rain')
+  await act(async () => lineOf('Quiet Rain')!.click())
+  seen.length = 0
+  await type(labelled('Search all settings'), '')
+  expect(seen).toEqual([lineOf('Quiet Rain')!.textContent])
+  // @ts-expect-error jsdom has none.
+  delete Element.prototype.scrollIntoView
+})
+
 test('a key of SkyUI that only counts in menus is no second use of it', async () => {
   const mods = structuredClone(MODS)
   const key = (id: string, title: string, value: number) =>

@@ -2,6 +2,7 @@ import {
   Fragment,
   useCallback,
   useEffect,
+  useLayoutEffect,
   useId,
   useMemo,
   useRef,
@@ -928,6 +929,13 @@ export function ModSettings({
       .sort((a, b) => order.compare(plain(a.menu.title), plain(b.menu.title)))
   }, [all, wanted, has])
 
+  /** The lines at the left. The open one stays in sight, also when the search ends. */
+  const rail = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    const line = rail.current?.querySelector('[aria-current=true]')
+    line?.scrollIntoView?.({ block: 'nearest' })
+  }, [wanted, chosen])
+
   /** Not as the mod brought it. If nobody knows that, not as it was saved. */
   const differs = useCallback(
     (menu: ModMenu, setting: ModSetting) =>
@@ -1438,7 +1446,7 @@ export function ModSettings({
               setAt(0)
             }}
           />
-          <div className="scroll" {...railKeys}>
+          <div className="scroll" ref={rail} {...railKeys}>
             {allKeys.lines.length > 0 && pinned && (
               <RailLine
                 name="All keys"
