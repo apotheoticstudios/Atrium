@@ -624,6 +624,7 @@ test('a group can wear what was picked for it, and single clothes can be for nob
 
   await open('Your mods')
   await press('Shop')
+  expect(tile('Fine clothes of Shop', 'Velvet Coat').textContent).toContain('For 2 people')
   await choose('Fine clothes of Shop', 'Silk Dress')
   expect(tile('Fine clothes of Shop', 'Silk Dress').textContent).toContain('Nobody wears it')
   await type(select('What Hat is'), 'simple')

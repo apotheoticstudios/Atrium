@@ -60,6 +60,8 @@ const EVERYONE = ''
 const MODS = '*'
 /** What the place of one mod starts with. No group has a name like that. */
 const MOD = '*'
+/** The group with both sides of the war. */
+const ARMIES = 'Soldiers'
 /** Clothes that stay away because they cover too little. */
 const BARE = MODS + 'bare'
 const hasClothes = (mod: ClothingMod) => Object.keys(mod.kinds).length > 0
@@ -144,6 +146,18 @@ export function Clothing({
       ),
     [is, clothes, bare],
   )
+  /** Who gets a thing, by its ID. */
+  const wearers = useMemo(() => {
+    const all = new Map<string, string[]>()
+    for (const { id: who, gets, or = [] } of is?.plan?.npcs ?? [])
+      for (const { id, pieces = [] } of [gets, ...or])
+        for (const one of [id, ...pieces]) {
+          const own = all.get(one)
+          if (own) own.push(who)
+          else all.set(one, [who])
+        }
+    return all
+  }, [is])
   const known = useMemo(() => [...closets.values()].map(({ all }) => all), [closets])
   const single = useMemo(() => garments(known), [known])
   if (deploy || !is)
@@ -442,16 +456,22 @@ export function Clothing({
                 find="Find clothes"
                 many
                 large
-                all={own.map(({ all: [one], name }) => ({
-                  value: one!.id,
-                  name,
-                  about: one!.left
-                    ? 'Nobody wears it'
-                    : stays(one!.id)
-                      ? 'Covers too little'
-                      : undefined,
-                  picture: <Picture of={one!.id} pictures={pictures} />,
-                }))}
+                all={own.map(({ all, name }) => {
+                  const { id, left } = all[0]!
+                  const n = new Set(all.flatMap(({ id }) => wearers.get(id) ?? [])).size
+                  return {
+                    value: id,
+                    name,
+                    about: left
+                      ? 'Nobody wears it'
+                      : stays(id)
+                        ? 'Covers too little'
+                        : n && !looking
+                          ? `For ${people(n)}`
+                          : undefined,
+                    picture: <Picture of={id} pictures={pictures} />,
+                  }
+                })}
                 chosen={(id) => clothes[id] !== null && !stays(id)}
                 disabled={saving}
                 press={(id) => {
@@ -611,6 +631,12 @@ export function Clothing({
           <>
             {!outfits.length && (
               <p className="t-body muted">Choose one or more. Nothing changes before that.</p>
+            )}
+            {outfits.length === 1 && rule.name === ARMIES && (
+              <p className="t-body">
+                The two armies never look the same. Choose one more, or one of them keeps its own
+                clothes.
+              </p>
             )}
             <Pick
               label={`Outfits for ${rule.name}`}
