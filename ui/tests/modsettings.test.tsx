@@ -1736,6 +1736,24 @@ test('a key says what it is for, not how its file writes it', () => {
   expect(helpOf(number)).toBe('A scan code')
 })
 
+test('the arrows go through the mods, and Tab leaves them', async () => {
+  await open()
+  const all = [...document.querySelectorAll<HTMLElement>('.at-bench .scroll button')]
+  const press = async (key: string, shiftKey = false) => {
+    const event = new KeyboardEvent('keydown', { key, shiftKey, bubbles: true, cancelable: true })
+    await act(async () => document.activeElement!.dispatchEvent(event))
+    return [all.indexOf(document.activeElement as HTMLElement), event.defaultPrevented]
+  }
+  all[0].focus()
+  expect(await press('ArrowUp')).toEqual([0, true])
+  expect(await press('ArrowDown')).toEqual([1, true])
+  expect(await press('End')).toEqual([all.length - 1, true])
+  expect(await press('ArrowUp')).toEqual([all.length - 2, true])
+  // The browser goes on from the last or the first one.
+  expect(await press('Tab')).toEqual([all.length - 1, false])
+  expect(await press('Tab', true)).toEqual([0, false])
+})
+
 test('a damaged file says so, and gives way to the one of the mod', async () => {
   const mods = structuredClone(MODS)
   const rain = mods.mods[1]

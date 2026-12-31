@@ -35,7 +35,7 @@ import { hint } from './Hint'
 import { chordOf, codeOf, GOOD, isHeld, keyName, kindOf, mouseCode, pressOf } from './keys'
 import { Keyboard, type KeyUse } from './Keyboard'
 import type { Note } from './Notice'
-import { RailLine, type Worst } from './Rail'
+import { RailLine, railKeys, type Worst } from './Rail'
 import { Tool } from './Toolbar'
 import { count, list, moment } from './words'
 
@@ -1306,7 +1306,7 @@ export function ModSettings({
               setAt(0)
             }}
           />
-          <div className="scroll">
+          <div className="scroll" onKeyDown={railKeys}>
             {allKeys.count > 0 && pinned && (
               <RailLine
                 name="All keys"

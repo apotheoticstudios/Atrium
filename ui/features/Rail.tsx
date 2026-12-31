@@ -1,7 +1,25 @@
+import type { KeyboardEvent } from 'react'
 import { Icon, type IconName } from '../icons'
 import { hint } from './Hint'
 
 export type Worst = { icon: IconName; name: string; color: string }
+
+/** For the element around the lines: the arrows, Home and End go through them. Tab leaves them, since
+ * there can be hundreds. */
+export function railKeys(e: KeyboardEvent<HTMLElement>) {
+  const all = [...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled)')]
+  const at = all.indexOf(document.activeElement as HTMLElement)
+  if (at < 0 || e.altKey || e.ctrlKey || e.metaKey) return
+  if (e.key === 'Tab') {
+    // From there, the browser itself goes on to what comes next.
+    all.at(e.shiftKey ? 0 : -1)!.focus({ preventScroll: true })
+    return
+  }
+  const to = { ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: all.length - 1 }[e.key]
+  if (to === undefined) return
+  e.preventDefault()
+  all[to]?.focus()
+}
 
 /** One of the lines at the left of a page that say what the list beside them shows. */
 export function RailLine({
