@@ -27,7 +27,7 @@ use atrium_storage::{
     Action, DeploymentPlan, DeploymentState, Failure, Inspect, LastResult, LibraryFile, Progress,
     Report, Resolution, Store, Target, Workspace,
 };
-use imports::offer;
+use imports::dropped;
 use rfd::AsyncFileDialog;
 use std::{
     collections::HashMap,
@@ -769,8 +769,10 @@ fn main() {
                 if sites::may_ask(window.label()) =>
             {
                 let app = window.app_handle();
-                let offers = logs::check(app, Source::Library, None, offer(app, paths));
-                let _ = window.emit("zip-drop", offers);
+                for offers in dropped(app, paths) {
+                    let offers = logs::check(app, Source::Library, None, offers);
+                    let _ = window.emit("zip-drop", offers);
+                }
             }
             WindowEvent::Focused(true) if sites::may_ask(window.label()) => {
                 runs::LOOK_AGAIN.store(true, std::sync::atomic::Ordering::Relaxed)

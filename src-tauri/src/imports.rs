@@ -24,6 +24,8 @@ use tauri::{ipc::Response, AppHandle, Emitter, Manager};
 
 /// The file types of mods on Nexus Mods. An EXE only counts if there is an archive in it.
 pub const ARCHIVES: [&str; 4] = ["zip", "7z", "rar", "exe"];
+/// More than most people have in their folder for downloads.
+const MOST: usize = 500;
 
 #[derive(Default)]
 pub struct Offers {
@@ -79,23 +81,48 @@ fn queue(app: &AppHandle) -> MutexGuard<'_, Offers> {
     queue.unwrap_or_else(PoisonError::into_inner)
 }
 
+fn is_archive(path: &Path) -> bool {
+    let extension = path.extension().unwrap_or_default();
+    let is_file = path.symlink_metadata().is_ok_and(|meta| meta.is_file());
+    is_file && ARCHIVES.iter().any(|e| extension.eq_ignore_ascii_case(e))
+}
+/// Says which files cannot be mods, if there are any.
+fn refuse(paths: &[PathBuf]) -> Result<(), Failure> {
+    let mut others = paths.iter().filter(|path| !is_archive(path));
+    let Some(first) = others.next() else {
+        return Ok(());
+    };
+    let first = first.file_name().unwrap_or_default().to_string_lossy();
+    let what = match others.count() {
+        0 => format!("{first} is not an archive"),
+        1 => format!("{first} and one more are not archives"),
+        more => format!("{first} and {more} more are not archives"),
+    };
+    Err(Failure {
+        code: "NOT_ZIP",
+        message: format!("{what}. Choose ZIP, 7z, RAR or self-extracting EXE files. Folders and links do not work here.").into(),
+    })
+}
+/// Offers what was dropped on the window. The archives do not have to wait for a drop without the
+/// other files.
+pub fn dropped(app: &AppHandle, paths: &[PathBuf]) -> Vec<Result<Vec<Offer>, Failure>> {
+    let paths = paths.iter().cloned();
+    let (archives, others): (Vec<_>, Vec<_>) = paths.partition(|path| is_archive(path));
+    let parts = [archives, others].into_iter();
+    let parts = parts.filter(|part| !part.is_empty());
+    parts.map(|part| offer(app, &part)).collect()
+}
 pub fn offer(app: &AppHandle, paths: &[PathBuf]) -> Result<Vec<Offer>, Failure> {
-    if paths.len() > 32 {
-        return Err(Failure::new(
-            "TOO_MANY",
-            "Choose up to 32 archives at a time.",
-        ));
+    if paths.len() > MOST {
+        return Err(Failure {
+            code: "TOO_MANY",
+            message: format!("Choose up to {MOST} archives at a time.").into(),
+        });
     }
+    refuse(paths)?;
     let mut result = Vec::new();
     for path in paths {
         let meta = path.symlink_metadata()?;
-        let extension = path.extension().unwrap_or_default();
-        if !meta.is_file() || !ARCHIVES.iter().any(|e| extension.eq_ignore_ascii_case(e)) {
-            return Err(Failure::new(
-                "NOT_ZIP",
-                "Choose ZIP, 7z, RAR or self-extracting EXE archives. Folders and links do not work here.",
-            ));
-        }
         let filename = path.file_name().unwrap_or_default().to_string_lossy();
         result.push(Offer {
             token: queue(app).add(path.clone(), None),
@@ -414,4 +441,33 @@ pub async fn import_zip(
     .await;
     logs::import(&app, &path, &title, &result);
     result
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_is_no_archive_is_named() {
+        // The sources of this package stand in for a folder with files of any kind.
+        let at = |name: &str| Path::new(env!("CARGO_MANIFEST_DIR")).join(name);
+        let said = |names: &[&str]| {
+            let paths: Vec<_> = names.iter().map(|name| at(name)).collect();
+            let refused = refuse(&paths).err();
+            refused.map(|failure| failure.message.split_once(". ").unwrap().0.to_owned())
+        };
+        let packed = "../crates/storage/src/unpack/bzip2.zip";
+        assert_eq!(said(&[packed]), None);
+        for (names, text) in [
+            (&["Cargo.toml"][..], "Cargo.toml is not an archive"),
+            (&[packed, "gone.zip"], "gone.zip is not an archive"),
+            (&["src", "build.rs"], "src and one more are not archives"),
+            (
+                &["src", "build.rs", "gone.zip"],
+                "src and 2 more are not archives",
+            ),
+        ] {
+            assert_eq!(said(names).as_deref(), Some(text));
+        }
+    }
 }
