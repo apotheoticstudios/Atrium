@@ -10,7 +10,7 @@ use crate::{
     installer::is_known,
     launcher::{distinct, kind_of, small_text, steam_roots, Check},
     library::{self, digest_of, object, stored, Progress},
-    looks,
+    looks, mod_settings,
     needs::Need,
     path_key::fold,
     place::{at_once, OPENING},
@@ -155,6 +155,7 @@ impl Store {
             all.extend(self.outdated(&target.id, &analysis)?);
             all.extend(self.update_due(target)?);
             all.extend(self.skyhud(&analysis)?);
+            all.extend(self.damaged_settings(mod_settings::PROGRAM.find(), target, &analysis));
             let game = state.game.map(|game| PathBuf::from(game.folder));
             all.extend(game.as_deref().and_then(|game| lost_keys(&analysis, game)));
             let data = game.map(|game| game.join("Data"));

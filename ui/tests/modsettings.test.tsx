@@ -17,6 +17,7 @@ import {
   type Value,
   wanting,
 } from '../modsettings'
+import type { Problem } from '../problems'
 import type { Desk } from '../requests'
 import {
   app,
@@ -27,6 +28,7 @@ import {
   labelled,
   mount,
   press,
+  problems,
   profile,
   query,
   text,
@@ -147,6 +149,8 @@ async function open(
     theirs?: () => Promise<void> | void
     /** Without it, a change is in the list afterwards, as in the files. */
     asIs?: boolean
+    /** What the page Problems has. */
+    wrong?: Problem[]
   } = {},
 ) {
   await dispatch({ type: 'load' })
@@ -196,7 +200,8 @@ async function open(
       return null
     })
   }) as Desk['ask']
-  await mount({ desk: { ...desk, ask } })
+  const list = async () => more.wrong ?? []
+  await mount({ desk: { ...desk, ask }, problems: { ...problems, list } })
   await wait(200)
   await openMenus()
   await wait(100)
@@ -1770,9 +1775,18 @@ test('a damaged file says so, and gives way to the one of the mod', async () => 
   const whole = structuredClone(rain)
   const damaged = 'SKSE/Plugins/Rain.ini: It is empty.'
   Object.assign(rain, { pages: [], damaged })
-  const { sent, lists } = await open({ mods, asIs: true })
+  const wrong: Problem = {
+    ...{ key: 'DAMAGED_SETTINGS:Rain.ini', level: 'warning', title: 'Damaged', text: '' },
+    ...{ files: [], mods: [], fix: null, silenced: false },
+  }
+  const { sent, lists } = await open({ mods, asIs: true, wrong: [wrong] })
   expect(lineOf('Quiet Rain')!.textContent).toBe('Quiet RainIts settings file is damaged')
-  await act(async () => lineOf('Quiet Rain')!.click())
+  // Problems leads here too.
+  await press('Close')
+  await visit('problems')
+  await until(() => button('Open Mod settings'))
+  await press('Open Mod settings')
+  await until(() => document.querySelector('.at-mcm h3'))
   expect(say()).toContain(damaged)
   expect(text('.at-mcm h3')).toBe('Its settings file is damaged')
   const before = lists()

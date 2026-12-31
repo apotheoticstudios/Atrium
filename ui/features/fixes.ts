@@ -14,6 +14,8 @@ import { count, list } from './words'
 export const OUTDATED = 'OUTDATED_OUTPUT:'
 export const LAST_RUN = 'LAST_RUN:'
 const CLASH = 'CLASH:'
+/** Before the name of the mod in Mod settings. */
+const DAMAGED = 'DAMAGED_SETTINGS:'
 export const PLUGIN = /\.es[mpl]$/i
 /** Tools that make the animations of mods work. */
 const BEHAVIOUR = ['pandora', 'nemesis', 'fnis']
@@ -74,6 +76,7 @@ export function fixesOf({
   update,
   find,
   report,
+  settings,
   unclash,
 }: {
   /** The newest versions come first. */
@@ -100,6 +103,8 @@ export function fixesOf({
   find: () => void
   /** Shows the last run of Skyrim. */
   report: () => void
+  /** Opens Mod settings at this mod. */
+  settings: (name: string) => void
   /** Takes back that two mods do not work together. */
   unclash: (one: string, other: string) => Promise<void>
 }) {
@@ -317,6 +322,10 @@ export function fixesOf({
     if (key === 'Runtime' || key === 'Skyrim version')
       return { label: 'Open Settings', leads: true, go: () => go('settings', 'Game') }
     if (key.startsWith(LAST_RUN)) return { label: 'Show report', leads: true, go: report }
+    if (key.startsWith(DAMAGED)) {
+      const name = key.slice(DAMAGED.length)
+      return { label: 'Open Mod settings', leads: true, go: () => settings(name) }
+    }
     if (key === 'Plugins' || key === 'plugin_old' || PLUGIN.test(key)) {
       const own = mods[0] ?? plugins?.find((plugin) => plugin.name === key)?.variantId
       return { label: 'Show in Plugins', leads: true, go: () => go('plugins', own ?? undefined) }

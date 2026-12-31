@@ -4,6 +4,7 @@ use crate::{
     check,
     clothing::Files,
     events::now,
+    health::Problem,
     helper::{inside, Helper},
     launcher::is_regular,
     library,
@@ -58,6 +59,9 @@ const PATIENCE: Duration = Duration::from_secs(30);
 pub(crate) const SUBJECT: &str = "Mod settings";
 /// What the record calls the files of a mod with settings, however somebody names the mod.
 const SAVED: &str = "Settings that were changed in Atrium";
+
+/// Before the name of the file, as the page Problems knows it too.
+const DAMAGED: &str = "DAMAGED_SETTINGS:";
 
 /// What the user wants in every save.
 const IN_SAVES: &str = "skse/plugins/atriumsettings.txt";
@@ -229,6 +233,45 @@ impl Store {
         drop(managed);
         self.name_plugins(&from, &mut all.mods)?;
         Ok(all)
+    }
+
+    /// Files with settings that nothing can read. Without the program or before a deployment, nobody
+    /// knows of any.
+    pub(crate) fn damaged_settings(
+        &self,
+        program: Option<PathBuf>,
+        target: &Target,
+        analysis: &Analysis,
+    ) -> Vec<Problem> {
+        let found = |program: PathBuf| -> Result<Vec<Problem>> {
+            let data = self.deployed_data(&target.id, false)?;
+            let (first, from) = self.originals(analysis, &data)?;
+            let mut mods = list(&program, &data, first.path())?.mods;
+            mods.retain(|one| one.damaged.is_some());
+            self.name_plugins(&from, &mut mods)?;
+            let problem = |one: Mod| {
+                let said = one.damaged.unwrap_or_default();
+                let file = said.split(": ").next().unwrap_or_default();
+                let text = "Nothing can read this file, so the mod may forget your settings or not work. Mod settings can put back the one that the mod brought.";
+                Problem {
+                    key: format!("{DAMAGED}{}", one.name),
+                    level: "warning",
+                    title: format!("The settings of {} are damaged", one.title),
+                    text: text.into(),
+                    files: vec![file.into()],
+                    mods: from
+                        .get(&one.name.to_lowercase())
+                        .cloned()
+                        .into_iter()
+                        .collect(),
+                    ..Problem::default()
+                }
+            };
+            Ok(mods.into_iter().map(problem).collect())
+        };
+        // The window for them says what went wrong.
+        let all = program.map(found);
+        all.and_then(Result::ok).unwrap_or_default()
     }
 
     /// The settings that a profile has of its own, also if it is not deployed. Files that no mod
@@ -910,6 +953,17 @@ mod tests {
         );
         // Without the folders above Data.
         assert!(lamp["damaged"].as_str().unwrap().starts_with("SKSE"));
+
+        let target = world.target();
+        let store = &mut world.store;
+        let analysis = store.checked(&target).unwrap();
+        let all = store.damaged_settings(stand_in(), &target, &analysis);
+        let [one] = &all[..] else { panic!("{all:?}") };
+        assert_eq!(one.key, "DAMAGED_SETTINGS:Lamp.ini");
+        assert_eq!(one.title, "The settings of Lamps are damaged");
+        assert_eq!(one.files, ["SKSE/Plugins/Lamp.ini"]);
+        assert_eq!(one.mods.len(), 1);
+        assert!(store.damaged_settings(None, &target, &analysis).is_empty());
     }
 
     #[test]

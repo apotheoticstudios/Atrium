@@ -44,7 +44,7 @@ import { Logs } from './features/Logs'
 import { Clothing } from './features/Clothing'
 import { useClothing, useLooks, useReport } from './features/dress'
 import { Looks } from './features/Looks'
-import { ModSettings } from './features/ModSettings'
+import { ModSettings, SAVES } from './features/ModSettings'
 import { Outfits } from './features/Outfits'
 import type { Chosen } from './features/Person'
 import { BUILDING, useOutfits } from './features/builds'
@@ -1149,6 +1149,7 @@ export function App(props: AppProps) {
     update: () => void deploy.update('update').then(health.again),
     find: () => void findGame(),
     report: () => void showRun(),
+    settings: (name) => opener('settings', SAVES + name)?.(),
     async unclash(one, other) {
       try {
         await props.problems!.setClash(one, other, false)

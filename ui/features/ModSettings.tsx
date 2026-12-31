@@ -46,7 +46,7 @@ const EARLIER = '\t'
 const FRESH = '\f'
 const THEIRS = '\v'
 /** The page for what is set in every save. The window can open there too, or at the mod behind it. */
-const SAVES = '\r'
+export const SAVES = '\r'
 /** What a setting was until a change here was saved. */
 type Before = {
   at: number
