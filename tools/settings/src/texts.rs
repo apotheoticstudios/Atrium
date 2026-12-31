@@ -82,6 +82,14 @@ impl Texts {
     }
 }
 
+/// The form of a number, such as `{0} seconds`. Nothing if only the game knows it.
+pub fn format(text: &str, shown: &str) -> String {
+    // The place for the number can be lost when it is translated.
+    let mut both = [shown, text].into_iter();
+    let found = both.find(|format| format.contains('{'));
+    found.unwrap_or_default().trim_start_matches('$').into()
+}
+
 /// Whether this is still the name of a text that no file has.
 pub fn is_unknown(text: &str, translated: &str) -> bool {
     text.strip_prefix('$') == Some(translated) && !translated.contains(' ')

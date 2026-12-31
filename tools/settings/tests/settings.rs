@@ -400,7 +400,7 @@ fn shows_the_files_of_skse_plugins() {
         ["fSpeed:Light", "number", 1.5, ""],
         ["sColor:Light", "text", "#ff8000 or # none", ""],
         ["sEmpty:Light", "text", "", ""],
-        ["iKey:light", "text", "0x2A", ""],
+        ["iKey:light", "key", 42, UNSURE],
     ]);
     assert_eq!(short(&data, "Torch.ini"), expected);
     let expected = json!([
@@ -411,6 +411,83 @@ fn shows_the_files_of_skse_plugins() {
         ["sName:Fixes", "text", "a \"b\" # c", ""],
     ]);
     assert_eq!(short(&data, "Fixes.toml"), expected);
+}
+
+const UNSURE: &str = "The file has a number for it. If this key does nothing in the game, its mod counts keys in another way.";
+
+#[test]
+fn the_files_that_belong_to_a_plugin_by_their_names_are_there_too() {
+    let data = Data::new("own-folder");
+    let _ = fs::remove_dir_all(data.0.join("MCM"));
+    let plugins = "SKSE/Plugins/";
+    data.write(&format!("{plugins}Torch.dll"), "");
+    let own = "[Light]\nShowSmoke=1\nHotkey=34\n";
+    for file in [
+        "Torch/torch.ini",
+        "Torch/UserSettings.toml",
+        // These can be anything.
+        "Torch/Rules.ini",
+        "Torch/Deep/Settings.ini",
+        "Other/Settings.ini",
+    ] {
+        data.write(&format!("{plugins}{file}"), own);
+    }
+    let json = r#"{"Light": {"on": true, "toggleKey": "0x1F", "size": 1.5}, "list": [1]}"#;
+    for file in ["torch.json", "Torch/Config.json", "Other.json"] {
+        data.write(&format!("{plugins}{file}"), json);
+    }
+    // No settings, or nothing that can be read.
+    data.write(&format!("{plugins}Torch/Styles.json"), "[1, 2]");
+    data.write(&format!("{plugins}Torch/Options.json"), "{");
+    let many: Vec<_> = (0..400).map(|n| format!("\"npc{n}\": {n}")).collect();
+    data.write(
+        &format!("{plugins}Torch/Controls.json"),
+        format!("{{{}}}", many.join(",")),
+    );
+    let list = data.list();
+    assert_eq!(list["problems"], json!([]));
+    let mods = list["mods"].as_array().unwrap();
+    let names: Vec<_> = mods
+        .iter()
+        .map(|m| json!([m["name"], m["title"]]))
+        .collect();
+    assert_eq!(
+        Value::from(names),
+        json!([
+            ["Torch/torch.ini", "Torch"],
+            ["Torch/UserSettings.toml", "Torch: UserSettings"],
+            ["Torch/Config.json", "Torch: Config"],
+            ["torch.json", "torch"],
+        ])
+    );
+    let expected = json!([
+        ["ShowSmoke:Light", "toggle", true, ""],
+        ["Hotkey:Light", "key", 34, UNSURE],
+    ]);
+    assert_eq!(short(&data, "Torch/torch.ini"), expected);
+    let expected = json!([
+        ["Light/on", "toggle", true, ""],
+        ["Light/toggleKey", "key", 31, UNSURE],
+        ["Light/size", "number", 1.5, ""],
+    ]);
+    assert_eq!(short(&data, "Torch/Config.json"), expected);
+    for (name, id, value) in [
+        ("torch/Torch.ini", "ShowSmoke:Light", "false"),
+        ("Torch/torch.ini", "Hotkey:Light", "35"),
+        ("Torch/Config.json", "Light/on", "false"),
+        ("Torch/Config.json", "Light/toggleKey", "46"),
+        ("Torch/Config.json", "Light/size", "2"),
+    ] {
+        data.run("set", &[name, id, value]).unwrap();
+    }
+    assert_eq!(
+        data.text("SKSE/Plugins/Torch/torch.ini"),
+        "[Light]\nShowSmoke=0\nHotkey=35\n"
+    );
+    let expected = r#"{"Light": {"on": false, "toggleKey": "0x2E", "size": 2.0}, "list": [1]}"#;
+    assert_eq!(data.text("SKSE/Plugins/Torch/Config.json"), expected);
+    assert_eq!(data.text("SKSE/Plugins/torch.json"), json);
+    assert_eq!(data.text("SKSE/Plugins/Other/Settings.ini"), own);
 }
 
 #[test]
@@ -436,7 +513,7 @@ fn a_change_in_a_plugin_file_keeps_every_other_byte() {
             "red;blue",
         ),
         (INI, "sEmpty:Light", "x = y", "sEmpty=", "sEmpty=x = y"),
-        (INI, "iKey:light", "0x2B", "iKey=0x2A", "iKey=0x2B"),
+        (INI, "iKey:light", "43", "iKey=0x2A", "iKey=0x2B"),
         (TOML, "bCrash:Fixes", "false", "= true  ", "= false  "),
         (TOML, "fTime:Fixes", "3", "= 1.0", "= 3.0"),
         (TOML, "sPath:Fixes", "D:\\", "'C:\\new'", "\"D:\\\\\""),
@@ -949,12 +1026,13 @@ fn menus_that_live_in_the_save_are_shown_and_changed() {
     };
     assert_eq!(names("name"), ["LampMenu", "RainMenu"]);
     assert_eq!(names("title"), ["Magic Lamp", "Quiet Rain"]);
-    // The button is no setting, and nobody can say which of the twins is meant.
+    // Nothing here says whether the text is a button, and which of the twins is meant.
     let twin = json!(["Look", "", "Twin", "game", null, null]);
     assert_eq!(
         short(0),
         json!([
             ["", "", "Lamp burns", "save", true, true],
+            ["", "", "Install", "game", "Click", null],
             ["Look", "Light", "Size", "save", 1.5, 1.5],
             ["Look", "Light", "Glow", "save", "#ff8000", "#ff8000"],
             ["Look", "Light", "Shape", "save", "Round", "Round"],
@@ -965,7 +1043,7 @@ fn menus_that_live_in_the_save_are_shown_and_changed() {
         ])
     );
     // Without its entries, nobody can say what fits.
-    let unread = json!(["Weather", "", "Unread", "game", null, null]);
+    let unread = json!(["Weather", "", "Unread", "game", "Some", null]);
     let drops = |now: f64| json!(["Weather", "", "Drops", "save", now, 0.1]);
     assert_eq!(short(1), json!([unread, drops(0.1)]));
     let list = data.list();
@@ -1009,7 +1087,10 @@ fn menus_that_live_in_the_save_are_shown_and_changed() {
             ["RainMenu", "$Rain\t\tUnread", "Some"],
             "can only be changed in the game",
         ),
-        (["LampMenu", "\t\tInstall", "Click"], "has no setting"),
+        (
+            ["LampMenu", "\t\tInstall", "Click"],
+            "can only be changed in the game",
+        ),
     ] {
         let refusal = set(&args).unwrap_err();
         assert!(refusal.contains(reason), "{refusal}");

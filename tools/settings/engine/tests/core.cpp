@@ -582,6 +582,55 @@ static void never_goes_in_a_circle()
 	CHECK(mod.chosen == "Hard");
 }
 
+// Texts that show their next value with each press, and one that is a button.
+class Turns : public Mod
+{
+public:
+	std::vector<std::string> all{ "Off", "Some", "All" };
+	std::size_t              now = 0;
+	std::string              title = "Lamps";
+
+	std::vector<std::string> pages() override { return {}; }
+	Raw                      raw() override { return { { 2, 2 }, { title, "Reset" }, { all[now], "Click" }, { 0, 0 } }; }
+	void                     press(int a_at) override
+	{
+		CHECK(a_at == 0);
+		++presses;
+		now = (now + 1) % all.size();
+	}
+};
+
+static void presses_a_text_until_it_is_right()
+{
+	Turns        mod;
+	const Wishes wishes{ {}, { wish("", "Lamps", Kind::turn, "all"), wish("", "Reset", Kind::turn, "Clicked") } };
+	auto         result = Session{ mod }.set("ModMenu", wishes);
+	CHECK(mod.presses == 2 && mod.now == 2 && result.set == 1 && result.failed.size() == 1 && result.failed[0].why == Verdict::kind);
+	CHECK(Session{ mod }.set("ModMenu", wishes).set == 0 && mod.presses == 2);
+	// The game can give a name back in other letters.
+	mod.title = "LAMPS";
+	mod.now = 0;
+	CHECK(Session{ mod }.set("ModMenu", wishes).set == 1 && mod.now == 2);
+	// Once around, and then it is as before.
+	mod.presses = 0;
+	result = Session{ mod }.set("ModMenu", { {}, { wish("", "Lamps", Kind::turn, "Many") } });
+	CHECK(mod.presses == 3 && mod.now == 2 && result.failed.size() == 1 && result.failed[0].why == Verdict::entry);
+	// It does nothing.
+	mod.all = { "Off" };
+	mod.presses = mod.now = 0;
+	result = Session{ mod }.set("ModMenu", wishes);
+	CHECK(mod.presses == 1 && result.failed[0].why == Verdict::entry);
+
+	// What the user pressed in the game counts for the next save too, but only of a text that is known as a choice.
+	const Place  lamps{ "", "", "Lamps" }, other{ "", "", "Other" };
+	const auto   shown = [](const Place& a_place, const char* a_value) { return Option{ a_place, Kind::shown, a_value, "", "", "", "", "", {}, false, 0 }; };
+	Wishes       own{ {}, { wish("", "Lamps", Kind::turn, "All") } };
+	const Menu   before{ "ModMenu", "", "", "", { shown(lamps, "All"), shown(other, "A") }, {} };
+	const Menu   after{ "ModMenu", "", "", "", { shown(lamps, "Some"), shown(other, "B") }, {} };
+	remember(own, before, after, true);
+	CHECK(own.all.size() == 1 && own.all[0].value == "Some");
+}
+
 int main(int, char** a_args)
 {
 	const std::string folder{ a_args[1] };
@@ -599,5 +648,6 @@ int main(int, char** a_args)
 	sets_a_whole_menu_once();
 	says_what_could_not_be_set();
 	never_goes_in_a_circle();
+	presses_a_text_until_it_is_right();
 	std::puts("All tests passed.");
 }

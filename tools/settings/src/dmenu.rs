@@ -1,6 +1,6 @@
 //! The pages that mods have for dMenu. A JSON file describes them, and an INI file has the values.
 use crate::json::short;
-use crate::menus::{Menus, Mod, Page, Place, Setting, at, is_wanted, or_empty, save};
+use crate::menus::{Look, Menus, Mod, Page, Place, Setting, at, is_wanted, or_empty, save};
 use crate::needs::Needs;
 use crate::value::{self, Kind};
 use crate::{entries, ini};
@@ -250,10 +250,16 @@ impl Entry {
         let [min, max, step] = [min, max, step].map(|number| number.map(short));
         Some(match self.r#type.as_str() {
             "checkbox" => Kind::Toggle,
-            "slider" => Kind::Slider { min, max, step },
+            "slider" => Kind::Slider {
+                min,
+                max,
+                step,
+                names: Vec::new(),
+            },
             "dropdown" => Kind::List {
                 options: self.options.clone(),
                 labels: self.options.clone(),
+                turns: false,
             },
             "textbox" => Kind::Text,
             "color" => Kind::Color,
@@ -349,6 +355,7 @@ impl Found {
             self.defaults.insert(id.clone(), default);
             settings.push(Setting {
                 needs: Needs::all(needs).told(&id),
+                look: Look::default(),
                 id,
                 group: group.into(),
                 title: name.clone(),

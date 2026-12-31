@@ -1,6 +1,7 @@
 //! The keys that Skyrim uses itself, with those that the player changed in the game.
 use atrium_plugins::archive;
 use serde::Serialize;
+use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
@@ -25,6 +26,21 @@ struct Event {
 
 /// Without the map of the game there is nothing to say.
 pub fn read(data: &Path, problems: &mut Vec<String>) -> Vec<Use> {
+    events(data, problems).iter().flat_map(uses).collect()
+}
+
+/// The first key on the keyboard for each thing that the player can do, by the name of the game in
+/// lower case.
+pub fn by_name(data: &Path) -> HashMap<String, u32> {
+    let events = events(data, &mut Vec::new()).into_iter();
+    let key = |event: Event| Some((event.name.to_lowercase(), *event.keys[0].first()?));
+    events
+        .filter_map(key)
+        .filter(|(_, key)| *key < NONE)
+        .collect()
+}
+
+fn events(data: &Path, problems: &mut Vec<String>) -> Vec<Event> {
     let mut events = map(data);
     if let Some(file) = custom(data)
         && !events.is_empty()
@@ -42,7 +58,7 @@ pub fn read(data: &Path, problems: &mut Vec<String>) -> Vec<Use> {
             )),
         }
     }
-    events.iter().flat_map(uses).collect()
+    events
 }
 
 fn uses(event: &Event) -> impl Iterator<Item = Use> {

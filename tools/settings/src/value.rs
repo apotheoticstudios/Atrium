@@ -10,12 +10,18 @@ pub enum Kind {
         min: Option<f64>,
         max: Option<f64>,
         step: Option<f64>,
+        /// What each of them means, if the explanation says it.
+        #[serde(skip_serializing_if = "Vec::is_empty")]
+        names: Vec<(i64, String)>,
     },
     /// The value is a place in the list, from 0, or the text itself if the name starts with "s".
     List {
         options: Vec<String>,
         /// What the game shows for each of them.
         labels: Vec<String>,
+        /// The game has no list there. A press shows the next one.
+        #[serde(skip)]
+        turns: bool,
     },
     Color,
     /// From a file that says no limits.
@@ -31,6 +37,8 @@ pub enum Kind {
     /// A key code of SKSE.
     Key,
     Text,
+    /// The game only shows it, or it is a button there.
+    Shown,
 }
 
 #[derive(Debug, PartialEq, Serialize)]
@@ -141,6 +149,7 @@ pub fn write(kind: &Kind, name: &str, input: &str) -> Result<String, String> {
         // Keyboard, mouse and controller. -1 and 0 are no key.
         Kind::Key => whole(-1, 281),
         Kind::Text => Ok(input.into()),
+        Kind::Shown => Err("left as it is".into()),
         Kind::Slider { min, max, .. } => {
             let low = if name.starts_with('u') {
                 0.0
@@ -171,6 +180,7 @@ mod tests {
         min: Some(0.5),
         max: Some(10.0),
         step: None,
+        names: Vec::new(),
     };
 
     #[test]
@@ -196,6 +206,7 @@ mod tests {
         let list = |options: &[&str]| Kind::List {
             options: options.iter().map(|&o| o.into()).collect(),
             labels: Vec::new(),
+            turns: false,
         };
         for (kind, name, input, text) in [
             (Kind::Toggle, "bOn", "true", Some("1")),

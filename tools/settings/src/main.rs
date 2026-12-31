@@ -5,10 +5,13 @@ mod game;
 mod ini;
 mod json;
 mod keys;
+mod machine;
 mod menus;
 mod needs;
+mod papyrus;
 mod plugins;
 mod saves;
+mod scripts;
 mod texts;
 mod value;
 
@@ -26,7 +29,8 @@ atrium-settings take  <Data folder> <true or false>
 atrium-settings make  <output folder>
 
 `list` prints the menus of all mods that use MCM Helper, the settings files of SKSE plugins, the
-menus that our part in the game saw, and the keys that Skyrim uses itself, as JSON. `set` takes a
+menus of SkyUI, as our part in the game saw them or as the scripts of the mods make them, and the
+keys that Skyrim uses itself, as JSON. `set` takes a
 value as `list` shows it. `reset` goes back to the default of the mod, which only the menus have.
 <first> is a folder like Data with the settings files as their mods brought them. With it, `list`
 has the defaults of SKSE plugins too, and the settings that only the file of the mod has. `set` adds

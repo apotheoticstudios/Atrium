@@ -14,7 +14,7 @@
 pub mod archive;
 mod children;
 mod data;
-mod file;
+pub mod file;
 mod made;
 mod meshes;
 mod order;

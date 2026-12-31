@@ -2,7 +2,7 @@
 use crate::needs::{Groups, Needs};
 use crate::texts::{self, Texts};
 use crate::value::{self, Kind};
-use crate::{dmenu, entries, ini, json, keys, plugins, saves};
+use crate::{comments, dmenu, entries, ini, json, keys, plugins, saves};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -35,6 +35,9 @@ pub struct Mod {
     /// It did not answer in the game, so nothing was set and there can be more settings.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub silent: bool,
+    /// Our part in the game did not see it in a save yet, so it is as in a new game.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub unseen: bool,
 }
 
 #[derive(Serialize)]
@@ -72,6 +75,25 @@ pub struct Setting {
     /// What must be on or off for it to count.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub needs: Option<Needs>,
+    #[serde(flatten)]
+    pub look: Look,
+}
+
+/// How the menu shows it in the game.
+#[derive(Clone, Default, Serialize)]
+pub struct Look {
+    /// Its place in the two columns: 0 and 1 are the first row, 2 and 3 the next one.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub at: Option<usize>,
+    /// The place of its headline, for the first one below it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub head: Option<usize>,
+    /// The number of a slider, such as `{0} seconds` or `{2}` with two decimals.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub format: String,
+    /// SkyUI can take this key away.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub clears: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize)]
@@ -97,6 +119,8 @@ struct Config {
     content: Vec<Control>,
     #[serde(default)]
     pages: Vec<ConfigPage>,
+    #[serde(default)]
+    cursor_fill_mode: String,
 }
 
 #[derive(Deserialize)]
@@ -105,6 +129,8 @@ struct ConfigPage {
     page_display_name: String,
     #[serde(default)]
     content: Vec<Control>,
+    #[serde(default)]
+    cursor_fill_mode: String,
 }
 
 #[derive(Deserialize)]
@@ -123,6 +149,8 @@ struct Control {
     group_control: Value,
     #[serde(default)]
     group_condition: Value,
+    #[serde(default)]
+    position: Value,
 }
 
 #[derive(Default, Deserialize)]
@@ -134,6 +162,7 @@ struct Options {
     max: Option<f64>,
     step: Option<f64>,
     options: Vec<String>,
+    format_string: String,
 }
 
 /// The game refuses this file if it has anything else in it.
@@ -201,12 +230,12 @@ impl Menus {
                 first_hotkeys: first_hotkeys.as_ref(),
                 name: &name,
             };
-            let mut pages = vec![reader.page("", &config.content)];
+            let mut pages = vec![reader.page("", &config.content, &config.cursor_fill_mode)];
             pages.extend(
                 config
                     .pages
                     .iter()
-                    .map(|p| reader.page(&p.page_display_name, &p.content)),
+                    .map(|p| reader.page(&p.page_display_name, &p.content, &p.cursor_fill_mode)),
             );
             pages.retain(|page| !page.settings.is_empty());
             let title = texts.translate(&name, &config.display_name);
@@ -341,8 +370,10 @@ struct Reader<'a> {
 }
 
 impl Reader<'_> {
-    fn page(&self, title: &str, controls: &[Control]) -> Page {
+    fn page(&self, title: &str, controls: &[Control], fill: &str) -> Page {
         let mut group = String::new();
+        let step = if fill == "topToBottom" { 2 } else { 1 };
+        let (mut next, mut head) = (0, None);
         let mut settings = Vec::new();
         let switches = controls.iter().filter(|control| control.is_switch());
         let groups = switches.filter_map(|control| {
@@ -355,16 +386,28 @@ impl Reader<'_> {
         });
         let groups = groups.collect();
         for control in controls {
+            let at = control
+                .position
+                .as_u64()
+                .map_or(next, |at| at as usize % LINES);
+            if control.r#type != "hiddenToggle" {
+                next = at + step;
+            }
             if control.r#type == "header" {
                 group = self.texts.translate(self.name, &control.text);
+                head = Some(at);
             } else if let Some(kind) = self.kind(control) {
-                settings.push(self.setting(control, kind, &group, &groups));
+                let mut setting = self.setting(control, kind, &group, &groups);
+                (setting.look.at, setting.look.head) = (Some(at), head);
+                settings.push(setting);
             }
         }
-        Page {
+        let mut page = Page {
             title: self.texts.translate(self.name, title),
             settings,
-        }
+        };
+        page.arrange();
+        page
     }
 
     /// `None` for what is no setting: headlines, buttons and texts that only show something.
@@ -374,10 +417,16 @@ impl Reader<'_> {
         let label = |text: &String| self.texts.translate(self.name, text);
         Some(match control.r#type.as_str() {
             "toggle" => Kind::Toggle,
-            "slider" => Kind::Slider { min, max, step },
+            "slider" => Kind::Slider {
+                min,
+                max,
+                step,
+                names: comments::all_names(&self.help(&control.help), min, max),
+            },
             "stepper" | "enum" | "menu" => Kind::List {
                 options: options.clone(),
                 labels: options.iter().map(label).collect(),
+                turns: false,
             },
             "color" => Kind::Color,
             "keymap" => Kind::Key,
@@ -429,7 +478,63 @@ impl Reader<'_> {
                 Value::Null => None,
                 condition => Needs::read(condition, groups).told(id),
             },
+            look: Look {
+                format: {
+                    let format = &control.value_options.format_string;
+                    texts::format(format, &self.texts.translate(self.name, format))
+                },
+                ..Look::default()
+            },
             kind,
+        }
+    }
+}
+
+/// SkyUI has room for so many on a page.
+const LINES: usize = 128;
+
+impl Page {
+    /// Gives each line a place of its own. Some come from another state of the menu, in which other
+    /// ones were there, so two can want the same place. Then the later one goes below.
+    pub fn arrange(&mut self) {
+        let known = self
+            .settings
+            .iter()
+            .filter(|setting| setting.look.at.is_some())
+            .count();
+        if known * 2 < self.settings.len() {
+            for setting in &mut self.settings {
+                (setting.look.at, setting.look.head) = (None, None);
+            }
+            return;
+        }
+        let mut free = [0, 0];
+        let mut place = |at: usize| {
+            let row = free[at % 2].max(at / 2);
+            free[at % 2] = row + 1;
+            row * 2 + at % 2
+        };
+        // The last headline of each column.
+        let mut last = [const { String::new() }; 2];
+        let mut column = 0;
+        // Each column has headlines of its own, so they are read one after the other.
+        let (mut has_right, mut is_apart) = (false, true);
+        for setting in &mut self.settings {
+            let (look, group) = (&mut setting.look, &setting.group);
+            column = look.at.map_or(column, |at| at % 2);
+            let head = look.head.unwrap_or(column);
+            let is_new = !group.is_empty() && last[head % 2] != *group;
+            has_right |= is_new && head % 2 == 1;
+            is_apart &= group.is_empty() || head % 2 == column;
+            look.head = is_new.then(|| place(head));
+            if is_new {
+                last[head % 2].clone_from(group);
+            }
+            look.at = Some(place(look.at.unwrap_or(column)));
+        }
+        if has_right && is_apart {
+            self.settings
+                .sort_by_key(|setting| setting.look.at.map(|at| (at % 2, at)));
         }
     }
 }
@@ -522,4 +627,89 @@ pub fn save(file: &Path, text: &str) -> Result<(), String> {
         let _ = fs::remove_file(&new);
         at(file, e)
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The names of settings with their places, from the places that each line wants.
+    fn arranged(lines: &[(&str, &str, Option<usize>, Option<usize>)]) -> Vec<String> {
+        let settings = lines.iter().map(|&(name, group, at, head)| Setting {
+            id: name.into(),
+            group: group.into(),
+            title: String::new(),
+            help: String::new(),
+            place: Place::File,
+            kind: Kind::Toggle,
+            value: Value::Null,
+            default: Value::Null,
+            missing: false,
+            kept: None,
+            failed: None,
+            why: None,
+            needs: None,
+            look: Look {
+                at,
+                head,
+                ..Look::default()
+            },
+        });
+        let mut page = Page {
+            title: String::new(),
+            settings: settings.collect(),
+        };
+        page.arrange();
+        let shown = page.settings.iter().map(|setting| {
+            let number = |at: Option<usize>| at.map_or("-".into(), |at| at.to_string());
+            let Look { at, head, .. } = &setting.look;
+            format!("{} {} {}", setting.id, number(*head), number(*at))
+        });
+        shown.collect()
+    }
+
+    #[test]
+    fn two_columns_are_as_in_the_game() {
+        // One column after the other, with a gap.
+        let lines = [
+            ("a", "A", Some(2), Some(0)),
+            ("b", "A", Some(6), Some(0)),
+            ("c", "B", Some(3), Some(1)),
+        ];
+        assert_eq!(arranged(&lines), ["a 0 2", "b - 6", "c 1 3"]);
+        // From left to right, with a headline above each column.
+        let lines = [
+            ("a", "A", Some(2), Some(0)),
+            ("b", "B", Some(3), Some(1)),
+            ("c", "A", Some(4), Some(0)),
+            ("d", "B", Some(5), Some(1)),
+        ];
+        assert_eq!(arranged(&lines), ["a 0 2", "c - 4", "b 1 3", "d - 5"]);
+        // One headline for both.
+        let lines = [
+            ("a", "A", Some(1), Some(0)),
+            ("b", "A", Some(2), Some(0)),
+            ("c", "B", Some(4), Some(3)),
+        ];
+        assert_eq!(arranged(&lines), ["a 0 1", "b - 2", "c 3 4"]);
+    }
+
+    #[test]
+    fn no_place_is_taken_twice() {
+        // The second one is only there after something was switched on, and the last one is new.
+        let lines = [
+            ("a", "", Some(0), None),
+            ("b", "", Some(2), None),
+            ("c", "", Some(2), None),
+            ("d", "", None, None),
+        ];
+        assert_eq!(arranged(&lines), ["a - 0", "b - 2", "c - 4", "d - 6"]);
+        // Nearly nothing is known.
+        let lines = [
+            ("a", "A", Some(0), None),
+            ("b", "A", None, None),
+            ("c", "A", None, None),
+        ];
+        assert_eq!(arranged(&lines), ["a - -", "b - -", "c - -"]);
+    }
 }

@@ -1,11 +1,14 @@
 //! What the explanation in a settings file says about a number: what each one means, as in
 //! `0 - off, 1 - player only`, the smallest and the largest one, or that it is a key.
+use crate::json::windows_of;
 use crate::menus::Setting;
 use crate::value::{Kind, Limits};
 use serde_json::Value;
 
 /// So long can a name be. All of the explanation is there too.
 const LONG: usize = 60;
+/// What to know about a key if the file does not say whose code it is.
+const UNSURE: &str = "The file has a number for it. If this key does nothing in the game, its mod counts keys in another way.";
 
 /// Makes more of a number or a text than its value says.
 pub fn explain(setting: &mut Setting) {
@@ -20,9 +23,16 @@ pub fn explain(setting: &mut Setting) {
         Value::String(text) => code(text),
         _ => value.as_i64(),
     };
-    if let Some(code) = code.filter(|&code| is_key(id, help, code)) {
-        (*kind, *value) = (Kind::Key, code.into());
-        return;
+    if let Some(code) = code {
+        let is_sure = is_key(id, help, code);
+        if is_sure || seems_key(id, help, code) {
+            (*kind, *value) = (Kind::Key, code.into());
+            if !is_sure {
+                let own = std::mem::take(help);
+                *help = [own.trim_end(), UNSURE].join("\n").trim_start().into();
+            }
+            return;
+        }
     }
     if let Some(on @ (0 | 1)) = value.as_i64().filter(|_| is_switch(id, help)) {
         (*kind, *value) = (Kind::Toggle, (on == 1).into());
@@ -56,14 +66,104 @@ fn is_switch(id: &str, help: &str) -> bool {
         return is(off, &["off", "disabled", "no", "false"])
             && is(on, &["on", "enabled", "yes", "true"]);
     }
-    let key = id.split(':').next().unwrap_or_default();
-    let key = key.strip_prefix("Force").unwrap_or(key);
-    let ends = |rest: &str| !rest.starts_with(|c: char| c.is_ascii_lowercase());
-    let mut starts = ["Enable", "Enabled", "Disable", "Disabled"].iter();
-    let is_named =
-        starts.any(|word| key.strip_prefix(word).is_some_and(ends) || key.ends_with(word));
-    let mut words = help.split(|c: char| !c.is_alphanumeric());
-    is_named && names.is_empty() && !words.any(|word| word == "2")
+    let has = |words: &[&str], of: &[String]| of.iter().any(|word| words.contains(&&**word));
+    let said = words(help);
+    if !names.is_empty() || has(&["2"], &said) {
+        return false;
+    }
+    let text = format!(" {} ", said.join(" "));
+    if SWITCHES
+        .iter()
+        .any(|one| text.contains(&format!(" {one} ")))
+    {
+        return true;
+    }
+    let own = words(
+        id.split(':')
+            .next()
+            .unwrap_or_default()
+            .rsplit('/')
+            .next()
+            .unwrap_or_default(),
+    );
+    let own = own.strip_prefix(&["force".to_owned()][..]).unwrap_or(&own);
+    let ends = |words: &[&str]| {
+        [own.first(), own.last()]
+            .into_iter()
+            .flatten()
+            .any(|word| words.contains(&&**word))
+    };
+    // As in `EnableLamp`, or in `ShowLamps` if nothing says that it counts something.
+    ends(&["enable", "enabled", "disable", "disabled"])
+        || own.first().is_some_and(|word| VERBS.contains(&&**word))
+            && own.len() > 1
+            && !has(&COUNTED, own)
+            && !said
+                .iter()
+                .any(|word| word.starts_with(|c: char| c.is_ascii_digit()))
+}
+
+/// What a text says of a number that is only 0 or 1.
+const SWITCHES: [&str; 18] = [
+    "0 or 1",
+    "1 or 0",
+    "0 1",
+    "1 0",
+    "1 to enable",
+    "0 to disable",
+    "1 to turn",
+    "0 to turn",
+    "1 enable",
+    "0 disable",
+    "1 enabled",
+    "0 disabled",
+    "1 enables",
+    "0 disables",
+    "1 on",
+    "0 off",
+    "boolean",
+    "bool",
+];
+const VERBS: [&str; 14] = [
+    "show", "hide", "use", "allow", "skip", "is", "has", "should", "can", "only", "ignore", "keep",
+    "prevent", "do",
+];
+/// Names of numbers that can be more than 1.
+#[rustfmt::skip]
+const COUNTED: [&str; 38] = [
+    "count", "number", "num", "amount", "delay", "time", "duration", "interval", "timeout", "level",
+    "max", "min", "maximum", "minimum", "limit", "mode", "type", "style", "color", "colour", "index",
+    "id", "size", "scale", "rate", "speed", "chance", "distance", "range", "radius", "key",
+    "threshold", "percent", "multiplier", "mult", "opacity", "alpha", "version",
+];
+
+/// The words of a text or of a name such as `ShowLamps`, in lower case. `0/1` is two of them.
+fn words(text: &str) -> Vec<String> {
+    let mut words = vec![String::new()];
+    let mut was_small = false;
+    for c in text.chars() {
+        let is_new = c.is_uppercase() && was_small;
+        was_small = c.is_lowercase() || c.is_ascii_digit();
+        if is_new || !c.is_alphanumeric() {
+            words.push(String::new());
+        }
+        if let Some(word) = words.last_mut().filter(|_| c.is_alphanumeric()) {
+            word.extend(c.to_lowercase());
+        }
+    }
+    words.retain(|word| !word.is_empty());
+    words
+}
+
+/// The names for all numbers of a slider, if its explanation has them.
+pub fn all_names(help: &str, min: Option<f64>, max: Option<f64>) -> Vec<(i64, String)> {
+    let names = names(help);
+    let ends = [names.first(), names.last()].map(|end| end.map(|(number, _)| *number as f64));
+    if ends == [min, max] {
+        names
+    } else {
+        Vec::new()
+    }
 }
 
 /// The number of `0x1F`.
@@ -85,6 +185,36 @@ fn is_key(id: &str, help: &str, code: i64) -> bool {
         && !has(&id, &["gamepad", "controller"])
         && (has(&id, &of_skse) || has(&help, &of_skse))
         && !help.contains("virtual")
+}
+
+/// Whether the name says that it is a key, and the code is one of SKSE. Nearly all plugins use those.
+fn seems_key(id: &str, help: &str, code: i64) -> bool {
+    let name = id
+        .split(':')
+        .next()
+        .unwrap_or_default()
+        .rsplit('/')
+        .next()
+        .unwrap_or_default();
+    let mut words = words(name);
+    // As in `iKey1`.
+    if let Some(last) = words.last_mut() {
+        last.truncate(last.trim_end_matches(|c: char| c.is_ascii_digit()).len());
+    }
+    words.retain(|word| !word.is_empty());
+    let is_key = |word: &String| {
+        matches!(
+            &**word,
+            "key" | "hotkey" | "keycode" | "keybind" | "keybinding" | "shortcut"
+        )
+    };
+    let is_named = words.last().is_some_and(is_key)
+        || matches!(&words[..], [.., a, b] if is_key(a) && b == "code");
+    let not = ["gamepad", "controller", "virtual", "vk", "xinput"];
+    let all = [self::words(id), self::words(help)].concat();
+    is_named
+        && (code == -1 || code > 1 && windows_of(code).is_some())
+        && !all.iter().any(|word| not.contains(&&**word))
 }
 
 /// The smallest and the largest number, if the text names only two that can be them.
@@ -392,6 +522,7 @@ mod tests {
                 failed: None,
                 why: None,
                 needs: None,
+                look: crate::menus::Look::default(),
             };
             explain(&mut setting);
             let Kind::Number { names, limits, .. } = setting.kind else {
@@ -412,6 +543,18 @@ mod tests {
     fn a_switch_has_only_two_numbers() {
         for (id, help, expected) in [
             ("Lamp:Main", "0 = off (default), 1 = on", true),
+            ("Lamp:Main", "Set to 1 to enable it", true),
+            ("Lamp:Main", "Burns at night (0/1)", true),
+            ("Lamp:Main", "Boolean. Burns at night", true),
+            ("Lamp:Main", "Costs 10 or 100 gold", false),
+            ("Lamps/showSmoke", "", true),
+            ("bUseOil:Main", "", false),
+            ("UseOil:Main", "Burns longer", true),
+            ("UseOil:Main", "Litres, up to 5", false),
+            ("ShowDelay:Main", "", false),
+            ("ShowMaxLamps", "", false),
+            ("Shower:Main", "", false),
+            ("Show", "", false),
             ("Lamp:Main", "1 = Enabled\n0 = Disabled", true),
             ("Lamp:Main", "0 = off, 1 = on, 2 = both", false),
             ("Lamp:Main", "0 = off, 1 = low", false),
@@ -430,6 +573,42 @@ mod tests {
         ] {
             assert_eq!(is_switch(id, help), expected, "{id} {help}");
         }
+    }
+
+    #[test]
+    fn a_number_with_the_name_of_a_key_is_one() {
+        for (id, help, code, expected) in [
+            ("Hotkey:Main", "", 34, true),
+            ("iToggleKey2:Main", "Lights it", 34, true),
+            ("Menu/openKeyCode", "", 199, true),
+            ("light_key", "", -1, true),
+            ("Hotkey:Main", "", 0, false),
+            ("Hotkey:Main", "", 1, false),
+            // F1 of Windows.
+            ("Hotkey:Main", "", 112, false),
+            ("Hotkey:Main", "A virtual key", 34, false),
+            ("GamepadKey", "", 34, false),
+            ("KeyDelay", "", 34, false),
+            ("Keywords", "", 34, false),
+            ("Monkey:Main", "", 34, false),
+        ] {
+            assert_eq!(seems_key(id, help, code), expected, "{id} {help} {code}");
+        }
+    }
+
+    #[test]
+    fn a_slider_has_names_only_if_all_its_numbers_do() {
+        let help = "0 = off, 1 = some, 2 = all";
+        assert_eq!(all_names(help, Some(0.0), Some(2.0)).len(), 3);
+        for (min, max) in [
+            (Some(0.0), Some(3.0)),
+            (Some(1.0), Some(2.0)),
+            (None, Some(2.0)),
+            (None, None),
+        ] {
+            assert_eq!(all_names(help, min, max), [], "{min:?} {max:?}");
+        }
+        assert_eq!(all_names("How much", None, None), []);
     }
 
     #[test]

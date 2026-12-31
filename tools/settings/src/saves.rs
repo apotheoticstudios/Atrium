@@ -1,10 +1,12 @@
 //! The menus that keep their settings in the save. Our part in the game writes what it saw into one
 //! file, and reads from another one what the user wants in every save. `engine/README.md` has the
-//! form of both, and `engine/src/core.h` is the other side.
-use crate::game;
-use crate::menus::{Menus, Mod, Page, Place, Setting, at, save};
-use crate::texts::Texts;
+//! form of both, and `engine/src/core.h` is the other side. Menus that it did not see yet are read
+//! from the mods themselves, with the values of a new game.
+use crate::menus::{Look, Menus, Mod, Page, Place, Setting, at, save};
+use crate::scripts::Read;
+use crate::texts::{self, Texts};
 use crate::value::{self, Kind};
+use crate::{comments, game, scripts};
 use serde::Serialize;
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -17,6 +19,7 @@ const ENGINE: &str = "AtriumSettings.dll";
 
 /// The parts of each line.
 type Lines = Vec<Vec<String>>;
+type Looks = [([String; 3], Look)];
 
 /// Where our part in the game stands.
 #[derive(Serialize)]
@@ -59,14 +62,15 @@ pub fn read(
     texts: &Texts,
     menus: &mut Menus,
 ) {
+    // Its settings are in files.
+    if only.is_some() && !menus.mods.is_empty() {
+        return;
+    }
     let (own, there) = (own_engine(), file(data, ENGINE));
     let engine = match own {
-        _ if !there.is_file() => match own {
-            None => return,
-            Some(_) => "ready",
-        },
-        Some(own) if fs::read(&own).ok() != fs::read(there).ok() => "old",
-        _ => "on",
+        _ if !there.is_file() => own.map(|_| "ready"),
+        Some(own) if fs::read(&own).ok() != fs::read(there).ok() => Some("old"),
+        _ => Some("on"),
     };
     let mut load = |file| {
         lines(data, file).unwrap_or_else(|problem| {
@@ -79,7 +83,7 @@ pub fn read(
     let others = seen.iter().filter(|line| line[0] == "other");
     let has = |what: &str| wishes.iter().any(|line| line[..] == [what]);
     let on = !has("off");
-    menus.saves = Some(Saves {
+    menus.saves = engine.map(|engine| Saves {
         engine,
         // A change does not ask for it, and it takes a moment.
         lacks: only.map_or_else(|| game::lacks(data), |_| Vec::new()),
@@ -88,11 +92,22 @@ pub fn read(
         seen: seen.iter().any(|line| line[0] == "menu"),
         others: others.map(|line| line[1].clone()).collect(),
     });
+    let lacking = match engine {
+        None => Some("The mod keeps it in the save, not in a file."),
+        Some("ready") => Some("Turn on “In every save” to change it here."),
+        _ => None,
+    };
+    let read = scripts::read(data, only).unwrap_or_else(|e| {
+        menus.problems.push(e.to_string());
+        Vec::new()
+    });
     // What it wrote before does not count without it.
-    if engine == "ready" {
-        return;
-    }
-    for menu in seen.chunk_by(|_, next| next[0] != "menu") {
+    let seen = if lacking.is_some() {
+        Lines::new()
+    } else {
+        seen
+    };
+    for (menu, looks, unseen) in joined(&seen, &read) {
         let [_, script, plugin, title, _] = &menu[0][..] else {
             continue;
         };
@@ -100,25 +115,130 @@ pub fn read(
             continue;
         }
         // Its mod is gone. The file keeps what is known, for the day when it is back.
-        if !data.join(plugin).is_file() {
+        if !unseen && !data.join(plugin).is_file() {
             continue;
         }
         let same = |line: &&Vec<String>| is_of(line, script);
         let own: Vec<_> = wishes.iter().filter(same).collect();
         let first: Vec<_> = brought.iter().filter(same).collect();
         let plugin = plugin.rsplit_once('.').map_or(&**plugin, |(name, _)| name);
-        let pages = pages(menu, &own, &first, on, |text| texts.translate(plugin, text));
+        let shown = |text: &str| texts.translate(plugin, text);
+        let mut pages = pages(&menu, &own, &first, on || lacking.is_some(), shown);
+        if let Some(why) = lacking {
+            for setting in pages.iter_mut().flat_map(|page| &mut page.settings) {
+                (setting.place, setting.default) = (Place::Game, Value::Null);
+                (setting.kept, setting.failed, setting.why) = (None, None, Some(why));
+            }
+        }
+        for page in &mut pages {
+            for setting in &mut page.settings {
+                let place = split(&setting.id).unwrap_or_default();
+                let look = looks.iter().find(|(other, _)| is_same(other, &place));
+                setting.look = look.map(|(_, look)| look.clone()).unwrap_or_default();
+                let format = &setting.look.format;
+                setting.look.format = texts::format(format, &shown(format));
+            }
+            page.arrange();
+        }
         if !pages.is_empty() {
             menus.mods.push(Mod {
                 name: script.clone(),
-                title: texts.translate(plugin, title),
+                title: if texts::is_unknown(title, &shown(title)) {
+                    plugin.into()
+                } else {
+                    shown(title)
+                },
                 pages,
                 left_out: own.iter().any(|line| line[..] == ["off", &*line[1]]),
                 silent: menu.iter().any(|line| failure(line) == Some("silent")),
+                unseen,
                 ..Mod::default()
             });
         }
     }
+}
+
+/// The menus that the game saw, and behind them those that it did not. A text that can be a button
+/// for the game is a choice if the script of the mod says so, and only that says how it all looks.
+fn joined<'a>(seen: &[Vec<String>], read: &'a [Read]) -> Vec<(Lines, &'a Looks, bool)> {
+    let of_mod = |line: &[String]| {
+        let same = |menu: &&Read| menu.lines[0][1].eq_ignore_ascii_case(&line[1]);
+        read.iter().find(same)
+    };
+    let mut all = Vec::new();
+    for menu in seen
+        .chunk_by(|_, next| next[0] != "menu")
+        .filter(|menu| menu[0][0] == "menu")
+    {
+        let mut menu = menu.to_vec();
+        let of_mod = of_mod(&menu[0]);
+        if let Some(Read { lines: of_mod, .. }) = of_mod {
+            // It did not answer in the game.
+            if menu
+                .iter()
+                .all(|line| matches!(&*line[0], "menu" | "failed"))
+            {
+                menu.splice(1..1, of_mod[1..].iter().cloned());
+            }
+            let turns: Vec<_> = placed(of_mod)
+                .filter(|(_, line)| line[0] == "turn")
+                .collect();
+            let places: Vec<_> = placed(&menu)
+                .map(|(place, line)| {
+                    let same = |(other, _): &&([&str; 3], &Vec<String>)| is_same(&place, other);
+                    let turn = turns.iter().find(same).filter(|_| line[0] == "shown");
+                    turn.map(|(_, turn)| {
+                        let mut turn = (*turn).clone();
+                        turn[1..3].clone_from_slice(&line[1..3]);
+                        turn
+                    })
+                })
+                .collect();
+            let options = menu.iter_mut().filter(|line| is_option(line));
+            for (line, turn) in options.zip(places) {
+                if let Some(turn) = turn {
+                    *line = turn;
+                }
+            }
+        }
+        all.push((menu, of_mod.map_or(&[][..], |of_mod| &of_mod.looks), false));
+    }
+    let is_new = |menu: &&Read| {
+        let same = |line: &Vec<String>| {
+            line[0] == "menu" && line[1].eq_ignore_ascii_case(&menu.lines[0][1])
+        };
+        !seen.iter().any(same)
+    };
+    all.extend(
+        read.iter()
+            .filter(is_new)
+            .map(|menu| (menu.lines.clone(), &menu.looks[..], true)),
+    );
+    all
+}
+
+fn is_option(line: &[String]) -> bool {
+    !matches!(&*line[0], "other" | "menu" | "page" | "group" | "failed")
+}
+
+/// All options of a menu, with the page, the headline and the name of each.
+fn placed(menu: &[Vec<String>]) -> impl Iterator<Item = ([&str; 3], &Vec<String>)> {
+    let (mut page, mut group) = ("", "");
+    menu.iter().filter_map(move |line| {
+        match &*line[0] {
+            "page" => (page, group) = (&line[1], ""),
+            "group" => group = &line[1],
+            _ => (),
+        }
+        is_option(line).then_some(([page, group, &line[1]], line))
+    })
+}
+
+/// The game has one text for all that only differ in capital letters, so it can give back another one
+/// than the mod wrote.
+fn is_same(one: &[impl AsRef<str>], other: &[impl AsRef<str>]) -> bool {
+    let mut both = one.iter().zip(other);
+    one.len() == other.len() && both.all(|(a, b)| a.as_ref().eq_ignore_ascii_case(b.as_ref()))
 }
 
 fn brought(first: Option<&Path>) -> Lines {
@@ -150,21 +270,14 @@ fn pages(
     on: bool,
     shown: impl Fn(&str) -> String,
 ) -> Vec<Page> {
-    let (mut page, mut group) = ("", "");
     // Where each option is, and its line.
-    let mut options = Vec::new();
-    for line in &menu[1..] {
-        match &*line[0] {
-            "page" => (page, group) = (&line[1], ""),
-            "group" => group = &line[1],
-            "failed" => (),
-            _ => options.push(([page, group, &line[1]], line.clone())),
-        }
-    }
+    let mut options: Vec<_> = placed(menu)
+        .map(|(place, line)| (place, line.clone()))
+        .collect();
     let known = options.len();
     for wish in wishes.iter().filter(|wish| wish[0] == "set") {
         let place = [&*wish[2], &wish[3], &wish[4]];
-        if !options.iter().any(|(other, _)| *other == place) {
+        if !options.iter().any(|(other, _)| is_same(other, &place)) {
             let mut line = vec![String::new(); if wish[5] == "slider" { 8 } else { 5 }];
             line[..3].clone_from_slice(&[wish[5].clone(), wish[4].clone(), wish[6].clone()]);
             options.push((place, line));
@@ -173,15 +286,16 @@ fn pages(
     let left_out = |place: &[&str]| {
         wishes
             .iter()
-            .any(|off| off[0] == "off" && off[2..] == *place)
+            .any(|off| off[0] == "off" && is_same(&off[2..], place))
     };
     let mut pages = Vec::<(&str, Page)>::new();
     for (at, (place, line)) in options.iter().enumerate() {
         let Some(kind) = kind(line, &shown) else {
             continue;
         };
-        let is_here =
-            |wish: &&&Vec<String>| wish[0] == "set" && wish[2..5] == *place && wish[5] == line[0];
+        let is_here = |wish: &&&Vec<String>| {
+            wish[0] == "set" && is_same(&wish[2..5], place) && wish[5] == line[0]
+        };
         let wish = wishes.iter().find(is_here);
         let first = first.iter().find(is_here).map(|wish| &wish[6]);
         let kept = wish.map(|_| !left_out(place));
@@ -189,14 +303,26 @@ fn pages(
         let wish = wish.filter(|_| kept == Some(true));
         let mut failed = menu
             .iter()
-            .filter(|line| line[0] == "failed" && line[1..4] == *place);
+            .filter(|line| line[0] == "failed" && is_same(&line[1..4], place));
         let failed = failed.find_map(|line| failure(line)).map(why);
-        let value = |text: &String| value::read(&kind, typed(&kind), text);
+        let value = |text: &String| match kind {
+            Kind::Text | Kind::Shown => value::read(&kind, typed(&kind), text),
+            // Only the game knows it.
+            _ if text.is_empty() => Value::Null,
+            _ => value::read(&kind, typed(&kind), text),
+        };
         let mut setting = Setting {
             id: id(*place),
             group: shown(place[1]),
             title: shown(place[2]),
-            help: shown(&line[3]),
+            help: {
+                let help = shown(&line[3]);
+                if texts::is_unknown(&line[3], &help) {
+                    String::new()
+                } else {
+                    help
+                }
+            },
             place: Place::Save,
             value: value(wish.map_or(&line[2], |wish| &wish[6])),
             default: value(first.unwrap_or(wish.map_or(&line[2], |wish| &wish[7]))),
@@ -205,18 +331,32 @@ fn pages(
             failed: failed.filter(|_| wish.is_some()),
             why: None,
             needs: None,
+            look: Look::default(),
             kind,
         };
+        // An empty line, or one that only the game can fill.
+        if setting.kind == Kind::Shown && place[2].trim().is_empty() && line[2].trim().is_empty() {
+            continue;
+        }
         // The engine sets neither of two with the same names.
-        let twin = options.iter().filter(|(other, _)| other == place).count() > 1;
+        let twin = options
+            .iter()
+            .filter(|(other, _)| is_same(other, place))
+            .count()
+            > 1;
         if at >= known {
             // The menu did not show it the last time, so nobody can say what else it can be.
             setting.place = Place::Game;
             setting.failed = setting.failed.or(wish.map(|_| why("gone")));
+        } else if setting.kind == Kind::Shown {
+            setting.place = Place::Game;
+            (setting.value, setting.default) = (shown(&line[2]).into(), Value::Null);
         } else if twin || !on || left_out(&[]) || !can_change(&setting.kind) {
             setting.place = Place::Game;
-            (setting.value, setting.default) = Default::default();
-            (setting.kept, setting.failed) = Default::default();
+            if twin || can_change(&setting.kind) {
+                setting.value = Value::Null;
+            }
+            (setting.default, setting.kept, setting.failed) = Default::default();
             setting.why = match () {
                 () if twin => Some(why("twice")),
                 () if !can_change(&setting.kind) => Some("Its menu did not say what it can be."),
@@ -224,7 +364,10 @@ fn pages(
                 () => None,
             };
         }
-        match pages.iter_mut().find(|(name, _)| *name == place[0]) {
+        match pages
+            .iter_mut()
+            .find(|(name, _)| name.eq_ignore_ascii_case(place[0]))
+        {
             Some((_, page)) => page.settings.push(setting),
             None => pages.push((
                 place[0],
@@ -247,7 +390,7 @@ fn can_change(kind: &Kind) -> bool {
     }
 }
 
-/// `None` for a text that can be a button.
+/// `None` for what no version of Atrium knows.
 fn kind(line: &[String], shown: impl Fn(&str) -> String) -> Option<Kind> {
     let number = |at: usize| line[at].parse().ok();
     Some(match &*line[0] {
@@ -256,14 +399,17 @@ fn kind(line: &[String], shown: impl Fn(&str) -> String) -> Option<Kind> {
             min: number(5),
             max: number(6),
             step: number(7),
+            names: comments::all_names(&shown(&line[3]), number(5), number(6)),
         },
-        "list" => Kind::List {
+        turns @ ("list" | "turn") => Kind::List {
             options: line[5..].to_vec(),
             labels: line[5..].iter().map(|entry| shown(entry)).collect(),
+            turns: turns == "turn",
         },
         "color" => Kind::Color,
         "key" => Kind::Key,
         "text" => Kind::Text,
+        "shown" => Kind::Shown,
         _ => return None,
     })
 }
@@ -273,7 +419,7 @@ pub fn typed(kind: &Kind) -> &'static str {
     match kind {
         Kind::Toggle => "b",
         Kind::Slider { .. } => "f",
-        Kind::List { .. } | Kind::Text => "s",
+        Kind::List { .. } | Kind::Text | Kind::Shown => "s",
         _ => "i",
     }
 }
@@ -297,6 +443,7 @@ pub fn set(
     let kind = match setting.kind {
         Kind::Toggle => "toggle",
         Kind::Slider { .. } => "slider",
+        Kind::List { turns: true, .. } => "turn",
         Kind::List { .. } => "list",
         Kind::Color => "color",
         Kind::Key => "key",
@@ -304,8 +451,9 @@ pub fn set(
     };
     // The names that the engine knows are the ones before their translation.
     let place = split(&setting.id).unwrap_or_default();
-    let is_here =
-        |line: &Vec<String>| line[0] == "set" && is_of(line, script) && line[2..5] == place[..];
+    let is_here = |line: &Vec<String>| {
+        line[0] == "set" && is_of(line, script) && is_same(&line[2..5], &place)
+    };
     let is_it = |line: &&Vec<String>| is_here(line) && line[5] == kind;
     let brought = brought(first);
     let first = brought.iter().find(is_it);
@@ -316,6 +464,9 @@ pub fn set(
     let value = input
         .unwrap_or(first.map_or(&was, |first| &first[6]))
         .to_owned();
+    if value.is_empty() && setting.kind != Kind::Text {
+        return Err("Nobody knows what it was before.".into());
+    }
     let head = ["set".to_owned(), script.to_owned()].into_iter();
     let rest = [kind.to_owned(), value, was];
     let line = head.chain(place.iter().cloned()).chain(rest).collect();
@@ -363,7 +514,7 @@ pub fn keep(data: &Path, script: &str, id: &str, on: bool) -> Result<(), String>
 fn is_off(line: &[String], script: &str, place: &[String]) -> bool {
     match line {
         [off] => off == "off" && script.is_empty(),
-        [off, _, of @ ..] => off == "off" && is_of(line, script) && *of == *place,
+        [off, _, of @ ..] => off == "off" && is_of(line, script) && is_same(of, place),
         [] => false,
     }
 }
@@ -379,6 +530,9 @@ fn write(data: &Path, wishes: Lines) -> Result<(), String> {
 
 /// The text of the engine for what `list` shows. It can be outside of the limits.
 fn raw(kind: &Kind, value: &Value) -> String {
+    if value.is_null() {
+        return String::new();
+    }
     let shown = value
         .as_str()
         .map_or_else(|| value.to_string(), String::from);

@@ -1,18 +1,22 @@
-//! The settings files of some SKSE plugins that are JSON. A change replaces one value, and every
+//! The settings files of SKSE plugins that are JSON. A change replaces one value, and every
 //! other byte stays.
-use crate::menus::{Menus, Mod, Page, Place, Setting, at, is_wanted, save};
+use crate::menus::{Look, Menus, Mod, Page, Place, Setting, at, is_wanted, save};
 use crate::value::Kind;
+use crate::{comments, plugins};
 use serde_json::{Value, value::RawValue};
 use std::collections::BTreeMap;
 use std::path::Path;
 use std::{fs, io};
 
-/// Only these have settings. Most others are rules and data, and look the same.
+/// These have settings, whatever else is there. Most others are rules and data, and look the same, so
+/// they must belong to a plugin by their name.
 const KNOWN: [(&str, &str); 3] = [
     (SHADERS, "Community Shaders"),
     ("QuickLootIE/DefaultConfig.json", "QuickLoot IE"),
     ("SmoothCam.json", "SmoothCam"),
 ];
+/// No plugin has so many settings in one file. Then it is data.
+const MANY: usize = 300;
 const SHADERS: &str = "CommunityShaders/SettingsUser.json";
 
 /// A setting, and what stands for it in the file.
@@ -25,10 +29,13 @@ struct Line<'a> {
 
 /// `first` has the files as their mods brought them.
 pub fn read(data: &Path, first: Option<&Path>, only: Option<&str>, menus: &mut Menus) {
-    for (name, title) in KNOWN {
+    let known = KNOWN.map(|(name, title)| (name.to_owned(), title.to_owned()));
+    for (name, title) in known.into_iter().chain(others(data)) {
+        let name = &*name;
         if !is_wanted(name, only) {
             continue;
         }
+        let is_known = KNOWN.iter().any(|(known, _)| *known == name);
         let text = match text(data, name) {
             Ok(Some(text)) => text,
             Ok(None) => continue,
@@ -41,10 +48,22 @@ pub fn read(data: &Path, first: Option<&Path>, only: Option<&str>, menus: &mut M
         let brought = brought.as_deref().and_then(|text| lines(name, text).ok());
         let mut defaults: BTreeMap<_, _> = brought.into_iter().flatten().map(of_mod).collect();
         let mut pages: Vec<Page> = Vec::new();
-        for line in lines(name, &text).unwrap_or_else(|problem| {
-            menus.problems.push(at(&file(data, name), problem));
+        let mut lines = lines(name, &text).unwrap_or_else(|problem| {
+            // It can be something else than settings.
+            if is_known {
+                menus.problems.push(at(&file(data, name), problem));
+            }
             Vec::new()
-        }) {
+        });
+        if !is_known {
+            if lines.len() > MANY {
+                continue;
+            }
+            for line in &mut lines {
+                comments::explain(&mut line.setting);
+            }
+        }
+        for line in lines {
             let (page, mut setting) = (words(&line.page), line.setting);
             setting.default = defaults.remove(&setting.id).unwrap_or_default();
             match pages.iter_mut().find(|old| old.title == page) {
@@ -60,7 +79,7 @@ pub fn read(data: &Path, first: Option<&Path>, only: Option<&str>, menus: &mut M
         if !pages.is_empty() {
             menus.mods.push(Mod {
                 name: name.into(),
-                title: title.into(),
+                title,
                 pages,
                 ..Mod::default()
             });
@@ -72,10 +91,27 @@ fn of_mod(line: Line) -> (String, Value) {
     (line.setting.id, line.setting.value)
 }
 
+/// The files of other plugins, each with its title.
+fn others(data: &Path) -> Vec<(String, String)> {
+    let folder = data.join("SKSE").join("Plugins");
+    let files = plugins::of_plugin(data, &["json"]).unwrap_or_default();
+    let names = files.iter().filter_map(|file| {
+        let name = file
+            .strip_prefix(&folder)
+            .ok()?
+            .to_string_lossy()
+            .replace('\\', "/");
+        let is_new = !KNOWN
+            .iter()
+            .any(|(known, _)| known.eq_ignore_ascii_case(&name));
+        is_new.then(|| (name.clone(), plugins::title(&name)))
+    });
+    names.collect()
+}
+
 pub fn is_json(name: &str) -> bool {
-    KNOWN
-        .iter()
-        .any(|(known, _)| known.eq_ignore_ascii_case(name))
+    name.rsplit_once('.')
+        .is_some_and(|(_, end)| end.eq_ignore_ascii_case("json"))
 }
 
 /// Puts a checked value into the file.
@@ -96,6 +132,17 @@ pub fn set(data: &Path, name: &str, id: &str, input: &str) -> Result<(), String>
         },
         // Whether it can have a part behind the point is seen from the old one.
         Kind::Number { whole: false, .. } if !input.contains('.') => format!("{input}.0"),
+        // A key as `"0x2A"`.
+        Kind::Text
+            if line
+                .setting
+                .value
+                .as_str()
+                .is_some_and(|old| comments::code(old).is_some()) =>
+        {
+            let code = input.parse::<u32>().map(|code| format!("0x{code:02X}"));
+            Value::from(code.unwrap_or(input.into())).to_string()
+        }
         Kind::Text => Value::from(input).to_string(),
         _ => input.into(),
     };
@@ -171,6 +218,7 @@ fn collect<'a>(
                 failed: None,
                 why: None,
                 needs: None,
+                look: Look::default(),
             },
         });
     }
@@ -265,7 +313,7 @@ const WINDOWS: [(i64, &[u8]); 15] = [
     (207, b"\x23\x28\x22\x2d\x2e"),
 ];
 
-fn windows_of(key: i64) -> Option<u8> {
+pub fn windows_of(key: i64) -> Option<u8> {
     WINDOWS.iter().find_map(|(first, keys)| {
         let at = usize::try_from(key - first).ok()?;
         keys.get(at).copied()

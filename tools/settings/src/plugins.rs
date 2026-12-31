@@ -1,6 +1,6 @@
 //! The settings files of SKSE plugins, INI and TOML. No menu describes them, so the value that is
 //! there now says what kind of setting it is, and the comments beside it are the help.
-use crate::menus::{Menus, Mod, Page, Place, Setting, at, is_wanted, save};
+use crate::menus::{Look, Menus, Mod, Page, Place, Setting, at, is_wanted, save};
 use crate::value::Kind;
 use crate::{comments, entries, ini};
 use serde_json::Value;
@@ -19,8 +19,8 @@ struct Line<'a> {
     rest: &'a str,
 }
 
-/// Adds the files that lie directly in the folder. Those in folders below are rules and data.
-/// `first` has them as their mods brought them.
+/// Adds the files that lie directly in the folder, and those that [`of_plugin`] finds. All others in
+/// folders below are rules and data. `first` has them as their mods brought them.
 pub fn read(
     data: &Path,
     first: Option<&Path>,
@@ -34,7 +34,7 @@ pub fn read(
         .filter_map(|file| custom(&files, file))
         .collect();
     for file in files.iter().filter(|file| !customs.contains(file)) {
-        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        let name = self::name(file);
         if !is_wanted(&name, only) {
             continue;
         }
@@ -69,10 +69,9 @@ pub fn read(
             }
         }
         if !settings.is_empty() {
-            let title = file.file_stem().unwrap_or_default().to_string_lossy();
             menus.mods.push(Mod {
-                name: name.into_owned(),
-                title: title.into_owned(),
+                title: title(&name),
+                name,
                 pages: vec![Page {
                     title: String::new(),
                     settings,
@@ -85,11 +84,82 @@ pub fn read(
 }
 
 fn named<'a>(files: &'a [PathBuf], name: &str) -> Option<&'a PathBuf> {
-    let has = |file: &&PathBuf| {
-        file.file_name()
-            .is_some_and(|n| n.eq_ignore_ascii_case(name))
-    };
+    let has = |file: &&PathBuf| self::name(file).eq_ignore_ascii_case(name);
     files.iter().find(has)
+}
+
+/// The path below the folder for plugins. There is never more than one folder in it.
+fn name(file: &Path) -> String {
+    let part = |path: &Path| {
+        path.file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .into_owned()
+    };
+    let folder = file.parent().map(part).unwrap_or_default();
+    if folder.eq_ignore_ascii_case("Plugins") {
+        part(file)
+    } else {
+        format!("{folder}/{}", part(file))
+    }
+}
+
+/// `Lamp/Settings.ini` as "Lamp: Settings", and `Lamp/Lamp.ini` as "Lamp".
+pub fn title(name: &str) -> String {
+    let name = name.rsplit_once('.').map_or(name, |(name, _)| name);
+    match name.split_once('/') {
+        Some((folder, file)) if folder.eq_ignore_ascii_case(file) => folder.into(),
+        Some((folder, file)) => format!("{folder}: {file}"),
+        None => name.into(),
+    }
+}
+
+/// The files with these endings that belong to a plugin by their names: beside `Lamp.dll`, those are
+/// `Lamp.json`, `Lamp/Lamp.json` and `Lamp/Settings.json`. Others can be anything. `is_of_plugin` in
+/// `crates/storage/src/mod_settings.rs` is the same rule.
+pub fn of_plugin(data: &Path, ends: &[&str]) -> io::Result<Vec<PathBuf>> {
+    const WORDS: [&str; 6] = [
+        "setting",
+        "config",
+        "option",
+        "control",
+        "style",
+        "preference",
+    ];
+    let all = entries(&data.join("SKSE").join("Plugins"))?;
+    let has_end = |file: &Path, end: &str| {
+        file.extension()
+            .is_some_and(|own| own.eq_ignore_ascii_case(end))
+    };
+    let stem = |file: &Path| {
+        file.file_stem()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_lowercase()
+    };
+    let plugins: Vec<_> = all
+        .iter()
+        .filter(|file| has_end(file, "dll"))
+        .map(|file| stem(file))
+        .collect();
+    let mut files = Vec::new();
+    for path in all {
+        if path.is_file() {
+            files.extend(plugins.contains(&stem(&path)).then_some(path));
+        } else if let Some(folder) = path
+            .file_name()
+            .map(|name| name.to_string_lossy().to_lowercase())
+            && plugins.contains(&folder)
+        {
+            let is_own = |file: &PathBuf| {
+                let name = stem(file);
+                file.is_file() && (name == folder || WORDS.iter().any(|word| name.contains(word)))
+            };
+            files.extend(entries(&path)?.into_iter().filter(is_own));
+        }
+    }
+    files.retain(|file| ends.iter().any(|end| has_end(file, end)));
+    Ok(files)
 }
 
 /// The text of a file, and of the one that wins over it.
@@ -244,6 +314,12 @@ fn files(data: &Path) -> io::Result<Vec<PathBuf>> {
         let end = file.extension().unwrap_or_default().to_string_lossy();
         wanted(&end) && file.is_file()
     });
+    let of_plugin = of_plugin(data, &["ini", "toml"])?;
+    files.extend(
+        of_plugin
+            .into_iter()
+            .filter(|file| name(file).contains('/')),
+    );
     Ok(files)
 }
 
@@ -251,9 +327,9 @@ fn files(data: &Path) -> io::Result<Vec<PathBuf>> {
 fn custom<'a>(files: &'a [PathBuf], file: &Path) -> Option<&'a PathBuf> {
     let (name, end) = (file.file_stem()?, file.extension()?);
     let custom = format!("{}_custom.{}", name.to_str()?, end.to_str()?);
-    let is_it = |file: &&PathBuf| {
-        let name = file.file_name().unwrap_or_default();
-        name.eq_ignore_ascii_case(&custom)
+    let is_it = |one: &&PathBuf| {
+        let name = one.file_name().unwrap_or_default();
+        name.eq_ignore_ascii_case(&custom) && one.parent() == file.parent()
     };
     files.iter().find(is_it)
 }
@@ -338,6 +414,7 @@ fn line<'a>(entry: &ini::Entry<'a>, toml: bool) -> Option<Line<'a>> {
             failed: None,
             why: None,
             needs: None,
+            look: Look::default(),
         },
     })
 }

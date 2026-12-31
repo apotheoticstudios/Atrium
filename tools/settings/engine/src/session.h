@@ -117,7 +117,7 @@ namespace atrium
 				for (bool again = true; again;) {
 					again = false;
 					for (const auto& [name, number] : pages()) {
-						const auto here = [&](const Own& each) { return each.wish->place.page == name; };
+						const auto here = [&](const Own& each) { return lower(each.wish->place.page) == lower(name); };
 						if (std::ranges::none_of(own, here)) {
 							continue;
 						}
@@ -151,6 +151,8 @@ namespace atrium
 			int         tried = 0;
 			// The menu had the value after it was set.
 			bool worked = false;
+			// What a text has shown before each press.
+			std::vector<std::string> shown{};
 		};
 		struct Next
 		{
@@ -164,7 +166,7 @@ namespace atrium
 			Menu now;
 			now.options = page(a_page, a_number);
 			for (auto& each : a_own) {
-				if (each.wish->place.page == a_page) {
+				if (lower(each.wish->place.page) == lower(a_page)) {
 					each.verdict = Verdict::gone;
 				}
 			}
@@ -181,6 +183,15 @@ namespace atrium
 					each.verdict = judge(now, wish);
 					each.worked |= each.verdict == Verdict::same;
 					if (each.verdict != Verdict::set) {
+						continue;
+					}
+					// The next press shows the next value. If one comes back, it has no such value any more.
+					if (wish.kind == Kind::turn) {
+						if (each.shown.size() < 24 && std::ranges::find(each.shown, option.value) == each.shown.end()) {
+							each.shown.push_back(option.value);
+							return Next{ &each, option };
+						}
+						each.verdict = Verdict::entry;
 						continue;
 					}
 					// Another setting can change it again, such as a list of presets. A press that did
@@ -296,6 +307,10 @@ namespace atrium
 				script.accept_input(a_value);
 				break;
 			case Kind::shown:
+				// Only for a wish that is a `turn`, see `next`.
+				script.press(a_option.at);
+				break;
+			case Kind::turn:
 				break;
 			}
 		}

@@ -50,27 +50,28 @@ the museum of Legacy of the Dragonborn, which has thousands of lines and no sett
 Both are in `Data\SKSE\Plugins`, in UTF-8, one line for each thing, with tabs between its parts. In a text, `\t`, `\n`, `\r`
 and `\\` stand for a tab, two kinds of new line and `\`. A file with an odd line is not used at all.
 
-| File | Written by | What |
-|---|---|---|
-| `AtriumSettings.menus.txt` | The game | All menus with their pages, headlines, options, values and limits, and what could not be set |
-| `AtriumSettings.txt` | The game, and `atrium-settings` while the game is closed | What the user wants in every save |
+| File                       | Written by                                               | What                                                                                         |
+| -------------------------- | -------------------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| `AtriumSettings.menus.txt` | The game                                                 | All menus with their pages, headlines, options, values and limits, and what could not be set |
+| `AtriumSettings.txt`       | The game, and `atrium-settings` while the game is closed | What the user wants in every save                                                            |
 
-| Line of the first file | What |
-|---|---|
-| `other`, name | Another mod that restores settings. With one of them, nothing is set |
-| `menu`, script, plugin, title, stamp | The stamp is the size and time of its files, `/`, and the number of pages. It says whether the menu has to be read again |
-| `page`, `group` | The page and the headline of all that follow |
-| `toggle`, `key`, `text`, `shown`, name, value, help | `shown` is a text that can be a button, so it is never set |
-| `color`, `list`, `slider`, name, value, help, normal value | A list has its entries after that, a slider its limits and its step |
-| `failed`, page, headline, name, reason | What could not be set in the last save. `silent`, without a place, is a menu that did not answer |
+| Line of the first file                                     | What                                                                                                                     |
+| ---------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `other`, name                                              | Another mod that restores settings. With one of them, nothing is set                                                     |
+| `menu`, script, plugin, title, stamp                       | The stamp is the size and time of its files, `/`, and the number of pages. It says whether the menu has to be read again |
+| `page`, `group`                                            | The page and the headline of all that follow                                                                             |
+| `toggle`, `key`, `text`, `shown`, name, value, help        | `shown` is a text that can be a button, so it is only set by a `turn`                                                    |
+| `color`, `list`, `slider`, name, value, help, normal value | A list has its entries after that, a slider its limits and its step                                                      |
+| `failed`, page, headline, name, reason                     | What could not be set in the last save. `silent`, without a place, is a menu that did not answer                         |
 
-| Line of the second file | What |
-|---|---|
-| `set`, script, page, headline, name, kind, value, value before the first change | One wish |
-| `off`, script, page, headline, name | This one stays as each save has it. Without a place it is the whole menu, and `off` alone is everything |
-| `take` | All settings of the next save that is loaded become wishes. What was one before stays |
+| Line of the second file                                                         | What                                                                                                                                                                 |
+| ------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `set`, script, page, headline, name, kind, value, value before the first change | One wish                                                                                                                                                             |
+| `set` with the kind `turn`                                                      | A text that shows its next value with each press. `atrium-settings` knows that from the script of the mod. It is pressed until the value is there, or one comes back |
+| `off`, script, page, headline, name                                             | This one stays as each save has it. Without a place it is the whole menu, and `off` alone is everything                                                              |
+| `take`                                                                          | All settings of the next save that is loaded become wishes. What was one before stays                                                                                |
 
-An option is found by its menu, page, headline, name and kind, never by its number. If two have the same names, neither is set.
+An option is found by its menu, page, headline, name and kind, never by its number. Capital letters do not count, because the game has one text for all that only differ in them. If two have the same names, neither is set.
 
 ## Licence
 
@@ -82,13 +83,13 @@ If the DLL is given to others, its source must be given too, and the licence tex
 
 No code of others is in our source.
 
-| Built into the DLL, not copied into this repository | Version | Licence |
-|---|---|---|
-| [CommonLibSSE-NG](https://github.com/alandtse/CommonLibSSE-NG), the library for the game | 22.6.0 | GPL-3.0 or later with the same permissions, older parts MIT and BSD-2-Clause |
-| [commonlib-shared](https://github.com/libxse/commonlib-shared) | 2026.11.16 | GPL-3.0 or later |
-| [spdlog](https://github.com/gabime/spdlog) | 1.16.0 | MIT |
-| [DirectXMath](https://github.com/microsoft/DirectXMath), [DirectXTK](https://github.com/microsoft/DirectXTK) | 2024.02, 24.2.0 | MIT |
-| [rapidcsv](https://github.com/d99kris/rapidcsv) | 8.92 | BSD-3-Clause |
+| Built into the DLL, not copied into this repository                                                          | Version         | Licence                                                                      |
+| ------------------------------------------------------------------------------------------------------------ | --------------- | ---------------------------------------------------------------------------- |
+| [CommonLibSSE-NG](https://github.com/alandtse/CommonLibSSE-NG), the library for the game                     | 22.6.0          | GPL-3.0 or later with the same permissions, older parts MIT and BSD-2-Clause |
+| [commonlib-shared](https://github.com/libxse/commonlib-shared)                                               | 2026.11.16      | GPL-3.0 or later                                                             |
+| [spdlog](https://github.com/gabime/spdlog)                                                                   | 1.16.0          | MIT                                                                          |
+| [DirectXMath](https://github.com/microsoft/DirectXMath), [DirectXTK](https://github.com/microsoft/DirectXTK) | 2024.02, 24.2.0 | MIT                                                                          |
+| [rapidcsv](https://github.com/d99kris/rapidcsv)                                                              | 8.92            | BSD-3-Clause                                                                 |
 
 How menus can be read without opening them, we learned from these projects. All three are GPL-3.0, and MCM Memory names no such
 permissions, so none of their code is here: [MCM Replacer](https://github.com/IvarsLegacy/MCMReplacer), [MCM Memory](https://github.com/legendman89/MCMMemory)

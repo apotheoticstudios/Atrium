@@ -26,17 +26,33 @@ namespace atrium
 		color,
 		key,
 		text,
-		// It shows something, or it is a button. Nobody can know which, so it is never pressed.
-		shown
+		// It shows something, or it is a button. The menu does not say which, so it is never pressed without a `turn`.
+		shown,
+		// Only in a wish: such a text that shows its next value with each press. `atrium-settings` has read that in the
+		// script of the mod.
+		turn
 	};
-	inline constexpr std::array<std::string_view, 7> kinds{ "toggle", "slider", "list", "color", "key", "text", "shown" };
+	inline constexpr std::array<std::string_view, 8> kinds{ "toggle", "slider", "list", "color", "key", "text", "shown", "turn" };
+
+	inline std::string lower(std::string a_text)
+	{
+		for (auto& c : a_text) {
+			c = c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c;
+		}
+		return a_text;
+	}
 
 	// Where an option is. Never its number, which changes with the mod.
 	struct Place
 	{
 		std::string page, group, name;
 
-		bool operator==(const Place&) const = default;
+		// The game has one text for all that only differ in capital letters, so it can give back another one than the
+		// mod wrote.
+		bool operator==(const Place& a_other) const
+		{
+			return lower(page) == lower(a_other.page) && lower(group) == lower(a_other.group) && lower(name) == lower(a_other.name);
+		}
 	};
 
 	struct Option
@@ -129,14 +145,6 @@ namespace atrium
 		bool take = false;
 	};
 
-	inline std::string lower(std::string a_text)
-	{
-		for (auto& c : a_text) {
-			c = c >= 'A' && c <= 'Z' ? static_cast<char>(c + 32) : c;
-		}
-		return a_text;
-	}
-
 	inline std::string words(const std::string& a_text)
 	{
 		std::string words{ ' ' };
@@ -203,7 +211,7 @@ namespace atrium
 		if (a_kind == Kind::text || a_kind == Kind::shown) {
 			return a_one == a_other;
 		}
-		if (a_kind == Kind::list) {
+		if (a_kind == Kind::list || a_kind == Kind::turn) {
 			return lower(a_one) == lower(a_other);
 		}
 		const auto one = number(a_one), other = number(a_other);
@@ -249,6 +257,7 @@ namespace atrium
 		case Kind::text:
 			return true;
 		case Kind::shown:
+		case Kind::turn:
 			break;
 		}
 		return false;
@@ -355,6 +364,13 @@ namespace atrium
 		return { found, false };
 	}
 
+	// Whether the option is still of the kind that the wish is for.
+	inline bool is_for(const Wish& a_wish, const Option& a_option)
+	{
+		const bool turns = a_wish.kind == Kind::turn && a_option.kind == Kind::shown && !is_button(a_option.place.name);
+		return turns || (a_wish.kind == a_option.kind && a_wish.kind != Kind::shown);
+	}
+
 	// `set` if it may be set.
 	inline Verdict judge(const Menu& a_menu, const Wish& a_wish)
 	{
@@ -365,7 +381,7 @@ namespace atrium
 		if (twice) {
 			return Verdict::twice;
 		}
-		if (option->kind != a_wish.kind || a_wish.kind == Kind::shown) {
+		if (!is_for(a_wish, *option)) {
 			return Verdict::kind;
 		}
 		if (same(a_wish.kind, option->value, a_wish.value)) {
@@ -374,7 +390,7 @@ namespace atrium
 		if (option->locked) {
 			return Verdict::locked;
 		}
-		if (!fits(*option, a_wish.value)) {
+		if (a_wish.kind != Kind::turn && !fits(*option, a_wish.value)) {
 			return a_wish.kind == Kind::list ? Verdict::entry : Verdict::limits;
 		}
 		return Verdict::set;
@@ -407,7 +423,7 @@ namespace atrium
 		// not be set in this save says nothing about what they want.
 		for (auto& wish : a_wishes.all) {
 			const auto [option, twice] = find(a_after, wish.place);
-			if (a_set && lower(wish.script) == lower(a_after.script) && !is_off(a_wishes, wish) && option && !twice && option->kind == wish.kind &&
+			if (a_set && lower(wish.script) == lower(a_after.script) && !is_off(a_wishes, wish) && option && !twice && is_for(wish, *option) &&
 				std::ranges::none_of(a_after.failed, [&](const Failed& failed) { return failed.place == wish.place || failed.why == Verdict::silent; })) {
 				wish.value = option->value;
 			}
