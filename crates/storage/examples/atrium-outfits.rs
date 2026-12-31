@@ -38,6 +38,7 @@ fn main() {
     let wanted = format!("{meshes:?}");
     if args[0] == "build" && preset.is_some() {
         if sets.join("hang").exists() {
+            fs::write(output.join("Atrium progress.txt"), "1 2").unwrap();
             fs::write(sets.join("begun"), "").unwrap();
             io::copy(&mut io::stdin(), &mut io::sink()).unwrap();
             fs::write(sets.join("ended"), "").unwrap();
@@ -71,9 +72,10 @@ fn main() {
         "children": [], "twice": [], "unreadable": [],
         // For the tests of the library.
         "beneath": beneath,
+        "mods given": fs::read_to_string(after("--mods").unwrap()).unwrap(),
         "answers": args[3..].iter().filter(|arg| {
-            let own = ["--json", "--beneath", "--until-closed", "--bodyslide"];
-            let files = [after("--beneath"), after("--bodyslide")];
+            let own = ["--json", "--beneath", "--mods", "--until-closed", "--bodyslide"];
+            let files = ["--beneath", "--mods", "--bodyslide"].map(after);
             !own.contains(&arg.as_str()) && !files.contains(&Some(*arg))
         }).collect::<Vec<_>>(),
     });

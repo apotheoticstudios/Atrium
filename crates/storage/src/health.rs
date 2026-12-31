@@ -875,7 +875,10 @@ fn inputs<'a>(
             gone.insert(key);
             continue;
         };
-        hash.update(format!("{key}\n{}\n", file.digest));
+        // It only looks which meshes there are, and a new build of the outfits changes them all.
+        let only_name = kind == "clothing" && key.starts_with("meshes/");
+        let digest = if only_name { "" } else { &file.digest };
+        hash.update(format!("{key}\n{digest}\n"));
         // It can give the skin of a mod that loses too.
         if kind == "looks" && looks::is_skin(key) {
             for one in all.iter().filter(counts) {

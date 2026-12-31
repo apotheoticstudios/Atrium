@@ -1,0 +1,74 @@
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, expect, test, vi } from 'vitest'
+import { useOutfits } from '../features/builds'
+import type { Outfits } from '../outfits'
+import type { Desk } from '../requests'
+import type { Progress } from '../types'
+
+// What says to React that `act` is meant.
+Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true })
+const PLAN = { needed: true, installed: [['3BA'], []], builds: [], questions: [], failed: [] }
+const target = { id: 'default', revision: 1 }
+
+afterEach(() => vi.useRealTimers())
+
+test('a build says how far it is, how long it takes, and can be stopped', async () => {
+  vi.useFakeTimers()
+  let tell: (progress: Progress) => void = () => {}
+  let end: (failure: unknown) => void = () => {}
+  const asked: string[] = []
+  const desk = {
+    ask: async (type: string) => {
+      asked.push(type)
+      if (type === 'buildOutfits') return new Promise((_, no) => (end = no))
+      return PLAN as unknown as Outfits
+    },
+    progress: async (listen: typeof tell) => {
+      tell = listen
+      return () => {}
+    },
+    cancel: async () => end({ code: 'CANCELLED', message: '' }),
+  } as unknown as Desk
+  const deployed = {}
+  const notes: unknown[] = []
+  let shelf: ReturnType<typeof useOutfits>
+  function Shelf() {
+    shelf = useOutfits({
+      ...{ there: true, desk, profile: 'default', deployed, busy: false, done: true },
+      save: async () => target,
+      newest: async () => ({ target, open: true, name: 'Default' }),
+      added: async () => {},
+      deploy: async () => {},
+      show: (note) => note && notes.push(note),
+    })
+    return null
+  }
+  const root = createRoot(document.createElement('div'))
+  await act(async () => root.render(<Shelf />))
+  await act(async () => shelf.build())
+  expect(shelf!.building).toBe(true)
+  expect(shelf!.at).toBeUndefined()
+  /** Some seconds later, so many are built. */
+  const built = async (seconds: number, done: number) => {
+    vi.advanceTimersByTime(seconds * 1000)
+    const stage = 'Building outfits'
+    await act(async () => tell({ stage, done, total: 412, cancellable: true }))
+    return shelf.at
+  }
+  expect(await built(30, 0)).toEqual({ done: 0, total: 412 })
+  expect(await built(30, 12)).toEqual({ done: 12, total: 412 })
+  // Nobody can say it from two of them, or from a moment.
+  expect((await built(6, 14))!.left).toBeUndefined()
+  expect((await built(14, 32))!.left).toBe('6 min left')
+  expect((await built(180, 212))!.left).toBe('3 min left')
+  expect((await built(199, 412))!.left).toBeUndefined()
+  // A stopped build says nothing, and then it looks at what is left.
+  expect(asked).toEqual(['outfits', 'buildOutfits'])
+  await act(async () => shelf.stop())
+  expect(shelf!.building).toBe(false)
+  expect(shelf!.at).toBeUndefined()
+  expect(notes).toEqual([])
+  expect(asked).toEqual(['outfits', 'buildOutfits', 'outfits'])
+  await act(async () => root.unmount())
+})

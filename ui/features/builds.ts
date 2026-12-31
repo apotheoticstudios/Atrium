@@ -2,26 +2,42 @@ import { useCallback, useEffect, useRef, useState } from 'react'
 import { useKept } from '../kept'
 import type { Choice, OutfitAnswers, Outfits } from '../outfits'
 import type { Desk } from '../requests'
-import type { Target } from '../types'
+import type { Progress, Target } from '../types'
 import { failure } from './failure'
 import type { Note } from './Notice'
-import { count } from './words'
+import { useTask } from './task'
+import { count, lasted } from './words'
 
 /** Why nothing else can change the game folder meanwhile. */
 export const BUILDING = 'Wait until the outfits are built'
 const NONE: Choice = { bodies: [], presets: {} }
 // Presets of several bodies often have the same name, so each says for which one it is.
-const sent = ({ bodies, presets }: Choice): OutfitAnswers => ({
+const sent = ({ bodies, presets, sets }: Choice): OutfitAnswers => ({
   bodies,
+  sets,
   presets: Object.entries(presets).map(([body, preset]) => `${body}=${preset}`),
 })
 
-const read = ({ bodies, presets }: OutfitAnswers): Choice => ({
+const read = ({ bodies, presets, sets }: OutfitAnswers): Choice => ({
   bodies,
+  sets,
   presets: Object.fromEntries(
     presets.map((one) => [one.split('=', 1)[0], one.slice(one.indexOf('=') + 1)]),
   ),
 })
+
+/** How far a build is, and once that can be said, how long it still takes. */
+function useFar(progress: Progress | undefined) {
+  const first = useRef<{ at: number; done: number }>(undefined)
+  const { done = 0, total = 0 } = progress ?? {}
+  if (!done) first.current = undefined
+  else first.current ??= { at: Date.now(), done }
+  if (!progress || !total) return
+  const { at, done: before } = first.current ?? { at: 0, done }
+  const [time, built] = [Date.now() - at, done - before]
+  const left = built >= 5 && time >= 5000 ? (time / built) * (total - done) : 0
+  return { done, total, left: left >= 1000 ? `${lasted(left)} left` : undefined }
+}
 
 /** Keeps clothing in the shape of the body, with the program for that. */
 export function useOutfits({
@@ -63,6 +79,8 @@ export function useOutfits({
   const [kept, setKept] = useKept<Record<string, Choice>>('outfits', {})
   const choice = (profile && kept[profile]) || NONE
   const works = useRef(false)
+  const task = useTask(desk)
+  const at = useFar(task.progress)
   const latest = useRef({ choice, plan })
   latest.current = { choice, plan }
 
@@ -104,7 +122,9 @@ export function useOutfits({
       const target = await save()
       const { choice, plan } = latest.current
       const new_ = plan?.is.builds.reduce((sum, { changed }) => sum + (changed ?? 0), 0) ?? 0
-      const built = await desk!.ask('buildOutfits', { target, answers: sent(choice) })
+      const built = await task.run(() =>
+        desk!.ask('buildOutfits', { target, answers: sent(choice) }),
+      )
       if (!built) return
       const { failed } = built
       const own = await newest(target.id)
@@ -151,12 +171,15 @@ export function useOutfits({
           : undefined,
     error,
     building,
+    /** While BodySlide builds. */
+    at,
     choice,
     choose,
     /** Reads everything again, since BodySlide can have changed it. */
     again: useCallback(() => setTurn((n) => n + 1), []),
     build: () => void (done ? work() : deploy(work)),
-    stop: () => void desk!.cancel(),
+    /** What is finished stays, so the next build only does the rest. */
+    stop: task.stop,
   }
 }
 export type OutfitShelf = ReturnType<typeof useOutfits>

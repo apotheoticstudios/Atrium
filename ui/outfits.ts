@@ -1,21 +1,38 @@
+/** What is taken as long as the user chooses nothing, and what told it, in a short sentence. */
+export type Automatic = { name: string; why: string | null }
 /** What the program that builds outfits says about the deployed profile. */
 export type Outfits = {
   /** Null as long as there is a question. */
   needed: boolean | null
   /** The bodies to choose from, for women and for men. */
   installed: string[][]
+  /** The body for women and the one for men, where several are installed. */
+  automatic?: (Automatic | null)[]
   builds: {
     body: string
     preset: string
     /** All presets that fit this body. */
     presets: string[]
+    automatic?: Automatic
+    /** The mods of these presets, as far as they are known. */
+    from?: Record<string, string>
     sets: number
     /** How many of them are new, or not as they were at the last build. */
     changed: number | null
   }[]
+  /** Where several outfits make the same mesh. `why` is null if nothing told which one is right. */
+  choices?: {
+    mesh: string
+    chosen: string
+    automatic: Automatic
+    sets: string[]
+    from: Record<string, string>
+  }[]
   questions: { answer: '--body' | '--preset'; body: string | null; choices: string[] }[]
   /** BodySlide could not build these. Its reason is not always known. */
   failed: { set: string; why: string | null }[]
+  /** Each reason for that once, in plain words, and what to do. The most frequent one is first. */
+  causes?: { why: string; fix: string; mod: string | null; sets: string[] }[]
   /** Built, although it is not certain that they are the right ones. */
   guessed: { set: string; why: string }[]
   /** Meshes that only have files for other bodies. */
@@ -31,7 +48,10 @@ export type Outfits = {
   twice: string[]
   unreadable: string[]
 }
-/** What the user chose for a profile: one body for each sex, and one preset for each body. */
-export type Choice = { bodies: string[]; presets: Record<string, string> }
+/**
+ * What the user chose for a profile: one body for each sex, one preset for each body, and one of
+ * the outfits that make the same mesh. Nothing of it is needed.
+ */
+export type Choice = { bodies: string[]; presets: Record<string, string>; sets?: string[] }
 /** A preset is sent as `3BA=Mine`. */
-export type OutfitAnswers = { bodies: string[]; presets: string[] }
+export type OutfitAnswers = { bodies: string[]; presets: string[]; sets?: string[] }

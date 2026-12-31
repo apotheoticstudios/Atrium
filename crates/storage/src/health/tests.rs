@@ -287,6 +287,28 @@ fn outfits_only_ask_whether_atrium_has_shapes_for_people() {
 }
 
 #[test]
+fn clothes_only_ask_which_meshes_there_are() {
+    let mut world = World::new();
+    world.choose_game(&[("Data/Skyrim.esm", &plugin(1, &[]))]);
+    let (robe, esp) = ("meshes/robe_1.nif", plugin(0, &["Skyrim.esm"]));
+    world.add("Robes", &[(robe, b"robe"), ("Robes.esp", &esp)]);
+    let reads = |world: &World| {
+        let basis = world.store.basis("default").unwrap();
+        let reads = world.store.reads(&basis, "clothing", "default");
+        reads.unwrap().unwrap()
+    };
+    let before = reads(&world);
+    world.add("Fits", &[(robe, b"robe that fits")]);
+    assert_eq!(reads(&world), before);
+    world.add("Capes", &[("meshes/cape_1.nif", b"cape")]);
+    let with = reads(&world);
+    assert_ne!(with, before);
+    let more = plugin(0, &["Skyrim.esm", "Robes.esp"]);
+    world.add("Other", &[("Robes.esp", &more)]);
+    assert_ne!(reads(&world), with);
+}
+
+#[test]
 fn a_mod_without_effect_says_why() {
     let mut world = World::new();
     world.choose_game(&[("Data/Skyrim.esm", &plugin(1, &[]))]);

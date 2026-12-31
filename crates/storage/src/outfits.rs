@@ -21,7 +21,7 @@ use std::{
     fs,
     path::{Path, PathBuf},
     process::{Command, Stdio},
-    time::Duration,
+    time::{Duration, Instant},
 };
 
 pub(crate) const PROGRAM: Helper = Helper {
@@ -54,6 +54,15 @@ pub(crate) const SUBJECT: &str = "Outfits";
 pub(crate) const LIST: &str = "Atrium outfits.json";
 /// The program notes here what it built from what.
 const RECORD: &str = "atrium build.txt";
+/// How many outfits a build has finished, and of how many, such as `137 412`.
+const PROGRESS: &str = "Atrium progress.txt";
+/// How often that is read.
+const LOOK: Duration = Duration::from_millis(250);
+/// Files for BodySlide that say which mod something is from.
+const NAMED: [&str; 2] = [
+    "calientetools/bodyslide/slidersets/",
+    "calientetools/bodyslide/sliderpresets/",
+];
 /// The version that Atrium made of the last build. A new build takes it away first.
 const KEPT: &str = "Atrium mod.txt";
 
@@ -63,22 +72,24 @@ const KEPT: &str = "Atrium mod.txt";
 pub struct Answers {
     bodies: Vec<String>,
     presets: Vec<String>,
+    /// Which one to build where several outfits make the same mesh.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    sets: Vec<String>,
 }
 
 impl Answers {
     /// Those in the list of a profile. A damaged one has none, so that the program asks again.
     pub(crate) fn saved(list: &[u8]) -> Self {
         let mut all: Map<_, _> = serde_json::from_slice(list).unwrap_or_default();
-        all.retain(|key, _| ["bodies", "presets"].contains(&&**key));
+        all.retain(|key, _| ["bodies", "presets", "sets"].contains(&&**key));
         serde_json::from_value(all.into()).unwrap_or_default()
     }
     /// The list for the mod with the outfits.
     pub(crate) fn list(&self, all: &Outfits) -> String {
-        json!({
-            "bodies": self.bodies, "presets": self.presets,
-            "without": all.without, "noFiles": all.no_files.as_deref().unwrap_or_default(),
-        })
-        .to_string()
+        let mut list = json!(self);
+        list["without"] = json!(all.without);
+        list["noFiles"] = json!(all.no_files.as_deref().unwrap_or_default());
+        list.to_string()
     }
 }
 
@@ -194,8 +205,14 @@ impl Store {
         let mut command = ready.command("build", answers);
         command.arg("--bodyslide").arg(bodyslide);
         command.arg("--until-closed").stdin(Stdio::piped());
+        let file = ready.output.join(PROGRESS);
+        let (mut now, mut next) = ((0, 0), Instant::now());
         let answer = PROGRAM.run(&mut command, &FINE, &ready.data, || {
-            unpack::report(progress, "Building outfits", 0, 0)
+            if Instant::now() >= next {
+                next = Instant::now() + LOOK;
+                now = how_far(&file).unwrap_or(now);
+            }
+            unpack::report(progress, "Building outfits", now.0, now.1)
         })?;
         let all = ready.read(&answer)?;
         if all.needed.is_some() {
@@ -332,13 +349,28 @@ impl Store {
         }
         let beneath = tempfile::NamedTempFile::new()?.into_temp_path();
         fs::write(&beneath, list)?;
+        let place = |id: &String| order.order.iter().position(|row| row.variant_id == *id);
+        let named = winners.files();
+        let named = named.filter(|(key, _)| NAMED.iter().any(|folder| key.starts_with(folder)));
+        let named = named.map(|(key, file)| (place(&file.variant_id), key.to_owned()));
+        let mut named: Vec<_> = named.collect();
+        named.sort();
+        let owners = winners.owners();
+        let mut list = String::new();
+        for (_, key) in named {
+            let owner = owners[&key].replace(char::is_control, " ");
+            let _ = writeln!(list, "{key}\t{owner}");
+        }
+        let mods = tempfile::NamedTempFile::new()?.into_temp_path();
+        fs::write(&mods, list)?;
         Ok(Ready {
             program,
             data,
             output: self.outfits_folder(target)?,
             on,
             beneath,
-            owners: winners.owners(),
+            mods,
+            owners,
         })
     }
 }
@@ -351,6 +383,8 @@ struct Ready {
     /// The version of the last build that the profile has on.
     on: Option<String>,
     beneath: tempfile::TempPath,
+    /// The mods of the outfits and presets for BodySlide. The last one wins.
+    mods: tempfile::TempPath,
     /// The mod of each file, without the last build.
     owners: HashMap<String, String>,
 }
@@ -359,11 +393,15 @@ impl Ready {
         let mut command = Command::new(&self.program);
         command.arg(what).arg(&self.data).arg(&self.output);
         command.arg("--json").arg("--beneath").arg(&self.beneath);
+        command.arg("--mods").arg(&self.mods);
         for body in &answers.bodies {
             command.args(["--body", body]);
         }
         for preset in &answers.presets {
             command.args(["--preset", preset]);
+        }
+        for set in &answers.sets {
+            command.args(["--set", set]);
         }
         command
     }
@@ -382,6 +420,12 @@ impl Ready {
     }
 }
 
+fn how_far(file: &Path) -> Option<(u64, u64)> {
+    let text = fs::read_to_string(file).ok()?;
+    let (done, all) = text.split_once(' ')?;
+    Some((done.parse().ok()?, all.parse().ok()?))
+}
+
 /// BodySlide does not know the long form of a path on Windows.
 fn plain(path: &Path) -> PathBuf {
     plain_path(&path.to_string_lossy()).into()
@@ -391,7 +435,6 @@ fn plain(path: &Path) -> PathBuf {
 mod tests {
     use super::*;
     use crate::{plugins::tests::World, Action};
-    use std::time::Instant;
 
     const IRON: &str = "meshes/iron/robe_1.nif";
     const SILK: &str = "meshes/silk/robe_1.nif";
@@ -428,6 +471,7 @@ mod tests {
         Answers {
             bodies: vec!["3BA".into()],
             presets: presets.iter().map(|name| format!("3BA={name}")).collect(),
+            sets: Vec::new(),
         }
     }
     fn ask(world: &World, presets: &[&str]) -> Result<Value> {
@@ -595,6 +639,49 @@ mod tests {
     }
 
     #[test]
+    fn the_program_learns_the_mods_in_their_order_and_all_answers() {
+        let mut world = world();
+        let presets = "CalienteTools/BodySlide/SliderPresets";
+        let mine = format!("{presets}/Mine.xml");
+        let files: [(&str, &[u8]); 2] = [(&mine, b"mine"), ("textures/a.dds", b"other")];
+        world.add("Mine", &files);
+        world.add(
+            "Iron again",
+            &[(&format!("{SETS}/iron.osp"), IRON.as_bytes())],
+        );
+        deploy(&mut world);
+        let mods = |world: &World| {
+            let all = ask(world, &["Mine"]).unwrap();
+            let lines = all["mods given"].as_str().unwrap().lines();
+            let line = |line: &str| line.split_once("bodyslide/").unwrap().1.to_owned();
+            lines.map(line).collect::<Vec<_>>()
+        };
+        let (silk, mine) = (
+            "slidersets/silk.osp\tShapes 1",
+            "sliderpresets/mine.xml\tMine 1",
+        );
+        let iron = "slidersets/iron.osp\tIron again 1";
+        assert_eq!(mods(&world), [silk, mine, iron]);
+        world.rows.rotate_right(1);
+        world.save();
+        deploy(&mut world);
+        // Now the first mod with these outfits wins again.
+        let iron = "slidersets/iron.osp\tShapes 1";
+        assert_eq!(mods(&world), [iron, silk, mine]);
+
+        let own = Answers {
+            sets: vec!["Iron 3BA".into()],
+            ..answers(&["Mine"])
+        };
+        let all = world.store.outfits(stand_in(), &world.target(), &own);
+        let all = all.unwrap();
+        let given = json!(["--body", "3BA", "--preset", "3BA=Mine", "--set", "Iron 3BA"]);
+        assert_eq!(all.rest["answers"], given);
+        let list = own.list(&all);
+        assert_eq!(json!(Answers::saved(list.as_bytes())), json!(own));
+    }
+
+    #[test]
     fn a_question_comes_before_a_build() {
         let world = world();
         let all = ask(&world, &[]).unwrap();
@@ -609,15 +696,17 @@ mod tests {
         let (start, target) = (Instant::now(), world.target());
         let bodyslide = world.store.outfits_start(&target).unwrap();
         let (yes, answers) = (Some(&*bodyslide), answers(&["Mine"]));
-        let mut asked = 0;
+        let (mut asked, mut last) = (0, (0, 0));
         let stopped = world
             .store
             .build_outfits(stand_in(), yes, &target, &answers, &mut |now| {
                 assert_eq!(now.stage, "Building outfits");
                 asked += 1;
+                last = (now.done, now.total);
                 // It needs a moment to begin.
-                asked < 100 && !data(&world).join(SETS).join("begun").exists()
+                asked < 2000 && last == (0, 0)
             });
+        assert_eq!(last, (1, 2));
         assert_eq!(stopped.unwrap_err().code, "CANCELLED");
         assert!(start.elapsed() < Duration::from_secs(20));
         // It ended by itself, so it could end BodySlide too.
