@@ -750,6 +750,12 @@ test('a number whose file says what it means can be chosen by its name', async (
   expect(field()!.value).toBe('7')
   await wait()
   expect(sent.map(({ value }) => value)).toEqual(['1', '7'])
+  drops.value = 7
+  await press('Close')
+  await openMenus()
+  await wait(100)
+  await act(async () => lineOf('Earlier changes')!.click())
+  expect(row('Drops').textContent).toContain('Was Everywhere until')
   await press('Undo Drops')
   expect(list().selectedOptions[0].text).toBe('Everywhere')
 })
@@ -767,8 +773,12 @@ test('a number whose file says its limits has a slider, but can be any other', a
   await act(async () => field().blur())
   expect(field().value).toBe('12')
   expect(slider()).toBeNull()
+  await act(async () => field().focus())
+  await type(field(), '-1')
+  await act(async () => field().blur())
+  expect(slider()).toBeNull()
   await wait()
-  expect(sent.map(({ value }) => value)).toEqual(['12'])
+  expect(sent.map(({ value }) => value)).toEqual(['12', '-1'])
 })
 
 test('a long explanation opens on demand, and lines cut by hand are joined', async () => {
@@ -776,10 +786,14 @@ test('a long explanation opens on demand, and lines cut by hand are joined', asy
   const [drops, key] = mods.mods[1].pages[0].settings
   const line = 'How many drops there are in one second of rain, if it rains'
   drops.help = line + '\nat all.\n1 = few\n2 = many'
+  const list = 'Where it rains, one line for each of these places here'
+  drops.help += '\n' + list + '\nWindhelm\nor nowhere'
   key.help = (line + '.\n').repeat(9)
   await open({ mods })
   await act(async () => lineOf('Quiet Rain')!.click())
-  expect(row('Drops').textContent).toContain(line + ' at all.\n1 = few\n2 = many')
+  expect(row('Drops').textContent).toContain(
+    line + ' at all.\n1 = few\n2 = many\n' + list + '\nWindhelm\nor nowhere',
+  )
   expect(row('Drops').querySelector('.more')).toBeNull()
   const short = () => row('Rain key').querySelector('[data-short]')
   expect(short()).not.toBeNull()
