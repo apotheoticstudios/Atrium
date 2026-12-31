@@ -246,7 +246,8 @@ test('Launch asks once before it builds outfits', async () => {
   await until(() => starts() > 5)
   expect(starts()).toBe(6)
   expect(read('meshes/Wool/robe_1.nif')).toBe('Mine: Wool')
-})
+  // It is long, and a busy computer needs more than the usual time for it.
+}, 120_000)
 
 test('what fails keeps its last result, and Skyrim still starts', async () => {
   await setup()

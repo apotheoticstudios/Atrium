@@ -42,7 +42,7 @@ import { Library, type Shelf } from './features/Library'
 import { left } from './features/List'
 import { Logs } from './features/Logs'
 import { Clothing } from './features/Clothing'
-import { useClothing, useLooks } from './features/dress'
+import { useClothing, useLooks, useReport } from './features/dress'
 import { Looks } from './features/Looks'
 import { ModSettings } from './features/ModSettings'
 import { Outfits } from './features/Outfits'
@@ -798,6 +798,21 @@ export function App(props: AppProps) {
     setNote(asking.current)
   }, [still, note, id, launch, asked, setAsked, act])
 
+  const see = (kind: string) => () => {
+    setNote(null)
+    setPopup({ kind, note: null })
+  }
+  useReport({
+    tools: [
+      {
+        ...{ name: 'NPC clothing', got: 'near you had new clothes' },
+        ...{ of: clothing, open: see('clothing') },
+      },
+      { name: 'NPC looks', got: 'near you had a look', of: looks, open: see('looks') },
+    ],
+    free: still && !note && !popup,
+    show: setNote,
+  })
   useEdited({
     desk: props.desk,
     free: still && !note && !!id && !live.length && !starting.length,

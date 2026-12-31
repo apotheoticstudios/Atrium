@@ -6,7 +6,7 @@ import type { Desk, MadeMod } from '../requests'
 import type { Target } from '../types'
 import { failure } from './failure'
 import type { Note } from './Notice'
-import { count } from './words'
+import { count, list } from './words'
 
 /** What a program beside Atrium makes a mod of, by the rules of the user. */
 type Craft<Rules, Is> = {
@@ -175,7 +175,10 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
         show((said.current = { kind: 'check', title: words.saved, text }))
       if (made === 'same') return say('Nothing had to change.')
       if (made === 'nothing' && id && own.open) turnOff(id)
-      if (made !== 'nothing') await added()
+      if (made !== 'nothing') {
+        setSince(Date.now())
+        await added()
+      }
       if (!own.open) return say(`Deploy ${own.name} to use ${name}.`)
       works.current = false
       setSaving(false)
@@ -201,7 +204,8 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
   }
   const is = deployed && now?.profile === profile ? now?.is : undefined
 
-  const [played, setPlayed] = useState<Played | null>(null)
+  /** Nothing until the program has answered. */
+  const [played, setPlayed] = useState<Played | null>()
   /** Which game somebody has seen that for. */
   const [seen, setSeen] = useKept(craft.key + 'Seen', 0)
   const on = !!is?.saved
@@ -211,7 +215,7 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
     // An older program does not know it.
     craft.played(desk).then(
       (is) => wanted && setPlayed(is),
-      () => {},
+      () => wanted && setPlayed(null),
     )
     return () => {
       wanted = false
@@ -221,12 +225,18 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
     if (open && played) setSeen(played.at)
   }, [open, played])
   const failed = on && played && !played.people && played.at > seen
+  /** When something was saved that no game has been seen with. */
+  const [since, setSince] = useKept(craft.key + 'Since', 0)
+  const waits = on && since > 0
   return {
     is,
     /** Something was chosen in this profile, and saved. */
     used: is && !!is.saved,
     /** What it did in the last game. */
-    played,
+    played: played ?? null,
+    /** The same for the first game after a save. It says that once. Nothing if it is not known yet. */
+    news: waits ? played && (played.at > since ? played : null) : null,
+    heard: () => setSince(0),
     /** What went wrong there, until somebody has seen it. */
     failed: failed ? played.problems[0] : undefined,
     /** The rules have changed since the program looked at them. */
@@ -274,4 +284,42 @@ export function same(a: unknown, b: unknown): boolean {
     mine.length === others.length &&
     mine.every(([key, value]) => key in b && same(value, (b as Record<string, unknown>)[key]))
   )
+}
+
+/** Says once what became of the last save in the game, for both tools together. */
+export function useReport({
+  tools,
+  free,
+  show,
+}: {
+  tools: {
+    name: string
+    /** What people have from it. */
+    got: string
+    of: Pick<Wardrobe, 'news' | 'heard'>
+    open: () => void
+  }[]
+  /** Nothing else is said or done. */
+  free: boolean
+  show: (note: Note) => void
+}) {
+  useEffect(() => {
+    // The other one can still be looking.
+    if (!free || tools.some(({ of }) => of.news === undefined)) return
+    const worked = tools.filter(({ of }) => of.news?.people)
+    const failed = tools.filter(({ of }) => of.news && !of.news.people && of.news.problems.length)
+    if (!worked.length && !failed.length) return
+    for (const { of } of [...worked, ...failed]) of.heard()
+    const some = worked.map(({ of, got }) => `${count(of.news!.people, 'person', 'people')} ${got}`)
+    const good = some.length ? `In your last game, ${list(some)}.` : ''
+    if (!failed.length) return show({ kind: 'check', title: 'Your changes work', text: good })
+    show({
+      kind: 'warning',
+      title: `${list(failed.map(({ name }) => name))} did not work`,
+      text: [`In your last game: ${failed[0].of.news!.problems[0].replace(/\.?$/, '.')}`, good]
+        .filter(Boolean)
+        .join(' '),
+      actions: failed.map(({ name, open }) => ({ label: 'Open ' + name, go: open })),
+    })
+  })
 }

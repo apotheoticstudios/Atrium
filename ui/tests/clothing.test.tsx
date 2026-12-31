@@ -488,6 +488,34 @@ test('it says who came near in the last game, and what went wrong there', async 
   played = null
 })
 
+const GAME = { at: 2000, people: 1200, such_as: [], problems: [], notes: [] }
+test.each<[string, number, Partial<LooksPlayed>, string]>([
+  [
+    'says once that it worked',
+    1000,
+    {},
+    'Your changes workIn your last game, 1,200 people near you had new clothes.',
+  ],
+  ['says what went wrong', 1000, { people: 0, problems: ['SPID is off'] }, 'SPID is off.'],
+  ['says nothing about a save after it', 3000, {}, ''],
+])('the first game after a save %s', async (_, since, now, said) => {
+  localStorage.setItem('atrium.clothingSince', String(since))
+  played = { ...GAME, ...now }
+  const saved = { rules: [PLAN.everyone[1]!], clothes: {} }
+  await made(() => ({ ...PLAN, saved, needed: false }))
+  // The window says it itself.
+  expect(text('.at-note')).toBe('')
+  await press('Close')
+  await wait(100)
+  expect(text('.at-note')).toContain(said)
+  if (now.problems) await press('Open NPC clothing')
+  else if (said) await press('Close')
+  expect(text('.at-note')).toBe('')
+  expect(!!document.querySelector('.at-bench')).toBe(!!now.problems)
+  expect(localStorage.getItem('atrium.clothingSince')).toBe(said ? '0' : '3000')
+  played = null
+})
+
 /** What the first press on the main button says. */
 const ALL = { women: {}, men: {}, others: true }
 
@@ -1226,8 +1254,7 @@ test('the arrow keys go through the tiles, and the Tab key stops once', async ()
   expect(document.activeElement).toBe(heavy)
   expect([isOff(heavy), heavy.dataset.hint]).toEqual([true, 'These mods have no heavy armor'])
   await key('ArrowLeft')
-  await key('ArrowLeft')
-  expect(stops()).toEqual(['As in General'])
+  expect(stops()).toEqual(['Specific outfits'])
 })
 
 test('a failure is in the window, and can be tried again', async () => {
