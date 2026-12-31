@@ -1,4 +1,4 @@
-import type { FocusEvent, KeyboardEvent } from 'react'
+import { Fragment, type FocusEvent, type KeyboardEvent } from 'react'
 import { Icon, type IconName } from '../icons'
 import { hint } from './Hint'
 
@@ -27,6 +27,9 @@ function onKeyDown(e: KeyboardEvent<HTMLElement>) {
   e.preventDefault()
   all[to]?.focus()
 }
+
+/** `CraftingInventoryExtender` can go on in the next line at its words, not in the middle of one. */
+const PARTS = /(?<=[\p{Ll}\d])(?=\p{Lu})|(?<=_)/u
 
 /** One of the lines at the left of a page that say what the list beside them shows. */
 export function RailLine({
@@ -63,7 +66,14 @@ export function RailLine({
       onClick={go}
     >
       {icon && <Icon name={icon} className="sign" />}
-      <span>{name}</span>
+      <span>
+        {name.split(PARTS).map((part, i) => (
+          <Fragment key={i}>
+            {i > 0 && <wbr />}
+            {part}
+          </Fragment>
+        ))}
+      </span>
       {worst && (
         <b className={worst.color} data-hint={worst.name}>
           <Icon name={worst.icon} />
