@@ -1456,6 +1456,29 @@ fn paints_are_for_whom_they_are_made() {
 }
 
 #[test]
+fn nobody_gets_a_damaged_picture_by_chance() {
+    let setup = full("damaged_pictures");
+    setup.write("textures/OSkin/Torn skin/femalebody_1.dds", b"");
+    let tattoos = "textures/actors/character/slavetats";
+    let of = |name: &str| json!({ "section": "Pack", "name": name, "area": "Body", "texture": format!("pack\\{name}.dds") });
+    let all = json!([of("Torn"), of("Whole")]).to_string();
+    setup.write(&format!("{tattoos}/pack.json"), all.as_bytes());
+    setup.write(&format!("{tattoos}/pack/torn.dds"), b"<html>");
+    setup.write(&format!("{tattoos}/pack/whole.dds"), b"DDS ");
+    let choices = setup.choices();
+    for (bag, name) in [("skins", "Torn skin"), ("paints", "Pack: Torn")] {
+        let out = choices[bag].as_array().unwrap().iter();
+        let out = out.filter(|one| one["out"] == "has a damaged file");
+        let out: Vec<_> = out.map(|one| &one["name"]).collect();
+        assert_eq!(out, [name]);
+    }
+    let rules = json!([{ "name": "All", "skins": ["*"], "paints": ["*"] }]);
+    let (_, _, list) = setup.list(rules);
+    assert!(!list.contains("Torn"), "{list}");
+    assert!(list.contains("Pack: Whole"), "{list}");
+}
+
+#[test]
 fn a_star_leaves_out_what_is_for_children_or_another_body() {
     let setup = full("a_star_leaves_out");
     setup.texture("OSkin\\Kid skin\\female\\femalebody_1.dds");

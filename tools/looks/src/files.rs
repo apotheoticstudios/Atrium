@@ -3,7 +3,8 @@ use crate::archives;
 use crate::rules::in_parallel;
 use atrium_plugins::Data;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
-use std::path::PathBuf;
+use std::io::{ErrorKind, Read};
+use std::path::{Path, PathBuf};
 use std::{fs, io};
 
 #[derive(Clone, Copy, PartialEq)]
@@ -17,6 +18,17 @@ pub enum Place {
 impl Place {
     pub fn is_mod(self) -> bool {
         matches!(self, Self::Loose | Self::Archive)
+    }
+}
+
+/// Whether it can be one. With an empty or other file, the game makes people purple.
+// shortcut: one that is cut off later counts as whole. Compare its size with its head if that happens.
+pub fn is_texture(file: &Path) -> bool {
+    let mut head = [0; 4];
+    match fs::File::open(file).and_then(|mut file| file.read_exact(&mut head)) {
+        Ok(()) => head == *b"DDS ",
+        // One that is in use is not damaged.
+        Err(e) => e.kind() != ErrorKind::UnexpectedEof,
     }
 }
 

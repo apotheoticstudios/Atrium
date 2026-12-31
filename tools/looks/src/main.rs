@@ -188,10 +188,12 @@ fn check(data: &Data, skins: &[String]) -> Result<bool, String> {
     let report = check::check(&files, &project, skins).map_err(named(&place))?;
     report.bodies.iter().for_each(|line| println!("{line}"));
     say("Does not fit", &report.wrong);
+    say(DAMAGED, &report.damaged);
     say(BUILD, &report.build);
     say(GUESS, &report.look);
     say("Could not be checked", &report.open);
-    let is_fine = report.wrong.is_empty() && report.build.is_empty();
+    let wrong = [&report.wrong, &report.damaged, &report.build];
+    let is_fine = wrong.into_iter().all(Vec::is_empty);
     if is_fine {
         println!("\nNothing is certainly wrong.");
     }
@@ -629,7 +631,7 @@ fn write(
     let has_shapes = !shaped.is_empty() || rules.player.is_some();
     let mut off = settings.against_paints(&Vec::from_iter(areas));
     off.extend(settings.against_shapes().filter(|_| has_shapes));
-    let wrong = [&unknown, &report.wrong, &report.build];
+    let wrong = [&unknown, &report.wrong, &report.damaged, &report.build];
     let is_fine = wrong.into_iter().all(Vec::is_empty) && off.is_empty();
     for Off { title, setting } in off {
         let name = setting.split(':').next().unwrap_or_default();
@@ -645,6 +647,11 @@ fn write(
         plan.problem("XP32 Maximum Skeleton is missing", vec![why.into()]);
     }
     plan.problem("Does not fit", wrong);
+    if !report.damaged.is_empty() {
+        let why = "Nothing in them counts. Repair them, or install their mods again";
+        let line = format!("{}. {why}", report.damaged.join(", "));
+        plan.problem(DAMAGED, vec![line]);
+    }
     if !report.build.is_empty() {
         plan.problem(BUILD, report.build);
         plan.opens("outfits", None);
@@ -852,6 +859,7 @@ fn shapes_of(
 /// Of the clothing without morphs.
 const SHOWN: usize = 10;
 const BUILD: &str = "The body must be built again, in BodySlide with \"Build Morphs\"";
+const DAMAGED: &str = "Damaged settings of other mods";
 const GUESS: &str = "Look at this in the game, it is a guess";
 
 fn named(place: &str) -> impl Fn(io::Error) -> String {

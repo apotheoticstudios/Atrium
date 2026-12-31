@@ -16,6 +16,7 @@ use std::{fs, io};
 
 pub const OBODY: &str = "SKSE/Plugins/OBody/obody_includes";
 pub const OSKIN: &str = "SKSE/Plugins/OSkin/oskin_includes";
+const PACKS: &str = "SKSE/Plugins/OSkin/oskin_packs";
 /// Our own file in both folders.
 pub const OWN: &str = "Atrium looks.json";
 
@@ -25,19 +26,38 @@ fn settings<T: DeserializeOwned>(data: &Data, folder: &str) -> io::Result<Vec<(S
     for (name, file) in data.files(folder)? {
         let small = name.to_lowercase();
         if small.ends_with(".json") && small != OWN.to_lowercase() {
-            all.push((name, json_of(&file)?));
+            all.extend(json_of(&file)?.map(|json| (name, json)));
         }
     }
     Ok(all)
 }
 
-fn json_of<T: DeserializeOwned>(file: &Path) -> io::Result<T> {
+/// None if it is damaged. The mod that it is for cannot read it either, and `damaged` names it.
+fn json_of<T: DeserializeOwned>(file: &Path) -> io::Result<Option<T>> {
     let bytes = fs::read(file)?;
     let text = bytes.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&bytes);
-    serde_json::from_slice(text).map_err(|e| {
-        let why = format!("{} is damaged: {e}", file.display());
-        io::Error::new(io::ErrorKind::InvalidData, why)
-    })
+    Ok(serde_json::from_slice(text).ok())
+}
+
+/// The files with settings that nobody can read, with the folder that they are in.
+pub fn damaged(data: &Data) -> io::Result<Vec<String>> {
+    let main = [OBODY_MAIN, OSKIN_MAIN].into_iter();
+    let main = main.map(|name| (name.to_owned(), data.find(&format!("SKSE/Plugins/{name}"))));
+    let mut all: Vec<_> = main
+        .filter_map(|(name, file)| Some((name, file?)))
+        .collect();
+    for folder in [OBODY, OSKIN, PACKS] {
+        let folder_name = folder.rsplit('/').next().unwrap_or_default();
+        let files = data.files(folder)?.into_iter();
+        all.extend(files.map(|(name, file)| (format!("{folder_name}/{name}"), file)));
+    }
+    let mut damaged = Vec::new();
+    for (name, file) in all {
+        if name.to_lowercase().ends_with(".json") && json_of::<Value>(&file)?.is_none() {
+            damaged.push(name);
+        }
+    }
+    Ok(damaged)
 }
 
 /// The settings of the user, and the files that mods add to them, with their names.
@@ -48,7 +68,7 @@ fn all_settings<T: DeserializeOwned>(
 ) -> io::Result<Vec<(String, T)>> {
     let mut all = Vec::new();
     if let Some(main) = data.find(&format!("SKSE/Plugins/{main}")) {
-        all.push((String::new(), json_of(&main)?));
+        all.extend(json_of(&main)?.map(|json| (String::new(), json)));
     }
     let more = settings(data, folder)?.into_iter();
     all.extend(more.map(|(name, value)| (name.to_lowercase(), value)));
@@ -61,7 +81,7 @@ const OSKIN_MAIN: &str = "OSkin_skinDistributionConfig.json";
 /// Folders of other mods that OSkin NG takes as packs, by name.
 pub fn skin_packs(data: &Data) -> io::Result<Vec<(String, Value)>> {
     let mut packs = Vec::new();
-    for (file, mut value) in settings::<Value>(data, "SKSE/Plugins/OSkin/oskin_packs")? {
+    for (file, mut value) in settings::<Value>(data, PACKS)? {
         match value.get_mut("packs").map(Value::take) {
             Some(Value::Object(several)) => packs.extend(several),
             Some(_) => (),

@@ -3,6 +3,7 @@
 use crate::files::{Files, Place, below};
 use crate::list::ENGINE;
 use crate::nif::{self, Mesh};
+use crate::others;
 use crate::presets;
 use atrium_plugins::Data;
 use shared::bodies::{Body, Sex, is_for_children, named_in};
@@ -23,6 +24,8 @@ pub struct Report {
     /// A guess, from names or from what most mods do.
     pub look: Vec<String>,
     pub open: Vec<String>,
+    /// Settings of other mods that nobody can read.
+    pub damaged: Vec<String>,
     /// The kind of body that women and men have, if it is known.
     pub families: Vec<(Sex, &'static str)>,
     /// Who has the body of the game for sure. It has no morphs, so its shape cannot change.
@@ -93,6 +96,7 @@ pub fn place(data: &Data, file: &Path) -> Option<PathBuf> {
 pub fn check(files: &Files, project: &Project, skins: &[String]) -> io::Result<Report> {
     let mut report = Report {
         open: files.open.clone(),
+        damaged: others::damaged(&files.data)?,
         ..Report::default()
     };
     let named = !skins.is_empty();

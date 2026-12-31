@@ -295,12 +295,25 @@ fn others_can_write_ids_and_names_in_their_way() {
 }
 
 #[test]
-fn what_cannot_be_read_stops_it() {
+fn a_damaged_file_of_another_mod_does_not_count() {
     let setup = Setup::new("a_damaged_file", &[("Skyrim.esm", game().bytes())]);
-    let file = "SKSE/Plugins/OBody/obody_includes/Other.json";
-    setup.write(file, b"{ \"npc\": ");
-    setup.refuses(&json!({ "rules": everybody() }), "Other.json is damaged");
+    let good = setup.rules(everybody());
+    for file in [
+        "OBody/obody_includes/Other.json",
+        "OSkin/oskin_packs/Pack.json",
+        "OSkin_skinDistributionConfig.json",
+    ] {
+        setup.write(&format!("SKSE/Plugins/{file}"), b"{ \"npc\": ");
+    }
+    let now = setup.rules(everybody());
+    assert_eq!(now.obody, good.obody);
+    let line = "Damaged settings of other mods:\n  OSkin_skinDistributionConfig.json, \
+                obody_includes/Other.json, oskin_packs/Pack.json. Nothing in them counts";
+    assert!(now.text.contains(line), "{}", now.text);
+}
 
+#[test]
+fn what_cannot_be_read_stops_it() {
     // With empty files nobody would be kept out any more.
     let setup = Setup::new("no_plugins", &[]);
     setup.refuses(&json!({ "rules": everybody() }), "No active plugin");

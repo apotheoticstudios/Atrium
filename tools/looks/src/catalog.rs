@@ -1,7 +1,7 @@
 //! What is known about each shape, skin and tattoo: its kind, for whom it was made, and why somebody
 //! should not have it at all. `choices` shows it, and `write` gives by chance only what is for everyone.
 use crate::drawn::{self, Drawn};
-use crate::files::Files;
+use crate::files::{Files, is_texture};
 use crate::kinds::{self, Kind, Said, Told};
 use crate::paints::Paints;
 use crate::rules::{OwnTags, Sex, in_parallel};
@@ -133,6 +133,8 @@ pub fn shapes(data: &Data, bodies: &Bodies, all: &[&Preset], special: &Special) 
     in_parallel(all, about)
 }
 
+const DAMAGED: &str = "has a damaged file";
+
 /// In the order of `all`. `colour` is like `#e2b59e`.
 pub fn skin(files: &Files, skin: &Skin, colour: Option<&str>, special: &Special) -> About {
     let (kind, by) = match (skin.whose(), colour.and_then(kinds::of_colour)) {
@@ -146,7 +148,10 @@ pub fn skin(files: &Files, skin: &Skin, colour: Option<&str>, special: &Special)
         tags: Vec::new(),
         file: home_of(files, skin).filter(|_| skin.of_mod.is_none()),
         made_for: special.made_for(&[&skin.name], false),
-        out: kinds::is_no_look(&skin.name),
+        out: kinds::is_no_look(&skin.name).or_else(|| {
+            let mut all = skin.files(files).into_iter();
+            all.any(|file| !is_texture(&file)).then_some(DAMAGED)
+        }),
         size: None,
         form: None,
     }
@@ -179,6 +184,15 @@ pub fn paints(files: &Files, all: &Paints, special: &Special) -> io::Result<Vec<
                 .or_else(|| {
                     let of_set = all.is_in_set(name);
                     of_set.then_some("is a part of a set")
+                })
+                .or_else(|| {
+                    // What could be drawn is fine.
+                    let mut all = parts.iter().filter(|_| drawn.is_none());
+                    let is_damaged = all.any(|(_, path)| {
+                        let file = files.data.find(path);
+                        file.is_some_and(|file| !is_texture(&file))
+                    });
+                    is_damaged.then_some(DAMAGED)
                 }),
             size: None,
             form: None,
