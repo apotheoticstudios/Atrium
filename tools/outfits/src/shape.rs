@@ -6,8 +6,8 @@ use crate::mesh::Point;
 use crate::nif::{Rest, head_in};
 use crate::plan::Build;
 use crate::project::{Project, Set};
-use crate::size::{Sliders, Values, sliders, values};
-use std::collections::HashMap;
+use crate::size::{Kind, Slider, Sliders, Values, sliders, values};
+use std::collections::{BTreeMap, HashMap};
 use std::ops::Range;
 use std::{fs, io};
 
@@ -26,7 +26,8 @@ pub fn shaped(project: &Project, build: &Build, set: &Set) -> io::Result<Option<
 pub struct Change<'a> {
     set: &'a Set,
     shapes: HashMap<String, Sliders>,
-    names: HashMap<String, String>,
+    /// By the names in the mesh.
+    pub names: BTreeMap<String, String>,
 }
 
 impl<'a> Change<'a> {
@@ -44,24 +45,37 @@ impl<'a> Change<'a> {
         values: &HashMap<String, Values>,
         points: &mut [Point],
     ) -> Vec<bool> {
-        let mut gone = vec![false; points.len()];
-        let shape = self.names.get(shape).map_or(shape, |name| name);
-        for (name, slider) in self.shapes.get(shape).into_iter().flatten() {
-            let share = slider.on(heavy, values.get(name));
-            match slider.cuts {
-                None => slider.shift(points, share),
-                Some(ticked) if ticked || share > 0. || self.set.off.contains(name) => {
-                    let cut = slider.moves.iter().filter(|(_, far)| *far != [0.; 3]);
-                    for (at, _) in cut {
-                        if let Some(gone) = gone.get_mut(usize::from(*at)) {
-                            *gone = true;
-                        }
+        for (name, slider) in self.sliders(shape) {
+            if slider.kind == Kind::Shape {
+                slider.shift(points, slider.on(heavy, values.get(name)));
+            }
+        }
+        self.gone(shape, values, points.len())
+    }
+
+    /// Which of its points are cut off. That is the same for all bodies.
+    pub fn gone(&self, shape: &str, values: &HashMap<String, Values>, count: usize) -> Vec<bool> {
+        let mut gone = vec![false; count];
+        for (name, slider) in self.sliders(shape) {
+            let Kind::Cut(ticked) = slider.kind else {
+                continue;
+            };
+            let is_off = || slider.on(1, values.get(name)) > 0.;
+            if self.set.off.contains(name) || ticked.unwrap_or_else(is_off) {
+                for (at, _) in slider.moves.iter().filter(|(_, far)| *far != [0.; 3]) {
+                    if let Some(gone) = gone.get_mut(usize::from(*at)) {
+                        *gone = true;
                     }
                 }
-                Some(_) => (),
             }
         }
         gone
+    }
+
+    /// Those of a shape in the mesh.
+    pub fn sliders(&self, shape: &str) -> &[(String, Slider)] {
+        let shape = self.names.get(shape).map_or(shape, |name| name);
+        self.shapes.get(shape).map_or(&[], |all| all)
     }
 }
 
@@ -117,7 +131,7 @@ impl Place {
     }
 }
 
-fn point(bytes: &[u8]) -> Point {
+pub fn point(bytes: &[u8]) -> Point {
     let own = bytes.as_chunks().0;
     [own[0], own[1], own[2]].map(f32::from_le_bytes)
 }

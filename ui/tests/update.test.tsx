@@ -260,6 +260,41 @@ test('Launch asks once before it builds outfits', async () => {
   // It is long, and a busy computer needs more than the usual time for it.
 }, 120_000)
 
+test('BodySlide only builds the rest, and after a no Skyrim starts with all others', async () => {
+  await setup()
+  await put((rows) => [...rows, clothes('Odd')])
+  const { api, starts } = skyrim()
+  const { asked, props } = watch()
+  let yes = false
+  // What the desktop does with the answer to its question.
+  const ask = (async (type: string, more: { outfits?: string }) => {
+    const answer = () => props.desk.ask(type as never, more as never)
+    if (type !== 'update' || more.outfits !== 'bodySlide' || yes) return answer()
+    asked.push('said no')
+    return null
+  }) as Desk['ask']
+  await mount({ ...props, desk: { ...props.desk, ask }, launcher: api })
+  await over('Launch')
+  await over('Build first')
+  await until(starts)
+  expect(starts()).toBe(1)
+  expect(asked.splice(0)).toEqual(['ask', 'yes', 'said no', 'without', 'no', 'no', 'no'])
+  await until(() => note().includes('not built'))
+  expect(note()).toContain('1 outfit not builtOnly BodySlide can build it.')
+  const robes = () => ['Silk', 'Odd'].map((name) => read(`meshes/${name}/robe_1.nif`))
+  expect(robes()).toEqual(['Mine: Silk', 'of the mod'])
+
+  yes = true
+  await put((rows) => [...rows, clothes('Wool')])
+  await mount({ ...props, desk: { ...props.desk, ask }, launcher: api })
+  await over('Launch')
+  await over('Build first')
+  await until(() => starts() > 1)
+  expect(asked.slice(0, 3)).toEqual(['ask', 'yes', 'bodySlide'])
+  expect(robes()).toEqual(['Mine: Silk', 'Mine: Odd'])
+  expect(note()).not.toContain('not built')
+}, 120_000)
+
 test('what fails keeps its last result, and Skyrim still starts', async () => {
   await setup()
   const { api, starts } = skyrim()

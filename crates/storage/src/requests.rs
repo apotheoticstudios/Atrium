@@ -231,10 +231,13 @@ pub enum Request {
         answers: outfits::Answers,
         mesh: String,
     },
-    /// Builds what has changed. `KeepOutfits` then makes a mod of it.
+    /// Builds what has changed. `KeepOutfits` then makes a mod of it. With `body_slide` the desktop
+    /// asks whether that may start, for the outfits that nothing else can build.
     BuildOutfits {
         target: Target,
         answers: outfits::Answers,
+        #[serde(default)]
+        body_slide: bool,
     },
     KeepOutfits {
         target: Target,
@@ -483,10 +486,16 @@ impl Request {
                 | Self::ChangeBack { .. }
         )
     }
-    /// It starts BodySlide, which reads the deployed files for minutes.
-    pub fn starts_program(&self) -> bool {
-        let yes = update::Build::Yes;
+    /// It builds outfits, which reads the deployed files for minutes.
+    pub fn builds(&self) -> bool {
+        use update::Build::{Ask, No};
         matches!(self, Self::BuildOutfits { .. })
+            || matches!(self, Self::Update { outfits, .. } if ![Ask, No].contains(outfits))
+    }
+    /// It starts BodySlide.
+    pub fn starts_program(&self) -> bool {
+        let yes = update::Build::BodySlide;
+        matches!(self, Self::BuildOutfits { body_slide, .. } if *body_slide)
             || matches!(self, Self::Update { outfits, .. } if *outfits == yes)
     }
     /// The answer is a folder to show in Explorer or Finder.
@@ -674,7 +683,9 @@ impl Store {
                 let programs = [outfits::PROGRAM, clothing::PROGRAM].map(|own| own.find());
                 self.outfit_model(programs, &target, &answers, &mesh)?
             }
-            Request::BuildOutfits { target, answers } => {
+            Request::BuildOutfits {
+                target, answers, ..
+            } => {
                 let program = outfits::PROGRAM.find();
                 let confirmed = context.picked;
                 json!(self.build_outfits(program, confirmed, &target, &answers, &mut progress)?)

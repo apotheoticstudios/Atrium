@@ -14,6 +14,13 @@ mod cube;
 #[path = "../../looks/tests/setup/mesh.rs"]
 mod mesh;
 
+#[allow(dead_code)]
+#[path = "../src/blocks.rs"]
+mod blocks;
+#[allow(dead_code)]
+#[path = "../src/nif.rs"]
+mod nif;
+
 /// A Data folder that goes when the test ends.
 struct Data(PathBuf);
 
@@ -48,6 +55,11 @@ fn preset(name: &str, group: &str) -> String {
         "<Preset name=\"{name}\" set=\"x\"><Group name=\"{group}\"/>\
          <SetSlider name=\"Arms\" size=\"big\" value=\"4\"/></Preset>"
     )
+}
+
+/// Has something that this does not build itself.
+fn by_body_slide(set: &str) -> String {
+    set.replace("<OutputFile ", "<OutputFile KeepZappedShapes=\"true\" ")
 }
 
 fn finish(mut command: Command) -> (i32, String) {
@@ -688,7 +700,7 @@ fn clothing_that_moves_is_only_taken_with_the_mod_for_it() {
     let data = Data::new("physics");
     let cape = |name: &str, source: &str| {
         let file = format!("</DataFolder><SourceFile>{source}.nif</SourceFile>");
-        set(name, "meshes\\cape", "cape").replace("</DataFolder>", &file)
+        by_body_slide(&set(name, "meshes\\cape", "cape").replace("</DataFolder>", &file))
     };
     let shapes = data.0.join("CalienteTools/BodySlide/ShapeData/x");
     fs::create_dir_all(&shapes).unwrap();
@@ -731,7 +743,7 @@ fn a_rule_is_for_all_clothes_with_versions() {
     let data = Data::new("rules");
     let robe = |name: &str| {
         let file = format!("</DataFolder><SourceFile>{name}.nif</SourceFile>");
-        set(name, "meshes\\robe", "robe").replace("</DataFolder>", &file)
+        by_body_slide(&set(name, "meshes\\robe", "robe").replace("</DataFolder>", &file))
     };
     let (plain, moves, skimpy) = ("Robe 3BA", "Robe 3BA (HDT)", "Robe 3BA Skimpy");
     data.sets("Robe", &[plain, moves, skimpy].map(robe));
@@ -800,7 +812,7 @@ fn without_the_mod_for_physics_no_installed_version_needs_it() {
     let data = Data::new("no_fsmp");
     let robe = |name: &str| {
         let file = format!("</DataFolder><SourceFile>{name}.nif</SourceFile>");
-        set(name, "meshes\\robe", "robe").replace("</DataFolder>", &file)
+        by_body_slide(&set(name, "meshes\\robe", "robe").replace("</DataFolder>", &file))
     };
     let (plain, moves) = ("Robe 3BA", "Robe 3BA SMP");
     data.sets("Robe", &[plain, moves].map(robe));
@@ -839,8 +851,11 @@ fn a_version_without_its_files_is_only_taken_if_there_is_no_other() {
     data.body_slide("ShapeData/x/There.nif", "");
     let chosen = |sets: &[String]| {
         data.sets("Robe", sets);
-        data.build(&[], &[]);
-        data.chosen("3BA").pop().unwrap()
+        let json = data.json();
+        let (own, _) = json
+            .split_once("\",\"mesh\":\"meshes\\\\robe\\\\cuirass\"")
+            .unwrap();
+        own.rsplit('"').next().unwrap().to_owned()
     };
     let gone = robe("Robe 3BA", "Gone");
     let sets = [gone.clone(), robe("Robe 3BA Long", "There")];
@@ -866,7 +881,9 @@ fn a_version_without_its_files_is_only_taken_if_there_is_no_other() {
     };
     data.sets("CBBE", &[body("CBBE Body", "There")]);
     data.sets("3BA", &[body("CBBE 3BBB Body Amazing", "Gone")]);
-    assert_eq!(chosen(&[]), "CBBE 3BBB Body Amazing");
+    data.sets("Robe", &[]);
+    let own = "\"pieces\":[{\"set\":\"CBBE 3BBB Body Amazing\",";
+    assert!(data.json().contains(own));
 }
 
 #[test]
@@ -1001,7 +1018,7 @@ fn runs_bodyslide_and_checks_every_mesh() {
         written.contains("\"Shoes, red &amp; blue 3BA\""),
         "{written}"
     );
-    let all = "BodySlide wrote all meshes that it was asked for.";
+    let all = "All meshes are built.";
     assert!(text.contains(all), "{text}");
     let (_, text) = data.run("plan", &[data.output().to_str().unwrap()]);
     assert!(text.contains("A new build is not needed."), "{text}");
@@ -1058,7 +1075,8 @@ fn says_what_is_wrong() {
     assert_eq!(data.run("build", &[]).0, 1);
     let output = data.0.parent().unwrap().join("Output");
     let (code, text) = data.run("build", &[output.to_str().unwrap()]);
-    assert!(code == 1 && text.contains("BodySlide is not in "), "{text}");
+    let why = "Not built. Only BodySlide can build these. Install ";
+    assert!(code == 2 && text.contains(why), "{text}");
 
     // A name in old Windows text cannot be written into a group file that BodySlide would match.
     let file = data.0.join("CalienteTools/BodySlide/SliderSets/Old.osp");
@@ -1408,17 +1426,14 @@ fn a_page_can_read_everything() {
         "\"pieces\":[{\"set\":\"CBBE 3BBB Body Amazing\",",
         "\"mesh\":\"meshes\\\\actors\\\\character\\\\character assets\\\\femalebody\",\"mod\":null,\"body\":\"3BA\",\"part\":\"body\"},",
         "{\"set\":\"Plain\",\"mesh\":\"meshes\\\\a\\\\robe\",\"mod\":null,\"body\":\"3BA\",\"part\":\"body\"}],",
-        "\"bodySlide\":false,",
+        "\"bodySlide\":0,",
         rest,
     ];
     assert_eq!(text.trim(), expected.concat());
 
-    // A page can say before the press on Build that BodySlide is missing.
     data.presets(&[preset("A", "3BA"), preset("B", "3BA")]);
-    data.body_slide("BodySlide.exe", "");
     // After an answer, the page can still offer the others.
     let (code, text) = data.run("plan", &["--json", "--preset", "B"]);
-    assert!(text.contains("\"bodySlide\":true,"), "{text}");
     let answer = "\"preset\":\"B\",\"automatic\":{\"name\":\"A\",\
                   \"why\":\"The first preset for this body\"},\
                   \"presets\":[\"A\",\"B\"]";
@@ -1773,7 +1788,9 @@ fn says_how_much_slimmer_or_fuller_a_shape_is() {
     let data = Data::new("size");
     let slider = |name: &str, more: &str, shapes: &[&str]| {
         let of = |shape: &&str| {
-            format!("<Data name=\"x\" target=\"{shape}\">Body.osd\\{shape}{name}</Data>")
+            format!(
+                "<Data name=\"{shape}{name}\" target=\"{shape}\">Body.osd\\{shape}{name}</Data>"
+            )
         };
         let shapes: String = shapes.iter().map(of).collect();
         format!("<Slider name=\"{name}\" {more}>{shapes}</Slider>")
@@ -1953,7 +1970,8 @@ fn shows_an_outfit_in_its_shape_before_the_build() {
     let data = Data::new("before the build");
     let slider = |name: &str, more: &str, moves: &[(&str, &str)]| {
         let of = |(shape, file): &(&str, &str)| {
-            format!("<Data name=\"x\" target=\"{shape}\">{file}</Data>")
+            let name = file.rsplit(['\\', '/']).next().unwrap();
+            format!("<Data name=\"{name}\" target=\"{shape}\">{file}</Data>")
         };
         let moves: String = moves.iter().map(of).collect();
         format!("<Slider name=\"{name}\" {more}>{moves}</Slider>")
@@ -2076,12 +2094,94 @@ fn shows_an_outfit_in_its_shape_before_the_build() {
     assert!(!data.output().exists());
 }
 
+/// `tests/made` has bent plates with a seam, on bones and without, a slider for their texture and parts
+/// that are off. What they become is from the code of BodySlide itself, see the README.
+#[test]
+fn builds_the_same_as_bodyslide_without_it() {
+    let data = Data::new("made");
+    let made = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/made");
+    let read = |file: &str| fs::read(made.join(file)).unwrap();
+    let own = String::from_utf8(read("robe.osp")).unwrap();
+    // The body is one of them too.
+    let body = own.replace("Robe 3BA", "CBBE 3BBB Body Amazing");
+    let body = body.replace("meshes\\robe", BODY);
+    data.body_slide(
+        "SliderSets/3BA.osp",
+        &body.replace(">robe<", ">femalebody<"),
+    );
+    data.body_slide("SliderSets/robe.osp", &own);
+    let shapes = data.0.join("CalienteTools/BodySlide/ShapeData/x");
+    fs::create_dir_all(&shapes).unwrap();
+    for file in ["robe.nif", "robe.osd"] {
+        fs::write(shapes.join(file), read(file)).unwrap();
+    }
+    let values = [
+        ("Wide", "small", 30),
+        ("Wide", "big", 80),
+        ("Tall", "small", 40),
+    ];
+    let values = values.map(|(slider, size, value)| {
+        format!("<SetSlider name=\"{slider}\" size=\"{size}\" value=\"{value}\"/>")
+    });
+    let values = values.concat() + "</Preset>";
+    data.presets(&[preset("Mine", "3BA").replace("</Preset>", &values)]);
+    let off = "<BuildSelection><ZapChoice project=\"Robe 3BA\" zap=\"No Pouch\" choice=\"true\"/>\
+               </BuildSelection>";
+    data.body_slide("BuildSelection.xml", off);
+
+    let output = data.output();
+    let build = |more: &[&str]| data.run("build", &[&[output.to_str().unwrap()], more].concat());
+    let tree = |file: &[u8]| blocks::Nif::read(file).unwrap().tree();
+    let check = || {
+        for file in ["robe_0.nif", "robe_1.nif"] {
+            let built = fs::read(output.join("meshes/robe").join(file)).unwrap();
+            assert!(tree(&built) == tree(&read(file)), "{file}");
+        }
+        let morphs = fs::read(output.join("meshes/robe/robe.tri")).unwrap();
+        assert!(morphs == read("robe.tri"));
+    };
+    let (code, text) = build(&[]);
+    assert!(
+        code == 0 && text.contains("All meshes are built."),
+        "{text}"
+    );
+    check();
+    // Nothing for BodySlide is left there.
+    assert!(!data.own_groups().exists());
+    assert!(build(&[]).1.contains("Nothing has changed"));
+
+    // Only BodySlide can make this one, and it is not there. All others are built.
+    let odd = by_body_slide(&own).replace("Robe 3BA", "Odd 3BA");
+    data.body_slide("SliderSets/odd.osp", &odd.replace(">robe<", ">odd<"));
+    fs::remove_dir_all(&output).unwrap();
+    let (code, text) = build(&["--json"]);
+    let why = "\"causes\":[{\"why\":\"Only BodySlide can build these.\"";
+    assert!(
+        code == 2 && text.contains(why) && text.contains("\"bodySlide\":0,"),
+        "{text}"
+    );
+    check();
+    // It is there now, and the user is asked before it starts.
+    data.body_slide("BodySlide.exe", "");
+    let (code, text) = build(&["--json", "--alone"]);
+    let is_new = text.starts_with("{\"needed\":true,") && text.contains("\"bodySlide\":1,");
+    assert!(
+        code == 0 && is_new && text.contains("\"failed\":[]"),
+        "{text}"
+    );
+    check();
+    let all = ["meshes/robe/odd_0.nif", "meshes/robe/odd_1.nif"];
+    let (code, text, calls) = data.build(&all, &[]);
+    assert!(code == 0 && calls.contains("-gbuild"), "{text}");
+    assert_eq!(data.chosen("3BA"), ["Odd 3BA"]);
+}
+
 #[test]
 fn puts_skin_that_comes_through_back_below_the_clothes() {
     let data = Data::new("through");
     let slider = |name: &str, more: &str| {
         format!(
-            "<Slider name=\"{name}\" {more}><Data name=\"x\" target=\"Skin\">Dress.osd\\{name}</Data></Slider>"
+            "<Slider name=\"{name}\" {more}><Data name=\"{name}\" target=\"Skin\">Dress.osd\\{name}</Data></Slider>"
         )
     };
     let sliders_of = [
@@ -2097,6 +2197,7 @@ fn puts_skin_that_comes_through_back_below_the_clothes() {
         "</DataFolder>",
         "</DataFolder><SourceFile>Dress.nif</SourceFile>",
     );
+    let dress = by_body_slide(&dress);
     data.sets(
         "Dress",
         &[dress.replace("<Slider name=\"Arms\"/>", &sliders_of.concat())],
@@ -2455,7 +2556,7 @@ fn builds_the_version_that_is_installed() {
     let sets = versions.each_ref().map(|(name, _)| {
         let source = format!("</DataFolder><SourceFile>{name}.nif</SourceFile>");
         let folder = BODY.replace("meshes", "Meshes");
-        set(name, &folder, "FemaleBody").replace("</DataFolder>", &source)
+        by_body_slide(&set(name, &folder, "FemaleBody").replace("</DataFolder>", &source))
     });
     data.sets("3BA", &sets);
     let body = data.0.join(BODY.replace('\\', "/"));
@@ -2668,7 +2769,7 @@ fn body_slide_never_gets_a_damaged_mesh() {
     let iron = iron
         .replace(">x<", ">iron<")
         .replace("\"true\"", "\"false\"");
-    data.sets("Iron 3BA", &[iron]);
+    data.sets("Iron 3BA", &[by_body_slide(&iron)]);
     let file = data
         .0
         .join("CalienteTools/BodySlide/ShapeData/iron/robe.nif");
@@ -2801,8 +2902,9 @@ fn says_each_reason_once_and_what_to_do() {
     let of = |name: &str| {
         let source = format!("</DataFolder><SourceFile>{name}.nif</SourceFile>");
         let set = set(&format!("{name} 3BA"), &format!("meshes\\{name}"), "robe");
-        set.replace("</DataFolder>", &source)
+        by_body_slide(&set.replace("</DataFolder>", &source))
     };
+    data.body_slide("BodySlide.exe", "");
     data.sets("Armor", &["Iron", "Steel", "Hide"].map(of));
     data.sets("Robes", &["Silk", "Wool", "Fur"].map(of));
     let whole = mesh(&["Body"]);
@@ -3104,7 +3206,7 @@ fn starts_the_bodyslide_in_the_data_folder() {
         finish(command)
     };
     let (code, text) = start();
-    assert!(code == 1 && text.contains("BodySlide is not in "), "{text}");
+    assert!(code == 2 && text.contains("Only BodySlide can"), "{text}");
     let stand_in = Path::new(env!("CARGO_BIN_EXE_atrium-outfits"))
         .with_file_name("examples")
         .join(format!("stand_in{}", env::consts::EXE_SUFFIX));
@@ -3129,13 +3231,14 @@ fn starts_the_bodyslide_in_the_data_folder() {
     };
     for (major, minor, fine) in [(5, 7, false), (6, 0, false), (6, 1, true), (7, 0, true)] {
         fs::write(&program, version(major, minor)).unwrap();
-        let (code, text) = data.run("plan", &[]);
-        let why = format!("version {major}.{minor}, which is too old");
-        assert_eq!((code == 0, !text.contains(&why)), (fine, fine), "{text}");
+        // It only matters if it has to start.
+        assert_eq!(data.run("plan", &[]).0, 0);
+        let (_, text) = start();
+        assert_eq!(!text.contains("Only BodySlide can"), fine, "{text}");
     }
     fs::rename(&program, &old).unwrap();
     fs::write(&old, version(5, 7)).unwrap();
-    assert!(start().1.contains("too old"));
+    assert!(start().1.contains("Only BodySlide can"));
 }
 
 #[test]

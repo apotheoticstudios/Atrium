@@ -1,6 +1,6 @@
 //! What BodySlide finds in its folder: slider sets, their groups, presets and its own settings.
 use crate::nif;
-use crate::xml::{encode, tags};
+use crate::xml::{Tag, encode, tags};
 use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{MAIN_SEPARATOR_STR, Path, PathBuf};
@@ -41,7 +41,7 @@ pub struct Set {
     /// The file with its shapes, in the first of the folders.
     source: String,
     /// The folders in `ShapeData` with its shapes and sliders.
-    folders: Vec<String>,
+    pub folders: Vec<String>,
     /// The files with what its sliders do, in one of these folders.
     moves: Vec<String>,
     /// The set that it takes more sliders from.
@@ -55,6 +55,8 @@ pub struct Set {
     pub at: usize,
     /// Another set has its name too, so BodySlide gets it under this one.
     renamed: bool,
+    /// Only BodySlide knows how to make it.
+    pub odd: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -64,6 +66,8 @@ pub struct Slider {
     pub start: [f32; 2],
     /// It moves the shape. Others leave a part out, for example, or count backwards.
     pub shapes: bool,
+    /// Whether the user left this part out in BodySlide, or wanted it.
+    pub ticked: Option<bool>,
 }
 
 /// What BodySlide's log says before the name of a file that it could not write.
@@ -203,6 +207,9 @@ impl Project {
         for set in &mut project.sets {
             let is_off = |zap: &String| ticked.get(&(set.name.clone(), zap.clone())) == Some(&true);
             set.zaps.retain(|zap| !is_off(zap));
+            for own in &mut set.sliders {
+                own.ticked = ticked.get(&(set.name.clone(), own.name.clone())).copied();
+            }
         }
         let all = files(&folder.join("SliderPresets"), "xml")?;
         for presets in in_parallel(&all, |file| presets_in(file)) {
@@ -355,12 +362,17 @@ impl Project {
         data.is_some_and(|data| meshes.any(|mesh| data.join(local(&mesh)).is_file()))
     }
 
-    /// A file with sliders for this set.
-    pub fn beside(&self, set: &Set, file: &str) -> Option<PathBuf> {
+    /// A file with sliders in the first of these folders in `ShapeData` that has it, and its path from
+    /// there.
+    pub fn beside(&self, folders: &[String], file: &str) -> Option<(String, PathBuf)> {
         let shapes = self.folder.join("ShapeData");
-        let folders = set.folders.iter().filter(|f| !f.is_empty());
-        let mut files = folders.map(|folder| shapes.join(local(folder)).join(local(file)));
-        files.find(|file| file.is_file())
+        let folders = folders.iter().filter(|folder| !folder.is_empty());
+        let mut files = folders.map(|folder| {
+            let file = format!("{folder}\\{file}").replace('/', "\\");
+            let path = shapes.join(local(&file));
+            (file, path)
+        });
+        files.find(|(_, path)| path.is_file())
     }
 
     /// Whether what it makes only moves with FSMP.
@@ -768,6 +780,13 @@ pub fn presets_in(file: &Path) -> io::Result<Vec<Preset>> {
     Ok(all)
 }
 
+/// How BodySlide reads these words of a slider.
+pub fn is(tag: &Tag, what: &str) -> bool {
+    let value = tag.attribute(what).unwrap_or_default();
+    let start = value.get(..4);
+    start.is_some_and(|own| own.eq_ignore_ascii_case("true"))
+}
+
 /// The sets in one file, and whether each one only adds something to another set.
 fn sets_in(file: &Path) -> io::Result<Vec<(Set, bool)>> {
     let mut all = Vec::new();
@@ -777,11 +796,17 @@ fn sets_in(file: &Path) -> io::Result<Vec<(Set, bool)>> {
         .to_string_lossy()
         .into_owned();
     let (mut set, mut folder) = (None::<Set>, String::new());
+    // The first versions of BodySlide had other names for the same.
+    let mut is_old = true;
     for tag in tags(&text(file)?) {
         if let Some(set) = set.as_mut().filter(|_| !tag.end) {
             set.print = mix(set.print, &tag.raw());
         }
         match (tag.name, tag.end) {
+            ("SliderSetInfo", false) => {
+                let version = tag.attribute("version").unwrap_or_default();
+                is_old = !version.parse().is_ok_and(|version: u32| version > 0);
+            }
             ("SliderSet" | "SliderSetAddOn", false) => {
                 folder = String::new();
                 set = Some(Set {
@@ -804,12 +829,19 @@ fn sets_in(file: &Path) -> io::Result<Vec<(Set, bool)>> {
                     off: Vec::new(),
                     at: tag.at,
                     renamed: false,
+                    odd: is_old || tag.name != "SliderSet",
                 });
             }
             ("OutputPath", false) => folder = tag.text(),
             ("BaseProject", false) => {
                 if let Some(set) = set.as_mut().filter(|s| s.base.is_none()) {
                     set.base = tag.attribute("ProjectName");
+                    set.odd = true;
+                }
+            }
+            ("SliderDataFile" | "RemovedSlider", false) => {
+                if let Some(set) = &mut set {
+                    set.odd = true;
                 }
             }
             ("ReferenceInfo", false) => {
@@ -817,7 +849,6 @@ fn sets_in(file: &Path) -> io::Result<Vec<(Set, bool)>> {
                     set.inside.extend(tag.attribute("ProjectName"));
                 }
             }
-            // The second names are from the first versions of BodySlide.
             ("DataFolder" | "SetFolder", false) => {
                 if let Some(set) = &mut set {
                     set.inside.push(tag.text());
@@ -830,6 +861,8 @@ fn sets_in(file: &Path) -> io::Result<Vec<(Set, bool)>> {
                     set.inside.extend(tag.attribute("target"));
                     let more = tag.attribute("DataFolder").unwrap_or_default();
                     set.folders.extend(more.split(';').map(str::to_owned));
+                    let is = |what, usual| tag.attribute(what).is_none_or(|own| own == usual);
+                    set.odd |= !is("LockNormals", "false") || !is("SmoothSeamNormals", "true");
                 }
             }
             ("SourceFile", false) => {
@@ -845,6 +878,8 @@ fn sets_in(file: &Path) -> io::Result<Vec<(Set, bool)>> {
                     set.weights = !matches!(&*weights.to_lowercase(), "false" | "0");
                     let none = tag.attribute("PreventMorphFile").unwrap_or_default();
                     set.morphs = !matches!(&*none.to_lowercase(), "true" | "1");
+                    let keeps = tag.attribute("KeepZappedShapes");
+                    set.odd |= keeps.is_some_and(|own| own != "false");
                 }
             }
             // A file for one slider, or one for all of them with the slider behind it.
@@ -859,26 +894,31 @@ fn sets_in(file: &Path) -> io::Result<Vec<(Set, bool)>> {
             }
             ("Slider", false) => {
                 if let Some(set) = &mut set {
-                    let is = |what| {
-                        let value = tag.attribute(what).unwrap_or_default();
-                        matches!(&*value.to_lowercase(), "true" | "1")
+                    let is = |what| is(&tag, what);
+                    // Without a mesh for each weight there is only one value.
+                    let values = if set.weights {
+                        ["small", "big"]
+                    } else {
+                        ["default"; 2]
                     };
-                    let start = |what| {
-                        // Without a mesh for each weight there is only one value.
-                        let value = tag.attribute(what).or(tag.attribute("default"))?;
-                        value.trim().parse().ok()
-                    };
+                    let start = |what| tag.attribute(what)?.trim().parse().ok();
+                    let others = tag.attribute("zaptoggles").unwrap_or_default();
+                    set.odd |= is("clamp") || is("toggle") || is("zap") && is("uv");
+                    set.odd |= !others.is_empty();
                     let other = ["invert", "zap", "uv", "clamp", "hidden", "toggle"];
                     let slider = Slider {
                         name: tag.attribute("name").unwrap_or_default(),
-                        start: ["small", "big"].map(|what| start(what).unwrap_or(0.0)),
+                        start: values.map(|what| start(what).unwrap_or(0.0)),
                         shapes: !other.into_iter().any(is),
+                        ticked: None,
                     };
                     // BodySlide only asks for those that it shows.
                     let is_odd = ["invert", "uv", "clamp", "hidden"].into_iter().any(is);
                     if is("zap") && !is_odd && slider.start[1] == 0.0 {
                         set.zaps.push(slider.name.clone());
                     }
+                    // BodySlide counts both of two with the same name.
+                    set.odd |= set.sliders.iter().any(|own| own.name == slider.name);
                     set.sliders.push(slider);
                 }
             }

@@ -43,6 +43,8 @@ pub struct State {
     pub through: BTreeMap<String, String>,
     /// The preset that each body was built with, as a number.
     shapes: BTreeMap<String, u64>,
+    /// How many outfits a build left for BodySlide. Not a part of what is kept.
+    pub rest: usize,
 }
 
 const LOST: &str = "lost: ";
@@ -107,6 +109,7 @@ impl State {
             physics,
             through,
             shapes,
+            rest: 0,
         })
     }
 

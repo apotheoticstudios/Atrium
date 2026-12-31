@@ -159,7 +159,7 @@ Do this again when you add or remove mods with animations.
 
 ### BodySlide
 
-BodySlide gives bodies and clothes the same shape. You need it if you install a mod with a new body. Install BodySlide and Outfit Studio from **Browse** and press **Set up** when Atrium asks. The easiest way to use it is the **Outfit builder** below.
+BodySlide gives bodies and clothes the same shape. The **Outfit builder** below does the same without it, in one press. You need BodySlide only for the few outfits that the builder leaves for it, or to change a shape by hand. Install BodySlide and Outfit Studio from **Browse** and press **Set up** when Atrium asks.
 
 ### The four tools of Atrium
 
@@ -167,7 +167,7 @@ They are on the page **Tools** from the start. Press **Run** to open one.
 
 | Tool               | What it does                                                 | What it needs                     |
 | ------------------ | ------------------------------------------------------------ | --------------------------------- |
-| **Outfit builder** | Makes the clothes of all your mods fit the body that you use | A body mod, and BodySlide         |
+| **Outfit builder** | Makes the clothes of all your mods fit the body that you use | A body mod                        |
 | **NPC clothing**   | Gives the people in Skyrim clothes from your mods            | Spell Perk Item Distributor       |
 | **NPC looks**      | Gives them shapes, skins and tattoos from your mods          | RaceMenu and Address Library      |
 | **Mod settings**   | Changes the settings of your mods while Skyrim is closed     | SkyUI, only for **In every save** |

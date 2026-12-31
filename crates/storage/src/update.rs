@@ -67,11 +67,16 @@ pub(crate) fn programs() -> Programs {
     OWN.map(|own| own.program.find())
 }
 
-/// Whether to build outfits, which starts BodySlide and can take long.
+/// Whether to build outfits, which can take long.
 #[derive(Clone, Copy, Debug, Deserialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub enum Build {
+    /// If only BodySlide can build some of them, nothing is kept yet.
     Yes,
+    /// Also these, with the BodySlide that the user confirmed.
+    BodySlide,
+    /// All but these, after a no to BodySlide.
+    Without,
     No,
     /// If some are new, nothing at all happens yet.
     Ask,
@@ -82,11 +87,11 @@ pub enum Build {
 pub struct Updated {
     /// What was made again, as in `Own::makes`. The profile has it now, so another step can follow.
     made: Option<&'static str>,
-    /// Outfits that wait for a yes.
+    /// Outfits that wait for a yes. After a build, it is one to BodySlide.
     outfits: Option<NewOutfits>,
     /// The mods whose clothes people wear for the first time.
     news: Option<clothing::News>,
-    /// How many outfits BodySlide could not build.
+    /// How many outfits could not be built.
     lost: usize,
     /// What did not work. The tools after it wait.
     failed: Option<Broken>,
@@ -303,7 +308,7 @@ impl Store {
             };
             match kept {
                 Ok(None) => {
-                    if build == Build::Ask && done.outfits.is_some() {
+                    if build != Build::No && done.outfits.is_some() {
                         return Ok(done);
                     }
                 }
@@ -355,8 +360,11 @@ impl Store {
         let own = &OWN[0];
         let answers = Answers::saved(&due.list.text);
         let program = Some(program);
-        if build == Build::Yes {
+        if ![Build::Ask, Build::No].contains(&build) {
             let all = self.build_outfits(program, confirmed, target, &answers, progress)?;
+            if build == Build::Yes && all.waiting() > 0 {
+                return Ok(Outcome::Waits(all.waiting()));
+            }
             // The user can have changed the profile during a long build.
             let sql = "SELECT revision FROM profiles WHERE id=?1";
             let revision = self.0.query_row(sql, [&target.id], |r| r.get(0))?;
@@ -376,10 +384,7 @@ impl Store {
             Err(_) => return Ok(Outcome::Nothing),
         };
         if all.needed {
-            return Ok(match self.outfits_start(target) {
-                Ok(_) => Outcome::Waits(all.changed()),
-                Err(_) => Outcome::Nothing,
-            });
+            return Ok(Outcome::Waits(all.changed()));
         }
         let list = answers.list(&all);
         if list.as_bytes() == due.list.text {
@@ -543,7 +548,7 @@ mod tests {
     fn step(world: &mut World, programs: Programs, build: Build) -> Value {
         let target = world.target();
         let bodyslide = world.store.outfits_start(&target).unwrap();
-        let yes = Some(&*bodyslide);
+        let yes = (build == Build::BodySlide).then_some(&*bodyslide);
         let done = world
             .store
             .update(programs, &target, build, yes, &mut |_| true);
@@ -638,6 +643,35 @@ mod tests {
         let (made, _) = update(&mut world, all(), Build::Yes);
         assert_eq!(made, ["outfits", "clothes", "looks"]);
         assert_eq!(due(&world), [""; 0]);
+    }
+
+    #[test]
+    fn what_only_bodyslide_builds_waits_for_another_yes() {
+        let mut world = world();
+        clothes(&mut world, "Odd");
+        deploy(&mut world);
+        // Nothing is kept yet, so that the last build stays the one to go back to.
+        let first = step(&mut world, all(), Build::Yes);
+        assert_eq!((&first["made"], &first["lost"]), (&Value::Null, &json!(0)));
+        assert_eq!(first["outfits"]["count"], 1);
+        assert_eq!(due(&world), ["outfits", "clothes", "looks"]);
+        // After a no, all others are in the profile, and nobody asks again before a change.
+        let made = &step(&mut world, all(), Build::Without)["made"];
+        assert_eq!(made, "outfits");
+        assert_eq!(due(&world), ["clothes", "looks"]);
+        update(&mut world, all(), Build::No);
+        deploy(&mut world);
+        let odd = "meshes/odd/robe_1.nif";
+        assert_eq!(read(&world, "meshes/silk/robe_1.nif"), "Mine: Silk");
+        assert_ne!(read(&world, odd), "Mine: Odd");
+
+        clothes(&mut world, "Wool");
+        deploy(&mut world);
+        step(&mut world, all(), Build::Yes);
+        let made = &step(&mut world, all(), Build::BodySlide)["made"];
+        assert_eq!(made, "outfits");
+        deploy(&mut world);
+        assert_eq!(read(&world, odd), "Mine: Odd");
     }
 
     #[test]

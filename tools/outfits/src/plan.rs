@@ -145,8 +145,8 @@ pub struct Plan {
     pub without: Vec<(String, Vec<String>)>,
     /// Bodies for which the clothes of the game itself have no version.
     pub without_game: Vec<&'static str>,
-    /// BodySlide itself is there.
-    pub can_build: bool,
+    /// BodySlide is there, and new enough.
+    pub body_slide: bool,
     /// Meshes that the user does not want to be built.
     pub left: Vec<Left>,
     /// Sets for the body itself that name none we know. Nothing says what clothing it can use.

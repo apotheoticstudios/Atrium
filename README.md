@@ -125,7 +125,7 @@ When Skyrim or a tool ends badly, Atrium says so. **Show report** has the likely
 
 Four tools of Atrium itself are in **Tools** from the start. None of them has been tried in Skyrim yet. The guide says [how to use them](docs/guide.md#the-four-tools-of-atrium).
 
-- **Outfit builder** builds the clothes and armour of all your mods with BodySlide, for the body that you use, such as 3BA or HIMBO.
+- **Outfit builder** builds the clothes and armour of all your mods for the body that you use, such as 3BA or HIMBO. A few of them can need BodySlide.
 - **NPC clothing** gives people clothes from your mods. It needs Spell Perk Item Distributor.
 - **NPC looks** gives people shapes, skins and tattoos from your mods. It needs RaceMenu.
 - **Mod settings** changes the settings of your mods while Skyrim is closed. **In every save** sets them in all your saves. It needs SkyUI.

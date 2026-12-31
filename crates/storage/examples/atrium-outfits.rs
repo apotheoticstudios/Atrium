@@ -1,6 +1,7 @@
 // Test-only stand-in for the program that builds outfits. Each `.osp` file names a mesh, and a build
-// writes the preset and the first letters of that name into it. Files with other names in the same
-// folder make it hang or refuse, or are the list of what has no set.
+// writes the preset and the first letters of that name into it. Only BodySlide can build those with a
+// name that begins with "Odd". Files with other names in the same folder make it hang or refuse, or
+// are the list of what has no set.
 use serde_json::json;
 use std::{env, fs, io, path::Path, process::exit};
 
@@ -19,7 +20,9 @@ fn main() {
         }
         return;
     }
-    assert!(args[0] == "plan" || Path::new(after("--bodyslide").unwrap()).is_file());
+    let alone = args.iter().any(|arg| arg == "--alone");
+    let program = after("--bodyslide").is_some_and(|file| Path::new(file).is_file());
+    assert!(args[0] == "plan" || alone != program);
     let sets = data.join("CalienteTools/BodySlide/SliderSets");
     let refuse = sets.join("refuse");
     if refuse.exists() {
@@ -43,6 +46,7 @@ fn main() {
         .collect();
     let record = output.join("Atrium build.txt");
     let wanted = format!("{meshes:?}");
+    let mut rest = 0;
     if args[0] == "build" {
         if sets.join("hang").exists() {
             fs::write(output.join("Atrium progress.txt"), "1 2").unwrap();
@@ -52,19 +56,22 @@ fn main() {
             exit(1);
         }
         let _ = fs::remove_dir_all(output.join("meshes"));
-        for (mesh, text) in &meshes {
+        let mut built = meshes.clone();
+        built.retain(|(_, text)| !alone || !text.contains(": Odd"));
+        rest = meshes.len() - built.len();
+        for (mesh, text) in &built {
             let mesh = output.join(mesh);
             fs::create_dir_all(mesh.parent().unwrap()).unwrap();
             fs::write(mesh, text).unwrap();
         }
-        fs::write(&record, &wanted).unwrap();
+        fs::write(&record, format!("{built:?}")).unwrap();
     }
     let same = fs::read_to_string(&record).unwrap_or_default() == wanted;
     let build = json!({
         "body": "3BA", "preset": preset, "presets": ["Mine", "Other"], "sets": meshes.len(),
         "automatic": { "name": "Mine", "why": "Last used in BodySlide" }, "from": {},
         "sizes": { "Mine": -4, "Other": 12 },
-        "changed": if same { 0 } else { meshes.len() }
+        "changed": if same { 0 } else if rest > 0 { rest } else { meshes.len() }
     });
     let without = fs::read_to_string(sets.join("without")).ok();
     let without = without.map(|list| list.lines().map(str::to_owned).collect::<Vec<_>>());
@@ -80,13 +87,13 @@ fn main() {
     let answer = json!({
         "needed": !same, "installed": [["3BA"], []], "automatic": [null, null],
         "builds": [build], "choices": [], "types": { "physics": 0, "skimpy": 0, "heels": 0 }, "fsmp": false, "pieces": [], "failed": [], "causes": [], "guessed": [], "without": [], "withoutGame": ["3BA"], "left": left, "unknownBodies": [], "noFiles": without,
-        "children": [], "twice": [], "unreadable": [], "bodySlide": true,
+        "children": [], "twice": [], "unreadable": [], "bodySlide": rest,
         // For the tests of the library.
         "beneath": beneath,
         "answers given": given,
         "mods given": fs::read_to_string(after("--mods").unwrap()).unwrap(),
         "answers": args[3..].iter().filter(|arg| {
-            let own = ["--json", "--beneath", "--mods", "--answers", "--until-closed", "--bodyslide"];
+            let own = ["--json", "--beneath", "--mods", "--answers", "--until-closed", "--bodyslide", "--alone"];
             let files = ["--beneath", "--mods", "--answers", "--bodyslide"].map(after);
             !own.contains(&arg.as_str()) && !files.contains(&Some(*arg))
         }).collect::<Vec<_>>(),

@@ -185,6 +185,48 @@ test('after a build the note says why something failed, and only the last choice
   await act(async () => root.unmount())
 })
 
+test('only what is left waits for a yes to BodySlide, and a no loses nothing', async () => {
+  const asked: string[] = []
+  let yes = false
+  const desk = {
+    ask: async (type: string, { bodySlide }: { bodySlide?: boolean }) => {
+      if (type === 'outfits') return { ...PLAN, needed: !yes }
+      asked.push(bodySlide ? 'question' : type)
+      if (type === 'keepOutfits') return { name: 'Outfits', made: 'same' }
+      if (!bodySlide) return { ...PLAN, bodySlide: 3 }
+      return yes ? { ...PLAN, needed: false, bodySlide: 0 } : null
+    },
+    progress: async () => () => {},
+  } as unknown as Desk
+  const deployed = {}
+  const notes: unknown[] = []
+  let shelf: ReturnType<typeof useOutfits>
+  function Shelf() {
+    shelf = useOutfits({
+      ...{ there: true, desk, profile: 'fourth', deployed, busy: false, done: true },
+      save: async () => target,
+      newest: async () => ({ target, open: true, name: 'Default' }),
+      added: async () => {},
+      deploy: async () => {},
+      show: (note) => typeof note === 'object' && note && notes.push(note),
+    })
+    return null
+  }
+  const root = createRoot(document.createElement('div'))
+  await act(async () => root.render(<Shelf />))
+  await act(async () => shelf.build())
+  expect(asked.splice(0)).toEqual(['buildOutfits', 'question', 'keepOutfits'])
+  const text = 'Only BodySlide can build these. Build again to start it.'
+  expect(notes.splice(0)).toMatchObject([{ title: '3 outfits not built', text }])
+  expect(shelf!.plan!.needed).toBe(true)
+  yes = true
+  await act(async () => shelf.build())
+  expect(asked).toEqual(['buildOutfits', 'question', 'keepOutfits'])
+  expect(notes).toMatchObject([{ title: 'Outfits are up to date' }])
+  expect(shelf!.plan!.needed).toBe(false)
+  await act(async () => root.unmount())
+})
+
 test('the note of a build stays when Atrium keeps the answers, and goes with a change of the user', async () => {
   let is: object = PLAN
   const desk = {

@@ -74,9 +74,9 @@ pub async fn request(app: AppHandle, request: Request) -> Result<Value, Failure>
         let progress = reporter(&CANCEL, |progress| {
             let _ = app.emit("request-progress", progress);
         });
-        // BodySlide reads the files of a deployment for minutes, and nothing else has to wait.
+        // A build reads the files of a deployment for minutes, and nothing else has to wait.
         let _deployed = request
-            .starts_program()
+            .builds()
             .then(|| db(&app).map(|_library| starting()))
             .transpose()?;
         let looks = matches!(request, Request::LookAtManager);

@@ -10,8 +10,8 @@ export type Why = 'new' | 'changed' | 'shape' | 'stopped' | 'gone'
 export type Outfits = {
   /** A build would change something. */
   needed: boolean
-  /** False if BodySlide is not in the game folder, so a build cannot start. */
-  bodySlide: boolean
+  /** How many a build left, since only BodySlide can build them and nobody said yes to that. */
+  bodySlide: number
   /** The bodies to choose from, for women and for men. */
   installed: string[][]
   /** The body for women and the one for men, where several are installed. */
@@ -49,7 +49,7 @@ export type Outfits = {
   types: { physics: number; skimpy: number; heels: number }
   /** Faster HDT-SMP is installed, which clothes with physics need. */
   fsmp: boolean
-  /** BodySlide could not build these. `why` is what it says itself, if anything. */
+  /** These could not be built. `why` is what BodySlide says itself, if anything. */
   failed: { set: string; why: string | null }[]
   /** Each reason for that once, in plain words, and what to do. The most frequent one is first. */
   causes: { why: string; fix: string; mod: string | null; sets: string[] }[]

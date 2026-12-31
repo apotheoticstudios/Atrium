@@ -315,7 +315,7 @@ const of = (body: string, ...presets: string[]) => ({
 })
 const PLAN: Outfits = {
   needed: false,
-  bodySlide: true,
+  bodySlide: 0,
   installed: [['3BA', 'BHUNP'], ['HIMBO']],
   automatic: [{ name: '3BA', why: null }, null],
   builds: [{ ...of('3BA', 'Mine', 'Other'), sets: 1200 }, of('HIMBO', 'His')],
@@ -487,6 +487,7 @@ test('Atrium chooses by itself, says why, and can be told otherwise', async () =
     builds: [
       {
         ...{ ...PLAN.builds[0]!, changed: 12, from: { Other: 'Shapes 2.0' } },
+        presets: ['Unknown', 'Other', 'Mine'],
         sizes: { Mine: 0.4, Other: 11.6 },
         automatic: { name: 'Mine', why: 'Last used in BodySlide' },
       },
@@ -518,11 +519,13 @@ test('Atrium chooses by itself, says why, and can be told otherwise', async () =
   expect(tiles('Body of women')).toEqual([
     ...['Automatic3BA. From the mod 3BA, which wins here', '3BA', 'BHUNP'],
   ])
+  // From slim to full.
   expect(tiles('Shape for 3BA')).toEqual([
     ...[
       'AutomaticMine. Last used in BodySlide',
       'MineAbout as big as the default body',
       'Other12% fuller. From Shapes 2.0',
+      'Unknown',
     ],
   ])
   const own = () => [...document.querySelectorAll('.ln.own')].map((line) => line.textContent)
@@ -836,17 +839,6 @@ test('rules in General choose between versions, and only one side of each counts
   expect(labelled('Physics').textContent).toContain('Will not move, since Faster HDT-SMP is not')
 })
 
-test('without BodySlide it says what to install', async () => {
-  await show({ ...PLAN, needed: true, bodySlide: false })
-  expect(status()).toContain('BodySlide is not installed.')
-  expect(button('Build outfits')).toBeUndefined()
-  expect(button('Browse mods')).toBeDefined()
-  // Without anything to do, nobody needs it.
-  await show({ ...PLAN, failed: [], causes: [], bodySlide: false }, false)
-  expect(status()).toBe('1,201 outfits up to date.')
-  expect(button('Browse mods')).toBeUndefined()
-})
-
 test('what was disabled before can come back, and a body that is gone cannot', async () => {
   const body = 'meshes\\actors\\character\\character assets\\femalebody'
   const guessed = [{ set: 'Cape', mesh: 'cape', why: 'Its name is odd' }]
@@ -1065,12 +1057,6 @@ test('what is left of the last build can go, also without a body', async () => {
   await show({ ...PLAN, ...none, needed: true, installed: [[], []], automatic: [], builds: [] })
   expect(status()).toBe('The last build left outfits that are no longer needed.')
   expect(button('Remove old outfits')).toBeDefined()
-  // Atrium starts BodySlide for that too.
-  const gone = { needed: true, bodySlide: false, installed: [[], []], automatic: [], builds: [] }
-  await show({ ...PLAN, ...none, ...(gone as Partial<Outfits>) }, false)
-  expect(status()).toContain('BodySlide is not installed.')
-  expect(button('Remove old outfits')).toBeUndefined()
-  expect(button('Browse mods')).toBeDefined()
 })
 
 test('nothing is said about others if there are none', async () => {
@@ -1198,7 +1184,7 @@ test('nothing else changes the game folder during a build, which can be stopped'
   const { stopped, answer } = await show({ ...PLAN, needed: true })
   await press(build()!.textContent!)
   await until(() => button('Stop'))
-  expect(status()).toBe('Building outfits. This can take a few minutes. You can close this window.')
+  expect(status()).toBe('Building outfits. You can close this window.')
   expect(document.querySelectorAll('.at-bench [role=progressbar]')).toHaveLength(1)
   expect(labelled('Shape for 3BA').querySelectorAll('button:not(:disabled)')).toHaveLength(0)
   expect(build()).toBeUndefined()
@@ -1209,15 +1195,18 @@ test('nothing else changes the game folder during a build, which can be stopped'
   expect(build()).toBeDefined()
   await press(build()!.textContent!)
   await until(() => button('Stop'))
-  // A no to the question whether BodySlide may start.
-  await answer(null)
+  await answer({
+    ...PLAN,
+    needed: true,
+    builds: [{ ...of('3BA', 'Mine'), changed: 1 }],
+    bodySlide: 1,
+  })
+  // The desktop asks now, and nobody gave an answer yet.
+  await until(() => status().includes('BodySlide'))
+  expect(status()).toBe('Building 1 outfit with BodySlide. You can close this window.')
+  await answer({ code: 'OUTFITS', message: 'There is no space left.' })
   await wait()
-  expect(document.querySelector('.at-note')).toBeNull()
-  await press(build()!.textContent!)
-  await until(() => button('Stop'))
-  await answer({ code: 'OUTFITS', message: 'BodySlide is not in Data.' })
-  await wait()
-  expect(text('.at-note')).toContain('Can’t build outfitsBodySlide is not in Data.')
+  expect(text('.at-note')).toContain('Can’t build outfitsThere is no space left.')
 })
 
 test('without files for BodySlide, there is nothing to press', async () => {

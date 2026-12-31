@@ -36,7 +36,8 @@ export type Backup = {
 export type Updated = {
   /** What was made again, such as `clothes`. The profile has it, but the game does not yet. */
   made: string | null
-  /** Outfits that wait for a yes. `reads` stays the same as long as there is nothing else to build. */
+  /** Outfits that wait for a yes, or for one to BodySlide after `'yes'`, when nothing is kept yet.
+   * `reads` stays the same as long as there is nothing else to build. */
   outfits: { count: number; reads: string } | null
   /** The mods whose clothes people wear for the first time. */
   news: { mods: string[]; people: number } | null
@@ -238,8 +239,8 @@ export type Answers = {
   outfits: Outfits
   /** The outfit with this `mesh` in 3D, as the next build makes it. */
   outfitModel: ClothingModel
-  /** Builds what has changed and then says the same as `outfits`. The desktop first asks whether
-   * BodySlide may start, and nothing comes back after a no. */
+  /** Builds what has changed and then says the same as `outfits`. With `bodySlide` the desktop asks
+   * first whether that may start for the rest, and nothing comes back after a no. */
   buildOutfits: Outfits | null
   /** Makes a mod of what was built. If nothing was, its last version is still in the profile. */
   keepOutfits: MadeMod
@@ -266,7 +267,7 @@ export type Answers = {
   /** Why somebody wears what they wear and looks as they do. */
   person: Card
   /** Makes one result of the three above again that is out of date, or none if there is none. The
-   * profile has to be deployed. For `outfits: 'yes'` the desktop asks as for `buildOutfits`. */
+   * profile has to be deployed. For `outfits: 'bodySlide'` the desktop asks as for `buildOutfits`. */
   update: Updated | null
   /** These NPCs stay as they are, whatever the rules for clothes and looks say. */
   neverChange: null

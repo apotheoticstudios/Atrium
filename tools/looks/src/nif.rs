@@ -265,7 +265,7 @@ fn surface_of(block: &[u8]) -> Option<Surface> {
 }
 
 /// A number of 16 bits, as graphics cards have them.
-fn from_half(half: u16) -> f32 {
+pub fn from_half(half: u16) -> f32 {
     let (power, rest) = (
         i32::from(half >> 10 & 0x1F),
         f32::from(half & 0x3FF) / 1024.,

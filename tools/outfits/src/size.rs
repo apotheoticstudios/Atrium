@@ -3,11 +3,12 @@
 use crate::form::{Cuts, Form};
 use crate::mesh::{self, Moves, Point, Surface};
 use crate::plan::{Build, is_body};
-use crate::project::{Project, Set, text};
+use crate::project::{self, Project, Set, text};
 use crate::xml::tags;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
-use std::{fs, io};
+use std::sync::Arc;
+use std::{fs, io, slice};
 
 /// The value of a preset for a slim and for a heavy body.
 pub type Values = [Option<f32>; 2];
@@ -17,14 +18,21 @@ pub struct Slider {
     start: [f32; 2],
     /// 100 is the mesh without this slider.
     turned: bool,
-    /// It cuts these points off instead of moving them, and whether the user ticked that in
-    /// BodySlide.
-    pub cuts: Option<bool>,
-    pub moves: Moves,
+    pub kind: Kind,
+    pub moves: Arc<Moves>,
 }
 
-/// The sliders of a set, by their names. In a fixed order, so that all is rounded the same each time.
-pub type Sliders = BTreeMap<String, Slider>;
+#[derive(Clone, Copy, PartialEq)]
+pub enum Kind {
+    Shape,
+    /// It moves the texture, not the points.
+    Texture,
+    /// It cuts these points off instead of moving them. And whether the user chose that.
+    Cut(Option<bool>),
+}
+
+/// The sliders of a set, by their names. In its order, so that all is rounded as BodySlide does it.
+pub type Sliders = Vec<(String, Slider)>;
 
 impl Slider {
     /// How much of it there is, between somebody slim and somebody heavy.
@@ -39,10 +47,10 @@ impl Slider {
         self.share([own.unwrap_or(self.start[heavy]); 2])
     }
 
-    pub fn shift(&self, points: &mut [Point], share: f32) {
+    pub fn shift<const N: usize>(&self, points: &mut [[f32; N]], share: f32) {
         for (at, far) in self.moves.iter().filter(|_| share != 0.) {
             if let Some(point) = points.get_mut(usize::from(*at)) {
-                (0..3).for_each(|i| point[i] += far[i] * share);
+                (0..N).for_each(|i| point[i] += far[i] * share);
             }
         }
     }
@@ -139,18 +147,18 @@ impl Body {
             return Ok(None);
         };
         let shapes = sliders(project, set)?.0.into_values().map(|mut all| {
-            all.retain(|_, slider| slider.cuts.is_none());
+            all.retain(|(_, slider)| slider.kind == Kind::Shape);
             all
         });
         // The body itself has the most points, as in `surface`.
         let last = |all: &Sliders| {
-            let points = all.values().flat_map(|slider| &slider.moves);
+            let points = all.iter().flat_map(|(_, slider)| &*slider.moves);
             points.map(|(at, _)| *at).max()
         };
         let Some(sliders) = shapes.max_by_key(last).filter(|all| !all.is_empty()) else {
             return Ok(None);
         };
-        for slider in sliders.values() {
+        for (_, slider) in &sliders {
             slider.shift(&mut surface.points, slider.share(slider.start));
         }
         Ok(Some(Self {
@@ -164,8 +172,8 @@ impl Body {
     fn with(&self, preset: &HashMap<String, Values>) -> Option<(i32, Option<Form>)> {
         let mut points = self.surface.points.clone();
         let mut is_known = preset.is_empty();
-        for (name, [slim, heavy]) in preset {
-            let Some(slider) = self.sliders.get(name) else {
+        for (name, slider) in &self.sliders {
+            let Some([slim, heavy]) = preset.get(name) else {
                 continue;
             };
             is_known = true;
@@ -199,69 +207,100 @@ impl Body {
 }
 
 /// The sliders of each shape in a set, by the name that the set gives the shape. Then these names, by
-/// those in the mesh.
+/// those in the mesh. All as BodySlide reads it.
 /// shortcut: a zap that turns another one on or off is not followed. Read `zaptoggles` if one
 /// is ever wrong in a picture.
 pub fn sliders(
     project: &Project,
     set: &Set,
-) -> io::Result<(HashMap<String, Sliders>, HashMap<String, String>)> {
-    let (mut shapes, mut names) = (HashMap::<_, Sliders>::new(), HashMap::new());
-    let mut files = HashMap::new();
-    let mut slider = None;
+) -> io::Result<(HashMap<String, Sliders>, BTreeMap<String, String>)> {
     let source = text(&set.path)?;
     // A file can have hundreds of others before and after it.
     let own = source
         .get(set.at..)
         .filter(|own| own.starts_with("<SliderSet"));
     let own = tags(own.unwrap_or_default());
-    for tag in own.take_while(|tag| !(tag.end && tag.name.starts_with("SliderSet"))) {
+    let own = own.take_while(|tag| !(tag.end && tag.name.starts_with("SliderSet")));
+    let own: Vec<_> = own.filter(|tag| !tag.end).collect();
+    let main = set.folders.first().cloned().unwrap_or_default();
+    let (mut names, mut folders) = (BTreeMap::new(), BTreeMap::new());
+    for tag in &own {
+        if matches!(tag.name, "Shape" | "BaseShapeName") {
+            let shape = tag.text();
+            let target = tag.attribute("target").unwrap_or(shape.clone());
+            names.insert(shape.clone(), target);
+            let own = tag.attribute("DataFolder").unwrap_or(main.clone());
+            folders.insert(shape, own.split(';').map(str::to_owned).collect::<Vec<_>>());
+        }
+    }
+    // What a slider does has a name, and is found by it in any of the files.
+    let (mut found, mut files) = (HashMap::new(), BTreeMap::<_, BTreeMap<_, _>>::new());
+    let mut all = Vec::new();
+    for tag in &own {
         let about = |what| tag.attribute(what).unwrap_or_default();
-        let is = |what| matches!(&*about(what).to_lowercase(), "true" | "1");
-        match (tag.name, tag.end) {
-            ("Shape" | "BaseShapeName", false) => {
-                let target = tag.attribute("target");
-                names.insert(tag.text(), target.unwrap_or(tag.text()));
-            }
-            ("Slider", false) => {
-                let own = set.sliders.iter().find(|own| own.name == about("name"));
-                // These only change the texture, or hold points where they are.
-                let own = own.filter(|_| !is("uv") && !is("clamp"));
-                slider = own.map(|own| {
-                    // The others of this kind are in the list, for the user to tick here.
-                    let is_known = is("hidden") || is("invert") || own.start[1] != 0.;
-                    let ticked = !is_known && !set.zaps.contains(&own.name);
-                    (own, is("invert"), is("zap").then_some(ticked))
-                });
-            }
-            ("Data", false) => {
-                let path = tag.text().replace('/', "\\");
-                // The older files are for one slider each.
-                let is_one = path.to_lowercase().ends_with(".bsd");
-                let place = is_one.then_some((&*path, ""));
-                let (Some((own, turned, cuts)), Some((file, name))) =
-                    (slider, place.or(path.rsplit_once('\\')))
-                else {
-                    continue;
-                };
-                if !files.contains_key(file) {
-                    let found = project.beside(set, file).map(fs::read).transpose()?;
-                    files.insert(file.to_owned(), found.and_then(|f| moves(&f)));
-                }
-                let all = files.get_mut(file).and_then(Option::as_mut);
-                let Some(moves) = all.and_then(|all| all.remove(name)) else {
-                    continue;
-                };
-                let slider = Slider {
-                    start: own.start,
-                    turned,
-                    cuts,
-                    moves,
-                };
-                let shape = shapes.entry(about("target")).or_default();
-                shape.insert(own.name.clone(), slider);
-            }
-            _ => (),
+        let is = |what| project::is(tag, what);
+        if tag.name == "Slider" {
+            let own = set.sliders.iter().find(|own| own.name == about("name"));
+            // These hold points where they are.
+            let own = own.filter(|_| !is("clamp"));
+            let kind = match (is("uv"), is("zap")) {
+                (true, _) => Kind::Texture,
+                (_, true) => Kind::Cut(own.and_then(|own| own.ticked).filter(|_| !is("hidden"))),
+                _ => Kind::Shape,
+            };
+            all.push((own, is("invert"), kind, Vec::new()));
+        }
+        let Some((Some(own), _, _, data)) = all.last_mut().filter(|_| tag.name == "Data") else {
+            continue;
+        };
+        let (target, name) = (about("target"), tag.attribute("name"));
+        let name = name.unwrap_or(own.name.clone());
+        // Only the first for a shape counts.
+        if data.iter().all(|(other, _)| *other != target) {
+            data.push((target.clone(), name.clone()));
+        }
+        let shape = names.iter().find(|(_, own)| **own == target);
+        let folders = shape.map(|(shape, _)| &folders[shape]);
+        let main = slice::from_ref(&main);
+        let folders = folders.filter(|_| !is("local")).map_or(main, |own| own);
+        let path = tag.text().replace('/', "\\");
+        if path.ends_with(".bsd") {
+            // The older files are for one slider each.
+            let file = project.beside(folders, &path).map(|(_, file)| file);
+            let file = file.map(fs::read).transpose()?;
+            let moves = file.and_then(|file| moves(&file)?.remove(""));
+            found.extend(moves.map(|moves| (name, (target, Arc::new(moves)))));
+        } else if let Some((file, name)) = path.rsplit_once('\\')
+            && let Some(file) = project.beside(folders, file)
+        {
+            let names = files.entry(file).or_default();
+            names.insert(name.to_owned(), target);
+        }
+    }
+    for ((_, file), names) in files {
+        let mut moves = moves(&fs::read(file)?).unwrap_or_default();
+        for (name, target) in names {
+            let own = moves.remove(&name);
+            found.extend(own.map(|own| (name, (target, Arc::new(own)))));
+        }
+    }
+    let mut shapes = HashMap::<_, Sliders>::new();
+    for (own, turned, kind, data) in all {
+        let Some(own) = own else {
+            continue;
+        };
+        for (target, name) in data {
+            let Some((_, moves)) = found.get(&name).filter(|(own, _)| *own == target) else {
+                continue;
+            };
+            let slider = Slider {
+                start: own.start,
+                turned,
+                kind,
+                moves: moves.clone(),
+            };
+            let shape = shapes.entry(target).or_default();
+            shape.push((own.name.clone(), slider));
         }
     }
     Ok((shapes, names))
@@ -296,7 +335,9 @@ fn moves(file: &[u8]) -> Option<HashMap<String, Moves>> {
     Some(all)
 }
 
+/// BodySlide takes what is tiny for nothing.
 fn way(far: &[u8; 12]) -> Point {
     let far = far.as_chunks().0;
-    [far[0], far[1], far[2]].map(f32::from_le_bytes)
+    let far = [far[0], far[1], far[2]].map(f32::from_le_bytes);
+    far.map(|far| if far.abs() < 0.0001 { 0. } else { far })
 }

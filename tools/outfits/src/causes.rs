@@ -14,12 +14,14 @@ pub struct Cause {
     pub sets: Vec<String>,
 }
 
-/// `faults` has what BodySlide says about each set. The reason with the most sets comes first.
+/// `faults` has what BodySlide says about each set, if it is there at all. The reason with the most
+/// sets comes first.
 pub fn causes(
     project: &Project,
     failed: &[&Set],
     faults: &HashMap<String, String>,
     output: &Path,
+    body_slide: bool,
 ) -> Vec<Cause> {
     let mut all: Vec<Cause> = Vec::new();
     for set in failed {
@@ -36,6 +38,11 @@ pub fn causes(
             (
                 format!("{of} has a damaged file."),
                 "Download it again and reinstall it.",
+            )
+        } else if !body_slide {
+            (
+                "Only BodySlide can build these.".into(),
+                "Install “BodySlide and Outfit Studio” 6.1 or newer, deploy, then build again.",
             )
         } else if said.is_some_and(|said| said.starts_with(NO_MORPHS) || is_in(output, said)) {
             (

@@ -7,7 +7,7 @@ Everything about bodies, skin and clothes is for adult NPCs only. Children are l
 
 | Folder     | What it is                                                                                                                                                                                                                                             | State                                                                                                                                                      |
 | ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `outfits`  | Builds all clothing with BodySlide for the body that is installed                                                                                                                                                                                      | Tested on Mac and Windows with made-up files, and on GitHub's Windows computer with the real BodySlide and 35 real slider sets. Never tried in the game    |
+| `outfits`  | Builds all clothing for the body that is installed, as BodySlide does                                                                                                                                                                                  | Tested on Mac and Windows with made-up files. On the Mac, 25 real slider sets came out the same as with the code of BodySlide. Never tried in the game     |
 | `settings` | Shows and changes the settings of mods with a menu in the game, and the files of SKSE plugins, while the game is closed                                                                                                                                | Tested on Mac and Windows with made-up files, and on the Mac with the menus of twelve public mods and 144 public settings files. Never tried with the game |
 | `plugins`  | Reads plugins of Skyrim SE for the other tools, and gives out only NPCs that are surely adults                                                                                                                                                         | Tested with made-up plugins                                                                                                                                |
 | `clothing` | Rules for which adult NPC wears what, by day and by night, with single pieces and weapons. Combines single pieces of mods into outfits. A preview, the file for SPID, and a small plugin if it is needed. Also finds rules of all mods that do nothing | Tested with made-up plugins, and on the Mac with public rule files. Never tried with SPID or in the game                                                   |
@@ -21,7 +21,7 @@ Atrium shows a tool as soon as its program is beside it. `together/pack.ps1` put
 GitHub also starts that Atrium on Windows in a made-up world and works with each tool as a user does. The download `pictures` has what it saw.
 
 - `together/world.py`: a game with 300 people, about 30 mods, and a library with all of it deployed. Nothing in it comes from Skyrim or a mod.
-- `together/bodies.py`: two plain bodies with sliders for that world, and on a Mac a script in place of BodySlide, so that outfits can be built there.
+- `together/bodies.py`: two plain bodies with sliders for that world, and on a Mac a script in place of BodySlide, for the outfits that only BodySlide can build.
 - `together/look.mjs`: starts Atrium, presses its buttons with real clicks, and fails if a page has an error.
 
 On a Mac, `cargo build` puts the programs beside the Atrium that `npm run desktop` starts. The parts for the game are only built on Windows.
@@ -35,8 +35,9 @@ cargo run -p atrium-outfits -- build <Data folder> <output folder>
 cargo run -p atrium-outfits -- shape <Data folder> <output folder> <mesh> <file>
 ```
 
-`plan` changes nothing. `build` writes one file into the Data folder,
-`CalienteTools\BodySlide\SliderGroups\Atrium build.xml`, and everything else into the output folder. It needs BodySlide 6.1 or newer.
+`plan` changes nothing. `build` writes into the output folder. It does the work of BodySlide itself, and what it makes is the same, byte for byte apart from the order of the parts in the file. So nobody has to install BodySlide, and 1,000 outfits take some seconds.
+A few sets have something that it does not know, such as normals that are locked, or a mesh of a kind that nobody tried here. BodySlide 6.1 or newer builds these, if it is there. With `--alone` it does not start: then these sets stay new, and `bodySlide` in the JSON object says how many they are. Without BodySlide, `causes` says what to install.
+For BodySlide, `build` writes one file into the Data folder, `CalienteTools\BodySlide\SliderGroups\Atrium build.xml`.
 Only while BodySlide runs, there is a second one beside it, `CalienteTools\BodySlide\Atrium preset.xml`, with the chosen preset, and if several sets have the same name, the folder `SliderSets\Atrium build`. BodySlide only reads the first of these, so the others are in there as `<name> (2)` and so on.
 If parts are left out, `BuildSelection.xml` has a line for each of them during the build. The file of the user is `BuildSelection.xml.before` meanwhile, and comes back after it, also after a build that was stopped.
 It builds only what has changed since the last build in the same output folder. With that folder, `plan` says whether a build is needed.
@@ -59,7 +60,7 @@ During a build, `Atrium progress.txt` in the output folder says how far it is, s
 `--json` writes one object for a page in Atrium: `needed`, `installed` (the bodies to choose from, for women and for men), `automatic` (the body that is taken without an answer, for women and for men, `name` and `why`),
 `builds` (`body`, `preset`, `automatic`, `presets`, `from` with the mod of each, `sizes` with how much more room each gives the body than it has without a preset, in percent, or less if below zero, `forms` with what the window draws a plain dummy of each from, as `form` in NPC looks below, `sets`, `changed`), `choices` (sets for the same `mesh`: `chosen`, `automatic`, `sets`, `versions` with what is different in each name, `from`, `shapes` with the mesh in Data that each starts from, if it is there; `why` is `null` if nothing told which one is right), `types` (how many of these come with and without each of the three types), `fsmp` (whether the mod for physics is there),
 `failed` (`set`, `why` from BodySlide's log, or `null`; also after a build in which nothing worked, if the log has a reason), `causes` (each reason for that once: `why`, `fix`, `mod`, `sets`), `guessed` (`set`, `why`, `mesh`), `through` (where the shape let the body come through an outfit that covered it before: `set`, `mesh`, `where`, and as `size` how many square centimetres are left, or 0 if it is repaired; the worst first), `without` (`mesh`, `sets`), `withoutGame` (bodies for which the clothes of the game itself have no version), `left` (what `--leave` named, in the same spelling: `mesh`, `sets` with the one first that would be built, its `mod`, and `bare` if the mod has no finished mesh, so nobody sees it),
-`pieces` (everything that is built: `set`, `mesh`, `mod`, the `body` that it is built for, and `why` it has to be built, if it has to: `new`, `changed`, `shape` for another preset, `stopped`, or `gone` if its mesh is not there any more, `parts`, if any can be left out: their names in BodySlide, and one to read for each, and `shape`, the mesh in Data that it starts from, as long as no mesh of it is finished), `bodySlide` (whether BodySlide is there, so a build can start), `unknownBodies`, `noFiles`, `children`, `twice` and `unreadable`.
+`pieces` (everything that is built: `set`, `mesh`, `mod`, the `body` that it is built for, and `why` it has to be built, if it has to: `new`, `changed`, `shape` for another preset, `stopped`, or `gone` if its mesh is not there any more, `parts`, if any can be left out: their names in BodySlide, and one to read for each, and `shape`, the mesh in Data that it starts from, as long as no mesh of it is finished), `bodySlide` (how many a build with `--alone` left for BodySlide), `unknownBodies`, `noFiles`, `children`, `twice` and `unreadable`.
 Beside each `mesh` can be a `part`, for a symbol: `body`, `boots`, `gloves`, `helmet` or `cloak`. The words in the name of the mesh and of its set tell it, and it is not there if they do not.
 `needed` and `changed` are `null` without an output folder. `noFiles` is clothing that no slider set makes and that has no
 morphs. It is `null` before the first build, because all meshes are read for it.
@@ -75,10 +76,14 @@ morphs. It is `null` before the first build, because all meshes are read for it.
 - `src/causes.rs`: says in plain words why sets were not built
 - `src/game.rs`: whether the clothes of the game itself have a version for the body. It reads the names in the archives with `looks/src/archives.rs`
 - `src/size.rs`: how much slimmer or fuller a preset makes the body, and its outline for a plain dummy (`looks/src/form.rs`). It reads the surface of the body with `looks/src/nif.rs`, and the sliders of any set
-- `src/shape.rs`: the mesh that a build will make
+- `src/shape.rs`: the mesh that a build will make, and where each point of it goes
+- `src/make.rs`: builds a set: its points, their light, what is cut off, and the file with its morphs. How is taken from [BodySlide](https://github.com/ousnius/BodySlide-and-Outfit-Studio) (GPL-3.0, read at `ab89954`)
+- `src/blocks.rs`: a mesh that can be changed and written again, as in [nifly](https://github.com/ousnius/nifly), the library of BodySlide (GPL-3.0, read at `47993ec`)
 - `src/through.rs`: puts skin that comes through an outfit after a build back below the cloth, by up to 4 cm, and says what is left. It compares each point of the skin with the cloth above it, in the shape of its maker and in the chosen one. It only changes a finished mesh if every point of it is where the sliders say
 - `src/json.rs`: writes JSON
 - `src/main.rs`: the command line, starting BodySlide, and the check of the result
+
+`tests/made` has a small mesh of bent plates that a script made, with sliders, and what the code of BodySlide itself makes of it. A test compares both.
 
 It uses no packages.
 

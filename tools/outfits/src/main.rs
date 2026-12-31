@@ -1,7 +1,8 @@
-//! Builds all clothing with BodySlide for the body that is installed.
+//! Builds all clothing for the body that is installed, as BodySlide does.
 #[allow(dead_code)]
 #[path = "../../looks/src/archives.rs"]
 mod archives;
+mod blocks;
 mod bodies;
 mod causes;
 /// Both tools draw a shape in the same way.
@@ -10,6 +11,7 @@ mod causes;
 mod form;
 mod game;
 mod json;
+mod make;
 /// The surface of a body is read there.
 #[allow(dead_code)]
 #[path = "../../looks/src/nif.rs"]
@@ -33,7 +35,7 @@ use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf, absolute};
 use std::process::{Command, ExitCode, Stdio};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 use std::{env, fs, io, thread};
 
@@ -43,9 +45,10 @@ atrium-outfits build <Data folder> <output folder>
 atrium-outfits shape <Data folder> <output folder> <mesh> <file>
 
 `plan` changes nothing. With the output folder it says whether a new build is needed.
-`build` writes the group file \"Atrium build.xml\" and lets BodySlide build what has changed.
-`shape` writes one mesh into the file as a build would make it, without BodySlide, to look at it
-before that. It writes nothing if it cannot tell. The mesh is named as for --leave.
+`build` builds what has changed. For the few outfits that it cannot build itself, it writes the group
+file \"Atrium build.xml\" and starts BodySlide.
+`shape` writes one mesh into the file as a build would make it, to look at it before that. It writes
+nothing if it cannot tell. The mesh is named as for --leave.
 
   --body <name>         Another body, if several are installed. Once for women, once for men
   --preset <name>       Another preset, if there are several. Once for each body. With a body in front
@@ -66,6 +69,8 @@ before that. It writes nothing if it cannot tell. The mesh is named as for --lea
                         A mod that comes later wins over those before it
   --free <bytes>        How much space the drive has. Without enough for the build and for a copy of
                         everything that is built, nothing starts
+  --alone               Does not start BodySlide if it is there. `bodySlide` in the JSON object is
+                        how many outfits only that can build, and these stay new
   --until-closed        Stops, and BodySlide too, as soon as its standard input is closed
 
 Ends with 0 if all is well, 1 after an error, 2 if meshes are missing.";
@@ -79,6 +84,7 @@ struct Input {
     mods: Option<PathBuf>,
     free: Option<u64>,
     until_closed: bool,
+    alone: bool,
     data: PathBuf,
     output: Option<PathBuf>,
     program: Option<PathBuf>,
@@ -91,7 +97,7 @@ fn input(mut args: impl Iterator<Item = String>) -> Result<Input, String> {
     let mut plain = Vec::new();
     let mut program = None;
     let (mut beneath, mut mods, mut free) = (None, None, None);
-    let (mut json, mut until_closed) = (false, false);
+    let (mut json, mut until_closed, mut alone) = (false, false, false);
     let (mut answers, mut off) = (Answers::default(), Vec::new());
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg} needs a value."));
@@ -142,6 +148,7 @@ fn input(mut args: impl Iterator<Item = String>) -> Result<Input, String> {
             }
             "--json" => json = true,
             "--until-closed" => until_closed = true,
+            "--alone" => alone = true,
             option if option.starts_with("--") => return Err(HELP.into()),
             _ => plain.push(arg),
         }
@@ -171,6 +178,7 @@ fn input(mut args: impl Iterator<Item = String>) -> Result<Input, String> {
         mods,
         free,
         until_closed,
+        alone,
         data,
         output,
         program,
@@ -237,14 +245,9 @@ fn run(input: Input) -> Result<u8, String> {
     // Only up to 5.x there was one for 64 bits beside it. It can be left from then.
     let own = ["BodySlide.exe", "BodySlide x64.exe"].map(|name| folder.join(name));
     let own = own.into_iter().find(|program| program.exists());
-    let program = input.program.or(own);
     // An older one does not know `-q`. It would only show its help, and build nothing.
-    let version = program.as_deref().and_then(version);
-    if let Some((major, minor)) = version.filter(|version| *version < (6, 1)) {
-        return Err(format!(
-            "This BodySlide has version {major}.{minor}, which is too old. Update its mod to 6.1 or newer."
-        ));
-    }
+    let is_new = |program: &PathBuf| version(program).is_none_or(|version| version >= (6, 1));
+    let program = input.program.or(own).filter(is_new);
     let plugins = input.data.join("SKSE").join("Plugins");
     let shaped =
         ["OBody.dll", "autoBodyAE.dll", "AtriumLooks.dll"].map(|file| plugins.join(file).exists());
@@ -285,7 +288,7 @@ fn run(input: Input) -> Result<u8, String> {
     }
     plan.without_game = game::without(&plan, &input.data);
     game::look_for_bare(&mut plan, &project, &input.data);
-    plan.can_build = program.is_some();
+    plan.body_slide = program.is_some();
     if let Some(state) = state.as_ref().filter(|_| !input.build) {
         plan.guessed
             .extend(lost(&plan, state, &project, &input.data));
@@ -296,13 +299,12 @@ fn run(input: Input) -> Result<u8, String> {
     let mut failed = state
         .as_ref()
         .map_or(Vec::new(), |s| failed_before(&plan, s));
-    let mut code = 0;
+    let (mut code, mut ran) = (0, false);
     if let Some(state) = state.as_mut().filter(|_| input.build) {
         // What is left of the last build still has to go, also out of the game if Atrium still has it.
         if plan.builds.is_empty() && !state.exists() {
             return Err("There is nothing to build: no body was found.".into());
         }
-        let program = program.ok_or(format!("BodySlide is not in {}.", folder.display()))?;
         let room = room(&project, &plan, state);
         if input.free.is_some_and(|free| free < room) {
             let size = |bytes: u64| format!("{:.1} GB", bytes as f64 / f64::from(1 << 30));
@@ -313,7 +315,9 @@ fn run(input: Input) -> Result<u8, String> {
             ));
         }
         let needed = needed(&plan, state) || !failed.is_empty();
-        failed = build(&project, &plan, &program, state).map_err(|e| e.to_string())?;
+        let program = program.as_deref();
+        let built = build(&project, &plan, program, input.alone, state);
+        Built { failed, ran } = built.map_err(|e| e.to_string())?;
         let builds = plan.builds.iter();
         let shapes = builds.map(|b| format!("{}={}", b.body.name, b.automatic.name));
         let without = no_files(&project, &plan).map_err(|e| e.to_string())?;
@@ -328,8 +332,10 @@ fn run(input: Input) -> Result<u8, String> {
         if !input.json && failed.is_empty() {
             println!(
                 "\n{}",
-                if needed {
-                    "BodySlide wrote all meshes that it was asked for."
+                if state.rest > 0 {
+                    "The others can only be built by BodySlide."
+                } else if needed {
+                    "All meshes are built."
                 } else {
                     "Nothing has changed since the last build."
                 }
@@ -353,7 +359,7 @@ fn run(input: Input) -> Result<u8, String> {
     }
     // See `Link`.
     let plain = folder.to_string_lossy().is_ascii();
-    if input.build && !plain && !failed.is_empty() && faults.is_empty() {
+    if ran && !plain && !failed.is_empty() && faults.is_empty() {
         return Err(format!(
             "BodySlide finds nothing in {}. All folders on this path need names with plain letters, \
              none like \u{e4} or \u{44f}.",
@@ -361,7 +367,7 @@ fn run(input: Input) -> Result<u8, String> {
         ));
     }
     let output = input.output.as_deref().unwrap_or(Path::new(""));
-    let causes = causes::causes(&project, &failed, &faults, output);
+    let causes = causes::causes(&project, &failed, &faults, output, plan.body_slide);
     if input.json {
         println!(
             "{}",
@@ -402,6 +408,15 @@ fn doubt(name: &str, why: &str) -> Doubt {
         why: why.into(),
         mesh: None,
     }
+}
+
+/// Puts skin that comes through the clothes back below them.
+fn mend(project: &Project, build: &Build, set: &Set, state: &State) -> Option<(String, String)> {
+    // The body itself is not worn.
+    let is_worn = !plan::is_body(set);
+    let through = is_worn.then(|| through::mend(project, build, set, state.folder()));
+    // The meshes are fine without this, so a fault here is no fault of the build.
+    Some((set.key(), through?.ok()??))
 }
 
 /// Notes a mesh that could not be built. An older one of it can be for another shape than the rest.
@@ -614,13 +629,20 @@ fn room(project: &Project, plan: &Plan, state: &State) -> u64 {
     if new == 0 { 0 } else { 2 * new + old }
 }
 
-/// Runs BodySlide once for each body that needs it and returns the sets that it did not build.
+struct Built<'a> {
+    failed: Vec<&'a Set>,
+    /// BodySlide did something.
+    ran: bool,
+}
+
+/// Builds what it can, and runs BodySlide once for each body with others, unless it is `alone`.
 fn build<'a>(
     project: &Project,
     plan: &'a Plan,
-    program: &Path,
+    program: Option<&Path>,
+    alone: bool,
     state: &mut State,
-) -> io::Result<Vec<&'a Set>> {
+) -> io::Result<Built<'a>> {
     let (mut work, mut missing) = (Vec::new(), Vec::new());
     for build in &plan.builds {
         let failed = to_do(build, state, Status::Failed);
@@ -628,7 +650,7 @@ fn build<'a>(
         // From half a mesh, BodySlide makes one that looks whole, without a word.
         let damaged = |set: &&Set| {
             let shapes = project.shapes(set);
-            shapes.is_some_and(|file| nif::whole(&file) == Some(false))
+            shapes.is_some_and(|file| !file.is_file() || nif::whole(&file) == Some(false))
         };
         let (damaged, sets): (Vec<_>, Vec<_>) = sets.into_iter().partition(damaged);
         for set in damaged {
@@ -639,18 +661,15 @@ fn build<'a>(
             work.push((build, sets, failed));
         }
     }
-    // Also without anything to build, since a build that was stopped can have left its file.
-    let chosen = work.iter().flat_map(|(_, sets, _)| sets.iter().copied());
-    let _taken = project.take_off(chosen)?;
     let old = state.old(&plan.builds);
     if work.is_empty() && old.is_empty() && missing.is_empty() {
-        return Ok(missing);
+        // A build that was stopped can have left files.
+        project.take_off([].into_iter())?;
+        return Ok(Built {
+            failed: missing,
+            ran: false,
+        });
     }
-    if !work.is_empty() {
-        project.own_files()?;
-        project.write_groups(work.iter().map(|(b, sets, _)| (b.group(), &sets[..])))?;
-    }
-    let _renamed = project.rename(work.iter().flat_map(|(_, sets, _)| sets.iter().copied()))?;
     for mesh in old {
         state.delete(&mesh)?;
     }
@@ -670,6 +689,70 @@ fn build<'a>(
         done: 0,
         all: work.iter().map(|(_, sets, _)| sets.len()).sum(),
     };
+    let mut left = Vec::new();
+    for (build, sets, failed) in work {
+        let values = size::values(build)?;
+        let made = AtomicUsize::new(0);
+        let make = |set: &&'a Set| {
+            if STOPPED.load(Ordering::Relaxed) {
+                return None;
+            }
+            let own = make::make(project, build, set, &values, state.folder());
+            let own = own.map(|own| own.then(|| mend(project, build, set, state)));
+            if matches!(own, Ok(Some(_))) {
+                progress.show(made.fetch_add(1, Ordering::Relaxed) + 1);
+            }
+            own.transpose()
+        };
+        let all = project::in_parallel(&sets, make);
+        progress.done += made.into_inner();
+        let (mut others, mut full) = (Vec::new(), None);
+        for (set, made) in sets.into_iter().zip(all) {
+            match made {
+                Some(Ok(through)) => {
+                    note(project, build, set, state);
+                    state.through.extend(through);
+                }
+                Some(Err(why)) => full = Some(why),
+                None => others.push(set),
+            }
+        }
+        state.write()?;
+        if let Some(why) = full {
+            return Err(why);
+        }
+        if !others.is_empty() {
+            left.push((build, others, failed));
+        }
+    }
+    if STOPPED.load(Ordering::Relaxed) {
+        return Err(io::Error::other("The build was stopped."));
+    }
+    let chosen = || left.iter().flat_map(|(_, sets, _)| sets.iter().copied());
+    let _taken = project.take_off(chosen())?;
+    let _renamed = project.rename(chosen())?;
+    let program = program.filter(|_| !alone && !left.is_empty());
+    let Some(program) = program else {
+        for (build, sets, _) in left {
+            for set in sets {
+                if plan.body_slide {
+                    // So it counts as new.
+                    state.delete(&set.output)?;
+                    state.rest += 1;
+                } else {
+                    give_up(build, set, state);
+                    missing.push(set);
+                }
+            }
+        }
+        state.write()?;
+        return Ok(Built {
+            failed: missing,
+            ran: false,
+        });
+    };
+    project.own_files()?;
+    project.write_groups(left.iter().map(|(b, sets, _)| (b.group(), &sets[..])))?;
 
     let link = Link::to(&project.folder);
     let folder = link.as_ref().map_or(&project.folder, |link| &link.0);
@@ -677,7 +760,7 @@ fn build<'a>(
         Ok(inside) => folder.join(inside),
         Err(_) => path.to_owned(),
     };
-    for (build, sets, failed) in work {
+    for (build, sets, failed) in left {
         // Not by the clock: the one of a network drive can be another.
         let output = state.folder().to_owned();
         let time = |mesh: &str| {
@@ -723,15 +806,9 @@ fn build<'a>(
             .iter()
             .map(|set| set.meshes().iter().all(is_built) && has_morphs(set))
             .collect();
-        // The meshes are fine without this, so a fault here is no fault of the build.
-        let mend = |(set, built): &(&Set, bool)| {
-            // The body itself is not worn.
-            let is_worn = *built && !plan::is_body(set);
-            let through = is_worn.then(|| through::mend(project, build, set, state.folder()));
-            Some((set.key(), through?.ok()??))
-        };
-        let all: Vec<_> = sets.iter().copied().zip(built.iter().copied()).collect();
-        let through = project::in_parallel(&all, mend);
+        let whole = sets.iter().zip(&built).filter(|(_, built)| **built);
+        let whole: Vec<_> = whole.map(|(set, _)| *set).collect();
+        let through = project::in_parallel(&whole, |set| mend(project, build, set, state));
         // If it wrote nothing at all, the fault is not in the sets, so they stay new.
         let works = finished && built.contains(&true);
         for (set, built_now) in sets.iter().zip(&built) {
@@ -754,7 +831,10 @@ fn build<'a>(
         let not_built = sets.iter().zip(&built).filter(|(_, built)| !**built);
         missing.extend(not_built.map(|(set, _)| *set));
     }
-    Ok(missing)
+    Ok(Built {
+        failed: missing,
+        ran: true,
+    })
 }
 
 /// The file for the morphs of a set.
@@ -1054,7 +1134,7 @@ fn as_json(
         ("withoutGame", texts(&plan.without_game)),
         ("left", list(left)),
         ("pieces", list(pieces)),
-        ("bodySlide", plan.can_build.to_string()),
+        ("bodySlide", state.map_or(0, |state| state.rest).to_string()),
         ("unknownBodies", texts(&plan.unknown_bodies)),
         ("noFiles", or_null(no_files.map(|all| texts(&all)))),
         ("children", texts(&plan.children)),

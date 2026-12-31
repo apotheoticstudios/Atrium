@@ -36,7 +36,7 @@ The editor of Nexus Mods does not read Markdown, so set headings, lists and link
 
 ### Four tools of its own
 
-- **Outfit builder** makes the clothes of all your mods fit the body you use. It needs BodySlide.
+- **Outfit builder** makes the clothes of all your mods fit the body you use. A few of them can need BodySlide.
 - **NPC clothing** gives the people in Skyrim clothes from your mods. It needs Spell Perk Item Distributor.
 - **NPC looks** gives them shapes, skins and tattoos from your mods. It needs RaceMenu and Address Library.
 - **Mod settings** changes the settings of your mods while Skyrim is closed. It needs SkyUI if they should count in every save.
@@ -143,6 +143,6 @@ Much of the code of Atrium and this text were written with AI tools. The picture
 
 Atrium also learned from the open source of [Mod Organizer 2](https://github.com/ModOrganizer2/modorganizer), [Vortex](https://github.com/Nexus-Mods/Vortex), [Wrye Bash](https://github.com/wrye-bash/wrye-bash), [xEdit](https://github.com/TES5Edit/TES5Edit) and others. The [full list with licences](https://github.com/apotheoticstudios/Atrium/blob/main/DEVELOPMENT.md) is in the source.
 
-Thank you to the authors of BodySlide and Outfit Studio, Pandora Behaviour Engine+, Spell Perk Item Distributor, RaceMenu, Address Library, SkyUI and SKSE. Atrium does not include their work.
+Thank you to the authors of BodySlide and Outfit Studio, Pandora Behaviour Engine+, Spell Perk Item Distributor, RaceMenu, Address Library, SkyUI and SKSE. Atrium does not include their files. The Outfit builder is based on the code of BodySlide and its library nifly, which are under GPL-3.0 like Atrium.
 
 <!-- owner: Who else should be named here? -->

@@ -10,6 +10,12 @@ import { count, lasted } from './words'
 
 /** Why nothing else can change the game folder meanwhile. */
 export const BUILDING = 'Wait until the outfits are built'
+/** After a no to BodySlide. */
+export const unbuilt = (left: number, then: string): Note => ({
+  kind: 'warning',
+  title: `${count(left, 'outfit')} not built`,
+  text: `Only BodySlide can build ${left === 1 ? 'it' : 'these'}. ${then}`,
+})
 const NONE: Choice = { bodies: [], presets: {} }
 const isEmpty = ({ presets, ...lists }: Choice) =>
   !Object.keys(presets).length && Object.values(lists).every((all) => !all?.length)
@@ -101,7 +107,7 @@ export function useOutfits({
 }) {
   const [plan, setPlan] = useState<{ profile: string; is: Outfits; choice: Choice; of: object }>()
   const [error, setError] = useState<Failure>()
-  /** While BodySlide builds and what it built becomes a mod, or while the build before comes back. */
+  /** While outfits are built and become a mod, or while the build before comes back. */
   const [building, setBuilding] = useState<'new' | 'end' | 'old'>()
   const [turn, setTurn] = useState(0)
   const [kept, setKept] = useKept<Record<string, Choice>>('outfits', {})
@@ -169,12 +175,17 @@ export function useOutfits({
       const target = await save()
       const { choice, plan } = latest.current
       const new_ = plan?.is.builds.reduce((sum, { changed }) => sum + changed, 0) ?? 0
-      const built = await task.run(() =>
-        desk!.ask('buildOutfits', { target, answers: sent(choice) }),
-      )
-      if (!built) return
+      const build = async (bodySlide: boolean) => {
+        const is = await task.run(() =>
+          desk!.ask('buildOutfits', { target, answers: sent(choice), bodySlide }),
+        )
+        if (is && deployed) setPlan({ profile: target.id, is, choice, of: deployed })
+        return is
+      }
+      let built = (await build(false))!
+      // After a no to BodySlide, all others are still good.
+      if (built.bodySlide) built = (await build(true)) ?? built
       setBuilding('end')
-      if (deployed) setPlan({ profile: target.id, is: built, choice, of: deployed })
       const {
         failed,
         causes: [first],
@@ -182,18 +193,19 @@ export function useOutfits({
       const own = await newest(target.id)
       if (!own) return
       const { name, made } = await desk!.ask('keepOutfits', { target: own.target })
-      const lost = `${count(failed.length, 'outfit')} failed`
       const say = (text: string) =>
         show(
           failed.length
             ? {
                 kind: 'warning',
-                title: lost,
+                title: `${count(failed.length, 'outfit')} failed`,
                 text: first
                   ? `${first.why} ${first.fix}`
                   : 'Open the Outfit builder in Tools to see why.',
               }
-            : (said.current = { kind: 'check', title: 'Outfits are up to date', text }),
+            : built.bodySlide
+              ? unbuilt(built.bodySlide, 'Build again to start it.')
+              : (said.current = { kind: 'check', title: 'Outfits are up to date', text }),
         )
       if (made === 'same') return say('Nothing to change.')
       await added()

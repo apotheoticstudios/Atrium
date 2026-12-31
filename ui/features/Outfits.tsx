@@ -123,8 +123,6 @@ export function Outfits({
   const changed = builds.reduce((sum, build) => sum + build.changed, 0)
   const total = builds.reduce((sum, { sets }) => sum + sets, 0)
   const good = total - failed.length
-  /** Without BodySlide, there is no use in the button. */
-  const lacks = plan && !plan.bodySlide && (needed || failed.length > 0)
   const state = deploy ? (
     (off ?? `Deploy ${name} to build its outfits.`)
   ) : restoring ? (
@@ -134,13 +132,11 @@ export function Outfits({
   ) : building ? (
     // A screen reader would say each number.
     <>
-      {`Building ${changed ? count(changed, 'outfit') : 'outfits'}. `}
-      {far?.done ? (
+      {`Building ${changed ? count(changed, 'outfit') : 'outfits'}${plan?.bodySlide ? ' with BodySlide' : ''}. `}
+      {!!far?.done && (
         <span aria-hidden="true">
           {`${far.done.toLocaleString('en-US')} done${far.left ? `, ${far.left}` : ''}. `}
         </span>
-      ) : (
-        'This can take a few minutes. '
       )}
       You can close this window.
     </>
@@ -150,8 +146,6 @@ export function Outfits({
     (error?.message ?? 'Checking outfits')
   ) : looking ? (
     'Checking outfits'
-  ) : lacks ? (
-    'BodySlide is not installed. Install “BodySlide and Outfit Studio”, then deploy.'
   ) : needed ? (
     (off ??
     (changed
@@ -203,7 +197,7 @@ export function Outfits({
         </button>
       </>
     )
-  ) : lacks || (!needed && !builds.length && !plan.installed.flat().length) ? (
+  ) : !needed && !builds.length && !plan.installed.flat().length ? (
     more
   ) : (
     <>
@@ -860,7 +854,7 @@ export function Outfits({
                     ...first(AUTOMATIC, now.automatic),
                     ...seen(now, now.automatic.name, who.man),
                   },
-                  ...shapes.map((name) => ({
+                  ...slimFirst(shapes, now.sizes).map((name) => ({
                     value: name,
                     name,
                     ...seen(now, name, who.man),
@@ -904,6 +898,9 @@ const PARTS: Record<NonNullable<Piece['part']>, IconName> = {
 }
 /** Without their sizes, the figures of all shapes would be the same. */
 const isSized = ({ sizes }: Plan['builds'][number]) => !!Object.keys(sizes).length
+/** So that neighbours look alike, as in NPC looks. */
+const slimFirst = (shapes: string[], sizes: Plan['builds'][number]['sizes']) =>
+  [...shapes].sort((a, b) => (sizes[a] ?? Infinity) - (sizes[b] ?? Infinity) || 0)
 /** Two bodies can have a preset with the same name. */
 const shapeOf = ({ body }: Plan['builds'][number], preset: string) => `${body}\n${preset}`
 /** No body and no preset has this name. */

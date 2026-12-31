@@ -37,11 +37,11 @@ const MISSING: Failure = Failure::new(
 );
 const NO_SETS: Failure = Failure::new(
     "NO_SETS",
-    "No mod of this profile has files for BodySlide, so there is nothing to build. Install BodySlide and a body, such as CBBE 3BA for women or HIMBO for men.",
+    "No mod of this profile has files for BodySlide, so there is nothing to build. Install a body, such as CBBE 3BA for women or HIMBO for men.",
 );
 const NO_BODYSLIDE: Failure = Failure::new(
     "NO_BODYSLIDE",
-    "Building needs the mod “BodySlide and Outfit Studio”. Install it or enable it in this profile, press Deploy, then build again.",
+    "These outfits need the mod “BodySlide and Outfit Studio”. Install it or enable it in this profile, press Deploy, then build again.",
 );
 const NOT_CONFIRMED: Failure = Failure::new(
     "STALE_TOOL",
@@ -145,7 +145,12 @@ impl Outfits {
         let changed = |build: &Value| build["changed"].as_u64();
         builds.into_iter().flatten().filter_map(changed).sum()
     }
-    /// How many BodySlide could not build.
+    /// How many wait for a yes to BodySlide, since nothing else can build them.
+    pub(crate) fn waiting(&self) -> u64 {
+        let waiting = self.rest.get("bodySlide").and_then(Value::as_u64);
+        waiting.unwrap_or_default()
+    }
+    /// How many could not be built.
     pub(crate) fn failed(&self) -> usize {
         let failed = self.rest.get("failed").and_then(Value::as_array);
         failed.map_or(0, Vec::len)
@@ -258,8 +263,8 @@ impl Store {
         Ok(all)
     }
 
-    /// The BodySlide of the profile, which a build starts. It is from a mod, so the desktop asks the
-    /// user first, as for every tool.
+    /// The BodySlide of the profile, which builds what nothing else can. It is from a mod, so the
+    /// desktop asks the user first, as for every tool.
     pub(crate) fn outfits_start(&self, target: &Target) -> Result<PathBuf> {
         check(&self.0, target)?;
         let data = plain(&self.deployed_data(&target.id, true)?);
@@ -270,8 +275,9 @@ impl Store {
         own.ok_or(NO_BODYSLIDE)
     }
 
-    /// Lets BodySlide build what has changed, if it is the one that the user confirmed. This can take minutes, so it holds nothing back but
-    /// a deployment, which the caller has to do. Closing Atrium stops it.
+    /// Builds what has changed. BodySlide only does the rest of it if the user `confirmed` this very
+    /// one. This can take minutes, so it holds nothing back but a deployment, which the caller has to
+    /// do. Closing Atrium stops it.
     pub(crate) fn build_outfits(
         &self,
         program: Option<PathBuf>,
@@ -283,13 +289,16 @@ impl Store {
         check(&self.0, target)?;
         let reads = self.sees(&target.id, &update::OWN[0])?;
         let ready = self.ready_outfits(program, target, true)?;
-        let bodyslide = self.outfits_start(target)?;
-        if confirmed != Some(&bodyslide) {
+        let bodyslide = confirmed.map(|_| self.outfits_start(target)).transpose()?;
+        if confirmed != bodyslide.as_deref() {
             return Err(NOT_CONFIRMED);
         }
         leave(&ready.output)?;
         let mut command = ready.command("build", answers)?;
-        command.arg("--bodyslide").arg(bodyslide);
+        match bodyslide {
+            Some(program) => command.arg("--bodyslide").arg(program),
+            None => command.arg("--alone"),
+        };
         // The library is on the same drive as this folder.
         if let Some(free) = free(&ready.output) {
             command.arg("--free").arg(free.to_string());
@@ -729,11 +738,8 @@ mod tests {
         Ok(json!(all?))
     }
     fn build(world: &World, presets: &[&str]) -> Result<Value> {
-        let target = world.target();
-        let bodyslide = world.store.outfits_start(&target)?;
-        let (yes, answers) = (Some(&*bodyslide), answers(presets));
-        let store = &world.store;
-        let all = store.build_outfits(stand_in(), yes, &target, &answers, &mut |_| true);
+        let (target, answers, store) = (world.target(), answers(presets), &world.store);
+        let all = store.build_outfits(stand_in(), None, &target, &answers, &mut |_| true);
         Ok(json!(all?))
     }
     fn keep(world: &mut World) -> Kept {
@@ -1245,12 +1251,11 @@ mod tests {
         let world = world();
         fs::write(data(&world).join(SETS).join("hang"), "").unwrap();
         let (start, target) = (Instant::now(), world.target());
-        let bodyslide = world.store.outfits_start(&target).unwrap();
-        let (yes, answers) = (Some(&*bodyslide), answers(&["Mine"]));
+        let answers = answers(&["Mine"]);
         let (mut asked, mut last) = (0, (0, 0));
         let stopped = world
             .store
-            .build_outfits(stand_in(), yes, &target, &answers, &mut |now| {
+            .build_outfits(stand_in(), None, &target, &answers, &mut |now| {
                 assert_eq!(now.stage, "Building outfits");
                 asked += 1;
                 last = (now.done, now.total);
@@ -1266,26 +1271,35 @@ mod tests {
 
     #[test]
     fn bodyslide_only_starts_after_a_yes_to_that_very_program() {
-        let world = world();
+        let mut world = world();
+        let odd = (format!("{SETS}/Odd.osp"), "meshes/odd/robe_1.nif");
+        world.add("Odd", &[(&odd.0, odd.1.as_bytes())]);
+        deploy(&mut world);
         let (target, answers) = (world.target(), answers(&["Mine"]));
         let build = |yes: Option<&Path>| {
             let store = &world.store;
             let built = store.build_outfits(stand_in(), yes, &target, &answers, &mut |_| true);
-            built.map(|_| ()).map_err(|failure| failure.code)
+            built
+                .map(|all| all.waiting())
+                .map_err(|failure| failure.code)
         };
         let own = world.store.outfits_start(&target).unwrap();
         assert!(own.ends_with(BODYSLIDE));
         let other = own.with_file_name("Other.exe");
-        assert_eq!(build(None), Err("STALE_TOOL"));
         assert_eq!(build(Some(&other)), Err("STALE_TOOL"));
         let written = world.store.outfits_folder(&target).unwrap();
-        assert_eq!(fs::read_dir(written).unwrap().count(), 0);
-        assert_eq!(build(Some(&own)), Ok(()));
+        assert_eq!(fs::read_dir(&written).unwrap().count(), 0);
+        // Without a yes, all others are built.
+        assert_eq!(build(None), Ok(1));
+        let is_there = |mesh: &str| written.join(mesh).exists();
+        assert_eq!((is_there(SILK), is_there(odd.1)), (true, false));
+        assert_eq!(build(Some(&own)), Ok(0));
+        assert_eq!((is_there(SILK), is_there(odd.1)), (true, true));
         // It is another one by the time of the yes.
         let new = own.with_file_name("BodySlide.exe");
         fs::copy(&own, &new).unwrap();
         assert_eq!(build(Some(&own)), Err("STALE_TOOL"));
-        assert_eq!(build(Some(&new)), Ok(()));
+        assert_eq!(build(Some(&new)), Ok(0));
         fs::remove_file(new).unwrap();
         fs::remove_file(&own).unwrap();
         assert_eq!(build(Some(&own)), Err("NO_BODYSLIDE"));

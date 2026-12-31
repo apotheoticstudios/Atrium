@@ -7,6 +7,7 @@ import {
 } from '../deployment'
 import type { Updated } from '../requests'
 import type { Progress, Target } from '../types'
+import { unbuilt } from './builds'
 import { failure } from './failure'
 import type { Note } from './Notice'
 import { people } from './dress'
@@ -58,8 +59,9 @@ function percent({ stage, done, total }: Progress, again: boolean) {
 
 /** Goes on after a deploy, or `bare` without one. */
 type Next = (bare?: boolean) => unknown
-/** Whether an update builds outfits, which takes long. With `ask` it stops before that. */
-export type Build = 'yes' | 'no' | 'ask'
+/** Whether an update builds outfits, which can take long. With `ask` it stops before that. After a
+ * `yes` some can be left for BodySlide, which the person allows or does `without`. */
+export type Build = 'yes' | 'bodySlide' | 'without' | 'no' | 'ask'
 /** Who wants it: a deploy never waits for outfits, Launch asks, and the button Update is a yes. */
 type Asker = 'deploy' | 'launch' | 'update'
 /** Outfits, clothes and looks are one more round each, and the last one finds nothing. */
@@ -233,14 +235,22 @@ export function useDeploy({
           },
       )
     const made: string[] = []
-    let [changed, lost] = [false, 0]
+    let [changed, lost, left] = [false, 0, 0]
     let news: Updated['news'] = null
+    const make = async () => {
+      const step = await update(build)
+      if (build !== 'yes' || !step?.outfits || cancelled.current) return step
+      const all = await update('bodySlide')
+      if (all) return all
+      left = step.outfits.count
+      return update('without')
+    }
     let failed: Updated['failed'] = null
     for (let round = 0; round < ROUNDS && !failed; round++) {
       making(build)
       let step: Updated | null
       try {
-        step = await update(build)
+        step = await make()
       } catch (err) {
         const { code, message } = failure(err)
         if (code === 'CANCELLED') throw err
@@ -284,6 +294,8 @@ export function useDeploy({
       const title = `${count(lost, 'outfit')} failed`
       const text = 'Open the Outfit builder in Tools to see why.'
       trouble.current = { kind: 'warning', title, text }
+    } else if (left) {
+      trouble.current = unbuilt(left, 'Open the Outfit builder in Tools to start it.')
     }
     if (changed) {
       applying.current = false
@@ -308,7 +320,7 @@ export function useDeploy({
         ? `${count(news, 'outfit')} ${news === 1 ? 'is' : 'are'} new`
         : 'Outfits are out of date',
       text: news
-        ? 'Build them now so they fit your body? This can take a few minutes.'
+        ? 'Build them now so they fit your body?'
         : 'They no longer match your mods. Update them now?',
       actions: [
         { label: news ? 'Build first' : 'Update first', go: go('yes') },

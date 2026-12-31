@@ -168,7 +168,7 @@ impl<'a> Rest<'a> {
     }
 
     /// A text with its length before it.
-    fn text(&mut self, bytes: usize) -> Option<&'a [u8]> {
+    pub fn text(&mut self, bytes: usize) -> Option<&'a [u8]> {
         let length = self.number(bytes)?;
         self.take(length)
     }
