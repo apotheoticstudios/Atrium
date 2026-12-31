@@ -175,7 +175,7 @@ def slider_sets(folder, names, zaps=(), more=''):
         data = ''.join(f'<Data name="{name}{n}" target="Plate {n}">{source}.osd\\{name}{n}</Data>' for n in range(MOST)) if name in ('Waist', *zaps) else ''
         data += f'<Data name="{name}Skin" target="Skin">{source}.osd\\{name}Skin</Data>'
         return f'<Slider name="{name}" invert="false" small="0" big="0"{more}>{data}</Slider>'
-    sets = [f'<SliderSet name="{name}"><DataFolder>made up</DataFolder><SourceFile>{source}.nif</SourceFile><OutputPath>meshes\\{folder}</OutputPath><OutputFile GenWeights="true"{more}>{file}</OutputFile>'
+    sets = [f'<SliderSet name="{name}"><DataFolder>made up</DataFolder><SourceFile>{source}.nif</SourceFile><OutputPath>meshes\\{folder}</OutputPath><OutputFile GenWeights="true">{file}</OutputFile>{more}'
             + ''.join(slider(x, source) for x in ('Waist', 'Arms')) + ''.join(slider(x, source, ' zap="true"') for x in zaps) + '</SliderSet>'
             for name, file, source in names]
     return ('<SliderSetInfo version="1">' + ''.join(sets) + '</SliderSetInfo>').encode()
@@ -259,7 +259,7 @@ mods = [
     ('Coats for Farmers', {'Coats for Farmers_DISTR.ini': b'Outfit = 0x800~Warm Coats.esp|NONE|0x2005~Skyrim.esm\n'}),
     # Two mods with the same names, one for women and one for men. The second needs BodySlide itself.
     ('Workwear for 3BA', {TOOL + 'SliderSets/Workwear 3BA.osp': slider_sets('', [(name, mesh(name) + 'f', mesh(name)) for name in WORK]), **shapes(WORK)}),
-    ('Workwear for HIMBO', {TOOL + 'SliderSets/Workwear HIMBO.osp': slider_sets('', [(name, mesh(name), mesh(name)) for name in WORK], more=' KeepZappedShapes="true"')}),
+    ('Workwear for HIMBO', {TOOL + 'SliderSets/Workwear HIMBO.osp': slider_sets('', [(name, mesh(name), mesh(name)) for name in WORK], more='<RemovedSlider name="x"/>')}),
     # A follower with a body of its own, which no slider changes.
     ('Mira - A Follower', {f'meshes/actors/character/mira/femalebody_{weight}.nif': meshes(['Mira'])['Mira'] for weight in (0, 1)}),
     ('Faster HDT-SMP', {'SKSE/Plugins/hdtSMP64.dll': b'made up'}),

@@ -18,12 +18,13 @@ test('a build says how far it is, how long it takes, and can be stopped', async 
   vi.useFakeTimers()
   let tell: (progress: Progress) => void = () => {}
   let end: (failure: unknown) => void = () => {}
+  let look: (plan: unknown) => void = () => {}
   const asked: string[] = []
   const desk = {
     ask: async (type: string) => {
       asked.push(type)
       if (type === 'buildOutfits') return new Promise((_, no) => (end = no))
-      return PLAN as unknown as Outfits
+      return asked.length > 1 ? new Promise((yes) => (look = yes)) : PLAN
     },
     progress: async (listen: typeof tell) => {
       tell = listen
@@ -71,6 +72,9 @@ test('a build says how far it is, how long it takes, and can be stopped', async 
   expect(shelf!.at).toBeUndefined()
   expect(notes).toEqual([])
   expect(asked).toEqual(['outfits', 'buildOutfits', 'outfits'])
+  expect(shelf!.looking).toBe(true)
+  await act(async () => look(PLAN))
+  expect(shelf!.looking).toBe(false)
   await act(async () => root.unmount())
 })
 

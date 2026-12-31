@@ -5,7 +5,7 @@
 use crate::blocks::{NORMAL, Nif, PLACE, Shape, TANGENT, TEXTURE};
 use crate::mesh::{Point, from_half};
 use crate::plan::Build;
-use crate::project::{Project, Set, local};
+use crate::project::{Light, Project, Set, local};
 use crate::shape::{Change, point};
 use crate::size::{Kind, Slider, Values};
 use std::collections::HashMap;
@@ -91,9 +91,15 @@ fn files(
             if is_long(name) || change.sliders(name).iter().any(|(name, _)| is_long(name)) {
                 return None;
             }
-            light(shape, nif.is_in_texture(shape)?)?;
+            let own = set.light.get(*name).copied().unwrap_or_default();
+            let locked = own.locked || nif.is_in_texture(shape)?;
+            light(shape, Light { locked, ..own })?;
             nif.put(shape);
-            nif.cut(shape, &gone)?;
+            if set.keeps && !gone.contains(&false) {
+                nif.hide(shape)?;
+            } else {
+                nif.cut(shape, &gone)?;
+            }
             empty.extend((shape.count() == 0 && gone.contains(&true)).then_some(shape.at));
             if *heavy == 1 && shape.count() > 0 {
                 lists.push((name.as_str(), Moved::of(change.sliders(name), &gone)));
@@ -103,6 +109,12 @@ fn files(
             empty.extend(nif.morphs());
             let folder = morphs.to_ascii_lowercase().rfind("meshes\\");
             nif.link_morphs(&shapes, &morphs[folder.map_or(0, |at| at + 7)..])?;
+            // Or RaceMenu makes new light when it moves them.
+            for (name, at) in &known {
+                if set.light.get(*name).is_some_and(|own| own.locked) {
+                    nif.lock(&shapes[*at])?;
+                }
+            }
         }
         nif.remove(&empty)?;
         all.push((mesh, nif.write()));
@@ -170,18 +182,18 @@ fn byte(number: f32) -> u8 {
     ((number + 1.) / 2. * 255.).round() as u8
 }
 
-/// The light of each point: where it looks, and how the texture lies there. `in_texture` if a texture
-/// for the whole body says where it looks.
-fn light(shape: &mut Shape, in_texture: bool) -> Option<()> {
+/// The light of each point: where it looks, and how the texture lies there. Where it looks can be
+/// locked, such as when a texture for the whole body says it.
+fn light(shape: &mut Shape, how: Light) -> Option<()> {
     let (normal, tangent) = (shape.place_of(NORMAL), shape.place_of(TANGENT));
     let (points, triangles) = (places(shape), shape.triangles());
     let triangles: Vec<_> = triangles.iter().map(|all| all.map(usize::from)).collect();
-    if !in_texture {
+    if !how.locked {
         // A new one would need more room in each point.
         if !shape.has(NORMAL) {
             return None;
         }
-        let all = normals(&points, &triangles);
+        let all = normals(&points, &triangles, how.smooth);
         for (own, looks) in shape.each_mut::<3>(NORMAL).zip(all) {
             *own = looks.map(byte);
         }
@@ -226,8 +238,8 @@ fn light(shape: &mut Shape, in_texture: bool) -> Option<()> {
 }
 
 /// Where each point looks. Those at the same place are the seam of a texture, and look the same way if
-/// they nearly do.
-fn normals(points: &[Point], triangles: &[[usize; 3]]) -> Vec<Point> {
+/// they nearly do, if this is wanted.
+fn normals(points: &[Point], triangles: &[[usize; 3]], smooth: bool) -> Vec<Point> {
     let mut all = vec![[0.; 3]; points.len()];
     for corners in triangles {
         let [a, b, c] = corners.map(|at| points[at]);
@@ -235,7 +247,8 @@ fn normals(points: &[Point], triangles: &[[usize; 3]]) -> Vec<Point> {
         corners.iter().for_each(|at| add(&mut all[*at], looks));
     }
     all.iter_mut().for_each(|own| *own = unit(*own));
-    for same in seams(points) {
+    let seams = if smooth { seams(points) } else { vec![] };
+    for same in seams {
         let looks = |one: &usize| {
             let own = all[*one];
             let mut sum = own;

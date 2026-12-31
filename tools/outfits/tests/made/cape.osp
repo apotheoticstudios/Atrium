@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<SliderSetInfo version="1">
+    <SliderSet name="Cape 3BA">
+        <DataFolder>x</DataFolder>
+        <SourceFile>robe.nif</SourceFile>
+        <OutputPath>meshes\robe</OutputPath>
+        <OutputFile GenWeights="true" KeepZappedShapes="true">cape</OutputFile>
+        <Shape target="Robe" SmoothSeamNormals="false">Robe</Shape>
+        <Shape target="Belt" LockNormals="true">Belt</Shape>
+        <Shape target="Pouch">Pouch</Shape>
+        <Shape target="Body">Skin</Shape>
+        <Slider name="Wide" invert="false" small="0" big="50">
+            <Data name="RobeWide" target="Robe">robe.osd\RobeWide</Data>
+            <Data name="SkinWide" target="Body">robe.osd\SkinWide</Data>
+            <Data name="BeltWide" target="Belt">robe.osd\BeltWide</Data>
+        </Slider>
+        <Slider name="Tall" invert="true" small="100" big="100">
+            <Data name="RobeTall" target="Robe">robe.osd\RobeTall</Data>
+        </Slider>
+        <Slider name="Pattern" invert="false" uv="true" small="100" big="50">
+            <Data name="BeltPattern" target="Belt">robe.osd\BeltPattern</Data>
+        </Slider>
+        <Slider name="Hem" invert="false" zap="true" hidden="true" small="100" big="100">
+            <Data name="RobeHem" target="Robe">robe.osd\RobeHem</Data>
+            <Data name="RobeEnd" target="Robe">robe.osd\RobeEnd</Data>
+            <Data name="BeltHem" target="Belt">robe.osd\BeltHem</Data>
+        </Slider>
+        <Slider name="End" invert="false" zap="true" small="100" big="100">
+            <Data name="RobeEnd" target="Robe">robe.osd\RobeEnd</Data>
+        </Slider>
+        <Slider name="No Pouch" invert="false" zap="true" small="100" big="100">
+            <Data name="PouchNo" target="Pouch">robe.osd\PouchNo</Data>
+        </Slider>
+    </SliderSet>
+</SliderSetInfo>

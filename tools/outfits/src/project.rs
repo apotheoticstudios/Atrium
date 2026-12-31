@@ -55,8 +55,30 @@ pub struct Set {
     pub at: usize,
     /// Another set has its name too, so BodySlide gets it under this one.
     renamed: bool,
+    /// Shapes whose light is made in another way.
+    pub light: HashMap<String, Light>,
+    /// A shape without anything left stays, but nobody sees it.
+    pub keeps: bool,
     /// Only BodySlide knows how to make it.
     pub odd: bool,
+}
+
+/// How the light of a shape is made.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Light {
+    /// It stays as its maker made it.
+    pub locked: bool,
+    /// The seams of the texture cannot be seen.
+    pub smooth: bool,
+}
+
+impl Default for Light {
+    fn default() -> Self {
+        Self {
+            locked: false,
+            smooth: true,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -787,6 +809,17 @@ pub fn is(tag: &Tag, what: &str) -> bool {
     start.is_some_and(|own| own.eq_ignore_ascii_case("true"))
 }
 
+/// The same for a set and its shapes, where another word means nothing.
+fn is_set(tag: &Tag, what: &str, usual: bool) -> bool {
+    match tag.attribute(what).as_deref() {
+        Some("true" | "True" | "TRUE") => true,
+        Some("false" | "False" | "FALSE") => false,
+        own => own
+            .and_then(|own| own.parse().ok())
+            .map_or(usual, |own: i32| own != 0),
+    }
+}
+
 /// The sets in one file, and whether each one only adds something to another set.
 fn sets_in(file: &Path) -> io::Result<Vec<(Set, bool)>> {
     let mut all = Vec::new();
@@ -829,6 +862,8 @@ fn sets_in(file: &Path) -> io::Result<Vec<(Set, bool)>> {
                     off: Vec::new(),
                     at: tag.at,
                     renamed: false,
+                    light: HashMap::new(),
+                    keeps: false,
                     odd: is_old || tag.name != "SliderSet",
                 });
             }
@@ -861,8 +896,11 @@ fn sets_in(file: &Path) -> io::Result<Vec<(Set, bool)>> {
                     set.inside.extend(tag.attribute("target"));
                     let more = tag.attribute("DataFolder").unwrap_or_default();
                     set.folders.extend(more.split(';').map(str::to_owned));
-                    let is = |what, usual| tag.attribute(what).is_none_or(|own| own == usual);
-                    set.odd |= !is("LockNormals", "false") || !is("SmoothSeamNormals", "true");
+                    let light = Light {
+                        locked: is_set(&tag, "LockNormals", false),
+                        smooth: is_set(&tag, "SmoothSeamNormals", true),
+                    };
+                    set.light.insert(tag.text(), light);
                 }
             }
             ("SourceFile", false) => {
@@ -874,12 +912,9 @@ fn sets_in(file: &Path) -> io::Result<Vec<(Set, bool)>> {
             ("OutputFile", false) => {
                 if let Some(set) = &mut set {
                     set.output = tag.text();
-                    let weights = tag.attribute("GenWeights").unwrap_or_default();
-                    set.weights = !matches!(&*weights.to_lowercase(), "false" | "0");
-                    let none = tag.attribute("PreventMorphFile").unwrap_or_default();
-                    set.morphs = !matches!(&*none.to_lowercase(), "true" | "1");
-                    let keeps = tag.attribute("KeepZappedShapes");
-                    set.odd |= keeps.is_some_and(|own| own != "false");
+                    set.weights = is_set(&tag, "GenWeights", true);
+                    set.morphs = !is_set(&tag, "PreventMorphFile", false);
+                    set.keeps = is_set(&tag, "KeepZappedShapes", false);
                 }
             }
             // A file for one slider, or one for all of them with the slider behind it.

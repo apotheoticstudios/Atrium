@@ -217,6 +217,8 @@ export function useOutfits({
     } catch (err) {
       const { code, message } = failure(err)
       if (code !== 'CANCELLED') show({ kind: 'cross', title: 'Can’t build outfits', text: message })
+      // Some can be built now, so the last answer is not true any more.
+      setPlan((now) => now && { ...now, of: {} })
     } finally {
       works.current = false
       setBuilding(undefined)

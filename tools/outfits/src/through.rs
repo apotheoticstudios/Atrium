@@ -6,6 +6,7 @@ use crate::plan::Build;
 use crate::project::{Project, Set, local};
 use crate::shape::{Change, places};
 use crate::size::values;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::{fs, io};
@@ -174,32 +175,30 @@ fn mended(
     is_new.then_some(file)
 }
 
-/// The cloth as the build makes it, and as its maker made it.
-struct Cloth([Grid; 2]);
+/// The cloth as the build makes it, and as its maker made it. Most outfits never need the second.
+struct Cloth(Grid, OnceCell<Option<Grid>>);
 
 impl Cloth {
     fn of(shapes: &[Shape]) -> Option<Self> {
-        let cloth = |as_made: bool| {
-            let cloth = shapes.iter().filter(|shape| !shape.skin);
-            Grid::new(cloth.flat_map(move |shape| {
-                let points = if as_made { &shape.before } else { &shape.after };
-                let triangles = shape.triangles.iter();
-                triangles.map(|corners| corners.map(|at| points[at]))
-            }))
-        };
-        Some(Self([cloth(false)?, cloth(true)?]))
+        Some(Self(Self::grid(shapes, false)?, OnceCell::new()))
+    }
+
+    fn grid(shapes: &[Shape], as_made: bool) -> Option<Grid> {
+        let cloth = shapes.iter().filter(|shape| !shape.skin);
+        Grid::new(cloth.flat_map(move |shape| {
+            let points = if as_made { &shape.before } else { &shape.after };
+            let triangles = shape.triangles.iter();
+            triangles.map(|corners| corners.map(|at| points[at]))
+        }))
     }
 }
 
 /// The skin that comes through and did not before.
-fn found(shapes: &[Shape], Cloth([now, then]): &Cloth) -> Vec<Spot> {
+fn found(shapes: &[Shape], Cloth(now, then): &Cloth) -> Vec<Spot> {
     let mut spots = Vec::new();
     for (shape, skin) in shapes.iter().enumerate().filter(|(_, shape)| shape.skin) {
-        let (ways, old_ways) = (
-            ways(&skin.after, &skin.triangles),
-            ways(&skin.before, &skin.triangles),
-        );
-        for (at, (way, size)) in ways.iter().enumerate() {
+        let mut old_ways = None;
+        for (at, (way, size)) in ways(&skin.after, &skin.triangles).iter().enumerate() {
             let (point, old) = (skin.after[at], skin.before[at]);
             let Some(far) = now.hit(point, way.map(|to| -to), BELOW) else {
                 continue;
@@ -208,7 +207,12 @@ fn found(shapes: &[Shape], Cloth([now, then]): &Cloth) -> Vec<Spot> {
                 continue;
             }
             // What its maker already left open is no news.
-            if then.hit(old, old_ways[at].0, ABOVE).is_some() {
+            let then = then.get_or_init(|| Cloth::grid(shapes, true));
+            let old_ways = old_ways.get_or_insert_with(|| ways(&skin.before, &skin.triangles));
+            let covered = then
+                .as_ref()
+                .map(|then| then.hit(old, old_ways[at].0, ABOVE));
+            if covered.flatten().is_some() {
                 spots.push(Spot {
                     shape,
                     at,
@@ -256,63 +260,59 @@ fn ways(points: &[Point], triangles: &[[usize; 3]]) -> Vec<(Point, f32)> {
     all
 }
 
-/// The triangles of the cloth, by where they are.
-struct Grid(HashMap<[i32; 3], Vec<[Point; 3]>>);
+/// The triangles of the cloth, and which of them are in each cell, in the order of the cells.
+struct Grid(Vec<[Point; 3]>, Vec<(u32, u32)>);
 
 impl Grid {
-    const CELL: f32 = 3.;
+    const CELL: f32 = 2.;
+    /// Nothing is as far away as this from the middle.
+    const END: f32 = 1000.;
     /// Of a damaged mesh, one triangle could go through all of them.
     const MOST: usize = 3_000_000;
 
     fn new(triangles: impl Iterator<Item = [Point; 3]>) -> Option<Self> {
-        let (mut all, mut count) = (HashMap::<_, Vec<_>>::new(), 0);
-        for triangle in triangles {
-            let ends = Self::around(&triangle)?;
-            count += ends
-                .iter()
-                .map(|own| own.clone().count())
-                .product::<usize>();
-            if count > Self::MOST {
-                return None;
-            }
-            for cell in cells(ends) {
-                all.entry(cell).or_default().push(triangle);
+        let triangles: Vec<_> = triangles.collect();
+        let mut all = Vec::with_capacity(triangles.len() * 2);
+        for (at, triangle) in (0..).zip(&triangles) {
+            for (first, last) in Self::around(triangle)? {
+                if all.len() > Self::MOST {
+                    return None;
+                }
+                all.extend((first..=last).map(|cell| (cell, at)));
             }
         }
-        Some(Self(all))
+        all.sort_unstable();
+        Some(Self(triangles, all))
     }
 
-    fn around(points: &[Point]) -> Option<[std::ops::RangeInclusive<i32>; 3]> {
-        let is_near = |point: &Point| point.iter().all(|at| at.abs() < 1000.);
+    /// The cells around these points, as rows from the first to the last. `None` for a damaged mesh.
+    fn around(points: &[Point]) -> Option<impl Iterator<Item = (u32, u32)> + use<>> {
+        let is_near = |point: &Point| point.iter().all(|at| at.abs() < Self::END);
         let all = |i: usize| points.iter().map(move |point| point[i]);
-        let ends = [0, 1, 2].map(|i| {
+        let [x, y, z] = [0, 1, 2].map(|i| {
             let ends = [
                 all(i).fold(f32::MAX, f32::min),
                 all(i).fold(f32::MIN, f32::max),
             ];
-            let [first, last] = ends.map(|at| (at / Self::CELL).floor() as i32);
-            first..=last
+            ends.map(|at| ((at + Self::END) / Self::CELL) as u32)
         });
-        points.iter().all(is_near).then_some(ends)
+        // Each number is below 1024.
+        let row = move |x: u32, y: u32| (x << 20 | y << 10 | z[0], x << 20 | y << 10 | z[1]);
+        let rows = (x[0]..=x[1]).flat_map(move |x| (y[0]..=y[1]).map(move |y| row(x, y)));
+        points.iter().all(is_near).then_some(rows)
     }
 
     /// How far it is to the first triangle, if there is one on this way.
     fn hit(&self, from: Point, way: Point, far: f32) -> Option<f32> {
         let to = [0, 1, 2].map(|i| from[i] + way[i] * far);
-        let near = cells(Self::around(&[from, to])?).filter_map(|cell| self.0.get(&cell));
-        let hits = near
-            .flatten()
-            .filter_map(|triangle| meets(from, way, triangle));
+        let near = Self::around(&[from, to])?.flat_map(|(first, last)| {
+            let start = self.1.partition_point(|(cell, _)| *cell < first);
+            let row = self.1[start..].iter();
+            row.take_while(move |(cell, _)| *cell <= last)
+        });
+        let hits = near.filter_map(|(_, at)| meets(from, way, &self.0[*at as usize]));
         hits.filter(|at| *at <= far).min_by(f32::total_cmp)
     }
-}
-
-fn cells([x, y, z]: [std::ops::RangeInclusive<i32>; 3]) -> impl Iterator<Item = [i32; 3]> {
-    x.flat_map(move |x| {
-        let z = z.clone();
-        y.clone()
-            .flat_map(move |y| z.clone().map(move |z| [x, y, z]))
-    })
 }
 
 /// How far a line goes until it meets a triangle (Möller and Trumbore).
@@ -322,10 +322,14 @@ fn meets(from: Point, way: Point, [a, b, c]: &[Point; 3]) -> Option<f32> {
     let size = dot(one, across);
     let start = less(from, *a);
     let u = dot(start, across) / size;
+    // Most end here.
+    if !(0. ..=1.).contains(&u) {
+        return None;
+    }
     let down = cross(start, one);
     let v = dot(way, down) / size;
     // Not a number if they never meet, and then nothing here is true.
-    (u >= 0. && v >= 0. && u + v <= 1.)
+    (v >= 0. && u + v <= 1.)
         .then(|| dot(other, down) / size)
         .filter(|far| *far >= 0.)
 }

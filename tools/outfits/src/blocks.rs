@@ -64,6 +64,7 @@ const PARTS: &[u8] = b"NiSkinPartition";
 const LIMBS: &[u8] = b"BSDismemberSkinInstance";
 const TEXT: &[u8] = b"NiStringExtraData";
 const MORPHS: &[u8] = b"BODYTRI";
+const LOCKED: &[u8] = b"LOCKEDNORM";
 /// Nothing, as a number of a block or a name.
 const NONE: usize = 0xffff_ffff;
 
@@ -182,7 +183,7 @@ impl Nif {
     /// All shapes, in the order of the file.
     pub fn shapes(&self) -> Option<Vec<Shape>> {
         // Points whose light stays as it is.
-        if self.has_name(b"LOCKEDNORM") {
+        if self.has_name(LOCKED) {
             return None;
         }
         let mut all = Vec::new();
@@ -604,15 +605,39 @@ impl Nif {
         let Some(shape) = shapes.iter().find(|shape| shape.count() > 0) else {
             return Some(());
         };
-        let (name, file) = (self.number_of(MORPHS), self.number_of(file.as_bytes()));
-        let kind = self.kind_of(TEXT);
-        self.blocks.push((kind, [four(name), four(file)].concat()));
+        let file = self.number_of(file.as_bytes());
+        self.mark(shape, TEXT, MORPHS, &four(file))
+    }
+
+    /// Says for each point of a shape that its light stays as it is.
+    pub fn lock(&mut self, shape: &Shape) -> Option<()> {
+        let count = shape.count();
+        if count == 0 {
+            return Some(());
+        }
+        let all: Vec<_> = [count].into_iter().chain(0..count).flat_map(four).collect();
+        self.mark(shape, b"NiIntegersExtraData", LOCKED, &all)
+    }
+
+    /// Adds something to a shape that programs find by its name.
+    fn mark(&mut self, shape: &Shape, kind: &[u8], name: &[u8], text: &[u8]) -> Option<()> {
+        let (kind, name) = (self.kind_of(kind), self.number_of(name));
+        self.blocks.push((kind, [&four(name), text].concat()));
         let new = four(self.blocks.len() - 1);
         let own = &mut self.blocks[shape.at].1;
         let more = Rest(own.get(4..)?).number(4)?;
         let end = 8 + more * 4;
         own.splice(4..8, four(more + 1));
         own.splice(end..end, new);
+        Some(())
+    }
+
+    /// Nobody sees this shape.
+    pub fn hide(&mut self, shape: &Shape) -> Option<()> {
+        let own = &mut self.blocks[shape.at].1;
+        let more = Rest(own.get(4..)?).number(4)?;
+        // Behind its name, what is linked to it, and what moves it.
+        *own.get_mut(12 + more * 4)? |= 1;
         Some(())
     }
 }

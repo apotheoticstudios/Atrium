@@ -59,7 +59,7 @@ fn preset(name: &str, group: &str) -> String {
 
 /// Has something that this does not build itself.
 fn by_body_slide(set: &str) -> String {
-    set.replace("<OutputFile ", "<OutputFile KeepZappedShapes=\"true\" ")
+    set.replace("<OutputFile ", "<RemovedSlider name=\"x\"/><OutputFile ")
 }
 
 fn finish(mut command: Command) -> (i32, String) {
@@ -2110,6 +2110,9 @@ fn builds_the_same_as_bodyslide_without_it() {
         &body.replace(">robe<", ">femalebody<"),
     );
     data.body_slide("SliderSets/robe.osp", &own);
+    // Its belt keeps its light, its robe has seams, and nobody sees its pouch.
+    let cape = String::from_utf8(read("cape.osp")).unwrap();
+    data.body_slide("SliderSets/cape.osp", &cape);
     let shapes = data.0.join("CalienteTools/BodySlide/ShapeData/x");
     fs::create_dir_all(&shapes).unwrap();
     for file in ["robe.nif", "robe.osd"] {
@@ -2133,12 +2136,13 @@ fn builds_the_same_as_bodyslide_without_it() {
     let build = |more: &[&str]| data.run("build", &[&[output.to_str().unwrap()], more].concat());
     let tree = |file: &[u8]| blocks::Nif::read(file).unwrap().tree();
     let check = || {
-        for file in ["robe_0.nif", "robe_1.nif"] {
-            let built = fs::read(output.join("meshes/robe").join(file)).unwrap();
-            assert!(tree(&built) == tree(&read(file)), "{file}");
+        let built = |file: &str| fs::read(output.join("meshes/robe").join(file)).unwrap();
+        for file in ["robe_0.nif", "robe_1.nif", "cape_0.nif", "cape_1.nif"] {
+            assert!(tree(&built(file)) == tree(&read(file)), "{file}");
         }
-        let morphs = fs::read(output.join("meshes/robe/robe.tri")).unwrap();
-        assert!(morphs == read("robe.tri"));
+        for file in ["robe.tri", "cape.tri"] {
+            assert!(built(file) == read(file), "{file}");
+        }
     };
     let (code, text) = build(&[]);
     assert!(
