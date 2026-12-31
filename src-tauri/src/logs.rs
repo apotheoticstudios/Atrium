@@ -62,8 +62,8 @@ pub fn done(app: &AppHandle, source: Source, profile: Option<&str>, message: &st
 /// For these, trying again is enough, or the person stopped it. Nothing is wrong.
 fn level(failure: &Failure) -> Level {
     match failure.code {
-        "CANCELLED" | "BUSY" | "LIBRARY_BUSY" | "EXPIRED" | "OFFLINE" | "NEXUS_LIMIT"
-        | "GITHUB_LIMIT" => Level::Warning,
+        "CANCELLED" | "BUSY" | "LIBRARY_BUSY" | "EXPIRED" | "OFFLINE" | "SERVER_DOWN"
+        | "NEXUS_LIMIT" | "GITHUB_LIMIT" => Level::Warning,
         code if code.starts_with("STALE_") => Level::Warning,
         _ => Level::Error,
     }

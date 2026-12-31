@@ -249,13 +249,13 @@ fn a_failure_stops_one_mod_or_all_of_them() {
     assert_eq!(runs.state()[0].errors, [(0, "No.".into())]);
     let some = [
         (1, failed("NOT_FOUND")),
-        (3, failed("OFFLINE")),
+        (3, failed("SERVER_DOWN")),
         (4, LoadState::Going),
     ];
     let next = runs.next(&world.store, &loads(&some), Some(true));
     assert_eq!(next, [Job::Hold { file: file(4) }]);
     assert_eq!(mode(&runs), Mode::Paused);
-    assert_eq!(runs.state()[0].problem.as_ref().unwrap().code, "OFFLINE");
+    assert_eq!(runs.state()[0].problem.as_ref().unwrap().code, "SERVER_DOWN");
     // A download that goes on by itself on another page changes nothing here.
     assert_eq!(runs.next(&world.store, &loads(&some), Some(true)), []);
 

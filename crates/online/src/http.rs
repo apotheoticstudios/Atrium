@@ -16,6 +16,11 @@ pub(crate) const UNEXPECTED: Failure = Failure::new(
     "UNEXPECTED_ANSWER",
     "The server gave an unexpected answer. It may be down for a while, so try again later.",
 );
+/// It passes by itself, unlike an odd answer about one file.
+pub(crate) const DOWN: Failure = Failure::new(
+    "SERVER_DOWN",
+    "The server is down or overloaded right now. Try again in a while.",
+);
 const INSECURE: Failure = Failure::new(
     "INSECURE_ADDRESS",
     "Atrium only downloads from secure https addresses. Check the address.",
@@ -43,6 +48,15 @@ fn agent() -> &'static Agent {
 /// Only the test servers on this machine may do without encryption.
 pub(crate) fn is_secure(url: &Url) -> bool {
     url.scheme() == "https" || (cfg!(test) && url.host_str() == Some("127.0.0.1"))
+}
+
+/// What an answer that nobody expects says about the server. 520 and up are of Cloudflare, when
+/// it does not reach the server behind it.
+pub(crate) fn odd(status: u16) -> Failure {
+    match status {
+        429 | 502..=504 | 520..=530 => DOWN,
+        _ => UNEXPECTED,
+    }
 }
 
 /// Sends one request, and answers with whatever comes back, redirects included. `sent` is a JSON
@@ -132,6 +146,6 @@ pub fn fetch(url: &str, limit: u64, timeout: Duration) -> Result<Vec<u8>> {
             "NOT_FOUND",
             "The server no longer has this file. Look for a newer version of Atrium.",
         )),
-        _ => Err(UNEXPECTED),
+        status => Err(odd(status)),
     }
 }

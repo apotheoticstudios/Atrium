@@ -290,10 +290,10 @@ fn each_refusal_has_its_own_reason() {
         (2, "NOT_FOUND"),
         (3, "NOT_FOUND"),
         (4, "LIMIT_REACHED"),
-        (5, "LIMIT_REACHED"),
+        (5, "SERVER_DOWN"),
         (6, "UNEXPECTED_ANSWER"),
         (7, "UNEXPECTED_ANSWER"),
-        (8, "UNEXPECTED_ANSWER"),
+        (8, "SERVER_DOWN"),
         (9, "UNEXPECTED_ANSWER"),
         (10, "UNEXPECTED_ANSWER"),
     ] {
@@ -363,7 +363,7 @@ fn a_second_look_only_asks_for_mods_that_changed() {
         ),
         "3/files.json" => reply(404, "", "{}"),
         "4/files.json" => reply(200, "", "{"),
-        "5/files.json" | "10/files.json" => reply(429, "", "{}"),
+        "5/files.json" | "10/files.json" => reply(401, "", "{}"),
         "updated.json?period=1w" => reply(
             200,
             "",
@@ -416,7 +416,7 @@ fn a_second_look_only_asks_for_mods_that_changed() {
     check(&api, old);
     assert_eq!(server.paths().len(), 3);
 
-    // One odd answer does not keep the others from being looked at, but a limit ends it.
+    // One odd answer does not keep the others from being looked at, but some do.
     let (found, failure) = check(
         &api,
         vec![source("a", 1, Some(10)), source("b", 4, Some(1))],
@@ -427,7 +427,7 @@ fn a_second_look_only_asks_for_mods_that_changed() {
         .map(|i| source(&i.to_string(), 5 + i % 2 * 5, None))
         .collect();
     let (found, failure) = check(&api, many);
-    assert_eq!((found.len(), failure), (0, "LIMIT_REACHED"));
+    assert_eq!((found.len(), failure), (0, "KEY_REFUSED"));
 
     let (found, failure) = check_updates(&api, first, &AtomicBool::new(true), |_, _| ());
     assert_eq!((found.len(), failure.is_none()), (3, true));
@@ -1167,7 +1167,7 @@ fn a_virus_scanner_does_not_stop_a_download() {
 
 #[test]
 fn a_download_waits_for_the_connection_to_come_back() {
-    // Nothing gets through five times each, first at the API and then in the middle of the file.
+    // Five times each, first the API is down and then nothing gets through in the middle of the file.
     let calls = Mutex::new([0, 0]);
     let (server, api) = nexus(move |path, request| {
         let host = field(request, "host").unwrap();
@@ -1183,7 +1183,8 @@ fn a_download_waits_for_the_connection_to_come_back() {
         let mut calls = calls.lock().unwrap();
         calls[at] += 1;
         let cut = match (at, calls[at]) {
-            (0, 1..=5) | (1, 2..=6) => 0,
+            (0, 1..=5) => return reply(503, "", ""),
+            (1, 2..=6) => 0,
             (1, 1) => 200_000,
             _ => whole.cut,
         };
@@ -1192,7 +1193,7 @@ fn a_download_waits_for_the_connection_to_come_back() {
     let mut setup = Setup::new(api);
     setup.downloads.add(7, 8, None).unwrap();
     // Meanwhile it says why nothing arrives, and still counts as running.
-    assert_eq!(setup.failure(), "OFFLINE");
+    assert_eq!(setup.failure(), "SERVER_DOWN");
     assert_eq!(setup.only().state, State::Running);
     let ready = setup.ready();
     assert_eq!(fs::read(&ready.path).unwrap(), contents(SIZE));
@@ -1530,12 +1531,12 @@ fn refused_collections_have_their_own_reasons_and_the_key_stays_here() {
         ("changed", "UNEXPECTED_ANSWER"),
         ("odd", "UNEXPECTED_ANSWER"),
         ("other", "UNEXPECTED_ANSWER"),
-        ("down", "UNEXPECTED_ANSWER"),
+        ("down", "SERVER_DOWN"),
         ("elsewhere", "UNEXPECTED_ANSWER"),
         ("plain", "UNEXPECTED_ANSWER"),
         ("none", "UNEXPECTED_ANSWER"),
         ("key", "KEY_REFUSED"),
-        ("often", "LIMIT_REACHED"),
+        ("often", "SERVER_DOWN"),
         ("one", "fine"),
     ] {
         let result = mirrors(slug, 3);

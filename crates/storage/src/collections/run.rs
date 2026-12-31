@@ -13,8 +13,9 @@ const MOST_OPEN: usize = 10;
 /// Mods that are unpacked or wait for the library at once.
 const AT_ONCE: usize = 8;
 /// What keeps every other mod from arriving as well.
-const GENERAL: [&str; 9] = [
+const GENERAL: [&str; 10] = [
     "OFFLINE",
+    "SERVER_DOWN",
     "LIMIT_REACHED",
     "NO_KEY",
     "INVALID_KEY",

@@ -80,7 +80,8 @@ pub fn check_updates(
                 }
                 Err(error) => {
                     *odd += 1;
-                    let give_up = error.code != "UNEXPECTED_ANSWER" || *odd == ODD_ANSWERS;
+                    let passes = matches!(error.code, "UNEXPECTED_ANSWER" | "SERVER_DOWN");
+                    let give_up = !passes || *odd == ODD_ANSWERS;
                     failure.get_or_insert(error);
                     if give_up {
                         next.store(open.len(), Ordering::Relaxed);

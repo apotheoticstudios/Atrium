@@ -879,9 +879,9 @@ impl Downloads {
         tries: &mut Tries,
         stop: &AtomicBool,
     ) -> Result<()> {
-        let offline = failure.code == OFFLINE.code;
+        let offline = matches!(failure.code, "OFFLINE" | "SERVER_DOWN");
         let (tried, most) = match failure.code {
-            "OFFLINE" => (&mut tries.offline, TRIES_OFFLINE),
+            _ if offline => (&mut tries.offline, TRIES_OFFLINE),
             "UNEXPECTED_ANSWER" | "LINK_EXPIRED" => (&mut tries.other, TRIES),
             _ => return Err(failure),
         };
@@ -1197,7 +1197,7 @@ impl Downloads {
             }
             (416, _) => return Err(self.start_over(part)),
             (403 | 404 | 410, _) => return Err(LINK_EXPIRED),
-            _ => return Err(UNEXPECTED),
+            (status, _) => return Err(http::odd(status)),
         };
         // Windows reserves the space at once, so this fails early instead of after hours.
         let missing = total.saturating_sub(done);

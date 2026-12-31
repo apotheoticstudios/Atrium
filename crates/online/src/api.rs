@@ -494,8 +494,9 @@ impl Api {
             )),
             403 | 404 => Err(NOT_FOUND),
             410 if link => Err(LINK_EXPIRED),
-            429 => Err(limit_reached(limits)),
-            _ => Err(UNEXPECTED),
+            // Without its limits, it only got too many requests at once.
+            429 => Err(limits.map_or(http::DOWN, limit_reached)),
+            status => Err(http::odd(status)),
         }
     }
 
@@ -545,13 +546,7 @@ fn secure(mirrors: Vec<Mirror>) -> Result<Vec<Url>> {
     Ok(mirrors)
 }
 
-fn limit_reached(limits: Option<Limits>) -> Failure {
-    let Some(limits) = limits else {
-        return Failure::new(
-            "LIMIT_REACHED",
-            "Nexus Mods got too many requests at once. Try again in a minute.",
-        );
-    };
+fn limit_reached(limits: Limits) -> Failure {
     let reset = if limits.hourly_remaining == 0 {
         limits.hourly_reset
     } else {
