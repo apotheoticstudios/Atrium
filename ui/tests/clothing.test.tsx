@@ -698,8 +698,8 @@ test('it says who changes with the next save, and one person can get something e
   await press('2 people change')
   expect(text('.at-logbar h2')).toBe('What changes')
   expect(lines()).toEqual([
-    ['Guard 0 (Guards)', 'Plate. Until now: Iron Armor'],
-    ['Guard 7 (Guards)', 'Plate'],
+    ['Guard 0', 'Plate. Until now: Iron Armor'],
+    ['Guard 7', 'Plate'],
   ])
   await press('Undo changes')
   await looked()

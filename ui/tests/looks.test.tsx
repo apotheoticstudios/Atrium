@@ -296,6 +296,8 @@ test('one press leaves somebody alone, in the next deploy too', async () => {
   expect(followers()).toBe('Off')
   await press('A look for followers')
   await until(() => followers() === 'On')
+  // The switch moves at once, and then the program looks again.
+  await until(() => status().endsWith('once you save.') && !isOff(button('Save and deploy')!))
   await press('Save and deploy')
   await until(() => document.querySelector('.at-note'))
   const list = JSON.parse(readFileSync(data('Atrium looks.json'), 'utf8')) as { people: object }
