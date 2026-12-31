@@ -419,6 +419,25 @@ const whose = ({ id, other_records }: Person) => [id, ...other_records].sort()[0
 export const sizeOf = (all: Person[]) => new Set(all.map(whose)).size
 
 const ids = (all: Line[]) => all.flatMap(([{ id, other_records }]) => [id, ...other_records])
+/** All people whose name has this in it, by their names. Those that begin with it come first. */
+export function search(all: Person[], query: string): Chosen[] {
+  const found = new Map<string, Person[]>()
+  for (const one of all)
+    if (one.name.toLowerCase().includes(query)) {
+      const same = found.get(one.name)
+      if (same) same.push(one)
+      else found.set(one.name, [one])
+    }
+  const later = (name: string) => +!name.toLowerCase().startsWith(query)
+  return [...found]
+    .sort(([a], [b]) => later(a) - later(b) || a.localeCompare(b, 'en', { numeric: true }))
+    .map(([name, all]) => ({
+      name,
+      ids: all.flatMap(({ id, other_records }) => [id, ...other_records]),
+      woman: sexOf(all),
+      size: sizeOf(all),
+    }))
+}
 
 /** What they get, each once, with how many surely get it. The most common one comes first. */
 function often(all: Line[]) {

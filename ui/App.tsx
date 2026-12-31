@@ -1637,6 +1637,8 @@ export function App(props: AppProps) {
               purge={{ go: purge, off: nothing, busy: working }}
               act={act}
               waits={waits}
+              everybody={clothing.is?.npcs ?? looks.is?.plan?.npcs ?? []}
+              look={opener}
             />
           )}
           {page === 'settings' && (

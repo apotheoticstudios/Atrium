@@ -20,6 +20,8 @@ export type Column<T> = {
   value?: (item: T) => string | number | undefined
   /** Puts the search field here, with this name. */
   find?: string
+  /** What the search says while it is empty, if it finds more than one would think. */
+  ask?: string
   /** The list is in this order until another column is pressed. */
   home?: boolean
   /** Can be made wider at its left edge; a number is the least it needs. */
@@ -216,7 +218,7 @@ export function useList<T>(
                   <input
                     className="t-small"
                     type="search"
-                    placeholder="Search"
+                    placeholder={column.ask ?? 'Search'}
                     aria-label={column.find}
                     spellCheck={false}
                     value={query}

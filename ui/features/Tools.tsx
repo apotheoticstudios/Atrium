@@ -3,12 +3,15 @@ import { Icon, type IconName } from '../icons'
 import type { OpenRun } from '../history'
 import { BESIDE, isOwn, type LaunchAction, type LaunchState } from '../launcher'
 import type { Tool as Program, ToolOffer } from '../launcher'
+import type { Person } from '../people'
 import { Menu, type MenuAt } from './Dialog'
+import { people } from './dress'
 import { failure } from './failure'
 import { useDrag, land } from './drag'
 import { useList, type Column } from './List'
 import type { Note } from './Notice'
 import { move } from './order'
+import { search, type Open } from './Person'
 import type { ProgramsShelf } from './programs'
 import { Release } from './RunReport'
 import { walk } from './select'
@@ -78,6 +81,8 @@ type Item = {
   calm?: boolean
   last: number | undefined
 }
+/** How many people the search shows. */
+const SOME = 8
 const states = {
   ready: { label: 'Ready', title: 'The program is where it should be', className: 'muted' },
   missing: { label: 'Not found', title: 'The program was moved or deleted', className: 'cross' },
@@ -92,7 +97,12 @@ const columns: Column<Item>[] = [
   { label: '', name: 'Move' },
   { label: 'Pin' },
   { label: '', name: 'Icon' },
-  { label: 'Name', find: 'Search tools', value: ({ tool }) => tool.name },
+  {
+    label: 'Name',
+    find: 'Search tools and people',
+    ask: 'Tools or people',
+    value: ({ tool }) => tool.name,
+  },
   { label: 'Status', grow: true, value: ({ status }) => status },
   { label: 'Used for', grow: true, value: ({ tool }) => uses(tool) },
   { label: 'Last run', grow: true, value: ({ last }) => last },
@@ -136,6 +146,8 @@ export function Tools({
   purge,
   act,
   waits,
+  everybody,
+  look,
 }: {
   tools: Program[]
   /** What the mods of the profile have besides. */
@@ -162,6 +174,9 @@ export function Tools({
   act: (action: LaunchAction) => Promise<LaunchState | null>
   /** What waits in the windows of `BESIDE`, by the kind of the tool. */
   waits: Partial<Record<string, Waits>>
+  /** Whom the search finds too. Nobody before a program has looked. */
+  everybody: Person[]
+  look: Open
 }) {
   const table = useRef<HTMLDivElement>(null)
   const [error, setError] = useState('')
@@ -203,6 +218,8 @@ export function Tools({
     const ids = order.map(({ variantId }) => variantId).filter((id) => id !== PURGE)
     void attempt(() => sort(ids))
   })
+  // One letter is in nearly every name.
+  const found = rows.query.length > 1 ? search(everybody, rows.query) : []
   const pins = tools.filter((tool) => tool.pinned).length
   const full = pins >= MOST
   const editing = tools.find((tool) => tool.id === edited)
@@ -406,7 +423,46 @@ export function Tools({
             </div>
           )
         })}
-        {!shown.length && <p className="at-none t-small">No tools match.</p>}
+        {found.slice(0, SOME).map((who) => (
+          <div key={who.name} role="row" aria-label={who.name} className="at-mod">
+            <span role="cell" />
+            <span role="cell" />
+            <span role="cell">
+              <span className="at-mark" aria-hidden="true">
+                <Icon name="person" />
+              </span>
+            </span>
+            <span role="cell" className="name t-strong">
+              {who.name}
+            </span>
+            <span role="cell" className="status t-small muted">
+              {people(who.size!)}
+            </span>
+            <span role="cell" />
+            <span role="cell" />
+            <span role="cell" className="acts">
+              {(['clothing', 'looks'] as const).map((kind) => {
+                const go = look(kind, undefined, who)
+                const label = { clothing: 'Clothes', looks: 'Looks' }[kind]
+                return (
+                  go && (
+                    <Tool key={kind} label={`${label} of ${who.name}`} onClick={go}>
+                      {label}
+                    </Tool>
+                  )
+                )
+              })}
+            </span>
+          </div>
+        ))}
+        {found.length > SOME && (
+          <p className="more t-small muted" role="status">
+            {count(found.length - SOME, 'more name')}. Type more to find them.
+          </p>
+        )}
+        {!shown.length && !found.length && (
+          <p className="at-none t-small">No tools or people match.</p>
+        )}
       </div>
       {menu && (
         <Menu

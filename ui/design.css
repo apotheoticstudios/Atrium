@@ -2427,6 +2427,10 @@ ol {
   overflow: clip;
   overflow-clip-margin: 10px;
 }
+/* Under the names of the people above it. */
+.at-toollist > .more {
+  padding: 6px 12px 12px 114px;
+}
 .at-app .at-toollist {
   align-self: start;
   max-height: 100%;

@@ -506,6 +506,33 @@ test('it says who came near in the last game, and what went wrong there', async 
   played = null
 })
 
+test('the search in Tools finds people, and opens them in the window for their clothes', async () => {
+  const names = ['Farmer 10', 'Farmer 2', 'Olaf', 'Old Farmer']
+  const npcs = names.map((name, id) => ({ id: `${id}`, other_records: [], name, woman: false }))
+  await made(() => ({ ...PLAN, npcs }))
+  await press('Close')
+  const rows = () =>
+    [...document.querySelectorAll<HTMLElement>('.at-toollist .at-mod')].map((row) =>
+      ['name', 'status', 'acts'].map((part) => row.querySelector('.' + part)!.textContent),
+    )
+  const tools = rows().length
+  // One letter is in nearly every name.
+  await type(query<HTMLInputElement>('[type=search]')!, 'o')
+  expect(rows().some(([, status]) => status!.includes('person'))).toBe(false)
+  await type(query<HTMLInputElement>('[type=search]')!, 'olaf')
+  expect(rows()).toEqual([['Olaf', '1 person', 'ClothesLooks']])
+  await type(query<HTMLInputElement>('[type=search]')!, 'farmer')
+  expect(rows().map(([name]) => name)).toEqual(['Farmer 2', 'Farmer 10', 'Old Farmer'])
+  await type(query<HTMLInputElement>('[type=search]')!, 'nobody at all')
+  expect(text('.at-toollist .at-none')).toBe('No tools or people match.')
+  await type(query<HTMLInputElement>('[type=search]')!, 'olaf')
+  await press('Clothes of Olaf')
+  await until(() => labelled('Clothes for Olaf'))
+  await press('Close')
+  await type(query<HTMLInputElement>('[type=search]')!, '')
+  expect(rows()).toHaveLength(tools)
+})
+
 const GAME = { at: 2000, people: 1200, such_as: [], problems: [], notes: [] }
 test.each<[string, number, Partial<LooksPlayed>, string]>([
   [
