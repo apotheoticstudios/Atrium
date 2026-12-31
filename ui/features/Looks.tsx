@@ -422,6 +422,8 @@ export function Looks({
       if (!shape) return <Sign icon="people" />
       return <Figure size={shape.size} woman={!shape.sexes.includes('male')} />
     }
+    // The same figure on all of them says nothing.
+    if (key === 'presets' && !is.presets.some(({ size }) => size !== undefined)) return set
     return { ...set, all: set.all.map((one) => ({ ...one, picture: signOf(one.value) })) }
   }
   const later = is.no_paints && `${is.no_paints}. Your choice is kept for later.`

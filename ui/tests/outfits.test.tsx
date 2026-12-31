@@ -544,6 +544,13 @@ test('after "Leave out" the keyboard stays there, and the body itself has no suc
   expect(button('Undo changes')).toBeUndefined()
 })
 
+test('without BodySlide it says what to install', async () => {
+  await show({ ...PLAN, needed: true, bodySlide: false })
+  expect(status()).toContain('BodySlide is missing.')
+  expect(button('Build outfits')).toBeUndefined()
+  expect(button('Browse mods')).toBeDefined()
+})
+
 test('what was left out before can come back, and a body that is gone cannot', async () => {
   const body = 'meshes\\actors\\character\\character assets\\femalebody'
   const guessed = [{ set: 'Cape', mesh: 'cape', why: 'Its name is odd' }]
@@ -551,10 +558,16 @@ test('what was left out before can come back, and a body that is gone cannot', a
     ...PLAN,
     guessed,
     pieces: [{ set: 'One', mesh: 'One', mod: null }],
-    left: [{ mesh: body, sets: ['3BA Body'] }],
-    saved: { bodies: ['Gone'], presets: [], leave: [body] },
+    left: [
+      { mesh: body, sets: ['3BA Body'] },
+      { mesh: 'Boots', sets: ['Boots'], mod: 'Shoes', bare: true, part: 'boots' },
+    ],
+    saved: { bodies: ['Gone'], presets: [], leave: [body, 'Boots'] },
   })
-  expect(await lines('Left out')).toEqual([['3BA Body', 'The body itself', 'Bring back']])
+  expect(await lines('Left out')).toEqual([
+    ['3BA Body', 'The body itself', 'Bring back'],
+    ['Boots', 'Shoes. Its mod only has files to build it, so nobody sees it', 'Bring back'],
+  ])
   // The choices are those of the last build, without the body that no mod brings any more.
   await wait()
   expect(button('Undo changes')).toBeUndefined()

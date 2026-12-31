@@ -97,6 +97,8 @@ export function Outfits({
     error || 'Looking at the outfits'
   ) : looking ? (
     'Looking at the outfits'
+  ) : plan.bodySlide === false && total ? (
+    'BodySlide is missing. Install the mod “BodySlide and Outfit Studio”, then deploy.'
   ) : questions.length ? (
     'Choose first, then build.'
   ) : needed ? (
@@ -131,7 +133,7 @@ export function Outfits({
         </button>
       </>
     )
-  ) : !needed && !plan.builds.length && !plan.installed.flat().length ? (
+  ) : plan.bodySlide === false || (!needed && !builds.length && !plan.installed.flat().length) ? (
     <button className="at-btn t-strong primary" onClick={browse}>
       Browse mods
     </button>
@@ -243,7 +245,11 @@ export function Outfits({
   // Until the program has looked again, they are still where they were.
   const left = (plan.left ?? [])
     .filter(({ mesh }) => !pieces.some(isOne(mesh)))
-    .map(({ mesh, sets }): Piece => ({ mesh, set: nameIn(sets) ?? mesh, mod: null }))
+    .map(({ sets, ...one }) => ({ mod: null, ...one, set: nameIn(sets) ?? one.mesh }))
+  const worn = [plan.pieces, plan.choices, plan.guessed, plan.without, plan.left]
+  const parts = new Map(
+    worn.flatMap((all = []) => all.map(({ mesh, part }) => [mesh?.toLowerCase(), part] as const)),
+  )
   /** With those that were there when the page was opened. */
   const linesOf = (out: boolean) =>
     [...pieces, ...left]
@@ -252,7 +258,10 @@ export function Outfits({
       .sort((a, b) => a.set.localeCompare(b.set))
       .map((one): Line => {
         const isBody = BODY.test(one.mesh)
-        const more = isBody ? 'The body itself' : (one.mod ?? plan.mods[one.mesh] ?? '')
+        const mod = one.mod ?? plan.mods[one.mesh]
+        const bare =
+          'bare' in one && one.bare && 'Its mod only has files to build it, so nobody sees it'
+        const more = isBody ? 'The body itself' : [mod, bare].filter(Boolean).join('. ')
         const line = { key: one.mesh, name: one.set, more, of: one.mesh }
         // Without it, no clothes fit and no skin does.
         return isBody && !isGone(one) ? line : { ...line, piece: one, aside: leave(one) }
@@ -509,6 +518,7 @@ export function Outfits({
               all={list.lines}
               every={list.every}
               pictures={pictures}
+              partOf={(mesh) => parts.get(mesh.toLowerCase())}
             />
             {!list.lines.length && !list.parts?.length && (
               <p className="t-body muted">There is nothing here any more.</p>
@@ -596,15 +606,16 @@ export function Outfits({
                     ? [
                         {
                           ...first(AUTOMATIC, who.build.automatic),
-                          picture: <Sign icon="suggested" />,
+                          picture: who.build.sizes && <Sign icon="suggested" />,
                         },
                       ]
                     : []),
                   ...who.shapes.map((name) => ({
                     value: name,
                     name,
-                    picture: (
-                      <Figure size={who.build?.sizes?.[name]} woman={who.name === SEXES[0]} />
+                    // Without their sizes, they would all be the same.
+                    picture: who.build?.sizes && (
+                      <Figure size={who.build.sizes[name]} woman={who.name === SEXES[0]} />
                     ),
                     about:
                       [
@@ -643,6 +654,10 @@ export function Outfits({
 }
 const SEXES = ['Women', 'Men']
 const SIGNS: Record<string, IconName> = { Women: 'woman', Men: 'figure' }
+/** Until there is a picture, or if there is none. */
+const PARTS: Record<NonNullable<Piece['part']>, IconName> = {
+  ...{ body: 'outfits', boots: 'boots', gloves: 'gloves', helmet: 'helmet', cloak: 'cloak' },
+}
 /** No body and no preset has this name. */
 const AUTOMATIC = ''
 /** Outfits with the same versions that do not all have the same one. */
@@ -693,6 +708,7 @@ function Lines({
   wanted,
   every,
   pictures,
+  partOf,
 }: {
   label: string
   all: Line[]
@@ -700,6 +716,7 @@ function Lines({
   /** A button for all that were searched for, such as those of one mod. */
   every?: (found: Line[]) => ReactNode
   pictures?: Pictures
+  partOf?: (mesh: string) => Piece['part']
 }) {
   const text = wanted.trim().toLowerCase()
   const found = all.filter(({ name, more }) =>
@@ -718,7 +735,7 @@ function Lines({
               <Picture
                 of={BODY.test(of) ? undefined : of}
                 name={name}
-                icon="outfits"
+                icon={PARTS[partOf?.(of) ?? 'body']}
                 pictures={pictures}
               />
             )}

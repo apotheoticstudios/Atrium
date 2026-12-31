@@ -604,15 +604,7 @@ const shapes = {
     </>
   ),
   /** Cloth that moves. */
-  wind: (
-    <path
-      d="M2.5 8.5h11a2.9 2.9 0 1 0-2.7-4M2.5 13h15.3a2.9 2.9 0 1 1-2.7 4M2.5 17.5h6.3a2.2 2.2 0 1 1-2 3"
-      fill="none"
-      stroke="currentColor"
-      strokeWidth="2.4"
-      strokeLinecap="round"
-    />
-  ),
+
   /** Something in 3D that can be turned. */
   model: (
     <path

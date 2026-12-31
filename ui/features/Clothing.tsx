@@ -708,7 +708,7 @@ export function Clothing({
       value: PICK,
       name: 'Your pick',
       about: picked(outfits) || 'Choose them by picture',
-      picture: <Picture of={outfits[0]} pictures={pictures} />,
+      picture: <Picture of={outfits[0]} icon="hand" pictures={pictures} />,
       off: single.length ? undefined : 'No mod has clothes',
     })
     if (usual)
