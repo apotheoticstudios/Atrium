@@ -74,7 +74,7 @@ struct Originals {
     folder: TempDir,
     /// The digest of each file, by its path in small letters.
     digests: HashMap<String, String>,
-    /// The ID of the version that each file of an SKSE plugin is from.
+    /// The ID of the version that each file of an SKSE plugin is from, and the plugin itself.
     from: HashMap<String, String>,
 }
 /// From the last time. With hundreds of mods, copying them all takes longer than everything else.
@@ -272,8 +272,8 @@ impl Store {
             let data = self.deployed_data(&target.id, false)?;
             let first = self.originals(analysis, &data)?;
             let mut mods = list(&program, &data, first.path(), None)?.mods;
-            mods.retain(|one| one.damaged.is_some());
             self.name_plugins(&first.from, &mut mods)?;
+            mods.retain(|one| one.damaged.is_some());
             let problem = |one: Mod| {
                 let said = one.damaged.unwrap_or_default();
                 let file = said.split(": ").next().unwrap_or_default();
@@ -648,6 +648,13 @@ impl Store {
             },
         };
         all.from.clear();
+        for file in &analysis.files {
+            let key = file.key.strip_prefix("data/").unwrap_or(&file.key);
+            if let Some(name) = dll(key) {
+                let from = (format!("{name}.dll"), file.winner_id.clone());
+                all.from.extend([from]);
+            }
+        }
         let mut old = std::mem::take(&mut all.digests);
         for (key, winner) in brought(analysis, &saved, &known(data)) {
             let name = key.strip_prefix("skse/plugins/");
@@ -709,8 +716,9 @@ impl Store {
         Ok(())
     }
 
-    /// Files of SKSE plugins do not say which mod they are from. Pages of dMenu and the JSON files
-    /// that are known have a name of their own.
+    /// Files of SKSE plugins do not say which mod they are from. If the plugin wrote its file itself,
+    /// it is the mod with the plugin. Pages of dMenu and the JSON files that are known have a name of
+    /// their own.
     fn name_plugins(&self, from: &HashMap<String, String>, mods: &mut [Mod]) -> Result<()> {
         let mut names = HashMap::new();
         for variant in from.values() {
@@ -724,14 +732,27 @@ impl Store {
                 .map(|path| path.strip_prefix("SKSE/Plugins/").unwrap_or(path));
             name.starts_with("dMenu/") || known.any(|own| own == name)
         };
-        let is_nameless = |one: &&mut Mod| one.is_plugin() && !has_name(&one.name);
-        for one in mods.iter_mut().filter(is_nameless) {
-            if let Some(variant) = from.get(&one.name.to_lowercase()) {
+        let of = |one: &Mod| {
+            let name = one.name.to_lowercase();
+            let plugin = name.split(['/', '.']).next().unwrap_or_default();
+            let variant = from
+                .get(&name)
+                .or_else(|| from.get(&format!("{plugin}.dll")));
+            variant.filter(|_| one.is_plugin() && !has_name(&one.name))
+        };
+        let all: Vec<_> = mods.iter().map(of).collect();
+        for (one, variant) in mods.iter_mut().zip(&all) {
+            if let Some(variant) = variant {
                 let named = &names[variant];
                 // The folder has the name of the mod too, or nearly.
                 let file = one.title.rsplit(": ").next().unwrap_or_default();
                 let words = |name: &str| fold(name).replace([' ', '_', '-'], "");
-                let is_only = from.values().filter(|other| *other == variant).count() == 1;
+                let is_only = all
+                    .iter()
+                    .flatten()
+                    .filter(|other| *other == variant)
+                    .count()
+                    == 1;
                 one.title = match is_only || words(file) == words(named) {
                     true => named.clone(),
                     false => format!("{named}: {file}"),
@@ -1688,11 +1709,21 @@ mod tests {
 
         // They get the name of their mod, and a change goes into the mod with all changes.
         let settings = json!([{ "id": "oil", "place": "plugin", "value": 1, "default": null }]);
-        let mods = json!([{ "name": "Lamp/Config.json", "title": "Lamp: Config",
-            "pages": [{ "title": "", "settings": settings }] }]);
-        let mut all: Vec<Mod> = serde_json::from_value(mods).unwrap();
-        world.store.name_plugins(from, &mut all).unwrap();
-        assert_eq!(all[0].title, "Bright Lamp: Config");
+        let pages = json!([{ "title": "", "settings": settings }]);
+        let mods = json!([
+            { "name": "Lamp/Config.json", "title": "Lamp: Config", "pages": pages },
+            // The plugin wrote this one itself, and nobody knows whose the last one is.
+            { "name": "Lamp/Styles.ini", "title": "Lamp: Styles", "pages": pages },
+            { "name": "Moss.ini", "title": "Moss", "pages": pages },
+        ]);
+        let named = |mods: Value| {
+            let mut all: Vec<Mod> = serde_json::from_value(mods).unwrap();
+            world.store.name_plugins(from, &mut all).unwrap();
+            all.into_iter().map(|one| one.title).collect::<Vec<_>>()
+        };
+        let expected = ["Bright Lamp: Config", "Bright Lamp: Styles", "Moss"];
+        assert_eq!(named(mods.clone()), expected);
+        assert_eq!(named(json!([mods[1]])), ["Bright Lamp"]);
         let file = folder.join(config);
         fs::remove_file(&file).unwrap();
         fs::write(&file, "{\"oil\": 2}").unwrap();
