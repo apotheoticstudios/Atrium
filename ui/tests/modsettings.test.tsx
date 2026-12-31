@@ -2204,6 +2204,26 @@ test('a page has the two columns of the game, and rows without anything take no 
   ])
 })
 
+test('a key of SkyUI that only counts in menus is no second use of it', async () => {
+  const mods = structuredClone(MODS)
+  const key = (id: string, title: string, value: number) =>
+    own({ id, kind: 'key', title, value, default: value })
+  const settings = [
+    key('iSearchKey:Controls', 'Search', 25),
+    key('iFavoriteGroupUseHotkey1:Controls', 'Group 1', 29),
+  ]
+  const pages = [{ title: 'Controls', settings }]
+  mods.mods.push({ name: 'SkyUI_SE', title: 'SkyUI', shared: false, pages })
+  await open({ mods })
+  await act(async () => lineOf('All keys')!.click())
+  expect(groups()).toEqual([
+    ['“Left Ctrl” does 2 things', 'Group 1'],
+    ['“P” does 2 things', 'Rain key'],
+    ['Other keys', 'Lamp key', 'Search'],
+  ])
+  expect(row('Search').textContent).not.toContain('Magic')
+})
+
 test('a mod with few settings that explains none has no search and no hint', async () => {
   await open()
   expect(!!query('.at-logbar [type=search]')).toBe(true)

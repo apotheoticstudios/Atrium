@@ -145,8 +145,14 @@ type Use = { menu: ModMenu; setting: ModSetting; value: Value }
 const isMeant = (...both: [Use, Use]) =>
   both[0].menu.name === both[1].menu.name &&
   both.every(({ setting, value }) => value === setting.default)
+/** MCM Helper brings the menu of SkyUI. Most of its keys only count in the inventory and the like, so
+ * the same key can do something else outside. */
+const isInside = ({ menu, setting }: Line) =>
+  menu.name === 'SkyUI_SE' && !setting.id.includes('Hotkey')
 type Beside = Found['game'][number]
 const makerOf = ({ by }: Beside) => by ?? 'Skyrim'
+/** After the key of one that only counts in menus. */
+const INSIDE = '\n'
 /** No setting has such an ID. */
 const idBeside = ({ by, title }: Beside) => '\n' + (by ? by + ': ' : '') + title
 /** Two that have the same key. With another key, they are another pair. */
@@ -834,7 +840,8 @@ export function ModSettings({
       for (const setting of menu.pages.flatMap(({ settings }) => settings))
         if (setting.kind === 'key' && setting.value !== null) {
           const own = withHeld(menu, setting)
-          const code = chordOf(own.value).key > 0 ? pressOf(own.value) : ''
+          const inside = isInside({ menu, setting }) ? INSIDE : ''
+          const code = chordOf(own.value).key > 0 ? pressOf(own.value) + inside : ''
           byKey.set(code, [...(byKey.get(code) ?? []), { menu, setting, own }])
         }
     // By the key to press, and first without others.
@@ -848,6 +855,7 @@ export function ModSettings({
     const isNew = ({ menu, setting, value }: Use, other: string) =>
       !calm.includes(pairOf(value, idOf(menu, setting), other))
     const twice = used.filter(([code, lines]) => {
+      if (code.endsWith(INSIDE)) return false
       const uses = lines
         .filter(({ menu, setting }) => !idle(menu, setting, (_, { value }) => value))
         .map(({ menu, own }) => ({ menu, setting: own, value: own.value }))
@@ -1055,7 +1063,8 @@ export function ModSettings({
   const alsoOf = ({ menu, setting }: Line) => {
     const value = setting.kind === 'key' ? wholeOf(menu, setting, valueOf) : null
     const { key } = chordOf(value)
-    if (!(key > 0) || idle(menu, setting)) return { same: [], near: [], calm: [] }
+    if (!(key > 0) || idle(menu, setting) || isInside({ menu, setting }))
+      return { same: [], near: [], calm: [] }
     const uses = [
       ...all.game
         .filter((one) => chordOf(one.key).key === key)
@@ -1064,6 +1073,7 @@ export function ModSettings({
         .filter(
           (other) =>
             idOf(other.menu, other.setting) !== idOf(menu, setting) &&
+            !isInside(other) &&
             !isMeant(other, { menu, setting: withHeld(menu, setting), value }),
         )
         .map((other) => ({
