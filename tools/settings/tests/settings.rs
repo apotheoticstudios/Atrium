@@ -2475,7 +2475,8 @@ fn a_combination_can_come_back_after_a_single_key() {
         ("Snow.ini", "Dump Hotkey:Keys", "29+59"),
         ("Oak.ini", "sClose:Hotkeys", "29+37"),
     ] {
-        for single in ["37", "0"] {
+        // The keys K, 5, 1 and -, and none.
+        for single in ["37", "6", "2", "12", "0"] {
             set(name, id, single);
             let list: Value = serde_json::from_str(&data.run("list", &[folder]).unwrap()).unwrap();
             let mods = list["mods"].as_array().unwrap();
@@ -2677,6 +2678,14 @@ fn keys_that_are_held_belong_to_the_key() {
     set("One.ini", "Dump Hotkey:Keys", "29+59").unwrap();
     set("One.ini", "MenuKey:Menu", "199").unwrap();
     set("One.ini", "MenuKey:Menu", "42+199").unwrap_err();
+    // The key 1 stays a key, since the file of the mod has the name of one there.
+    let first = Data::new("chords-first");
+    first.write("SKSE/Plugins/One.ini", data.text("SKSE/Plugins/One.ini"));
+    let first = first.0.to_str().unwrap();
+    for key in ["2", "199"] {
+        data.run("set", &["One.ini", "MenuKey:Menu", key, first])
+            .unwrap();
+    }
     let text = data.text("SKSE/Plugins/One.ini");
     for line in [
         "ToggleKeys=0x2A+0x2F\n",

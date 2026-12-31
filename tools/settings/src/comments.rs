@@ -53,6 +53,17 @@ fn whole(value: &Value) -> Option<i64> {
     value.as_str().map_or(value.as_i64(), code)
 }
 
+/// The keys whose names a setting has, if its value still is as its file has it.
+pub fn by_name(setting: &Setting, form: Form) -> Option<Value> {
+    let text = match &setting.value {
+        Value::String(text) => text.clone(),
+        Value::Bool(on) => i32::from(*on).to_string(),
+        value => value.to_string(),
+    };
+    let is_read = matches!(setting.kind, Kind::Key { form, .. } if form != Form::One);
+    chords::by_name(&text, form).filter(|_| !is_read)
+}
+
 /// A key that was taken away is 0 in its file, and that could be anything. One key alone does not say
 /// that others can be held with it. The file of the mod says what it is.
 pub fn is_still_a_key(old: &mut Setting, brought: &Setting) {
@@ -64,6 +75,10 @@ pub fn is_still_a_key(old: &mut Setting, brought: &Setting) {
     else {
         return;
     };
+    if let Some(keys) = by_name(old, form) {
+        (old.kind, old.value, old.why) = (Kind::key(windows, form), keys, brought.why);
+        return;
+    }
     let is_read = matches!(old.kind, Kind::Key { .. });
     let key = match &old.value {
         Value::String(text) if text.is_empty() || text == "NONE" => Some(0),

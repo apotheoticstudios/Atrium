@@ -96,8 +96,14 @@ pub fn read(
             if !groups.contains(&one.group) {
                 continue;
             }
-            if one.value == "" && comments::is_among_keys(&one.id) {
-                (one.kind, one.value) = (Kind::key(false, Form::Names), 0.into());
+            let is_name = one.value.is_string() || one.id.starts_with('s');
+            let keys = match comments::by_name(one, Form::Names) {
+                _ if !is_name || !comments::is_among_keys(&one.id) => None,
+                None if one.value == "" => Some(0.into()),
+                keys => keys,
+            };
+            if let Some(keys) = keys {
+                (one.kind, one.value, one.why) = (Kind::key(false, Form::Names), keys, None);
             } else if matches!(one.kind, Kind::Key { form, .. } if form == Form::Name) {
                 one.kind = Kind::key(false, Form::Names);
             }

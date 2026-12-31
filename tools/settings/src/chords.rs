@@ -185,6 +185,15 @@ pub fn together(keys: &[i64]) -> Value {
     }
 }
 
+/// The same for the names of keys in a file that has names, where `5` and `-` are some too.
+pub fn by_name(text: &str, form: Form) -> Option<Value> {
+    match form {
+        Form::Names => all_named(text).map(|keys| together(&keys)),
+        Form::Name => named(text).map(Value::from),
+        _ => None,
+    }
+}
+
 /// What a text in a file says, if it is one or more keys. `help` is its explanation.
 pub fn read(text: &str, help: &str, windows: bool) -> Option<(Form, Value)> {
     let is_combination = help.to_lowercase().contains("combination");
