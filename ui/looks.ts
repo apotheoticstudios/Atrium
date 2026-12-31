@@ -109,7 +109,8 @@ export type Looks = {
   /** What is deployed is not what the rules give now. */
   needed: boolean
   /** In the order in which their rules have to stand. */
-  groups: { name: string; npcs: number; women?: number; men?: number }[]
+  /** Those with `is_race` stand last. Their people can be in one of the others too, which comes first. */
+  groups: { name: string; npcs: number; women?: number; men?: number; is_race?: boolean }[]
   /** Those that do not fit are for another body, going by their names. `size` is how much more room
    * the body takes with this shape than as it is built now, in percent, or less if below zero. `form`
    * is for its picture. */
@@ -158,6 +159,8 @@ export type Looks = {
     /** All who are surely adults. */
     npcs: (Person & {
       shape: string | null
+      /** The group that goes by their race. */
+      race?: string
       /** If the game chooses one of several shapes: one of them, as often as in the game. */
       example?: string
       /** Chance decided something of it for this one person, so there is another look for them. */

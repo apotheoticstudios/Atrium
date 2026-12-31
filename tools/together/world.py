@@ -75,7 +75,8 @@ def game():
     child[32] = 4
     out = [record('KYWD', form, text('EDID', name)) for form, name in ((0x800, 'ActorTypeNPC'), (RICH, 'ClothingRich'), (POOR, 'ClothingPoor'))]
     out += [record('RACE', form, text('EDID', name), text('FULL', shown), field('DATA', bytes(kind)), link('KWDA', 0x800))
-            for form, name, shown, kind in ((0x801, 'NordRace', 'Nord', race), (0x802, 'NordRaceChild', 'Nord', child), (0x803, 'ArgonianRace', 'Argonian', race))]
+            for form, name, shown, kind in ((0x801, 'NordRace', 'Nord', race), (0x802, 'NordRaceChild', 'Nord', child), (0x803, 'ArgonianRace', 'Argonian', race),
+                                             (0x804, 'OrcRace', 'Orc', race), (0x805, 'HighElfRace', 'High Elf', race), (0x806, 'ElderRace', 'Elder', race))]
     out += wear(0x1000, GAME)
     form, wears = 0x3000, {name: 0x1E00 + n for n, (name, *_) in enumerate(GAME)}
     out += [record('FACT', town, text('EDID', name)) for town, name in TOWNS.items()]
@@ -86,8 +87,9 @@ def game():
             form += 1
             town = 0x2100 + (k // 2 + 1) % 2 if clothes == 'Farm Clothes' else 0x2100
             flags = struct.pack('<I', k % 2 | (0x20 if unique else 0)) + bytes(20)
+            race_of = RACES.get(name) or {5: 0x804, 6: 0x805, 7: 0x806}.get(k // 2 % 8, 0x801)
             out.append(record('NPC_', form, text('EDID', f'{mesh(name)}{k}'), text('FULL', f'{name} {k + 1}' if unique else name), field('ACBS', flags),
-                              link('RNAM', RACES.get(name, 0x801)), link('DOFT', wears[clothes]), *(field('SNAM', struct.pack('<I', one) + bytes(4)) for one in (0x2000 + n, town))))
+                              link('RNAM', race_of), link('DOFT', wears[clothes]), *(field('SNAM', struct.pack('<I', one) + bytes(4)) for one in (0x2000 + n, town))))
     return plugin(1, [], out)
 
 

@@ -204,6 +204,49 @@ fn a_rule_can_name_a_group() {
     );
 }
 
+/// By itself nothing goes by race, only if the user wants it.
+#[test]
+fn a_rule_can_name_a_race() {
+    let setup = people("a_race");
+    let rule = |name: &str, preset: &str| json!({ "name": name, "who": { "groups": [name] }, "presets": [preset], "skins": ["Fair"] });
+    let nords = json!(["NordRaceVampire", "NordRace"]);
+    let rules = json!([rule("Guards", "Strong"), rule("Nords", "Slim")]);
+    let looks = setup.looks(Some(rules.clone()));
+    // Hild is a guard first, and Mia may be Hild.
+    let shapes = ["Strong", "Slim", "Slim", "Slim"];
+    assert_eq!(looks.of("shape", &PEOPLE[..4]), shapes);
+    assert!(!looks.list.contains("A15"), "a child");
+    let of =
+        |looks: &Looks, name: &str| looks.oskin["skinRules"][format!("Atrium: {name}")].clone();
+    let ours = of(&looks, "Nords");
+    assert_eq!((&ours["race"], &ours["faction"]), (&nords, &Value::Null));
+    assert_eq!(ours.get("npcFormID"), None);
+
+    // OSkin NG has no word for one or the other, so they are named.
+    let who = json!({ "groups": ["Guards", "Nords"] });
+    let mixed = json!([{ "name": "One", "who": who, "presets": ["Slim"], "skins": ["Fair"] }]);
+    let looks = setup.looks(Some(mixed));
+    assert_eq!(looks.of("shape", &PEOPLE), ["Slim"; 5]);
+    let ours = of(&looks, "One");
+    assert_eq!(
+        (&ours["race"], &ours["faction"]),
+        (&Value::Null, &Value::Null)
+    );
+    assert!(ours.get("npcFormID").is_some(), "{ours}");
+
+    let looks = setup.looks(Some(json!([rule("Orcs", "Slim")])));
+    assert_eq!(looks.of("shape", &PEOPLE), ["-"; 5]);
+
+    // A page has them after all others, with everybody of them.
+    let (_, plan) = setup.plan(&json!({ "rules": rules }));
+    let hild = plan["npcs"].as_array().unwrap().iter();
+    let hild = hild.clone().find(|one| one["name"] == "Hild").unwrap();
+    assert_eq!(
+        (&hild["group"], &hild["race"]),
+        (&json!("Guards"), &json!("Nords"))
+    );
+}
+
 /// Everybody else gets a look, and no settings for other mods count for them either.
 #[test]
 fn a_group_can_stay_as_it_is() {
@@ -521,7 +564,7 @@ fn it_says_why_somebody_gets_a_look() {
     let (code, text) = ask(file.to_str().unwrap(), "0xA01~Skyrim.esm", &["--json"]);
     let answer: Value = serde_json::from_str(&text).unwrap();
     let anna = json!([{
-        "id": "0xA01~Skyrim.esm", "name": "Anna Stone", "woman": true,
+        "id": "0xA01~Skyrim.esm", "name": "Anna Stone", "woman": true, "race": "Nords",
         "shape": "one of Slim, Strong", "example": "Slim",
         "shape_by": format!("by the rule \"Guard\"{each}"),
         "skin": "Fair", "skin_by": "by the rule \"Rest\"",
@@ -582,12 +625,15 @@ fn a_page_can_show_the_groups() {
     assert_eq!(code, Some(0));
     let groups = choices["groups"].as_array().unwrap();
     let names: Vec<_> = groups.iter().map(|group| &group["name"]).collect();
-    assert_eq!((names.len(), names[0]), (19, &json!("Jarls and stewards")));
+    assert_eq!((names.len(), names[0]), (30, &json!("Jarls and stewards")));
     let with_people = groups.iter().filter(|group| group["npcs"] != 0);
     let expected = [
         json!({ "name": "Guards", "npcs": 1, "women": 1, "men": 0 }),
         json!({ "name": "Vampires", "npcs": 1, "women": 1, "men": 0 }),
         json!({ "name": "Townspeople", "npcs": 1, "women": 1, "men": 0 }),
+        // All of them, whatever they do.
+        json!({ "name": "High Elves", "npcs": 1, "women": 1, "men": 0, "is_race": true }),
+        json!({ "name": "Nords", "npcs": 7, "women": 6, "men": 1, "is_race": true }),
     ];
     assert_eq!(with_people.collect::<Vec<_>>(), expected.each_ref());
 
@@ -701,13 +747,13 @@ fn a_page_can_show_who_gets_what() {
     let npcs = plan["npcs"].as_array().unwrap();
     assert_eq!(npcs.len(), 5, "{npcs:?}");
     let anna = json!({
-        "id": "0xA01~Skyrim.esm", "name": "Anna Stone", "woman": true,
+        "id": "0xA01~Skyrim.esm", "name": "Anna Stone", "woman": true, "race": "Nords",
         "shape": "Slim", "shape_by": "by the rule \"Guards\"",
         "skin": null, "skin_by": none, "paints": ["S: Dot, by the rule \"Guards\", for 30 of 100"]
     });
     assert_eq!(npcs[0], anna);
     let bjorn = json!({
-        "id": "0xA02~Skyrim.esm", "name": "Bjorn", "woman": false, "shape": null, "shape_by": none, "skin": null, "skin_by": none, "paints": []
+        "id": "0xA02~Skyrim.esm", "name": "Bjorn", "woman": false, "race": "Nords", "shape": null, "shape_by": none, "skin": null, "skin_by": none, "paints": []
     });
     assert_eq!(npcs[1], bjorn);
 }

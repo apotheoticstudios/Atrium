@@ -423,7 +423,7 @@ The rules, from top to bottom:
 }
 ```
 
-- `groups` are the names for people that everybody knows, the same as for `clothing`. A wrong name is refused, with a list of the right ones.
+- `groups` are the names for people that everybody knows, the same as for `clothing`, and here also ten races, such as "Orcs", with their vampires, and "Old people". Nothing goes by race by itself. In `choices` the races stand last, with `is_race`, and so should their rules: a guard who is an orc gets what guards get. In `npcs` of the answer, `race` names it. A wrong name is refused, with a list of the right ones.
 - `who` can also have `sex`, `races`, `classes`, `factions` and `keywords` (EditorIDs), `plugins`, and `npcs` (EditorID or `0x1A696~Skyrim.esm`). An NPC must fit each list that is there.
 - `except` has the same lists as `who`. Whoever fits one of them is left out, also if that is only possible and not sure, and gets what a later rule gives.
 - `presets` are those of BodySlide, `skins` the packs and mixes for OSkin NG, which does not have to be installed. Each NPC gets one of them.

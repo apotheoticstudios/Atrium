@@ -19,6 +19,9 @@ pub struct PersonGets {
     /// The first of the groups that a page offers.
     #[serde(skip_serializing_if = "Option::is_none")]
     group: Option<&'static str>,
+    /// The one that goes by race.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    race: Option<&'static str>,
     shape: Option<String>,
     /// One of them, if the game chooses, as often as in the game.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -39,7 +42,8 @@ pub struct Known<'a> {
     pub rules: &'a Rules,
     pub shapes: &'a Shapes,
     pub skins: &'a [Skin],
-    pub groups: &'a [(&'static str, Who)],
+    /// By what they do, and by their race.
+    pub groups: &'a [Vec<(&'static str, Who)>; 2],
 }
 
 impl Known<'_> {
@@ -65,14 +69,19 @@ impl Known<'_> {
                 format!("{names}, {by}, for {chance} of 100")
             })
         };
-        let group = self.groups.iter().find(|(_, who)| who.fits(self.game, npc));
+        let [group, race] = self.groups.each_ref().map(|groups| {
+            let mut all = groups.iter();
+            all.find(|(_, who)| who.fits(self.game, npc))
+                .map(|(name, _)| *name)
+        });
         let others = look.records.iter().filter(|id| **id != npc.id);
         PersonGets {
             id: self.game.text_id(npc.id),
             other_records: others.map(|id| self.game.text_id(*id)).collect(),
             name: known.map_or("Without a name", |name| name).into(),
             woman: sex.map(|sex| sex == Sex::Female),
-            group: group.map(|(name, _)| *name),
+            group,
+            race,
             shape: one_of(&shapes),
             example: look.example.map(|at| of_sex[at].0.to_string()),
             skin: one_of(&skins),

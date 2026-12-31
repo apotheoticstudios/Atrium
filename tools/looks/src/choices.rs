@@ -3,7 +3,7 @@ use crate::catalog::{About, Bodies};
 use crate::files::Files;
 use crate::paints::{self, Area};
 use crate::rules::{Sex, Who, is_fine, is_person, look_up, sex};
-use crate::special::Special;
+use crate::special::{Special, race_groups};
 use crate::{catalog, check, colours, kinds, presets, skins, write};
 use atrium_plugins::{Data, Game};
 use serde::Serialize;
@@ -107,6 +107,9 @@ struct Group {
     /// Of these. Not those for whom the game picks the sex too.
     women: usize,
     men: usize,
+    /// It is about a race. Its people can be in one of the others too, which come first.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    is_race: bool,
 }
 
 #[derive(Serialize)]
@@ -149,33 +152,50 @@ fn kinds(special: &Special) -> Kinds {
     }
 }
 
-/// Who is in each group, in the order in which their rules should stand.
-pub fn who_is_in(game: &Game, data: &Data) -> io::Result<Vec<(&'static str, Who)>> {
-    let mut all = GROUPS.map(|(name, _)| Who {
-        groups: vec![name.into()],
-        ..Who::default()
-    });
-    look_up(all.iter_mut(), game, data)?;
-    let names = GROUPS.iter().map(|(name, _)| *name);
-    Ok(names.zip(all).collect())
+/// Who is in each group, in the order in which their rules should stand, and then who is of each race.
+pub fn who_is_in(game: &Game, data: &Data) -> io::Result<[Vec<(&'static str, Who)>; 2]> {
+    let named = |name: &'static str| {
+        let groups = vec![name.into()];
+        let who = Who {
+            groups,
+            ..Who::default()
+        };
+        (name, who)
+    };
+    let groups = GROUPS.iter().map(|(name, _)| named(name));
+    let mut all = [
+        groups.collect::<Vec<_>>(),
+        race_groups().map(named).collect(),
+    ];
+    let who = all.iter_mut().flatten().map(|(_, who)| who);
+    look_up(who, game, data)?;
+    Ok(all)
 }
 
 fn groups(data: &Data, game: &Game) -> io::Result<Vec<Group>> {
-    let all = who_is_in(game, data)?;
+    let [groups, races] = who_is_in(game, data)?;
     let mut people: Vec<_> = game.adults().filter(|npc| is_person(game, npc)).collect();
-    let all = all.iter().map(|(name, who)| {
-        // An innkeeper is also one of the townspeople, but only the first group counts.
-        let fits = people.extract_if(.., |npc| who.fits(game, npc));
-        let sexes: Vec<_> = fits.map(|npc| sex(game, npc)).collect();
+    let group = |name, is_race, sexes: Vec<_>| {
         let of = |sex| sexes.iter().filter(|of| **of == Some(sex)).count();
         Group {
             name,
             npcs: sexes.len(),
             women: of(Sex::Female),
             men: of(Sex::Male),
+            is_race,
         }
+    };
+    let races = races.iter().map(|(name, who)| {
+        let fits = people.iter().filter(|npc| who.fits(game, npc));
+        group(name, true, fits.map(|npc| sex(game, npc)).collect())
     });
-    Ok(all.collect())
+    let races: Vec<_> = races.collect();
+    let groups = groups.iter().map(|(name, who)| {
+        // An innkeeper is also one of the townspeople, but only the first group counts.
+        let fits = people.extract_if(.., |npc| who.fits(game, npc));
+        group(name, false, fits.map(|npc| sex(game, npc)).collect())
+    });
+    Ok(groups.chain(races).collect())
 }
 
 /// Without the list of plugins it has no groups. `mods` names the skins of single mods.

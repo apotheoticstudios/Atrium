@@ -153,6 +153,9 @@ struct Person {
     /// The first of the groups that they are in. A program from before does not say it.
     #[serde(default)]
     group: Option<String>,
+    /// The one that goes by their race.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    race: Option<String>,
     shape: Option<String>,
     /// If the game chooses one of several, one of them.
     #[serde(default, skip_serializing_if = "Option::is_none")]

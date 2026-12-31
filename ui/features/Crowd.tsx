@@ -7,6 +7,8 @@ import { hint } from './Hint'
 /** As many as fit in one row of the smallest window. */
 const ROOM = 12
 type Gets = NonNullable<Looks['plan']>['npcs'][number]
+/** A guard who is an orc is on both pages. */
+export const isIn = (one: Gets, group: string) => one.group === group || one.race === group
 
 /** The same number for the same text each time. */
 const dice = (text: string) => {
@@ -44,7 +46,7 @@ export function Crowd({
   const [round, setRound] = useState(0)
   const { all, some } = useMemo(() => {
     const people = is.plan?.npcs ?? []
-    const own = group === undefined ? people : people.filter((one) => one.group === group)
+    const own = group === undefined ? people : people.filter((one) => isIn(one, group))
     return someOf(own, is.presets, round)
   }, [is, group, round])
   if (some.length < 2) return null

@@ -80,6 +80,19 @@ const RACES: [Group; 10] = [
     ("Imperials", "imperial", "ImperialRace"),
 ];
 
+/// They have a race of their own, and so are in none of the others.
+const OLD: Group = ("Old people", "", "ElderRace");
+/// People by their race, for rules of the user. By itself nothing goes by race.
+pub fn race_groups() -> impl Iterator<Item = &'static str> {
+    RACES.iter().chain([&OLD]).map(|(name, ..)| *name)
+}
+/// The races of such a group, by their EditorIDs. `None` if there is none with this name.
+pub fn races_of(group: &str) -> Option<Vec<String>> {
+    let same = |(name, ..): &&Group| name.eq_ignore_ascii_case(group);
+    let (_, _, races) = RACES.iter().chain([&OLD]).find(same)?;
+    Some(with_vampires(races))
+}
+
 /// Words that say nothing about a person: bodies, versions, and what it is.
 const PLAIN: &str = "a, ae, and, ba, bhunp, bodies, body, bodyslide, by, cbbe, cleavage, clothed, clvg, \
     custom, edition, face, female, final, follower, for, hdt, himbo, in, k, le, male, my, naked, new, \
@@ -244,8 +257,12 @@ fn of_vampires() -> MadeFor {
 }
 
 fn of_race((name, _, races): &Group) -> MadeFor {
+    of_races(name, with_vampires(races))
+}
+
+fn with_vampires(races: &str) -> Vec<String> {
     let races = split(races).flat_map(|race| [format!("{race}Vampire"), race]);
-    of_races(name, races.collect())
+    races.collect()
 }
 
 fn of_races(name: &str, races: Vec<String>) -> MadeFor {

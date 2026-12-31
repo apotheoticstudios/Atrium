@@ -197,16 +197,23 @@ pub fn make(
             continue;
         }
         let who = &rule.who;
-        // OSkin NG has one list for factions, and none for those who are left out.
-        let (faction, both) = match (who.factions.is_empty(), who.of_groups.is_empty()) {
-            (true, false) => (&who.of_groups, false),
-            (_, no_groups) => (&who.factions, !no_groups),
-        };
+        // OSkin NG has one list for factions and one for races, wants somebody who fits both, and has
+        // none for those who are left out.
+        let (groups, races) = (&who.of_groups, &who.of_races);
+        let mut both = !groups.is_empty() && !races.is_empty();
+        let (mut faction, mut race) = (&who.factions, &who.races);
+        for (list, of_groups) in [(&mut faction, groups), (&mut race, races)] {
+            if !both && list.is_empty() {
+                *list = of_groups;
+            } else {
+                both |= !of_groups.is_empty();
+            }
+        }
         let ids: Vec<_> = npcs.iter().map(|npc| npc.id).collect();
         let homes = ids.iter().filter_map(|id| game.home(*id));
         let new = SkinRule {
             sex: who.sex,
-            race: &who.races,
+            race,
             class: &who.classes,
             faction,
             keyword: &who.keywords,

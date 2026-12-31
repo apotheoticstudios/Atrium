@@ -1,5 +1,6 @@
 //! The rules of the user: who gets which shapes of the body, which skins and which paints.
 use crate::general::{Item, Shares, Split};
+use crate::special::{race_groups, races_of};
 use atrium_plugins::{Data, Game, Id, Npc, Part, childish};
 use serde::{Deserialize, Deserializer, Serialize, de};
 use shared::bodies::{self, is_for_children};
@@ -314,7 +315,7 @@ pub struct Who {
     pub classes: Vec<String>,
     pub factions: Vec<String>,
     pub keywords: Vec<String>,
-    /// People with a name that everybody knows, such as "Guards", as in the clothing tool.
+    /// People with a name that everybody knows, such as "Guards", as in the clothing tool, and "Orcs".
     pub groups: Vec<String>,
     /// The NPCs that these plugins bring.
     pub plugins: Vec<String>,
@@ -326,6 +327,9 @@ pub struct Who {
     /// The factions of the groups that are in this game.
     #[serde(skip)]
     pub of_groups: Vec<String>,
+    /// The races of the groups that go by race.
+    #[serde(skip)]
+    pub of_races: Vec<String>,
     /// Only in rules for OSkin NG.
     #[serde(skip)]
     pub voices: Vec<String>,
@@ -345,6 +349,8 @@ pub fn look_up<'a>(
         let found = who.groups.iter().filter_map(|g| groups::factions(game, g));
         let names = found.flatten().filter_map(|id| game.other(id));
         who.of_groups = names.map(|faction| faction.editor_id.clone()).collect();
+        let races = who.groups.iter().filter_map(|group| races_of(group));
+        who.of_races = races.flatten().collect();
     }
     all.retain(|who| !who.keywords.is_empty());
     let lines = spid::read(game, data, true)?;
@@ -436,12 +442,10 @@ pub fn read(json: &[u8]) -> Result<Rules, String> {
             let why = "has an empty name in it, or one with a space at its start or end";
             return Err(format!("The rule \"{name}\" {why}."));
         }
-        let known = |group: &&String| {
-            let mut all = GROUPS.iter();
-            !all.any(|(name, _)| name.eq_ignore_ascii_case(group))
-        };
-        if let Some(group) = both().flat_map(|who| &who.groups).find(known) {
-            let all = GROUPS.map(|(name, _)| name).join("\", \"");
+        let all = || GROUPS.iter().map(|(name, _)| *name).chain(race_groups());
+        let unknown = |group: &&String| !all().any(|name| name.eq_ignore_ascii_case(group));
+        if let Some(group) = both().flat_map(|who| &who.groups).find(unknown) {
+            let all = all().collect::<Vec<_>>().join("\", \"");
             let why = format!("there is no group \"{group}\". There are \"{all}\"");
             return Err(format!("The rule \"{name}\": {why}."));
         }
@@ -608,9 +612,13 @@ impl Who {
             }),
             // One that is not in this game fits nobody, and not everybody.
             list(&self.groups, &|| {
-                of(Part::Factions, &|npc| {
+                let by_faction = of(Part::Factions, &|npc| {
                     one_of(&self.of_groups, &npc.factions)
-                })
+                });
+                let by_race = of(Part::Traits, &|npc| {
+                    one_of(&self.of_races, npc.race.as_slice())
+                });
+                any([by_faction, by_race])
             }),
             list(&self.keywords, &|| {
                 any([

@@ -702,6 +702,45 @@ test('Tools says when the looks did not work in the last game, until somebody ha
   played = null
 })
 
+test('a race can have a look, and what somebody does comes first', async () => {
+  const [hilde, olaf] = TWO.plan!.npcs
+  const npcs = [
+    { ...hilde!, race: 'Orcs' },
+    { ...olaf!, race: 'Orcs' },
+  ]
+  const orcs = { name: 'Orcs', npcs: 2, women: 1, men: 1, is_race: true }
+  const elves = { name: 'High Elves', npcs: 3, women: 3, is_race: true }
+  const races = { ...TWO, groups: [...TWO.groups, elves, orcs], plan: { ...TWO.plan!, npcs } }
+  const sent = await made(() => races)
+  const rail = () =>
+    [...document.querySelectorAll('.at-bench nav .cats')].map((one) =>
+      [...one.querySelectorAll('p, .ln > span:first-of-type')].map((line) => line.textContent),
+    )
+  await press('Give everyone a look')
+  await looked()
+  // There are many, so at the left there are only those with a choice of their own.
+  expect(rail()).toEqual([['Factions and groups', 'Guards']])
+  await go('People')
+  expect(lines('Races').map(([name]) => name)).toEqual(['High Elves', 'Orcs'])
+  await press('Orcs')
+  const note = 'Whoever is in a group with a choice of its own, such as Guards, gets that one.'
+  expect(text('.at-pane')).not.toContain(note)
+  await choose('Shape of women for Orcs', 'Slim')
+  await looked()
+  expect(rail()[1]).toEqual(['Races', 'Orcs'])
+  await go('Guards')
+  await choose('Shape of women for Guards', 'Slim')
+  await looked()
+  // The first rule that fits counts, and guards without a choice would still get that of the orcs.
+  const rules = sent.at(-1)!.rules
+  expect(rules.map(({ name, except }) => [name, except])).toEqual([
+    ['Guards', undefined],
+    ['Orcs', undefined],
+  ])
+  await go('Orcs')
+  expect(text('.at-pane')).toContain(note)
+})
+
 test('one person can have another look by chance', async () => {
   const sent = await made(({ again }) => {
     const [hilde, ...others] = TWO.plan!.npcs

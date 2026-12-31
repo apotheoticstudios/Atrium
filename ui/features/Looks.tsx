@@ -3,7 +3,7 @@ import type { Bag, Looks as Answer, LooksRule, LooksRules, LookTags, Sex, Tagged
 import type { IconName } from '../icons'
 import { Acts, Back, Bench, Choices, Find, Part, settled, Switch, Tiles, type Tile } from './Bench'
 import { Sliders, type Side } from './Kinds'
-import { Crowd } from './Crowd'
+import { Crowd, isIn } from './Crowd'
 import { LookBag, LookMods, type Bring } from './LookMods'
 import {
   Build,
@@ -212,8 +212,9 @@ export function Looks({
 
   const { everybody, rules, player, old = false, work = false } = all
   const heights = all.heights === true ? HEIGHTS : all.heights || 0
-  const choose = (next: LooksRules) =>
-    maker.choose({ ...next, rules: apart(next.rules, is.groups) })
+  /** Of the others, only those with a choice of their own come before a race. */
+  const jobs = is.groups.filter(({ is_race }) => !is_race)
+  const choose = (next: LooksRules) => maker.choose({ ...next, rules: apart(next.rules, jobs) })
   const { plan, needed } = is
   const fitting = new Set(is.presets.filter(({ fits }) => fits).map(({ name }) => name))
   /** One for another body does not count if one for the other sex has its name and fits. */
@@ -262,7 +263,9 @@ export function Looks({
   const personal = rules.filter(({ who }) => who.npcs)
   const shared = rules.filter(({ who }) => !who.npcs)
   const gone = shared.filter(({ name }) => !usual.some((group) => group.name === name))
-  const groups: Answer['groups'] = [...usual, ...gone.map(({ name }) => ({ name, npcs: 0 }))]
+  const isRace = (name: string) => is.groups.some((one) => one.name === name && one.is_race)
+  const empty = (name: string) => ({ name, npcs: 0, is_race: isRace(name) })
+  const groups: Answer['groups'] = [...usual, ...gone.map(({ name }) => empty(name))]
   const guest = past.people[at]
   const theirs = guest && ruleOf(personal, guest.ids)
   const one: LooksRule | undefined = guest && {
@@ -271,8 +274,7 @@ export function Looks({
     who: { npcs: guest.ids },
   }
   // One that is gone stays there as long as it is open.
-  if (!isPage(at) && !one && !groups.some(({ name }) => name === at))
-    groups.push({ name: at, npcs: 0 })
+  if (!isPage(at) && !one && !groups.some(({ name }) => name === at)) groups.push(empty(at))
   const group = groups.find(({ name }) => name === at)
   const rule = shared.find(({ name }) => name === at)
   const setRule = (next?: LooksRule) => {
@@ -492,8 +494,20 @@ export function Looks({
       looking ? about(one) : ownFirst(one, alone.get(one.id)),
     ])
   /** Those with a choice of their own come first, since they do not get what the group gets. */
-  const chosenIn = lines.filter((one) => one.group === at && alone.has(one.id))
-  const members = [...chosenIn, ...lines.filter((one) => one.group === at && !alone.has(one.id))]
+  const here = lines.filter((one) => isIn(one, at))
+  const chosenIn = here.filter((one) => alone.has(one.id))
+  const members = [...chosenIn, ...here.filter((one) => !alone.has(one.id))]
+  const firstJob = shared.find(({ name }) => !isRace(name))
+  /** At the left, a race is only there with a choice of its own, since there are many. */
+  const rails = [
+    ['Factions and groups', groups.filter(({ is_race }) => !is_race)],
+    [
+      'Races',
+      groups.filter(
+        (one) => one.is_race && (one === group || shared.some(({ name }) => name === one.name)),
+      ),
+    ],
+  ] as const
   const zero = nothing && !needed
   const byFit = (from: Parameters<typeof tilesOf>[0], whose = false) => tilesOf(from, words, whose)
   /** What a rule can give. The rest is only there if somebody chose it all the same. */
@@ -521,7 +535,7 @@ export function Looks({
     [name, mod, made_for, typeName(is, [kind, ...tags].join('/'))].join('\n')
   /** "58 of 120 people" */
   const getting = (name: string) => {
-    const some = lines.filter((one) => one.group === name && gets(one))
+    const some = lines.filter((one) => isIn(one, name) && gets(one))
     const size = groups.find((one) => one.name === name)?.npcs ?? 0
     return plan && !looking && `${some.length.toLocaleString('en-US')} of ${people(size)}`
   }
@@ -852,6 +866,10 @@ export function Looks({
     const { single, crowds } = parted(those, query)
     const wanted = query.trim().toLowerCase()
     const some = groups.filter(({ name }) => name.toLowerCase().includes(wanted))
+    const parts = [
+      ['Factions and groups', some.filter(({ is_race }) => !is_race)],
+      ['Races', some.filter(({ is_race }) => is_race)],
+    ] as const
     const names = new Set(lines.map(({ name }) => name))
     /** Whoever is not in the plugins any more is left out. */
     const near = (played?.met ?? [])
@@ -870,25 +888,27 @@ export function Looks({
             <Everybody lines={near} query="" {...persons} />
           </Part>
         )}
-        {some.length > 0 && (
-          <Part title="Factions and groups">
-            <ul className="at-facts groups">
-              {some.map(({ name }) => {
-                const rule = shared.find((one) => one.name === name)
-                return (
-                  <li key={name}>
-                    <button className="at-link t-body" onClick={() => go(name)}>
-                      {name}
-                    </button>
-                    <span className="t-small muted">
-                      {rule ? summary(is!, rule) : everybody ? 'As in General' : 'As in the game'}
-                    </span>
-                    <span className="t-small muted">{getting(name)}</span>
-                  </li>
-                )
-              })}
-            </ul>
-          </Part>
+        {parts.map(
+          ([title, all]) =>
+            all.length > 0 && (
+              <Part key={title} title={title}>
+                <ul className="at-facts groups">
+                  {all.map(({ name }) => {
+                    const rule = shared.find((one) => one.name === name)
+                    const usual = everybody ? 'As in General' : 'As in the game'
+                    return (
+                      <li key={name}>
+                        <button className="at-link t-body" onClick={() => go(name)}>
+                          {name}
+                        </button>
+                        <span className="t-small muted">{rule ? summary(is!, rule) : usual}</span>
+                        <span className="t-small muted">{getting(name)}</span>
+                      </li>
+                    )
+                  })}
+                </ul>
+              </Part>
+            ),
         )}
         {single.length > 0 && (
           <Part title="Individual people" about="Press a name to see and choose their look.">
@@ -961,27 +981,36 @@ export function Looks({
                 ))}
               </div>
             )}
-            <div className="cats">
-              <p className="t-small muted">Factions and groups</p>
-              {groups.map(({ name, npcs }) => {
-                const own = shared.find((one) => one.name === name)
-                return (
-                  <RailLine
-                    key={name}
-                    name={name}
-                    icon={signOf(name)}
-                    about={
-                      own?.stay ? 'They stay as they are' : own ? 'Your own choice' : undefined
-                    }
-                    here={at === name}
-                    quiet={own ? own.stay : !everybody}
-                    own={!!own}
-                    end={npcs.toLocaleString('en-US')}
-                    go={() => go(name)}
-                  />
-                )
-              })}
-            </div>
+            {rails.map(
+              ([title, all]) =>
+                all.length > 0 && (
+                  <div className="cats" key={title}>
+                    <p className="t-small muted">{title}</p>
+                    {all.map(({ name, npcs }) => {
+                      const own = shared.find((one) => one.name === name)
+                      return (
+                        <RailLine
+                          key={name}
+                          name={name}
+                          icon={signOf(name)}
+                          about={
+                            own?.stay
+                              ? 'They stay as they are'
+                              : own
+                                ? 'Your own choice'
+                                : undefined
+                          }
+                          here={at === name}
+                          quiet={own ? own.stay : !everybody}
+                          own={!!own}
+                          end={npcs.toLocaleString('en-US')}
+                          go={() => go(name)}
+                        />
+                      )
+                    })}
+                  </div>
+                ),
+            )}
           </div>
         </>
       }
@@ -1102,6 +1131,12 @@ export function Looks({
         ) : group ? (
           <>
             {warnings(at)}
+            {group.is_race && firstJob && (
+              <p className="t-small muted">
+                Whoever is in a group with a choice of its own, such as {firstJob.name}, gets that
+                one.
+              </p>
+            )}
             {crowd(at)}
             {(['female', 'male'] as const).map(
               (sex) =>
