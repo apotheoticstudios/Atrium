@@ -1,12 +1,14 @@
 //! Makes the meshes of the made-up world. Each line of the input is `<file>`, a tab, and its plates,
-//! `<x0>,<x1>,<z0>,<z1>;<...>`.
+//! `<x0>,<x1>,<z0>,<z1>;<...>`. After the numbers can be the name of the plate.
 #[path = "../clothing/tests/made_nif/mod.rs"]
 mod made_nif;
 use made_nif::{COAT, Plate, nif};
 
 fn plate(text: &str) -> Plate<'_> {
-    let at: Vec<f32> = text.split(',').map(|n| n.parse().unwrap()).collect();
+    let mut parts = text.splitn(5, ',');
+    let at: Vec<f32> = parts.by_ref().take(4).map(|n| n.parse().unwrap()).collect();
     Plate {
+        name: parts.next().unwrap_or(COAT.name),
         x: [at[0], at[1]],
         z: [at[2], at[3]],
         ..COAT

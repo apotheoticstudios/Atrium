@@ -72,18 +72,34 @@ pub fn look_for_bare(plan: &mut Plan, project: &Project, data: &Path) {
     if bare.is_empty() {
         return;
     }
-    let mut all = entries(data).unwrap_or_default();
-    all.retain(|file| {
-        file.extension()
-            .is_some_and(|end| end.eq_ignore_ascii_case("bsa"))
-    });
-    let packed = all
-        .iter()
-        .flat_map(|file| archives::names(file).unwrap_or_default());
-    let packed: HashSet<_> = packed.filter(|name| name.ends_with(".nif")).collect();
+    let packed = packed(data, ".nif");
     for left in &mut bare {
         left.bare = !files(&left.mesh.to_lowercase())
             .iter()
             .any(|file| packed.contains(file));
     }
+}
+
+/// The files with this ending in all archives.
+fn packed(data: &Path, ending: &str) -> HashSet<String> {
+    let mut all = entries(data).unwrap_or_default();
+    all.retain(|file| {
+        file.extension()
+            .is_some_and(|end| end.eq_ignore_ascii_case("bsa"))
+    });
+    let names = all
+        .iter()
+        .flat_map(|file| archives::names(file).unwrap_or_default());
+    names.filter(|name| name.ends_with(ending)).collect()
+}
+
+/// Which of these files in Data are not there, and not in an archive either.
+pub fn missing<'a>(files: impl Iterator<Item = &'a String>, data: &Path) -> HashSet<&'a String> {
+    let mut gone: HashSet<_> = files.collect();
+    gone.retain(|file| !data.join(local(file)).is_file());
+    if !gone.is_empty() {
+        let packed = packed(data, ".xml");
+        gone.retain(|file| !packed.contains(&file.to_lowercase()));
+    }
+    gone
 }

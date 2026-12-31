@@ -246,7 +246,8 @@ fn run(input: Input) -> Result<u8, String> {
     game::look_for_bare(&mut plan, &project, &input.data);
     plan.can_build = program.is_some();
     if let Some(state) = state.as_ref().filter(|_| !input.build) {
-        plan.guessed.extend(lost(&plan, state));
+        plan.guessed
+            .extend(lost(&plan, state, &project, &input.data));
     }
     if !input.json {
         show(&project, &plan, state.as_ref());
@@ -296,7 +297,9 @@ fn run(input: Input) -> Result<u8, String> {
     }
     // These are only known now.
     let state_now = state.as_ref().filter(|_| input.build);
-    let lost = state_now.map_or(Vec::new(), |state| lost(&plan, state));
+    let lost = state_now.map_or(Vec::new(), |state| {
+        lost(&plan, state, &project, &input.data)
+    });
     let known = state.as_ref().and_then(|s| s.no_files.as_ref());
     let keep = known.map(|all| project.still_without(all));
     let faults = project.faults().map_err(|e| e.to_string())?;
@@ -376,19 +379,32 @@ fn note(project: &Project, build: &Build, set: &Set, state: &mut State) {
     if let Some(lost) = lost.filter(|lost| !lost.is_empty()) {
         state.lost.insert(set.key(), lost.join(" and "));
     }
+    let physics = nif::physics(&state.path(&mesh));
+    state.physics.extend(physics.map(|file| (set.key(), file)));
 }
 
-fn lost(plan: &Plan, state: &State) -> Vec<Doubt> {
-    let sets = plan.builds.iter().flat_map(|b| &b.sets);
-    let lost = sets.filter_map(|set| {
+fn lost(plan: &Plan, state: &State, project: &Project, data: &Path) -> Vec<Doubt> {
+    let sets = || plan.builds.iter().flat_map(|b| &b.sets);
+    let doubt = |set: &Set, why| Doubt {
+        name: set.name.clone(),
+        why,
+        mesh: Some(set.output.clone()),
+    };
+    let lost = sets().filter_map(|set| {
         let parts = state.lost.get(&set.key())?;
-        Some(Doubt {
-            name: set.name.clone(),
-            why: format!("the new mesh lacks {parts}, which the one of its mod has"),
-            mesh: Some(set.output.clone()),
-        })
+        let why = format!("the new mesh lacks {parts}, which the one of its mod has");
+        Some(doubt(set, why))
     });
-    lost.collect()
+    // Without FSMP no cloth moves, and the page says that already.
+    let physics = |set: &Set| state.physics.get(&set.key()).filter(|_| project.physics);
+    let gone = game::missing(sets().filter_map(physics), data);
+    let stiff = sets().filter_map(|set| {
+        let file = physics(set).filter(|file| gone.contains(*file))?;
+        let file = file.rsplit('\\').next().unwrap_or(file);
+        let why = format!("its physics file {file} is missing, so nothing on it moves in the game. Reinstall its mod");
+        Some(doubt(set, why))
+    });
+    lost.chain(stiff).collect()
 }
 
 /// For whom RaceMenu itself adds shapes, by its files for BodyGen.

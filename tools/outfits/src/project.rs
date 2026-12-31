@@ -338,7 +338,7 @@ impl Project {
     /// Whether what it makes only moves with FSMP.
     pub fn needs_physics(&self, set: &Set) -> bool {
         let names = self.shapes(set).and_then(|file| nif::names(&file));
-        names.is_some_and(|all| all.contains(&b"HDT Skinned Mesh Physics Object"[..]))
+        names.is_some_and(|all| nif::moves(&all))
     }
 
     /// The file of a mod for this mesh, whether or not one of ours lies over it.

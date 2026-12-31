@@ -9,6 +9,28 @@ pub fn names(file: &Path) -> Option<BTreeSet<Vec<u8>>> {
     Some(start(&mut File::open(file).ok()?)?.names)
 }
 
+/// Whether a mesh with these names moves with FSMP.
+pub fn moves(names: &BTreeSet<Vec<u8>>) -> bool {
+    names.contains(&b"HDT Skinned Mesh Physics Object"[..])
+}
+
+/// The file in Data that says how the cloth of this mesh moves.
+pub fn physics(file: &Path) -> Option<String> {
+    let names = names(file).filter(moves)?;
+    let mut names = names.iter().filter_map(|name| str::from_utf8(name).ok());
+    let is_file = |name: &&str| {
+        let end = name.len().checked_sub(4).and_then(|at| name.get(at..));
+        end.is_some_and(|end| end.eq_ignore_ascii_case(".xml")) && !name.contains(char::is_control)
+    };
+    let name = names.find(is_file)?.replace('/', "\\");
+    let name = name.trim_start_matches('\\');
+    // Some begin with the folder itself.
+    let is_data = name
+        .get(..5)
+        .is_some_and(|start| start.eq_ignore_ascii_case("data\\"));
+    Some(if is_data { &name[5..] } else { name }.to_owned())
+}
+
 /// Parts of the body that an outfit can cover or bring along: the number that Skyrim gives them, a
 /// bone in them, and what they are called.
 const LIMBS: [(usize, &[u8], &str); 4] = [

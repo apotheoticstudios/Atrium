@@ -2038,6 +2038,69 @@ fn says_what_a_built_mesh_has_lost() {
 }
 
 #[test]
+fn says_which_cloth_cannot_move() {
+    let data = Data::new("stiff");
+    data.write("SKSE/Plugins/hdtSMP64.dll", "");
+    let new = data.0.with_file_name("new.nif");
+    let all = [
+        "meshes/actors/character/character assets/femalebody_0.nif",
+        "meshes/actors/character/character assets/femalebody_1.nif",
+        "meshes/robe/cuirass_0.nif",
+        "meshes/robe/cuirass_1.nif",
+    ];
+    // It is built again after a change of its sliders.
+    let build = |names: &[&str], slider: &str| {
+        let robe = set("Robe 3BA", "meshes\\robe", "cuirass").replace("Arms", slider);
+        data.sets("Robe", &[robe]);
+        fs::write(&new, mesh(names)).unwrap();
+        let mut command = data.stand_in();
+        command
+            .env("STAND_IN_MESH", &new)
+            .env("STAND_IN_MAKES", lines(&data.output(), &all));
+        let (code, text) = finish(command);
+        assert_eq!(code, 0, "{text}");
+        text
+    };
+    let why = "its physics file Robe.xml is missing, so nothing on it moves in the game. Reinstall its mod";
+    // The body has the same mesh here, but it is not built again.
+    let robe = format!("{{\"set\":\"Robe 3BA\",\"why\":\"{why}\"");
+    let says = || data.json().contains(&robe);
+
+    let mark = "HDT Skinned Mesh Physics Object";
+    let file = "Data\\SKSE/Plugins\\Physics\\Robe.xml";
+    let text = build(&["Robe", file, mark], "Arms");
+    assert!(text.contains(why), "{text}");
+    assert!(says());
+    // It can come later, and go again.
+    let loose = "SKSE/Plugins/Physics/Robe.xml";
+    data.write(loose, "<system/>");
+    assert!(!says());
+    fs::remove_file(data.0.join(loose)).unwrap();
+    assert!(says());
+    // The game also finds it in an archive.
+    let archive = |name: &str| mesh::archive(3, &[(name, Vec::new())]);
+    let packed = data.0.join("Robe.bsa");
+    fs::write(&packed, archive("skse\\other\\robe.xml")).unwrap();
+    assert!(says());
+    fs::write(&packed, archive("SKSE\\Plugins\\Physics\\Robe.xml")).unwrap();
+    assert!(!says());
+    fs::remove_file(&packed).unwrap();
+    // Without the mod for it, nothing moves, and that is said once for all.
+    let fsmp = data.0.join("SKSE/Plugins/hdtSMP64.dll");
+    fs::remove_file(&fsmp).unwrap();
+    assert!(!says());
+    fs::write(&fsmp, "").unwrap();
+    assert!(says());
+    // A name alone is no link to a file, and a link can lack one.
+    build(&["Robe", file], "Legs");
+    assert!(!says());
+    build(&["Robe", file, mark], "Hips");
+    assert!(says());
+    build(&["Robe", ".xm", "é.xml.bak", mark], "Belly");
+    assert!(!says());
+}
+
+#[test]
 fn builds_the_version_that_is_installed() {
     let data = Data::new("installed");
     let slides = data.0.join("CalienteTools/BodySlide");

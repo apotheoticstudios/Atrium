@@ -110,7 +110,9 @@ def cut(name, wide=0):
     row(width - 3, width + 2, 72, 112)
     row(width + (12 if any(x in low for x in ('robe', 'dress', 'coat')) else 4), width - 3, 14 if 'robe' in low or 'dress' in low else 50, 72, 8)
     arm = pick.choice([60, 74, 88])
-    return out + [(-width - 11, -width - 1, arm, 110), (width + 1, width + 11, arm, 110), (-6, 6, 112, 118)]
+    out += [(-width - 11, -width - 1, arm, 110), (width + 1, width + 11, arm, 110), (-6, 6, 112, 118)]
+    # A mesh that moves names a mark and a file, here as the names of two of its plates.
+    return [(*out[0], 'HDT Skinned Mesh Physics Object'), (*out[1], PHYSICS + mesh(name) + '.xml'), *out[2:]] if 'hdt' in low else out
 
 
 def meshes(names, wide=0):
@@ -181,7 +183,7 @@ def quests(*scripts):
 
 
 WORK = ['Work Shirt', 'Patched Tunic']
-NOBLE = ['Velvet Coat', 'Silk Dress']
+NOBLE, PHYSICS = ['Velvet Coat', 'Silk Dress'], 'SKSE/Plugins/hdtSkinnedMeshConfigs/'
 KNIGHTS = [f'{a} {b}' for a in ('Red', 'Blue', 'Green') for b in ('Plate', 'Cloak', 'Gauntlets', 'Boots', 'Helmet')]
 RUNES = [('Oak', 'Body'), ('Wolf', 'Body'), ('Raven', 'Face'), ('Knot', 'Hands')]
 PAINT, SKIN = 'textures/actors/character/slavetats/', 'textures/OSkin/'
@@ -208,8 +210,10 @@ mods = [
     # Two mods with the same names, one for women and one for men.
     ('Workwear for 3BA', {TOOL + 'SliderSets/Workwear 3BA.osp': slider_sets('', [(name, mesh(name) + 'f', mesh(name)) for name in WORK]), **shapes(WORK)}),
     ('Workwear for HIMBO', {TOOL + 'SliderSets/Workwear HIMBO.osp': slider_sets('', [(name, mesh(name), mesh(name)) for name in WORK])}),
-    # Each outfit in three versions, which make the same file from different ones.
+    ('Faster HDT-SMP', {'SKSE/Plugins/hdtSMP64.dll': b'made up'}),
+    # Each outfit in three versions, which make the same file from different ones. One of them lacks its file for physics.
     ('Noble Wardrobe for 3BA', {TOOL + 'SliderSets/Noble 3BA.osp': slider_sets('', [(f'{name} 3BA{version}', mesh(name) + 'f', mesh(name + version)) for name in NOBLE for version in ('', ' (Robe)', ' (HDT)')]),
+                                PHYSICS + mesh('Velvet Coat (HDT)') + '.xml': b'<system/>',
                                 **shapes([name + version for name in NOBLE for version in ('', ' (Robe)', ' (HDT)')])}),
     clothes('Wild Leathers', [(f'{name} Leather', BODY, LIGHT, 2000 + 50 * n, 60 + n, 0, 0) for n, name in enumerate(('Wolf', 'Bear', 'Elk', 'Fox', 'Raven', 'Boar', 'Goat', 'Lynx', 'Hawk'))]),
     ('Better Camera', {'MCM/Config/BetterCamera/config.json': menu('BetterCamera', [
