@@ -1292,10 +1292,12 @@ const fn race(
     }
 }
 
+/// All of them, also those of a hold.
+const GUARDS: &str = "guards";
 impl Owner {
     /// Any guard can wear what is only called the armor of a guard.
     pub fn is_army(&self) -> bool {
-        self.uniform && self.name != "Guards"
+        self.uniform && self.name != GUARDS
     }
 }
 
@@ -1488,7 +1490,7 @@ pub const OWNERS: &[Owner] = &[
     ),
     faction("Jarls", &["jarl", "jarls"], &["JobJarlFaction"]),
     army(
-        "guards",
+        GUARDS,
         &["guard", "guards armor", "guardsman"],
         &["GuardDialogueFaction", "JobGuardCaptainFaction"],
     ),
@@ -1796,6 +1798,13 @@ mod tests {
         assert_eq!(name("Wedding Dress", false), "nobody");
         assert_eq!(name("Dawnguard Heavy Armor", true), "the Dawnguard");
         assert_eq!(name("Iron Armor", true), "");
+        // The guards of a hold can also wear what is for all guards.
+        let is_army = |text: &str| match owner_of(&words(text), true) {
+            Some(For::Some(at)) => OWNERS[at].is_army(),
+            _ => false,
+        };
+        assert!(is_army("Stormcloak Cuirass") && is_army("Winterhold Guard's Armor"));
+        assert!(!is_army("Guard's Armor"));
         assert!(is_for_creatures(&words("Hagraven Feathers")));
     }
 }
