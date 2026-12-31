@@ -1745,6 +1745,7 @@ test('the arrows go through the mods, and Tab leaves them', async () => {
     return [all.indexOf(document.activeElement as HTMLElement), event.defaultPrevented]
   }
   all[0].focus()
+  expect(await press('Home')).toEqual([0, true])
   expect(await press('ArrowUp')).toEqual([0, true])
   expect(await press('ArrowDown')).toEqual([1, true])
   expect(await press('End')).toEqual([all.length - 1, true])
@@ -1752,6 +1753,11 @@ test('the arrows go through the mods, and Tab leaves them', async () => {
   // The browser goes on from the last or the first one.
   expect(await press('Tab')).toEqual([all.length - 1, false])
   expect(await press('Tab', true)).toEqual([0, false])
+  // And comes back to the one that is open.
+  await act(async () => lineOf('Quiet Rain')!.click())
+  document.querySelector<HTMLElement>('.at-bench input')!.focus()
+  all[0].focus()
+  expect(document.activeElement).toBe(lineOf('Quiet Rain'))
 })
 
 test('a damaged file says so, and gives way to the one of the mod', async () => {

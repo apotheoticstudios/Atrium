@@ -1306,7 +1306,7 @@ export function ModSettings({
               setAt(0)
             }}
           />
-          <div className="scroll" onKeyDown={railKeys}>
+          <div className="scroll" {...railKeys}>
             {allKeys.count > 0 && pinned && (
               <RailLine
                 name="All keys"

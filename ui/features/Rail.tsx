@@ -1,12 +1,19 @@
-import type { KeyboardEvent } from 'react'
+import type { FocusEvent, KeyboardEvent } from 'react'
 import { Icon, type IconName } from '../icons'
 import { hint } from './Hint'
 
 export type Worst = { icon: IconName; name: string; color: string }
 
-/** For the element around the lines: the arrows, Home and End go through them. Tab leaves them, since
- * there can be hundreds. */
-export function railKeys(e: KeyboardEvent<HTMLElement>) {
+/** For the element around the lines: the arrows, Home and End go through them. Tab comes to the open
+ * one and leaves them all, since there can be hundreds. */
+export const railKeys = { onKeyDown, onFocus }
+
+function onFocus({ currentTarget: all, relatedTarget: from, target }: FocusEvent<HTMLElement>) {
+  if (all.contains(from) || !target.matches(':focus-visible')) return
+  all.querySelector<HTMLElement>('[aria-current=true]')?.focus()
+}
+
+function onKeyDown(e: KeyboardEvent<HTMLElement>) {
   const all = [...e.currentTarget.querySelectorAll<HTMLElement>('button:not(:disabled)')]
   const at = all.indexOf(document.activeElement as HTMLElement)
   if (at < 0 || e.altKey || e.ctrlKey || e.metaKey) return
