@@ -255,7 +255,7 @@ pub(crate) fn copy_archive(
     }
     let mut extension = "";
     let folder = dest.and_then(Path::parent);
-    let _room = folder.map(|folder| Room::new(folder, size)).transpose()?;
+    let room = folder.map(|folder| Room::new(folder, size)).transpose()?;
     let mut out = dest.map(File::create_new).transpose()?;
     let mut hash = Sha256::new();
     let mut buf = vec![0; CHUNK];
@@ -274,7 +274,10 @@ pub(crate) fn copy_archive(
             return Err(damaged());
         }
         match (&mut out, known) {
-            (Some(out), _) => out.write_all(&buf[..n])?,
+            (Some(out), _) => {
+                out.write_all(&buf[..n])?;
+                room.iter().for_each(|room| room.used(n as u64));
+            }
             (None, Some(_)) => {
                 done = size;
                 break;

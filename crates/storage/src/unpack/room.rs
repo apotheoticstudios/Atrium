@@ -1,7 +1,7 @@
 //! The space that everything that is being unpacked still needs. Several archives at once must not
 //! count on the same free space.
 use super::threads::lock;
-use crate::{deployment::free, path_key::plain_path, Result, DISK_FULL};
+use crate::{deployment::free, path_key::plain_path, Failure, Result, DISK_FULL};
 use std::{
     collections::BTreeMap,
     path::Path,
@@ -33,8 +33,20 @@ impl Room {
         let mut all = lock(planned);
         let others = all.entry(drive).or_default();
         let wanted = others.saturating_add(bytes);
-        if free.is_some_and(|free| free < wanted) {
-            return Err(DISK_FULL);
+        let lacks = free.map_or(0, |free| wanted.saturating_sub(free));
+        if lacks > 0 {
+            let size = lacks.div_ceil(1 << 30);
+            let place = match drive.is_ascii_alphabetic() {
+                true => format!("drive {drive}"),
+                false => "that drive".into(),
+            };
+            let message = format!(
+                "This needs {size} GB more on {place}. Make some space there, then try again."
+            );
+            return Err(Failure {
+                message: message.into(),
+                ..DISK_FULL
+            });
         }
         // What does not fit into the number does not go back either.
         let left = AtomicU64::new(wanted - *others);
@@ -67,7 +79,9 @@ fn several_archives_do_not_count_on_the_same_space() {
     static PLANNED: Planned = Mutex::new(BTreeMap::new());
     let room = |drive, free, bytes| Room::of(&PLANNED, drive, Some(free), bytes);
     let first = room('C', 100, 60).unwrap();
-    assert_eq!(room('C', 100, 50).err().unwrap().code, "DISK_FULL");
+    let full = room('C', 100, 50).err().unwrap();
+    assert_eq!(full.code, "DISK_FULL");
+    assert!(full.message.contains("1 GB more on drive C."));
     let other = room('D', 100, 50).unwrap();
     let second = room('C', 100, 40).unwrap();
     // The first one wrote a part, which is not free any more.
