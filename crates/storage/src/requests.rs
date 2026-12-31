@@ -18,6 +18,7 @@ use crate::{
     organize::{ModEdit, Section},
     outfits,
     path_key::plain_path,
+    people::People,
     report::{self, Part},
     runs::{Capture, Places, Seen, Verdict},
     search::Answer,
@@ -301,6 +302,11 @@ pub enum Request {
     FollowersToo {
         profile_id: String,
         on: bool,
+    },
+    /// Both of them at once, to take changes back.
+    SetPeople {
+        profile_id: String,
+        people: People,
     },
     OwnSaves {
         profile_id: String,
@@ -718,6 +724,9 @@ impl Store {
             } => json!(self.never_change(&profile_id, ids, on)?),
             Request::FollowersToo { profile_id, on } => {
                 json!(self.followers_too(&profile_id, on)?)
+            }
+            Request::SetPeople { profile_id, people } => {
+                json!(self.keep_people(&profile_id, &people)?)
             }
             Request::OwnSaves { profile_id } => json!(self.has_own_saves(&profile_id)?),
             Request::SetOwnSaves { target, own } => json!(self.set_own_saves(&target, own)?),

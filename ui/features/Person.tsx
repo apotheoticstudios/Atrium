@@ -10,7 +10,7 @@ import { hint } from './Hint'
 import type { LooksPlayed } from '../looks'
 import { list, moment } from './words'
 
-/** How many lines there are at once. */
+/** How many lines there are at first. */
 const MOST = 100
 /** How many different things a card names. */
 const FEW = 12
@@ -247,6 +247,10 @@ export function Everybody({
 }) {
   const [card, setCard] = useState<{ id: string; is?: Card; error?: string }>()
   const found = named(lines, query)
+  // Another search starts at the top again.
+  const at = query + lines.length
+  const [long, setLong] = useState({ at, most: MOST })
+  const most = long.at === at ? long.most : MOST
   /** Whose card shows all that they get. */
   const [whole, setWhole] = useState('')
   const never = new Set(is.people.never)
@@ -276,7 +280,7 @@ export function Everybody({
     <>
       {found.length > 0 && (
         <ul className="at-facts people" aria-label="People">
-          {found.slice(0, MOST).map(([name, all]) => {
+          {found.slice(0, most).map(([name, all]) => {
             const [one] = all[0]!
             const size = sizeOf(all.map(([one]) => one))
             const many = size > 1
@@ -404,14 +408,20 @@ export function Everybody({
         </ul>
       )}
       <p className="t-small muted" aria-live="polite">
-        {!found.length
-          ? none
-          : found.length > MOST &&
-            `And ${(found.length - MOST).toLocaleString('en-US')} more. Search for a name to see them.`}
+        {!found.length && none}
       </p>
+      <ShowMore left={found.length - most} go={() => setLong({ at, most: most * 2 })} />
     </>
   )
 }
+
+/** The button below a list that goes on. */
+export const ShowMore = ({ left, go }: { left: number; go: () => void }) =>
+  left > 0 && (
+    <button className="at-btn t-small more" onClick={go}>
+      Show more ({left.toLocaleString('en-US')})
+    </button>
+  )
 
 /** The same for all records of one person. Ulfric has one for each place where he is. */
 const whose = ({ id, other_records }: Person) => [id, ...other_records].sort()[0]

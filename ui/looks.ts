@@ -1,4 +1,4 @@
-import type { Person } from './people'
+import type { People, Person } from './people'
 
 export type Sex = 'female' | 'male'
 /** The three lists of looks, as the rules call them. */
@@ -169,6 +169,7 @@ export type Looks = {
   } | null
   /** The rules that the looks in the profile were made with. */
   saved: LooksRules | null
-  /** Which NPCs stay as they are, by their IDs, and whether the rules are also about followers. */
-  people: { never: string[]; followers: boolean }
+  people: People
+  /** Where "Undo changes" takes these back to, if they changed since then. */
+  people_before?: People | null
 }

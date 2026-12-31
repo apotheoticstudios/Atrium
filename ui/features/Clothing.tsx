@@ -74,6 +74,7 @@ import {
   Partly,
   pressed,
   several,
+  ShowMore,
   signOf,
   sizeOf,
   together,
@@ -201,6 +202,11 @@ export function Clothing({
     return past
   })
   const everybody = useMemo(() => (is ? inOrder(is) : []), [is])
+  /** Those with a group, by their records. */
+  const grouped = useMemo(
+    () => new Map(everybody.flatMap(({ id, group }) => (group ? [[id, group] as const] : []))),
+    [everybody],
+  )
   const { covered } = all
   /** What covers too little, by its ID. */
   const bare = useMemo(
@@ -463,7 +469,7 @@ export function Clothing({
   const alone = new Set(personal.map(({ name }) => name))
   /** Somebody can have several records, and not each of them is in a group. */
   const groupOf = (one: Somebody) =>
-    one.group ?? everybody.find(({ id, group }) => group && one.other_records.includes(id))?.group
+    one.group ?? one.other_records.map((id) => grouped.get(id)).find(Boolean)
   /** Those with a choice of their own come first. */
   const membersOf = (group: string) =>
     everybody
@@ -818,23 +824,21 @@ export function Clothing({
               icon="clothing"
               about={`Nobody gets these automatically: ${why}.`}
             >
-              <ul className="tiles large">
-                {odd
-                  .filter((one) => one.why === why)
-                  .map((one) => (
-                    <li key={one.id}>
-                      <Picture
-                        of={one.id}
-                        name={one.name}
-                        icon={iconOf('', one.place)}
-                        pictures={pictures}
-                      />
-                      <span className="t-strong name">{one.name}</span>
-                      {!mod && <span className="t-small muted">{one.from}</span>}
-                      {type(one, [['', 'No type']])}
-                    </li>
-                  ))}
-              </ul>
+              <Long all={odd.filter((one) => one.why === why)}>
+                {(one) => (
+                  <li key={one.id}>
+                    <Picture
+                      of={one.id}
+                      name={one.name}
+                      icon={iconOf('', one.place)}
+                      pictures={pictures}
+                    />
+                    <span className="t-strong name">{one.name}</span>
+                    {!mod && <span className="t-small muted">{one.from}</span>}
+                    {type(one, [['', 'No type']])}
+                  </li>
+                )}
+              </Long>
             </Part>
           ))}
         {(!at || at === CREATURES) && beasts.length > 0 && (
@@ -843,15 +847,15 @@ export function Clothing({
             icon="wolf"
             about="Nobody gets these automatically, because they can look broken on people."
           >
-            <ul className="tiles large">
-              {beasts.map(({ id, name, from }) => (
+            <Long all={beasts}>
+              {({ id, name, from }) => (
                 <li key={id}>
                   <Picture of={id} name={name} icon="wolf" pictures={pictures} />
                   <span className="t-strong name">{name}</span>
                   {!mod && <span className="t-small muted">{from}</span>}
                 </li>
-              ))}
-            </ul>
+              )}
+            </Long>
           </Part>
         )}
         {mod && mod.left_out > 0 && (
@@ -1209,6 +1213,13 @@ export function Clothing({
       },
     }
     const problems = plan?.problems ?? []
+    const lacking = (['women', 'men'] as const)
+      .flatMap((sex) =>
+        Object.entries(plan?.general?.[sex].nothing ?? {}).map(
+          ([race, n]) => [n, `${race} ${sex} (${n.toLocaleString('en-US')})`] as const,
+        ),
+      )
+      .sort(([a], [b]) => b - a)
     return (
       <>
         {problems.length > 0 && (
@@ -1244,6 +1255,17 @@ export function Clothing({
           about="How many of 100 people wear one. It only goes where they wear nothing yet."
           all={tree.filter(({ kind }) => split(types, kind).main?.top)}
         />
+        {lacking.length > 0 && !looking && (
+          <Part
+            title="Nothing for their race"
+            about={`None of your mods has clothes for ${list(lacking.map(([, text]) => text))}. They keep their own.`}
+            aside={
+              <button className="at-btn t-small" onClick={browse}>
+                Browse mods
+              </button>
+            }
+          />
+        )}
         {!shared.length && !general && personal.length > 0 && (
           <Part
             title={`${list(personal.map(({ name }) => name))} ${personal.length === 1 ? 'keeps' : 'keep'} what you chose`}
@@ -1286,7 +1308,12 @@ export function Clothing({
                 set={followersToo}
               />
             }
-          />
+          >
+            {/* The plugins do not say who that is. */}
+            <button className="at-link t-body" onClick={() => go(PEOPLE)}>
+              Married? Find your spouse and press Never change
+            </button>
+          </Part>
         )}
         {(!zero || covered) && (
           <Part
@@ -1627,6 +1654,17 @@ function once(npcs: Gets[]) {
     else all.set(one.id, { ...one, also: [] })
   }
   return [...all.values()]
+}
+
+/** Pictures of single things, the first ones at first. */
+function Long<T>({ all, children }: { all: T[]; children: (one: T) => ReactNode }) {
+  const [most, setMost] = useState(FEW)
+  return (
+    <>
+      <ul className="tiles large">{all.slice(0, most).map(children)}</ul>
+      <ShowMore left={all.length - most} go={() => setMost(most * 2)} />
+    </>
+  )
 }
 
 /** Those who get something come first, by their groups. Whoever never changes stays in their place.

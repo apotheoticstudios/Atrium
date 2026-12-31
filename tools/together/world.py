@@ -59,7 +59,8 @@ GAME = [('Fine Clothes', BODY, CLOTH, 0, 90, RICH, 0), ('Farm Clothes', BODY, CL
         ('Iron Armor', BODY, HEAVY, 2500, 125, 0, 0), ('Hide Armor', BODY, LIGHT, 2000, 50, 0, 0), ('Guard Armor', BODY, LIGHT, 2300, 75, 0, 0)]
 PEOPLE = [('JobJarlFaction', 'Jarl', 9, 'Fine Clothes', 1), ('JobHousecarlFaction', 'Housecarl', 9, 'Iron Armor', 1), ('JobInnkeeperFaction', 'Innkeeper', 15, 'Farm Clothes', 1),
           ('CollegeofWinterholdFaction', 'College Mage', 14, 'Mage Robes', 1), ('GuardDialogueFaction', 'Whiterun Guard', 90, 'Guard Armor', 0),
-          ('BanditFaction', 'Bandit', 90, 'Hide Armor', 0), ('JobFarmerFaction', 'Farmer', 40, 'Farm Clothes', 1)]
+          ('BanditFaction', 'Bandit', 90, 'Hide Armor', 0), ('JobFarmerFaction', 'Farmer', 40, 'Farm Clothes', 1), ('DockFaction', 'Argonian', 12, 'Farm Clothes', 1)]
+RACES = {'Child': 0x802, 'Argonian': 0x803}
 if LARGE:
     PEOPLE = [(faction, name, count * 20, *rest) for faction, name, count, *rest in PEOPLE]
     PEOPLE += [(f'Village{n}Faction', f'Villager of the {n}. Village', 30, 'Farm Clothes', 1) for n in range(90)]
@@ -71,7 +72,8 @@ def game():
     child = bytearray(race)
     child[32] = 4
     out = [record('KYWD', form, text('EDID', name)) for form, name in ((0x800, 'ActorTypeNPC'), (RICH, 'ClothingRich'), (POOR, 'ClothingPoor'))]
-    out += [record('RACE', form, text('EDID', name), field('DATA', bytes(kind)), link('KWDA', 0x800)) for form, name, kind in ((0x801, 'NordRace', race), (0x802, 'NordRaceChild', child))]
+    out += [record('RACE', form, text('EDID', name), text('FULL', shown), field('DATA', bytes(kind)), link('KWDA', 0x800))
+            for form, name, shown, kind in ((0x801, 'NordRace', 'Nord', race), (0x802, 'NordRaceChild', 'Nord', child), (0x803, 'ArgonianRace', 'Argonian', race))]
     out += wear(0x1000, GAME)
     form, wears = 0x3000, {name: 0x1E00 + n for n, (name, *_) in enumerate(GAME)}
     people = [*PEOPLE, ('TownChildFaction', 'Child', 20, 'Farm Clothes', 0)]
@@ -81,7 +83,7 @@ def game():
             form += 1
             flags = struct.pack('<I', k % 2 | (0x20 if unique else 0)) + bytes(20)
             out.append(record('NPC_', form, text('EDID', f'{mesh(name)}{k}'), text('FULL', f'{name} {k + 1}' if unique else name), field('ACBS', flags),
-                              link('RNAM', 0x802 if name == 'Child' else 0x801), link('DOFT', wears[clothes]), field('SNAM', struct.pack('<I', 0x2000 + n) + bytes(4))))
+                              link('RNAM', RACES.get(name, 0x801)), link('DOFT', wears[clothes]), field('SNAM', struct.pack('<I', 0x2000 + n) + bytes(4))))
     return plugin(1, [], out)
 
 

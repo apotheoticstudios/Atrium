@@ -1,4 +1,4 @@
-import type { Person } from './people'
+import type { People, Person } from './people'
 
 /** A type of clothes: its category, then `skimpy` if it is that, then the subtype, as in `robes`,
  * `robes/mage` or `light/skimpy/elven`. `skimpy` alone is all skimpy ones. */
@@ -51,6 +51,8 @@ export type Share = {
   others: number
   /** What all of `people` have on in the end. */
   wear: Record<Kind, number>
+  /** How many people of a race can wear nothing that the mods have for the body. */
+  nothing?: Record<string, number>
 }
 export type ClothingMod = {
   /** Its plugin. */
@@ -160,6 +162,7 @@ export type Clothing = {
   } | null
   /** The rules that the clothing in the profile was made with. */
   saved: ClothingRules | null
-  /** Which NPCs stay as they are, by their IDs, and whether the rules are also about followers. */
-  people: { never: string[]; followers: boolean }
+  people: People
+  /** Where "Undo changes" takes these back to, if they changed since then. */
+  people_before?: People | null
 }

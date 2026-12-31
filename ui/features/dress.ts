@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 
 import type { Clothing, ClothingRules } from '../clothing'
 import { useKept } from '../kept'
 import type { Looks, LooksPlayed as Played, LooksRules } from '../looks'
+import type { People } from '../people'
 import type { Desk, MadeMod } from '../requests'
 import type { Target } from '../types'
 import { failure } from './failure'
@@ -90,7 +91,7 @@ export const useClothing = (maker: Maker, open: boolean) => useCraft(CLOTHES, ma
 /** The same for their shapes, skins and paints. */
 export const useLooks = (maker: Maker, open: boolean) => useCraft(LOOKS, maker, open)
 
-function useCraft<Rules, Is extends { saved: Rules | null }>(
+function useCraft<Rules, Is extends { saved: Rules | null; people_before?: People | null }>(
   craft: Craft<Rules, Is>,
   maker: Maker,
   /** Its window is open. */
@@ -192,7 +193,7 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
     }
   }
   /** Keeps something that Atrium adds to the rules itself, so the program has to look again. */
-  async function tell(what: 'neverChange' | 'followersToo', of: object) {
+  async function tell(what: 'neverChange' | 'followersToo' | 'setPeople', of: object) {
     try {
       await desk!.ask(what, { profileId: profile!, ...of })
       unsay()
@@ -203,6 +204,8 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
     }
   }
   const is = deployed && now?.profile === profile ? now?.is : undefined
+  const before = is?.people_before
+  const isOther = !!is && !same(rules, is.saved ?? none)
 
   /** Nothing until the program has answered. */
   const [played, setPlayed] = useState<Played | null>()
@@ -243,8 +246,11 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
     looking: !!is && (now!.rules !== rules || now!.turn !== turn || now!.of !== deployed),
     /** Back to what was saved last, if there is anything else now. */
     undo:
-      is && !busy && now!.of === deployed && !same(rules, is.saved ?? none)
-        ? () => choose(is.saved ?? none)
+      is && !busy && now!.of === deployed && (isOther || before)
+        ? () => {
+            if (before) void tell('setPeople', { people: before })
+            if (isOther) choose(is.saved ?? none)
+          }
         : undefined,
     error,
     saving,

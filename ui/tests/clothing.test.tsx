@@ -258,6 +258,24 @@ test('one press leaves somebody alone, in the next deploy too', async () => {
   await press('New clothes for followers')
   await until(() => followers() === 'On')
   await until(() => status().startsWith('2 people'))
+  // Both go back too, and to nothing as long as nothing is saved.
+  await press('Undo changes')
+  await until(() => status() === '2 mods have clothes that nobody wears yet.')
+  await press('Dress everyone')
+  await until(() => status().startsWith('2 people'))
+  expect(followers()).toBe('Off')
+  await open('Guards')
+  expect(lines().map(([, , never]) => never)).toEqual([undefined, undefined])
+  await press('First of the Guards')
+  await press('Never change: First of the Guards')
+  await until(() => status().startsWith('1 person'))
+  await open('General')
+  // The way to somebody whom only the player knows.
+  await press('Married? Find your spouse and press Never change')
+  expect(lines()).toHaveLength(4)
+  await open('General')
+  await press('New clothes for followers')
+  await until(() => status().startsWith('2 people'))
   await press('Save and deploy')
   await until(() => document.querySelector('.at-note'))
   const list = JSON.parse(readFileSync(data('Atrium clothing.json'), 'utf8')) as { people: object }
@@ -272,6 +290,9 @@ test('one press leaves somebody alone, in the next deploy too', async () => {
   await until(() => status() === '4 people get new clothes once you save.')
   await press('First of the Guards')
   expect(button('Never change: First of the Guards')).toBeDefined()
+  await press('Undo changes')
+  await until(() => status().endsWith('it is saved.'))
+  expect(button('Can change again: First of the Guards')).toBeDefined()
 })
 
 test('a group comes to its place, and a mod can be for nobody', async () => {
@@ -579,11 +600,15 @@ test('it only offers groups that are in the game, and finds somebody in a long l
   expect(status()).toBe('150 people get new clothes once you save.')
   await open('Guards')
   expect(lines()).toHaveLength(100)
-  expect(text('.at-pane')).toContain('And 50 more.')
   expect(text('.at-pane')).not.toContain('Who keeps their own clothes')
+  await press('Show more (50)')
+  expect(lines()).toHaveLength(150)
+  expect(text('.at-pane')).not.toContain('Show more')
   await find('guard 149')
   expect(lines()).toEqual([['Guard 149 (Guards)', 'Plate']])
-  expect(text('.at-pane')).not.toContain('more. Search')
+  // Another search starts at the top again.
+  await find('guard')
+  expect(lines()).toHaveLength(100)
   await find('Lydia')
   expect(text('.at-pane')).toBe('No adult has this name.')
   await sort('Odd', 'fine')
@@ -1433,7 +1458,8 @@ test('the sliders say how many wear each type, and never more than all', async (
     ...{ people: 200, all: 210, types, others: 3, wear },
   })
   const sent = await made(({ general }) => {
-    const plan = general && { women: share({ light: 31 }), men: share({}) }
+    const men = { ...share({}), nothing: { Argonian: 1200, Khajiit: 3 } }
+    const plan = general && { women: share({ light: 31 }), men }
     return { ...RACK, plan: { ...RACK.plan!, general: plan } }
   })
   const general = async () => {
@@ -1453,6 +1479,9 @@ test('the sliders say how many wear each type, and never more than all', async (
   await slide('Women: Light armor', 30)
   expect(await general()).toEqual({ women: { light: 30 }, men: {}, others: false })
   expect(row('Women: Light armor')).toBe('30%31 people')
+  expect(text('.at-pane')).toContain(
+    'None of your mods has clothes for Argonian men (1,200) and Khajiit men (3). They keep their own.',
+  )
   // All others say what people really wear, and how to get back to that.
   expect(row('Men: Light armor')).toBe('50%Automatic')
   expect(row('Women: Simple clothes')).toBe('40%Automatic')

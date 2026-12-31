@@ -5,6 +5,7 @@ use crate::person::{Fits, same, several_records};
 use crate::rules::{
     self, Groups, People, Rule, Sex, Who, by_chance, first_record, is_placeholder, wearable,
 };
+use crate::types::CLOTHES;
 use atrium_plugins::{Game, Id};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -50,6 +51,9 @@ pub struct Share {
     pub others: usize,
     /// What all of `people` have on in the end, whoever decided it.
     pub wear: BTreeMap<Kind, usize>,
+    /// How many people of a race can wear nothing that the mods have for the body.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub nothing: BTreeMap<String, usize>,
 }
 
 #[derive(Clone, Debug, Default, Serialize)]
@@ -262,6 +266,7 @@ impl Everybody<'_> {
                 shares.of(female).types.insert(**kind, count);
             }
             open.retain(|one| general.others && !one.is_special);
+            let mut bare = HashSet::new();
             for one in open {
                 let what = self.what(Kind::of(one.now), one, &mut able);
                 // They have clothes of the game on.
@@ -274,6 +279,17 @@ impl Everybody<'_> {
                     };
                     let ids = chosen.entry((female, same)).or_default();
                     ids.insert(one.seen.person.npc.id);
+                } else if self.has_nothing(one, &mut able) {
+                    kept.insert(one.seen.person.npc.id, "nothing new is made for their race");
+                    if bare.insert(one.whose) {
+                        let races = one.seen.person.races(game);
+                        let race = races.first().map_or("", |race| match &*race.name {
+                            "" => &race.editor_id,
+                            name => name,
+                        });
+                        let nothing = &mut shares.of(female).nothing;
+                        *nothing.entry(race.into()).or_default() += 1;
+                    }
                 }
             }
         }
@@ -380,6 +396,19 @@ impl Everybody<'_> {
         let others = [any, of_game].into_iter().filter(|_| !one.is_special);
         let mut all = own.chain(others);
         all.find(|same| able.is_able(self, *same, one))
+    }
+
+    /// If the mods have clothes, but none of any type that this one can wear.
+    fn has_nothing(&self, one: &One, able: &mut Able) -> bool {
+        let all = CLOTHES.map(|main| Same {
+            kind: Kind::of(main),
+            now: None,
+            group: None,
+            owner: None,
+            of_game: false,
+        });
+        !all.iter().any(|same| able.is_able(self, *same, one))
+            && all.iter().any(|same| !able.bodies[same].is_empty())
     }
 
     /// Something on top of the clothes for some of all women or men.

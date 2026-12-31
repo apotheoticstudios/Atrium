@@ -88,6 +88,17 @@ impl Store {
         })
     }
 
+    /// The choices in the lists of the profile, by what each list is for.
+    fn listed_people(&self, profile_id: &str) -> Result<Vec<(&'static str, People)>> {
+        let rows = read_rows(&self.0, profile_id)?;
+        let mut lists = Vec::new();
+        for (subject, name) in LISTS {
+            let list: Option<List> = self.made_list(&rows, subject, name)?;
+            lists.extend(list.and_then(|list| Some((subject, list.people?))));
+        }
+        Ok(lists)
+    }
+
     /// Without a record they are as in the lists of the profile, which can be from another PC.
     pub(crate) fn people(&self, profile_id: &str) -> Result<People> {
         let sql = "SELECT choices FROM people WHERE profile_id=?1";
@@ -96,13 +107,14 @@ impl Store {
         if let Some(people) = kept.and_then(|text| serde_json::from_str(&text).ok()) {
             return Ok(people);
         }
-        let rows = read_rows(&self.0, profile_id)?;
-        let mut lists = Vec::new();
-        for (subject, name) in LISTS {
-            let list: Option<List> = self.made_list(&rows, subject, name)?;
-            lists.extend(list.and_then(|list| list.people));
-        }
-        Ok(joined(lists))
+        Ok(joined(self.listed_people(profile_id)?))
+    }
+
+    /// What was saved last, for the tool with this list. None if that says the same, or if the
+    /// other tool has saved what it is now.
+    pub(crate) fn people_before(&self, profile_id: &str, subject: &str) -> Result<Option<People>> {
+        let now = self.people(profile_id)?;
+        Ok(before(&now, self.listed_people(profile_id)?, subject))
     }
 
     pub(crate) fn never_change(&self, profile_id: &str, ids: Vec<String>, on: bool) -> Result<()> {
@@ -121,7 +133,7 @@ impl Store {
         self.keep_people(profile_id, &people)
     }
 
-    fn keep_people(&self, profile_id: &str, people: &People) -> Result<()> {
+    pub(crate) fn keep_people(&self, profile_id: &str, people: &People) -> Result<()> {
         let text = serde_json::to_string(people).expect("only texts and a switch");
         let sql = "INSERT INTO people VALUES(?1,?2)
                    ON CONFLICT(profile_id) DO UPDATE SET choices=excluded.choices";
@@ -130,21 +142,29 @@ impl Store {
     }
 }
 
+fn before(now: &People, lists: Vec<(&str, People)>, subject: &str) -> Option<People> {
+    let own = lists.iter().find(|(of, _)| *of == subject);
+    let own = own.map(|(_, people)| people.clone());
+    let is_saved = lists.iter().any(|(_, people)| people == now);
+    let all = joined(lists);
+    (!is_saved && all != *now).then(|| own.unwrap_or(all))
+}
+
 /// Whoever is left alone in one of the lists stays so. Followers are only in if no list says no.
-fn joined(lists: Vec<People>) -> People {
+fn joined(lists: Vec<(&str, People)>) -> People {
     People {
-        followers: !lists.is_empty() && lists.iter().all(|list| list.followers),
-        never: lists.into_iter().flat_map(|list| list.never).collect(),
+        followers: !lists.is_empty() && lists.iter().all(|(_, list)| list.followers),
+        never: lists.into_iter().flat_map(|(_, list)| list.never).collect(),
     }
 }
 
 #[test]
 fn the_more_careful_list_wins() {
-    let list = |id: &str, followers| People {
-        never: [id.to_owned()].into(),
-        followers,
+    let list = |id: &str, followers| {
+        let never = [id.to_owned()].into();
+        ("", People { never, followers })
     };
-    let all = |of: Vec<People>| {
+    let all = |of: Vec<_>| {
         let all = joined(of);
         (Vec::from_iter(all.never).join(" "), all.followers)
     };
@@ -155,4 +175,25 @@ fn the_more_careful_list_wins() {
         all(vec![list("a", true), list("a", false)]),
         ("a".into(), false)
     );
+}
+
+#[test]
+fn undo_takes_back_only_what_no_tool_has_saved() {
+    let of = |ids: &[&str], followers| People {
+        never: ids.iter().map(|id| id.to_string()).collect(),
+        followers,
+    };
+    let (none, one, two) = (of(&[], false), of(&["a"], false), of(&["a", "b"], true));
+    let lists = || vec![("clothes", one.clone()), ("looks", none.clone())];
+    assert_eq!(before(&two, lists(), "clothes"), Some(one.clone()));
+    assert_eq!(before(&two, lists(), "looks"), Some(none.clone()));
+    // The tool for clothes has saved this, so the one for looks does not take it away.
+    assert_eq!(before(&one, lists(), "looks"), None);
+    // Without a list of its own, the other one says it.
+    assert_eq!(
+        before(&two, vec![("looks", one.clone())], "clothes"),
+        Some(one)
+    );
+    assert_eq!(before(&two, vec![], "clothes"), Some(none.clone()));
+    assert_eq!(before(&none, vec![], "clothes"), None);
 }

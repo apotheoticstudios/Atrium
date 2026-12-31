@@ -37,3 +37,6 @@ export type Card = {
     paints: string[]
   } | null
 }
+
+/** Which NPCs stay as they are, by their IDs, and whether the rules are also about followers. */
+export type People = { never: string[]; followers: boolean }

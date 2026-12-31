@@ -213,6 +213,8 @@ pub const STYLES: &[Style] = &[
         ARMOR,
         &[
             "imperial",
+            "colovian",
+            "nibenese",
             "legion",
             "legionnaire",
             "legionary",
@@ -381,7 +383,15 @@ pub const STYLES: &[Style] = &[
         "Chitin and bonemold",
         ARMOR,
         &[
-            "chitin", "bonemold", "netch", "redoran", "indoril", "dunmer", "telvanni", "hlaalu",
+            "ashlander",
+            "chitin",
+            "bonemold",
+            "netch",
+            "redoran",
+            "indoril",
+            "dunmer",
+            "telvanni",
+            "hlaalu",
         ],
     ),
     style(
@@ -474,7 +484,7 @@ pub const STYLES: &[Style] = &[
     style(
         "royal",
         "Royal",
-        &[Main::Robes, Main::Fine],
+        &[Main::Fine, Main::Robes],
         &[
             "royal", "regal", "king", "queen", "prince", "princess", "jarl", "emperor", "empress",
             "crown",
@@ -658,6 +668,7 @@ pub const STYLES: &[Style] = &[
             "adventurer",
             "hunter",
             "redguard",
+            "hammerfell",
             "alik",
             "gypsy",
             "ranger",
@@ -681,7 +692,7 @@ pub const STYLES: &[Style] = &[
         "dunmer",
         "Dunmer",
         CLOTH,
-        &["dunmer", "dunmeri", "morrowind", "dark elf"],
+        &["dunmer", "dunmeri", "morrowind", "ashlander", "dark elf"],
     ),
     // Below clothes.
     style(
@@ -905,9 +916,13 @@ const FINE: &[&str] = &[
 const SIMPLE: &[&str] = &["poor", "commoner", "common", "simple", "plain"];
 /// Clothes without a word for how good they are.
 const GARMENTS: &[&str] = &[
-    "clothes", "clothing", "outfit", "dress", "shirt", "blouse", "tunic", "vest", "jacket", "coat",
-    "trousers", "pants", "skirt", "corset", "garb", "attire", "kimono", "suit", "overalls",
+    "clothes", "clothing", "dress", "shirt", "blouse", "tunic", "vest", "jacket", "coat",
+    "trousers", "pants", "skirt", "corset", "kimono", "overalls", "doublet", "jerkin", "tabard",
+    "surcoat", "gambeson", "kaftan", "caftan", "toga", "bodice", "kilt", "breeches", "leggings",
+    "frock",
 ];
+/// The same, but armor that its mod made cloth can have these too.
+const OUTFITS: &[&str] = &["outfit", "garb", "attire", "suit"];
 
 /// What the name of something says that is no armor.
 pub fn cloth_of(words: &[String]) -> Option<Main> {
@@ -918,11 +933,15 @@ pub fn cloth_of(words: &[String]) -> Option<Main> {
         (Main::Simple, SIMPLE),
     ];
     let by_list = lists.iter().find(|(_, list)| has(words, list));
+    let is_cloth = has(words, GARMENTS);
     let by_style = || {
         let mut all = STYLES.iter().filter(|style| CLOTHES.contains(&style.of[0]));
         let is_one = |style: &&Style| {
-            // A warm dress can be anything, and armor has the first of these too.
-            !["vampire", "warm", "dress", "dunmer"].contains(&style.id) && has(words, style.words)
+            // A warm dress can be anything, and the first of these is for armor too.
+            let all = ["vampire", "warm", "dress", "dunmer", "morrowind"];
+            // A shirt from Whiterun is no armor of its guards.
+            let is_armor = is_cloth && ARMOR.contains(&style.of[0]);
+            !all.contains(&style.id) && !is_armor && has(words, style.words)
         };
         all.find(is_one).map(|style| style.of[0])
     };
@@ -935,7 +954,7 @@ pub fn is_robe(words: &[String]) -> bool {
 
 /// If the name only says that it is something to wear.
 pub fn is_garment(words: &[String]) -> bool {
-    has(words, GARMENTS)
+    has(words, GARMENTS) || has(words, OUTFITS)
 }
 
 /// Clothes that leave much bare. Also as a part of a word, as in `SilkBikinitop`.
@@ -1620,6 +1639,33 @@ mod tests {
         // The name that the player reads counts first.
         let names = [words("Wisp Dress"), words("ArmorStormcloakCuirass")];
         assert_eq!(style_of(Main::Fine, &names), Some("dress"));
+    }
+
+    #[test]
+    fn a_shirt_is_no_armor() {
+        for (name, main) in [
+            ("Nord Shirt", None),
+            ("Whiterun Dress", None),
+            ("Fur Coat", None),
+            ("Colovian Doublet", None),
+            // It says who wears it.
+            ("Pirate Shirt", Some(Main::Simple)),
+            ("Queen's Dress", Some(Main::Fine)),
+            ("Mage Dress", Some(Main::Robes)),
+            // The people of Raven Rock wear that.
+            ("Dunmer Outfit", None),
+            // Armor that its mod made cloth.
+            ("Knight Outfit", Some(Main::Heavy)),
+            ("Assassin Suit", Some(Main::Light)),
+        ] {
+            assert_eq!(cloth_of(&words(name)), main, "{name}");
+        }
+        assert!(is_garment(&words("Colovian Doublet")));
+        let style = |main, name: &str| style_of(main, &[words(name)]);
+        assert_eq!(style(Main::Heavy, "Colovian Cuirass"), Some("imperial"));
+        assert_eq!(style(Main::Light, "Ashlander Armor"), Some("morrowind"));
+        assert_eq!(style(Main::Simple, "Ashlander Tunic"), Some("dunmer"));
+        assert_eq!(style(Main::Simple, "Hammerfell Kaftan"), Some("traveler"));
     }
 
     #[test]

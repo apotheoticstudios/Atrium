@@ -97,6 +97,8 @@ pub struct Clothing {
     /// The rules that the clothing in the profile was made with.
     saved: Option<Rules>,
     people: People,
+    /// Where "Undo changes" takes `people` back to, if they changed since then.
+    people_before: Option<People>,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Choices {
@@ -271,6 +273,7 @@ impl Store {
             choices,
             plan,
             saved,
+            people_before: self.people_before(&target.id, SUBJECT)?,
             people,
         })
     }
@@ -840,6 +843,7 @@ mod tests {
         let people = json!({ "never": [first], "followers": true });
         let now = ask(&mut world, &guards).unwrap();
         assert_eq!((&now["people"], &now["needed"]), (&people, &json!(true)));
+        assert_eq!(now["people_before"], nobody);
         // The other one is a follower.
         assert_eq!(
             now["plan"]["npcs"][0]["name"],
@@ -856,6 +860,7 @@ mod tests {
         let list: Value =
             serde_json::from_slice(&fs::read(data(&world).join(LIST)).unwrap()).unwrap();
         assert_eq!(list["people"], people);
+        assert_eq!(now["people_before"], Value::Null);
         world.store.0.execute("DELETE FROM people", []).unwrap();
         assert_eq!(ask(&mut world, &guards).unwrap()["people"], people);
     }

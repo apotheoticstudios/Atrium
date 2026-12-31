@@ -5978,6 +5978,38 @@ fn general(general: Value) -> Value {
 }
 
 #[test]
+fn it_says_whom_the_mods_have_nothing_for() {
+    let own = 0x0100_0000;
+    let race = [
+        race_data(false, 1.0),
+        text("FULL", "Argonian"),
+        link("KWDA", PEOPLE),
+    ];
+    let mut swamp = of_mod().record("RACE", own | 0x970, "SwampRace", &race);
+    for (id, sex) in [(0x971, 0), (0x972, 0), (0x973, 1)] {
+        let race = link("RNAM", own | 0x970);
+        let fields = [base(sex, 0), race, link("DOFT", 0xE01), member(0x9A4)];
+        swamp = swamp.record("NPC_", own | id, &format!("Scale{id}"), &fields);
+    }
+    let folder = city_with("nothing", &[("Swamp.esp", swamp.bytes())]);
+    let ask = |shares| run(&folder, "plan", Some(general(shares))).unwrap();
+    let plan = ask(json!({"others": true}));
+    let nothing = |who: &str| plan["general"][who]["nothing"].clone();
+    assert_eq!(nothing("men"), json!({"Argonian": 2}));
+    assert_eq!(nothing("women"), json!({"Argonian": 1}));
+    let why = "nothing new is made for their race";
+    let mut not = told(&plan).1;
+    not.retain(|text| text.contains(why));
+    assert_eq!(
+        not,
+        [0x971, 0x972, 0x973].map(|id| format!("Scale{id}: {why}"))
+    );
+    // Only if they should have something.
+    let some = ask(json!({"men": {"light": 10}}));
+    assert_eq!(some["general"]["men"]["nothing"], Value::Null);
+}
+
+#[test]
 fn sliders_give_exactly_as_many_as_they_say() {
     let folder = county("sliders");
     let plan = |shares: Value| run(&folder, "plan", Some(general(shares))).unwrap();
