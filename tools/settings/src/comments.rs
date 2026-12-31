@@ -80,7 +80,7 @@ pub fn explain(setting: &mut Setting, windows: Option<bool>) {
         _ => value.as_str().unwrap_or("+").to_owned(),
     };
     let of_windows = windows == Some(true);
-    let is_named = has_name_of_key(id, help, text.contains('+'));
+    let is_named = has_name_of_key(id, help, text.contains('+')) || chords::is_press(&text);
     let keys = chords::read(&text, help, of_windows).filter(|_| is_named);
     if let Some((form, keys)) = keys {
         (*kind, *value) = (Kind::key(of_windows, form), keys);
@@ -177,18 +177,6 @@ fn is_switch(id: &str, help: &str) -> bool {
         return is(off, &["off", "disabled", "no", "false"])
             && is(on, &["on", "enabled", "yes", "true"]);
     }
-    let has = |words: &[&str], of: &[String]| of.iter().any(|word| words.contains(&&**word));
-    let said = words(help);
-    if !names.is_empty() || has(&["2"], &said) {
-        return false;
-    }
-    let text = format!(" {} ", said.join(" "));
-    if SWITCHES
-        .iter()
-        .any(|one| text.contains(&format!(" {one} ")))
-    {
-        return true;
-    }
     let own = words(
         id.split(':')
             .next()
@@ -198,6 +186,25 @@ fn is_switch(id: &str, help: &str) -> bool {
             .unwrap_or_default(),
     );
     let own = own.strip_prefix(&["force".to_owned()][..]).unwrap_or(&own);
+    let said = words(help);
+    let is_plain = matches!(own, [one] if ["enable", "enabled"].contains(&&**one));
+    if !names.is_empty() || is_plain || said.iter().any(|word| word == "2") {
+        return names.is_empty() && is_plain;
+    }
+    let text = format!(" {} ", said.join(" "));
+    let says = |all: &[&str]| all.iter().any(|one| text.contains(&format!(" {one} ")));
+    // As in `How many seconds it stays (0 = off)`.
+    if says(&SWITCHES) || says(&OFF) && !is_counted(own) {
+        return true;
+    }
+    // As in `If scripts should wait`.
+    if !is_counted(own)
+        && !has_digit(&said)
+        && (said.first().is_some_and(|word| WHETHER.contains(&&**word))
+            || text.starts_with(" if ") && text.contains(" should "))
+    {
+        return true;
+    }
     let ends = |words: &[&str]| {
         [own.first(), own.last()]
             .into_iter()
@@ -208,44 +215,58 @@ fn is_switch(id: &str, help: &str) -> bool {
     ends(&["enable", "enabled", "disable", "disabled"])
         || own.first().is_some_and(|word| VERBS.contains(&&**word))
             && own.len() > 1
-            && !has(&COUNTED, own)
-            && !said
-                .iter()
-                .any(|word| word.starts_with(|c: char| c.is_ascii_digit()))
+            && !is_counted(own)
+            && !has_digit(&said)
+}
+
+fn is_counted(name: &[String]) -> bool {
+    name.iter().any(|word| COUNTED.contains(&&**word))
+}
+
+fn has_digit(words: &[String]) -> bool {
+    words
+        .iter()
+        .any(|word| word.starts_with(|c: char| c.is_ascii_digit()))
 }
 
 /// What a text says of a number that is only 0 or 1.
-const SWITCHES: [&str; 18] = [
+const SWITCHES: [&str; 12] = [
     "0 or 1",
     "1 or 0",
     "0 1",
     "1 0",
     "1 to enable",
-    "0 to disable",
     "1 to turn",
-    "0 to turn",
     "1 enable",
-    "0 disable",
     "1 enabled",
-    "0 disabled",
     "1 enables",
-    "0 disables",
     "1 on",
-    "0 off",
     "boolean",
     "bool",
 ];
+/// The same, but others can be numbers.
+const OFF: [&str; 6] = [
+    "0 to disable",
+    "0 to turn",
+    "0 disable",
+    "0 disabled",
+    "0 disables",
+    "0 off",
+];
+/// How the explanation of a switch starts.
+const WHETHER: [&str; 5] = ["whether", "enable", "enables", "disable", "disables"];
 const VERBS: [&str; 14] = [
     "show", "hide", "use", "allow", "skip", "is", "has", "should", "can", "only", "ignore", "keep",
     "prevent", "do",
 ];
 /// Names of numbers that can be more than 1.
 #[rustfmt::skip]
-const COUNTED: [&str; 38] = [
+const COUNTED: [&str; 45] = [
     "count", "number", "num", "amount", "delay", "time", "duration", "interval", "timeout", "level",
     "max", "min", "maximum", "minimum", "limit", "mode", "type", "style", "color", "colour", "index",
     "id", "size", "scale", "rate", "speed", "chance", "distance", "range", "radius", "key",
-    "threshold", "percent", "multiplier", "mult", "opacity", "alpha", "version",
+    "threshold", "percent", "multiplier", "mult", "opacity", "alpha", "version", "seconds", "ms",
+    "milliseconds", "minutes", "hours", "days", "frames",
 ];
 
 /// The words of a text or of a name such as `ShowLamps`, in lower case. `0/1` is two of them.
@@ -337,6 +358,12 @@ fn has_name_of_key(id: &str, help: &str, has_many: bool) -> bool {
                 .last()
                 .is_some_and(|word| ["keys", "hotkeys"].contains(&&**word))
         || matches!(&words[..], [.., a, b] if is_key(a) && b == "code");
+    // As in `Toggle` below `[Hotkeys]`, where a time can stand too.
+    let place = id.split_once(':').map_or("", |(_, section)| section);
+    let is_among_keys = self::words(place).last().is_some_and(|word| {
+        is_key(word) || ["keys", "hotkeys", "keybinds", "keybindings"].contains(&&**word)
+    });
+    let is_named = is_named || is_among_keys && !is_counted(&words);
     let not = ["gamepad", "controller", "xinput"];
     let all = [self::words(id), self::words(help)].concat();
     is_named && !all.iter().any(|word| not.contains(&&**word))
@@ -472,6 +499,13 @@ fn starts(line: &str) -> Vec<(usize, usize, i64)> {
         let after = line[end..].trim_start();
         let signs = ["=>", "->", "=", ":", ")", "-", "–", "—"];
         let Some(sign) = signs.iter().find(|sign| after.starts_with(**sign)) else {
+            // A table, as in `0  Left   1  Right`.
+            let is_wide = |space: &str| space.starts_with("  ") || space.starts_with('\t');
+            let is_first = before.trim().is_empty() || is_wide(&before[before.trim_end().len()..]);
+            let is_table = is_first && is_wide(&line[end..line.len() - after.len()]);
+            if is_table && after.starts_with(char::is_alphabetic) {
+                all.push((start, line.len() - after.len(), number));
+            }
             continue;
         };
         let name = &after[sign.len()..];
@@ -487,7 +521,8 @@ fn starts(line: &str) -> Vec<(usize, usize, i64)> {
         }
         let name = name.trim_start();
         let is_name = |c: char| c.is_alphabetic() || is_equal && c.is_ascii_digit();
-        if name.starts_with(is_name) {
+        // As in `1 - + Warnings`, and `0: "[name]"`.
+        if name.starts_with(is_name) || name.starts_with("+ ") || name.starts_with('"') {
             all.push((start, line.len() - name.len(), number));
         }
     }
@@ -496,6 +531,10 @@ fn starts(line: &str) -> Vec<(usize, usize, i64)> {
 
 /// The first sentence, without what is around the list.
 fn short(name: &str) -> String {
+    let quoted = name.strip_prefix('"').and_then(|name| name.split_once('"'));
+    if let Some((name, _)) = quoted {
+        return name.trim().into();
+    }
     let mut open = 0;
     let end = name.char_indices().find(|&(at, c)| {
         open += match c {
@@ -558,6 +597,15 @@ mod tests {
             ),
             ("On at once: 1 = on; 0 = off.", "0 Off | 1 On"),
             ("* 1) Left\n* 2) Right", "1 Left | 2 Right"),
+            (
+                "Where it is.\n  0  Left     1  Middle (default)\n  2  Right    3\tNowhere",
+                "0 Left | 1 Middle (default) | 2 Right | 3 Nowhere",
+            ),
+            ("0 - Errors\n1 - + Warnings", "0 Errors | 1 + Warnings"),
+            (
+                "0: \"[name]\"\n1: \"[name]. [title]\"",
+                "0 [name] | 1 [name]. [title]",
+            ),
             ("-1 -> always\n0 -> never", "-1 Always | 0 Never"),
             ("0 - left or 1 - right", "0 Left | 1 Right"),
             ("0 - left and 1 - right", "0 Left | 1 Right"),
@@ -695,6 +743,15 @@ mod tests {
             ("Disable Lamp", "0 off 1 on 2 both", false),
             ("Enabler", "Who lights it", false),
             ("Lamp:Enable", "", false),
+            (
+                "iBurnSeconds:Main",
+                "How many seconds it burns (0 = off).",
+                false,
+            ),
+            ("Enable:Main", "Works since 1.21, up to 2 lamps", true),
+            ("Lamp:Main", "If the lamp should burn at night", true),
+            ("Lamp:Main", "Whether it burns", true),
+            ("Lamp:Main", "If it is 0, nothing should burn", false),
         ] {
             assert_eq!(is_switch(id, help), expected, "{id} {help}");
         }

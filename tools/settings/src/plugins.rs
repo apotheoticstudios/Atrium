@@ -511,6 +511,10 @@ fn text(file: &Path) -> Result<String, String> {
 
 fn lines(text: &str, toml: bool) -> Vec<Line<'_>> {
     let all = ini::entries(text);
+    // Where the windows of a plugin stood in the game. ImGui writes that down, and nobody sets it.
+    if text.lines().any(|line| line.starts_with("[Window][")) {
+        return Vec::new();
+    }
     let place = |e: &ini::Entry| (e.section.to_lowercase(), e.key.to_lowercase());
     let mut times = HashMap::new();
     for entry in &all {

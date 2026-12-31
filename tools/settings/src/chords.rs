@@ -15,6 +15,80 @@ pub enum Form {
     List,
     /// `F1`
     Name,
+    /// `RCtrl+N`
+    Names,
+}
+
+/// The names in the library CLibUtil for keys, from this one on. Many plugins use it. It does not care
+/// about large letters and spaces. Read from its `hotkeys.hpp` (MIT) on 2026-12-31.
+const OF_CLIB: [(i64, &str); 9] = [
+    (
+        1,
+        "Esc 1 2 3 4 5 6 7 8 9 0 - = Backspace Tab Q W E R T Y U I O P [ ] Enter Ctrl A S D F G H J K L \
+         ; ' ` Shift \\ Z X C V B N M , . / RShift Num* Alt Space CapsLock F1 F2 F3 F4 F5 F6 F7 F8 F9 \
+         F10 NumLock ScrollLock Num7 Num8 Num9 Num- Num4 Num5 Num6 Num+ Num1 Num2 Num3 Num0 NumDel",
+    ),
+    (87, "F11 F12"),
+    (156, "NumEnter RCtrl"),
+    (181, "Num/"),
+    (183, "PrintScreen RAlt"),
+    (199, "Home Up PageUp"),
+    (203, "Left"),
+    (205, "Right"),
+    (207, "End Down PageDown Insert Delete"),
+];
+/// The same for the mouse, its wheel and the controller, from 256 on.
+const BUTTONS: &str = "LeftMouseButton RightMouseButton MiddleMouseButton Mouse3 Mouse4 Mouse5 Mouse6 Mouse7 \
+    MouseWheelUp MouseWheelDown DPadUp DPadDown DPadLeft DPadRight Start Back LThumb RThumb LShoulder \
+    RShoulder GamepadA GamepadB GamepadX GamepadY LTrigger RTrigger";
+/// Other names there for the same keys.
+const ALSO: [(&str, i64); 17] = [
+    ("control", 29),
+    ("rightshift", 54),
+    ("numplus", 78),
+    ("rcontrol", 157),
+    ("rightctrl", 157),
+    ("rightcontrol", 157),
+    ("printscrn", 183),
+    ("rightalt", 184),
+    ("ins", 210),
+    ("del", 211),
+    ("lmb", 256),
+    ("rmb", 257),
+    ("mmb", 258),
+    ("scrollwheelup", 264),
+    ("scrollwheeldown", 265),
+    ("lbumper", 274),
+    ("rbumper", 275),
+];
+
+fn of_clib() -> impl Iterator<Item = (i64, &'static str)> {
+    let all = OF_CLIB.into_iter().chain([(256, BUTTONS)]);
+    all.flat_map(|(first, names)| (first..).zip(names.split(' ')))
+}
+
+/// The keys of `RCtrl + N`.
+fn all_named(text: &str) -> Option<Vec<i64>> {
+    let text = text
+        .to_lowercase()
+        .replace(' ', "")
+        .replace("num+", "numplus");
+    let key = |name: &str| {
+        let mut all = of_clib();
+        let key = all.find(|(_, own)| own.eq_ignore_ascii_case(name));
+        let also = || ALSO.iter().find(|(own, _)| *own == name).copied();
+        key.map(|(key, _)| key)
+            .or_else(|| also().map(|(_, key)| key))
+    };
+    text.split('+').map(key).collect()
+}
+
+/// Whether a text is one or more names of keys, with Shift, Ctrl or Alt for one of them. Then it is
+/// nothing else, whatever the name of its setting is.
+pub fn is_press(text: &str) -> bool {
+    all_named(text).is_some_and(|keys| {
+        keys.len() > 1 && held(keys[0]).is_some() && keys.iter().any(|key| held(*key).is_none())
+    })
 }
 
 /// Keys whose names are words. Those of F1 to F12 are below. If a key has two, the first one is
@@ -122,6 +196,12 @@ pub fn read(text: &str, help: &str, windows: bool) -> Option<(Form, Value)> {
         }
     };
     let number = |text: &str| code(text).or_else(|| text.parse().ok());
+    if number(text).is_none()
+        && (text.contains('+') || text.to_uppercase() != text)
+        && let Some(keys) = all_named(text)
+    {
+        return Some((Form::Names, together(&keys)));
+    }
     let split = |sign| {
         let parts = text.split(sign).map(str::trim);
         let keys: Option<Vec<_>> = parts.map(|part| number(part).and_then(own)).collect();
@@ -153,7 +233,7 @@ pub fn write(input: &str, form: Form, windows: bool) -> Result<String, String> {
             return Ok(match form {
                 Form::One if !windows => none.to_string(),
                 Form::One | Form::Comma | Form::List => "0".into(),
-                Form::Plus => String::new(),
+                Form::Plus | Form::Names => String::new(),
                 Form::Name => "NONE".into(),
             });
         }
@@ -174,6 +254,13 @@ pub fn write(input: &str, form: Form, windows: bool) -> Result<String, String> {
     };
     if form == Form::Name {
         return name_of(keys[0]).ok_or("a letter, a digit, or a key such as F1 or Home".into());
+    }
+    if form == Form::Names {
+        let name = |key: &i64| of_clib().find(|(own, _)| own == key).map(|(_, name)| name);
+        let names: Option<Vec<_>> = keys.iter().map(name).collect();
+        return names
+            .map(|names| names.join("+"))
+            .ok_or("a key with a name".into());
     }
     let numbers: Vec<_> = keys.iter().map(number).collect::<Result<_, _>>()?;
     let texts = numbers.iter().map(|number| match form {
@@ -255,13 +342,56 @@ mod tests {
             ("HOME", "", false, Form::Name, json!(199)),
             ("K", "", false, Form::Name, json!(37)),
             ("NONE", "", false, Form::Name, json!(0)),
+            (
+                "RCtrl+RShift+Backspace",
+                "",
+                false,
+                Form::Names,
+                json!("157+54+14"),
+            ),
+            ("Shift+Num+", "", false, Form::Names, json!("42+78")),
+            (
+                "Ctrl+LeftMouseButton",
+                "",
+                false,
+                Form::Names,
+                json!("29+256"),
+            ),
+            ("Insert", "", false, Form::Names, json!(210)),
         ] {
             assert_eq!(read(text, help, windows), Some((form, value.clone())));
             let input = value.as_str().map_or(value.to_string(), str::to_owned);
             assert_eq!(write(&input, form, windows).as_deref(), Ok(text));
         }
         assert_eq!(read("0x2F+0x2A", "", false), read("0x2A+0x2F", "", false));
-        for text in ["+5", "a+b", "Some words", "1, 2", "LB", "", "0x2A+0xFFFF"] {
+        assert_eq!(
+            read("rctrl + l", "", false),
+            read("RightControl+L", "", false)
+        );
+        assert_eq!(write("0", Form::Names, false).as_deref(), Ok(""));
+        // The library counts them itself, so a name at the wrong place would be another key.
+        let names = [
+            "F10", "NumDel", "F12", "RCtrl", "RAlt", "Delete", "RTrigger",
+        ];
+        let keys = names.map(|name| all_named(name).unwrap()[0]);
+        assert_eq!(keys, [68, 83, 88, 157, 184, 211, 281]);
+        for (text, is) in [
+            ("RCtrl + L", true),
+            ("A+B", false),
+            ("Shift", false),
+            ("Shift+Alt", false),
+        ] {
+            assert_eq!(is_press(text), is, "{text}");
+        }
+        for text in [
+            "+5",
+            "a+some",
+            "Some words",
+            "1, 2",
+            "LB",
+            "",
+            "0x2A+0xFFFF",
+        ] {
             assert_eq!(read(text, "", false), None, "{text}");
         }
         for (input, form, expected) in [

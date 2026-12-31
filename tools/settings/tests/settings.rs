@@ -2285,6 +2285,61 @@ fn a_damaged_file_gets_the_one_of_its_mod() {
 }
 
 #[test]
+fn keys_with_names_and_those_below_a_title_are_keys() {
+    let data = Data::new("named");
+    let _ = fs::remove_dir_all(data.0.join("MCM"));
+    for name in ["Lamp", "Rain", "Snow"] {
+        data.write(&format!("SKSE/Plugins/{name}.dll"), "");
+    }
+    let lamp = "[Hotkeys]\n; Lights it.\nsLight = RCtrl+N\nsAll=rctrl + rshift + Backspace\nsOne = Insert\n\
+                fHoldTime = 2\nsNone =\n[Main]\nsText = Shift+F1\nsWord = Insert\n";
+    data.write("SKSE/Plugins/Lamp.ini", lamp);
+    data.write(
+        "SKSE/Plugins/Rain.toml",
+        "[Rain.Key]\nToggle = 211 # Opens it (default: 87 = F11)\nOther = \"Ctrl+R\"\n",
+    );
+    // Where its windows stood is nothing to set.
+    let places = "[Window][Debug##Default]\nPos=60,60\nCollapsed=0\n\n[Docking][Data]\nSize=4\n";
+    data.write("SKSE/Plugins/Snow_ImGui.ini", places);
+    let all = data.list();
+    let mods = all["mods"].as_array().unwrap();
+    let names: Vec<_> = mods.iter().map(|one| &one["name"]).collect();
+    assert_eq!(names, ["Lamp.ini", "Rain.toml"]);
+    let of = |at: usize| {
+        let settings = mods[at]["pages"][0]["settings"].as_array().unwrap().iter();
+        let all = settings.map(|one| json!([one["kind"], one["value"], one["combo"]]));
+        Value::Array(all.collect())
+    };
+    assert_eq!(
+        of(0),
+        json!([
+            ["key", "157+49", true],
+            ["key", "157+54+14", true],
+            ["key", 210, true],
+            ["number", 2, null],
+            ["text", "", null],
+            ["key", "42+59", true],
+            ["text", "Insert", null],
+        ])
+    );
+    assert_eq!(of(1), json!([["key", 211, null], ["key", "29+19", true]]));
+    for (name, id, value) in [
+        ("Lamp.ini", "sLight:Hotkeys", "42+87"),
+        ("Lamp.ini", "sAll:Hotkeys", "0"),
+        ("Rain.toml", "Other:Rain.Key", "157+29+200"),
+        ("Rain.toml", "Toggle:Rain.Key", "88"),
+    ] {
+        data.run("set", &[name, id, value]).unwrap();
+    }
+    let new = lamp.replace("RCtrl+N", "Shift+F11");
+    let new = new.replace("rctrl + rshift + Backspace", "");
+    assert_eq!(data.text("SKSE/Plugins/Lamp.ini"), new);
+    let rain = data.text("SKSE/Plugins/Rain.toml");
+    assert!(rain.contains("Toggle = 88 #"), "{rain}");
+    assert!(rain.contains("\"RCtrl+Ctrl+Up\""), "{rain}");
+}
+
+#[test]
 fn a_thousand_files_take_a_moment() {
     let data = Data::new("thousand");
     for n in 0..1000 {
