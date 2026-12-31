@@ -1814,6 +1814,8 @@ export function Clothing({
   function about(mod: ClothingMod) {
     const { things } = closets.get(mod.name)!
     const worn = sizeOf(wearers.get(mod.name) ?? [])
+    const outfits = things.filter((one) => one.kind && !isOver(one))
+    const owners = [...new Set(outfits.map((one) => one.for))]
     const odd = things.filter(({ kind, creature }) => !kind && !creature).length
     const skimpy = things.filter(({ kind }) => kind && isBelow('skimpy', kind)).length
     const more = [
@@ -1826,7 +1828,11 @@ export function Clothing({
         {dressed > 0 && !looking && (
           <span>
             <Icon name="people" />
-            {worn ? `For ${people(worn)}` : 'Nobody gets it'}
+            {worn
+              ? `For ${people(worn)}`
+              : owners.length && !owners.includes(undefined)
+                ? `Made for ${list(owners.map(String))}, who wear something else`
+                : 'Nobody gets it'}
           </span>
         )}
         {amounts(mod).map(([kind, name, n]) => (

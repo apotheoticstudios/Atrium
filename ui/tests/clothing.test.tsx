@@ -1560,6 +1560,33 @@ test('what is for nobody is for nobody, also if somebody has it already', async 
   ])
 })
 
+test('a mod says for how many people it is, or why nobody gets it', async () => {
+  const heavy = [{ id: '0x1~Watch.esp', name: 'Plate', place: 'body', for: 'guards' }]
+  const hats = [{ id: '0x2~Watch.esp', name: 'Hat', place: 'head' }]
+  const watch = { ...{ name: 'Watch.esp', game: false, worn: 0, left_out: 0 }, unsorted: {} }
+  const both = {
+    ...watch,
+    name: 'Both.esp',
+    clothes: { heavy, robes: [{ id: '0x3~Both.esp', name: 'Robe' }] },
+  }
+  const mods = [...SHOP.mods, { ...watch, clothes: { heavy, hats } }, both]
+  const gets = { id: '0x9~Atrium clothing.esp', name: 'Silk', pieces: ['0x2~Shop.esp'] }
+  // Two records of one person.
+  const npcs = ['1', '2'].map((id) => ({
+    ...{ id, other_records: [id === '1' ? '2' : '1'], name: 'Lydia', rule: 'General', gets },
+  }))
+  const plan = { problems: [], npcs, not: [] }
+  await made(() => ({ ...SHOP, mods, plan }) as Clothing)
+  await press('Dress everyone')
+  await looked()
+  await open('Your mods')
+  expect(wardrobe().map((all) => all.slice(0, 2))).toEqual([
+    ['Both', 'Nobody gets it'],
+    ['Shop', 'For 1 person'],
+    ['Watch', 'Made for guards, who wear something else'],
+  ])
+})
+
 test('the card of a bandit shows what each of those wears that the game makes of it', async () => {
   const coat = { id: '0x3~Shop.esp', name: 'VelvetCoatSet' }
   const others = [{ id: '0x2~Shop.esp', name: 'Silk Dress' }]
