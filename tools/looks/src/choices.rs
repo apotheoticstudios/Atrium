@@ -25,9 +25,9 @@ struct PresetChoice {
     /// How much larger it makes the body, in percent of all of it, or smaller if below zero.
     #[serde(skip_serializing_if = "Option::is_none")]
     size: Option<i32>,
-    /// How wide and deep the trunk is, from the neck down.
+    /// Its outline at each height, for a plain dummy.
     #[serde(skip_serializing_if = "Option::is_none")]
-    form: Option<Vec<crate::form::Ring>>,
+    form: Option<crate::form::Form>,
     #[serde(flatten)]
     about: ForPage,
 }

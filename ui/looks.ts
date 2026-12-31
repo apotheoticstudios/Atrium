@@ -82,8 +82,11 @@ export type LooksPlayed = {
   notes: string[]
 }
 
-/** Of a body at one height, in thousandths of how tall it is: half of its width, its front and its back. */
-export type Ring = [wide: number, front: number, back: number]
+/** Around a part of a body at one height, in thousandths of how tall it is: how high it is, its middle from left to
+ * right and from back to front, and how far it goes from there to each side. */
+export type Ring = [up: number, x: number, y: number, ...sides: number[]]
+/** Each from the top. The other leg and arm are the same. */
+export type Form = [trunk: Ring[], leg: Ring[], arm: Ring[]]
 
 /** What the program for looks says about the deployed profile. */
 export type Looks = {
@@ -93,8 +96,8 @@ export type Looks = {
   groups: { name: string; npcs: number; women?: number; men?: number }[]
   /** Those that do not fit are for another body, going by their names. `size` is how much more room
    * the body takes with this shape than as it is built now, in percent, or less if below zero. `form`
-   * is for its picture, from the neck down to the hips. */
-  presets: (Tagged & { name: string; sex: Sex; fits: boolean; size?: number; form?: Ring[] })[]
+   * is for its picture. */
+  presets: (Tagged & { name: string; sex: Sex; fits: boolean; size?: number; form?: Form })[]
   /** `now` is the one that everybody has without a list. */
   skins: (Tagged & {
     name: string

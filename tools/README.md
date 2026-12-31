@@ -51,7 +51,7 @@ With `--until-closed`, a build and BodySlide end as soon as the input of the pro
 During a build, `Atrium progress.txt` in the output folder says how far it is, such as `137 412`.
 
 `--json` writes one object for a page in Atrium: `needed`, `installed` (the bodies to choose from, for women and for men), `automatic` (the body that is taken without an answer, for women and for men, `name` and `why`),
-`builds` (`body`, `preset`, `automatic`, `presets`, `from` with the mod of each, `sizes` with how much more room each gives the body than it has without a preset, in percent, or less if below zero, `sets`, `changed`), `choices` (sets for the same `mesh`: `chosen`, `automatic`, `sets`, `versions` with what is different in each name, `from`; `why` is `null` if nothing told which one is right), `types` (how many of these come with and without each of the three types), `fsmp` (whether the mod for physics is there),
+`builds` (`body`, `preset`, `automatic`, `presets`, `from` with the mod of each, `sizes` with how much more room each gives the body than it has without a preset, in percent, or less if below zero, `forms` with what the window draws a plain dummy of each from, as `form` in NPC looks below, `sets`, `changed`), `choices` (sets for the same `mesh`: `chosen`, `automatic`, `sets`, `versions` with what is different in each name, `from`; `why` is `null` if nothing told which one is right), `types` (how many of these come with and without each of the three types), `fsmp` (whether the mod for physics is there),
 `failed` (`set`, `why` from BodySlide's log, or `null`; also after a build in which nothing worked, if the log has a reason), `causes` (each reason for that once: `why`, `fix`, `mod`, `sets`), `guessed` (`set`, `why`, `mesh`), `without` (`mesh`, `sets`), `withoutGame` (bodies for which the clothes of the game itself have no version), `left` (what `--leave` named, in the same spelling: `mesh`, `sets` with the one first that would be built, its `mod`, and `bare` if the mod has no finished mesh, so nobody sees it),
 `pieces` (everything that is built: `set`, `mesh`, `mod`, and the `body` that it is built for), `bodySlide` (whether BodySlide is there, so a build can start), `unknownBodies`, `noFiles`, `children`, `twice` and `unreadable`.
 Beside each `mesh` can be a `part`, for a symbol: `body`, `boots`, `gloves`, `helmet` or `cloak`. The words in the name of the mesh and of its set tell it, and it is not there if they do not.
@@ -68,7 +68,7 @@ morphs. It is `null` before the first build, because all meshes are read for it.
 - `src/parts.rs`: says whether a mesh is boots, gloves, a helmet, a cloak or a piece for the body
 - `src/causes.rs`: says in plain words why sets were not built
 - `src/game.rs`: whether the clothes of the game itself have a version for the body. It reads the names in the archives with `looks/src/archives.rs`
-- `src/size.rs`: how much slimmer or fuller a preset makes the body. It reads the surface of the body with `looks/src/nif.rs`
+- `src/size.rs`: how much slimmer or fuller a preset makes the body, and its outline for a plain dummy (`looks/src/form.rs`). It reads the surface of the body with `looks/src/nif.rs`
 - `src/json.rs`: writes JSON
 - `src/main.rs`: the command line, starting BodySlide, and the check of the result
 
@@ -340,7 +340,7 @@ It changes nothing. It ends with 2 if something is certainly wrong. Guesses are 
 cargo run -p atrium-looks -- choices <Data folder> [<plugins.txt>]
 ```
 
-It prints JSON for a page: all presets, skins and paints that a rule can name. `fits` says, by the names, whether a preset, skin or paint is for the body that is installed. A preset also has `size`: how much more room it takes than the body as it is built now, in percent, or less if below zero. `form` is what the window draws a plain dummy from, as a tailor has it, **never the body itself**: 18 rings of the trunk from the neck down to the hips, each with half of its width, its front and its back, in thousandths of the height of the body, and without the arms. Without a body whose morphs can be read there is neither. A paint also has `sexes`, both if its names say nothing, and `texture` for its picture. `file` is the one in the Data folder that it is from, or the archive. A skin also has `colour`, like `#e2b59e`: the middle colour of its face, else of its hands or its body, for the first of its `sexes`, as light as it is in the game. Without a texture that can be read there is none. With the list of plugins it also has `groups`, with the number of people in each, who only count in the first one that fits, in the order in which their rules should stand.
+It prints JSON for a page: all presets, skins and paints that a rule can name. `fits` says, by the names, whether a preset, skin or paint is for the body that is installed. A preset also has `size`: how much more room it takes than the body as it is built now, in percent, or less if below zero. `form` is what the window draws a plain dummy from, as a shop has it, **never the body itself**: the outline of the trunk, of the right leg and of the right arm, every 2.5 % of the height from the top, as cloth would lie around it. Each has its height, its middle from left to right and from back to front, and how far it goes from there to 16 sides, in thousandths of the height of the body. Without a body whose morphs can be read there is neither, and without a trunk, legs or arms there is no `form`. A paint also has `sexes`, both if its names say nothing, and `texture` for its picture. `file` is the one in the Data folder that it is from, or the archive. A skin also has `colour`, like `#e2b59e`: the middle colour of its face, else of its hands or its body, for the first of its `sexes`, as light as it is in the game. Without a texture that can be read there is none. With the list of plugins it also has `groups`, with the number of people in each, who only count in the first one that fits, in the order in which their rules should stand.
 
 Each of them also says what it is:
 
@@ -454,7 +454,7 @@ The rules, from top to bottom:
 - `src/clothes.rs`: finds clothing without morphs
 - `src/shapes.rs`: the sliders of a preset, compared with the body
 - `src/size.rs`: how much larger or smaller they make it
-- `src/form.rs`: where the parts of a body are, and how wide its trunk is at each height, also for `outfits`
+- `src/form.rs`: where the parts of a body are, and its outline at each height, also for `outfits`
 - `src/played.rs`: what the log of the engine says about the last game
 - `src/list.rs`: the list for our engine
 - `src/write.rs`: the files for OBody NG and OSkin NG

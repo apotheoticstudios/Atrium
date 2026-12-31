@@ -1,6 +1,6 @@
 //! How a preset changes the body, as a few numbers. The names of presets rarely say that.
 use crate::files::{Files, below};
-use crate::form::{Parts, Ring, form};
+use crate::form::{Cuts, Form, Parts};
 use crate::kinds::Build;
 use crate::nif::{self, Moves, Point, Surface};
 use crate::rules::Sex;
@@ -11,6 +11,7 @@ use std::io;
 /// The body that is installed, for somebody heavy.
 pub struct Body {
     surface: Surface,
+    cuts: Option<Cuts>,
     morphs: HashMap<String, Moves>,
 }
 
@@ -29,7 +30,11 @@ impl Body {
         let mut moves = None;
         let morphs = BTreeSet::from([below("meshes", &morphs)]);
         files.read_all(&morphs, |_, file| moves = nif::moves(file))?;
-        Ok(moves.map(|morphs| Self { surface, morphs }))
+        Ok(moves.map(|morphs| Self {
+            cuts: Cuts::of(&surface.points, &surface.triangles),
+            surface,
+            morphs,
+        }))
     }
 
     /// Its points with these sliders, between somebody slim and somebody heavy. `None` if they are for
@@ -52,12 +57,9 @@ impl Body {
         is_known.then_some(points)
     }
 
-    /// How wide and how deep the trunk is at each height, from the top. `None` if something is missing.
-    pub fn form(&self, sliders: &[Slider]) -> Option<Vec<Ring>> {
-        let Surface {
-            points, triangles, ..
-        } = &self.surface;
-        form(points, &self.with(sliders)?, triangles)
+    /// For a plain dummy with these sliders. `None` if something of the body is missing.
+    pub fn form(&self, sliders: &[Slider]) -> Option<Form> {
+        self.cuts.as_ref()?.form(&self.with(sliders)?)
     }
 
     /// How much more there is of the body with these sliders, in percent of what it is now. `None` if
@@ -122,77 +124,5 @@ impl Body {
                 + a[2] * (b[0] * c[1] - b[1] * c[0])
         });
         parts.sum::<f32>().abs()
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::form::RINGS;
-
-    /// Not a body, only a straight post from the ground to 100. Beside it are two triangles, for an arm and
-    /// for its wrist, which is as low as the hips.
-    fn post() -> Body {
-        let mut points = Vec::new();
-        let mut triangles = Vec::new();
-        for z in 0..=10_u16 {
-            points.extend(
-                [[-10., -4.], [10., -4.], [10., 6.], [-10., 6.]]
-                    .map(|[x, y]| [x, y, f32::from(z) * 10.]),
-            );
-            for side in 0..if z < 10 { 4 } else { 0 } {
-                let [a, b] = [side, (side + 1) % 4].map(|corner| z * 4 + corner);
-                triangles.extend([[a, b, a + 4], [b, b + 4, a + 4]]);
-            }
-        }
-        for z in [80., 52.] {
-            let arm = points.len() as u16;
-            points.extend([[30., 0., z - 3.], [30., 0., z + 3.], [40., 0., z]]);
-            triangles.push([arm, arm + 1, arm + 2]);
-        }
-        // At 60 it gets 5 wider on each side, and 2 deeper in front.
-        let wide = [
-            (24, [-5., 0., 0.]),
-            (25, [5., 0., 0.]),
-            (26, [5., 2., 0.]),
-            (27, [-5., 2., 0.]),
-        ];
-        Body {
-            surface: Surface {
-                points,
-                on_texture: Vec::new(),
-                triangles,
-            },
-            morphs: HashMap::from([("waist".into(), wide.to_vec())]),
-        }
-    }
-    fn slider(name: &str, share: f32) -> Slider {
-        Slider {
-            name: name.into(),
-            slim: share,
-            heavy: share,
-        }
-    }
-
-    #[test]
-    fn a_form_is_as_wide_as_the_sliders_make_it() {
-        let body = post();
-        // The arm does not count.
-        assert_eq!(body.form(&[]), Some(vec![[100, 60, -40]; RINGS]));
-        let form = body.form(&[slider("Waist", 1.)]).unwrap();
-        // The two next to the wide place, which is between them.
-        assert_eq!(form[12..14], [[143, 77, -40]; 2], "{form:?}");
-        assert_eq!([form[0], form[RINGS - 1]], [[100, 60, -40]; 2]);
-        let less = body.form(&[slider("Waist", -1.)]).unwrap();
-        assert_eq!(less[12..14], [[57, 43, -40]; 2], "{less:?}");
-        // Those for another body say nothing about this one.
-        assert_eq!(body.form(&[slider("Elbow", 1.)]), None);
-    }
-
-    #[test]
-    fn a_body_with_a_hole_has_no_form() {
-        let mut body = post();
-        body.surface.triangles.retain(|corners| corners[0] / 4 != 7);
-        assert_eq!(body.form(&[]), None);
     }
 }

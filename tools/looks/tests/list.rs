@@ -316,32 +316,38 @@ fn a_shape_says_how_much_larger_it_is() {
     let expected = [Some(30), Some(-12), Some(0), Some(6), None, None];
     assert_eq!(sizes(), named(expected));
 
-    // A page draws them from how wide and deep they are, from the neck down. A cube is only arms.
+    // A page draws a plain dummy from the outlines of the trunk, a leg and an arm. A cube has no limbs.
     let form = |name: &str| {
         let found = setup.choices();
         let mut all = found["presets"].as_array().unwrap().iter();
         all.find(|one| one["name"] == name).unwrap()["form"].clone()
     };
     assert_eq!(form("Wider"), Value::Null);
-    let post = cube::post(20);
+    let limbs = cube::body();
     let body = Mesh {
-        surface: &post,
+        surface: &limbs,
         ..BODY
     };
     setup.write(&format!("{folder}/femalebody_1.nif"), &body.bytes());
-    let ends = |name: &str| {
-        let form = form(name);
-        (form.as_array().unwrap().len() == 18).then(|| [form[0].clone(), form[17].clone()])
-    };
+    let [same, wider] = ["Same", "Wider"].map(form);
     assert_eq!(
-        ends("Same"),
-        Some([json!([50, 50, -50]), json!([50, 50, -50])])
+        [0, 1, 2].map(|part| same[part].as_array().unwrap().len()),
+        [19, 20, 15]
+    );
+    // How high it is, its middle, and how far it goes to the right.
+    let of = |form: &Value, ring: usize| [0, 1, 2, 3].map(|at| form[0][ring][at].as_i64().unwrap());
+    assert_eq!(
+        [0, 18].map(|ring| of(&same, ring)),
+        [[975, 0, 0, 50], [525, 0, 0, 50]]
     );
     assert_eq!(
-        ends("Wider"),
-        Some([json!([51, 50, -50]), json!([63, 50, -50])])
+        [0, 18].map(|ring| of(&wider, ring)),
+        [[975, 0, 0, 51], [525, 0, 0, 74]]
     );
-    assert_eq!(form("Unlike"), Value::Null);
+    assert_eq!([&same[1], &same[2]], [&wider[1], &wider[2]]);
+    for other in ["Elbow", "Unlike"] {
+        assert_eq!(form(other), Value::Null);
+    }
 
     setup.write(&tri, &cube::wider(BODY.shape)[..60]);
     assert_eq!(sizes(), named([None; 6]));

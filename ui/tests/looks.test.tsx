@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act } from 'react'
 import { expect, test } from 'vitest'
-import type { Looks, LooksPlayed, LooksRule, LooksRules, Ring } from '../looks'
+import type { Form, Looks, LooksPlayed, LooksRule, LooksRules, Ring } from '../looks'
 import type { Card } from '../people'
 import type { Desk } from '../requests'
 import { put, together } from '../features/Person'
@@ -1553,7 +1553,15 @@ test('a shape is on a plain dummy, which can be turned around', async () => {
     getContext: (kind: string) => (kind === '2d' ? { ...paper, fill: () => n++ } : null),
     toDataURL: () => 'data:,dummy',
   })
-  const form = Array.from({ length: 18 }, (): Ring => [100, 60, -60])
+  // Not a body, only round posts for its trunk, a leg and an arm.
+  const post = (top: number, x: number, wide: number) =>
+    Array.from({ length: 12 }, (_, i): Ring => [
+      top - i * 25,
+      x,
+      0,
+      ...Array<number>(16).fill(wide),
+    ])
+  const form: Form = [post(800, 0, 100), post(500, 60, 40), post(750, 170, 30)]
   const presets = TYPED.presets!.map((one) => ({ ...one, form }))
   try {
     await made(() => ({ ...TYPED, presets }))
