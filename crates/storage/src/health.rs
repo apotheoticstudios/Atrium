@@ -5,6 +5,7 @@ mod tests;
 
 use crate::{
     check, clothing,
+    deployment::InData,
     events::EventQuery,
     installer::is_known,
     launcher::{distinct, kind_of, small_text, steam_roots, Check},
@@ -32,6 +33,13 @@ use std::{
 
 /// Names in one problem.
 const MOST: usize = 100;
+/// Those whose reports Atrium can read.
+const LOGGERS: [&str; 4] = [
+    "skse/plugins/crashlogger.dll",
+    "skse/plugins/crashloggersse.dll",
+    "skse/plugins/trainwreck.dll",
+    "dllplugins/netscriptframework.runtime.dll",
+];
 
 // Pages on Nexus Mods.
 const SKSE: u32 = 30379;
@@ -128,7 +136,7 @@ impl Store {
         progress: &mut unpack::Report<'_>,
     ) -> Result<Vec<Problem>> {
         let state = self.launch_state(Some(target.clone()), true, true, Some(progress))?;
-        let skse = state.game.is_some_and(|game| game.skse);
+        let skse = state.game.as_ref().is_some_and(|game| game.skse);
         // Launch deploys by itself, so it is no problem if a profile is not deployed.
         let checks = state.checks.into_iter();
         let checks = checks.filter(|check| check.level != "ok" && check.label != "Deployment");
@@ -144,11 +152,13 @@ impl Store {
             all.extend(self.outdated(&target.id, &analysis)?);
             all.extend(self.update_due(target)?);
             all.extend(self.skyhud(&analysis)?);
-            let has = |name: &str| analysis.files.iter().any(|file| file.key == name);
-            let loggers = ["crashlogger.dll", "crashloggersse.dll", "trainwreck.dll"];
-            let logger = loggers
-                .iter()
-                .any(|name| has(&format!("skse/plugins/{name}")));
+            let data = state.game.map(|game| Path::new(&game.folder).join("Data"));
+            let logger = LOGGERS.iter().any(|name| {
+                analysis.files.iter().any(|file| file.key == *name)
+                    // Somebody can have put it there without Atrium.
+                    || data.as_ref().is_some_and(|data| data.join(name).is_file())
+                        && matches!(self.in_data(name), Ok(InData::Own))
+            });
             let skse = analysis
                 .files
                 .iter()
@@ -253,7 +263,9 @@ impl Store {
     fn odd_mods(&self, analysis: &Analysis) -> Result<Option<Problem>> {
         let mut odd: BTreeSet<&String> = analysis.order.iter().collect();
         for file in &analysis.files {
-            if is_known(&file.key) || is_list(&file.key) {
+            // SKSE plugins read many a list at the top of Data, such as `*_DISTR.ini`.
+            let is_ini = at_top(&file.key, &[".ini"]);
+            if is_known(&file.key) || is_list(&file.key) || is_ini {
                 for provider in &file.providers {
                     odd.remove(&provider.variant_id);
                 }
@@ -329,9 +341,12 @@ impl Store {
         let files = || analysis.files.iter().map(|f| (f.key.as_str(), winner(f)));
         let files_of = analysis.files.iter();
         let whole = files_of.map(|f| (f.key.as_str(), &*f.providers, winner(f)));
-        let mut last: BTreeMap<String, (String, Option<String>)> = BTreeMap::new();
+        // Each does the same work, so somebody who changed to another one is done with the last.
+        const BEHAVIOUR: [&str; 3] = ["pandora", "nemesis", "fnis"];
+        let mut last: BTreeMap<String, (String, Option<String>, bool)> = BTreeMap::new();
         {
-            let sql = "SELECT json_extract(details,'$.tool'),subject,json_extract(details,'$.reads')
+            let sql = "SELECT json_extract(details,'$.tool'),subject,json_extract(details,'$.reads'),
+                json_extract(details,'$.captured') IS NOT NULL
                 FROM events WHERE kind='tool' AND profile_id=?1 AND json_extract(details,'$.tool') IS NOT NULL
                 AND COALESCE(json_extract(details,'$.said'),json_extract(details,'$.verdict'))='good'
                 ORDER BY id";
@@ -339,11 +354,25 @@ impl Store {
             let mut find = db.prepare(sql)?;
             let mut rows = find.query([profile])?;
             while let Some(row) = rows.next()? {
-                last.insert(row.get(0)?, (row.get(1)?, row.get(2)?));
+                let kind: String = row.get(0)?;
+                if BEHAVIOUR.contains(&&*kind) {
+                    last.retain(|kind, _| !BEHAVIOUR.contains(&&**kind));
+                }
+                last.insert(kind, (row.get(1)?, row.get(2)?, row.get(3)?));
             }
         }
+        // Nothing that it made is in the game if its mod is off.
+        let mut rows = read_rows(&self.0, profile)?;
+        rows.retain(|row| row.enabled);
+        let mut unused = Vec::new();
+        for (kind, (name, _, captured)) in &last {
+            if *captured && self.last_made(&rows, name)?.is_none() {
+                unused.push(kind.clone());
+            }
+        }
+        last.retain(|kind, _| !unused.contains(kind));
         let mut all = Vec::new();
-        for (kind, (name, then)) in &last {
+        for (kind, (name, then, _)) in &last {
             let now = inputs(kind, whole.clone(), &lines, &self.counted(kind, profile)?);
             if now.is_some() && then.is_some() && now != *then {
                 all.push(Problem {
@@ -356,7 +385,6 @@ impl Store {
                 });
             }
         }
-        let behaviour = ["pandora", "nemesis", "fnis"];
         let animations = files().any(|(key, _)| {
             key.starts_with("nemesis_engine/mod/")
                 || key.starts_with("pandora_engine/mod/")
@@ -364,7 +392,7 @@ impl Store {
         });
         // A mod can also bring what such a tool made elsewhere.
         let made = files().any(|(key, _)| key.ends_with("/behaviors/0_master.hkx"));
-        if animations && !made && !behaviour.iter().any(|kind| last.contains_key(*kind)) {
+        if animations && !made && !BEHAVIOUR.iter().any(|kind| last.contains_key(*kind)) {
             all.push(Problem {
                 key: "NEEDS_BEHAVIOUR".into(),
                 level: "warning",

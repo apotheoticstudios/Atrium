@@ -30,6 +30,8 @@ fn problems_name_the_mods_and_can_be_silenced() {
     // Skyrim does not read the lists of the tools of Atrium, but these do.
     world.add("Lists", &[("Atrium lists/looks.json", b"5")]);
     world.add("Only the list", &[(crate::clothing::LIST, b"6")]);
+    // Spell Perk Item Distributor reads this at the top of Data.
+    world.add("Gifts", &[("Gifts_DISTR.ini", b"7")]);
     world.add(
         "Moves",
         &[("meshes/actors/character/animations/FNIS_x_list.txt", b"4")],
@@ -126,6 +128,31 @@ fn a_page_that_helps_is_turned_on_if_the_library_has_it() {
     world.rows[1].enabled = false;
     world.save();
     assert_eq!(found(&mut world), (Some(CRASH_LOGGER), Some("enable")));
+}
+
+#[test]
+fn any_crash_logger_is_enough() {
+    let has_none = |files: &[(&str, &[u8])], game: &[(&str, &[u8])]| {
+        let mut world = World::new();
+        let skyrim = plugin(1, &[]);
+        world.choose_game(&[&[("Data/Skyrim.esm", &skyrim[..])], game].concat());
+        world.add("New", &[("SKSE/Plugins/new.dll", b"2")]);
+        world.add("Logger", files);
+        let (target, places) = (world.target(), Places::default());
+        let all = world.store.problems(&target, &places, &mut |_| true);
+        keys(&all.unwrap()).contains(&"NO_CRASH_LOGGER")
+    };
+    assert!(has_none(&[("textures/a.dds", b"1")], &[]));
+    for logger in [
+        "SKSE/Plugins/CrashLogger.dll",
+        "SKSE/Plugins/Trainwreck.dll",
+        "DLLPlugins/NetScriptFramework.Runtime.dll",
+    ] {
+        assert!(!has_none(&[(logger, b"1")], &[]), "{logger}");
+        let other = [("textures/a.dds", &b"1"[..])];
+        let there = format!("Data/{logger}");
+        assert!(!has_none(&other, &[(&there, b"1")]), "{there}");
+    }
 }
 
 #[test]
@@ -257,6 +284,34 @@ fn only_some_results_make_a_tool_run_again() {
     let own = world.rows.iter().position(at).unwrap();
     assert_eq!(own, 1);
     world.rows.retain(|row| !at(row));
+    world.save();
+    assert_eq!(out_of_date(&mut world), [""; 0]);
+}
+
+#[test]
+fn a_tool_whose_result_is_not_used_need_not_run_again() {
+    let mut world = World::new();
+    world.choose_game(&[("Data/Skyrim.esm", &plugin(1, &[]))]);
+    let step = "meshes/actors/character/animations/a.hkx";
+    const MASTER: &str = "meshes/actors/character/behaviors/0_master.hkx";
+    world.add("Moves", &[(step, b"1")]);
+    let nemesis = "Nemesis Unlimited Behavior Engine.exe";
+    runs(&mut world, "Old", nemesis, &[(MASTER, b"old")]);
+    world.add("More moves", &[(step, b"2")]);
+    assert_eq!(out_of_date(&mut world), ["nemesis"]);
+    // Pandora does the same work, so nobody needs both.
+    let pandora = "Pandora Behaviour Engine+.exe";
+    runs(&mut world, "New", pandora, &[(MASTER, b"new")]);
+    assert_eq!(out_of_date(&mut world), [""; 0]);
+    world.add("Even more moves", &[(step, b"3")]);
+    assert_eq!(out_of_date(&mut world), ["pandora"]);
+
+    let sql = "UPDATE events SET details=json_set(details,'$.captured',1) WHERE kind='tool'";
+    world.store.2.db().execute(sql, []).unwrap();
+    assert_eq!(out_of_date(&mut world), ["pandora"]);
+    let made = world.rows.iter_mut();
+    let made = made.filter(|row| row.variant_id.starts_with(MADE));
+    made.for_each(|row| row.enabled = false);
     world.save();
     assert_eq!(out_of_date(&mut world), [""; 0]);
 }
