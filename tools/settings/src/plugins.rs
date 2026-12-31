@@ -1,10 +1,11 @@
 //! The settings files of SKSE plugins, INI and TOML. No menu describes them, so the value that is
 //! there now says what kind of setting it is, and the comments beside it are the help.
+use crate::chords::Form;
 use crate::menus::{Look, Menus, Mod, Page, Place, Setting, at, is_wanted, save};
 use crate::value::Kind;
 use crate::{chords, comments, entries, ini, letters, presets};
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::{fs, io};
 
@@ -84,6 +85,16 @@ pub fn read(
         }
         for one in settings.iter_mut().chain(&mut brought) {
             comments::explain(one, windows);
+        }
+        // Beside keys with names, as in `Lamp = RCtrl+N`, an empty text is no key.
+        let named =
+            |one: &&Setting| matches!(one.kind, Kind::Key { form, .. } if form == Form::Names);
+        let all = settings.iter().chain(&brought).filter(named);
+        let groups: HashSet<_> = all.map(|one| one.group.clone()).collect();
+        for one in settings.iter_mut().chain(&mut brought) {
+            if one.value == "" && comments::is_among_keys(&one.id) && groups.contains(&one.group) {
+                (one.kind, one.value) = (Kind::key(false, Form::Names), 0.into());
+            }
         }
         for mut new in brought {
             if let Some(old) = settings.iter_mut().find(|old| is_same(old, &new)) {

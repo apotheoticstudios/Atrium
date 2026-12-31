@@ -391,6 +391,25 @@ fn seems_key(id: &str, help: &str, code: i64) -> bool {
         && ![words(id), words(help)].concat().iter().any(is_other)
 }
 
+fn is_key_word(word: &String) -> bool {
+    matches!(
+        &**word,
+        "key" | "hotkey" | "keycode" | "hotkeycode" | "keybind" | "keybinding" | "shortcut"
+    )
+}
+
+/// As `Toggle` below `[Hotkeys]`, where a time can stand too.
+pub fn is_among_keys(id: &str) -> bool {
+    let place = id.split_once(':').map_or("", |(_, section)| section);
+    let all = ["keys", "hotkeys", "keybinds", "keybindings"];
+    let is_place = match &words(place)[..] {
+        [.., key, binds] if key == "key" && ["binds", "bindings"].contains(&&**binds) => true,
+        [.., last] => is_key_word(last) || all.contains(&&**last),
+        [] => false,
+    };
+    is_place && !is_counted(&words(own_name(id)))
+}
+
 /// `has_many` if its value is several keys, as in `0x2A+0x2F`.
 fn has_name_of_key(id: &str, help: &str, has_many: bool) -> bool {
     let mut words = words(own_name(id));
@@ -399,28 +418,14 @@ fn has_name_of_key(id: &str, help: &str, has_many: bool) -> bool {
         last.truncate(last.trim_end_matches(|c: char| c.is_ascii_digit()).len());
     }
     words.retain(|word| !word.is_empty());
-    let is_key = |word: &String| {
-        matches!(
-            &**word,
-            "key" | "hotkey" | "keycode" | "hotkeycode" | "keybind" | "keybinding" | "shortcut"
-        )
-    };
     let has_many = has_many || help.to_lowercase().contains("combination");
-    let is_named = words.last().is_some_and(is_key)
+    let is_named = words.last().is_some_and(is_key_word)
         || has_many
             && words
                 .last()
                 .is_some_and(|word| ["keys", "hotkeys"].contains(&&**word))
-        || matches!(&words[..], [.., a, b] if is_key(a) && b == "code");
-    // As in `Toggle` below `[Hotkeys]`, where a time can stand too.
-    let place = id.split_once(':').map_or("", |(_, section)| section);
-    let all = ["keys", "hotkeys", "keybinds", "keybindings"];
-    let is_among_keys = match &self::words(place)[..] {
-        [.., key, binds] if key == "key" && ["binds", "bindings"].contains(&&**binds) => true,
-        [.., last] => is_key(last) || all.contains(&&**last),
-        [] => false,
-    };
-    let is_named = is_named || is_among_keys && !is_counted(&words);
+        || matches!(&words[..], [.., a, b] if is_key_word(a) && b == "code");
+    let is_named = is_named || is_among_keys(id);
     is_named && !is_of_controller(id) && !is_of_controller(help)
 }
 

@@ -2323,7 +2323,7 @@ fn keys_with_names_and_those_below_a_title_are_keys() {
             ["key", "157+54+14", true],
             ["key", 210, true],
             ["number", 2, null],
-            ["text", "", null],
+            ["key", 0, true],
             ["key", "42+59", true],
             ["text", "Insert", null],
         ])
@@ -2348,6 +2348,7 @@ fn keys_with_names_and_those_below_a_title_are_keys() {
     for (name, id, value) in [
         ("Lamp.ini", "sLight:Hotkeys", "42+87"),
         ("Lamp.ini", "sAll:Hotkeys", "0"),
+        ("Lamp.ini", "sNone:Hotkeys", "257"),
         ("Rain.toml", "Other:Rain.Key", "157+29+200"),
         ("Rain.toml", "Toggle:Rain.Key", "88"),
         ("Oak.ini", "Open:GamePad", "280"),
@@ -2357,6 +2358,7 @@ fn keys_with_names_and_those_below_a_title_are_keys() {
     }
     let new = lamp.replace("RCtrl+N", "Shift+F11");
     let new = new.replace("rctrl + rshift + Backspace", "");
+    let new = new.replace("sNone =", "sNone =RightMouseButton");
     assert_eq!(data.text("SKSE/Plugins/Lamp.ini"), new);
     let new = oak.replace("274", "280").replace("9966FF", "0A0B0C");
     assert_eq!(data.text("SKSE/Plugins/Oak.ini"), new);
