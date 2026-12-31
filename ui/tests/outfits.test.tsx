@@ -537,6 +537,39 @@ test('Atrium chooses by itself, says why, and can be told otherwise', async () =
   expect(sent.at(-1)!.answers!.sets).toEqual([])
 })
 
+test('single parts of an outfit can be taken off, and put on again', async () => {
+  const of = (set: string, parts?: Record<string, string>) => ({
+    ...{ set, mesh: 'm\\' + set, mod: 'Robes 1.0', body: '3BA', parts },
+  })
+  const pieces = [
+    of('Coat', { 'No Hood': 'Hood', NoBags: 'Bags' }),
+    of('Robe'),
+    of('Cape', { Fur: 'Fur' }),
+  ]
+  const { sent } = await show({ ...PLAN, needed: true, pieces })
+  const off = () => sent.at(-1)!.answers!.off
+  // Only those that have any.
+  expect(await lines('Parts')).toEqual([
+    ['Coat', 'Robes 1.0', 'None off'],
+    ['Cape', 'Robes 1.0', 'None off'],
+  ])
+  await press('Parts of Coat: None off')
+  await flip('Hood of Coat')
+  expect(off()).toEqual([['Coat', 'No Hood']])
+  expect(button('Parts of Coat: Hood off')).toBeDefined()
+  expect(labelled('Hood of Coat').textContent).toBe('Off')
+  await flip('Bags of Coat')
+  expect(button('Parts of Coat: 2 of 2 off')).toBeDefined()
+  await flip('Hood of Coat')
+  expect(off()).toEqual([['Coat', 'NoBags']])
+  // It counts as a choice of the user, so it can be reset.
+  expect([...document.querySelectorAll('.ln.own')].map((line) => line.textContent)).toEqual([
+    'Parts2',
+  ])
+  await press('Undo changes')
+  expect(off()).toBeUndefined()
+})
+
 /** The mods on the page with all outfits, and the outfits of those that are open. */
 const shelf = () =>
   [...labelled('All outfits').querySelectorAll('li')].map((line) =>

@@ -331,6 +331,45 @@ export function Outfits({
     const picture = <Picture of={of} icon={icon} pictures={pictures} />
     return { value, name, about, picture, turn: turnOf(pictures, { of, name: set }) }
   }
+  const opening = (now: string, tiles: Omit<Parameters<typeof Tiles>[0], 'disabled'>) => ({
+    ...{ label: tiles.label, now },
+    below: <Tiles large {...tiles} disabled={building} />,
+  })
+  const { off: without = [] } = choice
+  const isOff = (set: string, part: string) =>
+    without.some(([name, own]) => name === set && own === part)
+  /** An outfit with the parts that can be taken off, such as a hood. */
+  const partsOf = ({ set, mesh, mod, parts = {} }: Plan['pieces'][number]): Line => {
+    const label = `Parts of ${set}`
+    const all = Object.entries(parts)
+    const gone = all.filter(([part]) => isOff(set, part)).map(([, name]) => name)
+    return {
+      ...{ key: mesh, of: mesh, name: set, more: mod ?? plan.mods[mesh] },
+      opens: {
+        label,
+        now: gone.length > 1 ? `${gone.length} of ${all.length} off` : `${gone[0] ?? 'None'} off`,
+        below: (
+          <ul className="at-facts" aria-label={label}>
+            {all.map(([part, name]) => (
+              <li key={part}>
+                <span className="t-body">{name}</span>
+                <Toggle
+                  name={`${name} of ${set}`}
+                  on={!isOff(set, part)}
+                  words={['On', 'Off']}
+                  disabled={building}
+                  set={(on) => {
+                    const others = without.filter(([of, own]) => of !== set || own !== part)
+                    choose({ ...choice, off: on ? others : [...others, [set, part]] })
+                  }}
+                />
+              </li>
+            ))}
+          </ul>
+        ),
+      },
+    }
+  }
   const disabled = all.filter((one) => isGone(one) || here.some(isOne(one.mesh)))
   const lists = (
     [
@@ -374,22 +413,24 @@ export function Outfits({
                 of: of[0]!.mesh,
                 name,
                 more: `Applies to ${count(of.length, 'outfit')}`,
-                versions: {
-                  label: `Versions of ${name}`,
-                  now: at === MIXED ? 'Mixed' : at! < 0 ? 'Automatic' : version(versions[at!]!),
-                  all: [
-                    // It can be another one for each outfit, so there is no picture of it.
-                    { value: '-1', name: 'Automatic', picture: <Sign icon="suggested" /> },
-                    ...versions.map((one, i) => tileOf(of[0]!, i, String(i), version(one))),
-                  ],
-                  chosen: (value) => value === String(at),
-                  press: (to) => {
-                    const old = new Set(of.flatMap(({ sets }) => sets))
-                    const others = (choice.sets ?? []).filter((one) => !old.has(one))
-                    const sets = +to < 0 ? [] : of.map(({ sets }) => sets[+to]!)
-                    choose({ ...choice, sets: [...others, ...sets] })
+                opens: opening(
+                  at === MIXED ? 'Mixed' : at! < 0 ? 'Automatic' : version(versions[at!]!),
+                  {
+                    label: `Versions of ${name}`,
+                    all: [
+                      // It can be another one for each outfit, so there is no picture of it.
+                      { value: '-1', name: 'Automatic', picture: <Sign icon="suggested" /> },
+                      ...versions.map((one, i) => tileOf(of[0]!, i, String(i), version(one))),
+                    ],
+                    chosen: (value) => value === String(at),
+                    press: (to) => {
+                      const old = new Set(of.flatMap(({ sets }) => sets))
+                      const others = (choice.sets ?? []).filter((one) => !old.has(one))
+                      const sets = +to < 0 ? [] : of.map(({ sets }) => sets[+to]!)
+                      choose({ ...choice, sets: [...others, ...sets] })
+                    },
                   },
-                },
+                ),
               }
             }),
           // Where nothing told which one is right, somebody should look first.
@@ -411,9 +452,8 @@ export function Outfits({
                 more: own
                   ? 'Your choice'
                   : (automatic.why ?? 'No clear match. Check it in the game'),
-                versions: {
+                opens: opening(own ? short(own) : `Automatic: ${short(automatic.name)}`, {
                   label: `Version of ${chosen}`,
-                  now: own ? short(own) : `Automatic: ${short(automatic.name)}`,
                   all: [
                     tileOf(
                       one,
@@ -431,10 +471,20 @@ export function Outfits({
                     const others = (choice.sets ?? []).filter((one) => !sets.includes(one))
                     choose({ ...choice, sets: set ? [...others, set] : others })
                   },
-                },
+                }),
               }
             }),
         ],
+      },
+      {
+        title: 'Parts',
+        icon: 'hood',
+        about:
+          'These outfits have parts you can take off, such as a hood or pouches. Your choices are kept for every build.',
+        own: pieces.some(({ set, parts = {} }) =>
+          Object.keys(parts).some((one) => isOff(set, one)),
+        ),
+        lines: pieces.filter(({ parts }) => parts).map(partsOf),
       },
       {
         title: 'Failed',
@@ -663,7 +713,6 @@ export function Outfits({
               all={list.lines}
               pictures={pictures}
               partOf={(mesh) => parts.get(mesh.toLowerCase())}
-              disabled={building}
             />
             {!list.lines.length && !list.parts?.length && (
               <p className="t-body muted">Nothing left here.</p>
@@ -857,7 +906,7 @@ type Line = {
   /** The mesh for its picture. */
   of?: string
   /** What there is to choose from, below the line once it is open. `now` is the one that counts. */
-  versions?: Omit<Parameters<typeof Tiles>[0], 'disabled'> & { now: string }
+  opens?: { label: string; now: string; below: ReactNode }
 }
 type List = {
   title: string
@@ -953,11 +1002,13 @@ function Rules({
 function Toggle({
   name,
   on,
+  words = ['Enabled', 'Disabled'],
   disabled,
   set,
 }: {
   name: string
   on: boolean
+  words?: [on: string, off: string]
   disabled: boolean
   set: (on: boolean) => void
 }) {
@@ -972,7 +1023,7 @@ function Toggle({
       onKeyDown={(e) => e.repeat && e.preventDefault()}
       onClick={(e) => e.detail < 2 && set(!on)}
     >
-      {on ? 'Enabled' : 'Disabled'}
+      {words[on ? 0 : 1]}
     </button>
   )
 }
@@ -1063,18 +1114,15 @@ const More = ({ n }: { n: number }) => (
   <p className="t-small muted">{n.toLocaleString('en-US')} more. Search to find them.</p>
 )
 function Row({
-  line: { name, more, aside, of, versions },
+  line: { name, more, aside, of, opens },
   pictures,
   partOf,
-  disabled,
 }: {
   line: Line
   pictures?: Pictures
   partOf?: (mesh: string) => Piece['part']
-  disabled?: boolean
 }) {
   const [isOpen, setOpen] = useState(false)
-  const { now, ...tiles } = versions ?? {}
   return (
     <li>
       {pictures && of && (
@@ -1089,18 +1137,18 @@ function Row({
       <span className="t-body">{name}</span>
       {!!more && <span className="t-small muted">{more}</span>}
       {aside}
-      {versions && (
+      {opens && (
         <button
           className="at-link"
           aria-expanded={isOpen}
-          aria-label={`${versions.label}: ${now}`}
+          aria-label={`${opens.label}: ${opens.now}`}
           onClick={() => setOpen(!isOpen)}
         >
-          {now}
+          {opens.now}
           <Arrow />
         </button>
       )}
-      {versions && isOpen && <Tiles large {...(tiles as typeof versions)} disabled={disabled} />}
+      {isOpen && opens?.below}
     </li>
   )
 }
@@ -1116,7 +1164,6 @@ function Lines({
   wanted: string
   pictures?: Pictures
   partOf?: (mesh: string) => Piece['part']
-  disabled?: boolean
 }) {
   const text = wanted.trim().toLowerCase()
   const found = all.filter(({ name, more }) =>

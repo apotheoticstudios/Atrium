@@ -7698,9 +7698,18 @@ button.picture:hover {
 .at-pane .results > li > button[aria-expanded='true'] > svg {
   transform: rotate(90deg);
 }
-.at-pane .results > li > .tiles {
+.at-pane .results > li > :is(.tiles, ul) {
   grid-area: 3 / 1 / 4 / -1;
   margin: 8px 0;
+}
+.at-pane .results > li > ul {
+  overflow: visible;
+  padding-left: 60px;
+}
+.at-pane .results > li > ul > li {
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  padding: 4px 0;
 }
 .at-pane :is(.results, .groups, .people) > li > :is(span, .at-link),
 .at-pane :is(.people, .bymod) > li > .at-link > span {

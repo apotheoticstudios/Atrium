@@ -31,6 +31,9 @@ fn main() {
     }
     let settings = fs::read_to_string("Config.xml").unwrap_or_default();
     fs::write(env::var_os("STAND_IN_CONFIG").unwrap(), settings).unwrap();
+    // Which parts it leaves out.
+    let ticked = fs::read_to_string("BuildSelection.xml").unwrap_or_default();
+    fs::write(calls_beside("ticked"), ticked).unwrap();
     // What it gets under another name.
     if let Ok(files) = fs::read_dir("SliderSets/Atrium build") {
         let mut files: Vec<_> = files.map(|file| file.unwrap().path()).collect();

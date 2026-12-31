@@ -37,12 +37,14 @@ cargo run -p atrium-outfits -- build <Data folder> <output folder>
 `plan` changes nothing. `build` writes one file into the Data folder,
 `CalienteTools\BodySlide\SliderGroups\Atrium build.xml`, and everything else into the output folder. It needs BodySlide 6.1 or newer.
 Only while BodySlide runs, there is a second one beside it, `CalienteTools\BodySlide\Atrium preset.xml`, with the chosen preset, and if several sets have the same name, the folder `SliderSets\Atrium build`. BodySlide only reads the first of these, so the others are in there as `<name> (2)` and so on.
+If parts are left out, `BuildSelection.xml` has a line for each of them during the build. The file of the user is `BuildSelection.xml.before` meanwhile, and comes back after it, also after a build that was stopped.
 It builds only what has changed since the last build in the same output folder. With that folder, `plan` says whether a build is needed.
 
 Nothing has to be chosen. The builder takes a body, a preset and one of the sets that make the same mesh by itself, and says what told it.
 `--body`, `--preset` and `--set <name of the set>` change that. `--prefer <type>` is for all clothes that come with and without something: `physics`, `skimpy` or `heels`, or `no-physics`, `no-skimpy` or `no-heels`.
 The names of the sets tell which one is which, and for physics the mesh comes first. If two of these rules disagree, the first of the three counts. `--set` counts more than a rule, and a rule more than everything that the builder looks at by itself.
-`--leave <mesh>` does not build a mesh, so it stays as its mod made it. `--answers <file>` is for many of these two, since a command on Windows has room for about 600: each line has `set` or `leave`, a tab, and the name. `--mods <file>` has a line for each file of BodySlide, the file in Data, a tab, and its mod. A later mod wins.
+`--leave <mesh>` does not build a mesh, so it stays as its mod made it. `--answers <file>` is for many of these two, since a command on Windows has room for about 600: each line has `set` or `leave`, a tab, and the name. A line with `off`, the name of a set and one of its parts, each after a tab, leaves that part out of it.
+Only parts over the clothes can be left out, such as a hood, a belt or pouches, and only those that BodySlide itself offers. The words in `src/parts.rs` say which, and no option changes that. `--mods <file>` has a line for each file of BodySlide, the file in Data, a tab, and its mod. A later mod wins.
 `--preset Mine` is for every body that has a preset with this name, and `--preset 3BA=Mine` only for 3BA.
 With OBody NG, AutoBody AE or our own engine `AtriumLooks.dll` neither counts: these add the shape in the game, so the mesh is built without one.
 A body without any preset is built without one too, and `guessed` says so.
@@ -55,7 +57,7 @@ During a build, `Atrium progress.txt` in the output folder says how far it is, s
 `--json` writes one object for a page in Atrium: `needed`, `installed` (the bodies to choose from, for women and for men), `automatic` (the body that is taken without an answer, for women and for men, `name` and `why`),
 `builds` (`body`, `preset`, `automatic`, `presets`, `from` with the mod of each, `sizes` with how much more room each gives the body than it has without a preset, in percent, or less if below zero, `forms` with what the window draws a plain dummy of each from, as `form` in NPC looks below, `sets`, `changed`), `choices` (sets for the same `mesh`: `chosen`, `automatic`, `sets`, `versions` with what is different in each name, `from`, `shapes` with the mesh in Data that each starts from, if it is there; `why` is `null` if nothing told which one is right), `types` (how many of these come with and without each of the three types), `fsmp` (whether the mod for physics is there),
 `failed` (`set`, `why` from BodySlide's log, or `null`; also after a build in which nothing worked, if the log has a reason), `causes` (each reason for that once: `why`, `fix`, `mod`, `sets`), `guessed` (`set`, `why`, `mesh`), `without` (`mesh`, `sets`), `withoutGame` (bodies for which the clothes of the game itself have no version), `left` (what `--leave` named, in the same spelling: `mesh`, `sets` with the one first that would be built, its `mod`, and `bare` if the mod has no finished mesh, so nobody sees it),
-`pieces` (everything that is built: `set`, `mesh`, `mod`, the `body` that it is built for, and `why` it has to be built, if it has to: `new`, `changed`, `shape` for another preset, `stopped`, or `gone` if its mesh is not there any more), `bodySlide` (whether BodySlide is there, so a build can start), `unknownBodies`, `noFiles`, `children`, `twice` and `unreadable`.
+`pieces` (everything that is built: `set`, `mesh`, `mod`, the `body` that it is built for, and `why` it has to be built, if it has to: `new`, `changed`, `shape` for another preset, `stopped`, or `gone` if its mesh is not there any more, and `parts`, if any can be left out: their names in BodySlide, and one to read for each), `bodySlide` (whether BodySlide is there, so a build can start), `unknownBodies`, `noFiles`, `children`, `twice` and `unreadable`.
 Beside each `mesh` can be a `part`, for a symbol: `body`, `boots`, `gloves`, `helmet` or `cloak`. The words in the name of the mesh and of its set tell it, and it is not there if they do not.
 `needed` and `changed` are `null` without an output folder. `noFiles` is clothing that no slider set makes and that has no
 morphs. It is `null` before the first build, because all meshes are read for it.
@@ -67,7 +69,7 @@ morphs. It is `null` before the first build, because all meshes are read for it.
 - `src/types.rs`: the types of versions, such as with and without physics, and the rules for them
 - `src/nif.rs`: reads the names in a mesh, to see which version of it is installed
 - `src/state.rs`: remembers what each mesh was built from
-- `src/parts.rs`: says whether a mesh is boots, gloves, a helmet, a cloak or a piece for the body
+- `src/parts.rs`: says whether a mesh is boots, gloves, a helmet, a cloak or a piece for the body, and which parts of an outfit can be left out
 - `src/causes.rs`: says in plain words why sets were not built
 - `src/game.rs`: whether the clothes of the game itself have a version for the body. It reads the names in the archives with `looks/src/archives.rs`
 - `src/size.rs`: how much slimmer or fuller a preset makes the body, and its outline for a plain dummy (`looks/src/form.rs`). It reads the surface of the body with `looks/src/nif.rs`

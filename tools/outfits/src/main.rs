@@ -50,7 +50,9 @@ atrium-outfits build <Data folder> <output folder>
                         no-physics, no-skimpy or no-heels. Once for each of these
   --leave <mesh>        Does not build this one, so it stays as its mod made it. Such as
                         \"meshes\\armor\\iron\\cuirass\"
-  --answers <file>      The same for many. Each line has \"set\" or \"leave\", a tab, and the name
+  --answers <file>      The same for many. Each line has \"set\" or \"leave\", a tab, and the name.
+                        With \"off\", it has a set and one of its parts, such as a hood, which the set
+                        does not get
   --bodyslide <program> Another BodySlide than the one in the Data folder
   --json                Writes one JSON object, for a page in Atrium
   --beneath <file>      Names the files of the mods below the meshes of the last build, if these are
@@ -74,6 +76,8 @@ struct Input {
     output: Option<PathBuf>,
     program: Option<PathBuf>,
     answers: Answers,
+    /// The name of a set and one of its parts, which it does not get.
+    off: Vec<(String, String)>,
 }
 
 fn input(mut args: impl Iterator<Item = String>) -> Result<Input, String> {
@@ -81,7 +85,7 @@ fn input(mut args: impl Iterator<Item = String>) -> Result<Input, String> {
     let mut program = None;
     let (mut beneath, mut mods, mut free) = (None, None, None);
     let (mut json, mut until_closed) = (false, false);
-    let mut answers = Answers::default();
+    let (mut answers, mut off) = (Answers::default(), Vec::new());
     while let Some(arg) = args.next() {
         let mut value = || args.next().ok_or(format!("{arg} needs a value."));
         match arg.as_str() {
@@ -113,6 +117,10 @@ fn input(mut args: impl Iterator<Item = String>) -> Result<Input, String> {
                     match line.split_once('\t') {
                         Some(("set", name)) => answers.sets.push(name.into()),
                         Some(("leave", mesh)) => answers.leave.push(mesh.into()),
+                        Some(("off", part)) => {
+                            let part = part.split_once('\t');
+                            off.extend(part.map(|(set, zap)| (set.into(), zap.into())));
+                        }
                         _ => return Err(format!("{file}: This line is not known: {line}")),
                     }
                 }
@@ -154,6 +162,7 @@ fn input(mut args: impl Iterator<Item = String>) -> Result<Input, String> {
         output,
         program,
         answers,
+        off,
     })
 }
 
@@ -233,6 +242,7 @@ fn run(input: Input) -> Result<u8, String> {
     let mut state = state.map_err(|e| e.to_string())?;
     answers.before = state.as_ref().map_or(Vec::new(), |s| s.automatic.clone());
     let mut plan = plan(&project, &answers, shaped.contains(&true));
+    parts::take_off(&mut plan, &input.off);
     if !answers.body_gen.is_empty() && !shaped.contains(&true) {
         let why = "sets the shapes in the game, so the preset is not used";
         plan.guessed.insert(0, doubt("RaceMenu's BodyGen", why));
@@ -573,6 +583,9 @@ fn build<'a>(
             work.push((build, sets, failed));
         }
     }
+    // Also without anything to build, since a build that was stopped can have left its file.
+    let chosen = work.iter().flat_map(|(_, sets, _)| sets.iter().copied());
+    let _taken = project.take_off(chosen)?;
     let old = state.old(&plan.builds);
     if work.is_empty() && old.is_empty() && missing.is_empty() {
         return Ok(missing);
@@ -893,6 +906,9 @@ fn as_json(
         ];
         let why = state.and_then(|state| state.why(build, set));
         fields.extend(why.map(|why| ("why", text(why))));
+        let parts = parts::outer(set).into_iter();
+        let parts = json::map(parts.map(|(zap, name)| (zap, text(&name))));
+        fields.extend((parts != "{}").then_some(("parts", parts)));
         with_part(&set.output, &set.name, &fields)
     });
     let failed = causes.iter().flat_map(|cause| &cause.sets);

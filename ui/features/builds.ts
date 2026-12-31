@@ -27,9 +27,9 @@ const read = ({ presets, ...rest }: OutfitAnswers): Choice => ({
 })
 
 /** The same choices always give the same text. */
-const written = ({ sets = [], prefer = [], leave = [], ...rest }: Choice) => {
+const written = ({ sets = [], prefer = [], leave = [], off = [], ...rest }: Choice) => {
   const { bodies, presets } = sent(rest)
-  return JSON.stringify([bodies, presets, sets, prefer, leave].map((all) => [...all].sort()))
+  return JSON.stringify([bodies, presets, sets, prefer, leave, off].map((all) => [...all].sort()))
 }
 
 type Several = Outfits['choices'][number]

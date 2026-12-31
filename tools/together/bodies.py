@@ -125,7 +125,7 @@ def program():
 def build():
     """Does what BodySlide does with `-gbuild <group> -p <file>?<preset> -t <folder> -tri -q`, but slowly. The wider the
     waist of the preset, the wider are the clothes: `ShapeData` has each of them as `<name>.nif`, `<name> 1.nif`
-    and `<name> 2.nif`. A set without its file fails."""
+    and `<name> 2.nif`. Without a part, it is `<name> <part>`. A set without its file fails."""
     given = dict(zip(sys.argv[1:], sys.argv[2:]))
     here, output = pathlib.Path.cwd(), pathlib.Path(given['-t'])
     file, name = given['-p'].split('?')
@@ -134,6 +134,8 @@ def build():
     values = {slider: float(value) for slider, value in re.findall(r'<SetSlider name="(.*?)" size="\w+" value="(.*?)"', preset[0] if preset else '')}
     groups = (here / 'SliderGroups/Atrium build.xml').read_text('utf-8')
     group = re.search(rf'<Group name="{re.escape(given["-gbuild"])}">(.*?)</Group>', groups, re.S)[1]
+    choices = here / 'BuildSelection.xml'
+    off = re.findall(r'<ZapChoice project="(.*?)" zap="(.*?)" choice="true"', choices.read_text('utf-8') if choices.exists() else '')
     members, log = set(re.findall(r'<Member name="(.*?)"', group)), []
     for project in sorted((here / 'SliderSets').rglob('*.osp')):
         for own, inside in re.findall(r'<SliderSet name="(.*?)">(.*?)</SliderSet>', project.read_text('utf-8'), re.S):
@@ -156,7 +158,8 @@ def build():
                 (to / f'{mesh}.tri').write_bytes(tri(moves))
             else:
                 wide = min(2, int(values.get('Waist', 0) // 34))
-                made = shapes.with_stem(f'{shapes.stem} {wide}' if wide else shapes.stem).read_bytes()
+                stem = shapes.stem + ''.join(sorted(part.title().replace(' ', '') for name, part in off if name == own))
+                made = shapes.with_stem(f'{stem} {wide}' if wide else stem).read_bytes()
             for end in ('_0', '_1') if weights == 'true' else ('',):
                 (to / f'{mesh}{end}.nif').write_bytes(made)
     (here / 'Log_BS.txt').write_text('\n'.join(log), 'utf-8')

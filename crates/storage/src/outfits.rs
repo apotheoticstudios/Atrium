@@ -89,13 +89,18 @@ pub struct Answers {
     /// Meshes that stay as their mod made them.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     leave: Vec<String>,
+    /// Parts that an outfit does not get, such as a hood: the name of the outfit, and the one that
+    /// the part has in it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    off: Vec<(String, String)>,
 }
 
 impl Answers {
     /// Those in the list of a profile. A damaged one has none, so that the program chooses.
     pub(crate) fn saved(list: &[u8]) -> Self {
         let mut all: Map<_, _> = serde_json::from_slice(list).unwrap_or_default();
-        all.retain(|key, _| ["bodies", "presets", "sets", "prefer", "leave"].contains(&&**key));
+        let own = ["bodies", "presets", "sets", "prefer", "leave", "off"];
+        all.retain(|key, _| own.contains(&&**key));
         serde_json::from_value(all.into()).unwrap_or_default()
     }
     /// The list for the mod with the outfits.
@@ -591,10 +596,15 @@ impl Ready {
         for kind in &answers.prefer {
             command.args(["--prefer", kind]);
         }
-        let sets = answers.sets.iter().map(|set| ("set", set));
+        let plain = |name: &str| name.replace(char::is_control, " ");
         let mut list = String::new();
-        for (what, name) in sets.chain(answers.leave.iter().map(|mesh| ("leave", mesh))) {
-            let _ = writeln!(list, "{what}\t{}", name.replace(char::is_control, " "));
+        for (what, names) in [("set", &answers.sets), ("leave", &answers.leave)] {
+            for name in names {
+                let _ = writeln!(list, "{what}\t{}", plain(name));
+            }
+        }
+        for (set, part) in &answers.off {
+            let _ = writeln!(list, "off\t{}\t{}", plain(set), plain(part));
         }
         if !list.is_empty() {
             fs::write(&self.answers, list)?;
@@ -1158,6 +1168,7 @@ mod tests {
             sets: vec!["Iron 3BA".into()],
             prefer: vec!["physics".into(), "no-heels".into()],
             leave: vec!["meshes\\silk\\robe".into()],
+            off: vec![("Iron 3BA".into(), "No Hood".into())],
             ..answers(&["Mine"])
         };
         let all = world.store.outfits(stand_in(), &world.target(), &own);
@@ -1166,7 +1177,7 @@ mod tests {
         let program: Vec<_> = program.map(|one| one.as_str().unwrap()).collect();
         let expected = "--body 3BA --preset 3BA=Mine --prefer physics --prefer no-heels";
         assert_eq!(program.join(" "), expected);
-        let given = "set\tIron 3BA\nleave\tmeshes\\silk\\robe\n";
+        let given = "set\tIron 3BA\nleave\tmeshes\\silk\\robe\noff\tIron 3BA\tNo Hood\n";
         assert_eq!(all.rest["answers given"], given);
         assert_eq!(all.mods["meshes\\silk\\robe"], "Shapes 1");
         // What only the page needs gets there, and not into the list for the clothing tool.

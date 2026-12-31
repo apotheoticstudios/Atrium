@@ -1,6 +1,8 @@
 //! Runs the program on made-up slider sets. `stand_in` takes the place of BodySlide.
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use std::{env, fs, thread};
 
@@ -54,6 +56,10 @@ fn finish(mut command: Command) -> (i32, String) {
 impl Data {
     /// CBBE and 3BA with one preset, as most people have it.
     fn new(test: &str) -> Self {
+        // Two tests in one folder only fail if they run at the same moment.
+        static ALL: Mutex<BTreeSet<String>> = Mutex::new(BTreeSet::new());
+        let is_new = ALL.lock().unwrap().insert(test.into());
+        assert!(is_new, "Another test has the folder {test} too");
         let data = Self(
             Path::new(env!("CARGO_TARGET_TMPDIR"))
                 .join(test)
@@ -2039,7 +2045,7 @@ fn says_what_a_built_mesh_has_lost() {
 
 #[test]
 fn says_which_cloth_cannot_move() {
-    let data = Data::new("stiff");
+    let data = Data::new("cannot_move");
     data.write("SKSE/Plugins/hdtSMP64.dll", "");
     let new = data.0.with_file_name("new.nif");
     let all = [
@@ -2250,7 +2256,7 @@ fn a_build_can_be_stopped_and_goes_on_later() {
 
 #[test]
 fn says_why_an_outfit_has_to_be_built() {
-    let (data, all) = with_clothing("reasons");
+    let (data, all) = with_clothing("to_build");
     let shapes = |value: u8| {
         let mine = preset("Mine", "3BA").replace("\"4\"", &format!("\"{value}\""));
         data.presets(&[mine]);
@@ -2534,7 +2540,7 @@ fn says_each_reason_once_and_what_to_do() {
 
 #[test]
 fn bodyslide_does_not_ask_for_the_game() {
-    let data = Data::new("game");
+    let data = Data::new("not_asked");
     let slides = data.0.join("CalienteTools/BodySlide");
     let file = slides.join("Config.xml");
     let seen = || {
@@ -3109,7 +3115,7 @@ fn clothing_goes_to_the_body_that_it_fits_best() {
 
 #[test]
 fn the_own_preset_of_a_body_comes_first() {
-    let data = Data::new("own_preset");
+    let data = Data::new("own_preset_first");
     let zeroed = |body: &str| preset(&format!("{body} Zeroed"), body);
     data.presets(&[zeroed("CBBE"), zeroed("3BA"), zeroed("BHUNP")]);
     data.write("SKSE/Plugins/AtriumLooks.dll", "");
@@ -3318,4 +3324,103 @@ fn says_that_autoslide_builds_the_same() {
     assert!(named());
     data.write("SKSE/Plugins/AutoSlide.ini", "[General]\nbEnabled = False");
     assert!(!named());
+}
+
+#[test]
+fn single_parts_of_an_outfit_can_be_taken_off() {
+    let data = Data::new("parts");
+    let robe = |name: &str, parts: &[&str]| {
+        let all = parts
+            .iter()
+            .map(|part| format!("<Slider name=\"{part}\" zap=\"true\" small=\"0\" big=\"0\"/>"));
+        let sliders = "<Slider name=\"Arms\"/>".to_owned() + &all.collect::<String>();
+        let set = set(name, &format!("meshes\\{name}"), "robe");
+        set.replace("<Slider name=\"Arms\"/>", &sliders)
+    };
+    let hidden = "No Cape\" hidden=\"true";
+    let sets = [
+        robe(
+            "Silk 3BA",
+            &["No Belt", "RemovePouches", "No Skirt", hidden],
+        ),
+        robe("Iron 3BA", &["No Belt"]),
+    ];
+    data.sets("Robes", &sets);
+    let slide = data.0.join("CalienteTools/BodySlide");
+    let own = "<BuildSelection>\n<ZapChoice project=\"Other\" zap=\"Hood\" choice=\"true\"/>\n</BuildSelection>\n";
+    data.body_slide("BuildSelection.xml", own);
+    let all = [
+        "meshes/Silk 3BA/robe_0.nif",
+        "meshes/Silk 3BA/robe_1.nif",
+        "meshes/Iron 3BA/robe_0.nif",
+        "meshes/Iron 3BA/robe_1.nif",
+        "meshes/actors/character/character assets/femalebody_0.nif",
+        "meshes/actors/character/character assets/femalebody_1.nif",
+    ];
+    let ticked = || fs::read_to_string(data.0.with_file_name("ticked")).unwrap();
+    let is_back = || {
+        assert_eq!(
+            fs::read_to_string(slide.join("BuildSelection.xml")).unwrap(),
+            own
+        );
+        assert!(!slide.join("BuildSelection.xml.before").exists());
+    };
+    let json = data.json();
+    // Only what is over the clothes, and only what BodySlide itself lets people choose.
+    let parts = "\"parts\":{\"No Belt\":\"Belt\",\"RemovePouches\":\"Pouches\"}";
+    assert!(json.contains(parts), "{json}");
+    assert!(!json.contains("Skirt") && !json.contains("Cape"), "{json}");
+    assert_eq!(data.build_again(&all, &[]).0, 0);
+    assert_eq!(ticked(), own);
+
+    let list = data.0.with_file_name("answers");
+    let answers = |text: &str| {
+        fs::write(&list, text).unwrap();
+        ["--answers", list.to_str().unwrap()]
+    };
+    // Neither a part that covers somebody nor one that is gone can be given by hand.
+    let given = "off\tSilk 3BA\tNo Belt\noff\tSilk 3BA\tNo Skirt\noff\tSilk 3BA\tScarf\noff\tGone\tNo Belt\n";
+    let more = answers(given);
+    assert_eq!(data.build_again(&all, &more).0, 0);
+    assert_eq!(data.chosen("3BA"), ["Silk 3BA"]);
+    let line = "<ZapChoice project=\"Silk 3BA\" zap=\"No Belt\" choice=\"true\"/>";
+    let xml = ticked();
+    assert!(
+        xml.contains(line) && xml.contains("project=\"Other\""),
+        "{xml}"
+    );
+    assert_eq!(xml.matches("<ZapChoice").count(), 2, "{xml}");
+    is_back();
+    // The same answer again builds nothing, and without it the belt is back.
+    assert!(data.build_again(&all, &more).2.is_empty());
+
+    // After a build that was stopped, the file of the user is still there.
+    fs::rename(
+        slide.join("BuildSelection.xml"),
+        slide.join("BuildSelection.xml.before"),
+    )
+    .unwrap();
+    data.body_slide("BuildSelection.xml", &xml);
+    assert!(data.build_again(&all, &more).2.is_empty());
+    is_back();
+    assert_eq!(data.build_again(&all, &[]).0, 0);
+    assert_eq!(data.chosen("3BA"), ["Silk 3BA"]);
+    assert_eq!(ticked(), own);
+    is_back();
+
+    // Whoever never ticked anything in BodySlide has no such file afterwards either.
+    fs::remove_file(slide.join("BuildSelection.xml")).unwrap();
+    assert_eq!(data.build_again(&all, &more).0, 0);
+    assert!(ticked().contains(line));
+    assert!(!slide.join("BuildSelection.xml").exists());
+    // What is ticked in BodySlide already is not offered.
+    data.body_slide(
+        "BuildSelection.xml",
+        &format!("<BuildSelection>{line}</BuildSelection>"),
+    );
+    let json = data.json();
+    assert!(
+        json.contains("\"parts\":{\"RemovePouches\":\"Pouches\"}"),
+        "{json}"
+    );
 }

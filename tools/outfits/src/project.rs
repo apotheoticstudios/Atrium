@@ -14,6 +14,8 @@ const OWN_GROUPS: &str = "Atrium build.xml";
 const OWN_SETS: &str = "Atrium build";
 const SKYRIM_SE: &str = "<TargetGame>4</TargetGame>";
 const MARK: &str = "<!-- Written by Atrium for each build. Changes are lost. -->";
+/// What the user ticked in BodySlide, and where it is while a build has a file of our own.
+const TICKED: [&str; 2] = ["BuildSelection.xml", "BuildSelection.xml.before"];
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Set {
@@ -44,6 +46,11 @@ pub struct Set {
     moves: Vec<String>,
     /// The set that it takes more sliders from.
     base: Option<String>,
+    /// The parts that BodySlide can leave out, if the user ticks them there. Not those that it
+    /// leaves out already.
+    pub zaps: Vec<String>,
+    /// Which of them this build leaves out.
+    pub off: Vec<String>,
     /// Where it starts in its file.
     pub at: usize,
     /// Another set has its name too, so BodySlide gets it under this one.
@@ -171,8 +178,8 @@ impl Project {
                 }
             }
         }
-        let mut zaps = HashMap::new();
-        for tag in tags(&text(&folder.join("BuildSelection.xml"))?) {
+        let (mut zaps, mut ticked) = (HashMap::new(), HashMap::new());
+        for tag in tags(&selection(folder)?) {
             match tag.name {
                 "OutputChoice" => {
                     if let (Some(path), Some(choice)) =
@@ -183,14 +190,20 @@ impl Project {
                     }
                 }
                 "ZapChoice" => {
-                    let set = tag.attribute("project").unwrap_or_default();
-                    let print = zaps.entry(set).or_default();
+                    let about = |what| tag.attribute(what).unwrap_or_default();
+                    let is_on = matches!(&*about("choice").to_lowercase(), "true" | "1");
+                    ticked.insert((about("project"), about("zap")), is_on);
+                    let print = zaps.entry(about("project")).or_default();
                     *print = mix(*print, &tag.raw());
                 }
                 _ => (),
             }
         }
         project.read_sets(&groups, &zaps)?;
+        for set in &mut project.sets {
+            let is_off = |zap: &String| ticked.get(&(set.name.clone(), zap.clone())) == Some(&true);
+            set.zaps.retain(|zap| !is_off(zap));
+        }
         let all = files(&folder.join("SliderPresets"), "xml")?;
         for presets in in_parallel(&all, |file| presets_in(file)) {
             project.presets.extend(presets?);
@@ -502,6 +515,39 @@ impl Project {
         Ok(renamed)
     }
 
+    /// BodySlide reads from one file which parts it leaves out. For the time of a build, ours has what
+    /// the user ticked there, and what they chose in Atrium.
+    pub fn take_off<'a>(&self, sets: impl Iterator<Item = &'a Set>) -> io::Result<TakenOff> {
+        let taken = TakenOff(TICKED.map(|name| self.folder.join(name)));
+        // Left from a build that was stopped.
+        taken.put_back()?;
+        let mut lines = String::new();
+        for set in sets {
+            let name = encode(&set.name);
+            for zap in set.off.iter().map(|zap| encode(zap)) {
+                lines +=
+                    &format!("    <ZapChoice project=\"{name}\" zap=\"{zap}\" choice=\"true\"/>\n");
+            }
+        }
+        if lines.is_empty() {
+            return Ok(taken);
+        }
+        let [file, kept] = &taken.0;
+        const END: &str = "</BuildSelection>";
+        let old = text(file)?;
+        // The last word on a part counts.
+        let new = match old.rsplit_once(END) {
+            Some((start, end)) => format!("{start}{MARK}\n{lines}{END}{end}"),
+            None => format!("<BuildSelection>\n{MARK}\n{lines}{END}\n"),
+        };
+        // Moved and not changed: it can be the same file as one in Atrium's library.
+        if file.exists() {
+            fs::rename(file, kept)?;
+        }
+        fs::write(file, new)?;
+        Ok(taken)
+    }
+
     /// Lets `build` start BodySlide with the shape of a preset, by the file and the name in it. A
     /// file of our own, because BodySlide builds another shape and says nothing if it cannot find
     /// the preset: it cuts the spaces off its name, and is stricter with old and damaged files.
@@ -590,6 +636,39 @@ impl Project {
             fs::remove_file(&file)?;
         }
         fs::write(file, xml + "</SliderGroups>\n")
+    }
+}
+
+/// What the user ticked in BodySlide, also if our own file is still there after a build that was
+/// stopped.
+fn selection(folder: &Path) -> io::Result<String> {
+    let [file, kept] = TICKED.map(|name| folder.join(name));
+    let ticked = text(if kept.exists() { &kept } else { &file })?;
+    Ok(Some(ticked)
+        .filter(|all| !all.contains(MARK))
+        .unwrap_or_default())
+}
+
+/// After the build, the file of the user is back.
+pub struct TakenOff([PathBuf; 2]);
+
+impl TakenOff {
+    fn put_back(&self) -> io::Result<()> {
+        let [file, kept] = &self.0;
+        if kept.exists() {
+            fs::rename(kept, file)
+        } else if text(file)?.contains(MARK) {
+            // There was none before.
+            fs::remove_file(file)
+        } else {
+            Ok(())
+        }
+    }
+}
+
+impl Drop for TakenOff {
+    fn drop(&mut self) {
+        let _ = self.put_back();
     }
 }
 
@@ -705,6 +784,8 @@ fn sets_in(file: &Path) -> io::Result<Vec<(Set, bool)>> {
                     folders: Vec::new(),
                     moves: Vec::new(),
                     base: None,
+                    zaps: Vec::new(),
+                    off: Vec::new(),
                     at: tag.at,
                     renamed: false,
                 });
@@ -772,11 +853,17 @@ fn sets_in(file: &Path) -> io::Result<Vec<(Set, bool)>> {
                         value.trim().parse().ok()
                     };
                     let other = ["invert", "zap", "uv", "clamp", "hidden", "toggle"];
-                    set.sliders.push(Slider {
+                    let slider = Slider {
                         name: tag.attribute("name").unwrap_or_default(),
                         start: ["small", "big"].map(|what| start(what).unwrap_or(0.0)),
                         shapes: !other.into_iter().any(is),
-                    });
+                    };
+                    // BodySlide only asks for those that it shows.
+                    let is_odd = ["invert", "uv", "clamp", "hidden"].into_iter().any(is);
+                    if is("zap") && !is_odd && slider.start[1] == 0.0 {
+                        set.zaps.push(slider.name.clone());
+                    }
+                    set.sliders.push(slider);
                 }
             }
             (kind @ ("SliderSet" | "SliderSetAddOn"), true) => {

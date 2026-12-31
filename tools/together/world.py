@@ -97,7 +97,10 @@ def game():
 # Meshes and textures
 def cut(name, wide=0):
     """Plates from the shoulders to the feet, a little different for each name. `wide` is for wider bodies."""
-    pick, low, out = random.Random(name), name.lower(), []
+    whole = name
+    for part in AWAY:
+        whole = whole.replace(' ' + part, '')
+    pick, low, out = random.Random(whole), whole.lower(), []
     width = pick.randrange(13, 20) + 3 * wide
 
     def row(low_half, high_half, bottom, top, steps=6):
@@ -110,6 +113,10 @@ def cut(name, wide=0):
         return [(-width - 6, width + 6, 20, 112)]
     row(width - 3, width + 2, 72, 112)
     row(width + (12 if any(x in low for x in ('robe', 'dress', 'coat')) else 4), width - 3, 14 if 'robe' in low or 'dress' in low else 50, 72, 8)
+    if whole in TRAVEL and AWAY[0] not in name:
+        out += [(-9, 9, 116, 134)]
+    if whole in TRAVEL and AWAY[1] not in name:
+        out += [(-width - 10, -width, 52, 66), (width, width + 10, 52, 66)]
     arm = pick.choice([60, 74, 88])
     out += [(-width - 11, -width - 1, arm, 110), (width + 1, width + 11, arm, 110), (-6, 6, 112, 118)]
     # A mesh that moves names a mark and a file, here as the names of two of its plates.
@@ -151,9 +158,11 @@ def version(major, minor, patch):
     return struct.pack('<IIHHHH', 0xFEEF04BD, 0x10000, minor, major, 0, patch)
 
 
-def slider_sets(folder, names, sliders=('Waist', 'Arms')):
-    """Clothes for BodySlide: the name of each, the file it makes, and the one it is made from in `ShapeData/made up`."""
+def slider_sets(folder, names, sliders=('Waist', 'Arms'), zaps=()):
+    """Clothes for BodySlide: the name of each, the file it makes, and the one it is made from in `ShapeData/made up`.
+    `zaps` are parts that somebody can take off."""
     sliders = ''.join(f'<Slider name="{x}" invert="false" small="0" big="0"/>' for x in sliders)
+    sliders += ''.join(f'<Slider name="{x}" invert="false" small="0" big="0" zap="true"/>' for x in zaps)
     sets = [f'<SliderSet name="{name}"><DataFolder>made up</DataFolder><SourceFile>{source}.nif</SourceFile><OutputPath>meshes\\{folder}</OutputPath><OutputFile GenWeights="true">{file}</OutputFile>{sliders}</SliderSet>'
             for name, file, source in names]
     return ('<SliderSetInfo version="1">' + ''.join(sets) + '</SliderSetInfo>').encode()
@@ -184,6 +193,7 @@ def quests(*scripts):
 
 
 WORK = ['Work Shirt', 'Patched Tunic']
+TRAVEL, AWAY = ['Wanderer Coat', 'Pilgrim Robe'], ('No Hood', 'Remove Pouches')
 NOBLE, PHYSICS = ['Velvet Coat', 'Silk Dress'], 'SKSE/Plugins/hdtSkinnedMeshConfigs/'
 KNIGHTS = [f'{a} {b}' for a in ('Red', 'Blue', 'Green') for b in ('Plate', 'Cloak', 'Gauntlets', 'Boots', 'Helmet')]
 RUNES = [('Oak', 'Body'), ('Wolf', 'Body'), ('Raven', 'Face'), ('Knot', 'Hands')]
@@ -218,6 +228,9 @@ mods = [
     ('Noble Wardrobe for 3BA', {TOOL + 'SliderSets/Noble 3BA.osp': slider_sets('', [(f'{name} 3BA{version}', mesh(name) + 'f', mesh(name + version)) for name in NOBLE for version in ('', ' (Robe)', ' (HDT)')]),
                                 PHYSICS + mesh('Velvet Coat (HDT)') + '.xml': b'<system/>',
                                 **shapes([name + version for name in NOBLE for version in ('', ' (Robe)', ' (HDT)')])}),
+    # Its hood and its pouches can be taken off. Its skirt too, but Atrium does not offer that.
+    ('Travel Clothes for 3BA', {TOOL + 'SliderSets/Travel 3BA.osp': slider_sets('travel', [(f'{name} 3BA', mesh(name), mesh(name)) for name in TRAVEL], zaps=(*AWAY, 'No Skirt')),
+                                **shapes([name + ''.join(f' {x}' for x in AWAY if x not in on) for name in TRAVEL for on in ((), AWAY, AWAY[:1], AWAY[1:])])}),
     clothes('Wild Leathers', [(f'{name} Leather', BODY, LIGHT, 2000 + 50 * n, 60 + n, 0, 0) for n, name in enumerate(('Wolf', 'Bear', 'Elk', 'Fox', 'Raven', 'Boar', 'Goat', 'Lynx', 'Hawk'))]),
     ('Better Camera', {'MCM/Config/BetterCamera/config.json': menu('BetterCamera', [
         {'id': 'bEnabled:Main', 'text': 'Enabled', 'type': 'toggle', 'help': 'Turns the camera on.', 'valueOptions': {'sourceType': 'ModSettingBool'}},

@@ -74,6 +74,8 @@ export type Outfits = {
     part?: Part
     /** Only if it has to be built. */
     why?: Why
+    /** What can be taken off, if there is anything: the name in BodySlide, and one to read. */
+    parts?: Record<string, string>
   }[]
   /** Built meshes that are not in the game, since this mod wins. The meshes are in small letters. */
   hidden?: Record<string, string>
@@ -96,7 +98,7 @@ export type Outfits = {
  * What the user chose for a profile: one body for each sex, one preset for each body, and one of
  * the outfits that make the same mesh. `prefer` has rules for all others that come in several
  * versions, such as `physics` or `no-physics`. The meshes in `leave` stay as their mod made them.
- * Nothing of it is needed.
+ * `off` has outfits and one of their parts that they do not get. Nothing of it is needed.
  */
 export type Choice = {
   bodies: string[]
@@ -104,6 +106,7 @@ export type Choice = {
   sets?: string[]
   prefer?: string[]
   leave?: string[]
+  off?: [set: string, part: string][]
 }
 /** A preset is sent as `3BA=Mine`. */
 export type OutfitAnswers = Omit<Choice, 'presets'> & { presets: string[] }
