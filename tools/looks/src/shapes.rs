@@ -2,7 +2,9 @@
 //!
 //! BodySlide has built the mesh with the usual values of the sliders, and the game adds morphs to
 //! that mesh. So a morph is the value of the preset without the usual one.
+use crate::check::place;
 use crate::rules::Sex;
+use atrium_plugins::Data;
 use shared::project::{Preset, Project, Set};
 use shared::xml::{Tag, tags};
 use std::collections::HashMap;
@@ -87,8 +89,8 @@ impl Body {
     }
 
     /// Only the sliders that change something.
-    pub fn sliders(&self, preset: &Preset) -> io::Result<Vec<Slider>> {
-        Ok(self.changes(values(preset)?))
+    pub fn sliders(&self, data: &Data, preset: &Preset) -> io::Result<Vec<Slider>> {
+        Ok(self.changes(values(data, preset)?))
     }
 
     /// How far BodySlide moves the mesh that it starts from, with these values and the usual ones for the rest.
@@ -135,8 +137,8 @@ impl Body {
 /// The sliders of a preset with their values as BodySlide shows them, for somebody slim and somebody heavy.
 // shortcut: reads the whole file for each preset, until packs have many hundreds in one file. 300 in
 // one took 2 seconds for `choices`.
-pub fn values(preset: &Preset) -> io::Result<Values> {
-    let text = fs::read(&preset.file)?;
+pub fn values(data: &Data, preset: &Preset) -> io::Result<Values> {
+    let text = fs::read(place(data, &preset.file).as_ref().unwrap_or(&preset.file))?;
     let mut values = Values::new();
     let mut inside = false;
     for tag in tags(&String::from_utf8_lossy(&text)) {

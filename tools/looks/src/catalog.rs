@@ -8,6 +8,7 @@ use crate::rules::{OwnTags, Sex, in_parallel};
 use crate::skins::Skin;
 use crate::special::{MadeFor, Special};
 use crate::{nif, presets, shapes, size};
+use atrium_plugins::Data;
 use shared::project::{Preset, Project};
 use std::{fs, io};
 
@@ -74,13 +75,13 @@ impl Bodies {
 
     /// Whether it was built with a shape in it. The game adds all others to that. As its maker left it is
     /// right, and so is each preset for a body without a shape, which can move a slider for that.
-    pub fn has_shape(&self, sex: Sex, all: &[&Preset]) -> bool {
+    pub fn has_shape(&self, data: &Data, sex: Sex, all: &[&Preset]) -> bool {
         let (usual, Some(body)) = &self.0[sex as usize] else {
             return false;
         };
         let plain = all.iter().filter(|preset| presets::sex(preset) == sex);
         let plain = plain.filter(|preset| presets::is_plain(preset));
-        let plain = plain.filter_map(|preset| shapes::values(preset).ok());
+        let plain = plain.filter_map(|preset| shapes::values(data, preset).ok());
         let plain = plain.chain([Vec::new()]);
         let built: Vec<_> = plain.map(|values| usual.built(&values)).collect();
         let starts = usual.starts.iter().filter_map(|file| {
@@ -93,10 +94,10 @@ impl Bodies {
 }
 
 /// In the order of `all`.
-pub fn shapes(bodies: &Bodies, all: &[&Preset], special: &Special) -> Vec<About> {
+pub fn shapes(data: &Data, bodies: &Bodies, all: &[&Preset], special: &Special) -> Vec<About> {
     let about = |preset: &&Preset| {
         let (usual, body) = &bodies.0[presets::sex(preset) as usize];
-        let values = shapes::values(preset).ok();
+        let values = shapes::values(data, preset).ok();
         let shown = values
             .iter()
             .flatten()

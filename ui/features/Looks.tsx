@@ -559,7 +559,15 @@ export function Looks({
     !rule?.stay &&
     (at === YOU || (!isPage(at) && !is.skins.length && !is.paints.length))
   const failed = !!played?.problems.length
-  const last = played && !zero && <LastGame played={played} got="a look" />
+  const last = played && !zero && (
+    <LastGame played={played} got="a look">
+      {!!played.met?.length && (
+        <button className="at-btn t-small" onClick={() => go(PEOPLE)}>
+          Show them
+        </button>
+      )}
+    </LastGame>
+  )
   const byFit = (from: Parameters<typeof tilesOf>[0], whose = false) => tilesOf(from, words, whose)
   /** What a rule can give. The rest is only there if somebody chose it all the same. */
   const known = <One extends Tagged & { name: string }>(from: One[], own: string[] = []) =>
@@ -1391,7 +1399,7 @@ export function Looks({
             )}
             {!everybody && !shared.length && personal.length > 0 && (
               <Part
-                title={`${list(personal.map(({ name }) => name))} ${personal.length === 1 ? 'keeps' : 'keep'} what you chose`}
+                title={`${list(personal.map(({ name }) => name))} ${ownOnes(personal, lines) === 1 ? 'keeps' : 'keep'} what you chose`}
                 about="You chose a look for them alone, so they do not count as everyone."
                 aside={
                   <button
@@ -1472,10 +1480,15 @@ export function Looks({
   )
 }
 
+/** How many people have a look of their own. */
+function ownOnes(rules: LooksRule[], all: Person[]) {
+  const ids = new Set(rules.flatMap(({ who }) => who.npcs ?? []))
+  return sizeOf(all.filter(({ id }) => ids.has(id)))
+}
+
 /** What is in a list, in a few words. */
 function inShort({ everybody, rules, player, heights, shares }: LooksRules, all: Person[]) {
-  const ids = new Set(rules.flatMap(({ who }) => who.npcs ?? []))
-  const own = sizeOf(all.filter(({ id }) => ids.has(id)))
+  const own = ownOnes(rules, all)
   const groups = rules.filter(({ who }) => !who.npcs).length
   const has = [shares?.women, shares?.men].some((one) => one?.presets)
   const start = shares?.start ?? (has ? undefined : 'mixed')

@@ -683,7 +683,7 @@ test('whoever was near in the last game is on the page People, with the look of 
   await made(() => TWO)
   await press('Give everyone a look')
   await looked()
-  await find('')
+  await press('Show them')
   const title = 'Near you in your last game'
   expect(lines(title)).toEqual([
     ['Olaf', 'Lean with Rough'],

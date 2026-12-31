@@ -2533,11 +2533,11 @@ fn files_that_are_not_deployed_yet_count_as_if_they_were() {
         for entry in fs::read_dir(folder).unwrap() {
             let file = entry.unwrap().path();
             let path = file.strip_prefix(&data).unwrap().to_str().unwrap();
+            // Of BodySlide, only presets count before their deploy.
+            let stays = path.starts_with("CalienteTools") && !path.contains("SliderPresets");
             if file.is_dir() {
-                if path != "CalienteTools" {
-                    folders.push(file);
-                }
-            } else if path != "Skyrim.esm" {
+                folders.push(file);
+            } else if path != "Skyrim.esm" && !stays {
                 let place = library.join(over.lines().count().to_string());
                 fs::rename(&file, &place).unwrap();
                 over += &format!("{path}\t{}\n", place.display());
@@ -2561,6 +2561,7 @@ fn files_that_are_not_deployed_yet_count_as_if_they_were() {
     let bodyslide = "CalienteTools/BodySlide";
     let gone = br#"<SliderPresets><Preset name="Gone" set="CBBE Body"><SetSlider name="Waist" size="big" value="50"/></Preset></SliderPresets>"#;
     setup.write(&format!("{bodyslide}/SliderPresets/Gone.xml"), gone);
+    setup.write(&format!("{bodyslide}/SliderPresets/a.xml"), gone);
     over += &format!("{bodyslide}/SliderPresets/Gone.xml\t\n");
     setup.write("Coats_DISTR.ini", b"Item = 0xD11~Skyrim.esm|Celann");
     setup.write("SKSE/Plugins/skee64.ini", b"[Features]\nbEnableBodyGen=0");

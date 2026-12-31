@@ -248,7 +248,7 @@ fn write(
     });
     let special = Special::read(&game);
     let bodies = catalog::Bodies::read(&all_files, &project).map_err(named(&place))?;
-    let about = catalog::shapes(&bodies, &all, &special);
+    let about = catalog::shapes(data, &bodies, &all, &special);
     let mut looks: [Vec<Item>; 3] = Default::default();
     looks[0].extend(all.iter().zip(about).map(|(preset, about)| Item {
         by_chance: others.by_chance(&preset.name) && !is_foreign(&bodies_of_preset(preset)),
@@ -341,7 +341,7 @@ fn write(
     }
 
     let files = write::make(&game, &rules, &all, &packs, &others)?;
-    let shapes = shapes_of(&rules, &others, &all, &project).map_err(named(&place))?;
+    let shapes = shapes_of(data, &rules, &others, &all, &project).map_err(named(&place))?;
     // Our engine leaves the shapes to these.
     let has_menu = has("OBody.dll") || has("autoBodyAE.dll");
     let ours = [!has_menu, !has("OSkin.dll")];
@@ -482,7 +482,7 @@ fn write(
         let mut of_player = all.iter().filter(of_player);
         let gets_shapes = of_player.any(|preset| presets::sex(preset) == sex)
             || shaped.iter().any(|npc| rules::sex(&game, npc) == Some(sex));
-        if gets_shapes && bodies.has_shape(sex, &all) {
+        if gets_shapes && bodies.has_shape(data, sex, &all) {
             let why =
                 "the body has a shape in it already, and every other shape comes on top of it";
             report.build.push(format!("{people}: {why}"));
@@ -829,6 +829,7 @@ fn own_engine() -> Option<PathBuf> {
 
 /// Reads the presets that a rule or the settings for OBody NG name.
 fn shapes_of(
+    data: &Data,
     rules: &Rules,
     others: &Others,
     all: &[&Preset],
@@ -840,7 +841,7 @@ fn shapes_of(
         for preset in all.iter().filter(|preset| presets::sex(preset) == sex) {
             let name = &preset.name;
             if others.uses(name) || rules.naming(name, sex).next().is_some() {
-                let sliders = body.sliders(preset)?;
+                let sliders = body.sliders(data, preset)?;
                 shapes[sex as usize].push((preset.name.clone(), sliders));
             }
         }

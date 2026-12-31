@@ -6,11 +6,11 @@ use crate::nif::{self, Mesh};
 use crate::presets;
 use atrium_plugins::Data;
 use shared::bodies::{Body, Sex, is_for_children, named_in};
-use shared::project::{Project, Set};
+use shared::project::{Preset, Project, Set, presets_in};
 use shared::{bodies_of_preset, installed};
 use std::collections::BTreeSet;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 #[derive(Debug, Default)]
 pub struct Report {
@@ -58,18 +58,36 @@ fn family_of_morphs(shapes: &[(String, Vec<String>)]) -> Option<&'static str> {
     }
 }
 
-/// What BodySlide has, without the files of a mod that is turned off but still deployed.
-/// shortcut: presets of a new mod are only there after its deploy, since the outfit builder reads
-/// them from one folder. Its `presets_in` could read them from the library.
+/// What BodySlide has, with the presets that are there after the next deploy, and none that are gone.
+/// shortcut: without the slider sets of a new body, since the outfit builder reads them from one
+/// folder. Sliders that are not at 0 by themselves are a little off until its deploy.
 pub fn bodyslide(data: &Data) -> io::Result<Project> {
-    let mut project = Project::read(&data.folder.join("CalienteTools").join("BodySlide"))?;
-    let is_there = |file: &Path| {
-        let inside = file.strip_prefix(&data.folder).unwrap_or(file);
-        data.find(&inside.to_string_lossy()).is_some()
-    };
-    project.presets.retain(|preset| is_there(&preset.file));
-    project.sets.retain(|set| is_there(&set.path));
+    const PRESETS: &str = "CalienteTools/BodySlide/SliderPresets";
+    let folder = data.folder.join(PRESETS);
+    let mut project = Project::read(folder.parent().unwrap_or(&folder))?;
+    project.sets.retain(|set| place(data, &set.path).is_some());
+    let stays = |preset: &Preset| place(data, &preset.file).as_ref() == Some(&preset.file);
+    project.presets.retain(stays);
+    for (name, place) in data.files(PRESETS)? {
+        let file = folder.join(&name);
+        if file != place && name.to_lowercase().ends_with(".xml") {
+            let new = presets_in(&place)?.into_iter();
+            project.presets.extend(new.map(|preset| Preset {
+                file: file.clone(),
+                ..preset
+            }));
+        }
+    }
+    // As they stand after the deploy.
+    let by_name = |preset: &Preset| preset.file.to_string_lossy().to_lowercase();
+    project.presets.sort_by_cached_key(by_name);
     Ok(project)
+}
+
+/// Where a file of Data is now, by its path in Data. None if it will be gone.
+pub fn place(data: &Data, file: &Path) -> Option<PathBuf> {
+    let inside = file.strip_prefix(&data.folder).unwrap_or(file);
+    data.find(&inside.to_string_lossy())
 }
 
 pub fn check(files: &Files, project: &Project, skins: &[String]) -> io::Result<Report> {

@@ -221,7 +221,7 @@ pub fn choices(data: &Data, plugins: Option<&Path>, mods: Option<&Path>) -> io::
             && !write::is_foreign(&bodies_of_preset(preset), &report.families)
     };
     let all = presets::of_obody(&project);
-    let about = catalog::shapes(&Bodies::read(&files, &project)?, &all, &special);
+    let about = catalog::shapes(data, &Bodies::read(&files, &project)?, &all, &special);
     let presets = all.iter().zip(about).map(|(preset, about)| {
         let fits = fits(preset);
         PresetChoice {
