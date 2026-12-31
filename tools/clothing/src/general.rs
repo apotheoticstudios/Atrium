@@ -1,0 +1,392 @@
+//! How many of all women and men wear which type of clothes, for those whom no rule is about.
+use crate::everyone::{Auto, Seen, Survey, bodies, for_owner, taste};
+use crate::kinds::{For, Kind, Kinds, Main, Owners};
+use crate::person::{Fits, same, several_records};
+use crate::rules::{
+    self, Groups, People, Rule, Sex, Who, by_chance, first_record, is_placeholder, wearable,
+};
+use atrium_plugins::{Game, Id};
+use serde::{Deserialize, Serialize};
+use std::collections::{BTreeMap, HashMap, HashSet};
+
+/// The name of all rules that this makes.
+pub const NAME: &str = "General";
+
+/// What the user chose with the sliders: how many of 100, by types.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct General {
+    pub women: BTreeMap<Kind, u8>,
+    pub men: BTreeMap<Kind, u8>,
+    /// All others get new clothes of the type that they wear now.
+    pub others: bool,
+    /// Groups that keep their clothes, whatever the sliders say.
+    pub keeps: Vec<String>,
+}
+
+impl General {
+    /// What is wrong with it.
+    pub fn fault(&self) -> Option<String> {
+        [("women", &self.women), ("men", &self.men)]
+            .into_iter()
+            .find_map(|(who, shares)| {
+                let for_body = shares.iter().filter(|(kind, _)| kind.is_for_body());
+                let all: u32 = for_body.map(|(_, share)| u32::from(*share)).sum();
+                let is_too_much = all > 100 || shares.values().any(|share| *share > 100);
+                is_too_much.then(|| format!("The types of clothes for {who} are more than 100%."))
+            })
+    }
+}
+
+/// How many people a slider is about, and how many wear each type because of it.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Share {
+    /// Those whose clothes can change.
+    pub people: usize,
+    /// All of them, who can have a hat.
+    pub all: usize,
+    pub types: BTreeMap<Kind, usize>,
+    /// Those with new clothes of the type that they wore before.
+    pub others: usize,
+}
+
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct Shares {
+    pub women: Share,
+    pub men: Share,
+}
+
+impl Shares {
+    pub fn of(&mut self, female: bool) -> &mut Share {
+        match female {
+            true => &mut self.women,
+            false => &mut self.men,
+        }
+    }
+}
+
+pub struct Everybody<'a> {
+    pub game: &'a Game,
+    pub kinds: &'a Kinds,
+    pub owners: &'a Owners,
+    pub survey: &'a Survey<'a>,
+    /// The mods that this can use.
+    pub free: &'a [String],
+    /// Whom they have special clothes for.
+    pub special: &'a [For],
+    pub people: &'a People,
+    pub keeps: &'a [String],
+}
+
+pub struct More {
+    pub rules: Vec<Rule>,
+    pub shares: Shares,
+    /// Why somebody keeps their clothes.
+    pub kept: HashMap<Id, &'static str>,
+}
+
+/// People who get the same: the type of the slider, what they wear now if that matters, their
+/// group, and whom the clothes are made for.
+type Same = (Kind, Option<Main>, Option<&'static str>, Option<For>);
+
+/// Somebody whom a slider can be about.
+struct One<'a> {
+    seen: &'a Seen<'a>,
+    /// The same for all records of one person, who gets the same type in each.
+    whose: Id,
+    id: String,
+    now: Main,
+    group: Option<&'static str>,
+    /// Those of the special clothes that are for this one.
+    owners: Vec<For>,
+    /// Only something as special may take the place of what they wear.
+    is_special: bool,
+}
+
+impl Everybody<'_> {
+    /// The rules of the user come first, and then what is made for somebody.
+    pub fn rules(&self, general: &General, before: &[Rule]) -> More {
+        let game = self.game;
+        let mut rules: Vec<_> = self
+            .special
+            .iter()
+            .filter_map(|o| self.made_for(*o))
+            .collect();
+        let adults = game.adults().map(|npc| (npc.id, npc)).collect();
+        let mut silent = Vec::new();
+        let found = before.iter().chain(&rules);
+        let found = found.map(|rule| rules::find(game, &adults, rule, self.kinds, &mut silent));
+        let found: Vec<_> = found.filter(|rule| rule.gives_outfits()).collect();
+        let never: HashSet<_> = self
+            .people
+            .never
+            .iter()
+            .filter_map(|n| game.find(n))
+            .collect();
+        let groups = Groups::new(game);
+        let people = self.survey.people.iter().map(|seen| seen.person.npc);
+        let records = several_records(game, people);
+
+        let mut met = HashSet::new();
+        let (mut kept, mut shares) = (HashMap::new(), Shares::default());
+        let mut all: [Vec<One>; 2] = Default::default();
+        for seen in &self.survey.people {
+            let (person, id) = (&seen.person, seen.person.npc.id);
+            let Some(female) = person.is_female() else {
+                continue;
+            };
+            let follows = person.can_follow() != Some(false) && !self.people.followers;
+            if follows || never.contains(&id) || is_placeholder(game, person.npc) {
+                continue;
+            }
+            let group = groups.first(person);
+            if group.is_some_and(|group| self.keeps.iter().any(|one| same(one, group))) {
+                continue;
+            }
+            let whose = first_record(&records, id);
+            shares.of(female).all += usize::from(met.insert(whose));
+            let now = person.outfit().and_then(|outfit| self.kinds.worn(outfit));
+            let has_rule = || found.iter().any(|rule| rule.fits(game, person, id));
+            let Some(now) = now.filter(|_| !seen.is_dressed && !has_rule()) else {
+                continue;
+            };
+            let has_uniform = self.kinds.has_uniform(game, person, self.owners);
+            let is_special = has_uniform || self.kinds.has_own_look(game, person);
+            if is_special {
+                kept.insert(
+                    id,
+                    match has_uniform {
+                        true => "keeps the clothes of their own group",
+                        false => "has special clothes that nobody else wears",
+                    },
+                );
+            }
+            let owners = self.special.iter().copied();
+            all[usize::from(female)].push(One {
+                seen,
+                whose,
+                id: game.text_id(whose),
+                now,
+                group,
+                owners: owners
+                    .filter(|owner| self.owners.has(*owner, person))
+                    .collect(),
+                is_special,
+            });
+        }
+        drop(found);
+
+        let mut able = Able::default();
+        let mut chosen: BTreeMap<(bool, Same), HashSet<Id>> = BTreeMap::new();
+        for (female, own) in [(true, &general.women), (false, &general.men)] {
+            let mut kinds: Vec<_> = own.iter().filter(|(_, share)| **share > 0).collect();
+            // The closest wishes first, or somebody else has all of those people.
+            kinds.sort_by_key(|(kind, _)| (kind.style.is_none(), !kind.skimpy, kind.main));
+            let mut open: Vec<&One> = all[usize::from(female)].iter().collect();
+            open.retain(|one| {
+                let mut kinds = kinds.iter();
+                !one.is_special
+                    || kinds.any(|(kind, _)| self.what(**kind, one, &mut able).is_some())
+            });
+            let count = open.iter().map(|one| one.whose).collect::<HashSet<_>>();
+            let count = count.len();
+            shares.of(female).people = count;
+            for (kind, share) in kinds.iter().filter(|(kind, _)| kind.is_for_body()) {
+                let mut those: Vec<_> = open
+                    .iter()
+                    .copied()
+                    .filter(|one| self.what(**kind, one, &mut able).is_some())
+                    .collect();
+                those.sort_by_cached_key(|one| {
+                    (distance(**kind, one), by_chance(&one.id, &kind.to_string()))
+                });
+                let wanted = (count * usize::from(**share) + 50) / 100;
+                let mut taken = HashSet::new();
+                for one in those {
+                    if taken.len() < wanted {
+                        taken.insert(one.whose);
+                    }
+                }
+                let (those, others): (Vec<_>, Vec<_>) =
+                    open.into_iter().partition(|one| taken.contains(&one.whose));
+                open = others;
+                for one in those {
+                    if let Some(same) = self.what(**kind, one, &mut able) {
+                        let id = one.seen.person.npc.id;
+                        kept.remove(&id);
+                        chosen.entry((female, same)).or_default().insert(id);
+                    }
+                }
+            }
+            open.retain(|one| general.others && !one.is_special);
+            for one in open {
+                if let Some((_, now, group, owner)) = self.what(Kind::of(one.now), one, &mut able) {
+                    // Without a slider, so its own counter goes up.
+                    let same = (Kind::default(), now.or(Some(one.now)), group, owner);
+                    let ids = chosen.entry((female, same)).or_default();
+                    ids.insert(one.seen.person.npc.id);
+                }
+            }
+        }
+        for ((female, same), only) in chosen {
+            let mut rule = self.rule(same);
+            rule.auto.share = Some((female, same.0));
+            rule.auto.only = Some(only);
+            rules.push(rule);
+        }
+        for (female, own) in [(true, &general.women), (false, &general.men)] {
+            let on_top = own
+                .iter()
+                .filter(|(kind, share)| !kind.is_for_body() && **share > 0);
+            rules.extend(on_top.map(|(kind, share)| self.on_top(female, *kind, *share)));
+        }
+        More {
+            rules,
+            shares,
+            kept,
+        }
+    }
+
+    fn made_for(&self, owner: For) -> Option<Rule> {
+        let mut rule = self.empty();
+        rule.kinds = vec![Kind::default()];
+        rule.except.own_look = true;
+        for_owner(&rule, owner, self.owners, self.kinds)
+    }
+
+    fn empty(&self) -> Rule {
+        Rule {
+            name: NAME.into(),
+            who: Who::default(),
+            except: Who {
+                groups: self.keeps.to_vec(),
+                ..Who::default()
+            },
+            chance: 100,
+            outfits: Vec::new(),
+            combine: Vec::new(),
+            mods: self.free.to_vec(),
+            kinds: Vec::new(),
+            by_kind: true,
+            sleep_outfits: Vec::new(),
+            pieces: Vec::new(),
+            over_others: false,
+            uniform: false,
+            auto: Auto {
+                all: self.free.iter().cloned().collect(),
+                ..Auto::default()
+            },
+        }
+    }
+
+    /// The rule for all of these.
+    fn rule(&self, (kind, now, group, owner): Same) -> Rule {
+        let mut rule = self.empty();
+        rule.kinds = match (kind.main, now) {
+            (None, Some(now)) if kind.skimpy => nearest(now)
+                .map(|main| Kind {
+                    main: Some(main),
+                    ..kind
+                })
+                .into(),
+            (None, Some(now)) => vec![Kind::of(now)],
+            _ => vec![kind],
+        };
+        rule.auto.owner = owner;
+        rule.auto.taste = taste(group);
+        rule
+    }
+
+    /// What this one would get of a type, if there is anything to wear.
+    fn what(&self, kind: Kind, one: &One, able: &mut Able) -> Option<Same> {
+        let now = kind.main.is_none().then_some(one.now);
+        let group = one.group.filter(|group| !taste(Some(group)).is_empty());
+        let own = one
+            .owners
+            .iter()
+            .map(|owner| (kind, now, None, Some(*owner)));
+        // Whoever names a style wants it for everybody.
+        let own = own.filter(|_| kind.style.is_none() || one.is_special);
+        let any = (!one.is_special).then_some((kind, now, group, None));
+        let mut all = own.chain(any);
+        all.find(|same| able.is_able(self, *same, one))
+    }
+
+    /// Something on top of the clothes for some of all women or men.
+    fn on_top(&self, female: bool, kind: Kind, share: u8) -> Rule {
+        let mut rule = self.empty();
+        rule.by_kind = false;
+        let stock = rule.mods.iter().filter_map(|name| self.kinds.stock(name));
+        let pieces = stock.flat_map(|stock| &stock.parts).filter(|id| {
+            let tag = self.kinds.tag(**id);
+            tag.is_some_and(|tag| {
+                let is_one = tag.kind.is_ok_and(|one| kind.takes(one));
+                is_one && (tag.owner.is_none() || kind.style.is_some())
+            })
+        });
+        rule.pieces = pieces.map(|id| self.game.text_id(*id)).collect();
+        rule.mods.clear();
+        rule.who.sex = Some(if female { Sex::Female } else { Sex::Male });
+        rule.auto.share = Some((female, kind));
+        rule.auto.top = Some(share);
+        rule
+    }
+}
+
+/// Which skimpy clothes are the closest to what somebody wears now.
+fn nearest(now: Main) -> [Main; 6] {
+    use Main::{Fine, Heavy, Light, Robes, Simple, Strong};
+    match now {
+        Heavy | Strong => [Heavy, Light, Simple, Fine, Robes, Strong],
+        Robes => [Robes, Fine, Simple, Light, Heavy, Strong],
+        Fine => [Fine, Simple, Robes, Light, Heavy, Strong],
+        Simple => [Simple, Fine, Robes, Light, Heavy, Strong],
+        _ => [Light, Heavy, Simple, Fine, Robes, Strong],
+    }
+}
+
+/// How far a type is from what somebody wears now. Warriors are the first to get new armor.
+fn distance(kind: Kind, one: &One) -> usize {
+    let armor = [Main::Heavy, Main::Light, Main::Strong];
+    let suits = kind
+        .style
+        .is_some_and(|style| taste(one.group).contains(&style));
+    match kind.main {
+        _ if suits => 0,
+        None => 0,
+        Some(main) if main == one.now => 0,
+        Some(main) if armor.contains(&main) == armor.contains(&one.now) => 1,
+        Some(_) => 2,
+    }
+}
+
+/// If people of a race and sex can wear anything of this.
+#[derive(Default)]
+struct Able {
+    bodies: HashMap<Same, Vec<Id>>,
+    known: HashMap<(Same, Vec<Id>, Fits), bool>,
+}
+
+impl Able {
+    fn is_able(&mut self, all: &Everybody, same: Same, one: &One) -> bool {
+        let person = &one.seen.person;
+        let races = person.races(all.game).iter().map(|race| race.id).collect();
+        let key = (same, races, person.is_female());
+        if let Some(known) = self.known.get(&key) {
+            return *known;
+        }
+        let bodies = self.bodies.entry(same).or_insert_with(|| {
+            let rule = all.rule(same);
+            let mut found = rule
+                .kinds
+                .iter()
+                .map(|kind| bodies(&rule, all.kinds, *kind));
+            found.find(|all| !all.is_empty()).unwrap_or_default()
+        });
+        let looks: Vec<_> = rules::looks(all.game, person).collect();
+        let can = |id: &Id| looks.iter().all(|look| wearable(all.game, *look, *id));
+        let is_able = !looks.is_empty() && bodies.iter().any(can);
+        self.known.insert(key, is_able);
+        is_able
+    }
+}

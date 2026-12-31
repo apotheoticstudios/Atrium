@@ -446,6 +446,19 @@ impl Game {
         meshes.filter(|mesh| !mesh.is_empty()).collect()
     }
 
+    /// The paths of all meshes of a piece, whoever they are for.
+    pub fn all_meshes(&self, armor: &Armor) -> Vec<&str> {
+        let addons = armor
+            .addons
+            .iter()
+            .filter_map(|addon| match self.record(*addon) {
+                Some(Record::Addon(addon)) => Some(addon),
+                _ => None,
+            });
+        let meshes = addons.flat_map(|addon| [addon.of(false).0, addon.of(true).0]);
+        meshes.filter(|mesh| !mesh.is_empty()).collect()
+    }
+
     /// For each of `meshes`, the parts that the plugin gives other colours, by name in lower case,
     /// and the texture with them.
     pub fn recoloured(

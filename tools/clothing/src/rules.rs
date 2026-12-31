@@ -1,8 +1,10 @@
 //! The rules of the user, and who wears what because of them.
 use crate::combine::{Made, SHIELD};
 use crate::covers::Bare;
+use crate::everyone::Auto;
 use crate::fit::{Fit, Meshes};
-use crate::kinds::{Decided, Kind, Kinds, bodies};
+use crate::general::{self, General, Shares};
+use crate::kinds::{Decided, For, Kind, Kinds, Main, bodies, is_for_people};
 use crate::person::{
     Adults, Fits, Person, all, any, can_follow, each, same, several_records, without,
 };
@@ -20,7 +22,7 @@ use std::thread;
 #[serde(deny_unknown_fields)]
 pub struct Rules {
     pub rules: Vec<Rule>,
-    /// What kind the clothes of a mod are, or one thing, if the user knows better. `null` is for
+    /// What type the clothes of a mod are, or one thing, if the user knows better. `null` is for
     /// nobody.
     #[serde(default)]
     pub clothes: Decided,
@@ -30,6 +32,14 @@ pub struct Rules {
     /// leave bare. What a rule names, it gives anyway.
     #[serde(default)]
     pub covered: bool,
+    /// For all whom no rule is about.
+    #[serde(default)]
+    pub general: Option<General>,
+    /// What that has found out about people.
+    #[serde(skip)]
+    pub shares: Option<Shares>,
+    #[serde(skip)]
+    pub kept: HashMap<Id, &'static str>,
 }
 
 /// What the user has decided about people. It is the same in the rules of `looks`.
@@ -64,11 +74,12 @@ pub struct Rule {
     /// Plugins, or single pieces like in `pieces`. Each NPC gets an outfit that is made of them.
     #[serde(default)]
     pub combine: Vec<String>,
-    /// Outfits and pieces of these mods, but only of the kind that fits. `*` is all that nobody
-    /// wears yet.
+    /// Outfits and pieces of these mods, but only of the type that fits. `*` is all that nobody
+    /// wears yet, and what is made for some people only goes to them then.
     #[serde(default)]
     pub mods: Vec<String>,
-    /// The first of these that the mods have. Without any, the kind that a person wears now.
+    /// The first of these types that the mods have, such as `light/elven`. Without any, the type
+    /// that a person wears now.
     #[serde(default)]
     pub kinds: Vec<Kind>,
     /// The rule goes by `mods` and `kinds`.
@@ -87,6 +98,8 @@ pub struct Rule {
     /// never look alike.
     #[serde(default)]
     pub uniform: bool,
+    #[serde(skip)]
+    pub auto: Auto,
 }
 
 fn all_of_them() -> u8 {
@@ -111,7 +124,7 @@ pub struct Who {
     pub keywords: Vec<String>,
     /// Groups of factions with a name, such as "Bandits". See `groups.rs`.
     pub groups: Vec<String>,
-    /// The kind of clothes that they have now.
+    /// The type of clothes that they have now.
     pub wears: Vec<Kind>,
     /// Somebody with a name whose clothes nobody else has.
     pub own_look: bool,
@@ -215,6 +228,14 @@ pub struct Got {
 }
 
 #[derive(Debug, Serialize)]
+pub struct Item {
+    #[serde(flatten)]
+    named: Named,
+    /// Where it is worn, or `weapon`.
+    place: &'static str,
+}
+
+#[derive(Debug, Serialize)]
 pub struct NotDressed {
     #[serde(flatten)]
     pub npc: Known,
@@ -237,6 +258,12 @@ pub struct Plan {
     /// What stays away because it covers too little, if the user wants that.
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub bare: Vec<Bare>,
+    /// What the sliders do.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub general: Option<Shares>,
+    /// Each piece of what somebody gets, by the ID of the outfit.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub looks: BTreeMap<String, Vec<Item>>,
     /// NPCs that are children, or may be.
     pub left_out: usize,
     /// The plugin with the outfits that were made of single pieces, if there are any.
@@ -272,7 +299,7 @@ pub struct Found<'a> {
     except: Group<'a>,
     /// Only of a rule for uniforms.
     armies: Vec<Id>,
-    kinds: &'a Kinds,
+    pub kinds: &'a Kinds,
     pub rule: &'a Rule,
 }
 
@@ -310,7 +337,8 @@ impl Group<'_> {
         let wears = |kind: &Kind| {
             let kinds = self.kinds;
             each(&person.inventory, |npc| {
-                npc.outfit.and_then(|id| kinds.worn(id)) == Some(*kind)
+                let worn = npc.outfit.and_then(|id| kinds.worn(id));
+                worn.is_some_and(|main| kind.takes(Kind::of(main)))
             })
         };
         let own_look = self.who.own_look;
@@ -339,8 +367,9 @@ impl Found<'_> {
         if !self.rule.by_kind {
             return Fit::Good;
         }
-        let fits = wearers.map(
-            |(race, female)| match self.kinds.covers(game, thing, female) {
+        let is_skimpy = self.rule.kinds.iter().any(|kind| kind.skimpy);
+        let fits = wearers.map(|(race, female)| {
+            match is_skimpy || self.kinds.covers(game, thing, female) {
                 true => fit(
                     &self.kinds.meshes,
                     game,
@@ -348,8 +377,8 @@ impl Found<'_> {
                     thing,
                 ),
                 false => Fit::Bare,
-            },
-        );
+            }
+        });
         fits.max().unwrap_or_default()
     }
 
@@ -395,7 +424,11 @@ impl Found<'_> {
 
     /// `id` is the one that the game picked, or the NPC itself. Its chance counts.
     pub fn fits(&self, game: &Game, person: &Person, id: Id) -> bool {
-        all(self.who.lists(game, person)) == Some(true)
+        let auto = &self.rule.auto;
+        let has = |id: &Id| person.has(*id, Some(false));
+        auto.only.as_ref().is_none_or(|only| only.contains(&id))
+            && (auto.role.is_empty() || any(auto.role.iter().map(has)) == Some(true))
+            && all(self.who.lists(game, person)) == Some(true)
             && any(self.except.lists(game, person)) == Some(false)
             && by_chance(&game.text_id(id), &self.rule.name) % 100 < u64::from(self.rule.chance)
     }
@@ -525,6 +558,23 @@ fn got(game: &Game, thing: Id) -> Got {
     }
 }
 
+/// All that is in an outfit, also what the game may pick for it, or the thing itself.
+fn items(game: &Game, thing: Id) -> Vec<Item> {
+    let all = game.outfit(thing).map_or(vec![thing], |o| o.items.clone());
+    let all: BTreeSet<_> = all.iter().flat_map(|id| game.things(*id)).collect();
+    let items = all.into_iter().filter_map(|id| {
+        let armor = game
+            .armor(id)
+            .map(|armor| crate::choices::place(armor.slots));
+        let place = armor.or_else(|| game.weapon(id).map(|_| "weapon"))?;
+        let named = named(game, id);
+        Some(Item { named, place })
+    });
+    let mut items: Vec<_> = items.collect();
+    items.sort_by_key(|item| item.place != "body");
+    items
+}
+
 /// If this is the name of a plugin and not of a thing.
 pub fn is_plugin(name: &str) -> bool {
     let ending = name.rsplit_once('.').map_or("", |(_, ending)| ending);
@@ -558,7 +608,7 @@ pub fn is_unfit(game: &Game, outfit: &Outfit) -> Option<&'static str> {
 
 /// If this is one for a rule that only names its plugin.
 pub fn can_give(game: &Game, outfit: &Outfit) -> bool {
-    is_unfit(game, outfit).is_none() && !is_bare(game, outfit)
+    is_unfit(game, outfit).is_none() && !is_bare(game, outfit) && is_for_people(game, outfit)
 }
 
 fn outfits_of(game: &Game, plugin: &str) -> Vec<Id> {
@@ -589,7 +639,7 @@ pub fn is_somebody(person: &Person) -> bool {
 }
 
 /// The game picks another NPC for this one each time, and that one brings its outfit.
-fn is_placeholder(game: &Game, npc: &Npc) -> bool {
+pub fn is_placeholder(game: &Game, npc: &Npc) -> bool {
     npc.takes(Part::Inventory) && !game.picks(npc).is_empty()
 }
 
@@ -603,6 +653,12 @@ pub fn by_chance(npc: &str, outfit: &str) -> u64 {
     });
     let hash = (hash ^ hash >> 32).wrapping_mul(0xd6e8_feb8_6659_fd93);
     hash ^ hash >> 32
+}
+
+/// The same for all records of one person.
+pub fn first_record(records: &HashMap<Id, Vec<Id>>, id: Id) -> Id {
+    let all = records.get(&id).into_iter().flatten();
+    all.min().copied().unwrap_or(id)
 }
 
 /// What chance goes by. Outfits of ours that nobody got have other numbers at the next run, so
@@ -699,6 +755,9 @@ struct Planner<'a> {
     /// The outfits of ours that somebody gets.
     used: BTreeSet<Id>,
     dice: bool,
+    /// Who gets something on top, by the rules for that.
+    on_top: HashMap<usize, HashSet<Id>>,
+    kept: &'a HashMap<Id, &'static str>,
     plan: Plan,
 }
 
@@ -717,6 +776,7 @@ pub fn plan(
             .as_ref()
             .map_or(Vec::new(), |all| all.bare.clone()),
         left_out: game.left_out().count(),
+        general: rules.shares.clone(),
         ..Plan::default()
     };
     if made.left_out > 0 {
@@ -802,6 +862,8 @@ pub fn plan(
         worn: HashMap::new(),
         used: BTreeSet::new(),
         dice: others.dice,
+        on_top: HashMap::new(),
+        kept: &rules.kept,
         plan,
     };
     let with = |what| -> Vec<usize> {
@@ -813,6 +875,7 @@ pub fn plan(
     planner.give(What::Outfit, &outfits);
     planner.give(What::Sleep, &sleep);
     for rule in pieces {
+        planner.choose_some(rule);
         planner.give(What::Piece, &[rule]);
     }
     planner.keep_gear(&outfits);
@@ -840,8 +903,8 @@ fn without_effect(rules: &[Found], npcs: &[Somebody]) -> Vec<String> {
         let fitting = npcs.iter().filter(|npc| npc.rules.contains(&number));
         let fitting: Vec<_> = fitting.collect();
         if rule.rule.by_kind {
-            // The reason for this is told already.
-            if rule.rule.mods.is_empty() {
+            // The reason for this is told already, and special clothes are only an addition.
+            if rule.rule.mods.is_empty() || rule.rule.auto.owner.is_some() {
                 continue;
             }
             let gets = |npc: &&&Somebody| npc.rules.iter().any(|n| rules[*n].gives_outfits());
@@ -850,7 +913,7 @@ fn without_effect(rules: &[Found], npcs: &[Somebody]) -> Vec<String> {
             keep.entry(&rule.rule.kinds).or_default().extend(keeping);
             continue;
         }
-        if fitting.is_empty() {
+        if fitting.is_empty() && rule.rule.auto.top.is_none() {
             problem("Nobody fits it, so it does nothing.".into());
             continue;
         }
@@ -944,11 +1007,16 @@ fn has_a_hole(game: &Game, race: &Race, thing: Id) -> bool {
     armors.any(|armor| game.only_for_women(race, armor))
 }
 
-/// If this can be given to people of this race and sex.
-pub fn suits(game: &Game, rule: &Found, (race, female): (&Race, bool), thing: Id) -> bool {
+/// If people of this race and sex can put it on.
+pub fn wearable(game: &Game, (race, female): (&Race, bool), thing: Id) -> bool {
     can_wear(game, &[race], thing) == Some(true)
         && (female || !has_a_hole(game, race, thing))
         && lacks(game, race, female, thing).next().is_none()
+}
+
+/// If this can be given to people of this race and sex.
+pub fn suits(game: &Game, rule: &Found, (race, female): (&Race, bool), thing: Id) -> bool {
+    wearable(game, (race, female), thing)
         && rule.fit(game, [(race, female)].into_iter(), thing) != Fit::Bare
 }
 
@@ -1088,6 +1156,75 @@ impl<'a> Planner<'a> {
         follows.then_some("can follow you, and keeps the gear that you give")
     }
 
+    /// Who gets something on top of their clothes, if a rule is only for some of them. Whoever has
+    /// something of the type already counts too.
+    fn choose_some(&mut self, number: usize) {
+        let (game, found) = (self.game, &self.rules[number]);
+        let auto = &found.rule.auto;
+        let (Some(top), Some((female, kind))) = (auto.top, auto.share) else {
+            return;
+        };
+        let is_one = |somebody: &&Somebody| {
+            let person = &somebody.person;
+            let keeps = self.keeps(person.npc.id, person.can_follow());
+            somebody.rules.contains(&number) && !somebody.placeholder && keeps.is_none()
+        };
+        let all: Vec<_> = self.npcs.iter().filter(is_one).collect();
+        let has_one = |somebody: &&Somebody| {
+            let worn = self.worn.get(&somebody.npc.id);
+            let outfit = worn.and_then(|worn| worn.outfit);
+            let outfit = outfit.or(somebody.person.outfit());
+            let mut pieces = outfit.into_iter().flat_map(|id| pieces_of(game, id));
+            pieces.any(|armor| {
+                found
+                    .kinds
+                    .kind(armor.id)
+                    .is_some_and(|own| kind.takes(own))
+            })
+        };
+        let whose = |somebody: &Somebody| first_record(&self.records, somebody.npc.id);
+        let people: HashSet<_> = all.iter().map(|one| whose(one)).collect();
+        let wanted = (people.len() * usize::from(top) + 50) / 100;
+        let (with, mut without): (Vec<_>, Vec<_>) = all.into_iter().partition(has_one);
+        let with: HashSet<_> = with.into_iter().map(whose).collect();
+        // Whoever has one in the city gets one for the battle too.
+        without.sort_by_cached_key(|somebody| {
+            let id = whose(somebody);
+            let chance = by_chance(&game.text_id(id), &kind.to_string());
+            (!with.contains(&id), chance, id)
+        });
+        let mut shared = (Suited::new(), Uniforms::new());
+        let gets = without.into_iter().filter(|somebody| {
+            let (mut unless, mut odds) = (Vec::new(), 1.0);
+            let choice = self.choose(
+                What::Piece,
+                number,
+                somebody,
+                &mut shared,
+                &mut unless,
+                &mut odds,
+            );
+            choice.is_ok()
+        });
+        let (mut people, mut some) = (with.clone(), HashSet::new());
+        let mut again = HashSet::new();
+        for somebody in gets {
+            let id = whose(somebody);
+            if with.contains(&id) {
+                again.insert(id);
+            } else if people.insert(id) && people.len() > wanted {
+                break;
+            }
+            some.insert(somebody.npc.id);
+        }
+        self.on_top.insert(number, some);
+        if let Some(shares) = &mut self.plan.general {
+            // The others are counted when they get it.
+            let count = with.len() - again.len();
+            shares.of(female).types.insert(kind, count);
+        }
+    }
+
     /// Gives each NPC something from the first of these rules that fits.
     fn give(&mut self, what: What, rules: &[usize]) {
         let game = self.game;
@@ -1116,7 +1253,12 @@ impl<'a> Planner<'a> {
             };
             let picks = self.picks(npc.id).iter();
             let is_done = somebody.placeholder && picks.clone().all(has_rule);
-            let Some(number) = first(rules, &somebody.rules).filter(|_| !is_done) else {
+            let is_one = |number: &usize| {
+                let some = self.on_top.get(number);
+                some.is_none_or(|some| some.contains(&npc.id))
+            };
+            let number = first(rules, &somebody.rules).filter(is_one);
+            let Some(number) = number.filter(|_| !is_done) else {
                 let mut picks = picks.filter(|_| somebody.placeholder);
                 if what != What::Outfit {
                 } else if picks.any(|pick| chosen.contains_key(&pick.id)) {
@@ -1136,6 +1278,15 @@ impl<'a> Planner<'a> {
                         what,
                         why: why.into(),
                     });
+                } else if self.plan.general.is_some() && !somebody.placeholder {
+                    let own = || self.kept.get(&npc.id).copied();
+                    let why = self.keeps(npc.id, person.can_follow()).or_else(own);
+                    not.extend(why.map(|why| NotDressed {
+                        npc: known,
+                        rule: general::NAME.into(),
+                        what,
+                        why: why.into(),
+                    }));
                 }
                 continue;
             };
@@ -1215,11 +1366,36 @@ impl<'a> Planner<'a> {
                 .map(|id| (game.text_id(*id), &*self.worn[id].or))
                 .collect();
         }
+        let mut people = HashSet::new();
+        for (id, choice) in &chosen {
+            let share = self.rules[choice.rule].rule.auto.share;
+            let share = share.filter(|_| {
+                !failed.contains_key(&game.text_id(*id))
+                    && people.insert(first_record(&self.records, *id))
+            });
+            if let (Some((female, kind)), Some(shares)) = (share, &mut self.plan.general) {
+                let share = shares.of(female);
+                match kind == Kind::default() {
+                    true => share.others += 1,
+                    false => *share.types.entry(kind).or_default() += 1,
+                }
+            }
+        }
         for mut npc in dressed {
             let or = or.get(&npc.npc.named.id).into_iter().copied().flatten();
             npc.or = or.map(|thing| got(game, *thing)).collect();
             match failed.remove(&npc.npc.named.id) {
-                None => self.plan.npcs.push(npc),
+                None => {
+                    for got in npc.or.iter().chain([&npc.gets]) {
+                        let id = &got.named.id;
+                        if !self.plan.looks.contains_key(id)
+                            && let Some(thing) = game.find(id)
+                        {
+                            self.plan.looks.insert(id.clone(), items(game, thing));
+                        }
+                    }
+                    self.plan.npcs.push(npc);
+                }
                 Some(why) => not.push(NotDressed {
                     npc: npc.npc,
                     rule: npc.rule,
@@ -1686,6 +1862,16 @@ impl<'a> Planner<'a> {
                 });
                 any(worn.chain(carried))
             };
+            if rule.rule.auto.top.is_some() {
+                // A helmet looks odd with a dress.
+                let main = outfit.and_then(|id| rule.kinds.worn_as(game, game.outfit(id)?));
+                let is_armor = matches!(main, Some(Main::Heavy | Main::Light));
+                let is_helmet = |id: Id| {
+                    let kind = rule.kinds.kind(id);
+                    kind.is_some_and(|kind| kind.style == Some("helmet"))
+                };
+                able.retain(|id| is_armor || !is_helmet(*id));
+            }
             able.retain(|id| in_the_way(*id) != Some(true));
             if able.iter().any(|id| in_the_way(*id) == Some(false)) {
                 able.retain(|id| in_the_way(*id) == Some(false));
@@ -1802,6 +1988,18 @@ pub fn find<'a>(
             Some(why) => problem(format!("The piece {name} {why}.")),
             None => pieces.push(id),
         }
+    }
+    let for_creatures = |id: &Id| {
+        let tag = kinds.tag(*id);
+        tag.is_some_and(|tag| tag.owner == Some(For::Creatures))
+    };
+    let all = rule.outfits.iter().chain(&rule.combine).chain(&rule.pieces);
+    let all = all.filter_map(|name| game.find(name)).filter(for_creatures);
+    for id in all.collect::<BTreeSet<_>>() {
+        let name = named(game, id).name;
+        problem(format!(
+            "{name} is made for creatures and not for people. It can look broken on them."
+        ));
     }
     let single: Vec<_> = single.into_iter().cloned().collect();
     let named = single.iter().filter_map(|name| game.find(name)).collect();

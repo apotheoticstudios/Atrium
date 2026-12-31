@@ -2,7 +2,7 @@
 //! outfit, so these go into a small plugin of ours.
 use crate::colours::{self, clash};
 use crate::fit::Fit;
-use crate::kinds::{Kinds, words};
+use crate::kinds::{Kinds, is_clothes, words};
 use crate::person::{Adults, Person};
 use crate::picture;
 use crate::rules::{
@@ -38,10 +38,9 @@ pub const BODY: u32 = slots(&[32]);
 pub const SHIELD: u32 = slots(&[39]);
 /// Rings, amulets and circlets.
 pub const JEWELLERY: u32 = slots(&[35, 36, 42]);
-const FEET: u32 = slots(&[37, 38]);
+pub const FEET: u32 = slots(&[37, 38]);
+pub const HEAD: u32 = slots(&[30, 31]);
 pub const HANDS_AND_FEET: u32 = slots(&[33, 34, 37, 38]);
-/// What goes with clothes of other mods. A skirt or a bag only goes with those of its own mod.
-pub const ORDINARY: u32 = JEWELLERY | HANDS_AND_FEET | slots(&[30, 31]);
 /// Shoes, and where mods put tops, skirts, trousers and what is under them. Nobody should be
 /// without these if there are some. Of all else, such as hats, half of the people have nothing.
 const NEEDED: u32 = BODY | slots(&[37, 49, 52, 53, 54, 56]);
@@ -395,9 +394,15 @@ fn combine(
     let home = |armor: &Armor| game.home(armor.id).map(|home| &home.name);
     // Of mods that the tool chose, the pieces that were made for each other.
     let of_one_mod = rule.rule.by_kind;
-    let is_foreign = |armor| first.is_some_and(|body| of_one_mod && home(body) != home(armor));
+    let is_foreign =
+        |armor: &Armor| first.is_some_and(|body| of_one_mod && home(body) != home(armor));
+    // And of one mod, those of one set. `None` is for what does not go with it at all.
+    let far = |armor: &Armor| match first.filter(|_| of_one_mod) {
+        Some(body) => rule.kinds.together(body.id, armor, is_foreign(armor)),
+        None => Some(0),
+    };
     let mut pieces: Vec<_> = able.iter().collect();
-    pieces.retain(|(_, armor)| armor.slots & !ORDINARY == 0 || !is_foreign(armor));
+    pieces.retain(|(_, armor)| far(armor).is_some());
     // An outfit has its own shoes.
     pieces.retain(|(_, armor)| !is_under || rule.named.contains(&armor.id));
     let is_ugly = |a: Id, b: Id| clash(colours.get(&a), colours.get(&b));
@@ -405,7 +410,7 @@ fn combine(
     pieces.sort_by_cached_key(|((fit, name), armor)| {
         let is_other = body.is_some_and(|body| body.weight != armor.weight);
         let is_ugly = body.is_some_and(|body| is_ugly(body.id, armor.id));
-        let is_far = (is_other, is_foreign(armor), is_ugly);
+        let is_far = (is_foreign(armor), is_other, far(armor), is_ugly);
         (
             !rule.named.contains(&armor.id),
             *fit,
@@ -521,7 +526,10 @@ pub fn shoes(game: &Game, clothes: &Armor) -> Vec<Id> {
 /// magic.
 pub fn to_combine<'a>(game: &Game, mut own: Vec<&'a Armor>) -> Vec<&'a Armor> {
     own.retain(|armor| {
-        armor.slots != 0 && armor.slots & SHIELD == 0 && is_no_piece(game, armor.id).is_none()
+        armor.slots != 0
+            && armor.slots & SHIELD == 0
+            && is_no_piece(game, armor.id).is_none()
+            && is_clothes(game, armor)
     });
     own.sort_by_key(|armor| (&armor.addons, armor.enchanted, armor.id));
     own.dedup_by_key(|armor| &armor.addons);

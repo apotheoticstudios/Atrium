@@ -1,7 +1,6 @@
 //! Which clothes cover more of the body than they leave bare, for those who only want such.
 use crate::colours;
-use crate::combine::BODY;
-use crate::everyone::stock;
+use crate::everyone::all_bodies;
 use crate::kinds::Kinds;
 use crate::picture;
 use crate::rules::{Named, Rules, in_parallel, named};
@@ -39,15 +38,12 @@ pub fn covering(
     seen: Option<&Path>,
 ) -> io::Result<Covering> {
     let by_kind = rules.rules.iter().filter(|rule| rule.by_kind);
-    let stock =
-        by_kind.flat_map(|rule| rule.kinds.iter().flat_map(|kind| stock(rule, kinds, *kind)));
-    let things = stock.flat_map(|stock| stock.outfits.iter().chain(&stock.pieces));
-    let things: BTreeSet<_> = things.filter(|id| is_for_body(game, **id)).collect();
-    let things = things.into_iter().filter(|id| !kinds.is_picked(**id));
+    let things: BTreeSet<_> = by_kind.flat_map(|rule| all_bodies(rule, kinds)).collect();
+    let things = things.into_iter().filter(|id| !kinds.is_picked(*id));
     // Where the game takes one of several, none of them may be too bare.
     let things = things.flat_map(|id| {
-        let looks = 0..picture::looks(game, *id);
-        looks.flat_map(|look| [(*id, false, look), (*id, true, look)])
+        let looks = 0..picture::looks(game, id);
+        looks.flat_map(move |look| [(id, false, look), (id, true, look)])
     });
     let things: Vec<_> = things.collect();
     let meshes = picture::Meshes::read(game, data)?;
@@ -85,10 +81,4 @@ pub fn covering(
     });
     covering.bare = bare.collect();
     Ok(covering)
-}
-
-/// An outfit, or a piece that takes its place. Shoes and hats cover little by themselves.
-pub fn is_for_body(game: &Game, thing: Id) -> bool {
-    game.armor(thing)
-        .is_none_or(|armor| armor.slots & BODY != 0)
 }

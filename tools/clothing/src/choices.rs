@@ -2,11 +2,13 @@
 use crate::combine::{BODY, PLUGIN, is_ours, to_combine};
 use crate::everyone::everyone;
 use crate::groups::GROUPS;
-use crate::kinds::{self, Kind, Kinds};
-use crate::person::{Adults, Person, same};
+use crate::kinds::{For, Kind, Kinds, OF_THE_GAME, is_clothes, is_for_people};
+use crate::person::{Adults, Person, same, several_records};
 use crate::rules::{
-    Groups, Named, Others, can_give, given, in_parallel, is_no_piece, is_somebody, is_unfit, named,
+    Given, Groups, Named, Others, can_give, given, in_parallel, is_no_piece, is_placeholder,
+    is_somebody, is_unfit, named,
 };
+use crate::types::{MAINS, ON_TOP, OWNERS, STYLES};
 use atrium_plugins::{Armor, Game, Id, Race};
 use serde::Serialize;
 use serde_json::Value;
@@ -27,6 +29,24 @@ struct Choice {
     /// Where a piece is worn.
     #[serde(skip_serializing_if = "Option::is_none")]
     place: Option<&'static str>,
+    #[serde(flatten)]
+    somebody: Option<Somebody>,
+}
+
+/// One adult, as in the plan.
+#[derive(Serialize)]
+struct Somebody {
+    /// Of the same person, for a battle and so on.
+    other_records: Vec<String>,
+    /// Nothing if the game decides it.
+    woman: Option<bool>,
+    /// The first group that they are in.
+    group: Option<&'static str>,
+    /// The outfit that they wear now.
+    wears: Option<String>,
+    /// The game makes others from this one, and nobody meets it.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    placeholder: bool,
 }
 
 impl From<Named> for Choice {
@@ -37,6 +57,7 @@ impl From<Named> for Choice {
             npcs: None,
             pieces: None,
             place: None,
+            somebody: None,
         }
     }
 }
@@ -46,6 +67,38 @@ impl From<Named> for Choice {
 struct Group {
     name: &'static str,
     npcs: usize,
+}
+
+/// Something that a mod brings, in the list of its type.
+#[derive(Serialize)]
+struct Thing {
+    #[serde(flatten)]
+    named: Named,
+    /// Where a piece is worn. Nothing for an outfit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    place: Option<&'static str>,
+    /// Whom it is made for, if nobody else gets it by itself.
+    #[serde(rename = "for", skip_serializing_if = "Option::is_none")]
+    owner: Option<String>,
+}
+
+/// All types that there are, with their names.
+#[derive(Serialize)]
+struct Types {
+    mains: Vec<Type>,
+    styles: Vec<Type>,
+}
+
+#[derive(Serialize)]
+struct Type {
+    id: &'static str,
+    name: &'static str,
+    /// It goes on top of the clothes.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    top: bool,
+    /// The categories that have this style.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    of: Vec<String>,
 }
 
 /// A mod with something to wear.
@@ -63,22 +116,22 @@ struct Mod {
     only_women: bool,
     /// How many wear something of it already, or may, also because of the rules of other mods.
     worn: usize,
-    /// How many clothes it has of each kind.
-    kinds: BTreeMap<Kind, usize>,
-    /// Why other clothes have no kind, and how many. A rule for all mods does not give them.
-    unsure: BTreeMap<&'static str, usize>,
-    /// The same, one by one. `picture` draws them.
-    clothes: BTreeMap<Kind, Vec<Named>>,
-    unsorted: BTreeMap<&'static str, Vec<Named>>,
-    /// What a rule can name beside clothes, to go over them. Nobody gets one by itself.
+    /// All that it has of each type, also gloves and shoes. `picture` draws them.
+    clothes: BTreeMap<Kind, Vec<Thing>>,
+    /// Why others have no type. A rule for all mods does not give them.
+    unsorted: BTreeMap<&'static str, Vec<Thing>>,
+    /// What is not made for people. Nobody gets it by itself.
     #[serde(skip_serializing_if = "Vec::is_empty")]
-    cloaks: Vec<Named>,
+    creatures: Vec<Thing>,
+    /// How many things are no clothes, such as bodies, hair and what mods need for their work.
+    left_out: usize,
 }
 
 #[derive(Serialize)]
 pub struct Choices {
     /// Rules that dress everybody in a group with what the mods have.
     everyone: Vec<Value>,
+    types: Types,
     groups: Vec<Group>,
     mods: Vec<Mod>,
     outfits: Vec<Choice>,
@@ -109,21 +162,19 @@ fn homes(game: &Game, thing: Id) -> BTreeSet<&str> {
 }
 
 /// The same of all outfits.
-fn homes_of(game: &Game) -> HashMap<Id, BTreeSet<&str>> {
+pub fn homes_of(game: &Game) -> HashMap<Id, BTreeSet<&str>> {
     let outfits = game.outfits().map(|outfit| outfit.id);
     outfits.map(|id| (id, homes(game, id))).collect()
 }
 
 /// The plugins that the clothes of this person come from, or may come from.
-fn wears<'a>(
+pub fn wears<'a>(
     game: &'a Game,
-    others: &Others,
-    adults: &Adults,
     homes_of: &HashMap<Id, BTreeSet<&'a str>>,
     person: &Person,
+    given: &[Given],
 ) -> BTreeSet<&'a str> {
     let own = person.inventory.iter().filter_map(|npc| npc.outfit);
-    let given = given(game, others, adults, person.npc);
     let given = given.iter().map(|given| given.thing);
     let homes = own.chain(given).map(|id| match homes_of.get(&id) {
         Some(homes) => homes.clone(),
@@ -136,39 +187,36 @@ fn wears<'a>(
     homes.flatten().chain(carried).collect()
 }
 
-/// The plugins with something that somebody wears.
-pub fn worn<'a>(game: &'a Game, others: &Others, adults: &Adults) -> HashSet<&'a str> {
-    let homes_of = homes_of(game);
-    let all: Vec<_> = adults.values().copied().collect();
-    let worn = in_parallel(&all, |npc| {
-        let person = Person::new(game, adults, npc, None);
-        match is_somebody(&person) {
-            true => wears(game, others, adults, &homes_of, &person),
-            false => BTreeSet::new(),
-        }
-    });
-    worn.into_iter().flatten().collect()
-}
-
 /// Only what fits an adult: no outfits for children, and no factions with nobody to dress.
 pub fn choices(game: &Game, others: &Others) -> Choices {
     let adults: Adults = game.adults().map(|npc| (npc.id, npc)).collect();
     let groups = Groups::new(game);
     let homes_of = homes_of(game);
     let all: Vec<_> = game.adults().collect();
+    let records = several_records(game, all.iter().copied());
     let known = in_parallel(&all, |npc| {
         let person = Person::new(game, &adults, npc, None);
         if !is_somebody(&person) {
             return None;
         }
+        let group = groups.first(&person);
+        let also = records.get(&npc.id).into_iter().flatten();
+        let also = also.filter(|id| **id != npc.id);
         Some(Known {
-            wears: wears(game, others, &adults, &homes_of, &person),
+            wears: wears(game, &homes_of, &person, &given(game, others, &adults, npc)),
             home: game.home(npc.id).map(|home| &*home.name),
             factions: person.factions(),
             races: person.races(game).iter().map(|race| race.id).collect(),
-            group: groups.first(&person),
+            group,
             npc: Choice {
                 editor_id: Some(npc.editor_id.clone()),
+                somebody: Some(Somebody {
+                    other_records: also.map(|id| game.text_id(*id)).collect(),
+                    woman: person.is_female(),
+                    group,
+                    wears: person.outfit().map(|outfit| named(game, outfit).name),
+                    placeholder: is_placeholder(game, npc),
+                }),
                 ..Named {
                     id: game.text_id(npc.id),
                     name: person.name().into(),
@@ -206,14 +254,16 @@ pub fn choices(game: &Game, others: &Others) -> Choices {
     let mods = mods(game, &races, &worn);
     let outfits = game
         .outfits()
-        .filter(|outfit| is_unfit(game, outfit).is_none() && !is_ours(game, outfit.id));
+        .filter(|outfit| is_unfit(game, outfit).is_none() && !is_ours(game, outfit.id))
+        .filter(|outfit| is_for_people(game, outfit));
     let mut outfits: Vec<_> = outfits
         .map(|outfit| Choice {
             pieces: Some(outfit.items.iter().map(|id| piece(game, *id)).collect()),
             ..named(game, outfit.id).into()
         })
         .collect();
-    let armors = game.armors().map(|armor| (armor.id, place(armor.slots)));
+    let armors = game.armors().filter(|armor| is_clothes(game, armor));
+    let armors = armors.map(|armor| (armor.id, place(armor.slots)));
     let weapons = game.weapons().map(|weapon| (weapon.id, "weapon"));
     let pieces = armors.chain(weapons);
     let mut pieces: Vec<_> = pieces
@@ -241,6 +291,7 @@ pub fn choices(game: &Game, others: &Others) -> Choices {
     };
     Choices {
         everyone: everyone(),
+        types: types(),
         groups,
         mods,
         outfits,
@@ -249,6 +300,34 @@ pub fn choices(game: &Game, others: &Others) -> Choices {
         races: counted(races, &|id| Some(game.race(id)?.editor_id.clone())),
         npcs,
         plugins,
+    }
+}
+
+fn types() -> Types {
+    let name = |main| {
+        let mut all = MAINS.iter();
+        all.find(|(one, ..)| *one == main)
+            .map(|(_, id, _)| id.to_string())
+    };
+    Types {
+        mains: MAINS
+            .iter()
+            .map(|(main, id, name)| Type {
+                id,
+                name,
+                top: ON_TOP.contains(main),
+                of: Vec::new(),
+            })
+            .collect(),
+        styles: STYLES
+            .iter()
+            .map(|style| Type {
+                id: style.id,
+                name: style.name,
+                top: false,
+                of: style.of.iter().filter_map(|main| name(*main)).collect(),
+            })
+            .collect(),
     }
 }
 
@@ -276,6 +355,11 @@ fn mods(game: &Game, races: &BTreeMap<Id, usize>, worn: &HashMap<&str, usize>) -
             *outfits.entry(&home.name).or_default() += 1;
         }
     }
+    let thing = |id: Id, owner: Option<String>| Thing {
+        named: named(game, id),
+        place: game.armor(id).map(|armor| place(armor.slots)),
+        owner,
+    };
     let only_women = |armor: &Armor| {
         let mut races = races.iter();
         races.any(|race| game.only_for_women(race, armor))
@@ -288,43 +372,57 @@ fn mods(game: &Game, races: &BTreeMap<Id, usize>, worn: &HashMap<&str, usize>) -
         let has_body = pieces.iter().any(|armor| is_body(&armor));
         // With shoes for all but no clothes, it still has nothing for men.
         let mut decide = pieces.iter().filter(|armor| !has_body || is_body(armor));
-        let is_whole = |id: &&Id| game.armor(**id).is_none_or(|armor| armor.slots & BODY != 0);
+        let mut clothes: BTreeMap<Kind, Vec<Thing>> = BTreeMap::new();
+        let stock = kinds.stock(name).cloned().unwrap_or_default();
+        for id in stock
+            .outfits
+            .iter()
+            .chain(&stock.bodies)
+            .chain(&stock.parts)
+        {
+            let Some(kind) = kinds.kind(*id) else {
+                continue;
+            };
+            let owner = match kinds.tag(*id).and_then(|tag| tag.owner) {
+                Some(For::Some(at)) => Some(OWNERS[at].name.into()),
+                Some(For::One(id)) => {
+                    let one = game.adults().find(|npc| npc.id == id);
+                    one.map(|npc| npc.name.clone())
+                }
+                Some(For::Nobody) => Some("nobody by itself".into()),
+                Some(For::Creatures) | None => None,
+            };
+            clothes.entry(kind).or_default().push(thing(*id, owner));
+        }
+        for all in clothes.values_mut() {
+            all.sort_by_cached_key(|one| {
+                (
+                    one.place.is_some_and(|place| place != "body"),
+                    one.named.name.to_lowercase(),
+                    one.named.id.clone(),
+                )
+            });
+        }
         let names = |ids: &mut dyn Iterator<Item = &Id>| {
-            let mut names: Vec<_> = ids.map(|id| named(game, *id)).collect();
-            names.sort_by_cached_key(|thing| (thing.name.to_lowercase(), thing.id.clone()));
+            let mut names: Vec<_> = ids.map(|id| thing(*id, None)).collect();
+            names.sort_by_cached_key(|one| (one.named.name.to_lowercase(), one.named.id.clone()));
             names
         };
-        let of_kind = |kind: &Kind| {
-            let stock = kinds.stock(name, *kind)?;
-            let all = stock.outfits.iter().chain(&stock.pieces);
-            Some((*kind, names(&mut all.filter(is_whole))))
-        };
-        let clothes = kinds::ALL.iter().filter_map(of_kind);
-        let clothes: BTreeMap<_, _> = clothes.filter(|(_, all)| !all.is_empty()).collect();
         let unsorted = kinds.unsure.get(name).into_iter().flatten();
         let unsorted = unsorted.map(|(why, ids)| (*why, names(&mut ids.iter())));
         let unsorted: BTreeMap<_, _> = unsorted.collect();
-        let cloaks = pieces.iter().filter(|armor| kinds.is_cloak(game, armor));
-        let cloaks = names(&mut cloaks.map(|armor| &armor.id));
         Mod {
             name: name.into(),
-            game: kinds::OF_THE_GAME.iter().any(|own| same(own, name)),
+            game: OF_THE_GAME.iter().any(|own| same(own, name)),
             outfits: outfits.get(name).copied().unwrap_or(0),
             pieces: pieces.len(),
             has_body,
             only_women: !pieces.is_empty() && decide.all(|armor| only_women(armor)),
             worn: worn.get(name).copied().unwrap_or(0),
-            kinds: clothes
-                .iter()
-                .map(|(kind, all)| (*kind, all.len()))
-                .collect(),
-            unsure: unsorted
-                .iter()
-                .map(|(why, all)| (*why, all.len()))
-                .collect(),
             clothes,
             unsorted,
-            cloaks,
+            creatures: names(&mut stock.creatures.iter()),
+            left_out: stock.left_out,
         }
     });
     all.filter(|one| one.outfits + one.pieces > 0).collect()
@@ -347,7 +445,7 @@ pub fn piece(game: &Game, id: Id) -> String {
 }
 
 /// The most important place that a piece covers. The game has a bit for each, from 30 on.
-fn place(slots: u32) -> &'static str {
+pub fn place(slots: u32) -> &'static str {
     let places: [(&str, &[u32]); 8] = [
         ("body", &[32]),
         ("head", &[30, 31, 41, 42, 43, 44]),

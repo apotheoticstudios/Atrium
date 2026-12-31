@@ -1,54 +1,26 @@
-//! What kind of clothes something is: armour by its record, and all else by its keywords, its name
-//! and its price. Where the lines are is taken from the clothes of the game itself.
-use crate::combine::{BODY, HANDS_AND_FEET, JEWELLERY, ORDINARY, is_ours, to_combine};
+//! What type of clothes something is, whom it is made for, and what goes together: armor by its
+//! record, and all else by its name, its keywords and its price. Where the lines are is taken from
+//! the clothes of the game itself.
+use crate::combine::{BODY, FEET, HANDS_AND_FEET, HEAD, JEWELLERY, is_ours, to_combine};
 use crate::covers::Covering;
 use crate::fit::Meshes;
-use crate::person::{Person, same};
+use crate::person::{Person, any, same};
 use crate::rules::{armors, can_give};
+pub use crate::types::{For, Kind, Main, is_private, words};
+use crate::types::{
+    ON_TOP, OWNERS, cloth_of, has, is_for_creatures, is_garment, is_no_clothes, is_robe, is_skimpy,
+    is_underwear, owner_of, style_of,
+};
 use atrium_plugins::{Armor, Game, Id, Outfit};
-use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Kind {
-    /// Armour as good as glass or ebony, which makes a fight harder.
-    Strong,
-    Heavy,
-    Light,
-    Robes,
-    Fine,
-    Simple,
-}
-
-impl Kind {
-    pub fn text(self) -> &'static str {
-        match self {
-            Self::Strong => "strong armour",
-            Self::Heavy => "heavy armour",
-            Self::Light => "light armour",
-            Self::Robes => "robes",
-            Self::Fine => "fine clothes",
-            Self::Simple => "simple clothes",
-        }
-    }
-}
-
-pub const ALL: [Kind; 6] = [
-    Kind::Strong,
-    Kind::Heavy,
-    Kind::Light,
-    Kind::Robes,
-    Kind::Fine,
-    Kind::Simple,
-];
-/// What people can wear from the game. Strong armour counts as heavy or light there.
-pub const WORN: [Kind; 5] = [
-    Kind::Heavy,
-    Kind::Light,
-    Kind::Robes,
-    Kind::Fine,
-    Kind::Simple,
+/// What people can wear from the game. Strong armor counts as heavy or light there.
+pub const WORN: [Main; 5] = [
+    Main::Heavy,
+    Main::Light,
+    Main::Robes,
+    Main::Fine,
+    Main::Simple,
 ];
 
 /// What the user says about a mod or a thing. `None` is for nobody.
@@ -71,134 +43,10 @@ const STRONG: [&str; 6] = [
     "glass",
     "stalhrim",
 ];
-/// Nobody wears these in the street. Also as a part of a word, as in `SilkBikinitop`.
-const PRIVATE: [&str; 33] = [
-    "underwear",
-    "underpants",
-    "undies",
-    "lingerie",
-    "bikini",
-    "monokini",
-    "microkini",
-    "swim",
-    "bathingsuit",
-    "panty",
-    "panties",
-    "thong",
-    "gstring",
-    "negligee",
-    "babydoll",
-    "stripper",
-    "nude",
-    "naked",
-    "topless",
-    "nipple",
-    "sexy",
-    "slut",
-    "skimpy",
-    "erotic",
-    "fetish",
-    "bondage",
-    "chastity",
-    "towel",
-    "nightgown",
-    "nightie",
-    "pajama",
-    "pyjama",
-    "sleepwear",
-];
-/// These are in other words too, such as `bracers`.
-const PRIVATE_WORDS: [&str; 2] = ["bra", "bras"];
-/// No clothes, although mods bring them as such.
-const EXTRAS: [&str; 10] = [
-    "wig",
-    "wigs",
-    "hair",
-    "hairdo",
-    "hairstyle",
-    "wings",
-    "tail",
-    "horns",
-    "eyes",
-    "blindfold",
-];
-/// What goes over other clothes.
-const CLOAKS: [&str; 10] = [
-    "cape", "capes", "cloak", "cloaks", "mantle", "poncho", "scarf", "scarves", "shawl", "wrap",
-];
-const ROBES: [&str; 14] = [
-    "robe",
-    "robes",
-    "mage",
-    "monk",
-    "priest",
-    "priestess",
-    "wizard",
-    "warlock",
-    "necromancer",
-    "sorcerer",
-    "sorceress",
-    "witch",
-    "acolyte",
-    "cultist",
-];
-const FINE: [&str; 21] = [
-    "fine",
-    "noble",
-    "nobleman",
-    "noblewoman",
-    "jarl",
-    "king",
-    "queen",
-    "prince",
-    "princess",
-    "royal",
-    "regal",
-    "lord",
-    "lady",
-    "elegant",
-    "luxury",
-    "luxurious",
-    "gown",
-    "embroidered",
-    "embellished",
-    "wedding",
-    "rich",
-];
-const SIMPLE: [&str; 25] = [
-    "farm",
-    "farmer",
-    "peasant",
-    "poor",
-    "worker",
-    "miner",
-    "merchant",
-    "commoner",
-    "common",
-    "barkeep",
-    "barkeeper",
-    "tavern",
-    "blacksmith",
-    "beggar",
-    "ragged",
-    "rags",
-    "servant",
-    "maid",
-    "sailor",
-    "fisherman",
-    "cook",
-    "chef",
-    "villager",
-    "simple",
-    "roughspun",
-];
 
-const UNSURE: &str = "nothing says if it is fine or simple";
-const BOTH: &str = "its name says fine and simple";
-const NOT_OUTSIDE: &str = "it looks like something for the night, for swimming or below clothes";
-const EXTRA: &str = "it is an extra, such as a hat, hair, a bag or wings";
+const UNSURE: &str = "nothing in its name says what it is";
 const TREASURE: &str = "it is one of a kind, such as an artifact or something for a quest";
-const MIXED: &str = "it has pieces of several kinds";
+const MIXED: &str = "it has pieces of several types";
 const NOBODY: &str = "you said that it is for nobody";
 
 /// What a keyword says.
@@ -214,29 +62,50 @@ enum Label {
 /// By plugins and by reasons.
 type Unsure = HashMap<String, BTreeMap<&'static str, Vec<Id>>>;
 
-/// What a mod has of one kind.
+/// What is known about a piece or an outfit.
+#[derive(Clone, Debug)]
+pub struct Tag {
+    pub kind: Result<Kind, &'static str>,
+    pub owner: Option<For>,
+    words: Vec<String>,
+    /// Of armor.
+    class: usize,
+    /// It goes with skimpy clothes only.
+    private: bool,
+    /// How many words of its name it shares with the clothes in its mod that fit it best.
+    best: usize,
+}
+
+/// What a mod has.
 #[derive(Clone, Debug, Default)]
 pub struct Stock {
     pub outfits: Vec<Id>,
-    pub pieces: Vec<Id>,
-    /// Outfits, and pieces for the body.
-    pub clothes: usize,
+    /// Single pieces for the body.
+    pub bodies: Vec<Id>,
+    /// What goes with them: gloves, shoes, skirts, and all that goes on top.
+    pub parts: Vec<Id>,
+    /// What is not made for people.
+    pub creatures: Vec<Id>,
+    /// How many things are no clothes at all.
+    pub left_out: usize,
 }
 
 pub struct Kinds {
     labels: HashMap<Id, Label>,
     /// The price of fine clothes.
     fine: u32,
-    /// How good strong light and heavy armour is.
+    /// How good strong light and heavy armor is.
     strong: [u32; 2],
     /// By mods in lower case, and things.
     mods: HashMap<String, Option<Kind>>,
     things: HashMap<Id, Option<Kind>>,
-    stock: HashMap<(String, Kind), Stock>,
-    /// The clothes of a mod that have no kind, and why.
+    tags: HashMap<Id, Tag>,
+    /// By mods in lower case.
+    stock: HashMap<String, Stock>,
+    /// The clothes of a mod that have no type, and why.
     pub unsure: Unsure,
     /// Of outfits.
-    worn: HashMap<Id, Kind>,
+    worn: HashMap<Id, Main>,
     /// Pieces for the body that several people have, by their names.
     shared: HashSet<Id>,
     pub meshes: Meshes,
@@ -264,6 +133,7 @@ impl Kinds {
             strong: [u32::MAX; 2],
             mods: HashMap::new(),
             things: HashMap::new(),
+            tags: HashMap::new(),
             stock: HashMap::new(),
             unsure: HashMap::new(),
             worn: HashMap::new(),
@@ -292,16 +162,16 @@ impl Kinds {
             low(own.map(|armor| armor.rating).collect())
         });
         (kinds.fine, kinds.strong) = (fine, strong);
+        kinds.fill(game);
         for outfit in game.outfits() {
             if let Some(kind) = kinds.worn_as(game, outfit) {
                 kinds.worn.insert(outfit.id, kind);
             }
         }
-        kinds.fill(game);
         kinds
     }
 
-    /// Sorts what the mods bring.
+    /// Sorts what the game and the mods bring.
     fn fill(&mut self, game: &Game) {
         let mut armors: BTreeMap<&str, Vec<&Armor>> = BTreeMap::new();
         for armor in game.armors() {
@@ -309,76 +179,119 @@ impl Kinds {
                 armors.entry(&home.name).or_default().push(armor);
             }
         }
-        let mut stock: HashMap<_, Stock> = HashMap::new();
-        let mut unsure = Unsure::new();
-        for (home, armors) in armors {
-            let armors = to_combine(game, armors);
-            // What goes with the clothes for the body has no name for itself.
-            let mut bodies = [const { BTreeSet::new() }; 3];
-            let mut has_body = [false; 3];
-            for armor in armors.iter().filter(|armor| armor.slots & BODY != 0) {
-                has_body[self.class(armor)] = true;
-                match self.to_give(game, armor) {
-                    Ok(kind) => drop(bodies[self.class(armor)].insert(kind)),
-                    Err(why) => add(&mut unsure, home, why, armor.id),
+        let people = people(game);
+        let wearers: Vec<_> = people.iter().filter_map(|id| game.race(*id)).collect();
+        let named = Named::new(game);
+        for (home, all) in armors {
+            let mut stock = Stock::default();
+            let is_piece = |armor: &&&Armor| armor.slots != 0 && game.can_have(armor.id);
+            stock.left_out = all.iter().filter(is_piece).count();
+            let all: Vec<_> = all.into_iter().filter(|a| is_clothes(game, a)).collect();
+            stock.left_out -= all.iter().filter(is_piece).count();
+            // A mod of bikinis does not say it with each piece, but one odd thing says nothing.
+            let bodies = all.iter().filter(|armor| armor.slots & BODY != 0);
+            let bodies: Vec<_> = bodies.collect();
+            let bare = bodies.iter().filter(|a| is_skimpy_one(a)).count();
+            let is_bare = is_skimpy(home) || bare > 2 && bare * 5 >= bodies.len() * 2;
+            for armor in &all {
+                let mut tag = self.tag_of(game, armor, is_bare);
+                let words = |list: &[Vec<String>]| list.iter().any(|w| is_for_creatures(w));
+                let is_worn = || wearers.iter().any(|race| game.can_wear(race, armor));
+                if words(&names(armor)) || !wearers.is_empty() && !is_worn() {
+                    tag.owner = Some(For::Creatures);
+                } else if let Some(one) = named.of(&armor.name) {
+                    tag.owner = Some(For::One(one));
                 }
+                self.tags.insert(armor.id, tag);
             }
-            for armor in armors {
-                let is_body = armor.slots & BODY != 0;
-                let class = self.class(armor);
-                let kinds = match self.to_give(game, armor) {
-                    Err(_) if is_body => Vec::new(),
-                    Err(why) if why != UNSURE => {
-                        add(&mut unsure, home, why, armor.id);
-                        Vec::new()
-                    }
-                    Ok(kind) if is_body || class == 2 || self.is_chosen(game, armor.id) => {
-                        vec![kind]
-                    }
-                    _ if has_body[class] => bodies[class].iter().copied().collect(),
-                    Ok(kind) if armor.slots & !ORDINARY == 0 => vec![kind],
-                    Err(_) if armor.slots & !JEWELLERY == 0 => vec![Kind::Fine],
-                    Err(_) if armor.slots & !HANDS_AND_FEET == 0 => {
-                        vec![Kind::Robes, Kind::Fine, Kind::Simple]
-                    }
-                    _ => {
-                        add(&mut unsure, home, EXTRA, armor.id);
-                        Vec::new()
-                    }
+            let all = to_combine(game, all);
+            let bodies: Vec<_> = all
+                .iter()
+                .filter(|armor| armor.slots & BODY != 0)
+                .map(|armor| self.tags[&armor.id].clone())
+                .collect();
+            for armor in all {
+                let Some(tag) = self.tags.get_mut(&armor.id) else {
+                    continue;
                 };
-                for kind in kinds {
-                    let stock = stock.entry((home.to_lowercase(), kind)).or_default();
-                    stock.pieces.push(armor.id);
-                    stock.clothes += usize::from(is_body);
+                if tag.owner == Some(For::Creatures) {
+                    stock.creatures.push(armor.id);
+                    continue;
+                }
+                if armor.slots & BODY != 0 {
+                    match tag.kind {
+                        Ok(_) => stock.bodies.push(armor.id),
+                        Err(why) => add(&mut self.unsure, home, why, armor.id),
+                    }
+                    continue;
+                }
+                let own = || bodies.iter().filter(|body| body.class == tag.class);
+                if tag.kind == Err(UNSURE) {
+                    // It is what the clothes are that it is made for.
+                    let main = |body: &Tag| body.kind.ok()?.main;
+                    let mains: BTreeSet<_> = own().filter_map(main).collect();
+                    let like = own().max_by_key(|body| alike(body, tag));
+                    let like = like.filter(|body| alike(body, tag) > 0).and_then(main);
+                    let only = mains.first().copied().filter(|_| mains.len() == 1);
+                    let main = like.or(only).unwrap_or(Main::Simple);
+                    let names = [tag.words.clone()];
+                    tag.kind = Ok(Kind {
+                        style: style_of(main, &names),
+                        skimpy: tag.private,
+                        main: Some(main),
+                    });
+                }
+                tag.best = own().map(|body| alike(body, tag)).max().unwrap_or(0);
+                match tag.kind {
+                    Ok(_) => stock.parts.push(armor.id),
+                    Err(why) => add(&mut self.unsure, home, why, armor.id),
                 }
             }
+            self.stock.insert(home.to_lowercase(), stock);
         }
         let mut outfits: Vec<_> = game.outfits().filter(|o| !is_ours(game, o.id)).collect();
         outfits.sort_by_key(|outfit| outfit.id);
-        for outfit in outfits.into_iter().filter(|outfit| can_give(game, outfit)) {
+        for outfit in outfits {
             let Some(home) = game.home(outfit.id) else {
                 continue;
             };
-            match self.of_outfit(game, outfit) {
-                Ok(kind) => {
-                    let stock = stock.entry((home.name.to_lowercase(), kind)).or_default();
-                    stock.outfits.push(outfit.id);
-                    stock.clothes += 1;
+            if !can_give(game, outfit) {
+                if !is_for_people(game, outfit) {
+                    self.stock
+                        .entry(home.name.to_lowercase())
+                        .or_default()
+                        .left_out += 1;
                 }
-                Err(why) => add(&mut unsure, &home.name, why, outfit.id),
+                continue;
             }
+            let tag = self.of_outfit(game, outfit);
+            let stock = self.stock.entry(home.name.to_lowercase()).or_default();
+            match tag.kind {
+                _ if tag.owner == Some(For::Creatures) => stock.creatures.push(outfit.id),
+                Ok(_) => stock.outfits.push(outfit.id),
+                Err(why) => add(&mut self.unsure, &home.name, why, outfit.id),
+            }
+            self.tags.insert(outfit.id, tag);
         }
-        (self.stock, self.unsure) = (stock, unsure);
     }
 
-    /// What a mod has of this kind.
-    pub fn stock(&self, plugin: &str, kind: Kind) -> Option<&Stock> {
-        self.stock.get(&(plugin.to_lowercase(), kind))
+    /// What a mod has.
+    pub fn stock(&self, plugin: &str) -> Option<&Stock> {
+        self.stock.get(&plugin.to_lowercase())
+    }
+
+    /// What is known about a piece or an outfit. Nothing if it is no clothes.
+    pub fn tag(&self, thing: Id) -> Option<&Tag> {
+        self.tags.get(&thing)
+    }
+
+    pub fn kind(&self, thing: Id) -> Option<Kind> {
+        self.tag(thing)?.kind.ok()
     }
 
     /// What people wear who have this outfit from the game or a mod. There is always an answer if
     /// there is something for the body: what is neither fine nor a robe is simple.
-    pub fn worn(&self, outfit: Id) -> Option<Kind> {
+    pub fn worn(&self, outfit: Id) -> Option<Main> {
         self.worn.get(&outfit).copied()
     }
 
@@ -391,14 +304,55 @@ impl Kinds {
             && bodies.iter().all(|armor| !self.shared.contains(&armor.id))
     }
 
+    /// If this person wears what their own faction or race has, such as the armor of a guard.
+    pub fn has_uniform(&self, game: &Game, person: &Person, owners: &Owners) -> bool {
+        let outfit = person.outfit().and_then(|id| game.outfit(id));
+        let bodies = outfit.map_or(Vec::new(), |outfit| bodies(game, outfit));
+        let owner = |armor: &&Armor| self.tag(armor.id)?.owner;
+        let mut all = bodies.iter().filter_map(owner);
+        all.any(|owner| owners.has(owner, person))
+    }
+
+    /// If these are parts of one set, and how good they go together. Less is better. What goes with
+    /// other clothes of its mod does not, and of other mods only shoes, so that nobody is barefoot.
+    pub fn together(&self, body: Id, part: &Armor, is_foreign: bool) -> Option<usize> {
+        let (Some(body), Some(tag)) = (self.tag(body), self.tag(part.id)) else {
+            return Some(0);
+        };
+        let [ours, its] = [body, tag].map(|tag| tag.kind.ok().unwrap_or_default());
+        let is_other = self.is_picked(part.id) && ours.main != its.main;
+        if tag.private && !ours.skimpy || is_other {
+            return None;
+        }
+        let is_shoe = part.slots & FEET != 0;
+        let style = |kind: Kind, tag: &Tag| {
+            let main = ours.main.unwrap_or(Main::Simple);
+            kind.style
+                .filter(|_| kind.main == ours.main)
+                .or_else(|| style_of(main, std::slice::from_ref(&tag.words)))
+        };
+        let (own, other) = (style(ours, body), style(its, tag));
+        // Of armor it is what it is made of, but a skirt and a shirt can go together.
+        let differs = tag.class < 2 && own.is_some() && other.is_some() && own != other;
+        if is_foreign {
+            let is_same = own.is_some() && own == other;
+            return is_shoe.then_some(if is_same { 60 } else { 70 });
+        }
+        let alike = alike(body, tag);
+        match alike < tag.best || differs {
+            false => Some(20 - alike.min(20)),
+            true => is_shoe.then_some(50),
+        }
+    }
+
     fn says(&self, armor: &Armor, label: Label) -> bool {
         let labels = armor.keywords.iter().filter_map(|id| self.labels.get(id));
         labels.into_iter().any(|one| *one == label)
     }
 
-    /// 0 is light armour, 1 heavy, and 2 cloth. Many clothes of mods are light armour that does not
+    /// 0 is light armor, 1 heavy, and 2 cloth. Many clothes of mods are light armor that does not
     /// protect, because nobody changed that.
-    fn class(&self, armor: &Armor) -> usize {
+    pub fn class(&self, armor: &Armor) -> usize {
         match armor.weight {
             0 | 1 if armor.rating > 0 && !self.says(armor, Label::Cloth) => armor.weight as usize,
             _ => 2,
@@ -428,99 +382,351 @@ impl Kinds {
         self.things.contains_key(&id)
     }
 
-    fn is_chosen(&self, game: &Game, id: Id) -> bool {
-        self.is_picked(id) || self.of_mod(game, id).is_some()
-    }
-
-    /// The kind under which people can get it. What they wear already may be one of a kind.
-    fn to_give(&self, game: &Game, armor: &Armor) -> Result<Kind, &'static str> {
-        match self.says(armor, Label::Treasure) && !self.is_chosen(game, armor.id) {
-            true => Err(TREASURE),
-            false => self.of_body(game, armor),
-        }
-    }
-
-    /// Somebody can pick it to go over other clothes.
-    pub fn is_cloak(&self, game: &Game, armor: &Armor) -> bool {
-        let words = words(&format!("{} {}", armor.editor_id, armor.name));
-        let is_one = words.iter().any(|word| CLOAKS.contains(&&**word));
-        let kind = self.to_give(game, armor);
-        is_one && armor.slots & BODY == 0 && kind.map_or_else(|why| why == UNSURE, |_| true)
-    }
-
-    fn of_body(&self, game: &Game, armor: &Armor) -> Result<Kind, &'static str> {
-        if let Some(chosen) = self.of_thing(game, armor.id) {
-            return chosen;
-        }
-        let words = words(&format!("{} {}", armor.editor_id, armor.name));
-        let has = |list: &[&str]| words.iter().any(|word| list.contains(&&**word));
-        if is_private(&armor.editor_id) || is_private(&armor.name) {
-            return Err(NOT_OUTSIDE);
-        }
-        if has(&EXTRAS) {
-            return Err(EXTRA);
-        }
-        // Whoever calls a whole mod fine does not mean its underwear.
-        if let Some(Some(kind)) = self.of_mod(game, armor.id) {
-            return Ok(kind);
-        }
+    /// `is_bare` is if its mod has skimpy clothes.
+    fn tag_of(&self, game: &Game, armor: &Armor, is_bare: bool) -> Tag {
+        let names = names(armor);
         let class = self.class(armor);
+        let private = is_bare || is_skimpy_one(armor);
+        let private = private || is_underwear(&armor.name) || is_underwear(&armor.editor_id);
+        let own = self.sort(armor, &names, private);
+        let plain = |main| match main {
+            Main::Hats if class < 2 => Some("helmet"),
+            Main::Hats => Some("hat"),
+            _ => None,
+        };
+        let with_style = |kind: Kind| Kind {
+            style: kind.style.or_else(|| {
+                let main = kind.main?;
+                style_of(main, &names).or(plain(main))
+            }),
+            ..kind
+        };
+        let is_chosen = self.is_picked(armor.id) || self.of_mod(game, armor.id).is_some();
+        let kind = match (self.of_thing(game, armor.id), self.of_mod(game, armor.id)) {
+            (Some(chosen), _) => chosen.map(with_style),
+            // Whoever calls a whole mod fine does not mean its underwear and its rings.
+            (_, Some(Some(all))) => match own {
+                Ok(own)
+                    if own
+                        .main
+                        .is_some_and(|main| !crate::types::CLOTHES.contains(&main)) =>
+                {
+                    Ok(own)
+                }
+                _ => Ok(with_style(Kind {
+                    skimpy: all.skimpy || private,
+                    ..all
+                })),
+            },
+            _ if self.says(armor, Label::Treasure) && !is_chosen => Err(TREASURE),
+            _ => own.map(with_style),
+        };
+        let words = names.into_iter().next().unwrap_or_default();
+        Tag {
+            kind,
+            owner: owner_of(&words, class < 2),
+            words,
+            class,
+            private,
+            best: 0,
+        }
+    }
+
+    /// The category by the record and the names.
+    fn sort(
+        &self,
+        armor: &Armor,
+        names: &[Vec<String>],
+        private: bool,
+    ) -> Result<Kind, &'static str> {
+        let class = self.class(armor);
+        let is_body = armor.slots & BODY != 0;
+        if !is_body && let Some(main) = on_top(armor, names) {
+            return Ok(Kind::of(main));
+        }
+        let below = |name: &String| {
+            is_underwear(name) || has(&words(name), &["bikini", "monokini", "microkini"])
+        };
+        if class == 2 && [&armor.name, &armor.editor_id].into_iter().any(below) {
+            return Ok(Kind::of(Main::Under));
+        }
+        let kind = |main| {
+            Ok(Kind {
+                skimpy: private,
+                ..Kind::of(main)
+            })
+        };
+        // A robe stays one, also if its mod made it light armor.
+        if is_body && class == 0 && names.iter().any(|words| is_robe(words)) {
+            return kind(Main::Robes);
+        }
         if class < 2 {
-            let good = armor.slots & BODY != 0 && armor.rating >= self.strong[class];
-            return Ok(match class {
-                _ if good || self.says(armor, Label::Strong) => Kind::Strong,
-                0 => Kind::Light,
-                _ => Kind::Heavy,
+            let good = is_body && armor.rating >= self.strong[class];
+            let good = good || self.says(armor, Label::Strong);
+            return kind(match class {
+                _ if good || style_of(Main::Strong, names).is_some_and(is_strong) => Main::Strong,
+                0 => Main::Light,
+                _ => Main::Heavy,
             });
         }
-        let fine = has(&FINE) || self.says(armor, Label::Rich);
-        let simple = has(&SIMPLE) || self.says(armor, Label::Poor);
-        match (has(&ROBES), fine, simple) {
-            (true, ..) => Ok(Kind::Robes),
-            (_, true, true) => Err(BOTH),
-            (_, true, _) => Ok(Kind::Fine),
-            (_, _, true) => Ok(Kind::Simple),
-            _ if armor.slots & BODY != 0 && armor.price >= self.fine => Ok(Kind::Fine),
-            _ => Err(UNSURE),
+        if let Some(main) = names.iter().find_map(|words| cloth_of(words)) {
+            return kind(main);
+        }
+        match () {
+            () if self.says(armor, Label::Rich) => kind(Main::Fine),
+            () if self.says(armor, Label::Poor) => kind(Main::Simple),
+            () if is_body && armor.price >= self.fine => kind(Main::Fine),
+            () if is_body && names.iter().any(|words| is_garment(words)) => kind(Main::Simple),
+            () => Err(UNSURE),
         }
     }
 
     /// Of all that is for the body in it.
-    fn of_outfit(&self, game: &Game, outfit: &Outfit) -> Result<Kind, &'static str> {
-        if let Some(chosen) = self.of_thing(game, outfit.id) {
-            return chosen;
+    fn of_outfit(&self, game: &Game, outfit: &Outfit) -> Tag {
+        let bodies = bodies(game, outfit);
+        let tags: Vec<_> = bodies.iter().filter_map(|a| self.tag(a.id)).collect();
+        let name = words(&outfit.editor_id);
+        let class = tags.first().map_or(2, |tag| tag.class);
+        let mut owner = tags.iter().find_map(|tag| tag.owner);
+        if is_for_creatures(&name) {
+            owner = Some(For::Creatures);
         }
-        let kinds = bodies(game, outfit);
-        let kinds = kinds.iter().map(|armor| self.to_give(game, armor));
-        if let Some(Some(kind)) = self.of_mod(game, outfit.id) {
-            let never = [NOBODY, NOT_OUTSIDE, EXTRA];
-            let mut never = kinds
-                .filter_map(Result::err)
-                .filter(|why| never.contains(why));
-            return never.next().map_or(Ok(kind), Err);
-        }
-        let kinds = kinds.collect::<Result<BTreeSet<_>, _>>()?;
-        let mut kinds = kinds.into_iter();
-        match (kinds.next(), kinds.next()) {
-            (Some(kind), None) => Ok(kind),
-            _ => Err(MIXED),
+        let kinds = || tags.iter().map(|tag| tag.kind);
+        let private = tags.iter().any(|tag| tag.private) || is_skimpy(&outfit.editor_id);
+        let of_all = || {
+            let kinds = kinds().collect::<Result<BTreeSet<_>, _>>()?;
+            let mut mains = kinds.iter().map(|kind| kind.main);
+            let first = mains.next().ok_or(UNSURE)?;
+            if mains.any(|main| main != first) {
+                return Err(MIXED);
+            }
+            let styles: BTreeSet<_> = kinds.iter().map(|kind| kind.style).collect();
+            let style = styles.first().copied().flatten();
+            let own = || style_of(first?, std::slice::from_ref(&name));
+            Ok(Kind {
+                main: first,
+                skimpy: kinds.iter().any(|kind| kind.skimpy) || private,
+                style: style.filter(|_| styles.len() == 1).or_else(own),
+            })
+        };
+        let kind = match (self.of_thing(game, outfit.id), self.of_mod(game, outfit.id)) {
+            (Some(chosen), _) => chosen,
+            (_, Some(Some(all))) => {
+                let below = kinds().any(|kind| {
+                    kind == Err(NOBODY) || kind.is_ok_and(|kind| kind.main == Some(Main::Under))
+                });
+                match below {
+                    true => of_all(),
+                    false => Ok(Kind {
+                        skimpy: all.skimpy || private,
+                        style: all.style.or_else(|| of_all().ok()?.style),
+                        ..all
+                    }),
+                }
+            }
+            _ => of_all(),
+        };
+        Tag {
+            kind,
+            owner: owner.or_else(|| owner_of(&name, class < 2)),
+            words: name,
+            class,
+            private,
+            best: 0,
         }
     }
 
     /// What most of the pieces are that the game may pick for the body.
-    fn worn_as(&self, game: &Game, outfit: &Outfit) -> Option<Kind> {
-        let mut counts: BTreeMap<Kind, usize> = BTreeMap::new();
+    pub fn worn_as(&self, game: &Game, outfit: &Outfit) -> Option<Main> {
+        let mut counts: BTreeMap<Main, usize> = BTreeMap::new();
         for armor in bodies(game, outfit) {
-            let kind = match (self.class(armor), self.of_body(game, armor)) {
-                (0, _) => Kind::Light,
-                (1, _) => Kind::Heavy,
-                (_, Ok(kind @ (Kind::Robes | Kind::Fine))) => kind,
-                _ => Kind::Simple,
+            let kind = self.sort(armor, &names(armor), false);
+            let main = match (self.class(armor), kind.ok().and_then(|kind| kind.main)) {
+                (0, _) => Main::Light,
+                (1, _) => Main::Heavy,
+                (_, Some(main @ (Main::Robes | Main::Fine))) => main,
+                _ => Main::Simple,
             };
-            *counts.entry(kind).or_default() += 1;
+            *counts.entry(main).or_default() += 1;
         }
         let most = counts.into_iter().max_by_key(|(_, count)| *count);
         most.map(|(kind, _)| kind)
+    }
+}
+
+/// What makes armor strong stands first in the list of styles.
+fn is_strong(style: &str) -> bool {
+    ["daedric", "dragon", "stalhrim", "ebony", "glass", "madness"].contains(&style)
+}
+
+/// What goes on top of the clothes, by what it is called and where it is worn.
+fn on_top(armor: &Armor, names: &[Vec<String>]) -> Option<Main> {
+    if armor.slots & HANDS_AND_FEET != 0 {
+        return None;
+    }
+    // A fur is only a cloak if it is called one.
+    let is = |main: &Main, words: &Vec<String>| {
+        let style = style_of(*main, std::slice::from_ref(words));
+        style.is_some_and(|style| style != "fur-cloak")
+            || has(words, &["cloak", "cape", "mantle"]) && *main == Main::Cloaks
+    };
+    let by_name = names
+        .iter()
+        .find_map(|words| ON_TOP.iter().find(|main| is(main, words)));
+    let places = [(HEAD, Main::Hats), (JEWELLERY, Main::Jewelry)];
+    let by_place = || {
+        let one = places.iter().find(|(slots, _)| armor.slots & slots != 0);
+        one.map(|(_, main)| *main)
+    };
+    by_name.copied().or_else(by_place)
+}
+
+/// The name, and then the EditorID, which can be the one of a copy.
+fn names(armor: &Armor) -> Vec<Vec<String>> {
+    let names = [&armor.name, &armor.editor_id];
+    let names = names.into_iter().filter(|name| !name.is_empty());
+    names.map(|name| words(name)).collect()
+}
+
+fn is_skimpy_one(armor: &Armor) -> bool {
+    is_skimpy(&armor.name) || is_skimpy(&armor.editor_id)
+}
+
+/// How many words both have.
+fn alike(a: &Tag, b: &Tag) -> usize {
+    let own: HashSet<_> = a.words.iter().collect();
+    let other: HashSet<_> = b.words.iter().collect();
+    own.intersection(&other).count()
+}
+
+/// If this is something to wear, and not a body or a tool of some mod.
+pub fn is_clothes(game: &Game, armor: &Armor) -> bool {
+    !is_no_clothes(&armor.name, &armor.editor_id, &game.all_meshes(armor))
+}
+
+/// If there is something to wear in an outfit, and also for the body if it has something there.
+pub fn is_for_people(game: &Game, outfit: &Outfit) -> bool {
+    let is_one = |armor: &Armor| game.can_have(armor.id) && is_clothes(game, armor);
+    let bodies = bodies(game, outfit);
+    let has_clothes = armors(game, outfit).any(is_one);
+    let has_gear = || outfit.items.iter().any(|id| game.armor(*id).is_none());
+    (has_clothes || has_gear()) && (bodies.is_empty() || bodies.into_iter().any(is_one))
+}
+
+/// The races of all people, not of animals.
+fn people(game: &Game) -> BTreeSet<Id> {
+    let is_person = |keywords: &[Id]| {
+        let mut names = keywords.iter().filter_map(|id| game.other(*id));
+        names.any(|word| word.editor_id.eq_ignore_ascii_case("ActorTypeNPC"))
+    };
+    let mut known: HashMap<Id, bool> = HashMap::new();
+    let people = game.adults().filter_map(|npc| {
+        let race = npc.race?;
+        let of_race = || {
+            game.race(race)
+                .is_some_and(|race| is_person(&race.keywords))
+        };
+        let is_one = *known.entry(race).or_insert_with(of_race) || is_person(&npc.keywords);
+        is_one.then_some(race)
+    });
+    people.collect()
+}
+
+/// People with a name of their own, for clothes such as "Rosa's Dress".
+struct Named(HashMap<String, Option<Id>>);
+
+impl Named {
+    fn new(game: &Game) -> Self {
+        /// "General's Coat" is not only for one of them.
+        const TITLES: [&str; 14] = [
+            "captain",
+            "commander",
+            "general",
+            "legate",
+            "lord",
+            "lady",
+            "jarl",
+            "king",
+            "queen",
+            "old",
+            "high",
+            "elder",
+            "brother",
+            "sister",
+        ];
+        let mut all: HashMap<String, Option<Id>> = HashMap::new();
+        let mut people: Vec<_> = game.adults().filter(|npc| npc.unique).collect();
+        people.sort_by_key(|npc| npc.id);
+        let mut seen = HashSet::new();
+        for npc in people {
+            let name = npc.name.to_lowercase();
+            // Several records of one person have the same name.
+            if name.is_empty() || !seen.insert(name.clone()) {
+                continue;
+            }
+            let first = name.split(' ').next().unwrap_or_default().to_string();
+            let is_title = TITLES.contains(&&*first) || owner_of(&words(&first), true).is_some();
+            if first != name && !is_title {
+                // Two people with this name.
+                let known = all.entry(first).or_insert(Some(npc.id));
+                *known = known.filter(|id| *id == npc.id);
+            }
+            all.insert(name, Some(npc.id));
+        }
+        Self(all)
+    }
+
+    fn of(&self, name: &str) -> Option<Id> {
+        let name = name.to_lowercase().replace('\u{2019}', "'");
+        let (who, _) = name.split_once("'s ")?;
+        *self.0.get(who)?
+    }
+}
+
+/// The factions and races of all whom clothes are made for.
+pub struct Owners(Vec<Vec<Id>>);
+
+impl Owners {
+    pub fn new(game: &Game) -> Self {
+        let factions: HashMap<_, _> = game
+            .factions()
+            .map(|one| (one.editor_id.to_lowercase(), one.id))
+            .collect();
+        let races: BTreeSet<_> = game.adults().filter_map(|npc| npc.race).collect();
+        let races: Vec<_> = races.iter().filter_map(|id| game.race(*id)).collect();
+        let forms = OWNERS.iter().map(|owner| {
+            let own = owner.factions.iter();
+            let own = own.filter_map(|name| factions.get(&name.to_lowercase()).copied());
+            let is_one = |name: &str| {
+                let name = name.to_lowercase();
+                owner.races.iter().any(|race| {
+                    let race = race.to_lowercase();
+                    match race.strip_suffix('*') {
+                        Some(start) => name.starts_with(start),
+                        None => name == race,
+                    }
+                })
+            };
+            let races = races.iter().filter(|race| is_one(&race.editor_id));
+            own.chain(races.map(|race| race.id)).collect()
+        });
+        Self(forms.collect())
+    }
+
+    /// What is only made for one of them.
+    pub fn forms(&self, owner: usize) -> &[Id] {
+        &self.0[owner]
+    }
+
+    pub fn has(&self, owner: For, person: &Person) -> bool {
+        match owner {
+            For::Some(at) => {
+                let forms = self.0[at].iter();
+                any(forms.map(|id| person.has(*id, Some(false)))) == Some(true)
+            }
+            For::One(id) => person.npc.id == id,
+            For::Nobody | For::Creatures => false,
+        }
     }
 }
 
@@ -561,35 +767,6 @@ fn add(unsure: &mut Unsure, plugin: &str, why: &'static str, thing: Id) {
     unsure.entry(why).or_default().push(thing);
 }
 
-/// If this is the name of something for the night, for swimming or below clothes.
-pub fn is_private(name: &str) -> bool {
-    let words = words(name);
-    let is_word = words.iter().any(|word| PRIVATE_WORDS.contains(&&**word));
-    let name: String = name
-        .chars()
-        .filter(|letter| letter.is_alphanumeric())
-        .collect();
-    let name = name.to_lowercase();
-    is_word || PRIVATE.iter().any(|part| name.contains(part))
-}
-
-/// `ClothesFineDress01` is "clothes", "fine" and "dress". In lower case.
-pub fn words(text: &str) -> Vec<String> {
-    let mut words = vec![String::new()];
-    let mut before = ' ';
-    for letter in text.chars() {
-        if !letter.is_alphabetic() || letter.is_uppercase() && before.is_lowercase() {
-            words.push(String::new());
-        }
-        if let (true, Some(word)) = (letter.is_alphabetic(), words.last_mut()) {
-            word.extend(letter.to_lowercase());
-        }
-        before = letter;
-    }
-    words.retain(|word| !word.is_empty());
-    words
-}
-
 /// The pieces for the body that people with different names wear.
 fn shared(game: &Game) -> HashSet<Id> {
     let mut names: HashMap<Id, &str> = HashMap::new();
@@ -612,36 +789,6 @@ fn shared(game: &Game) -> HashSet<Id> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn finds_the_words_of_a_name() {
-        let all = words("ClothesFineDress01 King's Robe");
-        assert_eq!(all, ["clothes", "fine", "dress", "king", "s", "robe"]);
-        assert_eq!(words("VikingStockingsX2"), ["viking", "stockings", "x"]);
-        assert!(words("").is_empty());
-    }
-
-    #[test]
-    fn knows_what_is_private() {
-        for name in [
-            "SilkBikinitop",
-            "Swimming Suit",
-            "RedBra01",
-            "G-String",
-            "bathing suit",
-        ] {
-            assert!(is_private(name), "{name}");
-        }
-        for name in [
-            "Studded Bracers",
-            "Fine Dress",
-            "Embroidered Shirt",
-            "Umbral Robes",
-            "",
-        ] {
-            assert!(!is_private(name), "{name}");
-        }
-    }
 
     #[test]
     fn one_odd_value_does_not_move_the_line() {

@@ -810,7 +810,13 @@ fn says_what_a_rule_can_name() {
     assert_eq!(names("factions"), ["BanditFaction", "GuardFaction"]);
     assert_eq!(names("races"), ["NordRace"]);
     assert_eq!(names("npcs"), ["Bob", "Gus"]);
-    assert_eq!(choices["npcs"][0]["editor_id"], "Bob");
+    let bob = &choices["npcs"][0];
+    assert_eq!(bob["editor_id"], "Bob");
+    assert_eq!(
+        (&bob["woman"], &bob["other_records"]),
+        (&json!(false), &json!([]))
+    );
+    assert!(bob["wears"].is_string() && bob["group"].is_string());
     assert_eq!(choices["races"][0]["npcs"], 2);
     assert_eq!(choices["outfits"][1]["pieces"], json!(["Coat", "Boots"]));
     let pieces = choices["pieces"].as_array().unwrap().iter();
@@ -1309,7 +1315,11 @@ fn refuses_pieces_that_nobody_can_wear() {
         "Iron is not there",
     ];
     let expected = expected.map(|text| format!("Rule \"Pieces\": The piece {text}."));
-    assert_eq!(problems(&plan), expected);
+    let all = problems(&plan);
+    assert_eq!(all[..4], expected);
+    // It is for wolves, and somebody may want it anyway.
+    let why = "Collar is made for creatures and not for people. It can look broken on them.";
+    assert_eq!(all[4..], [format!("Rule \"Pieces\": {why}")]);
     let why = "has a race or sex that none of these is made for";
     assert_eq!(
         told(&plan).1,
@@ -3173,7 +3183,8 @@ fn choices_name_groups_and_mods() {
         let one = one.as_object_mut().unwrap();
         let of_game = one["name"] == "Skyrim.esm";
         assert_eq!(one.remove("game"), Some(json!(of_game)));
-        for own_test in ["kinds", "unsure", "clothes", "unsorted"] {
+        assert_eq!(one.remove("creatures").is_some(), of_game);
+        for own_test in ["clothes", "unsorted", "left_out"] {
             assert!(one.remove(own_test).is_some());
         }
     }
@@ -3646,9 +3657,10 @@ fn everyone_gets_clothes_that_fit_what_they_are() {
     is("Soldier", "Plate", &["PlateBoots"]);
     is("Housecarl", "SuperPlate", &["PlateBoots"]);
     is("Wizard", "WhiteRobe", &["Shoes"]);
-    is("Farmer", "WorkerShirt", &["Shoes", "BeggarSandals"]);
-    is("Cook", "WorkerShirt", &["Shoes", "BeggarSandals"]);
-    is("Porter", "WorkerShirt", &["Shoes", "BeggarSandals"]);
+    is("Farmer", "WorkerShirt", &["Shoes"]);
+    // What beggars wear is not for them.
+    is("Cook", "OddDress", &["Shoes"]);
+    is("Porter", "WorkerShirt", &["Shoes"]);
     // Both are bandits, but one wears heavy armour. It is not strong, although his is.
     is("Chief", "Plate", &["PlateBoots"]);
     is("Bandit", "Vest", &["Cap"]);
@@ -3663,14 +3675,7 @@ fn everyone_gets_clothes_that_fit_what_they_are() {
     assert_eq!(told(&plan).1, not);
     assert_eq!(problems(&plan), [""; 0]);
     let text = plan.to_string();
-    for never in [
-        "Kid",
-        "OddDress",
-        "Nightgown",
-        "PoorKing",
-        "Bikini",
-        "Tunic",
-    ] {
+    for never in ["Kid", "Beggar", "Nightgown", "PoorKing", "Bikini", "Tunic"] {
         assert!(!text.contains(never), "{never}");
     }
 }
@@ -3729,56 +3734,60 @@ fn says_what_kind_the_clothes_of_a_mod_are() {
     let more = [("Sets.esp", sets.bytes()), ("Labels.esp", labels)];
     let folder = city_with("kinds", &more);
     let choices = run(&folder, "choices", None).unwrap();
-    let of = |name: &str| {
-        let mods = choices["mods"].as_array().unwrap();
-        let one = mods.iter().find(|one| one["name"] == name).unwrap();
-        (one["kinds"].clone(), one["unsure"].clone())
+    let count = |all: &Value| -> BTreeMap<String, usize> {
+        let all = all.as_object().unwrap().iter();
+        all.map(|(kind, all)| (kind.clone(), all.as_array().unwrap().len()))
+            .collect()
     };
-    let armoury = json!({"strong": 1, "heavy": 1, "light": 1});
-    assert_eq!(of("Armoury.esp"), (armoury, json!({})));
-    let kinds = json!({"robes": 1, "fine": 2, "simple": 1});
-    let unsure = json!({
-        "nothing says if it is fine or simple": 1,
-        "its name says fine and simple": 1,
-        "it looks like something for the night, for swimming or below clothes": 2,
-    });
-    assert_eq!(of("Tailor.esp"), (kinds, unsure));
-    let kinds = json!({"robes": 1, "fine": 3, "simple": 1});
-    let unsure = json!({
-        "nothing says if it is fine or simple": 1,
-        "it has pieces of several kinds": 1,
-    });
-    assert_eq!(of("Sets.esp"), (kinds, unsure));
-    let kinds = json!({"strong": 1, "fine": 6, "simple": 1});
-    assert_eq!(of("Labels.esp"), (kinds, json!({})));
-    // One by one, so that a window can show them.
     let mods = choices["mods"].as_array().unwrap();
-    for one in mods {
-        for (numbers, things) in [("kinds", "clothes"), ("unsure", "unsorted")] {
-            let numbers = one[numbers].as_object().unwrap();
-            let things = one[things].as_object().unwrap();
-            let counted = things
-                .iter()
-                .map(|(kind, all)| (kind, all.as_array().unwrap().len()));
-            let numbers = numbers
-                .iter()
-                .map(|(kind, count)| (kind, count.as_u64().unwrap() as usize));
-            assert!(counted.eq(numbers), "{one}");
-        }
-    }
+    let of = |name: &str| {
+        let one = mods.iter().find(|one| one["name"] == name).unwrap();
+        (count(&one["clothes"]), count(&one["unsorted"]))
+    };
+    let all = |kinds: &[(&str, usize)]| -> BTreeMap<String, usize> {
+        let kinds = kinds.iter();
+        kinds.map(|(kind, n)| (kind.to_string(), *n)).collect()
+    };
+    let armoury = all(&[
+        ("strong/steel", 1),
+        ("heavy/steel", 2),
+        ("light", 1),
+        ("hats/hat", 1),
+    ]);
+    assert_eq!(of("Armoury.esp"), (armoury, all(&[])));
+    let kinds = all(&[
+        ("robes", 1),
+        ("fine", 1),
+        ("fine/noble", 1),
+        ("simple", 2),
+        ("simple/beggar", 1),
+        ("simple/dress", 1),
+        ("simple/worker", 1),
+        ("under/night", 1),
+        ("under/swim", 1),
+    ]);
+    assert_eq!(of("Tailor.esp"), (kinds, all(&[])));
+    let kinds = all(&[
+        ("robes", 1),
+        ("fine", 2),
+        ("fine/noble", 1),
+        ("simple/dress", 1),
+        ("simple/worker", 1),
+    ]);
+    let unsure = all(&[("it has pieces of several types", 1)]);
+    assert_eq!(of("Sets.esp"), (kinds, unsure));
+    let kinds = all(&[("strong", 1), ("fine", 6), ("simple", 1)]);
+    assert_eq!(of("Labels.esp"), (kinds, all(&[])));
     let sets = mods.iter().find(|one| one["name"] == "Sets.esp").unwrap();
     let names = |all: &Value| -> Vec<_> {
         let all = all.as_array().unwrap().iter();
         all.map(|one| one["name"].as_str().unwrap().to_string())
             .collect()
     };
-    assert_eq!(
-        names(&sets["clothes"]["fine"]),
-        ["Fancy", "NobleGown", "SilkSuit"]
-    );
+    assert_eq!(names(&sets["clothes"]["fine"]), ["Fancy", "SilkSuit"]);
     assert_eq!(sets["clothes"]["fine"][0]["id"], "0xE00~Sets.esp");
     assert_eq!(
-        names(&sets["unsorted"]["it has pieces of several kinds"]),
+        names(&sets["unsorted"]["it has pieces of several types"]),
         ["Both"]
     );
 }
@@ -3814,7 +3823,8 @@ fn the_user_can_say_what_a_mod_is() {
     let fine = "The mods have no fine clothes. People who keep their clothes because of that: 2.";
     assert_eq!(problems, json!([none, fine]).to_string());
     // Only one thing.
-    let one = json!({"0xC02~Tailor.esp": null, "0xC04~Tailor.esp": "simple"});
+    let one = json!({"0xC02~Tailor.esp": null, "0xC04~Tailor.esp": "simple",
+        "0xC06~Tailor.esp": null});
     assert!(gets(one).0.starts_with("OddDress"));
     // Only the shoes, and not with armour any more.
     assert!(gets(json!({})).2.contains("PlateBoots"));
@@ -3878,7 +3888,8 @@ fn a_kind_for_a_whole_mod_is_not_for_its_underwear() {
         assert!(!all.contains(never), "{all:?}");
     }
     // Somebody can still want exactly this one.
-    let one = gets(json!({"0xC01~Night.esp": "simple"}));
+    let others = ["0xC00~Night.esp", "0xE00~Night.esp"];
+    let one = gets(json!({others[0]: null, others[1]: null, "0xC01~Night.esp": "simple"}));
     assert!(one.contains("Lingerie"), "{one:?}");
 }
 
@@ -4028,7 +4039,6 @@ fn extras_only_go_with_clothes_of_their_own_mod() {
         let has = |piece: &str| look.iter().any(|one| one == piece);
         assert_eq!(has("WorkerTop"), has("Skirt"), "{name}: {look:?}");
         assert_eq!(has("WorkerTop"), has("WorkerShoes"), "{name}: {look:?}");
-        assert!(!has("Band") || ["Jarl", "Merchant"].contains(&&**name));
         tops += usize::from(has("WorkerTop"));
         for never in [
             "WorkerApron",
@@ -4038,6 +4048,8 @@ fn extras_only_go_with_clothes_of_their_own_mod() {
             "SteelWings",
             "SteelBack",
             "TravelCloak",
+            "Band",
+            "Mittens",
         ] {
             assert!(!has(never), "{name}: {look:?}");
         }
@@ -4046,15 +4058,24 @@ fn extras_only_go_with_clothes_of_their_own_mod() {
     let some = |all: &[(String, String, Vec<String>)], piece: &str| {
         all.iter().any(|look| look.2.iter().any(|one| one == piece))
     };
-    assert!(some(&all, "Mittens") && some(&all, "Band"));
     let mods = run(&folder, "choices", None).unwrap()["mods"].clone();
     let extras = mods.as_array().unwrap().last().unwrap().clone();
-    let why = "it is an extra, such as a hat, hair, a bag or wings";
-    assert_eq!(extras["unsure"][why], 5);
-    let cloaks = extras["cloaks"].as_array().unwrap().iter();
-    let cloaks: Vec<_> = cloaks.map(|one| &one["name"]).collect();
-    assert_eq!(cloaks, ["TravelCloak"]);
-    assert_eq!(extras["kinds"], json!({}));
+    let types: Vec<_> = extras["clothes"].as_object().unwrap().iter().collect();
+    let types = types
+        .iter()
+        .map(|(kind, all)| (kind.as_str(), all[0]["name"].as_str().unwrap()));
+    let expected = [
+        ("cloaks/cloak", "TravelCloak"),
+        ("cloaks/scarf", "PrivateScarfBra"),
+        ("extras/bag", "Satchel"),
+        ("hats/hat", "Straw"),
+        ("heavy/steel", "SteelBack"),
+        ("jewelry/ring", "Band"),
+        ("simple", "Mittens"),
+    ];
+    assert_eq!(types.collect::<Vec<_>>(), expected);
+    // Wings are a part of a body.
+    assert_eq!(extras["left_out"], 1);
     // Whoever names the pieces can have all of them together.
     let named = json!([{"name": "A", "who": {}, "combine": ["SilkSuit", "Satchel"]}]);
     let named = looks(&run(&folder, "plan", Some(named)).unwrap());
@@ -4258,7 +4279,8 @@ fn nobody_gets_what_is_one_of_a_kind() {
         .iter()
         .find(|one| one["name"] == "New.esp");
     let why = "it is one of a kind, such as an artifact or something for a quest";
-    assert_eq!(one.unwrap()["unsure"], json!({ why: 6 }));
+    let unsorted = one.unwrap()["unsorted"][why].as_array().unwrap();
+    assert_eq!(unsorted.len(), 6);
     let robes = json!({"name": "R", "who": {"wears": ["robes"]}, "outfits": ["Hero"]});
     let plan = run(&folder, "plan", Some(json!([robes]))).unwrap();
     assert!(looks(&plan).iter().any(|look| look.0 == "Hermit"), "{plan}");
@@ -4477,7 +4499,7 @@ const SIDES: [&str; 4] = ["Whiterun", "Riften", "Imperial", "Rebel"];
 #[test]
 fn a_hold_and_an_army_have_one_uniform() {
     let armour = |n: usize| -> Vec<Wear> {
-        let names = ["Lion", "Wolf", "Eagle", "Boar", "Stag", "Owl"];
+        let names = ["Lion", "Tiger", "Eagle", "Boar", "Stag", "Owl"];
         let all = names.iter().map(|name| (*name, 0x4, HEAVY, 3000, 300, 0));
         all.take(n).collect()
     };
@@ -4524,7 +4546,7 @@ fn the_armies_never_look_alike() {
     }
 
     // Also with a cloak over it, which may be the same for both.
-    let names = ["Lion", "Wolf", "Eagle", "Boar"];
+    let names = ["Lion", "Tiger", "Eagle", "Boar"];
     let armour = names.map(|name| (name, 0x4, HEAVY, 3000, 300, 0));
     let mut new = clothes(of_mod(), own, &armour);
     new = clothes(new, own | 0x40, &[("Cloak", 1 << 16, NO_ARMOUR, 0, 5, 0)]);
@@ -4561,7 +4583,7 @@ fn the_armies_never_look_alike() {
 /// armours, also as `sets` if wanted. `stiff` and `other` are what the outfit builder says about their meshes.
 fn fits(test: &str, sets: bool, stiff: &[&str], other: &[&str]) -> Folder {
     let own = 0x0100_0000;
-    let names = ["Lion", "Wolf", "Eagle"];
+    let names = ["Lion", "Tiger", "Eagle"];
     let armour = names.map(|name| (name, 0x4, HEAVY, 3000, 300, 0));
     let boots = ["TallBoots", "LowBoots"].map(|name| (name, 0x80, HEAVY, 800, 30, 0));
     let mut new = clothes(of_mod(), own, &[&armour[..], &boots].concat());
@@ -4604,13 +4626,13 @@ fn what_fits_the_body_comes_first() {
         let of = |name| armours(&plan, name).join(" ");
         (of("Man"), of("Woman"), problems(&plan).join("\n"))
     };
-    let all = "Eagle Lion Wolf".to_string();
+    let all = "Eagle Lion Tiger".to_string();
     let none = String::new();
 
     // Only the men have some that do not fit.
-    let (lion, wolf, eagle) = (r"meshes\lion\men", r"meshes\Wolf\men", r"meshes\Eagle\men");
+    let (lion, tiger, eagle) = (r"meshes\lion\men", r"meshes\Tiger\men", r"meshes\Eagle\men");
     for sets in [true, false] {
-        let folder = fits("first", sets, &[lion], &[wolf, r"meshes\tallboots\men"]);
+        let folder = fits("first", sets, &[lion], &[tiger, r"meshes\tallboots\men"]);
         let first = (String::from("Eagle"), all.clone(), none.clone());
         assert_eq!(get(&folder, &by_kind), first);
         let plan = run(&folder, "plan", Some(by_kind.clone())).unwrap();
@@ -4619,11 +4641,11 @@ fn what_fits_the_body_comes_first() {
         let tall: HashSet<_> = tall.map(|look| look.0).collect();
         assert_eq!(tall, HashSet::from(["Woman".into()]));
         // Then what does not follow the body, and then what is for another one.
-        let folder = fits("second", sets, &[lion, eagle], &[wolf]);
+        let folder = fits("second", sets, &[lion, eagle], &[tiger]);
         let second = (String::from("Eagle Lion"), all.clone(), none.clone());
         assert_eq!(get(&folder, &by_kind), second);
     }
-    let folder = fits("last", true, &[], &[lion, wolf, eagle]);
+    let folder = fits("last", true, &[], &[lion, tiger, eagle]);
     let (men, women, told) = get(&folder, &by_kind);
     assert_eq!((men, women), (all.clone(), all.clone()));
     let why = "Rule \"New\": Some of the clothes are made for another body than yours, such as ";
@@ -4631,10 +4653,10 @@ fn what_fits_the_body_comes_first() {
     assert!(told.starts_with(why) && told.ends_with(end), "{told}");
 
     // What a rule names it gives, and says so.
-    let named = json!([rule("Named", who.clone(), &["WolfSet", "EagleSet"])]);
-    let folder = fits("named", true, &[eagle], &[wolf]);
+    let named = json!([rule("Named", who.clone(), &["TigerSet", "EagleSet"])]);
+    let folder = fits("named", true, &[eagle], &[tiger]);
     let (men, women, told) = get(&folder, &named);
-    assert_eq!((&*men, &*women), ("Eagle Wolf", "Eagle Wolf"));
+    assert_eq!((&*men, &*women), ("Eagle Tiger", "Eagle Tiger"));
     assert!(told.contains("are made for another body"), "{told}");
 
     // Without the list, or with one that is damaged, nobody knows.
@@ -4669,7 +4691,7 @@ fn bare_to(to: f32) -> Vec<u8> {
 fn one_bare_coat_in_a_list_is_enough() {
     let own = 0x0100_0000;
     let coat = |name| (name, 0x4, HEAVY, 3000, 300, 0);
-    let mut new = clothes(of_mod(), own, &["Eagle", "Lion", "Wolf"].map(coat));
+    let mut new = clothes(of_mod(), own, &["Eagle", "Lion", "Tiger"].map(coat));
     for (id, name, coats) in [
         (0xE00, "Good", [0xC00, 0xC01]),
         (0xE01, "Mixed", [0xC01, 0xC02]),
@@ -4681,7 +4703,7 @@ fn one_bare_coat_in_a_list_is_enough() {
     }
     let folder = fits("list", false, &[], &[]);
     fs::write(folder.data().join("New.esp"), new.bytes()).unwrap();
-    for (name, to) in [("eagle", 40.), ("lion", 40.), ("wolf", 100.)] {
+    for (name, to) in [("eagle", 40.), ("lion", 40.), ("tiger", 100.)] {
         for sex in ["men", "women"] {
             let file = format!("meshes/{name}/{sex}_1.nif");
             other_mod(&folder, &file, "");
@@ -4730,9 +4752,13 @@ fn clothes_that_leave_much_bare_can_stay_away() {
         let of = |name| armours(&plan, name).join(" ");
         (of("Man"), of("Woman"))
     };
-    let (all, none) = (String::from("Eagle Lion Wolf"), String::new());
+    let (all, none) = (String::from("Eagle Lion Tiger"), String::new());
     // A little less and a little more than one half, of men and of women.
-    let some = [("Eagle", 40., 68.), ("Lion", 68., 72.), ("Wolf", 72., 100.)];
+    let some = [
+        ("Eagle", 40., 68.),
+        ("Lion", 68., 72.),
+        ("Tiger", 72., 100.),
+    ];
     for sets in [true, false] {
         let folder = made("covered", sets, &some);
         let both = ("Eagle Lion".into(), "Eagle".into());
@@ -4753,8 +4779,8 @@ fn clothes_that_leave_much_bare_can_stay_away() {
             })
             .collect()
         };
-        let pieces = ["Lion false true", "Wolf true true"];
-        let with_sets = [&pieces[..], &["LionSet false true", "WolfSet true true"]].concat();
+        let pieces = ["Lion false true", "Tiger true true"];
+        let with_sets = [&pieces[..], &["LionSet false true", "TigerSet true true"]].concat();
         assert_eq!(bare(&plan), if sets { &with_sets } else { &pieces[..] });
         assert_eq!(
             bare(&run(&folder, "plan", Some(rules(false, &new))).unwrap()),
@@ -4766,23 +4792,23 @@ fn clothes_that_leave_much_bare_can_stay_away() {
         assert_eq!(get(&folder, known.clone()), both, "{sets}");
         known["clothes"] = json!({"0xC01~New.esp": "heavy", "0xE01~New.esp": "heavy"});
         let plan = run(&folder, "plan", Some(known.clone())).unwrap();
-        assert!(!bare(&plan).join(" ").contains("Wolf"), "{sets}");
-        let more = (all.clone(), "Eagle Wolf".to_string());
+        assert!(!bare(&plan).join(" ").contains("Tiger"), "{sets}");
+        let more = (all.clone(), "Eagle Tiger".to_string());
         assert_eq!(get(&folder, known), more, "{sets}");
         // What a rule names, it gives.
         let named = rule(
             "Named",
             who.clone(),
-            &[if sets { "WolfSet" } else { "Wolf" }],
+            &[if sets { "TigerSet" } else { "Tiger" }],
         );
-        let wolf = ("Wolf".to_string(), "Wolf".to_string());
-        assert_eq!(get(&folder, rules(true, &named)), wolf, "{sets}");
+        let tiger = ("Tiger".to_string(), "Tiger".to_string());
+        assert_eq!(get(&folder, rules(true, &named)), tiger, "{sets}");
         // Those who come in crowds have several, and none of them is another.
         spid(&folder, [7, 3, 0]);
         let plan = run(&folder, "plan", Some(rules(true, &new))).unwrap();
         for npc in plan["npcs"].as_array().unwrap() {
             let or = npc.get("or").map_or(String::new(), Value::to_string);
-            assert!(!or.contains("Wolf"), "{npc}");
+            assert!(!or.contains("Tiger"), "{npc}");
             assert!(npc["woman"] == false || !or.contains("Lion"), "{npc}");
         }
         assert!(plan.to_string().contains("\"or\""), "{plan}");
@@ -4798,7 +4824,7 @@ fn clothes_that_leave_much_bare_can_stay_away() {
     }
 
     // A hold has one uniform, so it is one that covers men and women.
-    let names = ["Lion", "Wolf", "Eagle"];
+    let names = ["Lion", "Tiger", "Eagle"];
     for (at, name) in names.iter().enumerate() {
         let mut covers = [(40., 68.), (68., 72.), (72., 68.)];
         covers.rotate_right(at);
@@ -4824,14 +4850,14 @@ fn clothes_that_leave_much_bare_can_stay_away() {
 
     // If there is none, men and women get different ones, and not only the shoes.
     for sets in [true, false] {
-        let each = [("Lion", 68., 72.), ("Wolf", 72., 68.), ("Eagle", 72., 72.)];
+        let each = [("Lion", 68., 72.), ("Tiger", 72., 68.), ("Eagle", 72., 72.)];
         let folder = made("covered-two", sets, &each);
         let rules = json!({"covered": true, "rules": everyone(&folder)});
         let plan = run(&folder, "plan", Some(rules)).unwrap();
         let guards = plan["npcs"].as_array().unwrap().iter();
         for guard in guards.filter(|npc| npc["rule"] == "Guards") {
             let name = if guard["woman"] == true {
-                "Wolf"
+                "Tiger"
             } else {
                 "Lion"
             };
@@ -4849,7 +4875,7 @@ fn clothes_that_leave_much_bare_can_stay_away() {
     kinds["kinds"] = json!(["heavy", "light"]);
     let plan = run(&folder, "plan", Some(rules(true, &kinds))).unwrap();
     assert_eq!(told(&plan), (vec![], vec![]));
-    assert!(problems(&plan)[0].starts_with("The mods have no heavy armour or light armour."));
+    assert!(problems(&plan)[0].starts_with("The mods have no heavy armor or light armor."));
     assert_eq!(get(&folder, rules(true, &new)), (none.clone(), none));
 
     // The file for the colours keeps this too.
@@ -4869,7 +4895,7 @@ fn clothes_that_leave_much_bare_can_stay_away() {
         one["found"] = json!(0.1);
     }
     fs::write(&seen, kept.to_string()).unwrap();
-    assert_eq!(once(), ["Eagle", "Lion", "Wolf"]);
+    assert_eq!(once(), ["Eagle", "Lion", "Tiger"]);
     let now: Value = serde_json::from_slice(&fs::read(&seen).unwrap()).unwrap();
     assert_eq!(now["bare"], kept["bare"]);
 }
@@ -5016,8 +5042,13 @@ fn nothing_for_children_is_measured() {
 #[test]
 fn a_uniform_stays_one_if_it_fits_only_some() {
     let lion = [r"meshes\lion\men"];
-    let wolf_and_eagle = [r"meshes\wolf\women", r"meshes\eagle\women"];
-    let folder = fits("uniform", true, &[], &[&lion[..], &wolf_and_eagle].concat());
+    let tiger_and_eagle = [r"meshes\tiger\women", r"meshes\eagle\women"];
+    let folder = fits(
+        "uniform",
+        true,
+        &[],
+        &[&lion[..], &tiger_and_eagle].concat(),
+    );
     let plan = run(&folder, "plan", Some(everyone(&folder))).unwrap();
     let guards = plan["npcs"].as_array().unwrap().iter();
     let guards = guards.filter(|npc| npc["rule"] == "Guards");
@@ -5672,4 +5703,350 @@ fn sees_what_is_not_deployed_yet() {
         });
         assert!(message.unwrap_err().contains("--over <file>"));
     }
+}
+
+const HAT: u32 = 0x2;
+const HANDS: u32 = 0x8;
+const FEET: u32 = 0x80;
+
+/// 100 women and 100 men with simple clothes, 20 of each with armor, and 10 guards of Whiterun with
+/// theirs. The mods have something of many types.
+fn county(test: &str) -> Folder {
+    let guard: [Wear; 1] = [("WhiterunGuardArmor", 0x4, HEAVY, 2500, 100, 0)];
+    let mut world = clothes(city(), 0x100, &guard);
+    world = outfit(world, 0xEF0, "GuardSet", &[0xD00]);
+    world = world.record("FACT", 0x9B0, "GuardFactionWhiterun", &[]);
+    world = world.record("FACT", 0x9B1, "CWSonsFactionOld", &[]);
+    for id in 0..250 {
+        let sex = base(id % 2, 0);
+        let (name, wears, faction) = match id {
+            0..200 => ("Folk", 0xE01, 0x9A4),
+            200..240 => ("Fighter", 0xE03, BANDITS),
+            _ => ("Watch", 0xEF0, 0x9B0),
+        };
+        let name = format!("{name}{id}");
+        let fields = [
+            sex,
+            link("RNAM", NORD),
+            link("DOFT", wears),
+            member(faction),
+        ];
+        world = world.record("NPC_", 0x2000 + id, &name, &fields);
+    }
+    for id in 0..20 {
+        let of_town = [base(id % 2, 0), link("DOFT", 0xE01), member(0x9A4)];
+        world = world.npc(0x2200 + id, "Kid", CHILD, &of_town);
+    }
+    // Twenty who have a record for the town and one for a battle.
+    for id in 0..40 {
+        let of_both = [
+            base(id / 2 % 2 | 0x20, 0),
+            link("RNAM", NORD),
+            text("FULL", &format!("Hero{}", id / 2)),
+            link("DOFT", [0xE01, 0xE03][id as usize % 2]),
+            member(0x9A4),
+        ];
+        world = world.record("NPC_", 0x2300 + id, &format!("HeroRecord{id}"), &of_both);
+    }
+    let own = 0x0100_0000;
+    let new: [Wear; 13] = [
+        ("LeatherArmor", 0x4, 0, 2000, 50, 0),
+        ("LeatherBoots", FEET, 0, 500, 50, 0),
+        ("MageRobes", 0x4, NO_ARMOUR, 0, 50, 0),
+        ("SimpleShirt", 0x4, NO_ARMOUR, 0, 5, 0),
+        ("SexyShirt", 0x4, NO_ARMOUR, 0, 5, 0),
+        ("SexyIronArmor", 0x4, HEAVY, 2000, 5, 0),
+        ("StrawHat", HAT, NO_ARMOUR, 0, 5, 0),
+        ("IronHelmet", HAT, HEAVY, 900, 5, 0),
+        ("StormcloakArmor", 0x4, HEAVY, 2500, 5, 0),
+        ("SoftbodySpecialBody", 0x4, NO_ARMOUR, 0, 5, 0),
+        ("LongTongue", 1 << 14, NO_ARMOUR, 0, 5, 0),
+        ("HagravenFeathers", 0x4, NO_ARMOUR, 0, 5, 0),
+        ("Underwear", 0x4, NO_ARMOUR, 0, 5, 0),
+    ];
+    let new = clothes(of_mod(), own, &new);
+    let new = outfit(new, own | 0xE00, "SpecialOutfit", &[own | 0xC09]);
+    let folder = Folder::new(&format!("clothing-{test}"));
+    folder.plugins(&[("Skyrim.esm", world.bytes()), ("New.esp", new.bytes())]);
+    folder
+}
+
+/// Who has this on, women and men.
+fn wearers(plan: &Value, piece: &str) -> [BTreeSet<String>; 2] {
+    let mut all = [BTreeSet::new(), BTreeSet::new()];
+    for npc in plan["npcs"].as_array().unwrap() {
+        let name = npc["gets"]["name"].as_str().unwrap();
+        if name.split(", ").any(|one| one == piece) {
+            let sex = usize::from(npc["woman"] == false);
+            all[sex].insert(npc["name"].as_str().unwrap().to_string());
+        }
+    }
+    all
+}
+
+fn general(general: Value) -> Value {
+    json!({"rules": [], "general": general})
+}
+
+#[test]
+fn sliders_give_exactly_as_many_as_they_say() {
+    let folder = county("sliders");
+    let plan = |shares: Value| run(&folder, "plan", Some(general(shares))).unwrap();
+    let women = json!({"light": 25, "robes": 10, "hats": 50});
+    let one = plan(json!({"women": women, "men": {"robes": 20}}));
+    // 126 women could change: 120 of the county and some of the city, but not those with a uniform.
+    let people = |plan: &Value, who: &str| plan["general"][who]["people"].as_u64().unwrap();
+    let of = |count: u64, share: u64| ((count * share + 50) / 100) as usize;
+    let count = |plan: &Value, piece| wearers(plan, piece).map(|all| all.len());
+    let (women, men) = (people(&one, "women"), people(&one, "men"));
+    assert!(women >= 120 && men >= 120, "{women} {men}");
+    assert_eq!(count(&one, "LeatherArmor"), [of(women, 25), 0]);
+    assert_eq!(count(&one, "MageRobes"), [of(women, 10), of(men, 20)]);
+    let all = one["general"]["women"]["all"].as_u64().unwrap();
+    // Somebody can have a helmet for the battle and a hat for the town.
+    let [hats, helmets] = ["StrawHat", "IronHelmet"].map(|hat| wearers(&one, hat));
+    assert_eq!(hats[0].union(&helmets[0]).count(), of(all, 50));
+    let types = json!({"light": of(women, 25), "robes": of(women, 10), "hats": of(all, 50)});
+    assert_eq!(one["general"]["women"]["types"], types);
+    // All others keep their clothes.
+    let simple = plan(json!({"women": {"light": 25}, "others": true}));
+    assert_eq!(count(&one, "SimpleShirt"), [0, 0]);
+    let [shirts, others] = count(&simple, "SimpleShirt");
+    assert!(shirts > 50 && others > 90, "{shirts} {others}");
+    // Somebody with several records counts once, and has the same in each.
+    let plan_of_all = plan(json!({"women": {"light": 60, "hats/hat": 60}}));
+    for piece in ["LeatherArmor", "StrawHat"] {
+        let npcs = plan_of_all["npcs"].as_array().unwrap().iter();
+        let mut records: BTreeMap<&str, usize> = BTreeMap::new();
+        for npc in npcs.filter(|npc| npc["gets"]["name"].as_str().unwrap().contains(piece)) {
+            let name = npc["name"].as_str().unwrap();
+            if name.starts_with("Hero") {
+                *records.entry(name).or_default() += 1;
+            }
+        }
+        assert!(!records.is_empty());
+        assert!(records.values().all(|n| *n == 2), "{piece} {records:?}");
+    }
+    let women = people(&plan_of_all, "women");
+    let light = count(&plan_of_all, "LeatherArmor")[0];
+    assert_eq!(light, of(women, 60));
+    assert_eq!(
+        plan_of_all["general"]["women"]["types"]["light"],
+        json!(light)
+    );
+    // Who fights gets armor first.
+    let fighters = |plan: &Value| {
+        let all = &wearers(plan, "LeatherArmor")[0];
+        all.iter()
+            .filter(|name| name.starts_with("Fighter"))
+            .count()
+    };
+    assert_eq!(fighters(&one), 20);
+    // One more changes one or two people, and the same rules nobody.
+    let before = wearers(&plan(json!({"women": {"light": 40}})), "LeatherArmor");
+    assert_eq!(
+        before,
+        wearers(&plan(json!({"women": {"light": 40}})), "LeatherArmor")
+    );
+    let after = wearers(&plan(json!({"women": {"light": 41}})), "LeatherArmor");
+    assert!(before[0].is_subset(&after[0]) && after[0].len() - before[0].len() <= 2);
+    // A helmet only goes with armor.
+    let helmets = plan(json!({"men": {"hats/helmet": 100}}));
+    let helmets = &wearers(&helmets, "IronHelmet")[1];
+    assert!(helmets.iter().any(|name| name.starts_with("Fighter")));
+    assert!(
+        !helmets.iter().any(|name| name.starts_with("Folk")),
+        "{helmets:?}"
+    );
+    for wrong in [
+        json!({"women": {"light": 60, "robes": 41}}),
+        json!({"men": {"hats": 101}}),
+        json!({"women": {"nothing": 1}}),
+    ] {
+        let failed = run(&folder, "plan", Some(general(wrong.clone())));
+        assert!(failed.is_err(), "{wrong}");
+    }
+}
+
+#[test]
+fn special_clothes_come_before_the_sliders() {
+    let folder = county("special");
+    let shares = json!({"women": {"light": 100}, "men": {"light": 100}, "others": true});
+    let plan = run(&folder, "plan", Some(general(shares.clone()))).unwrap();
+    // The soldier of the city is one of them, and nobody else gets it.
+    let has = |plan: &Value, piece| -> Vec<String> {
+        wearers(plan, piece).into_iter().flatten().collect()
+    };
+    assert_eq!(has(&plan, "StormcloakArmor"), ["Soldier"]);
+    // A guard keeps the armor of the hold, and the plan says why.
+    let changed = plan["npcs"].to_string();
+    assert!(!changed.contains("Watch"));
+    let why = "keeps the clothes of their own group";
+    let not = told(&plan).1;
+    assert_eq!(not.iter().filter(|one| one.ends_with(why)).count(), 10);
+    // A hat goes on top of it.
+    let hats = json!({"women": {"hats/hat": 100}, "men": {"hats/hat": 100}});
+    let hats = run(&folder, "plan", Some(general(hats))).unwrap();
+    let guards = has(&hats, "StrawHat");
+    assert_eq!(
+        guards
+            .iter()
+            .filter(|name| name.starts_with("Watch"))
+            .count(),
+        10
+    );
+    // Each piece is there, so that a window can show all of them.
+    let named = json!([rule("A", json!({"npcs": ["Folk1"]}), &["GuardSet"])]);
+    let named = run(&folder, "plan", Some(named)).unwrap();
+    for (plan, name, place) in [
+        (&hats, "StrawHat", "head"),
+        (&named, "WhiterunGuardArmor", "body"),
+    ] {
+        let mut all = plan["looks"].as_object().unwrap().values();
+        let look = all.find(|look| look[0]["name"] == name).unwrap();
+        assert_eq!(
+            (&look[0]["name"], &look[0]["place"]),
+            (&json!(name), &json!(place))
+        );
+        assert_eq!(look.as_array().unwrap().len(), 1);
+    }
+    // Whatever a rule says about somebody counts more than a slider.
+    let who = json!({"groups": ["Bandits"]});
+    let rules = json!({
+        "rules": [{"name": "Bandits", "who": who, "mods": ["*"], "kinds": ["robes"]}],
+        "general": shares,
+    });
+    let plan = run(&folder, "plan", Some(rules)).unwrap();
+    let robes = has(&plan, "MageRobes");
+    assert_eq!(
+        robes
+            .iter()
+            .filter(|name| name.starts_with("Fighter"))
+            .count(),
+        40
+    );
+    // A group can keep what it has, whatever the sliders say.
+    let keeps = json!({"men": {"light": 100}, "women": {"hats": 100}, "keeps": ["Townspeople"]});
+    let keeps = run(&folder, "plan", Some(general(keeps))).unwrap();
+    assert!(!keeps["npcs"].to_string().contains("Folk"));
+    assert!(keeps["npcs"].to_string().contains("Fighter"));
+    // An army with a rule of its own has its own armor first too.
+    let who = json!({"groups": ["Soldiers"]});
+    let rule = json!({"name": "S", "who": who, "mods": ["*"], "kinds": ["light", "heavy"]});
+    let plan = run(&folder, "plan", Some(json!([rule]))).unwrap();
+    assert!(
+        told(&plan).0.contains(&"Soldier: StormcloakArmor".into()),
+        "{plan}"
+    );
+}
+
+#[test]
+fn skimpy_clothes_are_only_for_adults_who_are_asked_for() {
+    let folder = county("skimpy");
+    let plan = |shares: Value| run(&folder, "plan", Some(general(shares))).unwrap();
+    let all = json!({"heavy": 30, "simple": 70});
+    let plain = plan(json!({"women": all, "men": all, "others": true}));
+    assert!(!plain.to_string().contains("Sexy"), "{plain}");
+    let some = plan(json!({"women": {"skimpy": 100}}));
+    let text = some.to_string();
+    for never in ["Kid", "Underwear", "Softbody", "Tongue", "Hagraven"] {
+        assert!(!text.contains(never), "{never}");
+    }
+    // Each gets what is closest to what she wears, and no man gets any.
+    let (shirts, armor) = (wearers(&some, "SexyShirt"), wearers(&some, "SexyIronArmor"));
+    assert!(shirts[0].iter().any(|name| name.starts_with("Folk")));
+    assert!(armor[0].iter().any(|name| name.starts_with("Fighter")));
+    assert!(!armor[0].iter().any(|name| name.starts_with("Folk")));
+    assert_eq!((shirts[1].len(), armor[1].len()), (0, 0));
+}
+
+#[test]
+fn what_is_no_clothes_is_in_no_list() {
+    let folder = county("no-clothes");
+    let choices = run(&folder, "choices", None).unwrap();
+    let text = choices.to_string();
+    for never in ["Softbody", "SpecialOutfit", "Tongue"] {
+        assert!(!text.contains(never), "{never}");
+    }
+    let mods = choices["mods"].as_array().unwrap();
+    let new = mods.iter().find(|one| one["name"] == "New.esp").unwrap();
+    // The outfit too.
+    assert_eq!(new["left_out"], 3);
+    assert_eq!(new["creatures"][0]["name"], "HagravenFeathers");
+    assert_eq!(new["clothes"]["heavy/stormcloak"][0]["for"], "Stormcloaks");
+    assert_eq!(
+        new["clothes"]["heavy/skimpy/iron"][0]["name"],
+        "SexyIronArmor"
+    );
+    assert_eq!(new["clothes"]["under"][0]["name"], "Underwear");
+    let types = &choices["types"];
+    let light = json!({"id": "light", "name": "Light armor"});
+    assert!(
+        types["mains"].as_array().unwrap().contains(&light),
+        "{types}"
+    );
+    // Somebody can have it, with a word about it.
+    let rule = rule("A", json!({"npcs": ["Folk1"]}), &["HagravenFeathers"]);
+    let plan = run(&folder, "plan", Some(json!([rule]))).unwrap();
+    assert!(told(&plan).0[0].contains("HagravenFeathers"));
+    assert!(problems(&plan)[0].contains("HagravenFeathers is made for creatures"));
+}
+
+/// Nobody wears the helmet of one set with the armor of another.
+#[test]
+fn people_wear_one_set() {
+    let names = ["Iron", "Elven", "Orcish"];
+    let own = 0x0100_0000;
+    let pieces: Vec<_> = names
+        .iter()
+        .flat_map(|name| {
+            [
+                ("Armor", 0x4),
+                ("Helmet", HAT),
+                ("Gauntlets", HANDS),
+                ("Boots", FEET),
+            ]
+            .map(|(piece, slot)| (format!("{name}{piece}"), slot))
+        })
+        .collect();
+    let sets: Vec<Wear> = pieces
+        .iter()
+        .map(|(name, slot)| (&**name, *slot, HEAVY, 2000, 50, 0))
+        .collect();
+    // Of another mod only the boots are of use, for clothes that have none.
+    let more: [Wear; 3] = [
+        ("SteelArmor", 0x4, HEAVY, 2000, 50, 0),
+        ("LoneHelmet", HAT, HEAVY, 2000, 50, 0),
+        ("LoneGauntlets", HANDS, HEAVY, 2000, 50, 0),
+    ];
+    let folder = Folder::new("clothing-one-set");
+    let mut world = city();
+    for id in 0..60 {
+        let wears = [link("DOFT", 0xE03), member(BANDITS)];
+        world = world.npc(0x2000 + id, &format!("Fighter{id}"), NORD, &wears);
+    }
+    folder.plugins(&[
+        ("Skyrim.esm", world.bytes()),
+        ("Sets.esp", clothes(of_mod(), own, &sets).bytes()),
+        ("More.esp", clothes(of_mod(), own, &more).bytes()),
+    ]);
+    let shares = general(json!({"women": {}, "men": {"heavy": 100}}));
+    let plan = run(&folder, "plan", Some(shares)).unwrap();
+    let (mut seen, mut helmets) = (BTreeSet::new(), 0);
+    for (name, _, look) in looks(&plan) {
+        let body = look.iter().find_map(|one| one.strip_suffix("Armor"));
+        let body = body.unwrap_or_else(|| panic!("{name}: {look:?}"));
+        seen.insert(body.to_string());
+        assert!(look.iter().any(|one| one.ends_with("Boots")), "{look:?}");
+        for piece in &look {
+            let is_own = piece.starts_with(body) || body == "Steel" && piece.ends_with("Boots");
+            assert!(
+                is_own || body == "Steel" && piece.starts_with("Lone"),
+                "{look:?}"
+            );
+            helmets += usize::from(piece.ends_with("Helmet"));
+        }
+    }
+    assert_eq!(seen.len(), 4, "{seen:?}");
+    assert!(helmets > 5);
 }

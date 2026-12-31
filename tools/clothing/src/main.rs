@@ -7,6 +7,7 @@ mod covers;
 mod draw;
 mod everyone;
 mod fit;
+mod general;
 mod groups;
 mod kinds;
 #[cfg(test)]
@@ -22,10 +23,12 @@ mod rules;
 mod skypatcher;
 mod spid;
 mod texture;
+mod types;
 mod warm;
 mod why;
 
 use atrium_plugins::{Data, Game};
+use general::General;
 use kinds::Kinds;
 use rules::{Others, Rules, plan};
 use serde::Serialize;
@@ -171,6 +174,9 @@ fn run(args: &[&str]) -> Result<String, String> {
     if let Some(rule) = rules.rules.iter().find(wrong) {
         let why = "has a chance that is not from 1 to 100";
         return Err(format!("The rule \"{}\" {why}.", rule.name));
+    }
+    if let Some(fault) = rules.general.as_ref().and_then(General::fault) {
+        return Err(fault);
     }
     let (others, mut problems) = (others(&game)?, Vec::new());
     let mut kinds = Kinds::read(&game, &rules.clothes);

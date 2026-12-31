@@ -1,0 +1,1617 @@
+//! The types of clothes: a category, if it is skimpy, and a style, such as `light/skimpy/elven`.
+//! Which words of a name stand for which style. These are plain words, from no other list.
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use std::fmt;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Main {
+    /// Armor as good as glass or ebony, which makes a fight harder.
+    Strong,
+    Heavy,
+    Light,
+    Robes,
+    Fine,
+    Simple,
+    Hats,
+    Cloaks,
+    Jewelry,
+    Extras,
+    /// Underwear and what is for the night. Nobody gets it by itself.
+    Under,
+}
+
+/// With the name for the rules and the one for the user.
+pub const MAINS: [(Main, &str, &str); 11] = [
+    (Main::Heavy, "heavy", "Heavy armor"),
+    (Main::Light, "light", "Light armor"),
+    (Main::Strong, "strong", "Strong armor"),
+    (Main::Robes, "robes", "Robes"),
+    (Main::Fine, "fine", "Fine clothes"),
+    (Main::Simple, "simple", "Simple clothes"),
+    (Main::Hats, "hats", "Hats and hoods"),
+    (Main::Cloaks, "cloaks", "Cloaks and scarves"),
+    (Main::Jewelry, "jewelry", "Jewelry"),
+    (Main::Extras, "extras", "Bags and accessories"),
+    (Main::Under, "under", "Underwear and nightwear"),
+];
+/// What is for the body. All else goes with it.
+pub const CLOTHES: [Main; 6] = [
+    Main::Heavy,
+    Main::Light,
+    Main::Strong,
+    Main::Robes,
+    Main::Fine,
+    Main::Simple,
+];
+/// What goes on top of the clothes, if its place is free.
+pub const ON_TOP: [Main; 4] = [Main::Hats, Main::Cloaks, Main::Jewelry, Main::Extras];
+const SKIMPY: &str = "skimpy";
+
+/// A type, or many: without a style all plain ones of the category, and without a category all
+/// that are skimpy.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Kind {
+    pub main: Option<Main>,
+    pub skimpy: bool,
+    pub style: Option<&'static str>,
+}
+
+impl Kind {
+    pub const fn of(main: Main) -> Self {
+        Self {
+            main: Some(main),
+            skimpy: false,
+            style: None,
+        }
+    }
+
+    /// If somebody who asks for this type gets the other one. Skimpy clothes have to be asked for.
+    pub fn takes(self, one: Self) -> bool {
+        self.skimpy == one.skimpy
+            && (self.main.is_none() || self.main == one.main)
+            && (self.style.is_none() || self.style == one.style)
+    }
+
+    pub fn is_for_body(self) -> bool {
+        self.main.is_none_or(|main| CLOTHES.contains(&main))
+    }
+
+    /// "skimpy elven light armor"
+    pub fn text(self) -> String {
+        let main = self.main.and_then(|main| label(main).map(|(_, name)| name));
+        let style = STYLES.iter().find(|style| Some(style.id) == self.style);
+        let parts = [
+            self.skimpy.then_some("Skimpy"),
+            style.map(|style| style.name),
+            Some(main.unwrap_or("Clothes")),
+        ];
+        let parts: Vec<_> = parts.into_iter().flatten().collect();
+        parts.join(" ").to_lowercase()
+    }
+}
+
+fn label(main: Main) -> Option<(&'static str, &'static str)> {
+    let mut all = MAINS.iter();
+    all.find(|(one, ..)| *one == main)
+        .map(|(_, id, name)| (*id, *name))
+}
+
+impl fmt::Display for Kind {
+    fn fmt(&self, to: &mut fmt::Formatter) -> fmt::Result {
+        let main = self.main.and_then(|main| label(main).map(|(id, _)| id));
+        let parts = [main, self.skimpy.then_some(SKIMPY), self.style];
+        let parts: Vec<_> = parts.into_iter().flatten().collect();
+        to.write_str(&parts.join("/"))
+    }
+}
+
+impl std::str::FromStr for Kind {
+    type Err = String;
+
+    fn from_str(text: &str) -> Result<Self, String> {
+        let wrong = || format!("there is no type of clothes with the name {text}");
+        let mut kind = Self::default();
+        let mut parts = text.split('/').peekable();
+        let first = parts.peek().copied().unwrap_or_default();
+        if let Some((main, ..)) = MAINS.iter().find(|(_, id, _)| *id == first) {
+            kind.main = Some(*main);
+            parts.next();
+        }
+        kind.skimpy = parts.next_if_eq(&SKIMPY).is_some();
+        if let Some(style) = parts.next() {
+            let style = STYLES
+                .iter()
+                .find(|one| one.id == style)
+                .ok_or_else(wrong)?;
+            kind.style = Some(style.id);
+        }
+        let is_whole = kind.main.is_some() || kind.skimpy;
+        (is_whole && parts.next().is_none())
+            .then_some(kind)
+            .ok_or_else(wrong)
+    }
+}
+
+impl Serialize for Kind {
+    fn serialize<S: Serializer>(&self, to: S) -> Result<S::Ok, S::Error> {
+        to.collect_str(self)
+    }
+}
+
+impl<'de> Deserialize<'de> for Kind {
+    fn deserialize<D: Deserializer<'de>>(from: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(from)?;
+        text.parse().map_err(serde::de::Error::custom)
+    }
+}
+
+pub struct Style {
+    pub id: &'static str,
+    pub name: &'static str,
+    /// Of which categories it can be.
+    pub of: &'static [Main],
+    /// One of these is enough. With a space, both words are needed.
+    words: &'static [&'static str],
+}
+
+const ARMOR: &[Main] = &[Main::Heavy, Main::Light, Main::Strong];
+/// What the game mostly makes light. The first one counts for armor that its mod made cloth.
+const LIGHT_ARMOR: &[Main] = &[Main::Light, Main::Heavy, Main::Strong];
+const CLOTH: &[Main] = &[Main::Robes, Main::Fine, Main::Simple];
+
+const fn style(
+    id: &'static str,
+    name: &'static str,
+    of: &'static [Main],
+    words: &'static [&'static str],
+) -> Style {
+    Style {
+        id,
+        name,
+        of,
+        words,
+    }
+}
+
+/// The first one that fits counts, so who wears it stands before what it is made of.
+pub const STYLES: &[Style] = &[
+    // What makes armor strong.
+    style(
+        "daedric",
+        "Daedric",
+        &[Main::Strong],
+        &["daedric", "dremora"],
+    ),
+    style(
+        "dragon",
+        "Dragon",
+        &[Main::Strong],
+        &["dragon", "dragonplate", "dragonscale", "dragonbone"],
+    ),
+    style("stalhrim", "Stalhrim", &[Main::Strong], &["stalhrim"]),
+    style("ebony", "Ebony", &[Main::Strong], &["ebony"]),
+    style("glass", "Glass", &[Main::Strong], &["glass", "malachite"]),
+    style(
+        "madness",
+        "Amber and madness",
+        &[Main::Strong],
+        &["amber", "madness"],
+    ),
+    // Who wears it.
+    style(
+        "stormcloak",
+        "Stormcloak",
+        LIGHT_ARMOR,
+        &["stormcloak", "stormcloaks"],
+    ),
+    style(
+        "imperial",
+        "Imperial",
+        ARMOR,
+        &[
+            "imperial",
+            "legion",
+            "legionnaire",
+            "legionary",
+            "centurion",
+            "praetorian",
+            "roman",
+            "penitus",
+            "oculatus",
+        ],
+    ),
+    style(
+        "dawnguard",
+        "Dawnguard",
+        ARMOR,
+        &["dawnguard", "vampire hunter"],
+    ),
+    style(
+        "blades",
+        "Blades",
+        ARMOR,
+        &["blades", "akaviri", "samurai", "ronin"],
+    ),
+    style("wolf", "Wolf", ARMOR, &["wolf", "companions", "ysgramor"]),
+    style(
+        "falmer",
+        "Falmer",
+        ARMOR,
+        &["falmer", "chaurus", "shellbug"],
+    ),
+    style("draugr", "Draugr", ARMOR, &["draugr"]),
+    style(
+        "vampire",
+        "Vampire",
+        &[Main::Heavy, Main::Light, Main::Robes, Main::Fine],
+        &["vampire", "vampires", "vampiric", "volkihar", "dracula"],
+    ),
+    style(
+        "assassin",
+        "Assassin",
+        LIGHT_ARMOR,
+        &[
+            "assassin",
+            "assassins",
+            "shrouded",
+            "brotherhood",
+            "morag",
+            "ninja",
+            "shinobi",
+            "kunoichi",
+            "shadow",
+        ],
+    ),
+    style(
+        "thief",
+        "Thief",
+        LIGHT_ARMOR,
+        &[
+            "thief",
+            "thieves",
+            "guild",
+            "nightingale",
+            "rogue",
+            "outlaw",
+            "smuggler",
+            "corsair",
+            "pirate",
+        ],
+    ),
+    style(
+        "forsworn",
+        "Forsworn and tribal",
+        LIGHT_ARMOR,
+        &[
+            "forsworn",
+            "reachman",
+            "briarheart",
+            "tribal",
+            "savage",
+            "shaman",
+            "barbarian",
+            "amazon",
+        ],
+    ),
+    style(
+        "guard",
+        "Guard",
+        LIGHT_ARMOR,
+        &[
+            "guard",
+            "watchman",
+            "whiterun",
+            "solitude",
+            "windhelm",
+            "markarth",
+            "riften",
+            "falkreath",
+            "morthal",
+            "hjaalmarch",
+            "dawnstar",
+            "winterhold",
+        ],
+    ),
+    style(
+        "knight",
+        "Knight",
+        ARMOR,
+        &[
+            "knight", "knights", "paladin", "crusader", "templar", "valkyrie", "royal", "queen",
+            "king", "princess", "prince",
+        ],
+    ),
+    style(
+        "ranger",
+        "Ranger",
+        LIGHT_ARMOR,
+        &[
+            "ranger",
+            "rangers",
+            "hunter",
+            "hunters",
+            "huntress",
+            "huntsman",
+            "scout",
+            "archer",
+            "tracker",
+            "trapper",
+            "traveler",
+            "traveller",
+            "adventurer",
+        ],
+    ),
+    style(
+        "bandit",
+        "Bandit and mercenary",
+        LIGHT_ARMOR,
+        &[
+            "bandit",
+            "marauder",
+            "raider",
+            "mercenary",
+            "sellsword",
+            "gladiator",
+            "arena",
+            "reaver",
+            "brigand",
+        ],
+    ),
+    // What it is made of, or who made it.
+    style(
+        "dwarven",
+        "Dwarven",
+        ARMOR,
+        &["dwarven", "dwemer", "dwarf", "aetherium", "aetherial"],
+    ),
+    style("orcish", "Orcish", ARMOR, &["orcish", "orc", "orsimer"]),
+    style(
+        "elven",
+        "Elven",
+        LIGHT_ARMOR,
+        &[
+            "elven", "elf", "elvish", "thalmor", "altmer", "aldmeri", "ayleid",
+        ],
+    ),
+    style(
+        "morrowind",
+        "Chitin and bonemold",
+        ARMOR,
+        &[
+            "chitin", "bonemold", "netch", "redoran", "indoril", "dunmer", "telvanni", "hlaalu",
+        ],
+    ),
+    style(
+        "nordic",
+        "Nordic",
+        ARMOR,
+        &[
+            "nordic", "nord", "carved", "viking", "norse", "skaal", "ulfsark",
+        ],
+    ),
+    style(
+        "scaled",
+        "Scaled",
+        LIGHT_ARMOR,
+        &["scaled", "scale", "lamellar", "brigandine"],
+    ),
+    style(
+        "chain",
+        "Chainmail",
+        ARMOR,
+        &["chain", "chainmail", "mail", "ringmail", "hauberk"],
+    ),
+    style("iron", "Iron", ARMOR, &["iron", "banded"]),
+    style(
+        "leather",
+        "Leather and hide",
+        LIGHT_ARMOR,
+        &["leather", "hide", "rawhide", "studded"],
+    ),
+    style(
+        "fur",
+        "Fur",
+        LIGHT_ARMOR,
+        &[
+            "fur", "furs", "pelt", "bear", "bearskin", "wolfskin", "saber",
+        ],
+    ),
+    style("bone", "Bone", ARMOR, &["bone", "skull"]),
+    style("steel", "Steel", ARMOR, &["steel", "silver", "plate"]),
+    // Robes.
+    style(
+        "necromancer",
+        "Necromancer and cult",
+        &[Main::Robes],
+        &[
+            "necromancer",
+            "necromancers",
+            "necromancy",
+            "warlock",
+            "cultist",
+            "cult",
+            "acolyte",
+            "boneweaver",
+            "witch",
+            "hag",
+        ],
+    ),
+    style(
+        "priest",
+        "Priest and monk",
+        &[Main::Robes],
+        &[
+            "monk",
+            "priest",
+            "priestess",
+            "nun",
+            "temple",
+            "vigilant",
+            "vigil",
+            "greybeard",
+            "cleric",
+            "clergy",
+            "arkay",
+            "mara",
+            "dibella",
+            "kynareth",
+            "stendarr",
+            "talos",
+            "azura",
+            "pilgrim",
+            "divine",
+        ],
+    ),
+    style(
+        "thalmor",
+        "Thalmor",
+        &[Main::Robes],
+        &["thalmor", "justiciar"],
+    ),
+    style(
+        "royal",
+        "Royal",
+        &[Main::Robes, Main::Fine],
+        &[
+            "royal", "regal", "king", "queen", "prince", "princess", "jarl", "emperor", "empress",
+            "crown",
+        ],
+    ),
+    style(
+        "mage",
+        "Mage",
+        &[Main::Robes],
+        &[
+            "mage",
+            "mages",
+            "wizard",
+            "archmage",
+            "college",
+            "sorcerer",
+            "sorceress",
+            "enchanter",
+            "enchantress",
+            "psijic",
+            "novice",
+            "apprentice",
+            "adept",
+            "expert",
+            "master",
+            "alteration",
+            "conjuration",
+            "destruction",
+            "illusion",
+            "restoration",
+            "arcane",
+            "magic",
+            "telvanni",
+        ],
+    ),
+    // Fine clothes.
+    style(
+        "wedding",
+        "Wedding",
+        &[Main::Fine],
+        &["wedding", "bride", "bridal", "groom"],
+    ),
+    style(
+        "party",
+        "Party and dance",
+        &[Main::Fine],
+        &[
+            "party",
+            "dancer",
+            "ball",
+            "masquerade",
+            "bard",
+            "bards",
+            "jester",
+            "harem",
+        ],
+    ),
+    style(
+        "noble",
+        "Noble",
+        &[Main::Fine],
+        &[
+            "noble",
+            "nobles",
+            "nobleman",
+            "noblewoman",
+            "lord",
+            "lady",
+            "steward",
+            "thane",
+        ],
+    ),
+    // Simple clothes.
+    style(
+        "beggar",
+        "Beggar and prisoner",
+        &[Main::Simple],
+        &[
+            "beggar",
+            "ragged",
+            "rags",
+            "prisoner",
+            "torn",
+            "tattered",
+            "afflicted",
+        ],
+    ),
+    style(
+        "farmer",
+        "Farmer",
+        &[Main::Simple],
+        &[
+            "farm",
+            "farmer",
+            "farmers",
+            "peasant",
+            "villager",
+            "belted",
+            "roughspun",
+        ],
+    ),
+    style(
+        "worker",
+        "Worker",
+        &[Main::Simple],
+        &[
+            "miner",
+            "miners",
+            "worker",
+            "workers",
+            "blacksmith",
+            "blacksmiths",
+            "smith",
+            "lumberjack",
+            "woodcutter",
+            "craftsman",
+            "apron",
+            "stable",
+            "gardener",
+        ],
+    ),
+    style(
+        "tavern",
+        "Tavern and kitchen",
+        &[Main::Simple],
+        &[
+            "barkeep",
+            "barkeeper",
+            "barmaid",
+            "tavern",
+            "innkeeper",
+            "wench",
+            "maid",
+            "servant",
+            "cook",
+            "chef",
+            "chefs",
+            "waitress",
+        ],
+    ),
+    style(
+        "merchant",
+        "Merchant",
+        &[Main::Simple, Main::Fine],
+        &[
+            "merchant",
+            "merchants",
+            "trader",
+            "shopkeeper",
+            "peddler",
+            "tailor",
+            "apothecary",
+            "alchemist",
+        ],
+    ),
+    style(
+        "sailor",
+        "Sailor and fisher",
+        &[Main::Simple],
+        &[
+            "sailor",
+            "fisherman",
+            "fishing",
+            "angler",
+            "pirate",
+            "corsair",
+        ],
+    ),
+    style(
+        "traveler",
+        "Traveler",
+        &[Main::Simple],
+        &[
+            "traveler",
+            "traveller",
+            "travelers",
+            "wanderer",
+            "wanderers",
+            "nomad",
+            "vagrant",
+            "adventurer",
+            "hunter",
+            "redguard",
+            "alik",
+            "gypsy",
+            "ranger",
+        ],
+    ),
+    style(
+        "warm",
+        "Warm",
+        &[Main::Simple, Main::Fine],
+        &[
+            "fur", "furs", "winter", "wool", "woolen", "coat", "skaal", "parka", "padded",
+        ],
+    ),
+    style(
+        "dress",
+        "Dress",
+        &[Main::Fine, Main::Simple],
+        &["dress", "gown", "skirt", "corset"],
+    ),
+    style(
+        "dunmer",
+        "Dunmer",
+        CLOTH,
+        &["dunmer", "dunmeri", "morrowind", "dark elf"],
+    ),
+    // Below clothes.
+    style(
+        "night",
+        "For the night",
+        &[Main::Under],
+        &[
+            "nightgown",
+            "nightie",
+            "negligee",
+            "babydoll",
+            "pajama",
+            "pajamas",
+            "pyjama",
+            "sleepwear",
+        ],
+    ),
+    style(
+        "swim",
+        "For swimming",
+        &[Main::Under],
+        &[
+            "swimsuit",
+            "swimwear",
+            "swimming",
+            "swim",
+            "bikini",
+            "monokini",
+            "bathingsuit",
+            "bathing",
+        ],
+    ),
+    // What goes on top.
+    style(
+        "hood",
+        "Hood",
+        &[Main::Hats],
+        &[
+            "hood",
+            "hoods",
+            "hooded",
+            "cowl",
+            "headwrap",
+            "headscarf",
+            "kerchief",
+        ],
+    ),
+    style(
+        "mask",
+        "Mask",
+        &[Main::Hats],
+        &[
+            "mask",
+            "veil",
+            "facemask",
+            "faceguard",
+            "bandana",
+            "eyepatch",
+            "blindfold",
+        ],
+    ),
+    style(
+        "helmet",
+        "Helmet",
+        &[Main::Hats],
+        &["helmet", "helm", "coif", "headgear", "head gear", "visor"],
+    ),
+    style(
+        "hat",
+        "Hat",
+        &[Main::Hats],
+        &[
+            "hat",
+            "cap",
+            "beret",
+            "bonnet",
+            "turban",
+            "beanie",
+            "headband",
+            "headdress",
+        ],
+    ),
+    style(
+        "scarf",
+        "Scarf and shawl",
+        &[Main::Cloaks],
+        &["scarf", "scarves", "shawl", "wrap", "stole", "poncho"],
+    ),
+    style(
+        "fur-cloak",
+        "Fur cloak",
+        &[Main::Cloaks],
+        &["fur", "pelt", "bear", "wolf", "saber", "fox"],
+    ),
+    style(
+        "cloak",
+        "Cloak and cape",
+        &[Main::Cloaks],
+        &["cloak", "cloaks", "cape", "capes", "mantle"],
+    ),
+    style("ring", "Ring", &[Main::Jewelry], &["ring", "band"]),
+    style(
+        "circlet",
+        "Circlet and crown",
+        &[Main::Jewelry],
+        &["circlet", "crown", "tiara", "diadem", "coronet", "laurel"],
+    ),
+    style(
+        "earring",
+        "Earrings",
+        &[Main::Jewelry],
+        &["earring", "earrings"],
+    ),
+    style(
+        "bracelet",
+        "Bracelet",
+        &[Main::Jewelry],
+        &[
+            "bracelet",
+            "bracelets",
+            "armlet",
+            "anklet",
+            "bangle",
+            "thighlet",
+        ],
+    ),
+    style(
+        "necklace",
+        "Necklace",
+        &[Main::Jewelry],
+        &[
+            "necklace",
+            "necklaces",
+            "amulet",
+            "pendant",
+            "choker",
+            "collar",
+            "locket",
+            "torc",
+        ],
+    ),
+    style(
+        "bag",
+        "Bag",
+        &[Main::Extras],
+        &[
+            "bag", "bags", "backpack", "satchel", "pouch", "pouches", "pack", "knapsack", "basket",
+        ],
+    ),
+    style(
+        "belt",
+        "Belt",
+        &[Main::Extras],
+        &[
+            "belt",
+            "belts",
+            "sash",
+            "girdle",
+            "strap",
+            "harness",
+            "bandolier",
+            "armbelt",
+            "thighbelt",
+        ],
+    ),
+    style(
+        "glasses",
+        "Glasses",
+        &[Main::Extras],
+        &["glasses", "spectacles", "goggles", "monocle"],
+    ),
+    style(
+        "legs",
+        "Stockings",
+        &[Main::Extras],
+        &["stocking", "stockings", "socks", "hosiery", "legwarmers"],
+    ),
+    style(
+        "carried",
+        "Lantern, book and quiver",
+        &[Main::Extras],
+        &[
+            "lantern", "tome", "book", "scroll", "quiver", "torch", "flask", "potion",
+        ],
+    ),
+];
+
+impl Style {
+    fn fits(&self, main: Main, words: &[String]) -> bool {
+        self.of.contains(&main) && has(words, self.words)
+    }
+}
+
+/// If a name has one of these. With a space, all words of it.
+pub fn has(words: &[String], list: &[&str]) -> bool {
+    let is_there = |word: &str| words.iter().any(|one| one == word);
+    list.iter().any(|one| one.split(' ').all(is_there))
+}
+
+/// The style of something of this category, by the first of these names that says one: what the
+/// player reads counts more than what only its maker sees.
+pub fn style_of(main: Main, names: &[Vec<String>]) -> Option<&'static str> {
+    let find = |words: &Vec<String>| STYLES.iter().find(|style| style.fits(main, words));
+    names.iter().find_map(find).map(|style| style.id)
+}
+
+const ROBES: &[&str] = &["robe", "robes", "habit", "vestment", "vestments", "cassock"];
+const FINE: &[&str] = &[
+    "fine",
+    "elegant",
+    "luxury",
+    "luxurious",
+    "gown",
+    "embroidered",
+    "embellished",
+    "rich",
+    "silk",
+    "velvet",
+    "ornate",
+];
+const SIMPLE: &[&str] = &["poor", "commoner", "common", "simple", "plain"];
+/// Clothes without a word for how good they are.
+const GARMENTS: &[&str] = &[
+    "clothes", "clothing", "outfit", "dress", "shirt", "blouse", "tunic", "vest", "jacket", "coat",
+    "trousers", "pants", "skirt", "corset", "garb", "attire", "kimono", "suit", "overalls",
+];
+
+/// What the name of something says that is no armor.
+pub fn cloth_of(words: &[String]) -> Option<Main> {
+    // A "Fine Mage Robe" is a robe, and a "Merchant's Fine Coat" is fine.
+    let lists = [
+        (Main::Robes, ROBES),
+        (Main::Fine, FINE),
+        (Main::Simple, SIMPLE),
+    ];
+    let by_list = lists.iter().find(|(_, list)| has(words, list));
+    let by_style = || {
+        let mut all = STYLES.iter().filter(|style| CLOTHES.contains(&style.of[0]));
+        let is_one = |style: &&Style| {
+            // A warm dress can be anything, and armor has the first of these too.
+            !["vampire", "warm", "dress", "dunmer"].contains(&style.id) && has(words, style.words)
+        };
+        all.find(is_one).map(|style| style.of[0])
+    };
+    by_list.map(|(main, _)| *main).or_else(by_style)
+}
+
+pub fn is_robe(words: &[String]) -> bool {
+    has(words, ROBES)
+}
+
+/// If the name only says that it is something to wear.
+pub fn is_garment(words: &[String]) -> bool {
+    has(words, GARMENTS)
+}
+
+/// Clothes that leave much bare. Also as a part of a word, as in `SilkBikinitop`.
+const REVEALING: [&str; 16] = [
+    "bikini",
+    "monokini",
+    "microkini",
+    "skimpy",
+    "sexy",
+    "slut",
+    "lewd",
+    "naughty",
+    "erotic",
+    "revealing",
+    "stripper",
+    "harem",
+    "thong",
+    "gstring",
+    "topless",
+    "seductive",
+];
+/// What nobody wears in the street, whatever else it is.
+const BELOW: [&str; 21] = [
+    "underwear",
+    "underpants",
+    "undies",
+    "lingerie",
+    "swim",
+    "bathingsuit",
+    "panty",
+    "panties",
+    "negligee",
+    "babydoll",
+    "nipple",
+    "fetish",
+    "bondage",
+    "chastity",
+    "towel",
+    "nightgown",
+    "nightie",
+    "pajama",
+    "pyjama",
+    "sleepwear",
+    "loincloth",
+];
+/// These are in other words too, such as `bracers`.
+const BELOW_WORDS: [&str; 2] = ["bra", "bras"];
+
+fn has_part(name: &str, parts: &[&str]) -> bool {
+    let name = name.chars().filter(|letter| letter.is_alphanumeric());
+    let name = name.collect::<String>().to_lowercase();
+    parts.iter().any(|part| name.contains(part))
+}
+
+pub fn is_skimpy(name: &str) -> bool {
+    has_part(name, &REVEALING)
+}
+
+pub fn is_underwear(name: &str) -> bool {
+    has(&words(name), &BELOW_WORDS) || has_part(name, &BELOW)
+}
+
+/// If this has no picture: it is for the night, for swimming or below clothes, or hardly there.
+pub fn is_private(name: &str) -> bool {
+    is_underwear(name) || is_skimpy(name) || has_part(name, &["nude", "naked"])
+}
+
+/// Parts of a body and what other mods need for their work. They are armor in the game, but
+/// nobody would call them clothes.
+const NO_CLOTHES: &[&str] = &[
+    // Bodies.
+    "naked",
+    "nude",
+    "hair",
+    "hairs",
+    "hairdo",
+    "hairstyle",
+    "wig",
+    "wigs",
+    "eyes",
+    "ears",
+    "teeth",
+    "fangs",
+    "tongue",
+    "tongues",
+    "tail",
+    "tails",
+    "wings",
+    "horns",
+    "nails",
+    "beard",
+    "pubes",
+    "pubic",
+    "penis",
+    "schlong",
+    "genital",
+    "genitals",
+    "vagina",
+    "pussy",
+    "urethra",
+    "anus",
+    "breasts",
+    "nipple",
+    "nipples",
+    // What is only there for a scene.
+    "cum",
+    "ocum",
+    "semen",
+    "sperm",
+    "leak",
+    "leaks",
+    "inflater",
+    "strapon",
+    "strap on",
+    "dildo",
+    "softbody",
+    "soft body",
+    "sweat",
+    "effect",
+    "effects",
+    "overlay",
+    "tattoo",
+    // What makers of mods need.
+    "test",
+    "debug",
+    "dummy",
+    "fake",
+    "invisible",
+    "collision",
+    "smp on",
+    "placeholder",
+    "template",
+    "token",
+    "updater",
+    "controller",
+    "hidden",
+    "unused",
+    "delete",
+    "xx",
+];
+/// Folders of meshes that are bodies, or things for scenes.
+const NO_MESHES: [&str; 9] = [
+    "character assets\\",
+    "ostim\\",
+    "sexlab\\",
+    "schlong",
+    "nudesuit",
+    "tongue",
+    "malebody",
+    "malehands",
+    "malefeet",
+];
+
+/// If the name of this is one that only a program reads, such as `$TNG_TCT` or `sr_FHUTest01`.
+fn is_technical(name: &str) -> bool {
+    name.starts_with('$') || name.contains('_') || name.contains("DUPLICATE")
+}
+
+/// If this is no clothes at all. `meshes` are all that anybody wears with it.
+pub fn is_no_clothes(name: &str, editor_id: &str, meshes: &[&str]) -> bool {
+    let in_folder = |mesh: &&str| {
+        let mesh = mesh.to_lowercase().replace('/', "\\");
+        NO_MESHES.iter().any(|part| mesh.contains(part))
+    };
+    // Real clothes have a name, but not if the file with the names is missing.
+    let is_none = match name.is_empty() {
+        true => has(&words(editor_id), &["skin"]) || has(&words(editor_id), NO_CLOTHES),
+        false => is_technical(name) || has(&words(name), NO_CLOTHES),
+    };
+    is_none || !meshes.is_empty() && meshes.iter().all(in_folder)
+}
+
+/// `ClothesFineDress01` is "clothes", "fine" and "dress". In lower case.
+pub fn words(text: &str) -> Vec<String> {
+    let mut words = vec![String::new()];
+    let mut before = ' ';
+    for letter in text.chars() {
+        if !letter.is_alphabetic() || letter.is_uppercase() && before.is_lowercase() {
+            words.push(String::new());
+        }
+        if let (true, Some(word)) = (letter.is_alphabetic(), words.last_mut()) {
+            word.extend(letter.to_lowercase());
+        }
+        before = letter;
+    }
+    words.retain(|word| !word.is_empty());
+    // The guard for a thigh is no guard of a town.
+    let mut all: Vec<String> = Vec::new();
+    for word in words {
+        match all.last_mut() {
+            Some(last) if word == "guard" && PARTS.contains(&&**last) => last.push_str(&word),
+            _ => all.push(word),
+        }
+    }
+    all
+}
+
+const PARTS: [&str; 16] = [
+    "abs", "arm", "back", "chest", "elbow", "face", "hand", "hip", "knee", "leg", "neck", "shin",
+    "shoulder", "spine", "thigh", "wrist",
+];
+
+/// Whom clothes are made for by their name, with their factions or races in the game. A star
+/// stands for any ending.
+pub struct Owner {
+    pub name: &'static str,
+    words: &'static [&'static str],
+    pub factions: &'static [&'static str],
+    pub races: &'static [&'static str],
+    /// All of them wear the same.
+    pub uniform: bool,
+    /// Clothes with such a name can be for anybody, and only armor is theirs.
+    only_armor: bool,
+}
+
+const fn hold(
+    name: &'static str,
+    words: &'static [&'static str],
+    factions: &'static [&'static str],
+) -> Owner {
+    Owner {
+        only_armor: true,
+        ..army(name, words, factions)
+    }
+}
+
+const fn army(
+    name: &'static str,
+    words: &'static [&'static str],
+    factions: &'static [&'static str],
+) -> Owner {
+    Owner {
+        uniform: true,
+        ..faction(name, words, factions)
+    }
+}
+
+const fn faction(
+    name: &'static str,
+    words: &'static [&'static str],
+    factions: &'static [&'static str],
+) -> Owner {
+    Owner {
+        name,
+        words,
+        factions,
+        races: &[],
+        uniform: false,
+        only_armor: false,
+    }
+}
+
+const fn race(
+    name: &'static str,
+    words: &'static [&'static str],
+    races: &'static [&'static str],
+) -> Owner {
+    Owner {
+        name,
+        words,
+        factions: &[],
+        races,
+        uniform: false,
+        only_armor: false,
+    }
+}
+
+/// The first one that fits counts.
+pub const OWNERS: &[Owner] = &[
+    hold(
+        "Guards of Whiterun",
+        &["whiterun"],
+        &["GuardFactionWhiterun"],
+    ),
+    hold(
+        "Guards of Solitude",
+        &["solitude", "haafingar"],
+        &["GuardFactionSolitude"],
+    ),
+    hold(
+        "Guards of Windhelm",
+        &["windhelm", "eastmarch"],
+        &["GuardFactionWindhelm"],
+    ),
+    hold(
+        "Guards of Markarth",
+        &["markarth"],
+        &["GuardFactionMarkarth"],
+    ),
+    hold("Guards of Riften", &["riften"], &["GuardFactionRiften"]),
+    hold(
+        "Guards of Falkreath",
+        &["falkreath"],
+        &["GuardFactionFalkreath"],
+    ),
+    hold(
+        "Guards of Morthal",
+        &["morthal", "hjaalmarch"],
+        &["GuardFactionMorthal"],
+    ),
+    hold(
+        "Guards of Dawnstar",
+        &["dawnstar"],
+        &["GuardFactionDawnstar"],
+    ),
+    hold(
+        "Guards of Winterhold",
+        &["winterhold"],
+        &["GuardFactionWinterhold"],
+    ),
+    army(
+        "Guards of Raven Rock",
+        &["redoran guard", "raven rock"],
+        &["DLC2RavenRockGuardFaction"],
+    ),
+    army(
+        "Stormcloaks",
+        &["stormcloak", "stormcloaks"],
+        &["CWSonsFaction"],
+    ),
+    army(
+        "Penitus Oculatus",
+        &["penitus", "oculatus"],
+        &["PenitusOculatusFaction"],
+    ),
+    army(
+        "Imperial soldiers",
+        &[
+            "imperial",
+            "legion",
+            "legionnaire",
+            "legionary",
+            "legate",
+            "praetorian",
+            "centurion",
+        ],
+        &["CWImperialFaction"],
+    ),
+    faction("Thalmor", &["thalmor", "justiciar"], &["ThalmorFaction"]),
+    faction(
+        "Dawnguard",
+        &["dawnguard", "vampire hunter"],
+        &["DLC1DawnguardFaction"],
+    ),
+    hold(
+        "Companions",
+        &["companions", "wolf"],
+        &["CompanionsFaction"],
+    ),
+    faction(
+        "Thieves Guild",
+        &["thieves guild", "guild"],
+        &["ThievesGuildFaction"],
+    ),
+    faction(
+        "Dark Brotherhood",
+        &["shrouded", "dark brotherhood", "assassin", "assassins"],
+        &["DarkBrotherhoodFaction"],
+    ),
+    faction(
+        "Forsworn",
+        &["forsworn", "briarheart"],
+        &["ForswornFaction"],
+    ),
+    faction("Blades", &["blades"], &["BladesFaction"]),
+    faction(
+        "Vigilants of Stendarr",
+        &["vigilant", "vigil", "stendarr"],
+        &["VigilantOfStendarrFaction"],
+    ),
+    faction(
+        "Greybeards",
+        &["greybeard", "greybeards"],
+        &["GreybeardFaction"],
+    ),
+    faction(
+        "College of Winterhold",
+        &["college"],
+        &["CollegeofWinterholdFaction"],
+    ),
+    faction("Psijic Order", &["psijic"], &["MGPsijicFaction"]),
+    faction("Morag Tong", &["morag"], &["DLC2MoragTongFaction"]),
+    faction("Skaal", &["skaal"], &["DLC2SkaalVillageCitizenFaction"]),
+    faction("Silver Hand", &["silver hand"], &["SilverHandFaction"]),
+    faction(
+        "Vampires",
+        &["vampire", "vampires", "vampiric", "volkihar"],
+        &["VampireFaction"],
+    ),
+    faction(
+        "Necromancers and cultists",
+        &[
+            "necromancer",
+            "necromancers",
+            "necromantic",
+            "warlock",
+            "cultist",
+            "cult",
+        ],
+        &["WarlockFaction", "NecromancerFaction", "DLC2CultistFaction"],
+    ),
+    faction(
+        "Priests",
+        &["monk", "priest", "priestess", "nun", "cleric"],
+        &["JobPriestFaction"],
+    ),
+    faction(
+        "Beggars",
+        &["beggar", "ragged", "rags", "prisoner"],
+        &["FavorJobsBeggarsFaction"],
+    ),
+    faction(
+        "Bards",
+        &["bard", "bards"],
+        &["JobBardFaction", "BardsCollegeFaction"],
+    ),
+    faction("Jarls", &["jarl", "jarls"], &["JobJarlFaction"]),
+    army(
+        "Guards",
+        &["guard", "guards armor", "guardsman"],
+        &["IsGuardFaction"],
+    ),
+    race("Khajiit", &["khajiit"], &["KhajiitRace*"]),
+    race("Argonians", &["argonian"], &["ArgonianRace*"]),
+    race("Redguards", &["redguard"], &["RedguardRace*"]),
+    race("Dark elves", &["dunmer", "dunmeri"], &["DarkElfRace*"]),
+    race("High elves", &["altmer"], &["HighElfRace*"]),
+    race("Wood elves", &["bosmer"], &["WoodElfRace*"]),
+    race("Bretons", &["breton"], &["BretonRace*"]),
+    race("Dremora", &["dremora"], &["DremoraRace*"]),
+];
+/// Clothes that somebody would only wear on one day, or that are one of a kind.
+const FOR_NOBODY: &[&str] = &[
+    "wedding",
+    "bride",
+    "bridal",
+    "nightingale",
+    "jester",
+    "archmage",
+];
+/// Not people.
+const CREATURES: &[&str] = &[
+    "hagraven",
+    "hagravens",
+    "glenmoril",
+    "spriggan",
+    "troll",
+    "werewolf",
+    "werebear",
+    "gargoyle",
+    "skeever",
+    "horse",
+    "horses",
+    "dog",
+    "dogs",
+    "husky",
+    "mudcrab",
+    "giant",
+    "giants",
+    "atronach",
+    "lurker",
+    "riekling",
+    "rieklings",
+];
+
+/// Who should wear something, by its name.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum For {
+    /// By its place in `OWNERS`.
+    Some(usize),
+    /// This one person.
+    One(atrium_plugins::Id),
+    /// Nobody gets it by itself.
+    Nobody,
+    /// It is not made for people.
+    Creatures,
+}
+
+pub fn is_for_creatures(words: &[String]) -> bool {
+    has(words, CREATURES)
+}
+
+/// By the name of something. Clothes with the name of a town can be for anybody there, and its
+/// armor is for its guards.
+pub fn owner_of(words: &[String], is_armor: bool) -> Option<For> {
+    if has(words, FOR_NOBODY) {
+        return Some(For::Nobody);
+    }
+    let is_guard = is_armor || has(words, &["guard", "guards"]);
+    let is_one = |one: &Owner| (!one.only_armor || is_guard) && has(words, one.words);
+    OWNERS.iter().position(is_one).map(For::Some)
+}
+
+/// Which styles suit the people of a group best. All others wear anything.
+pub const TASTES: &[(&str, &[&str])] = &[
+    ("Jarls and stewards", &["royal", "noble"]),
+    ("Housecarls", &["knight", "nordic", "steel", "scaled"]),
+    ("Mages", &["mage"]),
+    ("Priests", &["priest"]),
+    (
+        "Guards",
+        &["guard", "chain", "steel", "scaled", "nordic", "fur"],
+    ),
+    ("Soldiers", &["steel", "chain", "iron", "leather"]),
+    ("Thalmor", &["thalmor", "elven"]),
+    ("Companions", &["wolf", "nordic", "steel", "fur"]),
+    ("Thieves Guild", &["thief", "leather"]),
+    ("Dark Brotherhood", &["assassin"]),
+    (
+        "Vampire hunters and Silver Hand",
+        &["dawnguard", "ranger", "steel"],
+    ),
+    ("Vampires", &["vampire", "noble"]),
+    ("Warlocks and necromancers", &["necromancer", "mage"]),
+    ("Forsworn", &["forsworn", "fur", "bone"]),
+    (
+        "Bandits",
+        &["bandit", "fur", "iron", "leather", "chain", "scaled"],
+    ),
+    ("Beggars", &["beggar"]),
+    (
+        "Shopkeepers, innkeepers and bards",
+        &["merchant", "tavern", "party", "worker"],
+    ),
+    ("Farmers and workers", &["farmer", "worker"]),
+];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kind(text: &str) -> Kind {
+        text.parse().unwrap()
+    }
+
+    #[test]
+    fn finds_the_words_of_a_name() {
+        let all = words("ClothesFineDress01 King's Robe");
+        assert_eq!(all, ["clothes", "fine", "dress", "king", "s", "robe"]);
+        assert_eq!(words("VikingStockingsX2"), ["viking", "stockings", "x"]);
+        assert!(words("").is_empty());
+    }
+
+    #[test]
+    fn a_type_has_one_name() {
+        for (main, id, _) in MAINS {
+            assert_eq!(Kind::of(main).to_string(), id);
+            assert_eq!(kind(id), Kind::of(main));
+        }
+        for text in [
+            "light/elven",
+            "light/skimpy",
+            "light/skimpy/elven",
+            "skimpy",
+            "skimpy/fur",
+        ] {
+            assert_eq!(kind(text).to_string(), text);
+        }
+        for text in [
+            "",
+            "elven",
+            "light/",
+            "light/elven/skimpy",
+            "light/nothing",
+            "Light",
+        ] {
+            assert!(text.parse::<Kind>().is_err(), "{text}");
+        }
+        let mut ids: Vec<_> = STYLES.iter().map(|style| style.id).collect();
+        ids.sort_unstable();
+        ids.dedup();
+        assert_eq!(ids.len(), STYLES.len(), "two styles with one name");
+        let all = TASTES.iter().flat_map(|(_, styles)| *styles);
+        for style in all {
+            assert!(ids.contains(style), "{style}");
+        }
+    }
+
+    #[test]
+    fn skimpy_clothes_have_to_be_asked_for() {
+        assert!(kind("light").takes(kind("light/elven")));
+        assert!(!kind("light").takes(kind("light/skimpy/elven")));
+        assert!(kind("light/skimpy").takes(kind("light/skimpy/elven")));
+        assert!(kind("skimpy").takes(kind("light/skimpy/elven")));
+        assert!(!kind("light/elven").takes(kind("light/fur")));
+        assert!(!kind("skimpy").takes(kind("light/elven")));
+    }
+
+    #[test]
+    fn finds_the_style_of_a_name() {
+        let style = |main, name: &str| style_of(main, &[words(name)]);
+        for (main, name, found) in [
+            (Main::Light, "Elven Gilded Cuirass", Some("elven")),
+            (Main::Heavy, "Nordic Carved Plate", Some("nordic")),
+            (Main::Heavy, "Whiterun Guard's Armor", Some("guard")),
+            (Main::Light, "Vampire Hunter's Coat", Some("dawnguard")),
+            (Main::Strong, "Dragon Bone Plate", Some("dragon")),
+            (Main::Robes, "Novice Robes of Alteration", Some("mage")),
+            (Main::Fine, "Queen's Gown", Some("royal")),
+            (Main::Simple, "Miner's Clothes", Some("worker")),
+            (Main::Hats, "Straw Hat", Some("hat")),
+            (Main::Light, "Vault Suit", None),
+        ] {
+            assert_eq!(style(main, name), found, "{name}");
+        }
+        // The name that the player reads counts first.
+        let names = [words("Wisp Dress"), words("ArmorStormcloakCuirass")];
+        assert_eq!(style_of(Main::Fine, &names), Some("dress"));
+    }
+
+    #[test]
+    fn knows_what_is_private() {
+        for name in [
+            "SilkBikinitop",
+            "Swimming Suit",
+            "RedBra01",
+            "G-String",
+            "bathing suit",
+        ] {
+            assert!(is_private(name), "{name}");
+        }
+        for name in [
+            "Studded Bracers",
+            "Fine Dress",
+            "Embroidered Shirt",
+            "Umbral Robes",
+            "",
+        ] {
+            assert!(!is_private(name), "{name}");
+        }
+    }
+
+    #[test]
+    fn tells_clothes_from_what_only_mods_need() {
+        let is_none = |name| is_no_clothes(name, "", &[]);
+        for name in [
+            "Softbody Special Body In Sex",
+            "Inflater - leakThick",
+            "Tongue 1",
+            "ElfEars Smol MK1",
+            "$TNG_TCT",
+            "sr_FHUTest01",
+            "Collision Body",
+        ] {
+            assert!(is_none(name), "{name}");
+        }
+        for name in [
+            "Iron Armor",
+            "Wolfskin Cloak",
+            "Earrings",
+            "Winged Helmet",
+            "Horned Helmet",
+        ] {
+            assert!(!is_none(name), "{name}");
+        }
+        assert!(is_no_clothes("", "TNG_Skin_B00", &[]));
+        assert!(!is_no_clothes("", "ClothesFishingHat", &[]));
+        let body = "Actors\\Character\\Character Assets\\FemaleBody_1.nif";
+        assert!(is_no_clothes("Red Dress", "", &[body]));
+        assert!(!is_no_clothes("Red Dress", "", &["clothes\\red.nif", body]));
+    }
+
+    #[test]
+    fn knows_whom_clothes_are_made_for() {
+        let name = |text: &str, armor| match owner_of(&words(text), armor) {
+            Some(For::Some(at)) => OWNERS[at].name,
+            Some(For::Nobody) => "nobody",
+            _ => "",
+        };
+        assert_eq!(
+            name("Winterhold Guard's Armor", true),
+            "Guards of Winterhold"
+        );
+        assert_eq!(name("Solitude Dress", false), "");
+        assert_eq!(name("Stormcloak Cuirass", true), "Stormcloaks");
+        assert_eq!(name("Imperial Studded Armor", true), "Imperial soldiers");
+        assert_eq!(name("Wedding Dress", false), "nobody");
+        assert_eq!(name("Dawnguard Heavy Armor", true), "Dawnguard");
+        assert_eq!(name("Iron Armor", true), "");
+        assert!(is_for_creatures(&words("Hagraven Feathers")));
+    }
+}
