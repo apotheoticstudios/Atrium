@@ -2,7 +2,7 @@
 //! there now says what kind of setting it is, and the comments beside it are the help.
 use crate::menus::{Look, Menus, Mod, Page, Place, Setting, at, is_wanted, save};
 use crate::value::Kind;
-use crate::{comments, entries, ini};
+use crate::{comments, entries, ini, letters};
 use serde_json::Value;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -49,17 +49,26 @@ pub fn read(
                 }
             }
         }
-        let mut settings = merged(&here, toml);
         let brought = named(&first, &name).map(|file| both(&first, file).collect());
         let brought: Vec<_> = brought.and_then(Result::ok).unwrap_or_default();
-        for mut new in merged(&brought, toml) {
-            let same = |old: &&mut Setting| old.id.eq_ignore_ascii_case(&new.id);
-            if let Some(old) = settings.iter_mut().find(same) {
-                // Some plugins write their file again without a word about it.
-                if old.help.is_empty() {
-                    old.help = new.help;
-                    comments::explain(old);
-                }
+        let windows = [&here, &brought].into_iter().find_map(|of| about_keys(of));
+        let mut settings = merged(&here, toml);
+        let mut brought = merged(&brought, toml);
+        let is_same = |old: &Setting, new: &Setting| old.id.eq_ignore_ascii_case(&new.id);
+        for new in &mut brought {
+            // Some plugins write their file again without a word about it.
+            match settings.iter_mut().find(|old| is_same(old, new)) {
+                Some(old) if old.help.is_empty() => old.help.clone_from(&new.help),
+                Some(old) => new.help.clone_from(&old.help),
+                None => (),
+            }
+        }
+        for one in settings.iter_mut().chain(&mut brought) {
+            comments::explain(one, windows);
+        }
+        for mut new in brought {
+            if let Some(old) = settings.iter_mut().find(|old| is_same(old, &new)) {
+                comments::is_still_a_key(old, &new);
                 old.default = new.value;
             } else if whole && is_missing(&here, &new, toml) {
                 let beside = |old: &Setting| old.group.eq_ignore_ascii_case(&new.group);
@@ -182,8 +191,14 @@ fn merged(texts: &[String], toml: bool) -> Vec<Setting> {
             None => settings.push(setting),
         }
     }
-    settings.iter_mut().for_each(comments::explain);
     settings
+}
+
+/// Whether the comments of these files say that keys are counted as in Windows.
+fn about_keys(texts: &[String]) -> Option<bool> {
+    let lines = texts.iter().flat_map(|text| text.lines().map(str::trim));
+    let remarks: Vec<_> = lines.filter(|line| line.starts_with([';', '#'])).collect();
+    comments::of_windows(&remarks.join("\n"))
 }
 
 /// Whether a setting can be added to these files. One that is there as a list, or twice, cannot.
@@ -285,7 +300,7 @@ fn change(file: &Path, setting: &Setting, input: &str) -> Result<(), String> {
     let is_it = |line: &Line| line.setting.id.eq_ignore_ascii_case(id);
     let line = before.iter().find(|line| is_it(line));
     let line = line.ok_or(at(file, format!("It has no setting {id}.")))?;
-    let mut value = written(line, input, toml, setting.kind == Kind::Key);
+    let mut value = written(line, input, toml, matches!(setting.kind, Kind::Key { .. }));
     if line.raw.is_empty() && !line.rest.is_empty() {
         value.push(' ');
     }
@@ -341,8 +356,7 @@ fn is_toml(file: &Path) -> bool {
 
 fn text(file: &Path) -> Result<String, String> {
     let bytes = fs::read(file).map_err(|e| at(file, e))?;
-    let text = String::from_utf8(bytes);
-    let text = text.map_err(|_| at(file, "It is not UTF-8, so it is not shown."))?;
+    let text = letters::read(&bytes).ok_or(at(file, "It is no text, so it is not shown."))?;
     if is_toml(file) && (text.contains("\"\"\"") || text.contains("'''")) {
         return Err(at(
             file,

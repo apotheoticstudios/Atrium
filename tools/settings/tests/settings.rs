@@ -330,11 +330,25 @@ fn a_wrong_change_leaves_the_file_as_it_is() {
         assert!(error.contains(message), "{id}: {error}");
         assert_eq!(data.text(USER), old);
     }
-    let foreign = b"[Main]\nsName=\xfc\n";
+    // An old editor wrote this one. Its letters stay, and no other ones come in.
+    let foreign = b"[Look]\nsName=\xfc\n";
     data.write(USER, foreign);
-    let error = data.run("set", &["Lamp", "bOn:Main", "false"]).unwrap_err();
-    assert!(error.contains("not UTF-8"), "{error}");
+    let error = data
+        .run("set", &["Lamp", "sName:Look", "\u{df}"])
+        .unwrap_err();
+    assert!(error.contains("only have plain letters"), "{error}");
     assert_eq!(fs::read(data.0.join(USER)).unwrap(), foreign);
+    data.run("set", &["Lamp", "sName:Look", "\u{fc}ber"])
+        .unwrap();
+    assert_eq!(
+        fs::read(data.0.join(USER)).unwrap(),
+        b"[Look]\nsName=\xfcber\n"
+    );
+    let odd = b"\0\x01\xff";
+    data.write(USER, odd);
+    let error = data.run("set", &["Lamp", "bOn:Main", "false"]).unwrap_err();
+    assert!(error.contains("It is no text"), "{error}");
+    assert_eq!(fs::read(data.0.join(USER)).unwrap(), odd);
 }
 
 const INI: &str = "SKSE/Plugins/Torch.ini";
@@ -565,7 +579,7 @@ fn the_custom_file_of_a_plugin_wins() {
     data.run("set", &["Torch.ini", "Level", "8"]).unwrap();
     assert_eq!(data.text(custom), "Level=8\n");
 
-    data.write(custom, b"Level=\xfc\n");
+    data.write(custom, b"Level=\0\n");
     assert!(
         data.list()["problems"][0]
             .as_str()
@@ -574,7 +588,7 @@ fn the_custom_file_of_a_plugin_wins() {
     );
     let error = data.run("set", &["Torch.ini", "Level", "7"]).unwrap_err();
     assert!(
-        error.contains("not UTF-8"),
+        error.contains("It is no text"),
         "nobody knows if it would count: {error}"
     );
 }
@@ -790,10 +804,10 @@ fn a_wrong_change_leaves_a_plugin_file_as_it_is() {
     let error = data.run("reset", &["Torch.ini", "Level"]).unwrap_err();
     assert!(error.contains("is not known"), "{error}");
 
-    data.write(INI, b"[A]\n; gr\xfcn\nb=1\n");
+    data.write(INI, b"[A]\nb=1\0\n");
     data.write(TOML, "a = \"\"\"\nb = 1\n\"\"\"\n");
     let problems = data.list()["problems"].to_string();
-    assert!(problems.contains("not UTF-8") && problems.contains("several lines"));
+    assert!(problems.contains("It is no text") && problems.contains("several lines"));
 }
 
 #[test]
@@ -964,7 +978,7 @@ fn new_settings_and_the_custom_file() {
     );
     assert_eq!(data.text("SKSE/Plugins/Rain_custom.ini"), "iWarm=7\n");
     // If one of the two cannot be read, nobody knows what is missing.
-    data.write("SKSE/Plugins/Rain_custom.ini", [0xff, 0xfe]);
+    data.write("SKSE/Plugins/Rain_custom.ini", [0]);
     first.write("SKSE/Plugins/Rain.ini", "iDrops=3\niNewer=1\n");
     let all = list();
     let ids: Vec<_> = all.as_array().unwrap().iter().map(|s| &s["id"]).collect();
@@ -1462,7 +1476,7 @@ fn known_json_files_are_shown_and_only_one_value_changes() {
     );
     for (id, input, reason) in [
         ("Menu/ToggleKey", "256", "must be a key of the keyboard"),
-        ("Menu/ToggleKey", "End", "must be a whole number"),
+        ("Menu/ToggleKey", "End", "must be a key of the keyboard"),
         ("Level", "1.5", "must be a whole number"),
         ("Cloud Shadows/Speed", "fast", "must be a number"),
         ("Menu/OverlayToggleKey", "35", "has no setting"),
@@ -1474,6 +1488,11 @@ fn known_json_files_are_shown_and_only_one_value_changes() {
     let refusal = data.run("reset", &[name, "Level"]).unwrap_err();
     assert!(refusal.contains("is not known"), "{refusal}");
     assert_eq!(data.text(SHADERS), now);
+
+    // Newer versions only keep what somebody changed.
+    assert_eq!(list()["mods"][0]["partly"], Value::Null);
+    data.write(SHADERS, now.replace("1-5-2-0", "2-2-2-0"));
+    assert_eq!(list()["mods"][0]["partly"], true);
 
     // As some editors save it.
     data.write(SHADERS, format!("\u{feff}{now}"));
@@ -1886,4 +1905,157 @@ fn a_setting_says_which_switch_it_needs() {
             ["Black:Main", all(vec![burns(), smokes(), Value::Null])],
         ])
     );
+}
+
+#[test]
+fn a_file_with_the_keys_of_windows_gets_those() {
+    let (data, first) = (Data::new("windows-keys"), Data::new("windows-keys-first"));
+    let _ = fs::remove_dir_all(data.0.join("MCM"));
+    let file = "SKSE/Plugins/Camera.ini";
+    let text = "[Keys]\r\n; 0x24 is Home. F1-F12 keys range from 0x70 to 0x7B\r\n\
+                MenuKey=0x24\r\n\r\nNextKey = 121 ; none is 0\r\nCount=36\r\n";
+    data.write(file, text);
+    first.write(file, text);
+    let first_folder = first.0.to_str().unwrap();
+    let shown = || {
+        let list: Value =
+            serde_json::from_str(&data.run("list", &[first_folder]).unwrap()).unwrap();
+        let all = list["mods"][0]["pages"][0]["settings"].as_array().unwrap();
+        let all = all
+            .iter()
+            .map(|s| json!([s["kind"], s["value"], s["default"], s["help"]]));
+        all.collect::<Vec<_>>()
+    };
+    let help = "0x24 is Home. F1-F12 keys range from 0x70 to 0x7B";
+    // Home and F10, by their places on the keyboard.
+    let old = [
+        json!(["key", 199, 199, help]),
+        json!(["key", 68, 68, "none is 0"]),
+        json!(["number", 36, 36, ""]),
+    ];
+    assert_eq!(shown(), old);
+    let set = |id: &str, key: &str| data.run("set", &["Camera.ini", id, key]);
+    set("MenuKey:Keys", "207").unwrap();
+    set("NextKey:Keys", "59").unwrap();
+    let new = text.replace("Key=0x24", "Key=0x23").replace("121", "112");
+    assert_eq!(data.text(file), new);
+    // Without a key, it is still one, and can get another.
+    set("MenuKey:Keys", "-1").unwrap();
+    set("NextKey:Keys", "0").unwrap();
+    assert_eq!(shown()[0], json!(["key", 0, 199, help]));
+    assert_eq!(shown()[1], json!(["key", 0, 68, "none is 0"]));
+    // The buttons of a controller have no number there.
+    let refusal = set("MenuKey:Keys", "270").unwrap_err();
+    assert!(refusal.contains("a key of the keyboard"), "{refusal}");
+    set("MenuKey:Keys", "199").unwrap();
+    set("NextKey:Keys", "68").unwrap();
+    assert_eq!(data.text(file), text);
+    assert_eq!(shown(), old);
+}
+
+#[test]
+fn settings_over_the_ones_of_the_mod_go_into_the_own_file() {
+    let data = Data::new("below");
+    let _ = fs::remove_dir_all(data.0.join("MCM"));
+    let folder = "SKSE/Plugins/hdtSkinnedMeshConfigs";
+    let (below, own) = (
+        format!("{folder}/configs.json"),
+        format!("{folder}/userConfigs.json"),
+    );
+    let text = r#"{ "smp": { "names": [], "budgetMs": 3.0, "sampleSize": 1 }, "wind": { "enabled": true } }"#;
+    data.write(&below, text);
+    let shown = || {
+        let list = data.list();
+        assert_eq!(list["problems"], json!([]));
+        assert_eq!(list["mods"][0]["title"], "FSMP");
+        let mut all = Vec::new();
+        for page in list["mods"][0]["pages"].as_array().unwrap() {
+            for s in page["settings"].as_array().unwrap() {
+                all.push(json!([page["title"], s["title"], s["value"], s["default"]]));
+            }
+        }
+        all
+    };
+    let expected = |budget: f64, wind: bool| {
+        [
+            json!(["Smp", "budgetMs", budget, 3.0]),
+            json!(["Smp", "sampleSize", 1, 1]),
+            json!(["Wind", "enabled", wind, true]),
+        ]
+    };
+    assert_eq!(shown(), expected(3.0, true));
+    let name = "hdtSkinnedMeshConfigs/userConfigs.json";
+    let set = |id: &str, value: &str| data.run("set", &[name, id, value]).unwrap();
+    set("wind/enabled", "false");
+    assert_eq!(
+        data.text(&own),
+        "{\n  \"wind\": {\n    \"enabled\": false\n  }\n}\n"
+    );
+    set("smp/budgetMs", "4");
+    set("wind/enabled", "true");
+    set("wind/enabled", "false");
+    set("smp/sampleSize", "2");
+    assert_eq!(
+        data.text(&own),
+        "{\n  \"wind\": {\n    \"enabled\": false\n  },\n  \"smp\": {\n    \"budgetMs\": 4.0,\n    \"sampleSize\": 2\n  }\n}\n"
+    );
+    // The menu of the mod can write 4 for 4.0.
+    data.write(&own, r#"{"smp":{"budgetMs":4},"wind":{}}"#);
+    assert_eq!(shown()[0], json!(["Smp", "budgetMs", 4, 3.0]));
+    set("wind/enabled", "false");
+    set("smp/budgetMs", "2.5");
+    assert_eq!(
+        data.text(&own),
+        "{\"smp\":{\"budgetMs\":2.5},\"wind\":{\n    \"enabled\": false\n  }}"
+    );
+    assert_eq!(data.text(&below), text, "an update replaces it");
+    // A damaged one is left alone.
+    data.write(&own, "{ \"smp\": ");
+    assert!(
+        data.list()["problems"][0]
+            .as_str()
+            .unwrap()
+            .contains("userConfigs.json")
+    );
+    data.run("set", &[name, "wind/enabled", "true"])
+        .unwrap_err();
+    assert_eq!(data.text(&own), "{ \"smp\": ");
+}
+
+#[test]
+fn a_json_file_can_have_comments() {
+    let data = Data::new("json-comments");
+    let _ = fs::remove_dir_all(data.0.join("MCM"));
+    data.write("SKSE/Plugins/Torch.dll", "");
+    let file = "SKSE/Plugins/Torch.json";
+    let text = "// All of the torch \u{1f525}\r\n{\r\n  /* old: \"glow\": 1, */\r\n  \
+                // How far it burns\r\n  // Range: 1 - 20\r\n  \"reach\": 5, // in steps\r\n  \
+                \"page\": \"http://a/*b*/\", \"on\": true /* or not */\r\n}\r\n// end";
+    data.write(file, text);
+    let shown = || {
+        let list = data.list();
+        assert_eq!(list["problems"], json!([]));
+        let all = list["mods"][0]["pages"][0]["settings"].as_array().unwrap();
+        let all = all.iter().map(|s| json!([s["id"], s["value"], s["help"]]));
+        all.collect::<Vec<_>>()
+    };
+    let expected = [
+        json!(["reach", 5, "How far it burns\nRange: 1 - 20\nin steps"]),
+        json!(["page", "http://a/*b*/", ""]),
+        json!(["on", true, ""]),
+    ];
+    assert_eq!(shown(), expected);
+    let set = |id: &str, value: &str| data.run("set", &["Torch.json", id, value]);
+    set("reach", "12").unwrap();
+    set("page", "// \"x\"").unwrap();
+    set("on", "false").unwrap();
+    let new = text
+        .replace(": 5,", ": 12,")
+        .replace("http://a/*b*/", "// \\\"x\\\"")
+        .replace(": true", ": false");
+    assert_eq!(data.text(file), new);
+    set("glow", "2").unwrap_err();
+    // One that never ends hides the rest.
+    data.write(file, "{ \"on\": true /* }");
+    assert_eq!(data.list()["mods"], json!([]));
 }

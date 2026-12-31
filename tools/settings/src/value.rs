@@ -1,4 +1,5 @@
 //! Turns the text of a file into a value and back. The first letter of a name says the type.
+use crate::keys::windows_of;
 use serde::Serialize;
 use serde_json::Value;
 
@@ -35,7 +36,11 @@ pub enum Kind {
         limits: Option<Limits>,
     },
     /// A key code of SKSE.
-    Key,
+    Key {
+        /// The file has the number of Windows for it.
+        #[serde(skip)]
+        windows: bool,
+    },
     Text,
     /// The game only shows it, or it is a button there.
     Shown,
@@ -49,6 +54,8 @@ pub struct Limits {
 }
 
 impl Kind {
+    pub const KEY: Self = Self::Key { windows: false };
+
     pub fn number(whole: bool) -> Self {
         Self::Number {
             whole,
@@ -146,8 +153,16 @@ pub fn write(kind: &Kind, name: &str, input: &str) -> Result<String, String> {
             let number = input.parse::<f64>().ok().filter(|n| n.is_finite());
             number.map(|n| n.to_string()).ok_or("a number".into())
         }
+        Kind::Key { windows: true } => {
+            let key = input.parse().ok().and_then(|key| match key {
+                -1 | 0 => Some(0),
+                _ => windows_of(key),
+            });
+            let key = key.map(|key| key.to_string());
+            key.ok_or("a key of the keyboard".into())
+        }
         // Keyboard, mouse and controller. -1 and 0 are no key.
-        Kind::Key => whole(-1, 281),
+        Kind::Key { .. } => whole(-1, 281),
         Kind::Text => Ok(input.into()),
         Kind::Shown => Err("left as it is".into()),
         Kind::Slider { min, max, .. } => {
@@ -219,8 +234,8 @@ mod tests {
             (Kind::Color, "rGlow", "#FF8000", Some("255,128,0")),
             (Kind::Color, "iGlow", "#ff8000", Some("16744448")),
             (Kind::Color, "iGlow", "#+f8000", None),
-            (Kind::Key, "iKey", "-1", Some("-1")),
-            (Kind::Key, "iKey", "282", None),
+            (Kind::KEY, "iKey", "-1", Some("-1")),
+            (Kind::KEY, "iKey", "282", None),
             (list(&["A", "B"]), "iPick", "1", Some("1")),
             (list(&["A", "B"]), "iPick", "2", None),
             (list(&["A", "B"]), "sPick", "B", Some("B")),

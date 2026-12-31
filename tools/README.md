@@ -99,15 +99,16 @@ Four things say how a menu shows a setting in the game: `at` is its place in the
 
 Of the plugins, the INI and TOML files directly in `SKSE\Plugins` are read, and those that belong to a plugin by their names: beside `Lamp.dll` also `Lamp.json`, `Lamp\Lamp.json` and files in `Lamp` with a name
 like `Settings`, `Config` or `Controls`. If there is a `Name_custom.ini` beside `Name.ini`, both are one mod, and the custom one wins. Left out are lists, tables that repeat, keys that are there twice, and
-whole files that are not UTF-8 or, in TOML, have texts of several lines.
+TOML files with texts of several lines. A file in UTF-16 or from an old editor stays as it is written: such an old one can only get plain letters, and those that it has already.
 
 A comment in these files can say more about a number, and then the number has it too: `names` for `0 - off, 1 - player only`, `limits` for `Range 0.5 - 3.0`, the kind `key` for a
-"DirectInput scan code", also one like `0x2A`, and `toggle` for `0 = off, 1 = on` or a name such as `EnableRain`. `#ff8000` is a `color`, and `FF8000` too if the name says so. A comment can be old, so other numbers are never refused.
+"DirectInput scan code", also one like `0x2A`, for one that Windows counts in its own way, such as `0x24 is Home`, and `toggle` for `0 = off, 1 = on` or a name such as `EnableRain`. `#ff8000` is a `color`, and `FF8000` too if the name says so. A comment can be old, so other numbers are never refused.
 
 Two other kinds of files are read too:
 
-- **JSON** that belongs to a plugin by its name and has at most 300 settings, and `CommunityShaders\SettingsUser.json`, `QuickLootIE\DefaultConfig.json` and `SmoothCam.json`. Most other JSON files are rules and data. A change replaces one value, and every other byte stays.
-  Community Shaders counts keys as Windows does, and here they have the numbers of SKSE, as everywhere. Lists are left out, such as two keys at once.
+- **JSON** that belongs to a plugin by its name and has at most 300 settings, and `CommunityShaders\SettingsUser.json`, `QuickLootIE\DefaultConfig.json`, `SmoothCam.json` and the two of FSMP. Most other JSON files are rules and data. A change replaces one value, and every other byte stays, also comments.
+  FSMP reads `userConfigs.json` after `configs.json`, which an update replaces, so changes only go into the first one. Since version 2, Community Shaders only writes down what somebody changed. Then the mod is `partly` there.
+  Community Shaders and some other plugins count keys as Windows does, and here they have the numbers of SKSE, as everywhere. Lists are left out, such as two keys at once.
 - **Pages of dMenu**, `dMenu\customSettings\*.json`. They describe settings in an INI file with names, limits and defaults, as a menu does, so these are not shown a second time from the file itself.
   Such a mod has the name `dMenu/<page>.json`, and `file` says where its settings are. Without the INI file, the first change writes one with all defaults, as dMenu does. A page that leads out of `SKSE\Plugins` is refused.
 
@@ -116,6 +117,8 @@ Two other kinds of files are read too:
 - `src/texts.rs`: the translations, loose or in the archives in Data
 - `src/menus.rs`: the menus, where a setting is kept, and saving
 - `src/plugins.rs`: the INI and TOML files of SKSE plugins, and what kind of setting a value is
+- `src/letters.rs`: files in other letters than UTF-8
+- `src/keys.rs`: the keys of the game, and the numbers of Windows for keys
 - `src/comments.rs`: what the comments there say about a number
 - `src/json.rs`: their JSON files
 - `src/dmenu.rs`: the pages for dMenu

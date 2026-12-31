@@ -2,7 +2,7 @@
 use crate::needs::{Groups, Needs};
 use crate::texts::{self, Texts};
 use crate::value::{self, Kind};
-use crate::{comments, dmenu, entries, ini, json, keys, plugins, saves};
+use crate::{comments, dmenu, entries, ini, json, keys, letters, plugins, saves};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
@@ -29,6 +29,9 @@ pub struct Mod {
     /// Where its settings are, from the Data folder, if the name does not say it.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub file: Option<String>,
+    /// Its file only has what somebody changed in the game, and nobody here knows the rest.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub partly: bool,
     /// The user leaves it as each save has it.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub left_out: bool,
@@ -336,8 +339,8 @@ impl Menus {
             Place::File => {
                 let file = user_file(data, &found.name);
                 let bytes = or_empty(fs::read(&file)).map_err(|e| at(&file, e))?;
-                let old = String::from_utf8(bytes);
-                let old = old.map_err(|_| at(&file, "It is not UTF-8 and was not changed."))?;
+                let old = letters::read(&bytes);
+                let old = old.ok_or(at(&file, "It is no text and was not changed."))?;
                 let (key, section) = id.split_once(':').unwrap_or((id, ""));
                 let first = first.map(|first| text(&user_file(first, &found.name)));
                 let first = first.transpose().map_err(|e| e.to_string())?;
@@ -429,7 +432,7 @@ impl Reader<'_> {
                 turns: false,
             },
             "color" => Kind::Color,
-            "keymap" => Kind::Key,
+            "keymap" => Kind::KEY,
             "input" => Kind::Text,
             _ => return None,
         })
@@ -620,6 +623,12 @@ pub fn at(file: &Path, problem: impl std::fmt::Display) -> String {
 pub fn save(file: &Path, text: &str) -> Result<(), String> {
     let new = file.with_extension("atrium-new");
     let folder = file.parent().unwrap_or(file);
+    let old = fs::read(file).unwrap_or_default();
+    let text = letters::write(text, &old);
+    let text = text.ok_or(at(
+        file,
+        "It is not UTF-8, so it can only have plain letters.",
+    ))?;
     let saved = fs::create_dir_all(folder)
         .and_then(|()| fs::write(&new, text))
         .and_then(|()| fs::rename(&new, file));

@@ -1251,6 +1251,11 @@ export function ModSettings({
                 </Columns>
               )}
               {hits && !hits.length && <p className="t-body">Nothing in {title} matches.</p>}
+              {open.menu.partly && (
+                <p className="t-small muted">
+                  Its file only has what you changed. The rest is in its menu in the game.
+                </p>
+              )}
               {open.menu.shared && counts && <p className="t-small muted">Same in all profiles.</p>}
               {running && !open.menu.leftOut && inASave(open.menu) && (
                 <p className="t-small muted">

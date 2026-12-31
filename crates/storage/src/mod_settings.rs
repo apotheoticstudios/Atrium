@@ -52,8 +52,11 @@ const IN_SAVES: &str = "skse/plugins/atriumsettings.txt";
 const SEEN: &str = "skse/plugins/atriumsettings.menus.txt";
 /// The settings of plugins that are JSON, whatever plugin they belong to. Most other files like these
 /// are rules and data.
-const JSON: [&str; 3] = [
+const JSON: [&str; 5] = [
     "SKSE/Plugins/CommunityShaders/SettingsUser.json",
+    // FSMP reads the one of the user after its own.
+    "SKSE/Plugins/hdtSkinnedMeshConfigs/configs.json",
+    "SKSE/Plugins/hdtSkinnedMeshConfigs/userConfigs.json",
     "SKSE/Plugins/QuickLootIE/DefaultConfig.json",
     "SKSE/Plugins/SmoothCam.json",
 ];
@@ -1223,11 +1226,13 @@ mod tests {
     fn json_files_and_those_of_dmenu_are_settings_too() {
         let mut world = world();
         let shaders = "SKSE/Plugins/CommunityShaders/SettingsUser.json";
+        let physics = "SKSE/Plugins/hdtSkinnedMeshConfigs/configs.json";
         let page = |ini: &str| json!({ "ini": ini, "data": [] }).to_string();
         let lamp = page(r"Data\SKSE\Plugins\Lamps\Oil.ini");
         let outside = page(r"Data\SKSE\Plugins\..\..\Skyrim.ini");
         let ours = [
             (shaders, &b"{}"[..]),
+            (physics, b"{}"),
             ("SKSE/Plugins/Other/Rules.json", b"{}"),
             (
                 "SKSE/Plugins/dMenu/customSettings/Oil.json",
@@ -1263,7 +1268,11 @@ mod tests {
         // The program gets them as the mods brought them.
         let analysis = world.store.checked(&target).unwrap();
         let (first, from) = world.store.originals(&analysis, &folder).unwrap();
-        for key in ["communityshaders/settingsuser.json", "lamps/oil.ini"] {
+        for key in [
+            "communityshaders/settingsuser.json",
+            "hdtskinnedmeshconfigs/configs.json",
+            "lamps/oil.ini",
+        ] {
             assert!(
                 first.path().join("SKSE/Plugins").join(key).is_file(),
                 "{key}"
@@ -1307,6 +1316,7 @@ mod tests {
         let ours = [
             "MCM/Settings/Ash.ini",
             shaders,
+            physics,
             "SKSE/Plugins/Lamps/Oil.ini",
         ];
         let rows = read_rows(&world.store.0, "default").unwrap();

@@ -1,6 +1,6 @@
 //! What the explanation in a settings file says about a number: what each one means, as in
 //! `0 - off, 1 - player only`, the smallest and the largest one, or that it is a key.
-use crate::json::windows_of;
+use crate::keys::{from_windows, windows_of};
 use crate::menus::Setting;
 use crate::value::{Kind, Limits};
 use serde_json::Value;
@@ -10,8 +10,88 @@ const LONG: usize = 60;
 /// What to know about a key if the file does not say whose code it is.
 const UNSURE: &str = "The file has a number for it. If this key does nothing in the game, its mod counts keys in another way.";
 
-/// Makes more of a number or a text than its value says.
-pub fn explain(setting: &mut Setting) {
+/// Keys whose names are words, with their numbers of SKSE. Those of F1 to F12 are below.
+const KEYS: [(&str, i64); 17] = [
+    ("esc", 1),
+    ("escape", 1),
+    ("backspace", 14),
+    ("tab", 15),
+    ("enter", 28),
+    ("return", 28),
+    ("space", 57),
+    ("spacebar", 57),
+    ("capslock", 58),
+    ("pause", 197),
+    ("home", 199),
+    ("end", 207),
+    ("insert", 210),
+    ("ins", 210),
+    ("delete", 211),
+    ("del", 211),
+    ("numlock", 69),
+];
+
+/// Whether a text counts keys as Windows does. `0x24 is Home` says so, and `199 = Home` that it does
+/// as SKSE. Nothing if it says neither.
+pub fn of_windows(text: &str) -> Option<bool> {
+    let (mut windows, mut skse) = (0, 0);
+    for line in text.lines() {
+        let words = line.split(|c: char| !c.is_ascii_alphanumeric());
+        let words: Vec<_> = words.filter(|word| !word.is_empty()).collect();
+        let is_hex = words.iter().any(|word| code(word).is_some());
+        let number = |word: &&str| code(word).or_else(|| word.parse().ok());
+        let numbers: Vec<i64> = words.iter().filter_map(number).collect();
+        for key in words.iter().filter_map(|word| named(word, is_hex)) {
+            let own = windows_of(key).map(i64::from);
+            windows += numbers.iter().filter(|n| own == Some(**n)).count();
+            skse += numbers.iter().filter(|n| key == **n).count();
+        }
+    }
+    if windows != skse {
+        return Some(windows > skse);
+    }
+    let text = text.to_lowercase();
+    let has = |some: &[&str]| some.iter().any(|one| text.contains(one));
+    let of_windows = has(&["virtual key", "virtual-key", "virtualkey", "vk_", "vk code"]);
+    (of_windows != has(&OF_SKSE)).then_some(of_windows)
+}
+
+/// The key with this name. A single letter is mostly a word, so it only counts beside `0x41`.
+fn named(word: &str, is_hex: bool) -> Option<i64> {
+    let small = word.to_lowercase();
+    if let Some(at) = small.strip_prefix('f').and_then(|at| at.parse().ok()) {
+        return match at {
+            1..=10 => Some(58 + at),
+            11 | 12 => Some(76 + at),
+            _ => None,
+        };
+    }
+    match word.as_bytes() {
+        [letter @ b'A'..=b'Z'] if is_hex => from_windows(i64::from(*letter)),
+        _ => KEYS
+            .iter()
+            .find(|(name, _)| *name == small)
+            .map(|(_, key)| *key),
+    }
+}
+
+/// The whole number, also of `0x1F`.
+fn whole(value: &Value) -> Option<i64> {
+    value.as_str().map_or(value.as_i64(), code)
+}
+
+/// A key that was taken away is 0 in its file, and that could be anything. The file of the mod says
+/// what it is.
+pub fn is_still_a_key(old: &mut Setting, brought: &Setting) {
+    if let (Kind::Key { windows }, Some(none @ (-1 | 0))) = (&brought.kind, whole(&old.value)) {
+        (old.kind, old.value) = (Kind::Key { windows: *windows }, none.into());
+        old.help.clone_from(&brought.help);
+    }
+}
+
+/// Makes more of a number or a text than its value says. `windows` is what the rest of the file says
+/// about its keys, see [`of_windows`].
+pub fn explain(setting: &mut Setting, windows: Option<bool>) {
     let Setting {
         id,
         help,
@@ -19,14 +99,16 @@ pub fn explain(setting: &mut Setting) {
         kind,
         ..
     } = setting;
-    let code = match value {
-        Value::String(text) => code(text),
-        _ => value.as_i64(),
-    };
-    if let Some(code) = code {
-        let is_sure = is_key(id, help, code);
-        if is_sure || seems_key(id, help, code) {
-            (*kind, *value) = (Kind::Key, code.into());
+    let windows = of_windows(help).or(windows);
+    if let Some(code) = whole(value) {
+        if windows == Some(true) {
+            if let Some(key) = from_windows(code).filter(|_| has_name_of_key(id, help)) {
+                (*kind, *value) = (Kind::Key { windows: true }, key.into());
+                return;
+            }
+        } else if is_key(id, help, code) || seems_key(id, help, code) {
+            let is_sure = is_key(id, help, code) || windows == Some(false);
+            (*kind, *value) = (Kind::KEY, code.into());
             if !is_sure {
                 let own = std::mem::take(help);
                 *help = [own.trim_end(), UNSURE].join("\n").trim_start().into();
@@ -173,22 +255,29 @@ pub fn code(text: &str) -> Option<i64> {
     i64::from_str_radix(digits, 16).ok().filter(|_| is_code)
 }
 
+const OF_SKSE: [&str; 4] = ["scancode", "scan code", "scan-code", "directinput"];
 /// Only if it is clear that the code is that of SKSE. Windows has other ones.
 fn is_key(id: &str, help: &str, code: i64) -> bool {
     let (id, help) = (id.to_lowercase(), help.to_lowercase());
     let has = |text: &str, words: &[&str]| words.iter().any(|word| text.contains(word));
-    let of_skse = ["scancode", "scan code", "scan-code", "directinput"];
     // 1 is Escape, which nobody has as a hotkey. It is "on" for a second key, such as Shift.
     let is_code = (-1..=281).contains(&code) && code != 1;
     is_code
         && has(&id, &["key", "scancode"])
         && !has(&id, &["gamepad", "controller"])
-        && (has(&id, &of_skse) || has(&help, &of_skse))
+        && (has(&id, &OF_SKSE) || has(&help, &OF_SKSE))
         && !help.contains("virtual")
 }
 
 /// Whether the name says that it is a key, and the code is one of SKSE. Nearly all plugins use those.
 fn seems_key(id: &str, help: &str, code: i64) -> bool {
+    let is_other = |word: &String| ["virtual", "vk"].contains(&&**word);
+    has_name_of_key(id, help)
+        && (code == -1 || code > 1 && windows_of(code).is_some())
+        && ![words(id), words(help)].concat().iter().any(is_other)
+}
+
+fn has_name_of_key(id: &str, help: &str) -> bool {
     let name = id
         .split(':')
         .next()
@@ -210,11 +299,9 @@ fn seems_key(id: &str, help: &str, code: i64) -> bool {
     };
     let is_named = words.last().is_some_and(is_key)
         || matches!(&words[..], [.., a, b] if is_key(a) && b == "code");
-    let not = ["gamepad", "controller", "virtual", "vk", "xinput"];
+    let not = ["gamepad", "controller", "xinput"];
     let all = [self::words(id), self::words(help)].concat();
-    is_named
-        && (code == -1 || code > 1 && windows_of(code).is_some())
-        && !all.iter().any(|word| not.contains(&&**word))
+    is_named && !all.iter().any(|word| not.contains(&&**word))
 }
 
 /// The smallest and the largest number, if the text names only two that can be them.
@@ -524,7 +611,7 @@ mod tests {
                 needs: None,
                 look: crate::menus::Look::default(),
             };
-            explain(&mut setting);
+            explain(&mut setting, None);
             let Kind::Number { names, limits, .. } = setting.kind else {
                 panic!()
             };
@@ -572,6 +659,31 @@ mod tests {
             ("Lamp:Enable", "", false),
         ] {
             assert_eq!(is_switch(id, help), expected, "{id} {help}");
+        }
+    }
+
+    #[test]
+    fn a_file_says_whose_numbers_it_has_for_keys() {
+        for (text, expected) in [
+            (
+                "The key for the menu, 0x24 is Home. F1-F12 keys range from 0x70 to 0x7B",
+                Some(true),
+            ),
+            ("0x4F = O", Some(true)),
+            ("Default: 121 (F10)", Some(true)),
+            ("See the list of virtual-key codes", Some(true)),
+            ("210 = Insert", Some(false)),
+            (
+                "F1 = 59, F2 = 60, Enter = 28, 13 is the one with =",
+                Some(false),
+            ),
+            ("DXScanCodes (1-255)", Some(false)),
+            ("A virtual key code, not a scan code", None),
+            ("A 30 minute pause", None),
+            ("The key for the menu", None),
+            ("", None),
+        ] {
+            assert_eq!(of_windows(text), expected, "{text}");
         }
     }
 

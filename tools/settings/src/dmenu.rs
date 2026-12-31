@@ -3,7 +3,7 @@ use crate::json::short;
 use crate::menus::{Look, Menus, Mod, Page, Place, Setting, at, is_wanted, or_empty, save};
 use crate::needs::Needs;
 use crate::value::{self, Kind};
-use crate::{entries, ini};
+use crate::{entries, ini, letters};
 use serde::Deserialize;
 use serde_json::Value;
 use std::collections::HashMap;
@@ -182,7 +182,8 @@ fn folder(data: &Path) -> PathBuf {
 
 fn find(data: &Path, first: Option<&Path>, file: &Path) -> Result<Found, String> {
     let name = file.file_stem().unwrap_or_default().to_string_lossy();
-    let config = fs::read_to_string(file).map_err(|e| at(file, e))?;
+    let config = fs::read(file).map_err(|e| at(file, e))?;
+    let config = letters::read(&config).ok_or(at(file, "It is no text."))?;
     let config: Config =
         serde_json::from_str(config.trim_start_matches('\u{feff}')).map_err(|e| at(file, e))?;
     let ini = match &config.ini {
@@ -192,13 +193,13 @@ fn find(data: &Path, first: Option<&Path>, file: &Path) -> Result<Found, String>
         ))?,
         None => format!("{PLUGINS}/dMenu/customSettings/ini/{name}.ini"),
     };
-    let brought = first.and_then(|first| fs::read_to_string(first.join(&ini)).ok());
+    let brought = first.and_then(|first| fs::read(first.join(&ini)).ok());
+    let brought = brought.and_then(|bytes| letters::read(&bytes));
     let there = data.join(&ini);
     let bytes = or_empty(fs::read(&there)).map_err(|e| at(&there, e))?;
-    let text = String::from_utf8(bytes);
     let mut found = Found {
         ini,
-        text: text.map_err(|_| at(&there, "It is not UTF-8, so it is not shown."))?,
+        text: letters::read(&bytes).ok_or(at(&there, "It is no text, so it is not shown."))?,
         brought: brought.unwrap_or_default(),
         pages: Vec::new(),
         defaults: HashMap::new(),
@@ -263,7 +264,7 @@ impl Entry {
             },
             "textbox" => Kind::Text,
             "color" => Kind::Color,
-            "keymap" => Kind::Key,
+            "keymap" => Kind::KEY,
             _ => return None,
         })
     }
@@ -407,7 +408,7 @@ fn written(kind: &Kind, input: &str, old: &str, default: &str) -> String {
     match kind {
         Kind::Toggle => (input == "1").to_string(),
         // 0 is no key there.
-        Kind::Key if input == "-1" => "0".into(),
+        Kind::Key { .. } if input == "-1" => "0".into(),
         Kind::Color => {
             let mut parts = input
                 .split(',')

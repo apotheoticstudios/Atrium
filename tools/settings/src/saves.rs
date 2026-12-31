@@ -407,7 +407,7 @@ fn kind(line: &[String], shown: impl Fn(&str) -> String) -> Option<Kind> {
             turns: turns == "turn",
         },
         "color" => Kind::Color,
-        "key" => Kind::Key,
+        "key" => Kind::KEY,
         "text" => Kind::Text,
         "shown" => Kind::Shown,
         _ => return None,
@@ -446,7 +446,7 @@ pub fn set(
         Kind::List { turns: true, .. } => "turn",
         Kind::List { .. } => "list",
         Kind::Color => "color",
-        Kind::Key => "key",
+        Kind::Key { .. } => "key",
         _ => "text",
     };
     // The names that the engine knows are the ones before their translation.

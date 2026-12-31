@@ -1,20 +1,30 @@
 //! The settings files of SKSE plugins that are JSON. A change replaces one value, and every
 //! other byte stays.
+use crate::keys::from_windows;
 use crate::menus::{Look, Menus, Mod, Page, Place, Setting, at, is_wanted, save};
 use crate::value::Kind;
-use crate::{comments, plugins};
+use crate::{comments, letters, plugins};
 use serde_json::{Value, value::RawValue};
 use std::collections::BTreeMap;
+use std::mem::discriminant;
+use std::ops::Range;
 use std::path::Path;
 use std::{fs, io};
 
 /// These have settings, whatever else is there. Most others are rules and data, and look the same, so
 /// they must belong to a plugin by their name.
-const KNOWN: [(&str, &str); 3] = [
+const KNOWN: [(&str, &str); 4] = [
     (SHADERS, "Community Shaders"),
+    ("hdtSkinnedMeshConfigs/userConfigs.json", "FSMP"),
     ("QuickLootIE/DefaultConfig.json", "QuickLoot IE"),
     ("SmoothCam.json", "SmoothCam"),
 ];
+/// These files only have what somebody changed. The others are in the file behind them, which an
+/// update replaces, so nothing is written there.
+const BELOW: [(&str, &str); 1] = [(
+    "hdtSkinnedMeshConfigs/userConfigs.json",
+    "hdtSkinnedMeshConfigs/configs.json",
+)];
 /// No plugin has so many settings in one file. Then it is data.
 const MANY: usize = 300;
 const SHADERS: &str = "CommunityShaders/SettingsUser.json";
@@ -35,36 +45,32 @@ pub fn read(data: &Path, first: Option<&Path>, only: Option<&str>, menus: &mut M
         if !is_wanted(name, only) {
             continue;
         }
-        let is_known = KNOWN.iter().any(|(known, _)| *known == name);
-        let text = match text(data, name) {
-            Ok(Some(text)) => text,
-            Ok(None) => continue,
-            Err(problem) => {
+        let mut lines = settings(data, name).unwrap_or_else(|problem| {
+            // Others can be something else than settings.
+            if is_known(name) {
                 menus.problems.push(problem);
-                continue;
-            }
-        };
-        let brought = first.and_then(|first| self::text(first, name).ok()?);
-        let brought = brought.as_deref().and_then(|text| lines(name, text).ok());
-        let mut defaults: BTreeMap<_, _> = brought.into_iter().flatten().map(of_mod).collect();
-        let mut pages: Vec<Page> = Vec::new();
-        let mut lines = lines(name, &text).unwrap_or_else(|problem| {
-            // It can be something else than settings.
-            if is_known {
-                menus.problems.push(at(&file(data, name), problem));
             }
             Vec::new()
         });
-        if !is_known {
+        let of_mod = match (first, below(name)) {
+            (Some(first), _) => settings(first, name),
+            (None, Some(below)) => settings(data, below),
+            (None, None) => Ok(Vec::new()),
+        };
+        let mut of_mod = of_mod.unwrap_or_default();
+        if !is_known(name) {
             if lines.len() > MANY {
                 continue;
             }
-            for line in &mut lines {
-                comments::explain(&mut line.setting);
+            for (_, setting) in lines.iter_mut().chain(&mut of_mod) {
+                comments::explain(setting, None);
             }
         }
-        for line in lines {
-            let (page, mut setting) = (words(&line.page), line.setting);
+        let of_mod = of_mod.into_iter().map(|(_, one)| (one.id, one.value));
+        let mut defaults: BTreeMap<_, _> = of_mod.collect();
+        let mut pages: Vec<Page> = Vec::new();
+        for (page, mut setting) in lines {
+            let page = words(&page);
             setting.default = defaults.remove(&setting.id).unwrap_or_default();
             match pages.iter_mut().find(|old| old.title == page) {
                 Some(old) => old.settings.push(setting),
@@ -81,14 +87,111 @@ pub fn read(data: &Path, first: Option<&Path>, only: Option<&str>, menus: &mut M
                 name: name.into(),
                 title,
                 pages,
+                partly: name == SHADERS && has_only_changes(data, name),
                 ..Mod::default()
             });
         }
     }
 }
 
-fn of_mod(line: Line) -> (String, Value) {
-    (line.setting.id, line.setting.value)
+/// Community Shaders leaves out what is as it comes since version 2.
+fn has_only_changes(data: &Path, name: &str) -> bool {
+    let text = text(data, name).ok().flatten().unwrap_or_default();
+    let all: Value = serde_json::from_str(&without_comments(&text)).unwrap_or_default();
+    let version = all["Version"].as_str().unwrap_or_default();
+    let first = version.split(['-', '.']).next().unwrap_or_default();
+    first.parse::<u32>().is_ok_and(|first| first >= 2)
+}
+
+fn is_known(name: &str) -> bool {
+    KNOWN
+        .iter()
+        .any(|(known, _)| known.eq_ignore_ascii_case(name))
+}
+
+fn below(name: &str) -> Option<&'static str> {
+    let mut all = BELOW.iter();
+    all.find(|(own, _)| *own == name).map(|(_, below)| *below)
+}
+
+/// All settings of a file with their pages, also those that only the one behind it has.
+fn settings(data: &Path, name: &str) -> Result<Vec<(String, Setting)>, String> {
+    let mut all: Vec<(String, Setting)> = Vec::new();
+    for part in below(name).into_iter().chain([name]) {
+        let Some(old) = text(data, part)? else {
+            continue;
+        };
+        let plain = without_comments(&old);
+        // It can be something else than settings, such as a list.
+        if !is_known(name) && !plain.trim_start().starts_with('{') {
+            continue;
+        }
+        let lines = lines(name, &plain).map_err(|problem| at(&file(data, part), problem))?;
+        for mut line in lines {
+            let start = line.raw.as_ptr() as usize - plain.as_ptr() as usize;
+            line.setting.help = remarks(&old, start, start + line.raw.len());
+            match all.iter_mut().find(|(_, one)| one.id == line.setting.id) {
+                Some((_, one)) => {
+                    // 1 in the file somebody changed can stand for 1.0.
+                    if discriminant(&one.kind) != discriminant(&line.setting.kind) {
+                        one.kind = line.setting.kind;
+                    }
+                    one.value = line.setting.value;
+                }
+                None => all.push((line.page, line.setting)),
+            }
+        }
+    }
+    Ok(all)
+}
+
+/// The same text with spaces for its comments, so that each value is where it was. JSON has none,
+/// but many plugins allow them.
+fn without_comments(text: &str) -> String {
+    let mut plain = text.as_bytes().to_vec();
+    if text.starts_with('\u{feff}') {
+        plain[..3].fill(b' ');
+    }
+    let (mut at, mut is_text) = (0, false);
+    while at < plain.len() {
+        let end = match &text.as_bytes()[at..] {
+            [b'\\', ..] if is_text => at + 2,
+            [b'"', ..] => {
+                is_text = !is_text;
+                at + 1
+            }
+            [b'/', next @ (b'/' | b'*'), ..] if !is_text => {
+                let end = if *next == b'/' { "\n" } else { "*/" };
+                let length = text[at + 2..].find(end);
+                let end = length.map_or(plain.len(), |length| at + 2 + length + end.len() - 1);
+                let is_seen = |byte: &&mut u8| !byte.is_ascii_whitespace();
+                let last = end + usize::from(*next == b'*' && end < plain.len());
+                plain[at..last]
+                    .iter_mut()
+                    .filter(is_seen)
+                    .for_each(|b| *b = b' ');
+                last
+            }
+            _ => at + 1,
+        };
+        at = end;
+    }
+    String::from_utf8(plain).unwrap_or_default()
+}
+
+/// The comments in the lines above a value and behind it.
+fn remarks(text: &str, start: usize, end: usize) -> String {
+    let line = text[..start].rfind('\n').map_or(0, |at| at + 1);
+    let above = text[..line].lines().rev().map(str::trim);
+    let mut all: Vec<_> = above.take_while(|line| line.starts_with("//")).collect();
+    all.reverse();
+    let behind = text[end..].lines().next().unwrap_or_default();
+    all.extend(behind.split_once("//").map(|(_, remark)| remark));
+    let all: Vec<_> = all
+        .iter()
+        .map(|line| line.trim_matches(['/', ' ']))
+        .collect();
+    all.join("\n").trim().into()
 }
 
 /// The files of other plugins, each with its title.
@@ -101,10 +204,7 @@ fn others(data: &Path) -> Vec<(String, String)> {
             .ok()?
             .to_string_lossy()
             .replace('\\', "/");
-        let is_new = !KNOWN
-            .iter()
-            .any(|(known, _)| known.eq_ignore_ascii_case(&name));
-        is_new.then(|| (name.clone(), plugins::title(&name)))
+        (!is_known(&name)).then(|| (name.clone(), plugins::title(&name)))
     });
     names.collect()
 }
@@ -117,25 +217,16 @@ pub fn is_json(name: &str) -> bool {
 /// Puts a checked value into the file.
 pub fn set(data: &Path, name: &str, id: &str, input: &str) -> Result<(), String> {
     let file = file(data, name);
-    let old = text(data, name)?.ok_or(format!("There is no file {name}."))?;
-    let lines = lines(name, &old).map_err(|problem| at(&file, problem))?;
-    let line = lines.iter().find(|line| line.setting.id == id);
-    let line = line.ok_or(at(&file, format!("It has no setting {id}.")))?;
-    let new = match line.setting.kind {
+    let all = settings(data, name)?;
+    let setting = all.iter().find(|(_, setting)| setting.id == id);
+    let (_, setting) = setting.ok_or(at(&file, format!("It has no setting {id}.")))?;
+    let new = match setting.kind {
         Kind::Toggle => (input == "1").to_string(),
-        Kind::Key if name == SHADERS => match input.parse() {
-            Ok(..=0) => "0".into(),
-            Ok(key) => windows_of(key)
-                .ok_or(format!("{id} must be a key of the keyboard."))?
-                .to_string(),
-            Err(_) => return Err(format!("{id} must be a key of the keyboard.")),
-        },
         // Whether it can have a part behind the point is seen from the old one.
         Kind::Number { whole: false, .. } if !input.contains('.') => format!("{input}.0"),
         // A key as `"0x2A"`.
         Kind::Text
-            if line
-                .setting
+            if setting
                 .value
                 .as_str()
                 .is_some_and(|old| comments::code(old).is_some()) =>
@@ -146,10 +237,55 @@ pub fn set(data: &Path, name: &str, id: &str, input: &str) -> Result<(), String>
         Kind::Text => Value::from(input).to_string(),
         _ => input.into(),
     };
-    // It is a part of the old text.
-    let start = line.raw.as_ptr() as usize - old.as_ptr() as usize;
-    let (before, after) = (&old[..start], &old[start + line.raw.len()..]);
-    save(&file, &format!("{before}{new}{after}"))
+    let old = text(data, name)?.unwrap_or("{}\n".into());
+    let (place, new) =
+        change(&without_comments(&old), id, &new, 0).map_err(|problem| at(&file, problem))?;
+    save(
+        &file,
+        &[&old[..place.start], &new, &old[place.end..]].concat(),
+    )
+}
+
+/// Where a value goes, and what: only the value, or all that is missing around it too.
+fn change(text: &str, id: &str, new: &str, depth: usize) -> Result<(Range<usize>, String), String> {
+    let inside: BTreeMap<String, &RawValue> =
+        serde_json::from_str(text).map_err(|e| e.to_string())?;
+    let place = |raw: &RawValue| {
+        let start = raw.get().as_ptr() as usize - text.as_ptr() as usize;
+        start..start + raw.get().len()
+    };
+    if let Some(raw) = inside.get(id) {
+        return Ok((place(raw), new.into()));
+    }
+    // A name can have a `/` too.
+    let within = inside.iter().filter_map(|(name, raw)| {
+        let rest = id.strip_prefix(name.as_str())?.strip_prefix('/')?;
+        raw.get().starts_with('{').then_some((*raw, rest))
+    });
+    let within = within.min_by_key(|(_, rest)| rest.len());
+    if let Some((raw, rest)) = within {
+        let start = place(raw).start;
+        let (at, new) = change(raw.get(), rest, new, depth + 1)?;
+        return Ok((start + at.start..start + at.end, new));
+    }
+    let line = |depth| format!("\n{}", "  ".repeat(depth));
+    let names: Vec<_> = id.split('/').map(Value::from).collect();
+    let mut all = format!("{}: {new}", names[names.len() - 1]);
+    for (at, name) in names.iter().enumerate().rev().skip(1) {
+        let (above, below) = (line(depth + at + 1), line(depth + at + 2));
+        all = format!("{name}: {{{below}{all}{above}}}");
+    }
+    let last = inside.values().map(|raw| place(raw).end).max();
+    Ok(match last {
+        Some(last) => (last..last, format!(",{}{all}", line(depth + 1))),
+        None => {
+            let start = text.find('{').map_or(0, |at| at + 1);
+            (
+                start..start,
+                format!("{}{all}{}", line(depth + 1), line(depth)),
+            )
+        }
+    })
 }
 
 fn file(data: &Path, name: &str) -> std::path::PathBuf {
@@ -158,8 +294,10 @@ fn file(data: &Path, name: &str) -> std::path::PathBuf {
 
 fn text(data: &Path, name: &str) -> Result<Option<String>, String> {
     let file = file(data, name);
-    match fs::read_to_string(&file) {
-        Ok(text) => Ok(Some(text)),
+    match fs::read(&file) {
+        Ok(bytes) => letters::read(&bytes)
+            .map(Some)
+            .ok_or(at(&file, "It is no text, so it is not shown.")),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(at(&file, e)),
     }
@@ -167,7 +305,7 @@ fn text(data: &Path, name: &str) -> Result<Option<String>, String> {
 
 fn lines<'a>(name: &str, text: &'a str) -> Result<Vec<Line<'a>>, String> {
     let mut all = Vec::new();
-    collect(name, text.trim_start_matches('\u{feff}'), &[], &mut all)?;
+    collect(name, text, &[], &mut all)?;
     // As in the file.
     all.sort_by_key(|line| line.raw.as_ptr());
     // `a/b` can be a name too. Then nobody can say which one is meant.
@@ -243,6 +381,8 @@ fn words(name: &str) -> String {
             } else {
                 words.push(*letter);
             }
+        } else if matches!(letter, '-' | '_') && !name.contains(' ') {
+            words.push(' ');
         } else {
             words.push(*letter);
         }
@@ -256,7 +396,10 @@ fn kind(name: &str, place: &[&str], value: Value) -> Option<(Kind, Value)> {
         Value::String(_) => (Kind::Text, value),
         Value::Number(number) => match number.as_i64() {
             Some(whole) => match key(name, place, whole) {
-                Some(key) => (Kind::Key, key.into()),
+                Some(key) => {
+                    let windows = name == SHADERS;
+                    (Kind::Key { windows }, key.into())
+                }
                 None => (Kind::number(true), whole.into()),
             },
             None => (Kind::number(false), short(number.as_f64()?).into()),
@@ -270,11 +413,7 @@ fn key(name: &str, place: &[&str], value: i64) -> Option<i64> {
     let key = place.last()?;
     match name {
         SHADERS if place[0] != "Menu" || !key.ends_with("Key") => None,
-        SHADERS if value == 0 => Some(0),
-        SHADERS => WINDOWS.iter().find_map(|(first, keys)| {
-            let at = keys.iter().position(|key| i64::from(*key) == value)?;
-            Some(first + at as i64)
-        }),
+        SHADERS => from_windows(value),
         "SmoothCam.json" => key.ends_with("Key").then_some(value),
         _ => (key.starts_with("Keybinding") && !key.ends_with("Modifier")).then_some(value),
     }
@@ -286,36 +425,4 @@ pub fn short(value: f64) -> f64 {
     let same = (f64::from(float) - value).abs() <= value.abs() * 1e-12;
     let short = float.to_string().parse().ok().filter(|_| same);
     short.unwrap_or(value)
-}
-
-/// The numbers of Windows for keys, from this one of SKSE on. Those of SKSE say where a key is, and
-/// those of Windows what is on it.
-///
-/// shortcut: as on an English keyboard. On others, some letters and signs are somewhere else.
-const WINDOWS: [(i64, &[u8]); 15] = [
-    (1, b"\x1b1234567890\xbd\xbb"),
-    (14, b"\x08\x09QWERTYUIOP\xdb\xdd"),
-    (28, b"\x0d\xa2ASDFGHJKL\xba\xde\xc0"),
-    (42, b"\xa0\xdcZXCVBNM\xbc\xbe\xbf\xa1"),
-    (
-        55,
-        b"\x6a\xa4\x20\x14\x70\x71\x72\x73\x74\x75\x76\x77\x78\x79\x90\x91",
-    ),
-    (71, b"\x67\x68\x69\x6d\x64\x65\x66\x6b\x61\x62\x63\x60\x6e"),
-    (86, b"\xe2\x7a\x7b"),
-    (157, b"\xa3"),
-    (181, b"\x6f"),
-    (183, b"\x2c\xa5"),
-    (197, b"\x13"),
-    (199, b"\x24\x26\x21"),
-    (203, b"\x25"),
-    (205, b"\x27"),
-    (207, b"\x23\x28\x22\x2d\x2e"),
-];
-
-pub fn windows_of(key: i64) -> Option<u8> {
-    WINDOWS.iter().find_map(|(first, keys)| {
-        let at = usize::try_from(key - first).ok()?;
-        keys.get(at).copied()
-    })
 }

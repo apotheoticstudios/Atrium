@@ -5,6 +5,7 @@ mod game;
 mod ini;
 mod json;
 mod keys;
+mod letters;
 mod machine;
 mod menus;
 mod needs;

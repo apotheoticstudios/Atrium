@@ -66,6 +66,8 @@ export type ModMenu = {
   pages: { title: string; settings: ModSetting[] }[]
   /** All profiles have the same file, because no mod brought it. */
   shared: boolean
+  /** Its file only has what somebody changed in the game. */
+  partly?: true
   /** Somebody wants it to stay as each save has it. */
   leftOut?: true
   /** It did not answer in the game, so nothing was set there. */

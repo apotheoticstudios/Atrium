@@ -192,4 +192,18 @@ def files(plugin):
                           b'# Arrows fly faster\n[Arrows]\n# How fast arrows are. Range 0.5 - 3.0\nSpeed = 1.5\n# 0 - off, 1 - player only, 2 - all\nWho = 1\n# Lets arrows fall\nGravity = true\n\n[Look]\n# The trail behind an arrow\nTrailColor = "B3232B"\nTrail = "smoke"\n\n[Keys]\n# The scan code of the key for one very fast arrow, 0 for none\nQuickShot = 34\n'}),
         ('Trade Routes', {'SKSE/Plugins/TradeRoutes.dll': b'made up', 'SKSE/Plugins/TradeRoutes.json':
                           json.dumps({'Enabled': True, 'Caravans': {'Count': 4, 'Guards': 2, 'Greeting': 'Well met'}, 'Prices': {'Food': 1.25, 'Weapons': 0.9}}, indent=2).encode()}),
+        # This one counts keys as Windows does, and says so.
+        ('Wide View', {'SKSE/Plugins/WideView.dll': b'made up', 'SKSE/Plugins/WideView.ini':
+                       b'[Keys]\r\n; Opens the menu. 0x24 is Home, and F1-F12 are 0x70 to 0x7B\r\nMenuKey=0x24\r\n; Looks far away\r\nFarKey=0x76\r\n[View]\r\n; How wide, from 60 to 120\r\nfWidth=90\r\n'}),
+        # An old editor on Windows wrote this one.
+        ('Old Songs', {'SKSE/Plugins/OldSongs.dll': b'made up', 'SKSE/Plugins/OldSongs.ini': '[Songs]\r\n; Für jede Taverne\r\nbPlay=1\r\nsFirst=Räuberlied\r\n'.encode('cp1252')}),
+        ('Loot Window', {'SKSE/Plugins/LootWindow.dll': b'made up', 'SKSE/Plugins/LootWindow.json':
+                         b'// How the window looks\n{\n  // How many lines it has. Range: 3 - 20\n  "lines": 7,\n  /* "old": 1, */\n  "showWeight": true // beside each thing\n}\n'}),
+        # The defaults, and beside them what somebody changed. An update replaces the first one.
+        ('Cloth and Hair that move', {'SKSE/Plugins/hdtSkinnedMeshConfigs/configs.json':
+                                      json.dumps({'smp': {'names': [], 'moveHair': True, 'budgetMs': 3.0, 'mostPeople': 5}, 'wind': {'enabled': True, 'strength': 2.0}}, indent=2).encode()}),
+        ('Light and Shadow', {'SKSE/Plugins/CommunityShaders/SettingsUser.json':
+                              json.dumps({'Version': '2-2-2-0', 'Menu': {'ToggleKey': 35}, 'Clouds': {'Opacity': 0.800000011920929}}, indent=4).encode()}),
+        # Skyrim takes these keys at each start: Sneak, the 14th in controlmap.txt, is C. The mouse and the controller have none.
+        ('Keys of a Friend', {'ControlMap_Custom.txt': bytes([2, 0, 8, 13, 0, 0, 0, 0x2E]) + bytes([2, 0, 3]) * 2}),
     ]
