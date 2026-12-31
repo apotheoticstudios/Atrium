@@ -1755,6 +1755,9 @@ test('what nobody knows yet can be set, and what is only shown is no setting', a
   await press('Undo Size')
   expect(labelled<HTMLInputElement>('Size, as a number').value).toBe('')
   expect(status()).toBe('2 changes. Save to use them from the next launch.')
+  await act(async () => changed()!.click())
+  expect(row('Lamp').textContent).toContain('Was not known')
+  await act(async () => lineOf('Lamp')!.click())
   await saveAll()
   expect(sent.map(({ id, value }) => [id, value])).toEqual([
     ['a\tb\tOn', 'true'],
