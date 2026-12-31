@@ -113,7 +113,7 @@ One record for each profile, kept by Atrium in its database. It goes away with t
 - `never`: this person gets nothing from the tool, whatever the rules say. Some people have several records, such as Ulfric for the city and for the battle.
   Both programs name them in `other_records` of the person, by `several_records` in `clothing/src/person.rs`, and a window puts all of them into `never` or takes all out.
 - `followers`: only if it is on, a rule can reach somebody who can follow the player. `atrium-clothing` and `atrium-looks` use the same `can_follow`, and a single rule has no such field any more.
-- It is kept as soon as it is pressed. Both tools are then out of date, so the next Update applies it.
+- It is kept as soon as it is pressed. Both tools are then out of date, so the next Update applies it. **Undo changes** in one of the windows brings back what its last saved list has, unless the other list has the choices of now (`people_before`, `setPeople`).
 - A profile without a record takes it from its lists: whoever is in one of them stays in `never`, and `followers` is only on if all of them say so.
 
 ## 7. The card for one person
