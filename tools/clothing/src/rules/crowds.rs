@@ -281,6 +281,9 @@ impl Planner<'_> {
 
     /// Lines with the outfit that is the best for the most of those who are asked for.
     fn add(&self, dealt: &mut Dealt, crowd: &Crowd, is_one: impl Fn(&&Id) -> bool) -> bool {
+        if dealt.shares.len() >= MOST {
+            return false;
+        }
         // The first of those that are as good.
         let score = |outfit: &&Outfit| {
             let open = dealt.open(outfit).filter(&is_one);

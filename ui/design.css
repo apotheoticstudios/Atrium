@@ -7003,9 +7003,10 @@ body {
 }
 /* How many wear each type: the women, and beside them the men. */
 .at-pane .sliders > li {
-  grid-template-columns: minmax(0, 1fr) repeat(2, minmax(0, 1.2fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: var(--space-4);
   min-height: 32px;
+  padding-block: var(--space-1);
 }
 .at-pane .sliders > li > :first-child {
   justify-self: start;
