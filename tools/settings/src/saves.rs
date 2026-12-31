@@ -108,7 +108,7 @@ pub fn read(
         Some("ready") => Some("Turn on “In every save” to change it here."),
         _ => None,
     };
-    let read = scripts::read(data, only).unwrap_or_else(|e| {
+    let read = scripts::read_once(data, only, first).unwrap_or_else(|e| {
         menus.problems.push(e.to_string());
         Vec::new()
     });

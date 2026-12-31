@@ -155,7 +155,8 @@ Three other kinds of files are read too:
 `crashed` is a menu at which the game ended twice in a row. The part in the game leaves it out then, as `keep` does, until somebody turns it on again.
 
 A menu that the game did not show yet is read from the scripts of its mod, and has the values of a new game (`unseen`). A value that only the game knows is null. A text that shows its next value with each press is a list.
-The game says best what a menu has, so what it saw wins, and the scripts only add how it looks.
+The game says best what a menu has, so what it saw wins, and the scripts only add how it looks. Reading them takes most of the time, so `list` keeps the result as `atrium-menus.json` in `<first>`, and
+reads again only after a plugin, a script or an archive has changed. A line without a name has the one of the line before it in its row or column.
 
 - `set` and `reset` change what is wanted in every save. `reset` goes back to the value before the first change, and that counts in every save too.
 - `keep` leaves one setting as each save has it, a whole mod without a setting, or everything without a mod. What was wanted is still known.

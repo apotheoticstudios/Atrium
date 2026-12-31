@@ -676,3 +676,26 @@ fn a_line_without_a_name_has_the_one_of_the_line_that_it_belongs_to() {
     ]);
     assert_eq!(json!(lines), wanted);
 }
+
+#[test]
+fn the_menus_are_only_read_again_after_a_change() {
+    let data = Data::new("unseen-once");
+    let first = data.0.join("first");
+    fs::create_dir_all(&first).unwrap();
+    let first = first.to_str().unwrap();
+    let list = || data.run("list", &[first]).unwrap();
+    let new = data.run("list", &[]).unwrap();
+    // The second time, it is from the file. Another name in there shows that.
+    assert_eq!([list(), list()], [new.clone(), new.clone()]);
+    let kept = "first/atrium-menus.json";
+    data.write(kept, data.text(kept).replace("Quiet Lamp", "Kept Lamp"));
+    assert_eq!(list(), new.replace("Quiet Lamp", "Kept Lamp"));
+
+    let code = fs::read(data.0.join("Scripts/LampMain.pex")).unwrap();
+    data.write("Scripts/Other.pex", code);
+    assert_eq!(list(), new);
+    // Half a file is as good as none.
+    let text = data.text(kept);
+    data.write(kept, &text[..text.len() / 2]);
+    assert_eq!(list(), new);
+}

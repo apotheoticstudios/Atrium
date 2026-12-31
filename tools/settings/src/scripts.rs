@@ -8,12 +8,14 @@ use crate::papyrus::{self, Name, Script, name};
 use atrium_plugins::archive::{self, Packed};
 use atrium_plugins::file::{self, Raw, f32_at, u16_at, u32_at};
 use atrium_plugins::{Data, Game};
+use serde::{Deserialize, Serialize};
 use std::cell::{OnceCell, RefCell};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs::{self, File};
-use std::io;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::{env, io};
 
 type FormId = (Name, u32);
 /// A script of a form, with the values from its plugin.
@@ -51,11 +53,58 @@ struct Mods {
 }
 
 /// A menu.
+#[derive(Deserialize, Serialize)]
 pub struct Read {
     /// In the form of `AtriumSettings.menus.txt`.
     pub lines: Vec<Vec<String>>,
     /// How each option looks, by its page, headline and name.
     pub looks: Vec<([String; 3], Look)>,
+}
+
+/// What `read` found the last time, in the folder of whoever runs this program.
+const KEPT: &str = "atrium-menus.json";
+
+/// The same as `read`. If `first` is there, it keeps all menus in that folder and only reads them
+/// again after a plugin, a script or an archive has changed.
+pub fn read_once(
+    data: &Path,
+    only: Option<&[&str]>,
+    first: Option<&Path>,
+) -> io::Result<Vec<Read>> {
+    let Some(file) = first.map(|first| first.join(KEPT)) else {
+        return read(data, only);
+    };
+    let now = stamp(data)?;
+    let kept = fs::read(&file).ok();
+    let kept = kept.and_then(|kept| serde_json::from_slice::<(u64, Vec<Read>)>(&kept).ok());
+    let all = match kept.filter(|(stamp, _)| *stamp == now) {
+        Some((_, all)) => all,
+        // A change only needs the menus that it is for.
+        None if only.is_some() => return read(data, only),
+        None => {
+            let all = read(data, None)?;
+            // Without it, the next time only takes longer.
+            let _ = serde_json::to_vec(&(now, &all)).map(|text| fs::write(&file, text));
+            all
+        }
+    };
+    let is_wanted = |menu: &Read| crate::menus::is_wanted(&menu.lines[0][1], only);
+    Ok(all.into_iter().filter(is_wanted).collect())
+}
+
+/// Another number if anything changed that `read` looks at, or this program itself.
+fn stamp(data: &Path) -> io::Result<u64> {
+    let folder = Data::new(data);
+    let mut hasher = DefaultHasher::new();
+    let mut files = vec![(String::new(), env::current_exe()?)];
+    files.extend(folder.files("")?);
+    files.extend(folder.files("Scripts")?);
+    files.extend(folder.files("Interface/Controls/PC")?);
+    for (name, path) in files {
+        let about = path.metadata()?;
+        (name, about.len(), about.modified()?).hash(&mut hasher);
+    }
+    Ok(hasher.finish())
 }
 
 /// All menus, or `only` that of one script. A choice that changes with each press is a `turn`, and

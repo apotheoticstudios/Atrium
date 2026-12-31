@@ -93,13 +93,14 @@ pub struct Setting {
 }
 
 /// How the menu shows it in the game.
-#[derive(Clone, Default, Serialize)]
+#[derive(Clone, Default, Deserialize, Serialize)]
+#[serde(default)]
 pub struct Look {
     /// Its place in the two columns: 0 and 1 are the first row, 2 and 3 the next one.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub at: Option<usize>,
     /// The place of the one that the menu shows before it, in the same row or column.
-    #[serde(skip)]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub after: Option<usize>,
     /// The place of its headline, for the first one below it.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -540,7 +541,8 @@ impl Page {
             .count();
         if known * 2 < self.settings.len() {
             for setting in &mut self.settings {
-                (setting.look.at, setting.look.head) = (None, None);
+                let look = &mut setting.look;
+                (look.at, look.head, look.after) = (None, None, None);
             }
             return;
         }
@@ -581,6 +583,7 @@ impl Page {
         for i in 0..self.settings.len() {
             let (before, rest) = self.settings.split_at_mut(i);
             let setting = &mut rest[0];
+            let after = setting.look.after.take();
             if !setting.title.trim().is_empty() {
                 continue;
             }
@@ -589,8 +592,7 @@ impl Page {
                 continue;
             }
             // Another state of the menu can have another line in that place. The last one is nearer.
-            let is_it =
-                |other: &&Setting| other.look.at.is_some() && other.look.at == setting.look.after;
+            let is_it = |other: &&Setting| other.look.at.is_some() && other.look.at == after;
             if let Some(other) = before.iter().rev().find(is_it) {
                 setting.title.clone_from(&other.title);
             }
