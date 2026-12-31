@@ -1418,7 +1418,8 @@ ol {
   height: 6px;
   border: 0;
 }
-.at-active li:not(.run) .at-track i {
+.at-active li:not(.run) .at-track i,
+.at-progress .still .at-track i {
   background: var(--line-strong);
 }
 .at-dls .sq {

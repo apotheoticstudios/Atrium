@@ -51,7 +51,7 @@ export function Progress({ rows, all }: { rows: ProgressRow[]; all: number }) {
         const over = ['downloaded', 'installed', 'failed'].includes(phase)
         const words = wordsOf(row)
         return (
-          <div key={i} className="one">
+          <div key={i} className={'one' + (still ? ' still' : '')}>
             <span className={phase === 'failed' ? 'blocked' : undefined}>
               <Icon name={phase === 'failed' ? 'cross' : over ? 'check' : 'downloads'} />
             </span>
