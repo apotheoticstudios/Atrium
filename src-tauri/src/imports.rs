@@ -37,6 +37,8 @@ pub type Queue = Mutex<Offers>;
 pub struct Entry {
     token: u64,
     pub path: PathBuf,
+    /// The version that has this archive in the library, if it comes from there.
+    stored: Option<String>,
     cancel: Arc<AtomicBool>,
     /// Set once somebody looked into it. It can have a folder with everything in the archive.
     package: Option<Arc<Package>>,
@@ -63,13 +65,14 @@ struct Update {
 }
 
 impl Offers {
-    fn add(&mut self, path: PathBuf, package: Option<Package>) -> u64 {
+    fn add(&mut self, path: PathBuf, stored: Option<String>) -> u64 {
         self.next += 1;
         self.entries.push_back(Entry {
             token: self.next,
             path,
+            stored,
             cancel: Arc::default(),
-            package: package.map(Arc::new),
+            package: None,
             alone: Arc::default(),
             profile: None,
         });
@@ -159,7 +162,8 @@ pub async fn choose_zips(app: AppHandle) -> Result<Vec<Offer>, Failure> {
     logs::check(&app, Source::Library, None, offer(&app, &paths))
 }
 
-/// Offers the library's own copy of an archive, to install it again with other choices.
+/// Offers the library's own copy of an archive, to install it again with other choices. It is
+/// opened once its turn comes, since many of them unpacked at once could fill the drive.
 #[tauri::command]
 pub async fn reinstall(app: AppHandle, id: String) -> Result<Offer, Failure> {
     logs::named(
@@ -168,11 +172,11 @@ pub async fn reinstall(app: AppHandle, id: String) -> Result<Offer, Failure> {
         Source::Library,
         None,
         move |app| {
-            let package = db(app)?.stored_package(&id, |_| true)?;
+            let (path, filename, bytes) = beside(app)?.stored_archive(&id)?;
             Ok(Offer {
-                filename: package.filename.clone(),
-                bytes: package.bytes(),
-                token: queue(app).add(package.path.clone(), Some(package)),
+                filename,
+                bytes,
+                token: queue(app).add(path, Some(id)),
                 details: None,
                 site: None,
             })
@@ -214,10 +218,16 @@ impl Entry {
             return Ok(package);
         }
         // The library can be busy with the archive before this one.
-        let staging = beside(app).and_then(|store| store.staging()).ok();
-        let sums = downloads::sums(app, &self.path);
+        let store = beside(app);
         let progress = self.progress(app);
-        let opened = Package::open_in(staging.as_deref(), &self.path, sums.as_ref(), progress);
+        let opened = match &self.stored {
+            Some(id) => store.and_then(|store| store.stored_package(id, progress)),
+            None => {
+                let staging = store.and_then(|store| store.staging()).ok();
+                let sums = downloads::sums(app, &self.path);
+                Package::open_in(staging.as_deref(), &self.path, sums.as_ref(), progress)
+            }
+        };
         let opened = opened.and_then(|package| {
             let foreign = downloads::is_from_site(app, &self.path) && package.is_foreign();
             (!foreign).then_some(package).ok_or(downloads::NOTHING)
@@ -406,7 +416,14 @@ pub async fn import_zip(
         let alone = entry.alone.clone();
         let alone = alone.lock().unwrap_or_else(PoisonError::into_inner);
         let mut store = db(&handle)?;
-        let result = match &entry.package {
+        // Without choices, nobody has to have looked into it before.
+        let package = match (&entry.package, &entry.stored) {
+            (None, Some(id)) => store
+                .stored_package(id, entry.progress(&handle))
+                .map(|package| Some(Arc::new(package))),
+            (package, _) => Ok(package.clone()),
+        };
+        let result = package.and_then(|package| match &package {
             Some(package) => store.import_package(
                 package,
                 details,
@@ -416,7 +433,7 @@ pub async fn import_zip(
             ),
             None if choices.is_some() => Err(expired()),
             None => store.import_zip(&entry.path, details, entry.progress(&handle)),
-        };
+        });
         let result = downloads::judged(&handle, &entry.path, result);
         if let (Ok(done), Some(page)) = (&result, downloads::page(&handle, &entry.path)) {
             if let Err(failure) = store.set_page(&done.variant_id, &page) {

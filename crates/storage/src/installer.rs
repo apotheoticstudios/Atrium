@@ -248,10 +248,10 @@ impl Package {
         if !part && self.kept.get().is_none() {
             self.unpack_all(staging, &mut progress)?;
         }
+        self.importing();
         if self.stored || self.copy.get().is_some() {
             return Ok(());
         }
-        self.importing();
         let copied = kept::folder(staging).and_then(|folder| {
             let to = folder.1.path().join(COPY);
             let known = self.archive.known();
@@ -535,12 +535,12 @@ impl Package {
 }
 
 impl Store {
-    /// Looks into an archive that is in the library, to install it again with other choices.
-    pub fn stored_package(
-        &self,
-        id: &str,
-        mut progress: impl FnMut(Progress) -> bool,
-    ) -> Result<Package> {
+    /// Where the library keeps the archive of a version, with its own name and size.
+    pub fn stored_archive(&self, id: &str) -> Result<(PathBuf, String, u64)> {
+        let (path, filename, archive) = self.find_archive(id)?;
+        Ok((path, filename, archive.bytes))
+    }
+    fn find_archive(&self, id: &str) -> Result<(PathBuf, String, Copied)> {
         let row = self.0.query_row(
             "SELECT digest,bytes,filename FROM archives WHERE variant_id=?1",
             [id],
@@ -561,6 +561,15 @@ impl Store {
             extension,
             seen: None,
         };
+        Ok((path, filename, archive))
+    }
+    /// Looks into an archive that is in the library, to install it again with other choices.
+    pub fn stored_package(
+        &self,
+        id: &str,
+        mut progress: impl FnMut(Progress) -> bool,
+    ) -> Result<Package> {
+        let (path, filename, archive) = self.find_archive(id)?;
         let staging = self.staging()?;
         let (files, contents) = unpack::open(&path, &staging, &mut progress)?;
         let staging = Some(&*staging);

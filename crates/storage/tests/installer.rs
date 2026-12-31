@@ -259,6 +259,8 @@ fn an_archive_in_the_library_can_be_installed_again() {
     let (small, _) = world.import(&package, &[SMALL]);
     fs::remove_file(&path).unwrap();
 
+    let (at, name, bytes) = world.store.stored_archive(&small).unwrap();
+    assert_eq!((&*name, bytes), ("Forest.7z", at.metadata().unwrap().len()));
     let stored = world.store.stored_package(&small, |_| true).unwrap();
     let seen = world.look(&stored, &[LARGE]);
     assert_eq!(seen.filename, "Forest.7z");
@@ -287,6 +289,8 @@ fn an_archive_in_the_library_can_be_installed_again() {
         fs::remove_file(archives.join(name)).unwrap();
     }
     let failure = world.store.stored_package(&small, |_| true).err().unwrap();
+    assert_eq!(failure.code, "MISSING_ARCHIVE");
+    let failure = world.store.stored_archive(&small).err().unwrap();
     assert_eq!(failure.code, "MISSING_ARCHIVE");
 }
 
@@ -412,6 +416,25 @@ fn plain_archives_are_unwrapped_and_older_imports_stay_as_they_are() {
     world.sql("UPDATE variant_files SET path_key='data/elm.esp',display_path='Data/Elm.esp' WHERE path_key='elm.esp'");
     let again = world.simple(&path, "Elm");
     assert!(again.already_imported && again.variant_id == elm.variant_id);
+}
+
+#[test]
+fn an_installer_finds_a_folder_with_a_dot_at_the_end() {
+    let xml = FOREST.replace("00 Core", "00 Core.");
+    assert_ne!(xml, FOREST);
+    let dotted = FILES.map(|(name, body)| match name {
+        "fomod/ModuleConfig.xml" => (name.to_owned(), xml.as_bytes()),
+        _ => (name.replace("00 Core", "00 Core."), body),
+    });
+    let dotted: Vec<_> = dotted.iter().map(|(name, body)| (&**name, *body)).collect();
+    let mut world = World::new();
+    let [with, without] = [("Dots.zip", &*dotted), ("Forest.zip", &FILES)].map(|(name, files)| {
+        let path = world.pack(name, "", files);
+        let package = world.open(&path);
+        let id = world.import(&package, &[SMALL]).0;
+        world.paths(&id)
+    });
+    assert_eq!(with, without);
 }
 
 #[test]

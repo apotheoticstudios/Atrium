@@ -343,8 +343,23 @@ fn read_md5(input: &mut dyn Read) -> io::Result<(String, u64)> {
     }
 }
 
+/// Copies the rest of a file unless somebody cancels that.
+fn copy_all(from: &mut File, to: &mut File, f: &mut Report<'_>) -> Result<()> {
+    let (total, mut done) = (from.metadata()?.len(), 0);
+    let mut buf = vec![0; CHUNK];
+    loop {
+        report(f, "Copying archive", done, total)?;
+        let n = from.read(&mut buf)?;
+        if n == 0 {
+            return Ok(());
+        }
+        to.write_all(&buf[..n])?;
+        done += n as u64;
+    }
+}
+
 /// Other systems allow dots and spaces at the end of a name, which Windows leaves out.
-fn without_ends(name: &str) -> String {
+pub(crate) fn without_ends(name: &str) -> String {
     let parts = name.split(['/', '\\']);
     let parts = parts.map(|part| part.trim_end_matches(['.', ' ']));
     parts.collect::<Vec<_>>().join("/")
@@ -500,6 +515,19 @@ impl Read for Watched<'_, '_> {
     }
 }
 
+/// Notes what is read, and then written at once, as used.
+struct Noted<'a> {
+    input: &'a mut dyn Read,
+    room: &'a Room,
+}
+impl Read for Noted<'_> {
+    fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
+        let n = self.input.read(buf)?;
+        self.room.used(n as u64);
+        Ok(n)
+    }
+}
+
 /// Checks an archive and lists its files. Only one that needs another program is unpacked then, into
 /// a new folder in `inside`.
 pub(crate) fn open(
@@ -513,7 +541,7 @@ pub(crate) fn open(
     if embedded(&mut file)? > 0 {
         let _room = Room::new(&std::env::temp_dir(), file.metadata()?.len())?;
         copy = tempfile::NamedTempFile::new()?;
-        io::copy(&mut file, &mut copy)?;
+        copy_all(&mut file, copy.as_file_mut(), f)?;
         file = copy.reopen()?;
         path = copy.path();
     }
@@ -697,8 +725,9 @@ impl Contents {
     ) -> Result<()> {
         let room = Room::new(dir, wanted.iter().map(|&i| self.sizes[i]).sum())?;
         let take = |i: usize, input: &mut dyn Read| {
-            done(i, unpack(input, self.sizes[i], dir)?);
-            room.used(self.sizes[i]);
+            // A large file is not free space any more while the rest of it still comes.
+            let room = &room;
+            done(i, unpack(&mut Noted { input, room }, self.sizes[i], dir)?);
             Ok(())
         };
         self.read(wanted, stage, &take, f)

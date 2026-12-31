@@ -8,7 +8,7 @@ use super::{
     xml::{self, Node},
     Files,
 };
-use crate::{path_key::fold, plugins, preview::data_path};
+use crate::{path_key::fold, plugins, preview::data_path, unpack::without_ends};
 use std::collections::BTreeMap;
 
 #[derive(Default)]
@@ -267,7 +267,8 @@ impl Reader<'_> {
         let items = nodes.filter_map(|node| {
             let name = node.get("source")?;
             let into = node.get("destination").unwrap_or(name);
-            let source = fold(&tidy(name));
+            // As the names in the archive.
+            let source = fold(&without_ends(&tidy(name)));
             let yes = |name| {
                 let value = node.get(name).unwrap_or_default();
                 value == "1" || value.eq_ignore_ascii_case("true")

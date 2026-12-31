@@ -5,7 +5,7 @@
 //! That `tar` says nothing when an archive is cut short or a file does not fit its checksum. So
 //! what came out is compared with the sizes and checksums in the archive.
 use super::{
-    bomb, damaged, hex,
+    bomb, copy_all, damaged, hex,
     kept::{self, Kept},
     limit,
     pool::POOL,
@@ -23,7 +23,7 @@ use sha2::{Digest, Sha256};
 use std::{
     collections::{HashMap, HashSet},
     fs::{self, File},
-    io::{self, BufReader, ErrorKind, Read, Seek, SeekFrom, Write},
+    io::{BufReader, ErrorKind, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
     sync::{Arc, Mutex},
@@ -237,29 +237,34 @@ fn old_name(raw: &[u8]) -> Option<String> {
     }
     String::from_utf16(&name).ok()
 }
+/// A name of this length that no other number has.
+fn number(i: usize, length: u64) -> Option<Vec<u8>> {
+    let mut number = format!("{i:03x}").into_bytes();
+    if number.len() as u64 > length {
+        return None;
+    }
+    // No part of a path may be longer than 255 characters.
+    for at in number.len() as u64..length {
+        let ends = at % 100 == 99 && at + 1 < length;
+        number.push(if ends { b'/' } else { b'x' });
+    }
+    Some(number)
+}
 /// A copy whose foreign names are plain numbers, as long as the names were, so that everything stays
 /// in its place. Also returns which name each number stands for.
 fn numbered(
     archive: &Path,
     foreign: &[Foreign],
     inside: &Path,
+    f: &mut Report<'_>,
 ) -> Result<(File, HashMap<PathBuf, String>)> {
     let mut copy = tempfile::tempfile_in(inside)?;
-    io::copy(&mut File::open(archive)?, &mut copy)?;
+    copy_all(&mut File::open(archive)?, &mut copy, f)?;
     copy.rewind()?;
     let new = bytes::<7>(&mut copy)?[6] == 1;
     let mut names = HashMap::new();
     for (i, Foreign { name, block, place }) in foreign.iter().enumerate() {
-        // No part of a path may be longer than 255 characters.
-        let mut number = format!("{i:03x}").into_bytes();
-        let length = place.1 - place.0;
-        if number.len() as u64 > length {
-            return Err(NEEDS_SEVEN);
-        }
-        for at in number.len() as u64..length {
-            let ends = at % 100 == 99 && at + 1 < length;
-            number.push(if ends { b'/' } else { b'0' });
-        }
+        let number = number(i, place.1 - place.0).ok_or(NEEDS_SEVEN)?;
         copy.seek(SeekFrom::Start(place.0))?;
         copy.write_all(&number)?;
         // The checksum at the start of the block is for everything after it.
@@ -480,15 +485,15 @@ fn unpack_by(
     let mut programs = programs.into_iter();
     // `tar` leaves out names that the language of Windows cannot write, and then fails.
     let mut foreign = Some(foreign).filter(|foreign| !foreign.is_empty());
-    let (mut real, mut _copied) = (HashMap::new(), None);
+    let mut real = HashMap::new();
     loop {
         let program = match (programs.next(), foreign) {
             (Some(program), _) => program,
             (None, None) => return Err(failed),
             (None, Some(names)) => {
                 foreign = None;
-                _copied = Some(Room::new(inside, bytes)?);
-                let (copy, names) = numbered(archive, names, inside)?;
+                let _room = Room::new(inside, bytes)?;
+                let (copy, names) = numbered(archive, names, inside, f)?;
                 real = names;
                 tar(copy)
             }
@@ -507,6 +512,8 @@ fn unpack_by(
             room = Room::new(inside, most)?;
             continue;
         }
+        // All of it is written now.
+        room.used(u64::MAX);
         let (mut found, folders) = list(&out, most)?;
         // Drives list them in any order.
         found.sort_unstable();
@@ -658,6 +665,16 @@ mod tests {
             came.sort();
             assert_eq!(came, expected);
         }
+    }
+
+    #[test]
+    fn no_two_foreign_names_become_the_same() {
+        for length in [4, 30, 210] {
+            let all: HashSet<_> = (0..5000).map(|i| number(i, length).unwrap()).collect();
+            assert_eq!(all.len(), 5000);
+            assert!(all.iter().all(|name| name.len() as u64 == length));
+        }
+        assert!(number(4096, 3).is_none());
     }
 
     #[test]
