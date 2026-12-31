@@ -648,7 +648,9 @@ test('one person can have a look of their own', async () => {
   // Until the new answer is there, nobody knows what still comes from the choice.
   expect(lines('People')[0]![1]).toBe('Slim with Fair and Oak, by your choice for Hilde')
   await looked()
-  expect(text('.at-pane > p')).toBe('All others keep the look that they have in the game.')
+  expect(text('.at-pane > p')).toBe(
+    'They keep the look that they have in the game. Those below have a choice of their own.',
+  )
   expect(lines('People')).toEqual(theirs)
   await press('A look for Guards')
   await go('Hilde')

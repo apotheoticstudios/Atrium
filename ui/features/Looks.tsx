@@ -15,6 +15,7 @@ import {
   rest,
   ruleOf,
   knownAs,
+  OWN,
   Partly,
   pressed,
   signOf,
@@ -29,7 +30,6 @@ import { Figure, nameOf, Picture, Sign, usePictures } from './Garments'
 import { count, list, sized } from './words'
 
 const ALL = '*'
-const OWN = 'Own choice: '
 /** All shapes for the women, or for the men. */
 const ANY: Record<Sex, string> = { female: '*women', male: '*men' }
 const NONE: LooksRules = { everybody: false, rules: [], player: null }
@@ -783,7 +783,8 @@ export function Looks({
         ) : rule?.stay ? (
           <>
             <p className="t-body muted">
-              {chosenIn.length ? 'All others' : 'They'} keep the look that they have in the game.
+              They keep the look that they have in the game.
+              {chosenIn.length > 0 && ' Those below have a choice of their own.'}
             </p>
             {chosenIn.length > 0 && (
               <Part title="People">
