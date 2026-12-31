@@ -8,6 +8,11 @@ it a shape, a skin and paints.
 - `src/main.cpp`: what is done in the game.
 - `src/racemenu.h`: what we use of RaceMenu.
 
+In a save are only the shapes and the places for paints, both kept by RaceMenu. It drops our shapes at the next loading if
+this file is gone. It never drops places, and each one is drawn, also an empty one. So we write into the save who has
+places from us, and take them away from whoever has no paint any more: turn the paints off, load the save, and save again
+before you remove this file.
+
 GitHub builds and tests it. What it does and does not do is in its log, `AtriumLooks.log`, beside the
 one of SKSE.
 

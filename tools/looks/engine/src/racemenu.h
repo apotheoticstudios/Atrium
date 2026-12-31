@@ -69,7 +69,7 @@ namespace racemenu
 
 		virtual bool has(RE::TESObjectREFR* a_ref) = 0;
 		virtual void add(RE::TESObjectREFR* a_ref, bool a_at_once) = 0;
-		virtual void unused02() = 0;
+		virtual void remove(RE::TESObjectREFR* a_ref, bool a_at_once) = 0;
 		virtual void unused03() = 0;
 		virtual void unused04() = 0;
 		virtual void unused05() = 0;

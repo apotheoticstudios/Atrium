@@ -13,6 +13,7 @@
 #include <cmath>
 #include <fstream>
 #include <mutex>
+#include <ranges>
 #include <sstream>
 #include <unordered_set>
 
@@ -27,15 +28,14 @@ namespace
 	constexpr auto kKey = "Atrium looks.esp";
 	constexpr auto kList = "Data/SKSE/Plugins/AtriumLooks.txt";
 
-	// RaceMenu adds all shapes of an NPC up. These are its own, and what OBody NG and AutoBody AE leave
-	// in a save after they were removed.
+	// RaceMenu adds all shapes of an NPC up. These are its own.
 	constexpr auto       kOfRaceMenu = "RSMBodyGen";
 	// Not shapes, but where XP32 Maximum Skeleton puts weapons and spells.
 	constexpr std::array kPlaces{ "RMWQuiver", "RMWBolt", "RMWSword", "RMWSwordLeft", "RMWDagger", "RMWDaggerLeft", "RMWAxe", "RMWAxeLeft",
 		"RMWMace", "RMWMaceLeft", "RMWStaff", "RMWStaffLeft", "RMWShield", "RMWBow", "RMWCrossbow", "RMWTwohandedSword", "RMWTwohandedAxe",
 		"RMFMagic", "RMFMagicLeft", "RMFShout" };
-	constexpr std::array kLeftovers{ "OBody", "OClothe", "autoBody", "autoBodyClothes" };
-	bool                 shapes_of_others = false;
+	// What OBody NG, AutoBody AE and OBody NG Weight leave in a save after they were removed.
+	std::vector<const char*> leftovers;
 
 	// Written once, before there is any NPC, and only read from then on. The game loads NPCs in
 	// more than one thread.
@@ -43,10 +43,18 @@ namespace
 	std::unordered_set<std::string>                            plugins;
 	std::unordered_map<RE::FormID, atrium::Npc> adults;
 	std::unordered_set<RE::FormID>                             races;
+	std::unordered_map<RE::FormID, atrium::Height>             heights;
 
 	// Who has a skin of their own. Clothes can hide it later, so it stays here until they load again.
 	std::mutex                     own_lock;
 	std::unordered_set<RE::FormID> own;
+
+	// Who has places for paints from us. RaceMenu writes everybody with places into the save, and makes them
+	// again after each loading, with or without us. So this is in the save too, to take only ours away.
+	constexpr std::uint32_t        kSaved = 0x41544C4B;  // ATLK
+	constexpr std::uint32_t        kPainted = 0x504C4143;  // PLAC
+	std::mutex                     painted_lock;
+	std::unordered_set<RE::FormID> painted;
 
 	// Who this thread is loading. All parts of the body come after each other then.
 	thread_local const RE::TESObjectREFR* loading = nullptr;
@@ -326,9 +334,7 @@ namespace
 			}
 		};
 		clear(kKey);
-		if (!shapes_of_others) {
-			std::ranges::for_each(kLeftovers, clear);
-		}
+		std::ranges::for_each(leftovers, clear);
 		if (a_chosen.shape) {
 			// RaceMenu does this only for who has no morphs yet, and would find ours.
 			if (!morphs->has_any(a_actor)) {
@@ -349,12 +355,46 @@ namespace
 		return had || a_chosen.shape;
 	}
 
-	// Only with a body. RaceMenu does this a little later, and stops the game if it finds an NPC that
-	// the game is still putting together (0.5 beta, SKSE64Plugins, pull request 90).
-	void make_places(RE::Actor* a_actor, const atrium::Chosen& a_chosen)
+	// Whether the player or another mod has put a paint on this node.
+	bool is_taken(RE::TESObjectREFR* a_ref, Area a_area, std::uint32_t a_node)
 	{
-		if (!a_chosen.paints.empty() && a_actor->Is3DLoaded() && !overlays->has(a_actor)) {
-			overlays->add(a_actor, false);
+		const bool female = a_ref->As<RE::Actor>()->GetActorBase()->GetSex() == RE::SEX::kFemale;
+		return overrides->has(a_ref, female, atrium::node_name(a_area, a_node).c_str(), racemenu::Overrides::kTexture, 0);
+	}
+
+	std::uint32_t nodes_of(Area a_area)
+	{
+		return overlays->count(racemenu::Overlays::Kind::normal, static_cast<std::int32_t>(a_area));
+	}
+
+	// Gives places for paints, and takes ours away from whoever has no paint any more: each one is drawn, also
+	// an empty one.
+	void set_places(RE::Actor* a_actor, const atrium::Chosen& a_chosen)
+	{
+		const auto             id = a_actor->GetFormID();
+		const std::scoped_lock lock{ painted_lock };
+		if (!a_chosen.paints.empty()) {
+			// Only with a body. RaceMenu does this a little later, and stops the game if it finds an NPC that
+			// the game is still putting together (0.5 beta, SKSE64Plugins, pull request 90).
+			if (a_actor->Is3DLoaded() && !overlays->has(a_actor)) {
+				overlays->add(a_actor, false);
+				painted.insert(id);
+			}
+			return;
+		}
+		const auto has_other = [&](Area a_area) {
+			const auto nodes = std::views::iota(0u, nodes_of(a_area));
+			return std::ranges::any_of(nodes, [&](std::uint32_t a_node) { return is_taken(a_actor, a_area, a_node); });
+		};
+		if (painted.contains(id) && std::ranges::none_of(std::array{ Area::body, Area::hands, Area::feet, Area::face }, has_other)) {
+			painted.erase(id);
+			SKSE::log::info("{:08X} has no paint any more, and loses the places for them.", id);
+			SKSE::GetTaskInterface()->AddTask([id] {
+				// At once: if RaceMenu does it later, it takes them off its list first and then finds nothing to do.
+				if (const auto actor = RE::TESForm::LookupByID<RE::Actor>(id)) {
+					overlays->remove(actor, true);
+				}
+			});
 		}
 	}
 
@@ -370,11 +410,7 @@ namespace
 		const auto                     node = atrium::node_of(a_node->name.c_str());
 		if (node && !chosen.paints.empty()) {
 			const auto [area, number] = *node;
-			const bool female = a_ref->As<RE::Actor>()->GetActorBase()->GetSex() == RE::SEX::kFemale;
-			const auto nodes = overlays->count(racemenu::Overlays::Kind::normal, static_cast<std::int32_t>(area));
-			paint = atrium::paint_for(chosen, area, number, nodes, [&](std::uint32_t a_other) {
-				return overrides->has(a_ref, female, atrium::node_name(area, a_other).c_str(), racemenu::Overrides::kTexture, 0);
-			});
+			paint = atrium::paint_for(chosen, area, number, nodes_of(area), [&](std::uint32_t a_other) { return is_taken(a_ref, area, a_other); });
 		}
 		if (paint) {
 			SKSE::log::info("{:08X}: {} shows {}", a_ref->GetFormID(), a_node->name.c_str(), paint->part->texture);
@@ -452,11 +488,46 @@ namespace
 		RE::BSEventNotifyControl ProcessEvent(const RE::TESObjectLoadedEvent* a_event, RE::BSTEventSource<RE::TESObjectLoadedEvent>*) override
 		{
 			if (const auto actor = a_event && a_event->loaded ? RE::TESForm::LookupByID<RE::Actor>(a_event->formID) : nullptr) {
-				make_places(actor, chosen_for(actor));
+				set_places(actor, chosen_for(actor));
 			}
 			return RE::BSEventNotifyControl::kContinue;
 		}
 	};
+
+	// Whose height somebody has: their own, or that of whom they take it from. Nobody if a list draws that one.
+	const RE::TESNPC* source_of_height(const RE::TESForm* a_form)
+	{
+		// The limit is for templates that go in a circle.
+		for (int i = 0; a_form && i < 32; ++i) {
+			const auto npc = a_form->As<RE::TESNPC>();
+			if (!npc || !npc->baseTemplateForm || !npc->actorData.templateUseFlags.all(RE::ACTOR_BASE_DATA::TEMPLATE_USE_FLAG::kTraits)) {
+				return npc;
+			}
+			a_form = npc->baseTemplateForm;
+		}
+		return nullptr;
+	}
+
+	// When a save is loaded while another one is played, the game makes some records anew from the plugins.
+	void keep_height(RE::Actor* a_actor, RE::TESNPC* a_npc)
+	{
+		const RE::TESNPC* source = a_npc;
+		if (a_npc->IsDynamicForm()) {
+			const auto leveled = a_actor->extraList.GetByType<RE::ExtraLeveledCreature>();
+			source = leveled ? source_of_height(leveled->originalBase) : nullptr;
+			if (leveled && !source) {
+				source = source_of_height(leveled->templateBase);
+			}
+		}
+		const auto height = source ? heights.find(source->GetFormID()) : heights.end();
+		if (height == heights.end()) {
+			return;
+		}
+		if (const auto kept = height->second.kept(a_npc->height); kept != a_npc->height) {
+			SKSE::log::info("{:08X} had the height of the plugins again.", a_actor->GetFormID());
+			a_npc->height = kept;
+		}
+	}
 
 	struct Load3D
 	{
@@ -466,7 +537,8 @@ namespace
 				const std::scoped_lock lock{ own_lock };
 				own.erase(a_this->GetFormID());
 			}
-			if (a_this->GetActorBase()) {
+			if (const auto npc = a_this->GetActorBase()) {
+				keep_height(a_this, npc);
 				const auto chosen = chosen_for(a_this);
 				prepare(a_this, chosen);
 				tell(a_this, chosen);
@@ -538,11 +610,16 @@ namespace
 		list = atrium::Reader::read(lines);
 
 		// These do the same work, and doing it twice adds up.
-		shapes_of_others = REX::W32::GetModuleHandleW(L"OBody.dll") || REX::W32::GetModuleHandleW(L"autoBodyAE.dll");
+		const bool shapes_of_others = REX::W32::GetModuleHandleW(L"OBody.dll") || REX::W32::GetModuleHandleW(L"autoBodyAE.dll");
 		if (shapes_of_others) {
 			SKSE::log::info("OBody NG or AutoBody AE is there, so the shapes are left to it.");
 			std::ranges::for_each(list.looks, [](auto& a_look) { a_look.shapes.clear(); });
 			list.player.reset();
+		} else {
+			leftovers = { "OBody", "OClothe", "autoBody", "autoBodyClothes" };
+		}
+		if (!REX::W32::GetModuleHandleW(L"OBodyNGWeight.dll")) {
+			leftovers.insert(leftovers.end(), { "OBW", "OBWClo" });
 		}
 		if (REX::W32::GetModuleHandleW(L"OSkin.dll")) {
 			SKSE::log::info("OSkin NG is there, so the skins are left to it.");
@@ -605,7 +682,6 @@ namespace
 	// game makes from an NPC gets the height of that one.
 	void set_heights()
 	{
-		std::size_t count = 0;
 		for (const auto& [id, adult] : adults) {
 			const auto npc = RE::TESForm::LookupByID<RE::TESNPC>(id);
 			const auto race = npc ? npc->race : nullptr;
@@ -614,13 +690,15 @@ namespace
 			}
 			const bool is_child = race->IsChildRace() || atrium::is_childish(race->GetFormEditorID());
 			if (const auto look = atrium::look_of(list, is_child, { origin(npc), { is_read(race), {} } })) {
-				const auto height = atrium::height_of(*look, adult.person.value_or(atrium::lasting(id)));
-				npc->height *= height;
-				count += height != 1.0f;
+				const atrium::Height height{ npc->height, npc->height * atrium::height_of(*look, adult.person.value_or(atrium::lasting(id))) };
+				if (height.ours != height.before) {
+					npc->height = height.ours;
+					heights.emplace(id, height);
+				}
 			}
 		}
-		if (count) {
-			SKSE::log::info("{} adults are smaller or taller.", count);
+		if (!heights.empty()) {
+			SKSE::log::info("{} adults are smaller or taller.", heights.size());
 		}
 	}
 
@@ -668,12 +746,47 @@ namespace
 				if (prepare(a_actor, chosen)) {
 					morphs->apply(a_actor, true);
 				}
-				make_places(a_actor, chosen);
+				set_places(a_actor, chosen);
 				dress_all(a_actor, a_actor->Get3D(false));
 			}
 			return RE::BSContainer::ForEachResult::kContinue;
 		});
+		// Also those who are somewhere else. Whoever the game does not know now has their turn when they come.
+		const auto all = [] {
+			const std::scoped_lock lock{ painted_lock };
+			return painted;
+		}();
+		for (const auto id : all) {
+			if (const auto actor = RE::TESForm::LookupByID<RE::Actor>(id); actor && actor->GetActorBase()) {
+				set_places(actor, chosen_for(actor));
+			}
+		}
 		shape_player();
+	}
+
+	void write_painted(SKSE::SerializationInterface* a_save)
+	{
+		const std::scoped_lock lock{ painted_lock };
+		if (!painted.empty() && a_save->OpenRecord(kPainted, 1)) {
+			for (const auto id : painted) {
+				a_save->WriteRecordData(id);
+			}
+		}
+	}
+
+	void read_painted(SKSE::SerializationInterface* a_save)
+	{
+		const std::scoped_lock lock{ painted_lock };
+		std::uint32_t          type = 0, version = 0, size = 0;
+		while (a_save->GetNextRecordInfo(type, version, size)) {
+			RE::FormID saved = 0;
+			while (type == kPainted && a_save->ReadRecordData(saved) == sizeof(saved)) {
+				// The plugins can be in another order since then.
+				if (RE::FormID id = 0; a_save->ResolveFormID(saved, id)) {
+					painted.insert(id);
+				}
+			}
+		}
 	}
 
 	// The library would open the log in a function that must not fail. A folder that nobody may write into, or a user
@@ -719,5 +832,13 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 		SKSE::log::error("Skyrim 1.6.1170 or newer is needed.");
 		return false;
 	}
+	const auto save = SKSE::GetSerializationInterface();
+	save->SetUniqueID(kSaved);
+	save->SetSaveCallback(write_painted);
+	save->SetLoadCallback(read_painted);
+	save->SetRevertCallback([](SKSE::SerializationInterface*) {
+		const std::scoped_lock lock{ painted_lock };
+		painted.clear();
+	});
 	return SKSE::GetMessagingInterface()->RegisterListener(on_message);
 }

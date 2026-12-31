@@ -383,6 +383,16 @@ namespace atrium
 		return static_cast<float>(percent) / 100.0f;
 	}
 
+	struct Height
+	{
+		// That of the plugins.
+		float before;
+		float ours;
+
+		// Ours again if the game has brought back that of the plugins. A third one is from another mod.
+		float kept(float a_now) const { return a_now == before ? ours : a_now; }
+	};
+
 	// First which share, and then which one of it. There each choice rolls for itself, and the highest
 	// wins. So a new one only changes the NPCs that get it, and one that has gone only those who had it.
 	template <class T>

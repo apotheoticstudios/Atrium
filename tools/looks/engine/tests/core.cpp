@@ -188,6 +188,17 @@ static void heights_differ_a_little()
 	CHECK(all[100] > 4500 && all[100] < 5500 && all[96] > 800 && all[96] < 1200 && all[104] > 800 && all[104] < 1200);
 }
 
+static void a_height_stays_after_each_loading()
+{
+	const Height height{ 1.05f, 1.05f * 0.97f };
+	float        now = height.kept(height.before);
+	CHECK(now == height.ours);
+	// Nobody gets smaller each time.
+	now = height.kept(now);
+	CHECK(now == height.ours);
+	CHECK(height.kept(0.9f) == 0.9f);
+}
+
 static void names_textures_as_the_list_does()
 {
 	CHECK(place_of("Data\\Textures\\Actors\\Character\\Female\\FemaleBody_1.dds") == "female\\femalebody_1.dds");
@@ -331,6 +342,7 @@ int main(int a_count, char** a_args)
 	refuses_what_is_wrong(sample.str());
 	chooses_the_same_each_time(sample.str());
 	heights_differ_a_little();
+	a_height_stays_after_each_loading();
 	names_textures_as_the_list_does();
 	a_skin_can_have_steps_of_weight();
 	races_of_mods_get_skins();
