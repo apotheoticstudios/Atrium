@@ -154,6 +154,8 @@ export type Looks = {
       lines: string[]
       /** The tool that can repair it, and the place in it. */
       open?: { kind: 'outfits' | 'settings' | 'clothing'; at?: string }
+      /** The looks work without it too. */
+      is_hint?: boolean
     }[]
     notes: string[]
     /** All who are surely adults. */

@@ -179,7 +179,7 @@ fn a_skeleton_must_have_the_bones_of_the_body() {
     data.skeletons(&["npc spine [spn0]", "l breast01"]);
     assert_eq!(data.check(&["--skin", "CBBE"]).1, ALL_WELL);
     data.remove(&format!("{WOMEN}/skeletonbeast_female.nif"));
-    data.is_wrong("no mod brings skeletonbeast_female.nif");
+    data.is_wrong("The body moves with physics, and that needs XP32 Maximum Skeleton");
     data.skeletons(&[SPINE]);
     data.remove(&format!("{WOMEN}/skeletonbeast_female.nif"));
     let name = |file: &str| format!("{WOMEN}/{file}.nif").replace('/', "\\");
@@ -189,12 +189,12 @@ fn a_skeleton_must_have_the_bones_of_the_body() {
         data.write("Mod.bsa", &archive(flags, &[(&beast, mesh.bytes())]));
     };
     pack(3, BODY.bones);
-    data.is_wrong("skeleton_female.nif lacks 1 bones");
+    data.is_wrong("missing in skeleton_female.nif. Install");
     data.remove(&format!("{WOMEN}/skeleton_female.nif"));
     data.write("Good.bsa", &archive(3, &[(&person, BODY.bytes())]));
     assert_eq!(data.check(&["--skin", "CBBE"]).1, ALL_WELL);
     pack(3, &[SPINE]);
-    data.is_wrong("skeletonbeast_female.nif lacks 1 bones");
+    data.is_wrong("missing in skeletonbeast_female.nif. Install");
     // It says that it is packed, but it is not.
     pack(7, BODY.bones);
     let (code, text) = data.check(&["--skin", "CBBE"]);

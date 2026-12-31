@@ -91,6 +91,8 @@ pub fn check(files: &Files, project: &Project, skins: &[String]) -> io::Result<R
 }
 
 const XPMSSE: &str = "Install XP32 Maximum Skeleton (XPMSSE)";
+/// No mod brings a skeleton for a body that moves.
+pub const NO_SKELETON: &str = "The body moves with physics, and that needs XP32 Maximum Skeleton";
 const OBODY: &str = "SKSE\\Plugins\\OBody.dll";
 const AUTOBODY: &str = "SKSE\\Plugins\\autoBodyAE.dll";
 
@@ -255,23 +257,26 @@ impl Check<'_> {
             ],
             Sex::Male => ["\\skeleton.nif", "\\skeletonbeast.nif"],
         };
+        let mut lacking = Vec::new();
         for name in names {
             let file = format!("meshes\\actors\\character\\character assets{name}");
             if let Some(skeleton) = self.read(&file, nif::read)? {
                 let has: BTreeSet<_> = skeleton.nodes.iter().map(|n| n.to_lowercase()).collect();
-                let lacks = bones.difference(&has).count();
-                if lacks > 0 {
-                    self.report.wrong.push(format!(
-                        "{} lacks {lacks} bones that move the body. {XPMSSE}, and let its file win",
-                        short(&file)
-                    ));
+                if !bones.is_subset(&has) {
+                    lacking.push(short(&file).to_string());
                 }
-            } else if !self.files.place(&file).is_mod() && bones.iter().any(|b| has_physics(b)) {
-                self.report.wrong.push(format!(
-                    "The body has physics, but no mod brings {}. {XPMSSE}",
-                    short(&file)
-                ));
+            } else if !self.files.place(&file).is_mod()
+                && bones.iter().any(|b| has_physics(b))
+                && !self.report.wrong.iter().any(|line| line == NO_SKELETON)
+            {
+                self.report.wrong.push(NO_SKELETON.into());
             }
+        }
+        if !lacking.is_empty() {
+            self.report.wrong.push(format!(
+                "Bones that move the body are missing in {}. {XPMSSE}, and let its files win",
+                lacking.join(" and ")
+            ));
         }
         Ok(())
     }

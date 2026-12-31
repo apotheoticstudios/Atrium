@@ -367,7 +367,10 @@ const IS: Rough = {
   plan: {
     rules: [{ name: 'Guards', shapes: 150, skins: 3, paints: 0 }],
     needs: [],
-    problems: [{ title: 'Does not fit', lines: ['One', 'Two'] }],
+    problems: [
+      { title: 'Does not fit', lines: ['One', 'Two'] },
+      { title: 'A guess', lines: ['Three'], is_hint: true },
+    ],
     notes: ['A note'],
     npcs: [
       { ...person('Left out'), shape: null },
@@ -445,7 +448,11 @@ test('it offers only what is there, and finds somebody in a long list', async ()
   await go('People')
   expect(lines('Factions and groups')).toEqual([['Guards', 'Both', '0 of 150 people']])
   await go('General')
-  expect(lines('Good to know')).toEqual([['Does not fit', 'One. Two'], ['A note']])
+  // What is wrong comes first, and what is only good to know comes after all choices.
+  const parts = [...document.querySelectorAll('.at-pane .part h3')].map((one) => one.textContent)
+  expect([parts[0], parts.at(-1)]).toEqual(['What does not work yet', 'Good to know'])
+  expect(lines('What does not work yet')).toEqual([['Does not fit', 'One. Two']])
+  expect(lines('Good to know')).toEqual([['A guess', 'Three'], ['A note']])
   expect(status()).toBe('151 people get a look once you save.')
   // Whoever gets nothing is at the end.
   await find('u')
@@ -739,6 +746,36 @@ test('a race can have a look, and what somebody does comes first', async () => {
   ])
   await go('Orcs')
   expect(text('.at-pane')).toContain(note)
+})
+
+test('before a save it says who changes, and what they had', async () => {
+  const [hilde, olaf] = TWO.plan!.npcs
+  const answer = (shape: string, by: string, needed: boolean) => ({
+    ...{ ...TWO, needed },
+    plan: { ...TWO.plan!, npcs: [{ ...hilde!, shape, shape_by: by }, olaf!] },
+  })
+  let saved = false
+  await made(({ rules }) =>
+    !saved
+      ? answer('A', 'by chance, from General', false)
+      : answer(rules[0]?.presets[0] ?? 'A', 'by the rule "Guards"', true),
+  )
+  await press('Give everyone a look')
+  await looked()
+  expect(status()).toBe('2 people get a look, and it is saved.')
+  saved = true
+  await go('Guards')
+  await choose('Shape of women for Guards', 'Slim')
+  await looked()
+  expect(status()).toBe('2 people get a look. 1 person changes once you save.')
+  await press('1 person changes')
+  expect(text('.at-logbar h2')).toBe('What changes')
+  expect(lines('Once you save')).toEqual([['Hilde', 'Slim. Until now: A']])
+  // Another reason for the same look is no change.
+  await go('Guards')
+  await choose('Shape of women for Guards', 'Slim')
+  await looked()
+  expect(status()).toBe('2 people get a look once you save.')
 })
 
 test('one person can have another look by chance', async () => {
@@ -1226,6 +1263,7 @@ test('a problem that another tool can repair opens that tool', async () => {
     { title: 'No paints on hands', lines: ['iNumOverlays is 0'], open: setting },
     { title: 'Cannot follow', lines: ['Coat: 3'], open: { kind: 'outfits' } as const },
     { title: 'Does not fit', lines: ['One'] },
+    { title: 'XP32 Maximum Skeleton is missing', lines: ['The body needs it'] },
   ]
   await made(() => ({ ...IS, plan: { ...IS.plan!, problems } }))
   mkdirSync(data('SKSE/Plugins'), { recursive: true })
@@ -1233,7 +1271,10 @@ test('a problem that another tool can repair opens that tool', async () => {
   await press('Give everyone a look')
   await looked()
   const buttons = document.querySelectorAll('.problems button')
-  expect(buttons).toHaveLength(2)
+  expect(buttons).toHaveLength(3)
+  expect(buttons[2]!.closest('li')!.textContent).toBe(
+    'XP32 Maximum Skeleton is missingThe body needs itInstall',
+  )
   await press('Open Mod settings: No paints on hands')
   expect(text('.at-bench h2')).toBe('Mod settings')
   const search = () => labelled<HTMLInputElement>('Search all settings')

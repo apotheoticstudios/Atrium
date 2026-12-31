@@ -68,9 +68,11 @@ const AUTOMATIC = ''
 const EVERYONE = ''
 const YOU = '*'
 const PEOPLE = '\t'
+/** Who changes with the next save. */
+const CHANGES = '*changes'
 /** The pages for what the mods bring: all of it, and by the names of these lists in the rules. */
 const MODS = '*in '
-const isPage = (at: string) => at === EVERYONE || at === YOU || at === PEOPLE || at.startsWith(MODS)
+const isPage = (at: string) => [EVERYONE, YOU, PEOPLE, CHANGES].includes(at) || at.startsWith(MODS)
 const CHANCES: [chance: number, text: string][] = [
   [10, 'One in ten'],
   [25, 'One in four'],
@@ -93,6 +95,8 @@ const NEEDED = [
     why: 'Address Library for this version of Skyrim is missing. The looks need it in the game.',
   },
 ]
+/** What bodies with physics need, on Nexus Mods. */
+const SKELETON = { name: 'XP32 Maximum Skeleton', page: 1988 }
 const SEXES: Record<Sex, string> = { female: 'women', male: 'men' }
 const STARTS: (Tile & { value: Start })[] = [
   { value: 'natural', name: 'Natural', about: 'Ordinary people, few extremes' },
@@ -193,6 +197,8 @@ export function Looks({
       single: [] as LooksRule[],
       /** Those whose page was open. */
       people: {} as Record<string, Chosen>,
+      /** What each person gets with the list that is saved. */
+      saved: undefined as Map<string, Gets> | undefined,
     })
     if (first) past.people[ONE + first.ids[0]] = first
     return past
@@ -228,6 +234,10 @@ export function Looks({
   const needs = nothing && needed ? [] : (plan?.needs ?? [])
   const missing = NEEDED.find(({ name }) => needs.some((need) => need.startsWith(name)))
   const done = needed ? ' once you save.' : ', and it is saved.'
+  // The answer for the saved list is there first, so nobody has to ask the program for it again.
+  if (!needed) past.saved = plan ? new Map(plan.npcs.map((one) => [one.id, one])) : undefined
+  const before = past.saved
+  const changed = before ? lines.filter((one) => looksOf(before.get(one.id)) !== looksOf(one)) : []
   const state = saving
     ? 'Making a mod of it'
     : busy
@@ -239,7 +249,7 @@ export function Looks({
           : needs.length
             ? `Not there yet: ${needs.join('. ')}. Install it, then deploy.`
             : dressed
-              ? `${people(dressed)} ${dressed === 1 ? 'gets' : 'get'} a look${done}`
+              ? stands()
               : player !== null
                 ? is.presets.some(({ name }) => name === player)
                   ? heights
@@ -255,6 +265,20 @@ export function Looks({
                       : shapes || skins
                         ? `Your mods have ${count(shapes!, 'shape')} and ${count(skins!, 'skin')} that fit.`
                         : 'Your mods have no shape or skin that fits. Install one, then deploy.'
+  /** How many people get a look, and for how many of them it is another one. */
+  function stands() {
+    const all = `${people(dressed)} ${dressed === 1 ? 'gets' : 'get'} a look`
+    if (!changed.length) return all + done
+    return (
+      <>
+        {all}.{' '}
+        <button className="at-link t-body" onClick={() => go(CHANGES)}>
+          {people(changed.length)} {changed.length === 1 ? 'changes' : 'change'}
+        </button>{' '}
+        once you save.
+      </>
+    )
+  }
   const why = off ?? (needs.length ? 'Install what is missing first' : undefined)
 
   const place = ({ name }: { name: string }) => is.groups.findIndex((one) => one.name === name)
@@ -509,6 +533,8 @@ export function Looks({
     ],
   ] as const
   const zero = nothing && !needed
+  const failed = !!played?.problems.length
+  const last = played && !zero && <LastGame played={played} got="a look" />
   const byFit = (from: Parameters<typeof tilesOf>[0], whose = false) => tilesOf(from, words, whose)
   /** What a rule can give. The rest is only there if somebody chose it all the same. */
   const known = <One extends Tagged & { name: string }>(from: One[], own: string[] = []) =>
@@ -1024,9 +1050,11 @@ export function Looks({
                 ? 'Your character'
                 : at === PEOPLE
                   ? 'People'
-                  : at === EVERYONE
-                    ? 'General'
-                    : 'Your mods')}
+                  : at === CHANGES
+                    ? 'What changes'
+                    : at === EVERYONE
+                      ? 'General'
+                      : 'Your mods')}
           </h2>
           {guest && (
             <Other
@@ -1073,6 +1101,19 @@ export function Looks({
       <section className={'at-pane looks' + (bag ? ' closet' : '')} key={at}>
         {at === PEOPLE ? (
           everybodyHere()
+        ) : at === CHANGES ? (
+          changed.length ? (
+            <People
+              title="Once you save"
+              lines={told(changed).map(([one, name, now]) => {
+                const had = before?.get(one.id)
+                return [one, name, now + (had && gets(had) ? `. Until now: ${about(had)}` : '')]
+              })}
+              {...persons}
+            />
+          ) : (
+            <p className="t-body muted">Nobody changes.</p>
+          )
         ) : one ? (
           single(one)
         ) : bag ? (
@@ -1251,39 +1292,39 @@ export function Looks({
                 all look the same. Children and people with a skin of their own stay as they are.
               </p>
             )}
-            <Problems plan={plan} disabled={saving} open={open} />
-            {played && !zero && <LastGame played={played} got="a look" />}
+            <Problems {...{ plan, open, supply }} disabled={saving} />
+            {failed && last}
             {everybody && (
               <>
                 {hasTypes && (
-                  <>
-                    <Part
-                      title="How people look"
-                      about="A start for the shapes. You can still change each number below."
-                    >
-                      <Tiles
-                        label="How people look"
-                        all={STARTS}
-                        chosen={(value) => value === start}
-                        disabled={saving}
-                        press={(start) => choose({ ...all, shares: withStart(start as Start) })}
-                      />
-                    </Part>
-                    <Part
-                      title="Bodies fit the work"
-                      about="Guards and smiths are athletic more often, mages and beggars slim, and shopkeepers average or heavy. What you choose for a group or a person still counts."
-                      aside={
-                        <Switch
-                          label="Bodies fit the work"
-                          on={work}
-                          disabled={saving}
-                          set={(on) => choose({ ...all, work: on || undefined })}
-                        />
-                      }
+                  <Part
+                    title="How people look"
+                    about="A start for the shapes. You can still change each number below."
+                  >
+                    <Tiles
+                      label="How people look"
+                      all={STARTS}
+                      chosen={(value) => value === start}
+                      disabled={saving}
+                      press={(start) => choose({ ...all, shares: withStart(start as Start) })}
                     />
-                  </>
+                  </Part>
                 )}
                 {crowd()}
+                {hasTypes && (
+                  <Part
+                    title="Bodies fit the work"
+                    about="Guards and smiths are athletic more often, mages and beggars slim, and shopkeepers average or heavy. What you choose for a group or a person still counts."
+                    aside={
+                      <Switch
+                        label="Bodies fit the work"
+                        on={work}
+                        disabled={saving}
+                        set={(on) => choose({ ...all, work: on || undefined })}
+                      />
+                    }
+                  />
+                )}
                 {sliders(
                   'presets',
                   'Shapes',
@@ -1361,6 +1402,8 @@ export function Looks({
                 />
               }
             />
+            <Problems {...{ plan, open, supply }} hints disabled={saving} />
+            {!failed && last}
           </>
         )}
       </section>
@@ -1371,25 +1414,33 @@ export function Looks({
 /** What does not work, with the way to the tool that can repair it. */
 function Problems({
   plan,
+  hints = false,
   disabled,
   open,
+  supply,
 }: {
   plan: Answer['plan']
+  /** Only what is good to know. */
+  hints?: boolean
   disabled: boolean
   open: Open
+  supply: (page: number, name: string) => ReactNode
 }) {
-  const { needs = [], notes = [] } = plan ?? {}
+  const { needs = [] } = plan ?? {}
+  const notes = (hints && plan?.notes) || []
   // What is missing stands at the bottom of the window.
   const problems = (plan?.problems ?? [])
+    .filter(({ is_hint = false }) => is_hint === hints)
     .map((one) => ({ ...one, lines: one.lines.filter((line) => !needs.includes(line)) }))
     .filter(({ lines }) => lines.length)
   return (
     problems.length + notes.length > 0 && (
-      <Part title="Good to know">
+      <Part title={hints ? 'Good to know' : 'What does not work yet'}>
         <ul className="at-facts problems">
           {problems.map(({ title, lines, open: tool }) => {
             const go = tool && open(tool.kind, tool.at)
             const text = tool && OPEN[tool.kind]
+            const mod = title.startsWith(SKELETON.name) && supply(SKELETON.page, SKELETON.name)
             // The button beside it says how.
             const what = go
               ? title.replace(/[.,][^.,]* in BodySlide with "Build Morphs"$/, '')
@@ -1418,6 +1469,7 @@ function Problems({
                     {text}
                   </button>
                 )}
+                {mod}
               </li>
             )
           })}
@@ -1631,6 +1683,14 @@ const MOST = 12
 
 type Gets = NonNullable<NonNullable<Mirror['is']>['plan']>['npcs'][number]
 const gets = (one: Gets) => !!(one.shape || one.skin || one.paints.length)
+/** The same text as long as nobody sees another look. By which rule it is does not count. */
+const looksOf = (one?: Gets) =>
+  [
+    one?.shape,
+    one?.example,
+    one?.skin,
+    ...(one?.paints ?? []).map((paint) => paint.replace(/, by .*$/, '')),
+  ].join('\n')
 /** What somebody has by the rule for them alone, and what else they get. */
 function ownFirst(one: Gets, rule?: string) {
   if (rule === undefined || !gets(one)) return about(one)

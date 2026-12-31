@@ -633,7 +633,13 @@ fn write(
         plan.opens("settings", Some(setting));
     }
     plan.problem("Not there, so nobody gets it", unknown);
-    plan.problem("Does not fit", report.wrong);
+    let is_skeleton = |line: &String| line == check::NO_SKELETON;
+    let (skeleton, wrong): (Vec<_>, Vec<_>) = report.wrong.into_iter().partition(is_skeleton);
+    if !skeleton.is_empty() {
+        let why = "The body moves with physics, and that needs it";
+        plan.problem("XP32 Maximum Skeleton is missing", vec![why.into()]);
+    }
+    plan.problem("Does not fit", wrong);
     if !report.build.is_empty() {
         plan.problem(BUILD, report.build);
         plan.opens("outfits", None);
@@ -652,10 +658,14 @@ fn write(
     if !pieces.is_empty() {
         plan.problem(&title, pieces);
         plan.opens("outfits", None);
+        plan.is_hint();
     }
     let mut guess = write::foreign(&rules, &all, &paints, &report.families);
     guess.extend(general::for_others(&game, &rules, &looks));
-    plan.problem(GUESS, guess);
+    if !guess.is_empty() {
+        plan.problem(GUESS, guess);
+        plan.is_hint();
+    }
     if json {
         plan.npcs = list.looks.iter().map(|look| known.person(look)).collect();
         let files = list.copies.into_iter();
@@ -686,6 +696,9 @@ struct Problem {
     /// The tool that can repair it.
     #[serde(skip_serializing_if = "Option::is_none")]
     open: Option<Open>,
+    /// The looks work without it too.
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    is_hint: bool,
 }
 
 #[derive(Serialize)]
@@ -727,8 +740,19 @@ impl Plan {
     fn problem(&mut self, title: &str, lines: Vec<String>) {
         if !lines.is_empty() {
             let title = title.into();
-            let open = None;
-            self.problems.push(Problem { title, lines, open });
+            self.problems.push(Problem {
+                title,
+                lines,
+                open: None,
+                is_hint: false,
+            });
+        }
+    }
+
+    /// The last problem is only good to know.
+    fn is_hint(&mut self) {
+        if let Some(problem) = self.problems.last_mut() {
+            problem.is_hint = true;
         }
     }
 
