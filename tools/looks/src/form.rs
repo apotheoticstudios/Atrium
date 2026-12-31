@@ -101,7 +101,13 @@ impl Parts {
 
     pub fn is_arm(&self, point: Point) -> bool {
         let (up, side) = (self.up(point), point[0].abs() / self.height);
-        up > 0.55 && side > if up > 0.7 { 0.12 } else { 0.165 }
+        // Some bodies have their feet, so their wrists are beside the hips.
+        let from = match up {
+            _ if up > 0.7 => 0.12,
+            _ if up > 0.55 => 0.165,
+            _ => 0.2,
+        };
+        up > 0.4 && side > from
     }
 
     pub fn at(&self, point: Point) -> &'static str {

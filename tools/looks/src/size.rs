@@ -130,7 +130,8 @@ mod tests {
     use super::*;
     use crate::form::RINGS;
 
-    /// Not a body, only a straight post from the ground to 100, and an arm of one triangle beside it.
+    /// Not a body, only a straight post from the ground to 100. Beside it are two triangles, for an arm and
+    /// for its wrist, which is as low as the hips.
     fn post() -> Body {
         let mut points = Vec::new();
         let mut triangles = Vec::new();
@@ -144,9 +145,11 @@ mod tests {
                 triangles.extend([[a, b, a + 4], [b, b + 4, a + 4]]);
             }
         }
-        let arm = points.len() as u16;
-        points.extend([[30., 0., 75.], [30., 0., 85.], [40., 0., 80.]]);
-        triangles.push([arm, arm + 1, arm + 2]);
+        for z in [80., 52.] {
+            let arm = points.len() as u16;
+            points.extend([[30., 0., z - 3.], [30., 0., z + 3.], [40., 0., z]]);
+            triangles.push([arm, arm + 1, arm + 2]);
+        }
         // At 60 it gets 5 wider on each side, and 2 deeper in front.
         let wide = [
             (24, [-5., 0., 0.]),
