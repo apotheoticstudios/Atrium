@@ -34,15 +34,15 @@ part	face	textures\actors\character\overlays\pack\line.dds
 look	f	0,1	-
 paints	100	-	0
 paints	30	7A1F1F	1,2,3
-height
+height	4
 look	m	2	-
-height
+height	4
 look	f	0,1	-
 paints	30	7A1F1F	1,2,3
-height
+height	4
 look	f	0,1	0
 paints	30	7A1F1F	1,2,3
-height
+height	4
 player	f	1
 plugin	Skyrim.esm
 npc	A01	0

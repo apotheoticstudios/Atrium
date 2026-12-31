@@ -31,8 +31,9 @@ export type LooksRules = {
   rules: LooksRule[]
   /** The shape of the own character. */
   player: string | null
-  /** Adults are up to 4 percent smaller or taller, always the same for each of them. */
-  heights?: boolean
+  /** By how many percent adults are smaller or taller at most, always the same for each of them. Older
+   * lists have `true`, which is 4. */
+  heights?: number | boolean
   /** By their names, what nobody gets by chance: not with `everybody`, and not by `*`. A rule that
    * names one still gives it. */
   without?: Partial<Record<Bag, string[]>>

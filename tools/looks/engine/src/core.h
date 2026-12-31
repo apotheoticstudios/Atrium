@@ -79,8 +79,8 @@ namespace atrium
 		char                sex;
 		Shares              shapes, skins;
 		std::vector<Paints> paints;
-		// A little smaller or taller than others.
-		bool height = false;
+		// By how many percent they are smaller or taller at most.
+		std::uint32_t height = 0;
 	};
 
 	struct Npc
@@ -294,8 +294,13 @@ namespace atrium
 					color = number<std::uint32_t>(f[2], 16);
 				}
 				last(_list.looks).paints.push_back({ number<std::uint32_t>(f[1]), color, shares(f[3], _list.paints) });
-			} else if (is("height", 0)) {
-				last(_list.looks).height = true;
+			} else if (is("height", 1)) {
+				auto& height = last(_list.looks).height;
+				height = number<std::uint32_t>(f[1]);
+				// As `MOST_HEIGHTS` in `rules.rs`.
+				if (height == 0 || height > 10) {
+					wrong();
+				}
 			} else if (is("player", 2)) {
 				const auto shape = numbers(f[2], _list.shapes);
 				if ((f[1] != "f" && f[1] != "m") || shape.size() != 1 || _list.player) {
@@ -373,8 +378,9 @@ namespace atrium
 	// What the height of somebody is multiplied with. Two rolls, so that most are near the middle.
 	inline float height_of(const Look& a_look, std::uint32_t a_who)
 	{
-		const auto percent = 96 + dice(a_who, "height") % 5 + dice(a_who, "more height") % 5;
-		return a_look.height ? static_cast<float>(percent) / 100.0f : 1.0f;
+		const auto most = a_look.height;
+		const auto percent = 100 - most + dice(a_who, "height") % (most + 1) + dice(a_who, "more height") % (most + 1);
+		return static_cast<float>(percent) / 100.0f;
 	}
 
 	// First which share, and then which one of it. There each choice rolls for itself, and the highest

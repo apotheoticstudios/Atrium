@@ -268,8 +268,8 @@ fn a_group_can_stay_as_it_is() {
 
 /// For all adults that a rule could be about, whether they get something else or not.
 #[test]
-fn heights_are_one_switch() {
-    let setup = people("heights_are_one_switch");
+fn heights_are_one_number() {
+    let setup = people("heights_are_one_number");
     let write = |rules: Value| {
         let (_, text) = setup.run(&rules);
         let list = setup.0.0.join("output/SKSE/Plugins/AtriumLooks.txt");
@@ -278,7 +278,7 @@ fn heights_are_one_switch() {
     let guards = json!({ "name": "Guards", "who": { "groups": ["Guards"] }, "stay": true });
     let town = json!({ "name": "Town", "who": { "groups": ["Townspeople"] }, "presets": ["Slim"] });
     let mut rules = json!({
-        "heights": true, "rules": [guards, town], "people": { "never": ["0xA13~Skyrim.esm"] }
+        "heights": 7, "rules": [guards, town], "people": { "never": ["0xA13~Skyrim.esm"] }
     });
     let (text, list) = write(rules.clone());
     assert!(text.contains("Atrium looks, for heights"), "{text}");
@@ -291,12 +291,22 @@ fn heights_are_one_switch() {
             .map(|look| of(look).lines().take(2).collect::<Vec<_>>())
     };
     assert_eq!([look("A11"), look("A13")], [None, None]);
-    assert_eq!(look(ANNA), Some(vec!["f\t-\t-", "height"]));
-    assert_eq!(look(BJORN), Some(vec!["m\t-\t-", "height"]));
-    assert_eq!(look("A14"), Some(vec!["f\t0\t-", "height"]));
+    assert_eq!(look(ANNA), Some(vec!["f\t-\t-", "height\t7"]));
+    assert_eq!(look(BJORN), Some(vec!["m\t-\t-", "height\t7"]));
+    assert_eq!(look("A14"), Some(vec!["f\t0\t-", "height\t7"]));
     assert!(!list.contains("npc\tA15"), "{list}");
 
-    rules["heights"] = json!(false);
+    // Lists from before the number only have a switch.
+    rules["heights"] = json!(true);
+    assert!(write(rules.clone()).1.contains("\nheight\t4\n"));
+    for wrong in [json!(11), json!(-1), json!("7")] {
+        rules["heights"] = wrong;
+        let (code, text) = setup.run(&rules);
+        assert_ne!(code, 0);
+        assert!(text.contains("heights is a number from 0 to 10"), "{text}");
+    }
+
+    rules["heights"] = json!(0);
     let (text, list) = write(rules);
     assert!(
         !list.contains("height") && !text.contains("height"),

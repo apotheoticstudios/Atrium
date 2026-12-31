@@ -331,8 +331,8 @@ pub fn make<'a, 'n>(
             }
         }
         all.push(look);
-        if rules.heights && kept.is_none() {
-            paint += "height\n";
+        if rules.heights > 0 && kept.is_none() {
+            let _ = writeln!(paint, "height\t{}", rules.heights);
         }
         let number = if shape.is_empty() && skin.is_empty() && paint.is_empty() {
             "-".into()

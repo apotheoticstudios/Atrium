@@ -463,7 +463,7 @@ const select = (label: string, value: string) =>
     list.dispatchEvent(new Event('change', { bubbles: true }))
   })
 /** Moves a slider. */
-const slide = async (label: string, value: number) => {
+const slide = async (label: string, value: number | string) => {
   await type(labelled<HTMLInputElement>(label), String(value))
   await act(async () => labelled(label).dispatchEvent(new Event('change', { bubbles: true })))
 }
@@ -1077,8 +1077,18 @@ test('people can have a height of their own, also without anything else', async 
   const sent = await made(() => ({ ...IS, needed: true, plan: { ...IS.plan!, npcs: [] } }))
   await press('Different heights')
   await looked()
-  expect(sent.at(-1)).toEqual({ everybody: false, rules: [], player: null, heights: true })
+  expect(sent.at(-1)).toEqual({ everybody: false, rules: [], player: null, heights: 4 })
   expect(status()).toBe('Everybody gets a height of their own once you save.')
+  const vary = async (text: string) => {
+    await slide('Height variation in percent', text)
+    await looked()
+    return [share('Height variation in percent'), sent.at(-1)!.heights]
+  }
+  expect(await vary('7')).toEqual(['7', 7])
+  // The program takes no more than 10, and nothing is no number.
+  expect(await vary('25')).toEqual(['10', 10])
+  expect(await vary('')).toEqual(['10', 10])
+  expect(await vary('0.4')).toEqual(['1', 1])
   await go('Your character')
   await choose('Shape of your character', 'Both')
   await looked()
@@ -1090,6 +1100,14 @@ test('people can have a height of their own, also without anything else', async 
   await press('Different heights')
   await looked()
   expect(text('.at-bench footer')).not.toContain('Undo changes')
+})
+
+test('a list from before the number of the heights has 4 percent', async () => {
+  const saved = { everybody: false, rules: [], player: null, heights: true }
+  await made(() => ({ ...IS, saved, plan: { ...IS.plan!, npcs: [] } }))
+  expect(share('Height variation in percent')).toBe('4')
+  await press('Different heights')
+  expect(document.querySelector('.percent')).toBeNull()
 })
 
 test('the clothes of the same person are one press away', async () => {

@@ -1,7 +1,7 @@
 //! The rules of the user: who gets which shapes of the body, which skins and which paints.
 use crate::general::{Item, Shares, Split};
 use atrium_plugins::{Data, Game, Id, Npc, Part, childish};
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
 use shared::bodies::{self, is_for_children};
 use shared::groups::{self, GROUPS};
 use shared::person::{Adults, Fits, Person, all, any, can_follow, each};
@@ -20,9 +20,10 @@ pub struct Rules {
     /// Whoever has nothing by these rules and by the settings for other mods gets what fits.
     #[serde(default)]
     pub everybody: bool,
-    /// All that rules can be about are up to 4 percent smaller or taller, each always the same.
-    #[serde(default)]
-    pub heights: bool,
+    /// By how many percent all that rules can be about are smaller or taller at most, each always the
+    /// same. 0 is for nobody.
+    #[serde(default, deserialize_with = "heights")]
+    pub heights: u8,
     #[serde(default)]
     pub without: Without,
     #[serde(default)]
@@ -41,6 +42,26 @@ pub struct Rules {
     /// The largest kind of each paint, by its name.
     #[serde(skip)]
     pub paint_kinds: HashMap<String, &'static str>,
+}
+
+/// More would make adults as small as children, and nobody would fit on a chair.
+pub const MOST_HEIGHTS: u8 = 10;
+
+/// A number, or `true` from a list that is older than the number.
+fn heights<'de, D: Deserializer<'de>>(from: D) -> Result<u8, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Heights {
+        Switch(bool),
+        Percent(u8),
+    }
+    match Heights::deserialize(from) {
+        Ok(Heights::Switch(on)) => Ok(if on { 4 } else { 0 }),
+        Ok(Heights::Percent(percent @ 0..=MOST_HEIGHTS)) => Ok(percent),
+        _ => Err(de::Error::custom(format!(
+            "heights is a number from 0 to {MOST_HEIGHTS}"
+        ))),
+    }
 }
 
 /// Looks that nobody gets by chance, so not for `*` or `Name*` and not with `everybody`. Whoever a rule

@@ -55,9 +55,10 @@ pub struct Rules {
     /// The shape of the own character.
     #[serde(default)]
     player: Option<String>,
-    /// Everybody is a little smaller or taller. An older program does not know this one.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    heights: bool,
+    /// By how many percent everybody is smaller or taller at most, or `true` in older lists. An older
+    /// program does not know this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    heights: Option<Value>,
     /// Shapes, skins and tattoos that nobody gets by chance. The same goes for this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     without: Option<Value>,
@@ -76,7 +77,7 @@ pub struct Rules {
 }
 impl Rules {
     fn is_empty(&self) -> bool {
-        !self.everybody && !self.heights && self.rules.is_empty() && self.player.is_none()
+        !self.everybody && self.heights.is_none() && self.rules.is_empty() && self.player.is_none()
     }
 }
 
@@ -508,7 +509,7 @@ mod tests {
 
         // Other rules, or other mods, take the place of the last ones.
         let everybody = rules(json!({ "everybody": true, "rules": [] }));
-        let heights = json!({ "rules": [], "heights": true, "without": { "skins": ["Rough"] } });
+        let heights = json!({ "rules": [], "heights": 7, "without": { "skins": ["Rough"] } });
         let heights = rules(heights);
         assert_eq!(ask(&mut world, &heights).unwrap()["needed"], true);
         assert_eq!(keep(&mut world, &heights).unwrap().made, Made::Updated);
@@ -521,7 +522,7 @@ mod tests {
             assert!(all.get(new).is_none(), "{new}");
         }
         let shares = json!({ "women": { "paints": { "Tattoos/Arms": 10 } } });
-        let general = json!({ "everybody": true, "rules": [], "player": null, "shares": shares, "old": true,
+        let general = json!({ "everybody": true, "rules": [], "player": null, "shares": shares, "old": true, "heights": true,
             "types": { "presets": { "Slim": { "kind": "curvy", "for": "" } } } });
         assert_eq!(json!(rules(general.clone())), general);
         assert_eq!(ask(&mut world, &everybody).unwrap()["needed"], true);

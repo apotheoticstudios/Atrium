@@ -1,7 +1,7 @@
-import { useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Bag, Looks as Answer, LooksRule, LooksRules, LookTags, Sex, Tagged } from '../looks'
 import type { IconName } from '../icons'
-import { Acts, Back, Bench, Choices, Find, Part, Switch, Tiles, type Tile } from './Bench'
+import { Acts, Back, Bench, Choices, Find, Part, settled, Switch, Tiles, type Tile } from './Bench'
 import { Sliders, type Side } from './Kinds'
 import { LookBag, LookMods, type Bring } from './LookMods'
 import {
@@ -204,7 +204,8 @@ export function Looks({
       />
     )
 
-  const { everybody, rules, player, heights = false, old = false } = all
+  const { everybody, rules, player, old = false } = all
+  const heights = all.heights === true ? HEIGHTS : all.heights || 0
   const choose = (next: LooksRules) =>
     maker.choose({ ...next, rules: apart(next.rules, is.groups) })
   const { plan, needed } = is
@@ -1204,16 +1205,24 @@ export function Looks({
             )}
             <Part
               title="Heights"
-              about="Each adult is up to 4 percent smaller or taller, and always stays the same. Your character does not change."
+              about="Each adult is smaller or taller by chance, most only a little, and always stays the same. Your character does not change."
               aside={
                 <Switch
                   label="Different heights"
-                  on={heights}
+                  on={heights > 0}
                   disabled={saving}
-                  set={(on) => choose({ ...all, heights: on || undefined })}
+                  set={(on) => choose({ ...all, heights: on ? HEIGHTS : undefined })}
                 />
               }
-            />
+            >
+              {heights > 0 && (
+                <Percent
+                  value={heights}
+                  disabled={saving}
+                  set={(heights) => choose({ ...all, heights })}
+                />
+              )}
+            </Part>
             <Part
               title="Old people"
               about="They keep the body that they have, unless you choose a shape for them. If this is on, they get one by chance too."
@@ -1439,6 +1448,43 @@ function Now({
     </Part>
   )
 }
+/** In percent: what the switch starts with, and the most that the program takes. */
+const [HEIGHTS, MOST_HEIGHTS] = [4, 10]
+/** How much smaller or taller people can be. */
+function Percent({
+  value,
+  disabled,
+  set,
+}: {
+  value: number
+  disabled: boolean
+  set: (value: number) => void
+}) {
+  const [draft, setDraft] = useState(String(value))
+  useEffect(() => setDraft(String(value)), [value])
+  return (
+    <label className="percent t-small">
+      Height variation
+      <input
+        type="number"
+        min={1}
+        max={MOST_HEIGHTS}
+        aria-label="Height variation in percent"
+        value={draft}
+        disabled={disabled}
+        onChange={(e) => setDraft(e.currentTarget.value)}
+        ref={settled((text) => {
+          // Without a number it stays as it was.
+          const now = Math.min(MOST_HEIGHTS, Math.max(1, Math.round(+text || value)))
+          setDraft(String(now))
+          if (now !== value) set(now)
+        })}
+      />
+      %<span className="muted">From 1 to {MOST_HEIGHTS}</span>
+    </label>
+  )
+}
+
 /** Many bandits have many looks. */
 const MOST = 12
 

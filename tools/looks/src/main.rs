@@ -572,7 +572,7 @@ fn write(
         (shapes && !engine && !has("OBody.dll"), for_shapes),
         (skins && !engine && !has("OSkin.dll"), for_skins),
         (painted && !engine, for_tattoos),
-        (rules.heights && !engine, for_heights),
+        (rules.heights > 0 && !engine, for_heights),
         (rules.player.is_some() && !engine && !has_menu, for_player),
     ] {
         if missing {

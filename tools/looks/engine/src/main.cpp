@@ -620,7 +620,7 @@ namespace
 			}
 		}
 		if (count) {
-			SKSE::log::info("{} adults are a little smaller or taller.", count);
+			SKSE::log::info("{} adults are smaller or taller.", count);
 		}
 	}
 

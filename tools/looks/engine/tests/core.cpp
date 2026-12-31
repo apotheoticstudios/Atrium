@@ -46,7 +46,7 @@ static void reads_what_the_tool_writes(const std::string& a_sample)
 	CHECK(list.skins[0].textures.at("femalebody_1.dds") == "textures\\oskin\\fair\\femalebody_1.dds");
 	CHECK(list.paints.size() == 4 && list.paints[0].parts.size() == 2);
 	CHECK(list.paints[0].parts[1].area == Area::hands && list.paints[3].parts[0].area == Area::face);
-	CHECK(list.looks.size() == 4 && list.looks[0].sex == 'f' && list.looks[1].sex == 'm' && list.looks[1].height);
+	CHECK(list.looks.size() == 4 && list.looks[0].sex == 'f' && list.looks[1].sex == 'm' && list.looks[1].height == 4);
 	CHECK(list.looks[0].paints.size() == 2 && !list.looks[0].paints[0].color);
 	CHECK(list.looks[0].paints[1].color == 0x7A1F1F && list.looks[0].paints[1].chance == 30);
 	CHECK(list.plugins.size() == 3 && list.plugins[1].name == "Gerda.esp" && list.plugins[2].npcs.empty());
@@ -72,7 +72,7 @@ static void refuses_what_is_wrong(const std::string& a_sample)
 	for (const auto* wrong : {
 			 "", "end\t1\n", "npc\tA\t-\nend\t1\n", "plugin\tA\nnpc\tA\t0\nend\t1\n", "plugin\tA\nnpc\tX\t-\nend\t1\n",
 			 "plugin\tA\nnpc\tA\nend\t1\n", "plugin\tA\nnpc\tA\t-\t\nend\t1\n", "plugin\tA\nnpc\tA\t-\tX\nend\t1\n", "plugin\tA\nnpc\tA\t-\t1\t1\nend\t1\n", "plugin\tA\nnpc\tAg\t-\nend\t1\n", "slider\tA\t0\t0\nend\t0\n", "shape\tA\nslider\tA\t0\tb\nend\t0\n",
-			 "height\nend\t0\n", "look\tf\t-\t-\nheight\t1\nend\t0\n", "texture\ta\tb\nend\t0\n", "part\tbody\ta\nend\t0\n", "paint\tA\npart\ttail\ta\nend\t0\n",
+			 "height\t4\nend\t0\n", "look\tf\t-\t-\nheight\nend\t0\n", "look\tf\t-\t-\nheight\t0\nend\t0\n", "look\tf\t-\t-\nheight\t11\nend\t0\n", "texture\ta\tb\nend\t0\n", "part\tbody\ta\nend\t0\n", "paint\tA\npart\ttail\ta\nend\t0\n",
 			 "shape\tA\nlook\tf\t1:0;\t-\nend\t0\n", "shape\tA\nlook\tf\t0:0\t-\nend\t0\n", "shape\tA\nlook\tf\t1:1\t-\nend\t0\n", "shape\tA\nlook\tf\t10001:0\t-\nend\t0\n", "shape\tA\nlook\tf\t1:0:0\t-\nend\t0\n",
 			 "look\tx\t-\t-\nend\t0\n", "look\tf\t0\t-\nend\t0\n", "look\tf\t-\t0\nend\t0\n",
 			 "paints\t100\t-\t-\nend\t0\n", "look\tf\t-\t-\npaints\t100\t-\t0\nend\t0\n",
@@ -169,16 +169,20 @@ static void chooses_the_same_each_time(const std::string& a_sample)
 
 static void heights_differ_a_little()
 {
-	const auto           list = read("Atrium looks 2\nlook\tf\t-\t-\nheight\nlook\tf\t-\t-\nend\t0\n");
+	const auto           list = read("Atrium looks 2\nlook\tf\t-\t-\nheight\t4\nlook\tf\t-\t-\nlook\tf\t-\t-\nheight\t10\nend\t0\n");
 	std::array<int, 105> all{};
 	double               sum = 0;
+	float                least = 1, most = 1;
 	for (std::uint32_t who = 0; who < 25000; ++who) {
+		least = std::min(least, height_of(list.looks[2], who));
+		most = std::max(most, height_of(list.looks[2], who));
 		const auto height = height_of(list.looks[0], who);
 		CHECK(height >= 0.96f && height <= 1.04f && height == height_of(list.looks[0], who));
 		CHECK(height_of(list.looks[1], who) == 1.0f);
 		++all[static_cast<std::size_t>(std::lround(height * 100))];
 		sum += height;
 	}
+	CHECK(least == 0.9f && most == 1.1f);
 	// Nobody is smaller on the whole, most are near the middle, and some are at each end.
 	CHECK(std::abs(sum / 25000 - 1.0) < 0.001);
 	CHECK(all[100] > 4500 && all[100] < 5500 && all[96] > 800 && all[96] < 1200 && all[104] > 800 && all[104] < 1200);

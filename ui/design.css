@@ -7014,6 +7014,25 @@ body {
 .at-pane .slide > .muted {
   flex-basis: 80px;
 }
+.at-pane .percent {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+.at-pane .percent > input {
+  box-sizing: border-box;
+  width: 56px;
+  height: 28px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  font: inherit;
+}
+.at-pane .percent > .muted {
+  margin-left: var(--space-2);
+}
 .at-pane .kids {
   display: grid;
   gap: var(--space-2);
