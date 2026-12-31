@@ -6,6 +6,7 @@ import {
   Everybody,
   NOBODY,
   Kept,
+  LastGame,
   ONE,
   Other,
   plainer,
@@ -22,7 +23,7 @@ import {
 import { RailLine } from './Rail'
 import { people, same, type Mirror } from './dress'
 import { nameOf, Picture, usePictures } from './Garments'
-import { count, list, moment, sized } from './words'
+import { count, list, sized } from './words'
 
 const ALL = '*'
 const NONE: LooksRules = { everybody: false, rules: [], player: null }
@@ -811,31 +812,7 @@ export function Looks({
               </p>
             )}
             <Problems plan={plan} disabled={saving} open={open} />
-            {played && !zero && (
-              <Part
-                title="In your last game"
-                aside={<span className="t-small muted">{moment(played.at)}</span>}
-                about={[
-                  ...(played.people
-                    ? [
-                        `${people(played.people)} near you had a look` +
-                          (played.such_as.length ? `, such as ${list(played.such_as)}` : ''),
-                      ]
-                    : []),
-                  ...played.notes,
-                ].join('. ')}
-              >
-                {played.problems.length > 0 && (
-                  <ul className="at-facts problems">
-                    {played.problems.map((problem) => (
-                      <li key={problem}>
-                        <span className="t-body">{problem.replace(/\.?$/, '.')}</span>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </Part>
-            )}
+            {played && !zero && <LastGame played={played} got="a look" />}
             {!everybody && !shared.length && personal.length > 0 && (
               <Part
                 title={`${list(personal.map(({ name }) => name))} ${personal.length === 1 ? 'keeps' : 'keep'} what you chose`}
@@ -1076,12 +1053,15 @@ function summary({ presets, skins, paints, chance, stay }: LooksRule) {
 
 function about(one: NonNullable<NonNullable<Mirror['is']>['plan']>['npcs'][number]) {
   // Several people in one line have several shapes, and a list of names says nothing.
-  const shape = one.shape?.replace(
-    /^one of (.*) and (\d+) more$/,
-    (_, names: string, more: string) => `one of ${names.split(', ').length + +more} shapes`,
-  )
-  const things = [shape, one.skin, ...one.paints].filter(Boolean)
-  if (things.length) return plainer(things.join(' + '))
+  const shape = one.shape
+    ?.replace(
+      /^one of (.*) and (\d+) more$/,
+      (_, names: string, more: string) => `one of ${names.split(', ').length + +more} shapes`,
+    )
+    .replace(/^one of (.*), (.*)$/, '$1 or $2')
+  const others = [one.skin, ...one.paints].filter((thing) => thing != null)
+  const things = [shape, list(others)].filter(Boolean)
+  if (things.length) return plainer(things.join(' with '))
   const why = new Set([one.shape_by, one.skin_by].filter((by) => by !== NOBODY).map(plainer))
   return ['As in the game', ...(why.size ? [[...why].join('. ')] : [])].join(': ')
 }

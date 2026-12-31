@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import type { Clothing, ClothingRules } from '../clothing'
 import { useKept } from '../kept'
-import type { Looks, LooksPlayed, LooksRules } from '../looks'
+import type { Looks, LooksPlayed as Played, LooksRules } from '../looks'
 import type { Desk, MadeMod } from '../requests'
 import type { Target } from '../types'
 import { failure } from './failure'
@@ -15,6 +15,8 @@ type Craft<Rules, Is> = {
   none: Rules
   look: (desk: Desk, of: { target: Target; rules: Rules }) => Promise<Is>
   keep: (desk: Desk, of: { target: Target; rules: Rules }) => Promise<MadeMod>
+  /** What it did in the last game. */
+  played: (desk: Desk) => Promise<Played | null>
   /** Whether anybody in the game is not as before. */
   gives: (is: Is, rules: Rules) => boolean
   words: { saved: string; failed: string; gone: string; used: string; nobody: string }
@@ -24,6 +26,7 @@ const CLOTHES: Craft<ClothingRules, Clothing> = {
   none: { rules: [], clothes: {} },
   look: (desk, of) => desk.ask('clothing', of),
   keep: (desk, of) => desk.ask('keepClothing', of),
+  played: (desk) => desk.ask('clothingPlayed', {}),
   gives: ({ plan }) => !!plan?.npcs.length,
   words: {
     nobody: 'Nobody gets new clothes with this list.',
@@ -38,6 +41,7 @@ const LOOKS: Craft<LooksRules, Looks> = {
   none: { everybody: false, rules: [], player: null },
   look: (desk, of) => desk.ask('looks', of),
   keep: (desk, of) => desk.ask('keepLooks', of),
+  played: (desk) => desk.ask('looksPlayed', {}),
   gives: ({ plan }, { player, heights }) =>
     player !== null ||
     !!heights ||
@@ -66,6 +70,8 @@ type Maker = {
   told: () => void
   /** A deploy or purge goes on. */
   busy: boolean
+  /** Skyrim runs. */
+  playing: boolean
   /** The folder of the game matches the profile. */
   done: boolean
   save: () => Promise<Target>
@@ -81,32 +87,8 @@ type Maker = {
 
 /** Dresses people by rules, with the program for that. */
 export const useClothing = (maker: Maker, open: boolean) => useCraft(CLOTHES, maker, open)
-/** The same for their shapes, skins and paints, and what the last game did with them. */
-export function useLooks(maker: Maker & { playing: boolean }, open: boolean) {
-  const { desk, playing } = maker
-  const looks = useCraft(LOOKS, maker, open)
-  const [played, setPlayed] = useState<LooksPlayed | null>(null)
-  /** Which game somebody has seen that for. */
-  const [seen, setSeen] = useKept('looksSeen', 0)
-  const on = !!looks.is?.saved
-  useEffect(() => {
-    if (!desk || playing || !(on || open)) return
-    let wanted = true
-    // An older program does not know it.
-    desk.ask('looksPlayed', {}).then(
-      (is) => wanted && setPlayed(is),
-      () => {},
-    )
-    return () => {
-      wanted = false
-    }
-  }, [desk, playing, on, open])
-  useEffect(() => {
-    if (open && played) setSeen(played.at)
-  }, [open, played])
-  const failed = on && played && !played.people && played.at > seen
-  return { ...looks, played, failed: failed ? played.problems[0] : undefined }
-}
+/** The same for their shapes, skins and paints. */
+export const useLooks = (maker: Maker, open: boolean) => useCraft(LOOKS, maker, open)
 
 function useCraft<Rules, Is extends { saved: Rules | null }>(
   craft: Craft<Rules, Is>,
@@ -115,7 +97,7 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
   open: boolean,
 ) {
   const { none, words } = craft
-  const { desk, there, profile, deployed, version, told, busy, done } = maker
+  const { desk, there, profile, deployed, version, told, busy, playing, done } = maker
   const { save, newest, added, turnOff, deploy, show } = maker
   const [now, setNow] = useState<{ profile: string; is: Is; rules: Rules; turn: number }>()
   const [error, setError] = useState('')
@@ -212,10 +194,35 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
     }
   }
   const is = deployed && now?.profile === profile ? now?.is : undefined
+
+  const [played, setPlayed] = useState<Played | null>(null)
+  /** Which game somebody has seen that for. */
+  const [seen, setSeen] = useKept(craft.key + 'Seen', 0)
+  const on = !!is?.saved
+  useEffect(() => {
+    if (!desk || playing || !(on || open)) return
+    let wanted = true
+    // An older program does not know it.
+    craft.played(desk).then(
+      (is) => wanted && setPlayed(is),
+      () => {},
+    )
+    return () => {
+      wanted = false
+    }
+  }, [craft, desk, playing, on, open])
+  useEffect(() => {
+    if (open && played) setSeen(played.at)
+  }, [open, played])
+  const failed = on && played && !played.people && played.at > seen
   return {
     is,
     /** Something was chosen in this profile. */
     used: is && !same(rules, none),
+    /** What it did in the last game. */
+    played,
+    /** What went wrong there, until somebody has seen it. */
+    failed: failed ? played.problems[0] : undefined,
     /** The rules have changed since the program looked at them. */
     looking: !!is && (now!.rules !== rules || now!.turn !== turn),
     error,

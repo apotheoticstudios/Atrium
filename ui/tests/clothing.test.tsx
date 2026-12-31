@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { act } from 'react'
 import { expect, test } from 'vitest'
 import type { Clothing, ClothingRules } from '../clothing'
+import type { LooksPlayed } from '../looks'
 import type { Desk } from '../requests'
 import type { NexusSource } from '../types'
 import {
@@ -363,6 +364,9 @@ const PLAN: Clothing = {
   people: { never: [], followers: false },
 }
 /** The page with this answer, and the rules that it sent. */
+/** What the clothes did in the last game. */
+let played: LooksPlayed | null = null
+
 async function made(
   plan: (rules: ClothingRules) => Clothing | string,
   draw = (things: string[]) =>
@@ -380,6 +384,7 @@ async function made(
       return body.rules.rules.length ? is : { ...is, plan: null, needed: !!is.saved }
     }
     if (type === 'clothingPictures') return draw((body as unknown as { things: string[] }).things)
+    if (type === 'clothingPlayed') return played
     if (type === 'keepClothing') throw { code: 'CLOTHING', message: 'The disk is full.' }
     return desk.ask(type as never, body as never)
   }) as Desk['ask']
@@ -388,6 +393,27 @@ async function made(
   await show({ desk: { ...desk, ask } })
   return sent
 }
+
+test('it says who came near in the last game, and what went wrong there', async () => {
+  const last = () =>
+    [...document.querySelectorAll('.at-pane .part')].find((part) =>
+      part.textContent!.startsWith('In your last game'),
+    )?.textContent
+  const saved = { rules: [PLAN.everyone[1]!], clothes: {} }
+  const old = 'The mods have changed since you saved the clothes'
+  played = { at: Date.now(), people: 0, such_as: [], problems: [old], notes: [] }
+  await made(() => ({ ...PLAN, saved, needed: false }))
+  await until(() => !!last())
+  expect(last()).toContain(old + '.')
+  await press('Close')
+  // Somebody has seen it.
+  await until(() => state() === 'In the game')
+  played = { ...played, people: 12, such_as: ['Hulda', 'Guard: Riften'], problems: [] }
+  await press('Run NPC clothing')
+  await until(() => !!last()?.includes('12'))
+  expect(last()).toContain('12 people near you had new clothes, such as Hulda and Guard: Riften')
+  played = null
+})
 
 test('it only offers groups that are in the game, and finds somebody in a long list', async () => {
   const sent = await made(() => PLAN)

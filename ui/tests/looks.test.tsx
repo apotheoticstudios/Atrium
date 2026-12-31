@@ -118,7 +118,7 @@ test('one press gives everyone a look, and nothing changes before the second one
   expect(document.querySelector('[aria-label="Tools, looks not saved yet"]')).not.toBeNull()
   expect(button('A look for everyone')!.textContent).toBe('On')
   await find('of the')
-  expect(lines()[0]).toEqual(['First of the Guards', 'Slim + Fair, Rough'])
+  expect(lines()[0]).toEqual(['First of the Guards', 'Slim with Fair, Rough'])
   expect(existsSync(LIST())).toBe(false)
 
   // The window also shows what the deploy says.
@@ -200,7 +200,7 @@ test('a group has its own look, and stands in its place', async () => {
   expect(chosen('How many of Farmers get a tattoo')).toEqual(['All of them'])
   await looked()
   await find('of the')
-  expect(lines()[2]).toEqual(['First of the Farmers', 'Rough + Leaf'])
+  expect(lines()[2]).toEqual(['First of the Farmers', 'Rough and Leaf'])
   // Several can count, and without any it is as before.
   await go('Farmers')
   await choose('Skin for Farmers', 'Fair')
@@ -258,7 +258,7 @@ test('one press leaves somebody alone, in the next deploy too', async () => {
   expect(lines().slice(0, 3)).toEqual([
     ['First of the Guards', 'As in the game: you chose it', 'Never changes'],
     ['Second of the Guards', 'As in the game: you chose it', 'Never changes'],
-    ['First of the Farmers', 'Slim + Fair, Rough'],
+    ['First of the Farmers', 'Slim with Fair, Rough'],
   ])
   await go('Everyone')
   expect(followers()).toBe('Off')
@@ -390,7 +390,7 @@ test('it offers only what is there, and finds somebody in a long list', async ()
   expect(lines()).toHaveLength(100)
   expect(lines()[0]![0]).toBe('Guard 0')
   await find('guard 149')
-  expect(lines()).toEqual([['Guard 149', 'one of A, B']])
+  expect(lines()).toEqual([['Guard 149', 'A or B']])
   await press('Save and deploy')
   await until(() => document.querySelector('.at-note'))
   expect(text('.at-note')).toContain('Can’t save the looksThe disk is full.')
@@ -1044,7 +1044,7 @@ test('somebody with several records is one person', async () => {
   await press('Give everyone a look')
   await looked()
   await find('ulfric')
-  expect(lines()).toEqual([['Ulfric', 'one of A, B']])
+  expect(lines()).toEqual([['Ulfric', 'A or B']])
   await press('Ulfric')
   await press('Never change: Ulfric')
   expect(new Set(never)).toEqual(new Set(['1', '2']))
@@ -1056,7 +1056,7 @@ test('its window looks again after a change of the profile, deployed or not', as
   await until(() => status().startsWith('4 people'))
   await find('of the')
   const first = () => lines()[0]?.[1]
-  expect(first()).toBe('Slim + Fair, Rough')
+  expect(first()).toBe('Slim with Fair, Rough')
   await press('Close')
   await visit('mods')
   const row = [...document.querySelectorAll('.at-mod')].find((row) =>

@@ -40,6 +40,7 @@ import {
   apart,
   Everybody,
   Kept,
+  LastGame,
   ONE,
   Other,
   put,
@@ -114,7 +115,7 @@ export function Clothing({
   children: ReactNode
 }) {
   const { is, looking, error, saving, busy, rules: all, choose } = maker
-  const { neverChange, person, followersToo } = maker
+  const { neverChange, person, followersToo, played } = maker
   const [first] = useState(() => who && together(all.rules, who))
   const [at, setAt] = useState(first ? ONE + first.ids[0] : EVERYONE)
   const [query, setQuery] = useState('')
@@ -958,6 +959,7 @@ export function Clothing({
                 their own, such as quest characters, stay as they are.
               </p>
             )}
+            {played && !zero && <LastGame played={played} got="new clothes" />}
             {!shared.length && personal.length > 0 && (
               <Part
                 title={`${list(personal.map(({ name }) => name))} ${personal.length === 1 ? 'keeps' : 'keep'} what you chose`}

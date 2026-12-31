@@ -6,7 +6,8 @@ import { people, type Mirror, type Wardrobe } from './dress'
 import { failure } from './failure'
 import { nameOf, Picture, type Pictures } from './Garments'
 import { hint } from './Hint'
-import { count, list } from './words'
+import type { LooksPlayed } from '../looks'
+import { count, list, moment } from './words'
 
 /** How many lines there are at once. */
 const MOST = 100
@@ -34,6 +35,32 @@ export const Other = ({ name, n = 1, go }: { name: string; n?: number; go?: () =
       </button>
     )}
   </div>
+)
+/** What a tool for people did in the last game. */
+export const LastGame = ({ played, got }: { played: LooksPlayed; got: string }) => (
+  <Part
+    title="In your last game"
+    aside={<span className="t-small muted">{moment(played.at)}</span>}
+    about={[
+      ...(played.people
+        ? [
+            `${people(played.people)} near you had ${got}` +
+              (played.such_as.length ? `, such as ${list(played.such_as)}` : ''),
+          ]
+        : []),
+      ...played.notes,
+    ].join('. ')}
+  >
+    {played.problems.length > 0 && (
+      <ul className="at-facts problems">
+        {played.problems.map((problem) => (
+          <li key={problem}>
+            <span className="t-body">{problem.replace(/\.?$/, '.')}</span>
+          </li>
+        ))}
+      </ul>
+    )}
+  </Part>
 )
 /** What the place of one person starts with. No group has a name like that. */
 export const ONE = '\n'
@@ -185,7 +212,9 @@ export function Everybody({
                 </button>
                 <span className="t-small muted">
                   {many || things.length < 2
-                    ? list(gets.map(({ name }) => name))
+                    ? gets.some(({ name }) => name.includes(', '))
+                      ? gets.map(({ name }) => name).join('; ')
+                      : list(gets.map(({ name }) => name))
                     : `${things[0]!.name} or ${things.length > 2 ? count(things.length - 1, 'other') : things[1]!.name}`}
                 </span>
                 {(stays || many) && (

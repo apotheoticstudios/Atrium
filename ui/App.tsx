@@ -579,6 +579,7 @@ export function App(props: AppProps) {
     version: `${saved?.revision} ${told}`,
     told: tell,
     busy: working,
+    playing: live.some((run) => run.game),
     done,
     save,
     newest: async (id: string) => {
@@ -600,10 +601,7 @@ export function App(props: AppProps) {
     !!launch?.tools.some((tool) => tool.kind === kind && tool.status === 'ready')
   const outfits = useOutfits({ ...maker, there: has('outfits') })
   const clothing = useClothing({ ...maker, there: has('clothing') }, popup?.kind === 'clothing')
-  const looks = useLooks(
-    { ...maker, there: has('looks'), playing: live.some((run) => run.game) },
-    popup?.kind === 'looks',
-  )
+  const looks = useLooks({ ...maker, there: has('looks') }, popup?.kind === 'looks')
   /** What Tools says about one of these windows if nothing waits for the user. */
   const calm = (used: boolean | undefined): Waits | undefined =>
     !current
@@ -613,28 +611,28 @@ export function App(props: AppProps) {
         : used === false
           ? { status: 'Not used yet', text: 'Press Run to see what it does', calm: true }
           : undefined
-  const waits: Record<string, Waits | undefined> = {
-    outfits: outfits.waits ?? calm(outfits.used),
-    clothing: clothing.is?.needed
+  /** What waits in a window that makes a mod for people. */
+  const people = (
+    { is, failed, used }: typeof clothing | typeof looks,
+    what: string,
+  ): Waits | undefined =>
+    is?.needed
       ? {
           status: 'Not saved yet',
           text: 'Something changed since the last save. Press Run, then Save and deploy',
-          news: 'clothes not saved yet',
+          news: what + ' not saved yet',
         }
-      : calm(clothing.used),
-    looks: looks.is?.needed
-      ? {
-          status: 'Not saved yet',
-          text: 'Something changed since the last save. Press Run, then Save and deploy',
-          news: 'looks not saved yet',
-        }
-      : looks.failed
+      : failed
         ? {
             status: 'Did not work',
-            text: `In your last game: ${looks.failed}`,
-            news: 'looks that did not work',
+            text: `In your last game: ${failed}`,
+            news: what + ' that did not work',
           }
-        : calm(looks.used),
+        : calm(used)
+  const waits: Record<string, Waits | undefined> = {
+    outfits: outfits.waits ?? calm(outfits.used),
+    clothing: people(clothing, 'clothes'),
+    looks: people(looks, 'looks'),
   }
   /** Why Skyrim and the tools cannot start now. */
   const held = deploy.run ? HOLDS[deploy.run.kind] : outfits.building ? BUILDING : undefined
