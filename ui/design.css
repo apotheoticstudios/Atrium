@@ -6863,6 +6863,7 @@ body {
 }
 .at-bench .at-logbar:has(> .bk) {
   grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: center;
 }
 .at-bench .at-logbar:has(> .bk ~ .find ~ [role='switch']) {
   grid-template-columns: auto minmax(0, 1fr) auto auto;

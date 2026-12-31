@@ -706,6 +706,19 @@ test('it says who changes with the next save, and one person can get something e
   expect(sent.at(-1)!.turns).toBeUndefined()
 })
 
+test('the switch for followers moves before the program has looked again', async () => {
+  await made(() => PLAN)
+  await press('Dress everyone')
+  await looked()
+  const isOn = () => labelled('New clothes for followers').getAttribute('aria-checked')
+  expect(isOn()).toBe('false')
+  await press('New clothes for followers')
+  expect(isOn()).toBe('true')
+  // This program says that it is still off.
+  await looked()
+  expect(isOn()).toBe('false')
+})
+
 test('three ready starts only move the sliders that there are clothes for', async () => {
   const [game, ...mods] = PLAN.mods
   const all = [{ ...game!, common: { fine: 9 } }, ...mods]

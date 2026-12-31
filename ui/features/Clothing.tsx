@@ -102,11 +102,11 @@ const STARTS: (Tile & { numbers: Record<Kind, number> })[] = [
     numbers: {},
   },
   {
-    ...{ value: 'variety', name: 'More variety', about: 'Some add a hat, a cloak or jewelry' },
+    ...{ value: 'variety', name: 'More variety', about: 'Some wear more on top of their clothes' },
     numbers: { hats: 15, cloaks: 15, jewelry: 15 },
   },
   {
-    ...{ value: 'fine', name: 'Well dressed', about: 'More fine clothes and jewelry' },
+    ...{ value: 'fine', name: 'Well dressed', about: 'Many wear fine clothes' },
     numbers: { fine: 30, jewelry: 30 },
   },
 ]
@@ -400,7 +400,7 @@ export function Clothing({
     return (
       <>
         {all}.{' '}
-        <button className="at-link" onClick={() => go(CHANGES)}>
+        <button className="at-link t-body" onClick={() => go(CHANGES)}>
           {some}
         </button>{' '}
         once you save.
@@ -1633,7 +1633,7 @@ export function Clothing({
           ) : (
             <People
               title="Once you save"
-              lines={lines(changed ?? [], true).map(([one, name, more, things]) => {
+              lines={lines(changed, false).map(([one, name, more, things]) => {
                 const had = [one.id, ...one.other_records].map((id) => was?.[id]).find(Boolean)
                 return [one, name, more + (had ? `. Until now: ${nameOf(had)}` : ''), things]
               })}

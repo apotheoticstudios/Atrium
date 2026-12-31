@@ -91,7 +91,10 @@ export const useClothing = (maker: Maker, open: boolean) => useCraft(CLOTHES, ma
 /** The same for their shapes, skins and paints. */
 export const useLooks = (maker: Maker, open: boolean) => useCraft(LOOKS, maker, open)
 
-function useCraft<Rules, Is extends { saved: Rules | null; people_before?: People | null }>(
+function useCraft<
+  Rules,
+  Is extends { saved: Rules | null; people: People; people_before?: People | null },
+>(
   craft: Craft<Rules, Is>,
   maker: Maker,
   /** Its window is open. */
@@ -192,8 +195,14 @@ function useCraft<Rules, Is extends { saved: Rules | null; people_before?: Peopl
       setSaving(false)
     }
   }
-  /** Keeps something that Atrium adds to the rules itself, so the program has to look again. */
-  async function tell(what: 'neverChange' | 'followersToo' | 'setPeople', of: object) {
+  /** Keeps something that Atrium adds to the rules itself, so the program has to look again. The
+   * window already shows it while that goes on. */
+  async function tell(
+    what: 'neverChange' | 'followersToo' | 'setPeople',
+    of: object,
+    next: (people: People) => People,
+  ) {
+    setNow((now) => now && { ...now, is: { ...now.is, people: next(now.is.people) } })
     try {
       await desk!.ask(what, { profileId: profile!, ...of })
       unsay()
@@ -248,7 +257,7 @@ function useCraft<Rules, Is extends { saved: Rules | null; people_before?: Peopl
     undo:
       is && !busy && now!.of === deployed && (isOther || before)
         ? () => {
-            if (before) void tell('setPeople', { people: before })
+            if (before) void tell('setPeople', { people: before }, () => before)
             if (isOther) choose(is.saved ?? none)
           }
         : undefined,
@@ -260,8 +269,13 @@ function useCraft<Rules, Is extends { saved: Rules | null; people_before?: Peopl
     choose,
     /** What the window still knows about this profile when it opens again. At first it is this. */
     memory: <Past extends object>(first: Past) => (memory.current[profile!] ??= first) as Past,
-    neverChange: (ids: string[], on: boolean) => void tell('neverChange', { ids, on }),
-    followersToo: (on: boolean) => void tell('followersToo', { on }),
+    neverChange: (ids: string[], on: boolean) =>
+      void tell('neverChange', { ids, on }, ({ never, followers }) => {
+        const others = never.filter((id) => !ids.includes(id))
+        return { never: on ? [...others, ...ids] : others, followers }
+      }),
+    followersToo: (on: boolean) =>
+      void tell('followersToo', { on }, ({ never }) => ({ never, followers: on })),
     /** Who decides the clothes, the shape and so on of somebody. */
     person: (id: string) => desk!.ask('person', { target: { id: profile!, revision: 0 }, id }),
     pictures: (things: string[]) =>
