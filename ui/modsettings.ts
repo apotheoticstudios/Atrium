@@ -56,8 +56,8 @@ export type ModMenu = {
 }
 /** How it stands with settings that are set in every save. */
 export type Saves = {
-  /** The part that does it is not in the profile yet, or an older one is. */
-  engine: 'ready' | 'old' | 'on'
+  /** The part that does it is not in the profile yet, or an older one is, or SkyUI is missing. */
+  engine: 'ready' | 'skyui' | 'old' | 'on'
   on: boolean
   /** The next save that is loaded gives all its settings to the others. */
   take: boolean

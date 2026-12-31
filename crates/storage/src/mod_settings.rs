@@ -7,6 +7,7 @@ use crate::{
     helper::{inside, Helper},
     launcher::is_regular,
     library,
+    outfits::Answers,
     path_key::fold,
     preview::{self, Analysis, Provider},
     read_rows,
@@ -17,7 +18,7 @@ use crate::{
 };
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
-use serde_json::{Map, Value};
+use serde_json::{json, Map, Value};
 use std::{
     collections::{BTreeMap, HashMap, HashSet},
     ffi::OsStr,
@@ -611,7 +612,7 @@ fn decided(own: &Own, text: &[u8]) -> Option<Map<String, Value>> {
     let mut list: Map<String, Value> = serde_json::from_slice(text).ok()?;
     if own.kind == "outfits" {
         // The rest is about the mods on this PC.
-        list.retain(|name, _| name == "bodies" || name == "presets");
+        list = serde_json::from_value(json!(Answers::saved(text))).ok()?;
     }
     Some(list)
 }
@@ -1327,7 +1328,7 @@ mod tests {
         assert_eq!(again(&mut world).unwrap_err().code, "NO_CHANGED_SETTINGS");
 
         let outfits =
-            r#"{"bodies":["3BA"],"noFiles":["meshes\\a"],"presets":["3BA=Mine"],"without":[]}"#;
+            r#"{"bodies":["3BA"],"leave":["meshes\\b"],"noFiles":["meshes\\a"],"presets":["3BA=Mine"],"sets":["Robe"],"without":[]}"#;
         decide(&mut world, 0, outfits);
         let made = again(&mut world).unwrap();
         let expected = json!({
@@ -1347,7 +1348,9 @@ mod tests {
             let file = data(world).join("Atrium lists").join(name);
             serde_json::from_slice::<Value>(&fs::read(file).unwrap()).unwrap()
         };
-        let answers = json!({ "bodies": ["3BA"], "presets": ["3BA=Mine"] });
+        let answers = json!({
+            "bodies": ["3BA"], "leave": ["meshes\\b"], "presets": ["3BA=Mine"], "sets": ["Robe"],
+        });
         assert_eq!(read(&world, "outfits.json"), answers);
 
         // Without the mods of the tools, a newer version still has what the last one had.

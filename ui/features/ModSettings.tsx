@@ -45,6 +45,7 @@ type Before = { at: number; profile: string; id: string; value: Value }
 const LOG = 'changed-settings'
 const LATEST = 500
 const TWICE: Worst = { icon: 'warning', name: 'A key does two things', color: 'warning' }
+const TWICE_NOW = 'Keys that do more than one thing'
 const NOT_SET: Worst = { icon: 'warning', name: 'Something is not set', color: 'warning' }
 const idOf = (menu: ModMenu, setting: ModSetting) => menu.name + '\n' + setting.id
 /** Two versions of a mod can write its name in different ways. */
@@ -87,9 +88,13 @@ type Props = {
   /** For a new mod in the library. */
   refresh: () => Promise<unknown>
   tell: (note: Note) => void
+  /** The way to a mod that is missing. */
+  supply: (page: number, name: string) => ReactNode
   close: () => void
   /** Opens this window again afterwards, at another place if there is one. */
   deploy: { off?: string; go: (at?: string) => void }
+  /** What Atrium says meanwhile. */
+  children?: ReactNode
 }
 /** Files have names such as `bShowNumbers` or `max_size`, with a letter for the kind before them. */
 export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
@@ -116,8 +121,10 @@ export function ModSettings({
   save,
   refresh,
   tell,
+  supply,
   close,
   deploy,
+  children,
 }: Props) {
   const there = installed?.deployed?.id === profile.id
   const [all, setAll] = useState<Found>()
@@ -268,16 +275,17 @@ export function ModSettings({
         made.files && `${count(made.files, 'file')} with changed settings`,
         tools && `your choices in ${tools}`,
       ]
-      const all = what.filter(Boolean).join(' and ')
-      const text = [`${all[0].toUpperCase()}${all.slice(1)}, for a collection.`]
+      const text = [
+        `It is in your list of mods now, with ${what.filter(Boolean).join(' and ')}.`,
+        'A collection can bring it along.',
+      ]
       if (made.private.length)
         text.push(
           `Not in it: ${list(made.private)}, because of a key, a password or a folder with your name.`,
         )
       const files = made.private.length > 3 ? made.private : undefined
-      const note = { title: 'Saved ' + made.name, text: text.join(' '), files }
+      const note = { title: `Made the mod “${made.name}”`, text: text.join(' '), files }
       tell({ kind: made.private.length ? 'warning' : 'check', ...note })
-      close()
     } catch (err) {
       setError(failure(err).message)
     }
@@ -350,11 +358,10 @@ export function ModSettings({
     return {
       count: lines(sorted).length,
       parts: [
-        { title: 'Keys that do more than one thing', lines: lines(twice) },
+        { title: TWICE_NOW, lines: lines(twice) },
         { title: 'Other keys', lines: lines(used.filter((one) => !twice.includes(one))) },
         { title: 'Without a key', lines: byKey.get(0) ?? [] },
       ].filter(({ lines }) => lines.length),
-      twice: twice.length > 0,
     }
   }, [all, idle])
   const wanted = query.trim().toLowerCase()
@@ -461,6 +468,7 @@ export function ModSettings({
       <Bench
         title="Mod settings"
         close={close}
+        note={children}
         state={
           !there
             ? `Deploy ${profile.name} to see the settings of its mods here.`
@@ -506,20 +514,27 @@ export function ModSettings({
         return was === undefined || was === valueOf(menu, setting) ? [] : [{ menu, setting, was }]
       }),
   )
+  /** What else the key of a setting does now. */
+  const alsoOf = ({ menu, setting }: Line) => {
+    if (setting.kind !== 'key' || idle(menu, setting)) return []
+    const value = valueOf(menu, setting)
+    const same = (keys.get(value) ?? []).filter(
+      (other) =>
+        idOf(other.menu, other.setting) !== idOf(menu, setting) &&
+        !isMeant(other, { menu, setting, value }),
+    )
+    // Only the first ones have room.
+    const game = all.game.filter(({ key }) => key === value)
+    return [
+      ...game.map(({ title }) => `Skyrim (“${title}”)`),
+      ...same.map((other) => `${plain(other.menu.title)} (“${nameOf(other.setting)}”)`),
+    ]
+  }
+  const isTwice = (line: Line) => alsoOf(line).length > 0
   const rowOf = (menu: ModMenu, setting: ModSetting, before?: Before, use?: Value) => {
     const id = idOf(menu, setting)
     const value = valueOf(menu, setting)
-    const others: string[] = []
-    const why = idle(menu, setting)
-    if (setting.kind === 'key' && !why) {
-      const same = (keys.get(value) ?? []).filter(
-        (other) =>
-          idOf(other.menu, other.setting) !== id && !isMeant(other, { menu, setting, value }),
-      )
-      // Only the first ones have room.
-      for (const { title, key } of all.game) if (key === value) others.push(title + ' (Skyrim)')
-      others.push(...same.map((o) => `${nameOf(o.setting)} (${plain(o.menu.title)})`))
-    }
+    const others = alsoOf({ menu, setting })
     return (
       <Row
         key={before ? id + before.at : id}
@@ -529,10 +544,11 @@ export function ModSettings({
         error={refused.get(id)}
         also={
           others.length
-            ? `Also ${list(others)}` + (free.length ? `. Free: ${list(free.map(keyName))}` : '')
+            ? `Also used by ${list(others)}` +
+              (free.length ? `. Free: ${list(free.map(keyName))}` : '')
             : undefined
         }
-        idle={why}
+        idle={idle(menu, setting)}
         disabled={!!off}
         set={(value, reset) => void change(menu, setting, value, reset)}
         keep={(on) => void inSaves({ kind: 'keep', name: menu.name, id: setting.id, on })}
@@ -549,15 +565,16 @@ export function ModSettings({
   const kept = all.mods.flatMap(({ pages }) =>
     pages.flatMap(({ settings }) => settings.filter(({ kept }) => kept)),
   )
-  const running = saves?.engine !== 'ready' && saves?.on
+  const isIn = !!saves && saves.engine !== 'ready' && saves.engine !== 'skyui'
+  const running = isIn && saves.on
   const troubled =
     running &&
     (saves.others.length > 0 || kept.some(({ failed }) => failed) || saves.engine === 'old')
   /** The switch in the head: for everything, or for the open mod. */
   const every = onSaves
-    ? saves.engine === 'ready'
-      ? undefined
-      : { name: '', on: saves.on }
+    ? isIn
+      ? { name: '', on: saves.on }
+      : undefined
     : running && open && (open.menu.leftOut || inASave(open.menu))
       ? { name: open.menu.name, on: !open.menu.leftOut }
       : undefined
@@ -578,6 +595,7 @@ export function ModSettings({
     <Bench
       title="Mod settings"
       close={close}
+      note={children}
       state={
         error ? (
           <span className="warning" role="alert">
@@ -598,19 +616,19 @@ export function ModSettings({
             <button
               className="at-btn t-strong"
               disabled={!!off || state === 'Saving'}
-              {...hint('Everything that you changed since this window opened')}
+              {...hint('Everything as it was when this window opened, also what you reset')}
               onClick={() =>
                 undo.forEach(({ menu, setting, was }) => void change(menu, setting, was))
               }
             >
-              Undo changes
+              Undo {count(undo.length, 'change')}
             </button>
           )}
           <button
             className="at-btn t-strong"
             disabled={!!off || state === 'Saving'}
             {...hint(
-              'One mod with all changed settings, and your choices in the tools for outfits and NPCs. A collection can bring it along. This profile then has its own.',
+              'Puts all changed settings, and your choices in the tools for outfits and NPCs, into one mod. A collection can bring it along.',
             )}
             onClick={() => void makeMod()}
           >
@@ -634,7 +652,7 @@ export function ModSettings({
                 name="All keys"
                 about="The keys of all mods, first those that do more than one thing"
                 here={onKeys}
-                worst={allKeys.twice ? TWICE : undefined}
+                worst={allKeys.parts.some(({ lines }) => lines.some(isTwice)) ? TWICE : undefined}
                 end={allKeys.count.toLocaleString('en-US')}
                 go={() => setChosen(KEYS)}
               />
@@ -764,8 +782,15 @@ export function ModSettings({
             })}
           </Group>
         ) : onKeys ? (
-          allKeys.parts.map(({ title, lines }) => (
-            <Group key={title} title={title}>
+          allKeys.parts.map(({ title, lines }, i) => (
+            <Group
+              key={i}
+              title={
+                title === TWICE_NOW && !lines.some(isTwice)
+                  ? 'Keys that did more than one thing'
+                  : title
+              }
+            >
               {lines.map(({ menu, setting }) => {
                 const help = [plain(menu.title), plain(setting.help)].filter(Boolean).join('\n')
                 return rowOf(menu, { ...setting, help })
@@ -774,7 +799,7 @@ export function ModSettings({
           ))
         ) : onSaves ? (
           <EverySave
-            {...{ saves, mods: all.mods, rowOf }}
+            {...{ saves, mods: all.mods, rowOf, supply }}
             off={busy}
             held={deploy.off}
             change={(change) => void inSaves(change)}
@@ -835,6 +860,7 @@ function EverySave({
   saves,
   mods,
   rowOf,
+  supply,
   off,
   held,
   change,
@@ -842,6 +868,7 @@ function EverySave({
   saves: Saves
   mods: ModMenu[]
   rowOf: (menu: ModMenu, setting: ModSetting) => ReactNode
+  supply: Props['supply']
   off?: string
   /** Why nothing can be deployed now. */
   held?: string
@@ -857,6 +884,16 @@ function EverySave({
       {label}
     </button>
   )
+  if (saves.engine === 'skyui')
+    return (
+      <div className="first">
+        <p className="t-body">
+          Mods that keep their settings in the save show them in a menu of SkyUI. This profile does
+          not have SkyUI, so there is nothing to set yet.
+        </p>
+        {supply(12604, 'SkyUI')}
+      </div>
+    )
   if (saves.engine === 'ready')
     return (
       <div className="first">

@@ -308,14 +308,15 @@ test('everything that changed since the window opened can go back at once', asyn
   const { sent } = await open()
   const marks = () => lines().map((ln) => ln.classList.contains('own'))
   expect(marks()).toEqual([true, true])
-  expect(button('Undo changes')).toBeUndefined()
+  expect(text('.at-bench > footer')).not.toContain('Undo')
   await press('Reset Size')
+  expect(button('Undo 1 change')).toBeDefined()
   expect(marks()).toEqual([false, true])
   await type(row('Shape').querySelector('select')!, '0')
   await act(async () => lines()[1].click())
   await enter(row('Drops').querySelector('input')!, '9')
   sent.length = 0
-  await press('Undo changes')
+  await press('Undo 3 changes')
   await wait()
   expect(sent.map(({ id, value }) => [id, value])).toEqual([
     ['fSize', '1.5'],
@@ -323,7 +324,7 @@ test('everything that changed since the window opened can go back at once', asyn
     ['iDrops:Main', '3'],
   ])
   expect(row('Drops').querySelector('input')!.value).toBe('3')
-  expect(button('Undo changes')).toBeUndefined()
+  expect(text('.at-bench > footer')).not.toContain('Undo')
   expect(marks()).toEqual([true, true])
   expect(text('.at-bench [role=status]')).toBe('2 settings changed, all saved.')
 })
@@ -415,7 +416,7 @@ test('a key is pressed, and says what else it does', async () => {
   await wait()
   expect(sent).toEqual([{ name: 'Lamp', id: 'iKey', value: '25' }])
   expect(says()).toBe('P')
-  const also = 'Also Magic (Skyrim) and Rain key (Quiet Rain)'
+  const also = 'Also used by Skyrim (“Magic”) and Quiet Rain (“Rain key”)'
   expect(row('Lamp key').textContent).toContain(also)
 })
 
@@ -456,10 +457,12 @@ test('all keys are on one page, and those that do two things come first', async 
   expect(groups()).toEqual(before)
   expect(row('Rain key').textContent).not.toContain('Also')
   // G and H are used too, and now B.
-  expect(row('Other key').textContent).toContain('Also Magic (Skyrim). Free: V, N and U')
+  expect(row('Other key').textContent).toContain('Also used by Skyrim (“Magic”). Free: V, N and U')
   await press('Undo Rain key')
   await wait()
-  expect(row('Rain key').textContent).toContain('Also Magic (Skyrim) and Other key (Magic Lamp)')
+  expect(row('Rain key').textContent).toContain(
+    'Also used by Skyrim (“Magic”) and Magic Lamp (“Other key”)',
+  )
   await type(labelled('Search all settings'), 'key')
   expect(text('.at-logbar h2')).toBe('Magic Lamp')
 })
@@ -484,7 +487,7 @@ test('two keys that the author of a mod made the same are no mistake', async () 
   const first = () => groups()[0].slice(1)
   const twice = ['Key A', 'Key B', 'Old key', 'New key', 'Rain key', 'Key C', 'Key D']
   expect(first()).toEqual(twice)
-  expect(row('Key D').textContent).toContain('Also Key C (Magic Lamp)')
+  expect(row('Key D').textContent).toContain('Also used by Magic Lamp (“Key C”)')
   expect(row('Larger').textContent).not.toContain('Also')
   // With a third one from another mod, all of them are named.
   const change = async (name: string, code: string) => {
@@ -496,13 +499,13 @@ test('two keys that the author of a mod made the same are no mistake', async () 
     await wait()
   }
   await change('Rain key', 'KeyG')
-  const all = 'Also Next page (Magic Lamp) and Larger (Magic Lamp)'
+  const all = 'Also used by Magic Lamp (“Next page”) and Magic Lamp (“Larger”)'
   expect(row('Rain key').textContent).toContain(all)
-  expect(row('Larger').textContent).toContain('Also Rain key (Quiet Rain).')
+  expect(row('Larger').textContent).toContain('Also used by Quiet Rain (“Rain key”).')
   // Somebody who changes one to the other can have made a mistake.
   await change('Rain key', 'KeyB')
   await change('Lamp key', 'KeyG')
-  expect(row('Larger').textContent).toContain('Also Lamp key (Magic Lamp)')
+  expect(row('Larger').textContent).toContain('Also used by Magic Lamp (“Lamp key”)')
 })
 
 test('no key is called free if those of Skyrim are not known', async () => {
@@ -510,7 +513,7 @@ test('no key is called free if those of Skyrim are not known', async () => {
   mods.mods[0].pages[0].settings.push(own({ id: 'iB', kind: 'key', title: 'Other key', value: 25 }))
   await open({ mods })
   await act(async () => lineOf('All keys')!.click())
-  expect(row('Rain key').textContent).toContain('Also Other key (Magic Lamp)')
+  expect(row('Rain key').textContent).toContain('Also used by Magic Lamp (“Other key”)')
   expect(row('Rain key').textContent).not.toContain('Free')
 })
 
@@ -540,13 +543,14 @@ test('changed settings can be saved as a mod', async () => {
   })
   await open({ made: () => made() })
   await press('Save as a mod')
-  expect(document.querySelector('.at-bench')).toBeNull()
-  expect(text('body')).toContain('Saved Settings of Default')
-  expect(text('body')).toContain('2 files with changed settings, for a collection.')
+  // The window stays open and says it itself, because nothing behind it can be pressed.
+  expect(text('.at-bench .at-note')).toContain('Made the mod “Settings of Default”')
+  const where = 'It is in your list of mods now, with 2 files with changed settings.'
+  expect(text('.at-bench .at-note')).toContain(where)
+  expect(document.querySelectorAll('.at-note')).toHaveLength(1)
   expect(text('body')).not.toContain('Not in it')
   expect(button('Show files')).toBeUndefined()
   made = () => ({ name: 'Mine', files: 1, lists: [], private: ['SKSE/Plugins/Talk.ini'] })
-  await openMenus()
   await press('Save as a mod')
   expect(text('body')).toContain('Not in it: SKSE/Plugins/Talk.ini, because of a key')
   expect(button('Show files')).toBeUndefined()
@@ -556,24 +560,20 @@ test('changed settings can be saved as a mod', async () => {
     lists: [],
     private: ['1.ini', '2.ini', '3.ini', '4.ini'],
   })
-  await openMenus()
   await press('Save as a mod')
   expect(text('body')).toContain('Not in it: 1.ini, 2.ini and 2 more, because of a key')
   expect(button('Show files')).toBeTruthy()
   made = () => ({ name: 'Mine', files: 0, lists: ['outfits', 'clothing', 'looks'], private: [] })
-  await openMenus()
   await press('Save as a mod')
   const three = 'Outfit builder, NPC clothing and NPC looks'
-  expect(text('body')).toContain(`Your choices in ${three}, for a collection.`)
+  expect(text('body')).toContain(`now, with your choices in ${three}.`)
   expect(text('body')).not.toContain('0 files')
   made = () => ({ name: 'Mine', files: 1, lists: ['looks'], private: [] })
-  await openMenus()
   await press('Save as a mod')
-  expect(text('body')).toContain('1 file with changed settings and your choices in NPC looks, for')
+  expect(text('body')).toContain('1 file with changed settings and your choices in NPC looks.')
   made = () => {
     throw { code: 'NO_CHANGED_SETTINGS', message: 'All settings are as the mods brought them.' }
   }
-  await openMenus()
   await press('Save as a mod')
   expect(text('.at-bench')).toContain('All settings are as the mods brought them.')
   expect(button('Save as a mod')!.disabled).toBe(false)
@@ -757,7 +757,7 @@ test('a setting that does nothing now is off, and says which switch it needs', a
   expect(off()).toEqual([false, false, true, false])
   expect(row('Glow').textContent).toContain('Only with “Lamp burns” off')
   expect(row('Follows').textContent).not.toContain('Only with')
-  expect(row('Lamp key').textContent).toContain('Also Rain key (Quiet Rain)')
+  expect(row('Lamp key').textContent).toContain('Also used by Quiet Rain (“Rain key”)')
   await press('Lamp burns')
   expect(off()).toEqual([false, true, false, true])
   expect(row('Size').textContent).toContain('Only with “Lamp burns” on')
@@ -780,14 +780,15 @@ test('a key that is off now is in nobody’s way, but nobody calls it free', asy
   await act(async () => lineOf('All keys')!.click())
   const before = groups()
   expect(before[0]).toEqual(['Keys that do more than one thing', 'Rain key'])
+  expect(lineOf('All keys')!.textContent).toContain('A key does two things')
   // The switch of Magic Lamp is on, so its key G does nothing.
-  expect(row('Rain key').textContent).toContain('Also Magic (Skyrim). Free: H, V and B')
+  expect(row('Rain key').textContent).toContain('Also used by Skyrim (“Magic”). Free: H, V and B')
   expect(row('Other key').textContent).not.toContain('Also')
   await act(async () => lineOf('Magic Lamp')!.click())
   await press('Lamp burns')
   await act(async () => lineOf('All keys')!.click())
-  expect(row('Lamp key').textContent).toContain('Also Other key (Quiet Rain)')
-  expect(row('Magic key').textContent).toContain('Also Sneak (Skyrim)')
+  expect(row('Lamp key').textContent).toContain('Also used by Quiet Rain (“Other key”)')
+  expect(row('Magic key').textContent).toContain('Also used by Skyrim (“Sneak”)')
   // Everything stays where it is until the window opens again.
   expect(groups()).toEqual(before)
 })
@@ -974,7 +975,7 @@ async function alone(mods: ModSettings, at: string, off?: string) {
         ComponentProps<typeof ModSettingsWindow>,
         'profile' | 'installed'
       >)}
-      {...{ save: same, refresh: same, tell: nothing, close: nothing }}
+      {...{ save: same, refresh: same, tell: nothing, close: nothing, supply: () => null }}
       deploy={{ off, go: nothing }}
       others={[]}
       desk={{ ...desk, ask }}
@@ -1211,6 +1212,44 @@ test('settings in saves say what is missing', async () => {
   expect(say()).not.toContain('nothing was set there')
   expect(button('Update')).toBeDefined()
   expect(say()).toContain('Stay as each save has them: Frost')
+})
+
+test('without SkyUI, the page for all saves says so and leads to it', async () => {
+  const saves: Saves = { ...SAVES, engine: 'skyui', seen: false }
+  await open({ mods: { ...MODS, saves } })
+  expect(lineOf('In every save')!.textContent).toContain('Off')
+  await act(async () => lineOf('In every save')!.click())
+  expect(say()).toContain('This profile does not have SkyUI')
+  expect(button('Turn on')).toBeUndefined()
+  expect(document.querySelector('.at-bench [role=switch][aria-label="In every save"]')).toBeNull()
+  expect(document.querySelector('.at-mcm .first button')!.textContent).toBe('Install')
+})
+
+test('a key that was moved away takes its warning along', async () => {
+  const mods = structuredClone(MODS)
+  Object.assign(mods.mods[1].pages[0].settings[1], { value: 38 })
+  await open({ mods })
+  const marked = () => lineOf('All keys')!.textContent!.includes('A key does two things')
+  await act(async () => lineOf('All keys')!.click())
+  expect(marked()).toBe(true)
+  expect(groups()[0]).toEqual(['Keys that do more than one thing', 'Lamp key', 'Rain key'])
+  const change = async (code: string) => {
+    await act(async () => row('Lamp key').querySelector('button')!.focus())
+    await act(async () => row('Lamp key').querySelector('button')!.click())
+    await act(async () => {
+      const event = new KeyboardEvent('keydown', { code, bubbles: true, cancelable: true })
+      row('Lamp key').querySelector('button')!.dispatchEvent(event)
+    })
+    await wait()
+  }
+  await change('KeyG')
+  expect(marked()).toBe(false)
+  // The lines stay where they are, and so does the keyboard.
+  expect(groups()[0]).toEqual(['Keys that did more than one thing', 'Lamp key', 'Rain key'])
+  expect(row('Lamp key').contains(document.activeElement)).toBe(true)
+  await change('KeyL')
+  expect(marked()).toBe(true)
+  expect(groups()[0][0]).toBe('Keys that do more than one thing')
 })
 
 test('without any settings, the page for all saves is still there', async () => {

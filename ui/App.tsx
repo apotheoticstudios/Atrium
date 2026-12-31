@@ -1354,8 +1354,7 @@ export function App(props: AppProps) {
   }
   // Behind a window nothing can be pressed, and a deploy can have a question. The offer to set up
   // tools can wait.
-  const inside =
-    popup && popup.kind !== 'settings' && popup.note !== note && note !== asking.current
+  const inside = popup && popup.note !== note && note !== asking.current
   const notice = note && <Notice note={note} close={note.close ?? (() => setNote(null))} />
   return (
     <div className="at-app">
@@ -1667,8 +1666,11 @@ export function App(props: AppProps) {
               save={save}
               refresh={() => perform({ type: 'load' })}
               tell={setNote}
+              supply={frame.supply}
               close={() => setPopup(undefined)}
-            />
+            >
+              {inside && notice}
+            </ModSettings>
           )}
         </Guard>
       )}
