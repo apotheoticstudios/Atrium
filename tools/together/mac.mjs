@@ -148,6 +148,10 @@ function serve(world) {
     const path = new URL(question.url, at).pathname
     if (path === '/try/next') {
       next = answer
+      // A page that loads again leaves its question behind.
+      answer.on('close', () => {
+        if (next === answer) next = undefined
+      })
       return hand()
     }
     if (path === '/try/ask') {

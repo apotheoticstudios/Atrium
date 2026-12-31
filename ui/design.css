@@ -7701,7 +7701,8 @@ button.picture:hover {
   grid-template-columns: minmax(0, 1fr) auto;
   padding: 6px 0;
 }
-.at-pane .problems > li > :is(.t-body, div > *) {
+.at-pane .problems > li > .t-body,
+.at-pane .problems > li > div > * {
   display: block;
   overflow-wrap: anywhere;
   white-space: normal;

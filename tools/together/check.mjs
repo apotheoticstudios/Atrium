@@ -1,6 +1,6 @@
 /** Goes through all pages and the four windows of the tools, and says what somebody could not read or use: buttons
- * without a name or outside the window, text that is cut off without a hint or squeezed, and text with too little
- * contrast. It runs in the window, in the size that it has. */
+ * without a name or outside the window, text that is cut off without a hint, squeezed or touches another one, and text
+ * with too little contrast. It runs in the window, in the size that it has. */
 export async function check({ press, sleep, front }) {
   /** `rgb(1, 2, 3)` or `color(srgb 0.1 0.2 0.3 / 0.5)`, which are all that WebKit and WebView2 give for our colours. */
   function colour(text) {
@@ -42,10 +42,21 @@ export async function check({ press, sleep, front }) {
         found.push('Outside the window: ' + (names.find(Boolean) ?? e.outerHTML.slice(0, 110)))
     }
     const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
+    const place = document.createRange()
+    /** The end of the text before. */
+    let last
     while (texts.nextNode()) {
-      const text = texts.currentNode.data.trim()
+      const { data } = texts.currentNode
+      const text = data.trim()
       const e = texts.currentNode.parentElement
       if (!text || !isSeen(e) || e.closest('svg, script, style')) continue
+      place.selectNodeContents(texts.currentNode)
+      const [first] = place.getClientRects()
+      const isBeside = last && first && Math.abs(first.left - last.right) < 2
+      if (isBeside && Math.abs(first.bottom - last.bottom) < 6 && /^\w/.test(data))
+        found.push(`Touches the text before it: “${last.text.slice(-20)}${text.slice(0, 20)}”`)
+      last = /[\w.,]$/.test(data) && [...place.getClientRects()].at(-1)
+      if (last) last = { text, right: last.right, bottom: last.bottom }
       const what = `“${text.slice(0, 60)}” .${e.className}`
       const { color, overflow } = getComputedStyle(e)
       const strong = contrast(colour(color), behind(e))
