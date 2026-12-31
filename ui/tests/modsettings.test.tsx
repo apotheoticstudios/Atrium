@@ -824,9 +824,13 @@ test('a picture of the keyboard shows what is used, and a key in it shows only w
   await press('Show all keys')
   expect(groups()).toHaveLength(2)
   // Every row has the same width, or the picture falls apart.
-  const spans = [...document.querySelectorAll<HTMLElement>('.at-keys > :is(button, i, span)')]
-  const sum = spans.reduce((sum, one) => sum + Number(one.style.gridColumn.match(/\d+/)![0]), 0)
-  expect(sum).toBe(7 * 90)
+  const sums = [...document.querySelectorAll('.at-keys > div:not(:has(> span))')].map((part) =>
+    [...part.querySelectorAll<HTMLElement>('button, i')].reduce(
+      (sum, one) => sum + Number(one.style.gridColumn.match(/\d+/)![0]),
+      0,
+    ),
+  )
+  expect(sums).toEqual([6 * 60, 6 * 30])
 })
 
 test('a text with known words is a choice, and a clear colour keeps how clear it is', async () => {

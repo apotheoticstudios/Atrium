@@ -7810,12 +7810,27 @@ button.picture:hover {
 
 /* A picture of the keyboard. A key is 4 columns wide. */
 .at-keys {
-  display: grid;
+  display: flex;
   container-type: inline-size;
-  grid-template-columns: repeat(90, minmax(0, 1fr));
-  align-items: center;
+  flex-wrap: wrap;
   max-width: 860px;
   row-gap: 3px;
+}
+.at-keys > div {
+  display: grid;
+  grid-template-columns: repeat(60, minmax(0, 1fr));
+  align-items: center;
+  align-content: start;
+  width: calc(100% * 2 / 3);
+  row-gap: 3px;
+}
+.at-keys > div:nth-child(2) {
+  grid-template-columns: repeat(30, minmax(0, 1fr));
+  width: calc(100% / 3);
+}
+.at-keys > div:nth-child(3) {
+  grid-template-columns: 1.2fr repeat(7, minmax(0, 1fr));
+  width: 100%;
 }
 .at-keys :is(button, b) {
   box-sizing: border-box;
@@ -7854,10 +7869,32 @@ button.picture:hover {
 }
 .at-keys p {
   display: flex;
-  grid-column: 1/-1;
   align-items: center;
   gap: 6px;
+  width: 100%;
   margin: 4px 0 0;
+}
+/* The names do not fit into the keys of one long keyboard there. */
+@container (max-width: 520px) {
+  .at-keys > div:first-child {
+    width: 100%;
+  }
+  .at-keys > div:nth-child(2) {
+    width: 55%;
+  }
+  .at-keys > div:nth-child(3) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    box-sizing: border-box;
+    width: 45%;
+    padding-left: 12px;
+  }
+  .at-keys > div > span {
+    grid-column: 1/-1;
+    line-height: 26px;
+  }
+  .at-keys button {
+    font-size: clamp(8px, 2.4cqi, 11px);
+  }
 }
 .at-keys b {
   width: 14px;
