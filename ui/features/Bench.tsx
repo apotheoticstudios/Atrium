@@ -105,7 +105,7 @@ export function Acts<Rules>({
   /** The way to a mod without which nothing would change in the game. */
   supply?: ReactNode
   /** The one press that is enough for most, as long as there are no rules. */
-  first?: { name: string; off: boolean; go: () => void }
+  first?: { name: string; off?: boolean; go: () => void }
 }) {
   if (deploy)
     return (

@@ -365,6 +365,25 @@ test('the page says what does not fit, and names the mods', async () => {
   expect(button('Try the rest again')).toBeDefined()
 })
 
+test('without a body there is nothing to build, but a way to one', async () => {
+  const none = { failed: [], guessed: [], without: [], noFiles: null, unknownBodies: [] }
+  await show({
+    ...PLAN,
+    ...none,
+    needed: false,
+    installed: [[], []],
+    builds: [],
+    twice: [],
+    unreadable: [],
+  })
+  expect(status()).toBe('There is nothing to build.')
+  expect(text('.at-pane')).toContain('No mod with a body is on.')
+  expect(build()).toBeUndefined()
+  await press('Browse mods')
+  expect(document.querySelector('.at-bench')).toBeNull()
+  expect(document.querySelector('nav [aria-current]')!.textContent).toContain('Browse')
+})
+
 test('a body and its shape stay chosen until that body is gone', async () => {
   const { sent } = await show(PLAN)
   await choose('Body of women', 'BHUNP')

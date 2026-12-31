@@ -78,6 +78,7 @@ export function Clothing({
   open,
   who,
   supply,
+  browse,
   close,
   children,
 }: {
@@ -94,6 +95,8 @@ export function Clothing({
   who?: Chosen
   /** The button that brings a mod from Nexus Mods into the game. */
   supply: (page: number, name: string) => ReactNode
+  /** Opens Browse, where whoever has no mod for this finds one. */
+  browse: () => void
   close: () => void
   /** What Atrium says or asks meanwhile. */
   children: ReactNode
@@ -147,6 +150,15 @@ export function Clothing({
       ),
     [is, clothes, bare],
   )
+  /** What each piece is without what the user says about it alone. */
+  const usually = useMemo(() => {
+    const all = (covered && is?.mods) || []
+    const own = all.flatMap((mod) => {
+      const whole = clothes[mod.name]
+      return sorted(mod, whole === undefined ? {} : { [mod.name]: whole })
+    })
+    return new Map(own.map((one) => [one.id, one]))
+  }, [is, clothes, covered])
   /** Who gets a thing, by its ID. */
   const wearers = useMemo(() => {
     const all = new Map<string, string[]>()
@@ -401,13 +413,6 @@ export function Clothing({
     choose({ ...all, clothes: next })
   }
   /** What stays away because it covers too little, and what of it people wear all the same. */
-  const usually = new Map(
-    is.mods.flatMap((mod) => {
-      const whole = clothes[mod.name]
-      const all = sorted(mod, whole === undefined ? {} : { [mod.name]: whole })
-      return all.map((one) => [one.id, one] as const)
-    }),
-  )
   // Nobody else says of a piece what it is anyway.
   const worn = [...usually.values()].filter(
     ({ id, kind }) => clothes[id] && !bare.has(id) && (past.worn[id] || clothes[id] === kind),
@@ -793,7 +798,11 @@ export function Clothing({
           {...acts}
           supply={missing && supply(SPID.page, SPID.name)}
           first={
-            shared.length ? undefined : { name: 'Dress everyone', off: !fresh.length, go: dress }
+            shared.length
+              ? undefined
+              : mods.length
+                ? { name: 'Dress everyone', off: !fresh.length, go: dress }
+                : { name: 'Browse mods', go: browse }
           }
         />
       }

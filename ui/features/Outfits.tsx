@@ -34,6 +34,7 @@ export function Outfits({
   name,
   off,
   deploy,
+  browse,
   close,
   children,
 }: {
@@ -44,6 +45,8 @@ export function Outfits({
   off?: string
   /** Puts the profile into the game first. It is there already without this. */
   deploy?: () => void
+  /** Opens Browse, where whoever has no body for the outfits finds one. */
+  browse: () => void
   close: () => void
   /** What Atrium says or asks meanwhile. */
   children: ReactNode
@@ -112,6 +115,10 @@ export function Outfits({
         </button>
       </>
     )
+  ) : !needed && !plan.installed.flat().length ? (
+    <button className="at-btn t-strong primary" onClick={browse}>
+      Browse mods
+    </button>
   ) : (
     (needed !== false || failed.length > 0) && (
       <button

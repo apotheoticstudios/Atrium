@@ -1246,6 +1246,7 @@ export function App(props: AppProps) {
         </button>
       )
     },
+    browse: () => go('browse'),
     close: () => setPopup(undefined),
   }
   const settings = {
@@ -1614,6 +1615,7 @@ export function App(props: AppProps) {
               name={saved.name}
               off={running.includes('game') ? 'Close Skyrim to build outfits.' : (held ?? off)}
               deploy={current ? undefined : () => void deploy.press()}
+              browse={frame.browse}
               close={() => setPopup(undefined)}
             >
               {inside && notice}

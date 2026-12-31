@@ -821,6 +821,13 @@ test('a pinned one opens its own window from every page', async () => {
   expect(text('.at-bench h2')).toBe('NPC clothing')
 })
 
+test('whoever has no shapes or skins yet can look for some', async () => {
+  await made(() => ({ ...IS, presets: [], skins: [], paints: [] }))
+  expect(status()).toBe('Your mods have no shape or skin that fits. Install one, then deploy.')
+  await press('Browse mods')
+  expect(dialog()).toBeNull()
+})
+
 test('people can have a height of their own, also without anything else', async () => {
   const sent = await made(() => ({ ...IS, needed: true, plan: { ...IS.plan!, npcs: [] } }))
   await press('Different heights')

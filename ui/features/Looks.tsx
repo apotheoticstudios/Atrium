@@ -56,6 +56,7 @@ export function Looks({
   open,
   who,
   supply,
+  browse,
   close,
   children,
 }: {
@@ -72,6 +73,8 @@ export function Looks({
   who?: Chosen
   /** The button that brings a mod from Nexus Mods into the game. */
   supply: (page: number, name: string) => ReactNode
+  /** Opens Browse, where whoever has no mod for this finds one. */
+  browse: () => void
   close: () => void
   /** What Atrium says or asks meanwhile. */
   children: ReactNode
@@ -625,13 +628,11 @@ export function Looks({
           off={why}
           supply={missing && supply(RACEMENU.page, RACEMENU.name)}
           first={
-            !everybody && !shared.length
-              ? {
-                  name: 'Give everyone a look',
-                  off: !(shapes || skins),
-                  go: () => turnAll(true),
-                }
-              : undefined
+            everybody || shared.length
+              ? undefined
+              : shapes || skins
+                ? { name: 'Give everyone a look', go: () => turnAll(true) }
+                : { name: 'Browse mods', go: browse }
           }
         />
       }
