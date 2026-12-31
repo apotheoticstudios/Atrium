@@ -25,12 +25,11 @@ pub type Shapes = [Vec<(String, Vec<Slider>)>; 2];
 
 /// The numbers of those that are used, in the order of their first use.
 #[derive(Default)]
-struct Used(Vec<usize>);
+struct Used(Vec<usize>, HashMap<usize, usize>);
 
 impl Used {
     fn number(&mut self, at: usize) -> String {
-        let known = self.0.iter().position(|used| *used == at);
-        let number = known.unwrap_or_else(|| {
+        let number = self.1.entry(at).or_insert_with(|| {
             self.0.push(at);
             self.0.len() - 1
         });

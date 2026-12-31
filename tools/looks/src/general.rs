@@ -9,7 +9,7 @@ use atrium_plugins::{Game, Npc};
 use serde::Deserialize;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
-/// How many of 100 get one of a kind, like `Tattoos/Back`. Nobody has to say it for each: the rest is for
+/// How many of 100 get one of a kind, like `tattoos/back`. Nobody has to say it for each: the rest is for
 /// those that have no number, as much for each look. Kinds that are not there do not count.
 pub type Numbers = BTreeMap<String, u8>;
 

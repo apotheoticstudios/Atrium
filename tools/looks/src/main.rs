@@ -70,7 +70,8 @@ Says what this NPC gets and by which rule, or why nothing. It changes nothing.
 atrium-looks choices <Data folder> [<plugins.txt>]
 
 Prints the presets, skins and paints that a rule can name, as JSON, and with the list of plugins
-also the groups of people. It changes nothing.
+also the groups of people. It says of which kind each one is, what decided that, and for whom it was
+made. A rule can name a kind too, such as */athletic or */tattoos/dragons. It changes nothing.
 
 atrium-looks picture <Data folder> <file with one texture on each line> <output folder>
 

@@ -2,8 +2,8 @@
 mod setup;
 
 use serde_json::{Value, json};
-use setup::made_up::link;
-use setup::{ELF, PERSON, SLIDER, Setup, WOMAN, children, game, npc, race};
+use setup::made_up::{link, race_data, text};
+use setup::{CHILD, ELF, NORD, PERSON, SLIDER, Setup, WOMAN, children, game, npc, race};
 use std::fs;
 
 const OLD: u32 = 0x910;
@@ -103,6 +103,67 @@ fn what_is_made_for_somebody_is_only_for_them() {
     let off = json!({ "presets": ["Altmer Beauty"] });
     let (_, plan) = setup.plan(&json!({ "rules": [], "everybody": true, "without": off }));
     assert_eq!(gets(&plan, "Celann").0, "one of Slim, Strong");
+}
+
+/// Followers and races of mods, which no list here knows.
+#[test]
+fn a_look_named_after_somebody_is_theirs() {
+    const UNIQUE: u32 = 0x20;
+    const LILMOTHIIT: u32 = 0x930;
+    let named = |name: &str| [text("FULL", name)];
+    let game = race(children(game()), OLD, "ElderRace", false, PERSON);
+    let fields = [
+        race_data(false, 1.0),
+        link("KWDA", PERSON),
+        text("FULL", "Lilmothiit"),
+    ];
+    let game = game.record("RACE", LILMOTHIIT, "LilmothiitRace", &fields);
+    let game = npc(game, 0xA21, "R", WOMAN | UNIQUE, NORD, &named("Rosa Dune"));
+    let game = npc(
+        game,
+        0xA22,
+        "Mia1",
+        WOMAN | UNIQUE,
+        NORD,
+        &named("Mira Oak"),
+    );
+    let game = npc(
+        game,
+        0xA23,
+        "Mia2",
+        WOMAN | UNIQUE,
+        NORD,
+        &named("Mira Elm"),
+    );
+    let game = npc(
+        game,
+        0xA24,
+        "Sora",
+        WOMAN | UNIQUE,
+        LILMOTHIIT,
+        &named("Sora"),
+    );
+    let game = npc(game, 0xA25, "Kid", WOMAN | UNIQUE, CHILD, &named("Lucy"));
+    let setup = Setup::new(
+        "a_look_named_after_somebody",
+        &[("Skyrim.esm", game.bytes())],
+    );
+    for name in ["CBBE Rosa SSE", "Mira Body", "Lilmothiit Curvy", "Lucy"] {
+        let text = format!(
+            "<SliderPresets><Preset name=\"{name}\" set=\"CBBE Body\">{SLIDER}</Preset></SliderPresets>"
+        );
+        let file = format!("CalienteTools/BodySlide/SliderPresets/{name}.xml");
+        setup.write(&file, text.as_bytes());
+    }
+    let (_, plan) = setup.plan(&json!({ "rules": [], "everybody": true }));
+    let shape = |name| gets(&plan, name).0;
+    assert_eq!(shape("Rosa Dune"), "CBBE Rosa SSE");
+    assert_eq!(gets(&plan, "Rosa Dune").1, "made for Rosa Dune");
+    assert_eq!(shape("Sora"), "Lilmothiit Curvy");
+    // Two people have this name, so it is for everyone, and nobody knows that a child has the other.
+    let others = "one of Slim, Strong, Lucy, Mira Body";
+    assert_eq!(shape("Anna Stone"), others);
+    assert!(!list(&setup).contains("npc\tA25\t"));
 }
 
 #[test]
