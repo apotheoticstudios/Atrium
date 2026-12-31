@@ -1,0 +1,462 @@
+//! The settings files of SKSE plugins, INI and TOML. No menu describes them, so the value that is
+//! there now says what kind of setting it is, and the comments beside it are the help.
+use crate::menus::{Menus, Mod, Page, Place, Setting, at, is_wanted, save};
+use crate::value::Kind;
+use crate::{comments, entries, ini};
+use serde_json::Value;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::{fs, io};
+
+/// A setting, and what stands for it in the file.
+struct Line<'a> {
+    section: &'a str,
+    key: &'a str,
+    setting: Setting,
+    /// The value as it is written.
+    raw: &'a str,
+    /// The comment behind it, with the space before.
+    rest: &'a str,
+}
+
+/// Adds the files that lie directly in the folder. Those in folders below are rules and data.
+/// `first` has them as their mods brought them.
+pub fn read(
+    data: &Path,
+    first: Option<&Path>,
+    only: Option<&str>,
+    menus: &mut Menus,
+) -> io::Result<()> {
+    let files = files(data)?;
+    let first = first.map(self::files).transpose()?.unwrap_or_default();
+    let customs: Vec<_> = files
+        .iter()
+        .filter_map(|file| custom(&files, file))
+        .collect();
+    for file in files.iter().filter(|file| !customs.contains(file)) {
+        let name = file.file_name().unwrap_or_default().to_string_lossy();
+        if !is_wanted(&name, only) {
+            continue;
+        }
+        let toml = is_toml(file);
+        let (mut here, mut whole) = (Vec::new(), true);
+        for text in both(&files, file) {
+            match text {
+                Ok(text) => here.push(text),
+                Err(problem) => {
+                    menus.problems.push(problem);
+                    whole = false;
+                }
+            }
+        }
+        let mut settings = merged(&here, toml);
+        let brought = named(&first, &name).map(|file| both(&first, file).collect());
+        let brought: Vec<_> = brought.and_then(Result::ok).unwrap_or_default();
+        for mut new in merged(&brought, toml) {
+            let same = |old: &&mut Setting| old.id.eq_ignore_ascii_case(&new.id);
+            if let Some(old) = settings.iter_mut().find(same) {
+                // Some plugins write their file again without a word about it.
+                if old.help.is_empty() {
+                    old.help = new.help;
+                    comments::explain(old);
+                }
+                old.default = new.value;
+            } else if whole && is_missing(&here, &new, toml) {
+                let beside = |old: &Setting| old.group.eq_ignore_ascii_case(&new.group);
+                let last = settings.iter().rposition(beside);
+                (new.default, new.missing) = (new.value.clone(), true);
+                settings.insert(last.map_or(settings.len(), |last| last + 1), new);
+            }
+        }
+        if !settings.is_empty() {
+            let title = file.file_stem().unwrap_or_default().to_string_lossy();
+            menus.mods.push(Mod {
+                name: name.into_owned(),
+                title: title.into_owned(),
+                pages: vec![Page {
+                    title: String::new(),
+                    settings,
+                }],
+                ..Mod::default()
+            });
+        }
+    }
+    Ok(())
+}
+
+fn named<'a>(files: &'a [PathBuf], name: &str) -> Option<&'a PathBuf> {
+    let has = |file: &&PathBuf| {
+        file.file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case(name))
+    };
+    files.iter().find(has)
+}
+
+/// The text of a file, and of the one that wins over it.
+fn both<'a>(
+    files: &'a [PathBuf],
+    file: &'a Path,
+) -> impl Iterator<Item = Result<String, String>> + 'a {
+    let custom = custom(files, file).map(PathBuf::as_path);
+    [Some(file), custom].into_iter().flatten().map(text)
+}
+
+fn merged(texts: &[String], toml: bool) -> Vec<Setting> {
+    let mut settings: Vec<Setting> = Vec::new();
+    for Line { setting, .. } in texts.iter().flat_map(|text| lines(text, toml)) {
+        let same = |old: &&mut Setting| old.id.eq_ignore_ascii_case(&setting.id);
+        match settings.iter_mut().find(same) {
+            // RaceMenu takes the main file then.
+            Some(_) if setting.value == "" => (),
+            Some(old) => (old.kind, old.value) = (setting.kind, setting.value),
+            None => settings.push(setting),
+        }
+    }
+    settings.iter_mut().for_each(comments::explain);
+    settings
+}
+
+/// Whether a setting can be added to these files. One that is there as a list, or twice, cannot.
+fn is_missing(here: &[String], new: &Setting, toml: bool) -> bool {
+    let start = |name: &str| {
+        let name = name.trim_start_matches('[');
+        name.split('.')
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .to_lowercase()
+    };
+    let mut there = here.iter().flat_map(|text| ini::entries(text));
+    !there.any(|old| {
+        let section = old.section.eq_ignore_ascii_case(&new.group);
+        // In TOML, `[a]` must not follow `a = {}`, `a.b = 1` or `[[a]]`.
+        let taken = old.section.is_empty() && start(old.key) == start(&new.group)
+            || old.section.starts_with('[') && start(old.section) == start(&new.group);
+        section && old.key.eq_ignore_ascii_case(&new.title)
+            || toml && !new.group.is_empty() && taken
+    })
+}
+
+/// Adds the settings that only the file of the mod has, with their explanations.
+pub fn add(data: &Path, first: &Path, name: &str) -> Result<(), String> {
+    let files = files(data).map_err(|e| e.to_string())?;
+    let first = self::files(first).map_err(|e| e.to_string())?;
+    let (Some(file), Some(of_mod)) = (named(&files, name), named(&first, name)) else {
+        return Err(format!("There is no file {name}."));
+    };
+    let toml = is_toml(file);
+    let here = both(&files, file).collect::<Result<Vec<_>, _>>()?;
+    let brought = both(&first, of_mod).collect::<Result<Vec<_>, _>>()?;
+    let mut new: Vec<(&str, String)> = Vec::new();
+    // The one that wins comes last.
+    let all = brought.iter().rev().flat_map(|text| lines(text, toml));
+    let mut added: Vec<Line> = Vec::new();
+    for line in all.filter(|line| is_missing(&here, &line.setting, toml)) {
+        if added
+            .iter()
+            .any(|old| old.setting.id.eq_ignore_ascii_case(&line.setting.id))
+        {
+            continue;
+        }
+        let (sign, equals) = if toml { ("#", " = ") } else { (";", "=") };
+        let help = line
+            .setting
+            .help
+            .lines()
+            .map(|help| format!("{sign} {help}\n"));
+        let text = help.collect::<String>() + line.key + equals + line.raw + "\n";
+        match new
+            .iter_mut()
+            .find(|(section, _)| section.eq_ignore_ascii_case(line.section))
+        {
+            Some((_, all)) => all.push_str(&text),
+            None => new.push((line.section, text)),
+        }
+        added.push(line);
+    }
+    let old = &here[0];
+    let mut text = old.clone();
+    for (section, new) in &new {
+        // The last value of a section in TOML can be a list of several lines.
+        text = ini::add(&text, section, new, toml);
+    }
+    let (before, after) = (lines(old, toml), lines(&text, toml));
+    let there = |line: &Line| {
+        let mut same = after.iter().filter(|new| new.setting.id == line.setting.id);
+        same.any(|new| new.raw == line.raw)
+    };
+    if after.len() != before.len() + added.len() || !before.iter().chain(&added).all(there) {
+        return Err(at(file, "The new settings of the mod do not fit into it."));
+    }
+    save(file, &text)
+}
+
+/// Puts a checked value into the file where it counts.
+pub fn set(data: &Path, name: &str, setting: &Setting, input: &str) -> Result<(), String> {
+    let id = &setting.id;
+    let files = files(data).map_err(|e| e.to_string())?;
+    let file = named(&files, name);
+    let file = file.ok_or(format!("There is no file {name}."))?;
+    if let Some(custom) = custom(&files, file) {
+        let text = text(custom)?;
+        let mut lines = lines(&text, is_toml(custom)).into_iter();
+        if lines.any(|line| line.setting.id.eq_ignore_ascii_case(id)) {
+            return change(custom, setting, input);
+        }
+    }
+    change(file, setting, input)
+}
+
+fn change(file: &Path, setting: &Setting, input: &str) -> Result<(), String> {
+    let id = &setting.id;
+    let toml = is_toml(file);
+    let old = text(file)?;
+    let before = lines(&old, toml);
+    let is_it = |line: &Line| line.setting.id.eq_ignore_ascii_case(id);
+    let line = before.iter().find(|line| is_it(line));
+    let line = line.ok_or(at(file, format!("It has no setting {id}.")))?;
+    let mut value = written(line, input, toml, setting.kind == Kind::Key);
+    if line.raw.is_empty() && !line.rest.is_empty() {
+        value.push(' ');
+    }
+    let whole = format!("{value}{}", line.rest);
+    let new = ini::set(&old, line.section, line.key, Some(&whole));
+    // A text can hold something that ends it, or that starts another setting.
+    let after = lines(&new, toml);
+    let same = |(old, new): (&Line, &Line)| {
+        let wanted = if is_it(old) {
+            value.trim_end()
+        } else {
+            old.raw
+        };
+        old.setting.id == new.setting.id && new.raw == wanted
+    };
+    if before.len() != after.len() || !before.iter().zip(&after).all(same) {
+        return Err(format!("{id} cannot have this value."));
+    }
+    save(file, &new)
+}
+
+fn files(data: &Path) -> io::Result<Vec<PathBuf>> {
+    let mut files = entries(&data.join("SKSE").join("Plugins"))?;
+    let wanted = |end: &str| end.eq_ignore_ascii_case("ini") || end.eq_ignore_ascii_case("toml");
+    files.retain(|file| {
+        let end = file.extension().unwrap_or_default().to_string_lossy();
+        wanted(&end) && file.is_file()
+    });
+    Ok(files)
+}
+
+/// Many plugins read `Name_custom.ini` after `Name.ini`, for the changes of the user. It wins.
+fn custom<'a>(files: &'a [PathBuf], file: &Path) -> Option<&'a PathBuf> {
+    let (name, end) = (file.file_stem()?, file.extension()?);
+    let custom = format!("{}_custom.{}", name.to_str()?, end.to_str()?);
+    let is_it = |file: &&PathBuf| {
+        let name = file.file_name().unwrap_or_default();
+        name.eq_ignore_ascii_case(&custom)
+    };
+    files.iter().find(is_it)
+}
+
+fn is_toml(file: &Path) -> bool {
+    file.extension()
+        .is_some_and(|end| end.eq_ignore_ascii_case("toml"))
+}
+
+fn text(file: &Path) -> Result<String, String> {
+    let bytes = fs::read(file).map_err(|e| at(file, e))?;
+    let text = String::from_utf8(bytes);
+    let text = text.map_err(|_| at(file, "It is not UTF-8, so it is not shown."))?;
+    if is_toml(file) && (text.contains("\"\"\"") || text.contains("'''")) {
+        return Err(at(
+            file,
+            "It has texts of several lines, so it is not shown.",
+        ));
+    }
+    Ok(text)
+}
+
+fn lines(text: &str, toml: bool) -> Vec<Line<'_>> {
+    let all = ini::entries(text);
+    let place = |e: &ini::Entry| (e.section.to_lowercase(), e.key.to_lowercase());
+    let mut times = HashMap::new();
+    for entry in &all {
+        *times.entry(place(entry)).or_insert(0) += 1;
+    }
+    // Keys that are there twice are a list of rules, or nobody can say which one counts.
+    let once = all.iter().filter(|entry| times[&place(entry)] == 1);
+    once.filter_map(|entry| line(entry, toml)).collect()
+}
+
+fn line<'a>(entry: &ini::Entry<'a>, toml: bool) -> Option<Line<'a>> {
+    let &ini::Entry {
+        section,
+        key,
+        value,
+        ..
+    } = entry;
+    let end = if toml {
+        // `[[name]]` is one of many, and other signs in a key mean that this is a part of a list.
+        let plain = |c: char| c.is_ascii_alphanumeric() || "_-.".contains(c);
+        if section.starts_with('[') || !key.chars().all(plain) {
+            return None;
+        }
+        toml_end(value)?
+    } else if value.starts_with(';') {
+        0
+    } else {
+        let comment = value.match_indices(';').map(|(at, _)| at);
+        let mut comment = comment.filter(|&at| value[..at].ends_with([' ', '\t']));
+        comment.next().unwrap_or(value.len())
+    };
+    let raw = value[..end].trim_end();
+    let rest = &value[raw.len()..];
+    let (kind, value) = kind(key, raw, toml)?;
+    let mut help = entry.comment.clone();
+    help.push(rest.trim().trim_start_matches([';', '#']).trim());
+    help.retain(|line| line.contains(char::is_alphanumeric));
+    Some(Line {
+        section,
+        key,
+        raw,
+        rest,
+        setting: Setting {
+            id: if section.is_empty() {
+                key.into()
+            } else {
+                format!("{key}:{section}")
+            },
+            group: section.into(),
+            title: key.into(),
+            help: help.join("\n"),
+            place: Place::Plugin,
+            kind,
+            value,
+            default: Value::Null,
+            missing: false,
+            kept: None,
+            failed: None,
+            why: None,
+            needs: None,
+        },
+    })
+}
+
+/// Where a value ends. `None` for lists and tables.
+fn toml_end(value: &str) -> Option<usize> {
+    let quote = value.chars().next()?;
+    let end = match quote {
+        '[' | '{' => return None,
+        '"' | '\'' => {
+            let mut escaped = false;
+            let mut inside = value.char_indices().skip(1);
+            let (end, _) = inside.find(|&(_, c)| {
+                let end = c == quote && !escaped;
+                escaped = c == '\\' && quote == '"' && !escaped;
+                end
+            })?;
+            end + 1
+        }
+        _ => value.find(['#', ' ', '\t']).unwrap_or(value.len()),
+    };
+    let rest = value[end..].trim_start();
+    (rest.is_empty() || rest.starts_with('#')).then_some(end)
+}
+
+fn kind(key: &str, raw: &str, toml: bool) -> Option<(Kind, Value)> {
+    // As in `bOn` and `iSize`.
+    let starts = |with: &[char]| {
+        key.strip_prefix(with)
+            .is_some_and(|rest| rest.starts_with(|c: char| c.is_ascii_uppercase()))
+    };
+    let on = raw.eq_ignore_ascii_case("true") || raw == "1" && starts(&['b']);
+    if on || raw.eq_ignore_ascii_case("false") || raw == "0" && starts(&['b']) {
+        return Some((Kind::Toggle, on.into()));
+    }
+    if let Some(color) = color(key, raw, toml).filter(|_| !starts(&['i', 'u', 'f'])) {
+        return Some((Kind::Color, format!("#{}", color.to_lowercase()).into()));
+    }
+    // An ID, which would be rounded as a number.
+    if raw.len() > 15 && raw.bytes().all(|b| b.is_ascii_digit()) {
+        return (!toml).then(|| (Kind::Text, raw.into()));
+    }
+    if let Ok(number) = raw.parse::<i64>() {
+        // An INI file with "1" can mean 1.0. TOML has two kinds of numbers.
+        let whole = toml || starts(&['i', 'u']);
+        return Some((Kind::number(whole), number.into()));
+    }
+    if let Some(number) = raw.parse::<f64>().ok().filter(|n| n.is_finite()) {
+        return Some((Kind::number(false), number.into()));
+    }
+    if let Some(code) = comments::code(raw).filter(|_| toml) {
+        return Some((Kind::number(true), code.into()));
+    }
+    let text = match raw.strip_prefix('\'') {
+        _ if !toml => raw.to_owned(),
+        Some(text) => text.strip_suffix('\'')?.to_owned(),
+        // The escapes of TOML are nearly those of JSON. What is no text, such as a date, fails.
+        None => serde_json::from_str(raw).ok()?,
+    };
+    Some((Kind::Text, text.into()))
+}
+
+/// The digits of `#ff8000`, or of `FF8000` if the name says that it is a colour.
+fn color<'a>(key: &str, raw: &'a str, toml: bool) -> Option<&'a str> {
+    let text = raw.trim_matches(['"', '\'']);
+    let key = key.to_lowercase();
+    let is_named = key.contains("color") || key.contains("colour");
+    let digits = match text.strip_prefix('#') {
+        Some(digits) => digits,
+        None if is_named && !(toml && text == raw) => text,
+        None => return None,
+    };
+    let is_color = digits.len() == 6 && digits.chars().all(|c| c.is_ascii_hexdigit());
+    is_color.then_some(digits)
+}
+
+/// A checked value in the way in which the old one is written.
+fn written(line: &Line, input: &str, toml: bool, is_key: bool) -> String {
+    let old = line.raw.trim_matches(['"', '\'']);
+    match line.setting.kind {
+        Kind::Toggle if ["0", "1"].contains(&line.raw) => input.into(),
+        Kind::Toggle => {
+            let word = if input == "1" { "true" } else { "false" };
+            let mut letters = line.raw.chars().map(|c| c.is_ascii_uppercase());
+            match (letters.next(), letters.next()) {
+                (Some(true), Some(true)) => word.to_uppercase(),
+                (Some(true), _) => word[..1].to_uppercase() + &word[1..],
+                _ => word.into(),
+            }
+        }
+        // Some plugins refuse a whole number where they want another one.
+        Kind::Number { .. } if line.raw.contains('.') && !input.contains('.') => {
+            format!("{input}.0")
+        }
+        Kind::Color => {
+            let digits = old.trim_start_matches('#');
+            let is_small = digits.contains(|c: char| c.is_ascii_lowercase());
+            let color = input.parse::<u32>().unwrap_or(0);
+            let new = if is_small {
+                format!("{color:06x}")
+            } else {
+                format!("{color:06X}")
+            };
+            line.raw.replace(digits, &new)
+        }
+        // Beside a comment, `0x1F` is a key and not a text.
+        Kind::Text if is_key && comments::code(old).is_some() => {
+            let width = old.len() - 2;
+            let new = match input.parse::<u32>() {
+                Ok(code) if old[2..].contains(|c: char| c.is_ascii_lowercase()) => {
+                    format!("{}{code:0width$x}", &old[..2])
+                }
+                Ok(code) => format!("{}{code:0width$X}", &old[..2]),
+                // -1 is no key.
+                Err(_) => input.into(),
+            };
+            line.raw.replace(old, &new)
+        }
+        Kind::Text if toml => Value::from(input).to_string(),
+        _ => input.into(),
+    }
+}

@@ -1,0 +1,21 @@
+Atrium menus 1
+other	MCM Memory
+menu	LampMenu	Lamp.esp	$Lamp	1a-2b
+toggle	Lamp burns	1	First line\nSecond line
+shown	Install	Click	
+page	Look
+group	Light
+slider	Size	1.5	How big	1	0	2.5	0.5
+color	Glow	16744448		255
+list	Shape	Round		Round	Round	Square	Long \\ thin
+group	Name
+text	Name	Old\tLamp	
+key	Size	38	Another one with this name
+group	
+toggle	Twin	0	
+toggle	Twin	1	
+failed	Look	Light	Old one	gone
+menu	RainMenu	Rain.esm	Quiet Rain	
+page	$Rain
+list	Unread	Some		
+slider	Drops	0.1			0	1	0.1

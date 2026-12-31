@@ -1,0 +1,10 @@
+[package]
+name = "atrium-plugins"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+description = "Reads the plugins of Skyrim SE and gives out only NPCs that are surely adults"
+
+[dependencies]
+flate2 = "1"

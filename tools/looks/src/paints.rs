@@ -1,0 +1,214 @@
+//! Finds the paints and tattoos that are installed, without a list from their mods.
+//!
+//! RaceMenu knows a paint only while the script of its mod runs, which calls `AddBodyPaint` and the
+//! like with the name and the texture. So the scripts are read, without running them. Packs for
+//! SlaveTats bring lists instead.
+use crate::files::{Files, Place, below};
+use crate::pictures::is_private;
+use crate::rules::{Sex, in_parallel};
+use atrium_plugins::childish;
+use serde::Serialize;
+use serde_json::Value;
+use shared::bodies::{self, Body, is_for_children};
+use std::collections::BTreeMap;
+use std::path::PathBuf;
+use std::{fs, io, iter};
+
+const TATTOOS: &str = "textures\\actors\\character\\slavetats";
+
+/// In the order of RaceMenu's own numbers for them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Area {
+    Body,
+    Hands,
+    Feet,
+    Face,
+}
+
+/// All with one name belong together, like the hands and the body of one tattoo. The paths are in
+/// lower case and start with "textures".
+pub type Paints = BTreeMap<String, Vec<(Area, String)>>;
+
+/// Those whose texture is there, and that are not for children.
+pub fn find(files: &Files) -> io::Result<Paints> {
+    let mut found = Vec::new();
+    let loose = list(files, "Scripts", ".pex")?;
+    // Some mod lists have 20,000 of them.
+    for calls in in_parallel(&loose, |file| {
+        fs::read(file).map(|script| in_script(&script))
+    }) {
+        found.extend(calls?);
+    }
+    let of_mods = files.archives.iter().filter(|(_, home)| home.is_some());
+    let archived = of_mods.map(|(name, _)| name);
+    let archived = archived.filter(|name| name.starts_with("scripts\\") && name.ends_with(".pex"));
+    let archived = archived.cloned().collect();
+    files.read_all(&archived, |_, script| found.extend(in_script(script)))?;
+    for file in list(files, TATTOOS, ".json")? {
+        found.extend(in_list(&fs::read(file)?));
+    }
+    let mut paints = Paints::new();
+    for (area, name, texture) in found {
+        // RaceMenu shows the text for such a name in the language of the user.
+        let name = name.trim_start_matches('$').to_owned();
+        let texture = below("textures", &texture);
+        let for_children = [&name, &texture]
+            .iter()
+            .any(|text| childish(text) || is_for_children(text));
+        let plain = |text: &str| !text.is_empty() && !text.contains(char::is_control);
+        if for_children
+            || !plain(&name)
+            || !plain(&texture)
+            || files.place(&texture) == Place::Nowhere
+        {
+            continue;
+        }
+        let parts = paints.entry(name).or_default();
+        if !parts.iter().any(|(known, _)| *known == area) {
+            parts.push((area, texture));
+        }
+    }
+    Ok(paints)
+}
+
+/// What the name says, or else the first path of a texture that says something. RaceMenu has no
+/// field for whom a paint is made, so this is a guess.
+fn told<T>(name: &str, parts: &[(Area, String)], what: impl Fn(&str) -> Vec<T>) -> Vec<T> {
+    let paths = parts.iter().map(|(_, path)| &**path);
+    let mut said = iter::once(name).chain(paths).map(what);
+    said.find(|all| !all.is_empty()).unwrap_or_default()
+}
+
+/// The one for its picture: that of the body, if it is on several parts.
+pub fn texture_of(name: &str, parts: &[(Area, String)]) -> Option<String> {
+    let first = parts.iter().min().filter(|_| !is_private(name));
+    first.map(|(_, path)| path.clone())
+}
+
+pub fn bodies_of(name: &str, parts: &[(Area, String)]) -> Vec<&'static Body> {
+    told(name, parts, bodies::named_in)
+}
+
+/// Both if nothing is said about it.
+pub fn sexes_of(name: &str, parts: &[(Area, String)]) -> Vec<Sex> {
+    const WORDS: [(Sex, &str, [&str; 4]); 2] = [
+        (Sex::Female, "(f)", ["female", "females", "woman", "women"]),
+        (Sex::Male, "(m)", ["male", "males", "man", "men"]),
+    ];
+    let said = |text: &str| {
+        let (words, bodies) = (bodies::words(text), bodies::named_in(text));
+        let is_for = |(sex, mark, all): &(Sex, &str, [&str; 4])| {
+            words.iter().any(|word| all.contains(&&**word))
+                || text.to_lowercase().contains(mark)
+                || bodies.iter().any(|body| Sex::from(body.sex) == *sex)
+        };
+        let sexes = WORDS.iter().filter(|sex| is_for(sex));
+        sexes.map(|(sex, ..)| *sex).collect::<Vec<_>>()
+    };
+    let sexes = told(name, parts, said);
+    if sexes.is_empty() {
+        return vec![Sex::Female, Sex::Male];
+    }
+    sexes
+}
+
+/// The calls in a compiled script that have both texts written out. In the file a call is: call,
+/// name of the function, object, result, how many values, the values. Each has its kind in front.
+fn in_script(script: &[u8]) -> Vec<(Area, String, String)> {
+    texts(script)
+        .and_then(|(texts, code)| {
+            let area = |at: u16| match texts.get(usize::from(at))?.to_lowercase().as_str() {
+                "addbodypaint" | "addbodypaintex" => Some(Area::Body),
+                "addhandpaint" | "addhandpaintex" => Some(Area::Hands),
+                "addfeetpaint" | "addfeetpaintex" => Some(Area::Feet),
+                "addfacepaint" | "addfacepaintex" => Some(Area::Face),
+                _ => None,
+            };
+            // Most scripts have nothing to do with paints.
+            (0..texts.len()).find_map(|at| area(at as u16))?;
+            let call = |code: &[u8; 21]| {
+                let text = |at: usize| u16::from_be_bytes([code[at], code[at + 1]]);
+                let [
+                    0x17,
+                    1,
+                    _,
+                    _,
+                    1,
+                    _,
+                    _,
+                    1,
+                    _,
+                    _,
+                    3,
+                    0,
+                    0,
+                    0,
+                    2..=255,
+                    2,
+                    _,
+                    _,
+                    2,
+                    _,
+                    _,
+                ] = code
+                else {
+                    return None;
+                };
+                let text_at = |at| texts.get(usize::from(text(at))).cloned();
+                Some((area(text(2))?, text_at(16)?, text_at(19)?))
+            };
+            Some(
+                code.windows(21)
+                    .filter_map(|w| call(w.try_into().unwrap()))
+                    .collect(),
+            )
+        })
+        .unwrap_or_default()
+}
+
+/// The texts of a compiled script, and what comes after them.
+fn texts(script: &[u8]) -> Option<(Vec<String>, &[u8])> {
+    fn text<'a>(rest: &mut &'a [u8]) -> Option<&'a [u8]> {
+        let (length, next) = rest.split_first_chunk()?;
+        let (text, next) = next.split_at_checked(u16::from_be_bytes(*length).into())?;
+        *rest = next;
+        Some(text)
+    }
+    // Version, game and time are 12 bytes. Then the names of file, user and computer.
+    let mut rest = script.strip_prefix(&[0xFA, 0x57, 0xC0, 0xDE])?.get(12..)?;
+    for _ in 0..3 {
+        text(&mut rest)?;
+    }
+    let (count, next) = rest.split_first_chunk()?;
+    rest = next;
+    let texts = (0..u16::from_be_bytes(*count))
+        .map(|_| Some(String::from_utf8_lossy(text(&mut rest)?).into_owned()));
+    Some((texts.collect::<Option<_>>()?, rest))
+}
+
+/// A list for SlaveTats. One that is damaged does not work there either.
+fn in_list(json: &[u8]) -> Vec<(Area, String, String)> {
+    let json = json.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(json);
+    let list: Vec<Value> = serde_json::from_slice(json).unwrap_or_default();
+    let entries = list.iter().filter_map(|entry| {
+        let text = |key: &str| entry[key].as_str();
+        let area = match text("area")?.to_lowercase().as_str() {
+            "body" => Area::Body,
+            "hands" => Area::Hands,
+            "feet" => Area::Feet,
+            "face" => Area::Face,
+            _ => return None,
+        };
+        // Its own menu also shows both, since many sections have a tattoo of the same name.
+        let name = format!("{}: {}", text("section")?, text("name")?);
+        Some((area, name, format!("{TATTOOS}\\{}", text("texture")?)))
+    });
+    entries.collect()
+}
+
+fn list(files: &Files, folder: &str, ending: &str) -> io::Result<Vec<PathBuf>> {
+    let mut all = files.data.files(folder)?;
+    all.retain(|(name, _)| name.to_lowercase().ends_with(ending));
+    Ok(all.into_iter().map(|(_, file)| file).collect())
+}

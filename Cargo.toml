@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["src-tauri", "crates/storage", "crates/loot", "crates/online", "crates/run", "crates/scan", "crates/traces"]
+members = ["src-tauri", "crates/storage", "crates/loot", "crates/online", "crates/run", "crates/scan", "crates/traces", "tools/clothing", "tools/looks", "tools/outfits", "tools/plugins", "tools/settings"]
 
 [workspace.dependencies]
 serde = { version = "1", features = ["derive"] }

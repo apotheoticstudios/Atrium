@@ -1,0 +1,18 @@
+[package]
+name = "atrium-clothing"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+description = "Rules for which NPC wears what, written for SPID"
+
+[dependencies]
+atrium-plugins = { path = "../plugins" }
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+
+# Made-up clothes for the trial of all tools, see together/world.py.
+[[example]]
+name = "mesh"
+path = "../together/mesh.rs"

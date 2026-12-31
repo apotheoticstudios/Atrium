@@ -1,0 +1,20 @@
+[package]
+name = "atrium-looks"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+description = "Checks whether body, skin, skeleton and presets of adult NPCs fit together, and writes rules for them"
+
+# What other tools here can read already. The files stay in their folders.
+[lib]
+name = "shared"
+path = "src/shared.rs"
+test = false
+doctest = false
+
+[dependencies]
+atrium-plugins = { path = "../plugins" }
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"

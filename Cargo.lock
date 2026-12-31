@@ -308,6 +308,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "atrium-clothing"
+version = "0.1.0"
+dependencies = [
+ "atrium-plugins",
+ "flate2",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "atrium-looks"
+version = "0.1.0"
+dependencies = [
+ "atrium-plugins",
+ "flate2",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "atrium-loot"
 version = "0.5.0"
 dependencies = [
@@ -335,6 +355,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "atrium-outfits"
+version = "0.1.0"
+
+[[package]]
+name = "atrium-plugins"
+version = "0.1.0"
+dependencies = [
+ "flate2",
+]
+
+[[package]]
 name = "atrium-run"
 version = "0.5.0"
 dependencies = [
@@ -348,6 +379,15 @@ version = "0.5.0"
 dependencies = [
  "tempfile",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "atrium-settings"
+version = "0.1.0"
+dependencies = [
+ "atrium-plugins",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -1,0 +1,212 @@
+"""world.py <library folder> <bridge> <mesh>: a made-up game with about 300 people and a deployed library.
+
+`bridge` is the example of that name of Atrium's crate `storage`, `mesh` is made from mesh.rs. Nothing here
+comes from Skyrim or from a mod."""
+import json, math, pathlib, random, struct, subprocess, sys, tempfile
+
+lib, BRIDGE, MESH = pathlib.Path(sys.argv[1]), sys.argv[2], sys.argv[3]
+data = lib / 'test-data'
+data.mkdir(parents=True)
+random.seed(3)
+
+
+# Plugins
+def field(kind, content): return kind.encode() + struct.pack('<H', len(content)) + content
+def text(kind, content): return field(kind, content.encode() + b'\0')
+def link(kind, form): return field(kind, struct.pack('<I', form))
+
+
+def record(kind, form, *fields):
+    body = b''.join(fields)
+    return kind, kind.encode() + struct.pack('<IIIIHH', len(body), 0, form, 0, 44, 0) + body
+
+
+def plugin(flags, masters, records):
+    head = field('HEDR', bytes(12)) + b''.join(text('MAST', m) + field('DATA', bytes(8)) for m in masters)
+    out, kinds = b'TES4' + struct.pack('<IIIIHH', len(head), flags, 0, 0, 44, 0) + head, {}
+    for kind, content in records:
+        kinds.setdefault(kind, []).append(content)
+    for kind, contents in kinds.items():
+        body = b''.join(contents)
+        out += b'GRUP' + struct.pack('<I', len(body) + 24) + kind.encode() + bytes(12) + body
+    return out
+
+
+BODY, HANDS, FEET, HEAD, CLOAK = 4, 8, 128, 2, 1 << 16
+LIGHT, HEAVY, CLOTH = 0, 1, 2
+RICH, POOR = 0x7F0, 0x7F1
+mesh = lambda name: name.title().replace(' ', '')
+
+
+def wear(own, items):
+    """Records for clothes, each with an outfit of its own: name, slot, weight, rating, price, keyword, only for women."""
+    out = []
+    for n, (name, slot, weight, rating, price, keyword, women) in enumerate(items):
+        item, addon, id = own | 0x800 + n, own | 0xA00 + n, mesh(name)
+        out.append(record('ARMA', addon, link('RNAM', 0x801), text('MOD3', f'{id}f.nif'), *([] if women else [text('MOD2', f'{id}.nif')])))
+        out.append(record('ARMO', item, text('EDID', id), text('FULL', name), field('BOD2', struct.pack('<II', slot, weight)), link('MODL', addon),
+                          field('DATA', struct.pack('<If', price, 1)), field('DNAM', struct.pack('<I', rating)), *([link('KWDA', keyword)] if keyword else [])))
+        out.append(record('OTFT', own | 0xE00 + n, text('EDID', id + 'Outfit'), link('INAM', item)))
+    return out
+
+
+GAME = [('Fine Clothes', BODY, CLOTH, 0, 90, RICH, 0), ('Farm Clothes', BODY, CLOTH, 0, 3, POOR, 0), ('Mage Robes', BODY, CLOTH, 0, 60, 0, 0),
+        ('Iron Armor', BODY, HEAVY, 2500, 125, 0, 0), ('Hide Armor', BODY, LIGHT, 2000, 50, 0, 0), ('Guard Armor', BODY, LIGHT, 2300, 75, 0, 0)]
+PEOPLE = [('JobJarlFaction', 'Jarl', 9, 'Fine Clothes', 1), ('JobHousecarlFaction', 'Housecarl', 9, 'Iron Armor', 1), ('JobInnkeeperFaction', 'Innkeeper', 15, 'Farm Clothes', 1),
+          ('CollegeofWinterholdFaction', 'College Mage', 14, 'Mage Robes', 1), ('IsGuardFaction', 'Whiterun Guard', 90, 'Guard Armor', 0),
+          ('BanditFaction', 'Bandit', 90, 'Hide Armor', 0), ('JobFarmerFaction', 'Farmer', 40, 'Farm Clothes', 1)]
+
+
+def game():
+    race = bytearray(128)
+    race[16:24] = struct.pack('<ff', 1, 1)
+    child = bytearray(race)
+    child[32] = 4
+    out = [record('KYWD', form, text('EDID', name)) for form, name in ((0x800, 'ActorTypeNPC'), (RICH, 'ClothingRich'), (POOR, 'ClothingPoor'))]
+    out += [record('RACE', form, text('EDID', name), field('DATA', bytes(kind)), link('KWDA', 0x800)) for form, name, kind in ((0x801, 'NordRace', race), (0x802, 'NordRaceChild', child))]
+    out += wear(0x1000, GAME)
+    form, wears = 0x3000, {name: 0x1E00 + n for n, (name, *_) in enumerate(GAME)}
+    people = [*PEOPLE, ('TownChildFaction', 'Child', 20, 'Farm Clothes', 0)]
+    for n, (faction, name, count, clothes, unique) in enumerate(people):
+        out.append(record('FACT', 0x2000 + n, text('EDID', faction)))
+        for k in range(count):
+            form += 1
+            flags = struct.pack('<I', k % 2 | (0x20 if unique else 0)) + bytes(20)
+            out.append(record('NPC_', form, text('EDID', f'{mesh(name)}{k}'), text('FULL', f'{name} {k + 1}' if unique else name), field('ACBS', flags),
+                              link('RNAM', 0x802 if name == 'Child' else 0x801), link('DOFT', wears[clothes]), field('SNAM', struct.pack('<I', 0x2000 + n) + bytes(4))))
+    return plugin(1, [], out)
+
+
+# Meshes and textures
+def cut(name):
+    """Plates from the shoulders to the feet, a little different for each name."""
+    pick, low, out = random.Random(name), name.lower(), []
+    width = pick.randrange(13, 20)
+
+    def row(low_half, high_half, bottom, top, steps=6):
+        for n in range(steps):
+            half = low_half + (high_half - low_half) * (n + .5) / steps
+            out.append((-half, half, bottom + (top - bottom) * n / steps, bottom + (top - bottom) * (n + 1) / steps))
+    if 'boots' in low:
+        return [(-14, -4, 0, pick.randrange(12, 34)), (4, 14, 0, 20)]
+    if 'cloak' in low:
+        return [(-width - 6, width + 6, 20, 112)]
+    row(width - 3, width + 2, 72, 112)
+    row(width + (12 if any(x in low for x in ('robe', 'dress', 'coat')) else 4), width - 3, 14 if 'robe' in low or 'dress' in low else 50, 72, 8)
+    arm = pick.choice([60, 74, 88])
+    return out + [(-width - 11, -width - 1, arm, 110), (width + 1, width + 11, arm, 110), (-6, 6, 112, 118)]
+
+
+def meshes(names):
+    with tempfile.TemporaryDirectory() as folder:
+        files = {name: pathlib.Path(folder, f'{n}.nif') for n, name in enumerate(names)}
+        lines = [f'{file}\t' + ';'.join(','.join(map(str, plate)) for plate in cut(name)) for name, file in files.items()]
+        subprocess.run([MESH], input='\n'.join(lines), text=True, check=True)
+        return {name: file.read_bytes() for name, file in files.items()}
+
+
+def dds(size, pixel):
+    head = struct.pack('<4sIIIIIII', b'DDS ', 124, 0x100F, size, size, size * 4, 0, 1) + bytes(44)
+    head += struct.pack('<IIIIIIII', 32, 0x41, 0, 32, 0xFF0000, 0xFF00, 0xFF, 0xFF000000) + struct.pack('<IIIII', 0x1000, 0, 0, 0, 0)
+    return head + b''.join(bytes(pixel(x, y)) for y in range(size) for x in range(size))
+
+
+def flat(red, green, blue): return dds(16, lambda x, y: (blue, green, red, 255))
+
+
+def rings(name, size=128):
+    pick = random.Random(name)
+    rays, wide = pick.randrange(3, 9), pick.randrange(5, 12)
+
+    def pixel(x, y):
+        x, y = x - size / 2, y - size / 2
+        far = math.hypot(x, y)
+        return 40, 30, 30, 255 if far < size * .42 and int(far / wide) % 2 == 0 and math.sin(math.atan2(y, x) * rays + far / 9) > -.2 else 0
+    return dds(size, pixel)
+
+
+# Mods
+def slider_sets(folder, names, sliders=('Waist', 'Arms')):
+    sliders = ''.join(f'<Slider name="{x}" invert="false" small="0" big="0"/>' for x in sliders)
+    sets = [f'<SliderSet name="{name}"><SourceFile>made up.nif</SourceFile><OutputPath>meshes\\{folder}</OutputPath><OutputFile GenWeights="true">{file}</OutputFile>{sliders}</SliderSet>' for name, file in names]
+    return ('<SliderSetInfo version="1">' + ''.join(sets) + '</SliderSetInfo>').encode()
+
+
+def presets(body, names):
+    each = [f'<Preset name="{name}" set="{body}"><SetSlider name="Waist" size="both" value="{10 + n}"/></Preset>' for n, name in enumerate(names)]
+    return ('<SliderPresets>' + ''.join(each) + '</SliderPresets>').encode()
+
+
+def clothes(name, items):
+    made = meshes([item[0] for item in items])
+    files = {f'{name}.esp': plugin(0, ['Skyrim.esm'], wear(0x1000000, items))}
+    for item, *_, women in items:
+        for end in ['f'] if women else ['f', '']:
+            files[f'meshes/{mesh(item)}{end}.nif'] = made[item]
+    return name, files
+
+
+def menu(name, content):
+    pages = [{'pageDisplayName': 'General', 'cursorFillMode': 'topToBottom', 'content': content}]
+    return json.dumps({'modName': name, 'displayName': name, 'minMcmVersion': 8, 'pages': pages}).encode()
+
+
+TOOL, SHAPE = 'CalienteTools/BodySlide/', 'actors\\character\\character assets'
+KNIGHTS = [f'{a} {b}' for a in ('Red', 'Blue', 'Green') for b in ('Plate', 'Cloak', 'Gauntlets', 'Boots', 'Helmet')]
+RUNES = [('Oak', 'Body'), ('Wolf', 'Body'), ('Raven', 'Face'), ('Knot', 'Hands')]
+PAINT, SKIN = 'textures/actors/character/slavetats/', 'textures/OSkin/'
+knights = meshes(KNIGHTS)
+mods = [
+    ('RaceMenu', {'SKSE/Plugins/skee64.dll': b'made up'}),
+    ('Spell Perk Item Distributor', {'SKSE/Plugins/po3_SpellPerkItemDistributor.dll': b'made up'}),
+    ('MCM Helper', {'SKSE/Plugins/MCMHelper.dll': b'made up'}),
+    ('CBBE 3BA', {TOOL + 'SliderSets/3BA.osp': slider_sets(SHAPE, [('CBBE 3BA Body', 'femalebody')], ('Waist', 'Arms', 'Hips')),
+                  TOOL + 'SliderPresets/3BA.xml': presets('CBBE 3BA Body', ['Slim', 'Strong', 'Tall and Slender'])}),
+    ('HIMBO', {TOOL + 'SliderSets/HIMBO.osp': slider_sets(SHAPE, [('HIMBO Body', 'malebody')]), TOOL + 'SliderPresets/HIMBO.xml': presets('HIMBO Body', ['Farmhand', 'Warrior'])}),
+    ('Knights', {TOOL + 'SliderSets/Knights.osp': slider_sets('armor\\knights', [(f'{name} {body}', mesh(name)) for name in KNIGHTS for body in ('3BA', 'CBBE')]),
+                 **{f'meshes/armor/knights/{mesh(name)}_{weight}.nif': knights[name] for name in KNIGHTS for weight in (0, 1)}}),
+    ('Fair Skin', {SKIN + 'Fair Skin/femalebody_1.dds': flat(190, 150, 130), SKIN + 'Fair Skin/femalehead.dds': flat(200, 160, 140)}),
+    ('Weathered Men', {SKIN + 'Weathered/malebody_1.dds': flat(110, 75, 55)}),
+    ('Runes', {PAINT + 'runes.json': json.dumps([{'section': 'Runes', 'name': name, 'area': area, 'texture': f'runes\\{name.lower()}.dds'} for name, area in RUNES]).encode(),
+               **{f'{PAINT}runes/{name.lower()}.dds': rings(name) for name, _ in RUNES}}),
+    clothes('Guards of the Holds', [('Steel Guard Set', BODY, HEAVY, 2800, 300, 0, 0), ('Knight Set', BODY, HEAVY, 3100, 500, 0, 0)]),
+    clothes('Noble Wardrobe', [('Velvet Coat', BODY, CLOTH, 0, 220, RICH, 0), ('Silk Dress', BODY, CLOTH, 0, 180, RICH, 1), ('Winter Cloak', CLOAK, CLOTH, 0, 40, 0, 0)]),
+    clothes('Northern Workwear', [('Work Shirt', BODY, CLOTH, 0, 4, POOR, 0), ('Patched Tunic', BODY, CLOTH, 0, 3, POOR, 0)]),
+    ('Better Camera', {'MCM/Config/BetterCamera/config.json': menu('BetterCamera', [
+        {'id': 'bEnabled:Main', 'text': 'Enabled', 'type': 'toggle', 'help': 'Turns the camera on.', 'valueOptions': {'sourceType': 'ModSettingBool'}},
+        {'id': 'fDistance:Main', 'text': 'Distance', 'type': 'slider', 'valueOptions': {'sourceType': 'ModSettingFloat', 'min': 50, 'max': 300, 'step': 5, 'formatString': '{0}'}},
+        {'id': 'iToggle:Keys', 'text': 'Switch the shoulder', 'type': 'keymap', 'valueOptions': {'sourceType': 'ModSettingInt'}}]),
+        'MCM/Config/BetterCamera/settings.ini': b'[Main]\nbEnabled=1\nfDistance=120\n[Keys]\niToggle=48\n'}),
+    ('Quiet Steps', {'SKSE/Plugins/QuietSteps.dll': b'made up', 'SKSE/Plugins/QuietSteps.ini': b'; How loud steps are, from 0 to 1\n[General]\nfVolume=0.6\nbSneakOnly=false\n'}),
+]
+(data / 'Skyrim.esm').write_bytes(game())
+(data / 'meshes').mkdir()
+for name, content in meshes([name for name, *_ in GAME]).items():
+    for end in ('f', ''):
+        (data / 'meshes' / f'{mesh(name)}{end}.nif').write_bytes(content)
+
+
+# The library
+def ask(question):
+    done = subprocess.run([BRIDGE, lib, 'library'], input=json.dumps(question), capture_output=True, text=True, encoding='utf-8')
+    answer = json.loads(done.stdout)
+    assert 'Ok' in answer, answer
+    return answer['Ok']
+
+
+def profile():
+    own = ask({'type': 'load'})['profiles'][0]
+    return {'id': own['id'], 'revision': own['revision']}
+
+
+rows = [{'variantId': ask({'fixture': n + 1, 'details': {'name': name, 'version': '1.0', 'category': 'Made up', 'author': ''},
+                           'files': [[path, list(content)] for path, content in files.items()]})['variantId'], 'enabled': True} for n, (name, files) in enumerate(mods)]
+ask({'type': 'save', 'target': profile(), 'rows': rows})
+ask({'deployment': {'type': 'choose'}})
+plan = ask({'deployment': {'type': 'preview', 'target': profile()}})
+assert not plan['blockers'], plan['blockers']
+ask({'deployment': {'type': 'apply', 'id': plan['id']}})
+# All that Atrium keeps has the name of the catalogue, which is another one in the example.
+for file in list(lib.glob('library.*')):
+    file.rename(file.with_name(file.name.replace('library', 'skyrim-se', 1)))
+print(len(mods), 'mods in', lib)

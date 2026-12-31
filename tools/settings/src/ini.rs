@@ -1,0 +1,201 @@
+//! INI files, read in the way of SimpleIni, which MCM Helper and most SKSE plugins use.
+
+enum Line<'a> {
+    Section(&'a str),
+    Value(&'a str, &'a str),
+    Other,
+}
+
+fn line(text: &str) -> Line<'_> {
+    let text = text.trim();
+    if text.starts_with([';', '#']) {
+        return Line::Other;
+    }
+    if let Some(rest) = text.strip_prefix('[') {
+        return rest
+            .split_once(']')
+            .map_or(Line::Other, |(name, _)| Line::Section(name.trim()));
+    }
+    match text.split_once('=') {
+        Some((key, value)) if !key.is_empty() => Line::Value(key.trim_end(), value.trim_start()),
+        _ => Line::Other,
+    }
+}
+
+pub struct Entry<'a> {
+    pub section: &'a str,
+    pub key: &'a str,
+    pub value: &'a str,
+    /// The lines right above it.
+    pub comment: Vec<&'a str>,
+}
+
+/// Everything with a value, from top to bottom.
+pub fn entries(text: &str) -> Vec<Entry<'_>> {
+    let (mut section, mut comment, mut all) = ("", Vec::new(), Vec::new());
+    for text in text.trim_start_matches(BOM).lines() {
+        match line(text) {
+            Line::Section(name) => {
+                section = name;
+                comment.clear();
+            }
+            Line::Value(key, value) => all.push(Entry {
+                section,
+                key,
+                value,
+                comment: std::mem::take(&mut comment),
+            }),
+            Line::Other if text.trim().is_empty() => comment.clear(),
+            Line::Other => comment.push(text.trim().trim_start_matches([';', '#']).trim()),
+        }
+    }
+    all
+}
+
+/// If a key is there twice, the last one counts.
+pub fn get<'a>(text: &'a str, section: &str, key: &str) -> Option<&'a str> {
+    let (mut here, mut found) = (section.is_empty(), None);
+    for text in text.trim_start_matches(BOM).lines() {
+        match line(text) {
+            Line::Section(name) => here = name.eq_ignore_ascii_case(section),
+            Line::Value(name, value) if here && name.eq_ignore_ascii_case(key) => {
+                found = Some(value);
+            }
+            _ => (),
+        }
+    }
+    found
+}
+
+/// Sets a value, or removes its line, and leaves every other byte as it is.
+pub fn set(text: &str, section: &str, key: &str, value: Option<&str>) -> String {
+    let (mut lines, mut here, mut found) = (String::new(), section.is_empty(), false);
+    for (at, text) in text.split_inclusive('\n').enumerate() {
+        let (bom, text) = split_bom(text, at);
+        lines.push_str(bom);
+        match line(text) {
+            Line::Section(name) => here = name.eq_ignore_ascii_case(section),
+            Line::Value(name, old) if here && name.eq_ignore_ascii_case(key) => {
+                found = true;
+                let end = text.trim_end().len();
+                let (before, after) = (&text[..end - old.len()], &text[end..]);
+                if let Some(value) = value {
+                    lines.extend([before, value, after]);
+                }
+                continue;
+            }
+            _ => (),
+        }
+        lines.push_str(text);
+    }
+    match value {
+        Some(value) if !found => add(&lines, section, &format!("{key}={value}"), false),
+        _ => lines,
+    }
+}
+
+/// Puts new lines at the top of a section, or below its last value.
+pub fn add(text: &str, section: &str, new: &str, top: bool) -> String {
+    let newline = if text.contains('\n') && !text.contains("\r\n") {
+        "\n"
+    } else {
+        "\r\n"
+    };
+    let (bom, text) = split_bom(text, 0);
+    let mut lines: Vec<_> = text.split_inclusive('\n').map(str::to_owned).collect();
+    let mut here = section.is_empty();
+    let mut place = here.then_some(0);
+    for (at, text) in lines.iter().enumerate() {
+        match line(text) {
+            Line::Section(name) => {
+                here = name.eq_ignore_ascii_case(section);
+                if here {
+                    place = Some(at + 1);
+                }
+            }
+            Line::Value(..) if here && !top => place = Some(at + 1),
+            _ => (),
+        }
+    }
+    if let Some(last) = lines.last_mut().filter(|last| !last.ends_with('\n')) {
+        last.push_str(newline);
+    }
+    let place = place.unwrap_or_else(|| {
+        lines.push(format!("[{section}]{newline}"));
+        lines.len()
+    });
+    let new = new.lines().map(|line| format!("{line}{newline}"));
+    lines.insert(place, new.collect());
+    bom.to_owned() + &lines.concat()
+}
+
+const BOM: char = '\u{feff}';
+
+/// Only the first line can have it.
+fn split_bom(text: &str, at: usize) -> (&str, &str) {
+    let has = at == 0 && text.starts_with(BOM);
+    text.split_at(if has { BOM.len_utf8() } else { 0 })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const FILE: &str = "\u{feff}; mine\r\n[Main]\r\nbOn = 1\r\n# iSize=9\r\niSize=1\r\n\r\n\
+                        [Other]\r\niSize=5\r\n[main]\r\nISIZE=2";
+
+    #[test]
+    fn reads_like_the_game() {
+        assert_eq!(get(FILE, "MAIN", "isize"), Some("2"));
+        assert_eq!(get(FILE, "Main", "bOn"), Some("1"));
+        assert_eq!(get(FILE, "Other", "bOn"), None);
+        assert_eq!(get("a=1\n[x\n=2\nb\n", "", "a"), Some("1"));
+    }
+
+    #[test]
+    fn changes_only_the_one_value() {
+        let changed = set(FILE, "Main", "iSize", Some("7"));
+        let expected = FILE
+            .replace("iSize=1\r", "iSize=7\r")
+            .replace("ISIZE=2", "ISIZE=7");
+        assert_eq!(changed, expected);
+        let spaces = "a =  1 \t\nb\t=\n";
+        assert_eq!(set(spaces, "", "a", Some("23")), "a =  23 \t\nb\t=\n");
+        assert_eq!(set(spaces, "", "b", Some("x")), "a =  1 \t\nb\t=x\n");
+        assert_eq!(
+            get(&set(FILE, "Main", "iSize", None), "Main", "iSize"),
+            None
+        );
+        assert_eq!(
+            get(&set(FILE, "Main", "iSize", None), "Other", "iSize"),
+            Some("5")
+        );
+    }
+
+    #[test]
+    fn adds_several_lines_at_the_top_or_the_end() {
+        let file = "\u{feff}# mine\n[A]\nx = [\n  \"a=b\",\n]\n[B]\ny = 1";
+        let at_top = "\u{feff}# mine\n[A]\n# help\nn = 1\nx = [\n  \"a=b\",\n]\n[B]\ny = 1\n";
+        assert_eq!(add(file, "a", "# help\nn = 1\n", true), at_top);
+        assert_eq!(
+            add(file, "", "n = 1", true)[3..],
+            format!("n = 1\n{}\n", &file[3..])
+        );
+        assert_eq!(add(file, "B", "n = 1", false), format!("{file}\nn = 1\n"));
+        assert_eq!(
+            add(file, "C", "n = 1", true),
+            format!("{file}\n[C]\nn = 1\n")
+        );
+    }
+
+    #[test]
+    fn adds_what_is_missing() {
+        assert_eq!(set("", "A", "b", Some("1")), "[A]\r\nb=1\r\n");
+        assert_eq!(
+            set("[A]\nx=1\n\n[B]", "A", "b", Some("1")),
+            "[A]\nx=1\nb=1\n\n[B]\n"
+        );
+        assert_eq!(set("[B]", "A", "b", Some("1")), "[B]\r\n[A]\r\nb=1\r\n");
+        assert_eq!(set("[A]\nx=1\n", "A", "b", None), "[A]\nx=1\n");
+    }
+}

@@ -1,0 +1,1808 @@
+//! Runs the program on made-up mods.
+#[path = "../../plugins/tests/made_up/mod.rs"]
+mod made_up;
+
+use made_up::{Packed, archive};
+use serde_json::{Value, json};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::{env, fs};
+
+/// A Data folder that goes when the test ends.
+struct Data(PathBuf);
+
+impl Drop for Data {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+const USER: &str = "MCM/Settings/Lamp.ini";
+const HOTKEYS: &str = "MCM/Settings/keybinds.json";
+
+impl Data {
+    /// One mod with an option of each kind.
+    fn new(test: &str) -> Self {
+        let data = Self(Path::new(env!("CARGO_TARGET_TMPDIR")).join(test));
+        let _ = fs::remove_dir_all(&data.0);
+        let option = |kind: &str, id: &str, options: Value| json!({"type": kind, "id": id, "text": format!("${id}"), "valueOptions": options});
+        let menu = json!({
+            "modName": "Lamp",
+            "displayName": "$Lamp",
+            "content": [{"type": "text", "text": "Hello"}],
+            "pages": [{
+                "pageDisplayName": "$General",
+                "content": [
+                    {"type": "header", "text": "$Light"},
+                    option("toggle", "bOn:Main", json!({"sourceType": "ModSettingBool"})),
+                    option("slider", "fSize:Main",
+                        json!({"sourceType": "ModSettingFloat", "min": 0, "max": 2.5, "step": 0.5})),
+                    {"type": "header", "text": "Look"},
+                    option("enum", "iShape:Look",
+                        json!({"sourceType": "ModSettingInt", "options": ["$Round", "$Square"]})),
+                    option("menu", "sStyle:Look", json!({"options": ["Old", "New"]})),
+                    option("color", "rGlow:Look", json!({"sourceType": "ModSettingInt"})),
+                    option("input", "sName:Look", json!({})),
+                    option("keymap", "Toggle", json!({})),
+                    option("slider", "",
+                        json!({"sourceType": "GlobalValue", "sourceForm": "Lamp.esp|800"})),
+                    {"type": "empty"},
+                ],
+            }],
+        });
+        data.write("MCM/Config/Lamp/config.json", menu.to_string());
+        data.write(
+            "MCM/Config/Lamp/settings.ini",
+            "[Main]\r\nbOn=1\r\nfSize=1.0\r\n[Look]\r\niShape=0\r\nsStyle=Old\r\n\
+             rGlow=255,128,0\r\nsName=\r\n",
+        );
+        data
+    }
+
+    fn write(&self, file: &str, text: impl AsRef<[u8]>) {
+        let file = self.0.join(file);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(file, text).unwrap();
+    }
+
+    fn text(&self, file: &str) -> String {
+        fs::read_to_string(self.0.join(file)).unwrap()
+    }
+
+    fn run(&self, command: &str, more: &[&str]) -> Result<String, String> {
+        let mut program = Command::new(env!("CARGO_BIN_EXE_atrium-settings"));
+        let output = program
+            .arg(command)
+            .arg(&self.0)
+            .args(more)
+            .output()
+            .unwrap();
+        if output.status.success() {
+            Ok(String::from_utf8(output.stdout).unwrap())
+        } else {
+            Err(String::from_utf8(output.stderr).unwrap())
+        }
+    }
+
+    fn list(&self) -> Value {
+        serde_json::from_str(&self.run("list", &[]).unwrap()).unwrap()
+    }
+
+    /// The setting with this ID.
+    fn setting(&self, id: &str) -> Value {
+        let list = self.list();
+        let settings = list["mods"][0]["pages"][0]["settings"].as_array().unwrap();
+        settings
+            .iter()
+            .find(|setting| setting["id"] == id)
+            .unwrap()
+            .clone()
+    }
+}
+
+#[test]
+fn shows_every_setting_with_its_value_and_place() {
+    let data = Data::new("shows");
+    data.write(USER, "[main]\nBON=0\n");
+    let list = data.list();
+    assert_eq!(list["problems"], json!([]));
+    assert_eq!(
+        list["mods"][0]["pages"].as_array().unwrap().len(),
+        1,
+        "only pages with settings"
+    );
+    let settings = list["mods"][0]["pages"][0]["settings"].as_array().unwrap();
+    let short: Vec<_> = settings
+        .iter()
+        .map(|s| {
+            json!([
+                s["id"],
+                s["group"],
+                s["kind"],
+                s["place"],
+                s["value"],
+                s["default"]
+            ])
+        })
+        .collect();
+    let expected = json!([
+        ["bOn:Main", "Light", "toggle", "file", false, true],
+        ["fSize:Main", "Light", "slider", "file", 1.0, 1.0],
+        ["iShape:Look", "Look", "list", "file", 0, 0],
+        ["sStyle:Look", "Look", "list", "file", "Old", "Old"],
+        ["rGlow:Look", "Look", "color", "file", "#ff8000", "#ff8000"],
+        ["sName:Look", "Look", "text", "file", "", ""],
+        ["Toggle", "Look", "key", "hotkeys", 0, 0],
+        ["", "Look", "slider", "game", null, null],
+    ]);
+    assert_eq!(Value::from(short), expected);
+    assert_eq!(settings[1]["max"], 2.5);
+}
+
+/// The form of `ControlMap_Custom.txt`, with some events for each device.
+fn custom(blocks: [&[(u8, u32)]; 3]) -> Vec<u8> {
+    let block = |events: &[(u8, u32)]| {
+        let [high, low] = (3 + 5 * events.len() as u16).to_be_bytes();
+        let mut block = vec![2, high, low];
+        for (event, key) in events {
+            block.push(*event);
+            block.extend(key.to_be_bytes());
+        }
+        block
+    };
+    blocks.into_iter().flat_map(block).collect()
+}
+
+#[test]
+fn shows_the_keys_of_the_game_and_those_that_the_player_changed() {
+    let data = Data::new("keys/Data");
+    let _ = fs::remove_file(data.0.join("../ControlMap_Custom.txt"));
+    let game = || {
+        let list = data.list();
+        let game = list["game"].as_array().unwrap().iter();
+        let game = game.map(|one| format!("{} {}", one["title"].as_str().unwrap(), one["key"]));
+        (
+            game.collect::<Vec<_>>().join(", "),
+            list["problems"].clone(),
+        )
+    };
+    assert_eq!(game(), (String::new(), json!([])), "without the map");
+
+    // The wheel is 8 and 9, and moving the mouse is no key.
+    let map = "// 1st field: the name\r\n//\r\n\r\n// Main Gameplay\t\t\r\n\
+        Look\t\t0xff\t0xa\t0x000c\t0\t0\t0\r\nLeft Attack\t0xff\t0x1\t0x0100\t1\t1\t1\r\n\
+        Toggle POV\t0x21\t0xff\t0x0008\t1\t1\t1\r\nZoom In\t0xff\t0x8\t0xff\r\n\
+        Sneak\t0x1D\t0xff\t0x0040\r\nHotkey1\t0x02,0x4f\t0xff\t0xff\r\n\
+        Multi-Screenshot\t0x1d+0xb7,0x9d+0xb7\t0xff\t0xff\r\nQuick Magic\t0x19\r\n\r\n\
+        // Menu Mode\r\nAccept\t!0,Activate\t0xff\r\nUp\t0xc8\t0xff\t0xff\r\n";
+    let files: [Packed; _] = [("controlmap.txt", 0, map.as_bytes())];
+    let packed = archive(105, 0x3, &[("interface\\controls\\pc", &files)]);
+    data.write("Skyrim - Interface.bsa", packed);
+    let new =
+        "Left Attack 257, Change view 33, Zoom In 264, Sneak 29, Hotkey 1 2, Hotkey 1 79, Magic 25";
+    assert_eq!(game(), (new.into(), json!([])));
+    // A map that a mod brings goes before the one in the archive.
+    let loose = map.replace("0x19", "0x26");
+    data.write("Interface/Controls/PC/controlmap.txt", loose);
+    assert!(game().0.ends_with("Magic 38"));
+
+    // Sneak is on G and on a button of the mouse, the view has no key, and event 200 is unknown.
+    let board: &[_] = &[(4, 0x22), (2, 0xff), (200, 0x30)];
+    let changed = custom([board, &[(1, 0xff), (4, 3)], &[(4, 0x40)]]);
+    data.write("../ControlMap_Custom.txt", &changed);
+    let mine = "Zoom In 264, Sneak 34, Sneak 259, Hotkey 1 2, Hotkey 1 79, Magic 38";
+    assert_eq!(game(), (mine.into(), json!([])));
+    // One in Data goes before it, and one that nobody can read changes nothing.
+    data.write("ControlMap_Custom.txt", custom([&[(4, 0x23)], &[], &[]]));
+    assert!(game().0.contains("Sneak 35"));
+    let longer = [&changed[..], &[0]].concat();
+    let half = [2, 0, 4, 0].repeat(3);
+    for broken in [
+        &longer,
+        &half,
+        &changed[1..],
+        &changed[..changed.len() - 1],
+        b"\x02\0",
+        b"",
+        b"Sneak\t0x22",
+    ] {
+        data.write("ControlMap_Custom.txt", broken);
+        let (keys, problems) = game();
+        assert!(keys.contains("Sneak 29"), "{keys}");
+        assert!(
+            problems[0]
+                .as_str()
+                .unwrap()
+                .starts_with("ControlMap_Custom.txt: ")
+        );
+    }
+}
+
+#[test]
+fn shows_the_texts_of_the_game() {
+    let data = Data::new("texts");
+    let utf16 = |text: &str| -> Vec<u8> {
+        let units = text.encode_utf16().flat_map(u16::to_le_bytes);
+        [0xff, 0xfe].into_iter().chain(units).collect()
+    };
+    data.write(
+        "Interface/Translations/Lamp_ENGLISH.txt",
+        utf16("$Lamp\tMagic lamp\r\n$bOn:Main\tShine like {} and {}\r\n$sun{}{}\t{}, not {}\r\n$round\tLike a ball\r\n"),
+    );
+    let german = utf16("$GENERAL\tAllgemein\r\n");
+    let english = utf16("$GENERAL\tGeneral page\r\n$Tip\tOne\\nTwo\r\n");
+    let old = utf16("$Lamp\tOld lamp\r\n");
+    let files: [Packed; _] = [
+        ("SkyUI_German.txt", 0, &german),
+        ("SkyUI_English.txt", 0, &english),
+        ("lamp_english.txt", 0, &old),
+    ];
+    let archive = archive(105, 0x3, &[("interface\\translations", &files)]);
+    data.write("SkyUI_SE.BSA", archive);
+    data.write("Broken.bsa", "BSA");
+    let menu = data.text("MCM/Config/Lamp/config.json");
+    let menu = menu.replace("\"$fSize:Main\"", "\"$Sun{$General}{7}\"");
+    let old_menu = menu.replacen(
+        "\"text\":\"$bOn:Main\"",
+        "\"text\":\"$bOn:Main\",\"help\":\"$Tip\"",
+        1,
+    );
+    let menu = ["$No_Text", "As_is", "$No text yet"]
+        .iter()
+        .zip(["sStyle", "rGlow", "sName"]);
+    let menu = menu.fold(old_menu, |menu, (help, id)| {
+        let text = format!("\"text\":\"${id}:Look\"");
+        menu.replacen(&text, &format!("{text},\"help\":\"{help}\""), 1)
+    });
+    data.write("MCM/Config/Lamp/config.json", menu);
+    let list = data.list();
+    assert_eq!(list["mods"][0]["title"], "Magic lamp");
+    let page = &list["mods"][0]["pages"][0];
+    assert_eq!(page["title"], "General page");
+    assert_eq!(page["settings"][0]["help"], "One\nTwo");
+    let help = [3, 4, 5].map(|at| &page["settings"][at]["help"]);
+    assert_eq!(help, ["", "As_is", "No text yet"]);
+    let menu = data.text("MCM/Config/Lamp/config.json");
+    let menu = menu.replace("\"$Lamp\"", "\"$DIM_ModName\"");
+    data.write("MCM/Config/Dim/config.json", menu);
+    assert_eq!(
+        data.list()["mods"][0]["title"],
+        "Dim",
+        "the name of its folder"
+    );
+    assert_eq!(page["settings"][1]["title"], "General page, not 7");
+    assert_eq!(
+        page["settings"][2]["title"], "iShape:Look",
+        "without a text, its name"
+    );
+    let shape = &page["settings"][2];
+    assert_eq!(shape["options"], json!(["$Round", "$Square"]));
+    assert_eq!(shape["labels"], json!(["Like a ball", "Square"]));
+}
+
+#[test]
+fn changes_one_value_and_takes_it_back() {
+    let data = Data::new("changes");
+    let own = "; mine\r\n[Main]\r\nbOn=1\r\nbOld=1\r\n";
+    data.write(USER, own);
+    for (id, input, value) in [
+        ("bOn:Main", "false", json!(false)),
+        ("fSize:Main", "2.5", json!(2.5)),
+        ("iShape:Look", "1", json!(1)),
+        ("sStyle:Look", "New", json!("New")),
+        ("rGlow:Look", "#0000ff", json!("#0000ff")),
+        ("sName:Look", "a; b = c", json!("a; b = c")),
+    ] {
+        data.run("set", &["lamp", id, input]).unwrap();
+        assert_eq!(data.setting(id)["value"], value, "{id}");
+    }
+    let expected = "; mine\r\n[Main]\r\nbOn=0\r\nbOld=1\r\nfSize=2.5\r\n[Look]\r\niShape=1\r\n\
+                    sStyle=New\r\nrGlow=0,0,255\r\nsName=a; b = c\r\n";
+    assert_eq!(data.text(USER), expected);
+    data.run("reset", &["Lamp", "fSize:Main"]).unwrap();
+    assert_eq!(data.setting("fSize:Main")["value"], 1.0);
+    let files = fs::read_dir(data.0.join("MCM/Settings")).unwrap();
+    assert_eq!(files.count(), 1, "nothing else is left behind");
+}
+
+#[test]
+fn a_wrong_change_leaves_the_file_as_it_is() {
+    let data = Data::new("wrong");
+    let old = "[Main]\nbOn=1\n";
+    data.write(USER, old);
+    for (name, id, input, message) in [
+        ("Lamp", "bOn:Main", "maybe", "true or false"),
+        ("Lamp", "fSize:Main", "2.6", "a number from 0 to 2.5"),
+        ("Lamp", "iShape:Look", "2", "a whole number from 0 to 1"),
+        ("Lamp", "sStyle:Look", "Odd", "one of: Old, New"),
+        (
+            "Lamp",
+            "sName:Look",
+            "x\n[Main]\nbOn=0",
+            "cannot have this value",
+        ),
+        ("Lamp", "sName:Look", " x", "cannot have this value"),
+        ("Lamp", "", "1", "only be changed in the game"),
+        ("Lamp", "bGone:Main", "1", "has no setting"),
+        ("../Lamp", "bOn:Main", "false", "There is no menu"),
+    ] {
+        let error = data.run("set", &[name, id, input]).unwrap_err();
+        assert!(error.contains(message), "{id}: {error}");
+        assert_eq!(data.text(USER), old);
+    }
+    let foreign = b"[Main]\nsName=\xfc\n";
+    data.write(USER, foreign);
+    let error = data.run("set", &["Lamp", "bOn:Main", "false"]).unwrap_err();
+    assert!(error.contains("not UTF-8"), "{error}");
+    assert_eq!(fs::read(data.0.join(USER)).unwrap(), foreign);
+}
+
+const INI: &str = "SKSE/Plugins/Torch.ini";
+const TOML: &str = "SKSE/Plugins/Fixes.toml";
+
+/// Files as authors write them, with different spaces, comments and line ends.
+fn with_plugins(test: &str) -> Data {
+    let data = Data::new(test);
+    data.write(
+        INI,
+        "\u{feff}; ======\r\nLevel = 3 ; Default[3]\r\n\r\n[Light]\r\n; About all of it\r\n\r\n\
+         ;Burns at night\n; and in caves\r\nBurn At Night = True\r\nbDim=0\r\niRange = 7\r\n\
+         fSpeed\t=\t1.500000  \r\nsColor = #ff8000 or # none\r\nsEmpty=\r\n\
+         rule=a=1\r\nRule=b=2\r\n[light]\r\niKey=0x2A",
+    );
+    data.write(
+        TOML,
+        "# About the file\n\n[Fixes]\nbCrash = true      # stops a crash\niSize = 128\n\
+         fTime = 1.0\nsPath = 'C:\\new' # where\nsName = \"a \\\"b\\\" # c\"\nday = 2026-12-30\n\
+         list = [\n  \"x = 1\",\n]\n[[slot]]\nid = 1\n",
+    );
+    data.write("SKSE/Plugins/Rules/Rules.ini", "[A]\nb=1\n");
+    data.write("SKSE/Plugins/Torch.dll", "");
+    data
+}
+
+/// ID, kind, value and help of each setting in this file.
+fn short(data: &Data, name: &str) -> Value {
+    let list = data.list();
+    let mods = list["mods"].as_array().unwrap();
+    let found = mods.iter().find(|found| found["name"] == name).unwrap();
+    let settings = found["pages"][0]["settings"].as_array().unwrap();
+    let short = settings.iter().map(|s| {
+        assert_eq!(
+            (&s["place"], &s["default"]),
+            (&json!("plugin"), &json!(null))
+        );
+        json!([s["id"], s["kind"], s["value"], s["help"]])
+    });
+    short.collect()
+}
+
+#[test]
+fn shows_the_files_of_skse_plugins() {
+    let data = with_plugins("plugins");
+    let list = data.list();
+    let mods = list["mods"].as_array().unwrap();
+    let names: Vec<_> = mods.iter().map(|m| (&m["name"], &m["title"])).collect();
+    let expected = json!(["Lamp", "Fixes.toml", "Fixes", "Torch.ini", "Torch"]);
+    assert_eq!(names.len(), 3, "{names:?}");
+    assert_eq!([names[1].0, names[1].1], [&expected[1], &expected[2]]);
+    assert_eq!([names[2].0, names[2].1], [&expected[3], &expected[4]]);
+    let expected = json!([
+        ["Level", "number", 3, "Default[3]"],
+        [
+            "Burn At Night:Light",
+            "toggle",
+            true,
+            "Burns at night\nand in caves"
+        ],
+        ["bDim:Light", "toggle", false, ""],
+        ["iRange:Light", "number", 7, ""],
+        ["fSpeed:Light", "number", 1.5, ""],
+        ["sColor:Light", "text", "#ff8000 or # none", ""],
+        ["sEmpty:Light", "text", "", ""],
+        ["iKey:light", "text", "0x2A", ""],
+    ]);
+    assert_eq!(short(&data, "Torch.ini"), expected);
+    let expected = json!([
+        ["bCrash:Fixes", "toggle", true, "stops a crash"],
+        ["iSize:Fixes", "number", 128, ""],
+        ["fTime:Fixes", "number", 1.0, ""],
+        ["sPath:Fixes", "text", "C:\\new", "where"],
+        ["sName:Fixes", "text", "a \"b\" # c", ""],
+    ]);
+    assert_eq!(short(&data, "Fixes.toml"), expected);
+}
+
+#[test]
+fn a_change_in_a_plugin_file_keeps_every_other_byte() {
+    let data = with_plugins("bytes");
+    for (file, id, input, old, new) in [
+        (INI, "Level", "0", "Level = 3 ;", "Level = 0 ;"),
+        (
+            INI,
+            "Burn At Night:Light",
+            "false",
+            "Night = True",
+            "Night = False",
+        ),
+        (INI, "bDim:Light", "true", "bDim=0", "bDim=1"),
+        (INI, "iRange:Light", "-12", "iRange = 7", "iRange = -12"),
+        (INI, "fSpeed:Light", "2", "\t1.500000  \r", "\t2.0  \r"),
+        (
+            INI,
+            "sColor:Light",
+            "red;blue",
+            "#ff8000 or # none",
+            "red;blue",
+        ),
+        (INI, "sEmpty:Light", "x = y", "sEmpty=", "sEmpty=x = y"),
+        (INI, "iKey:light", "0x2B", "iKey=0x2A", "iKey=0x2B"),
+        (TOML, "bCrash:Fixes", "false", "= true  ", "= false  "),
+        (TOML, "fTime:Fixes", "3", "= 1.0", "= 3.0"),
+        (TOML, "sPath:Fixes", "D:\\", "'C:\\new'", "\"D:\\\\\""),
+        (
+            TOML,
+            "sName:Fixes",
+            "# \"",
+            "\"a \\\"b\\\" # c\"",
+            "\"# \\\"\"",
+        ),
+    ] {
+        let before = data.text(file);
+        let expected = before.replacen(old, new, 1);
+        assert_ne!(expected, before, "{id}");
+        let name = file.rsplit('/').next().unwrap();
+        data.run("set", &[name, id, input]).unwrap();
+        assert_eq!(data.text(file), expected, "{id}");
+    }
+    let files = fs::read_dir(data.0.join("SKSE/Plugins")).unwrap();
+    assert_eq!(files.count(), 4, "nothing else is left behind");
+}
+
+#[test]
+fn the_custom_file_of_a_plugin_wins() {
+    let data = with_plugins("custom");
+    let custom = "SKSE/Plugins/Torch_Custom.ini";
+    let old = "LEVEL=5\n[Light]\nOnlyHere=1\n";
+    data.write(custom, old);
+    let list = data.list();
+    let mods = list["mods"].as_array().unwrap();
+    assert_eq!(mods.len(), 3, "no mod of its own");
+    let all = short(&data, "Torch.ini");
+    let all = all.as_array().unwrap();
+    assert_eq!(all[0], json!(["Level", "number", 5, "Default[3]"]));
+    assert_eq!(all[all.len() - 1][0], "OnlyHere:Light");
+
+    let main = data.text(INI);
+    data.run("set", &["Torch.ini", "Level", "6"]).unwrap();
+    assert_eq!(data.text(custom), old.replace('5', "6"));
+    assert_eq!(data.text(INI), main);
+    data.run("set", &["Torch.ini", "bDim:Light", "true"])
+        .unwrap();
+    assert_eq!(data.text(custom), old.replace('5', "6"));
+    assert_eq!(data.text(INI), main.replace("bDim=0", "bDim=1"));
+
+    data.write(custom, "Level=\n");
+    assert_eq!(short(&data, "Torch.ini")[0][2], 3, "nothing does not win");
+    data.run("set", &["Torch.ini", "Level", "x"]).unwrap_err();
+    data.run("set", &["Torch.ini", "Level", "8"]).unwrap();
+    assert_eq!(data.text(custom), "Level=8\n");
+
+    data.write(custom, b"Level=\xfc\n");
+    assert!(
+        data.list()["problems"][0]
+            .as_str()
+            .unwrap()
+            .contains("Torch_Custom.ini")
+    );
+    let error = data.run("set", &["Torch.ini", "Level", "7"]).unwrap_err();
+    assert!(
+        error.contains("not UTF-8"),
+        "nobody knows if it would count: {error}"
+    );
+}
+
+#[test]
+fn the_explanation_in_a_plugin_file_says_more_about_a_number() {
+    let data = Data::new("explained");
+    let ini = "[Lamp]\n; Who has one: 0 - nobody, 1 - guards, 2 - all\niWho=1\n\
+               ; Range 0.5 - 3.0\nfRange=2.0\n\
+               ; DirectInput scan code\nLampKey=0x2a ; Shift\n; Scan code, or -1\nOilKey=0x0F\nEnableOil=1\n";
+    let toml = "[Lamp]\n# A scan code\nWickKey = 0x2A\n# A scan code\nWaxKey = \"0x2A\"\n";
+    data.write("SKSE/Plugins/Lamp.ini", ini);
+    data.write("SKSE/Plugins/Wick.toml", toml);
+    let of = |list: &Value, name: &str| {
+        let mods = list["mods"].as_array().unwrap();
+        let found = mods.iter().find(|found| found["name"] == name).unwrap();
+        found["pages"][0]["settings"].as_array().unwrap().clone()
+    };
+    let kinds = |name: &str| {
+        let all = of(&data.list(), name);
+        let all = all.iter().map(|setting| {
+            let more = ["kind", "names", "limits", "value"].map(|key| &setting[key]);
+            json!(more)
+        });
+        all.collect::<Vec<_>>()
+    };
+    let lamp = [
+        json!([
+            "number",
+            [[0, "Nobody"], [1, "Guards"], [2, "All"]],
+            null,
+            1
+        ]),
+        json!(["number", null, { "min": 0.5, "max": 3.0, "step": 0.01 }, 2.0]),
+        json!(["key", null, null, 42]),
+        json!(["key", null, null, 15]),
+        json!(["toggle", null, null, true]),
+    ];
+    assert_eq!(kinds("Lamp.ini"), lamp);
+    assert_eq!(
+        kinds("Wick.toml"),
+        [
+            json!(["key", null, null, 42]),
+            json!(["key", null, null, 42])
+        ]
+    );
+
+    // A key stays as it is written, and nothing is refused that the text does not know.
+    for (file, id, value) in [
+        ("Lamp.ini", "LampKey:Lamp", "210"),
+        ("Lamp.ini", "OilKey:Lamp", "-1"),
+        ("Lamp.ini", "iWho:Lamp", "7"),
+        ("Lamp.ini", "EnableOil:Lamp", "false"),
+        ("Lamp.ini", "fRange:Lamp", "5"),
+        ("Wick.toml", "WickKey:Lamp", "15"),
+        ("Wick.toml", "WaxKey:Lamp", "15"),
+    ] {
+        data.run("set", &[file, id, value]).unwrap();
+    }
+    let new = ini.replace("0x2a", "0xd2").replace("0x0F", "-1");
+    let new = new
+        .replace("iWho=1", "iWho=7")
+        .replace("=2.0", "=5.0")
+        .replace("Oil=1", "Oil=0");
+    assert_eq!(data.text("SKSE/Plugins/Lamp.ini"), new);
+    let new = toml.replace("\"0x2A\"", "\"0x0F\"").replace("0x2A", "15");
+    assert_eq!(data.text("SKSE/Plugins/Wick.toml"), new);
+    data.run("set", &["Lamp.ini", "LampKey:Lamp", "282"])
+        .unwrap_err();
+
+    // The file that wins has no explanations.
+    data.write(
+        "SKSE/Plugins/Lamp_custom.ini",
+        "[Lamp]\niWho=2\nLampKey=0x0f\nOilKey=\n",
+    );
+    let mut wins = lamp.clone();
+    (wins[0][3], wins[2][3], wins[3][3]) = (2.into(), 15.into(), (-1).into());
+    (wins[1][2], wins[1][3]) = (json!(null), 5.0.into());
+    wins[4][3] = false.into();
+    assert_eq!(kinds("Lamp.ini"), wins);
+    data.run("set", &["Lamp.ini", "LampKey:Lamp", "42"])
+        .unwrap();
+    data.run("set", &["Lamp.ini", "OilKey:Lamp", "42"]).unwrap();
+    let custom = data.text("SKSE/Plugins/Lamp_custom.ini");
+    assert_eq!(custom, "[Lamp]\niWho=2\nLampKey=0x2a\nOilKey=42\n");
+
+    // Nor does a file that the plugin wrote again.
+    let first = Data::new("explained-first");
+    first.write("SKSE/Plugins/Lamp.ini", ini);
+    fs::remove_file(data.0.join("SKSE/Plugins/Lamp_custom.ini")).unwrap();
+    data.write(
+        "SKSE/Plugins/Lamp.ini",
+        "[Lamp]\niWho=1\nfRange=2.0\nLampKey=0x2a\nOilKey=0x0F\n",
+    );
+    let list = data.run("list", &[first.0.to_str().unwrap()]).unwrap();
+    let list: Value = serde_json::from_str(&list).unwrap();
+    let all = of(&list, "Lamp.ini");
+    assert_eq!(all[2]["kind"], "key");
+    assert_eq!(
+        (&all[2]["default"], &all[2]["value"]),
+        (&json!(42), &json!(42))
+    );
+    assert_eq!(all[0]["names"], lamp[0][1]);
+    let first = first.0.to_str().unwrap();
+    data.run("set", &["Lamp.ini", "LampKey:Lamp", "15", first])
+        .unwrap();
+    data.run("set", &["Lamp.ini", "LampKey:Lamp", "42", first])
+        .unwrap();
+    assert!(
+        data.text("SKSE/Plugins/Lamp.ini")
+            .contains("LampKey=0x2a\n")
+    );
+}
+
+#[test]
+fn a_long_id_in_a_plugin_file_is_not_rounded() {
+    let data = Data::new("long-id");
+    let ini = "AppID=1078123507994607907\nMost=999999999999999\n";
+    data.write("SKSE/Plugins/Talk.ini", ini);
+    data.write(
+        "SKSE/Plugins/Talk.toml",
+        "id = 1078123507994607907\nmost = 5\n",
+    );
+    let shown = short(&data, "Talk.ini");
+    assert_eq!(
+        shown[0],
+        json!(["AppID", "text", "1078123507994607907", ""])
+    );
+    assert_eq!(shown[1][1], "number");
+    assert_eq!(short(&data, "Talk.toml").as_array().unwrap().len(), 1);
+    data.run("set", &["Talk.ini", "AppID", "1078123507994607909"])
+        .unwrap();
+    data.run("set", &["Talk.ini", "Most", "999999999999998"])
+        .unwrap();
+    let new = "AppID=1078123507994607909\nMost=999999999999998\n";
+    assert_eq!(data.text("SKSE/Plugins/Talk.ini"), new);
+}
+
+#[test]
+fn a_color_in_a_plugin_file_stays_as_it_is_written() {
+    let data = Data::new("colors");
+    let ini = "TextColor=B3232B\nBackColour = \"ff8000\"\nBadColor=Yellow\nWarm=#00ff7f ; warm\nredColor=999999\n\
+               iColor=999999\nWarmth=B3232B\nColor=255 0 0\nDarkColor=#12345678\n";
+    let toml = "text_color = \"00ffff\"\nsize_of_color = 100000\n";
+    data.write("SKSE/Plugins/Lamp.ini", ini);
+    data.write("SKSE/Plugins/Wick.toml", toml);
+    let list = data.list();
+    let mods = list["mods"].as_array().unwrap();
+    let mods = mods
+        .iter()
+        .filter(|m| m["name"] == "Lamp.ini" || m["name"] == "Wick.toml");
+    let all = mods.flat_map(|m| m["pages"][0]["settings"].as_array().unwrap());
+    let all = all
+        .map(|s| json!([s["kind"], s["value"]]))
+        .collect::<Vec<_>>();
+    let expected = json!([
+        ["color", "#b3232b"],
+        ["color", "#ff8000"],
+        ["text", "Yellow"],
+        ["color", "#00ff7f"],
+        ["color", "#999999"],
+        ["number", 999_999],
+        ["text", "B3232B"],
+        ["text", "255 0 0"],
+        ["text", "#12345678"],
+        ["color", "#00ffff"],
+        ["number", 100_000],
+    ]);
+    assert_eq!(json!(all), expected);
+    for (file, id) in [
+        ("Lamp.ini", "TextColor"),
+        ("Lamp.ini", "BackColour"),
+        ("Lamp.ini", "Warm"),
+        ("Lamp.ini", "redColor"),
+        ("Wick.toml", "text_color"),
+    ] {
+        data.run("set", &[file, id, "#0a0b0c"]).unwrap();
+        data.run("set", &[file, id, "red"]).unwrap_err();
+    }
+    let new = ini
+        .replacen("B3232B", "0A0B0C", 1)
+        .replace("ff8000", "0a0b0c");
+    let new = new
+        .replace("00ff7f", "0a0b0c")
+        .replacen("999999", "0A0B0C", 1);
+    assert_eq!(data.text("SKSE/Plugins/Lamp.ini"), new);
+    let new = toml.replace("00ffff", "0a0b0c");
+    assert_eq!(data.text("SKSE/Plugins/Wick.toml"), new);
+}
+
+#[test]
+fn a_wrong_change_leaves_a_plugin_file_as_it_is() {
+    let data = with_plugins("wrong plugins");
+    for (file, id, input, message) in [
+        (INI, "Burn At Night:Light", "1", "true or false"),
+        (INI, "iRange:Light", "1.5", "a whole number"),
+        (INI, "fSpeed:Light", "inf", "a number"),
+        (INI, "sColor:Light", "a ; b", "cannot have this value"),
+        (INI, "sColor:Light", "a\n[b]", "cannot have this value"),
+        (INI, "sColor:Light", " a", "cannot have this value"),
+        (INI, "rule:Light", "c", "has no setting"),
+        (TOML, "iSize:Fixes", "1.5", "a whole number"),
+        (TOML, "id:[slot", "2", "has no setting"),
+        (TOML, "day:Fixes", "2027-01-01", "has no setting"),
+        ("../Torch.ini", "Level", "1", "There is no menu"),
+    ] {
+        let before = (data.text(INI), data.text(TOML));
+        let name = file.trim_start_matches("SKSE/Plugins/");
+        let error = data.run("set", &[name, id, input]).unwrap_err();
+        assert!(error.contains(message), "{id}: {error}");
+        assert_eq!((data.text(INI), data.text(TOML)), before, "{id}");
+    }
+    let error = data.run("reset", &["Torch.ini", "Level"]).unwrap_err();
+    assert!(error.contains("is not known"), "{error}");
+
+    data.write(INI, b"[A]\n; gr\xfcn\nb=1\n");
+    data.write(TOML, "a = \"\"\"\nb = 1\n\"\"\"\n");
+    let problems = data.list()["problems"].to_string();
+    assert!(problems.contains("not UTF-8") && problems.contains("several lines"));
+}
+
+#[test]
+fn a_hotkey_does_not_touch_those_of_other_mods() {
+    let data = Data::new("hotkeys");
+    let other = json!({"keycode": 30, "modName": "Other", "id": "Toggle"});
+    data.write(
+        HOTKEYS,
+        json!({"version": 15, "keybinds": [other]}).to_string(),
+    );
+    data.run("set", &["Lamp", "Toggle", "34"]).unwrap();
+    data.run("set", &["Lamp", "Toggle", "35"]).unwrap();
+    assert_eq!(data.setting("Toggle")["value"], 35);
+    let own = json!({"keycode": 35, "modName": "Lamp", "id": "Toggle"});
+    let file: Value = serde_json::from_str(&data.text(HOTKEYS)).unwrap();
+    assert_eq!(file, json!({"version": 15, "keybinds": [other, own]}));
+    data.run("reset", &["Lamp", "Toggle"]).unwrap();
+    assert_eq!(data.setting("Toggle")["value"], 0);
+
+    data.write(HOTKEYS, "{\"version\": 15,");
+    assert!(
+        data.list()["problems"][0]
+            .as_str()
+            .unwrap()
+            .contains("keybinds.json")
+    );
+    assert!(data.run("set", &["Lamp", "Toggle", "34"]).is_err());
+    assert_eq!(
+        data.text(HOTKEYS),
+        "{\"version\": 15,",
+        "a broken file is not replaced"
+    );
+}
+
+#[test]
+fn a_change_does_not_reach_the_library_through_a_link() {
+    let data = Data::new("link");
+    data.write("library.ini", "[Main]\nbOn=1\n");
+    fs::create_dir_all(data.0.join("MCM/Settings")).unwrap();
+    fs::hard_link(data.0.join("library.ini"), data.0.join(USER)).unwrap();
+    data.run("set", &["Lamp", "bOn:Main", "false"]).unwrap();
+    assert_eq!(data.text(USER), "[Main]\nbOn=0\n");
+    assert_eq!(data.text("library.ini"), "[Main]\nbOn=1\n");
+}
+
+#[test]
+fn one_broken_menu_does_not_hide_the_others() {
+    let data = Data::new("broken");
+    data.write("MCM/Config/Broken/config.json", "{\"displayName\": \"x\",}");
+    data.write("MCM/Config/Without menu/settings.ini", "[A]\nb=1\n");
+    let list = data.list();
+    assert_eq!(list["mods"].as_array().unwrap().len(), 1);
+    let problems = list["problems"].as_array().unwrap();
+    assert!(problems.len() == 1 && problems[0].as_str().unwrap().contains("Broken"));
+
+    fs::remove_dir_all(data.0.join("MCM")).unwrap();
+    assert_eq!(data.list(), json!({"mods": [], "game": [], "problems": []}));
+    assert!(data.run("list", &["more"]).is_err());
+}
+
+/// What an update of a mod does: the file of the user stays, and the mod has a newer one.
+#[test]
+fn new_settings_of_an_update_are_shown_and_added() {
+    let (data, first) = (Data::new("updated"), Data::new("update"));
+    let first_folder = first.0.to_str().unwrap();
+    let shown = |name: &str| -> Value {
+        let list = data.run("list", &[first_folder]).unwrap();
+        let list: Value = serde_json::from_str(&list).unwrap();
+        let mods = list["mods"].as_array().unwrap();
+        let found = mods.iter().find(|one| one["name"] == name).unwrap();
+        let settings = found["pages"][0]["settings"].as_array().unwrap();
+        let short = |s: &Value| json!([s["id"], s["value"], s["default"], s["missing"] == true]);
+        settings.iter().map(short).collect()
+    };
+    let set = |name: &str, id: &str, value: &str| data.run("set", &[name, id, value, first_folder]);
+    let rain = "SKSE/Plugins/Rain.ini";
+    data.write(
+        rain,
+        "; mine\r\n[Main]\r\niDrops=9\r\niOld=1\r\n\r\n[Sky]\r\nbGray=1 ; as in winter\r\n",
+    );
+    first.write(
+        rain,
+        "[Main]\niDrops=3\n; How long it takes.\n; In hours.\nfLong=1.50 ; or 2\n\n\
+         [Sky]\nbGray=0\n[Wind]\nsFrom=West\n",
+    );
+    let expected = json!([
+        ["iDrops:Main", 9, 3, false],
+        ["iOld:Main", 1, null, false],
+        ["fLong:Main", 1.5, 1.5, true],
+        ["bGray:Sky", true, false, false],
+        ["sFrom:Wind", "West", "West", true],
+    ]);
+    assert_eq!(shown("Rain.ini"), expected);
+    // Nothing is written before somebody changes one of them.
+    set("Rain.ini", "iDrops:Main", "8").unwrap();
+    assert!(data.run("set", &["Rain.ini", "fLong:Main", "2"]).is_err());
+    assert!(set("Rain.ini", "fLong:Main", "long").is_err());
+    assert!(!data.text(rain).contains("fLong"));
+    set("rain.ini", "fLong:Main", "2").unwrap();
+    assert_eq!(
+        data.text(rain),
+        "; mine\r\n[Main]\r\niDrops=8\r\niOld=1\r\n\
+         ; How long it takes.\r\n; In hours.\r\n; or 2\r\nfLong=2.0\r\n\r\n\
+         [Sky]\r\nbGray=1 ; as in winter\r\n[Wind]\r\nsFrom=West\r\n"
+    );
+    set("Rain.ini", "sFrom:Wind", "East").unwrap();
+    assert_eq!(
+        shown("Rain.ini")[4],
+        json!(["sFrom:Wind", "East", "West", false])
+    );
+
+    // TOML is strict: nothing goes into a list, and no table comes twice.
+    let snow = "SKSE/Plugins/Snow.toml";
+    let old = "On = true\nWind = { From = 1 }\n[Main]\nList = [\n  \"a=b\",\n]\nTwice = [1]\n\
+               [[Many]]\nx = 1\n";
+    data.write(snow, old);
+    first.write(
+        snow,
+        "On = true\nNew = \"a\\\"#b\" # text\n[Main]\nSize = 1.0\nTwice = 2\n[Wind]\nTo = 2\n\
+         [Many]\ny = 1\n[Main.More]\nz = 3\n",
+    );
+    let expected = json!([
+        ["On", true, true, false],
+        ["New", "a\"#b", "a\"#b", true],
+        ["Size:Main", 1.0, 1.0, true],
+        ["z:Main.More", 3, 3, true],
+    ]);
+    assert_eq!(shown("Snow.toml"), expected);
+    set("Snow.toml", "z:Main.More", "4").unwrap();
+    let new = old.replace("[Main]\n", "[Main]\nSize = 1.0\n");
+    assert_eq!(
+        data.text(snow),
+        format!("# text\nNew = \"a\\\"#b\"\n{new}[Main.More]\nz = 4\n")
+    );
+}
+
+#[test]
+fn new_settings_and_the_custom_file() {
+    let (data, first) = (Data::new("updated-custom"), Data::new("update-custom"));
+    let first_folder = first.0.to_str().unwrap();
+    let list = || -> Value {
+        let list = data.run("list", &[first_folder]).unwrap();
+        let list: Value = serde_json::from_str(&list).unwrap();
+        list["mods"][1]["pages"][0]["settings"].clone()
+    };
+    data.write("SKSE/Plugins/Rain.ini", "iDrops=3\n");
+    data.write("SKSE/Plugins/Rain_custom.ini", "iWarm=7\n");
+    first.write(
+        "SKSE/Plugins/Rain.ini",
+        "iDrops=3\niWarm=1\niNew=1\niAge=1\n",
+    );
+    first.write("SKSE/Plugins/Rain_Custom.ini", "iNew=2\niAge=8\n");
+    let all = list();
+    assert_eq!(
+        (&all[1]["value"], &all[1]["default"]),
+        (&json!(7), &json!(1))
+    );
+    assert_eq!(
+        (&all[2]["value"], &all[2]["missing"]),
+        (&json!(2), &json!(true))
+    );
+    let change = ["Rain.ini", "iNew", "5", first_folder];
+    data.run("set", &change).unwrap();
+    // The one that the user has in the other file already does not come twice.
+    assert_eq!(
+        data.text("SKSE/Plugins/Rain.ini"),
+        "iDrops=3\niNew=5\niAge=8\n"
+    );
+    assert_eq!(data.text("SKSE/Plugins/Rain_custom.ini"), "iWarm=7\n");
+    // If one of the two cannot be read, nobody knows what is missing.
+    data.write("SKSE/Plugins/Rain_custom.ini", [0xff, 0xfe]);
+    first.write("SKSE/Plugins/Rain.ini", "iDrops=3\niNewer=1\n");
+    let all = list();
+    let ids: Vec<_> = all.as_array().unwrap().iter().map(|s| &s["id"]).collect();
+    assert_eq!(ids, ["iDrops", "iNew", "iAge"]);
+}
+
+const SEEN: &str = "SKSE/Plugins/AtriumSettings.menus.txt";
+const WISHES: &str = "SKSE/Plugins/AtriumSettings.txt";
+
+/// The tests of the engine have the same two files, see `engine/tests/core.cpp`.
+#[test]
+fn menus_that_live_in_the_save_are_shown_and_changed() {
+    let data = Data::new("saves");
+    let _ = fs::remove_dir_all(data.0.join("MCM"));
+    let (seen, wishes) = (
+        include_str!("../engine/tests/menus.txt").replace('\r', ""),
+        include_str!("../engine/tests/wishes.txt").replace('\r', ""),
+    );
+    data.write(SEEN, &seen);
+    data.write("Lamp.esp", "");
+    // It does not count without our part in the game.
+    assert_eq!(data.list().get("saves"), None);
+    data.write("SKSE/Plugins/AtriumSettings.dll", "1");
+    // Without its plugin, the mod is gone.
+    assert_eq!(data.list()["mods"][0]["name"], "LampMenu");
+    assert_eq!(data.list()["mods"][1], Value::Null);
+    data.write("Rain.esm", "");
+    let mut texts = vec![0xff, 0xfe];
+    let words = "$Lamp\tMagic Lamp\r\n$Rain\tWeather\r\n";
+    texts.extend(words.encode_utf16().flat_map(u16::to_le_bytes));
+    data.write("Interface/Translations/Lamp_ENGLISH.txt", texts);
+    // Another mod has a text with the same name.
+    let mut others = vec![0xff, 0xfe];
+    others.extend("$Lamp\tWrong\r\n".encode_utf16().flat_map(u16::to_le_bytes));
+    data.write("Interface/Translations/Aaa_ENGLISH.txt", others);
+    let short = |mod_at: usize| {
+        let list = data.list();
+        assert_eq!(list["problems"], json!([]));
+        let pages = list["mods"][mod_at]["pages"].as_array().unwrap().clone();
+        let settings = pages.iter().flat_map(|page| {
+            let settings = page["settings"].as_array().unwrap().iter();
+            settings.map(|s| {
+                json!([
+                    page["title"],
+                    s["group"],
+                    s["title"],
+                    s["place"],
+                    s["value"],
+                    s["default"]
+                ])
+            })
+        });
+        Value::from(settings.collect::<Vec<_>>())
+    };
+    let list = data.list();
+    let names = |key: &str| {
+        let mods = list["mods"].as_array().unwrap().iter();
+        mods.map(|one| one[key].clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(names("name"), ["LampMenu", "RainMenu"]);
+    assert_eq!(names("title"), ["Magic Lamp", "Quiet Rain"]);
+    // The button is no setting, and nobody can say which of the twins is meant.
+    let twin = json!(["Look", "", "Twin", "game", null, null]);
+    assert_eq!(
+        short(0),
+        json!([
+            ["", "", "Lamp burns", "save", true, true],
+            ["Look", "Light", "Size", "save", 1.5, 1.5],
+            ["Look", "Light", "Glow", "save", "#ff8000", "#ff8000"],
+            ["Look", "Light", "Shape", "save", "Round", "Round"],
+            ["Look", "Name", "Name", "save", "Old\tLamp", "Old\tLamp"],
+            ["Look", "Name", "Size", "save", 38, 38],
+            twin,
+            twin,
+        ])
+    );
+    // Without its entries, nobody can say what fits.
+    let unread = json!(["Weather", "", "Unread", "game", null, null]);
+    let drops = |now: f64| json!(["Weather", "", "Drops", "save", now, 0.1]);
+    assert_eq!(short(1), json!([unread, drops(0.1)]));
+    let list = data.list();
+    let settings = list["mods"].as_array().unwrap().iter();
+    let settings = settings.flat_map(|one| one["pages"].as_array().unwrap());
+    let settings = settings.flat_map(|page| page["settings"].as_array().unwrap());
+    let why: Vec<_> = settings.filter_map(|one| one.get("why")).collect();
+    let twice = "The menu has two settings with this name.";
+    assert_eq!(why, [twice, twice, "Its menu did not say what it can be."]);
+
+    // The file that comes out is the one that the engine reads in its own test.
+    let off = "Atrium wishes 1\r\noff\tSnowMenu\r\noff\tLampMenu\tLook\tLight\tGlow\r\n";
+    data.write(WISHES, off);
+    let set = |args: &[&str]| data.run("set", args);
+    set(&["RainMenu", "$Rain\t\tDrops", "0.5"]).unwrap();
+    set(&["lampmenu", "Look\tLight\tShape", r"Long \ thin"]).unwrap();
+    set(&["LampMenu", "\t\tLamp burns", "false"]).unwrap();
+    set(&["LampMenu", "Look\tName\tName", "New\tlamp"]).unwrap();
+    set(&["RainMenu", "$Rain\t\tDrops", "0.3"]).unwrap();
+    assert_eq!(data.text(WISHES), wishes);
+    assert_eq!(short(1), json!([unread, drops(0.3)]));
+    assert_eq!(
+        short(0)[0],
+        json!(["", "", "Lamp burns", "save", false, true])
+    );
+
+    for (args, reason) in [
+        (
+            ["LampMenu", "Look\tLight\tSize", "2.6"],
+            "Size must be a number from 0 to 2.5.",
+        ),
+        (
+            ["LampMenu", "Look\tLight\tShape", "1"],
+            "Shape must be one of: Round, Square",
+        ),
+        (
+            ["LampMenu", "Look\t\tTwin", "true"],
+            "can only be changed in the game",
+        ),
+        (
+            ["RainMenu", "$Rain\t\tUnread", "Some"],
+            "can only be changed in the game",
+        ),
+        (["LampMenu", "\t\tInstall", "Click"], "has no setting"),
+    ] {
+        let refusal = set(&args).unwrap_err();
+        assert!(refusal.contains(reason), "{refusal}");
+    }
+    assert_eq!(data.text(WISHES), wishes);
+
+    // Saves with the change get the old value back, so that is a wish too.
+    data.run("reset", &["LampMenu", "\t\tLamp burns"]).unwrap();
+    let back = wishes.replace("toggle\t0\t1", "toggle\t1\t1");
+    assert_eq!(data.text(WISHES), back);
+    set(&["LampMenu", "Look\tLight\tGlow", "#000001"]).unwrap();
+    let glow = "set\tLampMenu\tLook\tLight\tGlow\tcolor\t1\t16744448\n";
+    // It was left out before, but whoever changes it wants it.
+    let off = "off\tLampMenu\tLook\tLight\tGlow\n";
+    let all = back.replace(off, "") + glow;
+    assert_eq!(data.text(WISHES), all);
+
+    // One setting is left as each save has it, and what the user wanted is still known.
+    let glows = || {
+        let setting = &data.list()["mods"][0]["pages"][1]["settings"][1];
+        json!([setting["value"], setting["kept"], setting["failed"]])
+    };
+    assert_eq!(glows(), json!(["#000001", true, null]));
+    let keep = |id: &str, on: &str| data.run("keep", &["lampmenu", id, on]);
+    keep("Look\tLight\tGlow", "false").unwrap();
+    assert_eq!(
+        data.text(WISHES),
+        all.replace("s 1\n", &format!("s 1\n{off}"))
+    );
+    assert_eq!(glows(), json!(["#ff8000", false, null]));
+    assert_eq!(data.list()["mods"][0]["leftOut"], Value::Null);
+    keep("Look\tLight\tGlow", "false").unwrap();
+    keep("Look\tLight\tGlow", "true").unwrap();
+    assert_eq!(data.text(WISHES), all);
+    for nothing in ["Look\tLight\tSize", "Look\t\tTwin", "Other"] {
+        keep(nothing, "false").unwrap_err();
+    }
+    data.run("keep", &["OtherMenu", "", "false"]).unwrap_err();
+    // What could not be set, and why.
+    let odd = seen.replace("Old one\tgone", "Glow\tlocked");
+    data.write(
+        SEEN,
+        odd.replace("Quiet Rain\t\n", "Quiet Rain\t\nfailed\t\t\t\tsilent\n"),
+    );
+    let reason = "The menu did not let anybody change it.";
+    assert_eq!(glows(), json!(["#000001", true, reason]));
+    // Nobody wants it now, so it does not matter.
+    keep("Look\tLight\tGlow", "false").unwrap();
+    assert_eq!(glows(), json!(["#ff8000", false, null]));
+    keep("Look\tLight\tGlow", "true").unwrap();
+    let list = data.list();
+    let saves = json!({
+        "engine": "on", "lacks": ["skyui"], "on": true, "take": false, "seen": true,
+        "others": ["MCM Memory"]
+    });
+    assert_eq!(list["saves"], saves);
+    assert_eq!(list["mods"][0]["silent"], Value::Null);
+    assert_eq!(list["mods"][1]["silent"], true);
+    data.write(SEEN, &seen);
+
+    // A menu that is left out only shows what it has.
+    keep("", "false").unwrap();
+    assert_eq!(data.list()["mods"][0]["leftOut"], true);
+    assert_eq!(glows(), json!([null, null, null]));
+    keep("", "true").unwrap();
+    assert_eq!(data.text(WISHES), all);
+    data.write(WISHES, "Atrium wishes 1\noff\tlampmenu\n");
+    assert_eq!(
+        short(0)[0],
+        json!(["", "", "Lamp burns", "game", null, null])
+    );
+    // All at once, and then without anything that was left out before.
+    data.write(WISHES, &all);
+    keep("", "false").unwrap();
+    data.run("keep", &["", "", "false"]).unwrap();
+    data.run("keep", &["", "", "false"]).unwrap();
+    let mine = &all["Atrium wishes 1\n".len()..];
+    let none = format!("Atrium wishes 1\noff\noff\tLampMenu\n{mine}");
+    assert_eq!(data.text(WISHES), none);
+    // One mod does not switch all the others on.
+    keep("", "true").unwrap();
+    assert_eq!(data.list()["saves"]["on"], false);
+    keep("", "false").unwrap();
+    assert_eq!(
+        data.text(WISHES),
+        none.replace("off\noff\tLampMenu", "off\tLampMenu\noff")
+    );
+    data.write(WISHES, &none);
+    assert_eq!(short(1)[1][3], "game");
+    data.run("take", &["true"]).unwrap();
+    data.run("take", &["true"]).unwrap();
+    let take = none.replace("off\noff", "take\noff");
+    assert_eq!(data.text(WISHES), take);
+    let saves = data.list()["saves"].clone();
+    assert_eq!((&saves["on"], &saves["take"]), (&json!(true), &json!(true)));
+    data.run("take", &["false"]).unwrap();
+    data.run("keep", &["", "", "true"]).unwrap();
+    keep("", "true").unwrap();
+    assert_eq!(data.text(WISHES), all);
+    // What the menu does not show any more can only be left out.
+    let gone = "set\tLampMenu\tLook\tDark\tOld\tslider\t3\t2\n";
+    data.write(WISHES, format!("Atrium wishes 1\n{gone}"));
+    let last = || {
+        let page = &data.list()["mods"][0]["pages"][1]["settings"];
+        let last = page.as_array().unwrap().last().unwrap().clone();
+        json!([
+            last["title"],
+            last["place"],
+            last["value"],
+            last["kept"],
+            last["failed"]
+        ])
+    };
+    let reason = "Its menu did not have this setting in the save you played last.";
+    assert_eq!(last(), json!(["Old", "game", 3.0, true, reason]));
+    set(&["LampMenu", "Look\tDark\tOld", "2"]).unwrap_err();
+    keep("Look\tDark\tOld", "false").unwrap();
+    assert_eq!(last(), json!(["Old", "game", 3.0, false, null]));
+    // Another kind of option with the same name, such as after an update.
+    data.write(
+        WISHES,
+        "Atrium wishes 1\nset\tLampMenu\t\t\tLamp burns\tslider\t0\t2\n",
+    );
+    assert_eq!(
+        short(0)[0],
+        json!(["", "", "Lamp burns", "save", true, true])
+    );
+    set(&["LampMenu", "\t\tLamp burns", "false"]).unwrap();
+    let new = "Atrium wishes 1\nset\tLampMenu\t\t\tLamp burns\ttoggle\t0\t1\n";
+    assert_eq!(data.text(WISHES), new);
+
+    // What the engine would not read is not used here either, and stays as it is.
+    for odd in [
+        "Atrium wishes 2\n",
+        "Atrium wishes 1\nset\tLampMenu\n",
+        "Atrium wishes 1\ntoggle\tA\t1\t\n",
+        "Atrium wishes 1\noff\tA\\x\n",
+    ] {
+        data.write(WISHES, odd);
+        let problems = data.list()["problems"].to_string();
+        assert!(problems.contains("AtriumSettings.txt"), "{odd}: {problems}");
+        set(&["LampMenu", "\t\tLamp burns", "false"]).unwrap_err();
+        assert_eq!(data.text(WISHES), odd);
+    }
+    data.write(SEEN, "Atrium menus 1\ntoggle\tA\t1\t\n");
+    assert_eq!(data.list()["mods"], json!([]));
+    let problems = data.list()["problems"].to_string();
+    assert!(problems.contains("menus.txt: Line 2 is odd."), "{problems}");
+}
+
+#[test]
+fn our_part_in_the_game_becomes_a_mod() {
+    let data = Data::new("engine");
+    let _ = fs::remove_dir_all(data.0.join("MCM"));
+    // A copy of the program, with the part in the game beside it.
+    let own = Data::new("engine-program");
+    let program = own.0.join("atrium-settings.exe");
+    fs::copy(env!("CARGO_BIN_EXE_atrium-settings"), &program).unwrap();
+    let run = |args: &[&Path]| {
+        let output = Command::new(&program).args(args).output().unwrap();
+        let said = |text| String::from_utf8(text).unwrap();
+        match output.status.success() {
+            true => Ok(said(output.stdout)),
+            false => Err(said(output.stderr)),
+        }
+    };
+    let engine = || {
+        let list = run(&["list".as_ref(), &data.0]).unwrap();
+        serde_json::from_str::<Value>(&list).unwrap()["saves"].clone()
+    };
+    let make = || run(&["make".as_ref(), &data.0]);
+    data.write("SkyUI_SE.esp", "");
+    assert_eq!(engine(), Value::Null);
+    assert!(make().unwrap_err().contains("not beside"));
+    own.write("AtriumSettings.dll", "1");
+    data.write(WISHES, "Atrium wishes 1\noff\n");
+    // What it saw before it was taken out says nothing now.
+    data.write("Lamp.esp", "");
+    data.write(SEEN, include_str!("../engine/tests/menus.txt"));
+    assert_eq!(engine()["engine"], "ready");
+    let list = run(&["list".as_ref(), &data.0]).unwrap();
+    assert_eq!(
+        serde_json::from_str::<Value>(&list).unwrap()["mods"],
+        json!([])
+    );
+    make().unwrap();
+    let new = json!({
+        "engine": "on", "lacks": [], "on": true, "take": false, "seen": false, "others": []
+    });
+    assert_eq!(engine(), new);
+    assert_eq!(data.text(SEEN), "Atrium menus 1\n");
+    own.write("AtriumSettings.dll", "2");
+    assert_eq!(engine()["engine"], "old");
+}
+
+/// With something of it missing, SKSE asks at each start whether to quit, or Skyrim crashes.
+#[test]
+fn what_our_part_in_the_game_needs_is_named() {
+    let folder = Data::new("needs");
+    let data = folder.0.join("Data");
+    let program = folder.0.join("atrium-settings.exe");
+    fs::copy(env!("CARGO_BIN_EXE_atrium-settings"), &program).unwrap();
+    folder.write("AtriumSettings.dll", "1");
+    folder.write("Data/SkyUI_SE.esp", "");
+    folder.write("Windows/System32/kernel32.dll", "");
+    let version = |file: &str, version: &str| {
+        let text = format!("MZ\0ProductVersion\0\0{version}\0\0ProductName\0");
+        let text: Vec<_> = text.encode_utf16().flat_map(u16::to_le_bytes).collect();
+        folder.write(file, text);
+    };
+    let runtime = |of: &str| version("Windows/System32/msvcp140.dll", of);
+    let lacks = || {
+        let mut program = Command::new(&program);
+        program.env("SystemRoot", folder.0.join("Windows"));
+        let output = program.arg("list").arg(&data).output().unwrap();
+        let list: Value = serde_json::from_slice(&output.stdout).unwrap();
+        list["saves"]["lacks"].clone()
+    };
+    // Nobody knows the version of the game, so only Microsoft's part is missing for sure.
+    assert_eq!(lacks(), json!(["runtime"]));
+    runtime("14.36.32532.0");
+    assert_eq!(lacks(), json!(["runtime"]));
+    runtime("14.38.33130.0");
+    assert_eq!(lacks(), json!([]));
+    version("SkyrimSE.exe", "1.6.1170.0");
+    folder.write("Data/SKSE/Plugins/versionlib-1-6-640-0.bin", "");
+    assert_eq!(lacks(), json!(["library"]));
+    folder.write("Data/SKSE/Plugins/versionlib-1-6-1170-0.bin", "");
+    assert_eq!(lacks(), json!([]));
+    // After an update of the game, the file for the old one does not help.
+    version("SkyrimSE.exe", "1.6.1179.0");
+    fs::remove_file(data.join("SkyUI_SE.esp")).unwrap();
+    assert_eq!(lacks(), json!(["skyui", "library"]));
+    // Nothing else helps on this one.
+    version("SkyrimSE.exe", "1.5.97.0");
+    assert_eq!(lacks(), json!(["skyrim"]));
+}
+
+const SHADERS: &str = "SKSE/Plugins/CommunityShaders/SettingsUser.json";
+
+#[test]
+fn known_json_files_are_shown_and_only_one_value_changes() {
+    let data = Data::new("json");
+    let _ = fs::remove_dir_all(data.0.join("MCM"));
+    let text = r#"{
+    "Cloud Shadows": { "Opacity": 0.800000011920929, "Speed" :3.0, "Far": 0.9800000190734864,
+        "On": false, "CloudKey": 35 },
+    "Disable at Boot": null,
+    "Menu": {
+        "Note": "a \"b\" \u00e4",
+        "HDRLook": { "Colors": [1.0, 2.0], "fontRoles": { "Round": true } },
+        "ToggleKey": 35,
+        "OverlayToggleKey": [16, 35],
+        "PadToggleKey": 83886336
+    },
+    "Version": "1-5-2-0", "a/b": 1, "a": { "b": 2 }, "Level":2
+}
+"#;
+    data.write(SHADERS, text);
+    data.write("SKSE/Plugins/Rules.json", r#"{ "on": true }"#);
+    data.write(
+        "SKSE/Plugins/SmoothCam.json",
+        r#"{"nextPresetKey":-1,"bowAim":{"side":25.0}}"#,
+    );
+    data.write(
+        "SKSE/Plugins/QuickLootIE/DefaultConfig.json",
+        r#"{ "KeybindingTake": 18, "KeybindingTakeModifier": 0 }"#,
+    );
+    let first = Data::new("json-first");
+    first.write(SHADERS, text.replace("0.800000011920929", "0.5"));
+    let first_folder = first.0.to_str().unwrap();
+    let list =
+        || serde_json::from_str::<Value>(&data.run("list", &[first_folder]).unwrap()).unwrap();
+    let short = |at: usize| {
+        let mut all = Vec::new();
+        for page in list()["mods"][at]["pages"].as_array().unwrap() {
+            for s in page["settings"].as_array().unwrap() {
+                let (title, group, id) = (&page["title"], &s["group"], &s["id"]);
+                all.push(json!([
+                    title,
+                    group,
+                    id,
+                    s["kind"],
+                    s["value"],
+                    s["default"]
+                ]));
+            }
+        }
+        Value::from(all)
+    };
+    let mods = list();
+    let names = mods["mods"].as_array().unwrap().iter();
+    let names: Vec<_> = names.map(|one| &one["title"]).collect();
+    assert_eq!(names, ["Community Shaders", "QuickLoot IE", "SmoothCam"]);
+    let (clouds, note) = ("Cloud Shadows", "a \"b\" \u{e4}");
+    assert_eq!(
+        short(0),
+        json!([
+            ["", "", "Level", "number", 2, 2],
+            [clouds, "", "Cloud Shadows/Opacity", "number", 0.8, 0.5],
+            [clouds, "", "Cloud Shadows/Speed", "number", 3.0, 3.0],
+            [clouds, "", "Cloud Shadows/Far", "number", 0.98, 0.98],
+            [clouds, "", "Cloud Shadows/On", "toggle", false, false],
+            [clouds, "", "Cloud Shadows/CloudKey", "number", 35, 35],
+            ["Menu", "", "Menu/Note", "text", note, note],
+            [
+                "Menu",
+                "HDR look · Font roles",
+                "Menu/HDRLook/fontRoles/Round",
+                "toggle",
+                true,
+                true
+            ],
+            // The End key, which Windows and SKSE count in other ways.
+            ["Menu", "", "Menu/ToggleKey", "key", 207, 207],
+            [
+                "Menu",
+                "",
+                "Menu/PadToggleKey",
+                "number",
+                83886336,
+                83886336
+            ],
+        ])
+    );
+    assert_eq!(
+        short(1),
+        json!([
+            ["", "", "KeybindingTake", "key", 18, null],
+            ["", "", "KeybindingTakeModifier", "number", 0, null]
+        ])
+    );
+    assert_eq!(
+        short(2),
+        json!([
+            ["", "", "nextPresetKey", "key", -1, null],
+            ["Bow aim", "", "bowAim/side", "number", 25.0, null]
+        ])
+    );
+
+    let name = "communityshaders/settingsuser.json";
+    let mut now = text.to_owned();
+    for (id, input, old, new) in [
+        ("Cloud Shadows/Opacity", "1", "0.800000011920929", "1.0"),
+        ("Cloud Shadows/Speed", "2.5", ":3.0", ":2.5"),
+        ("Menu/Note", "\"\n", r#""a \"b\" \u00e4""#, r#""\"\n""#),
+        ("Menu/HDRLook/fontRoles/Round", "false", "true", "false"),
+        (
+            "Menu/ToggleKey",
+            "68",
+            "\"ToggleKey\": 35",
+            "\"ToggleKey\": 121",
+        ),
+        (
+            "Menu/ToggleKey",
+            "-1",
+            "\"ToggleKey\": 121",
+            "\"ToggleKey\": 0",
+        ),
+        ("Level", "-3", "\"Level\":2", "\"Level\":-3"),
+    ] {
+        data.run("set", &[name, id, input]).unwrap();
+        now = now.replace(old, new);
+        assert_eq!(data.text(SHADERS), now, "{id}");
+    }
+    assert_eq!(
+        short(0)[8],
+        json!(["Menu", "", "Menu/ToggleKey", "key", 0, 207])
+    );
+    for (id, input, reason) in [
+        ("Menu/ToggleKey", "256", "must be a key of the keyboard"),
+        ("Menu/ToggleKey", "End", "must be a whole number"),
+        ("Level", "1.5", "must be a whole number"),
+        ("Cloud Shadows/Speed", "fast", "must be a number"),
+        ("Menu/OverlayToggleKey", "35", "has no setting"),
+        ("a/b", "3", "has no setting"),
+    ] {
+        let refusal = data.run("set", &[name, id, input]).unwrap_err();
+        assert!(refusal.contains(reason), "{refusal}");
+    }
+    let refusal = data.run("reset", &[name, "Level"]).unwrap_err();
+    assert!(refusal.contains("is not known"), "{refusal}");
+    assert_eq!(data.text(SHADERS), now);
+
+    // As some editors save it.
+    data.write(SHADERS, format!("\u{feff}{now}"));
+    assert_eq!(short(0).as_array().unwrap().len(), 10);
+    data.run("set", &[name, "Level", "4"]).unwrap();
+    let now = now.replace("\"Level\":-3", "\"Level\":4");
+    assert_eq!(data.text(SHADERS), format!("\u{feff}{now}"));
+
+    // One without any setting is not there, and one that nobody can read is a problem.
+    data.write(SHADERS, r#"{ "Version": "1", "List": [1] }"#);
+    assert_eq!(list()["mods"].as_array().unwrap().len(), 2);
+    fs::write(data.0.join(SHADERS), [b'"', 255, b'"']).unwrap();
+    let problems = list()["problems"].to_string();
+    assert!(problems.contains("SettingsUser.json"), "{problems}");
+
+    // A damaged one stays as it is, and the others are still there.
+    for odd in ["{ \"Level\": 2, }", "[1]", "", "{} {}"] {
+        data.write(SHADERS, odd);
+        let all = list();
+        assert_eq!(all["mods"].as_array().unwrap().len(), 2);
+        let problems = all["problems"].to_string();
+        assert!(problems.contains("SettingsUser.json"), "{odd}: {problems}");
+        data.run("set", &[name, "Level", "3"]).unwrap_err();
+        assert_eq!(data.text(SHADERS), odd);
+    }
+}
+
+const PAGE: &str = "SKSE/Plugins/dMenu/customSettings/Lamp Light.json";
+
+fn page(data: &Data, ini: &str) {
+    let text = r#"{ "ini": "INI", "data": [
+        { "type": "group", "text": { "name": "All of the lamp" }, "entries": [
+            { "type": "checkbox", "text": { "name": "On", "desc": "Light it" }, "default": true,
+              "ini": { "section": "Main", "id": "On" }, "control": { "id": "on" } },
+            { "type": "group", "text": { "name": "Flame" }, "entries": [
+                { "type": "slider", "text": { "name": "Height" }, "default": 0.029999999329447746,
+                  "style": { "min": 0, "max": 2.5, "step": 0.10000000149011612 },
+                  "ini": { "section": "Main", "id": "Height" } },
+                { "type": "text", "text": { "name": "Only a note" } },
+                { "type": "group", "text": { "name": "Glow" }, "entries": [
+                    { "type": "color", "text": { "name": "Colour" },
+                      "default": { "r": 1.0, "g": 0.5, "b": 0.0, "a": 0.2 },
+                      "ini": { "section": "Glow", "id": "Colour" } },
+                    { "type": "checkbox", "text": { "name": "On again" },
+                      "ini": { "section": "Main", "id": "On" } } ] } ] },
+            { "type": "group", "text": { "name": "Use" }, "entries": [
+                { "type": "dropdown", "text": { "name": "Oil" }, "default": 1,
+                  "options": ["Whale", "Olive"], "ini": { "section": "Use", "id": "Oil" } },
+                { "type": "keymap", "text": { "name": "Key" }, "default": 38,
+                  "ini": { "section": "Use", "id": "Key" } },
+                { "type": "textbox", "text": { "name": "Name" }, "default": "old lamp",
+                  "ini": { "section": "Use", "id": "Name" } },
+                { "type": "checkbox", "text": { "name": "Nowhere" }, "ini": { "id": "Gone" } },
+                { "type": "button", "id": "x", "text": { "name": "Press" } } ] } ] } ] }"#;
+    data.write(PAGE, text.replace("INI", ini));
+}
+
+#[test]
+fn pages_of_dmenu_are_shown_and_only_their_ini_changes() {
+    let data = Data::new("dmenu");
+    let _ = fs::remove_dir_all(data.0.join("MCM"));
+    page(&data, r"Data\\SKSE\\Plugins\\Lamp.ini");
+    let ini = "SKSE/Plugins/Lamp.ini";
+    let list = || serde_json::from_str::<Value>(&data.run("list", &[]).unwrap()).unwrap();
+    let short = || {
+        let mut all = Vec::new();
+        for one in list()["mods"].as_array().unwrap() {
+            for page in one["pages"].as_array().unwrap() {
+                for s in page["settings"].as_array().unwrap() {
+                    let (id, group) = (&s["id"], &s["group"]);
+                    all.push(json!([
+                        one["name"],
+                        page["title"],
+                        group,
+                        id,
+                        s["kind"],
+                        s["value"],
+                        s["default"]
+                    ]));
+                }
+            }
+        }
+        Value::from(all)
+    };
+    let name = "dMenu/Lamp Light.json";
+    let of_page = |on: bool, height: f64, colour: &str, oil: i64, key: i64, text: &str| {
+        json!([
+            [name, "", "", "On:Main", "toggle", on, true],
+            [name, "Flame", "", "Height:Main", "slider", height, 0.03],
+            [
+                name,
+                "Flame",
+                "Glow",
+                "Colour:Glow",
+                "color",
+                colour,
+                "#ff8000"
+            ],
+            [name, "Use", "", "Oil:Use", "list", oil, 1],
+            [name, "Use", "", "Key:Use", "key", key, 38],
+            [name, "Use", "", "Name:Use", "text", text, "old lamp"],
+        ])
+    };
+    // Without an INI file, everything is as the page says it.
+    assert_eq!(short(), of_page(true, 0.03, "#ff8000", 1, 38, "old lamp"));
+    let mods = list();
+    let one = &mods["mods"][0];
+    assert_eq!(
+        (&one["title"], &one["file"]),
+        (&json!("Lamp Light"), &json!(ini))
+    );
+    let flame = &one["pages"][1]["settings"][0];
+    assert_eq!(
+        [&flame["min"], &flame["max"], &flame["step"]],
+        [0.0, 2.5, 0.1]
+    );
+    assert_eq!(one["pages"][0]["settings"][0]["help"], "Light it");
+    assert_eq!(
+        one["pages"][2]["settings"][0]["labels"],
+        json!(["Whale", "Olive"])
+    );
+
+    // The first change makes a whole file, as dMenu does.
+    data.run("set", &["dmenu/lamp light.json", "Oil:Use", "0"])
+        .unwrap();
+    let whole = "[Main]\r\nOn=true\r\nHeight=0.03\r\n[Glow]\r\nColour=855671039\r\n\
+                 [Use]\r\nOil=0\r\nKey=38\r\nName=old lamp\r\n";
+    assert_eq!(data.text(ini), whole);
+
+    // Later ones change one line. What the page does not have is shown as in any other file.
+    let mut now =
+        "; mine\n[main]\nON = false\nExtra=5\n[Glow]\nColour=2147483647\n[Use]\nOil=9\nKey=0\n"
+            .to_owned();
+    data.write(ini, &now);
+    let mut expected = of_page(false, 0.03, "#ffffff", 9, 0, "old lamp");
+    let extra = json!(["Lamp.ini", "", "main", "Extra:main", "number", 5, null]);
+    expected.as_array_mut().unwrap().insert(0, extra);
+    assert_eq!(short(), expected);
+    for (id, input, old, new) in [
+        ("On:Main", "true", "ON = false", "ON = true"),
+        ("Colour:Glow", "#010203", "=2147483647", "=2130903553"),
+        ("Oil:Use", "1", "Oil=9", "Oil=1"),
+        ("Key:Use", "256", "Key=0", "Key=256"),
+        ("Key:Use", "-1", "Key=256", "Key=0"),
+        ("Name:Use", "a = b; c", "Key=0\n", "Key=0\nName=a = b; c\n"),
+        ("Height:Main", "1.5", "Extra=5\n", "Extra=5\nHeight=1.5\n"),
+    ] {
+        data.run("set", &[name, id, input]).unwrap();
+        now = now.replace(old, new);
+        assert_eq!(data.text(ini), now, "{id}");
+    }
+    data.run("reset", &[name, "Colour:Glow"]).unwrap();
+    now = now.replace("=2130903553", "=855671039");
+    assert_eq!(data.text(ini), now);
+    // Of a colour that nobody can read, how much is seen through it is as in the default.
+    data.write(
+        ini,
+        now.replace("=855671039", "=red")
+            .replace("=1.5", "=0.05000000074505806"),
+    );
+    assert_eq!(short()[3][5], Value::Null);
+    assert_eq!(short()[2][5], 0.05);
+    data.run("set", &[name, "Colour:Glow", "#ff8000"]).unwrap();
+    data.run("set", &[name, "Height:Main", "1.5"]).unwrap();
+    assert_eq!(data.text(ini), now);
+    for (id, input, reason) in [
+        ("Height:Main", "2.6", "a number from 0 to 2.5"),
+        ("Oil:Use", "2", "a whole number from 0 to 1"),
+        ("Name:Use", "a\nKey=1", "cannot have this value"),
+        ("On:Main", "1", "true or false"),
+        ("Gone:", "true", "has no setting"),
+    ] {
+        let refusal = data.run("set", &[name, id, input]).unwrap_err();
+        assert!(refusal.contains(reason), "{refusal}");
+    }
+    assert_eq!(data.text(ini), now);
+
+    // What the mod brought goes before what its page says.
+    let first = Data::new("dmenu-first");
+    first.write(ini, "[Use]\nOil=0\n[Glow]\nColour=16909060");
+    let first_folder = first.0.to_str().unwrap();
+    let with_first: Value =
+        serde_json::from_str(&data.run("list", &[first_folder]).unwrap()).unwrap();
+    let pages = &with_first["mods"][1]["pages"];
+    assert_eq!(pages[2]["settings"][0]["default"], 0);
+    assert_eq!(pages[2]["settings"][1]["default"], 38);
+    assert_eq!(pages[1]["settings"][1]["default"], "#040302");
+    assert_eq!(data.text(ini), now);
+
+    // Only files of plugins, wherever a page leads.
+    for odd in [
+        r"C:\\Lamp.ini",
+        r"Data\\SKSE\\Plugins\\..\\..\\..\\Skyrim.ini",
+        r"Data\\SKSE\\Plugins\\C:Lamp.ini",
+        r"Data\\SKSE\\Plugins\\Lamp.dll",
+        r"Data\\SKSE\\Plugins",
+        r"Data\\Lamp.ini",
+        "",
+    ] {
+        page(&data, odd);
+        let all = list();
+        assert_eq!(all["mods"].as_array().unwrap().len(), 1, "{odd}");
+        assert!(
+            all["problems"][0]
+                .as_str()
+                .unwrap()
+                .contains("Lamp Light.json")
+        );
+        data.run("set", &[name, "On:Main", "true"]).unwrap_err();
+    }
+    // Other files there are no pages, and a page without settings is not shown.
+    data.write(&PAGE.replace("Light.json", "Light.txt"), "no page");
+    data.write(
+        &PAGE.replace("Light", "Notes"),
+        r#"{ "data": [{ "type": "text" }] }"#,
+    );
+    data.write(
+        &PAGE.replace("Light", "Parts"),
+        r#"{ "data": [{ "type": "group" },
+        { "type": "checkbox", "ini": { "section": "A", "id": "b" } }] }"#,
+    );
+    page(&data, r"Data\\SKSE\\Plugins\\Lamp.ini");
+    let all = list();
+    assert_eq!(all["problems"], json!([]));
+    let names = all["mods"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|one| &one["name"]);
+    assert_eq!(
+        names.collect::<Vec<_>>(),
+        ["Lamp.ini", name, "dMenu/Lamp Parts.json"]
+    );
+    assert_eq!(all["mods"][2]["pages"].as_array().unwrap().len(), 1);
+    // A file of which the page has everything is not shown beside it.
+    data.write(ini, now.replace("Extra=5\n", ""));
+    assert_eq!(list()["mods"][0]["name"], name);
+    data.write(ini, &now);
+
+    // Another way to write the same place, and the place that counts if there is none.
+    page(&data, "data/skse/plugins//Lamp.INI");
+    assert_eq!(list()["mods"][1]["file"], "SKSE/Plugins/Lamp.INI");
+    data.write(PAGE, "\u{feff}{ \"data\": [{ \"type\": \"checkbox\", \"ini\": { \"section\": \"A\", \"id\": \"b\" } }] }");
+    let file = "SKSE/Plugins/dMenu/customSettings/ini/Lamp Light.ini";
+    assert_eq!(list()["mods"][1]["file"], file);
+    data.run("set", &[name, "b:A", "true"]).unwrap();
+    assert_eq!(data.text(file), "[A]\r\nb=true\r\n");
+}
+
+/// A collection can have a mod with the settings of its author.
+#[test]
+fn what_another_mod_brought_for_a_menu_is_its_default() {
+    let (data, first) = (Data::new("layers"), Data::new("layers-first"));
+    let _ = fs::remove_dir_all(first.0.join("MCM/Config"));
+    let first_folder = first.0.to_str().unwrap();
+    let theirs = "[Main]\nfSize=2\n[Look]\nsStyle=New\n";
+    let keys = |lamp: i64| {
+        json!({ "version": 13, "keybinds": [
+            { "keycode": 30, "modName": "Snow", "id": "Toggle" },
+            { "keycode": lamp, "modName": "Lamp", "id": "Toggle" } ] })
+        .to_string()
+    };
+    first.write(USER, theirs);
+    first.write(HOTKEYS, keys(45));
+    data.write(USER, "[Main]\nfSize=0.5\nbOn=0\n");
+    data.write(HOTKEYS, keys(50));
+    data.write("Lamp.esp", "");
+    data.write("SKSE/Plugins/AtriumSettings.dll", "");
+    data.write(SEEN, include_str!("../engine/tests/menus.txt"));
+    let wish = |rest: &str| format!("Atrium wishes 1\n{rest}");
+    let burns = |value: i64| format!("set\tLampMenu\t\t\tLamp burns\ttoggle\t{value}\t1\n");
+    let size = |value: &str| format!("set\tLampMenu\tLook\tLight\tSize\tslider\t{value}\t1.0\n");
+    // What it was in the save of the author.
+    let shape = "set\tLampMenu\tLook\tLight\tShape\tlist\tSquare\tLong \\\\ thin\n";
+    first.write(WISHES, wish(&(burns(0) + &size("2.0") + shape)));
+    data.write(WISHES, wish(&size("2.5")));
+    let shown = |args: &[&str]| {
+        let list: Value = serde_json::from_str(&data.run("list", args).unwrap()).unwrap();
+        let mut all = Vec::new();
+        for (name, id) in [
+            ("Lamp", "bOn:Main"),
+            ("Lamp", "fSize:Main"),
+            ("Lamp", "sStyle:Look"),
+            ("Lamp", "Toggle"),
+            ("LampMenu", "\t\tLamp burns"),
+            ("LampMenu", "Look\tLight\tSize"),
+        ] {
+            let mut mods = list["mods"].as_array().unwrap().iter();
+            let one = mods.find(|one| one["name"] == name).unwrap();
+            let pages = one["pages"].as_array().unwrap().iter();
+            let mut settings = pages.flat_map(|page| page["settings"].as_array().unwrap());
+            let one = settings.find(|setting| setting["id"] == id).unwrap();
+            all.push(json!([one["value"], one["default"]]));
+        }
+        Value::from(all)
+    };
+    let of_mods = json!([
+        [false, true],
+        [0.5, 1.0],
+        ["Old", "Old"],
+        [50, 0],
+        [true, true],
+        [2.5, 1.0]
+    ]);
+    assert_eq!(shown(&[]), of_mods);
+    // The game does not know that a list wanted another style, so the value is still the old one.
+    let of_list = json!([
+        [false, true],
+        [0.5, 2.0],
+        ["Old", "New"],
+        [50, 45],
+        [true, false],
+        [2.5, 2.0]
+    ]);
+    assert_eq!(shown(&[first_folder]), of_list);
+
+    for (name, id) in [
+        ("Lamp", "bOn:Main"),
+        ("Lamp", "fSize:Main"),
+        ("Lamp", "Toggle"),
+        ("LampMenu", "\t\tLamp burns"),
+        ("LampMenu", "Look\tLight\tSize"),
+        ("LampMenu", "Look\tLight\tShape"),
+    ] {
+        data.run("reset", &[name, id, first_folder]).unwrap();
+    }
+    assert_eq!(data.text(USER), "[Main]\nfSize=2\n");
+    assert_eq!(data.text(WISHES), wish(&(size("2.0") + &burns(0) + shape)));
+    let list = shown(&[first_folder]);
+    assert_eq!(list[3], json!([45, 45]));
+    assert_eq!(list[4], json!([false, false]));
+    // Without that mod, everything goes back to the one of the menu.
+    data.run("reset", &["Lamp", "Toggle"]).unwrap();
+    data.run("reset", &["Lamp", "fSize:Main"]).unwrap();
+    assert_eq!(shown(&[])[3], json!([0, 0]));
+    assert_eq!(data.text(USER), "[Main]\n");
+}
+
+#[test]
+fn a_setting_says_which_switch_it_needs() {
+    let data = Data::new("needs");
+    let _ = fs::remove_dir_all(data.0.join("MCM"));
+    let switch = |kind: &str, id: &str, source: &str, group: i64| json!({"type": kind, "id": id, "groupControl": group, "valueOptions": {"sourceType": source}});
+    let size = |id: &str, needs: Value| json!({"type": "slider", "id": id, "groupCondition": needs, "valueOptions": {"sourceType": "ModSettingFloat"}});
+    let menu = json!({ "modName": "Lamp", "displayName": "Lamp", "pages": [
+        { "pageDisplayName": "", "content": [
+            switch("toggle", "bOn:Main", "ModSettingBool", 1),
+            switch("hiddenToggle", "bOther:Main", "ModSettingBool", 2),
+            switch("toggle", "bInSave", "GlobalValue", 3),
+            switch("toggle", "bNone:Main", "ModSettingBool", 0),
+            size("fNone:Main", json!(0)),
+            size("fA:Main", json!(1)),
+            size("fB:Main", json!({ "NOT": 1 })),
+            size("fC:Main", json!(2)),
+            size("fD:Main", json!(3)),
+            size("fE:Main", json!({ "AND": [1, 2] })),
+            size("fF:Main", json!(4)),
+        ] },
+        // The numbers are those of the same page.
+        { "pageDisplayName": "", "content": [size("fG:Main", json!(1))] },
+    ] });
+    data.write("MCM/Config/Lamp/config.json", menu.to_string());
+    let checkbox = |name: &str, control: Value| json!({ "type": "checkbox", "text": { "name": name }, "ini": { "section": "Main", "id": name }, "default": true, "control": control });
+    let needs = |id: &str, value: bool| json!({ "type": "checkbox", "id": id, "value": value });
+    let of_game = json!({ "type": "gameSetting", "id": "burn", "value": true });
+    let group = |name: &str, needs: Value, entries: Value| json!({ "type": "group", "text": { "name": name }, "control": { "requirements": needs }, "entries": entries });
+    let page = json!({ "data": [group("Oil", json!([needs("burn", true)]), json!([
+        // It is after some that need it.
+        checkbox("Smell", json!({ "requirements": [needs("smoke", false)] })),
+        group("Smoke", json!([needs("smoke", true), of_game]), json!([
+            checkbox("Thick", json!({ "failAction": "hide" })),
+            group("Deep", json!([]), json!([
+                checkbox("Black", json!({ "requirements": [needs("elsewhere", true)] })),
+            ])),
+        ])),
+        checkbox("Smokes", json!({ "id": "smoke" })),
+        // Its group needs this one itself, and then nobody could switch it on again.
+        checkbox("Burns", json!({ "id": "burn" })),
+    ]))] });
+    data.write(
+        "SKSE/Plugins/dMenu/customSettings/Oil.json",
+        page.to_string(),
+    );
+    let list = data.list();
+    assert_eq!(list["problems"], json!([]));
+    let of = |at: usize| {
+        let pages = list["mods"][at]["pages"].as_array().unwrap().iter();
+        let settings = pages.flat_map(|page| page["settings"].as_array().unwrap());
+        let told = settings.filter_map(|one| Some((one["id"].as_str()?, one.get("needs")?)));
+        let told = told.map(|(id, needs)| json!([id, needs]));
+        Value::from(told.collect::<Vec<_>>())
+    };
+    assert_eq!(
+        of(0),
+        json!([
+            ["fA:Main", "bOn:Main"],
+            ["fB:Main", { "not": "bOn:Main" }],
+            ["fE:Main", { "not": { "any": [{ "not": "bOn:Main" }, null] } }],
+        ])
+    );
+    let no = |id: &str| json!({ "not": id });
+    let all = |ids: Vec<Value>| json!({ "not": { "any": ids } });
+    let (burns, smokes) = (|| no("Burns:Main"), || no("Smokes:Main"));
+    assert_eq!(
+        of(1),
+        json!([
+            ["Smell:Main", all(vec![burns(), json!("Smokes:Main")])],
+            ["Smokes:Main", "Burns:Main"],
+            ["Thick:Main", all(vec![burns(), smokes(), Value::Null])],
+            ["Black:Main", all(vec![burns(), smokes(), Value::Null])],
+        ])
+    );
+}

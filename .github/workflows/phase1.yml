@@ -35,18 +35,114 @@ jobs:
       - run: cargo fmt --all --check
       - run: cargo test --workspace --locked --no-fail-fast
       - run: cargo clippy --workspace --all-targets --locked
+      - run: cargo clippy --all-targets --locked -p atrium-clothing -p atrium-looks -p atrium-outfits -p atrium-plugins -p atrium-settings -- -D warnings
       - run: npm test
       - run: npm run tauri -- build --debug --no-bundle --ci
+      - if: runner.os == 'Windows'
+        run: cargo build --release --locked -p atrium-outfits -p atrium-clothing -p atrium-looks -p atrium-settings
       - uses: actions/upload-artifact@v7
-        if: matrix.os == 'windows-latest' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: runner.os == 'Windows'
+        with:
+          name: for-the-folder
+          path: |
+            target/debug/atrium.exe
+            target/debug/examples/bridge.exe
+            target/debug/examples/mesh.exe
+            target/release/atrium-*.exe
+          if-no-files-found: error
+          retention-days: 1
+  # What the tools put into the game.
+  engine:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { part: looks, name: AtriumLooks, given: tests/sample.txt }
+          - { part: settings, name: AtriumSettings, given: tests }
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: tools/${{ matrix.part }}/engine
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: alandtse/CommonLibSSE-NG
+          ref: v22.6.0
+          path: tools/${{ matrix.part }}/engine/lib/commonlibsse-ng
+      - uses: xmake-io/github-action-setup-xmake@v1
+        with:
+          xmake-version: 3.x
+          package-cache: true
+          project-path: tools/${{ matrix.part }}/engine
+      - run: xmake config --yes --mode=releasedbg
+      - run: xmake build --yes core
+      - run: xmake run core "$pwd/${{ matrix.given }}"
+      - run: xmake build --yes ${{ matrix.name }}
+      - name: Load it as SKSE does
+        timeout-minutes: 2
+        run: |
+          $dll = [Runtime.InteropServices.NativeLibrary]::Load("$pwd\build\windows\x64\releasedbg\${{ matrix.name }}.dll")
+          'SKSEPlugin_Load', 'SKSEPlugin_Version' | % { [Runtime.InteropServices.NativeLibrary]::GetExport($dll, $_) }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: engine-${{ matrix.part }}
+          path: |
+            tools/${{ matrix.part }}/engine/build/windows/x64/releasedbg/${{ matrix.name }}.dll
+            tools/${{ matrix.part }}/engine/build/windows/x64/releasedbg/${{ matrix.name }}.pdb
+          if-no-files-found: error
+          retention-days: 5
+  # One folder with Atrium and its tools, and a script that works with each of them as a user does.
+  folder:
+    if: github.event_name != 'pull_request'
+    needs: [verify, engine]
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v8
+        with:
+          name: for-the-folder
+          path: target
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: engine-*
+          path: engines
+          merge-multiple: true
+      - run: tools/together/pack.ps1 target/debug/atrium.exe target/release engines folder
+      - uses: actions/upload-artifact@v7
         with:
           name: atrium-windows
-          path: target/debug/atrium.exe
+          path: folder
           if-no-files-found: error
+          retention-days: 5
+      - name: Make a world to try it in
+        run: python tools/together/world.py "$env:LOCALAPPDATA/studio.apotheotic.atrium" target/debug/examples/bridge.exe target/debug/examples/mesh.exe
+      - name: Open the four tools
+        timeout-minutes: 5
+        run: |
+          reg add HKLM\SOFTWARE\Policies\Microsoft\Edge\WebView2\AdditionalBrowserArguments /v atrium.exe /d --remote-debugging-port=9222
+          node tools/together/look.mjs folder/atrium.exe pictures
+      - name: See what came into the game
+        run: |
+          cd "$env:LOCALAPPDATA/studio.apotheotic.atrium/test-data"
+          ls SKSE/Plugins, *.ini, *.esp, MCM/Settings -ErrorAction Ignore
+          foreach ($file in 'SKSE/Plugins/AtriumLooks.dll', 'SKSE/Plugins/AtriumLooks.txt', '*_DISTR.ini') {
+            if (!(Test-Path $file)) { throw "$file is missing" }
+          }
+          if (!(sls -Path MCM/Settings/BetterCamera.ini -Pattern 'bEnabled *= *0' -Quiet)) { throw 'The setting was not changed' }
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: pictures
+          path: pictures
           retention-days: 5
   # Never part of a push. It runs beside the tests, so its files are there before those are done.
   test-build:
     if: github.event_name == 'workflow_dispatch' && inputs.game-folder
+    needs: engine
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -57,18 +153,26 @@ jobs:
       - run: rustup toolchain install stable --profile minimal
       - run: rustup default stable
       - run: npm ci
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: engine-*
+          path: engines
+          merge-multiple: true
+      - run: cargo build --release --locked -p atrium-outfits -p atrium-clothing -p atrium-looks -p atrium-settings
       # As fast as Atrium gets, for measuring. It has no console, which the tests of a deployment need.
       - run: npm run tauri -- build --no-bundle --ci --features game-folder
+      - run: tools/together/pack.ps1 target/release/atrium.exe target/release engines optimized
       - uses: actions/upload-artifact@v7
         with:
           name: atrium-only-for-tests-with-a-spare-copy-of-skyrim-optimized
-          path: target/release/atrium.exe
+          path: optimized
           if-no-files-found: error
           retention-days: 5
       - run: npm run tauri -- build --debug --no-bundle --ci --features game-folder
+      - run: tools/together/pack.ps1 target/debug/atrium.exe target/release engines with-console
       - uses: actions/upload-artifact@v7
         with:
           name: atrium-only-for-tests-with-a-spare-copy-of-skyrim
-          path: target/debug/atrium.exe
+          path: with-console
           if-no-files-found: error
           retention-days: 5

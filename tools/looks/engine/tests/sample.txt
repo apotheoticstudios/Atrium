@@ -1,0 +1,55 @@
+Atrium looks 1
+shape	Slim
+slider	Ankles	0.000	0.500
+slider	Arms	0.250	0.250
+slider	Waist	0.000	-0.200
+slider	Unknown	0.125	0.000
+shape	Strong
+shape	Tall
+skin	Fair
+texture	bretonfemale\femalehead_msn.dds	textures\oskin\fair\data\textures\actors\character\female\femalehead_msn.dds
+texture	darkelffemale\femalehead_msn.dds	textures\oskin\fair\data\textures\actors\character\female\femalehead_msn.dds
+texture	female\femalehead_msn.dds	textures\oskin\fair\data\textures\actors\character\female\femalehead_msn.dds
+texture	femalebody_1.dds	textures\oskin\fair\femalebody_1.dds
+texture	femaleorc\femalehead_msn.dds	textures\oskin\fair\data\textures\actors\character\female\femalehead_msn.dds
+texture	femaleorc\femaleheadorc_msn.dds	textures\oskin\fair\data\textures\actors\character\female\femalehead_msn.dds
+texture	highelffemale\femalehead_msn.dds	textures\oskin\fair\data\textures\actors\character\female\femalehead_msn.dds
+texture	imperialfemale\femalehead_msn.dds	textures\oskin\fair\data\textures\actors\character\female\femalehead_msn.dds
+texture	nordfemale\femalehead_msn.dds	textures\oskin\fair\nordfemale\femalehead_msn.dds
+texture	orcfemale\femalehead_msn.dds	textures\oskin\fair\data\textures\actors\character\female\femalehead_msn.dds
+texture	orcfemale\femaleheadorc_msn.dds	textures\oskin\fair\data\textures\actors\character\female\femalehead_msn.dds
+texture	redguardfemale\femalehead_msn.dds	textures\oskin\fair\data\textures\actors\character\female\femalehead_msn.dds
+texture	woodelffemale\femalehead_msn.dds	textures\oskin\fair\data\textures\actors\character\female\femalehead_msn.dds
+paint	Leaf
+part	body	textures\actors\character\overlays\pack\leaf.dds
+part	hands	textures\actors\character\overlays\pack\leaf_hands.dds
+paint	Moss
+part	feet	textures\moss\feet.dds
+paint	Sea: Wave
+part	body	textures\actors\character\slavetats\sea\wave.dds
+paint	Line
+part	face	textures\actors\character\overlays\pack\line.dds
+look	f	0,1	-
+paints	100	-	0
+paints	30	7A1F1F	1,2,3
+height
+look	m	2	-
+height
+look	f	0,1	-
+paints	30	7A1F1F	1,2,3
+height
+look	f	0,1	0
+paints	30	7A1F1F	1,2,3
+height
+player	f	1
+plugin	Skyrim.esm
+npc	A01	0
+npc	A02	1
+npc	A03	2
+npc	C04	2
+race	901
+race	902
+plugin	Gerda.esp
+npc	812	3
+plugin	Empty.esp
+end	7

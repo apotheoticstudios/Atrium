@@ -1,0 +1,491 @@
+//! What the explanation in a settings file says about a number: what each one means, as in
+//! `0 - off, 1 - player only`, the smallest and the largest one, or that it is a key.
+use crate::menus::Setting;
+use crate::value::{Kind, Limits};
+use serde_json::Value;
+
+/// So long can a name be. All of the explanation is there too.
+const LONG: usize = 60;
+
+/// Makes more of a number or a text than its value says.
+pub fn explain(setting: &mut Setting) {
+    let Setting {
+        id,
+        help,
+        value,
+        kind,
+        ..
+    } = setting;
+    let code = match value {
+        Value::String(text) => code(text),
+        _ => value.as_i64(),
+    };
+    if let Some(code) = code.filter(|&code| is_key(id, help, code)) {
+        (*kind, *value) = (Kind::Key, code.into());
+        return;
+    }
+    if let Some(on @ (0 | 1)) = value.as_i64().filter(|_| is_switch(id, help)) {
+        (*kind, *value) = (Kind::Toggle, (on == 1).into());
+        return;
+    }
+    if let Kind::Number { names, limits, .. } = kind {
+        *names = self::names(help);
+        // Else these are about something else.
+        if !names
+            .iter()
+            .any(|(number, _)| value.as_i64() == Some(*number))
+        {
+            names.clear();
+            let is_in = |l: &Limits| value.as_f64().is_some_and(|v| l.min <= v && v <= l.max);
+            *limits = self::limits(help, !value.is_i64()).filter(is_in);
+        }
+    }
+}
+
+/// Whether 0 and 1 are off and on, and nothing else is possible.
+fn is_switch(id: &str, help: &str) -> bool {
+    let names = names(help);
+    if let [(0, off), (1, on)] = &names[..] {
+        let is = |name: &str, words: &[&str]| {
+            let word = name
+                .split(|c: char| !c.is_alphanumeric())
+                .next()
+                .unwrap_or_default();
+            words.iter().any(|w| word.eq_ignore_ascii_case(w))
+        };
+        return is(off, &["off", "disabled", "no", "false"])
+            && is(on, &["on", "enabled", "yes", "true"]);
+    }
+    let key = id.split(':').next().unwrap_or_default();
+    let key = key.strip_prefix("Force").unwrap_or(key);
+    let ends = |rest: &str| !rest.starts_with(|c: char| c.is_ascii_lowercase());
+    let mut starts = ["Enable", "Enabled", "Disable", "Disabled"].iter();
+    let is_named =
+        starts.any(|word| key.strip_prefix(word).is_some_and(ends) || key.ends_with(word));
+    let mut words = help.split(|c: char| !c.is_alphanumeric());
+    is_named && names.is_empty() && !words.any(|word| word == "2")
+}
+
+/// The number of `0x1F`.
+pub fn code(text: &str) -> Option<i64> {
+    let digits = text.strip_prefix("0x").or(text.strip_prefix("0X"))?;
+    let is_code = digits.chars().all(|c| c.is_ascii_hexdigit());
+    i64::from_str_radix(digits, 16).ok().filter(|_| is_code)
+}
+
+/// Only if it is clear that the code is that of SKSE. Windows has other ones.
+fn is_key(id: &str, help: &str, code: i64) -> bool {
+    let (id, help) = (id.to_lowercase(), help.to_lowercase());
+    let has = |text: &str, words: &[&str]| words.iter().any(|word| text.contains(word));
+    let of_skse = ["scancode", "scan code", "scan-code", "directinput"];
+    // 1 is Escape, which nobody has as a hotkey. It is "on" for a second key, such as Shift.
+    let is_code = (-1..=281).contains(&code) && code != 1;
+    is_code
+        && has(&id, &["key", "scancode"])
+        && !has(&id, &["gamepad", "controller"])
+        && (has(&id, &of_skse) || has(&help, &of_skse))
+        && !help.contains("virtual")
+}
+
+/// The smallest and the largest number, if the text names only two that can be them.
+fn limits(help: &str, has_point: bool) -> Option<Limits> {
+    let mut all = help.lines().flat_map(ranges);
+    let (min, max) = all.next().filter(|_| all.next().is_none())?;
+    let has_point = has_point || min.contains('.') || max.contains('.');
+    let (min, max) = (min.parse::<f64>().ok()?, max.parse::<f64>().ok()?);
+    // About a hundred steps, but one of 1 for whole numbers.
+    let step = if has_point {
+        10_f64.powf(((max - min) / 90.0).log10().floor())
+    } else {
+        1.0
+    };
+    (min < max).then_some(Limits { min, max, step })
+}
+
+/// All `0.5 - 2` in a line. Not those in a date, a version or the middle of a sentence.
+fn ranges(line: &str) -> Vec<(&str, &str)> {
+    let mut all = Vec::new();
+    let mut from = 0;
+    while let Some(at) = line[from..].find(|c: char| c.is_ascii_digit()) {
+        let (start, end) = number(line, from + at);
+        from = end;
+        let before = line[..start].trim_end().to_lowercase();
+        let word = before.rsplit(' ').next().unwrap_or_default();
+        let mut signs = vec!["to ", "-", "–", "—", "...", ".."];
+        if word == "between" {
+            signs.push("and ");
+        }
+        let rest = line[end..].trim_start();
+        let Some(rest) = signs.iter().find_map(|sign| rest.strip_prefix(sign)) else {
+            continue;
+        };
+        let rest = rest.trim_start();
+        let digits = rest.strip_prefix('-').unwrap_or(rest);
+        if !digits.starts_with(|c: char| c.is_ascii_digit()) {
+            continue;
+        }
+        let (second, last) = number(line, line.len() - digits.len());
+        let words = ["between", "range", "from", "is", "are", "value", "values"];
+        let is_start = before.is_empty()
+            || words.contains(&word)
+            || before.ends_with(['(', '[', '.', ',', ';', ':', '=']);
+        let after = line[last..].trim_start_matches('%').trim_end();
+        let is_end = after.is_empty()
+            || after == "."
+            || [". ", ")", "]", ",", ";", " ("]
+                .iter()
+                .any(|end| after.starts_with(end));
+        // These are only good numbers, and others are possible.
+        let only = [
+            "recommend",
+            "suggest",
+            "vanilla",
+            "usually",
+            "typical",
+            "e.g",
+        ];
+        if is_start && is_end && !only.iter().any(|word| before.contains(word)) {
+            all.push((&line[start..end], &line[second..last]));
+        }
+    }
+    all
+}
+
+/// Where the number with this digit starts and ends.
+fn number(line: &str, digit: usize) -> (usize, usize) {
+    let digits = |from: usize| {
+        let rest = &line[from..];
+        from + rest
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(rest.len())
+    };
+    let mut end = digits(digit);
+    if line[end..].starts_with('.') && digits(end + 1) > end + 1 {
+        end = digits(end + 1);
+    }
+    let before = line[..digit].strip_suffix('-');
+    let is_minus = before.is_some_and(|before| !before.ends_with(|c: char| c.is_alphanumeric()));
+    (digit - usize::from(is_minus), end)
+}
+
+/// The numbers with their names, or nothing if it is not clear that these are all.
+fn names(help: &str) -> Vec<(i64, String)> {
+    let mut all = Vec::<(i64, String)>::new();
+    for line in help.lines() {
+        let starts = starts(line);
+        for (at, &(_, name, number)) in starts.iter().enumerate() {
+            let end = starts.get(at + 1).map_or(line.len(), |next| next.0);
+            let name = short(&line[name..end]);
+            if name.is_empty() || all.iter().any(|(_, other)| *other == name) {
+                return Vec::new();
+            }
+            all.push((number, name));
+        }
+    }
+    all.sort();
+    let first = all.first().map_or(0, |(number, _)| *number);
+    let is_whole = all
+        .iter()
+        .map(|(number, _)| *number)
+        .eq(first..first + all.len() as i64);
+    if all.len() < 2 || !is_whole || !(-1..=1).contains(&first) {
+        return Vec::new();
+    }
+    all
+}
+
+/// Where each `0 = ` starts and ends in a line, and its number.
+fn starts(line: &str) -> Vec<(usize, usize, i64)> {
+    let mut all = Vec::new();
+    let mut from = 0;
+    while let Some(at) = line[from..].find(|c: char| c.is_ascii_digit()) {
+        let mut start = from + at;
+        let digits = &line[start..];
+        let end = start
+            + digits
+                .find(|c: char| !c.is_ascii_digit())
+                .unwrap_or(digits.len());
+        from = end;
+        if line[..start].ends_with('-') {
+            start -= 1;
+        }
+        let before = &line[..start];
+        let is_alone = before.is_empty() || before.ends_with([' ', '\t', '(', '[']);
+        let Some(number) = line[start..end].parse().ok().filter(|_| is_alone) else {
+            continue;
+        };
+        let after = line[end..].trim_start();
+        let signs = ["=>", "->", "=", ":", ")", "-", "–", "—"];
+        let Some(sign) = signs.iter().find(|sign| after.starts_with(**sign)) else {
+            continue;
+        };
+        let name = &after[sign.len()..];
+        let is_equal = sign.contains(['=', '>']);
+        // Else it can be a range or a time, or a number in a sentence.
+        let before = before.trim_end();
+        let is_start = before.trim_start_matches(['-', '*', '•', ' ']).is_empty()
+            || before.ends_with([',', ';', '|', '.', ':', '(', '[', '/'])
+            || before.ends_with(" or")
+            || before.ends_with(" and");
+        if !is_equal && !(is_start && name.starts_with([' ', '\t'])) {
+            continue;
+        }
+        let name = name.trim_start();
+        let is_name = |c: char| c.is_alphabetic() || is_equal && c.is_ascii_digit();
+        if name.starts_with(is_name) {
+            all.push((start, line.len() - name.len(), number));
+        }
+    }
+    all
+}
+
+/// The first sentence, without what is around the list.
+fn short(name: &str) -> String {
+    let mut open = 0;
+    let end = name.char_indices().find(|&(at, c)| {
+        open += match c {
+            '(' | '[' => 1,
+            ')' | ']' => -1,
+            _ => 0,
+        };
+        open < 0 || c == '.' && name[at + 1..].starts_with(' ')
+    });
+    let name = end.map_or(name, |(at, _)| &name[..at]);
+    let words: Vec<_> = name.split_whitespace().collect();
+    let name = words.join(" ");
+    let name = name.trim_end_matches([',', ';', '|', '.', '/', ':', '-', ' ']);
+    let name = [" or", " and"]
+        .iter()
+        .fold(name, |name, word| name.strip_suffix(word).unwrap_or(name));
+    let mut letters = name.chars();
+    let first = letters.next().into_iter().flat_map(char::to_uppercase);
+    let name: String = first.chain(letters).collect();
+    match name.char_indices().nth(LONG) {
+        Some((end, _)) => {
+            let end = name[..end].rfind(' ').unwrap_or(end);
+            format!("{}…", name[..end].trim_end_matches([',', ' ']))
+        }
+        None => name,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::menus::Place;
+
+    fn said(help: &str) -> String {
+        let all = names(help)
+            .into_iter()
+            .map(|(number, name)| format!("{number} {name}"));
+        all.collect::<Vec<_>>().join(" | ")
+    }
+
+    #[test]
+    fn the_names_of_numbers_are_found_in_many_forms() {
+        for (help, expected) in [
+            (
+                "Fights.\n0 - off, 1 - player only, 2 - all",
+                "0 Off | 1 Player only | 2 All",
+            ),
+            (
+                "0 = none\n1 = some, or many\n2 = all.",
+                "0 None | 1 Some, or many | 2 All",
+            ),
+            (
+                "What burns. 0=Oil (old), 1=Wax. Needs a lamp.",
+                "0 Oil (old) | 1 Wax",
+            ),
+            ("0=Low 1=Mid\n2=High", "0 Low | 1 Mid | 2 High"),
+            (
+                "The page [0: Quests, 1: System] (default: 1)",
+                "0 Quests | 1 System",
+            ),
+            ("On at once: 1 = on; 0 = off.", "0 Off | 1 On"),
+            ("* 1) Left\n* 2) Right", "1 Left | 2 Right"),
+            ("-1 -> always\n0 -> never", "-1 Always | 0 Never"),
+            ("0 - left or 1 - right", "0 Left | 1 Right"),
+            ("0 - left and 1 - right", "0 Left | 1 Right"),
+            (
+                "0 = auto      - what fits\n1 = 60 fps",
+                "0 Auto - what fits | 1 60 fps",
+            ),
+        ] {
+            assert_eq!(said(help), expected, "{help}");
+        }
+        let long = format!("0 = off\n1 = {}", "word ".repeat(20));
+        let [_, (_, name)] = &names(&long)[..] else {
+            panic!()
+        };
+        assert!(
+            name.ends_with("word…") && name.chars().count() <= LONG + 1,
+            "{name}"
+        );
+    }
+
+    #[test]
+    fn the_smallest_and_the_largest_number_are_found() {
+        for (help, expected) in [
+            ("How bright (0.0-2.0).", "0 2 0.01"),
+            ("Range 0 - 200, default 12", "0 200 1"),
+            (
+                "Hours.\nValid range: -20 - 20. Negative ones turn it.",
+                "-20 20 1",
+            ),
+            ("VALUE = 5.0 - 300.0", "5 300 1"),
+            ("Valid values are 0.0–1.0.", "0 1 0.01"),
+            ("Logs for each fire, 1 to 6. Needs an axe.", "1 6 1"),
+            ("Between 0 and 100% (default 50)", "0 100 1"),
+            ("How loud [0..10]", "0 10 1"),
+            ("Between 5 - 10.", "5 10 1"),
+            ("(0-1.5)", "0 1.5 0.01"),
+            ("(0.5-3)", "0.5 3 0.01"),
+            ("From -1.5 to -0.5", "-1.5 -0.5 0.01"),
+            ("0.05 - 1.0", "0.05 1 0.01"),
+            ("(1.0-24.0)", "1 24 0.1"),
+            ("For unusual lamps. 0.0 - 1.0.", "0 1 0.01"),
+        ] {
+            let l = limits(help, false).expect(help);
+            assert_eq!(
+                format!("{} {} {}", l.min, l.max, l.step),
+                expected,
+                "{help}"
+            );
+        }
+        assert_eq!(limits("(0-5)", true).unwrap().step, 0.01);
+        for help in [
+            "",
+            "Recommended setting (0.85-0.90).",
+            "How many (vanilla ~200-300)",
+            "Good ones (e.g. 3 - 5)",
+            "Since 2026-09-22, 10:30-11:30",
+            "Since 1.0-1.6.1170",
+            "3000-6000: far, 6000-9000: farther",
+            "Low (0-5), high (6-10)",
+            "Preset 0-3 for all",
+            "Preset 0-3.",
+            "Good: 3 and 5.",
+            "Falls from 5 - 10 metres",
+            "(5-0)",
+            "Up 3 and 5",
+            "Fire 5",
+            "(0-)",
+        ] {
+            assert_eq!(limits(help, false), None, "{help}");
+        }
+    }
+
+    #[test]
+    fn what_does_not_fit_the_value_is_about_something_else() {
+        let of = |help: &str, value: Value| {
+            let mut setting = Setting {
+                id: "Lamp".into(),
+                help: help.into(),
+                value,
+                kind: Kind::number(false),
+                group: String::new(),
+                title: String::new(),
+                place: Place::Plugin,
+                default: Value::Null,
+                missing: false,
+                kept: None,
+                failed: None,
+                why: None,
+                needs: None,
+            };
+            explain(&mut setting);
+            let Kind::Number { names, limits, .. } = setting.kind else {
+                panic!()
+            };
+            (names.len(), limits.map(|l| l.step))
+        };
+        let names = "0 = far, 1 = near";
+        assert_eq!(of(names, 1.into()), (2, None));
+        assert_eq!(of(names, 2.into()), (0, None));
+        assert_eq!(of("(1-5)", 5.into()), (0, Some(1.0)));
+        assert_eq!(of("(1-5)", 1.0.into()), (0, Some(0.01)));
+        assert_eq!(of("(1-5)", 0.into()), (0, None));
+        assert_eq!(of("(1-5)", 6.into()), (0, None));
+    }
+
+    #[test]
+    fn a_switch_has_only_two_numbers() {
+        for (id, help, expected) in [
+            ("Lamp:Main", "0 = off (default), 1 = on", true),
+            ("Lamp:Main", "1 = Enabled\n0 = Disabled", true),
+            ("Lamp:Main", "0 = off, 1 = on, 2 = both", false),
+            ("Lamp:Main", "0 = off, 1 = low", false),
+            ("EnableLamp", "-1 = by day, 0 = never", false),
+            ("ForceEnableLamp", "", true),
+            ("Lamp:Main", "0 = office, 1 = on the road", false),
+            ("Lamp:Main", "1 = off, 2 = on", false),
+            ("Lamp:Main", "", false),
+            ("Enable:Main", "", true),
+            ("EnableLamp", "Lights it, since 1.2.", false),
+            ("ForceEnable", "Lights it", true),
+            ("LampEnabled:Main", "Lights it", true),
+            ("Disable Lamp", "0 off 1 on 2 both", false),
+            ("Enabler", "Who lights it", false),
+            ("Lamp:Enable", "", false),
+        ] {
+            assert_eq!(is_switch(id, help), expected, "{id} {help}");
+        }
+    }
+
+    #[test]
+    fn a_key_is_only_one_if_the_file_says_whose_code_it_is() {
+        for (id, help, code, expected) in [
+            (
+                "ToggleKey:UI",
+                "A DirectInput scan code. 210 = Insert.",
+                210,
+                true,
+            ),
+            ("KeyboardScanCode1:Magic", "", 2, true),
+            ("Open:Hotkeys", "DXScanCodes (1-255)", -1, true),
+            ("ToggleKey:UI", "The key", 210, false),
+            (
+                "ToggleKey:UI",
+                "A virtual key code, not a scan code",
+                36,
+                false,
+            ),
+            (
+                "ToggleKeyShift",
+                "Hold Shift too. The scan code is above.",
+                1,
+                false,
+            ),
+            ("ToggleKey:UI", "A scan code", 282, false),
+            ("GamepadKey", "Scancode or button", 12, false),
+            ("Threads", "For the scan code reader", 4, false),
+        ] {
+            assert_eq!(is_key(id, help, code), expected, "{id} {help}");
+        }
+        assert_eq!(code("0xD2"), Some(210));
+        assert_eq!(code("0X1f"), Some(31));
+        assert_eq!([code("0x"), code("0x+1"), code("D2")], [None; 3]);
+    }
+
+    #[test]
+    fn what_is_not_clear_stays_a_number() {
+        for help in [
+            "",
+            "0 = off",
+            "From 0 - 100",
+            "Between 1 - fast and 2 - slow",
+            "At 10:30 or 11:30",
+            "Since v0.1 - old, v0.2 - new",
+            "1 = low, 10 = high",
+            "5 = low, 6 = high",
+            "0 = Red, 1 = Blue, 2 = Red",
+            "0 = Red, 0 = Blue, 1 = Green",
+            "0 = 1 = on",
+            "1-handed, 2-legged",
+            "0 = off, 1 = on. With 0 = off, nothing burns",
+            "Sizes 0 = 1.5, 1 = , 2 = x",
+        ] {
+            assert_eq!(said(help), "", "{help}");
+        }
+    }
+}

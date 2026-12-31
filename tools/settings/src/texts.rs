@@ -1,0 +1,108 @@
+//! Translations, so that "$Font Size" gets the text that the game shows.
+use atrium_plugins::archive;
+use std::collections::{BTreeMap, HashMap};
+use std::path::Path;
+use std::{fs, io};
+
+// shortcut: only English. The game takes `sLanguage` from its INI file, which is not in Data. Take
+// the language as an option when somebody plays in another one.
+const END: &str = "_english.txt";
+
+/// The texts of each plugin.
+#[derive(Default)]
+pub struct Texts(BTreeMap<String, HashMap<String, String>>);
+
+impl Texts {
+    pub fn read(data: &Path) -> io::Result<Self> {
+        let mut all = BTreeMap::new();
+        // The game takes loose files before those in archives, so they come last and replace them.
+        // shortcut: two archives with texts for the same plugin go by name, not by load order.
+        for file in crate::entries(data)? {
+            if file
+                .extension()
+                .is_some_and(|e| e.eq_ignore_ascii_case("bsa"))
+            {
+                let found =
+                    archive::read(&file, r"interface\translations", |name| name.ends_with(END));
+                all.extend(found.iter().filter_map(|(name, bytes)| {
+                    Some((name.strip_suffix(END)?.to_owned(), parse(bytes)))
+                }));
+            }
+        }
+        for file in crate::entries(&data.join("Interface").join("Translations"))? {
+            let name = file
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .to_lowercase();
+            if let Some(plugin) = name.strip_suffix(END) {
+                all.insert(plugin.to_owned(), parse(&fs::read(&file)?));
+            }
+        }
+        Ok(Self(all))
+    }
+
+    /// `$Size{$Big}` is the text of `$Size{}` with the text of `$Big` in it.
+    pub fn translate(&self, plugin: &str, text: &str) -> String {
+        if !text.starts_with('$') {
+            return text.to_owned();
+        }
+        let (mut key, mut inner) = (String::new(), Vec::new());
+        let (mut depth, mut start) = (0, 0);
+        for (at, c) in text.char_indices() {
+            if c == '}' && depth > 0 {
+                depth -= 1;
+                if depth == 0 {
+                    inner.push(self.translate(plugin, &text[start..at]));
+                }
+            }
+            if depth == 0 {
+                key.push(c);
+            }
+            if c == '{' {
+                depth += 1;
+                if depth == 1 {
+                    start = at + 1;
+                }
+            }
+        }
+        let key = key.to_lowercase();
+        // The game has one list for all plugins, so mods use the texts of SkyUI as well.
+        let own = self.0.get(&plugin.to_lowercase());
+        match own
+            .into_iter()
+            .chain(self.0.values())
+            .find_map(|texts| texts.get(&key))
+        {
+            Some(found) => inner
+                .iter()
+                .fold(found.clone(), |all, one| all.replacen("{}", one, 1)),
+            None => text[1..].to_owned(),
+        }
+    }
+}
+
+/// Whether this is still the name of a text that no file has.
+pub fn is_unknown(text: &str, translated: &str) -> bool {
+    text.strip_prefix('$') == Some(translated) && !translated.contains(' ')
+}
+
+/// The game only takes UTF-16 with a mark at the start. Each line is a key, a tab and a text.
+fn parse(bytes: &[u8]) -> HashMap<String, String> {
+    let Some(bytes) = bytes.strip_prefix(&[0xff, 0xfe]) else {
+        return HashMap::new();
+    };
+    let units: Vec<_> = bytes
+        .as_chunks()
+        .0
+        .iter()
+        .map(|&unit| u16::from_le_bytes(unit))
+        .collect();
+    let text = String::from_utf16_lossy(&units);
+    let pairs = text
+        .lines()
+        .filter_map(|line| line.trim_start().split_once('\t'));
+    pairs
+        .map(|(key, text)| (key.trim_end().to_lowercase(), text.trim().to_owned()))
+        .collect()
+}

@@ -1,0 +1,425 @@
+# Companion tools for Atrium
+
+Four programs beside Atrium, with two parts for the game. Atrium starts them and has a window for each: **Outfit builder**, **NPC clothing**, **NPC looks** and **Mod settings**. They are under GPL-3.0 like Atrium.
+[DEVELOPMENT.md](../DEVELOPMENT.md) describes the windows, and [LINKS.md](LINKS.md) how the tools work together.
+
+Everything about bodies, skin and clothes is for adult NPCs only. Children are left out in the code itself, with tests, and no setting changes that.
+
+| Folder     | What it is                                                                                                                                                                                                                                                                               | State                                                                                                                                                      |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `outfits`  | Builds all clothing with BodySlide for the body that is installed                                                                                                                                                                                                                        | Tested on Mac and Windows with made-up files, and on GitHub's Windows computer with the real BodySlide and 35 real slider sets. Never tried in the game    |
+| `settings` | Shows and changes the settings of mods with MCM Helper, and the files of SKSE plugins, while the game is closed                                                                                                                                                                          | Tested on Mac and Windows with made-up files, and on the Mac with the menus of twelve public mods and 144 public settings files. Never tried with the game |
+| `plugins`  | Reads plugins of Skyrim SE for the other tools, and gives out only NPCs that are surely adults                                                                                                                                                                                           | Tested with made-up plugins                                                                                                                                |
+| `clothing` | Rules for which adult NPC wears what, by day and by night, with single pieces and weapons. Combines single pieces of mods into outfits. A preview, the file for SPID, and a small plugin if it is needed. Also finds rules of all mods that do nothing, and repairs files in old folders | Tested with made-up plugins, and on the Mac with public rule files. Never tried with SPID or in the game                                                   |
+| `looks`    | Checks whether body, skin, skeleton and presets of adult NPCs fit together, and gives them shapes, skins and tattoos by rules, with our own engine in the game or with OBody NG and OSkin NG                                                                                             | Tested on Mac and Windows with made-up files, and on the Mac with a few real bodies and skeletons. Never tried on a complete Data folder or in the game    |
+
+## Everything in one folder
+
+Atrium shows a tool as soon as its program is beside it. `together/pack.ps1` puts that folder together: Atrium, the four programs, `AtriumLooks.dll` and
+`AtriumSettings.dll`, and the licences. GitHub does it after each push to `main`, as the download `atrium-windows`.
+
+GitHub also starts that Atrium on Windows in a made-up world and works with each tool as a user does. The download `pictures` has what it saw.
+
+- `together/world.py`: a game with 300 people, 14 mods, and a library with all of it deployed. Nothing in it comes from Skyrim or a mod.
+- `together/look.mjs`: starts Atrium, presses its buttons with real clicks, and fails if a page has an error.
+
+On a Mac, `cargo build` puts the programs beside the Atrium that `npm run desktop` starts. The parts for the game are only built on Windows.
+
+## outfits
+
+```
+cargo test
+cargo run -p atrium-outfits -- plan  <Data folder> [<output folder>]
+cargo run -p atrium-outfits -- build <Data folder> <output folder>
+```
+
+`plan` changes nothing. `build` writes one file into the Data folder,
+`CalienteTools\BodySlide\SliderGroups\Atrium build.xml`, and everything else into the output folder. It needs BodySlide 6.1 or newer.
+Only while BodySlide runs, there is a second one beside it, `CalienteTools\BodySlide\Atrium preset.xml`, with the chosen preset.
+It builds only what has changed since the last build in the same output folder. With that folder, `plan` says whether a build is needed.
+
+Nothing has to be chosen. The builder takes a body, a preset and one of the sets that make the same mesh by itself, and says what told it.
+`--body`, `--preset` and `--set <name of the set>` change that. `--leave <mesh>` does not build a mesh, so it stays as its mod made it. `--answers <file>` is for many of these two, since a command on Windows has room for about 600: each line has `set` or `leave`, a tab, and the name. `--mods <file>` has a line for each file of BodySlide, the file in Data, a tab, and its mod. A later mod wins.
+`--preset Mine` is for every body that has a preset with this name, and `--preset 3BA=Mine` only for 3BA.
+With OBody NG, AutoBody AE or our own engine `AtriumLooks.dll` neither counts: these add the shape in the game, so the mesh is built without one.
+A body without any preset is built without one too, and the list "look at them in the game" says so.
+
+For Atrium: `--beneath <file>` has a line for each mesh of the last build that is in the Data folder, `<mesh>`, a tab, and the file of the mod below it or nothing.
+With `--until-closed`, a build and BodySlide end as soon as the input of the program is closed. What is finished then stays, and the next build only does the rest.
+During a build, `Atrium progress.txt` in the output folder says how far it is, such as `137 412`.
+
+`--json` writes one object for a page in Atrium: `needed`, `installed` (the bodies to choose from, for women and for men), `automatic` (the body that is taken without an answer, for women and for men, `name` and `why`),
+`builds` (`body`, `preset`, `automatic`, `presets`, `from` with the mod of each, `sizes` with how much more room each gives the body than it has without a preset, in percent, or less if below zero, `sets`, `changed`), `choices` (sets for the same `mesh`: `chosen`, `automatic`, `sets`, `versions` with what is different in each name, `from`; `why` is `null` if nothing told which one is right),
+`failed` (`set`, `why` from BodySlide's log, or `null`; also after a build in which nothing worked, if the log has a reason), `causes` (each reason for that once: `why`, `fix`, `mod`, `sets`), `guessed` (`set`, `why`, `mesh`), `without` (`mesh`, `sets`), `withoutGame` (bodies for which the clothes of the game itself have no version), `left` (what `--leave` named, in the same spelling: `mesh`, `sets` with the one first that would be built, its `mod`, and `bare` if the mod has no finished mesh, so nobody sees it),
+`pieces` (everything that is built: `set`, `mesh`, `mod`, and the `body` that it is built for), `bodySlide` (whether BodySlide is there, so a build can start), `unknownBodies`, `noFiles`, `children`, `twice` and `unreadable`.
+Beside each `mesh` can be a `part`, for a symbol: `body`, `boots`, `gloves`, `helmet` or `cloak`. The words in the name of the mesh and of its set tell it, and it is not there if they do not.
+`needed` and `changed` are `null` without an output folder. `noFiles` is clothing that no slider set makes and that has no
+morphs. It is `null` before the first build, because all meshes are read for it.
+
+- `src/xml.rs`: a reader for the XML of BodySlide that accepts the faults BodySlide accepts
+- `src/bodies.rs`: the bodies, how to recognise them, whose clothing they can use, and the rule about children
+- `src/project.rs`: reads BodySlide's folder and writes the group file
+- `src/plan.rs`: chooses the set for each mesh, and the preset
+- `src/nif.rs`: reads the names in a mesh, to see which version of it is installed
+- `src/state.rs`: remembers what each mesh was built from
+- `src/parts.rs`: says whether a mesh is boots, gloves, a helmet, a cloak or a piece for the body
+- `src/causes.rs`: says in plain words why sets were not built
+- `src/game.rs`: whether the clothes of the game itself have a version for the body. It reads the names in the archives with `looks/src/archives.rs`
+- `src/size.rs`: how much slimmer or fuller a preset makes the body. It reads the surface of the body with `looks/src/nif.rs`
+- `src/json.rs`: writes JSON
+- `src/main.rs`: the command line, starting BodySlide, and the check of the result
+
+It uses no packages.
+
+## settings
+
+```
+cargo run -p atrium-settings -- list  <Data folder> [<first>]
+cargo run -p atrium-settings -- set   <Data folder> <mod> <setting> <value> [<first>]
+cargo run -p atrium-settings -- reset <Data folder> <mod> <setting> [<first>]
+cargo run -p atrium-settings -- keep  <Data folder> <mod or ""> <setting or ""> <true or false>
+cargo run -p atrium-settings -- take  <Data folder> <true or false>
+cargo run -p atrium-settings -- make  <output folder>
+```
+
+`list` prints JSON, for a window in Atrium. The menus are read as MCM Helper reads them. An SKSE plugin has the name of its file, such as `EngineFixes.toml`,
+and no default that this tool could know.
+
+`<first>` is a folder like Data with the settings files as their mods brought them. With it, the defaults of SKSE plugins are known, and `list` also has the settings that only the file of the mod has,
+such as after an update, as `missing`. `set` adds all of them to the file that is there when one of them is changed. A collection can have a mod with the settings of its author, also for the menus
+of other mods and for every save. Then these are the defaults, and `reset` goes back to them. `needs` says which switch has to be on for a setting to count, as the game greys it
+out or hides it otherwise: the ID of a switch, `{"not": …}`, `{"any": […]}`, or null for what only the game knows.
+
+Of the plugins, only the INI and TOML files directly in `SKSE\Plugins` are read. If there is a `Name_custom.ini` beside `Name.ini`, both are one mod, and the custom one wins. Left out are lists, tables that repeat, keys that are there twice, and
+whole files that are not UTF-8 or, in TOML, have texts of several lines.
+
+A comment in these files can say more about a number, and then the number has it too: `names` for `0 - off, 1 - player only`, `limits` for `Range 0.5 - 3.0`, the kind `key` for a
+"DirectInput scan code", also one like `0x2A`, and `toggle` for `0 = off, 1 = on` or a name such as `EnableRain`. `#ff8000` is a `color`, and `FF8000` too if the name says so. A comment can be old, so other numbers are never refused.
+
+Two kinds of files in folders below are read too:
+
+- **JSON**, only `CommunityShaders\SettingsUser.json`, `QuickLootIE\DefaultConfig.json` and `SmoothCam.json`. Most other JSON files are rules and data. A change replaces one value, and every other byte stays.
+  Community Shaders counts keys as Windows does, and here they have the numbers of SKSE, as everywhere. Lists are left out, such as two keys at once.
+- **Pages of dMenu**, `dMenu\customSettings\*.json`. They describe settings in an INI file with names, limits and defaults, as a menu does, so these are not shown a second time from the file itself.
+  Such a mod has the name `dMenu/<page>.json`, and `file` says where its settings are. Without the INI file, the first change writes one with all defaults, as dMenu does. A page that leads out of `SKSE\Plugins` is refused.
+
+- `src/ini.rs`: INI files, changing one line and keeping the others
+- `src/value.rs`: what the game makes of a text, and which values are allowed
+- `src/texts.rs`: the translations, loose or in the archives in Data
+- `src/menus.rs`: the menus, where a setting is kept, and saving
+- `src/plugins.rs`: the INI and TOML files of SKSE plugins, and what kind of setting a value is
+- `src/comments.rs`: what the comments there say about a number
+- `src/json.rs`: their JSON files
+- `src/dmenu.rs`: the pages for dMenu
+
+**Settings in the save.** Our part in the game, [settings/engine](settings/engine/README.md), writes what it saw there into `SKSE/Plugins/AtriumSettings.menus.txt`, and sets in every save what is in `AtriumSettings.txt` beside it.
+`src/saves.rs` reads the first file and changes the second. In `list`, such a setting has the place `save`, `kept` says whether it is set in every save, `failed` why that did not work the last time, and `why` is there if only the game can change it.
+`saves` says how it stands with the part in the game: `ready` if it can be added, `old` if a newer one is here, `on`.
+
+- `set` and `reset` change what is wanted in every save. `reset` goes back to the value before the first change, and that counts in every save too.
+- `keep` leaves one setting as each save has it, a whole mod without a setting, or everything without a mod. What was wanted is still known.
+- `take`: all settings of the next save that is loaded count in the others too.
+- `make` writes a mod with `AtriumSettings.dll`, if that is beside the program. The two files are in it, so that Atrium keeps them for each profile.
+
+## plugins
+
+A library without a program. It uses `flate2` for compressed records.
+
+```rust
+let game = atrium_plugins::Game::read(data_folder, plugins_txt)?;
+for npc in game.adults() { /* race, sex, factions, outfit, … */ }
+```
+
+- `adults()` is the only way to get an NPC. Children, and everybody who may be one, are in `left_out()` with ID, name and reason. There is no setting.
+- `sources(npc, Part::Traits)` gives the NPCs that race and sex really come from, if there is a template or a list.
+- `race`, `outfit`, `armor` and `other` (faction, keyword, voice, class) find a record by its ID, `text_id` writes `0x800~Mod.esp`.
+- `can_wear` says if a piece has a mesh for a race, and `meshes` gives the paths of these meshes for men or women. For a child race it gives none.
+- `Plugin::damaged`, `broken` and `missing` say what could not be read. Show it to the user.
+- `home` is the plugin that made a record, `plugins_of` all that have a record of an NPC.
+- `archive::read(path, folder, wanted)` gives the files in a folder of a `.bsa`. It needs no `Game`, and without the folder it only reads the lists: 400 archives with 5,000 files each in 0.04 seconds on the Mac.
+- `Game::read_everything` also knows spells, weapons and all other records, but not cells, worlds and dialogue. Only then `exists` is sure.
+- Tests of other tools write their plugins with `plugins/tests/made_up/mod.rs`.
+
+Files: `src/file.rs` the bytes, `src/order.rs` the load order, `src/record.rs` the fields, `src/children.rs` the rule about children,
+`src/strings.rs` the names that the game keeps in other files or archives, `src/archive.rs` the files in a `.bsa`.
+
+## clothing
+
+```
+cargo run -p atrium-clothing -- choices <Data folder> <plugins.txt>
+cargo run -p atrium-clothing -- plan    <Data folder> <plugins.txt> <rules.json>
+cargo run -p atrium-clothing -- write   <Data folder> <plugins.txt> <rules.json> <output folder>
+cargo run -p atrium-clothing -- why     <Data folder> <plugins.txt> <NPC>
+cargo run -p atrium-clothing -- check   <Data folder> <plugins.txt>
+cargo run -p atrium-clothing -- repair  <Data folder> <output folder>
+cargo run -p atrium-clothing -- picture <Data folder> <plugins.txt> <outfit or piece> ... <output folder>
+cargo run -p atrium-clothing -- model   <Data folder> <plugins.txt> <men|women> <outfit or piece>
+cargo run -p atrium-clothing -- played  <po3_SpellPerkItemDistributor.log>
+```
+
+All print JSON, for a page in Atrium. `choices` lists what a rule can name: groups of people, mods with something to wear, outfits with their pieces, single pieces and weapons with their `place`, factions, races, NPCs, plugins. `plan` changes nothing
+and says who gets what (`npcs`), who keeps what they have and why (`not`), how many of a group only change because the game makes them from others (`as_picked`), what is wrong with rules and plugins (`problems`), and how many are left out as
+children (`left_out`). `write` does the same and writes the files for SPID into the output folder, which becomes a mod. The rules, from top to bottom:
+
+```json
+{
+  "rules": [
+    {
+      "name": "Bandits",
+      "who": { "groups": ["Bandits"] },
+      "outfits": ["Furs.esp", "MyFurOutfit", "0x800~Mod.esp"]
+    },
+    {
+      "name": "Ysolda",
+      "who": { "npcs": ["Ysolda"] },
+      "outfits": ["FineClothesOutfit01"],
+      "over_others": true
+    },
+    { "name": "Night", "sleep_outfits": ["MyNightOutfit"] },
+    {
+      "name": "Farmers",
+      "who": { "classes": ["Farmer"] },
+      "combine": ["Wardrobe.esp", "0x801~Boots.esp"]
+    },
+    {
+      "name": "Half of the town",
+      "who": { "factions": ["TownWhiterunFaction"] },
+      "except": { "npcs": ["Nazeem"] },
+      "chance": 50,
+      "outfits": ["MonkOutfit"]
+    },
+    {
+      "name": "Cloaks",
+      "who": { "plugins": ["Skyrim.esm"] },
+      "pieces": ["0x801~Cloaks.esp", "0x802~Cloaks.esp"]
+    },
+    {
+      "name": "Guards",
+      "who": { "groups": ["Guards"] },
+      "except": { "own_look": true },
+      "mods": ["*"],
+      "kinds": ["heavy", "light"],
+      "uniform": true
+    }
+  ],
+  "clothes": { "Furs.esp": "light", "0x801~Mod.esp": null }
+}
+```
+
+- `who` is the same as for `looks`. A name that is not there any more fits nobody, and the plan says so.
+  `npcs` and `plugins` also count for random guards and bandits, if the game picks one of these for them.
+- **`groups` are names for people that everybody knows**, such as "Guards", "Priests" or "Townspeople", so nobody has to look for factions. They are in `src/groups.rs`. New towns of mods belong to the townspeople if their faction is called like those of the game.
+  `groups` in `choices` has those that are in this game, with the number of NPCs, each only in the first one that fits. The more special ones come first, and rules should stand in this order, because an innkeeper is also one of the townspeople. A rule for the townspeople alone also needs `"except": { "groups": [...] }` with those before them.
+- **`outfits` and `sleep_outfits` can name a whole mod**: all its outfits that have something for the body. It has the same chance as one single outfit in the list, or a mod with 300 of them would win nearly always.
+  `mods` in `choices` says for each mod how many `outfits` and single `pieces` it has, if there is something for the body among the pieces (`has_body`), if men get nothing of it (`only_women`), and how many people wear something of it already or may (`worn`), also because of the rules of others. With 0 there, a mod is installed but nobody ever wears its clothes.
+- **`mods` with `kinds` lets the tool choose by itself.** `"*"` is all mods with clothes that nobody wears yet, so a new mod needs no new rule. The kinds are `strong` (armour like ebony or glass), `heavy`, `light`, `robes`, `fine` and `simple`.
+  The first kind in the list that the mods have counts. Without `kinds`, everybody stays with the kind of clothes that they wear now, only from these mods. Outfits and single pieces both count, as with `outfits` and `combine`.
+  **`everyone` in `choices` has ready rules for all 19 groups.** That is the button "Dress everyone".
+- **How the tool sees the kind:** armour by its weight class, and strong armour by its material or by how well it protects. All else by the keywords for rich and poor clothes, by words in the name (robe, noble, farmer ...), and by the price. Where fine clothes and strong armour begin is measured on the clothes of the game itself.
+  `kinds` in `mods` of `choices` says how many clothes a mod has of each kind, and `clothes` which ones: outfits, and pieces for the body.
+  What it cannot tell, it does not give to anybody: `unsure` says how many and why, and `unsorted` which ones. The same for underwear, swimwear and what is meant for the bed, for wigs and wings, for artifacts and things for quests (the keywords `DaedricArtifact` and `VendorNoSale`), and for hats and bags of mods without clothes for them. Skirts, belts and bags only go with clothes of their own mod.
+  `clothes` in the rules corrects it for a whole mod or for one thing. `null` is for nobody. A mod for nobody gives nothing at all, also not what was picked for one person. What is said about a whole mod does not count for its underwear, hats and the like, but what is said about one thing always does.
+- `who` and `except` also have `wears` (kinds that somebody wears now) and `own_look` (somebody with a name whose clothes nobody else wears, such as a general or a jester, or who has none that the tool can see).
+- **What somebody picks by hand is worn together.** A single piece in `outfits` that is not for the body, such as a cloak or a hat, is not one more outfit to choose from: it goes over the others in the list, and everybody of the rule gets it.
+  Of two cloaks each gets one. If only a cloak is in the list, it goes over the clothes that people have now. Whom it does not fit gets the outfit without it. Its colour goes with the clothes below it. `cloaks` in `mods` of `choices` has all cloaks, capes and scarves of a mod. "Dress everyone" does not give them out by itself. Not with `mods` in the same rule: then the pieces only go with other pieces.
+- **A rule with an outfit that is only about `npcs` comes before all others**, wherever it is in the list, so one person gets exactly what was chosen for them. `outfits` also takes a single piece for the body, and then the person gets shoes of the same mod with it, those with the most alike name. `woman` in the plan says which picture fits, and `group` the first of the groups that they are in, whatever rule they have, so that a page still finds them there. If its mod is gone, `problems` says so, and the person gets what the other rules give. Whoever is not surely an adult is refused, also by ID.
+- `except` has the same lists as `who`. Whoever fits one of them is left out, also if that is only possible and not sure.
+- `chance` from 1 to 100 is how many of 100 the rule is about. It is always the same ones as long as the rule keeps its name, and the others get what a later rule gives.
+- `"people": { "never": ["0x1A696~Skyrim.esm"], "followers": true }` beside `rules`, the same as for NPC looks: whom `never` names keeps their clothes, whatever else is set.
+  It counts for single records. Whoever has several, such as one for a battle, has the others as `other_records` in the plan.
+- **Followers get nothing**, unless `people` has `"followers": true`. SPID puts on what it gave at each start of the game, so they would take off the gear that the player gave them. That is everybody who can follow the player, also those who only can after a quest.
+  For all others the lines have SPID's own filter `-T`, so whoever becomes a follower in the game loses our clothes at the next start.
+- **`uniform`** is for guards and soldiers: those who wear the same on the body now get the same, and all of one army too. As long as there are enough clothes that fit, no two uniforms are the same. The two armies never look alike, and if there is only one new armour, one of them keeps its own. Many mods have armour only for women: if there is some that the men of a hold can wear too, all of them get that.
+- **Bandits do not all look the same.** The game makes many people from one NPC, and SPID gives all of them the same outfit. With SPID 7.3 or newer, a rule spreads up to six other outfits of its own among people who are not unique:
+  each has a chance of 15 in 100, and the first one that hits counts. SPID's dice always fall the same way for the same person in a save. `or` in the plan names them, and `gets` is for all who have no luck with the dice. Not for uniforms. An outfit that keeps what somebody had on before is never given to others.
+  There are at most 60 such lines, because SPID looks at each one for everybody whom the game loads, and writes it into its log.
+- **What fits the body comes first.** The outfit builder writes down which meshes only have files for another body, and which have none (`Atrium outfits.json` in Data). A rule with `mods` first takes what is in neither list, then what does not follow the shape of the body, and last what is for another body.
+  A rule that names an outfit or pieces gives them anyway. `problems` says how many people get clothes for another body. Without that file nothing changes. A uniform stays the same for all, also if it does not fit some of them well.
+- **`"covered": true` beside `rules` is for who wants no revealing clothes.** A rule with `mods` then only takes clothes that cover more of the body than they leave bare. The tool measures that on the mesh, for men and for women, from the front. Where the game takes one of several coats, the barest counts. It makes no picture of it.
+  Shoes, hats and gloves do not count, but nobody gets those of a mod whose clothes were all left out for them. What the tool cannot see, because the mesh is damaged or for the night, is left out too. A rule that names an outfit gives it anyway. Without the switch nothing is measured.
+  `bare` in the plan has what stays away because of that, each with `id`, `name`, and if it is too little on `men` or on `women`. If that is wrong for one of them, say in `clothes` what it is, such as `"0x801~Mod.esp": "light"`: then it counts as good enough. A word about a whole mod does not do that.
+- **Nobody gets what has no mesh.** If the file is neither in Data nor in an archive there, the person would be partly invisible. `problems` names the mod. Without the archives of the game in Data, or if one cannot be read, nothing is called missing.
+- `problems` names a version of SPID that is known to dress people badly, if somebody gets something.
+- `problems` also names each rule that nobody fits, and each that never has a turn because of the rules before it.
+- A rule gives `outfits`, `sleep_outfits` for the night, `pieces`, or several of them. An NPC gets one from each list, and always the same one. `what` in the plan says which: `outfit`, `sleep` or `piece`.
+- For outfits the first rule that fits an NPC counts, and for the night too. **Pieces come from every rule that fits**, so one rule can give a cloak and the next a ring.
+- A piece is only given where there is room: not over a piece of the outfit, of our other rules or of other mods, and only if it is made for the race. If that depends on chance, `unless` says so.
+  Nobody gets a thing that they carry already. If they carry something else for the same place, `unless` says so. Whether they put a piece on is up to the game **[?]**.
+- **`combine` is for mods that only bring single pieces.** It takes whole plugins or single pieces, and each NPC gets an outfit made of them: one piece for the body, and then something for the other places, never two for the same one.
+  Shoes, skirts, trousers and what is under them always come if there are some, of all else (hats, gloves, cloaks, jewellery) half of the people have nothing. The same NPC always gets the same, and a rule has up to 100 different outfits.
+  If nothing in the list is for the body, the NPC keeps its own clothes, and the new pieces replace what it has in the same places. So this is also the sure way to a cloak: as part of the outfit, not as an extra piece.
+  Heavy shoes go with heavy armour and cloth with cloth, if there is a choice. **Strong colours do not clash:** to a red dress come red shoes and no green hat. Grey, black, white, brown and leather go with everything. The tool sees the colour in the texture. Of a whole plugin it takes no shields, and of pieces that look the same only one, best without magic. `gets` names the pieces, and has their IDs as `pieces`.
+- For `combine`, `write` also makes the light plugin `Atrium clothing.esp`. It only has outfits and changes nothing of others. `plugin` in the plan says how many (`outfits`) and which plugins it `needs`.
+  **It has to be active, and to load after these. If one of them is removed, write the files again before the next start, or the game does not start.** Without a rule that needs it, `write` removes it from the output folder.
+  An outfit with the same pieces keeps its ID, so a save goes on. There is room for 2048 outfits. If that is not enough, the tool makes fewer different ones. Their pieces can come from 250 plugins. That is only a limit if hundreds of mods bring NPCs who keep their own clothes, and `problems` says so.
+- A man gets no piece that only has a mesh for women, and no outfit that would leave a hole there. The other way round the game takes the mesh for men.
+- With a bow come 20 iron arrows, with a crossbow 20 steel bolts.
+- **Warm clothes in the snow.** In Windhelm, Winterhold, Dawnstar and at the Skaal, whatever the tool chooses is rather warm. The game marks that itself, with the keywords `Survival_ArmorWarm` and `Survival_ArmorCold`, and many mods do too. For all others, words such as fur, wool, cloak or scarf tell it. With fewer than four warm ones of a kind, a town would look the same, so then people only avoid what is marked as cold. A uniform needs one. What a rule names itself stays as it is.
+- **Shields and weapons stay.** New clothes take the place of the whole outfit, and the outfits of guards have their shield in it. So whoever had a shield or a weapon there gets it as an extra thing (`keeps`), unless the new clothes, another rule or their pockets have one. If it is not sure that they had it, they do not get it.
+- NPCs that wear the outfit anyway have no line, unless the rule has `over_others`.
+- NPCs that get an outfit from another mod by SPID or SkyPatcher keep it, unless the rule has `over_others`. `unless` names lines of others that may win, by chance or in some places, only the first of each file ("and 12 more").
+  `chance` is in how many of 100 cases the NPC gets the outfit at most, if other mods roll dice before. `problems` names a rule if that is below 50 for some of its NPCs. Pieces come in addition, so for them `over_others` changes nothing.
+  If SkyPatcher changes one that the game may pick for a random guard, the guard has no line of their own.
+- SPID takes the first line that fits, in the order of the file names. So there are two files: `!Atrium clothing_DISTR.ini` wins over others, `~Atrium clothing_DISTR.ini` does not.
+- The files name each NPC by ID, never a faction or a race. Children have no line, and are kept out by ID if they are made from an adult who has one. There is no setting for it.
+  Before writing, the text is read again, and nothing is written if a child could be reached.
+- Write the files again when the mods have changed.
+
+`why` answers "why does Lydia wear that?" for one NPC, by name, EditorID or ID, with all files as they are installed, also ours. If several have the name, it answers for each.
+`day` and `night` are lists of `gives`, `place` (file and line) and `sure`. The first one that is sure counts, and those before it win by chance (`chance`, of 100) or in some places. `pieces` add up.
+"the NPC itself" is what the plugins say. Children are not answered for.
+
+**`--over <file>`** goes with `choices`, `why`, `plan` and `write`. It names files that count although they are not deployed yet, such as the meshes that the outfit builder has just made. That is true for all that the program reads. Each line has the path in Data, a tab, and where the file is, or nothing if it will be gone.
+Which plugins are active only says `plugins.txt`. A line without a tab is refused, or half a list would give a wrong result that nobody notices.
+
+**`--colours <file>`** names a file where the program keeps the colours of clothes that it combines, and how much of a body clothes cover, so that it reads their files only once. Atrium has it beside the pictures. It can be deleted at any time.
+
+`check` looks at the files of SPID, KID, Base Object Swapper, AnimObject Swapper, Crafting Recipe Distributor and SkyPatcher, and changes nothing. `files` is how many there are, `faults` those with something to say:
+
+- `unread`: why nothing of the file is read. The program is not installed, the file is in the wrong folder for its version, or its name is spelled wrong.
+- `missing`: plugins that are not active, and how many lines name them. Show it as a note, not as a fault. Many files are made for several mods.
+- `wrong`: `line` and `why`. An ID or a name that is not there, a word that the program does not know, too many parts, a line below a heading where SPID and KID stop, or one for SPID that gives the wrong kind of thing, or an outfit with nothing in it, which leaves people without clothes.
+
+It does not see if an ID in the world is there (cells, and what stands in them).
+
+`repair` is for old files of KID, Base Object Swapper, AnimObject Swapper and Crafting Recipe Distributor that the installed version does not read any more, because it has a folder of its own now. It writes copies into the output folder, in the right folder.
+That becomes a mod, and other mods stay as they are. It works in both directions, after an update and after going back. Run it after every change of the mods: `copied` are all copies, `removed` those that nobody needs any more.
+It only removes and replaces files that begin with its own mark, and copies nothing that is in the right folder already.
+
+`played` says what the clothes did when Skyrim ran last, from the log of SPID, like `played` of `looks`: `people` is how many different people came near and got something from the list, `such_as` has up to three names, `problems` what to repair, and `notes` why it is nobody.
+SPID writes this down since 7.2 **[S]**. For an older one, or one that is set to write only faults, a note says so. The words are from the source code of SPID 6.8.2 to 7.3.3, and lines of real logs in its public issues look the same.
+
+Files: `src/person.rs` an NPC after its templates and lists, `src/spid.rs` and `src/skypatcher.rs` the files of the two engines, `src/rules.rs` who gets what,
+`src/groups.rs` the names for groups of people, `src/kinds.rs` what kind of clothes something is, `src/everyone.rs` the ready rules for everybody, `src/choices.rs` what a rule can name,
+`src/combine.rs` the outfits made of single pieces (the plugin for them is written by `plugins/src/made.rs`), `src/colours.rs` which colours clash,
+`src/why.rs` why an NPC wears something, `src/check.rs` the rules that do nothing, `src/repair.rs` the copies for the right folder, `src/covers.rs` how much clothes cover, `src/warm.rs` warm clothes in the snow, `src/played.rs` what the last game did.
+
+`picture` draws clothes into small PNG files: 256 x 256, in their colours, seen from the front and a little turned, on a clear background. A thing is an outfit or a piece by its ID, or pieces with a `|` in between, like `0x1~A.esp|0x2~A.esp`. Instead of them, `@<file>` names a file with one in each line, since a command cannot be as long as one likes.
+The answer has the names of the files for `men` and `women`, the same one if both wear the same mesh, or `why` there is none. The meshes come from Data, from `--over`, and from the archives. It reads those of the Special Edition and those of the older Skyrim.
+
+- **Never a body.** Each part of a mesh with the look of skin is left out: the kind of its shader, its textures, and its name if these two say nothing. If nothing is left, there is no picture.
+- **None at all** of underwear, swimwear and what is for the night, by the names of the outfit, the piece, the mesh and its parts, and by the place on the body. In an outfit with real clothes only that piece is left out. Nothing for children is drawn, and no mesh for a race of children is read.
+- **Colours** come from the texture of each part, or from the one that the plugin gives it instead, since many mods only bring other colours for the clothes of the game. A part without its texture is light grey. They are made lighter than in the file, because the game has stronger lights.
+- The name of a file comes from the meshes in it (path, size, date) and from what the plugin changes. Its textures stand in a note inside the file. So one that is there and still right is not drawn again, and one with a new texture is drawn again under the same name. A new version of the drawing makes new names.
+- A damaged or far too large mesh gives no picture, a damaged texture gives grey, and both do no harm.
+- **A mesh by its path** in Data is a thing too, like `meshes\armor\knights\BlackBoots`, for clothes that BodySlide builds. Without its ending it is the one with `_1.nif`, or else with `.nif`. It has the textures that it names itself, and men and women get the same.
+
+`model` prints the shapes and the textures of one thing, to show it in 3D, with the same limits as `picture`, or `why` there is none. `points` and `normals` have three numbers of four bytes for each point, `places` two (where it is on the texture), and `triangles` three numbers of two bytes each, all as base64 with the lowest byte first. `texture` is the place in `textures`, PNG files with at most 512 pixels on a side. What is not more solid than `hole`, of 255, is not seen. More than 400,000 points are too many.
+
+Files: `src/picture.rs` which meshes and textures belong to a thing, `src/model.rs` the same for 3D, `src/mesh.rs` the shapes in a mesh, `src/texture.rs` the colours of a texture, `src/draw.rs` the drawing. The layout of meshes is from the public description of the NifTools project (nif.xml), that of textures from the one of Microsoft, and the code is our own.
+
+## looks
+
+```
+cargo run -p atrium-looks -- check <Data folder> [--skin "<name of the mod with the skin>"]
+```
+
+It changes nothing. It ends with 2 if something is certainly wrong. Guesses are listed apart.
+
+```
+cargo run -p atrium-looks -- choices <Data folder> [<plugins.txt>]
+```
+
+It prints JSON for a page: all presets, skins and paints that a rule can name. `fits` says, by the names, whether a preset, skin or paint is for the body that is installed. A preset also has `size`: how much more room it takes than the body as it is built now, in percent, or less if below zero. `plain` is one without any shape, such as "Zeroed Sliders", which nobody gets by chance. A paint also has `sexes`, both if its names say nothing, and `texture` for its picture. `file` is the one in the Data folder that it is from, or the archive. A skin also has `colour`, like `#e2b59e`: the middle colour of its face, else of its hands or its body, for the first of its `sexes`, as light as it is in the game. Without a texture that can be read there is none. With the list of plugins it also has `groups`, with the number of people in each, who only count in the first one that fits, in the order in which their rules should stand.
+
+```
+cargo run -p atrium-looks -- picture <Data folder> <file> <output folder>
+```
+
+It draws tattoos into small PNG files, 256 x 256: only the part of the texture with something on it, on a plain ground and **never on a body**. The file has one texture on each line, as `texture` in `choices` names it. The answer has one `{ "texture", "file" }` for each, or `why` there is none: children's names and private ones never get a picture. A picture is only drawn again if its texture is new.
+
+```
+cargo run -p atrium-looks -- played <AtriumLooks.log>
+```
+
+It says as JSON what the part in the game did when Skyrim ran last: `people` is how many different people came near and had a look, `such_as` names up to three of them, `problems` is what the user can repair, such as "Nobody got a look: RaceMenu is not there.", and `notes` what is so on purpose. The log is `AtriumLooks.log` in `Documents\My Games\Skyrim Special Edition\SKSE`, and each start of the game begins a new one.
+
+```
+cargo run -p atrium-looks -- why <Data folder> <plugins.txt> <rules.json or --everybody> <NPC> [--json]
+```
+
+It says in words what one NPC gets and by which rule, or why nothing. With `--json` it is a list, as `npcs` of `write`, since several can have the name. Whoever is not surely an adult is refused. The NPC can be the name that the game shows, an EditorID, or like `0x1A696~Skyrim.esm`. It writes nothing.
+
+```
+cargo run -p atrium-looks -- write <Data folder> <plugins.txt> <rules.json or --everybody> <output folder> [--json]
+```
+
+It writes the list for our own engine, one file for OBody NG (5.2.0 or newer) and one for OSkin NG into the output folder, which becomes a mod.
+With `--everybody` no rules are needed: each adult gets one of the presets and skins that fit. It also names the clothing that cannot follow a new shape. What SPID and SkyPatcher give counts too, from other mods and from the tool for NPC clothing, so install its files first.
+The engine is `AtriumLooks.dll`, built by GitHub on Windows. **If it is beside `atrium-looks`, it goes into the output folder too**, else it belongs in `SKSE\Plugins`. It needs RaceMenu, and neither of the two others.
+With `--json` it says the same for a page: `rules` with their numbers of people, `needs` (mods without which nothing happens), `problems`, `notes`, `left_out`, and `npcs` with what each adult gets and why, and the first `group` that they are in, if there is one.
+For somebody who is in the game once, it names exactly the shape, the skin and the paints that the engine will choose. For a guard or a bandit it says "one of", since the game has many of them. So it does if OBody NG, AutoBody AE or OSkin NG chooses.
+A problem that another tool can repair has `open`: the `kind` of that tool, and `at`, the place in it. That is the outfit builder for clothing without morphs, and the settings saver for a setting of RaceMenu that turns off shapes or paints.
+
+**`--skins <file>`** goes with `choices`, `why` and `write --json`. Most skin mods write over the same files, so the Data folder only has those of one of them. This list names the files of each mod, and then every mod with a whole skin is one that a rule can name. How a line looks, and what counts as whole, is in section 10 of [LINKS.md](LINKS.md).
+`write` then has `files`: what the output still needs, with `to` and `from`. The program does not copy them, since they are large.
+
+**`--over <file>`** goes with all four commands. It names files that count although they are not deployed yet, in the same form as for NPC clothing above. Only the files of BodySlide count from the Data folder alone, so the presets of a new mod are there after its deploy.
+
+The rules, from top to bottom:
+
+```json
+{
+  "rules": [
+    { "name": "Guards", "who": { "sex": "female", "groups": ["Guards"] }, "presets": ["Strong"] },
+    {
+      "name": "Women",
+      "who": { "sex": "female" },
+      "presets": ["Slim", "Curvy"],
+      "skins": ["Fair Skin"]
+    },
+    {
+      "name": "Tattoos",
+      "who": { "sex": "female" },
+      "paints": ["Vines*", "Rose"],
+      "chance": 30,
+      "color": "#7A1F1F"
+    }
+  ]
+}
+```
+
+- `groups` are the names for people that everybody knows, the same as for `clothing`. A wrong name is refused, with a list of the right ones.
+- `who` can also have `sex`, `races`, `classes`, `factions` and `keywords` (EditorIDs), `plugins`, and `npcs` (EditorID or `0x1A696~Skyrim.esm`). An NPC must fit each list that is there.
+- `except` has the same lists as `who`. Whoever fits one of them is left out, also if that is only possible and not sure, and gets what a later rule gives.
+- `presets` are those of BodySlide, `skins` the packs and mixes for OSkin NG, which does not have to be installed. Each NPC gets one of them.
+- Vampires only get a skin that also has their head, or none at all. Else the neck would show.
+- `"stay": true` instead of all that a rule can give: the people of this rule stay as they are, also by the settings for other mods and with `everybody`. What a rule before it gives them stays.
+- `paints` are body paints and tattoos for RaceMenu and SlaveTats. They are found in the mods. One whose name says that it is for men, or for a body for men, is only for men, and so for women. `*` takes all that are for the body that is installed. `chance` is in percent, and `color` is optional. Every rule that fits can give one. Only our own engine can do this. If nobody gets any in this version of the game, `no_paints` in `choices` says why.
+- A name can end with `*`, and `*` alone means all that fit the body. In `presets`, `*women` and `*men` are all for one sex, so that a rule can be about both: `["*women", "Tall"]`. Shapes of mods that come later count too.
+- Children, and all who may be children, are kept out in all files, and once more in the engine. There is no setting for it.
+- `"everybody": true` beside `rules` gives a preset and a skin that fit to all who have nothing by the rules and by the settings for other mods. Old people only get a skin, as with OBody NG and OSkin NG.
+- Whoever has a body of their own without morphs, as many followers from mods have, stays as they are. A rule that names them in `npcs` still counts.
+- `"without": { "presets": ["Huge"], "skins": [], "paints": [] }` beside `rules` names what nobody gets by chance: not with `everybody`, and not by a name with a `*`. A rule that says the whole name still gives it. OBody NG and OSkin NG get the same list.
+- `"heights": true` beside `rules` makes each adult up to 4 percent smaller or taller, always the same for each of them. Only whom the rules can be about, so not who shall stay as they are, and never your own character. Only our own engine can do this.
+- `"player": "Slim"` beside `rules` gives your own character this preset, if the sex fits. Without it the character has the plain body. It is only the shape, never for a child race, and with OBody NG or AutoBody AE their menu is used instead.
+- Files of the user and of other mods are only read. Settings for OBody NG and OSkin NG that are there count for our own engine too: those for single NPCs before these rules, those for groups after them.
+- `"people": { "never": ["0x1A696~Skyrim.esm"], "followers": true }` beside `rules`: whom `never` names stays as they are, whatever else is set. **Without `followers` no rule is about anybody who can follow the player.**
+- Whoever has the body UBE stays as they are too.
+- Who has a shape from RaceMenu by the files of a mod (BodyGen) keeps it.
+- Write the files again when the mods have changed.
+
+- `src/nif.rs`: what a mesh and a file with morphs say about themselves
+- `src/archives.rs`: the names in the archives of the game and of mods
+- `src/check.rs`: the comparison
+- `src/rules.rs`: the rules, and whom they fit
+- `src/choices.rs`: what a rule can give, and to which groups
+- `src/why.rs`: why somebody gets a look, or none
+- `src/others.rs`, `src/presets.rs`: what is already set for OBody NG and OSkin NG, and which presets they use
+- `src/bodygen.rs`: who has a shape from RaceMenu
+- `src/files.rs`: what is in the Data folder, loose and in archives
+- `src/paints.rs`: finds the paints and tattoos
+- `src/pictures.rs`: small pictures of them
+- `src/colours.rs`: the colour of each skin
+- `src/skins.rs`: the skins, and for whom they are
+- `src/clothes.rs`: finds clothing without morphs
+- `src/shapes.rs`: the sliders of a preset, compared with the body
+- `src/size.rs`: how much larger or smaller they make it
+- `src/played.rs`: what the log of the engine says about the last game
+- `src/list.rs`: the list for our engine
+- `src/write.rs`: the files for OBody NG and OSkin NG
+- `engine`: our engine, with its own [README](looks/engine/README.md)
+- `src/shared.rs`: takes the names of the bodies, the rule about children's names and the reader for BodySlide from the files of `outfits`,
+  and the groups of people and the readers for the rules of SPID and SkyPatcher from those of `clothing`
+
+None of these tools has been tried on the Data folder of a real game yet. Try them on a copy first.

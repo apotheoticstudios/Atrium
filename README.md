@@ -121,6 +121,17 @@ When Skyrim or a tool ends badly, Atrium says so. **Show report** has the likely
 
 **Solved problems** in **Settings**, **App** is off at first. Turn it on, and Atrium writes a short file each time that you solved a crash or a problem yourself: the error, what you changed, and the versions of Skyrim, SKSE and the mods. Names, folders and keys are left out. A crash counts as solved after at least three good runs. Under **Send to GitHub** you can enter a repository and a token that may write its issues. Atrium then makes an issue from each file and deletes the file. Whoever can open that repository can read them, so choose a private one if you do not want that. Without a repository, nothing is sent.
 
+### Bodies, clothes and settings
+
+Four tools of Atrium itself are in **Tools** from the start. None of them has been tried in Skyrim yet.
+
+- **Outfit builder** builds the clothes and armour of all your mods with BodySlide, for the body that you use, such as 3BA or HIMBO.
+- **NPC clothing** gives people clothes from your mods. It needs Spell Perk Item Distributor.
+- **NPC looks** gives people shapes, skins and tattoos from your mods. It needs RaceMenu.
+- **Mod settings** changes the settings of your mods while Skyrim is closed. **In every save** sets them in all your saves. It needs SkyUI.
+
+Bodies, skins and clothes are for adults only. Children always stay as they are.
+
 ## Formats and storage
 
 Use unencrypted ZIP, 7z or RAR archives in one part. An EXE works if it is a self-extracting 7z or RAR archive. Atrium takes the files out and never runs it. RAR and a few rare kinds of compression need 7-Zip, or the `tar` that Windows 10, Windows 11 and macOS come with. Atrium rejects links, dangerous or conflicting paths and excessive expansion. A mod can be as large as your drive allows, with up to 500,000 files. Files over 16 MiB must expand by at most 1,000 times. **This version updates your library, and older versions of Atrium cannot open it afterwards.** Atrium first copies its catalogue to `skyrim-se.backups`, and keeps a copy of each of the last seven days with changes. Those copies hold no mods.
@@ -150,7 +161,7 @@ npm test
 npm run tauri -- build --debug --no-bundle --ci
 ```
 
-GitHub keeps the Windows build of every push to `main` for five days. Open the run under **Actions** and download `atrium-windows`.
+GitHub keeps the Windows build of every push to `main` for five days. Open the run under **Actions** and download `atrium-windows`. It is a folder with Atrium and the programs of its own tools, so keep its files together.
 
 On macOS replace `--no-bundle` with `--bundles app` to create a local app. The Rust example named bridge is a test transport. UI tests run actions against separate temporary SQLite databases with a fresh process for each command. The application only uses Tauri IPC.
 

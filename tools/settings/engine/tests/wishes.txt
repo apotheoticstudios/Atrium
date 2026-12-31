@@ -1,0 +1,7 @@
+Atrium wishes 1
+off	SnowMenu
+off	LampMenu	Look	Light	Glow
+set	RainMenu	$Rain		Drops	slider	0.3	0.1
+set	LampMenu	Look	Light	Shape	list	Long \\ thin	Round
+set	LampMenu			Lamp burns	toggle	0	1
+set	LampMenu	Look	Name	Name	text	New\tlamp	Old\tLamp

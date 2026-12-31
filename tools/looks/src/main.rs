@@ -1,0 +1,741 @@
+//! Checks whether body, skin, skeleton and presets of adult NPCs fit together, and writes the
+//! rules for them into files for our own engine, and for OBody NG and OSkin NG.
+mod archives;
+mod bodygen;
+mod check;
+mod choices;
+mod clothes;
+mod colours;
+mod dice;
+mod files;
+mod list;
+mod nif;
+mod others;
+mod paints;
+mod pictures;
+mod played;
+mod presets;
+mod racemenu;
+mod rules;
+mod shapes;
+mod size;
+mod skins;
+mod why;
+mod write;
+
+use atrium_plugins::{Data, Game};
+use files::Files;
+use list::{From, Look};
+use others::Others;
+use racemenu::{Off, Settings};
+use rules::{Kept, Rule, Rules, Sex, lists};
+use serde::Serialize;
+use shared::bodies::{Body, named_in};
+use shared::bodies_of_preset;
+use shared::project::{Preset, Project};
+use skins::Skin;
+use std::collections::{BTreeSet, HashSet};
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+use std::{env, fs, io};
+
+const HELP: &str = "\
+atrium-looks check <Data folder> [--skin <name of the mod>]
+
+Reads the bodies, skins, skeletons and presets, and says what does not fit. It changes nothing.
+
+  --skin <name>  The mod with the skin, since only its name tells for which body it is.
+                 Once for each
+
+atrium-looks write <Data folder> <plugins.txt> <rules.json or --everybody> <output folder> [--json]
+
+Writes who gets which shape, skin and paint into the output folder, from the rules: for the engine
+Atrium looks, and for OBody NG and OSkin NG. Children, and all who may be children, are always left
+out. Files of other mods are only read. If AtriumLooks.dll is beside this program, it goes there too.
+
+  --everybody    No rules: each adult gets one of the presets and skins that fit
+  --json         Says what it did as JSON, with what each adult gets
+
+atrium-looks why <Data folder> <plugins.txt> <rules.json or --everybody> <NPC> [--json]
+
+Says what this NPC gets and by which rule, or why nothing. It changes nothing.
+
+atrium-looks choices <Data folder> [<plugins.txt>]
+
+Prints the presets, skins and paints that a rule can name, as JSON, and with the list of plugins
+also the groups of people. It changes nothing.
+
+atrium-looks picture <Data folder> <file with one texture on each line> <output folder>
+
+Draws the textures of paints into small PNG files, and prints their names as JSON. `choices` names
+the texture of each paint. One that is there and still right is not drawn again.
+
+atrium-looks played <AtriumLooks.log>
+
+Says as JSON what the part in the game did when Skyrim ran last. It changes nothing.
+
+  --skins <file> For `write`, `why` and `choices`: the skins of single mods, one file on a line. The mod, a tab,
+                 the path in Data, a tab, and where the file is, or nothing if it is the one there.
+                 `write` then needs --json, and names what the output needs from them in `files`
+
+  --over <file>  For each of them: files that are not deployed yet, one on a line. The path in Data,
+                 a tab, and where the file is, or nothing if it will be gone
+
+Ends with 0 if nothing is wrong, 1 after an error, 2 if something is certainly wrong.";
+
+fn main() -> ExitCode {
+    match run(env::args().skip(1)) {
+        Ok(true) => ExitCode::SUCCESS,
+        Ok(false) => ExitCode::from(2),
+        Err(message) => {
+            eprintln!("{message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// `false` if something is certainly wrong.
+fn run(mut args: impl Iterator<Item = String>) -> Result<bool, String> {
+    let (mut plain, mut skins, mut json) = (Vec::new(), Vec::new(), false);
+    let (mut over, mut mods) = (None, None);
+    while let Some(arg) = args.next() {
+        if arg == "--skin" {
+            skins.push(args.next().ok_or(HELP)?);
+        } else if arg == "--over" {
+            over = Some(args.next().ok_or(HELP)?);
+        } else if arg == "--skins" {
+            mods = Some(PathBuf::from(args.next().ok_or(HELP)?));
+        } else if arg == "--json" {
+            json = true;
+        } else {
+            plain.push(arg);
+        }
+    }
+    let plain: Vec<_> = plain.iter().map(String::as_str).collect();
+    let data = |folder: &str| match &over {
+        Some(list) => Data::over(folder, Path::new(list)).map_err(named(list)),
+        None => Ok(Data::new(folder)),
+    };
+    match plain[..] {
+        // Only a page puts the files of these skins into the mod.
+        ["write", ..] if mods.is_some() && !json => Err(HELP.into()),
+        ["write", folder, plugins, rules, output] if skins.is_empty() => {
+            let rules = Some(rules).filter(|rules| *rules != "--everybody");
+            let wanted = if json { For::Page } else { For::Folder };
+            write(
+                &data(folder)?,
+                plugins,
+                rules,
+                mods.as_deref(),
+                &wanted(output),
+            )
+        }
+        ["why", folder, plugins, rules, npc] if skins.is_empty() => {
+            let rules = Some(rules).filter(|rules| *rules != "--everybody");
+            let wanted = For::Npc(npc, json);
+            write(&data(folder)?, plugins, rules, mods.as_deref(), &wanted)
+        }
+        _ if json => Err(HELP.into()),
+        ["check", folder] => check(&data(folder)?, &skins),
+        ["choices", folder, ref plugins @ ..] if skins.is_empty() && plugins.len() < 2 => {
+            let plugins = plugins.first().map(Path::new);
+            let data = data(folder)?;
+            let choices = choices::choices(&data, plugins, mods.as_deref());
+            let mut choices = choices.map_err(named(folder))?;
+            let engine = own_engine().is_some();
+            let version = racemenu::game_version(&data);
+            choices.no_paints = version.and_then(|version| no_paints(Some(version), engine));
+            let json = serde_json::to_string_pretty(&choices).map_err(|e| e.to_string())?;
+            println!("{json}");
+            Ok(true)
+        }
+        ["picture", folder, list, output] if skins.is_empty() && mods.is_none() => {
+            let list = fs::read_to_string(list).map_err(named(list))?;
+            let textures: Vec<_> = list.lines().collect();
+            let pictures = pictures::pictures(&data(folder)?, &textures, Path::new(output));
+            let pictures = pictures.map_err(named(output))?;
+            let json = serde_json::to_string(&pictures).map_err(|e| e.to_string())?;
+            println!("{json}");
+            Ok(true)
+        }
+        ["played", log] if skins.is_empty() && mods.is_none() && over.is_none() => {
+            // Names in it are in the code page of Windows.
+            let text = fs::read(log).map_err(named(log))?;
+            let played = played::played(&String::from_utf8_lossy(&text));
+            println!(
+                "{}",
+                serde_json::to_string(&played).map_err(|e| e.to_string())?
+            );
+            Ok(true)
+        }
+        _ => Err(HELP.into()),
+    }
+}
+
+fn check(data: &Data, skins: &[String]) -> Result<bool, String> {
+    let place = data.folder.display().to_string();
+    let files = Files::read(data).map_err(named(&place))?;
+    let project = Project::read(&check::bodyslide(data)).map_err(named(&place))?;
+    let report = check::check(&files, &project, skins).map_err(named(&place))?;
+    report.bodies.iter().for_each(|line| println!("{line}"));
+    say("Does not fit", &report.wrong);
+    say(BUILD, &report.build);
+    say(GUESS, &report.look);
+    say("Could not be checked", &report.open);
+    let is_fine = report.wrong.is_empty() && report.build.is_empty();
+    if is_fine {
+        println!("\nNothing is certainly wrong.");
+    }
+    Ok(is_fine)
+}
+
+enum For<'a> {
+    Folder(&'a str),
+    /// The same, but it says it as JSON.
+    Page(&'a str),
+    /// Writes nothing, and only says what this one gets, maybe as JSON.
+    Npc(&'a str, bool),
+}
+
+/// Without `rules` it is about everybody. `mods` names the skins of single mods.
+fn write(
+    data: &Data,
+    plugins: &str,
+    rules: Option<&str>,
+    mods: Option<&Path>,
+    wanted: &For,
+) -> Result<bool, String> {
+    let place = data.folder.display().to_string();
+    let read = |file| {
+        let json = fs::read(file).map_err(named(file))?;
+        rules::read(&json).map_err(|e| format!("{file}: {e}"))
+    };
+    let mut rules = rules.map(read).transpose()?.unwrap_or_else(|| Rules {
+        everybody: true,
+        ..Rules::default()
+    });
+    let without = &rules.without;
+    let sources = format!("{place} with {plugins}");
+    let game = Game::read_everything(data, Path::new(plugins)).map_err(named(&sources))?;
+    let all_files = Files::read(data).map_err(named(&place))?;
+    let mut others = Others::read(&all_files, &game).map_err(|e| e.to_string())?;
+    let project = Project::read(&check::bodyslide(data)).map_err(named(&place))?;
+    let report = check::check(&all_files, &project, &[]).map_err(named(&place))?;
+    let mut all = presets::of_obody(&project);
+    let paints = paints::find(&all_files).map_err(named(&place))?;
+
+    let has = |file: &str| all_files.has(&format!("SKSE\\Plugins\\{file}"));
+    let packs = skins::read(&all_files, &report.packs, mods).map_err(named(&place))?;
+    let skins: Vec<_> = packs.iter().map(|skin| skin.name.clone()).collect();
+    let is_foreign = |bodies: &[&'static Body]| write::is_foreign(bodies, &report.families);
+    // One for another body was not meant if one for the other sex has this name and fits.
+    let fit = all.iter().filter(|p| !is_foreign(&bodies_of_preset(p)));
+    let fit: HashSet<_> = fit
+        .map(|p| (p.name.clone(), presets::sex(p) as usize))
+        .collect();
+    all.retain(|preset| {
+        let has = |sex| fit.contains(&(preset.name.clone(), sex));
+        let sex = presets::sex(preset) as usize;
+        has(sex) || !has(1 - sex)
+    });
+    let fits = |preset: &&Preset| {
+        let is_plain = presets::is_plain(preset);
+        others.by_chance(&preset.name) && !is_plain && !is_foreign(&bodies_of_preset(preset))
+    };
+    let own = all.iter().copied().filter(fits);
+    let (off, own): (Vec<_>, Vec<_>) = own.partition(|p| lists(&without.presets, &p.name));
+    let own = [Sex::Female, Sex::Male].map(|sex| {
+        let of_sex = own.iter().filter(|preset| presets::sex(preset) == sex);
+        of_sex.map(|preset| preset.name.clone()).collect::<Vec<_>>()
+    });
+    let of_game: Vec<Sex> = report.of_game.iter().map(|sex| (*sex).into()).collect();
+    let changes = |sex| !of_game.contains(&sex);
+    let fits = |name: &&String| {
+        rules::is_fine(name)
+            && !is_foreign(&named_in(name))
+            && !lists(&others.skins.not_by_chance, name)
+    };
+    let own_skins = skins.iter().filter(fits).cloned();
+    let (off_skins, own_skins): (Vec<_>, Vec<_>) =
+        own_skins.partition(|name| lists(&without.skins, name));
+    let is_off = !off.is_empty() || !off_skins.is_empty();
+    let names = paints.iter();
+    let names = names.filter(|(name, parts)| !is_foreign(&paints::bodies_of(name, parts)));
+    let names = names.map(|(name, _)| name);
+    let names = names.filter(|name| !lists(&without.paints, name));
+    let names: Vec<_> = names.cloned().collect();
+    let presets_for = |sex| {
+        let wanted = changes(sex) && !others.is_off(sex);
+        own[sex as usize]
+            .iter()
+            .filter(|_| wanted)
+            .cloned()
+            .collect()
+    };
+    let skins_for = |sex| {
+        let is_own = |skin: &&Skin| lists(&own_skins, &skin.name);
+        let mut of_sex = packs.iter().filter(is_own);
+        // If there is only the skin that all have already, nobody needs it from us.
+        let is_new = of_sex.any(|skin| skin.sexes().contains(&sex) && !skin.is_now(sex));
+        let wanted = !others.skins.off[sex as usize] && is_new;
+        own_skins.iter().filter(|_| wanted).cloned().collect()
+    };
+    let everybody = rules.everybody;
+    if everybody {
+        let all = rules::for_everybody(presets_for, skins_for);
+        rules.rules.extend(all);
+    }
+    for rule in others
+        .skins
+        .before
+        .iter_mut()
+        .chain(&mut others.skins.after)
+    {
+        rule.fill_in(&own_skins);
+    }
+    rules.own_bodies = clothes::own_bodies(&game, &all_files).map_err(named(&place))?;
+    let who = rules.rules.iter_mut();
+    let who = who.flat_map(|rule| [&mut rule.who].into_iter().chain(&mut rule.except));
+    let who = who.chain(others.skins.who());
+    rules::look_up(who, &game, data).map_err(named(&place))?;
+    for rule in &mut rules.rules {
+        rule.fill_in_shapes(&own);
+        rules::fill_in(&mut rule.skins, &own_skins);
+        rules::fill_in(&mut rule.paints, &names);
+    }
+
+    let files = write::make(&game, &rules, &all, &packs, &others)?;
+    let shapes = shapes_of(&rules, &others, &all, &project).map_err(named(&place))?;
+    // Our engine leaves the shapes to these.
+    let has_menu = has("OBody.dll") || has("autoBodyAE.dll");
+    let ours = [!has_menu, !has("OSkin.dll")];
+    let list = list::make(&game, &rules, &others, &shapes, &packs, &paints, ours);
+    let groups = choices::who_is_in(&game, data).map_err(named(&place))?;
+    let known = why::Known {
+        groups: &groups,
+        game: &game,
+        rules: &rules,
+        shapes: &shapes,
+        skins: &packs,
+    };
+    let (output, json) = match wanted {
+        For::Folder(output) => (*output, false),
+        For::Page(output) => (*output, true),
+        For::Npc(npc, json) => {
+            let all = known.why(&list, npc)?;
+            if *json {
+                let json = serde_json::to_string(&all).map_err(|e| e.to_string())?;
+                println!("{json}");
+            } else {
+                let all: Vec<_> = all.iter().map(why::PersonGets::text).collect();
+                print!("{}", all.join("\n"));
+            }
+            return Ok(true);
+        }
+    };
+    write::save(&files, Path::new(output)).map_err(named(output))?;
+    list::save(&list.text, Path::new(output)).map_err(named(output))?;
+    // Our engine does nothing before 1.6.1170, and gives no paints from 1.7 on.
+    let version = racemenu::game_version(data);
+    let too_old = version.is_some_and(|version| version < [1, 6, 1170]);
+    let engine = own_engine().filter(|_| !too_old);
+    // With an old runtime it would crash the game.
+    let is_runtime_old = racemenu::is_runtime_old();
+    if let Some(engine) = engine.as_ref().filter(|_| !is_runtime_old) {
+        let to = Path::new(output).join(list::ENGINE.replace('\\', "/"));
+        fs::copy(engine, to).map_err(named(output))?;
+    }
+    let counts = list.counts.iter().zip(&rules.rules);
+    let counts = counts.map(|(count, rule)| RuleCount {
+        name: rule.name.clone(),
+        shapes: count.shapes,
+        skins: count.skins,
+        paints: (count.paints * usize::from(rule.chance)).div_ceil(100),
+    });
+    let mut plan = Plan {
+        rules: counts.collect(),
+        left_out: files.left_out,
+        ..Plan::default()
+    };
+    let theirs = list.from_others;
+    if theirs.shapes + theirs.skins > 0 {
+        let from = "From the settings for OBody NG and OSkin NG";
+        let (shapes, skins) = (theirs.shapes, theirs.skins);
+        plan.note(format!(
+            "{from}: a shape for {shapes} people, a skin for {skins}"
+        ));
+    }
+    let by_bodygen = |look: &&Look| look.shape.1 == From::BodyGen;
+    let in_bodygen = list.looks.iter().filter(by_bodygen).count();
+    if in_bodygen > 0 {
+        let who = people(in_bodygen, "keeps", "keep");
+        plan.note(format!("{who} the shape that another mod gives them"));
+    }
+    let is_old = |look: &&Look| look.shape.1 == From::Old;
+    let old = list.looks.iter().filter(is_old).count();
+    if old > 0 {
+        let who = people(old, "is", "are");
+        plan.note(format!(
+            "{who} old. Old people keep their shape, unless you choose one for them"
+        ));
+    }
+    let kept = list.looks.iter();
+    let kept: Vec<_> = kept.filter_map(|l| rules.kept(&game, l.npc)).collect();
+    let own = "a body of their own from a mod, and keep it unless you choose for them alone";
+    for (what, [one, more], why) in [
+        (
+            Kept::Never,
+            ["never changes,", "never change,"],
+            "as you chose",
+        ),
+        (
+            Kept::Ube,
+            ["has", "have"],
+            "the body UBE. Nothing here is made for it, so they stay as they are",
+        ),
+        (
+            Kept::Follower,
+            ["stays", "stay"],
+            "as they are, since they can follow you and Followers is off",
+        ),
+        (Kept::Body, ["has", "have"], own),
+    ] {
+        let count = kept.iter().filter(|kept| **kept == what).count();
+        if count > 0 {
+            plan.note(format!("{} {why}", people(count, one, more)));
+        }
+    }
+    match &rules.player {
+        Some(_) if has_menu => {
+            let why = "Choose the shape of your character in the menu of OBody NG or AutoBody AE";
+            plan.note(why.into());
+        }
+        Some(preset) => {
+            let is_for = |sex| {
+                let mut all = all.iter();
+                all.any(|one| one.name == *preset && presets::sex(one) == sex)
+            };
+            let only = match [Sex::Female, Sex::Male].map(is_for) {
+                [true, false] => Some(", if you play a woman"),
+                [false, true] => Some(", if you play a man"),
+                [true, true] => Some(""),
+                // It is missing, and that is said elsewhere.
+                [false, false] => None,
+            };
+            plan.notes.extend(
+                only.map(|only| format!("Your character gets the shape \"{preset}\"{only}")),
+            );
+        }
+        None => (),
+    }
+    let shaped = list.looks.iter().filter(|look| !look.shape.0.is_empty());
+    let shaped: Vec<_> = shaped.map(|look| look.npc).collect();
+    let clothes = clothes::check(&game, &all_files, &shaped).map_err(named(&place))?;
+    if clothes.old > 0 {
+        let why = "NPC clothing still goes by your mods from before. Deploy makes its files again";
+        plan.note(why.into());
+    }
+    if !files.not_found.is_empty() {
+        let names = why::some(&files.not_found);
+        plan.note(format!(
+            "OBody NG has settings for these names, but a rule here may win: {names}"
+        ));
+    }
+    let mut own = list.counts.iter().zip(&rules.rules);
+    let given = own.any(|(count, rule)| count.skins > 0 && !rule.for_the_rest);
+    if !others.skins.of_user.is_empty() && given {
+        let names = others.skins.of_user.join(", ");
+        plan.note(format!(
+            "These rules in the settings file of OSkin NG only count after yours: {names}"
+        ));
+    }
+    if !others.skins.open.is_empty() && !has("OSkin.dll") {
+        let names = others.skins.open.join(", ");
+        plan.note(format!(
+            "Atrium looks cannot follow these rules for OSkin NG: {names}"
+        ));
+    }
+    let mut unknown = write::unknown(&rules, &all, &skins);
+    unknown.extend(list::unknown_paints(&rules, &paints));
+    let nobody = |count: &list::Count| count.shapes + count.skins == 0;
+    if everybody && list.counts.iter().chain([&theirs]).all(nobody) {
+        if is_off {
+            let why = "You turned off all shapes and skins that fit";
+            plan.problem("Nobody gets a look", vec![why.into()]);
+        } else {
+            unknown.push("A shape or a skin that fits the body".into());
+        }
+    }
+    for (sex, people) in [(Sex::Female, "women"), (Sex::Male, "men")] {
+        if !changes(sex) && !shapes[sex as usize].is_empty() {
+            let why = "That of the game cannot change its shape";
+            unknown.push(format!("A body from a mod for {people}. {why}"));
+        }
+    }
+    // The parts of the body that somebody gets a paint on.
+    let given = list.counts.iter().zip(&rules.rules);
+    let given = given.filter(|(count, _)| count.paints > 0);
+    let given: Vec<_> = given.flat_map(|(_, rule)| &rule.paints).cloned().collect();
+    let given = paints.iter().filter(|(name, _)| rules::lists(&given, name));
+    let areas: BTreeSet<_> = given.flat_map(|(_, parts)| parts).map(|p| p.0).collect();
+    let engine = !too_old && (engine.is_some() || all_files.has(list::ENGINE));
+    let used = |list: fn(&Rule) -> &Vec<String>| rules.rules.iter().any(|r| !list(r).is_empty());
+    let (shapes, skins) = (used(|r| &r.presets), used(|r| &r.skins));
+    let painted = used(|r| &r.paints);
+    let shapers = [
+        ("OBody NG Weight", "OBodyNGWeight.dll"),
+        ("Body Change NG", "BodyChangeNG.dll"),
+        ("Dynamic Physique", "DynamicPhysique.dll"),
+    ];
+    let shapers = shapers.into_iter().filter(|(_, dll)| has(dll));
+    let shapers: Vec<_> = shapers.map(|(name, _)| name).collect();
+    if shapes && !shapers.is_empty() {
+        let why = "can change the shape of the same people too, and both add up. Keep only one";
+        plan.note(format!("{} {why}", shapers.join(" and ")));
+    }
+    if let Some(why) = no_paints(version, engine).filter(|_| painted) {
+        plan.note(why.into());
+    }
+    let [for_shapes, for_skins, for_tattoos, for_heights, for_player] = if too_old {
+        [
+            "OBody NG, for shapes",
+            "OSkin NG, for skins",
+            "A newer Skyrim, for tattoos",
+            "A newer Skyrim, for heights",
+            "A newer Skyrim, for the shape of your character",
+        ]
+    } else {
+        [
+            "Atrium looks or OBody NG, for shapes",
+            "Atrium looks or OSkin NG, for skins",
+            "Atrium looks, for tattoos",
+            "Atrium looks, for heights",
+            "Atrium looks, for the shape of your character",
+        ]
+    };
+    // SKSE looks for this file before it loads our engine. Without the version nobody knows its name.
+    let library = version.map(|[a, b, c]| format!("versionlib-{a}-{b}-{c}-0.bin"));
+    for (missing, who) in [
+        (
+            engine && !has("skee64.dll"),
+            "RaceMenu, which Atrium looks needs",
+        ),
+        (
+            engine && library.is_some_and(|file| !has(&file)),
+            "Address Library for this version of Skyrim, which Atrium looks needs",
+        ),
+        (
+            engine && is_runtime_old,
+            "The newest Visual C++ Redistributable (x64) from Microsoft, which Atrium looks needs",
+        ),
+        (shapes && !engine && !has("OBody.dll"), for_shapes),
+        (skins && !engine && !has("OSkin.dll"), for_skins),
+        (painted && !engine, for_tattoos),
+        (rules.heights && !engine, for_heights),
+        (rules.player.is_some() && !engine && !has_menu, for_player),
+    ] {
+        if missing {
+            plan.needs.push(who);
+        }
+    }
+    if let Some([a, b, c]) = version.filter(|_| too_old && !plan.needs.is_empty()) {
+        plan.note(format!(
+            "Atrium looks needs Skyrim 1.6.1170 or newer, and this is {a}.{b}.{c}"
+        ));
+    }
+    unknown.extend(plan.needs.iter().map(|need| String::from(*need)));
+    let settings = Settings::read(&all_files).map_err(named(&place))?;
+    let has_shapes = !shaped.is_empty() || rules.player.is_some();
+    let mut off = settings.against_paints(&Vec::from_iter(areas));
+    off.extend(settings.against_shapes().filter(|_| has_shapes));
+    let wrong = [&unknown, &report.wrong, &report.build];
+    let is_fine = wrong.into_iter().all(Vec::is_empty) && off.is_empty();
+    for Off { title, setting } in off {
+        let name = setting.split(':').next().unwrap_or_default();
+        let lines = vec![format!("{name} is 0 in the settings of RaceMenu")];
+        plan.problem(title, lines);
+        plan.opens("settings", Some(setting));
+    }
+    plan.problem("Not there, so nobody gets it", unknown);
+    plan.problem("Does not fit", report.wrong);
+    if !report.build.is_empty() {
+        plan.problem(BUILD, report.build);
+        plan.opens("outfits", None);
+    }
+    let pieces = clothes.stiff.iter().take(SHOWN);
+    let mut pieces: Vec<_> = pieces.map(|(name, n)| format!("{name}: {n}")).collect();
+    if clothes.stiff.len() > SHOWN {
+        pieces.push(format!("and {} more", clothes.stiff.len() - SHOWN));
+    }
+    let title = format!(
+        "{} of {} people with a shape can wear clothes that do not follow it yet. Build them in \
+         BodySlide with \"Build Morphs\"",
+        clothes.people,
+        shaped.len()
+    );
+    if !pieces.is_empty() {
+        plan.problem(&title, pieces);
+        plan.opens("outfits", None);
+    }
+    plan.problem(
+        GUESS,
+        write::foreign(&rules, &all, &paints, &report.families),
+    );
+    if json {
+        plan.npcs = list.looks.iter().map(|look| known.person(look)).collect();
+        let files = list.copies.into_iter();
+        plan.files = files.map(|(to, from)| Needed { to, from }).collect();
+        println!(
+            "{}",
+            serde_json::to_string(&plan).map_err(|e| e.to_string())?
+        );
+    } else {
+        plan.print();
+    }
+    Ok(is_fine)
+}
+
+/// Of a rule, how many NPCs get a shape, a skin and about how many a paint.
+#[derive(Serialize)]
+struct RuleCount {
+    name: String,
+    shapes: usize,
+    skins: usize,
+    paints: usize,
+}
+
+#[derive(Serialize)]
+struct Problem {
+    title: String,
+    lines: Vec<String>,
+    /// The tool that can repair it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    open: Option<Open>,
+}
+
+#[derive(Serialize)]
+struct Open {
+    kind: &'static str,
+    /// The place in it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    at: Option<String>,
+}
+
+/// What `write` says.
+#[derive(Default, Serialize)]
+struct Plan {
+    rules: Vec<RuleCount>,
+    /// Children, or not surely adults.
+    left_out: usize,
+    notes: Vec<String>,
+    /// Mods without which the rules do nothing. They are in the problems too.
+    needs: Vec<&'static str>,
+    problems: Vec<Problem>,
+    /// All adults. Only for a page.
+    npcs: Vec<why::PersonGets>,
+    /// What the output still needs, for whoever makes a mod of it. The files of a skin are large.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    files: Vec<Needed>,
+}
+
+#[derive(Serialize)]
+struct Needed {
+    to: String,
+    from: PathBuf,
+}
+
+impl Plan {
+    fn note(&mut self, note: String) {
+        self.notes.push(note);
+    }
+
+    fn problem(&mut self, title: &str, lines: Vec<String>) {
+        if !lines.is_empty() {
+            let title = title.into();
+            let open = None;
+            self.problems.push(Problem { title, lines, open });
+        }
+    }
+
+    /// For the last problem.
+    fn opens(&mut self, kind: &'static str, at: Option<String>) {
+        if let Some(problem) = self.problems.last_mut() {
+            problem.open = Some(Open { kind, at });
+        }
+    }
+
+    fn print(&self) {
+        for rule in &self.rules {
+            let (name, shapes, skins) = (&rule.name, rule.shapes, rule.skins);
+            let paints = rule.paints;
+            println!(
+                "{name}: a shape for {shapes} people, a skin for {skins}, a tattoo for {paints}"
+            );
+        }
+        self.notes.iter().for_each(|note| println!("{note}"));
+        let left_out = self.left_out;
+        println!("Children, or not surely adults: {left_out} people left out");
+        for Problem { title, lines, .. } in &self.problems {
+            say(title, lines);
+        }
+    }
+}
+
+/// "1 person keeps" or "2 people keep"
+fn people(count: usize, one: &str, more: &str) -> String {
+    match count {
+        1 => format!("1 person {one}"),
+        _ => format!("{count} people {more}"),
+    }
+}
+
+/// Why nobody gets a paint in this game. Our engine leaves them out from 1.7 on.
+fn no_paints(version: Option<[u32; 3]>, engine: bool) -> Option<&'static str> {
+    let is_new = version.is_none_or(|version| version >= [1, 7, 0]);
+    let why = "Skyrim 1.7 gets no tattoos yet, since RaceMenu can stop the game there";
+    (engine && is_new).then_some(why)
+}
+
+/// The engine that came with this program. It goes into the output, so nobody has to install it.
+fn own_engine() -> Option<PathBuf> {
+    let name = list::ENGINE.rsplit('\\').next()?;
+    let file = env::current_exe().ok()?.with_file_name(name);
+    file.is_file().then_some(file)
+}
+
+/// Reads the presets that a rule or the settings for OBody NG name.
+fn shapes_of(
+    rules: &Rules,
+    others: &Others,
+    all: &[&Preset],
+    project: &Project,
+) -> io::Result<list::Shapes> {
+    let mut shapes = list::Shapes::default();
+    for sex in [Sex::Female, Sex::Male] {
+        let body = shapes::Body::read(project, sex)?;
+        for preset in all.iter().filter(|preset| presets::sex(preset) == sex) {
+            let name = &preset.name;
+            if others.uses(name) || rules.naming(name, sex).next().is_some() {
+                let sliders = body.sliders(preset)?;
+                shapes[sex as usize].push((preset.name.clone(), sliders));
+            }
+        }
+    }
+    Ok(shapes)
+}
+
+/// Of the clothing without morphs.
+const SHOWN: usize = 10;
+const BUILD: &str = "The body must be built again, in BodySlide with \"Build Morphs\"";
+const GUESS: &str = "Look at this in the game, it is a guess";
+
+fn named(place: &str) -> impl Fn(io::Error) -> String {
+    move |e| format!("{place}: {e}")
+}
+
+fn say(title: &str, lines: &[String]) {
+    if !lines.is_empty() {
+        println!("\n{title}:");
+        lines.iter().for_each(|line| println!("  {line}"));
+    }
+}

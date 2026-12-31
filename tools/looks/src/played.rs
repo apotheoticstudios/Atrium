@@ -1,0 +1,185 @@
+//! What the part in the game did when Skyrim ran last, from its log. Each start of the game begins a
+//! new one.
+use serde::Serialize;
+use std::collections::BTreeMap;
+
+/// What the engine writes, see `engine/src/main.cpp`. A test compares the two.
+const KNOWN: &str = " adults are known, and ";
+const NOTHING: &str = "Nobody gets anything: ";
+const TOO_OLD: &str = "Skyrim 1.6.1170 or newer is needed.";
+const GONE: &str = " textures of the list are not there any more.";
+const NEW: &str = " is not in the list, so NPCs that it changes get nothing.";
+const AS_PLANNED: [&str; 3] = [
+    "OBody NG or AutoBody AE is there, so the shapes are left to it.",
+    "OSkin NG is there, so the skins are left to it.",
+    "Skyrim 1.7 gets no tattoos yet, since RaceMenu can stop the game there.",
+];
+const AGAIN: &str = "Save the looks again";
+/// How many names and plugins to say.
+const SOME: usize = 3;
+
+#[derive(Serialize)]
+pub struct Played {
+    /// How many different people came near and had a look.
+    people: usize,
+    /// The last of them with different names.
+    such_as: Vec<String>,
+    /// What the user can repair.
+    problems: Vec<String>,
+    notes: Vec<String>,
+}
+
+pub fn played(log: &str) -> Played {
+    let mut people = BTreeMap::new();
+    let (mut problems, mut notes, mut new) = (Vec::new(), Vec::new(), Vec::new());
+    let mut has_list = false;
+    // In front are the time, the thread and the kind, each in brackets.
+    let lines = log.lines().map(|line| {
+        let after = |line: &'_ str| line.split_once("] ").map(|(_, rest)| rest.to_owned());
+        (0..3).try_fold(line.to_owned(), |line, _| after(&line))
+    });
+    for (at, line) in lines.enumerate() {
+        let Some(line) = line else {
+            continue;
+        };
+        if line.contains(KNOWN) {
+            has_list = true;
+        } else if let Some(why) = line.strip_prefix(NOTHING) {
+            problems.push(format!("Nobody got a look: {why}"));
+        } else if line == TOO_OLD {
+            problems.push(format!("Nobody got a look: {line}"));
+        } else if let Some((count, _)) = line.split_once(GONE) {
+            problems.push(format!(
+                "{count} pictures of skins or tattoos are gone. {AGAIN}"
+            ));
+        } else if let Some((plugin, _)) = line.split_once(NEW) {
+            new.push(plugin.to_owned());
+        } else if AS_PLANNED.contains(&&*line) {
+            notes.push(line);
+        } else if let Some((id, name, look)) = person(&line) {
+            match look {
+                "nothing" => _ = people.remove(&id),
+                _ => _ = people.insert(id, (at, name.to_owned())),
+            }
+        }
+    }
+    if !new.is_empty() {
+        let others = new.len().saturating_sub(SOME);
+        let mut names = new[..new.len() - others].join(", ");
+        if others > 0 {
+            names += &format!(" and {others} more");
+        }
+        problems.push(format!(
+            "People of new plugins got nothing: {names}. {AGAIN}"
+        ));
+    }
+    if has_list && people.is_empty() && problems.is_empty() {
+        notes.push("Nobody with a look came near".into());
+    }
+    let mut last: Vec<_> = people.values().collect();
+    last.sort_by(|a, b| b.cmp(a));
+    let mut such_as: Vec<String> = Vec::new();
+    for (_, name) in last {
+        let is_plain = !name.is_empty() && !name.contains(char::REPLACEMENT_CHARACTER);
+        if is_plain && !such_as.contains(name) && such_as.len() < SOME {
+            such_as.push(name.clone());
+        }
+    }
+    Played {
+        people: people.len(),
+        such_as,
+        problems,
+        notes,
+    }
+}
+
+/// The number, the name and the look, from `Ysolda 0001A69A: shape "Slim"`.
+fn person(line: &str) -> Option<(u32, &str, &str)> {
+    let at = line.match_indices(": ").find_map(|(at, _)| {
+        let id = line.get(at.checked_sub(8)?..at)?;
+        let id = u32::from_str_radix(id, 16).ok()?;
+        Some((id, line[..at - 8].strip_suffix(' ')?, &line[at + 2..]))
+    });
+    // The player is not one of them.
+    at.filter(|(id, ..)| *id != 0x14)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_engine_writes_what_this_looks_for() {
+        let engine = include_str!("../engine/src/main.cpp");
+        let all = [KNOWN, NOTHING, TOO_OLD, GONE, NEW];
+        for text in all.iter().chain(&AS_PLANNED) {
+            assert!(engine.contains(text), "{text}");
+        }
+        assert!(engine.contains("\"{} {:08X}:{}\", a_actor->GetName()"));
+    }
+
+    fn of(lines: &[&str]) -> serde_json::Value {
+        let line = |line: &&str| format!("[21:40:07.123] [ 412 ] [I] {line}\r\n");
+        let log: String = lines.iter().map(line).collect();
+        serde_json::to_value(played(&log)).unwrap()
+    }
+
+    #[test]
+    fn it_says_who_got_a_look() {
+        let log = [
+            "AtriumLooks v1.0.0",
+            "2104 adults are known, and 1900 of them have a look.",
+            "Hulda 00013BA3: shape \"Slim\"",
+            "Whiterun Guard FF000801: shape \"Slim\" skin \"Fair\"",
+            "Whiterun Guard FF000802: shape \"Slim\"",
+            "0001A69A: Body [Ovl5] shows textures\\a.dds",
+            "Mila 0001A6D8: nothing",
+            "J\u{FFFD}rl 0001A6D9: skin \"Fair\"",
+            "Own 00000014: shape \"Slim\"",
+            "Ysolda 0001A69A: shape \"Slim: more\" paint textures\\a.dds",
+            "0001A69A keeps the skin of their own, textures\\b.dds",
+            "Hulda 00013BA3: shape \"Slim\"",
+            "Ysolda 0001A69A: shape \"Slim: more\" paint textures\\a.dds",
+            "Carlotta 0001A675: skin \"Fair\"",
+            "Carlotta 0001A675: nothing",
+            "Whiterun Guard FF000803: shape \"Slim\"",
+            "Whiterun Guard FF000804: shape \"Slim\"",
+        ];
+        let expected = serde_json::json!({
+            "people": 7, "such_as": ["Whiterun Guard", "Ysolda", "Hulda"],
+            "problems": [], "notes": []
+        });
+        assert_eq!(of(&log), expected);
+        let nobody = of(&log[..2]);
+        assert_eq!(nobody["notes"][0], "Nobody with a look came near");
+        // The game may still be writing it.
+        assert_eq!(of(&[])["notes"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn it_says_what_to_repair() {
+        let log = [
+            AS_PLANNED[1],
+            "3 textures of the list are not there any more. Save the looks again.",
+            "A.esp is not in the list, so NPCs that it changes get nothing. Save the looks again.",
+            "B.esp is not in the list, so NPCs that it changes get nothing. Save the looks again.",
+            "C.esp is not in the list, so NPCs that it changes get nothing. Save the looks again.",
+            "D.esp is not in the list, so NPCs that it changes get nothing. Save the looks again.",
+            "2104 adults are known, and 1900 of them have a look.",
+        ];
+        let played = of(&log);
+        assert_eq!(played["notes"], serde_json::json!([AS_PLANNED[1]]));
+        let expected = [
+            "3 pictures of skins or tattoos are gone. Save the looks again",
+            "People of new plugins got nothing: A.esp, B.esp, C.esp and 1 more. Save the looks again",
+        ];
+        assert_eq!(played["problems"], serde_json::json!(expected));
+        let without = of(&["Nobody gets anything: RaceMenu is not there."]);
+        let expected = ["Nobody got a look: RaceMenu is not there."];
+        assert_eq!(without["problems"], serde_json::json!(expected));
+        assert_eq!(
+            of(&[TOO_OLD])["problems"][0],
+            format!("Nobody got a look: {TOO_OLD}")
+        );
+    }
+}

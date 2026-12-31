@@ -1,0 +1,7 @@
+[package]
+name = "atrium-outfits"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-only"
+publish = false
+description = "Builds all clothing with BodySlide for the body that is installed"

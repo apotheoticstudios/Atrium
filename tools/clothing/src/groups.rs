@@ -1,0 +1,106 @@
+//! Groups of people that everybody knows, by the factions of the game. The tool for looks may use
+//! this too, so it only needs the reader.
+use atrium_plugins::{Game, Id};
+
+/// Both sides of the war.
+pub const ARMIES: &str = "Soldiers";
+
+/// The more special ones first, because the first rule that fits counts. A star stands for
+/// anything, so that new towns of mods belong to it as well.
+pub const GROUPS: [(&str, &[&str]); 19] = [
+    (
+        "Jarls and stewards",
+        &["JobJarlFaction", "JobStewardFaction", "JobOrcChiefFaction"],
+    ),
+    (
+        "Housecarls",
+        &["JobHousecarlFaction", "PlayerHousecarlFaction"],
+    ),
+    (
+        "Mages",
+        &["JobCourtWizardFaction", "CollegeofWinterholdFaction"],
+    ),
+    (
+        "Priests",
+        &["JobPriestFaction", "VigilantOfStendarrFaction"],
+    ),
+    (
+        "Guards",
+        &[
+            "IsGuardFaction",
+            "JobGuardCaptainFaction",
+            "DLC2RavenRockGuardFaction",
+        ],
+    ),
+    (ARMIES, &["CWImperialFaction", "CWSonsFaction"]),
+    ("Thalmor", &["ThalmorFaction"]),
+    ("Companions", &["CompanionsFaction"]),
+    ("Thieves Guild", &["ThievesGuildFaction"]),
+    ("Dark Brotherhood", &["DarkBrotherhoodFaction"]),
+    (
+        "Vampire hunters and Silver Hand",
+        &["DLC1DawnguardFaction", "SilverHandFaction"],
+    ),
+    ("Vampires", &["VampireFaction"]),
+    (
+        "Warlocks and necromancers",
+        &["WarlockFaction", "NecromancerFaction"],
+    ),
+    ("Forsworn", &["ForswornFaction"]),
+    ("Bandits", &["BanditFaction"]),
+    ("Beggars", &["FavorJobsBeggarsFaction"]),
+    (
+        "Shopkeepers, innkeepers and bards",
+        &[
+            "JobMerchantFaction",
+            "JobInnkeeperFaction",
+            "JobBardFaction",
+            "JobBlacksmithFaction",
+            "JobApothecaryFaction",
+            "JobFletcherFaction",
+            "JobJewelerFaction",
+            "JobTailorFaction",
+            "JobStreetVendorFaction",
+        ],
+    ),
+    (
+        "Farmers and workers",
+        &[
+            "JobFarmerFaction",
+            "JobMinerFaction",
+            "JobLumberjackFaction",
+            "JobHostlerFaction",
+        ],
+    ),
+    (
+        "Townspeople",
+        &[
+            "Town*Faction",
+            "DLC2SkaalVillageCitizenFaction",
+            "DLC2CrimeRavenRockFaction",
+        ],
+    ),
+];
+
+/// The factions of a group that are in this game. `None` if there is no such group.
+pub fn factions(game: &Game, group: &str) -> Option<Vec<Id>> {
+    let same = |(name, _): &&(&str, _)| name.eq_ignore_ascii_case(group);
+    let (_, names) = GROUPS.iter().find(same)?;
+    let names: Vec<_> = names.iter().map(|name| name.to_lowercase()).collect();
+    let is_one = |name: &str| {
+        names.iter().any(|one| match one.split_once('*') {
+            // Prisoners wear what prisoners wear.
+            Some((start, end)) => {
+                name.starts_with(start) && name.ends_with(end) && !name.contains("prisoner")
+            }
+            None => name == one,
+        })
+    };
+    let all = game.factions();
+    let mut all: Vec<_> = all
+        .filter(|faction| is_one(&faction.editor_id.to_lowercase()))
+        .map(|faction| faction.id)
+        .collect();
+    all.sort();
+    Some(all)
+}

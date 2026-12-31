@@ -1,0 +1,843 @@
+//! What BodySlide finds in its folder: slider sets, their groups, presets and its own settings.
+use crate::nif;
+use crate::xml::{encode, tags};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::path::{MAIN_SEPARATOR_STR, Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::UNIX_EPOCH;
+use std::{fs, io, iter, thread};
+
+/// Our own file. It is never read as a source, or an old build would decide about the next one.
+const OWN_GROUPS: &str = "Atrium build.xml";
+const SKYRIM_SE: &str = "<TargetGame>4</TargetGame>";
+const MARK: &str = "<!-- Written by Atrium for each build. Changes are lost. -->";
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Set {
+    pub name: String,
+    /// The file that it comes from, without folder and extension.
+    pub file: String,
+    pub path: PathBuf,
+    /// The mesh that it makes, without `_0.nif` or `.nif`, with backslashes.
+    pub output: String,
+    /// Two meshes, for a slim and a heavy body.
+    pub weights: bool,
+    /// BodySlide also makes a file with its morphs, which move it in the game.
+    pub morphs: bool,
+    pub groups: Vec<String>,
+    /// Names inside of it that can tell the body: its reference, its shapes and their files.
+    pub inside: Vec<String>,
+    pub sliders: Vec<Slider>,
+    /// It names files for its sliders, but none of them is there. BodySlide does not mind, and
+    /// builds it with the same shape for everybody.
+    pub stiff: bool,
+    /// Changes when anything changes that BodySlide reads for it.
+    pub print: u64,
+    /// The file with its shapes, in the first of the folders.
+    source: String,
+    /// The folders in `ShapeData` with its shapes and sliders.
+    folders: Vec<String>,
+    /// The files with what its sliders do, in one of these folders.
+    moves: Vec<String>,
+    /// The set that it takes more sliders from.
+    base: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Slider {
+    pub name: String,
+    /// Where it stands if no preset moves it, for a slim and for a heavy body.
+    pub start: [f32; 2],
+    /// It moves the shape. Others leave a part out, for example, or count backwards.
+    pub shapes: bool,
+}
+
+/// What BodySlide's log says before the name of a file that it could not write.
+pub const NO_MORPHS: &str = "Failed to create TRI file to '";
+
+impl Set {
+    /// Windows does not care about upper and lower case, and neither does BodySlide.
+    pub fn key(&self) -> String {
+        self.output.to_lowercase()
+    }
+
+    pub fn meshes(&self) -> Vec<String> {
+        let ends: &[&str] = if self.weights {
+            &["_0.nif", "_1.nif"]
+        } else {
+            &[".nif"]
+        };
+        ends.iter().map(|end| self.output.clone() + end).collect()
+    }
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Preset {
+    pub name: String,
+    pub file: PathBuf,
+    pub set: String,
+    pub groups: Vec<String>,
+    /// Changes with its sliders.
+    pub print: u64,
+    /// Without sliders, so it leaves all as it was made. BodySlide only saves what is different from
+    /// that, so most presets without a shape are empty.
+    pub plain: bool,
+}
+
+impl Preset {
+    /// One of our own, for whoever has none. There is no file with this name.
+    pub fn plain() -> Self {
+        Self {
+            name: "Plain body".into(),
+            file: PathBuf::new(),
+            set: String::new(),
+            groups: Vec::new(),
+            print: 0,
+            plain: true,
+        }
+    }
+}
+
+/// A mod with files for BodySlide.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Mod {
+    /// A later one wins over those before it.
+    pub place: usize,
+    pub name: String,
+}
+
+#[derive(Debug, Default)]
+pub struct Project {
+    pub folder: PathBuf,
+    pub sets: Vec<Set>,
+    pub presets: Vec<Preset>,
+    /// Names that several sets have. BodySlide only sees the first of them.
+    pub twice: Vec<String>,
+    /// Sets that cannot be named in a group file, because their file is not UTF-8, and those that
+    /// would write outside of the output folder.
+    pub unreadable: Vec<String>,
+    /// Sets that get more sliders from an add-on.
+    pub extended: Vec<String>,
+    /// What the user chose in BodySlide for a mesh with several sets.
+    pub chosen: HashMap<String, String>,
+    pub last_preset: Option<String>,
+    /// For meshes of the last build that are in the Data folder: the file of the mod below each of
+    /// them, or nothing. By the mesh in small letters.
+    pub beneath: HashMap<String, Option<PathBuf>>,
+    /// The mod of each file for BodySlide, by its path in the Data folder in small letters with `/`.
+    pub mods: HashMap<String, Mod>,
+    /// FSMP is there, which moves cloth and hair.
+    pub physics: bool,
+}
+
+/// Where BodySlide is seen for the time of a build, if its own path has letters that it cannot read.
+/// Not among the temporary files, since those can have the name of the user in their path.
+pub fn plain_link() -> Option<String> {
+    let folder = std::env::var("ProgramData").ok()?;
+    Some(format!("{folder}\\Atrium BodySlide"))
+}
+
+impl Project {
+    pub fn read(folder: &Path) -> io::Result<Self> {
+        let mut project = Self {
+            folder: folder.to_owned(),
+            ..Self::default()
+        };
+        let mut groups: HashMap<String, Vec<String>> = HashMap::new();
+        for file in files(&folder.join("SliderGroups"), "xml")? {
+            if file
+                .file_name()
+                .is_some_and(|n| n.eq_ignore_ascii_case(OWN_GROUPS))
+            {
+                continue;
+            }
+            let mut group = String::new();
+            for tag in tags(&text(&file)?).filter(|t| !t.end) {
+                match tag.name {
+                    "Group" => group = tag.attribute("name").unwrap_or_default(),
+                    "Member" => {
+                        let member = tag.attribute("name").unwrap_or_default();
+                        groups.entry(member).or_default().push(group.clone());
+                    }
+                    _ => (),
+                }
+            }
+        }
+        let mut zaps = HashMap::new();
+        for tag in tags(&text(&folder.join("BuildSelection.xml"))?) {
+            match tag.name {
+                "OutputChoice" => {
+                    if let (Some(path), Some(choice)) =
+                        (tag.attribute("path"), tag.attribute("choice"))
+                    {
+                        let path = output(&path, "").to_lowercase();
+                        project.chosen.insert(path, choice);
+                    }
+                }
+                "ZapChoice" => {
+                    let set = tag.attribute("project").unwrap_or_default();
+                    let print = zaps.entry(set).or_default();
+                    *print = mix(*print, &tag.raw());
+                }
+                _ => (),
+            }
+        }
+        project.read_sets(&groups, &zaps)?;
+        let all = files(&folder.join("SliderPresets"), "xml")?;
+        for presets in in_parallel(&all, |file| presets_in(file)) {
+            project.presets.extend(presets?);
+        }
+        project.last_preset = tags(&text(&folder.join("BodySlide.xml"))?)
+            .find(|t| t.name == "SelectedPreset" && !t.end)
+            .map(|t| t.text())
+            .filter(|name| !name.is_empty());
+        Ok(project)
+    }
+
+    fn read_sets(
+        &mut self,
+        groups: &HashMap<String, Vec<String>>,
+        zaps: &HashMap<String, u64>,
+    ) -> io::Result<()> {
+        let folder = self.folder.join("SliderSets");
+        let mut names = HashSet::new();
+        let mut add_ons = Vec::new();
+        let all = [files(&folder, "osp")?, files(&folder, "xml")?].concat();
+        for sets in in_parallel(&all, |file| sets_in(file)) {
+            for (mut set, is_add_on) in sets? {
+                if set.name.contains('\u{fffd}') || !stays_inside(&set.output) {
+                    self.unreadable.push(set.name);
+                    continue;
+                } else if !names.insert(set.name.to_lowercase()) {
+                    self.twice.push(set.name);
+                    continue;
+                }
+                set.groups = groups.get(&set.name).cloned().unwrap_or_default();
+                set.print = mix(set.print, &[&format!("{:?}", zaps.get(&set.name))]);
+                if is_add_on {
+                    add_ons.push(set);
+                } else {
+                    self.sets.push(set);
+                }
+            }
+        }
+        self.add_sources(&mut add_ons)?;
+        // BodySlide builds an add-on together with its set if both make the same mesh.
+        for set in add_ons {
+            let with_base = |s: &Set| Some(&s.name) == set.base.as_ref() && s.key() == set.key();
+            match self.sets.iter().find(|s| with_base(s)) {
+                Some(base) => self.extended.push(base.name.clone()),
+                None => self.sets.push(set),
+            }
+        }
+        Ok(())
+    }
+
+    /// Adds to the print of each set the other things that BodySlide reads for it.
+    fn add_sources(&mut self, add_ons: &mut [Set]) -> io::Result<()> {
+        let shapes = self.folder.join("ShapeData");
+        let all = self.sets.iter().chain(&*add_ons).flat_map(|s| &s.folders);
+        // In their order, so that a fault always names the same one.
+        let all: BTreeSet<_> = all.filter(|f| !f.is_empty()).map(|f| local(f)).collect();
+        let all: Vec<_> = all.into_iter().collect();
+        let known = in_parallel(&all, |folder| content(&shapes.join(folder)));
+        let known: io::Result<HashMap<_, _>> = iter::zip(&all, known)
+            .map(|(folder, own)| Ok((folder, own?)))
+            .collect();
+        let known = known?;
+        for set in self.sets.iter_mut().chain(&mut *add_ons) {
+            for folder in set.folders.iter().filter(|f| !f.is_empty()) {
+                set.print = mix(set.print, &[&known[&local(folder)]]);
+            }
+            let folders = set.folders.iter().filter(|f| !f.is_empty());
+            let folders: Vec<_> = folders.map(|f| shapes.join(local(f))).collect();
+            let there = |file: &String| folders.iter().any(|f| f.join(local(file)).is_file());
+            // With a base it has the sliders of that too.
+            set.stiff = set.base.is_none() && !set.moves.is_empty() && !set.moves.iter().any(there);
+        }
+        // An add-on also changes the clothing for its body, so a new one counts for all sets.
+        let every = add_ons
+            .iter()
+            .fold(0, |all, s| mix(all, &[&s.print.to_string()]));
+        let all = self.sets.iter().chain(&*add_ons);
+        let own: HashMap<_, _> = all
+            .map(|s| (s.name.clone(), (s.print, s.base.clone())))
+            .collect();
+        for set in self.sets.iter_mut().chain(add_ons) {
+            let mut base = set.base.as_ref();
+            // BodySlide does not follow them deeper either.
+            for _ in 0..8 {
+                let Some((print, next)) = base.and_then(|name| own.get(name)) else {
+                    break;
+                };
+                set.print = mix(set.print, &[&print.to_string()]);
+                base = next.as_ref();
+            }
+            set.print = mix(set.print, &[&every.to_string()]);
+        }
+        Ok(())
+    }
+
+    /// The mod that a file is from, if that is known.
+    pub fn owner(&self, file: &Path) -> Option<&Mod> {
+        let inside = file.strip_prefix(self.folder.parent()?.parent()?).ok()?;
+        let key = inside.to_string_lossy().replace('\\', "/").to_lowercase();
+        self.mods.get(&key)
+    }
+
+    /// The mesh that BodySlide starts from.
+    pub fn shapes(&self, set: &Set) -> Option<PathBuf> {
+        let folder = self
+            .folder
+            .join("ShapeData")
+            .join(local(set.folders.first()?));
+        (!set.source.is_empty()).then(|| folder.join(local(&set.source)))
+    }
+
+    /// A file with sliders for this set.
+    pub fn beside(&self, set: &Set, file: &str) -> Option<PathBuf> {
+        let shapes = self.folder.join("ShapeData");
+        let folders = set.folders.iter().filter(|f| !f.is_empty());
+        let mut files = folders.map(|folder| shapes.join(local(folder)).join(local(file)));
+        files.find(|file| file.is_file())
+    }
+
+    /// Whether what it makes only moves with FSMP.
+    pub fn needs_physics(&self, set: &Set) -> bool {
+        let names = self.shapes(set).and_then(|file| nif::names(&file));
+        names.is_some_and(|all| all.contains(&b"HDT Skinned Mesh Physics Object"[..]))
+    }
+
+    /// The file of a mod for this mesh, whether or not one of ours lies over it.
+    pub fn of_mod(&self, mesh: &str) -> Option<PathBuf> {
+        match self.beneath.get(&mesh.to_lowercase()) {
+            Some(file) => file.clone(),
+            None => Some(self.folder.parent()?.parent()?.join(local(mesh))),
+        }
+    }
+
+    /// The set that made the mesh in the Data folder, if one is clearly the closest. So whoever
+    /// installed a body with underwear, or clothing with physics, gets the same again.
+    pub fn installed<'a>(&self, sets: &[&'a Set]) -> Option<&'a Set> {
+        let mut meshes = sets.iter().flat_map(|s| s.meshes());
+        let mesh = meshes.find_map(|m| nif::names(&self.of_mod(&m)?))?;
+        let mut all = Vec::new();
+        for set in sets {
+            // One without its shapes cannot be built anyway.
+            let names = self.shapes(set).and_then(|file| nif::names(&file));
+            all.extend(names.map(|own| (own.symmetric_difference(&mesh).count(), *set)));
+        }
+        all.sort_by_key(|(different, _)| *different);
+        let (best, set) = *all.first()?;
+        // More than half of the names: that is a mesh from somewhere else.
+        let clear = all.get(1).is_none_or(|(next, _)| best < *next) && best * 2 <= mesh.len();
+        clear.then_some(set)
+    }
+
+    /// Meshes in the Data folder that cover the body, but have no set and no morphs of their own.
+    /// With their names. Nothing makes these follow the body.
+    pub fn without_sets(&self) -> io::Result<Vec<(String, String)>> {
+        let known: HashSet<_> = self.sets.iter().map(Set::key).collect();
+        let mut all = Vec::new();
+        if let Some(data) = self.folder.parent().and_then(Path::parent) {
+            worn(&data.join("meshes"), "meshes", &mut |file, output| {
+                if known.contains(&output.to_lowercase()) {
+                    return;
+                }
+                let names = nif::names(&file).unwrap_or_default();
+                let hips = names.iter().any(|name| name.starts_with(b"NPC Pelvis"));
+                // Gloves, boots and hoods only have the bones of their own place.
+                if hips && !names.contains(&b"BODYTRI"[..]) {
+                    let names: Vec<_> = names.iter().map(|n| String::from_utf8_lossy(n)).collect();
+                    all.push((output, names.join(" ")));
+                }
+            })?;
+        }
+        all.sort();
+        Ok(all)
+    }
+
+    /// Which of the meshes that had no set at the last build are still there without one.
+    pub fn still_without(&self, meshes: &[String]) -> Vec<String> {
+        let known: HashSet<_> = self.sets.iter().map(Set::key).collect();
+        let data = self.folder.parent().and_then(Path::parent);
+        let there = |mesh: &str| data.is_some_and(|d| d.join(local(mesh) + "_1.nif").exists());
+        let still = |mesh: &&String| !known.contains(&mesh.to_lowercase()) && there(mesh);
+        meshes.iter().filter(still).cloned().collect()
+    }
+
+    /// What BodySlide's log says about sets that it could not build, the last word on each.
+    pub fn faults(&self) -> io::Result<HashMap<String, String>> {
+        let mut log = text(&self.folder.join("Log_BS.txt"))?;
+        if let Some(link) = plain_link() {
+            // It is gone after the build.
+            log = log.replace(&link, &self.folder.to_string_lossy());
+        }
+        let (mut faults, mut morphs) = (HashMap::new(), HashMap::new());
+        for line in log.lines() {
+            if let Some((_, fault)) = line.split_once("Failed to build '")
+                && let Some((set, why)) = fault.split_once("': ")
+            {
+                faults.insert(set.to_owned(), why.trim().to_owned());
+            }
+            // Here it names the file and not the set.
+            if let Some(at) = line.find(NO_MORPHS)
+                && let Some((file, _)) = line[at + NO_MORPHS.len()..].rsplit_once(".tri'")
+            {
+                let key = file.replace('/', "\\").to_lowercase();
+                morphs.insert(key, line[at..].trim().to_owned());
+            }
+        }
+        for set in self.sets.iter().filter(|_| !morphs.is_empty()) {
+            if let Some(said) = morphs.get(&set.key()) {
+                faults.entry(set.name.clone()).or_insert(said.clone());
+            }
+        }
+        Ok(faults)
+    }
+
+    /// At its first start BodySlide asks for the game in a window, even with `-q`. This answers it
+    /// for the time of a build. Then the file is back as it was, since that window sets up more.
+    pub fn with_game<T>(&self, build: impl FnOnce() -> io::Result<T>) -> io::Result<T> {
+        let file = self.folder.join("Config.xml");
+        // Moved and not changed: it can be the same file as one in Atrium's library.
+        let kept = self.folder.join("Config.xml.atrium");
+        if kept.exists() {
+            // The last build was stopped.
+            fs::rename(&kept, &file)?;
+        }
+        let old = text(&file)?;
+        let mut new = old.replace("<TargetGame>-1</TargetGame>", "");
+        // It would read the sets of another folder than the one that was read here.
+        if let Some((start, rest)) = new.split_once("<ProjectPath>")
+            && let Some((path, rest)) = rest.split_once("</ProjectPath>")
+            && !path.trim().is_empty()
+        {
+            new = format!("{start}{rest}");
+        }
+        if !tags(&new).any(|t| t.name == "TargetGame" && !t.end) {
+            new = match new.split_once("<Config>") {
+                Some((start, rest)) => format!("{start}<Config>{SKYRIM_SE}{rest}"),
+                None => format!("<Config>{SKYRIM_SE}</Config>"),
+            };
+        }
+        if new == old {
+            return build();
+        }
+        if file.exists() {
+            fs::rename(&file, &kept)?;
+        }
+        fs::write(&file, new)?;
+        let built = build();
+        if kept.exists() {
+            fs::rename(&kept, &file)?;
+        } else {
+            fs::remove_file(&file)?;
+        }
+        built
+    }
+
+    /// BodySlide writes into these, and they can be the same files as some in Atrium's library. So it
+    /// gets copies.
+    pub fn own_files(&self) -> io::Result<()> {
+        for name in ["BodySlide.xml", "BuildSelection.xml", "Log_BS.txt"] {
+            let file = self.folder.join(name);
+            // Nobody can write into one that is write-protected.
+            if fs::metadata(&file).is_ok_and(|about| !about.permissions().readonly()) {
+                let copy = self.folder.join(format!("{name}.atrium"));
+                fs::copy(&file, &copy)?;
+                fs::rename(copy, file)?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Lets `build` start BodySlide with the shape of a preset, by the file and the name in it. A
+    /// file of our own, because BodySlide builds another shape and says nothing if it cannot find
+    /// the preset: it cuts the spaces off its name, and is stricter with old and damaged files.
+    /// The sliders in `starts` that the preset does not have start there in every set.
+    pub fn with_preset<T>(
+        &self,
+        preset: &Preset,
+        starts: &[Slider],
+        build: impl FnOnce(&Path, &str) -> io::Result<T>,
+    ) -> io::Result<T> {
+        const NAME: &str = "Atrium build";
+        let file = self.folder.join("Atrium preset.xml");
+        let gone = || match fs::remove_file(&file) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        };
+        // Left from a build that was stopped. It can be the same file as one in Atrium's library.
+        gone()?;
+        let (mut sliders, mut inside) = (String::new(), false);
+        let mut known = HashSet::new();
+        let line = |name: &str, size: &str, value: &str| {
+            format!("    <SetSlider name=\"{name}\" size=\"{size}\" value=\"{value}\"/>\n")
+        };
+        for tag in tags(&text(&preset.file)?).filter(|t| !t.end) {
+            let about = |what| encode(&tag.attribute(what).unwrap_or_default());
+            if tag.name == "Preset" {
+                // If two have this name, BodySlide only sees the first.
+                if inside {
+                    break;
+                }
+                inside = tag.attribute("name").as_ref() == Some(&preset.name);
+            } else if inside && tag.name == "SetSlider" {
+                let [name, size, value] = ["name", "size", "value"].map(about);
+                sliders += &line(&name, &size, &value);
+                known.insert((name, size));
+            }
+        }
+        for slider in starts {
+            let name = encode(&slider.name);
+            for (size, value) in ["small", "big"].into_iter().zip(slider.start) {
+                let has = |size: &str| known.contains(&(name.clone(), size.into()));
+                if !has(size) && !has("both") {
+                    sliders += &line(&name, size, &value.to_string());
+                }
+            }
+        }
+        let xml = format!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n{MARK}\n<SliderPresets>\n  \
+             <Preset name=\"{NAME}\">\n{sliders}  </Preset>\n</SliderPresets>\n"
+        );
+        fs::write(&file, xml)?;
+        let built = build(&file, NAME);
+        gone()?;
+        built
+    }
+
+    /// Writes one group for each build. Then BodySlide has one set for each mesh and asks nothing.
+    pub fn write_groups<'a>(
+        &self,
+        groups: impl Iterator<Item = (String, &'a [&'a Set])>,
+    ) -> io::Result<()> {
+        let folder = self.folder.join("SliderGroups");
+        let file = folder.join(OWN_GROUPS);
+        let old = text(&file)?;
+        // If the computer went off in between, it can be empty or only have zeros.
+        let is_empty = old.trim_matches(['\0', ' ', '\r', '\n']).is_empty();
+        if !is_empty && !old.contains(MARK) {
+            let message = format!(
+                "{} is not from Atrium. It was not changed. Give it another name, then build again.",
+                file.display()
+            );
+            return Err(io::Error::new(io::ErrorKind::AlreadyExists, message));
+        }
+        let mut xml =
+            format!("<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n{MARK}\n<SliderGroups>\n");
+        for (name, sets) in groups {
+            xml += &format!("  <Group name=\"{}\">\n", encode(&name));
+            for set in sets {
+                xml += &format!("    <Member name=\"{}\"/>\n", encode(&set.name));
+            }
+            xml += "  </Group>\n";
+        }
+        fs::create_dir_all(&folder)?;
+        // A new file, since the old one can be the same as one in Atrium's library.
+        if file.exists() {
+            fs::remove_file(&file)?;
+        }
+        fs::write(file, xml + "</SliderGroups>\n")
+    }
+}
+
+/// BodySlide's files have the separators of Windows, or both.
+pub fn local(path: &str) -> String {
+    path.replace(['\\', '/'], MAIN_SEPARATOR_STR)
+}
+
+/// Whether a mesh stays in the output folder, wherever that is, and has a name that Windows allows.
+pub fn stays_inside(output: &str) -> bool {
+    let is_wrong = |c: char| c.is_control() || "<>:\"|?*".contains(c);
+    !output
+        .split('\\')
+        .any(|part| part == ".." || part.contains(is_wrong))
+}
+
+fn presets_in(file: &Path) -> io::Result<Vec<Preset>> {
+    let mut all: Vec<Preset> = Vec::new();
+    for tag in tags(&text(file)?).filter(|t| !t.end) {
+        if let Some(preset) = all.last_mut().filter(|_| tag.name != "Preset") {
+            preset.print = mix(preset.print, &tag.raw());
+        }
+        match (tag.name, all.last_mut()) {
+            ("Preset", _) => all.push(Preset {
+                name: tag.attribute("name").unwrap_or_default(),
+                file: file.to_owned(),
+                set: tag.attribute("set").unwrap_or_default(),
+                groups: Vec::new(),
+                print: 0,
+                plain: true,
+            }),
+            ("Group", Some(preset)) => preset.groups.extend(tag.attribute("name")),
+            ("SetSlider", Some(preset)) => preset.plain = false,
+            _ => (),
+        }
+    }
+    Ok(all)
+}
+
+/// The sets in one file, and whether each one only adds something to another set.
+fn sets_in(file: &Path) -> io::Result<Vec<(Set, bool)>> {
+    let mut all = Vec::new();
+    let stem = file
+        .file_stem()
+        .unwrap_or_default()
+        .to_string_lossy()
+        .into_owned();
+    let (mut set, mut folder) = (None::<Set>, String::new());
+    for tag in tags(&text(file)?) {
+        if let Some(set) = set.as_mut().filter(|_| !tag.end) {
+            set.print = mix(set.print, &tag.raw());
+        }
+        match (tag.name, tag.end) {
+            ("SliderSet" | "SliderSetAddOn", false) => {
+                folder = String::new();
+                set = Some(Set {
+                    name: tag.attribute("name").unwrap_or_default(),
+                    file: stem.clone(),
+                    path: file.to_owned(),
+                    output: String::new(),
+                    weights: true,
+                    morphs: true,
+                    groups: Vec::new(),
+                    inside: Vec::new(),
+                    sliders: Vec::new(),
+                    stiff: false,
+                    print: 0,
+                    source: String::new(),
+                    folders: Vec::new(),
+                    moves: Vec::new(),
+                    base: None,
+                });
+            }
+            ("OutputPath", false) => folder = tag.text(),
+            ("BaseProject", false) => {
+                if let Some(set) = set.as_mut().filter(|s| s.base.is_none()) {
+                    set.base = tag.attribute("ProjectName");
+                }
+            }
+            ("ReferenceInfo", false) => {
+                if let Some(set) = &mut set {
+                    set.inside.extend(tag.attribute("ProjectName"));
+                }
+            }
+            // The second names are from the first versions of BodySlide.
+            ("DataFolder" | "SetFolder", false) => {
+                if let Some(set) = &mut set {
+                    set.inside.push(tag.text());
+                    set.folders.insert(0, tag.text());
+                }
+            }
+            ("Shape" | "BaseShapeName", false) => {
+                if let Some(set) = &mut set {
+                    set.inside.push(tag.text());
+                    set.inside.extend(tag.attribute("target"));
+                    let more = tag.attribute("DataFolder").unwrap_or_default();
+                    set.folders.extend(more.split(';').map(str::to_owned));
+                }
+            }
+            ("SourceFile", false) => {
+                if let Some(set) = &mut set {
+                    set.inside.push(tag.text());
+                    set.source = tag.text();
+                }
+            }
+            ("OutputFile", false) => {
+                if let Some(set) = &mut set {
+                    set.output = tag.text();
+                    let weights = tag.attribute("GenWeights").unwrap_or_default();
+                    set.weights = !matches!(&*weights.to_lowercase(), "false" | "0");
+                    let none = tag.attribute("PreventMorphFile").unwrap_or_default();
+                    set.morphs = !matches!(&*none.to_lowercase(), "true" | "1");
+                }
+            }
+            // A file for one slider, or one for all of them with the slider behind it.
+            ("Data", false) => {
+                if let Some(set) = &mut set {
+                    let file = tag.text().replace('/', "\\");
+                    let one = file.to_lowercase().ends_with(".bsd");
+                    let all = file.rsplit_once('\\').map(|(file, _)| file.to_owned());
+                    let file = if one { Some(file) } else { all };
+                    set.moves.extend(file.filter(|f| !set.moves.contains(f)));
+                }
+            }
+            ("Slider", false) => {
+                if let Some(set) = &mut set {
+                    let is = |what| {
+                        let value = tag.attribute(what).unwrap_or_default();
+                        matches!(&*value.to_lowercase(), "true" | "1")
+                    };
+                    let start = |what| {
+                        // Without a mesh for each weight there is only one value.
+                        let value = tag.attribute(what).or(tag.attribute("default"))?;
+                        value.trim().parse().ok()
+                    };
+                    let other = ["invert", "zap", "uv", "clamp", "hidden", "toggle"];
+                    set.sliders.push(Slider {
+                        name: tag.attribute("name").unwrap_or_default(),
+                        start: ["small", "big"].map(|what| start(what).unwrap_or(0.0)),
+                        shapes: !other.into_iter().any(is),
+                    });
+                }
+            }
+            (kind @ ("SliderSet" | "SliderSetAddOn"), true) => {
+                let Some(mut set) = set.take().filter(|s| !s.output.is_empty()) else {
+                    continue;
+                };
+                set.output = output(&folder, &set.output);
+                let is_add_on = kind == "SliderSetAddOn" && set.base.is_some();
+                all.push((set, is_add_on));
+            }
+            _ => (),
+        }
+    }
+    Ok(all)
+}
+
+/// Does the same for all of them, and gives the answers in their order.
+fn in_parallel<T: Sync, R: Send>(all: &[T], work: impl Fn(&T) -> R + Sync) -> Vec<R> {
+    // Some take much longer than others, so each core takes the next one when it is ready.
+    let next = AtomicUsize::new(0);
+    let some = || {
+        let ours = iter::from_fn(|| {
+            let at = next.fetch_add(1, Ordering::Relaxed);
+            Some((at, work(all.get(at)?)))
+        });
+        ours.collect::<Vec<_>>()
+    };
+    let cores = thread::available_parallelism().map_or(1, usize::from);
+    let mut done: Vec<_> = thread::scope(|scope| {
+        let threads = (0..cores.min(all.len())).map(|_| scope.spawn(some));
+        let threads: Vec<_> = threads.collect();
+        let done = threads.into_iter().flat_map(|one| one.join().unwrap());
+        done.collect()
+    });
+    done.sort_by_key(|(at, _)| *at);
+    done.into_iter().map(|(_, one)| one).collect()
+}
+
+/// FNV-1a, 64 bits. The one of Rust may change with its version.
+/// The parts count as one text.
+pub fn mix(print: u64, parts: &[&str]) -> u64 {
+    // No text has the byte 255, so it keeps "a" and "bc" apart from "ab" and "c".
+    let bytes = parts.iter().flat_map(|part| part.bytes()).chain([255]);
+    let start = print ^ 0xcbf2_9ce4_8422_2325;
+    bytes.fold(start, |all, byte| {
+        (all ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+    })
+}
+
+/// The files in a folder with size and time. Reading gigabytes of shapes would take too long.
+fn content(folder: &Path) -> io::Result<String> {
+    let mut all = String::new();
+    // Its name can be one that no folder can have. Only the set that asks for it is at fault.
+    if !folder.is_dir() {
+        return Ok(all);
+    }
+    for path in entries(folder)? {
+        // Windows can keep old values in the list of a folder if a file is a hard link, as all of
+        // Atrium's are, so each file is asked.
+        let about = fs::metadata(&path)?;
+        if about.is_dir() {
+            continue;
+        }
+        let time = about.modified()?.duration_since(UNIX_EPOCH);
+        let seconds = time.unwrap_or_default().as_secs();
+        let name = path.file_name().unwrap_or_default().to_string_lossy();
+        all += &format!("{name}|{}|{seconds}\n", about.len());
+    }
+    Ok(all)
+}
+
+fn output(path: &str, file: &str) -> String {
+    let whole = format!("{path}\\{file}").replace('/', "\\");
+    let parts: Vec<_> = whole.split('\\').filter(|part| !part.is_empty()).collect();
+    parts.join("\\")
+}
+
+/// A missing file is an empty one: BodySlide writes its settings only when it needs them.
+pub fn text(file: &Path) -> io::Result<String> {
+    match fs::read(file) {
+        Ok(bytes) => Ok(String::from_utf8_lossy(&bytes).into_owned()),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(String::new()),
+        Err(e) => Err(io::Error::new(e.kind(), format!("{}: {e}", file.display()))),
+    }
+}
+
+/// Finds what is worn: these meshes have one file for thin and one for heavy.
+fn worn(folder: &Path, name: &str, found: &mut impl FnMut(PathBuf, String)) -> io::Result<()> {
+    let about = |e: io::Error| io::Error::new(e.kind(), format!("{}: {e}", folder.display()));
+    let entries = match fs::read_dir(folder) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        entries => entries.map_err(about)?,
+    };
+    for entry in entries {
+        let entry = entry.map_err(about)?;
+        let own = entry.file_name().to_string_lossy().into_owned();
+        let lower = own.to_lowercase();
+        if entry.file_type().map_err(about)?.is_dir() {
+            // Only faces, but often more files than everything else together.
+            if lower != "facegendata" {
+                worn(&entry.path(), &format!("{name}\\{own}"), found)?;
+            }
+        // Only the arms of what the player wears.
+        } else if lower.ends_with("_1.nif") && !lower.contains("1st") {
+            let own = &own[..own.len() - "_1.nif".len()];
+            found(entry.path(), format!("{name}\\{own}"));
+        }
+    }
+    Ok(())
+}
+
+/// In the order of BodySlide: folders before files, both by name.
+pub fn entries(folder: &Path) -> io::Result<Vec<PathBuf>> {
+    let entries = match fs::read_dir(folder) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(e) => {
+            return Err(io::Error::new(
+                e.kind(),
+                format!("{}: {e}", folder.display()),
+            ));
+        }
+    };
+    let mut paths = entries
+        .map(|e| Ok(e?.path()))
+        .collect::<io::Result<Vec<_>>>()?;
+    paths.sort_by_key(|p| (!p.is_dir(), p.to_string_lossy().to_lowercase()));
+    Ok(paths)
+}
+
+fn files(folder: &Path, extension: &str) -> io::Result<Vec<PathBuf>> {
+    let mut all = Vec::new();
+    for path in entries(folder)? {
+        if path.is_dir() {
+            all.extend(files(&path, extension)?);
+        } else if path
+            .extension()
+            .is_some_and(|e| e.eq_ignore_ascii_case(extension))
+        {
+            all.push(path);
+        }
+    }
+    Ok(all)
+}
+
+#[test]
+fn all_answers_come_in_their_order() {
+    let all: Vec<u64> = (0..200).collect();
+    // The first ones take the longest.
+    let slow = |one: &u64| {
+        thread::sleep(std::time::Duration::from_micros((200 - one) * 5));
+        one * 2
+    };
+    assert!(
+        in_parallel(&all, slow)
+            .into_iter()
+            .eq((0..200).map(|one| one * 2))
+    );
+    assert!(in_parallel(&[], slow).is_empty());
+}
