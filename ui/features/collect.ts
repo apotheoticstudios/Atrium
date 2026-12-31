@@ -603,7 +603,7 @@ export function useCollections({
           return { label: 'Pause', off: 'It is almost done', go: () => undefined }
         if (run?.problem?.code === 'NO_KEY' && !nexus.account)
           return { label: 'Open Settings', go: () => go('settings', 'Downloads') }
-        return { label: 'Continue', go: () => void resume(own) }
+        return { label: 'Resume', go: () => void resume(own) }
       }
       if (!here!.profiles.length) return { label: 'Install', go: () => ask({ name, own }) }
       const open_ = needs(own)

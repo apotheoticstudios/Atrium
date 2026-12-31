@@ -165,7 +165,7 @@ export function Collections(props: CollectionsProps) {
         go: () => setDialog({ kind: 'stand', own, mod }),
       },
       {
-        label: 'Copy address',
+        label: 'Copy link',
         disabled: !address,
         title: address ?? 'The collection does not say where it is from.',
         go: () => void navigator.clipboard.writeText(address!),
