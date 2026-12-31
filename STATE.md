@@ -17,6 +17,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
+- Session Mod settings, 2026-12-31, rounds of improvement: `tools/settings`, `crates/storage/src/mod_settings.rs`, `ui/modsettings.ts`, `ui/features/ModSettings.tsx`, `ui/features/keys.ts`, `ui/tests/modsettings.test.tsx`, the parts `.at-mcm` and `.at-told` of `ui/design.css`, and in `tools/together` the new `menus.py` with its two lines in `world.py`.
 - A faster **Move library** and **Check library files**, 2026-12-31: in `crates/storage/src` `place.rs`, `unpack/threads.rs` and only `verify` with its tests in `health.rs`; in `ui/features` `CheckFiles.tsx`, `Rescue.tsx` and only `Bar` in `Dialog.tsx`.
 - Two mods that do not work together, 2026-12-31: a mark in the menu of a mod, a line on Problems, and the same rules of collections. It takes format 15 of the library. Files: in `crates/storage/src` `lib.rs`, `library.rs` (only `delete_version`), `needs.rs`, `clashes.*`, `requests.rs`, `solved.rs` (only `counts`), `backups.rs` (tests), `collections/manifest.rs`, `collections/profile.rs`; in `ui` `problems.ts`, `main.tsx`, `App.tsx`, `tests/app.tsx`, `features/ModNeeds.tsx`, `Clashes.tsx`, `Mods.tsx`, `Problems.tsx`, `fixes.ts`.
 
