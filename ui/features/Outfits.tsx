@@ -115,7 +115,7 @@ export function Outfits({
         </button>
       </>
     )
-  ) : !needed && !plan.installed.flat().length ? (
+  ) : !needed && !plan.builds.length && !plan.installed.flat().length ? (
     <button className="at-btn t-strong primary" onClick={browse}>
       Browse mods
     </button>
