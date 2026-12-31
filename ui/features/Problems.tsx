@@ -372,7 +372,7 @@ export function Problems({
           )}
         </div>
         {!items.length ? (
-          <Empty text="No problems" />
+          <Empty text="No problems." />
         ) : (
           <div
             ref={table}

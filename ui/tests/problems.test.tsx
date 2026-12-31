@@ -104,7 +104,7 @@ test('a profile that is not deployed has no problem because of that', async () =
   expect(titles().join()).not.toMatch(/deploy/i)
   // Only what is wrong with the mods is there.
   for (const title of titles()) await pressIn(title!, 'Hide')
-  expect(text('.at-off')).toBe('No problems')
+  expect(text('.at-off')).toBe('No problems.')
   expect(link('problems').classList.contains('alert')).toBe(false)
 })
 
@@ -631,7 +631,7 @@ test('a check that fails says why, and mods that go round in a circle lead to Co
   expect(text('.at-off')).toContain('Checking every file')
   await act(async () => finish())
   await wait()
-  expect(text('.at-off')).toBe('No problems')
+  expect(text('.at-off')).toBe('No problems.')
 
   // The library does not save a circle, but an older version could.
   const circle = async () => {
@@ -805,7 +805,7 @@ test('several changes make one check, and one that gave way starts again', async
   gives = false
   await visit('problems')
   expect(checks).toBe(3)
-  expect(text('.at-off')).toBe('No problems')
+  expect(text('.at-off')).toBe('No problems.')
   // Nothing changed since.
   await visit('mods')
   await checked()

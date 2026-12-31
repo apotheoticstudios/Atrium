@@ -401,6 +401,7 @@ export function BrowseCollections({
                   </button>
                 </div>
               )}
+              {loading && !found && <p className="end t-small muted at-late">Asking Nexus Mods</p>}
               {found && !sets.length && !loading && (
                 <p className="end t-small muted">
                   {text.trim()

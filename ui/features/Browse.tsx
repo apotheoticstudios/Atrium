@@ -417,6 +417,7 @@ export function Browse({
                   </button>
                 </div>
               )}
+              {loading && !found && <p className="end t-small muted at-late">Asking Nexus Mods</p>}
               {found && !mods.length && !loading && (
                 <p className="end t-small muted">
                   {text.trim() ? `No mods match “${text.trim()}”.` : 'No mods match these filters.'}

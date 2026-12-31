@@ -617,6 +617,7 @@ export function Plugins({
             start={item.plugin.name === start}
           />
         ))}
+        {!plugins && <p className="at-none t-small at-late">The mods are not checked yet.</p>}
         {plugins && !list.shown.length && <p className="at-none t-small">No plugins match.</p>}
       </div>
       <span className="sr" role="status">

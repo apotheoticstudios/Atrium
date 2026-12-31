@@ -5002,6 +5002,15 @@ body {
 .at-hits > .end {
   padding: 8px;
 }
+/* Only said when it takes longer. */
+.at-late {
+  animation: at-late 1ms 700ms backwards;
+}
+@keyframes at-late {
+  from {
+    visibility: hidden;
+  }
+}
 .at-set .v > input {
   box-sizing: border-box;
   width: 100%;

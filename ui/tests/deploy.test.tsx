@@ -893,7 +893,7 @@ test('Launch does not wait for the check of Problems, which follows later', asyn
   expect(button().textContent).toBe('Launch')
   await act(async () => done())
   await wait()
-  expect(text('.at-off')).toBe('No problems')
+  expect(text('.at-off')).toBe('No problems.')
 })
 
 test('tools run, and the person can name, order and pin them', async () => {
