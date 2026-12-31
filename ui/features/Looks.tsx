@@ -22,7 +22,7 @@ import {
 import { RailLine } from './Rail'
 import { people, same, type Mirror } from './dress'
 import { Picture, usePictures } from './Garments'
-import { count, list, moment } from './words'
+import { count, list, moment, sized } from './words'
 
 const ALL = '*'
 const NONE: LooksRules = { everybody: false, rules: [], player: null }
@@ -978,7 +978,7 @@ function byFit(
       name,
       about:
         [
-          ...(fits && size !== undefined ? [sized(size)] : []),
+          ...(fits && size !== undefined ? [sized(size, 'now')] : []),
           ...(whose && sexes ? [`For ${sexes.map((sex) => SEXES[sex]).join(' and ')}`] : []),
           ...(now ? ['The one that people have now'] : []),
           ...(fits ? [] : ['Made for another body']),
@@ -987,12 +987,6 @@ function byFit(
       words: mod,
     }))
 }
-
-/** The names of shapes rarely say it. */
-const sized = (percent: number) =>
-  Math.abs(percent) < 1
-    ? 'About as big as now'
-    : `${Math.abs(Math.round(percent))}% ${percent < 0 ? 'slimmer' : 'fuller'}`
 
 /** One line for each name. */
 function merge(all: Answer['presets']) {

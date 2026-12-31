@@ -31,3 +31,8 @@ export function lasted(milliseconds: number) {
 /** "14:05" today, "3 Dec" before that */
 export const when = (at: number) =>
   new Date(at).toDateString() === new Date().toDateString() ? time.format(at) : day.format(at)
+/** How much a shape changes the body. The names of shapes rarely say it. */
+export const sized = (percent: number, than: string) =>
+  Math.abs(percent) < 1
+    ? `About as big as ${than}`
+    : `${Math.abs(Math.round(percent))}% ${percent < 0 ? 'slimmer' : 'fuller'}`

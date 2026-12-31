@@ -384,7 +384,12 @@ test('Atrium chooses by itself, says why, and can be told otherwise', async () =
     automatic: [{ name: '3BA', why: 'From the mod 3BA, which wins here' }, null],
     builds: [
       {
-        ...{ ...PLAN.builds[0]!, changed: 12, from: { Other: 'Shapes 2.0' } },
+        ...{
+          ...PLAN.builds[0]!,
+          changed: 12,
+          from: { Other: 'Shapes 2.0' },
+          sizes: { Mine: 0.4, Other: 11.6 },
+        },
         automatic: { name: 'Mine', why: 'The last one in BodySlide' },
       },
       { ...PLAN.builds[1]!, automatic: { name: 'His', why: 'The only one for this body' } },
@@ -408,7 +413,11 @@ test('Atrium chooses by itself, says why, and can be told otherwise', async () =
     ...['Automatic3BA. From the mod 3BA, which wins here', '3BA', 'BHUNP'],
   ])
   expect(tiles('Shape for 3BA')).toEqual([
-    ...['AutomaticMine. The last one in BodySlide', 'Mine', 'OtherFrom Shapes 2.0'],
+    ...[
+      'AutomaticMine. The last one in BodySlide',
+      'MineAbout as big as the body itself',
+      'Other12% fuller. From Shapes 2.0',
+    ],
   ])
   const own = () => [...document.querySelectorAll('.ln.own')].map((line) => line.textContent)
   expect([chosen('Body of women'), chosen('Shape for 3BA')]).toEqual(['Automatic', 'Automatic'])

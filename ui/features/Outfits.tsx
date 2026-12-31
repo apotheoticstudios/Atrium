@@ -6,7 +6,7 @@ import { nameOf } from './Garments'
 import { hint } from './Hint'
 import { RailLine } from './Rail'
 import { together, type OutfitShelf } from './builds'
-import { count, fileName } from './words'
+import { count, fileName, sized } from './words'
 
 const NO_REASON = 'BodySlide does not say why. It must be version 6.1 or newer.'
 /** How many lines a list has at once. */
@@ -495,7 +495,13 @@ export function Outfits({
                   ...who.shapes.map((name) => ({
                     value: name,
                     name,
-                    about: who.build?.from?.[name] && `From ${who.build.from[name]}`,
+                    about:
+                      [
+                        ...(who.build?.sizes?.[name] === undefined
+                          ? []
+                          : [sized(who.build.sizes[name], 'the body itself')]),
+                        ...(who.build?.from?.[name] ? [`From ${who.build.from[name]}`] : []),
+                      ].join('. ') || undefined,
                     words: who.build?.from?.[name],
                   })),
                 ]}
