@@ -1164,6 +1164,44 @@ fn builds_only_what_has_changed() {
 }
 
 #[test]
+fn a_build_without_enough_room_does_not_start() {
+    let (data, [body, second, ..]) = with_clothing("room");
+    let all = [
+        body,
+        second,
+        "meshes/belt/belt_0.nif",
+        "meshes/belt/belt_1.nif",
+    ];
+    let shapes = |bytes| data.body_slide("ShapeData/belt/belt.nif", &"a".repeat(bytes));
+    for name in ["Iron 3BA", "Silk 3BA"] {
+        data.sets(name, &[]);
+    }
+    let source = "<SourceFile>belt.nif</SourceFile><OutputPath>";
+    let belt = set("Belt 3BA", "meshes\\belt", "belt").replace("<OutputPath>", source);
+    data.sets("Belt 3BA", &[belt.replace(">x<", ">belt<")]);
+    shapes(1000);
+    // One for each weight, and a copy of both. The body has no file here.
+    let (code, text, calls) = data.build(&all, &["--free", "3999"]);
+    assert_eq!((code, &*calls), (1, ""), "{text}");
+    assert!(text.contains("the drive only has 0.0 GB free"), "{text}");
+    assert!(!data.own_groups().exists() && !data.output().exists());
+    let (code, text, _) = data.build(&all, &["--free", "4000"]);
+    assert_eq!(code, 0, "{text}");
+    // Nothing to build needs nothing.
+    assert_eq!(data.build_again(&all, &["--free", "0"]).0, 0);
+    // The copy also has what was built before.
+    shapes(500);
+    let size = |mesh: &str| fs::metadata(data.output().join(mesh)).unwrap().len();
+    let room = 2000 + size(body) + size(second);
+    let less = (room - 1).to_string();
+    assert_eq!(data.build_again(&all, &["--free", &less]).0, 1);
+    let (code, text, _) = data.build_again(&all, &["--free", &room.to_string()]);
+    assert_eq!(code, 0, "{text}");
+    let (code, text, _) = data.build_again(&all, &["--free", "much"]);
+    assert_eq!((code, &*text), (1, "much is not a number of bytes.\n"));
+}
+
+#[test]
 fn old_meshes_go_and_nothing_else() {
     let (data, all) = with_clothing("old");
     let output = data.output();

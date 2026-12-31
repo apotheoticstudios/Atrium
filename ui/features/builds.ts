@@ -101,7 +101,8 @@ export function useOutfits({
 }) {
   const [plan, setPlan] = useState<{ profile: string; is: Outfits; choice: Choice; of: object }>()
   const [error, setError] = useState<Failure>()
-  const [building, setBuilding] = useState(false)
+  /** While BodySlide builds and what it built becomes a mod, or while the build before comes back. */
+  const [building, setBuilding] = useState<'new' | 'end' | 'old'>()
   const [turn, setTurn] = useState(0)
   const [kept, setKept] = useKept<Record<string, Choice>>('outfits', {})
   const choice = (profile && kept[profile]) || NONE
@@ -162,7 +163,7 @@ export function useOutfits({
   async function work() {
     if (works.current) return
     works.current = true
-    setBuilding(true)
+    setBuilding('new')
     show(null)
     try {
       const target = await save()
@@ -172,6 +173,8 @@ export function useOutfits({
         desk!.ask('buildOutfits', { target, answers: sent(choice) }),
       )
       if (!built) return
+      setBuilding('end')
+      if (deployed) setPlan({ profile: target.id, is: built, choice, of: deployed })
       const {
         failed,
         causes: [first],
@@ -197,14 +200,42 @@ export function useOutfits({
       const after = new_ ? `${count(new_, 'outfit')} built.` : ''
       if (!own.open) return say(`${after} Deploy ${own.name} to use ${name}.`.trim())
       works.current = false
-      setBuilding(false)
+      setBuilding(undefined)
       await deploy(() => say(after || 'Your changes are in the game.'))
     } catch (err) {
       const { code, message } = failure(err)
       if (code !== 'CANCELLED') show({ kind: 'cross', title: 'Can’t build outfits', text: message })
     } finally {
       works.current = false
-      setBuilding(false)
+      setBuilding(undefined)
+    }
+  }
+  /** Brings back the build before the last one, with what was chosen for it. */
+  async function back() {
+    if (works.current) return
+    works.current = true
+    setBuilding('old')
+    show(null)
+    try {
+      const target = await save()
+      const answers = await task.run(() => desk!.ask('lastOutfits', { target }))
+      if (!answers) return
+      put(read(answers))
+      await added()
+      const own = await newest(target.id)
+      if (!own) return
+      const say = (text: string) =>
+        show((said.current = { kind: 'check', title: 'Previous build restored', text }))
+      if (!own.open) return say(`Deploy ${own.name} to use it.`)
+      works.current = false
+      setBuilding(undefined)
+      await deploy(() => say('Its outfits and choices are back.'))
+    } catch (err) {
+      const text = failure(err).message
+      show({ kind: 'cross', title: 'Can’t restore the previous build', text })
+    } finally {
+      works.current = false
+      setBuilding(undefined)
     }
   }
   const is = there && deployed && plan?.profile === profile ? plan?.is : undefined
@@ -221,7 +252,10 @@ export function useOutfits({
     looking: !!is && !building && (plan!.choice !== choice || plan!.of !== deployed),
     /** What Tools says about it. */
     waits: building
-      ? { status: 'Building', text: 'Open it to see progress or stop' }
+      ? {
+          status: building === 'old' ? 'Restoring' : 'Building',
+          text: 'Open it to see the progress',
+        }
       : is?.needed
         ? {
             status: 'Build needed',
@@ -232,8 +266,12 @@ export function useOutfits({
           ? { status: `${lost.toLocaleString('en-US')} failed`, text: 'Open it to see why' }
           : undefined,
     error,
-    building,
-    /** While BodySlide builds. */
+    building: !!building,
+    /** It is the build before the last one that comes back. */
+    restoring: building === 'old',
+    /** All is built, so there is nothing to stop. */
+    finishing: building === 'end',
+    /** How far that is. */
     at,
     choice,
     choose,
@@ -250,6 +288,7 @@ export function useOutfits({
     /** Reads everything again, since BodySlide can have changed it. */
     again: useCallback(() => setTurn((n) => n + 1), []),
     build: () => void (done ? work() : deploy(work)),
+    restore: () => void (done ? back() : deploy(back)),
     /** What is finished stays, so the next build only does the rest. */
     stop: task.stop,
   }

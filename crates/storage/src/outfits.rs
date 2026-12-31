@@ -2,23 +2,25 @@
 //! of the profile. It is not a part of Atrium. Without it, the page for that is not there.
 use crate::{
     check,
+    deployment::free,
     helper::Helper,
-    library,
+    library, logs,
     path_key::{fold, plain_path},
     preview::{data_path, Winners},
     priority,
     profile_data::{self, Group},
     read_rows,
-    runs::{is_clutter, made_from, Gathered, Made},
-    unpack, update, Failure, Progress, Result, Row, Store, Target,
+    runs::{is_clutter, made_from, Gathered, Made, MADE},
+    unpack::{self, threads, Room},
+    update, Failure, Progress, Result, Row, Store, Target,
 };
 use rusqlite::params;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Map, Value};
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, HashMap, HashSet},
     fmt::Write,
-    fs,
+    fs::{self, File},
     path::{Path, PathBuf},
     process::{Command, Stdio},
     time::{Duration, Instant},
@@ -45,6 +47,10 @@ const NOT_CONFIRMED: Failure = Failure::new(
     "STALE_TOOL",
     "BodySlide only starts after you confirm it, and if it is still the same one. Try again.",
 );
+const NO_EARLIER: Failure = Failure::new(
+    "NO_EARLIER",
+    "The build before this one is gone, so press Build to make its outfits again.",
+);
 /// Usually it takes a second, but a slow drive with thousands of outfits needs more.
 const PATIENCE: Duration = Duration::from_secs(120);
 /// It is done, or it could not build everything.
@@ -53,7 +59,7 @@ pub(crate) const SUBJECT: &str = "Outfits";
 /// What the user decided, and what the clothing tool wants to know, in the mod with the outfits.
 pub(crate) const LIST: &str = "Atrium outfits.json";
 /// The program notes here what it built from what.
-const RECORD: &str = "atrium build.txt";
+const RECORD: &str = "Atrium build.txt";
 /// How many outfits a build has finished, and of how many, such as `137 412`.
 const PROGRESS: &str = "Atrium progress.txt";
 /// How often that is read.
@@ -65,6 +71,8 @@ const NAMED: [&str; 2] = [
 ];
 /// The version that Atrium made of the last build. A new build takes it away first.
 const KEPT: &str = "Atrium mod.txt";
+/// The version of the build before that one, see `last_outfits`.
+const BEFORE: &str = "Atrium before.txt";
 
 /// What the user decided. Old answers can name what is not there any more.
 #[derive(Debug, Default, Deserialize, Serialize)]
@@ -182,6 +190,19 @@ impl Store {
         }
         let list = self.list_of(&target.id, &update::OWN[0])?;
         all.saved = list.map(|list| Answers::saved(&list.text));
+        let earlier = self.build_before(&ready.output, ready.on.as_deref())?;
+        // It was made at this time.
+        let sql = "SELECT added FROM archives WHERE variant_id=?1";
+        let made = earlier.map(|id| self.0.query_row(sql, [id], |r| r.get(0)));
+        let made: Option<Option<i64>> = made.transpose()?;
+        all.rest.insert("earlier".into(), json!(made.flatten()));
+        // The library has each file once, and the folder has those of the last build again.
+        let sql = "SELECT TOTAL(bytes)+(SELECT TOTAL(bytes) FROM variant_files WHERE variant_id=?2)
+            FROM (SELECT DISTINCT f.digest,f.bytes FROM variant_files f JOIN archives a USING(variant_id)
+                WHERE a.filename=?1)";
+        let args = params![made_from(SUBJECT), ready.on];
+        let bytes: f64 = self.0.query_row(sql, args, |r| r.get(0))?;
+        all.rest.insert("bytes".into(), json!(bytes as u64));
         Ok(all)
     }
 
@@ -214,12 +235,13 @@ impl Store {
         if confirmed != Some(&bodyslide) {
             return Err(NOT_CONFIRMED);
         }
-        match fs::remove_file(ready.output.join(KEPT)) {
-            Err(error) if error.kind() != std::io::ErrorKind::NotFound => return Err(error.into()),
-            _ => (),
-        }
+        leave(&ready.output)?;
         let mut command = ready.command("build", answers)?;
         command.arg("--bodyslide").arg(bodyslide);
+        // The library is on the same drive as this folder.
+        if let Some(free) = free(&ready.output) {
+            command.arg("--free").arg(free.to_string());
+        }
         command.arg("--until-closed").stdin(Stdio::piped());
         let file = ready.output.join(PROGRESS);
         let (mut now, mut next) = ((0, 0), Instant::now());
@@ -249,8 +271,12 @@ impl Store {
         target: &Target,
         mut progress: impl FnMut(Progress) -> bool,
     ) -> Result<Kept> {
-        let _guard = library::wait(&self.1, &mut progress)?;
+        let guard = library::wait(&self.1, &mut progress)?;
         let folder = self.outfits_folder(target)?;
+        let last = self.last_made(&read_rows(&self.0, &target.id)?, SUBJECT)?;
+        let last = last.map(|(_, row)| row.variant_id);
+        // Without a build, only the answers are new.
+        let built = fs::read_to_string(folder.join(KEPT)).ok() != last;
         let list = atrium_scan::list(&folder, |_| false, |_| true);
         let list = list.map_err(|failure| Failure {
             code: failure.code,
@@ -269,11 +295,124 @@ impl Store {
             }
         }
         let kept = self.keep_files(target, SUBJECT, files, &mut progress)?;
+        if let Some(last) = last.filter(|last| built && Some(&**last) != kept.on()) {
+            fs::write(folder.join(BEFORE), last)?;
+        }
         fs::write(folder.join(KEPT), kept.on().unwrap_or_default())?;
         let sql = "UPDATE seen SET variant_id=?3 WHERE profile_id=?1 AND kind=?2";
         let args = params![target.id, update::OWN[0].kind, kept.on()];
         self.0.execute(sql, args)?;
+        drop(guard);
+        // The outfits are safe, so a problem here only means that old ones take up space for longer.
+        if let Err(failure) = self.tidy_outfits() {
+            logs::error(format!("Old outfits: {}", failure.message));
+        }
         Ok(kept)
+    }
+
+    /// Puts the build before the last one back, and says what the user had decided for it. Its files
+    /// go back into the folder too, so BodySlide has nothing to do. Doing this again brings the last
+    /// one back.
+    pub(crate) fn last_outfits(
+        &mut self,
+        target: &Target,
+        mut progress: impl FnMut(Progress) -> bool,
+    ) -> Result<Answers> {
+        check(&self.0, target)?;
+        let folder = self.outfits_folder(target)?;
+        let last = self.last_made(&read_rows(&self.0, &target.id)?, SUBJECT)?;
+        let on = last.as_ref().map(|(_, row)| &*row.variant_id);
+        let id = self.build_before(&folder, on)?.ok_or(NO_EARLIER)?;
+        let record = fs::read(record(&folder, &id))?;
+        let guard = library::wait(&self.1, &mut progress)?;
+        let files = {
+            let sql = "SELECT digest,display_path,bytes FROM variant_files WHERE variant_id=?1";
+            let mut find = self.0.prepare(sql)?;
+            let all = find.query_map([&id], |r| {
+                Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?, r.get(2)?))
+            })?;
+            all.collect::<rusqlite::Result<Vec<(_, _, u64)>>>()?
+        };
+        let mut copies = Vec::new();
+        for (digest, path, _) in &files {
+            let blob = library::object(&self.1, digest, false)?;
+            if !blob.is_file() {
+                return Err(NO_EARLIER);
+            }
+            copies.push((blob, folder.join(path)));
+        }
+        let _room = Room::new(&folder, files.iter().map(|(_, _, bytes)| bytes).sum())?;
+        leave(&folder)?;
+        // If this ends too early, nobody knows what is in the folder, and a build makes it all again.
+        gone(fs::remove_file(folder.join(RECORD)))?;
+        for entry in fs::read_dir(&folder)? {
+            let entry = entry?;
+            if entry.file_type()?.is_dir() {
+                fs::remove_dir_all(entry.path())?;
+            }
+        }
+        let copy = |(blob, file): &(PathBuf, PathBuf)| {
+            fs::create_dir_all(file.parent().unwrap_or(&folder))?;
+            // BodySlide has to write into it later, so it gets nothing else from the library.
+            std::io::copy(&mut File::open(blob)?, &mut File::create(file)?)?;
+            Ok(())
+        };
+        threads::look(&copies, copy, "Copying files", &mut progress)?;
+        drop(guard);
+        fs::write(folder.join(RECORD), record)?;
+        // The user wants these, whatever has changed since then.
+        let reads = self.sees(&target.id, &update::OWN[0])?;
+        self.saw(&target.id, &update::OWN[0], reads.as_deref(), None)?;
+        self.keep_outfits(target, progress)?;
+        Ok(Answers::saved(&fs::read(folder.join(LIST))?))
+    }
+
+    /// The build before the one that the profile has, if it is still there.
+    fn build_before(&self, folder: &Path, on: Option<&str>) -> Result<Option<String>> {
+        let id = fs::read_to_string(folder.join(BEFORE)).ok();
+        let Some(id) = id.filter(|id| on.is_some_and(|on| on != id)) else {
+            return Ok(None);
+        };
+        let known = "SELECT 1 FROM variants WHERE id=?1";
+        let known = self.0.prepare(known)?.exists([&id])?;
+        Ok(Some(id).filter(|id| known && record(folder, id).is_file()))
+    }
+
+    /// Deletes builds that no profile has, but not the one before the last of each profile.
+    fn tidy_outfits(&mut self) -> Result<()> {
+        let sql = "SELECT id FROM profiles";
+        let mut all = self.0.prepare(sql)?;
+        let profiles = all.query_map([], |r| r.get(0))?;
+        let (mut wanted, mut folders) = (HashSet::new(), Vec::new());
+        for id in profiles.collect::<rusqlite::Result<Vec<String>>>()? {
+            // Looking would make the folder of a profile that never had one.
+            if self.1.join("profiles").join(&id).is_dir() {
+                let folder = self.outfits_folder(&Target { id, revision: 0 })?;
+                match fs::read_to_string(folder.join(BEFORE)) {
+                    Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+                        return Err(error.into())
+                    }
+                    id => wanted.extend(id),
+                }
+                folders.push(folder);
+            }
+        }
+        let sql = "SELECT v.id FROM variants v JOIN archives a ON a.variant_id=v.id
+            WHERE a.filename=?1 AND v.id LIKE ?2||'%'
+              AND NOT EXISTS(SELECT 1 FROM profile_mods WHERE variant_id=v.id)
+              AND NOT EXISTS(SELECT 1 FROM file_winners WHERE variant_id=v.id)
+              AND NOT EXISTS(SELECT 1 FROM collection_mods WHERE v.id IN (variant_id,changes_id))";
+        let mut find = self.0.prepare(sql)?;
+        let old = find.query_map([made_from(SUBJECT), MADE.into()], |r| r.get(0))?;
+        let old = old.collect::<rusqlite::Result<Vec<String>>>()?;
+        drop((all, find));
+        for id in old.iter().filter(|id| !wanted.contains(*id)) {
+            self.remove_version(id)?;
+            for folder in &folders {
+                gone(fs::remove_file(record(folder, id)))?;
+            }
+        }
+        Ok(())
     }
 
     /// Makes a mod of these files, by their keys, and turns it on in the profile, in place of the
@@ -450,6 +589,28 @@ impl Ready {
     }
 }
 
+/// Where the program's record of a build is while the folder has another one.
+fn record(folder: &Path, id: &str) -> PathBuf {
+    folder.join(format!("Atrium build {id}.txt"))
+}
+
+/// What is in the folder is about to change, so it is no longer the version that was made of it.
+fn leave(folder: &Path) -> Result<()> {
+    let now = folder.join(RECORD);
+    if let Ok(id) = fs::read_to_string(folder.join(KEPT)) {
+        if !id.is_empty() && now.is_file() {
+            fs::copy(now, record(folder, &id))?;
+        }
+    }
+    gone(fs::remove_file(folder.join(KEPT)))
+}
+fn gone(removed: std::io::Result<()>) -> Result<()> {
+    match removed {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => Err(error.into()),
+        _ => Ok(()),
+    }
+}
+
 fn how_far(file: &Path) -> Option<(u64, u64)> {
     let text = fs::read_to_string(file).ok()?;
     let (done, all) = text.split_once(' ')?;
@@ -582,6 +743,199 @@ mod tests {
         build(&world, &["Other"]).unwrap();
         assert_eq!(keep(&mut world).made, Made::Updated);
         assert_eq!(ask(&world, &["Other"]).unwrap()["needed"], false);
+    }
+
+    /// The versions with outfits that the library has.
+    fn builds(world: &World) -> Vec<String> {
+        let sql = "SELECT variant_id FROM archives WHERE filename=?1 ORDER BY variant_id";
+        let mut find = world.store.0.prepare(sql).unwrap();
+        let all = find.query_map([made_from(SUBJECT)], |r| r.get(0)).unwrap();
+        all.collect::<rusqlite::Result<_>>().unwrap()
+    }
+    fn back(world: &mut World) -> Result<Value> {
+        let target = world.target();
+        let answers = world.store.last_outfits(&target, |_| true)?;
+        world.rows = read_rows(&world.store.0, &target.id).unwrap();
+        world.saved();
+        Ok(json!(answers))
+    }
+
+    #[test]
+    fn the_build_before_the_last_one_can_come_back() {
+        let mut world = world();
+        assert_eq!(back(&mut world).unwrap_err().code, "NO_EARLIER");
+        build(&world, &["Mine"]).unwrap();
+        let mine = keep(&mut world).id;
+        deploy(&mut world);
+        // There was none before the first one.
+        assert_eq!(ask(&world, &["Mine"]).unwrap()["earlier"], Value::Null);
+        assert_eq!(back(&mut world).unwrap_err().code, "NO_EARLIER");
+        build(&world, &["Other"]).unwrap();
+        let other = keep(&mut world).id;
+        deploy(&mut world);
+        let now = ask(&world, &["Other"]).unwrap();
+        assert!(
+            now["earlier"].as_i64().unwrap() > 1_700_000_000_000,
+            "{now}"
+        );
+        assert_eq!(builds(&world).len(), 2);
+
+        // The mods have changed since then.
+        let changed = "UPDATE seen SET reads='others' WHERE kind='outfits'";
+        world.store.0.execute(changed, []).unwrap();
+        // Its files, its answers and its record are back, so there is nothing to build.
+        let answers = back(&mut world).unwrap();
+        let expected = json!({ "bodies": ["3BA"], "presets": ["3BA=Mine"] });
+        assert_eq!(answers, expected);
+        assert_eq!(world.rows.last().map(|row| &row.variant_id), mine.as_ref());
+        deploy(&mut world);
+        assert_eq!(read(&world, IRON), "Mine: iron");
+        let now = ask(&world, &["Mine"]).unwrap();
+        assert_eq!((&now["needed"], &now["saved"]), (&json!(false), &expected));
+        // Nor does an update want to build the other one again.
+        let sql = "SELECT reads,variant_id FROM seen WHERE kind='outfits'";
+        let seen = |r: &rusqlite::Row<'_>| Ok((r.get(0)?, r.get(1)?));
+        let seen = world.store.0.query_row(sql, [], seen).unwrap();
+        let reads = world.store.sees("default", &update::OWN[0]).unwrap();
+        assert_eq!(seen, (reads, mine));
+        // The same again brings back the other one.
+        back(&mut world).unwrap();
+        assert_eq!(world.rows.last().map(|row| &row.variant_id), other.as_ref());
+        deploy(&mut world);
+        assert_eq!(read(&world, SILK), "Other: silk");
+        assert_eq!(ask(&world, &["Other"]).unwrap()["needed"], false);
+        assert_eq!(builds(&world).len(), 2);
+
+        // Also after a build that was stopped, when nobody knows what is in the folder.
+        fs::write(data(&world).join(SETS).join("hang"), "").unwrap();
+        let target = world.target();
+        let program = world.store.outfits_start(&target).unwrap();
+        let answers = self::answers(&["Third"]);
+        let stopped =
+            world
+                .store
+                .build_outfits(stand_in(), Some(&program), &target, &answers, &mut |now| {
+                    now.done == 0
+                });
+        assert_eq!(stopped.unwrap_err().code, "CANCELLED");
+        fs::remove_file(data(&world).join(SETS).join("hang")).unwrap();
+        assert_eq!(back(&mut world).unwrap(), expected);
+        assert_eq!(ask(&world, &["Mine"]).unwrap()["needed"], false);
+
+        // Without all of its files, nothing changes.
+        let sql = "SELECT digest FROM variant_files WHERE variant_id=?1 AND path_key=?2";
+        let find = |r: &rusqlite::Row<'_>| r.get::<_, String>(0);
+        let digest = world.store.0.query_row(sql, params![other, IRON], find);
+        fs::remove_file(world.store.1.join("blobs").join(digest.unwrap())).unwrap();
+        assert_eq!(back(&mut world).unwrap_err().code, "NO_EARLIER");
+        assert_eq!(ask(&world, &["Mine"]).unwrap()["needed"], false);
+    }
+
+    #[test]
+    fn going_back_can_be_stopped() {
+        let mut world = world();
+        for preset in ["Mine", "Other"] {
+            build(&world, &[preset]).unwrap();
+            keep(&mut world);
+        }
+        let target = world.target();
+        let stopped = world
+            .store
+            .last_outfits(&target, |now| now.stage != "Copying files");
+        assert_eq!(stopped.unwrap_err().code, "CANCELLED");
+        // The folder has parts of both, so the next build makes everything.
+        let folder = world.store.outfits_folder(&target).unwrap();
+        assert!(!folder.join(RECORD).exists());
+        deploy(&mut world);
+        assert_eq!(read(&world, IRON), "Other: iron");
+        assert_eq!(ask(&world, &["Other"]).unwrap()["needed"], true);
+        back(&mut world).unwrap();
+        deploy(&mut world);
+        assert_eq!(read(&world, IRON), "Mine: iron");
+    }
+
+    #[test]
+    fn older_builds_are_deleted_unless_a_profile_needs_them() {
+        let mut world = world();
+        build(&world, &["Mine"]).unwrap();
+        let first = keep(&mut world).id.unwrap();
+        deploy(&mut world);
+        let bytes = |all: &Value| all["bytes"].as_u64().unwrap();
+        let one = bytes(&ask(&world, &["Mine"]).unwrap());
+        // Another profile has this one, and stays as it is.
+        let copy = Action::Create {
+            name: "Other".into(),
+            source: Some(world.target()),
+        };
+        world.store.execute(copy).unwrap();
+        let mut last = vec![first.clone()];
+        for preset in ["B", "C", "D"] {
+            build(&world, &[preset]).unwrap();
+            last.push(keep(&mut world).id.unwrap());
+        }
+        let mut expected = [&last[0], &last[2], &last[3]].map(Clone::clone);
+        expected.sort();
+        assert_eq!(builds(&world), expected);
+        let folder = world.store.outfits_folder(&world.target()).unwrap();
+        let there = |id: &String| record(&folder, id).exists();
+        assert_eq!(
+            last.iter().map(there).collect::<Vec<_>>(),
+            [true, false, true, false]
+        );
+        deploy(&mut world);
+        // The folder has the last one too.
+        let all = bytes(&ask(&world, &["D"]).unwrap());
+        assert!(one > 0 && all > one && all < 4 * one, "{one} {all}");
+
+        // A mod that somebody made of them by hand is no build.
+        let mesh = world.dir.path().join("by hand.nif");
+        fs::write(&mesh, "by hand").unwrap();
+        let file = (IRON.to_owned(), mesh, IRON.to_owned(), false);
+        let target = world.target();
+        let files = [(IRON.to_owned(), file)].into();
+        let own = world
+            .store
+            .keep_files(&target, "BodySlide x64", files, &mut |_| true);
+        let own = own.unwrap().id.unwrap();
+        world.rows = read_rows(&world.store.0, &target.id).unwrap();
+        world.saved();
+        world.rows.pop();
+        world.save();
+        deploy(&mut world);
+        build(&world, &["E"]).unwrap();
+        keep(&mut world);
+        let sql = "SELECT 1 FROM variants WHERE id=?1";
+        assert!(world.store.0.prepare(sql).unwrap().exists([own]).unwrap());
+        assert_eq!(builds(&world).len(), 3);
+    }
+
+    #[test]
+    fn a_profile_from_before_gets_the_build_that_is_there() {
+        let mut world = world();
+        let mut events = Vec::new();
+        for preset in ["A", "B", "C", "D"] {
+            build(&world, &[preset]).unwrap();
+            keep(&mut world);
+            let sql = "SELECT MAX(id) FROM events WHERE kind='profile'";
+            let last = world.store.2.db().query_row(sql, [], |r| r.get(0));
+            events.push(last.unwrap());
+        }
+        let now = world.rows.last().unwrap().variant_id.clone();
+        world.rows.pop();
+        world.save();
+        let target = world.target();
+        let moment = |event| crate::history::Moment {
+            profile_id: target.id.clone(),
+            event: Some(event),
+        };
+        // The first one is gone, and the last one is the newest that there is.
+        let back = world
+            .store
+            .restore_profile(target.clone(), &moment(events[0]));
+        let back = back.unwrap();
+        assert_eq!(back.missing, [""; 0]);
+        let rows = &back.workspace.profiles[0].rows;
+        assert_eq!((rows.len(), &rows.last().unwrap().variant_id), (3, &now));
     }
 
     #[test]

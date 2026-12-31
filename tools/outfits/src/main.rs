@@ -57,6 +57,8 @@ atrium-outfits build <Data folder> <output folder>
                         in the Data folder. Each line has a mesh, a tab, and the file or nothing
   --mods <file>         Names the mods. Each line has a file in the Data folder, a tab, and the mod.
                         A mod that comes later wins over those before it
+  --free <bytes>        How much space the drive has. Without enough for the build and for a copy of
+                        everything that is built, nothing starts
   --until-closed        Stops, and BodySlide too, as soon as its standard input is closed
 
 Ends with 0 if all is well, 1 after an error, 2 if meshes are missing.";
@@ -66,6 +68,7 @@ struct Input {
     json: bool,
     beneath: Option<PathBuf>,
     mods: Option<PathBuf>,
+    free: Option<u64>,
     until_closed: bool,
     data: PathBuf,
     output: Option<PathBuf>,
@@ -76,7 +79,7 @@ struct Input {
 fn input(mut args: impl Iterator<Item = String>) -> Result<Input, String> {
     let mut plain = Vec::new();
     let mut program = None;
-    let (mut beneath, mut mods) = (None, None);
+    let (mut beneath, mut mods, mut free) = (None, None, None);
     let (mut json, mut until_closed) = (false, false);
     let mut answers = Answers::default();
     while let Some(arg) = args.next() {
@@ -117,6 +120,11 @@ fn input(mut args: impl Iterator<Item = String>) -> Result<Input, String> {
             "--bodyslide" => program = Some(PathBuf::from(value()?)),
             "--beneath" => beneath = Some(PathBuf::from(value()?)),
             "--mods" => mods = Some(PathBuf::from(value()?)),
+            "--free" => {
+                let bytes = value()?;
+                let odd = |_| format!("{bytes} is not a number of bytes.");
+                free = Some(bytes.parse().map_err(odd)?);
+            }
             "--json" => json = true,
             "--until-closed" => until_closed = true,
             option if option.starts_with("--") => return Err(HELP.into()),
@@ -140,6 +148,7 @@ fn input(mut args: impl Iterator<Item = String>) -> Result<Input, String> {
         json,
         beneath,
         mods,
+        free,
         until_closed,
         data,
         output,
@@ -252,6 +261,15 @@ fn run(input: Input) -> Result<u8, String> {
             return Err("There is nothing to build: no body was found.".into());
         }
         let program = program.ok_or(format!("BodySlide is not in {}.", folder.display()))?;
+        let room = room(&project, &plan, state);
+        if input.free.is_some_and(|free| free < room) {
+            let size = |bytes: u64| format!("{:.1} GB", bytes as f64 / f64::from(1 << 30));
+            return Err(format!(
+                "This build needs about {}, but the drive only has {} free. Make some space, then try again.",
+                size(room),
+                size(input.free.unwrap_or_default())
+            ));
+        }
         let needed = needed(&plan, state) || !failed.is_empty();
         failed = build(&project, &plan, &program, state).map_err(|e| e.to_string())?;
         let builds = plan.builds.iter();
@@ -491,6 +509,27 @@ fn failed_before<'a>(plan: &'a Plan, state: &State) -> Vec<&'a Set> {
     builds
         .flat_map(|b| to_do(b, state, Status::Failed))
         .collect()
+}
+
+/// About how many bytes a build writes, by the meshes that BodySlide starts from. Atrium then makes a
+/// mod of everything, also of what was built before, and for a moment has both.
+fn room(project: &Project, plan: &Plan, state: &State) -> u64 {
+    let size = |file: &Path| fs::metadata(file).map_or(0, |file| file.len());
+    let (mut new, mut old) = (0, 0);
+    for (build, set) in plan
+        .builds
+        .iter()
+        .flat_map(|b| b.sets.iter().map(move |set| (b, set)))
+    {
+        let meshes = set.meshes();
+        if state.status(build, set) == Status::Built {
+            old += meshes.iter().map(|m| size(&state.path(m))).sum::<u64>();
+        } else {
+            let one = project.shapes(set).map_or(0, |file| size(&file));
+            new += one * meshes.len() as u64;
+        }
+    }
+    if new == 0 { 0 } else { 2 * new + old }
 }
 
 /// Runs BodySlide once for each body that needs it and returns the sets that it did not build.

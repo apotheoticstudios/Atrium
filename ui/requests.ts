@@ -13,7 +13,7 @@ import type {
   Verified,
 } from './history'
 import type { ModSettings, SettingsMod, Theirs } from './modsettings'
-import type { Outfits } from './outfits'
+import type { OutfitAnswers, Outfits } from './outfits'
 import type { Clothing, ClothingModel, ClothingPicture } from './clothing'
 import type { Looks, LooksPlayed, TattooPicture } from './looks'
 import type { Card } from './people'
@@ -239,6 +239,8 @@ export type Answers = {
   buildOutfits: Outfits | null
   /** Makes a mod of what was built. If nothing was, its last version is still in the profile. */
   keepOutfits: MadeMod
+  /** Puts the build before the last one back, and says what was chosen for it. */
+  lastOutfits: OutfitAnswers
   clothing: Clothing
   /** One for each of `things`, in the same order. */
   clothingPictures: ClothingPicture[]

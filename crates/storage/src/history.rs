@@ -7,12 +7,13 @@ use crate::{
     events::{self, Events},
     library,
     logs::{self, Level, Source},
-    mutate,
+    mutate, outfits,
     path_key::fold,
     plugins::{self, Line},
     priority::{self, Hidden},
-    profile_data, read_rows, snapshot, Action, Failure, Policy, Profile, Result, Row, Rule, Store,
-    Target, Workspace,
+    profile_data, read_rows,
+    runs::made_from,
+    snapshot, Action, Failure, Policy, Profile, Result, Row, Rule, Store, Target, Workspace,
 };
 use flate2::{read::ZlibDecoder, write::ZlibEncoder, Compression};
 use rusqlite::{params, Connection, OptionalExtension, TransactionBehavior};
@@ -531,17 +532,31 @@ impl Store {
         let (mut families, mut on) = (HashSet::new(), HashSet::new());
         {
             let mut find = tx.prepare("SELECT 1 FROM variants WHERE id=?1")?;
+            // Atrium deletes old builds of outfits. The one that the profile has now, or else the
+            // newest, is better than none, and Atrium says if it is out of date.
+            let mut other = tx.prepare(
+                "SELECT v.id FROM variants v JOIN archives a ON a.variant_id=v.id
+                 LEFT JOIN profile_mods p ON p.variant_id=v.id AND p.profile_id=?3
+                 WHERE v.mod_id=?1 AND a.filename=?2
+                 ORDER BY p.profile_id IS NULL,a.added DESC LIMIT 1",
+            )?;
             for (version, enabled) in &state.mods {
-                if !find.exists([&version.variant_id])? {
-                    missing.push(version.label());
-                    continue;
+                let mut id = version.variant_id.clone();
+                if find.exists([&id])? {
+                    if *enabled {
+                        on.insert(version.variant_id.as_str());
+                    }
+                } else {
+                    let args = [&version.mod_id, &made_from(outfits::SUBJECT), &target.id];
+                    let Some(build) = other.query_row(args, |r| r.get(0)).optional()? else {
+                        missing.push(version.label());
+                        continue;
+                    };
+                    id = build;
                 }
                 families.insert(version.mod_id.as_str());
-                if *enabled {
-                    on.insert(version.variant_id.as_str());
-                }
                 rows.push(Row {
-                    variant_id: version.variant_id.clone(),
+                    variant_id: id,
                     enabled: *enabled,
                 });
             }

@@ -69,6 +69,10 @@ export type Outfits = {
   mods: Record<string, string>
   /** The answers that the profile was built with, such as after somebody copied it. */
   saved: OutfitAnswers | null
+  /** When the build before the last one was made, if it can come back. */
+  earlier: number | null
+  /** What the outfits of all builds take up. */
+  bytes: number
   unknownBodies: string[]
   /** Outfits with the name of another one, which BodySlide does not see. */
   twice: string[]

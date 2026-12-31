@@ -74,6 +74,39 @@ test('a build says how far it is, how long it takes, and can be stopped', async 
   await act(async () => root.unmount())
 })
 
+test('after the last outfit there is nothing to stop, and the list is right at once', async () => {
+  let keep: (mod: unknown) => void = () => {}
+  const left = { needed: false, installed: [['3BA'], []], builds: [], failed: [], causes: [] }
+  const desk = {
+    ask: async (type: string) => {
+      if (type === 'keepOutfits') return new Promise((yes) => (keep = yes))
+      return type === 'buildOutfits' ? left : PLAN
+    },
+    progress: async () => () => {},
+  } as unknown as Desk
+  const deployed = {}
+  let shelf: ReturnType<typeof useOutfits>
+  function Shelf() {
+    shelf = useOutfits({
+      ...{ there: true, desk, profile: 'default', deployed, busy: false, done: true },
+      save: async () => target,
+      newest: async () => ({ target, open: true, name: 'Default' }),
+      added: async () => {},
+      deploy: async () => {},
+      show: () => {},
+    })
+    return null
+  }
+  const root = createRoot(document.createElement('div'))
+  await act(async () => root.render(<Shelf />))
+  expect(shelf!.plan!.needed).toBe(true)
+  await act(async () => shelf.build())
+  expect([shelf!.building, shelf!.finishing, shelf!.plan!.needed]).toEqual([true, true, false])
+  await act(async () => keep({ name: 'Outfits Output', made: 'new' }))
+  expect([shelf!.building, shelf!.finishing]).toEqual([false, false])
+  await act(async () => root.unmount())
+})
+
 test('the same versions of many outfits of a mod are one choice', () => {
   const several = (mesh: string, sets: string[], versions: string[], mods: string[]) => ({
     ...{ mesh, sets, versions, chosen: sets[0]!, automatic: { name: sets[0]!, why: null } },

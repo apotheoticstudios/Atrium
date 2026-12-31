@@ -237,6 +237,10 @@ pub enum Request {
     KeepOutfits {
         target: Target,
     },
+    /// Puts the build before the last one back.
+    LastOutfits {
+        target: Target,
+    },
     /// Makes the results again that are out of date, with the lists that the profile has.
     Update {
         target: Target,
@@ -456,6 +460,7 @@ impl Request {
                 | Self::CaptureOutput { .. }
                 | Self::BuildOutfits { .. }
                 | Self::KeepOutfits { .. }
+                | Self::LastOutfits { .. }
                 | Self::Update { .. }
                 | Self::KeepClothing { .. }
                 | Self::KeepLooks { .. }
@@ -668,6 +673,7 @@ impl Store {
                 json!(self.update(programs, &target, outfits, yes, &mut progress)?)
             }
             Request::KeepOutfits { target } => json!(self.keep_outfits(&target, progress)?),
+            Request::LastOutfits { target } => json!(self.last_outfits(&target, progress)?),
             Request::Clothing { target, rules } => {
                 json!(self.clothing(clothing::PROGRAM.find(), &target, &rules)?)
             }

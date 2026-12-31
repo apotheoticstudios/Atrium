@@ -9,7 +9,8 @@ import { RailLine } from './Rail'
 import { Turned } from './Turned'
 import { together, type OutfitShelf } from './builds'
 import type { Wardrobe } from './dress'
-import { count, fileName, sized } from './words'
+import { bytes } from './format'
+import { count, fileName, moment, sized } from './words'
 
 const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1)
 /** How many lines a list has at once. */
@@ -69,7 +70,7 @@ export function Outfits({
   children: ReactNode
 }) {
   const { plan, looking, error, building, at: far, choice, choose, clear, undo } = outfits
-  const { again, build, stop } = outfits
+  const { again, build, restore, restoring, finishing, stop } = outfits
   const pictures = usePictures(
     wardrobe.pictures,
     building || wardrobe.busy || !!deploy,
@@ -109,6 +110,10 @@ export function Outfits({
   const lacks = plan && !plan.bodySlide && (needed || failed.length > 0)
   const state = deploy ? (
     (off ?? `Deploy ${name} to build its outfits.`)
+  ) : restoring ? (
+    'Restoring the previous build. You can close this window.'
+  ) : finishing ? (
+    'Finishing up. You can close this window.'
   ) : building ? (
     // A screen reader would say each number.
     <>
@@ -158,9 +163,13 @@ export function Outfits({
       Deploy
     </button>
   ) : building ? (
-    <button className="at-btn t-strong" onClick={stop}>
-      Stop
-    </button>
+    // Half of an old build is no use to anybody.
+    !restoring &&
+    !finishing && (
+      <button className="at-btn t-strong" onClick={stop}>
+        Stop
+      </button>
+    )
   ) : error?.code === 'NO_SETS' ? (
     more
   ) : !plan ? (
@@ -520,7 +529,32 @@ export function Outfits({
     >
       <section className="at-pane outfits" key={isRules ? GENERAL : (list?.title ?? who?.name)}>
         {isRules ? (
-          <Rules plan={plan} choice={choice} disabled={building} choose={choose} />
+          <>
+            <Rules plan={plan} choice={choice} disabled={building} choose={choose} />
+            {plan.saved && (
+              <Part
+                title="Previous build"
+                about={
+                  (plan.earlier
+                    ? `From ${moment(plan.earlier)}. Restore brings back its outfits and choices. You can switch back the same way.`
+                    : 'After your next build, you can return to this one here.') +
+                  ` All outfits together use ${bytes(plan.bytes)}.`
+                }
+                aside={
+                  plan.earlier && (
+                    <button
+                      className="at-btn t-strong"
+                      disabled={!!off || building || looking}
+                      {...hint(off)}
+                      onClick={restore}
+                    >
+                      Restore
+                    </button>
+                  )
+                }
+              />
+            )}
+          </>
         ) : list?.title === ALL ? (
           <>
             <p className="t-body">{list.about}</p>

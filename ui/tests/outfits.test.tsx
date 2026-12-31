@@ -130,6 +130,42 @@ test('one press builds the outfits, makes them a mod and deploys it', async () =
   expect((await profile()).rows).toHaveLength(3)
 })
 
+test('the build before the last one comes back with its choices', async () => {
+  await open()
+  const about = () => [...document.querySelectorAll('.at-bench .part')].at(-1)!.textContent
+  const make = async (shape: string) => {
+    await press(build()!.textContent!)
+    await until(() => read(IRON) === `${shape}: iron`)
+    await until(() => status() === '2 outfits up to date.')
+  }
+  await go('General')
+  expect(about()).not.toContain('Previous build')
+  await make('Mine')
+  expect(about()).toContain('Previous buildAfter your next build, you can return to this one here.')
+  expect(button('Restore')).toBeUndefined()
+  await go('Women')
+  await choose('Shape for 3BA', 'Other')
+  await until(() => build())
+  await make('Other')
+  await go('General')
+  expect(about()).toMatch(/From \d+ \w+, \d\d:\d\d\. Restore .* All outfits together use \d+ B\./)
+
+  await press('Restore')
+  await until(() => text('.at-note').includes('Previous build restored'))
+  expect(read(IRON)).toBe('Mine: iron')
+  await until(() => status() === '2 outfits up to date.')
+  await go('Women')
+  expect(chosen('Shape for 3BA')).toBe('Automatic')
+  expect(build()).toBeUndefined()
+  // The same again brings back the last one.
+  await go('General')
+  await press('Restore')
+  await until(() => read(IRON) === 'Other: iron')
+  await until(() => status() === '2 outfits up to date.')
+  await go('Women')
+  expect(chosen('Shape for 3BA')).toBe('Other')
+})
+
 test('changes of the profile are deployed first', async () => {
   await open()
   await choose('Shape for 3BA', 'Mine')
@@ -304,6 +340,8 @@ const PLAN: Outfits = {
   noFiles: ['meshes\\a\\one', 'meshes\\a\\two', 'meshes\\odd'],
   mods: { 'meshes\\a\\one': 'Old Robes 1.0', 'meshes\\a\\two': 'Old Robes 1.0' },
   saved: null,
+  earlier: null,
+  bytes: 0,
   unknownBodies: ['Oak Nude'],
   twice: ['Twin'],
   unreadable: ['Odd'],
