@@ -1,10 +1,11 @@
 //! Does random things to made-up mods and a made-up game: deploys, purges, stops, kills, edits by
-//! something else. After each one, the folder has to be what a very simple model says. It knows
-//! files only by their text.
+//! something else, restored backups. After each one, the folder has to be what a very simple model
+//! says. It knows files only by their text.
 //!
 //! `SEED=100 SEEDS=50 cargo test -p atrium-storage random_steps` tries other steps.
 use super::*;
 use crate::{
+    backups,
     folders::Tidy,
     journal::{
         probe::{PROBE, SKIP_FLUSH},
@@ -83,6 +84,8 @@ const WRITES: [&str; 13] = [
 
 /// Texts by lowercase path.
 type Files = BTreeMap<String, String>;
+/// Numbers of the mods, and whether they are on, for each profile.
+type Rows = [Vec<(usize, bool)>; 2];
 
 struct Mod {
     /// None while it is deleted.
@@ -99,9 +102,10 @@ struct Lab {
     random: Random,
     mods: Vec<Mod>,
     profiles: Vec<Target>,
-    /// Numbers of the mods, and whether they are on, for each profile.
-    rows: [Vec<(usize, bool)>; 2],
+    rows: Rows,
     deployed: Option<usize>,
+    /// The rows and the mods at the time of the newest backup.
+    backup: Option<(Rows, Vec<Option<String>>)>,
 
     game: Files,
     placed: BTreeMap<String, Placed>,
@@ -154,6 +158,7 @@ impl Lab {
             profiles: Vec::new(),
             rows: Default::default(),
             deployed: None,
+            backup: None,
             game: Files::new(),
             placed: BTreeMap::new(),
             released: BTreeMap::new(),
@@ -251,7 +256,7 @@ impl Lab {
         let profile = self.random.below(2);
         let row = self.random.below(self.rows[profile].len().max(1));
         let any = !self.rows[profile].is_empty();
-        let what = self.random.below(20);
+        let what = self.random.below(22);
         let said = match what {
             0..=4 if any => {
                 self.rows[profile][row].1 ^= true;
@@ -289,11 +294,28 @@ impl Lab {
                     }
                 }
             }
+            20 | 21 => self.back_up_or_restore(),
             13 | 14 if self.deployed.is_some() => return self.deploy(None),
             _ => return self.deploy(Some(profile)),
         };
         self.log.push(said);
         false
+    }
+    /// What is deployed and the settings that somebody changed stay as they are now, whatever the
+    /// backup says. The files of a mod that was deleted since would be gone.
+    fn back_up_or_restore(&mut self) -> String {
+        let mods: Vec<_> = self.mods.iter().map(|one| one.id.clone()).collect();
+        let catalogue = self.world.store.catalogue();
+        if let Some((rows, _)) = self.backup.take_if(|(_, then)| *then == mods) {
+            let newest = &backups::list(&catalogue)[0].name;
+            backups::restore_next_time(&catalogue, newest).unwrap();
+            self.restart();
+            self.rows = rows;
+            return "restore".into();
+        }
+        backups::make(&self.world.store.0, &catalogue, None).unwrap();
+        self.backup = Some((self.rows.clone(), mods));
+        "back up".into()
     }
     /// Something else than Atrium changes a file.
     fn edit(&mut self) -> String {
