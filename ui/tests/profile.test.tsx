@@ -68,6 +68,26 @@ test('changes save themselves, survive a restart and can be undone', async () =>
   expect(labelled('Oak').getAttribute('aria-checked')).toBe('false')
 })
 
+test('the arrow keys go through the mods, on the same kind of button', async () => {
+  await twoMods()
+  await mount()
+  await visit('mods')
+  const at = () => document.activeElement!.getAttribute('aria-label')
+  labelled('Oak').focus()
+  await key(document.activeElement!, 'ArrowDown')
+  expect(at()).toBe('Snow')
+  await key(document.activeElement!, 'ArrowUp')
+  await key(document.activeElement!, 'ArrowUp')
+  expect(at()).toBe('Oak')
+  labelled('Move Oak').focus()
+  await key(document.activeElement!, 'End')
+  expect(at()).toBe('Move Snow')
+  // With Alt they still move the mod itself.
+  await key(document.activeElement!, 'Home', { altKey: true })
+  await saved()
+  expect(mods()).toEqual(['Snow', 'Oak'])
+})
+
 test('a mod held at the edge of the list keeps the list scrolling until it is dropped', async () => {
   await twoMods()
   await mount()
@@ -102,10 +122,7 @@ test('a mod held at the edge of the list keeps the list scrolling until it is dr
   await wait(100)
   expect(by).toHaveLength(count)
   await saved()
-  const names = [...document.querySelectorAll('.at-modlist .at-mod .name')].map(
-    (e) => e.textContent,
-  )
-  expect(names).toEqual(['Snow', 'Oak'])
+  expect(mods()).toEqual(['Snow', 'Oak'])
 })
 
 test('a search or another order hides the handles and changes nothing', async () => {

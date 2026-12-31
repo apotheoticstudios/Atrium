@@ -18,6 +18,7 @@ import type { Notes } from './notes'
 import { hint } from './Hint'
 import type { Newer, Nexus } from './nexus'
 import { NameSection } from './NameSection'
+import { goal } from './select'
 import { endOf, landing, layout, moveLine, split, step, type Line } from './sections'
 import type { Page } from './Sidebar'
 import { idOf, useDetails, Versions } from './Versions'
@@ -367,6 +368,17 @@ export function Mods({
           if ((e.target as Element).closest('button')) return
           const own = rowOf(e.target) && lineOf(rowOf(e.target)!).row
           if (own) setDetailed(own.variantId)
+        }}
+        onKeyDown={(e) => {
+          const button = (e.target as Element).closest('.at-mod button')
+          if (!button || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
+          const every = [...e.currentTarget.querySelectorAll<HTMLElement>('.at-mod')]
+          const row = rowOf(button)!
+          const to = goal(e.key, every.indexOf(row), every.length, row, e.currentTarget)
+          if (to === undefined) return
+          e.preventDefault()
+          const same = button.matches('.at-grip') ? '.at-grip' : '.at-state, .at-open'
+          every[to]?.querySelector<HTMLElement>(same)?.focus()
         }}
         onContextMenu={(e) => {
           const row = rowOf(e.target)

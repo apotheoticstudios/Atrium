@@ -2,6 +2,23 @@ import { useState, type KeyboardEvent, type RefObject } from 'react'
 
 type Keys = { shiftKey?: boolean; ctrlKey?: boolean; metaKey?: boolean }
 
+/** The place in a list that a key leads to, if it is a key for that. */
+export function goal(
+  key: string,
+  at: number,
+  size: number,
+  line: HTMLElement,
+  list: HTMLElement | null,
+): number | undefined {
+  const last = size - 1
+  // The head takes one line, and one of the old page stays in view.
+  const page = Math.max(1, Math.floor((list?.clientHeight ?? 0) / (line.offsetHeight || 1)) - 2)
+  return {
+    ...{ ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: last },
+    ...{ PageDown: Math.min(last, at + page), PageUp: Math.max(0, at - page) },
+  }[key]
+}
+
 /** Picks rows as Explorer does. Rows carry their id in `data-id`. */
 export function useSelect(
   table: RefObject<HTMLElement | null>,
@@ -41,15 +58,8 @@ export function useSelect(
   function onKeyDown(e: KeyboardEvent<HTMLElement>) {
     const { id } = (e.target as HTMLElement).dataset
     if (id === undefined) return
-    const at = visible.indexOf(id)
-    const last = visible.length - 1
-    const height = (e.target as HTMLElement).offsetHeight || 1
-    // The head takes one line, and one of the old page stays in view.
-    const page = Math.max(1, Math.floor((table.current?.clientHeight ?? 0) / height) - 2)
-    const to = {
-      ...{ ArrowDown: at + 1, ArrowUp: at - 1, Home: 0, End: last },
-      ...{ PageDown: Math.min(last, at + page), PageUp: Math.max(0, at - page) },
-    }[e.key]
+    const line = e.target as HTMLElement
+    const to = goal(e.key, visible.indexOf(id), visible.length, line, table.current)
     if (to !== undefined) {
       const next = visible[to]
       if (next !== undefined) {
