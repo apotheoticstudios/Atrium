@@ -360,6 +360,7 @@ const TYPES: ClothingTypes = {
   styles: [
     { id: 'elven', name: 'Elven', of: ['heavy', 'light'] },
     { id: 'mage', name: 'Mage', of: ['robes'] },
+    { id: 'mask', name: 'Mask', of: ['hats'] },
   ],
 }
 /** This many things of a mod. */
@@ -1330,7 +1331,13 @@ const RACK: Clothing = {
         'robes/skimpy': some(4, 'Shop.esp', 'Veil'),
         fine: some(5, 'Shop.esp', 'Silk'),
         hats: some(6, 'Shop.esp', 'Hat').map((one) => ({ ...one, place: 'head' })),
+        'hats/mask': some(1, 'Shop.esp', 'Mask').map((one) => ({ ...one, place: 'head' })),
       },
+    },
+    {
+      ...{ ...things, name: 'Skyrim.esm', game: true, worn: 900 },
+      clothes: { heavy: some(9, 'Skyrim.esm', 'Iron'), simple: some(2, 'Skyrim.esm', 'Smock') },
+      common: { simple: 2 },
     },
   ],
 }
@@ -1349,7 +1356,8 @@ test('the sliders say how many wear each type, and never more than all', async (
     [...labelled(title).querySelectorAll('li > :first-child')].map((name) => name.textContent)
   const row = (label: string) => labelled(label).parentElement!.textContent
   expect(names('Clothing types')).toEqual([
-    ...['', 'Light armor', 'Robes', 'Fine clothes', 'Skimpy clothes'],
+    // Many wear the simple clothes of the game, so these are there without a mod.
+    ...['', 'Light armor', 'Robes', 'Fine clothes', 'Simple clothes', 'Skimpy clothes'],
   ])
   expect(names('On top of their clothes')).toEqual(['', 'Hats and hoods'])
   // A slider alone changes nobody else.
@@ -1368,6 +1376,9 @@ test('the sliders say how many wear each type, and never more than all', async (
   const women = { light: 30, skimpy: 50, 'light/elven': 20 }
   expect(await general()).toEqual({ women, men: { skimpy: 5 }, others: true })
   expect(text('.at-pane')).toContain('Women: 100 so far. Men: 5 so far.')
+  // Masks are a subtype that has to be asked for.
+  await press('Hats and hoods')
+  expect(names('On top of their clothes')).toEqual(['', 'Hats and hoods', 'Mask'])
   // What goes on top has its own share.
   await slide('Women: Hats and hoods', 100)
   await slide('Women: Light armor', 0)

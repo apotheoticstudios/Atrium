@@ -58,6 +58,8 @@ export type ClothingMod = {
   clothes: Record<Kind, Garment[]>
   /** Why others have no type. Nobody gets these by themselves. */
   unsorted: Record<string, Garment[]>
+  /** Of the game itself: how many of each type the sliders in General can give. */
+  common?: Record<Kind, number>
   /** What is made for creatures. Nobody gets it by itself. */
   creatures?: Garment[]
   /** How many things are no clothes, such as bodies, hair and what mods need for their work. */

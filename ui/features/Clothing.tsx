@@ -880,7 +880,7 @@ export function Clothing({
         .map((mod) => ({
           value: mod.name,
           name: title(mod),
-          about: amounts(branches(types, countsIn([mod]))),
+          about: amounts(types, branches(types, countsIn([mod]))),
           picture: like(fits(mod) ? now.kinds : [], [mod]),
           off:
             clothes[mod.name] === null
@@ -1079,7 +1079,11 @@ export function Clothing({
   /** The sliders, and what counts for everybody. */
   function overall() {
     const { women, men, others } = general ?? { ...ALL, others: false }
-    const tree = branches(types, countsIn(fresh))
+    const counts = countsIn(fresh)
+    // What many people of the game wear is there for the types that no mod has.
+    for (const { common = {} } of is!.mods)
+      for (const [kind, n] of Object.entries(common)) counts.set(kind, (counts.get(kind) ?? 0) + n)
+    const tree = branches(types, counts)
     const isBody = ({ kind }: { kind: Kind }) => isForBody(types, kind)
     const sum = (sex: Side) =>
       Object.entries(general?.[sex] ?? {}).reduce(
@@ -1407,7 +1411,7 @@ export function Clothing({
     const { all } = closets.get(mod.name)!
     const odd = alike(all.filter((one) => !one.kind && !one.creature && !one.left)).length
     const texts = [
-      amounts(branches(types, countsIn([mod]))),
+      amounts(types, branches(types, countsIn([mod]))),
       odd && `${odd.toLocaleString('en-US')} without a type`,
       mod.worn && `${people(mod.worn)} may wear it already`,
     ]

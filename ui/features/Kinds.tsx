@@ -24,11 +24,12 @@ export function split({ mains }: ClothingTypes, kind: Kind) {
   const skimpy = parts.includes(SKIMPY)
   return { main, skimpy, style: parts.find((one) => one !== SKIMPY && one !== main?.id) }
 }
-/** Whether a type has this one in it. The plain ones never have the skimpy ones. */
+/** Whether a type has this one in it. Skimpy clothes and masks have to be asked for. */
 export function takes(types: ClothingTypes, kind: Kind, one: Kind) {
   const [all, own] = [split(types, kind), split(types, one)]
   return (
     all.skimpy === own.skimpy &&
+    (own.style !== 'mask' || !!all.style) &&
     (!all.main || all.main === own.main) &&
     (!all.style || all.style === own.style)
   )
@@ -93,9 +94,9 @@ export function sorts(types: ClothingTypes, kind: Kind = '', only = types.mains)
   })
 }
 /** "Robes: 3, light armor: 12", by categories. */
-export function amounts(all: Branch[], only?: Branch[]) {
+export function amounts(types: ClothingTypes, all: Branch[], only?: Branch[]) {
   const total = (one: Branch): number =>
-    one.n + one.kids.reduce((n, kid) => (kid.kind.endsWith('/' + SKIMPY) ? n + kid.n : n), 0)
+    one.n + one.kids.reduce((n, kid) => (takes(types, one.kind, kid.kind) ? n : n + kid.n), 0)
   const some = (only ?? all.filter(({ kind }) => kind !== SKIMPY)).filter(total)
   some.sort((a, b) => total(b) - total(a))
   const text = list(
