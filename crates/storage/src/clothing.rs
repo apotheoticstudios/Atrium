@@ -103,6 +103,9 @@ struct Plan {
     problems: Vec<String>,
     npcs: Vec<Dressed>,
     not: Vec<NotDressed>,
+    /// What stays away because it covers too little.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    bare: Vec<Value>,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Dressed {
@@ -113,6 +116,9 @@ struct Dressed {
     /// The game makes several people of this one, and some of them wear one of these instead.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     or: Vec<Named>,
+    /// Shields and weapons of the old outfit.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    keeps: Vec<Named>,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Who {
@@ -563,7 +569,8 @@ mod tests {
             "id": "0xFirst~Guards.esp", "other_records": ["0xSecond~Guards.esp"],
             "name": "First of the Guards", "rule": "Guards", "woman": null,
             "gets": { "id": "0x800", "name": "Silk.esp, Wool.esp", "pieces": ["0x801~Silk.esp"] },
-            "or": [{ "id": "0x802~Silk.esp", "name": "Robe" }]
+            "or": [{ "id": "0x802~Silk.esp", "name": "Robe" }],
+            "keeps": [{ "id": "0x803~Guards.esp", "name": "Shield" }]
         });
         assert_eq!(all["plan"]["npcs"], json!([first]));
         assert_eq!(all["plan"]["not"][0]["why"], "They can follow you.");
@@ -604,11 +611,15 @@ mod tests {
         assert_eq!(json!(both).get("covered"), None);
         let covered = Rules {
             covered: true,
-            ..both
+            ..both.clone()
         };
         assert_eq!(keep(&mut world, &covered).unwrap().made, Made::Updated);
         let saved = &ask(&mut world, &Rules::default()).unwrap()["saved"];
         assert_eq!((saved, &saved["covered"]), (&json!(covered), &json!(true)));
+        let bare = |world: &mut World, rules| ask(world, rules).unwrap()["plan"]["bare"].take();
+        let gown = json!([{ "id": "0x804~Wool.esp", "name": "Gown", "men": false, "women": true }]);
+        assert_eq!(bare(&mut world, &covered), gown);
+        assert_eq!(bare(&mut world, &both), Value::Null);
     }
 
     #[test]

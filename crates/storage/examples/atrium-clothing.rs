@@ -118,6 +118,7 @@ fn write(active: &[&str], rules: &str, output: &Path) -> Value {
                 let piece = format!("0x801~{}", mods[0]);
                 one["gets"] = json!({ "id": "0x800", "name": gets.join(", "), "pieces": [piece] });
                 one["or"] = json!([{ "id": format!("0x802~{}", mods[0]), "name": "Robe" }]);
+                one["keeps"] = json!([{ "id": format!("0x803~{group}.esp"), "name": "Shield" }]);
                 npcs.push(one);
             }
         }
@@ -129,7 +130,10 @@ fn write(active: &[&str], rules: &str, output: &Path) -> Value {
     // Skyrim does not start if this one needs a mod that is gone.
     fs::write(output.join(OWN), plugin(&mods)).unwrap();
     let none = mods.is_empty().then_some("There is no mod with clothes.");
-    json!({ "problems": Vec::from_iter(none), "npcs": npcs, "not": not, "left_out": 1 })
+    let gown = |name| json!({ "id": format!("0x804~{name}"), "name": "Gown", "men": false, "women": true });
+    let bare = mods.iter().filter(|_| rules["covered"] == true).map(gown);
+    let bare: Vec<_> = bare.collect();
+    json!({ "problems": Vec::from_iter(none), "npcs": npcs, "not": not, "bare": bare, "left_out": 1 })
 }
 
 /// The real one looks at the race.
