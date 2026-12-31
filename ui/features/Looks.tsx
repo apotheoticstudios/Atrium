@@ -570,12 +570,13 @@ export function Looks({
   const inkOf = new Map(is.paints.map((one) => [one.name, one]))
   const colours = new Map(is.skins.map(({ name, colour }) => [name, colour]))
   const isMeasured = presets.some(({ form }) => form)
+  const called = new Map<string, typeof presets>()
+  for (const one of presets) called.set(one.name, [...(called.get(one.name) ?? []), one])
   /** One picture of each kind of look: a shape as a plain figure, a skin as its colour. */
   const draw: Record<Bag, Draw> = {
     presets: (name, woman) => {
-      const own = presets.filter(
-        (one) => one.name === name && (woman === undefined || (one.sex === 'female') === woman),
-      )
+      const all = called.get(name) ?? []
+      const own = all.filter(({ sex }) => woman === undefined || (sex === 'female') === woman)
       const isWoman = own.some(({ sex }) => sex === 'female')
       if (!own.length) return <Sign icon="people" />
       if (own.some(({ form }) => form))
@@ -617,23 +618,25 @@ export function Looks({
   }
   const later = is.no_paints && `${is.no_paints}. Your choice is kept for later.`
 
-  /** All that the mods bring, where each can be turned off. */
+  /** All that the mods bring, where each can be turned off. That can be thousands, so only for its page. */
   const bags = (
-    [
-      [
-        ...(['presets', 'shape', 'Shapes'] as const),
-        signed('presets', {
-          all: paired(byFit(merge(presets), true), 'One press counts for both'),
-        }),
-        presets,
-      ],
-      ['skins', 'skin', 'Skins', signed('skins', { all: byFit(is.skins, true) }), is.skins],
-      [
-        ...(['paints', 'tattoo', 'Tattoos and paint'] as const),
-        signed('paints', { all: paints(['female', 'male'], is.paints) }),
-        is.paints,
-      ],
-    ] as [Bag, string, string, { all: Tile[] }, (Bring['items'][0] & { fits?: boolean })[]][]
+    !at.startsWith(MODS)
+      ? []
+      : ([
+          [
+            ...(['presets', 'shape', 'Shapes'] as const),
+            signed('presets', {
+              all: paired(byFit(merge(presets), true), 'One press counts for both'),
+            }),
+            presets,
+          ],
+          ['skins', 'skin', 'Skins', signed('skins', { all: byFit(is.skins, true) }), is.skins],
+          [
+            ...(['paints', 'tattoo', 'Tattoos and paint'] as const),
+            signed('paints', { all: paints(['female', 'male'], is.paints) }),
+            is.paints,
+          ],
+        ] as [Bag, string, string, { all: Tile[] }, (Bring['items'][0] & { fits?: boolean })[]][])
   ).map(([key, what, title, { all }, items]): Bring => {
     const fitting = items.filter(({ fits, out }) => fits !== false && !out)
     const fit = new Set(fitting.map(({ name }) => name))
@@ -1738,13 +1741,16 @@ const MOST = 12
 type Gets = NonNullable<NonNullable<Mirror['is']>['plan']>['npcs'][number]
 const gets = (one: Gets) => !!(one.shape || one.skin || one.paints.length)
 /** The same text as long as nobody sees another look. By which rule it is does not count. */
-const looksOf = (one?: Gets) =>
-  [
-    one?.shape,
-    one?.example,
-    one?.skin,
-    ...(one?.paints ?? []).map((paint) => paint.replace(/, by .*$/, '')),
-  ].join('\n')
+function looksOf(one?: Gets) {
+  if (!one) return ''
+  const { shape, example, skin, paints } = one
+  const text =
+    looks.get(one) ??
+    [shape, example, skin, ...paints.map((paint) => paint.replace(/, by .*$/, ''))].join('\n')
+  looks.set(one, text)
+  return text
+}
+const looks = new WeakMap<Gets, string>()
 /** What somebody has by the rule for them alone, and what else they get. */
 function ownFirst(one: Gets, rule?: string) {
   if (rule === undefined || !gets(one)) return about(one)

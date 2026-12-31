@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { dummy, modelOf } from '../features/dummy'
+import { drawn, dummy, modelOf } from '../features/dummy'
 import { around, unpack } from '../features/model'
 import type { Form, Ring } from '../looks'
 
@@ -82,4 +82,24 @@ test('the window that turns things around can read a dummy', () => {
   })
   expect(out.length).toBeGreaterThan(100)
   expect(Math.min(...out)).toBeGreaterThan(0)
+})
+
+test('the picture of a dummy is as wide as the dummy, with soft edges and no hole', () => {
+  const [plain, wider] = [form(), form(130)].map((one) => {
+    const pixels = drawn(one)
+    const row = (up: number) => {
+      const y = Math.round(140 - (up - 500) * 0.2688)
+      return Array.from({ length: 160 }, (_, x) => pixels[(y * 160 + x) * 4 + 3]!)
+    }
+    // Below the hands there is only the hip.
+    const hip = row(560)
+    const there = hip.flatMap((seen, x) => (seen ? [x] : []))
+    const [first, last] = [there[0]!, there.at(-1)!]
+    expect(hip.slice(first + 2, last - 1).every((seen) => seen === 255)).toBe(true)
+    // Nothing beside it, and the two sides are as far from the middle.
+    expect(Math.abs(first + last - 159)).toBeLessThan(3)
+    expect(new Set(pixels.filter((_, i) => i % 4 === 3)).size).toBeGreaterThan(2)
+    return last - first
+  })
+  expect(wider! - plain!).toBeGreaterThan(8)
 })

@@ -6,17 +6,28 @@ const SOFT = 30
 
 const near = <T>(all: T[], i: number) => all[Math.max(0, Math.min(all.length - 1, i))]!
 /** From b to c, as soft as cloth: the curve only comes near to each of them, and has no bumps of its own. */
-const soft = (a: number, b: number, c: number, d: number, t: number) =>
-  ((1 - t) ** 3 * a + (3 * t ** 3 - 6 * t ** 2 + 4) * b + d * t ** 3) / 6 +
-  ((-3 * t ** 3 + 3 * t ** 2 + 3 * t + 1) * c) / 6
-
-/** How far a place is from a ring, and below zero inside of it. */
-function away([, x, y, ...sides]: Ring, toX: number, toY: number) {
-  const at = ((Math.atan2(toY - y, toX - x) / (2 * Math.PI) + 1) % 1) * sides.length
-  const from = Math.floor(at)
-  const side = (i: number) => sides[(from + i + sides.length) % sides.length]!
-  return Math.hypot(toX - x, toY - y) - soft(side(-1), side(0), side(1), side(2), at - from)
+function soft(a: number, b: number, c: number, d: number, t: number) {
+  // It is asked for tens of thousands of times for one dummy, and this is faster than `**`.
+  const [left, two, three] = [1 - t, t * t, t * t * t]
+  const middle = (3 * three - 6 * two + 4) * b + (-3 * three + 3 * two + 3 * t + 1) * c
+  return (left * left * left * a + middle + three * d) / 6
 }
+
+/** How far a place is from a ring, and below zero inside of it. `most` is the farthest side of the ring: what
+ * is well away from it is only about that far, since nobody looks at it closer and most places are. */
+function away(ring: Ring, most: number, toX: number, toY: number) {
+  const [x, y] = [toX - ring[1], toY - ring[2]]
+  const far = Math.sqrt(x * x + y * y)
+  if (far - most > 2 * SOFT) return far - most
+  // The first three numbers are its place.
+  const sides = ring.length - 3
+  const at = ((Math.atan2(y, x) / (2 * Math.PI) + 1) % 1) * sides
+  const from = Math.floor(at)
+  const [a, b, c, d] = [from + sides - 1, from, from + 1, from + 2]
+  const [before, one] = [ring[3 + (a % sides)]!, ring[3 + (b % sides)]!]
+  return far - soft(before, one, ring[3 + (c % sides)]!, ring[3 + (d % sides)]!, at - from)
+}
+const farthest = (ring: Ring) => Math.max(...ring.slice(3))
 /** Its ring at this height, between those that were measured. Nothing above and below them. */
 function between(rings: Ring[], height: number): Ring[] {
   const i = rings.findIndex(([up]) => up <= height) - 1
@@ -35,7 +46,7 @@ function joined(a: number, b: number) {
  * numbers, and people look along the second one. The surface goes through cells of this size. */
 export function dummy(form: Form, cell: number) {
   const reach = (k: 1 | 2) =>
-    Math.max(...form.flat().map((ring) => Math.abs(ring[k]) + Math.max(...ring.slice(3))))
+    Math.max(...form.flat().map((ring) => Math.abs(ring[k]) + farthest(ring)))
   // One more on each side, so that all of it is closed.
   const [half, deep] = [1, 2].map((k) => Math.ceil(reach(k as 1 | 2) / cell) + 1) as [
     number,
@@ -47,11 +58,15 @@ export function dummy(form: Form, cell: number) {
   const heights = [...new Set(form.flat().map(([up]) => up))].sort((a, b) => a - b)
   const cuts = heights.map((height) => {
     const rings = form.flatMap((all) => all.filter(([up]) => up === height))
+    const most = rings.map(farthest)
     const cut = new Float32Array(long * (half + 1))
     for (let at = 0; at < cut.length; at++) {
-      const [x, y] = [at % (half + 1), Math.floor(at / (half + 1)) - deep]
+      const x = (at % (half + 1)) * cell
+      const y = (Math.floor(at / (half + 1)) - deep) * cell
+      let far = away(rings[0]!, most[0]!, x, y)
+      for (let i = 1; i < rings.length; i++) far = joined(far, away(rings[i]!, most[i]!, x, y))
       // What is far away counts no more than that, or it would pull at the end of an arm.
-      cut[at] = Math.min(SOFT, rings.map((ring) => away(ring, x * cell, y * cell)).reduce(joined))
+      cut[at] = Math.min(SOFT, far)
     }
     return cut
   })
@@ -72,11 +87,12 @@ export function dummy(form: Form, cell: number) {
     // An arm goes far to the side from one height to the next, and would be thin between them.
     // It begins inside the shoulder, so that nobody sees where.
     const [arm] = between(form[2], height)
+    const most = arm ? farthest(arm) : 0
     const inner = Math.max(0, height - form[2][0]![0] + 75) / 5
     for (let at = 0; at < b.length; at++) {
       const [x, y] = [at % (half + 1), Math.floor(at / (half + 1))]
       let own = soft(a[at]!, b[at]!, c[at]!, d[at]!, t)
-      if (arm) own = Math.min(own, away(arm, x * cell, (y - deep) * cell) + inner)
+      if (arm) own = Math.min(own, away(arm, most, x * cell, (y - deep) * cell) + inner)
       const far = height === inside ? own : Math.hypot(Math.max(own, 0), height - inside)
       field[index(half + x, y, up)] = field[index(half - x, y, up)] = far
     }
@@ -89,39 +105,43 @@ export function dummy(form: Form, cell: number) {
   const triangles: number[] = []
   const known = new Int32Array(field.length)
   const steps = [1, wide, wide * long] as const
-  const corners = Array.from({ length: 8 }, (_, i) => [i & 1, (i >> 1) & 1, i >> 2] as const)
-  const places = corners.map((at) => at[0] * steps[0] + at[1] * steps[1] + at[2] * steps[2])
-  const edges = corners.flatMap((_, a) =>
-    [1, 2, 4].flatMap((bit) => (a & bit ? [] : [[a, a | bit]])),
+  // The corners of a cell: each bit of their number is one step.
+  const places = [0, 1, 2, 3, 4, 5, 6, 7].map((i) =>
+    steps.reduce((sum, step, k) => sum + ((i >> k) & 1) * step, 0),
   )
   for (let here = 0; here < field.length; here++) {
+    let inside = 0
+    for (let i = 0; i < 8; i++) if (field[here + places[i]!]! < 0) inside++
+    if (!inside || inside === 8) continue
     const at = [
       here % wide,
       Math.floor(here / wide) % long,
       Math.floor(here / wide / long),
     ] as const
     if (at[0] === wide - 1 || at[1] === long - 1 || at[2] === high - 1) continue
-    let inside = 0
-    for (const place of places) if (field[here + place]! < 0) inside++
-    if (!inside || inside === 8) continue
-    const sum = [0, 0, 0]
-    let count = 0
-    for (const [a, b] of edges) {
-      const [from, to] = [field[here + places[a!]!]!, field[here + places[b!]!]!]
-      if (from < 0 === to < 0) continue
-      count++
-      const share = from / (from - to)
-      for (let k = 0; k < 3; k++)
-        sum[k]! += corners[a!]![k]! + (corners[b!]![k]! - corners[a!]![k]!) * share
+    // Thousands of cells come here for each dummy, so these are plain numbers and no lists.
+    let [x, y, z, count] = [0, 0, 0, 0]
+    let [toX, toY, toZ] = [0, 0, 0]
+    for (let i = 0; i < 8; i++) {
+      const from = field[here + places[i]!]!
+      toX += i & 1 ? from : -from
+      toY += i & 2 ? from : -from
+      toZ += i & 4 ? from : -from
+      for (let bit = 1; bit < 8; bit *= 2) {
+        if (i & bit) continue
+        const to = field[here + places[i + bit]!]!
+        if (from < 0 === to < 0) continue
+        const share = from / (from - to)
+        count++
+        x += bit === 1 ? share : i & 1
+        y += bit === 2 ? share : (i >> 1) & 1
+        z += bit === 4 ? share : i >> 2
+      }
     }
     known[here] = points.length / 3
-    points.push(
-      ...([half, deep, 1] as const).map((middle, k) => (at[k]! - middle + sum[k]! / count) * cell),
-    )
-    for (let k = 0; k < 3; k++)
-      normals.push(
-        places.reduce((sum, place, i) => sum + field[here + place]! * (corners[i]![k]! * 2 - 1), 0),
-      )
+    points.push((at[0] - half + x / count) * cell, (at[1] - deep + y / count) * cell)
+    points.push((at[2] - 1 + z / count) * cell)
+    normals.push(toX, toY, toZ)
     // The four cells around each edge that the surface goes through.
     for (let k = 0; k < 3; k++) {
       const isIn = field[here]! < 0
@@ -152,6 +172,8 @@ export function modelOf(form: Form): Model {
 
 /** For the largest tile on a sharp screen. It is narrow, so that two have room beside each other. */
 const [WIDE, TALL] = [160, 280]
+/** Each pixel is this many dots wide and tall, for soft edges. */
+const DOTS = 2
 /** The first picture of it, for `src` of an image, with the same light as in 3D. All have one scale, so a
  * wider one looks wider. Null without a form, or if this computer cannot draw. */
 export async function still(form?: Form) {
@@ -161,40 +183,71 @@ export async function still(form?: Form) {
   const canvas = document.createElement('canvas')
   const to = canvas.getContext('2d')
   if (!to) return null
-  const { points, normals, triangles } = dummy(form, 13)
   Object.assign(canvas, { width: WIDE, height: TALL })
-  const [sin, cos] = [Math.sin(FRONT.turn), Math.cos(FRONT.turn)]
-  /** To the right, up and to the one who looks. */
-  const seen = (all: number[], at: number) => {
-    const [x, y, z] = [all[at * 3]!, all[at * 3 + 1]!, all[at * 3 + 2]!]
-    return [y * sin - x * cos, z, x * sin + y * cos] as const
-  }
-  const scale = (TALL * 0.96) / 1000
-  const sides = []
-  for (let n = 0; n < triangles.length; n += 3) {
-    const corners = triangles.slice(n, n + 3)
-    const places = corners.map((corner) => seen(points, corner))
-    const way = corners.map((corner) => seen(normals, corner))
-    const [x, y, z] = [0, 1, 2].map((i) => way[0]![i]! + way[1]![i]! + way[2]![i]!) as [
-      number,
-      number,
-      number,
-    ]
-    // What looks away is behind something else.
-    if (z <= 0) continue
-    const light = (-0.4 * x + 0.56 * y + 0.72 * z) / Math.hypot(x, y, z)
-    const soft = Math.max(light * 0.5 + 0.5, 0)
-    const grey = Math.round(255 * 0.75 * (0.16 + 0.8 * soft * soft))
-    sides.push({ places, grey, far: places[0]![2] + places[1]![2] + places[2]![2] })
-  }
-  for (const { places, grey } of sides.sort((a, b) => a.far - b.far)) {
-    to.fillStyle = to.strokeStyle = `rgb(${grey} ${grey} ${grey})`
-    to.beginPath()
-    for (const [x, y] of places) to.lineTo(WIDE / 2 + x * scale, TALL / 2 - (y - 500) * scale)
-    to.closePath()
-    to.fill()
-    // Without it, the ground is seen between two of them.
-    to.stroke()
-  }
+  const image = to.createImageData(WIDE, TALL)
+  image.data.set(drawn(form))
+  to.putImageData(image, 0, 0)
   return canvas.toDataURL()
+}
+
+/** Its pixels. A canvas takes twenty times as long for these thousands of triangles. */
+export function drawn(form: Form) {
+  const { points, normals, triangles } = dummy(form, 13)
+  const [sin, cos] = [Math.sin(FRONT.turn), Math.cos(FRONT.turn)]
+  const [wide, tall] = [WIDE * DOTS, TALL * DOTS]
+  const scale = (tall * 0.96) / 1000
+  // Of each point: to the right and down in dots, how near it is, and its light.
+  const seen = new Float32Array((points.length / 3) * 4)
+  for (let n = 0; n < points.length; n += 3) {
+    const [x, y, z] = [points[n]!, points[n + 1]!, points[n + 2]!]
+    const [a, b, c] = [normals[n]!, normals[n + 1]!, normals[n + 2]!]
+    const light = -0.4 * (b * sin - a * cos) + 0.56 * c + 0.72 * (a * sin + b * cos)
+    const soft = 0.5 + (0.5 * light) / Math.sqrt(a * a + b * b + c * c)
+    seen[(n / 3) * 4] = wide / 2 + (y * sin - x * cos) * scale
+    seen[(n / 3) * 4 + 1] = tall / 2 - (z - 500) * scale
+    seen[(n / 3) * 4 + 2] = x * sin + y * cos
+    seen[(n / 3) * 4 + 3] = 255 * 0.75 * (0.16 + 0.8 * soft * soft)
+  }
+  const greys = new Float32Array(wide * tall)
+  const nearest = new Float32Array(wide * tall).fill(-Infinity)
+  for (let n = 0; n < triangles.length; n += 3) {
+    const [p, q, r] = [triangles[n]! * 4, triangles[n + 1]! * 4, triangles[n + 2]! * 4]
+    const [px, py] = [seen[p]!, seen[p + 1]!]
+    const [qx, qy] = [seen[q]! - px, seen[q + 1]! - py]
+    const [rx, ry] = [seen[r]! - px, seen[r + 1]! - py]
+    const area = qx * ry - qy * rx
+    // What looks away is behind something else.
+    if (area >= 0) continue
+    const last = Math.min(tall - 1, Math.floor(py + Math.max(0, qy, ry)))
+    const end = Math.min(wide - 1, Math.floor(px + Math.max(0, qx, rx)))
+    for (let y = Math.max(0, Math.ceil(py + Math.min(0, qy, ry))); y <= last; y++)
+      for (let x = Math.max(0, Math.ceil(px + Math.min(0, qx, rx))); x <= end; x++) {
+        // How much of each corner this dot has.
+        const b = ((x - px) * ry - (y - py) * rx) / area
+        const c = ((y - py) * qx - (x - px) * qy) / area
+        const a = 1 - b - c
+        // A bit more than the triangle, so that there is no hole between two of them.
+        if (a < -1e-4 || b < -1e-4 || c < -1e-4) continue
+        const near = a * seen[p + 2]! + b * seen[q + 2]! + c * seen[r + 2]!
+        if (near <= nearest[y * wide + x]!) continue
+        nearest[y * wide + x] = near
+        greys[y * wide + x] = a * seen[p + 3]! + b * seen[q + 3]! + c * seen[r + 3]!
+      }
+  }
+  const pixels = new Uint8ClampedArray(WIDE * TALL * 4)
+  for (let at = 0; at < WIDE * TALL; at++) {
+    const first = (Math.floor(at / WIDE) * wide + (at % WIDE)) * DOTS
+    let sum = 0
+    let count = 0
+    for (let dot = 0; dot < DOTS * DOTS; dot++) {
+      const one = first + Math.floor(dot / DOTS) * wide + (dot % DOTS)
+      if (nearest[one] === -Infinity) continue
+      sum += greys[one]!
+      count++
+    }
+    if (!count) continue
+    pixels[at * 4] = pixels[at * 4 + 1] = pixels[at * 4 + 2] = sum / count
+    pixels[at * 4 + 3] = (255 * count) / DOTS ** 2
+  }
+  return pixels
 }

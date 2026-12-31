@@ -5,21 +5,33 @@
 pub type Share = (u32, Vec<usize>);
 
 pub fn dice(who: u32, what: &str) -> u32 {
-    let mut all: u32 = 0x811C_9DC5;
-    for byte in who.to_le_bytes().iter().chain(what.as_bytes()) {
-        all = (all ^ u32::from(*byte)).wrapping_mul(0x0100_0193);
-    }
+    rolled(add(start(who), what))
+}
+
+fn start(who: u32) -> u32 {
+    who.to_le_bytes().into_iter().fold(0x811C_9DC5, one)
+}
+
+fn add(all: u32, what: &str) -> u32 {
+    what.bytes().fold(all, one)
+}
+
+fn one(all: u32, byte: u8) -> u32 {
+    (all ^ u32::from(byte)).wrapping_mul(0x0100_0193)
+}
+
+fn rolled(mut all: u32) -> u32 {
     all ^= all >> 16;
     all = all.wrapping_mul(0x045D_9F3B);
     all ^ (all >> 16)
 }
 
 /// First which share, and then which one of it.
-pub fn one_of(
+pub fn one_of<T: AsRef<str>>(
     shares: &[Share],
     who: u32,
     what: &str,
-    name: impl Fn(usize) -> String,
+    name: impl Fn(usize) -> T,
 ) -> Option<usize> {
     let all: u32 = shares.iter().map(|(share, _)| share).sum();
     let mut at = dice(who, &format!("kind of {what}")).checked_rem(all)?;
@@ -28,7 +40,9 @@ pub fn one_of(
         at = at.saturating_sub(*share);
         is_mine
     });
-    let roll = |at: &&usize| dice(who, &format!("{what} {}", name(**at)));
+    // As `dice` for "{what} {name}", but there can be millions of these, so without that text.
+    let before = add(add(start(who), what), " ");
+    let roll = |at: &&usize| rolled(add(before, name(**at).as_ref()));
     mine.next()?.1.iter().max_by_key(roll).copied()
 }
 
@@ -57,7 +71,7 @@ mod tests {
         assert_eq!(rolls, [0xA154_C6D4, 0xFDB9_E781, 0x71D7_AE8D]);
         let names = ["Slim", "Strong", "Tall", "Schön"];
         let of = |shares: &[Share]| {
-            let one = |who| one_of(shares, who, "shape", |at| names[at].into());
+            let one = |who| one_of(shares, who, "shape", |at| names[at]);
             let first = (1..=12).map(|who| one(who).map_or(-1, |at| at as i32));
             first.collect::<Vec<_>>()
         };

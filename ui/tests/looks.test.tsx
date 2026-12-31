@@ -1738,10 +1738,12 @@ test('a shape is on a plain dummy, which can be turned around', async () => {
   const { getContext, toDataURL } = HTMLCanvasElement.prototype
   // Nothing here can draw, so this only counts what would be drawn.
   let n = 0
-  const nothing = () => {}
-  const paper = { beginPath: nothing, lineTo: nothing, closePath: nothing, stroke: nothing }
+  const paper = {
+    createImageData: (x: number, y: number) => ({ data: new Uint8ClampedArray(x * y * 4) }),
+    putImageData: ({ data }: ImageData) => (n = data.filter((one) => one).length),
+  }
   Object.assign(HTMLCanvasElement.prototype, {
-    getContext: (kind: string) => (kind === '2d' ? { ...paper, fill: () => n++ } : null),
+    getContext: (kind: string) => (kind === '2d' ? paper : null),
     toDataURL: () => 'data:,dummy',
   })
   // Not a body, only round posts for its trunk, a leg and an arm.

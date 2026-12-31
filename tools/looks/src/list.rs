@@ -11,9 +11,11 @@ use crate::skins::{Skin, people_of};
 use crate::write::no_such;
 use atrium_plugins::{Game, Id, Npc, Part};
 use shared::person::several_records;
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt::Write;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::{fs, io, slice};
 
 /// The engine refuses a list with another first line.
@@ -31,21 +33,17 @@ pub type Shapes = [Vec<(String, Vec<Slider>)>; 2];
 struct Used(Vec<usize>, HashMap<usize, usize>);
 
 impl Used {
-    fn number(&mut self, at: usize) -> String {
-        let number = self.1.entry(at).or_insert_with(|| {
-            self.0.push(at);
-            self.0.len() - 1
-        });
-        number.to_string()
-    }
-
     fn numbers(&mut self, all: &[usize]) -> String {
-        let all: Vec<_> = all.iter().map(|at| self.number(*at)).collect();
-        if all.is_empty() {
-            "-".into()
-        } else {
-            all.join(",")
+        let mut text = String::new();
+        for at in all {
+            let number = self.1.entry(*at).or_insert_with(|| {
+                self.0.push(*at);
+                self.0.len() - 1
+            });
+            let comma = if text.is_empty() { "" } else { "," };
+            let _ = write!(text, "{comma}{number}");
         }
+        if text.is_empty() { "-".into() } else { text }
     }
 
     /// With how much each is, if they differ.
@@ -179,6 +177,8 @@ pub fn make<'a, 'n>(
         From::Rule(at) => at,
         _ => rows.len(),
     };
+    // Thousands of people have the same looks to choose from, so that is only worked out once.
+    let (mut splits, mut can_have) = (HashMap::new(), HashMap::new());
     // The lines for each plugin.
     let mut npcs: HashMap<&str, String> = HashMap::new();
     let mut count = 0;
@@ -264,11 +264,16 @@ pub fn make<'a, 'n>(
         let (shape, from) = never.or(shape).unwrap_or_else(nothing);
         let (skin, skin_from) = skin.unwrap_or_else(nothing);
         let shape_name = |at: usize| &*shapes[usize::from(sex == Some(Sex::Male))][at].0;
-        let split = |from, look: usize, all: Vec<usize>, name: &dyn Fn(usize) -> &'n str| match from
-        {
-            From::Rule(at) => rules.rules[at].splits[look].shares(&all, name),
-            _ if all.is_empty() => Vec::new(),
-            _ => vec![(1, all)],
+        let mut split = |from, look: usize, all: Vec<usize>, name: &dyn Fn(usize) -> &'n str| {
+            let From::Rule(at) = from else {
+                let is_one = !all.is_empty();
+                return Rc::new(Vec::from_iter(is_one.then_some((1, all))));
+            };
+            let known = splits.entry((at, look, sex == Some(Sex::Male), all));
+            let shares = |(.., all): &(_, _, _, Vec<_>)| {
+                Rc::new(rules.rules[at].splits[look].shares(all, name))
+            };
+            known.or_insert_with_key(shares).clone()
         };
         // For all others the engine rolls for the one in the world, and that one is not known here.
         // So it is if the game picks who somebody is.
@@ -325,19 +330,23 @@ pub fn make<'a, 'n>(
         let (mut paint, mut number, mut used) = (String::new(), 0, Vec::new());
         let mut kinds = BTreeSet::new();
         for (at, rule) in fitting {
-            let all = rows[at].2.iter().copied();
-            let of_sex = |at: &usize| match sex {
-                Some(sex) => made_for[*at].contains(&sex),
-                None => made_for[*at].len() == 2,
-            };
-            let all = all.filter(of_sex).collect::<Vec<_>>();
-            let kind = |at: &usize| rules.paint_kinds.get(paints[*at].0).copied();
+            let name = |at: usize| paints[at].0.as_str();
+            let known = can_have.entry((at, sex.map(|sex| sex == Sex::Male)));
+            let (all, of_kinds, numbers) = known.or_insert_with(|| {
+                let all = rows[at].2.iter().copied();
+                let of_sex = |at: &usize| match sex {
+                    Some(sex) => made_for[*at].contains(&sex),
+                    None => made_for[*at].len() == 2,
+                };
+                let all: Vec<_> = all.filter(of_sex).collect();
+                let kind = |at: &usize| rules.paint_kinds.get(paints[*at].0).copied();
+                let kinds: BTreeSet<_> = all.iter().map(kind).collect();
+                (rule.splits[2].shares(&all, name), kinds, None)
+            });
             // Whoever may have a tattoo by a choice for them gets none by chance.
-            let has_kind = all.iter().any(|at| kinds.contains(&kind(at)));
-            if !all.is_empty() && (rule.source == Source::User || !has_kind) {
-                kinds.extend(all.iter().map(kind));
-                let name = |at: usize| paints[at].0.as_str();
-                let all = &rule.splits[2].shares(&all, name);
+            let is_new = kinds.is_disjoint(of_kinds);
+            if !of_kinds.is_empty() && (rule.source == Source::User || is_new) {
+                kinds.extend(of_kinds.iter().copied());
                 counts[at].paints += 1;
                 let what = format!("paint{number}");
                 let chance = |who| dice(who, &format!("chance of {what}")) % 100;
@@ -357,7 +366,7 @@ pub fn make<'a, 'n>(
                 look.is_rolled |= who.is_some() && (rule.chance < 100 || several(all));
                 number += 1;
                 let color = rule.color.as_ref().map_or("-", |color| &color[1..]);
-                let numbers = used_paints.shares(all);
+                let numbers = numbers.get_or_insert_with(|| used_paints.shares(all));
                 let _ = writeln!(paint, "paints\t{}\t{color}\t{numbers}", rule.chance);
             }
         }
@@ -383,10 +392,11 @@ pub fn make<'a, 'n>(
             let skin = used_skins.shares(&skin);
             let look = format!("look\t{of}\t{shape}\t{skin}\n{vary}{paint}");
             let next = looks.len();
-            let number = *looks.entry(look.clone()).or_insert(next);
-            if number == next {
+            let number = looks.get(&look).copied().unwrap_or_else(|| {
                 look_lines += &look;
-            }
+                looks.insert(look, next);
+                next
+            });
             number.to_string()
         };
         let lines = npcs.entry(&home.name).or_default();
@@ -493,8 +503,13 @@ fn used_shapes_of(used: &mut Used, shapes: &Shapes, sex: Option<Sex>, all: &[Sha
 }
 
 /// Only for the log of the engine.
-fn plain(name: &str) -> String {
-    name.replace(char::is_control, " ")
+fn plain(name: &str) -> Cow<'_, str> {
+    // Most are like that, and there can be millions of these.
+    if name.bytes().all(|byte| (b' '..=b'~').contains(&byte)) {
+        name.into()
+    } else {
+        name.replace(char::is_control, " ").into()
+    }
 }
 
 /// Names in the rules that no pack for our engine has.

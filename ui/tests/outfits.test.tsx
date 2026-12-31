@@ -863,16 +863,15 @@ const posts = (hips: number): Form => {
 
 test('a measured shape is on a plain dummy, which can be turned around', async () => {
   const { getContext, toDataURL } = HTMLCanvasElement.prototype
-  // Nothing here can draw, so this only keeps how far to the right something would be.
-  let far = 0
-  const nothing = () => {}
+  // Nothing here can draw, so this only keeps how much of the picture would not be empty.
+  let much = 0
   const paper = {
-    ...{ beginPath: nothing, closePath: nothing, fill: nothing, stroke: nothing },
-    lineTo: (x: number) => (far = Math.max(far, x)),
+    createImageData: (x: number, y: number) => ({ data: new Uint8ClampedArray(x * y * 4) }),
+    putImageData: ({ data }: ImageData) => (much = data.filter((one) => one).length),
   }
   Object.assign(HTMLCanvasElement.prototype, {
-    getContext: (kind: string) => ((far = 0), kind === '2d' ? paper : null),
-    toDataURL: () => `data:,${Math.round(far)}`,
+    getContext: (kind: string) => (kind === '2d' ? paper : null),
+    toDataURL: () => `data:,${much}`,
   })
   const sizes = { Mine: 0, Other: 5 }
   // Two bodies can have a shape with one name.

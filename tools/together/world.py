@@ -251,6 +251,19 @@ if LARGE:
         files[f'{TOOL}SliderSets/{maker}.osp'] = slider_sets('', [(f'{item[0]} {body}', mesh(item[0]) + end, mesh(kind[0])) for item in items for kind in kinds if item[0].endswith(kind[0]) for body, end in (('3BA', 'f'), ('HIMBO', ''))])
         mods.append((name, files))
     mods.append(('Patterns', shapes([kind[0] for kind in kinds])))
+    # As many looks as somebody with hundreds of mods has: 400 shapes, 60 skins and 1,500 tattoos. Most names say nothing about the kind.
+    for maker, body, sliders, many in (('Fern', 'CBBE 3BA', ['Waist', 'Arms', 'Hips'], 150), ('Gorse', 'CBBE 3BA', ['Waist', 'Arms', 'Hips'], 150), ('Heath', 'HIMBO', ['Waist', 'Arms'], 100)):
+        pick = random.Random(maker)
+        each = ''.join(f'<Preset name="{maker} {n + 1}" set="{body} Body">' + ''.join(f'<SetSlider name="{x}" size="both" value="{pick.randrange(-40, 110)}"/>' for x in sliders) + '</Preset>'
+                       for n in range(many))
+        mods.append((f'Shapes by {maker}', {f'{TOOL}SliderPresets/{maker}.xml': f'<SliderPresets>{each}</SliderPresets>'.encode()}))
+    for n in range(60):
+        sex, tone = ('female', 'male')[n % 2], 90 + 2 * n
+        mods.append((f'Skin {n + 1}', {f'{SKIN}Skin {n + 1}/{sex}{part}.dds': flat(tone, tone * 3 // 4, tone * 3 // 5) for part in ('body_1', 'head')}))
+    for maker in ('Iris', 'Juniper', 'Kelp'):
+        paints = [(f'{maker} {kind} {n + 1}', area) for n in range(125) for kind, area in (('Dragon', 'Body'), ('Flower', 'Body'), ('Warpaint', 'Face'), ('Band', 'Hands'))]
+        own = [{'section': maker, 'name': name, 'area': area, 'texture': f'{maker}\\{name}.dds'} for name, area in paints]
+        mods.append((f'Tattoos by {maker}', {f'{PAINT}{maker}.json': json.dumps(own).encode(), **{f'{PAINT}{maker}/{name}.dds': rings(name, 32) for name, _ in paints}}))
     for n in range(300):
         name, lines = f'Made-up Plugin {n}', '\n'.join(f'; How much of number {k} there is\nfNumber{k}={k}.5\nbSwitch{k}=true' for k in range(12))
         mods.append((name, {f'SKSE/Plugins/MadeUp{n}.dll': b'made up', f'SKSE/Plugins/MadeUp{n}.ini': f'[General]\n{lines}\n[Keys]\niOpenKey={2 + n % 80}\n'.encode()}))
