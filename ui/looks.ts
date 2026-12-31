@@ -41,6 +41,8 @@ export type LooksRules = {
   shares?: { women?: LooksShares; men?: LooksShares }
   /** Old people get a shape by chance too. */
   old?: boolean
+  /** By chance, people get a shape that fits their work more often, such as guards an athletic one. */
+  work?: boolean
   /** By the name of a look, or by the file that a mod has them in. */
   types?: Partial<Record<Bag | 'files', Record<string, LookTags>>>
 }

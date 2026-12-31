@@ -45,13 +45,13 @@ impl Known<'_> {
         let sex = sex(self.game, npc);
         let of_sex = &self.shapes[usize::from(sex == Some(Sex::Male))];
         let shapes: Vec<_> = found.iter().map(|at| &*of_sex[*at].0).collect();
-        let shape_by = self.by(*from, "OBody NG") + each_time(&shapes);
+        let shape_by = self.by(*from, "OBody NG", &shapes) + each_time(&shapes);
         let (found, from) = &look.skin;
         let skins: Vec<_> = found.iter().map(|at| &*self.skins[*at].name).collect();
-        let skin_by = self.by(*from, "OSkin NG") + each_time(&skins);
+        let skin_by = self.by(*from, "OSkin NG", &[]) + each_time(&skins);
         let paint = |paint: &Painted| {
             let names: Vec<_> = paint.names.iter().map(String::as_str).collect();
-            let (names, by) = (one_of(&names)?, self.by(From::Rule(paint.rule), ""));
+            let (names, by) = (one_of(&names)?, self.by(From::Rule(paint.rule), "", &[]));
             let chance = self.rules.rules[paint.rule].chance;
             Some(if paint.sure {
                 format!("{names}, {by}")
@@ -75,7 +75,7 @@ impl Known<'_> {
         }
     }
 
-    fn by(&self, from: From, settings: &str) -> String {
+    fn by(&self, from: From, settings: &str, shapes: &[&str]) -> String {
         match from {
             From::Rule(at) => {
                 let rule = &self.rules.rules[at];
@@ -83,7 +83,11 @@ impl Known<'_> {
                     Source::User => format!("by the rule \"{}\"", rule.name),
                     // "Made for Orcs"
                     Source::MadeFor => rule.name.replacen('M', "m", 1),
-                    Source::General => "by chance, from General".into(),
+                    Source::General => {
+                        let more = rule.splits[0].more(shapes);
+                        let more = more.map(|kinds| format!(", more often {kinds} for their work"));
+                        format!("by chance, from General{}", more.unwrap_or_default())
+                    }
                 }
             }
             From::Others => format!("by the settings for {settings}"),

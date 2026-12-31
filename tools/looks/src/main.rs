@@ -318,7 +318,7 @@ fn write(
             let is_new = of_sex.any(|skin| skin.sexes().contains(&sex) && !skin.is_now(sex));
             !others.skins.off[sex as usize] && is_new
         });
-        let all = general::rules(&looks, &rules.shares, [has_shapes, has_skins]);
+        let all = general::rules(&looks, &rules, [has_shapes, has_skins]);
         rules.rules.extend(all);
     }
     for rule in others
@@ -386,7 +386,11 @@ fn write(
     for (count, rule) in counts {
         let paints = (count.paints * usize::from(rule.chance)).div_ceil(100);
         match summed.last_mut().filter(|last| last.name == rule.name) {
-            Some(last) => last.paints += paints,
+            Some(last) => {
+                last.shapes += count.shapes;
+                last.skins += count.skins;
+                last.paints += paints;
+            }
             None => summed.push(RuleCount {
                 name: rule.name.clone(),
                 shapes: count.shapes,
@@ -488,6 +492,24 @@ fn write(
     if clothes.old > 0 {
         let why = "NPC clothing still goes by your mods from before. Deploy makes its files again";
         plan.note(why.into());
+    }
+    let [shares, of_skins] = rules.shares.are_set();
+    let menu = if has("OBody.dll") {
+        "OBody NG"
+    } else {
+        "AutoBody AE"
+    };
+    let numbers = [
+        ("shape", has_menu && (shares || rules.work), menu),
+        ("skin", has("OSkin.dll") && of_skins, "OSkin NG"),
+    ];
+    for (what, _, other) in numbers
+        .iter()
+        .filter(|(_, is_theirs, _)| everybody && *is_theirs)
+    {
+        plan.note(format!(
+            "{other} is on and chooses each {what}, so the numbers for {what}s do not count. Without it they do"
+        ));
     }
     if !files.not_found.is_empty() {
         let names = why::some(&files.not_found);

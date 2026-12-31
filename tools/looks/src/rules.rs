@@ -36,6 +36,9 @@ pub struct Rules {
     /// Old people get a shape by chance too.
     #[serde(default)]
     pub old: bool,
+    /// By chance, people get a shape that fits their work more often, see `general::WORK`.
+    #[serde(default)]
+    pub work: bool,
     /// See `clothes::own_bodies`.
     #[serde(skip)]
     pub own_bodies: HashSet<Id>,

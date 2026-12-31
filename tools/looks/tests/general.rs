@@ -211,6 +211,43 @@ fn a_look_named_after_somebody_is_theirs() {
 }
 
 #[test]
+fn a_shape_can_fit_the_work() {
+    let setup = setup("a_shape_can_fit_the_work");
+    let obody = setup.0.data().join("SKSE/Plugins/OBody.dll");
+    fs::remove_file(&obody).unwrap();
+    let without = json!({ "presets": ["Altmer Beauty"] });
+    let mut rules = json!({ "rules": [], "everybody": true, "without": without });
+    let (_, before) = setup.plan(&rules);
+    let elenwen = "one of Slim, Strong";
+    let by = "by chance, from General, and the game chooses for each of them";
+    let expected = (json!(elenwen), json!(by), vec![]);
+    assert_eq!(gets(&before, "Elenwen"), expected);
+    let has = |line: &str| list(&setup).lines().any(|one| one == line);
+    assert!(has("look\tf\t0,1\t0,1") && !has("look\tf\t8571:0;1428:1\t0,1"));
+
+    rules["work"] = json!(true);
+    let (_, plan) = setup.plan(&rules);
+    let by = "by chance, from General, more often slim or average for their work, and the game chooses for each of them";
+    let expected = (json!(elenwen), json!(by), vec![]);
+    assert_eq!(gets(&plan, "Elenwen"), expected);
+    assert_eq!(gets(&plan, "Anna Stone"), gets(&before, "Anna Stone"));
+    assert_eq!(plan["rules"], before["rules"]);
+    // The slim one six times as often as the strong one.
+    assert!(has("look\tf\t0,1\t0,1") && has("look\tf\t8571:0;1428:1\t0,1"));
+    let is_said = |plan: &Value| plan["notes"].to_string().contains("OBody NG is on and");
+    assert!(!is_said(&plan));
+
+    // The choice of the user counts, and OBody NG takes any of them.
+    let own = json!([{ "name": "Own", "who": { "factions": ["ThalmorFaction"] }, "presets": ["Strong"] }]);
+    rules["rules"] = own;
+    assert_eq!(gets(&setup.plan(&rules).1, "Elenwen").0, "Strong");
+    fs::write(obody, b"").unwrap();
+    assert!(is_said(&setup.plan(&rules).1));
+    rules["work"] = json!(false);
+    assert!(!is_said(&setup.plan(&rules).1));
+}
+
+#[test]
 fn the_numbers_of_general_are_in_the_list() {
     let setup = setup("the_numbers_of_general");
     let women =

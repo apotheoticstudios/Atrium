@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { comesTo, isOf, shareOf } from '../features/LookTypes'
+import { comesTo, isOf, shareOf, startOf, STARTS } from '../features/LookTypes'
 
 const KINDS = ['slim', 'slim', 'curvy', 'curvy/very', 'curvy/very', 'other']
 const all = (numbers: Record<string, number>) =>
@@ -14,6 +14,18 @@ test('the sliders say what the program gives out', () => {
   expect(all({ slim: 100, curvy: 100 })).toMatchObject({ slim: 50, curvy: 50, other: 0 })
   expect(all({ curvy: 30, 'curvy/very': 80 })).toMatchObject({ curvy: 30, 'curvy/very': 30 })
   expect(all({ slim: 20, curvy: 30, other: 0 })).toMatchObject({ slim: 20, curvy: 30, other: 0 })
+})
+
+test('nobody goes without a shape by a ready start', () => {
+  expect(startOf('natural', ['average', 'slim/petite'])).toBe(STARTS.natural)
+  expect(startOf('bold', ['other'])).toBe(STARTS.bold)
+  // Without these two, the largest one has the rest.
+  const kinds = ['slim', 'curvy/very-curvy', 'heavy']
+  const natural = startOf('natural', kinds)
+  expect(natural).toEqual({ curvy: 29, heavy: 14 })
+  expect(comesTo(kinds, natural).get('slim')).toBe(57)
+  expect(startOf('bold', ['athletic', 'athletic/toned'])).toEqual({})
+  expect([startOf('natural', []), startOf('mixed', kinds)]).toEqual([{}, {}])
 })
 
 test('a type is each part of it in this order, or a tag', () => {

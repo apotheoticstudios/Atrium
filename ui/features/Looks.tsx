@@ -13,10 +13,12 @@ import {
   isType,
   kindIn,
   shareOf,
+  startOf,
   tree,
   typeName,
   withNumbers,
   type Draw,
+  type Start,
 } from './LookTypes'
 import {
   apart,
@@ -91,6 +93,11 @@ const NEEDED = [
   },
 ]
 const SEXES: Record<Sex, string> = { female: 'women', male: 'men' }
+const STARTS: (Tile & { value: Start })[] = [
+  { value: 'natural', name: 'Natural', about: 'Ordinary people, few extremes' },
+  { value: 'mixed', name: 'Mixed', about: 'Each shape of your mods as often' },
+  { value: 'bold', name: 'Bold', about: 'Most are athletic or curvy' },
+]
 /** Where a tattoo is. */
 const PLACES: Record<string, IconName> = {
   face: 'face',
@@ -202,7 +209,7 @@ export function Looks({
       />
     )
 
-  const { everybody, rules, player, old = false } = all
+  const { everybody, rules, player, old = false, work = false } = all
   const heights = all.heights === true ? HEIGHTS : all.heights || 0
   const choose = (next: LooksRules) =>
     maker.choose({ ...next, rules: apart(next.rules, is.groups) })
@@ -330,7 +337,7 @@ export function Looks({
       for (const rule of shared) if (!rule.stay) past.rules[rule.name] = rule
     }
     // The sliders stay as they are, also if all of them were at 0.
-    const shares = all.shares ?? (on ? FIRST : {})
+    const shares = all.shares ?? (on ? withStart('natural', FIRST) : {})
     if (!on) return choose({ ...all, everybody: false, rules: personal, shares })
     // Single people get their own choice again too, if they have no other one by now.
     const single = rest(past.single, personal).reduce(
@@ -600,6 +607,17 @@ export function Looks({
         !outOf(key).includes(one.name),
     )
   }
+  const kindsOf = (side: Side) => byChance('presets', side).map(({ kind }) => kind)
+  const withStart = (start: Start, shares = all.shares) =>
+    withNumbers(shares, 'presets', {
+      women: startOf(start, kindsOf('women')),
+      men: startOf(start, kindsOf('men')),
+    })
+  const now = withNumbers(all.shares, 'presets', {})
+  /** With shapes of one type there is nothing to choose. */
+  const hasTypes = (['women', 'men'] as const).some(
+    (side) => new Set(kindsOf(side).map((kind) => kind.split('/')[0])).size > 1,
+  )
   const sliders = (key: Bag, title: string, about: string) => {
     const usable = { women: byChance(key, 'women'), men: byChance(key, 'men') }
     const isSet = Object.values(all.shares ?? {}).some((one) => one[key])
@@ -611,7 +629,8 @@ export function Looks({
         all={tree(is, key, [...usable.women, ...usable.men])}
         disabled={saving}
         aside={
-          isSet && (
+          isSet &&
+          !(key === 'presets' && hasTypes) && (
             <button
               className="at-btn t-small"
               aria-label={`${key === 'paints' ? 'Nobody' : 'Automatic'}: ${title}`}
@@ -860,7 +879,7 @@ export function Looks({
               name="General"
               icon="settings"
               here={at === EVERYONE}
-              own={!!all.shares && everybody && !same(all.shares, FIRST)}
+              own={!!all.shares && everybody && !same(all.shares, withStart('natural', FIRST))}
               end={dressed && !looking ? dressed.toLocaleString('en-US') : undefined}
               go={() => go(EVERYONE)}
             />
@@ -1156,6 +1175,34 @@ export function Looks({
             {played && !zero && <LastGame played={played} got="a look" />}
             {everybody && (
               <>
+                {hasTypes && (
+                  <>
+                    <Part
+                      title="How people look"
+                      about="A start for the shapes. You can still change each number below."
+                    >
+                      <Tiles
+                        label="How people look"
+                        all={STARTS}
+                        chosen={(start) => same(now, withStart(start as Start))}
+                        disabled={saving}
+                        press={(start) => choose({ ...all, shares: withStart(start as Start) })}
+                      />
+                    </Part>
+                    <Part
+                      title="Bodies fit the work"
+                      about="Guards and smiths are athletic more often, mages and beggars slim, and shopkeepers average or heavy. What you choose for a group or a person still counts."
+                      aside={
+                        <Switch
+                          label="Bodies fit the work"
+                          on={work}
+                          disabled={saving}
+                          set={(on) => choose({ ...all, work: on || undefined })}
+                        />
+                      }
+                    />
+                  </>
+                )}
                 {sliders(
                   'presets',
                   'Shapes',

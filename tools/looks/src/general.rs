@@ -7,6 +7,8 @@ use crate::rules::{EVERYBODY, Rule, Rules, Sex, Source, Who, is_person};
 use crate::special::MadeFor;
 use atrium_plugins::{Game, Npc};
 use serde::Deserialize;
+use shared::groups::ARMIES;
+use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 /// How many of 100 get one of a kind, like `tattoos/back`. Nobody has to say it for each: the rest is for
@@ -38,6 +40,13 @@ impl Shares {
         of_sex(&self.women) && of_sex(&self.men)
     }
 
+    /// Whether there are numbers for shapes, and for skins.
+    pub fn are_set(&self) -> [bool; 2] {
+        let both = [&self.women, &self.men];
+        let some = |of: fn(&OfSex) -> &Numbers| both.iter().any(|sex| !of(sex).is_empty());
+        [some(|sex| &sex.presets), some(|sex| &sex.skins)]
+    }
+
     fn of(&self, sex: Sex) -> &OfSex {
         match sex {
             Sex::Female => &self.women,
@@ -46,10 +55,98 @@ impl Shares {
     }
 }
 
+/// Which shapes the people of some groups have more often than others, and which less. Each shape that the
+/// numbers allow stays possible.
+pub struct Work {
+    groups: &'static [&'static str],
+    /// For those who are only a part of a group.
+    factions: &'static [&'static str],
+    more: &'static [&'static str],
+    less: &'static [&'static str],
+}
+
+/// Only for who wants it, and by what somebody does, never by race. The first one that fits counts, in about
+/// the order of the groups.
+const WORK: [Work; 10] = [
+    Work {
+        groups: &["Jarls and stewards"],
+        factions: &[],
+        more: &["average", "heavy"],
+        less: &["athletic"],
+    },
+    Work {
+        groups: &["Housecarls"],
+        factions: &[],
+        more: &["athletic"],
+        less: &["heavy"],
+    },
+    Work {
+        groups: &["Mages", "Priests"],
+        factions: &[],
+        more: &["slim", "average"],
+        less: &["athletic"],
+    },
+    Work {
+        groups: &[
+            "Guards",
+            ARMIES,
+            "Companions",
+            "Vampire hunters and Silver Hand",
+            "Forsworn",
+        ],
+        factions: &[],
+        more: &["athletic"],
+        less: &["heavy"],
+    },
+    Work {
+        groups: &["Thalmor", "Warlocks and necromancers"],
+        factions: &[],
+        more: &["slim", "average"],
+        less: &["athletic"],
+    },
+    Work {
+        groups: &["Thieves Guild", "Dark Brotherhood"],
+        factions: &[],
+        more: &["slim", "athletic"],
+        less: &["heavy"],
+    },
+    // They are among the shopkeepers and the farmers.
+    Work {
+        groups: &[],
+        factions: &[
+            "JobBlacksmithFaction",
+            "JobMinerFaction",
+            "JobLumberjackFaction",
+        ],
+        more: &["athletic"],
+        less: &["heavy"],
+    },
+    Work {
+        groups: &["Beggars"],
+        factions: &[],
+        more: &["slim"],
+        less: &["athletic", "heavy"],
+    },
+    Work {
+        groups: &["Shopkeepers, innkeepers and bards"],
+        factions: &[],
+        more: &["average", "heavy"],
+        less: &["athletic"],
+    },
+    Work {
+        groups: &["Farmers and workers", "Bandits"],
+        factions: &[],
+        more: &["average", "athletic"],
+        less: &[],
+    },
+];
+
 /// How a rule shares out its looks. Without numbers each of them is for as many.
 #[derive(Clone, Default)]
 pub struct Split {
     pub numbers: Numbers,
+    /// Moves the shares, but not how many get a look at all.
+    pub work: Option<&'static Work>,
     /// Of each look, by its name.
     pub kinds: HashMap<String, String>,
     /// Only of this kind.
@@ -69,6 +166,62 @@ impl Split {
             self.split(&self.of, u32::from(of) * ALL, &all, &mut shares);
         }
         shares.retain(|(share, _)| *share > 0);
+        match self.work {
+            Some(work) => self.fit(work, shares, name),
+            None => shares,
+        }
+    }
+
+    fn main(&self, name: &str) -> &str {
+        let kind = self.kinds.get(name).map_or("", String::as_str);
+        kind.split('/').next().unwrap_or_default()
+    }
+
+    /// The kinds that somebody with one of these looks has more often for their work.
+    pub fn more(&self, names: &[&str]) -> Option<String> {
+        let work = self.work?;
+        let is_more = names
+            .iter()
+            .any(|name| work.more.contains(&self.main(name)));
+        is_more.then(|| work.more.join(" or "))
+    }
+
+    fn fit<'a>(
+        &self,
+        work: &Work,
+        shares: Vec<Share>,
+        name: impl Fn(usize) -> &'a str,
+    ) -> Vec<Share> {
+        let (looks, mut nobody): (Vec<_>, Vec<_>) =
+            shares.into_iter().partition(|(_, all)| !all.is_empty());
+        let whole: u32 = looks.iter().map(|(share, _)| share).sum();
+        let mut moved = Vec::new();
+        for (share, all) in looks {
+            let count = all.len() as u64;
+            let mut kinds: BTreeMap<&str, Vec<usize>> = BTreeMap::new();
+            for at in all {
+                kinds.entry(self.main(name(at))).or_default().push(at);
+            }
+            for (main, all) in kinds {
+                // Three times as often, or half as often.
+                let often = match main {
+                    main if work.more.contains(&main) => 6,
+                    main if work.less.contains(&main) => 1,
+                    _ => 2,
+                };
+                let share = u64::from(share) * all.len() as u64 * often * 1000 / count;
+                moved.push((share, all));
+            }
+        }
+        // The usual ones first, since a page only names a few.
+        moved.sort_by_key(|(share, _)| Reverse(*share));
+        let sum: u64 = moved.iter().map(|(share, _)| share).sum();
+        let moved = moved.into_iter().map(|(share, all)| {
+            let share = share * u64::from(whole) / sum.max(1);
+            (share as u32, all)
+        });
+        let mut shares: Vec<_> = moved.filter(|(share, _)| *share > 0).collect();
+        shares.append(&mut nobody);
         shares
     }
 
@@ -221,7 +374,8 @@ fn made_for(all: &[Vec<Item>; 3], shares: &Shares) -> Vec<Rule> {
 }
 
 /// All that nobody has chosen. `wanted` is whether women and men get a shape and a skin by chance.
-pub fn rules(all: &[Vec<Item>; 3], shares: &Shares, wanted: [[bool; 2]; 2]) -> Vec<Rule> {
+pub fn rules(all: &[Vec<Item>; 3], of: &Rules, wanted: [[bool; 2]; 2]) -> Vec<Rule> {
+    let shares = &of.shares;
     let mut rules = made_for(all, shares);
     for (title, sex) in EVERYBODY {
         let numbers = shares.of(sex);
@@ -246,11 +400,28 @@ pub fn rules(all: &[Vec<Item>; 3], shares: &Shares, wanted: [[bool; 2]; 2]) -> V
             let split = Split {
                 numbers: numbers.clone(),
                 kinds: items.into_iter().collect(),
-                of: String::new(),
+                ..Split::default()
             };
             (split.given(&names), split)
         };
         let (presets, shapes) = looks(0, &numbers.presets);
+        for work in WORK.iter().filter(|_| of.work && !presets.is_empty()) {
+            let texts = |all: &[&str]| all.iter().map(|text| (*text).to_owned()).collect();
+            let who = Who {
+                groups: texts(work.groups),
+                factions: texts(work.factions),
+                ..who()
+            };
+            let split = Split {
+                work: Some(work),
+                ..shapes.clone()
+            };
+            rules.push(Rule {
+                presets: presets.clone(),
+                splits: [split, Split::default(), Split::default()],
+                ..Rule::new(title, who, Source::General)
+            });
+        }
         let (skins, of_skins) = looks(1, &numbers.skins);
         rules.push(Rule {
             presets,
@@ -271,6 +442,7 @@ pub fn rules(all: &[Vec<Item>; 3], shares: &Shares, wanted: [[bool; 2]; 2]) -> V
                 numbers: numbers.paints.clone(),
                 kinds: mine.clone().cloned().collect(),
                 of: kind.clone(),
+                work: None,
             };
             let names = split.given(&mine.map(|(name, _)| name.clone()).collect::<Vec<_>>());
             if !names.is_empty() {
@@ -337,6 +509,7 @@ mod tests {
                 .map(|(name, kind)| (name.to_string(), kind.to_string()))
                 .collect(),
             of: of.into(),
+            work: None,
         };
         let all: Vec<_> = (0..6).filter(|at| KINDS[*at].starts_with(of)).collect();
         split.shares(&all, |at| names[at])
@@ -399,7 +572,89 @@ mod tests {
             numbers: [("Curvy".into(), 30), ("Curvy/Very".into(), 10)].into(),
             kinds: [("0".into(), "Curvy/Very".into())].into(),
             of: "Curvy".into(),
+            work: None,
         };
         assert_eq!(split.shares(&[0], |_| "0"), [(3000, vec![0])]);
+    }
+
+    #[test]
+    fn work_moves_the_shares_and_not_who_gets_a_look() {
+        let kinds = ["slim", "average", "athletic", "athletic/toned", "heavy"];
+        let names = ["0", "1", "2", "3", "4"];
+        let split = |numbers: &[(&str, u8)], work| {
+            let numbers = numbers
+                .iter()
+                .map(|(kind, number)| (kind.to_string(), *number));
+            Split {
+                numbers: numbers.collect(),
+                kinds: names
+                    .map(String::from)
+                    .into_iter()
+                    .zip(kinds.map(String::from))
+                    .collect(),
+                work,
+                ..Split::default()
+            }
+        };
+        let shares = |numbers: &[(&str, u8)], work| {
+            split(numbers, work).shares(&[0, 1, 2, 3, 4], |at| names[at])
+        };
+        let strong = WORK.iter().find(|work| work.groups.contains(&"Guards"));
+        let more = |names: &[&str]| split(&[], strong).more(names);
+        assert_eq!(
+            [more(&["0"]), more(&["0", "3"])],
+            [None, Some("athletic".into())]
+        );
+        // Without numbers all are in one share, and 2 of 5 are athletic.
+        let all = shares(&[], strong);
+        let expected = [
+            (7058, vec![2, 3]),
+            (1176, vec![1]),
+            (1176, vec![0]),
+            (588, vec![4]),
+        ];
+        assert_eq!(all, expected);
+        // What nobody shall have stays so, and whoever keeps the old one does too.
+        let some = [
+            ("slim", 20),
+            ("average", 0),
+            ("athletic", 20),
+            ("heavy", 20),
+        ];
+        let all = shares(&some, strong);
+        let of = |at: usize| -> u32 {
+            let mine = all.iter().filter(|(_, all)| all.contains(&at));
+            mine.map(|(share, _)| share).sum()
+        };
+        assert_eq!([0, 1, 2, 4].map(of), [1333, 0, 4000, 666]);
+        assert_eq!(all.last(), Some(&(4000, vec![])));
+        assert_eq!(
+            shares(
+                &[("slim", 0), ("average", 0), ("athletic", 0), ("heavy", 0)],
+                strong
+            ),
+            [(10_000, vec![])]
+        );
+    }
+
+    #[test]
+    fn work_is_about_groups_that_there_are() {
+        let known = shared::groups::GROUPS;
+        for work in &WORK {
+            assert!(work.groups.is_empty() != work.factions.is_empty());
+            for group in work.groups {
+                assert!(known.iter().any(|(name, _)| name == group), "{group}");
+            }
+            for faction in work.factions {
+                assert!(
+                    known.iter().any(|(_, all)| all.contains(faction)),
+                    "{faction}"
+                );
+            }
+            let shapes = &crate::kinds::all()[0];
+            for kind in work.more.iter().chain(work.less) {
+                assert!(shapes.iter().any(|known| known == kind), "{kind}");
+            }
+        }
     }
 }

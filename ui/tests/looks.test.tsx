@@ -1360,16 +1360,27 @@ test('General says how many get each type, and a slider changes it', async () =>
   await looked()
   const shares = () => sent.at(-1)!.shares
   expect(shares()!.men).toEqual({ paints: { tattoos: 15, 'war-paint': 10, scars: 10 } })
-  // Without a number, each shape counts as much. That for Orcs is not for everyone.
-  expect(share('Women: Athletic')).toBe('75')
-  expect(share('Women: Curvy')).toBe('25')
+  // The start is Natural, and without average shapes most are athletic. That for Orcs is not for everyone.
+  expect(shares()!.women!.presets).toEqual({ curvy: 33 })
+  expect([share('Women: Athletic'), share('Women: Curvy')]).toEqual(['67', '33'])
   expect(share('Men: Slim')).toBe('100')
+  expect(chosen('How people look')).toEqual(['Natural'])
+  await choose('How people look', 'Bold')
+  await looked()
+  expect(shares()!.women!.presets).toEqual({ athletic: 46 })
+  expect(chosen('How people look')).toEqual(['Bold'])
+  // Without a number, each shape counts as much.
+  await choose('How people look', 'Mixed')
+  await looked()
+  expect(shares()!.women!.presets).toBeUndefined()
+  expect([share('Women: Athletic'), share('Women: Curvy')]).toEqual(['75', '25'])
   expect(share('Women: Tattoos')).toBe('15')
   expect(share('Women: Makeup')).toBe('30')
   await slide('Women: Curvy', 60)
   await looked()
   expect(shares()!.women!.presets).toEqual({ curvy: 60 })
   expect(share('Women: Athletic')).toBe('40')
+  expect(chosen('How people look')).toEqual([])
   // More than the rest is not possible.
   await slide('Women: Athletic', 30)
   await slide('Women: Athletic', 90)
@@ -1389,7 +1400,7 @@ test('General says how many get each type, and a slider changes it', async () =>
   await slide('Men: Tattoos', 0)
   await looked()
   expect(shares()!.men!.paints).toEqual({ 'war-paint': 10, scars: 10 })
-  await press('Automatic: Shapes')
+  await choose('How people look', 'Mixed')
   await press('Nobody: Tattoos and paint')
   await looked()
   expect(shares()).toBeUndefined()
@@ -1399,6 +1410,13 @@ test('General says how many get each type, and a slider changes it', async () =>
   await press('Give everyone a look')
   await looked()
   expect(sent.at(-1)).toEqual({ everybody: true, player: null, rules: [], shares: {} })
+  expect(chosen('How people look')).toEqual(['Mixed'])
+  await press('Bodies fit the work')
+  await looked()
+  expect(sent.at(-1)!.work).toBe(true)
+  await press('Bodies fit the work')
+  await looked()
+  expect(sent.at(-1)!.work).toBeUndefined()
 })
 
 test('a list from before there were sliders gives nobody a tattoo', async () => {
@@ -1434,7 +1452,7 @@ test('a group or a person can get a type, and then new mods count too', async ()
   expect(choices(label)).toEqual([
     'AutomaticAs they are now',
     'Any shapeAtrium takes those that fit',
-    'Any athleticAny of these 3, and of new mods',
+    'Any athleticAny of these 3, and those of new mods',
     ...['AAthletic · Toned. From Strong', 'BAthletic · Toned. From Strong', 'CAthletic · Muscular'],
   ])
   await choose(label, 'Any athletic')
@@ -1524,6 +1542,8 @@ test('the user knows better what a look is, and whom it is for', async () => {
   expect(heads()).toEqual(['Tattoos · Back', 'Tattoos · Arms', 'Makeup'])
   // Now it counts for everyone.
   await go('General')
+  expect(share('Women: Curvy')).toBe('33')
+  await choose('How people look', 'Mixed')
   expect(share('Women: Curvy')).toBe('40')
 
   await see('shapes')

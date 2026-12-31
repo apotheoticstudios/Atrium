@@ -248,6 +248,25 @@ export function shareOf(
     },
   }
 }
+/** Ready numbers for shapes. Average ones, and those without a type, have the rest. */
+export const STARTS = {
+  natural: { slim: 20, athletic: 20, curvy: 10, heavy: 5 },
+  mixed: {},
+  bold: { slim: 10, athletic: 30, curvy: 35, heavy: 10 },
+} satisfies Record<string, Numbers>
+export type Start = keyof typeof STARTS
+/** The same for shapes of these types, so that nobody goes without one. */
+export function startOf(start: Start, kinds: string[]): Numbers {
+  const numbers: Numbers = STARTS[start]
+  const mains = new Set(kinds.map((kind) => kind.split('/')[0]!))
+  if (mains.has('average') || mains.has('other')) return numbers
+  const own = Object.entries(numbers).filter(([kind]) => mains.has(kind))
+  const sum = own.reduce((sum, [, n]) => sum + n, 0)
+  // Here the largest one has the rest.
+  const [, ...others] = own.sort(([, a], [, b]) => b - a)
+  return Object.fromEntries(others.map(([kind, n]) => [kind, Math.round((n * 100) / sum)]))
+}
+
 /** Without what says nothing. */
 export function withNumbers(
   shares: LooksRules['shares'],
@@ -320,7 +339,8 @@ export function ByType({
       (one) => isOf(one, kindIn(value)) && one.fits !== false && !one.out && !one.made_for,
     )
     const n = new Set(own.map(({ name }) => name)).size
-    const about = n ? `Any of these ${n}, and of new mods` : 'Your mods have none now'
+    const now = n > 1 ? `Any of these ${n}` : 'The only one there is'
+    const about = n ? `${now}, and those of new mods` : 'Your mods have none now'
     const picture = isDrawn && (samples(bag, own, draw) || <Sign icon="suggested" />)
     const name = `Any ${typeName(is, kindIn(value)).toLowerCase()}`
     return { value, name, about, picture }

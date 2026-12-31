@@ -68,6 +68,9 @@ pub struct Rules {
     /// Old people get a shape by chance as well. And this one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     old: bool,
+    /// By chance, shapes go by what somebody does. This one too.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    work: bool,
     /// What the user corrected: which kind a look is, and whom it is made for. And this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     types: Option<Value>,
@@ -518,11 +521,11 @@ mod tests {
         assert_eq!(now["saved"], json!(heights));
         assert_eq!(now["saved"]["without"]["skins"][0], "Rough");
         let all = json!(everybody);
-        for new in ["heights", "without", "shares", "old", "types"] {
+        for new in ["heights", "without", "shares", "old", "work", "types"] {
             assert!(all.get(new).is_none(), "{new}");
         }
         let shares = json!({ "women": { "paints": { "Tattoos/Arms": 10 } } });
-        let general = json!({ "everybody": true, "rules": [], "player": null, "shares": shares, "old": true, "heights": true,
+        let general = json!({ "everybody": true, "rules": [], "player": null, "shares": shares, "old": true, "work": true, "heights": true,
             "types": { "presets": { "Slim": { "kind": "curvy", "for": "" } } } });
         assert_eq!(json!(rules(general.clone())), general);
         assert_eq!(ask(&mut world, &everybody).unwrap()["needed"], true);
