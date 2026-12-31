@@ -1428,7 +1428,7 @@ test('a long explanation opens on demand, and lines cut by hand are joined', asy
   expect(row('Drops').querySelector('.more')).toBeNull()
   // As in the game, the page has no room for it. The line below has.
   expect(row('Rain key').querySelector('.more')).toBeNull()
-  await seek('rain')
+  await type(labelled('Search all settings'), 'rain')
   const short = () => row('Rain key').querySelector('[data-short]')
   expect(short()).not.toBeNull()
   await press('More about Rain key')
@@ -2202,6 +2202,14 @@ test('a page has the two columns of the game, and rows without anything take no 
     ['2', '2'],
     ['3', '2'],
   ])
+})
+
+test('a mod with few settings that explains none has no search and no hint', async () => {
+  await open()
+  expect(!!query('.at-logbar [type=search]')).toBe(true)
+  await press('Quiet Rain2')
+  expect(document.querySelector('.at-logbar [type=search]')).toBe(null)
+  expect(text('.at-told')).toBe('')
 })
 
 test('the line below a page says what the setting under the pointer is for', async () => {

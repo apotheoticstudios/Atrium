@@ -295,6 +295,8 @@ export const harmOf = (setting: ModSetting, value: Value) => {
 }
 /** Longer explanations open on demand, so that the list can be looked through. */
 const LONG = 240
+/** One look finds something among so many settings, so there is no search. */
+const FEW = 5
 
 type Props = {
   /** What the search has from the start, such as the name of one setting. */
@@ -1268,10 +1270,11 @@ export function ModSettings({
   const about = (key: string) => {
     const line = byId.get(key)
     if (!line) {
-      const has = pages.some(({ settings }) => settings.some((one) => isOpen(open!.menu, one)))
-      const text = has
+      const has = (is: (one: ModSetting) => unknown) =>
+        pages.some(({ settings }) => settings.some(is))
+      const text = has((one) => isOpen(open!.menu, one))
         ? `“?” and “${UNKNOWN}”: ${OPEN}`
-        : 'Point at a setting to see what it is for.'
+        : has(helpOf) && 'Point at a setting to see what it is for.'
       return <p className="t-small muted">{text}</p>
     }
     const { menu } = line
@@ -1534,7 +1537,9 @@ export function ModSettings({
                   Print
                 </Tool>
               )}
-              {open && <Find text={`Search in ${title}`} value={inside} set={setInside} />}
+              {open && (inside || pages.flatMap((page) => page.settings).length > FEW) && (
+                <Find text="Search this mod" value={inside} set={setInside} />
+              )}
               {counts && <span className="t-small muted">{counts}</span>}
               {every && (
                 <>
