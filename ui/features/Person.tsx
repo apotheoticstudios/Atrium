@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Card, Person, Reason } from '../people'
-import { Arrow } from '../icons'
+import { Arrow, type IconName } from '../icons'
 import { Part } from './Bench'
 import { people, type Mirror, type Wardrobe } from './dress'
 import { failure } from './failure'
@@ -62,6 +62,29 @@ export const LastGame = ({ played, got }: { played: LooksPlayed; got: string }) 
     )}
   </Part>
 )
+/** The symbol of each group that the programs know. */
+const SIGNS: Record<string, IconName> = {
+  'Jarls and stewards': 'crown',
+  Housecarls: 'axe',
+  Mages: 'magic',
+  Priests: 'sun',
+  Guards: 'shield',
+  Soldiers: 'swords',
+  Thalmor: 'wings',
+  Companions: 'wolf',
+  'Thieves Guild': 'lock',
+  'Dark Brotherhood': 'hood',
+  'Vampire hunters and Silver Hand': 'crossbow',
+  Vampires: 'bat',
+  'Warlocks and necromancers': 'skull',
+  Forsworn: 'antlers',
+  Bandits: 'dagger',
+  Beggars: 'bowl',
+  'Shopkeepers, innkeepers and bards': 'mug',
+  'Farmers and workers': 'pitchfork',
+  Townspeople: 'house',
+}
+export const signOf = (group: string) => SIGNS[group] ?? 'people'
 /** What the place of one person starts with. No group has a name like that. */
 export const ONE = '\n'
 type Rule = { name: string; who: { groups?: string[]; npcs?: string[] }; except?: object }

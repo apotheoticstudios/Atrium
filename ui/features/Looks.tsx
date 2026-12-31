@@ -16,6 +16,7 @@ import {
   knownAs,
   Partly,
   pressed,
+  signOf,
   sizeOf,
   together,
   type Chosen,
@@ -564,6 +565,7 @@ export function Looks({
           <div className="scroll">
             <RailLine
               name="Everyone"
+              icon="people"
               here={!found && (at === EVERYONE || !!bag)}
               own={!!all.without}
               end={dressed && !looking ? dressed.toLocaleString('en-US') : undefined}
@@ -571,6 +573,7 @@ export function Looks({
             />
             <RailLine
               name="Your character"
+              icon="person"
               here={!found && at === YOU}
               own={player !== null}
               go={() => go(YOU)}
@@ -581,6 +584,7 @@ export function Looks({
                   <RailLine
                     key={rule.who.npcs![0]}
                     name={rule.name}
+                    icon="person"
                     about={isEmpty(rule) ? undefined : 'Your own choice'}
                     here={!found && (rule === one || (!!one && rule === theirs))}
                     own={!isEmpty(rule)}
@@ -597,6 +601,7 @@ export function Looks({
                   <RailLine
                     key={name}
                     name={name}
+                    icon={signOf(name)}
                     about={
                       own?.stay ? 'They stay as they are' : mine ? 'Your own choice' : undefined
                     }

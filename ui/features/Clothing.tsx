@@ -49,6 +49,7 @@ import {
   knownAs,
   Partly,
   pressed,
+  signOf,
   sizeOf,
   together,
   type Chosen,
@@ -847,12 +848,14 @@ export function Clothing({
           <div className="scroll">
             <RailLine
               name="Everyone"
+              icon="people"
               here={!found && (at === EVERYONE || at === BARE)}
               end={dressed && !looking ? dressed.toLocaleString('en-US') : undefined}
               go={() => go(EVERYONE)}
             />
             <RailLine
               name="Your mods"
+              icon="mods"
               here={!found && at !== BARE && at.startsWith(MODS)}
               end={mods.length ? mods.length.toLocaleString('en-US') : undefined}
               go={() => go(MODS)}
@@ -863,6 +866,7 @@ export function Clothing({
                   <RailLine
                     key={rule.who.npcs![0]}
                     name={rule.name}
+                    icon="person"
                     about={rule.outfits ? 'Your own choice' : undefined}
                     here={!found && !!one && (rule === one || rule === theirs)}
                     own={!!rule.outfits}
@@ -878,6 +882,7 @@ export function Clothing({
                   <RailLine
                     key={name}
                     name={name}
+                    icon={signOf(name)}
                     about={
                       isOwn(rule) ? 'Your own choice' : rule ? undefined : 'They keep their clothes'
                     }

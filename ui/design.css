@@ -490,6 +490,14 @@ ol {
 .at-lograil .ln > span {
   flex: 1;
 }
+.at-lograil .ln > .sign {
+  width: 16px;
+  height: 16px;
+  color: var(--ink-muted);
+}
+.at-lograil .ln[aria-current='true'] > .sign {
+  color: inherit;
+}
 .at-lograil .ln > b {
   flex: none;
   display: flex;

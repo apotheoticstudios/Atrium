@@ -6,6 +6,7 @@ export type Worst = { icon: IconName; name: string; color: string }
 /** One of the lines at the left of a page that say what the list beside them shows. */
 export function RailLine({
   name,
+  icon,
   about,
   here,
   quiet = false,
@@ -15,6 +16,8 @@ export function RailLine({
   go,
 }: {
   name: string
+  /** What kind of thing it is. */
+  icon?: IconName
   about?: string
   /** The list shows this one. */
   here: boolean
@@ -34,6 +37,7 @@ export function RailLine({
       aria-current={here}
       onClick={go}
     >
+      {icon && <Icon name={icon} className="sign" />}
       <span>{name}</span>
       {worst && (
         <b className={worst.color} data-hint={worst.name}>

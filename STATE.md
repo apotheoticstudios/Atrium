@@ -16,7 +16,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-- Night work on the windows of NPC clothing, NPC looks and the Outfit builder, until 06:00: `Bench.tsx`, `Clothing.tsx`, `Looks.tsx`, `Outfits.tsx`, `Person.tsx`, `Rail.tsx`, their tests, and the end of `design.css`.
+- Symbols, pictures and 3D in the windows of NPC clothing, NPC looks and the Outfit builder: paused. The groups at the left have symbols; symbols for kinds of clothes, pieces and places are in `icons.tsx` and wait for their use; pictures in the Outfit builder, colours of skins and 3D are still to do.
 - Night work on deploying, runs of tools, Problems and the library, until 06:00: `crates/storage/src/{deployment*,folders*,journal*,runs*,preview*,launcher*,needs*,profile_data*,handover*,backups*,solved*}`, `crates/run`, `crates/scan`, `crates/loot`, `crates/traces`, `bring.rs`, `ini.rs`, `plugins.rs`, `src-tauri/src/runs.rs`, and `health.rs` with its tests except for the place of the Outfit builder.
 - Night work on import, installers, downloads, Browse and Collections: `crates/storage/src/unpack*`, `installer*`, `collections*`, `library.rs`, `nexus.rs`, `crates/online`, `src-tauri/src/{imports,downloads,nexus,collections,sites,bar,progress}*`, `ui/tests/{app,bridge,collections,downloads,install,nexus}*`, `phase1.yml`.
 - Outfit builder, until 06:00: `outfits.rs`, `update.rs`, the example `atrium-outfits.rs`, one place in `health.rs` with its test, `ui/outfits.ts`, `builds.ts` and `ui/tests/{builds,update}.test.*`.
