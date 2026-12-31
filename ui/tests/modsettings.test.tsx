@@ -1044,6 +1044,7 @@ test('names from files become words, and all others stay as they are', () => {
   for (const name of ['Lamp burns', 'Size', 'xp', 'HP', '$KEY', 'Größe', 'iDrops:Main'])
     expect(nameOf({ title: name, id: 'x' })).toBe(name)
   expect(nameOf({ title: '', id: 'bOn' })).toBe('On')
+  expect(nameOf({ title: 'Show lamps:', id: 'x' })).toBe('Show lamps')
 })
 
 test('each key of the keyboard has one number and one name', () => {

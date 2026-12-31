@@ -88,7 +88,7 @@ type Props = {
 }
 /** Files have names such as `bShowNumbers` or `max_size`, with a letter for the kind before them. */
 export const nameOf = ({ title, id }: Pick<ModSetting, 'title' | 'id'>) => {
-  const name = plain(title) || id
+  const name = plain(title).replace(/\s*:$/, '') || id
   if (!/^[a-z]+([A-Z_]|\d+[A-Z_])\w*$|^[A-Z][a-z\d]+[A-Z_]\w*$/.test(name)) return name
   const words = name
     .replace(/^([bfisu]|str)(?=[A-Z])/, '')
