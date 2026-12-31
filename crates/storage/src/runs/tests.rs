@@ -116,6 +116,32 @@ impl Lab {
 }
 
 #[test]
+fn a_crash_from_before_is_no_part_of_the_next_run() {
+    let lab = Lab::new();
+    let report = |name: &str, at: i64| {
+        let time = (at + 11_644_473_600_000) * 10_000;
+        lab.write(
+            &format!("Local/Microsoft/Windows/WER/ReportArchive/AppCrash_SkyrimSE.exe_{name}/Report.wer"),
+            &format!("EventType=APPCRASH\nEventTime={time}\nSig[3].Name=Fault Module Name\nSig[3].Value=oak.dll\n"),
+        );
+    };
+    report("old", millis(SystemTime::now()) - 60_000);
+    let found = |event: &Event| {
+        let report = lab.world.store.run_report(event.id).unwrap();
+        (report.findings.len(), report.causes.len())
+    };
+    let good = lab.begin();
+    let good = lab.finish(good, 0);
+    assert_eq!(found(&good), (0, 0));
+
+    let bad = lab.begin();
+    report("new", millis(SystemTime::now()));
+    let bad = lab.finish(bad, 0xC000_0005);
+    assert_eq!(found(&bad).0, 1);
+    assert!(found(&bad).1 > 0);
+}
+
+#[test]
 fn a_run_says_what_changed_and_what_crashed() {
     let mut lab = Lab::new();
     lab.world

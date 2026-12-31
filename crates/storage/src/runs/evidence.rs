@@ -71,12 +71,13 @@ pub(super) fn logs(folders: &[Folder]) -> Vec<PathBuf> {
     found
 }
 
-/// `owners` has the mod of every file of the profile.
+/// `owners` has the mod of every file of the profile, and `since` is when the run started.
 pub(super) fn collect(
     folders: &[Folder],
     positions: &[(PathBuf, Position)],
     changes: &[FileChange],
     owners: &HashMap<String, String>,
+    since: i64,
 ) -> (Vec<Finding>, Vec<Cause>) {
     let owners = Owners(owners);
     let (mut findings, mut causes) = (Vec::new(), Vec::new());
@@ -164,7 +165,10 @@ pub(super) fn collect(
     let local = folders.iter().find(|folder| folder.name == "AppData");
     let windows = local.and_then(|folder| folder.path.parent());
     let crashed = findings.iter().any(|finding| finding.kind == "crash");
-    for (file, report) in windows.map(windows_reports).unwrap_or_default() {
+    let reports = windows.map(windows_reports).unwrap_or_default();
+    // A crash of the run before can be minutes old.
+    let ours = |report: &wer::Report| report.time.is_none_or(|time| time >= since);
+    for (file, report) in reports.into_iter().filter(|(_, report)| ours(report)) {
         // Skyrim's own crash logger knows more.
         if !crashed {
             causes.extend(causes::of_windows(&report, &owners));

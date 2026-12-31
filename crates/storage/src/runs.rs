@@ -527,8 +527,13 @@ impl Store {
             Some(profile) => self.owners(profile).unwrap_or_default(),
             None => HashMap::new(),
         };
-        let (mut findings, mut causes) =
-            evidence::collect(&running.folders, &running.logs, &changes, &owners);
+        let (mut findings, mut causes) = evidence::collect(
+            &running.folders,
+            &running.logs,
+            &changes,
+            &owners,
+            event.started,
+        );
         // Crash reports are about Skyrim, so they say nothing about how such a tool went.
         let end = match end {
             Some(end) => end,
