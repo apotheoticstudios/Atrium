@@ -189,6 +189,8 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
       desk!.ask('clothingPictures', { target: { id: profile!, revision: 0 }, things }),
     tattoos: (textures: string[]) =>
       desk!.ask('tattooPictures', { target: { id: profile!, revision: 0 }, textures }),
+    /** What the looks did when Skyrim ran last. */
+    played: () => desk!.ask('looksPlayed', {}),
     again: () => setTurn((n) => n + 1),
     save: () => void (done ? work() : deploy(work)),
   }

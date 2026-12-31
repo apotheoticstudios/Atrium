@@ -1,5 +1,5 @@
-import { useMemo, useRef, useState, type ReactNode } from 'react'
-import type { Looks as Answer, LooksRule, LooksRules, Sex } from '../looks'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import type { Looks as Answer, LooksPlayed, LooksRule, LooksRules, Sex } from '../looks'
 import { Acts, Bench, Choices, Find, Part, Switch, Tiles, type Tile } from './Bench'
 import {
   apart,
@@ -21,7 +21,7 @@ import {
 import { RailLine } from './Rail'
 import { people, same, type Mirror } from './dress'
 import { Picture, usePictures } from './Garments'
-import { count, list } from './words'
+import { count, list, moment } from './words'
 
 const ALL = '*'
 const NONE: LooksRules = { everybody: false, rules: [], player: null }
@@ -81,7 +81,9 @@ export function Looks({
   const [at, setAt] = useState(first ? ONE + first.ids[0] : EVERYONE)
   const [query, setQuery] = useState('')
   const frame = { title: 'NPC looks', close, note: children }
-  const acts = { maker, none: NONE, off, deploy }
+  // What nobody should get by chance is still wanted when nothing else is left to undo.
+  const none = is && all.without ? { ...NONE, without: all.without } : NONE
+  const acts = { maker, none, off, deploy }
   const { lines, dressed } = useMemo(() => inOrder(is), [is])
   const pictures = usePictures(async (textures) => {
     const all = await maker.tattoos(textures)
@@ -97,6 +99,10 @@ export function Looks({
     if (first) past.people[ONE + first.ids[0]] = first
     return past
   })
+  const [played, setPlayed] = useState<LooksPlayed | null>(null)
+  const ask = useRef(maker.played)
+  // An older program does not know it.
+  useEffect(() => void ask.current().then(setPlayed, () => {}), [])
   if (deploy || !is)
     return (
       <Bench
@@ -185,9 +191,31 @@ export function Looks({
   /** What nobody gets by chance. */
   const outOf = (key: Bag) => all.without?.[key] ?? []
   const setOut = (key: Bag, names: string[]) => {
-    const next = { ...all.without, [key]: names.length ? names : undefined }
+    const next = { ...all.without, [key]: names.length ? names.sort() : undefined }
     const any = Object.values(next).some(Boolean)
-    choose({ ...all, without: any ? next : undefined })
+    // Any shape for only the women or the men stands there by name.
+    const follow = (rule: LooksRule) => {
+      const { presets } = rule
+      if (key !== 'presets' || rule.who.npcs || presets.includes(ALL)) return rule
+      const sexes = (['female', 'male'] as const).filter((sex) => isAny(presets, sex))
+      const old = new Set(sexes.flatMap((sex) => fitting(sex)))
+      const kept = presets.filter((name) => !old.has(name))
+      const now = sexes.flatMap((sex) => fitting(sex, names))
+      return sexes.length ? { ...rule, presets: [...new Set([...kept, ...now])] } : rule
+    }
+    choose({ ...all, rules: rules.map(follow), without: any ? next : undefined })
+  }
+  /** The shapes that somebody can get by chance. */
+  const fitting = (sex: Sex, out = outOf('presets')) =>
+    is.presets
+      .filter((one) => one.sex === sex && one.fits && !out.includes(one.name))
+      .map(({ name }) => name)
+  /** Whether these are all of them, and no other. */
+  const isAny = (now: string[], sex: Sex) => {
+    if (now.includes(ALL)) return true
+    const all = fitting(sex)
+    const own = now.filter((name) => is.presets.some((one) => one.sex === sex && one.name === name))
+    return all.length > 1 && own.length === all.length && all.every((name) => own.includes(name))
   }
   const plain = { name: at, who: { groups: [at] }, presets: [], skins: [], paints: [] }
   /** Without anything of its own, a group gets what everybody gets. */
@@ -241,21 +269,14 @@ export function Looks({
   const pickShape = (sex: Sex) => {
     const now = rule?.presets ?? []
     const mine = is.presets.filter((one) => one.sex === sex)
-    const others = is.presets.filter((one) => one.sex !== sex)
-    const fitting = (all: Answer['presets']) =>
-      all
-        .filter(({ name, fits }) => fits && !outOf('presets').includes(name))
-        .map((one) => one.name)
-    const isAny = (all: Answer['presets']) =>
-      now.includes(ALL) ||
-      (fitting(all).length > 1 && fitting(all).every((name) => now.includes(name)))
+    const other = sex === 'female' ? 'male' : 'female'
     const own = now.filter((name) => mine.some((one) => one.name === name))
-    const any = isAny(mine)
+    const any = isAny(now, sex)
     return {
       many: true,
       all: [
         ...automatic('shape').filter(
-          ({ value }) => value !== ALL || (!everybody && fitting(mine).length > 0),
+          ({ value }) => value !== ALL || (!everybody && (any || fitting(sex).length > 0)),
         ),
         ...byFit(mine),
       ],
@@ -273,19 +294,23 @@ export function Looks({
           value === AUTOMATIC
             ? []
             : value === ALL
-              ? fitting(mine)
+              ? fitting(sex)
               : any
-                ? [value]
+                ? // One that nobody gets by chance comes on top.
+                  outOf('presets').includes(value)
+                  ? [...fitting(sex), value]
+                  : [value]
                 : own.includes(value)
                   ? without(own, value)
                   : [...own, value]
         // `*` is about both, so the other ones keep theirs by name. If all get one, they need none.
-        const rest = isAny(others)
+        const rest = isAny(now, other)
           ? everybody
             ? []
-            : fitting(others)
+            : fitting(other)
           : now.filter((name) => name !== ALL && !own.includes(name))
-        const both = value === ALL && (isAny(others) || (!rest.length && !fitting(others).length))
+        const both =
+          value === ALL && (isAny(now, other) || (!rest.length && !fitting(other).length))
         change({ presets: both ? [ALL] : [...new Set([...rest, ...next])] })
       },
     }
@@ -360,7 +385,10 @@ export function Looks({
     const fit = new Set(from.filter(({ fits }) => fits !== false).map(({ name }) => name))
     const off = 'Made for another body'
     const tiles = all.map((one) => (fit.has(one.value) ? one : { ...one, off }))
-    return { key, what, title, all: tiles, fit }
+    // The name of a skin is that of its mod, which can change.
+    const lost = outOf(key).filter((name) => !all.some(({ value }) => value === name))
+    const others = lost.map((name) => ({ value: name, name, about: 'Not in this profile' }))
+    return { key, what, title, all: [...tiles, ...others], fit }
   })
   const bag = bags.find(({ key }) => BAG + key === at)
 
@@ -612,6 +640,7 @@ export function Looks({
             <p className="t-body">
               Press one to turn it off, then nobody gets it by chance. You can still choose it for a
               group or a person.
+              {bag.key === 'skins' && ' People who get no other skin keep the one they have now.'}
             </p>
             <Choices
               title={`${count(bag.fit.size, bag.what)} for the bodies of this profile`}
@@ -745,6 +774,31 @@ export function Looks({
               </p>
             )}
             <Problems plan={plan} disabled={saving} open={open} />
+            {played && !zero && (
+              <Part
+                title="In your last game"
+                aside={<span className="t-small muted">{moment(played.at)}</span>}
+                about={[
+                  ...(played.people
+                    ? [
+                        `${people(played.people)} near you had a look` +
+                          (played.such_as.length ? `, such as ${list(played.such_as)}` : ''),
+                      ]
+                    : []),
+                  ...played.notes,
+                ].join('. ')}
+              >
+                {played.problems.length > 0 && (
+                  <ul className="at-facts problems">
+                    {played.problems.map((problem) => (
+                      <li key={problem}>
+                        <span className="t-body">{problem.replace(/\.?$/, '.')}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </Part>
+            )}
             {(!zero || is.people.followers) && (
               <Part
                 title="Followers"
@@ -929,7 +983,7 @@ function byFit(
 /** The names of shapes rarely say it. */
 const sized = (percent: number) =>
   Math.abs(percent) < 1
-    ? 'About the size of now'
+    ? 'About as big as now'
     : `${Math.abs(Math.round(percent))}% ${percent < 0 ? 'slimmer' : 'fuller'}`
 
 /** One line for each name. */

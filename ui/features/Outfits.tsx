@@ -42,8 +42,9 @@ export function Outfits({
   /** What Atrium says or asks meanwhile. */
   children: ReactNode
 }) {
-  // BodySlide can run meanwhile, where people make presets.
+  // BodySlide can run meanwhile or before, where people make presets.
   useEffect(() => {
+    again()
     addEventListener('focus', again)
     return () => removeEventListener('focus', again)
   }, [again])
@@ -175,6 +176,8 @@ export function Outfits({
       className="at-btn t-small"
       disabled={building}
       aria-label={out ? `Leave out ${name}` : `Build ${name}`}
+      // Holding the key down would do it for the next ones too.
+      onKeyDown={(e) => e.repeat && e.preventDefault()}
       onClick={(e) => {
         // Its line goes, and a second click would be for the one that takes its place.
         if (e.detail > 1) return
@@ -239,10 +242,13 @@ export function Outfits({
         // One answer for all outfits of a mod that have the same versions.
         ...together(choices)
           .filter(({ of }) => of.length > 1)
-          .map(({ mod, versions, of }): Line => {
+          .map(({ mod, versions, of }, _, all): Line => {
             const now = new Set(of.map(({ sets }) => sets.indexOf(mine(choice, sets)!)))
             const [at] = now.size === 1 ? now : [MIXED]
-            const name = mod ?? versions.join()
+            const those = versions.map(version).join(' or ')
+            // Another part of the same mod can have other versions.
+            const alone = all.filter((one) => one.mod === mod).length === 1
+            const name = !mod ? those : alone ? mod : `${mod}: ${those}`
             return {
               key: name + versions.join(),
               name,
@@ -335,7 +341,8 @@ export function Outfits({
       lines: plan.guessed
         .filter(({ mesh }) => !mesh || !isGone({ mesh }))
         .map(({ set, why, mesh }) => ({
-          ...{ name: set, more: why, aside: mesh ? leave(set, mesh) : undefined },
+          ...{ key: mesh ? mesh + why : undefined, name: set, more: why },
+          aside: mesh ? leave(set, mesh) : undefined,
         })),
     },
   ]
@@ -515,8 +522,9 @@ const AUTOMATIC = ''
 const MIXED = -2
 /** What stands in the names of outfits for their versions, such as "" and "(HDT)". */
 function version(text: string) {
-  const name = text.replace(/^\((.*)\)$/, '$1')
-  return !name ? 'Plain' : /hdt|smp|physics/i.test(name) ? `${name}: moves with physics` : name
+  const name = text.replace(/^\(([^()]*)\)$/, '$1')
+  const moves = /hdt|smp|physics/i.test(name) && !/\bnon?\b|without|no(hdt|smp|physics)/i.test(name)
+  return !name ? 'Plain' : moves ? `${name}: moves with physics` : name
 }
 /** Which of these outfits for the same mesh the user chose. */
 const mine = ({ sets = [] }: Choice, all: string[]) => all.find((set) => sets.includes(set))

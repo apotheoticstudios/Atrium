@@ -373,7 +373,8 @@ test('a body and its shape stay chosen until that body is gone', async () => {
   await choose('Body of women', '3BA')
   expect(sent.at(-1)!.answers!.bodies).toEqual(['3BA'])
   const { sent: later } = await show({ ...PLAN, installed: [['BHUNP'], []] }, false)
-  expect(later.map(({ answers }) => answers!.bodies)).toEqual([['3BA'], []])
+  // The window asks once more when it opens.
+  expect(later.map(({ answers }) => answers!.bodies).slice(0, 2)).toEqual([['3BA'], []])
 })
 
 test('Atrium chooses by itself, says why, and can be told otherwise', async () => {
@@ -543,6 +544,27 @@ test('one answer is enough for all outfits of a mod with the same versions', asy
   await type(all(), '-1')
   await wait()
   expect(sent.at(-1)!.answers!.sets).toEqual([])
+})
+
+test('two kinds of versions of one mod can be told apart, and those without physics', async () => {
+  const kinds = { Iron: ['', '(No Physics)'], Silk: ['', '(HDT) (Short)'] }
+  const choices = Object.entries(kinds).flatMap(([kind, versions]) =>
+    ['Boots', 'Coat'].map((part) => {
+      const sets = versions.map((version) => `${kind} ${part} ${version}`.trim())
+      const from = Object.fromEntries(sets.map((set) => [set, 'Knights']))
+      const automatic = { name: sets[0]!, why: null }
+      return { mesh: kind + part, chosen: sets[0]!, automatic, sets, from, versions }
+    }),
+  )
+  await show({ ...PLAN, choices })
+  await go('Several versions')
+  const short = '(HDT) (Short): moves with physics'
+  const all = [...document.querySelectorAll('.at-pane .results li .t-body')]
+  expect(all.slice(0, 2).map((one) => one.textContent)).toEqual([
+    'Knights: Plain or No Physics',
+    `Knights: Plain or ${short}`,
+  ])
+  expect(labelled(`Versions of Knights: Plain or ${short}`)).not.toBeNull()
 })
 
 test('what was not built stands with its reason, and what to do', async () => {

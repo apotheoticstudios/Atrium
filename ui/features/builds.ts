@@ -109,9 +109,14 @@ export function useOutfits({
 
   const choose = (choice: Choice) => setKept({ ...kept, [profile!]: choice })
   const free = there && !!desk && !!deployed && !busy && !building
+  const about = [free, profile, deployed, choice]
+  const open = useRef(about)
+  open.current = about
   useEffect(() => {
     if (!free || !profile) return
     let wanted = true
+    // It can be about another profile.
+    setError('')
     // It only looks at what is deployed, so no change has to be saved first.
     const target = { id: profile, revision: 0 }
     // One after the other, and after several quick choices only for the last one.
@@ -121,7 +126,8 @@ export function useOutfits({
     asked.current = answer.catch(() => {})
     answer.then(
       (is) => {
-        if (!wanted || !is) return
+        // An answer to the same question is still right when it is asked again meanwhile.
+        if (!is || about.some((one, i) => one !== open.current[i])) return
         setError('')
         // A copy of a profile starts with the answers of the first one.
         if (choice === NONE && is.saved) return choose(read(is.saved))

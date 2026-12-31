@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act } from 'react'
 import { expect, test } from 'vitest'
-import type { Looks, LooksRule, LooksRules } from '../looks'
+import type { Looks, LooksPlayed, LooksRule, LooksRules } from '../looks'
 import type { Card } from '../people'
 import type { Desk } from '../requests'
 import { put, together } from '../features/Person'
@@ -317,6 +317,8 @@ const IS: Looks = {
 }
 /** Who was asked never to change. */
 let never: string[]
+/** What the last game did. */
+let played: LooksPlayed | null = null
 /** How often NPC clothing was asked who gets what. */
 let clothing = 0
 /** The window with this answer, and the rules that it sent. */
@@ -341,6 +343,7 @@ async function made(
       return (body as unknown as { textures: string[] }).textures.map((texture) => ({
         ...{ texture, file: texture === 'elm.dds' ? null : 'picture of ' + texture, why: null },
       }))
+    if (type === 'looksPlayed') return played
     if (type === 'keepLooks') throw { code: 'LOOKS', message: 'The disk is full.' }
     return desk.ask(type as never, body as never)
   }) as Desk['ask']
@@ -464,6 +467,62 @@ test('what nobody should get by chance can be turned off', async () => {
   await choose('Shapes', 'Slim')
   await looked()
   expect(sent.at(-1)!.without).toBeUndefined()
+})
+
+test('a group with any shape follows what is turned off, and only that stays after Undo', async () => {
+  const more = ['Curvy', 'Tall'].map((name) => ({ name, sex: 'female' as const, fits: true }))
+  const men = ['Broad', 'Thin'].map((name) => ({ name, sex: 'male' as const, fits: true }))
+  const sent = await made(() => ({ ...TWO, presets: [...TWO.presets, ...more, ...men] }))
+  const label = 'Shape of women for Guards'
+  const now = () => [...(sent.at(-1)!.rules[0]?.presets ?? [])].sort()
+  const names = ['Curvy', 'Slim', 'Tall']
+  await go('Guards')
+  await choose(label, 'Any shape')
+  await looked()
+  expect(now()).toEqual(names)
+  const turn = async (name: string) => {
+    await go('Everyone')
+    await press('6 shapes')
+    await choose('Shapes', name)
+    await looked()
+  }
+  await turn('Curvy')
+  expect(now()).toEqual(['Slim', 'Tall'])
+  await go('Guards')
+  expect(chosen(label)).toEqual(['Any shape'])
+  // It comes beside the others.
+  await choose(label, 'Curvy')
+  await looked()
+  expect(now()).toEqual(names)
+  expect(chosen(label).sort()).toEqual(names)
+  await choose(label, 'Curvy')
+  await turn('Curvy')
+  expect(now()).toEqual(names)
+
+  await turn('Curvy')
+  await press('Undo changes')
+  await looked()
+  expect(sent.at(-1)).toMatchObject({ rules: [], without: { presets: ['Curvy'] } })
+  expect(button('Undo changes')).toBeUndefined()
+})
+
+test('it says what the looks did in the last game', async () => {
+  const problems = ['People of new plugins got nothing: A.esp. Save the looks again']
+  const at = new Date(2026, 11, 30, 21, 5).getTime()
+  played = { at, people: 312, such_as: ['Ysolda', 'Hulda'], problems, notes: [] }
+  await made(() => IS)
+  // Without any look it is of no interest.
+  const part = () =>
+    [...document.querySelectorAll('.at-pane .part')].find((part) =>
+      part.textContent!.startsWith('In your last game'),
+    )
+  expect(part()).toBeUndefined()
+  await press('Give everyone a look')
+  await looked()
+  expect(part()!.querySelector('header')!.textContent).toContain('21:05')
+  expect(part()!.textContent).toContain('312 people near you had a look, such as Ysolda and Hulda')
+  expect(lines('In your last game')).toEqual([[problems[0] + '.']])
+  played = null
 })
 
 test('one person can have a look of their own', async () => {
