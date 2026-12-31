@@ -4276,12 +4276,15 @@ fn boots_of_others_are_for_nobody_else() {
 #[test]
 fn it_says_for_whom_the_clothes_are_instead() {
     let own = 0x0100_0000;
-    let robes = ["ThalmorRobe", "MonkRobe", "NecromancerRobe"];
+    let robes = ["ThalmorRobe", "MonkRobe", "NecromancerRobe", "ArchmageRobe"];
     let plan = |count: usize, kinds: &[&str]| {
         let wears = robes.map(|name| (name, 0x4, NO_ARMOUR, 0, 50, 0));
         let new = clothes(of_mod(), own, &wears[..count]);
         let folder = city_with(&format!("instead{count}"), &[("New.esp", new.bytes())]);
-        let who = json!({"npcs": ["Wizard"]});
+        let who = match kinds {
+            [] => json!({"npcs": ["Wizard"]}),
+            _ => json!({}),
+        };
         let rules = json!({
             "clothes": {"Tailor.esp": null},
             "rules": [{"name": "New", "who": who, "mods": ["*"], "kinds": kinds}],
@@ -4302,7 +4305,12 @@ fn it_says_for_whom_the_clothes_are_instead() {
     // Whoever chooses robes gets them all the same.
     let chosen = plan(1, &["robes"]);
     assert_eq!(problems(&chosen), [""; 0]);
-    assert!(looks(&chosen)[0].2.contains(&"ThalmorRobe".to_owned()));
+    assert!(chosen["npcs"].to_string().contains("ThalmorRobe"));
+    // The one of the Archmage only if there is nothing else.
+    let gets = plan(4, &["robes"])["npcs"].to_string();
+    let has = |name: &&&str| gets.contains(**name);
+    assert_eq!(robes.iter().filter(has).count(), 3, "{gets}");
+    assert!(!gets.contains("ArchmageRobe"));
 }
 
 #[test]

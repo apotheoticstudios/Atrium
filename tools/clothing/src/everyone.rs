@@ -20,6 +20,8 @@ const ENOUGH: usize = 3;
 pub struct Auto {
     /// The mods that came from the star.
     pub all: BTreeSet<String>,
+    /// Also what these mods have for another group or race.
+    pub of_others: bool,
     /// The mods are the files of the game, so only what many people wear there.
     pub of_game: bool,
     /// Only clothes that are made for these, and what they have in the game.
@@ -165,10 +167,12 @@ pub fn expand(
                 let mut all = rule.kinds.iter();
                 all.any(|kind| !bodies(game, rule, kinds, *kind).is_empty())
             };
+            rule.auto.of_others = !has(&rule);
+            // What is made for one person or for nobody comes last.
             if !has(&rule) {
                 let all = std::mem::take(&mut rule.auto.all);
                 if !has(&rule) {
-                    rule.auto.all = all;
+                    (rule.auto.of_others, rule.auto.all) = (false, all);
                 }
             }
             expanded.push(rule);
@@ -263,6 +267,7 @@ pub fn bodies(game: &Game, rule: &Rule, kinds: &Kinds, kind: Kind) -> Vec<Id> {
         let is_theirs = match (rule.auto.owner, tag.owner) {
             (_, Some(For::Creatures)) => false,
             (Some(own), owner) => owner == Some(own),
+            (None, Some(For::Some(_))) if rule.auto.of_others => true,
             (None, owner) => owner.is_none() || is_named,
         };
         is_theirs
@@ -310,6 +315,7 @@ pub fn things(game: &Game, rule: &Rule, kinds: &Kinds) -> (Vec<Id>, Vec<Id>) {
         let is_named = |name: &String| !rule.auto.all.contains(name);
         owner.is_none()
             || owner == rule.auto.owner
+            || (rule.auto.of_others && matches!(owner, Some(For::Some(_))))
             || game.home(*id).is_some_and(|home| is_named(&home.name))
     };
     let Some((kind, mut all)) = first else {
