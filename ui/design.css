@@ -7043,6 +7043,9 @@ body {
   margin-right: 6px;
   vertical-align: -3px;
 }
+.at-pane .groups > li > .picture {
+  justify-self: end;
+}
 .at-pane .groups > li > .at-link {
   justify-self: start;
   text-align: left;
@@ -7217,6 +7220,16 @@ button.picture:hover {
   grid-area: 2 / 1;
   width: 100%;
   margin-top: 4px;
+}
+.tile > .tags {
+  grid-area: 2 / 1;
+  display: grid;
+  align-content: start;
+  gap: 4px;
+  margin-top: 4px;
+}
+.tile > .tags > select {
+  width: 100%;
 }
 .tile > .turn {
   position: relative;

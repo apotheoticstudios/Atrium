@@ -319,7 +319,8 @@ fn of_sliders(sliders: &[(String, f32)]) -> Option<&'static str> {
         })
         .cloned()
         .collect();
-    let full = sum(&full, &[""]);
+    // Those of 7B change half of the body each.
+    let full = sum(&full, &[""]) + sum(&full, &["7b"]);
     let thin = of(&["breastssmall", "slimthighs", "legsthin", "hipnarrow"]);
     if soft + full == 0. && thin == 0. {
         return None;
@@ -758,6 +759,13 @@ mod tests {
                 "",
                 "slim/petite",
                 "its size",
+            ),
+            (
+                &[("7B Upper", 70.), ("7B Lower", 70.)],
+                None,
+                "",
+                "curvy",
+                "its sliders",
             ),
             (
                 &[("SlimThighs", 40.)],

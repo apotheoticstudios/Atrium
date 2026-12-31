@@ -40,6 +40,15 @@ function sorted(is: Looks, { key, items }: Bring) {
     return own.length ? [{ kind, name, own }] : []
   })
 }
+/** "Is for clothes: 2. Has no shape: 1", the most first. */
+function reasons(all: Item[]) {
+  const counts = new Map<string, number>()
+  for (const { out } of all) counts.set(out!, (counts.get(out!) ?? 0) + 1)
+  return [...counts]
+    .sort(([, a], [, b]) => b - a)
+    .map(([why, n]) => `${why[0]!.toUpperCase()}${why.slice(1)}: ${n}`)
+    .join('. ')
+}
 const namesOf = (all: Item[]) => [...new Set(all.map(({ name }) => name))]
 
 /** What the mods bring, by types with their numbers. */
@@ -71,7 +80,7 @@ export function LookMods({
     kind === SPECIAL
       ? `For ${list([...new Set(own.map(({ made_for }) => made_for!))], 5)}`
       : kind === AWAY
-        ? `It ${list([...new Set(own.map((one) => one.out!))], 4)}`
+        ? reasons(own)
         : list(namesOf(own))
   return (
     <>

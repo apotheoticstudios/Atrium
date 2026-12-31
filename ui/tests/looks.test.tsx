@@ -201,7 +201,7 @@ test('a group has its own look, and stands in its place', async () => {
     ['Other', 'Old', '1'],
     ['Small', 'Slim', '1'],
     ['Without a type', 'Old', '1'],
-    ['Left out', 'It is only for tests', '1'],
+    ['Left out', 'Is only for tests: 1', '1'],
   ])
   expect(lines('2 skins')).toEqual([['Light', 'Fair and Rough', '2']])
   await go('Farmers')
