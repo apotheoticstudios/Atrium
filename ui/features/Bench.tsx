@@ -304,6 +304,7 @@ export function Choices({
   about,
   find,
   tools,
+  seen,
   ...tiles
 }: Parameters<typeof Tiles>[0] & {
   title: string
@@ -312,17 +313,20 @@ export function Choices({
   find: string
   /** What else limits the tiles, before the search. */
   tools?: ReactNode
+  /** Which of many are never behind the button for more, if not the chosen ones. */
+  seen?: (value: string) => boolean
 }) {
   const [query, setQuery] = useState('')
   const [most, setMost] = useState(FEW)
-  const { all, chosen, press } = tiles
+  const { all, press } = tiles
+  const first = seen ?? tiles.chosen
   // What is or was chosen can always be seen, so nothing moves when it is pressed.
-  const [stay, setStay] = useState(() => all.map(({ value }) => value).filter(chosen))
+  const [stay, setStay] = useState(() => all.map(({ value }) => value).filter(first))
   const wanted = query.trim().toLowerCase()
   const found = all.filter(({ name, about, words }) =>
     [name, words, tiles.large && about].join('\n').toLowerCase().includes(wanted),
   )
-  const some = found.filter(({ value }, i) => i < most || chosen(value) || stay.includes(value))
+  const some = found.filter(({ value }, i) => i < most || first(value) || stay.includes(value))
   return (
     <Part
       title={title}

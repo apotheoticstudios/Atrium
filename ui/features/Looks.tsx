@@ -30,6 +30,8 @@ const AUTOMATIC = ''
 /** What the window shows apart from the groups. */
 const EVERYONE = ''
 const YOU = '*'
+/** The pages for what the mods bring, by the names of these lists in the rules. */
+const BAG = '*in '
 const CHANCES: [chance: number, text: string][] = [
   [10, 'One in ten'],
   [25, 'One in four'],
@@ -164,7 +166,13 @@ export function Looks({
     who: { npcs: guest.ids },
   }
   // One that is gone stays there as long as it is open.
-  if (at !== EVERYONE && at !== YOU && !one && !groups.some(({ name }) => name === at))
+  if (
+    at !== EVERYONE &&
+    at !== YOU &&
+    !at.startsWith(BAG) &&
+    !one &&
+    !groups.some(({ name }) => name === at)
+  )
     groups.push({ name: at, npcs: 0 })
   const group = groups.find(({ name }) => name === at)
   const rule = shared.find(({ name }) => name === at)
@@ -173,6 +181,13 @@ export function Looks({
     // The first rule counts, so special people come before the townspeople.
     const now = [...others, ...(next ? [next] : [])].sort((a, b) => place(a) - place(b))
     choose({ ...all, rules: now })
+  }
+  /** What nobody gets by chance. */
+  const outOf = (key: Bag) => all.without?.[key] ?? []
+  const setOut = (key: Bag, names: string[]) => {
+    const next = { ...all.without, [key]: names.length ? names : undefined }
+    const any = Object.values(next).some(Boolean)
+    choose({ ...all, without: any ? next : undefined })
   }
   const plain = { name: at, who: { groups: [at] }, presets: [], skins: [], paints: [] }
   /** Without anything of its own, a group gets what everybody gets. */
@@ -228,7 +243,9 @@ export function Looks({
     const mine = is.presets.filter((one) => one.sex === sex)
     const others = is.presets.filter((one) => one.sex !== sex)
     const fitting = (all: Answer['presets']) =>
-      all.filter(({ fits }) => fits).map(({ name }) => name)
+      all
+        .filter(({ name, fits }) => fits && !outOf('presets').includes(name))
+        .map((one) => one.name)
     const isAny = (all: Answer['presets']) =>
       now.includes(ALL) ||
       (fitting(all).length > 1 && fitting(all).every((name) => now.includes(name)))
@@ -331,6 +348,21 @@ export function Looks({
           })),
         }
       : set
+
+  /** All that the mods bring, where each can be turned off. */
+  const bags = (
+    [
+      ['presets', 'shape', 'Shapes', byFit(merge(is.presets), true), is.presets],
+      ['skins', 'skin', 'Skins', byFit(is.skins, true), is.skins],
+      ['paints', 'tattoo', 'Tattoos', paints(['female', 'male']), is.paints],
+    ] as [Bag, string, string, Tile[], { name: string; fits?: boolean }[]][]
+  ).map(([key, what, title, all, from]) => {
+    const fit = new Set(from.filter(({ fits }) => fits !== false).map(({ name }) => name))
+    const off = 'Made for another body'
+    const tiles = all.map((one) => (fit.has(one.value) ? one : { ...one, off }))
+    return { key, what, title, all: tiles, fit }
+  })
+  const bag = bags.find(({ key }) => BAG + key === at)
 
   /** The look of one person, or of all with one name. */
   function single(rule: LooksRule) {
@@ -462,7 +494,8 @@ export function Looks({
           <div className="scroll">
             <RailLine
               name="Everyone"
-              here={!found && at === EVERYONE}
+              here={!found && (at === EVERYONE || !!bag)}
+              own={!!all.without}
               end={dressed && !looking ? dressed.toLocaleString('en-US') : undefined}
               go={() => go(EVERYONE)}
             />
@@ -516,7 +549,7 @@ export function Looks({
               ? 'People'
               : at === YOU
                 ? 'Your character'
-                : ((one ?? group)?.name ?? 'Everyone')}
+                : ((one ?? group)?.name ?? bag?.title ?? 'Everyone')}
           </h2>
           {!found && guest && (
             <Other
@@ -533,7 +566,7 @@ export function Looks({
               set={turn}
             />
           )}
-          {!found && !group && !one && at !== YOU && !zero && (
+          {!found && !group && !one && !bag && at !== YOU && !zero && (
             <Switch
               label="A look for everyone"
               on={everybody}
@@ -574,6 +607,27 @@ export function Looks({
           />
         ) : one ? (
           single(one)
+        ) : bag ? (
+          <>
+            <p className="t-body">
+              Press one to turn it off, then nobody gets it by chance. You can still choose it for a
+              group or a person.
+            </p>
+            <Choices
+              title={`${count(bag.fit.size, bag.what)} for the bodies of this profile`}
+              label={bag.title}
+              find={`Find a ${bag.what}`}
+              many
+              {...(bag.key === 'paints' ? drawn({ all: bag.all }) : { all: bag.all })}
+              chosen={(name) => bag.fit.has(name) && !outOf(bag.key).includes(name)}
+              seen={(name) => outOf(bag.key).includes(name)}
+              disabled={saving}
+              press={(name) => {
+                const out = outOf(bag.key)
+                setOut(bag.key, out.includes(name) ? without(out, name) : [...out, name])
+              }}
+            />
+          </>
         ) : rule?.stay ? (
           <p className="t-body muted">They stay as they are now.</p>
         ) : at === YOU ? (
@@ -744,20 +798,29 @@ export function Looks({
                 </ul>
               )}
             </Part>
-            <Part title="What your mods bring">
+            <Part
+              title="What your mods bring"
+              about="Press one to see them all, and to turn off what nobody should get."
+            >
               <ul className="at-facts groups">
-                {(
-                  [
-                    ['shape', merge(is.presets).filter(({ fits }) => fits)],
-                    ['skin', is.skins.filter(({ fits }) => fits)],
-                    ['tattoo', is.paints],
-                  ] as [string, { name: string }[]][]
-                ).map(([what, all]) => (
-                  <li key={what}>
-                    <span className="t-body">{count(all.length, what)}</span>
-                    <span className="t-small muted">{list(all.map(({ name }) => name))}</span>
-                  </li>
-                ))}
+                {bags.map(({ key, what, fit }) => {
+                  const used = [...fit].filter((name) => !outOf(key).includes(name))
+                  return (
+                    <li key={key}>
+                      {fit.size ? (
+                        <button className="at-link t-body" onClick={() => go(BAG + key)}>
+                          {count(fit.size, what)}
+                        </button>
+                      ) : (
+                        <span className="t-body">{count(0, what)}</span>
+                      )}
+                      <span className="t-small muted">{list(used)}</span>
+                      <span className="t-small muted">
+                        {used.length < fit.size && `${fit.size - used.length} turned off`}
+                      </span>
+                    </li>
+                  )
+                })}
               </ul>
             </Part>
           </>
@@ -819,6 +882,7 @@ function Problems({
   )
 }
 
+type Bag = keyof NonNullable<LooksRules['without']>
 const isEmpty = ({ presets, skins, paints, stay }: LooksRule) =>
   !stay && !presets.length && !skins.length && !paints.length
 const without = (all: string[], name: string) => all.filter((one) => one !== name)

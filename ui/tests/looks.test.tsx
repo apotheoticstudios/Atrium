@@ -185,9 +185,9 @@ test('a group has its own look, and stands in its place', async () => {
     ['Farmers', 'Any shape', '2 people'],
   ])
   expect(lines('What your mods bring')).toEqual([
-    ['1 shape', 'Slim'],
-    ['2 skins', 'Fair and Rough'],
-    ['1 tattoo', 'Leaf'],
+    ['1 shape', 'Slim', ''],
+    ['2 skins', 'Fair and Rough', ''],
+    ['1 tattoo', 'Leaf', ''],
   ])
   await go('Farmers')
   await choose('Shape of women for Farmers', 'Automatic')
@@ -413,6 +413,42 @@ const TWO: Looks = {
     ],
   },
 }
+
+test('what nobody should get by chance can be turned off', async () => {
+  const curvy = { name: 'Curvy', sex: 'female' as const, fits: true }
+  const presets = [...TWO.presets, curvy, { name: 'Tall', sex: 'female' as const, fits: false }]
+  const sent = await made(() => ({ ...TWO, presets }))
+  await press('Give everyone a look')
+  await looked()
+  await press('3 shapes')
+  expect(text('.at-logbar h2')).toBe('Shapes')
+  expect(chosen('Shapes')).toEqual(['Lean', 'Slim', 'Curvy'])
+  const tall = tiles('Shapes').at(-1)!
+  expect([tall.disabled, tall.textContent]).toEqual([true, 'TallFor women. Made for another body'])
+  await choose('Shapes', 'Slim')
+  await looked()
+  expect(sent.at(-1)!.without).toEqual({ presets: ['Slim'] })
+  expect(chosen('Shapes')).toEqual(['Lean', 'Curvy'])
+  await go('Everyone')
+  expect(document.querySelector('.ln.own')!.textContent).toContain('Everyone')
+  expect(lines('What your mods bring')[0]).toEqual(['3 shapes', 'Lean and Curvy', '1 turned off'])
+
+  // A group that gets any shape does not get this one, but it can still be chosen.
+  await press('A look for everyone')
+  await go('Guards')
+  await choose('Shape of women for Guards', 'Any shape')
+  await looked()
+  expect(sent.at(-1)!.rules[0]!.presets).toEqual(['Curvy'])
+  await choose('Shape of women for Guards', 'Slim')
+  await looked()
+  expect(sent.at(-1)!.rules[0]!.presets).toContain('Slim')
+
+  await go('Everyone')
+  await press('3 shapes')
+  await choose('Shapes', 'Slim')
+  await looked()
+  expect(sent.at(-1)!.without).toBeUndefined()
+})
 
 test('one person can have a look of their own', async () => {
   const sent = await made(() => TWO)
