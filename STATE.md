@@ -3,7 +3,7 @@
 The handoff between agents. Read it before you start and update it before you stop.
 Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT.md). Git has the history.
 
-**Updated:** 2026-12-31, at commit `0d0722e`
+**Updated:** 2026-12-31, at commit `3004519`
 
 ## How to use this file
 
@@ -18,7 +18,6 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 - Symbols, pictures and 3D in the windows of NPC clothing, NPC looks and the Outfit builder: paused. The groups at the left have symbols; symbols for kinds of clothes, pieces and places are in `icons.tsx` and wait for their use; pictures in the Outfit builder, colours of skins and 3D are still to do.
 - Night work on import, installers, downloads, Browse and Collections: `crates/storage/src/unpack*`, `installer*`, `collections*`, `library.rs`, `nexus.rs`, `crates/online`, `src-tauri/src/{imports,downloads,nexus,collections,sites,bar,progress}*`, `ui/tests/{app,bridge,collections,downloads,install,nexus}*`, `phase1.yml`.
-- Outfit builder, until 06:00: `outfits.rs`, `update.rs`, the example `atrium-outfits.rs`, one place in `health.rs` with its test, `ui/outfits.ts`, `builds.ts` and `ui/tests/{builds,update}.test.*`.
 
 ## Hands-on queue for Codex
 
