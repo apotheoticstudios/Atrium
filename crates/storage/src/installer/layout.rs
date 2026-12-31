@@ -89,6 +89,7 @@ const ASIDE: [&str; 10] = [
 pub(super) const BESIDE: &str =
     "May belong beside SkyrimSE.exe. Copy it there yourself if the mod needs it.";
 pub(super) const AS_PACKED: &str = "Nothing in this archive looks like files for Skyrim, so they go into Data just as they are packed. Check them before you use this mod.";
+pub(super) const PACKED_TWICE: &str = "There is another archive in this one, which Atrium does not unpack. Remove this mod, unpack the archive yourself and add the one inside.";
 
 fn known(name: &str, folder: bool) -> bool {
     match folder {

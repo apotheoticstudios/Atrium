@@ -435,13 +435,14 @@ pub(super) struct NewFile {
     pub bytes: u64,
 }
 impl NewVersion {
-    /// Adds the version and moves its files into the library, with a copy of the archive if there
-    /// is one. Once the caller has committed, it has to keep what this returns.
+    /// Adds the version and moves its files from the second folder into the library, with a copy of
+    /// the archive if there is one. The first folder notes what to clean up after a kill. Once the
+    /// caller has committed, it has to keep what this returns.
     pub fn add(
         mut self,
         tx: &Transaction<'_>,
         root: &Path,
-        stage: &Path,
+        (stage, from): (&Path, &Path),
         archive: Option<(PathBuf, PathBuf)>,
         progress: &mut unpack::Report<'_>,
     ) -> Result<(String, Published)> {
@@ -467,7 +468,7 @@ impl NewVersion {
             ],
         )?;
         let files = self.files.iter().map(|file| (&*file.digest, file.bytes));
-        let mut moves = blobs(root, stage, files)?;
+        let mut moves = blobs(root, from, files)?;
         moves.extend(archive.map(|(from, to)| Staged {
             from,
             to,
@@ -862,14 +863,19 @@ impl Store {
         let (package, contents) = if let (true, Some(package)) = (stored, package) {
             (package, package.contents(source, stage.path(), progress)?)
         } else {
-            let known = package.and_then(|package| package.archive.known());
-            let copy = unpack::copy_archive(source, Some(&staged), known, progress)?;
             match package {
-                Some(package) if package.archive.digest != copy.digest => {
-                    return Err(unpack::CHANGED)
+                Some(package) => {
+                    if !package.give_copy(&staged) {
+                        let known = package.archive.known();
+                        let copy = unpack::copy_archive(source, Some(&staged), known, progress)?;
+                        if package.archive.digest != copy.digest {
+                            return Err(unpack::CHANGED);
+                        }
+                    }
+                    (package, package.contents(&staged, stage.path(), progress)?)
                 }
-                Some(package) => (package, package.contents(&staged, stage.path(), progress)?),
                 None => {
+                    let copy = unpack::copy_archive(source, Some(&staged), None, progress)?;
                     let (files, contents) = unpack::open(&staged, stage.path(), progress)?;
                     let inside = Some(stage.path());
                     let read = Package::read(source, copy, files, contents, inside, progress)?;
@@ -946,8 +952,7 @@ impl Store {
         }
 
         let wanted: BTreeSet<_> = plan.files.values().map(|(_, at)| *at).collect();
-        let digests = contents.extract(&wanted, stage.path(), progress)?;
-        drop(contents);
+        let ready = contents.ready(&wanted, stage.path(), progress)?;
         let bytes = |at: &usize| package.files.list[*at].bytes;
         let choices = asks.then(|| serde_json::json!(plan.choices).to_string());
         let files = plan.files.into_iter();
@@ -955,7 +960,7 @@ impl Store {
             .map(|(key, (path, at))| NewFile {
                 key,
                 path,
-                digest: digests[&at].clone(),
+                digest: ready.digests[&at].clone(),
                 bytes: bytes(&at),
             })
             .collect();
@@ -966,7 +971,7 @@ impl Store {
             let same = with_files(&self.0, &files, page)?;
             if let Some(same) = same.into_iter().find(|v| v.is_version(&details.version)) {
                 let list = files.iter().map(|file| (&*file.digest, file.bytes));
-                let repaired = mend(root, stage.path(), list, progress)?;
+                let repaired = mend(root, &ready.dir, list, progress)?;
                 nexus::remember(&self.0, &same.id, &named, website)?;
                 return Ok(ImportResult {
                     variant_id: same.id,
@@ -989,7 +994,7 @@ impl Store {
             .0
             .transaction_with_behavior(TransactionBehavior::Immediate)?;
         let copy = (!stored).then_some((staged, archived));
-        let (id, published) = new.add(&tx, root, stage.path(), copy, progress)?;
+        let (id, published) = new.add(&tx, root, (stage.path(), &ready.dir), copy, progress)?;
         nexus::remember(&tx, &id, &named, website)?;
         tx.commit()?;
         published.keep();

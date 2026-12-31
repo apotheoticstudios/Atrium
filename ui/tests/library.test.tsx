@@ -363,6 +363,19 @@ test('a script is never run, and says so before the files are imported whole', a
   expect(await versions()).toEqual(['Pines 1.0'])
 })
 
+test('what looks wrong about an archive is said once it is installed', async () => {
+  const importZip: LibraryApi['importZip'] = async (...all) => ({
+    ...(await library.importZip(...all)),
+    notes: ['Nothing in this archive looks like files for Skyrim.'],
+  })
+  await mount({ library: { ...library, importZip } })
+  await drop(offerOf(1))
+  await installed()
+  expect(text('.at-corner')).toContain('Check Pines 1.0')
+  expect(text('.at-corner')).toContain('Nothing in this archive looks like files for Skyrim.')
+  expect(await versions()).toEqual(['Pines 1.0'])
+})
+
 test('mods go in and out of any profile, and deleting one takes it out of all of them', async () => {
   await twoMods()
   await add('Fir', 3)

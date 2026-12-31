@@ -588,7 +588,8 @@ impl Store {
             choices: None,
             files: new,
         };
-        let (id, published) = new.add(&tx, &root, stage.path(), None, &mut report)?;
+        let (id, published) =
+            new.add(&tx, &root, (stage.path(), stage.path()), None, &mut report)?;
         if let Some((page, file)) = found.page {
             nexus::link(&tx, &id, page, file)?;
         }

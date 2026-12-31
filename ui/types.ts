@@ -123,7 +123,13 @@ export type LibraryApi = {
     /** What to take from an open installer. Without it, everything is imported. */
     choices: Choice[] | null,
     nexus?: NexusSource,
-  ) => Promise<{ variantId: string; alreadyImported: boolean; repaired: boolean }>
+  ) => Promise<{
+    variantId: string
+    alreadyImported: boolean
+    repaired: boolean
+    /** What to know about it before it is used. The pages of an installer say the same. */
+    notes: string[]
+  }>
   /** The pages of the installer of a ZIP, or null if it has none. It can ask about the profile. */
   installer: (token: number, target: Target | null) => Promise<Wizard | null>
   pages: (token: number, choices: Choice[]) => Promise<Wizard>

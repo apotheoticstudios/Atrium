@@ -26,7 +26,7 @@ use std::{
     collections::{BTreeSet, HashMap, HashSet},
     fs::{self, File},
     io::{self, BufReader, ErrorKind, Read, Seek, SeekFrom, Write},
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
         atomic::{AtomicU64, AtomicUsize, Ordering::Relaxed},
         Arc, Mutex,
@@ -524,6 +524,13 @@ pub(crate) fn open(
     Ok((files, contents))
 }
 
+/// Files for the library, each in `dir` under its digest.
+pub(crate) struct Ready {
+    pub digests: HashMap<usize, String>,
+    pub dir: PathBuf,
+    /// Deletes that folder.
+    _kept: Option<Arc<Kept>>,
+}
 impl From<&Arc<Kept>> for Contents {
     fn from(kept: &Arc<Kept>) -> Self {
         Self {
@@ -624,6 +631,24 @@ impl Contents {
         Shared::default().run(work, stage, total, f)
     }
 
+    /// Unpacks the wanted files for the library. Takes `dir` for that if they are not in the staging
+    /// area already.
+    pub fn ready(self, wanted: &BTreeSet<usize>, dir: &Path, f: &mut Report<'_>) -> Result<Ready> {
+        if let Some(kept) = &self.kept {
+            if let Some(own) = kept.beside(dir) {
+                return Ok(Ready {
+                    digests: kept.digests(wanted),
+                    dir: own.to_owned(),
+                    _kept: Some(kept.clone()),
+                });
+            }
+        }
+        Ok(Ready {
+            digests: self.extract(wanted, dir, f)?,
+            dir: dir.to_owned(),
+            _kept: None,
+        })
+    }
     /// Unpacks the wanted files into `dir`, each under its digest. Returns the digests.
     pub fn extract(
         &self,

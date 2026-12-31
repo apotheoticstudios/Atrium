@@ -19,13 +19,18 @@ pub use config::{Info, Rule};
 
 use crate::{
     deployment::InData,
+    journal::retry,
     launcher::small_text,
     library,
     path_key::fold,
     plugins::{Line, OFFICIAL},
     preview::{at_top, PLUGINS},
     sums::Sums,
-    unpack::{self, kept::Kept, Contents, Copied, Member},
+    unpack::{
+        self,
+        kept::{self, Kept},
+        Contents, Copied, Member,
+    },
     Failure, Progress, Result, Store,
 };
 use choose::{evaluate, Facts, Plan, State};
@@ -35,14 +40,18 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap, HashSet},
+    fs::{self, File},
     path::{Path, PathBuf},
     sync::{Arc, OnceLock},
 };
 use suggest::{Has, Masters, Names, Profile};
+use tempfile::TempDir;
 
 /// The largest real installers have a few megabytes.
 const MAX_XML: u64 = 8 << 20;
 const MAX_IMAGE: u64 = 32 << 20;
+/// The name of the copy that is made ahead.
+const COPY: &str = "archive";
 
 /// The options chosen in one group. Positions count from 0 in the lists that `inspect_package` returns.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -179,6 +188,8 @@ pub struct Package {
     pub(crate) program: Option<&'static str>,
     /// Its files, if finding out the rest took unpacking all of them, or if somebody did it ahead.
     kept: OnceLock<Arc<Kept>>,
+    /// The copy for the library, if somebody made it ahead, in a folder like that of `kept`.
+    copy: OnceLock<(File, TempDir)>,
     /// Those of the installer, if the archive has to be unpacked to get to them.
     pictures: Option<Pictures>,
 }
@@ -224,9 +235,9 @@ impl Package {
         self.notes.contains(&layout::AS_PACKED) && !self.files.list.iter().any(|f| known(&f.key))
     }
 
-    /// Unpacks the archive before its import, which then only has to move the files. Leaves it if
-    /// that could be more than the import needs: an installer often takes a part of a ZIP, and
-    /// nobody knows of what as long as somebody `chooses`.
+    /// Unpacks and copies the archive before its import, which then only has to move the files.
+    /// Does not unpack more than the import could need: an installer often takes a part of a ZIP,
+    /// and nobody knows of what as long as somebody `chooses`.
     pub fn unpack(
         &self,
         staging: &Path,
@@ -234,16 +245,46 @@ impl Package {
         mut progress: impl FnMut(Progress) -> bool,
     ) -> Result<()> {
         let part = !self.config.steps.is_empty() && (chooses || self.archive.extension == "zip");
-        if part || self.kept.get().is_some() {
+        if !part && self.kept.get().is_none() {
+            self.unpack_all(staging, &mut progress)?;
+        }
+        if self.stored || self.copy.get().is_some() {
             return Ok(());
         }
-        let (files, mut contents) = unpack::open(&self.path, staging, &mut progress)?;
+        self.importing();
+        let copied = kept::folder(staging).and_then(|folder| {
+            let to = folder.1.path().join(COPY);
+            let known = self.archive.known();
+            let copied = unpack::copy_archive(&self.path, Some(&to), known, &mut progress)?;
+            (copied.digest == self.archive.digest)
+                .then_some(folder)
+                .ok_or(unpack::CHANGED)
+        });
+        match copied {
+            Ok(folder) => drop(self.copy.set(folder)),
+            Err(failure) if failure.code == unpack::CANCELLED.code => return Err(failure),
+            // The import tries it again, and says why it does not work.
+            Err(_) => (),
+        }
+        Ok(())
+    }
+    /// Moves the copy that was made ahead to `dest`. Returns whether there was one.
+    pub(crate) fn give_copy(&self, dest: &Path) -> bool {
+        let Some((_, folder)) = self.copy.get() else {
+            return false;
+        };
+        let from = folder.path().join(COPY);
+        let whole = from.metadata().is_ok_and(|m| m.len() == self.archive.bytes);
+        whole && retry(|| fs::rename(&from, dest)).is_ok()
+    }
+    fn unpack_all(&self, staging: &Path, progress: &mut unpack::Report<'_>) -> Result<()> {
+        let (files, mut contents) = unpack::open(&self.path, staging, progress)?;
         let sizes = files.iter().map(|file| file.bytes);
         if !sizes.eq(self.files.list.iter().map(|file| file.bytes)) {
             return Err(unpack::CHANGED);
         }
         let bytes = self.archive.bytes;
-        contents.keep_all("Extracting files", staging, bytes, &mut progress)?;
+        contents.keep_all("Extracting files", staging, bytes, progress)?;
         if let Some(kept) = contents.kept {
             let _ = self.kept.set(kept);
         }
@@ -329,6 +370,7 @@ impl Package {
                 .clone()
                 .map(OnceLock::from)
                 .unwrap_or_default(),
+            copy: OnceLock::new(),
             pictures: None,
             files: Files::new(Vec::new(), HashSet::new()),
         };
@@ -371,7 +413,15 @@ impl Package {
         }
         let (kind, config, left_out, unknown) = layout::guess(&files);
         if unknown {
-            package.notes.push(layout::AS_PACKED);
+            let packed = |file: &Member| {
+                [".zip", ".7z", ".rar"]
+                    .iter()
+                    .any(|end| file.key.ends_with(end))
+            };
+            package.notes.push(match files.list.iter().any(packed) {
+                true => layout::PACKED_TWICE,
+                false => layout::AS_PACKED,
+            });
         }
         if left_out.iter().any(|left| left.reason == layout::BESIDE) {
             package.notes.push("This archive has files that may belong beside SkyrimSE.exe. Copy them there yourself if the mod needs them.");

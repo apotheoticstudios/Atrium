@@ -250,6 +250,8 @@ export function Imports(props: {
           title: job.stored ? 'Nothing was missing' : 'Already in the library',
           text: label,
         })
+      else if (result.notes.length && !wizard?.pages.length)
+        tell({ kind: 'warning', title: 'Check ' + label, text: result.notes.join(' ') })
       else setDone((all) => [...all, label])
     } catch (err) {
       const { code, message } = failure(err)

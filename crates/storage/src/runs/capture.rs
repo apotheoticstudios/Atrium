@@ -492,7 +492,9 @@ impl Store {
                 choices: None,
                 files: new,
             };
-            published = version.add(&tx, &root, stage.path(), None, progress)?.1;
+            published = version
+                .add(&tx, &root, (stage.path(), stage.path()), None, progress)?
+                .1;
         }
 
         let mut changed = false;

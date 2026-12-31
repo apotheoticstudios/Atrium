@@ -142,8 +142,9 @@ fn what_is_unpacked_at_once_is_the_same_as_one_after_another() {
     assert!(most.into_inner() <= 5);
     let code = |result: &Result<Package>| result.as_ref().err().map(|failure| failure.code);
     assert_eq!(code(&opened[GIVEN_UP]), Some("CANCELLED"));
-    // The one that failed and the one that was given up left nothing, and all others are there.
-    assert_eq!(new.count("staging"), COUNT - 2);
+    // Each has a folder with its files and one with the copy of the archive. The damaged one only
+    // has the copy, and the one that was given up left nothing.
+    assert_eq!(new.count("staging"), 2 * (COUNT - 2) + 1);
     assert_eq!(new.count("blobs"), 0, "the library is as it was");
 
     for (at, (path, package)) in paths.iter().zip(&opened).enumerate() {
@@ -226,7 +227,8 @@ fn a_kill_with_several_running_leaves_nothing_behind() {
     let mut child = Command::new(env::current_exe().unwrap());
     child.args(["--exact", name]).env(KILLED, world.dir.path());
     assert_eq!(child.output().unwrap().status.code(), Some(9));
-    assert_eq!(world.count("staging"), 5, "four archives and an import");
+    let folders = "two of each whole archive, one of each other, and an import";
+    assert_eq!(world.count("staging"), 7, "{folders}");
     assert!(world.count("blobs") > 60);
 
     world.store = Store::open(&world.dir.path().join("local.db")).unwrap();

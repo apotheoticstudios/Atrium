@@ -313,6 +313,23 @@ fn unknown_contents_stay_as_they_are_packed() {
 }
 
 #[test]
+fn an_archive_in_an_archive_says_so() {
+    let world = World::new();
+    let notes = |files: &[(&str, &[u8])]| {
+        let zip = world.zip("Oak", files);
+        super::Package::open(&zip, |_| true).unwrap().notes
+    };
+    let inner = ("Oak/Oak 1.0.7Z", &b"7z"[..]);
+    assert_eq!(
+        notes(&[inner, ("Read me.txt", b"")]),
+        [layout::PACKED_TWICE]
+    );
+    assert_eq!(notes(&[("Read me.txt", b"")]), [layout::AS_PACKED]);
+    // It is a mod already, such as one with its sources beside it.
+    assert_eq!(notes(&[inner, ("Oak.esp", b"TES4")]), [""; 0]);
+}
+
+#[test]
 fn several_folders_like_data_become_packages() {
     let paths = [
         "Oak/10 Autumn/textures/leaf.dds",

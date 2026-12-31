@@ -75,6 +75,15 @@ impl Kept {
         };
         self.files.iter().all(there)
     }
+    pub(super) fn digests(&self, wanted: &BTreeSet<usize>) -> HashMap<usize, String> {
+        let digests = wanted.iter().map(|&i| (i, self.files[i].0.clone()));
+        digests.collect()
+    }
+    /// Where the files are, if that is in the same staging area as this folder.
+    pub(super) fn beside(&self, dir: &Path) -> Option<&Path> {
+        let own = self.dir.path();
+        (own.parent() == dir.parent()).then_some(own)
+    }
     /// Moves the wanted files into another folder. Returns their digests.
     pub(super) fn give(
         &self,
@@ -82,8 +91,6 @@ impl Kept {
         dir: &Path,
         f: &mut Report<'_>,
     ) -> Result<HashMap<usize, String>> {
-        let digests = wanted.iter().map(|&i| (i, self.files[i].0.clone()));
-        let digests: HashMap<_, _> = digests.collect();
         let files: HashSet<_> = wanted.iter().map(|&i| &self.files[i]).collect();
         let files: Vec<_> = files.into_iter().collect();
         let total = files.iter().map(|(_, bytes)| *bytes).sum();
@@ -100,7 +107,7 @@ impl Kept {
             Ok(())
         };
         Shared::default().each(FOLDER, &files, work, "Extracting files", total, f)?;
-        Ok(digests)
+        Ok(self.digests(wanted))
     }
 }
 
@@ -204,6 +211,65 @@ mod tests {
         assert_eq!(old.files(&id), new.files(&id));
         drop(after);
         assert_eq!(new.staged(), 0);
+    }
+
+    #[test]
+    fn the_copy_for_the_library_is_made_ahead() {
+        let dir = tempdir().unwrap();
+        let path = pack(dir.path());
+        let mut world = World::new();
+        let staging = world.store.staging().unwrap();
+        let package = world.open(&path, |_| true).unwrap();
+        for stops in [0, 1, 20, usize::MAX] {
+            let mut asked = 0;
+            let done = package.unpack(&staging, true, |step| {
+                assert_eq!(step.stage, "Copying archive");
+                asked += 1;
+                asked <= stops
+            });
+            // The first folder has the files.
+            assert_eq!(world.staged(), 1 + usize::from(done.is_ok()));
+            let stopped = done.is_err_and(|failure| failure.code == "CANCELLED");
+            assert_eq!(stopped, stops < usize::MAX);
+        }
+        // Once is enough.
+        package.unpack(&staging, true, |_| false).unwrap();
+
+        // An import that was stopped has used it up, so the next one makes its own.
+        let details = || Metadata {
+            name: "Oak".into(),
+            version: "1".into(),
+            author: String::new(),
+            category: String::new(),
+        };
+        let stopped = world
+            .store
+            .import_package(&package, details(), &[], None, |_| false);
+        assert_eq!(stopped.unwrap_err().code, "CANCELLED");
+        let mut copied = 0;
+        let done = world
+            .store
+            .import_package(&package, details(), &[], None, |step| {
+                copied += usize::from(step.stage == "Copying archive");
+                true
+            });
+        assert!(copied > 0);
+        world
+            .store
+            .remove_version(&done.unwrap().variant_id)
+            .unwrap();
+        drop(package);
+
+        // Nothing reads the archive again after that.
+        let package = world.open(&path, |_| true).unwrap();
+        package.unpack(&staging, true, |_| true).unwrap();
+        fs::remove_file(&path).unwrap();
+        let id = world.import(&package, "1").unwrap();
+        assert_eq!(world.files(&id).len(), 5);
+        assert_eq!(world.store.verify(|_| true).unwrap().damaged, []);
+        assert!(world.store.stored_package(&id, |_| true).is_ok());
+        drop(package);
+        assert_eq!(world.staged(), 0);
     }
 
     #[test]
