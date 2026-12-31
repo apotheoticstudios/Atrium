@@ -91,7 +91,7 @@ import {
 import { RailLine } from './Rail'
 import { Turned } from './Turned'
 import { people, same, type Wardrobe } from './dress'
-import { count, list } from './words'
+import { count, isFound, list } from './words'
 
 /** What else a group gets if the mods do not have this type. */
 const NEXT: Record<Kind, Kind[]> = { strong: ['heavy', 'light'], heavy: ['light'] }
@@ -613,11 +613,9 @@ export function Clothing({
   const wearing = (all: Own[]) =>
     looking ? 0 : sizeOf(all.flatMap(({ id }) => wearers.get(id) ?? []))
   const search = wanted.trim().toLowerCase()
-  const isNamed = ({ name, kind, for: whose = '' }: Own) =>
-    [name, whose, kind ? kindName(types, kind) : ''].some((text) =>
-      text.toLowerCase().includes(search),
-    )
-  const isTitled = (mod: ClothingMod) => title(mod).toLowerCase().includes(search)
+  const isNamed = ({ name, from, kind, for: whose }: Own) =>
+    isFound([name, from, whose, kind && kindName(types, kind)].join(' '), search)
+  const isTitled = (mod: ClothingMod) => isFound(title(mod), search)
   const listed = mods.filter((mod) => isTitled(mod) || closets.get(mod.name)!.all.some(isNamed))
   const go = (to: string) => {
     setQuery('')
@@ -772,10 +770,7 @@ export function Clothing({
     if (mod && clothes[mod.name] === null)
       return <p className="t-body muted">Nobody gets clothes of this mod.</p>
     const { kinds: old } = past
-    const all = some.flatMap((one) => {
-      const { things } = closets.get(one.name)!
-      return !mod && isTitled(one) ? things : things.filter(isNamed)
-    })
+    const all = some.flatMap((one) => closets.get(one.name)!.things.filter(isNamed))
     // Gloves and shoes do not stand between the armor, so that it is easy to compare.
     all.sort((a, b) => +isOver(a) - +isOver(b))
     const beasts = all.filter(({ creature }) => creature)
@@ -1188,9 +1183,9 @@ export function Clothing({
   function everybodyHere() {
     const those = lines(everybody, true)
     const { single, crowds } = divided(those, query)
-    const wanted = query.trim().toLowerCase()
+    const wanted = query.trim()
     const homes = towns.map(({ rule }) => rule).filter((one) => wanted || isOther(one))
-    const some = [...groups, ...homes].filter(({ name }) => name.toLowerCase().includes(wanted))
+    const some = [...groups, ...homes].filter(({ name }) => isFound(name, wanted))
     const last = wanted ? [] : (played?.near ?? [])
     const near = lines(
       everybody.filter(({ name }) => last.includes(name)),

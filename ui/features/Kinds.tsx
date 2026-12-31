@@ -2,6 +2,7 @@ import { useEffect, useState, type CSSProperties, type ReactNode } from 'react'
 import type { ClothingTypes, Kind } from '../clothing'
 import { Arrow, Icon, type IconName } from '../icons'
 import { Find, Part, settled, Tiles, type Tile } from './Bench'
+import { isFound } from './words'
 
 const SKIMPY = 'skimpy'
 /** A type in the tree: a category, its subtypes, and the subtypes of its skimpy clothes. */
@@ -251,7 +252,7 @@ export function KindTiles({
     </div>
   )
   const found = flat(body)
-    .filter(({ path, n }) => n && path.toLowerCase().includes(wanted))
+    .filter(({ path, n }) => n && isFound(path, wanted))
     .map((one) => tile(one, one.path))
   return (
     <Part

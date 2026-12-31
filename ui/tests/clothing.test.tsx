@@ -1895,7 +1895,7 @@ test('a type has its subtypes below it, and a search finds each of them', async 
   expect(chosen(label)).toEqual(['Light armor'])
   await choose(below, 'Skimpy')
   expect(chosen('Skimpy light armor: ' + label)).toEqual(['Any skimpy light armor'])
-  await type(labelled('Find a type'), 'elven')
+  await type(labelled('Find a type'), 'elven light')
   expect(choices(label)).toEqual([
     'Light armor · Elven3 outfits',
     'Light armor · Skimpy · Elven1 outfit',
@@ -1913,7 +1913,10 @@ test('a type has its subtypes below it, and a search finds each of them', async 
   await open('Your mods')
   await type(labelled('Find a mod or an item'), 'vine')
   expect(wardrobe()).toHaveLength(1)
-  await type(labelled('Find a mod or an item'), 'daedric')
+  // Its name, its type and its mod, in any order.
+  await type(labelled('Find a mod or an item'), 'elven shop vine')
+  expect(wardrobe()).toHaveLength(1)
+  await type(labelled('Find a mod or an item'), 'vine daedric')
   expect(text('.at-pane')).toBe('No mod and no item has this name.')
 })
 
@@ -2073,6 +2076,9 @@ test('the list of people has all adults, and each piece of what they wear', asyn
   await looked()
   await find('felt hat')
   expect(lines().map(([name]) => name)).toEqual(['Hilde', 'Olaf'])
+  // Also who wears what.
+  await find('coat hilde')
+  expect(lines().map(([name]) => name)).toEqual(['Hilde'])
   await press('Hilde')
   await until(() => document.querySelector('.card .gets'))
   const all = [...document.querySelectorAll('.card .gets .muted > span')]

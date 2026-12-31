@@ -13,6 +13,16 @@ export function list(names: string[], most = 3) {
     : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`
 }
 
+/** Whether all words of a search are in it, in any order. */
+export const isFound = (text: string, query: string) => {
+  const own = text.toLowerCase()
+  const words = query.toLowerCase().split(/\s+/)
+  // Women have men in them, and Guard 13 is not Guard 3.
+  return words.every((word) =>
+    /^(men|\d+)$/.test(word) ? new RegExp('\\b' + word).test(own) : own.includes(word),
+  )
+}
+
 export const fileName = (path: string) => path.split(/[\\/]/).at(-1)!
 
 const day = new Intl.DateTimeFormat('en-GB', { day: 'numeric', month: 'short' })

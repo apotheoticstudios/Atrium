@@ -8,7 +8,7 @@ import { failure } from './failure'
 import { nameOf, Picture, type Pictures } from './Garments'
 import { hint } from './Hint'
 import type { LooksPlayed } from '../looks'
-import { list, moment } from './words'
+import { isFound, list, moment } from './words'
 
 /** How many lines there are at first. */
 const MOST = 100
@@ -317,16 +317,10 @@ function named(lines: Line[], query: string) {
     if (same) same.push(line)
     else all.set(line[1], [line])
   }
-  const wanted = query.trim().toLowerCase()
-  return [...all].filter(
-    ([name, all]) =>
-      name.toLowerCase().includes(wanted) ||
-      all.some(
-        ([, , more, things]) =>
-          more.toLowerCase().includes(wanted) ||
-          things?.some(({ parts }) => parts?.some((one) => one.toLowerCase().includes(wanted))),
-      ),
-  )
+  const wanted = query.trim()
+  const words = ([, name, more, things = []]: Line) =>
+    [name, more, ...things.flatMap(({ parts = [] }) => parts)].join(' ')
+  return [...all].filter(([, all]) => all.some((line) => isFound(words(line), wanted)))
 }
 /** Those whom a search finds: single people, and those who share their name with others. */
 export function parted(lines: Line[], query: string) {
@@ -601,11 +595,11 @@ export function ownOnes(rules: { who: { npcs?: string[] } }[], all: Person[]) {
 }
 
 const ids = (all: Line[]) => all.flatMap(([{ id, other_records }]) => [id, ...other_records])
-/** All people whose name has this in it, by their names. Those that begin with it come first. */
+/** All people whose name has these words in it, by their names. Those that begin with it come first. */
 export function search(all: Person[], query: string): Chosen[] {
   const found = new Map<string, Person[]>()
   for (const one of all)
-    if (one.name.toLowerCase().includes(query)) {
+    if (isFound(one.name, query)) {
       const same = found.get(one.name)
       if (same) same.push(one)
       else found.set(one.name, [one])
