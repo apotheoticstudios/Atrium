@@ -3,7 +3,7 @@
 The handoff between agents. Read it before you start and update it before you stop.
 Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT.md). Git has the history.
 
-**Updated:** 2026-12-31, at commit `260f0f7`
+**Updated:** 2026-12-31, at commit `3eca526`
 
 ## How to use this file
 
@@ -16,7 +16,7 @@ Rules are in [CLAUDE.md](CLAUDE.md), the plan is in [DEVELOPMENT.md](DEVELOPMENT
 
 ## In progress
 
-- Symbols, pictures and 3D in the windows of NPC clothing, NPC looks and the Outfit builder: built; only repairs after a check are left, until about 06:30.
+Nothing.
 
 ## Hands-on queue for Codex
 
@@ -136,7 +136,7 @@ For each row: its ID and build, what you did, what you expected, what happened, 
 - The output of a tool can be deployed before Atrium has looked through the game (`47e1d9c`): H50. The tests pass on Windows and on the Mac. On the Mac with 104,000 made-up files, the page heard of it after 0.04 s and not after 0.45 s. Nobody measured what took up to 15 s on Windows. If it is still slow, the program itself may take long to end, or the copy into the library does.
 - A mod that is gone leaves the game, in the app itself: H49. The tests compare a game that had a mod with one that never did, on the Mac and on GitHub. That includes Launch, which has to take the files out before Skyrim starts.
 - Mod settings (`1b4d30f`), a tool in Tools that opens a window since 2026-12-30, now in the same frame as the other tools: H47. All keys is sorted by key, Undo takes back everything since the window opened, a key can be taken away, Make a mod to share says what it made, names from files are shown as words, and each setting has a symbol for its kind, with keys and colours shown as such (tests on the Mac). In every save is for settings that mods keep in the save: it only shows up if the program beside Atrium has a part for the game, and nobody tried it in the game yet. After an update of a mod, it shows the new options that are missing in a changed file. It knows the keys that were changed in the game, and Earlier changes undoes what was changed before the window was closed. Make a mod to share also has the choices of Outfit builder, NPC clothing and NPC looks, and a setting that is changed after it and before the next deployment is no longer lost. Atrium only shows it with a program beside it that no release has. The tests pass on Windows and on the Mac with a stand-in for that program (`a8ba8a7`). On the Mac, the page was also used in a browser with the real one and made-up mods. All keys, Save as a mod and Changed (`bc925a1`) pass on Windows too.
-- One frame for the windows of Outfit builder, NPC clothing and NPC looks. The tests pass on the Mac, and all three were used there in a browser with the real programs, a made-up game and made-up mods, except for a build. It was never used on Windows.
+- One frame for the windows of Outfit builder, NPC clothing and NPC looks. The tests pass on the Mac, and all three were used there in a browser with the real programs, a made-up game and made-up mods, except for a build. It was never used on Windows. The same goes for their symbols, pictures and colours, and for clothes in 3D (`906dc83`, `3eca526`): H48, H51 and H52. Nobody has seen a mesh or texture of a real mod in 3D.
 - The tool Outfit builder (`96d44e0`): H48. It is in Tools and opens a window. Atrium only has it with a program beside it that no release has. The tests pass on the Mac with a stand-in for that program, and the window was also used there in a browser with the stand-in. While it was still a page (`f51ffa2`), it was used in the same way with the real program, made-up mods and a script in place of BodySlide. It was never used on Windows. The question before BodySlide starts was never seen: its code compiles, and a test shows that nothing starts without a yes.
 - The tool NPC clothing (`0c1075e`): H51, after H39. It is in Tools and opens a window. Atrium only has it with a program beside it that no release has. The tests pass on the Mac with a stand-in for that program. On the Mac, the window was also used in a browser with the real one, a made-up game with 572 people and made-up mods. It was never used on Windows or with the real Spell Perk Item Distributor.
 - Update, which makes outfits, clothes and looks again when the mods change (schema 14): part of H48. It is behind Deploy, Launch, saving in the window of a tool, and a button in Problems. The tests pass on Windows and on the Mac with stand-ins for the three programs (`33ab6c4`). On the Mac, it was also used in a browser with the stand-ins, and without a page with the real program for outfits, a script in place of BodySlide and made-up mods. It was never used in the app itself or on Windows, and nobody measured how much longer a deployment takes with it.
