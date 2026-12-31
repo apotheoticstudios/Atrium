@@ -210,7 +210,12 @@ struct Hotkey {
 
 impl Menus {
     /// For a change, it is enough to read `only` one mod, and no texts.
-    pub fn read(data: &Path, first: Option<&Path>, only: Option<&[&str]>) -> io::Result<Self> {
+    pub fn read(
+        data: &Path,
+        first: Option<&Path>,
+        only: Option<&[&str]>,
+        language: Option<&str>,
+    ) -> io::Result<Self> {
         let mut menus = Self {
             mods: Vec::new(),
             game: Vec::new(),
@@ -220,7 +225,7 @@ impl Menus {
         let texts = match only {
             None => {
                 menus.game = keys::read(data, &mut menus.problems);
-                Texts::read(data)?
+                Texts::read(data, language)?
             }
             Some(_) => Texts::default(),
         };

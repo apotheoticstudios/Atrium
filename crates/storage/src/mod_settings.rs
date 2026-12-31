@@ -4,15 +4,19 @@ use crate::{
     check,
     clothing::Files,
     events::now,
+    handover::read,
     health::Problem,
     helper::{inside, Helper},
+    ini,
     launcher::is_regular,
     library,
     outfits::Answers,
     path_key::fold,
+    plugins::decode,
     preview::{self, Analysis, Provider},
+    profile_data::{self, Group},
     read_rows,
-    runs::Gathered,
+    runs::{store_name, Gathered, Places},
     unpack::{self, threads::lock},
     update::{Own, OWN},
     Failure, Inspect, Result, Row, Store, Target,
@@ -232,14 +236,16 @@ impl Store {
         &mut self,
         program: Option<PathBuf>,
         target: &Target,
+        places: &Places,
     ) -> Result<ModSettings> {
         let program = program.ok_or(MISSING)?;
         let data = self.deployed_data(&target.id, false)?;
         let analysis = self.checked(target)?;
         let first = self.originals(&analysis, &data)?;
-        let mut all = list(&program, &data, first.path())?;
+        let language = self.language(target, places)?;
+        let mut all = list(&program, &data, first.path(), language.as_deref())?;
         for (folder, files) in self.earlier(&analysis, &data)? {
-            let old = list(&program, &data, folder.path())?;
+            let old = list(&program, &data, folder.path(), None)?;
             note_stale(&mut all.mods, old.mods, &files);
         }
         let mut managed = self.0.prepare(
@@ -265,7 +271,7 @@ impl Store {
         let found = |program: PathBuf| -> Result<Vec<Problem>> {
             let data = self.deployed_data(&target.id, false)?;
             let first = self.originals(analysis, &data)?;
-            let mut mods = list(&program, &data, first.path())?.mods;
+            let mut mods = list(&program, &data, first.path(), None)?.mods;
             mods.retain(|one| one.damaged.is_some());
             self.name_plugins(&first.from, &mut mods)?;
             let problem = |one: Mod| {
@@ -354,7 +360,7 @@ impl Store {
                 there.insert(key);
             }
         }
-        let all = list(&program, data.path(), data.path())?;
+        let all = list(&program, data.path(), data.path(), None)?;
         let mut theirs = Vec::new();
         for one in all.mods {
             let is_own = there.contains(&*one.file());
@@ -571,6 +577,33 @@ impl Store {
         }
         event.end(done)?;
         Ok(made)
+    }
+
+    /// The language of Skyrim, from the files of the profile, or else from those that Skyrim has.
+    fn language(&self, target: &Target, places: &Places) -> Result<Option<String>> {
+        let mine = profile_data::folder(&self.1, &target.id, Group::Ini)?;
+        let game = self.selected_game()?.filter(|game| game.valid);
+        let theirs = places
+            .documents
+            .as_ref()
+            .zip(game)
+            .map(|(documents, game)| {
+                let store = store_name(Path::new(&game.folder));
+                documents.join("My Games").join(store)
+            });
+        // What the last one says counts.
+        let own = ["SkyrimCustom.ini", "Skyrim.ini"].iter().find_map(|name| {
+            let of = |folder: &Path| read(&folder.join(name)).ok().flatten();
+            let text = of(&mine).or_else(|| of(theirs.as_deref()?))?;
+            let mut all = ini::read(&decode(&text)).into_iter();
+            all.find(|one| {
+                one.section.eq_ignore_ascii_case("General")
+                    && one.key.eq_ignore_ascii_case("sLanguage")
+            })?
+            .value
+            .filter(|own| !own.is_empty())
+        });
+        Ok(own)
     }
 
     fn checked(&mut self, target: &Target) -> Result<Analysis> {
@@ -896,8 +929,10 @@ fn clear(file: &Path) -> Result<()> {
     }
 }
 
-fn list(program: &Path, data: &Path, first: &Path) -> Result<ModSettings> {
-    let text = run(program, &["list"], data, [first.as_os_str()], PATIENCE)?;
+fn list(program: &Path, data: &Path, first: &Path, language: Option<&str>) -> Result<ModSettings> {
+    let rest = [first.as_os_str()].into_iter();
+    let rest = rest.chain(language.map(OsStr::new));
+    let text = run(program, &["list"], data, rest, PATIENCE)?;
     let mut all: ModSettings = PROGRAM.parse(&text)?;
     let damaged = all.mods.iter_mut().filter_map(|one| one.damaged.as_mut());
     for problem in all.problems.iter_mut().chain(damaged) {
@@ -960,7 +995,10 @@ mod tests {
     }
     fn ask(world: &mut World) -> Value {
         let target = world.target();
-        json!(world.store.mod_settings(stand_in(), &target).unwrap())
+        json!(world
+            .store
+            .mod_settings(stand_in(), &target, &Places::default())
+            .unwrap())
     }
     /// One change. If it is refused, the reason is the failure.
     fn change(
@@ -1680,6 +1718,58 @@ mod tests {
     }
 
     #[test]
+    fn the_language_is_the_one_that_the_game_starts_with() {
+        let world = world();
+        let target = world.target();
+        let documents = world.dir.path().join("Documents");
+        let places = Places {
+            documents: Some(documents.clone()),
+            ..Places::default()
+        };
+        let language = || world.store.language(&target, &places).unwrap();
+        let theirs = documents.join("My Games/Skyrim Special Edition");
+        let mine = profile_data::folder(&world.store.1, &target.id, Group::Ini).unwrap();
+        fs::create_dir_all(&theirs).unwrap();
+        assert_eq!(language(), None);
+        for (folder, name, text, expected) in [
+            (
+                &theirs,
+                "Skyrim.ini",
+                "[General]\nsLanguage=GERMAN\n",
+                "GERMAN",
+            ),
+            (
+                &mine,
+                "Skyrim.ini",
+                "[general]\r\nslanguage = FRENCH\r\n",
+                "FRENCH",
+            ),
+            // It does not say it, or not in the right place.
+            (
+                &mine,
+                "SkyrimCustom.ini",
+                "[Other]\nsLanguage=POLISH\n",
+                "FRENCH",
+            ),
+            (
+                &mine,
+                "SkyrimCustom.ini",
+                "[General]\nsLanguage=\n",
+                "FRENCH",
+            ),
+            (
+                &mine,
+                "SkyrimCustom.ini",
+                "[General]\nsLanguage=RUSSIAN\n",
+                "RUSSIAN",
+            ),
+        ] {
+            fs::write(folder.join(name), text).unwrap();
+            assert_eq!(language().as_deref(), Some(expected), "{text}");
+        }
+    }
+
+    #[test]
     fn what_is_set_in_every_save_belongs_to_the_profile() {
         let mut world = world();
         let change = |world: &mut World, change: Value| {
@@ -1955,14 +2045,20 @@ mod tests {
         };
         let id = world.store.execute(copy).unwrap().selected_id.unwrap();
         let other = Target { id, revision: 1 };
-        let refused = world.store.mod_settings(stand_in(), &other).unwrap_err();
+        let refused = world
+            .store
+            .mod_settings(stand_in(), &other, &Places::default())
+            .unwrap_err();
         assert_eq!(refused.code, "NOT_DEPLOYED");
         let place = ["Lamp.ini", "fSize"];
         let refused = change(&mut world.store, &other, place, Some("9"), false);
         assert_eq!(refused.unwrap_err().code, "NOT_DEPLOYED");
         deploy(&mut world, None);
         let target = world.target();
-        let refused = world.store.mod_settings(stand_in(), &target).unwrap_err();
+        let refused = world
+            .store
+            .mod_settings(stand_in(), &target, &Places::default())
+            .unwrap_err();
         assert_eq!(refused.code, "NOT_DEPLOYED");
     }
 
@@ -1981,16 +2077,22 @@ mod tests {
         let refused = set(&mut world, "Odd.ini", "iOne", Some("1")).unwrap_err();
         assert_eq!(refused.message, odd);
         let target = world.target();
-        let gone = world.store.mod_settings(None, &target).unwrap_err();
+        let gone = world
+            .store
+            .mod_settings(None, &target, &Places::default())
+            .unwrap_err();
         assert_eq!(gone.code, "NO_SETTINGS_PROGRAM");
         let gone = Some(world.dir.path().join("gone"));
-        let gone = world.store.mod_settings(gone, &target).unwrap_err();
+        let gone = world
+            .store
+            .mod_settings(gone, &target, &Places::default())
+            .unwrap_err();
         assert!(
             gone.message.starts_with("The settings program: "),
             "{gone:?}"
         );
         fs::write(folder.join("MCM/Settings/Ash.ini"), "odd=1").unwrap();
-        let odd = list(&stand_in().unwrap(), &folder, &folder).unwrap_err();
+        let odd = list(&stand_in().unwrap(), &folder, &folder, None).unwrap_err();
         assert!(odd.message.starts_with("Its answer is odd: "), "{odd:?}");
         fs::write(folder.join("MCM/Settings/Ash.ini"), "hang=1").unwrap();
         let start = Instant::now();

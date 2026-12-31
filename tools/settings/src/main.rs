@@ -24,7 +24,7 @@ use std::process::ExitCode;
 use std::{env, fs, io};
 
 const HELP: &str = "\
-atrium-settings list  <Data folder> [<first>]
+atrium-settings list  <Data folder> [<first> [<language>]]
 atrium-settings set   <Data folder> <mod> <setting> <value> [<first>]
 atrium-settings reset <Data folder> <mod> <setting> [<first>]
 atrium-settings change <Data folder> <list> [<first>]
@@ -35,7 +35,8 @@ atrium-settings make  <output folder>
 
 `list` prints the menus of all mods that use MCM Helper, the settings files of SKSE plugins, the
 menus of SkyUI, as our part in the game saw them or as the scripts of the mods make them, and the
-keys that Skyrim uses itself, as JSON. `set` takes a
+keys that Skyrim uses itself, as JSON. <language> is what the game has as sLanguage. Texts that a
+mod does not have in it are in English, as all are without it. `set` takes a
 value as `list` shows it. `reset` goes back to the default of the mod, which only the menus have.
 <first> is a folder like Data with the settings files as their mods brought them. With it, `list`
 has the defaults of SKSE plugins too, and the settings that only the file of the mod has. `set` adds
@@ -66,7 +67,7 @@ fn main() -> ExitCode {
 fn run(args: &[&str]) -> Result<(), String> {
     if let ["keep", data, name, id, on @ ("true" | "false")] = *args {
         let data = Path::new(data);
-        let menus = Menus::read(data, None, Some(&[name])).map_err(|e| e.to_string())?;
+        let menus = Menus::read(data, None, Some(&[name]), None).map_err(|e| e.to_string())?;
         return menus.keep(data, name, id, on == "true");
     }
     if let ["change", data, list, ref first @ ..] = *args
@@ -84,9 +85,14 @@ fn run(args: &[&str]) -> Result<(), String> {
     if let ["forget", data, name] = *args {
         return saves::forget(Path::new(data), name);
     }
+    let mut language = None;
     let (data, change, first) = match *args {
         ["list", data] => (data, None, None),
         ["list", data, first] => (data, None, Some(first)),
+        ["list", data, first, own] => {
+            language = Some(own);
+            (data, None, Some(first))
+        }
         ["set", data, name, id, value] => (data, Some((name, id, Some(value))), None),
         ["set", data, name, id, value, first] => (data, Some((name, id, Some(value))), Some(first)),
         ["reset", data, name, id] => (data, Some((name, id, None)), None),
@@ -101,7 +107,7 @@ fn run(args: &[&str]) -> Result<(), String> {
     }
     let only = change.map(|(name, ..)| [name]);
     let only = only.as_ref().map(|only| &only[..]);
-    let menus = Menus::read(data, first, only).map_err(|e| e.to_string())?;
+    let menus = Menus::read(data, first, only, language).map_err(|e| e.to_string())?;
     if let Some((name, id, value)) = change {
         return menus.set(data, first, name, id, value);
     }
@@ -120,7 +126,7 @@ fn change(data: &Path, list: &Path, first: Option<&Path>) -> Result<(), String> 
     let mut names: Vec<_> = all.iter().map(|(name, ..)| &**name).collect();
     names.sort_unstable();
     names.dedup();
-    let read = || Menus::read(data, first, Some(&names)).map_err(|e| e.to_string());
+    let read = || Menus::read(data, first, Some(&names), None).map_err(|e| e.to_string());
     let mut menus = read()?;
     let mut refused = Vec::new();
     for (name, id, value, is_missing) in &all {

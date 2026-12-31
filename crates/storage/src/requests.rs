@@ -648,7 +648,7 @@ impl Store {
             Request::IniSettings { target } => json!(self.ini_settings(&target)?),
             Request::SetIni { target, changes } => json!(self.set_ini(&target, &changes)?),
             Request::ModSettings { target } => {
-                json!(self.mod_settings(mod_settings::PROGRAM.find(), &target)?)
+                json!(self.mod_settings(mod_settings::PROGRAM.find(), &target, places)?)
             }
             Request::OtherSettings { profile_id } => {
                 json!(self.other_settings(mod_settings::PROGRAM.find(), &profile_id)?)

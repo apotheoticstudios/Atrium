@@ -4,17 +4,28 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 use std::{fs, io};
 
-// shortcut: only English. The game takes `sLanguage` from its INI file, which is not in Data. Take
-// the language as an option when somebody plays in another one.
-const END: &str = "_english.txt";
+/// Every mod has texts in this one, and only some have others.
+const ENGLISH: &str = "english";
 
 /// The texts of each plugin.
 #[derive(Default)]
 pub struct Texts(BTreeMap<String, HashMap<String, String>>);
 
 impl Texts {
-    pub fn read(data: &Path) -> io::Result<Self> {
-        let mut all = BTreeMap::new();
+    /// A text that is not there in this language is in English. The game shows its key then.
+    pub fn read(data: &Path, language: Option<&str>) -> io::Result<Self> {
+        let mut ends = vec![format!("_{ENGLISH}.txt")];
+        let language = language.map(str::to_lowercase);
+        ends.extend(language.map(|language| format!("_{language}.txt")));
+        let mut all = vec![BTreeMap::new(); ends.len()];
+        let mut add = |name: &str, bytes: &[u8]| {
+            for (end, all) in ends.iter().zip(&mut all) {
+                if let Some(plugin) = name.strip_suffix(end) {
+                    all.insert(plugin.to_owned(), parse(bytes));
+                }
+            }
+        };
+        let is_wanted = |name: &str| ends.iter().any(|end| name.ends_with(end));
         // The game takes loose files before those in archives, so they come last and replace them.
         // shortcut: two archives with texts for the same plugin go by name, not by load order.
         for file in crate::entries(data)? {
@@ -22,11 +33,9 @@ impl Texts {
                 .extension()
                 .is_some_and(|e| e.eq_ignore_ascii_case("bsa"))
             {
-                let found =
-                    archive::read(&file, r"interface\translations", |name| name.ends_with(END));
-                all.extend(found.iter().filter_map(|(name, bytes)| {
-                    Some((name.strip_suffix(END)?.to_owned(), parse(bytes)))
-                }));
+                for (name, bytes) in archive::read(&file, r"interface\translations", is_wanted) {
+                    add(&name, &bytes);
+                }
             }
         }
         for file in crate::entries(&data.join("Interface").join("Translations"))? {
@@ -35,11 +44,15 @@ impl Texts {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .to_lowercase();
-            if let Some(plugin) = name.strip_suffix(END) {
-                all.insert(plugin.to_owned(), parse(&fs::read(&file)?));
+            if is_wanted(&name) {
+                add(&name, &fs::read(&file)?);
             }
         }
-        Ok(Self(all))
+        let mut texts: BTreeMap<String, HashMap<_, _>> = BTreeMap::new();
+        for (plugin, own) in all.into_iter().flatten() {
+            texts.entry(plugin).or_default().extend(own);
+        }
+        Ok(Self(texts))
     }
 
     /// `$Size{$Big}` is the text of `$Size{}` with the text of `$Big` in it.

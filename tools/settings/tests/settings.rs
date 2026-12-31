@@ -294,6 +294,15 @@ fn shows_the_texts_of_the_game() {
     let page = &list["mods"][0]["pages"][0];
     assert_eq!(page["title"], "General page");
     assert_eq!(page["settings"][0]["help"], "One\nTwo");
+    // In another language, what a mod does not have in it stays English.
+    let first = data.0.to_str().unwrap();
+    for (language, title) in [("GERMAN", "Allgemein"), ("french", "General page")] {
+        let list = data.run("list", &[first, language]).unwrap();
+        let list: Value = serde_json::from_str(&list).unwrap();
+        let page = &list["mods"][0]["pages"][0];
+        let shown = [&page["title"], &page["settings"][0]["help"]];
+        assert_eq!(shown, [title, "One\nTwo"], "{language}");
+    }
     let help = [3, 4, 5].map(|at| &page["settings"][at]["help"]);
     assert_eq!(help, ["", "As_is", "No text yet"]);
     let menu = data.text("MCM/Config/Lamp/config.json");
