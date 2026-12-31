@@ -60,6 +60,8 @@ GAME = [('Fine Clothes', BODY, CLOTH, 0, 90, RICH, 0), ('Farm Clothes', BODY, CL
 PEOPLE = [('JobJarlFaction', 'Jarl', 9, 'Fine Clothes', 1), ('JobHousecarlFaction', 'Housecarl', 9, 'Iron Armor', 1), ('JobInnkeeperFaction', 'Innkeeper', 15, 'Farm Clothes', 1),
           ('CollegeofWinterholdFaction', 'College Mage', 14, 'Mage Robes', 1), ('GuardDialogueFaction', 'Whiterun Guard', 90, 'Guard Armor', 0),
           ('BanditFaction', 'Bandit', 90, 'Hide Armor', 0), ('JobFarmerFaction', 'Farmer', 40, 'Farm Clothes', 1), ('DockFaction', 'Argonian', 12, 'Farm Clothes', 1)]
+# Of those with farm clothes every second couple lives in the second one, and everybody else in the first.
+TOWNS = {0x2100: 'CrimeFactionWhiterun', 0x2101: 'CrimeFactionRift'}
 RACES = {'Child': 0x802, 'Argonian': 0x803}
 if LARGE:
     PEOPLE = [(faction, name, count * 20, *rest) for faction, name, count, *rest in PEOPLE]
@@ -76,14 +78,16 @@ def game():
             for form, name, shown, kind in ((0x801, 'NordRace', 'Nord', race), (0x802, 'NordRaceChild', 'Nord', child), (0x803, 'ArgonianRace', 'Argonian', race))]
     out += wear(0x1000, GAME)
     form, wears = 0x3000, {name: 0x1E00 + n for n, (name, *_) in enumerate(GAME)}
+    out += [record('FACT', town, text('EDID', name)) for town, name in TOWNS.items()]
     people = [*PEOPLE, ('TownChildFaction', 'Child', 20, 'Farm Clothes', 0)]
     for n, (faction, name, count, clothes, unique) in enumerate(people):
         out.append(record('FACT', 0x2000 + n, text('EDID', faction)))
         for k in range(count):
             form += 1
+            town = 0x2100 + (k // 2 + 1) % 2 if clothes == 'Farm Clothes' else 0x2100
             flags = struct.pack('<I', k % 2 | (0x20 if unique else 0)) + bytes(20)
             out.append(record('NPC_', form, text('EDID', f'{mesh(name)}{k}'), text('FULL', f'{name} {k + 1}' if unique else name), field('ACBS', flags),
-                              link('RNAM', RACES.get(name, 0x801)), link('DOFT', wears[clothes]), field('SNAM', struct.pack('<I', 0x2000 + n) + bytes(4))))
+                              link('RNAM', RACES.get(name, 0x801)), link('DOFT', wears[clothes]), *(field('SNAM', struct.pack('<I', one) + bytes(4)) for one in (0x2000 + n, town))))
     return plugin(1, [], out)
 
 

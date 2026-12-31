@@ -10,7 +10,7 @@ import type {
   Kind,
   Worn,
 } from '../clothing'
-import { Icon } from '../icons'
+import { Arrow, Icon } from '../icons'
 import {
   Acts,
   Back,
@@ -167,6 +167,8 @@ export function Clothing({
   const [kind, setKind] = useState('')
   /** The group whose clothes are chosen one by one, as long as none is. */
   const [picking, setPicking] = useState('')
+  /** The towns are open. */
+  const [isFar, setFar] = useState(false)
   const pictures = usePictures(maker.pictures, saving || busy, maker.model)
   const note = (
     <>
@@ -306,7 +308,9 @@ export function Clothing({
   const gives = (mod: ClothingMod) => closets.get(mod.name)!.counts.size > 0
   const fresh = mods.filter((mod) => !mod.worn && gives(mod))
   const used = mods.filter(({ name }) => clothes[name] !== null)
-  const size = (group: string) => is.groups.find(({ name }) => name === group)?.npcs ?? 0
+  const towns = is.towns ?? []
+  const named = [...is.groups, ...towns.map(({ npcs, rule }) => ({ name: rule.name, npcs }))]
+  const size = (group: string) => named.find(({ name }) => name === group)?.npcs ?? 0
   // Skyrim does not have all groups if it is another version.
   const usual = everyone.filter(({ name }) => size(name) > 0)
   const isOwn = (rule?: ClothingRule) => {
@@ -320,8 +324,11 @@ export function Clothing({
   const general: General | undefined =
     all.general ?? (isBefore ? { ...ALL, keeps: silent.map(({ name }) => name) } : undefined)
   const keeps = all.general?.keeps ?? []
-  const place = ({ name }: { name: string }) => everyone.findIndex((one) => one.name === name)
-  const groups = [...usual, ...shared.filter((rule) => !isUsual(rule))]
+  const isTown = ({ name }: { name: string }) => towns.some(({ rule }) => rule.name === name)
+  // What somebody does says more than where they live, and that more than that they live somewhere.
+  const place = (rule: { name: string }) =>
+    isTown(rule) ? everyone.length - 1.5 : everyone.findIndex(({ name }) => name === rule.name)
+  const groups = [...usual, ...shared.filter((rule) => !isUsual(rule) && !isTown(rule))]
   const guest = past.people[at]
   const theirs = guest && ruleOf(personal, guest.ids)
   const one: ClothingRule | undefined = guest && {
@@ -333,10 +340,11 @@ export function Clothing({
   const mod = mods.find(({ name }) => MOD + name === at)
   // One that is gone stays there as long as it is open, so that turning it off can be taken back.
   const isPage = at === EVERYONE || at === PEOPLE || at.startsWith(MOD)
-  if (!isPage && !one && !groups.some(({ name }) => name === at))
+  const town = towns.find(({ rule }) => rule.name === at)?.rule
+  if (!isPage && !one && !town && !groups.some(({ name }) => name === at))
     groups.push(past.rules[at] ?? { name: at, who: { groups: [at] }, mods: [NEW], kinds: [] })
   const rule = shared.find((one) => one.name === at)
-  const group = groups.find((one) => one.name === at)
+  const group = town ?? groups.find((one) => one.name === at)
 
   const dressed = everybody.filter((one) => 'gets' in one).length
   // Without it, people can still get their own clothes back.
@@ -365,10 +373,11 @@ export function Clothing({
     [...rules.filter(({ name }) => name !== rule.name), rule].sort((a, b) => place(a) - place(b))
   /** Whether General leaves a group as it is. */
   const keep = (name: string, on: boolean): General | undefined => {
-    if (!all.general) return
+    // A town can only keep its clothes with this, because the rules for work are about it too.
+    if (!all.general && !(on && isTown({ name }))) return
     const others = keeps.filter((one) => one !== name)
     const now = on ? [...others, name] : others
-    return { ...all.general, keeps: now.length ? now : undefined }
+    return { ...(all.general ?? { ...ALL, others: false }), keeps: now.length ? now : undefined }
   }
   const turn = (group: ClothingRule, on: boolean) => {
     const { name } = group
@@ -400,7 +409,7 @@ export function Clothing({
     setRules(rules.map((one) => (one === rule ? { ...one, ...now } : one)))
   /** Single people get their own choice again too, if they have no other one by now. */
   const back = () => {
-    const taken = is.groups.map(({ name }) => name)
+    const taken = named.map(({ name }) => name)
     const all = rest(past.single, personal).reduce(
       (all, one) => put(all, one, true, taken),
       personal,
@@ -428,7 +437,7 @@ export function Clothing({
   }
   /** Exactly these clothes for the people of a rule, or what others get without any. */
   const give = (rule: ClothingRule, outfits: string[]) => {
-    const taken = is.groups.map(({ name }) => name)
+    const taken = named.map(({ name }) => name)
     // What was turned off before does not come back any more.
     past.single = rest(past.single, [rule])
     setRules(put(rules, { ...rule, outfits }, outfits.length > 0, taken))
@@ -473,7 +482,7 @@ export function Clothing({
   /** Those with a choice of their own come first. */
   const membersOf = (group: string) =>
     everybody
-      .filter((one) => one.group === group || (!one.group && one.rule === group))
+      .filter((one) => [one.group, one.town, !one.group && one.rule].includes(group))
       .sort((a, b) => +alone.has(b.rule) - +alone.has(a.rule))
   const lines = (all: Somebody[], group: boolean) =>
     all.map((one): Line => {
@@ -889,7 +898,7 @@ export function Clothing({
       if (!outfits.length) old.plain[name] = rule
       setPicking(name)
       if (ids.length) decide(group, { ...now, mods: [], kinds: [], outfits: ids })
-      else if (outfits.length && !old.plain[name] && all.general) decide(group)
+      else if (outfits.length && !old.plain[name] && (all.general || isTown(group))) decide(group)
       else decide(group, plain())
     }
     const auto = !!usual?.kinds.length && same(now.kinds, usual.kinds)
@@ -926,11 +935,11 @@ export function Clothing({
         about: wear(usual.kinds),
         picture: like(usual.kinds, from),
       })
-    if (all.general)
+    if (all.general || isTown(group))
       first.unshift({
         value: GENERAL,
-        name: 'As in General',
-        about: 'What the page General says',
+        name: isTown(group) ? 'As everywhere' : 'As in General',
+        about: isTown(group) ? 'What General and their work say' : 'What the page General says',
         picture: <Sign icon="suggested" />,
       })
     const fits = (mod: ClothingMod) => {
@@ -979,7 +988,7 @@ export function Clothing({
     )
     /** The program does not name those whose type of clothes these mods do not have. */
     const missed = members.filter((one) => !('why' in one || 'gets' in one)).length
-    const isMatch = rule ? !rule.kinds.length : all.general!.others
+    const isMatch = rule ? !rule.kinds.length : all.general?.others
     if (!picks && isMatch && missed > 0)
       whys.push(
         `These mods have nothing of the type that they wear now: ${people(missed)}.${from.some(gives) ? ' Choose a type here, and they get it too.' : ''}`,
@@ -1064,15 +1073,23 @@ export function Clothing({
   }
 
   const zero = !rules.length && !general && !needed
+  /** The rule for their work is about the people of a town too. */
+  const isForTowns = (rule: ClothingRule) =>
+    isUsual(rule) && !towns[0]?.rule.except?.groups?.includes(rule.name)
   const isOn = (name: string) =>
-    shared.some((rule) => rule.name === name) || (!!all.general && !keeps.includes(name))
+    shared.some((rule) => rule.name === name) ||
+    (!keeps.includes(name) && (!!all.general || (isTown({ name }) && shared.some(isForTowns))))
+  /** A town that does not wear what others wear. */
+  const isOther = ({ name }: { name: string }) =>
+    keeps.includes(name) || shared.some((rule) => rule.name === name)
   const quietOnes = usual.filter(({ name }) => !isOn(name))
   /** What the groups wear, and the people who are not only one of many. */
   function everybodyHere() {
     const those = lines(everybody, true)
     const { single, crowds } = divided(those, query)
     const wanted = query.trim().toLowerCase()
-    const some = groups.filter(({ name }) => name.toLowerCase().includes(wanted))
+    const homes = towns.map(({ rule }) => rule).filter((one) => wanted || isOther(one))
+    const some = [...groups, ...homes].filter(({ name }) => name.toLowerCase().includes(wanted))
     return (
       <>
         {some.length > 0 && (
@@ -1341,11 +1358,23 @@ export function Clothing({
     )
   }
 
-  const shown = groups.map(({ name }) => ({
-    name,
-    rule: shared.find((one) => one.name === name),
-    on: isOn(name),
-  }))
+  const railOf = ({ name }: { name: string }) => {
+    const rule = shared.find((one) => one.name === name)
+    const on = isOn(name)
+    return (
+      <RailLine
+        key={name}
+        name={name}
+        icon={isTown({ name }) ? 'house' : signOf(name)}
+        about={isOwn(rule) ? 'Your own choice' : on ? undefined : 'They keep their clothes'}
+        here={at === name}
+        quiet={!on}
+        own={isOwn(rule)}
+        end={size(name).toLocaleString('en-US')}
+        go={() => go(name)}
+      />
+    )
+  }
   return (
     <Bench
       {...frame}
@@ -1396,20 +1425,25 @@ export function Clothing({
           )}
           <div className="cats">
             <p className="t-small muted">Factions and groups</p>
-            {shown.map(({ name, rule, on }) => (
-              <RailLine
-                key={name}
-                name={name}
-                icon={signOf(name)}
-                about={isOwn(rule) ? 'Your own choice' : on ? undefined : 'They keep their clothes'}
-                here={at === name}
-                quiet={!on}
-                own={isOwn(rule)}
-                end={size(name).toLocaleString('en-US')}
-                go={() => go(name)}
-              />
-            ))}
+            {groups.map(railOf)}
           </div>
+          {towns.length > 0 && (
+            <div className="cats">
+              <button
+                className="at-link t-small"
+                aria-expanded={isFar}
+                onClick={() => setFar(!isFar)}
+              >
+                <Arrow />
+                Towns and holds
+              </button>
+              {towns
+                .map(({ rule }) => rule)
+                // One that is not as everywhere can always be seen.
+                .filter((one) => isFar || one === town || isOther(one))
+                .map(railOf)}
+            </div>
+          )}
         </div>
       }
       head={
@@ -1542,6 +1576,12 @@ export function Clothing({
           </ul>
         ) : group ? (
           <>
+            {town && (
+              <p className="t-small muted">
+                Everybody who lives in {town.name} or its hold. Guards, priests and all others with
+                a special group are in their own group instead.
+              </p>
+            )}
             {isOn(group.name) ? (
               choices(group, rule)
             ) : (

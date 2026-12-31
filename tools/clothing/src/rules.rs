@@ -184,27 +184,40 @@ pub struct Known {
     /// The first one that they are in, whatever rule they have.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub group: Option<&'static str>,
+    /// Where they live, if a rule for that is about them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub town: Option<&'static str>,
 }
 
-/// The names for people that everybody knows, with their factions in this game.
-pub struct Groups(Vec<(&'static str, Vec<Id>)>);
+/// The names for people that everybody knows, with their factions in this game, and the towns.
+pub struct Groups([Vec<(&'static str, Vec<Id>)>; 2]);
 
 impl Groups {
     pub fn new(game: &Game) -> Groups {
-        let all = groups::GROUPS.iter();
-        Groups(
-            all.map(|(name, _)| (*name, groups::factions(game, name).unwrap_or_default()))
-                .collect(),
-        )
+        let factions = |name| groups::factions(game, name).unwrap_or_default();
+        Groups([&groups::GROUPS[..], &groups::TOWNS].map(|all| {
+            let all = all.iter().map(|(name, _)| (*name, factions(name)));
+            all.collect()
+        }))
     }
 
     /// An innkeeper is also one of the townspeople, but only the first one counts.
     pub fn first(&self, person: &Person) -> Option<&'static str> {
-        let member = |id: &Id| person.belongs_to(*id) == Some(true);
-        let mut all = self.0.iter();
-        let first = all.find(|(_, factions)| factions.iter().any(member));
-        first.map(|(name, _)| *name)
+        first_of(&self.0[0], person)
     }
+
+    pub fn town(&self, person: &Person) -> Option<&'static str> {
+        let group = self.first(person);
+        let is_one = group.is_none_or(|group| groups::OF_A_TOWN.contains(&group));
+        is_one.then(|| first_of(&self.0[1], person)).flatten()
+    }
+}
+
+fn first_of(all: &[(&'static str, Vec<Id>)], person: &Person) -> Option<&'static str> {
+    let member = |id: &Id| person.belongs_to(*id) == Some(true);
+    let mut all = all.iter();
+    let first = all.find(|(_, factions)| factions.iter().any(member));
+    first.map(|(name, _)| *name)
 }
 
 #[derive(Debug, Serialize)]
@@ -1314,6 +1327,7 @@ impl<'a> Planner<'a> {
                 other_records: others.map(|id| game.text_id(*id)).collect(),
                 woman: person.is_female(),
                 group: self.groups.first(person),
+                town: self.groups.town(person),
             };
             // Then the lines for these do it all.
             let has_rule = |pick: &Pick| {
@@ -1331,8 +1345,8 @@ impl<'a> Planner<'a> {
                 let mut picks = picks.filter(|_| somebody.placeholder);
                 if what != What::Outfit {
                 } else if picks.any(|pick| chosen.contains_key(&pick.id)) {
-                    if let Some(group) = known.group {
-                        *as_picked.entry(group.into()).or_default() += 1;
+                    for name in known.group.into_iter().chain(known.town) {
+                        *as_picked.entry(name.into()).or_default() += 1;
                     }
                 } else if let Some(rule) = self.rules.iter().find(|rule| rule.spares(game, person))
                 {

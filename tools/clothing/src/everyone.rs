@@ -2,7 +2,7 @@
 use crate::combine::{FEET, HANDS_AND_FEET};
 use crate::kinds::{For, Kind, Kinds, Main, OF_THE_GAME, Stock, WORN};
 use crate::person::{Adults, Person, same};
-use crate::rules::{Given, Others, Rule, Rules, given, in_parallel, is_somebody};
+use crate::rules::{Given, Groups, Others, Rule, Rules, given, in_parallel, is_somebody};
 use crate::spid::What;
 use crate::types::{OWNERS, TASTES};
 use crate::{choices, general, groups};
@@ -69,6 +69,19 @@ pub fn everyone() -> Vec<Value> {
     groups::GROUPS.iter().map(rule).collect()
 }
 
+/// The rule for a town, before the user says what they wear there.
+pub fn for_town(name: &str) -> Value {
+    let others = groups::GROUPS.iter().map(|(name, _)| *name);
+    let others = others.filter(|name| !groups::OF_A_TOWN.contains(name));
+    json!({
+        "name": name,
+        "who": {"groups": [name]},
+        "except": {"groups": others.collect::<Vec<_>>(), "own_look": true},
+        "mods": [ALL],
+        "kinds": [],
+    })
+}
+
 /// The styles that suit a group of people.
 pub fn taste(group: Option<&str>) -> &'static [&'static str] {
     let mut all = TASTES.iter();
@@ -98,6 +111,16 @@ pub fn expand(
         problems.push("There is no mod with clothes that nobody wears yet.".into());
     }
     let special = special(kinds, &free);
+    // A town that keeps its clothes also gets nothing from the rules for the work of its people.
+    let general = rules.general.as_ref();
+    let keeps = general.map_or(&[][..], |general| &general.keeps).iter();
+    let keeps: Vec<_> = keeps.filter(|n| groups::is_town(n)).cloned().collect();
+    let is_theirs = |name: &String| groups::OF_A_TOWN.iter().any(|one| same(one, name));
+    for rule in rules.rules.iter_mut() {
+        if rule.who.groups.iter().any(is_theirs) {
+            rule.except.groups.extend(keeps.iter().cloned());
+        }
+    }
     let mut expanded = Vec::new();
     for mut rule in std::mem::take(&mut rules.rules) {
         if rule.mods.is_empty() {
@@ -149,6 +172,14 @@ pub fn expand(
         }
     }
     if let (Some(general), Some(survey)) = (rules.general.take(), &survey) {
+        let is_kept = |name| general.keeps.iter().any(|one| same(one, name));
+        let mut at_home = Vec::new();
+        if general.keeps.iter().any(|name| groups::is_town(name)) {
+            let groups = Groups::new(game);
+            let people = survey.people.iter().map(|seen| &seen.person);
+            let those = people.filter(|person| groups.town(person).is_some_and(is_kept));
+            at_home = those.map(|person| game.text_id(person.npc.id)).collect();
+        }
         let all = general::Everybody {
             game,
             kinds,
@@ -158,6 +189,7 @@ pub fn expand(
             special: &special,
             people: &rules.people,
             keeps: &general.keeps,
+            at_home: &at_home,
         };
         let more = all.rules(&general, &expanded);
         expanded.extend(more.rules);

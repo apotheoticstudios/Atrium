@@ -670,6 +670,78 @@ test('without that mod, people still get their own clothes back', async () => {
   expect((button('Save and deploy') as HTMLButtonElement).disabled).toBe(false)
 })
 
+test('a town has a page of its own, behind the work of its people', async () => {
+  const usual = (name: string, except?: string[]) => ({
+    ...{ name, who: { groups: [name] }, mods: ['*'], kinds: [] },
+    except: except && { groups: except },
+  })
+  const names = ['Guards', 'Farmers', 'Townspeople']
+  const towns = ['Solitude', 'Riften'].map((name) => ({ npcs: 2, rule: usual(name, ['Guards']) }))
+  const npcs = PLAN.plan!.npcs.map((one, i) => ({
+    ...one,
+    ...(i < 2 && { group: 'Farmers', town: 'Solitude' }),
+  }))
+  const sent = await made(() => ({
+    ...PLAN,
+    towns,
+    everyone: names.map((name) => usual(name)),
+    groups: names.map((name) => ({ name, npcs: 50 })),
+    plan: { ...PLAN.plan!, npcs },
+  }))
+  const now = async () => {
+    await looked()
+    const { rules, general } = sent.at(-1)!
+    return [rules.map(({ name, kinds }) => [name, ...kinds]), general?.keeps]
+  }
+  const rail = () =>
+    [...document.querySelectorAll('.at-bench nav .ln > span:first-of-type')].map(
+      (one) => one.textContent,
+    )
+  await press('Dress everyone')
+  await looked()
+  expect(rail()).not.toContain('Solitude')
+  await press('Towns and holds')
+  expect(rail().slice(-2)).toEqual(['Solitude', 'Riften'])
+  await open('Solitude')
+  expect(lines()).toHaveLength(2)
+  expect(chosen('Clothes for Solitude')).toEqual(['As everywhere'])
+  await choose('Clothes for Solitude', 'Robes')
+  await open('Townspeople')
+  await choose('Clothes for Townspeople', 'Robes')
+  await open('Farmers')
+  await choose('Clothes for Farmers', 'Robes')
+  // The first one counts.
+  const all = [
+    ['Farmers', 'robes'],
+    ['Solitude', 'robes'],
+    ['Townspeople', 'robes'],
+  ]
+  expect(await now()).toEqual([all, undefined])
+  expect(sent.at(-1)!.rules[1]!.except).toEqual({ groups: ['Guards'] })
+  // What is not as everywhere can always be seen.
+  await press('Towns and holds')
+  expect(rail()).toContain('Solitude')
+  expect(rail()).not.toContain('Riften')
+  await open('Solitude')
+  await press('New clothes for Solitude')
+  expect(await now()).toEqual([[all[0], all[2]], ['Solitude']])
+  expect(text('.at-pane')).toContain('They wear their own clothes from the game.')
+
+  // A list with only rules for groups.
+  await open('General')
+  await press('New clothes for everyone')
+  await open('Townspeople')
+  await press('New clothes for Townspeople')
+  await press('Towns and holds')
+  await open('Riften')
+  expect(chosen('Clothes for Riften')).toEqual(['As everywhere'])
+  await press('New clothes for Riften')
+  expect(await now()).toEqual([[all[2]], ['Riften']])
+  expect(sent.at(-1)!.general!.others).toBe(false)
+  await press('New clothes for Riften')
+  expect(await now()).toEqual([[all[2]], undefined])
+})
+
 test('what is turned off and on again is as it was, and the others can follow', async () => {
   const groups = ['Jarls', 'Guards'].map((name) => ({ name, npcs: 150 }))
   const sent = await made(() => ({ ...PLAN, groups }))

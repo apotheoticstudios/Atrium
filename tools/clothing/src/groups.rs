@@ -97,10 +97,48 @@ pub const GROUPS: [(&str, &[&str]); 19] = [
     ),
 ];
 
-/// The factions of a group that are in this game. `None` if there is no such group.
+/// Towns and all that belongs to them, by the factions of the town and of its hold.
+pub const TOWNS: [(&str, &[&str]); 10] = [
+    ("Whiterun", &["TownWhiterunFaction", "CrimeFactionWhiterun"]),
+    (
+        "Solitude",
+        &["TownSolitudeFaction", "CrimeFactionHaafingar"],
+    ),
+    (
+        "Windhelm",
+        &["TownWindhelmFaction", "CrimeFactionEastmarch"],
+    ),
+    ("Markarth", &["TownMarkarthFaction", "CrimeFactionReach"]),
+    ("Riften", &["TownRiftenFaction", "CrimeFactionRift"]),
+    (
+        "Falkreath",
+        &["TownFalkreathFaction", "CrimeFactionFalkreath"],
+    ),
+    ("Morthal", &["TownMorthalFaction", "CrimeFactionHjaalmarch"]),
+    ("Dawnstar", &["TownDawnstarFaction", "CrimeFactionPale"]),
+    (
+        "Winterhold",
+        &["TownWinterholdFaction", "CrimeFactionWinterhold"],
+    ),
+    ("Raven Rock", &["DLC2CrimeRavenRockFaction"]),
+];
+/// Whom a town is about. The work of all others says more than where they live.
+pub const OF_A_TOWN: [&str; 3] = [
+    "Shopkeepers, innkeepers and bards",
+    "Farmers and workers",
+    "Townspeople",
+];
+
+pub fn is_town(name: &str) -> bool {
+    TOWNS
+        .iter()
+        .any(|(town, _)| town.eq_ignore_ascii_case(name))
+}
+
+/// The factions of a group or a town that are in this game. `None` if there is no such one.
 pub fn factions(game: &Game, group: &str) -> Option<Vec<Id>> {
     let same = |(name, _): &&(&str, _)| name.eq_ignore_ascii_case(group);
-    let (_, names) = GROUPS.iter().find(same)?;
+    let (_, names) = GROUPS.iter().chain(&TOWNS).find(same)?;
     let names: Vec<_> = names.iter().map(|name| name.to_lowercase()).collect();
     let is_one = |name: &str| {
         names.iter().any(|one| match one.split_once('*') {

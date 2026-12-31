@@ -1,7 +1,7 @@
 //! What the user can choose from: people, and what they can wear.
 use crate::combine::{BODY, PLUGIN, is_ours, to_combine};
-use crate::everyone::everyone;
-use crate::groups::GROUPS;
+use crate::everyone::{everyone, for_town};
+use crate::groups::{GROUPS, TOWNS};
 use crate::kinds::{For, Kind, Kinds, OF_THE_GAME, is_clothes, is_for_people};
 use crate::person::{Adults, Person, same, several_records};
 use crate::rules::{
@@ -42,6 +42,9 @@ struct Somebody {
     woman: Option<bool>,
     /// The first group that they are in.
     group: Option<&'static str>,
+    /// Where they live, if a rule for that is about them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    town: Option<&'static str>,
     /// The outfit that they wear now.
     wears: Option<String>,
     /// The game makes others from this one, and nobody meets it.
@@ -67,6 +70,13 @@ impl From<Named> for Choice {
 struct Group {
     name: &'static str,
     npcs: usize,
+}
+
+/// Those who live in a town and its hold, with the rule for them.
+#[derive(Serialize)]
+struct Town {
+    npcs: usize,
+    rule: Value,
 }
 
 /// Something that a mod brings, in the list of its type.
@@ -136,6 +146,7 @@ pub struct Choices {
     everyone: Vec<Value>,
     types: Types,
     groups: Vec<Group>,
+    towns: Vec<Town>,
     mods: Vec<Mod>,
     outfits: Vec<Choice>,
     pieces: Vec<Choice>,
@@ -152,6 +163,7 @@ struct Known<'a> {
     factions: HashSet<Id>,
     races: Vec<Id>,
     group: Option<&'static str>,
+    town: Option<&'static str>,
     /// The plugins that its clothes come from.
     wears: BTreeSet<&'a str>,
 }
@@ -202,7 +214,7 @@ pub fn choices(game: &Game, others: &Others) -> Choices {
         if !is_somebody(game, &person) {
             return None;
         }
-        let group = groups.first(&person);
+        let (group, town) = (groups.first(&person), groups.town(&person));
         let also = records.get(&npc.id).into_iter().flatten();
         let also = also.filter(|id| **id != npc.id);
         Some(Known {
@@ -211,12 +223,14 @@ pub fn choices(game: &Game, others: &Others) -> Choices {
             factions: person.factions(),
             races: person.races(game).iter().map(|race| race.id).collect(),
             group,
+            town,
             npc: Choice {
                 editor_id: Some(npc.editor_id.clone()),
                 somebody: Some(Somebody {
                     other_records: also.map(|id| game.text_id(*id)).collect(),
                     woman: person.is_female(),
                     group,
+                    town,
                     wears: person.outfit().map(|outfit| named(game, outfit).name),
                     placeholder: is_placeholder(game, npc),
                 }),
@@ -238,8 +252,8 @@ pub fn choices(game: &Game, others: &Others) -> Choices {
         for race in known.races {
             *races.entry(race).or_default() += 1;
         }
-        if let Some(group) = known.group {
-            *in_group.entry(group).or_default() += 1;
+        for name in known.group.into_iter().chain(known.town) {
+            *in_group.entry(name).or_default() += 1;
         }
         for home in known.wears {
             *worn.entry(home).or_default() += 1;
@@ -254,6 +268,11 @@ pub fn choices(game: &Game, others: &Others) -> Choices {
         Some(Group { name, npcs })
     });
     let groups = groups.collect();
+    let towns = TOWNS.iter().filter_map(|(name, _)| {
+        let (npcs, rule) = (*in_group.get(name)?, for_town(name));
+        Some(Town { npcs, rule })
+    });
+    let towns = towns.collect();
     let mods = mods(game, &races, &worn);
     let outfits = game
         .outfits()
@@ -297,6 +316,7 @@ pub fn choices(game: &Game, others: &Others) -> Choices {
         everyone: everyone(),
         types: types(),
         groups,
+        towns,
         mods,
         outfits,
         pieces,

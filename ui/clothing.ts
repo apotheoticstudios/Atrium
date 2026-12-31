@@ -15,6 +15,7 @@ export type ClothingRule = {
   name: string
   /** Rules that only name people come before all others. */
   who: { groups?: string[]; npcs?: string[] }
+  except?: { groups?: string[] }
   /** `*` is all mods with clothes that nobody wears yet. */
   mods: string[]
   /** The first of these that the mods have. Without any, the type that a person wears now. */
@@ -40,7 +41,7 @@ export type General = {
   men: Record<Kind, number>
   /** All others get new clothes of the type that they wear now. */
   others: boolean
-  /** The groups that keep their clothes. */
+  /** The groups and towns that keep their clothes. */
   keeps?: string[]
 }
 /** How many people a slider is about, and how many have each type because of it. */
@@ -119,9 +120,12 @@ export type ClothingPerson = Person & {
   rule: string
   /** The first group that they are in. */
   group?: string | null
+  /** Where they live, if a rule for that is about them. */
+  town?: string | null
 }
 export type ClothingAdult = Person & {
   group?: string | null
+  town?: string | null
   /** The outfit that they wear without these rules. */
   wears?: string | null
   /** The game makes others from this one, and nobody meets it. */
@@ -135,6 +139,8 @@ export type Clothing = {
   distributor: boolean
   /** Rules that dress everybody. */
   everyone: ClothingRule[]
+  /** Those who live in a town and its hold, without its guards and so on, and the rule for them. */
+  towns?: { npcs: number; rule: ClothingRule }[]
   types: ClothingTypes
   /** In the same order. Whoever is in several is in the first one. */
   groups: { name: string; npcs: number }[]

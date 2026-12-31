@@ -5978,6 +5978,89 @@ fn general(general: Value) -> Value {
 }
 
 #[test]
+fn a_town_has_a_rule_of_its_own() {
+    let own = 0x0100_0000;
+    let mut harbour = of_mod()
+        .record("FACT", own | 0x970, "TownSolitudeFaction", &[])
+        .record("FACT", own | 0x971, "CrimeFactionHaafingar", &[]);
+    for (id, name, job, town) in [
+        (0x972, "Sailor", None, 0x970),
+        (0x973, "Miller", Some(0x9A3), 0x971),
+        // Their work says more than where they live.
+        (0x974, "Watchman", Some(0x9A1), 0x971),
+        (0x975, "Magician", Some(0x9A2), 0x970),
+    ] {
+        let mut fields = vec![base(0, 0), link("RNAM", NORD), link("DOFT", 0xE01)];
+        fields.extend(job.map(member));
+        fields.push(member(own | town));
+        harbour = harbour.record("NPC_", own | id, name, &fields);
+    }
+    let folder = city_with("town", &[("Harbour.esp", harbour.bytes())]);
+    let choices = run(&folder, "choices", None).unwrap();
+    let towns = choices["towns"].as_array().unwrap();
+    assert_eq!(towns.len(), 1);
+    let mut town = towns[0]["rule"].clone();
+    assert_eq!(
+        (&towns[0]["npcs"], &town["name"]),
+        (&json!(2), &json!("Solitude"))
+    );
+    let of = |all: &Value| -> BTreeSet<String> {
+        let all = all.as_array().unwrap().iter();
+        let all = all.filter(|npc| npc["town"] == "Solitude");
+        all.map(|npc| npc["name"].as_str().unwrap().into())
+            .collect()
+    };
+    let both = ["Miller", "Sailor"].map(String::from).into();
+    assert_eq!(of(&choices["npcs"]), both);
+
+    town["kinds"] = json!(["fine"]);
+    let rules = json!({"rules": [town], "general": {"others": true}});
+    let plan = run(&folder, "plan", Some(rules)).unwrap();
+    assert_eq!(of(&plan["npcs"]), both);
+    let got = |name: &str| {
+        let mut all = plan["npcs"].as_array().unwrap().iter();
+        let one = all.find(|npc| npc["name"] == name);
+        one.map(|npc| (npc["rule"].as_str().unwrap(), npc["gets"]["name"].clone()))
+    };
+    for name in ["Sailor", "Miller"] {
+        assert_eq!(got(name).unwrap().0, "Solitude", "{name}");
+    }
+    for name in ["Watchman", "Magician", "Farmer"] {
+        assert!(
+            got(name).is_none_or(|(rule, _)| rule == "General"),
+            "{name}"
+        );
+    }
+
+    // It can also stay as it is.
+    let plan = |shares| run(&folder, "plan", Some(general(shares))).unwrap();
+    let all = looks(&plan(json!({"others": true})));
+    let some = looks(&plan(json!({"others": true, "keeps": ["Solitude"]})));
+    let is_new = |look: &&_| !some.contains(*look);
+    let names = all.iter().filter(is_new).map(|look| look.0.clone());
+    assert_eq!(names.collect::<BTreeSet<_>>(), both);
+    assert_eq!(some.len(), all.len() - 2);
+    // Also if there is a rule for what its people do.
+    let work = |keeps: &[&str]| {
+        let who = json!({"groups": ["Townspeople", "Farmers and workers"]});
+        let work = json!({
+            "name": "Work", "who": who, "except": {"groups": ["Mages"]},
+            "mods": ["*"], "kinds": ["fine"],
+        });
+        let rules = json!({"rules": [work], "general": {"others": false, "keeps": keeps}});
+        let plan = run(&folder, "plan", Some(rules)).unwrap();
+        let all = looks(&plan).into_iter().map(|look| look.0);
+        all.collect::<BTreeSet<_>>()
+    };
+    let (all, some) = (work(&[]), work(&["Solitude"]));
+    assert_eq!(
+        all.difference(&some).cloned().collect::<BTreeSet<_>>(),
+        both
+    );
+    assert!(some.contains("Watchman") || !all.contains("Watchman"));
+}
+
+#[test]
 fn it_says_whom_the_mods_have_nothing_for() {
     let own = 0x0100_0000;
     let race = [

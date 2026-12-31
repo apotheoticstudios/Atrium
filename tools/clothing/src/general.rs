@@ -1,5 +1,6 @@
 //! How many of all women and men wear which type of clothes, for those whom no rule is about.
 use crate::everyone::{Auto, Seen, Survey, bodies, for_owner, taste};
+use crate::groups::is_town;
 use crate::kinds::{For, Kind, Kinds, Main, is_creature};
 use crate::person::{Fits, same, several_records};
 use crate::rules::{
@@ -83,6 +84,8 @@ pub struct Everybody<'a> {
     pub special: &'a [For],
     pub people: &'a People,
     pub keeps: &'a [String],
+    /// Those who live in one of the towns in `keeps`.
+    pub at_home: &'a [String],
 }
 
 pub struct More {
@@ -161,7 +164,8 @@ impl Everybody<'_> {
                 continue;
             }
             let group = groups.first(person);
-            if group.is_some_and(|group| self.keeps.iter().any(|one| same(one, group))) {
+            let mut names = group.into_iter().chain(groups.town(person));
+            if names.any(|name| self.keeps.iter().any(|one| same(one, name))) {
                 continue;
             }
             let has_rule = || found.iter().any(|rule| rule.fits(game, person, id));
@@ -329,7 +333,8 @@ impl Everybody<'_> {
             name: NAME.into(),
             who: Who::default(),
             except: Who {
-                groups: self.keeps.to_vec(),
+                groups: self.keeps.iter().filter(|n| !is_town(n)).cloned().collect(),
+                npcs: self.at_home.to_vec(),
                 ..Who::default()
             },
             chance: 100,

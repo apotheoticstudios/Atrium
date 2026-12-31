@@ -107,6 +107,8 @@ struct Choices {
     /// All types of clothes, with their names.
     types: Value,
     groups: Vec<Value>,
+    #[serde(default)]
+    towns: Vec<Value>,
     mods: Vec<Value>,
     /// All adults, also those whom no rule is about.
     npcs: Vec<Adult>,
@@ -169,6 +171,9 @@ struct Who {
     /// The first group that they are in, also if a rule names them.
     #[serde(default)]
     group: Option<String>,
+    /// Where they live, if a rule for that is about them.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    town: Option<String>,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Named {
