@@ -6795,6 +6795,18 @@ body {
   grid-template-columns: minmax(0, 0.7fr) minmax(0, 1fr);
   padding: 4px 0;
 }
+.at-pane > .at-btn {
+  align-self: start;
+}
+.at-pane .results > li:has(> button) {
+  grid-template-columns: minmax(0, 1fr) auto;
+}
+.at-pane .results > li:has(> select) {
+  grid-template-columns: minmax(0, 1fr) 320px;
+}
+.at-pane .results > li > :is(button, select) {
+  grid-area: 1 / 2 / 3 / 3;
+}
 .at-pane :is(.results, .groups, .people) > li > :is(span, .at-link),
 .at-pane .people > li > .at-link > span {
   overflow-wrap: anywhere;

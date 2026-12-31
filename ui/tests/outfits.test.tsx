@@ -88,10 +88,13 @@ const go = (name: string) =>
   )
 const choose = async (label: string, name: string) => {
   const tiles = labelled(label).querySelectorAll('button')
-  await act(async () => [...tiles].find((tile) => tile.textContent === name)!.click())
+  await act(async () =>
+    [...tiles].find((tile) => tile.querySelector('.name')!.textContent === name)!.click(),
+  )
   await wait()
 }
-const chosen = (label: string) => labelled(label).querySelector('[aria-checked=true]')?.textContent
+const chosen = (label: string) =>
+  labelled(label).querySelector('[aria-checked=true] > .name')?.textContent
 /** The main button, which says how many it builds. */
 const build = () =>
   [...document.querySelectorAll<HTMLButtonElement>('.at-bench button')].find((one) =>
@@ -294,7 +297,10 @@ const PLAN: Outfits = {
   twice: ['Twin'],
   unreadable: ['Odd'],
 }
-type Sent = { type: string; answers?: { bodies: string[]; presets: string[] } }
+type Sent = {
+  type: string
+  answers?: { bodies: string[]; presets: string[]; sets?: string[]; leave?: string[] }
+}
 /** The page with this plan. A build waits until `answer` is called. */
 async function show(plan: Outfits | string, first = true) {
   const sent: Sent[] = []
@@ -368,6 +374,114 @@ test('a body and its shape stay chosen until that body is gone', async () => {
   expect(sent.at(-1)!.answers!.bodies).toEqual(['3BA'])
   const { sent: later } = await show({ ...PLAN, installed: [['BHUNP'], []] }, false)
   expect(later.map(({ answers }) => answers!.bodies)).toEqual([['3BA'], []])
+})
+
+test('Atrium chooses by itself, says why, and can be told otherwise', async () => {
+  const plan: Outfits = {
+    ...PLAN,
+    needed: true,
+    automatic: [{ name: '3BA', why: 'From the mod 3BA, which wins here' }, null],
+    builds: [
+      {
+        ...{ ...PLAN.builds[0]!, changed: 12, from: { Other: 'Shapes 2.0' } },
+        automatic: { name: 'Mine', why: 'The last one in BodySlide' },
+      },
+      { ...PLAN.builds[1]!, automatic: { name: 'His', why: 'The only one for this body' } },
+    ],
+    choices: [
+      {
+        ...{ mesh: 'robe', chosen: 'Robe', automatic: { name: 'Robe', why: 'It wins here' } },
+        ...{ sets: ['Robe', 'Robe (HDT)'], from: { 'Robe (HDT)': 'Robes 1.0' } },
+      },
+      {
+        ...{ mesh: 'cape', chosen: 'Cape', automatic: { name: 'Cape', why: null } },
+        ...{ sets: ['Cape', 'Cape 2'], from: {} },
+      },
+    ],
+  }
+  const { sent } = await show(plan)
+  expect(text('.at-pane .part')).toBe('1,200 outfits12 are new or changed since the last build.')
+  const tiles = (label: string) =>
+    [...labelled(label).querySelectorAll('button')].map((tile) => tile.textContent)
+  expect(tiles('Body of women')).toEqual([
+    ...['Automatic3BA. From the mod 3BA, which wins here', '3BA', 'BHUNP'],
+  ])
+  expect(tiles('Shape for 3BA')).toEqual([
+    ...['AutomaticMine. The last one in BodySlide', 'Mine', 'OtherFrom Shapes 2.0'],
+  ])
+  const own = () => [...document.querySelectorAll('.ln.own')].map((line) => line.textContent)
+  expect([chosen('Body of women'), chosen('Shape for 3BA')]).toEqual(['Automatic', 'Automatic'])
+  expect(own()).toEqual([])
+  await choose('Body of women', '3BA')
+  await choose('Shape for 3BA', 'Other')
+  expect(sent.at(-1)!.answers).toEqual({ bodies: ['3BA'], presets: ['3BA=Other'] })
+  expect([chosen('Body of women'), chosen('Shape for 3BA')]).toEqual(['3BA', 'Other'])
+  expect(own()).toEqual(['Women3BA'])
+  await choose('Body of women', 'Automatic')
+  await choose('Shape for 3BA', 'Automatic')
+  expect(sent.at(-1)!.answers).toEqual({ bodies: [], presets: [] })
+
+  // Of several versions of the same piece one can be chosen, those that nobody is sure of first.
+  await go('Several versions')
+  const versions = () =>
+    [...document.querySelectorAll('.at-pane li')].map((line) =>
+      [...line.querySelectorAll('span, option')].map((one) => one.textContent),
+    )
+  expect(versions()).toEqual([
+    ['Cape', 'Nothing says which one is right', 'Automatic: Cape', 'Cape', 'Cape 2'],
+    ['Robe', 'It wins here', 'Automatic: Robe', 'Robe', 'Robe (HDT) (Robes 1.0)'],
+  ])
+  await type(labelled('Version of Robe'), 'Robe (HDT)')
+  await wait()
+  expect(sent.at(-1)!.answers!.sets).toEqual(['Robe (HDT)'])
+  expect(versions()[1]![1]).toBe('Your own choice')
+  await type(labelled('Version of Robe'), '')
+  await wait()
+  expect(sent.at(-1)!.answers!.sets).toEqual([])
+})
+
+test('an outfit can be left out, and comes back', async () => {
+  const names = ['Coat', 'Cape', 'Robe', ...Array.from({ length: 30 }, (_, i) => `Boots ${i}`)]
+  const pieces = names.map((set, i) => ({ set, mesh: 'm\\' + set, mod: i < 3 ? 'Robes' : null }))
+  const plan: Outfits = { ...PLAN, needed: true, pieces }
+  const { sent } = await show(plan)
+  const all = async (name: string) => (await lines(name)).map(([set]) => set)
+  expect(await all('All outfits')).toHaveLength(33)
+  await act(async () => labelled('Leave out Coat').click())
+  await wait()
+  expect(sent.at(-1)!.answers!.leave).toEqual(['m\\Coat'])
+  expect(await all('All outfits')).not.toContain('Coat')
+  // All of one mod at once.
+  expect(button('Leave out all 2')).toBeUndefined()
+  await type(labelled('Find clothes'), 'robes')
+  await press('Leave out all 2')
+  await wait()
+  expect(sent.at(-1)!.answers!.leave).toEqual(['m\\Coat', 'm\\Cape', 'm\\Robe'])
+  expect(text('.at-pane')).toContain('Nothing here has this name.')
+
+  const left = ['m\\Coat', 'm\\Cape'].map((mesh) => ({ mesh, sets: [mesh.slice(2)] }))
+  await show({ ...plan, pieces: pieces.slice(2), left }, false)
+  expect(await lines('Left out')).toEqual([
+    ['Coat', '', 'Build it'],
+    ['Cape', '', 'Build it'],
+  ])
+  await act(async () => labelled('Build Coat').click())
+  await wait()
+  expect(await all('All outfits')).toHaveLength(30)
+})
+
+test('what was not built stands with its reason, and what to do', async () => {
+  const sets = Array.from({ length: 120 }, (_, i) => `Coat ${i}`)
+  const failed = [...sets, 'Silk 3BA'].map((set) => ({ set, why: 'Unable to load input nif' }))
+  const why = 'The mod Coats 1.0 is missing files for BodySlide.'
+  const causes = [{ why, fix: 'Install it again.', mod: 'Coats 1.0', sets }]
+  await show({ ...PLAN, unknownBodies: [], twice: [], unreadable: [], failed, causes })
+  await go('Not built')
+  expect(text('.ln[aria-current=true]')).toContain('121')
+  expect(text('.at-pane .part header')).toBe(why + 'Install it again.')
+  expect(labelled(why).querySelectorAll('li')).toHaveLength(100)
+  expect(text('.at-pane .part')).toContain('And 20 more.')
+  expect(await lines('Not built')).toEqual([['Silk 3BA', 'Unable to load input nif']])
 })
 
 test('a long list of shapes has a search', async () => {
