@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { act } from 'react'
 import { expect, test } from 'vitest'
+import type { AppProps } from '../App'
 import type { Clothing, ClothingRules, ClothingTypes, Garment } from '../clothing'
 import type { LooksPlayed } from '../looks'
 import type { Desk } from '../requests'
@@ -26,6 +27,7 @@ import {
   visit,
   wait,
 } from './app'
+import { nexus } from './site'
 
 app.own = true
 
@@ -452,6 +454,7 @@ async function made(
       men: id === '0x1~Shop.esp' ? null : 'men ' + id,
     })),
   model?: (of: object) => object,
+  more: Partial<AppProps> = {},
 ) {
   const sent: ClothingRules[] = []
   const ask = (async (type: string, body: { rules: ClothingRules }) => {
@@ -471,9 +474,22 @@ async function made(
   }) as Desk['ask']
   await dispatch({ type: 'load' })
   await deployed()
-  await show({ desk: { ...desk, ask } })
+  await show({ desk: { ...desk, ask }, ...more })
   return sent
 }
+
+test('whoever has no mod with clothes is led to the clothes on Nexus Mods', async () => {
+  const site = nexus()
+  await made(() => ({ ...PLAN, mods: [] }), undefined, undefined, { nexus: site.api })
+  expect(status()).toBe('No mod in this profile has clothes. Install one, then deploy.')
+  expect(text('.at-pane')).toContain('Install a mod with clothes first.')
+  expect(button('Dress everyone')).toBeUndefined()
+  await press('Browse mods')
+  await wait(420)
+  const categories = ['Armour', 'Clothing and Accessories']
+  expect(site.asked.at(-1)).toMatchObject({ categories, since: null, text: '' })
+  expect(text('nav [aria-current]')).toContain('Browse')
+})
 
 test('a choice about a mod alone is nothing that is in the game', async () => {
   await made(() => PLAN)

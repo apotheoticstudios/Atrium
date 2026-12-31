@@ -15,6 +15,11 @@ import { hint } from './Hint'
 import { useKept } from '../kept'
 import { count } from './words'
 
+/** What somebody is after who comes from one of our tools. */
+const FOR_TOOL: Record<string, string[] | undefined> = {
+  clothing: ['Armour', 'Clothing and Accessories'],
+  looks: ['Body, Face, and Hair'],
+}
 const SORTS: [Sort, string][] = [
   ['createdAt', 'Date published'],
   ['endorsements', 'Endorsements'],
@@ -81,7 +86,11 @@ export function Browse({
   const [picked, setPicked] = useState<{ id: number; linked: boolean }>()
   useEffect(() => {
     if (at) setKind(at === 'collections' ? 'Collections' : 'Mods')
-    if (at && at !== 'collections') setPicked({ id: Number(at), linked: true })
+    const categories = FOR_TOOL[at ?? '']
+    if (categories) {
+      setText('')
+      setFilters({ ...blank, categories })
+    } else if (Number(at)) setPicked({ id: Number(at), linked: true })
   }, [at])
   const list = useRef<HTMLDivElement>(null)
   const filterButton = useRef<HTMLButtonElement>(null)

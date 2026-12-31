@@ -396,9 +396,11 @@ export function Clothing({
               : 'Nobody gets new clothes with this list.'
             : needed
               ? 'Everybody gets their own clothes back once you save.'
-              : fresh.length
-                ? `${count(fresh.length, 'mod')} ${fresh.length === 1 ? 'has' : 'have'} clothes that nobody wears yet.`
-                : 'No mod has clothes that nobody wears yet. Install one, then deploy.'
+              : !mods.length
+                ? 'No mod in this profile has clothes. Install one, then deploy.'
+                : fresh.length
+                  ? `${count(fresh.length, 'mod')} ${fresh.length === 1 ? 'has' : 'have'} clothes that nobody wears yet.`
+                  : 'No mod has clothes that nobody wears yet. Install one, then deploy.'
   /** How many people get something, and for how many of them that is new. */
   function stands() {
     const all = `${people(dressed)} ${dressed === 1 ? 'gets' : 'get'} new clothes`
@@ -1194,7 +1196,7 @@ export function Clothing({
         {near.length > 0 && (
           <Part
             title="Near you in your last game"
-            about="The last ones come first, with what they get by your list."
+            about="The last ones come first. Press a name to see and choose their clothes."
           >
             <Everybody lines={near} query="" {...persons} />
           </Part>
@@ -1391,8 +1393,11 @@ export function Clothing({
         )}
         {zero && (
           <p className="t-body">
-            Press Dress everyone, or set how many people wear each type of clothes. Children never
-            change, and people with special clothes, such as quest characters, keep them.
+            {mods.length
+              ? 'Press Dress everyone, or set how many people wear each type of clothes.'
+              : 'This gives people new clothes from your mods. Install a mod with clothes first. Until then, the sliders below can only swap the clothes of the game.'}{' '}
+            Children never change, and people with special clothes, such as quest characters, keep
+            them.
           </p>
         )}
         {zero && earlier}

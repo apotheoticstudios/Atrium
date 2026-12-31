@@ -1323,7 +1323,7 @@ export function App(props: AppProps) {
         </button>
       )
     },
-    browse: () => go('browse'),
+    browse: () => go('browse', popup?.kind),
     close: () => setPopup(undefined),
   }
   const settings = {
