@@ -20,6 +20,7 @@ mod person;
 mod picture;
 mod played;
 mod rules;
+mod shops;
 mod skypatcher;
 mod spid;
 mod texture;
@@ -207,12 +208,29 @@ fn run(args: &[&str]) -> Result<String, String> {
         let all = all.into_iter();
         all.map(|(id, had)| (id, had.map(name))).collect()
     });
+    let shops = match rules.sold && !plan.npcs.is_empty() {
+        true => shops::lines(&game, &data, &kinds, &plan).map_err(error(&data.folder))?,
+        false => Vec::new(),
+    };
+    plan.shops = rules.sold.then_some(shops.len());
     if let Some(output) = output.map(Path::new) {
         fs::create_dir_all(output).map_err(error(output))?;
         for (name, text) in [(spid::FIRST, &plan.first), (spid::LAST, &plan.last)] {
             let path = output.join(name);
             let text = format!("; Written by Atrium from your rules. Changes are lost.\n{text}");
             fs::write(&path, text).map_err(error(&path))?;
+        }
+        let path = output.join(shops::FILE);
+        if !shops.is_empty() {
+            let folder = path.parent().unwrap_or(output);
+            fs::create_dir_all(folder).map_err(error(folder))?;
+            let text = format!(
+                "; Written by Atrium. Changes are lost.\n{}\n",
+                shops.join("\n")
+            );
+            fs::write(&path, text).map_err(error(&path))?;
+        } else if path.exists() {
+            fs::remove_file(&path).map_err(error(&path))?;
         }
         let path = output.join(combine::PLUGIN);
         match &plan.plugin {

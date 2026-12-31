@@ -1,7 +1,7 @@
 //! The bytes of a plugin: groups, records and fields. Nothing here trusts a size in the file.
 use flate2::read::ZlibDecoder;
 use std::fs::File;
-use std::io::{self, Read, Seek, SeekFrom};
+use std::io::{self, BufReader, ErrorKind, Read, Seek, SeekFrom};
 
 pub type Kind = [u8; 4];
 
@@ -155,6 +155,50 @@ pub fn fields(mut bytes: &[u8]) -> Option<Vec<(Kind, &[u8])>> {
         }
     }
     Some(all)
+}
+
+/// The IDs and fields of some things that stand in cells and worlds, after `header`. Those groups are
+/// hundreds of megabytes, so nothing else in them is kept, and it stops after `count` things.
+pub fn placed(
+    file: File,
+    count: usize,
+    mut wanted: impl FnMut(u32) -> bool,
+) -> io::Result<Vec<(u32, Vec<u8>)>> {
+    let (mut file, mut found) = (BufReader::with_capacity(1 << 20, file), Vec::new());
+    let mut head = [0; HEAD];
+    while found.len() < count {
+        match file.read_exact(&mut head) {
+            Err(e) if e.kind() == ErrorKind::UnexpectedEof => break,
+            all => all?,
+        }
+        let number = |at| u32_at(&head, at).unwrap_or(0);
+        let mut size = i64::from(number(4));
+        if head.starts_with(b"GRUP") {
+            // The groups in those of a cell or world have another type than 0.
+            if number(12) != 0
+                || [b"CELL", b"WRLD"]
+                    .iter()
+                    .any(|kind| head[8..12] == kind[..])
+            {
+                continue;
+            }
+            size -= HEAD as i64;
+        } else if head.starts_with(b"REFR") && wanted(number(12)) {
+            let mut data = Vec::new();
+            (&mut file).take(size as u64).read_to_end(&mut data)?;
+            let data = match number(8) & COMPRESSED {
+                0 => data,
+                _ => unpack(&data).unwrap_or_default(),
+            };
+            found.push((number(12), data));
+            continue;
+        }
+        if size < 0 {
+            break;
+        }
+        file.seek_relative(size)?;
+    }
+    Ok(found)
 }
 
 fn read(file: &mut File, size: u64) -> io::Result<Vec<u8>> {

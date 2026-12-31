@@ -2,7 +2,7 @@
 mod made_up;
 
 use atrium_plugins::archive::{Packed as Files, unpack};
-use atrium_plugins::{Data, Game, Id, Part, Why, childish};
+use atrium_plugins::{Data, Game, Id, Part, Shop, Why, childish};
 use flate2::{Compression, write::ZlibEncoder};
 use made_up::*;
 use std::{fs, io::Write};
@@ -1206,4 +1206,74 @@ fn files_that_are_not_deployed_count_first() {
     fs::write(&list, "Gone.esp").unwrap();
     assert!(Data::over(&data, &list).is_err());
     assert!(Data::new(folder.0.join("nowhere")).files("").is_err());
+}
+
+#[test]
+fn shops_have_the_kind_of_chest_that_stands_there() {
+    let vendor = |flags: u32, chest: u32, list: u32, not: u8| {
+        let hours = [8, 0, 20, 0, 0, 0, 0, 0, 0, not, 1, 0];
+        [
+            field("DATA", &flags.to_le_bytes()),
+            link("VEND", list),
+            link("VENC", chest),
+            field("VENV", &hours),
+        ]
+    };
+    let game = skyrim()
+        .record("KYWD", 0xA00, "VendorItemClothing", &[])
+        .record("KYWD", 0xA01, "VendorItemClutter", &[])
+        .record("FLST", 0x910, "Clothes", &[link("LNAM", 0xA00)])
+        .record("FLST", 0x911, "Clutter", &[link("LNAM", 0xA01)])
+        .record("CONT", 0x920, "TailorChest", &[])
+        .record("CONT", 0x921, "TraderChest", &[])
+        .record("FACT", 0x930, "Tailor", &vendor(0x4000, 0x940, 0x910, 0))
+        .record("FACT", 0x931, "Trader", &vendor(0x4000, 0x941, 0x911, 1))
+        // No merchants, and one whose chest is not there.
+        .record("FACT", 0x932, "Citizens", &vendor(0, 0x940, 0x910, 0))
+        .record("FACT", 0x933, "Gone", &vendor(0x4000, 0x949, 0x910, 0));
+    let cells = placed(0x950, &[(0x93F, 0x1), (0x940, 0x920), (0x941, 0x921)]);
+    let game = [game.bytes(), cells].concat();
+    // A mod has a shop of its own, and changes what the trader sells.
+    let more = addon()
+        .record("CONT", 0x0100_0801, "NewChest", &[])
+        .record(
+            "FACT",
+            0x0100_0802,
+            "New",
+            &vendor(0x4000, 0x0100_0803, 0x910, 0),
+        )
+        .record("FACT", 0x931, "Trader", &vendor(0x4000, 0x941, 0x911, 0));
+    let more = [
+        more.bytes(),
+        placed(0x0100_0804, &[(0x0100_0803, 0x0100_0801)]),
+    ]
+    .concat();
+    let folder = Folder::new("shops");
+    let shops = |plugins: &[(&str, Vec<u8>)]| {
+        folder.plugins(plugins);
+        let shops = folder
+            .game()
+            .unwrap()
+            .shops(&Data::new(folder.data()))
+            .unwrap();
+        let sells = |shops: &Vec<Shop>| {
+            let has = |id| shops.iter().any(|shop| shop.sells(&[Id(id)]));
+            (has(0xA00), has(0xA01))
+        };
+        let all = shops.iter().map(|(chest, all)| (chest.0, sells(all)));
+        all.collect::<Vec<_>>()
+    };
+    let own = [(0x920, (true, false)), (0x921, (true, false))];
+    assert_eq!(shops(&[("Skyrim.esm", game.clone())]), own);
+    let all = [("Skyrim.esm", game.clone()), ("Mod.esp", more.clone())];
+    let both = [own[0], (0x921, (false, true)), (0x0100_0801, (true, false))];
+    assert_eq!(shops(&all), both);
+    // Cut off anywhere, or with a wrong byte, it says something and does not panic.
+    let start = game.len() - 260;
+    for at in start..game.len() {
+        let mut wrong = game.clone();
+        wrong[at] = 0xFF;
+        shops(&[("Skyrim.esm", wrong)]);
+        shops(&[("Skyrim.esm", game[..at].to_vec())]);
+    }
 }

@@ -38,6 +38,9 @@ pub struct Rules {
     /// leave bare. What a rule names, it gives anyway.
     #[serde(default)]
     pub covered: bool,
+    /// Merchants sell what people wear, if SkyPatcher is there.
+    #[serde(default)]
+    pub sold: bool,
     /// For all whom no rule is about.
     #[serde(default)]
     pub general: Option<General>,
@@ -264,7 +267,7 @@ pub struct Got {
 #[derive(Debug, Serialize)]
 pub struct Item {
     #[serde(flatten)]
-    named: Named,
+    pub named: Named,
     /// Where it is worn, or `weapon`.
     place: &'static str,
 }
@@ -302,6 +305,9 @@ pub struct Plan {
     /// that they had from those. `None` if there are no such files.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub changes: Option<BTreeMap<String, Option<String>>>,
+    /// How many shops sell some of it, if the user wants that.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub shops: Option<usize>,
     /// NPCs that are children, or may be.
     pub left_out: usize,
     /// The plugin with the outfits that were made of single pieces, if there are any.

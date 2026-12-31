@@ -169,6 +169,25 @@ impl Folder {
     }
 }
 
+/// A chest that stands in a cell, in the groups that the game puts around it.
+pub fn placed(cell: u32, things: &[(u32, u32)]) -> Vec<u8> {
+    let around = |label: [u8; 4], kind: u32, inside: Vec<u8>| {
+        let mut head = head("GRUP", inside.len() + 24, 0, kind);
+        head[8..12].copy_from_slice(&label);
+        [head, inside].concat()
+    };
+    let thing = |(id, base): &(u32, u32)| {
+        let data = [link("NAME", *base), field("DATA", &[0; 24])].concat();
+        [head("REFR", data.len(), 0, *id), data].concat()
+    };
+    let things = things.iter().flat_map(thing).collect();
+    let own = around(cell.to_le_bytes(), 6, around(cell.to_le_bytes(), 8, things));
+    let room = [text("EDID", "Room"), field("DATA", &[1, 0])].concat();
+    let room = [head("CELL", room.len(), 0, cell), room, own].concat();
+    let blocks = around([0; 4], 2, around([0; 4], 3, room));
+    around(*b"CELL", 0, blocks)
+}
+
 /// The names of all NPCs that are given out.
 pub fn adults(game: &Game) -> Vec<&str> {
     game.adults().map(|npc| npc.editor_id.as_str()).collect()

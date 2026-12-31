@@ -19,6 +19,7 @@ mod made;
 mod meshes;
 mod order;
 mod record;
+mod shops;
 mod strings;
 
 pub use children::{LeftOut, Users, Why, childish};
@@ -26,6 +27,7 @@ pub use data::Data;
 pub use made::ROOM;
 pub use meshes::below_meshes;
 pub use record::{Armor, Npc, Other, Outfit, Race};
+pub use shops::Shop;
 
 pub use file::Kind;
 use record::{Addon, Record};
@@ -156,20 +158,14 @@ impl Game {
             let Some(header) = plugin.header else {
                 continue;
             };
-            let find = |name: &String| game.plugin(name).map(|p| (p.start, p.mask()));
-            let mut homes: Vec<_> = header.masters.iter().map(find).collect();
-            let missing = header.masters.iter().filter(|name| find(name).is_none());
+            let masters = header.masters.iter();
+            let missing = masters.filter(|name| game.plugin(name).is_none());
             let missing = missing.cloned().collect();
             let own = &mut game.plugins[index];
             own.missing = missing;
             own.masters = header.masters;
-            homes.push(Some((own.start, own.mask())));
+            let resolve = game.resolve(index);
             let mut damaged = 0;
-            // Higher numbers than there are masters mean the plugin itself.
-            let resolve = |raw: u32| {
-                let home = homes[(raw as usize >> 24).min(homes.len() - 1)];
-                home.map_or(NOWHERE, |(start, mask)| Id(start | raw & mask))
-            };
             let strings = header.localized.then(|| Strings::read(&plugin.name, data));
             let mut file = File::open(&plugin.path)?;
             file::header(&mut file)?;
@@ -207,7 +203,7 @@ impl Game {
                             Some(Cow::Borrowed(raw.data))
                         };
                         read = data.and_then(|data| {
-                            record::record(raw.kind, id, &data, strings.as_ref(), resolve)
+                            record::record(raw.kind, id, &data, strings.as_ref(), &resolve)
                         });
                         damaged += usize::from(read.is_none());
                     }
@@ -247,6 +243,19 @@ impl Game {
             game.name(&name, id);
         }
         Ok(game)
+    }
+
+    /// Makes the ID of the game from that in the file of this plugin.
+    fn resolve(&self, index: usize) -> impl Fn(u32) -> Id + use<> {
+        let own = &self.plugins[index];
+        let masters = own.masters.iter().map(|name| self.plugin(name));
+        let homes = masters.chain([Some(own)]);
+        let homes: Vec<_> = homes.map(|p| p.map(|p| (p.start, p.mask()))).collect();
+        // Higher numbers than there are masters mean the plugin itself.
+        move |raw| {
+            let home = homes[(raw as usize >> 24).min(homes.len() - 1)];
+            home.map_or(NOWHERE, |(start, mask)| Id(start | raw & mask))
+        }
     }
 
     /// If two have the same name, the later plugin counts.

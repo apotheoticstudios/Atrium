@@ -3598,6 +3598,74 @@ fn everyone(folder: &Folder) -> Value {
 }
 
 #[test]
+fn merchants_sell_what_people_wear() {
+    const ARMOR: u32 = 0xD60;
+    const CLOTHES: u32 = 0xD61;
+    const TOMES: u32 = 0xD62;
+    let own = 0x0100_0000;
+    let vendor = |chest: u32, list: u32| {
+        let flags = field("DATA", &0x4000_u32.to_le_bytes());
+        [flags, link("VEND", list), link("VENC", chest)]
+    };
+    let words = |all: &[u32]| all.iter().map(|id| link("LNAM", *id)).collect::<Vec<_>>();
+    let game = city()
+        .record("KYWD", ARMOR, "VendorItemArmor", &[])
+        .record("KYWD", CLOTHES, "VendorItemClothing", &[])
+        .record("KYWD", TOMES, "VendorItemSpellTome", &[])
+        .record("FLST", 0xD70, "Smith", &words(&[ARMOR]))
+        .record("FLST", 0xD71, "Tailor", &words(&[CLOTHES, ARMOR]))
+        .record("FLST", 0xD72, "Mage", &words(&[CLOTHES, TOMES]))
+        .record("FACT", 0xD80, "SmithShop", &vendor(0xD90, 0xD70))
+        .record("FACT", 0xD81, "TailorShop", &vendor(0xD91, 0xD71))
+        .record("FACT", 0xD82, "MageShop", &vendor(0xD92, 0xD72));
+    let chests = placed(0xDA0, &[(0xD90, 0xDB0), (0xD91, 0xDB1), (0xD92, 0xDB2)]);
+    let new: [Wear; 5] = [
+        ("Mail", 0x4, HEAVY, 3000, 300, ARMOR),
+        ("Suit", 0x4, NO_ARMOUR, 0, 150, CLOTHES),
+        ("GrandRobe", 0x4, NO_ARMOUR, 0, 500, CLOTHES),
+        ("Shirt", 0x4, NO_ARMOUR, 0, 5, CLOTHES),
+        // Nothing says that somebody buys it, so the game would not show it.
+        ("Tunic", 0x4, NO_ARMOUR, 0, 5, 0),
+    ];
+    let folder = Folder::new("clothing-sold");
+    folder.plugins(&[
+        ("Skyrim.esm", [game.bytes(), chests].concat()),
+        ("New.esp", clothes(of_mod(), own, &new).bytes()),
+    ]);
+    let file = folder
+        .0
+        .join("out/SKSE/Plugins/SkyPatcher/container/Atrium clothing.ini");
+    let mut rules = json!({"rules": everyone(&folder), "sold": true});
+    let plan = run(&folder, "write", Some(rules.clone())).unwrap();
+    let text = fs::read_to_string(&file).unwrap();
+    let lines: Vec<_> = text.lines().skip(1).collect();
+    let sells = |chest: &str| -> BTreeSet<&str> {
+        let start = format!("filterByContainers=Skyrim.esm|{chest}:addOnceToContainers=");
+        let goods = lines.iter().find_map(|line| line.strip_prefix(&*start));
+        goods
+            .map(|goods| goods.split(',').collect())
+            .unwrap_or_default()
+    };
+    assert_eq!(plan["shops"], 3);
+    assert_eq!(lines.len(), 3);
+    assert_eq!(sells("DB0"), BTreeSet::from(["New.esp|C00~1"]));
+    assert_eq!(sells("DB2"), BTreeSet::from(["New.esp|C02~1"]));
+    let all = [
+        "New.esp|C00~1",
+        "New.esp|C01~1",
+        "New.esp|C02~1",
+        "New.esp|C03~1",
+    ];
+    assert_eq!(sells("DB1"), BTreeSet::from(all));
+    // Each time the same, and gone with the switch.
+    run(&folder, "write", Some(rules.clone())).unwrap();
+    assert_eq!(fs::read_to_string(&file).unwrap(), text);
+    rules["sold"] = json!(false);
+    let plan = run(&folder, "write", Some(rules)).unwrap();
+    assert_eq!((plan.get("shops"), file.exists()), (None, false));
+}
+
+#[test]
 fn everyone_gets_clothes_that_fit_what_they_are() {
     let folder = city_with("everyone", &[]);
     let plan = run(&folder, "plan", Some(everyone(&folder))).unwrap();

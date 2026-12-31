@@ -1453,6 +1453,34 @@ test('revealing clothes can stay away, and one of them can come back', async () 
   expect(sent.at(-1)!.covered).toBeUndefined()
 })
 
+test('merchants sell what people wear, if SkyPatcher is there', async () => {
+  let patcher = false
+  const sent = await made((rules) => {
+    const plan = { ...SHOP.plan!, ...(rules.sold && { shops: 14 }) }
+    return { ...SHOP, patcher, plan }
+  })
+  const label = 'Merchants sell them'
+  await press('Dress everyone')
+  await looked()
+  expect(button(label)).toBeUndefined()
+  patcher = true
+  await press('New clothes for everyone else')
+  await looked()
+  await press(label)
+  await looked()
+  expect(sent.at(-1)!.sold).toBe(true)
+  expect(text('.at-pane')).toContain('14 shops sell some of them')
+  // It stays there to be turned off when SkyPatcher is gone.
+  patcher = false
+  await press('New clothes for everyone else')
+  await looked()
+  expect(text('.at-pane')).toContain('SkyPatcher is missing')
+  await press(label)
+  await looked()
+  expect(sent.at(-1)!.sold).toBeUndefined()
+  expect(button(label)).toBeUndefined()
+})
+
 test('what comes back stays what the user said of its mod, and each mod has its own', async () => {
   const [shop] = SHOP.mods
   const other = { id: '0x1~Other.esp', name: 'SilkDress' }

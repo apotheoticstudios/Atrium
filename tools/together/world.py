@@ -37,9 +37,14 @@ def plugin(flags, masters, records):
     return out
 
 
+def around(label, kind, inside): return b'GRUP' + struct.pack('<IIIQ', len(inside) + 24, label, kind, 0) + inside
+
+
 BODY, HANDS, FEET, HEAD, CLOAK = 4, 8, 128, 2, 1 << 16
 LIGHT, HEAVY, CLOTH = 0, 1, 2
 RICH, POOR = 0x7F0, 0x7F1
+# What shops for armor and for clothes deal in.
+SMITH, TAILOR = 0x7F2, 0x7F3
 mesh = lambda name: name.title().replace(' ', '')
 
 
@@ -50,7 +55,7 @@ def wear(own, items):
         item, addon, id = own | 0x800 + n, own | 0xA00 + n, mesh(name)
         out.append(record('ARMA', addon, link('RNAM', 0x801), text('MOD3', f'{id}f.nif'), *([] if women else [text('MOD2', f'{id}.nif')])))
         out.append(record('ARMO', item, text('EDID', id), text('FULL', name), field('BOD2', struct.pack('<II', slot, weight)), link('MODL', addon),
-                          field('DATA', struct.pack('<If', price, 1)), field('DNAM', struct.pack('<I', rating)), *([link('KWDA', keyword)] if keyword else [])))
+                          field('DATA', struct.pack('<If', price, 1)), field('DNAM', struct.pack('<I', rating)), field('KWDA', struct.pack('<II', TAILOR if weight == CLOTH else SMITH, keyword or 0x800))))
         out.append(record('OTFT', own | 0xE00 + n, text('EDID', id + 'Outfit'), link('INAM', item)))
     return out
 
@@ -63,6 +68,7 @@ PEOPLE = [('JobJarlFaction', 'Jarl', 9, 'Fine Clothes', 1), ('JobHousecarlFactio
           ('BanditFaction', 'Bandit Chief', 6, 'Hide Armor', 0)]
 # Of those with farm clothes every second couple lives in the second one, and everybody else in the first.
 TOWNS = {0x2100: 'CrimeFactionWhiterun', 0x2101: 'CrimeFactionRift'}
+SHOPS = [('Smith', [SMITH]), ('Tailor', [TAILOR]), ('Trader', [SMITH, TAILOR])]
 RACES = {'Child': 0x802, 'Argonian': 0x803}
 if LARGE:
     PEOPLE = [(faction, name, count * 20, *rest) for faction, name, count, *rest in PEOPLE]
@@ -74,7 +80,8 @@ def game():
     race[16:24] = struct.pack('<ff', 1, 1)
     child = bytearray(race)
     child[32] = 4
-    out = [record('KYWD', form, text('EDID', name)) for form, name in ((0x800, 'ActorTypeNPC'), (RICH, 'ClothingRich'), (POOR, 'ClothingPoor'))]
+    out = [record('KYWD', form, text('EDID', name)) for form, name in ((0x800, 'ActorTypeNPC'), (RICH, 'ClothingRich'), (POOR, 'ClothingPoor'),
+                                                                                      (SMITH, 'VendorItemArmor'), (TAILOR, 'VendorItemClothing'))]
     out += [record('RACE', form, text('EDID', name), text('FULL', shown), field('DATA', bytes(kind)), link('KWDA', 0x800))
             for form, name, shown, kind in ((0x801, 'NordRace', 'Nord', race), (0x802, 'NordRaceChild', 'Nord', child), (0x803, 'ArgonianRace', 'Argonian', race),
                                              (0x804, 'OrcRace', 'Orc', race), (0x805, 'HighElfRace', 'High Elf', race), (0x806, 'ElderRace', 'Elder', race))]
@@ -91,7 +98,14 @@ def game():
             race_of = RACES.get(name) or {5: 0x804, 6: 0x805, 7: 0x806}.get(k // 2 % 8, 0x801)
             out.append(record('NPC_', form, text('EDID', f'{mesh(name)}{k}'), text('FULL', f'{name} {k + 1}' if unique else name), field('ACBS', flags),
                               link('RNAM', race_of), link('DOFT', wears[clothes]), *(field('SNAM', struct.pack('<I', one) + bytes(4)) for one in (0x2000 + n, town))))
-    return plugin(1, [], out)
+    chests = b''
+    for n, (name, deals) in enumerate(SHOPS):
+        out += [record('FLST', 0x2200 + n, text('EDID', name + 'Goods'), *(link('LNAM', word) for word in deals)), record('CONT', 0x2210 + n, text('EDID', name + 'Chest')),
+                record('FACT', 0x2220 + n, text('EDID', name), field('DATA', struct.pack('<I', 0x4000)), link('VEND', 0x2200 + n), link('VENC', 0x2230 + n))]
+        chests += record('REFR', 0x2230 + n, link('NAME', 0x2210 + n), field('DATA', bytes(24)))[1]
+    # They stand in one room, in the groups that the game puts around it.
+    room = record('CELL', 0x2240, text('EDID', 'Room'))[1] + around(0x2240, 6, around(0x2240, 8, chests))
+    return plugin(1, [], out) + around(int.from_bytes(b'CELL', 'little'), 0, around(0, 2, around(0, 3, room)))
 
 
 # Meshes and textures
@@ -239,6 +253,7 @@ knights = meshes(KNIGHTS)
 mods = [
     ('RaceMenu', {'SKSE/Plugins/skee64.dll': b'made up'}),
     ('Spell Perk Item Distributor', {'SKSE/Plugins/po3_SpellPerkItemDistributor.dll': version(7, 3, 4)}),
+    ('SkyPatcher', {'SKSE/Plugins/SkyPatcher.dll': b'made up'}),
     ('MCM Helper', {'SKSE/Plugins/MCMHelper.dll': b'made up'}),
     ('BodySlide', {TOOL + 'BodySlide.exe': bodies.program()}),
     ('CBBE 3BA', bodies.files_of('3BA', 'CBBE 3BA Body', 'female', ['Waist', 'Arms', 'Hips'], {

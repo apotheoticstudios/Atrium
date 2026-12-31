@@ -1516,6 +1516,34 @@ export function Clothing({
             )}
           </Part>
         )}
+        {(is!.patcher || all.sold) && (!zero || all.sold) && (
+          <Part
+            title="Merchants sell them"
+            about="Shops for clothes and armor get up to 20 pieces that people wear. In a game that you play already, they come with new goods, about two days later."
+            aside={
+              <Switch
+                label="Merchants sell them"
+                on={!!all.sold}
+                disabled={saving}
+                set={(on) => choose({ ...all, sold: on || undefined })}
+              />
+            }
+          >
+            {all.sold && !is!.patcher ? (
+              <span className="t-body">SkyPatcher is missing, and it fills the shops.</span>
+            ) : (
+              all.sold &&
+              !looking &&
+              plan?.shops !== undefined && (
+                <span className="t-body">
+                  {plan.shops
+                    ? `${count(plan.shops, 'shop sells', 'shops sell')} some of them`
+                    : 'No shop deals in them'}
+                </span>
+              )
+            )}
+          </Part>
+        )}
         {!zero && earlier}
       </>
     )

@@ -53,6 +53,8 @@ const PICTURES: &str = "pictures";
 /// More of them than a window ever shows at once. They need about 100 MB.
 const MOST_PICTURES: usize = if cfg!(test) { 9 } else { 6000 };
 const DISTRIBUTOR: &str = "SKSE/Plugins/po3_SpellPerkItemDistributor.dll";
+/// It fills the shops.
+const PATCHER: &str = "SKSE/Plugins/SkyPatcher.dll";
 /// It writes this in the game, new at each start.
 const LOG: &str = "po3_SpellPerkItemDistributor.log";
 
@@ -67,6 +69,9 @@ pub struct Rules {
     /// Only clothes that cover more of the body than they leave bare.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     covered: bool,
+    /// Merchants sell what people wear.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    sold: bool,
     /// How many women and men wear which types of clothes, for those whom no rule is about.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     general: Option<Value>,
@@ -93,6 +98,8 @@ pub struct Clothing {
     needed: bool,
     /// Whether the mod that dresses the NPCs is there.
     distributor: bool,
+    /// Whether the one that can fill the shops is there.
+    patcher: bool,
     #[serde(flatten)]
     choices: Choices,
     /// None without rules.
@@ -156,6 +163,9 @@ struct Plan {
     /// How many people wear each type because of `general` in the rules.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     general: Option<Value>,
+    /// How many shops sell some of it, if the user wants that.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shops: Option<usize>,
     /// Each piece of what somebody gets, by the ID of the outfit.
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     looks: BTreeMap<String, Vec<Value>>,
@@ -313,6 +323,7 @@ impl Store {
         Ok(Clothing {
             needed,
             distributor: ready.data.join(DISTRIBUTOR).is_file(),
+            patcher: ready.data.join(PATCHER).is_file(),
             choices,
             plan,
             saved,
@@ -698,15 +709,19 @@ impl Ready {
         let mut command = self.command("write");
         command.arg(&list).arg(&output);
         let plan: Plan = PROGRAM.parse(&self.ask(command)?)?;
-        let (mut files, mut made) = (Files::new(), vec![list]);
-        if !plan.npcs.is_empty() {
-            for file in fs::read_dir(&output)? {
-                made.push(file?.path());
+        let (mut files, mut made) = (Files::new(), vec![(LIST.to_owned(), list)]);
+        let mut folders = Vec::from_iter((!plan.npcs.is_empty()).then(|| (String::new(), output)));
+        while let Some((name, folder)) = folders.pop() {
+            for file in fs::read_dir(folder)? {
+                let file = file?;
+                let name = format!("{name}{}", file.file_name().to_string_lossy());
+                match file.file_type()?.is_dir() {
+                    true => folders.push((name + "/", file.path())),
+                    false => made.push((name, file.path())),
+                }
             }
         }
-        for file in made {
-            let name = file.file_name().unwrap_or_default();
-            let name = name.to_string_lossy().into_owned();
+        for (name, file) in made {
             if let Some((path, key)) = data_path(&name) {
                 files.insert(key, (path, file, name, false));
             }
@@ -898,6 +913,39 @@ mod tests {
         let lists: Vec<_> = earlier.iter().map(|one| &one["rules"]).collect();
         assert_eq!(lists, [&json!(covered), &json!(both), &json!(guards)]);
         assert!(earlier[0]["at"].as_i64().unwrap() > 1_700_000_000_000);
+    }
+
+    #[test]
+    fn a_file_in_folders_goes_to_these_folders() {
+        let mut world = world();
+        let both = rules(&["Guards"], json!({}));
+        assert_eq!(json!(both).get("sold"), None);
+        let sold = Rules { sold: true, ..both };
+        let all = ask(&mut world, &sold).unwrap();
+        assert_eq!(
+            (&all["plan"]["shops"], &all["patcher"]),
+            (&json!(3), &json!(false))
+        );
+        assert_eq!(keep(&mut world, &sold).unwrap().made, Made::Added);
+        deploy(&mut world);
+        let file = "SKSE/Plugins/SkyPatcher/container/Atrium clothing.ini";
+        let goods = fs::read_to_string(data(&world).join(file)).unwrap();
+        assert_eq!(goods, "Silk.espWool.esp");
+        world.add("Patcher", &[(PATCHER, b"made up")]);
+        deploy(&mut world);
+        let now = ask(&mut world, &sold).unwrap();
+        assert_eq!(
+            (&now["needed"], &now["patcher"]),
+            (&json!(false), &json!(true))
+        );
+        // Without the switch, the file goes.
+        let bare = Rules {
+            sold: false,
+            ..sold
+        };
+        assert_eq!(keep(&mut world, &bare).unwrap().made, Made::Updated);
+        deploy(&mut world);
+        assert!(!data(&world).join(file).exists());
     }
 
     #[test]

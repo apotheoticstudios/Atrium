@@ -178,6 +178,11 @@ fn write(active: &[&str], rules: &str, output: &Path) -> Value {
     for name in ["!Atrium clothing_DISTR.ini", "~Atrium clothing_DISTR.ini"] {
         fs::write(output.join(name), json!(npcs).to_string()).unwrap();
     }
+    if rules["sold"] == true {
+        let folder = output.join("SKSE/Plugins/SkyPatcher/container");
+        fs::create_dir_all(&folder).unwrap();
+        fs::write(folder.join("Atrium clothing.ini"), mods.concat()).unwrap();
+    }
     // Skyrim does not start if this one needs a mod that is gone.
     fs::write(output.join(OWN), plugin(&mods)).unwrap();
     let none = mods.is_empty().then_some("There is no mod with clothes.");
@@ -198,6 +203,9 @@ fn write(active: &[&str], rules: &str, output: &Path) -> Value {
         "problems": Vec::from_iter(none), "npcs": npcs, "not": not, "as_picked": picked, "bare": bare,
         "looks": { "0x800": Vec::from_iter(look) }, "left_out": 1
     });
+    if rules["sold"] == true {
+        plan["shops"] = json!(3);
+    }
     if general.is_object() {
         plan["general"] = json!({ "women": women, "men": men });
     }

@@ -32,6 +32,8 @@ export type ClothingRules = {
   clothes: Record<string, Kind | null>
   /** Only clothes that cover more of the body than they leave bare. */
   covered?: boolean
+  /** Merchants sell what people wear. */
+  sold?: boolean
   /** For everybody whom no rule is about. */
   general?: General
   /** How often the user wanted something else for one person, by the ID. */
@@ -139,6 +141,8 @@ export type Clothing = {
   needed: boolean
   /** The mod is there that dresses people in the game. */
   distributor: boolean
+  /** Whether SkyPatcher is there, which fills the shops. */
+  patcher?: boolean
   /** Rules that dress everybody. */
   everyone: ClothingRule[]
   /** Those who live in a town and its hold, without its guards and so on, and the rule for them. */
@@ -175,6 +179,8 @@ export type Clothing = {
      * says what one of them is, by its ID, it comes back. */
     bare?: (Garment & { men: boolean; women: boolean })[]
     general?: { women: Share; men: Share }
+    /** How many shops sell some of it because of `sold`. */
+    shops?: number
     /** Each piece of what somebody gets, by its ID. The game picks some of a list. */
     looks?: Record<string, Garment[]>
     /** Who gets something else than from the files in the game, by the ID, and the outfit that they
