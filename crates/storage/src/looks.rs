@@ -61,6 +61,12 @@ pub struct Rules {
     /// Shapes, skins and tattoos that nobody gets by chance. The same goes for this one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     without: Option<Value>,
+    /// How many of 100 women and men get which kind of look. This one too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    shares: Option<Value>,
+    /// Old people get a shape by chance as well. And this one.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    old: bool,
     /// The record of the profile, only for the program and in the list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     people: Option<People>,
@@ -500,7 +506,12 @@ mod tests {
         assert_eq!(now["saved"], json!(heights));
         assert_eq!(now["saved"]["without"]["skins"][0], "Rough");
         let all = json!(everybody);
-        assert!(all.get("heights").is_none() && all.get("without").is_none());
+        for new in ["heights", "without", "shares", "old"] {
+            assert!(all.get(new).is_none(), "{new}");
+        }
+        let shares = json!({ "women": { "paints": { "Tattoos/Arms": 10 } } });
+        let general = json!({ "everybody": true, "rules": [], "player": null, "shares": shares, "old": true });
+        assert_eq!(json!(rules(general.clone())), general);
         assert_eq!(ask(&mut world, &everybody).unwrap()["needed"], true);
         assert_eq!(keep(&mut world, &everybody).unwrap().made, Made::Updated);
         assert_eq!(world.rows.len(), 4);

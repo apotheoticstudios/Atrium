@@ -58,8 +58,8 @@ pub fn children(game: Made) -> Made {
     game.from(0xB05, "Frida", NORD, 0xB02, FACTIONS)
 }
 
-/// Without any, a preset is the body without a shape.
-pub const SLIDER: &str = r#"<SetSlider name="Belly" size="big" value="0"/>"#;
+/// Without any, or with all at 0, a preset is the body without a shape.
+pub const SLIDER: &str = r#"<SetSlider name="Belly" size="big" value="10"/>"#;
 
 pub struct Setup(pub Folder);
 

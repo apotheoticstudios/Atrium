@@ -2,10 +2,10 @@
 //!
 //! It names each NPC who is surely an adult, also those without a look, and the engine touches
 //! nobody else. So who is left out is decided here, with all tests, and not in the game.
-use crate::dice::{dice, one_of};
+use crate::dice::{Share, dice, one_of};
 use crate::others::{Others, SkinRule};
 use crate::paints::{Area, Paints, sexes_of};
-use crate::rules::{Kept, Rules, Sex, is_old, is_person, lists, sex};
+use crate::rules::{Kept, Rules, Sex, Source, is_old, is_person, lists, sex};
 use crate::shapes::Slider;
 use crate::skins::{Skin, people_of};
 use crate::write::no_such;
@@ -17,7 +17,7 @@ use std::path::{Path, PathBuf};
 use std::{fs, io, slice};
 
 /// The engine refuses a list with another first line.
-const FIRST_LINE: &str = "Atrium looks 1";
+const FIRST_LINE: &str = "Atrium looks 2";
 pub const ENGINE: &str = "SKSE\\Plugins\\AtriumLooks.dll";
 const LIST: &str = "SKSE/Plugins/AtriumLooks.txt";
 /// Name and sliders of the presets, for women and for men.
@@ -43,6 +43,19 @@ impl Used {
             "-".into()
         } else {
             all.join(",")
+        }
+    }
+
+    /// With how much each is, if they differ.
+    fn shares(&mut self, all: &[Share]) -> String {
+        match all {
+            [] => "-".into(),
+            [(_, all)] => self.numbers(all),
+            all => {
+                let shares = all.iter();
+                let shares = shares.map(|(of, all)| format!("{of}:{}", self.numbers(all)));
+                shares.collect::<Vec<_>>().join(";")
+            }
         }
     }
 }
@@ -109,13 +122,13 @@ fn is_unique(game: &Game, npc: &Npc) -> bool {
 /// Call `write::make` first, which refuses plugins that cannot be read. What other files say counts
 /// where OBody NG and OSkin NG would let it count too. `is_ours` is whether our engine chooses the shape
 /// and the skin, and not one of them.
-pub fn make<'a>(
+pub fn make<'a, 'n>(
     game: &'a Game,
     rules: &Rules,
     others: &Others,
-    shapes: &Shapes,
-    skins: &[Skin],
-    paints: &Paints,
+    shapes: &'n Shapes,
+    skins: &'n [Skin],
+    paints: &'n Paints,
     is_ours: [bool; 2],
 ) -> List<'a> {
     let paints: Vec<_> = paints.iter().collect();
@@ -197,22 +210,24 @@ pub fn make<'a>(
                 return Some((Vec::new(), From::BodyGen));
             }
             let group = || others.group(game, npc, sex).map(known).filter(is_there);
-            let ours = |rest: bool| {
-                let all = fitting.iter().filter(|(_, r)| r.for_the_rest == rest);
+            let ours = |source| {
+                let all = fitting.iter().filter(|(_, rule)| rule.source == source);
                 let mut all = all.map(|(at, _)| (&rows[*at].0[sex as usize], *at));
                 let found = all.find(|(found, _)| !found.is_empty());
                 found.map(|(found, at)| (found.clone(), From::Rule(at)))
             };
             let by_chance = || {
-                let found = ours(true)?;
-                let is_left_out = is_old(game, npc);
+                let found = ours(Source::General)?;
+                let is_left_out = !rules.old && is_old(game, npc);
                 Some(if is_left_out {
                     (Vec::new(), From::Old)
                 } else {
                     found
                 })
             };
-            ours(false).or_else(group).or_else(by_chance)
+            let made_for = || ours(Source::MadeFor);
+            let mine = ours(Source::User).or_else(group);
+            mine.or_else(made_for).or_else(by_chance)
         });
         let fits = |packs: &[usize]| -> Vec<_> {
             let packs = packs.iter().copied();
@@ -227,62 +242,82 @@ pub fn make<'a>(
                 (counts && rule.fits(game, npc, wants_none)).then_some((found, From::Others))
             })
         };
-        let ours = |rest: bool| {
-            let all = fitting.iter().filter(|(_, r)| r.for_the_rest == rest);
-            let mut all = all.filter_map(|(at, rule)| {
-                let is_named = !rule.who.npcs.is_empty();
-                (is_named || !wants_none).then(|| (fits(&rows[*at].1), From::Rule(*at)))
-            });
+        let ours = |source| {
+            let all = fitting.iter().filter(|(_, rule)| rule.source == source);
+            let all = all.filter(|(_, rule)| rule.is_for_single() || !wants_none);
+            let mut all = all.map(|(at, _)| (fits(&rows[*at].1), From::Rule(*at)));
             all.find(|(found, _)| !found.is_empty())
         };
         let skin = never.clone().or_else(|| theirs(&before));
-        let skin = skin.or_else(|| ours(false));
-        let skin = skin.or_else(|| theirs(&after)).or_else(|| ours(true));
+        let skin = skin.or_else(|| ours(Source::User));
+        let skin = skin.or_else(|| theirs(&after));
+        let skin = skin.or_else(|| ours(Source::MadeFor));
+        let skin = skin.or_else(|| ours(Source::General));
         let skin = skin.or_else(|| wants_none.then(|| (Vec::new(), From::Keyword)));
         let nothing = || (Vec::new(), kept.map_or(From::Nobody, From::Kept));
         let (shape, from) = never.or(shape).unwrap_or_else(nothing);
-        counts[count_of(from)].shapes += usize::from(!shape.is_empty());
         let (skin, skin_from) = skin.unwrap_or_else(nothing);
-        counts[count_of(skin_from)].skins += usize::from(!skin.is_empty());
+        let shape_name = |at: usize| &*shapes[usize::from(sex == Some(Sex::Male))][at].0;
+        let split = |from, look: usize, all: Vec<usize>, name: &dyn Fn(usize) -> &'n str| match from
+        {
+            From::Rule(at) => rules.rules[at].splits[look].shares(&all, name),
+            _ if all.is_empty() => Vec::new(),
+            _ => vec![(1, all)],
+        };
         // For all others the engine rolls for the one in the world, and that one is not known here.
         // So it is if the game picks who somebody is.
         let person = records.get(&npc.id).map(|all| all[0]);
         let person = person.or_else(|| is_unique(game, npc).then_some(npc.id));
         let person = person.filter(|_| game.picks(npc).is_empty());
         let who = person.map(number_of);
-        let only = |all: &[usize], what: &str, ours: bool, name: &dyn Fn(usize) -> String| match who
-        {
-            Some(who) if ours && !all.is_empty() => vec![one_of(all, who, what, name)],
-            _ => all.to_vec(),
-        };
-        let shape_name = |at: usize| plain(&shapes[usize::from(sex == Some(Sex::Male))][at].0);
+        // Only one is left for somebody who is there once, or none.
+        let only =
+            |all: &[Share], what: &str, ours: bool, name: &dyn Fn(usize) -> &'n str| match who {
+                Some(who) if ours => {
+                    let name = |at| plain(name(at));
+                    Vec::from_iter(one_of(all, who, what, name))
+                }
+                _ => all.iter().flat_map(|(_, all)| all).copied().collect(),
+            };
+        let shape = split(from, 0, shape, &shape_name);
+        let skin = split(skin_from, 1, skin, &|at| &skins[at].name);
         let mut look = Look {
             npc,
             records: records.get(&npc.id).cloned().unwrap_or_default(),
             shape: (only(&shape, "shape", is_ours[0], &shape_name), from),
             skin: (
-                only(&skin, "skin", is_ours[1], &|at| plain(&skins[at].name)),
+                only(&skin, "skin", is_ours[1], &|at| &skins[at].name),
                 skin_from,
             ),
             paints: Vec::new(),
         };
+        counts[count_of(from)].shapes += usize::from(!look.shape.0.is_empty());
+        counts[count_of(skin_from)].skins += usize::from(!look.skin.0.is_empty());
         let (mut paint, mut number, mut used) = (String::new(), 0, Vec::new());
+        let mut kinds = BTreeSet::new();
         for (at, rule) in fitting {
             let all = rows[at].2.iter().copied();
             let of_sex = |at: &usize| match sex {
                 Some(sex) => made_for[*at].contains(&sex),
                 None => made_for[*at].len() == 2,
             };
-            let all = &all.filter(of_sex).collect::<Vec<_>>();
-            if !all.is_empty() {
+            let all = all.filter(of_sex).collect::<Vec<_>>();
+            let kind = |at: &usize| rules.paint_kinds.get(paints[*at].0).copied();
+            // Whoever may have a tattoo by a choice for them gets none by chance.
+            let has_kind = all.iter().any(|at| kinds.contains(&kind(at)));
+            if !all.is_empty() && (rule.source == Source::User || !has_kind) {
+                kinds.extend(all.iter().map(kind));
+                let name = |at: usize| paints[at].0.as_str();
+                let all = &rule.splits[2].shares(&all, name);
                 counts[at].paints += 1;
                 let what = format!("paint{number}");
                 let chance = |who| dice(who, &format!("chance of {what}")) % 100;
-                let given = only(all, &what, true, &|at| plain(paints[at].0));
+                let given = only(all, &what, true, &name);
                 let gets = who.is_none_or(|who| {
-                    chance(who) < u32::from(rule.chance) && !used.contains(&given[0])
+                    let is_new = given.iter().all(|at| !used.contains(at));
+                    chance(who) < u32::from(rule.chance) && is_new
                 });
-                if gets {
+                if gets && !given.is_empty() {
                     used.extend(who.map(|_| given[0]));
                     look.paints.push(Painted {
                         rule: at,
@@ -292,7 +327,7 @@ pub fn make<'a>(
                 }
                 number += 1;
                 let color = rule.color.as_ref().map_or("-", |color| &color[1..]);
-                let numbers = used_paints.numbers(all);
+                let numbers = used_paints.shares(all);
                 let _ = writeln!(paint, "paints\t{}\t{color}\t{numbers}", rule.chance);
             }
         }
@@ -309,7 +344,7 @@ pub fn make<'a>(
                 None => "-",
             };
             let shape = used_shapes_of(&mut used_shapes, shapes, sex, &shape);
-            let skin = used_skins.numbers(&skin);
+            let skin = used_skins.shares(&skin);
             let look = format!("look\t{of}\t{shape}\t{skin}\n{paint}");
             let next = looks.len();
             let number = *looks.entry(look.clone()).or_insert(next);
@@ -327,7 +362,7 @@ pub fn make<'a>(
         let sexes = [(Sex::Female, 'f'), (Sex::Male, 'm')].into_iter();
         let mut found = sexes.filter_map(|(sex, of)| {
             let shape = shapes_of(sex, slice::from_ref(name));
-            let shape = (!shape.is_empty()).then_some(shape)?;
+            let shape = (!shape.is_empty()).then_some([(1, shape)])?;
             Some((
                 of,
                 used_shapes_of(&mut used_shapes, shapes, Some(sex), &shape),
@@ -403,14 +438,15 @@ pub fn make<'a>(
 }
 
 /// The shapes for men are numbered after those for women.
-fn used_shapes_of(used: &mut Used, shapes: &Shapes, sex: Option<Sex>, all: &[usize]) -> String {
+fn used_shapes_of(used: &mut Used, shapes: &Shapes, sex: Option<Sex>, all: &[Share]) -> String {
     let before = if sex == Some(Sex::Male) {
         shapes[0].len()
     } else {
         0
     };
-    let all: Vec<_> = all.iter().map(|at| at + before).collect();
-    used.numbers(&all)
+    let after = |all: &Vec<usize>| all.iter().map(|at| at + before).collect();
+    let all: Vec<_> = all.iter().map(|(of, all)| (*of, after(all))).collect();
+    used.shares(&all)
 }
 
 /// Only for the log of the engine.

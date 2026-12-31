@@ -58,19 +58,27 @@ namespace atrium
 		std::vector<Part> parts;
 	};
 
+	// How many of all get one of these. Nobody gets anything from an empty one.
+	struct Share
+	{
+		std::uint32_t            of;
+		std::vector<std::size_t> choices;
+	};
+	using Shares = std::vector<Share>;
+
 	struct Paints
 	{
 		std::uint32_t                chance;
 		std::optional<std::uint32_t> color;
-		std::vector<std::size_t>     choices;
+		Shares                       choices;
 	};
 
 	struct Look
 	{
 		// 'f', 'm', or '-' if the game picks it.
-		char                     sex;
-		std::vector<std::size_t> shapes, skins;
-		std::vector<Paints>      paints;
+		char                sex;
+		Shares              shapes, skins;
+		std::vector<Paints> paints;
 		// A little smaller or taller than others.
 		bool height = false;
 	};
@@ -145,7 +153,7 @@ namespace atrium
 		{
 			Reader      reader;
 			std::string line;
-			if (!next(a_file, line) || line != "Atrium looks 1") {
+			if (!next(a_file, line) || line != "Atrium looks 2") {
 				throw std::runtime_error("this is not a list for this version of the engine");
 			}
 			while (!reader._ended && next(a_file, line)) {
@@ -221,6 +229,31 @@ namespace atrium
 			return all;
 		}
 
+		// "0,2" if each is for as many, or "4000:0,2;1000:1;5000:-" with the share of each.
+		template <class T>
+		Shares shares(const std::string& a_text, const std::vector<T>& a_of) const
+		{
+			if (a_text == "-") {
+				return {};
+			}
+			if (a_text.find(':') == std::string::npos) {
+				return { { 1, numbers(a_text, a_of) } };
+			}
+			Shares all;
+			for (const auto& text : split(a_text, ';')) {
+				const auto parts = split(text, ':');
+				if (parts.size() != 2) {
+					wrong();
+				}
+				all.push_back({ number<std::uint32_t>(parts[0]), numbers(parts[1], a_of) });
+				// All together are 100 times 100, so nothing here can become too large.
+				if (all.back().of == 0 || all.back().of > 10000 || all.size() > 10000) {
+					wrong();
+				}
+			}
+			return all;
+		}
+
 		template <class T>
 		T& last(std::vector<T>& a_of) const
 		{
@@ -254,13 +287,13 @@ namespace atrium
 				if (f[1] != "f" && f[1] != "m" && f[1] != "-") {
 					wrong();
 				}
-				_list.looks.push_back({ f[1][0], numbers(f[2], _list.shapes), numbers(f[3], _list.skins), {} });
+				_list.looks.push_back({ f[1][0], shares(f[2], _list.shapes), shares(f[3], _list.skins), {} });
 			} else if (is("paints", 3)) {
 				std::optional<std::uint32_t> color;
 				if (f[2] != "-") {
 					color = number<std::uint32_t>(f[2], 16);
 				}
-				last(_list.looks).paints.push_back({ number<std::uint32_t>(f[1]), color, numbers(f[3], _list.paints) });
+				last(_list.looks).paints.push_back({ number<std::uint32_t>(f[1]), color, shares(f[3], _list.paints) });
 			} else if (is("height", 0)) {
 				last(_list.looks).height = true;
 			} else if (is("player", 2)) {
@@ -344,37 +377,55 @@ namespace atrium
 		return a_look.height ? static_cast<float>(percent) / 100.0f : 1.0f;
 	}
 
-	// Each choice rolls for itself, and the highest wins. So a new one only changes the NPCs that get
-	// it, and one that has gone only those who had it.
+	// First which share, and then which one of it. There each choice rolls for itself, and the highest
+	// wins. So a new one only changes the NPCs that get it, and one that has gone only those who had it.
 	template <class T>
-	std::size_t one_of(const std::vector<std::size_t>& a_choices, const std::vector<T>& a_of, std::uint32_t a_who, const std::string& a_what)
+	std::optional<std::size_t> one_of(const Shares& a_shares, const std::vector<T>& a_of, std::uint32_t a_who, const std::string& a_what)
 	{
-		return *std::ranges::max_element(a_choices, {}, [&](std::size_t a_at) { return dice(a_who, a_what + ' ' + a_of[a_at].name); });
+		std::uint32_t all = 0;
+		for (const auto& share : a_shares) {
+			all += share.of;
+		}
+		if (all == 0) {
+			return std::nullopt;
+		}
+		auto at = dice(a_who, "kind of " + a_what) % all;
+		for (const auto& [of, choices] : a_shares) {
+			if (at >= of) {
+				at -= of;
+				continue;
+			}
+			const auto best = std::ranges::max_element(choices, {}, [&](std::size_t a_at) { return dice(a_who, a_what + ' ' + a_of[a_at].name); });
+			return best == choices.end() ? std::nullopt : std::optional{ *best };
+		}
+		return std::nullopt;
 	}
 
 	// `a_who` must stay the same for an NPC, and `a_sex` is the one in the game.
 	inline Chosen choose(const List& a_list, const Look& a_look, char a_sex, std::uint32_t a_who)
 	{
 		Chosen chosen;
-		if (!a_look.shapes.empty() && a_look.sex == a_sex) {
-			chosen.shape = &a_list.shapes[one_of(a_look.shapes, a_list.shapes, a_who, "shape")];
+		if (a_look.sex == a_sex) {
+			if (const auto shape = one_of(a_look.shapes, a_list.shapes, a_who, "shape")) {
+				chosen.shape = &a_list.shapes[*shape];
+			}
 		}
-		if (!a_look.skins.empty()) {
-			chosen.skin = &a_list.skins[one_of(a_look.skins, a_list.skins, a_who, "skin")];
+		if (const auto skin = one_of(a_look.skins, a_list.skins, a_who, "skin")) {
+			chosen.skin = &a_list.skins[*skin];
 		}
 		std::vector<std::size_t> used;
 		for (std::size_t i = 0; i < a_look.paints.size(); ++i) {
 			const auto& paints = a_look.paints[i];
 			const auto  name = "paint" + std::to_string(i);
-			if (paints.choices.empty() || dice(a_who, "chance of " + name) % 100 >= paints.chance) {
+			if (dice(a_who, "chance of " + name) % 100 >= paints.chance) {
 				continue;
 			}
 			const auto paint = one_of(paints.choices, a_list.paints, a_who, name);
-			if (std::ranges::find(used, paint) != used.end()) {
+			if (!paint || std::ranges::find(used, *paint) != used.end()) {
 				continue;
 			}
-			used.push_back(paint);
-			for (const auto& part : a_list.paints[paint].parts) {
+			used.push_back(*paint);
+			for (const auto& part : a_list.paints[*paint].parts) {
 				chosen.paints.push_back({ &part, paints.color });
 			}
 		}

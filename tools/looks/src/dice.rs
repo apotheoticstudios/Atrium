@@ -1,6 +1,9 @@
 //! What our engine rolls for somebody, so that a page can name it before. The same as `dice` and
 //! `one_of` in `looks/engine/src/core.h`: change both together. The numbers in both tests are the same.
 
+/// How many of all get one of these. Nobody gets anything from an empty one.
+pub type Share = (u32, Vec<usize>);
+
 pub fn dice(who: u32, what: &str) -> u32 {
     let mut all: u32 = 0x811C_9DC5;
     for byte in who.to_le_bytes().iter().chain(what.as_bytes()) {
@@ -11,10 +14,22 @@ pub fn dice(who: u32, what: &str) -> u32 {
     all ^ (all >> 16)
 }
 
-pub fn one_of(choices: &[usize], who: u32, what: &str, name: impl Fn(usize) -> String) -> usize {
+/// First which share, and then which one of it.
+pub fn one_of(
+    shares: &[Share],
+    who: u32,
+    what: &str,
+    name: impl Fn(usize) -> String,
+) -> Option<usize> {
+    let all: u32 = shares.iter().map(|(share, _)| share).sum();
+    let mut at = dice(who, &format!("kind of {what}")).checked_rem(all)?;
+    let mut mine = shares.iter().filter(|(share, _)| {
+        let is_mine = at < *share;
+        at = at.saturating_sub(*share);
+        is_mine
+    });
     let roll = |at: &&usize| dice(who, &format!("{what} {}", name(**at)));
-    let highest = choices.iter().max_by_key(roll);
-    *highest.expect("there is a choice")
+    mine.next()?.1.iter().max_by_key(roll).copied()
 }
 
 #[cfg(test)]
@@ -31,8 +46,30 @@ mod tests {
         let rolls = rolls.map(|(who, what)| dice(who, what));
         assert_eq!(rolls, [0xA154_C6D4, 0xFDB9_E781, 0x71D7_AE8D]);
         let names = ["Slim", "Strong", "Tall", "Schön"];
-        let of = |who| one_of(&[0, 1, 2, 3], who, "shape", |at| names[at].into());
-        let first: Vec<_> = (1..=12).map(of).collect();
-        assert_eq!(first, [0, 3, 3, 0, 0, 2, 1, 2, 1, 1, 1, 3]);
+        let of = |shares: &[Share]| {
+            let one = |who| one_of(shares, who, "shape", |at| names[at].into());
+            let first = (1..=12).map(|who| one(who).map_or(-1, |at| at as i32));
+            first.collect::<Vec<_>>()
+        };
+        let all = of(&[(1, vec![0, 1, 2, 3])]);
+        assert_eq!(all, [0, 3, 3, 0, 0, 2, 1, 2, 1, 1, 1, 3]);
+        let shared = of(&[(5000, vec![1]), (2000, vec![0, 2]), (3000, vec![])]);
+        assert_eq!(shared, [-1, -1, -1, -1, 1, 1, 1, 1, 0, 1, 1, -1]);
+        assert_eq!(of(&[]), [-1; 12]);
+    }
+
+    #[test]
+    fn each_gets_as_much_as_its_share() {
+        let shares = [(4000, vec![0]), (500, vec![1, 2]), (5500, vec![])];
+        let mut counts = [0; 4];
+        for who in 0..20_000 {
+            counts[one_of(&shares, who, "shape", |at| at.to_string()).unwrap_or(3)] += 1;
+        }
+        let near = |count: i32, share: i32| (count - share).abs() < 200;
+        assert!(
+            near(counts[0], 8000) && near(counts[1] + counts[2], 1000),
+            "{counts:?}"
+        );
+        assert!(near(counts[3], 11_000), "{counts:?}");
     }
 }

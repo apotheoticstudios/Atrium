@@ -10,7 +10,8 @@ use atrium_plugins::childish;
 use serde::Serialize;
 use serde_json::Value;
 use shared::bodies::{self, Body, is_for_children};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+use std::ops::Deref;
 use std::path::PathBuf;
 use std::{fs, io, iter};
 
@@ -26,9 +27,66 @@ pub enum Area {
     Face,
 }
 
-/// All with one name belong together, like the hands and the body of one tattoo. The paths are in
-/// lower case and start with "textures".
-pub type Paints = BTreeMap<String, Vec<(Area, String)>>;
+/// Where a paint is, and with which texture. The paths are in lower case and start with "textures".
+pub type Parts = Vec<(Area, String)>;
+
+/// All with one name belong together, like the hands and the body of one tattoo.
+#[derive(Default)]
+pub struct Paints {
+    all: BTreeMap<String, Parts>,
+    /// Those that are also a part of a set, which is one more in `all`.
+    in_sets: BTreeSet<String>,
+}
+
+impl Paints {
+    pub fn is_in_set(&self, name: &str) -> bool {
+        self.in_sets.contains(name)
+    }
+
+    /// Some packs name each part of a set for itself: "01_set_Body_Tengri" and "01_set_Hand_Tengri". Nobody
+    /// should have only the hands of it. The single ones stay, since a rule can name them.
+    fn add_sets(&mut self) {
+        const PLACES: [&str; 8] = [
+            "body", "hand", "hands", "foot", "feet", "face", "neck", "head",
+        ];
+        let mut sets: BTreeMap<String, Vec<(&String, &Parts)>> = BTreeMap::new();
+        for (name, parts) in &self.all {
+            let words = || name.split([' ', '_']).filter(|word| !word.is_empty());
+            let is_place = |word: &&str| {
+                let word = word.split('-').next().unwrap_or_default().to_lowercase();
+                PLACES.contains(&&*word)
+            };
+            if words().any(|word| word.eq_ignore_ascii_case("set")) && words().any(|w| is_place(&w))
+            {
+                let rest: Vec<_> = words().filter(|word| !is_place(word)).collect();
+                sets.entry(rest.join(" ")).or_default().push((name, parts));
+            }
+        }
+        let mut new = Vec::new();
+        for (name, members) in sets {
+            let mut whole = Parts::new();
+            for (area, path) in members.iter().flat_map(|(_, parts)| *parts) {
+                if !whole.iter().any(|(known, _)| known == area) {
+                    whole.push((*area, path.clone()));
+                }
+            }
+            if whole.len() > 1 && !self.all.contains_key(&name) {
+                self.in_sets
+                    .extend(members.iter().map(|(name, _)| (*name).clone()));
+                new.push((name, whole));
+            }
+        }
+        self.all.extend(new);
+    }
+}
+
+impl Deref for Paints {
+    type Target = BTreeMap<String, Parts>;
+
+    fn deref(&self) -> &Self::Target {
+        &self.all
+    }
+}
 
 /// Those whose texture is there, and that are not for children.
 pub fn find(files: &Files) -> io::Result<Paints> {
@@ -48,7 +106,7 @@ pub fn find(files: &Files) -> io::Result<Paints> {
     for file in list(files, TATTOOS, ".json")? {
         found.extend(in_list(&fs::read(file)?));
     }
-    let mut paints = Paints::new();
+    let mut paints = Paints::default();
     for (area, name, texture) in found {
         // RaceMenu shows the text for such a name in the language of the user.
         let name = name.trim_start_matches('$').to_owned();
@@ -64,11 +122,12 @@ pub fn find(files: &Files) -> io::Result<Paints> {
         {
             continue;
         }
-        let parts = paints.entry(name).or_default();
+        let parts = paints.all.entry(name).or_default();
         if !parts.iter().any(|(known, _)| *known == area) {
             parts.push((area, texture));
         }
     }
+    paints.add_sets();
     Ok(paints)
 }
 

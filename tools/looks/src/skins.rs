@@ -63,6 +63,18 @@ impl Skin {
         of_mod.is_some_and(|skin| people.all(|people| skin.now.contains(people)))
     }
 
+    /// Whose skin it is, as a page calls them.
+    pub fn whose(&self) -> &'static str {
+        let is_for = |of: &str| self.people.iter().any(|(_, people)| *people == of);
+        let of = [
+            ("", "People"),
+            ("khajiit", "Khajiit"),
+            ("argonian", "Argonians"),
+        ];
+        let mut of = of.into_iter().filter(|(of, _)| is_for(of));
+        of.next().map_or("Vampires", |(_, name)| name)
+    }
+
     pub fn sexes(&self) -> Vec<Sex> {
         let sexes = [(Sex::Female, true), (Sex::Male, false)].into_iter();
         let is_for = |female| {

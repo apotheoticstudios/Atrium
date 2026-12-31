@@ -2,12 +2,16 @@
 //! rules for them into files for our own engine, and for OBody NG and OSkin NG.
 mod archives;
 mod bodygen;
+mod catalog;
 mod check;
 mod choices;
 mod clothes;
 mod colours;
 mod dice;
+mod drawn;
 mod files;
+mod general;
+mod kinds;
 mod list;
 mod nif;
 mod others;
@@ -20,20 +24,23 @@ mod rules;
 mod shapes;
 mod size;
 mod skins;
+mod special;
 mod why;
 mod write;
 
 use atrium_plugins::{Data, Game};
 use files::Files;
+use general::Item;
 use list::{From, Look};
 use others::Others;
 use racemenu::{Off, Settings};
-use rules::{Kept, Rule, Rules, Sex, lists};
+use rules::{Kept, Rule, Rules, Sex, Source, lists};
 use serde::Serialize;
 use shared::bodies::{Body, named_in};
 use shared::bodies_of_preset;
 use shared::project::{Preset, Project};
 use skins::Skin;
+use special::Special;
 use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -214,7 +221,6 @@ fn write(
         everybody: true,
         ..Rules::default()
     });
-    let without = &rules.without;
     let sources = format!("{place} with {plugins}");
     let game = Game::read_everything(data, Path::new(plugins)).map_err(named(&sources))?;
     let all_files = Files::read(data).map_err(named(&place))?;
@@ -238,51 +244,68 @@ fn write(
         let sex = presets::sex(preset) as usize;
         has(sex) || !has(1 - sex)
     });
-    let fits = |preset: &&Preset| {
-        let is_plain = presets::is_plain(preset);
-        others.by_chance(&preset.name) && !is_plain && !is_foreign(&bodies_of_preset(preset))
+    let special = Special::read(&game);
+    let about = catalog::shapes(&all_files, &project, &all, &special).map_err(named(&place))?;
+    let mut looks: [Vec<Item>; 3] = Default::default();
+    looks[0].extend(all.iter().zip(about).map(|(preset, about)| Item {
+        by_chance: others.by_chance(&preset.name) && !is_foreign(&bodies_of_preset(preset)),
+        name: preset.name.clone(),
+        sexes: vec![presets::sex(preset)],
+        about,
+    }));
+    let colours = colours::of_skins(&all_files, &packs);
+    looks[1].extend(packs.iter().zip(colours).map(|(skin, colour)| {
+        let is_by_chance = !lists(&others.skins.not_by_chance, &skin.name);
+        let is_fine = rules::is_fine(&skin.name) && !is_foreign(&named_in(&skin.name));
+        Item {
+            by_chance: is_fine && is_by_chance,
+            name: skin.name.clone(),
+            sexes: skin.sexes(),
+            about: catalog::skin(skin, colour.as_deref(), &special),
+        }
+    }));
+    let about = catalog::paints(&all_files, &paints, &special).map_err(named(&place))?;
+    looks[2].extend(paints.iter().zip(about).map(|((name, parts), about)| Item {
+        by_chance: !is_foreign(&paints::bodies_of(name, parts)),
+        name: name.clone(),
+        sexes: paints::sexes_of(name, parts),
+        about,
+    }));
+    let kinds = looks[2].iter();
+    let kinds = kinds.map(|item| (item.name.clone(), item.about.kind[0]));
+    rules.paint_kinds = kinds.collect();
+    let without = &rules.without;
+    let without = [&without.presets, &without.skins, &without.paints];
+    let mut is_off = false;
+    for (at, off) in without.into_iter().enumerate() {
+        for item in &mut looks[at] {
+            let is_known = item.by_chance && item.about.out.is_none();
+            item.by_chance = is_known && !lists(off, &item.name);
+            is_off |= at < 2 && is_known && !item.by_chance;
+        }
+    }
+    let for_all = |at: usize, sex: Option<Sex>| -> Vec<String> {
+        let items = looks[at].iter().filter(|item| item.is_for_all());
+        let items = items.filter(|item| sex.is_none_or(|sex| item.sexes.contains(&sex)));
+        items.map(|item| item.name.clone()).collect()
     };
-    let own = all.iter().copied().filter(fits);
-    let (off, own): (Vec<_>, Vec<_>) = own.partition(|p| lists(&without.presets, &p.name));
-    let own = [Sex::Female, Sex::Male].map(|sex| {
-        let of_sex = own.iter().filter(|preset| presets::sex(preset) == sex);
-        of_sex.map(|preset| preset.name.clone()).collect::<Vec<_>>()
-    });
+    let own = [Sex::Female, Sex::Male].map(|sex| for_all(0, Some(sex)));
+    let own_skins = for_all(1, None);
+    let names = for_all(2, None);
     let of_game: Vec<Sex> = report.of_game.iter().map(|sex| (*sex).into()).collect();
     let changes = |sex| !of_game.contains(&sex);
-    let fits = |name: &&String| {
-        rules::is_fine(name)
-            && !is_foreign(&named_in(name))
-            && !lists(&others.skins.not_by_chance, name)
-    };
-    let own_skins = skins.iter().filter(fits).cloned();
-    let (off_skins, own_skins): (Vec<_>, Vec<_>) =
-        own_skins.partition(|name| lists(&without.skins, name));
-    let is_off = !off.is_empty() || !off_skins.is_empty();
-    let names = paints.iter();
-    let names = names.filter(|(name, parts)| !is_foreign(&paints::bodies_of(name, parts)));
-    let names = names.map(|(name, _)| name);
-    let names = names.filter(|name| !lists(&without.paints, name));
-    let names: Vec<_> = names.cloned().collect();
-    let presets_for = |sex| {
-        let wanted = changes(sex) && !others.is_off(sex);
-        own[sex as usize]
-            .iter()
-            .filter(|_| wanted)
-            .cloned()
-            .collect()
-    };
-    let skins_for = |sex| {
-        let is_own = |skin: &&Skin| lists(&own_skins, &skin.name);
-        let mut of_sex = packs.iter().filter(is_own);
-        // If there is only the skin that all have already, nobody needs it from us.
-        let is_new = of_sex.any(|skin| skin.sexes().contains(&sex) && !skin.is_now(sex));
-        let wanted = !others.skins.off[sex as usize] && is_new;
-        own_skins.iter().filter(|_| wanted).cloned().collect()
-    };
     let everybody = rules.everybody;
     if everybody {
-        let all = rules::for_everybody(presets_for, skins_for);
+        let sexes = [Sex::Female, Sex::Male];
+        let has_shapes = sexes.map(|sex| changes(sex) && !others.is_off(sex));
+        let has_skins = sexes.map(|sex| {
+            let is_own = |skin: &&Skin| lists(&own_skins, &skin.name);
+            let mut of_sex = packs.iter().filter(is_own);
+            // If there is only the skin that all have already, nobody needs it from us.
+            let is_new = of_sex.any(|skin| skin.sexes().contains(&sex) && !skin.is_now(sex));
+            !others.skins.off[sex as usize] && is_new
+        });
+        let all = general::rules(&looks, &rules.shares, [has_shapes, has_skins]);
         rules.rules.extend(all);
     }
     for rule in others
@@ -346,14 +369,21 @@ fn write(
         fs::copy(engine, to).map_err(named(output))?;
     }
     let counts = list.counts.iter().zip(&rules.rules);
-    let counts = counts.map(|(count, rule)| RuleCount {
-        name: rule.name.clone(),
-        shapes: count.shapes,
-        skins: count.skins,
-        paints: (count.paints * usize::from(rule.chance)).div_ceil(100),
-    });
+    let mut summed: Vec<RuleCount> = Vec::new();
+    for (count, rule) in counts {
+        let paints = (count.paints * usize::from(rule.chance)).div_ceil(100);
+        match summed.last_mut().filter(|last| last.name == rule.name) {
+            Some(last) => last.paints += paints,
+            None => summed.push(RuleCount {
+                name: rule.name.clone(),
+                shapes: count.shapes,
+                skins: count.skins,
+                paints,
+            }),
+        }
+    }
     let mut plan = Plan {
-        rules: counts.collect(),
+        rules: summed,
         left_out: files.left_out,
         ..Plan::default()
     };
@@ -374,9 +404,9 @@ fn write(
     let is_old = |look: &&Look| look.shape.1 == From::Old;
     let old = list.looks.iter().filter(is_old).count();
     if old > 0 {
-        let who = people(old, "is", "are");
+        let who = people(old, "is old and keeps", "are old and keep");
         plan.note(format!(
-            "{who} old. Old people keep their shape, unless you choose one for them"
+            "{who} their shape, unless you choose something else"
         ));
     }
     let kept = list.looks.iter();
@@ -442,7 +472,7 @@ fn write(
         ));
     }
     let mut own = list.counts.iter().zip(&rules.rules);
-    let given = own.any(|(count, rule)| count.skins > 0 && !rule.for_the_rest);
+    let given = own.any(|(count, rule)| count.skins > 0 && rule.source == Source::User);
     if !others.skins.of_user.is_empty() && given {
         let names = others.skins.of_user.join(", ");
         plan.note(format!(
@@ -577,10 +607,9 @@ fn write(
         plan.problem(&title, pieces);
         plan.opens("outfits", None);
     }
-    plan.problem(
-        GUESS,
-        write::foreign(&rules, &all, &paints, &report.families),
-    );
+    let mut guess = write::foreign(&rules, &all, &paints, &report.families);
+    guess.extend(general::for_others(&game, &rules, &looks));
+    plan.problem(GUESS, guess);
     if json {
         plan.npcs = list.looks.iter().map(|look| known.person(look)).collect();
         let files = list.copies.into_iter();

@@ -5,7 +5,7 @@
 //! rule. So each file itself keeps out everybody who is not surely an adult. That has no setting.
 use crate::others::{OBODY, OSKIN, OWN, Others};
 use crate::paints::{Paints, bodies_of};
-use crate::rules::{Kept, Rules, Sex, is_old, is_person, lists, sex};
+use crate::rules::{Kept, Rules, Sex, Source, is_old, is_person, lists, sex};
 use crate::skins::{self, Skin, people_of};
 use crate::{check, presets};
 use atrium_plugins::{Game, Id, Npc};
@@ -161,8 +161,14 @@ pub fn make(
         let Some((names, at)) = names.find(|(names, _)| !names.is_empty()) else {
             continue;
         };
-        let is_left_out = || others.group(game, npc, sex).is_some() || is_old(game, npc);
-        if rules.rules[at].for_the_rest && is_left_out() {
+        let is_left_out = match rules.rules[at].source {
+            Source::User => false,
+            Source::MadeFor => others.group(game, npc, sex).is_some(),
+            Source::General => {
+                others.group(game, npc, sex).is_some() || !rules.old && is_old(game, npc)
+            }
+        };
+        if is_left_out {
             continue;
         }
         let (plugin, id) = local(game, npc.id);
@@ -186,7 +192,7 @@ pub fn make(
     }
     for (rule, npcs) in rules.rules.iter().zip(&skinned) {
         // OSkin NG gives the rest a skin by itself, and would ask our rule before those of others.
-        if npcs.is_empty() || rule.for_the_rest && !others.skins.is_empty() {
+        if npcs.is_empty() || rule.source != Source::User && !others.skins.is_empty() {
             continue;
         }
         let who = &rule.who;

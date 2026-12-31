@@ -1,11 +1,13 @@
-Atrium looks 1
+Atrium looks 2
 shape	Slim
 slider	Ankles	0.000	0.500
 slider	Arms	0.250	0.250
 slider	Waist	0.000	-0.200
 slider	Unknown	0.125	0.000
 shape	Strong
+slider	Belly	0.000	0.100
 shape	Tall
+slider	Belly	0.000	0.100
 skin	Fair
 texture	bretonfemale\femalehead_msn.dds	textures\oskin\fair\data\textures\actors\character\female\femalehead_msn.dds
 texture	darkelffemale\femalehead_msn.dds	textures\oskin\fair\data\textures\actors\character\female\femalehead_msn.dds

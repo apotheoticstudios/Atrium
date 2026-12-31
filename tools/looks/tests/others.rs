@@ -517,7 +517,7 @@ fn it_says_why_somebody_gets_a_look() {
     // Without rules, by chance.
     let (_, text) = why("--everybody", "Bjorn");
     assert!(
-        text.contains("Shape: Tall, by the rule \"Men\"\n"),
+        text.contains("Shape: Tall, by chance, from General\n"),
         "{text}"
     );
     for nobody in ["Dora", "TownKid", "0xB01~Skyrim.esm", "Gone"] {

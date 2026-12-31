@@ -366,7 +366,12 @@ fn the_choices_are_what_rules_can_name() {
     let found = choices();
     let preset = |name, sex, fits, file| {
         let file = format!("CalienteTools/BodySlide/SliderPresets/{file}.xml");
-        json!({ "name": name, "sex": sex, "fits": fits, "file": file })
+        let kind = match name {
+            "Lean" | "Slim" => "Slim/Slender",
+            "Strong" => "Athletic/Muscular",
+            _ => "Other",
+        };
+        json!({ "name": name, "sex": sex, "fits": fits, "kind": kind, "file": file })
     };
     let expected = [
         preset("Lean", "female", false, "y"),
@@ -385,7 +390,7 @@ fn the_choices_are_what_rules_can_name() {
             _ => "femalebody_1",
         };
         let file = format!("textures/oskin/{name}/{of}.dds").to_lowercase();
-        json!({ "name": name, "sexes": sexes, "fits": fits, "file": file })
+        json!({ "name": name, "sexes": sexes, "fits": fits, "kind": "Other", "file": file })
     };
     let expected = [
         skin("Fair", json!(["female"]), true),
@@ -395,7 +400,7 @@ fn the_choices_are_what_rules_can_name() {
     ];
     let mut expected = expected.to_vec();
     // From two mods.
-    expected.push(json!({ "name": "Mix", "sexes": ["female"], "fits": true }));
+    expected.push(json!({ "name": "Mix", "sexes": ["female"], "fits": true, "kind": "Other" }));
     assert_eq!(found["skins"], json!(expected));
     let paints = found["paints"].as_array().unwrap();
     // From its own file, or from an archive.
@@ -405,11 +410,11 @@ fn the_choices_are_what_rules_can_name() {
     );
     let leaf = json!({
         "name": "Leaf", "sexes": ["female", "male"], "fits": true, "places": ["body", "hands"], "file": leaf,
-        "texture": leaf.to_string().replace('/', "\\")
+        "texture": leaf.to_string().replace('/', "\\"), "kind": "Tattoos/Body/Flowers and plants"
     });
     let moss = json!({
         "name": "Moss", "sexes": ["female", "male"], "fits": true, "places": ["feet"], "file": "Moss.bsa",
-        "texture": "textures\\moss\\feet.dds"
+        "texture": "textures\\moss\\feet.dds", "kind": "Tattoos/Feet"
     });
     assert!(
         paints.contains(&leaf) && paints.contains(&moss),
@@ -1353,10 +1358,14 @@ fn a_star_leaves_out_what_is_for_children_or_another_body() {
     preset("- Zeroed Sliders -", SLIDER);
     preset("Zero Two", SLIDER);
     let choices = setup.choices();
-    let plain = choices["presets"].as_array().unwrap().iter();
-    let plain = plain.filter(|one| one["plain"] == true);
-    let plain: Vec<_> = plain.map(|one| &one["name"]).collect();
-    assert_eq!(plain, ["- Zeroed Sliders -", "Empty"]);
+    let all = choices["presets"].as_array().unwrap().iter();
+    let out = all.filter(|one| !one["out"].is_null());
+    let out: Vec<_> = out.map(|one| json!([one["name"], one["out"]])).collect();
+    let expected = [
+        json!(["- Zeroed Sliders -", "is only for tests"]),
+        json!(["Empty", "has no shape"]),
+    ];
+    assert_eq!(out, expected);
     let named = json!([{ "name": "All", "presets": ["- Zeroed Sliders -"] }]);
     let (_, _, list) = setup.list(named);
     assert_eq!(lines(&list, "shape"), ["- Zeroed Sliders -"]);
@@ -1958,7 +1967,10 @@ fn each_skin_mod_is_a_choice() {
         (output.status.code(), json)
     };
     let (_, choices) = ask("choices", &[]);
-    let skin = |name: &str, sexes: &[&str]| json!({ "name": name, "mod": name, "sexes": sexes, "fits": true });
+    let skin = |name: &str, sexes: &[&str]| {
+        let kind = if name == "Cats" { "Khajiit" } else { "Other" };
+        json!({ "name": name, "mod": name, "sexes": sexes, "fits": true, "kind": kind })
+    };
     let mut now = skin("Now", &["female", "male"]);
     let expected = json!([
         skin("Pale", &["female"]),
@@ -2109,20 +2121,18 @@ fn old_people_get_no_shape_by_chance() {
     let (_, plan) = setup.plan(&json!({ "everybody": true, "rules": [rule] }));
     let people = plan["npcs"].as_array().unwrap().iter();
     let of = |name: &str| people.clone().find(|one| one["name"] == name).unwrap();
-    let theirs = "old people keep theirs, unless you choose one for them";
+    let theirs = "old people keep theirs, unless you choose something else";
     for name in ["Hilde", "Vera"] {
         let one = of(name);
         assert_eq!(
             (&one["shape"], &one["shape_by"]),
             (&Value::Null, &json!(theirs))
         );
-        assert_eq!(
-            one["skin_by"].as_str().unwrap()[..19],
-            *"by the rule \"Women\""
-        );
+        let by = one["skin_by"].as_str().unwrap();
+        assert!(by.starts_with("by chance, from General"), "{by}");
     }
     assert_eq!(of("Elda")["shape"], "Slim");
-    let note = "2 people are old. Old people keep their shape, unless you choose one for them";
+    let note = "2 people are old and keep their shape, unless you choose something else";
     let notes = plan["notes"].as_array().unwrap();
     assert!(notes.contains(&json!(note)), "{notes:?}");
     // Left to its own settings.

@@ -1,6 +1,6 @@
 //! Why somebody gets a look, or gets none.
 use crate::list::{From, List, Look, Painted, Shapes};
-use crate::rules::{Kept, Rules, Sex, Who, sex};
+use crate::rules::{Kept, Rules, Sex, Source, Who, sex};
 use crate::skins::Skin;
 use atrium_plugins::Game;
 use serde::Serialize;
@@ -77,7 +77,15 @@ impl Known<'_> {
 
     fn by(&self, from: From, settings: &str) -> String {
         match from {
-            From::Rule(at) => format!("by the rule \"{}\"", self.rules.rules[at].name),
+            From::Rule(at) => {
+                let rule = &self.rules.rules[at];
+                match rule.source {
+                    Source::User => format!("by the rule \"{}\"", rule.name),
+                    // "Made for Orcs"
+                    Source::MadeFor => rule.name.replacen('M', "m", 1),
+                    Source::General => "by chance, from General".into(),
+                }
+            }
             From::Others => format!("by the settings for {settings}"),
             From::BodyGen => "from another mod, through RaceMenu".into(),
             From::Keyword => "a mod asks for that".into(),
@@ -89,7 +97,7 @@ impl Known<'_> {
             From::Kept(Kept::Ube) => "nothing here is made for the body UBE".into(),
             From::Kept(Kept::Follower) => "can follow you, and followers are left out".into(),
             From::Kept(Kept::Body) => "they have a body of their own".into(),
-            From::Old => "old people keep theirs, unless you choose one for them".into(),
+            From::Old => "old people keep theirs, unless you choose something else".into(),
             From::Nobody => "no rule that fits has one".into(),
         }
     }

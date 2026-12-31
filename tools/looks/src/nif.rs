@@ -186,7 +186,15 @@ pub type Point = [f32; 3];
 /// The points of a body and its triangles.
 pub struct Surface {
     pub points: Vec<Point>,
+    /// Where each point is on the texture, from 0 to 1. Empty if the mesh does not say it.
+    pub on_texture: Vec<[f32; 2]>,
     pub triangles: Vec<[u16; 3]>,
+}
+
+/// The body of all adult women or men, for somebody heavy.
+pub fn body_of(female: bool) -> String {
+    let word = if female { "female" } else { "male" };
+    format!("meshes\\actors\\character\\character assets\\{word}body_1.nif")
 }
 
 /// That of the largest shape with bones, in a mesh for the Special Edition. The layout is the public
@@ -215,9 +223,17 @@ fn surface_of(block: &[u8]) -> Option<Surface> {
     if size < 12 || about[5] & 0x10 == 0 {
         return None;
     }
-    let points = bytes.take(length)?.chunks_exact(size);
-    let points = points.map(|point| Bytes(point).point());
+    let all = bytes.take(length)?.chunks_exact(size);
+    let points = all.clone().map(|point| Bytes(point).point());
     let points: Vec<_> = points.collect::<Option<_>>()?;
+    let at = usize::from(about[1] & 0xF) * 4;
+    let has_texture = about[5] & 0x20 != 0;
+    let place = |point: &[u8]| {
+        let [a, b, c, d] = *point.get(at..at + 4)?.first_chunk()?;
+        Some([[a, b], [c, d]].map(|half| from_half(u16::from_le_bytes(half))))
+    };
+    let on_texture = all.filter(|_| has_texture).map(place);
+    let on_texture = on_texture.collect::<Option<_>>()?;
     let mut triangles = Vec::new();
     for _ in 0..count {
         let mut next = || bytes.u16();
@@ -241,7 +257,24 @@ fn surface_of(block: &[u8]) -> Option<Surface> {
         let corners: Vec<_> = corners.map(|two| u16::from_le_bytes(*two)).collect();
         triangles.extend_from_slice(corners.as_chunks().0);
     }
-    Some(Surface { points, triangles })
+    Some(Surface {
+        points,
+        on_texture,
+        triangles,
+    })
+}
+
+/// A number of 16 bits, as graphics cards have them.
+fn from_half(half: u16) -> f32 {
+    let (power, rest) = (
+        i32::from(half >> 10 & 0x1F),
+        f32::from(half & 0x3FF) / 1024.,
+    );
+    let size = match power {
+        0 => rest * 2_f32.powi(-14),
+        _ => (1. + rest) * 2_f32.powi(power - 15),
+    };
+    if half >> 15 == 0 { size } else { -size }
 }
 
 /// How far a morph moves each point, by the number of the point.

@@ -1,4 +1,5 @@
 //! The rules of the user: who gets which shapes of the body, which skins and which paints.
+use crate::general::{Shares, Split};
 use atrium_plugins::{Data, Game, Id, Npc, Part, childish};
 use serde::{Deserialize, Serialize};
 use shared::bodies::{self, is_for_children};
@@ -26,9 +27,18 @@ pub struct Rules {
     pub without: Without,
     #[serde(default)]
     pub people: People,
+    /// How much of what `everybody` gives is of which kind.
+    #[serde(default)]
+    pub shares: Shares,
+    /// Old people get a shape by chance too.
+    #[serde(default)]
+    pub old: bool,
     /// See `clothes::own_bodies`.
     #[serde(skip)]
     pub own_bodies: HashSet<Id>,
+    /// The largest kind of each paint, by its name.
+    #[serde(skip)]
+    pub paint_kinds: HashMap<String, &'static str>,
 }
 
 /// Looks that nobody gets by chance, so not for `*` or `Name*` and not with `everybody`. Whoever a rule
@@ -100,15 +110,50 @@ pub struct Rule {
     /// Whoever comes to this rule gets nothing by it, and by none after it.
     #[serde(default)]
     pub stay: bool,
-    /// Not from the user, and only for those that no settings for other mods are about.
     #[serde(skip)]
-    pub for_the_rest: bool,
+    pub source: Source,
+    /// Of shapes, skins and paints.
+    #[serde(skip)]
+    pub splits: [Split; 3],
+}
+
+/// Those of the user count before the settings for other mods, and all others after them.
+#[derive(Clone, Copy, Default, PartialEq)]
+pub enum Source {
+    #[default]
+    User,
+    /// A mod made these looks for somebody.
+    MadeFor,
+    General,
 }
 
 /// All presets for women, and all for men.
 pub const OF_SEX: [&str; 2] = ["*women", "*men"];
 
 impl Rule {
+    /// One that gives nothing yet, and is not from the user.
+    pub fn new(name: &str, who: Who, source: Source) -> Self {
+        Self {
+            name: name.into(),
+            who,
+            except: None,
+            presets: Vec::new(),
+            shapes: Default::default(),
+            skins: Vec::new(),
+            paints: Vec::new(),
+            chance: all_of_them(),
+            color: None,
+            stay: false,
+            source,
+            splits: Default::default(),
+        }
+    }
+
+    /// The user named single people.
+    pub fn is_for_single(&self) -> bool {
+        self.source == Source::User && !self.who.npcs.is_empty()
+    }
+
     /// `known` are the presets for women and for men that somebody can get by chance. What fits
     /// none of them stays, so that it is named as missing.
     pub fn fill_in_shapes(&mut self, known: &[Vec<String>; 2]) {
@@ -172,7 +217,7 @@ impl Rules {
             return Some(Kept::Rule(at));
         }
         let has_own = self.own_bodies.contains(&npc.id);
-        let mut is_named = || rules.any(|(_, rule)| !rule.who.npcs.is_empty());
+        let mut is_named = || rules.any(|(_, rule)| rule.is_for_single());
         (has_own && !is_named()).then_some(Kept::Body)
     }
 
@@ -208,7 +253,7 @@ impl From<bodies::Sex> for Sex {
 }
 
 /// An NPC must fit each list that has something in it. Without any, all adults are meant.
-#[derive(Default, Deserialize)]
+#[derive(Clone, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct Who {
     pub sex: Option<Sex>,
@@ -295,31 +340,8 @@ pub fn in_parallel<T: Sync, R: Send>(all: &[T], work: impl Fn(&T) -> R + Sync) -
     })
 }
 
-const EVERYBODY: [(&str, Sex); 2] = [("Women", Sex::Female), ("Men", Sex::Male)];
-
-/// What everybody gets who has nothing else: all that fits, by chance, as both other engines do
-/// it. No paints, since tattoos on everybody would be a surprise.
-pub fn for_everybody(
-    presets: impl Fn(Sex) -> Vec<String>,
-    skins: impl Fn(Sex) -> Vec<String>,
-) -> [Rule; 2] {
-    EVERYBODY.map(|(name, sex)| Rule {
-        name: name.into(),
-        who: Who {
-            sex: Some(sex),
-            ..Who::default()
-        },
-        except: None,
-        presets: presets(sex),
-        shapes: Default::default(),
-        skins: skins(sex),
-        paints: Vec::new(),
-        chance: all_of_them(),
-        color: None,
-        stay: false,
-        for_the_rest: true,
-    })
-}
+/// The rules for everybody who has nothing else.
+pub const EVERYBODY: [(&str, Sex); 2] = [("Women", Sex::Female), ("Men", Sex::Male)];
 
 pub fn read(json: &[u8]) -> Result<Rules, String> {
     let json = json.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(json);
@@ -327,6 +349,9 @@ pub fn read(json: &[u8]) -> Result<Rules, String> {
     if let Some(preset) = rules.player.as_ref().filter(|preset| !is_fine(preset)) {
         let why = "has a name as if it were for children. Such looks are never given";
         return Err(format!("Your character: \"{preset}\" {why}."));
+    }
+    if !rules.shares.is_fine() {
+        return Err("A share is not from 0 to 100.".into());
     }
     let mut names = HashSet::new();
     if rules.everybody {
@@ -343,7 +368,8 @@ pub fn read(json: &[u8]) -> Result<Rules, String> {
         color,
         stay,
         shapes: _,
-        for_the_rest: _,
+        source: _,
+        splits: _,
     } in &rules.rules
     {
         if !names.insert(name.as_str()) {

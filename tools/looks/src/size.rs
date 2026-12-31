@@ -1,6 +1,7 @@
-//! How much larger or smaller a preset makes the body, as one number. The names of presets rarely say
-//! that.
+//! How a preset changes the body, as a few numbers. The names of presets rarely say that.
+use crate::drawn::Parts;
 use crate::files::{Files, below};
+use crate::kinds::Build;
 use crate::nif::{self, Moves, Point, Surface};
 use crate::rules::Sex;
 use crate::shapes::Slider;
@@ -16,11 +17,7 @@ pub struct Body {
 impl Body {
     /// `None` without a body that has morphs, or if this cannot read it.
     pub fn read(files: &Files, sex: Sex) -> io::Result<Option<Self>> {
-        let word = match sex {
-            Sex::Female => "female",
-            Sex::Male => "male",
-        };
-        let mesh = format!("meshes\\actors\\character\\character assets\\{word}body_1.nif");
+        let mesh = nif::body_of(sex == Sex::Female);
         let mut body = None;
         files.read_all(&BTreeSet::from([mesh]), |_, file| {
             let morphs = nif::read(file).and_then(|mesh| mesh.morphs);
@@ -35,9 +32,9 @@ impl Body {
         Ok(moves.map(|morphs| Self { surface, morphs }))
     }
 
-    /// How much more room the body takes with these sliders, in percent of what it takes now. Between
+    /// How much more there is of the body with these sliders, in percent of what it is now. Between
     /// somebody slim and somebody heavy. `None` if they are for another body.
-    pub fn more(&self, sliders: &[Slider]) -> Option<i32> {
+    pub fn more(&self, sliders: &[Slider]) -> Option<Build> {
         let mut points = self.surface.points.clone();
         let mut is_known = sliders.is_empty();
         for slider in sliders {
@@ -52,9 +49,47 @@ impl Body {
                 }
             }
         }
-        let [usual, now] = [&self.surface.points, &points].map(|points| self.room(points));
-        let more = (now / usual - 1.) * 100.;
-        (is_known && more.is_finite()).then_some(more.round() as i32)
+        let both = [&self.surface.points, &points];
+        let more = |[usual, now]: [f32; 2]| (now / usual - 1.) * 100.;
+        let size = more(both.map(|points| self.room(points)));
+        let [chest, waist, hips] = [0, 1, 2].map(|at| {
+            let around = more(both.map(|points| self.around(points)[at]));
+            if around.is_finite() { around } else { 0. }
+        });
+        (is_known && size.is_finite()).then_some(Build {
+            size: size.round() as i32,
+            waist: waist.round() as i32,
+            curves: chest.max(hips).round() as i32,
+        })
+    }
+
+    /// How wide and deep together the chest, the waist and the hips are, without the arms.
+    fn around(&self, points: &[Point]) -> [f32; 3] {
+        const HEIGHTS: [[f32; 2]; 3] = [[0.76, 0.86], [0.64, 0.72], [0.48, 0.58]];
+        // By where a point was before, so that a wide hip does not become an arm.
+        let Some(parts) = Parts::of(&self.surface) else {
+            return [0.; 3];
+        };
+        HEIGHTS.map(|[from, to]| {
+            let usual = self.surface.points.iter().zip(points);
+            let here = usual.filter(|(usual, _)| {
+                let up = parts.up(**usual);
+                (from..to).contains(&up) && !parts.is_arm(**usual)
+            });
+            let edges = here.fold(
+                [f32::MAX, f32::MIN, f32::MAX, f32::MIN],
+                |edges, (_, now)| {
+                    let [left, right, back, front] = edges;
+                    [
+                        left.min(now[0]),
+                        right.max(now[0]),
+                        back.min(now[1]),
+                        front.max(now[1]),
+                    ]
+                },
+            );
+            edges[1] - edges[0] + edges[3] - edges[2]
+        })
     }
 
     /// The body is open at the neck, the hands and the feet. That is the same for all shapes.
