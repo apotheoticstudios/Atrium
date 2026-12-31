@@ -268,6 +268,7 @@ export function Outfits({
     />
   )
   const { pieces } = plan
+  const allNew = isFirst(pieces)
   const built = new Set(pieces.map(({ mesh }) => mesh.toLowerCase()))
   // Until the program has looked again, they are still where they were.
   const left: Piece[] = plan.left
@@ -292,7 +293,7 @@ export function Outfits({
     if (one.fixed) return one.fixed
     if (isGone(one)) return one.bare ? 'Invisible in the game while disabled' : ''
     if (lost.has(one.set)) return `Failed. ${lost.get(one.set)}`
-    if (one.why) return `To build. ${isFirst(pieces) ? '' : REASONS[one.why].one}`.trim()
+    if (one.why) return `To build. ${allNew ? '' : REASONS[one.why].one}`.trim()
     // The build itself is not in the game, whatever each outfit says.
     if ((needed && !changed) || !built.has(key)) return ''
     if (hiddenBy(one)) return `Overridden by ${hiddenBy(one)}`

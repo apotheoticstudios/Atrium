@@ -566,7 +566,7 @@ test('what is only for tests is left out, until somebody says what it is', async
   await looked()
   expect(sent.at(-1)!.types).toEqual({ presets: { Zeroed: { kind: 'slim' } } })
   // It stays there as long as somebody can still change their mind.
-  expect(choices('Shapes')).toEqual(['ZeroedSlim. 4% slimmer. For women'])
+  expect(choices('Shapes')).toEqual(['ZeroedSlim. About as big as now. For women'])
   expect(heads()).toEqual(['Left out'])
   await go('Guards')
   await choose(label, 'Zeroed')
