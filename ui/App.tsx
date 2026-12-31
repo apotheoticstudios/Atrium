@@ -61,7 +61,7 @@ import { ProfileSwitch, useSwitch } from './features/ProfileSwitch'
 import { MoveLibrary, Rescue } from './features/Rescue'
 import { shortGame } from './features/skyrim'
 import { useSections } from './features/sections'
-import { FirstStart, resized, Settings, type Theme } from './features/Settings'
+import { FirstStart, resized, Settings, sizesFor, type Theme } from './features/Settings'
 import { Sidebar, type Page } from './features/Sidebar'
 import { Mark, PURGE, setUpNote, sortTools, Tools, type Waits } from './features/Tools'
 import { count, list } from './features/words'
@@ -223,7 +223,12 @@ export function App(props: AppProps) {
   const [turns, setTurns] = useState<PluginLine[][]>([])
   const [started, setStarted] = useKept('started', false)
   const [theme, setTheme] = useKept<Theme>('theme', 'dark')
-  const [size, setSize] = useKept('size', 1)
+  const [wanted, setSize] = useKept('size', 1)
+  /** How wide the window would be at 100 %. */
+  const [width, setWidth] = useState(innerWidth)
+  const sizes = sizesFor(width)
+  /** A smaller window can have no room for the size that was chosen. */
+  const size = sizes.filter((one) => one <= wanted).at(-1) ?? 1
   /** The library keeps the pins of the tools. Purge is not one of them. */
   const [pins, setPins] = useKept('pins', [PURGE])
   const [runs, setRuns] = useKept<Record<string, Record<string, number>>>('runs', {})
@@ -678,17 +683,29 @@ export function App(props: AppProps) {
   }, [theme])
   const { zoom } = props
   useEffect(() => {
-    // A window that cannot do it stays as it is.
-    void zoom?.(size).catch(() => {})
     if (!zoom) return
+    // A window that cannot do it stays as it is.
+    void zoom(size).catch(() => {})
+    let timer: ReturnType<typeof setTimeout>
+    // Only when it is still. Before that, the page can have its old size.
+    const measure = () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => setWidth(innerWidth * size), 200)
+    }
+    measure()
     const press = (e: KeyboardEvent) => {
       const next = (e.ctrlKey || e.metaKey) && !e.altKey && resized(size, e.key)
       if (!next) return
       e.preventDefault()
-      setSize(next)
+      if (sizesFor(innerWidth * size).includes(next)) setSize(next)
     }
+    addEventListener('resize', measure)
     document.addEventListener('keydown', press)
-    return () => document.removeEventListener('keydown', press)
+    return () => {
+      clearTimeout(timer)
+      removeEventListener('resize', measure)
+      document.removeEventListener('keydown', press)
+    }
   }, [zoom, size, setSize])
 
   // Works out files and load order again after every save.
@@ -1646,6 +1663,7 @@ export function App(props: AppProps) {
               at={at}
               {...{ ...settings, theme, setTheme, save, replace, lock }}
               size={zoom && size}
+              sizes={sizes}
               setSize={setSize}
               variants={data.variants}
               refresh={() => perform({ type: 'load' })}

@@ -21,6 +21,11 @@ import { count, list, moment } from './words'
 export type Theme = 'dark' | 'light'
 /** How large everything can be. */
 const SIZES = [0.8, 0.9, 1, 1.1, 1.25, 1.5, 1.75, 2]
+/** Below this width, the pages would be too narrow to read. */
+const NARROWEST = 640
+/** The sizes for a window that is this wide at 100 %. What a browser says about it is rounded. */
+export const sizesFor = (width: number) =>
+  SIZES.filter((one) => one <= 1 || one * NARROWEST <= width + 2)
 /** The size after one of the keys that browsers have for this. */
 export function resized(size: number, key: string) {
   const step = { '+': 1, '=': 1, '-': -1 }[key]
@@ -931,6 +936,7 @@ export function Settings({
   theme,
   setTheme,
   size,
+  sizes,
   setSize,
   save,
   replace,
@@ -945,6 +951,8 @@ export function Settings({
   setTheme: (theme: Theme) => void
   /** Only where it can change. */
   size?: number
+  /** Those that fit into the window. */
+  sizes: number[]
   setSize: (size: number) => void
   /** Every version of a mod in the library. */
   variants: Variant[]
@@ -1094,14 +1102,17 @@ export function Settings({
               set={setTheme}
             />
             {size && (
-              <Line label="Size" about="Ctrl with + or − does the same">
+              <Line
+                label="Size"
+                about="Ctrl with + or − does the same. A larger window has room for larger sizes"
+              >
                 <select
                   className="t-small"
                   aria-label="Size"
                   value={size}
                   onChange={(e) => setSize(Number(e.currentTarget.value))}
                 >
-                  {SIZES.map((one) => (
+                  {sizes.map((one) => (
                     <option key={one} value={one}>
                       {Math.round(one * 100)}%
                     </option>

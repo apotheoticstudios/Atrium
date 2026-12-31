@@ -1,14 +1,13 @@
 /** Goes through all pages and the four windows of the tools, and says what somebody could not read or use: buttons
- * without a name, text that is cut off without a hint, and text with too little contrast. It runs in the window. */
+ * without a name or outside the window, text that is cut off without a hint or squeezed, and text with too little
+ * contrast. It runs in the window, in the size that it has. */
 export async function check({ press, sleep, front }) {
-  const paint = document.createElement('canvas').getContext('2d', { willReadFrequently: true })
-  /** Any colour of CSS as numbers. */
+  /** `rgb(1, 2, 3)` or `color(srgb 0.1 0.2 0.3 / 0.5)`, which are all that WebKit and WebView2 give for our colours. */
   function colour(text) {
-    paint.clearRect(0, 0, 1, 1)
-    paint.fillStyle = text
-    paint.fillRect(0, 0, 1, 1)
-    const [r, g, b, a] = paint.getImageData(0, 0, 1, 1).data
-    return [r, g, b, a / 255]
+    const [r, g, b, a = 1] = text.match(/[\d.e-]+(?=[\s,/)])/g).map(Number)
+    if (text.startsWith('rgb')) return [r, g, b, a]
+    if (text.startsWith('color(srgb ')) return [r * 255, g * 255, b * 255, a]
+    throw new Error('A colour that this does not know: ' + text)
   }
   const over = (top, under) => [0, 1, 2].map((i) => top[i] * top[3] + under[i] * (1 - top[3]))
   function behind(element) {
@@ -35,9 +34,12 @@ export async function check({ press, sleep, front }) {
   function faults(root) {
     const found = []
     for (const e of root.querySelectorAll('button, a, input, select, [role=slider]')) {
-      const names = [e.ariaLabel, e.getAttribute('aria-labelledby'), e.innerText?.trim()]
+      const names = [e.ariaLabel, e.getAttribute('aria-labelledby'), e.textContent.trim()]
       if (isSeen(e) && ![...names, e.labels?.[0]?.innerText].some(Boolean))
         found.push('No name: ' + e.outerHTML.slice(0, 110))
+      const { left, right } = e.getBoundingClientRect()
+      if (isSeen(e) && (left < -1 || right > innerWidth + 1))
+        found.push('Outside the window: ' + (names.find(Boolean) ?? e.outerHTML.slice(0, 110)))
     }
     const texts = document.createTreeWalker(root, NodeFilter.SHOW_TEXT)
     while (texts.nextNode()) {
@@ -50,6 +52,8 @@ export async function check({ press, sleep, front }) {
       // What is off may be weak.
       if (strong < 4.5 && !e.closest(':disabled, [aria-disabled=true]'))
         found.push(`Contrast ${strong.toFixed(1)}: ${what}`)
+      const { width } = e.getBoundingClientRect()
+      if (width < 20 && text.length > 4 && !e.closest('.sr')) found.push('Squeezed: ' + what)
       const isCut = overflow !== 'visible' && e.scrollWidth > e.clientWidth + 1
       if (isCut && !e.closest('[data-hint], [title]')) found.push('Cut off: ' + what)
     }

@@ -14,7 +14,7 @@ import {
   mount,
   press,
 } from './app'
-import { profile, query, saved, text, type, visit, wait } from './app'
+import { profile, query, saved, text, type, until, visit, wait } from './app'
 import { details, file, load as download, nexus, NOW } from './site'
 
 const need = (id: number, more: Partial<NexusDetails['needs'][number]> = {}) => ({
@@ -255,7 +255,18 @@ test('Settings has categories, and opens the one that was used last', async () =
 
 test('everything can be larger, with the keys of a browser too, and it stays so', async () => {
   const sizes: number[] = []
-  const zoom = async (size: number) => void sizes.push(size)
+  let wide = 1280
+  /** A page that is twice as large is half as wide. */
+  const fit = () => {
+    window.innerWidth = Math.floor(wide / sizes.at(-1)!)
+    window.dispatchEvent(new Event('resize'))
+  }
+  const zoom = async (size: number) => {
+    await Promise.resolve()
+    sizes.push(size)
+    fit()
+  }
+  window.innerWidth = wide
   await mount({ zoom })
   await visit('settings', 'App')
   const size = labelled<HTMLSelectElement>('Size')
@@ -273,8 +284,26 @@ test('everything can be larger, with the keys of a browser too, and it stays so'
   expect(chosen()).toBe('175%')
   await mount({ zoom })
   expect(sizes.at(-1)).toBe(1.75)
+
+  // A small window has no room for it, and gets the largest one that fits.
+  wide = 1008
+  await act(async () => fit())
+  await until(() => sizes.at(-1) === 1.5)
+  expect(sizes.at(-1)).toBe(1.5)
+  await visit('settings', 'App')
+  const small = labelled<HTMLSelectElement>('Size')
+  expect(small.value).toBe('1.5')
+  expect([...small.options].at(-1)!.value).toBe('1.5')
+  await key(document.body, '+', ctrl)
+  expect(sizes.at(-1)).toBe(1.5)
+  wide = 1280
+  await act(async () => fit())
+  await until(() => sizes.at(-1) === 1.75)
+  expect(sizes.at(-1)).toBe(1.75)
+
   await key(document.body, '0', ctrl)
   expect(sizes.at(-1)).toBe(1)
+  window.innerWidth = 1024
 })
 
 test('Settings say how many downloads run at once', async () => {

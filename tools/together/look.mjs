@@ -171,25 +171,25 @@ try {
   await close()
   await picture('12 tools after all of it')
 
-  // Twice as large, with the keys that a browser has for it.
+  // As large as this window has room for, with the keys that a browser has for it.
   const wide = await inside(() => innerWidth)
   for (let i = 0; i < 5; i++)
     for (const type of ['keyDown', 'keyUp'])
       await send('Input.dispatchKeyEvent', { type, modifiers: 2, key: '+', code: 'NumpadAdd' })
-  await until('the larger text', async () => (await inside(() => innerWidth)) < wide * 0.55)
+  await until('the larger text', async () => (await inside(() => innerWidth)) < wide / 1.4)
   // The places for a real click are different now.
   const go = (name) =>
     inside((name) => {
       const all = [...document.querySelectorAll('button, a')]
       all.find((e) => [e.innerText.trim(), e.ariaLabel].includes(name)).click()
     }, name)
-  await picture('13 at 200, tools')
+  await picture('13 larger, tools')
   await go('Mods')
-  await picture('13 at 200, mods')
+  await picture('13 larger, mods')
   await go('Tools')
   await go('Run NPC looks')
   await reads('Shapes')
-  await picture('13 at 200, looks')
+  await picture('13 larger, looks')
 } catch (error) {
   bad = error
   await picture('failed').catch(() => {})

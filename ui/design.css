@@ -7655,7 +7655,7 @@ button.picture:hover {
   grid-template-columns: minmax(0, 1fr) auto;
   padding: 6px 0;
 }
-.at-pane .problems > li > div > * {
+.at-pane .problems > li > :is(.t-body, div > *) {
   display: block;
   overflow-wrap: anywhere;
   white-space: normal;
@@ -7667,6 +7667,9 @@ button.picture:hover {
   }
   .at-court {
     padding: 12px 6px 6px;
+  }
+  .at-corner {
+    left: 80px;
   }
   .at-court .top {
     flex-direction: column;
@@ -7701,6 +7704,9 @@ button.picture:hover {
     height: 1px;
     padding: 0;
     clip-path: inset(50%);
+  }
+  .at-card[data-open] > .at-photo {
+    flex-basis: 240px;
   }
   .at-pins {
     grid-template-columns: 1fr;
