@@ -77,6 +77,8 @@ const changesUntilNow = () =>
   read<Before[]>(LOG, []).map((before) => ({ ...before, id: small(before.id) }))
 /** The next save that is loaded gives its settings to all others. */
 const TAKE = '\t'
+/** What waits for a mod that is gone. Off means that nobody wants it any more. */
+const goneOf = (name: string) => small(TAKE + name)
 const order = new Intl.Collator('en', { numeric: true, sensitivity: 'base' })
 type Line = { menu: ModMenu; setting: ModSetting }
 type Use = { menu: ModMenu; setting: ModSetting; value: Value }
@@ -253,6 +255,8 @@ const settingOf = ({ mods }: Found, key: string) => {
 const isOn = (all: Found, key: string) => {
   if (key === TAKE) return all.saves?.take
   if (key === EVERYTHING) return all.saves?.on
+  if (key.startsWith(TAKE))
+    return all.saves?.gone?.some(({ name }) => key === goneOf(name)) || undefined
   const menu = all.mods.find((menu) => key === keyOf(menu))
   return menu ? !menu.leftOut : settingOf(all, key)?.kept
 }
@@ -504,8 +508,12 @@ export function ModSettings({
             const { on } = draft
             const menu = line?.menu ?? files!.mods.find((menu) => key === keyOf(menu))
             const [name, id] = [menu?.name ?? '', line?.setting.id ?? '']
-            const change: InSaves =
-              key === TAKE ? { kind: 'take', on } : { kind: 'keep', name, id, on }
+            const gone = files!.saves?.gone?.find((menu) => key === goneOf(menu.name))
+            const change: InSaves = gone
+              ? { kind: 'forget', name: gone.name }
+              : key === TAKE
+                ? { kind: 'take', on }
+                : { kind: 'keep', name, id, on }
             await desk.ask('setInSaves', { target, change })
           } else {
             const { menu, setting } = line!
@@ -1425,6 +1433,8 @@ export function ModSettings({
               off={busy}
               held={deploy.off}
               take={(on) => flip(TAKE, on)}
+              isForgotten={(name) => goneOf(name) in drafts}
+              forget={(name, on) => flip(goneOf(name), !on)}
             />
           ) : onFresh ? (
             <Take
@@ -1599,6 +1609,8 @@ function EverySave({
   held,
   add,
   take,
+  isForgotten,
+  forget,
 }: {
   saves: Saves
   mods: ModMenu[]
@@ -1611,6 +1623,8 @@ function EverySave({
   held?: string
   add: () => Promise<void>
   take: (on: boolean) => void
+  isForgotten: (name: string) => boolean
+  forget: (name: string, on: boolean) => void
 }) {
   const why = off ?? held ?? (saves.lacks.length ? 'Something is missing for it' : undefined)
   const button = (label: string) => (
@@ -1665,6 +1679,8 @@ function EverySave({
   const names = (some: ModMenu[]) => list(some.map(({ title }) => plain(title)))
   const silent = mods.filter(({ silent, leftOut }) => silent && !leftOut)
   const leftOut = mods.filter(({ leftOut }) => leftOut)
+  const sum = rows.reduce((sum, { kept }) => sum + kept.length, 0)
+  const { gone = [] } = saves
   return (
     <>
       {lacks.length > 0 && <div className="first">{lacks}</div>}
@@ -1677,6 +1693,13 @@ function EverySave({
       {saves.others.length > 0 && (
         <p className="t-body warning">
           {list(saves.others)} does the same, so Atrium sets nothing. Use only one of them.
+        </p>
+      )}
+      {sum > 0 && !saves.others.length && (
+        <p className="t-body">
+          {`${count(sum, 'setting')} of ${count(rows.length, 'mod')} ${sum > 1 ? 'count' : 'counts'} in every save.`}
+          {failed.length > 0 &&
+            ` ${failed.length.toLocaleString('en-US')} could not be set the last time.`}
         </p>
       )}
       {failed.length > 0 && (
@@ -1723,6 +1746,31 @@ function EverySave({
       )}
       {leftOut.length > 0 && (
         <p className="t-small muted">Each save keeps its own: {names(leftOut)}</p>
+      )}
+      {gone.length > 0 && (
+        <Part
+          title="Waiting for their mods"
+          about="These mods are off or gone. Their settings are kept until they are back."
+        >
+          <ul className="at-facts">
+            {gone.map(({ name, title, settings }) => (
+              <li key={name}>
+                <div className="t-body">{plain(title)}</div>
+                <span className="t-small muted">
+                  {isForgotten(name) ? 'Forgotten when you save' : count(settings, 'setting')}
+                </span>
+                <Tool
+                  label={
+                    (isForgotten(name) ? 'Keep' : 'Forget') + ' the settings of ' + plain(title)
+                  }
+                  onClick={() => forget(name, !isForgotten(name))}
+                >
+                  {isForgotten(name) ? 'Keep' : 'Forget'}
+                </Tool>
+              </li>
+            ))}
+          </ul>
+        </Part>
       )}
     </>
   )

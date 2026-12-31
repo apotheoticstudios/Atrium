@@ -1634,6 +1634,34 @@ test('one page has what is set in every save, and what was not', async () => {
   expect(row('Twin').textContent).toContain('Only in the game')
 })
 
+test('the page counts what is set, and forgets the settings of a mod that is gone', async () => {
+  const gone = [
+    { name: 'OldLamps', title: 'Old Lamps', settings: 4 },
+    { name: 'Tents', title: 'Tents', settings: 1 },
+  ]
+  const mods = { ...MODS, mods: [...MODS.mods, FROST], saves: { ...SAVES, gone } }
+  const { saves } = await open({ mods })
+  await act(async () => lineOf('In every save')!.click())
+  expect(say()).toContain(
+    '2 settings of 1 mod count in every save. 1 could not be set the last time.',
+  )
+  const waiting = () =>
+    [...document.querySelectorAll<HTMLElement>('.at-mcm .part')]
+      .find((part) => part.textContent!.startsWith('Waiting for their mods'))!
+      .querySelectorAll('li')
+  expect([...waiting()].map((li) => li.textContent)).toEqual([
+    'Old Lamps4 settingsForget',
+    'Tents1 settingForget',
+  ])
+  await press('Forget the settings of Old Lamps')
+  expect(waiting()[0]!.textContent).toBe('Old LampsForgotten when you saveKeep')
+  await press('Keep the settings of Old Lamps')
+  expect(waiting()[0]!.textContent).toContain('4 settings')
+  await press('Forget the settings of Old Lamps')
+  await saveAll()
+  expect(saves).toEqual([{ kind: 'forget', name: 'OldLamps' }])
+})
+
 test('settings in saves say what is missing', async () => {
   const mods: ModSettings = { ...MODS, saves: { ...SAVES, engine: 'ready', seen: false } }
   await open({ mods, list: async () => {} })

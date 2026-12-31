@@ -115,6 +115,8 @@ pub enum InSaves {
     Take { on: bool },
     /// One setting, all of a mod if there is no ID, or everything if there is no name.
     Keep { name: String, id: String, on: bool },
+    /// Drops all of a mod that is gone.
+    Forget { name: String },
 }
 /// A setting that another profile has, by the name of its mod.
 #[derive(Debug, Serialize)]
@@ -344,6 +346,7 @@ impl Store {
             }
             InSaves::Take { on } => ("take", vec![word(on)]),
             InSaves::Keep { name, id, on } => ("keep", vec![&**name, id, word(on)]),
+            InSaves::Forget { name } => ("forget", vec![&**name]),
         };
         let _guard = library::lock(&self.1)?;
         let data = self.deployed_data(&target.id, true)?;
@@ -1425,7 +1428,8 @@ mod tests {
         let keep = json!({ "kind": "keep", "name": "Oak", "id": "a\tb", "on": false });
         change(&mut world, keep).unwrap();
         change(&mut world, json!({ "kind": "take", "on": true })).unwrap();
-        let all = json!(["on", "keep Oak a\tb false\ntake true\n"]);
+        change(&mut world, json!({ "kind": "forget", "name": "Elm" })).unwrap();
+        let all = json!(["on", "keep Oak a\tb false\ntake true\nforget Elm\n"]);
         assert_eq!(saves(&mut world), all);
         // It is in no folder that all profiles share, and goes along in a mod of settings.
         deploy(&mut world, None);

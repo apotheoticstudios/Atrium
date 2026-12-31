@@ -28,6 +28,7 @@ atrium-settings set   <Data folder> <mod> <setting> <value> [<first>]
 atrium-settings reset <Data folder> <mod> <setting> [<first>]
 atrium-settings keep  <Data folder> <mod or \"\"> <setting or \"\"> <true or false>
 atrium-settings take  <Data folder> <true or false>
+atrium-settings forget <Data folder> <mod>
 atrium-settings make  <output folder>
 
 `list` prints the menus of all mods that use MCM Helper, the settings files of SKSE plugins, the
@@ -40,6 +41,7 @@ these to the file that is there. If a mod brought settings for the menu of anoth
 a collection do, they are the defaults, and `reset` goes back to them.
 `keep` says whether our part in the game sets this setting in every save, or all of a mod, or
 anything at all. With `take`, the next save that is loaded gives all its settings to the others.
+`forget` drops all that is set in every save for a mod, such as one that is gone.
 `make` writes a mod with our part in the game, if AtriumSettings.dll is beside this program.
 Close the game before a change: it reads these files only when it starts, and writes the one with
 the hotkeys anew.";
@@ -67,6 +69,9 @@ fn run(args: &[&str]) -> Result<(), String> {
     }
     if let ["take", data, on @ ("true" | "false")] = *args {
         return saves::take(Path::new(data), on == "true");
+    }
+    if let ["forget", data, name] = *args {
+        return saves::forget(Path::new(data), name);
     }
     let (data, change, first) = match *args {
         ["list", data] => (data, None, None),

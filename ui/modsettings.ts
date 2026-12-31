@@ -94,12 +94,15 @@ export type Saves = {
   seen: boolean
   /** Other mods that do the same. With one of them, it sets nothing. */
   others: string[]
+  /** What waits for a mod that is not there any more. An older program does not know it. */
+  gone?: { name: string; title: string; settings: number }[]
 }
 /** Without an ID it is a whole mod, and without a name it is everything. */
 export type InSaves =
   | { kind: 'add' }
   | { kind: 'take'; on: boolean }
   | { kind: 'keep'; name: string; id: string; on: boolean }
+  | { kind: 'forget'; name: string }
 /** What another profile has there, by the name of the mod. */
 export type Theirs = { name: string; id: string; value: Value }
 export type ModSettings = {

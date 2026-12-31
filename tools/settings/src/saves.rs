@@ -36,6 +36,15 @@ pub struct Saves {
     seen: bool,
     /// Other tools that restore settings too. With one of them, it sets nothing.
     others: Vec<String>,
+    /// What waits for a mod that is not in Data any more.
+    gone: Vec<Gone>,
+}
+
+#[derive(Serialize)]
+struct Gone {
+    name: String,
+    title: String,
+    settings: usize,
 }
 
 fn own_engine() -> Option<PathBuf> {
@@ -91,6 +100,7 @@ pub fn read(
         take: has("take"),
         seen: seen.iter().any(|line| line[0] == "menu"),
         others: others.map(|line| line[1].clone()).collect(),
+        gone: Vec::new(),
     });
     let lacking = match engine {
         None => Some("The mod keeps it in the save, not in a file."),
@@ -114,15 +124,29 @@ pub fn read(
         if !crate::menus::is_wanted(script, only) {
             continue;
         }
-        // Its mod is gone. The file keeps what is known, for the day when it is back.
-        if !unseen && !data.join(plugin).is_file() {
-            continue;
-        }
+        let is_gone = !unseen && !data.join(plugin).is_file();
         let same = |line: &&Vec<String>| is_of(line, script);
         let own: Vec<_> = wishes.iter().filter(same).collect();
         let first: Vec<_> = brought.iter().filter(same).collect();
         let plugin = plugin.rsplit_once('.').map_or(&**plugin, |(name, _)| name);
         let shown = |text: &str| texts.translate(plugin, text);
+        let title = if texts::is_unknown(title, &shown(title)) {
+            plugin.into()
+        } else {
+            shown(title)
+        };
+        // The file keeps what is known, for the day when it is back.
+        if is_gone {
+            let settings = own.iter().filter(|line| line[0] == "set").count();
+            if let Some(saves) = menus.saves.as_mut().filter(|_| settings > 0) {
+                saves.gone.push(Gone {
+                    name: script.clone(),
+                    title,
+                    settings,
+                });
+            }
+            continue;
+        }
         let mut pages = pages(&menu, &own, &first, on || lacking.is_some(), shown);
         if let Some(why) = lacking {
             for setting in pages.iter_mut().flat_map(|page| &mut page.settings) {
@@ -143,11 +167,7 @@ pub fn read(
         if !pages.is_empty() {
             menus.mods.push(Mod {
                 name: script.clone(),
-                title: if texts::is_unknown(title, &shown(title)) {
-                    plugin.into()
-                } else {
-                    shown(title)
-                },
+                title,
                 pages,
                 left_out: own.iter().any(|line| line[..] == ["off", &*line[1]]),
                 silent: menu.iter().any(|line| failure(line) == Some("silent")),
@@ -492,6 +512,13 @@ pub fn take(data: &Path, on: bool) -> Result<(), String> {
     if on {
         wishes.insert(0, vec!["take".into()]);
     }
+    write(data, wishes)
+}
+
+/// Nothing is set for this menu any more.
+pub fn forget(data: &Path, script: &str) -> Result<(), String> {
+    let mut wishes = lines(data, WISHES)?;
+    wishes.retain(|line| !is_of(line, script));
     write(data, wishes)
 }
 

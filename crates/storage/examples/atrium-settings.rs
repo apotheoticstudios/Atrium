@@ -15,7 +15,7 @@ fn main() {
         fs::write(part, "code").unwrap();
         return fs::write(saves, "").unwrap();
     }
-    if ["keep", "take"].contains(&what) {
+    if ["keep", "take", "forget"].contains(&what) {
         let text = format!("{}{what} {}\n", read(&saves).unwrap(), args[2..].join(" "));
         return fs::write(saves, text).unwrap();
     }

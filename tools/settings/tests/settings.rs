@@ -1002,9 +1002,16 @@ fn menus_that_live_in_the_save_are_shown_and_changed() {
     // It does not count without our part in the game.
     assert_eq!(data.list().get("saves"), None);
     data.write("SKSE/Plugins/AtriumSettings.dll", "1");
-    // Without its plugin, the mod is gone.
+    // Without its plugin, the mod is gone. What is wanted waits for it, until somebody forgets it.
     assert_eq!(data.list()["mods"][0]["name"], "LampMenu");
     assert_eq!(data.list()["mods"][1], Value::Null);
+    let gone = json!([{ "name": "RainMenu", "title": "Rain", "settings": 1 }]);
+    assert_eq!(data.list()["saves"]["gone"], gone);
+    data.run("forget", &["RainMenu"]).unwrap();
+    assert_eq!(data.list()["saves"]["gone"], json!([]));
+    let line = "set\tRainMenu\t$Rain\t\tDrops\tslider\t0.3\t0.1\n";
+    assert_eq!(data.text(WISHES), wishes.replace(line, ""));
+    data.write(WISHES, &wishes);
     data.write("Rain.esm", "");
     let mut texts = vec![0xff, 0xfe];
     let words = "$Lamp\tMagic Lamp\r\n$Rain\tWeather\r\n";
