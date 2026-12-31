@@ -4,6 +4,7 @@ import { Acts, Bench, Choices, Find, Part, Switch, Tiles, type Tile } from './Be
 import {
   apart,
   Everybody,
+  NOBODY,
   Kept,
   ONE,
   Other,
@@ -81,9 +82,8 @@ export function Looks({
   const [at, setAt] = useState(first ? ONE + first.ids[0] : EVERYONE)
   const [query, setQuery] = useState('')
   const frame = { title: 'NPC looks', close, note: children }
-  // What nobody should get by chance is still wanted when nothing else is left to undo.
-  const none = is && all.without ? { ...NONE, without: all.without } : NONE
-  const acts = { maker, none, off, deploy }
+  const nothing = !all.everybody && !all.rules.length && all.player === null && !all.heights
+  const acts = { maker, none: NONE, idle: nothing && !is?.saved, off, deploy }
   const { lines, dressed } = useMemo(() => inOrder(is), [is])
   const pictures = usePictures(async (textures) => {
     const all = await maker.tattoos(textures)
@@ -93,6 +93,8 @@ export function Looks({
     const past = maker.memory({
       /** What a group had before it was turned off in this window. */
       rules: {} as Record<string, LooksRule | undefined>,
+      /** All groups that had something of their own before everybody was turned off. */
+      groups: [] as LooksRule[],
       /** Those whose page was open. */
       people: {} as Record<string, Chosen>,
     })
@@ -115,13 +117,12 @@ export function Looks({
   const { everybody, rules, player, heights = false } = all
   const choose = (next: LooksRules) =>
     maker.choose({ ...next, rules: apart(next.rules, is.groups) })
-  const empty = !everybody && !rules.length && player === null && !heights
   const { plan, needed } = is
   const [shapes, skins] = [merge(is.presets), is.skins].map(
     (list) => list.filter(({ fits }) => fits).length,
   )
   // Without it, everybody can still look as before again.
-  const needs = empty && needed ? [] : (plan?.needs ?? [])
+  const needs = nothing && needed ? [] : (plan?.needs ?? [])
   const missing = needs.some((need) => need.startsWith(RACEMENU.name))
   const done = needed ? ' once you save.' : ', and it is saved.'
   const state = saving
@@ -144,13 +145,13 @@ export function Looks({
                   : 'The shape of your character is not in this profile any more.'
                 : heights
                   ? `Everybody gets a height of their own${done}`
-                  : !empty
-                    ? 'Nobody gets a look with this list.'
+                  : !nothing
+                    ? 'Nobody gets a new look with this list.'
                     : needed
                       ? 'Everybody looks as before again once you save.'
                       : shapes || skins
-                        ? `${count(shapes!, 'shape')} and ${count(skins!, 'skin')} fit the bodies of this profile.`
-                        : 'No shape or skin fits the bodies of this profile. Install one, then deploy.'
+                        ? `Your mods have ${count(shapes!, 'shape')} and ${count(skins!, 'skin')} that fit.`
+                        : 'Your mods have no shape or skin that fits. Install one, then deploy.'
   const why = off ?? (needs.length ? 'Install what is missing first' : undefined)
 
   const place = ({ name }: { name: string }) => is.groups.findIndex((one) => one.name === name)
@@ -223,7 +224,13 @@ export function Looks({
     const old = past.rules
     if (on) return setRule(old[at])
     old[at] = rule
-    setRule({ ...plain, chance: 25, stay: true })
+    setRule(everybody ? { ...plain, chance: 25, stay: true } : undefined)
+  }
+  /** Single people keep what was chosen for them alone. */
+  const turnAll = (on: boolean) => {
+    if (!on) past.groups = shared
+    const groups = on && !shared.length ? past.groups : on ? shared : []
+    choose({ ...all, everybody: on, rules: [...personal, ...groups] })
   }
   /** Exactly this for the people of a rule, or what others get without any. */
   const give = (rule: LooksRule, now: Partial<LooksRule>) => {
@@ -339,7 +346,7 @@ export function Looks({
     give: { name: 'Choose a look', go: (who: Chosen) => meet(together(personal, who)) },
   }
   const found = query.trim()
-  const zero = empty && !needed
+  const zero = nothing && !needed
   const own = groups.flatMap(({ name }) => shared.find((one) => one.name === name) ?? [])
   /** Tattoos to choose from, with those for another body at the end. */
   const paints = (sexes: Sex[]) =>
@@ -356,6 +363,13 @@ export function Looks({
         ].join('. '),
         words: mod,
       }))
+  /** "58 of 120 people" */
+  const getting = (name: string) => {
+    const those = lines.filter(({ group }) => group === name)
+    const some = those.filter(({ shape, skin, paints }) => shape || skin || paints.length)
+    const size = groups.find((one) => one.name === name)?.npcs ?? 0
+    return plan && !looking && `${some.length.toLocaleString('en-US')} of ${people(size)}`
+  }
   const textures = new Map(is.paints.map(({ name, texture }) => [name, texture]))
   /** The same with a picture of each, if the program can draw them. */
   const drawn = <Set extends { all: Tile[] }>(set: Set) =>
@@ -501,7 +515,7 @@ export function Looks({
             title="Tattoos"
             label={`Tattoos of ${rule.name}`}
             find="Find a tattoo"
-            about={rule.paints.length > 0 && 'They can have one of their group as well.'}
+            about={rule.paints.length > 0 && 'They can also get a tattoo from their group.'}
             {...drawn(some('paints', inks, []))}
           />
         )}
@@ -582,10 +596,10 @@ export function Looks({
               go={open('clothing', undefined, knownAs(guest, those))}
             />
           )}
-          {!found && group && (everybody || rule) && (
+          {!found && group && (everybody || rule || past.rules[at]) && (
             <Switch
               label={`A look for ${group.name}`}
-              on={!rule?.stay}
+              on={rule ? !rule.stay : everybody}
               disabled={saving}
               set={turn}
             />
@@ -595,7 +609,7 @@ export function Looks({
               label="A look for everyone"
               on={everybody}
               disabled={saving || (!everybody && !shapes && !skins)}
-              set={(on) => choose({ ...all, everybody: on })}
+              set={turnAll}
             />
           )}
         </>
@@ -637,6 +651,7 @@ export function Looks({
               Press one to turn it off, then nobody gets it by chance. You can still choose it for a
               group or a person.
               {bag.key === 'skins' && ' People who get no other skin keep the one they have now.'}
+              {bag.key === 'paints' && ' Only groups that you give tattoos to have any.'}
             </p>
             <Choices
               title={`${count(bag.fit.size, bag.what)} for the bodies of this profile`}
@@ -654,7 +669,7 @@ export function Looks({
             />
           </>
         ) : rule?.stay ? (
-          <p className="t-body muted">They stay as they are now.</p>
+          <p className="t-body muted">They keep the look that they have in the game.</p>
         ) : at === YOU ? (
           <>
             <p className="t-body">
@@ -832,16 +847,13 @@ export function Looks({
               {own.length > 0 && (
                 <ul className="at-facts groups">
                   {own.map((rule) => {
-                    const n = plan?.rules.find(({ name }) => name === rule.name)
                     return (
                       <li key={rule.name}>
                         <button className="at-link t-body" onClick={() => go(rule.name)}>
                           {rule.name}
                         </button>
                         <span className="t-small muted">{summary(rule)}</span>
-                        <span className="t-small muted">
-                          {n && !looking ? people(Math.max(n.shapes, n.skins, n.paints)) : ''}
-                        </span>
+                        <span className="t-small muted">{getting(rule.name)}</span>
                       </li>
                     )
                   })}
@@ -1015,12 +1027,8 @@ function summary({ presets, skins, paints, chance, stay }: LooksRule) {
 }
 
 function about(one: NonNullable<NonNullable<Mirror['is']>['plan']>['npcs'][number]) {
-  const texts = [
-    ...(one.shape ? [`Shape: ${one.shape}`] : []),
-    ...(one.skin ? [`Skin: ${one.skin}`] : []),
-    ...one.paints.map((paint) => `Tattoo: ${paint}`),
-  ]
-  if (texts.length) return texts.join('. ')
-  const why = new Set([one.shape_by, one.skin_by])
-  return `Nothing: ${[...why].join('. ')}`
+  const things = [one.shape, one.skin, ...one.paints].filter(Boolean)
+  if (things.length) return things.join(' + ')
+  const why = new Set([one.shape_by, one.skin_by].filter((by) => by !== NOBODY))
+  return ['As in the game', ...(why.size ? [[...why].join('. ')] : [])].join(': ')
 }

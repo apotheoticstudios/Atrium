@@ -40,7 +40,7 @@ test('a build says how far it is, how long it takes, and can be stopped', async 
       newest: async () => ({ target, open: true, name: 'Default' }),
       added: async () => {},
       deploy: async () => {},
-      show: (note) => note && notes.push(note),
+      show: (note) => typeof note === 'object' && note && notes.push(note),
     })
     return null
   }
@@ -133,7 +133,8 @@ test('after a build the note says why something failed, and only the last choice
       newest: async () => ({ target, open: true, name: 'Default' }),
       added: async () => {},
       deploy: async () => {},
-      show: (note) => note && notes.push(note as (typeof notes)[number]),
+      show: (note) =>
+        typeof note === 'object' && note && notes.push(note as (typeof notes)[number]),
     })
     return null
   }

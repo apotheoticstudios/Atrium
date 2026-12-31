@@ -13,12 +13,10 @@ export const KINDS: Record<Kind, string> = {
 }
 export const kinds = Object.entries(KINDS) as [Kind, string][]
 export const title = (plugin: string) => plugin.replace(/\.es[mpl]$/i, '')
+/** Why it can be fine or simple clothes. */
+export const FINE_OR_SIMPLE = 'nothing says if it is fine or simple'
 /** Why the program cannot sort clothes that somebody can wear all the same, such as a plain coat. */
-const WEARABLE = [
-  'nothing says if it is fine or simple',
-  'its name says fine and simple',
-  'it has pieces of several kinds',
-]
+const WEARABLE = [FINE_OR_SIMPLE, 'its name says fine and simple', 'it has pieces of several kinds']
 /** Outfits only have a name such as `SteelGuardOutfit`, for the one who made the mod. */
 export function nameOf(name: string) {
   if (!/^\w*([a-z\d][A-Z]|_)\w*$/.test(name)) return name

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { useKept } from '../kept'
 import type { Choice, OutfitAnswers, Outfits } from '../outfits'
 import type { Desk } from '../requests'
@@ -91,7 +91,7 @@ export function useOutfits({
   added: () => Promise<unknown>
   /** Deploys, and then does this. */
   deploy: (after: () => unknown) => Promise<unknown>
-  show: (note: Note | null) => void
+  show: Dispatch<SetStateAction<Note | null>>
 }) {
   const [plan, setPlan] = useState<{ profile: string; is: Outfits; choice: Choice; of: object }>()
   const [error, setError] = useState('')
@@ -107,7 +107,12 @@ export function useOutfits({
   const latest = useRef({ choice, plan })
   latest.current = { choice, plan }
 
-  const choose = (choice: Choice) => setKept({ ...kept, [profile!]: choice })
+  /** What the last build said, which is not true any more after a change. */
+  const said = useRef<Note>(undefined)
+  const choose = (choice: Choice) => {
+    show((now) => (now && now === said.current ? null : now))
+    setKept({ ...kept, [profile!]: choice })
+  }
   const free = there && !!desk && !!deployed && !busy && !building
   const about = [free, profile, deployed, choice]
   const open = useRef(about)
@@ -175,7 +180,7 @@ export function useOutfits({
                   ? `${first.why} ${first.fix}`
                   : 'The outfit builder in Tools says which.',
               }
-            : { kind: 'check', title: 'The outfits fit your body', text },
+            : (said.current = { kind: 'check', title: 'The outfits fit your body', text }),
         )
       if (made === 'same') return say('Nothing had to change.')
       await added()

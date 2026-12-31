@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import type { Clothing, ClothingRules } from '../clothing'
 import { useKept } from '../kept'
 import type { Looks, LooksPlayed, LooksRules } from '../looks'
@@ -15,14 +15,18 @@ type Craft<Rules, Is> = {
   none: Rules
   look: (desk: Desk, of: { target: Target; rules: Rules }) => Promise<Is>
   keep: (desk: Desk, of: { target: Target; rules: Rules }) => Promise<MadeMod>
-  words: { saved: string; failed: string; gone: string; used: string }
+  /** Whether anybody in the game is not as before. */
+  gives: (is: Is, rules: Rules) => boolean
+  words: { saved: string; failed: string; gone: string; used: string; nobody: string }
 }
 const CLOTHES: Craft<ClothingRules, Clothing> = {
   key: 'clothing',
   none: { rules: [], clothes: {} },
   look: (desk, of) => desk.ask('clothing', of),
   keep: (desk, of) => desk.ask('keepClothing', of),
+  gives: ({ plan }) => !!plan?.npcs.length,
   words: {
+    nobody: 'Nobody gets new clothes with this list.',
     saved: 'The clothes are saved',
     failed: 'Can’t save the clothes',
     gone: 'Everybody wears their own clothes again.',
@@ -34,7 +38,12 @@ const LOOKS: Craft<LooksRules, Looks> = {
   none: { everybody: false, rules: [], player: null },
   look: (desk, of) => desk.ask('looks', of),
   keep: (desk, of) => desk.ask('keepLooks', of),
+  gives: ({ plan }, { player, heights }) =>
+    player !== null ||
+    !!heights ||
+    !!plan?.npcs.some(({ shape, skin, paints }) => shape || skin || paints.length),
   words: {
+    nobody: 'Nobody gets a new look with this list.',
     saved: 'The looks are saved',
     failed: 'Can’t save the looks',
     gone: 'Everybody looks as before again.',
@@ -67,7 +76,7 @@ type Maker = {
   turnOff: (variantId: string) => void
   /** Deploys, and then does this. */
   deploy: (after: () => unknown) => Promise<unknown>
-  show: (note: Note | null) => void
+  show: Dispatch<SetStateAction<Note | null>>
 }
 
 /** Dresses people by rules, with the program for that. */
@@ -114,7 +123,13 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
   const [turn, setTurn] = useState(0)
   const [kept, setKept] = useKept<Record<string, Rules>>(craft.key, {})
   const rules = (profile && kept[profile]) || none
-  const choose = (rules: Rules) => setKept({ ...kept, [profile!]: rules })
+  /** What the last save said, which is not true any more after a change. */
+  const said = useRef<Note>(undefined)
+  const unsay = () => show((now) => (now && now === said.current ? null : now))
+  const choose = (rules: Rules) => {
+    unsay()
+    setKept({ ...kept, [profile!]: rules })
+  }
   const memory = useRef<Record<string, object>>({})
   const works = useRef(false)
   const latest = useRef(rules)
@@ -163,17 +178,19 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
     try {
       const target = await save()
       const rules = latest.current
+      const used = now && !craft.gives(now.is, rules) ? words.nobody : words.used
       const { name, made, id } = await craft.keep(desk!, { target, rules })
       const own = await newest(target.id)
       if (!own) return
-      const say = (text: string) => show({ kind: 'check', title: words.saved, text })
+      const say = (text: string) =>
+        show((said.current = { kind: 'check', title: words.saved, text }))
       if (made === 'same') return say('Nothing had to change.')
       if (made === 'nothing' && id && own.open) turnOff(id)
       if (made !== 'nothing') await added()
       if (!own.open) return say(`Deploy ${own.name} to use ${name}.`)
       works.current = false
       setSaving(false)
-      await deploy(() => say(made === 'nothing' ? words.gone : words.used))
+      await deploy(() => say(made === 'nothing' ? words.gone : used))
     } catch (err) {
       const { code, message } = failure(err)
       if (code !== 'CANCELLED') show({ kind: 'cross', title: words.failed, text: message })
@@ -186,6 +203,7 @@ function useCraft<Rules, Is extends { saved: Rules | null }>(
   async function tell(what: 'neverChange' | 'followersToo', of: object) {
     try {
       await desk!.ask(what, { profileId: profile!, ...of })
+      unsay()
       told()
     } catch (err) {
       setNow(undefined)

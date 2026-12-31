@@ -44,14 +44,14 @@ const known: { file: RegExp; icon?: IconName; use: string }[] = [
   { file: /xlodgen/i, use: 'Distant terrain' },
   { file: /^loot\b/i, use: 'Load order' },
   { file: /^atrium.clothing/i, icon: 'clothing', use: 'New clothes for people' },
-  { file: /^atrium.outfits/i, icon: 'outfits', use: 'Clothing for your body' },
+  { file: /^atrium.outfits/i, icon: 'outfits', use: 'Clothes that fit your body' },
   { file: /^atrium.looks/i, icon: 'looks', use: 'Shapes and skins for people' },
-  { file: /^atrium.settings/i, icon: 'menus', use: 'Settings of all mods' },
+  { file: /^atrium.settings/i, icon: 'menus', use: 'The settings of all mods' },
   { file: /wrye/i, use: 'Merging changes' },
   { file: /synthesis/i, use: 'Patches' },
 ]
 const about = (tool: Program) => known.find(({ file }) => file.test(fileName(tool.path)))
-const uses = (tool: Program) => (tool.id === PURGE ? 'Undoing a deploy' : (about(tool)?.use ?? ''))
+const uses = (tool: Program) => (tool.id === PURGE ? 'Undoes a deploy' : (about(tool)?.use ?? ''))
 
 /** The drawing of a tool that Atrium knows, or its first letter. */
 export function Mark({ tool }: { tool: Program }) {

@@ -83,6 +83,7 @@ export function Acts<Rules>({
   deploy,
   supply,
   first,
+  idle,
 }: {
   maker: {
     is?: { needed: boolean; saved: Rules | null }
@@ -95,6 +96,8 @@ export function Acts<Rules>({
     save: () => void
   }
   none: Rules
+  /** Without anything else, what was chosen changes nothing, so there is nothing to undo. */
+  idle?: boolean
   /** Why nothing can be saved or deployed now. */
   off?: string
   /** Puts the profile into the game first. It is there already without this. */
@@ -128,7 +131,7 @@ export function Acts<Rules>({
     )
   return (
     <>
-      {!same(rules, is.saved ?? none) && (
+      {!idle && !same(rules, is.saved ?? none) && (
         <button
           className="at-btn t-strong"
           disabled={saving}

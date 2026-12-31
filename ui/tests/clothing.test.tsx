@@ -167,7 +167,7 @@ test('each group can have something else, or nothing', async () => {
   await until(() => status().startsWith('2 people'))
   await open('Farmers')
   await press('New clothes for Farmers')
-  expect(text('.at-pane')).toBe('They keep the clothes that they wear now.')
+  expect(text('.at-pane')).toBe('They wear their own clothes from the game.')
   await open('Guards')
   expect(chosen('Clothes for Guards')).toEqual(['Automatic'])
   expect(chosen('Mods for Guards')).toEqual(['All new clothes'])
@@ -405,6 +405,7 @@ test('it only offers groups that are in the game, and finds somebody in a long l
   await open('Guards')
   expect(lines()).toHaveLength(100)
   expect(text('.at-pane')).toContain('And 50 more.')
+  expect(text('.at-pane')).not.toContain('Who keeps their own clothes')
   await find('guard 149')
   expect(lines()).toEqual([['Guard 149 (Guards)', 'Plate']])
   expect(text('.at-pane')).not.toContain('more. Search')
@@ -547,6 +548,37 @@ const pictured = (name: string) =>
     .find((tile) => tile.querySelector('.name')?.textContent === name)
     ?.querySelector('img')
     ?.getAttribute('src')
+
+test('a group says who keeps their own clothes, and why', async () => {
+  const plan = PLAN.plan!
+  const why = 'can follow you, and keeps the gear that you give'
+  const not = [{ id: '0x900', other_records: [], name: 'Lydia', rule: 'Guards', why }]
+  await made(({ rules }) => {
+    const npcs = plan.npcs.slice(0, 100).map((one) => {
+      const own = rules.find(({ who }) => who.npcs?.includes(one.id))
+      return own ? { ...one, rule: own.name } : one
+    })
+    return { ...SHOP, groups: PLAN.groups, plan: { ...plan, npcs, not } }
+  })
+  await press('Dress everyone')
+  await looked()
+  await open('Guards')
+  const kind = 'these mods have nothing of the kind that they wear now.'
+  expect(text('.at-pane .part')).toContain(
+    `Who keeps their own clothes1 person: ${why}. 49 people: ${kind}`,
+  )
+  // Somebody with clothes of their own is in no group for the program, so the number is not known.
+  await press('Guard 3')
+  await press('Choose clothes: Guard 3')
+  await choose('Clothes for Guard 3', 'Silk Dress')
+  await looked()
+  await open('Guards')
+  expect(text('.at-pane .part')).toContain(`Some people: ${kind}`)
+  // With a kind of their own they all get it, or the program says why not.
+  await choose('Clothes for Guards', 'Fine clothes')
+  await looked()
+  expect(text('.at-pane .part')).not.toContain(kind)
+})
 
 test('one person can get exactly one outfit, by its picture', async () => {
   const sent = await made(() => SHOP)
@@ -916,7 +948,7 @@ test('a press on a name says who decides what somebody wears', async () => {
   await open('Guards')
   await press(name)
   await until(() => card().startsWith('Clothes'))
-  const later = 'What you changed in this list is not in here before you save.'
+  const later = 'This is from your last save. New changes show here after the next one.'
   const gets = 'Silk.esp, Wool.espMany of themRobeSome of them'
   expect(card()).toBe('ClothesRags, their own' + 'Choose clothesNever change' + later + gets)
   await press('Save and deploy')

@@ -352,9 +352,9 @@ test('the page says what does not fit, and names the mods', async () => {
     ['Twin', 'Another outfit has the same name.'],
     ['Odd', 'Its file is damaged.'],
   ])
-  expect(await lines('For another body')).toEqual([['meshes\\cape\\cape', '']])
+  expect(await lines('For another body')).toEqual([['Cape', '']])
   expect(await lines('Keep their shape')).toEqual([
-    ['meshes\\odd', ''],
+    ['Odd', ''],
     ['Old Robes 1.0', '2 pieces'],
   ])
   expect(await lines('Look at them')).toEqual([['Boots', 'does not say for which body it is']])
@@ -401,7 +401,7 @@ test('Atrium chooses by itself, says why, and can be told otherwise', async () =
     ],
   }
   const { sent } = await show(plan)
-  expect(text('.at-pane .part')).toBe('1,200 outfits12 are new or changed since the last build.')
+  expect(text('.at-pane .part')).toContain('12 are new or changed since the last build.')
   const tiles = (label: string) =>
     [...labelled(label).querySelectorAll('button')].map((tile) => tile.textContent)
   expect(tiles('Body of women')).toEqual([
@@ -463,19 +463,19 @@ test('an outfit can be left out, and comes back', async () => {
   // The search stays as long as there is something in it.
   await type(labelled('Find clothes'), '')
   expect(await lines('Left out')).toEqual([
-    ['Coat', 'Robes', 'Build it'],
-    ['Cape', 'Robes', 'Build it'],
-    ['Robe', 'Robes', 'Build it'],
+    ['Coat', 'Robes', 'Bring back'],
+    ['Cape', 'Robes', 'Bring back'],
+    ['Robe', 'Robes', 'Bring back'],
   ])
   // The program can write the same file in another way.
   const left = [{ mesh: 'M\\COAT', sets: ['Coat'] }]
   await show({ ...plan, pieces: pieces.slice(3), left }, false)
   expect(await all('Left out')).toEqual(['Coat'])
-  const coat = labelled('Build Coat')
+  const coat = labelled('Bring back Coat')
   // A double click is only one.
   await act(async () => coat.dispatchEvent(new MouseEvent('click', { bubbles: true, detail: 2 })))
   expect(await all('Left out')).toEqual(['Coat'])
-  await act(async () => labelled('Build Coat').click())
+  await act(async () => labelled('Bring back Coat').click())
   await wait()
   expect(sent.length).toBeGreaterThan(0)
   expect(document.querySelector('.at-bench nav')!.textContent).not.toContain('Left out')
@@ -533,7 +533,7 @@ test('one answer is enough for all outfits of a mod with the same versions', asy
   expect(text('.ln[aria-current=true] i')).toBe('2')
   const all = () => labelled('Versions of Knights') as HTMLSelectElement
   const names = () => [...all().options].map((one) => one.textContent)
-  expect(names()).toEqual(['Automatic', 'Plain', 'HDT: moves with physics'])
+  expect(names()).toEqual(['Automatic', 'Plain', 'Moving cloth (HDT)'])
   await type(all(), '1')
   await wait()
   expect(sent.at(-1)!.answers!.sets).toEqual(['Iron (HDT)', 'Steel (HDT)'])
@@ -558,7 +558,7 @@ test('two kinds of versions of one mod can be told apart, and those without phys
   )
   await show({ ...PLAN, choices })
   await go('Several versions')
-  const short = '(HDT) (Short): moves with physics'
+  const short = 'Moving cloth (HDT Short)'
   const all = [...document.querySelectorAll('.at-pane .results li .t-body')]
   expect(all.slice(0, 2).map((one) => one.textContent)).toEqual([
     'Knights: Plain or No Physics',

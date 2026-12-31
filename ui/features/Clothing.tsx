@@ -12,6 +12,7 @@ import type {
 import { Acts, Bench, Choices, FEW, Find, Part, Select, Switch, Tiles, type Tile } from './Bench'
 import {
   alike,
+  FINE_OR_SIMPLE,
   garments,
   isPlaced,
   KINDS,
@@ -107,9 +108,7 @@ export function Clothing({
   const [picking, setPicking] = useState('')
   const pictures = usePictures(maker.pictures, saving || busy)
   const frame = { title: 'NPC clothing', close, note: children }
-  // What the user says about clothes is still wanted when nothing else is left to undo.
-  const none = is ? { ...NONE, clothes: all.clothes, covered: all.covered } : NONE
-  const acts = { maker, none, off, deploy }
+  const acts = { maker, none: NONE, idle: !all.rules.length && !is?.saved, off, deploy }
   const { rules, clothes } = all
   const [past] = useState(() => {
     /** What was turned off in this window. Turned on again, it is as it was. */
@@ -604,9 +603,27 @@ export function Clothing({
         : [...rule.mods, name]
       change({ mods: left.length ? left : [NEW] })
     }
+    const got = plan?.npcs ?? []
+    const not = (plan?.not ?? []).filter((one) => one.rule === rule.name)
+    const whys = [...new Set(not.map(({ why }) => why))].map(
+      (why) => `${people(not.filter((one) => one.why === why).length)}: ${why}.`,
+    )
+    /** The program does not name those whose kind of clothes these mods do not have, */
+    const missed = size(rule.name) - got.filter((one) => one.rule === rule.name).length - not.length
+    /** nor the group of those with clothes of their own. */
+    const alone = [...got, ...(plan?.not ?? [])].filter((one) =>
+      personal.some(({ name }) => name === one.rule),
+    ).length
+    if (!picks && !rule.kinds.length && missed > alone)
+      whys.push(
+        `${alone ? 'Some people' : people(missed)}: these mods have nothing of the kind that they wear now. Choose a kind here, and they get it too.`,
+      )
     return (
       <>
         {troubles(rule)}
+        {plan && !looking && whys.length > 0 && (
+          <Part title="Who keeps their own clothes" about={whys.join(' ')} />
+        )}
         <Part title="What they wear">
           <Tiles
             label={`Clothes for ${rule.name}`}
@@ -854,7 +871,7 @@ export function Clothing({
               </Part>
             </>
           ) : (
-            <p className="t-body muted">They keep the clothes that they wear now.</p>
+            <p className="t-body muted">They wear their own clothes from the game.</p>
           )
         ) : (
           <>
@@ -878,7 +895,7 @@ export function Clothing({
             {(!zero || is.people.followers) && (
               <Part
                 title="Followers"
-                about="They would take off what you gave them each time the game starts. This switch is also the one for NPC looks."
+                about="If this is on, they take off what you gave them each time the game starts. This switch is also the one for NPC looks."
                 aside={
                   <Switch
                     label="New clothes for followers"
@@ -959,7 +976,11 @@ export function Clothing({
     const own = closets.get(mod.name)!.all.filter((one) => !one.kind && !one.left)
     const odd = Object.entries(mod.unsure).flatMap(([why, n]) => {
       const left = mod.unsorted ? alike(own.filter((one) => one.why === why)).length : n
-      return left ? [`Not sure about ${left}: ${why}.`] : []
+      return !left
+        ? []
+        : why === FINE_OR_SIMPLE
+          ? [`${left} more could be fine or simple.`]
+          : [`Not sure about ${left}: ${why}.`]
     })
     if (!odd.length && !mod.worn) return all
     const texts = all ? [all + '.', ...odd] : odd

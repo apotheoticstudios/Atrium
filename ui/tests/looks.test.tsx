@@ -109,7 +109,7 @@ async function open() {
 
 test('one press gives everyone a look, and nothing changes before the second one', async () => {
   await open()
-  expect(status()).toBe('1 shape and 2 skins fit the bodies of this profile.')
+  expect(status()).toBe('Your mods have 1 shape and 2 skins that fit.')
   expect(state()).toBe('Ready')
   await press('Give everyone a look')
   await until(() => status().startsWith('4 people'))
@@ -118,7 +118,7 @@ test('one press gives everyone a look, and nothing changes before the second one
   expect(document.querySelector('[aria-label="Tools, looks not saved yet"]')).not.toBeNull()
   expect(button('A look for everyone')!.textContent).toBe('On')
   await find('of the')
-  expect(lines()[0]).toEqual(['First of the Guards', 'Shape: Slim. Skin: Fair, Rough'])
+  expect(lines()[0]).toEqual(['First of the Guards', 'Slim + Fair, Rough'])
   expect(existsSync(LIST())).toBe(false)
 
   // The window also shows what the deploy says.
@@ -181,8 +181,8 @@ test('a group has its own look, and stands in its place', async () => {
   await go('Everyone')
   // Guards come first, whenever somebody gives them a look.
   expect(lines('Groups')).toEqual([
-    ['Guards', 'Slim. Fair', '2 people'],
-    ['Farmers', 'Any shape', '2 people'],
+    ['Guards', 'Slim. Fair', '2 of 2 people'],
+    ['Farmers', 'Any shape', '2 of 2 people'],
   ])
   expect(lines('What your mods bring')).toEqual([
     ['1 shape', 'Slim', ''],
@@ -200,7 +200,7 @@ test('a group has its own look, and stands in its place', async () => {
   expect(chosen('How many of Farmers get a tattoo')).toEqual(['All of them'])
   await looked()
   await find('of the')
-  expect(lines()[2]).toEqual(['First of the Farmers', 'Skin: Rough. Tattoo: Leaf'])
+  expect(lines()[2]).toEqual(['First of the Farmers', 'Rough + Leaf'])
   // Several can count, and without any it is as before.
   await go('Farmers')
   await choose('Skin for Farmers', 'Fair')
@@ -212,7 +212,7 @@ test('a group has its own look, and stands in its place', async () => {
   expect(document.querySelectorAll('nav .ln.own')).toHaveLength(1)
   // Those with a look come first.
   await find('of the')
-  expect(lines().at(-1)).toEqual(['Second of the Farmers', 'Nothing: no rule that fits has one'])
+  expect(lines().at(-1)).toEqual(['Second of the Farmers', 'As in the game'])
   await go('Everyone')
   await press('A look for everyone')
   await looked()
@@ -224,9 +224,13 @@ test('a group has its own look, and stands in its place', async () => {
   ])
   await go('Everyone')
   await press('A look for everyone')
+  // That is for the groups too, and turned on again they have their looks back.
+  expect(document.querySelectorAll('nav .ln.own')).toHaveLength(0)
+  await press('A look for everyone')
   await go('Guards')
-  await choose('Shape of women for Guards', 'Slim')
-  await choose('Skin for Guards', 'Fair')
+  expect(chosen('Skin for Guards')).toEqual(['Fair'])
+  await go('Everyone')
+  await press('A look for everyone')
   await go('Your character')
   await choose('Shape of your character', 'Slim')
   await looked()
@@ -252,9 +256,9 @@ test('one press leaves somebody alone, in the next deploy too', async () => {
   await until(() => status().startsWith('2 people'))
   // It counts for all records of this person, and nobody else moves to this place.
   expect(lines().slice(0, 3)).toEqual([
-    ['First of the Guards', 'Nothing: you chose it', 'Never changes'],
-    ['Second of the Guards', 'Nothing: you chose it', 'Never changes'],
-    ['First of the Farmers', 'Shape: Slim. Skin: Fair, Rough'],
+    ['First of the Guards', 'As in the game: you chose it', 'Never changes'],
+    ['Second of the Guards', 'As in the game: you chose it', 'Never changes'],
+    ['First of the Farmers', 'Slim + Fair, Rough'],
   ])
   await go('Everyone')
   expect(followers()).toBe('Off')
@@ -378,7 +382,7 @@ test('it offers only what is there, and finds somebody in a long list', async ()
     ],
   })
   await go('Everyone')
-  expect(lines('Groups')).toEqual([['Guards', 'Both', '150 people']])
+  expect(lines('Groups')).toEqual([['Guards', 'Both', '0 of 150 people']])
   expect(lines('Good to know')).toEqual([['Does not fit', 'One. Two'], ['A note']])
   expect(status()).toBe('151 people get a look once you save.')
   // Whoever gets nothing is at the end.
@@ -386,7 +390,7 @@ test('it offers only what is there, and finds somebody in a long list', async ()
   expect(lines()).toHaveLength(100)
   expect(lines()[0]![0]).toBe('Guard 0')
   await find('guard 149')
-  expect(lines()).toEqual([['Guard 149', 'Shape: one of A, B']])
+  expect(lines()).toEqual([['Guard 149', 'one of A, B']])
   await press('Save and deploy')
   await until(() => document.querySelector('.at-note'))
   expect(text('.at-note')).toContain('Can’t save the looksThe disk is full.')
@@ -502,7 +506,10 @@ test('a group with any shape follows what is turned off, and only that stays aft
   await turn('Curvy')
   await press('Undo changes')
   await looked()
-  expect(sent.at(-1)).toMatchObject({ rules: [], without: { presets: ['Curvy'] } })
+  expect(sent.at(-1)).toEqual({ everybody: false, player: null, rules: [] })
+  // On its own it changes nothing, so there is nothing to undo.
+  await turn('Curvy')
+  expect(sent.at(-1)!.without).toEqual({ presets: ['Curvy'] })
   expect(button('Undo changes')).toBeUndefined()
 })
 
@@ -697,7 +704,7 @@ test('a group can stay as it is', async () => {
       ...{ chance: 25, stay: true },
     },
   ])
-  expect(text('.at-pane')).toBe('They stay as they are now.')
+  expect(text('.at-pane')).toBe('They keep the look that they have in the game.')
   await go('Everyone')
   expect(lines('Groups')[0]!.slice(0, 2)).toEqual(['Guards', 'They stay as they are'])
   // Turned on again, it is as it was, also after the window was closed.
@@ -797,7 +804,7 @@ test('Deploy in the window opens it again with an answer', async () => {
   expect(asked).not.toContain('looks')
   await press('Deploy')
   await until(() => button('Give everyone a look'))
-  expect(status()).toBe('1 shape and 1 skin fit the bodies of this profile.')
+  expect(status()).toBe('Your mods have 1 shape and 1 skin that fit.')
 })
 
 test('a pinned one opens its own window from every page', async () => {
@@ -924,7 +931,7 @@ test('a late answer does not take the place of the open card', async () => {
   await act(async () => ends.get('0xGuard 1')!())
   expect(text('.card')).toContain('Looking at who decides it')
   await act(async () => ends.get('0xGuard 2')!())
-  expect(text('.card')).toContain('Shape0xGuard 2, xSkinNone, yTattooOak, z')
+  expect(text('.card')).toContain('Shape0xGuard 2, xSkinAs in the game, yTattooOak, z')
 })
 
 test('people with the same name are one line', async () => {
@@ -935,12 +942,12 @@ test('people with the same name are one line', async () => {
   await looked()
   await find('i')
   expect(lines()).toEqual([
-    ['Bandit', 'Shape: Slim and Shape: Lean', '3 people'],
+    ['Bandit', 'Slim and Lean', '3 people'],
     ['Lydia', expect.any(String)],
   ])
   await press('Bandit')
   // The most common one comes first.
-  expect(text('.card')).toBe('Choose a lookNever changeShape: Slim2 peopleShape: Lean1 person')
+  expect(text('.card')).toBe('Choose a lookNever changeSlim2 peopleLean1 person')
   // It counts for all of them, whatever was searched for, and in NPC clothing too.
   await find('lean')
   expect(lines()).toHaveLength(1)
@@ -965,7 +972,7 @@ test('somebody with several records is one person', async () => {
   await press('Give everyone a look')
   await looked()
   await find('ulfric')
-  expect(lines()).toEqual([['Ulfric', 'Shape: one of A, B']])
+  expect(lines()).toEqual([['Ulfric', 'one of A, B']])
   await press('Ulfric')
   await press('Never change: Ulfric')
   expect(new Set(never)).toEqual(new Set(['1', '2']))
@@ -977,7 +984,7 @@ test('its window looks again after a change of the profile, deployed or not', as
   await until(() => status().startsWith('4 people'))
   await find('of the')
   const first = () => lines()[0]?.[1]
-  expect(first()).toBe('Shape: Slim. Skin: Fair, Rough')
+  expect(first()).toBe('Slim + Fair, Rough')
   await press('Close')
   await visit('mods')
   const row = [...document.querySelectorAll('.at-mod')].find((row) =>
@@ -988,6 +995,6 @@ test('its window looks again after a change of the profile, deployed or not', as
   await visit('tools')
   await press('Run NPC looks')
   await find('of the')
-  await until(() => first() === 'Shape: Slim. Skin: Fair')
+  await until(() => first() === 'Slim + Fair')
   expect(status()).toBe('4 people get a look once you save.')
 })

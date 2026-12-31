@@ -1,9 +1,11 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import type { Card, Person, Reason } from '../people'
+import { Arrow } from '../icons'
 import { Part } from './Bench'
 import { people, type Mirror, type Wardrobe } from './dress'
 import { failure } from './failure'
 import { nameOf, Picture, type Pictures } from './Garments'
+import { hint } from './Hint'
 import { count, list } from './words'
 
 /** How many lines there are at once. */
@@ -178,6 +180,7 @@ export function Everybody({
                     own ? setCard(undefined) : many ? setCard({ id: one.id }) : void open(one.id)
                   }
                 >
+                  <Arrow />
                   <span>{name}</span>
                 </button>
                 <span className="t-small muted">
@@ -220,6 +223,7 @@ export function Everybody({
                           className="at-btn t-small"
                           aria-label={`${text}: ${one.name}`}
                           disabled={saving}
+                          {...hint('In NPC clothing and in NPC looks')}
                           onClick={() => neverChange(ids(all), !stays)}
                         >
                           {text}
@@ -228,7 +232,7 @@ export function Everybody({
                     </div>
                     {own.is && is.needed && (
                       <p className="muted">
-                        What you changed in this list is not in here before you save.
+                        This is from your last save. New changes show here after the next one.
                       </p>
                     )}
                     {(many || things.length > 1) && (
@@ -294,6 +298,8 @@ function often(all: Line[]) {
   return [...found.values()].sort((a, b) => b.size - a.size)
 }
 
+/** What the program says if no choice is about somebody. */
+export const NOBODY = 'no rule that fits has one'
 /** Who decides what, with the one that counts most first. */
 function about({ clothes, look }: Card) {
   const lines: [what: string, text: string][] = []
@@ -303,8 +309,10 @@ function about({ clothes, look }: Card) {
     for (const piece of clothes.pieces) lines.push(['Also', reason(piece)])
   }
   if (look) {
-    lines.push(['Shape', `${look.shape ?? 'None'}, ${look.shape_by}`])
-    lines.push(['Skin', `${look.skin ?? 'None'}, ${look.skin_by}`])
+    const by = (is: string | null, by: string) =>
+      is ? `${is}, ${by}` : by === NOBODY ? 'As in the game' : `As in the game, ${by}`
+    lines.push(['Shape', by(look.shape, look.shape_by)])
+    lines.push(['Skin', by(look.skin, look.skin_by)])
     for (const paint of look.paints) lines.push(['Tattoo', paint])
   }
   return lines.map(([what, text]) => [what, plainer(text)])

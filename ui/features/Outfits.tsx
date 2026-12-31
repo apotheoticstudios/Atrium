@@ -2,10 +2,11 @@ import { useEffect, useState, type ReactNode } from 'react'
 import type { Choice, Outfits as Plan } from '../outfits'
 import { Bench, Choices, FEW, Find, Part, Select, Tiles, type Tile } from './Bench'
 import { Track } from './Downloads'
+import { nameOf } from './Garments'
 import { hint } from './Hint'
 import { RailLine } from './Rail'
 import { together, type OutfitShelf } from './builds'
-import { count } from './words'
+import { count, fileName } from './words'
 
 const NO_REASON = 'BodySlide does not say why. It must be version 6.1 or newer.'
 /** How many lines a list has at once. */
@@ -18,7 +19,12 @@ function byMod({ mods }: Plan, meshes: string[]): Line[] {
   return lines.flatMap(([mod, own]): Line[] =>
     mod
       ? [{ name: mod, more: count(own.length, 'piece') }]
-      : own.map((mesh) => ({ name: mesh, more: '' })),
+      : own.map((mesh) => ({
+          name: nameOf(fileName(mesh).replace(/(_[01])?(\.nif)?$/i, '')).replace(/^./, (a) =>
+            a.toUpperCase(),
+          ),
+          more: '',
+        })),
   )
 }
 
@@ -175,7 +181,7 @@ export function Outfits({
     <button
       className="at-btn t-small"
       disabled={building}
-      aria-label={out ? `Leave out ${name}` : `Build ${name}`}
+      aria-label={out ? `Leave out ${name}` : `Bring back ${name}`}
       // Holding the key down would do it for the next ones too.
       onKeyDown={(e) => e.repeat && e.preventDefault()}
       onClick={(e) => {
@@ -187,7 +193,7 @@ export function Outfits({
         setOut([mesh], out)
       }}
     >
-      {out ? 'Leave out' : 'Build it'}
+      {out ? 'Leave out' : 'Bring back'}
     </button>
   )
   /** The same for all that are found. */
@@ -202,7 +208,7 @@ export function Outfits({
         )
       }
     >
-      {out ? 'Leave out all' : 'Build all'} {found.length.toLocaleString('en-US')}
+      {out ? 'Leave out all' : 'Bring back all'} {found.length.toLocaleString('en-US')}
     </button>
   )
   const lists = [
@@ -428,15 +434,18 @@ export function Outfits({
             {who.build && (
               <Part
                 title={count(who.build.sets, 'outfit')}
-                about={
+                about={[
+                  'Atrium builds clothes and armour again, so that they fit the body and the shape below.',
                   building
-                    ? undefined
+                    ? ''
                     : who.build.changed
                       ? `${who.build.changed.toLocaleString('en-US')} ${who.build.changed === 1 ? 'is' : 'are'} new or changed since the last build.`
                       : needed
                         ? 'Something changed since the last build.'
-                        : 'All of them are as your mods and your choices are now.'
-                }
+                        : 'All of them are up to date.',
+                ]
+                  .join(' ')
+                  .trim()}
               />
             )}
             {(who.bodies.length > 1 || !who.body) && (
@@ -522,9 +531,12 @@ const AUTOMATIC = ''
 const MIXED = -2
 /** What stands in the names of outfits for their versions, such as "" and "(HDT)". */
 function version(text: string) {
-  const name = text.replace(/^\(([^()]*)\)$/, '$1')
+  const name = text
+    .split(/[\s()]+/)
+    .filter(Boolean)
+    .join(' ')
   const moves = /hdt|smp|physics/i.test(name) && !/\bnon?\b|without|no(hdt|smp|physics)/i.test(name)
-  return !name ? 'Plain' : moves ? `${name}: moves with physics` : name
+  return !name ? 'Plain' : moves ? `Moving cloth (${name})` : name
 }
 /** Which of these outfits for the same mesh the user chose. */
 const mine = ({ sets = [] }: Choice, all: string[]) => all.find((set) => sets.includes(set))
