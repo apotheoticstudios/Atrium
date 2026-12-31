@@ -1,6 +1,12 @@
 //! Keep the user's manual order independent of constraints. Removing a rule
 //! restores the previous tie order. Disabled rows retain their original slots.
-use crate::{path_key::fold, preview, runs::MADE, Failure, Result, Row};
+use crate::{
+    outfits,
+    path_key::fold,
+    preview,
+    runs::{made_from, MADE},
+    Failure, Result, Row,
+};
 use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -151,16 +157,24 @@ pub(super) struct Resolution {
 }
 
 pub(super) fn resolve(db: &Connection, rows: &[Row], rules: &[Rule]) -> Result<Resolution> {
-    let mut lookup = db.prepare("SELECT mod_id FROM variants WHERE id=?1")?;
+    let mut lookup = db.prepare(
+        "SELECT v.mod_id,a.filename=?2 FROM variants v LEFT JOIN archives a ON a.variant_id=v.id
+         WHERE v.id=?1",
+    )?;
+    let outfits = made_from(outfits::SUBJECT);
     let mut index = HashMap::new();
+    let mut last = None;
     for (i, row) in rows.iter().enumerate() {
-        let family: String = lookup
-            .query_row([&row.variant_id], |r| r.get(0))
+        let (family, built): (String, Option<bool>) = lookup
+            .query_row([&row.variant_id, &outfits], |r| Ok((r.get(0)?, r.get(1)?)))
             .optional()?
             .ok_or(Failure::new(
                 "UNKNOWN_VARIANT",
                 "That version is unavailable. Reload the library.",
             ))?;
+        if built == Some(true) && row.variant_id.starts_with(MADE) {
+            last = Some(i);
+        }
         if index.insert(family, i).is_some() {
             return Err(Failure::new(
                 "DUPLICATE_MOD",
@@ -168,10 +182,15 @@ pub(super) fn resolve(db: &Connection, rows: &[Row], rules: &[Rule]) -> Result<R
             ));
         }
     }
-    sort(rows, &index, rules)
+    sort(rows, &index, rules, last)
 }
 
-fn sort(rows: &[Row], index: &HashMap<String, usize>, rules: &[Rule]) -> Result<Resolution> {
+fn sort(
+    rows: &[Row],
+    index: &HashMap<String, usize>,
+    rules: &[Rule],
+    last: Option<usize>,
+) -> Result<Resolution> {
     let mut graph = vec![Vec::new(); rows.len()];
     let mut incoming = vec![0; rows.len()];
     let mut seen = HashSet::new();
@@ -196,16 +215,17 @@ fn sort(rows: &[Row], index: &HashMap<String, usize>, rules: &[Rule]) -> Result<
         .enumerate()
         .filter_map(|(i, r)| r.enabled.then_some(i));
     // What a tool made from the other mods comes after them, unless a rule says otherwise. One that
-    // has to lose to a mod goes first, so that this mod does not win over the others too.
+    // has to lose to a mod goes first, so that this mod does not win over the others too. What
+    // Outfit builder built is newer than what somebody built with BodySlide, so it is the `last`.
     let turn = |i: usize| {
         let made = rows[i].variant_id.starts_with(MADE);
-        (made, made && graph[i].is_empty(), i)
+        (made, made && graph[i].is_empty(), last == Some(i), i)
     };
     let ready = enabled.clone().filter(|&i| incoming[i] == 0);
     let mut ready: BTreeSet<_> = ready.map(turn).collect();
     let mut order = rows.to_vec();
     for slot in enabled {
-        let Some((_, _, next)) = ready.pop_first() else {
+        let Some((.., next)) = ready.pop_first() else {
             let cycle = cycle_path(&graph, &incoming)
                 .into_iter()
                 .map(|i| rows[i].variant_id.clone())
@@ -280,7 +300,8 @@ mod tests {
                 after: b.to_string(),
             })
             .collect();
-        sort(&rows, &idx, &rules)
+        let last = names.iter().position(|name| *name == "made-outfits");
+        sort(&rows, &idx, &rules, last)
     }
 
     #[test]
@@ -312,6 +333,19 @@ mod tests {
         assert_eq!(order(&[("made-1", "a")]), "b c off made-1 a made-2");
         assert_eq!(order(&[("made-2", "b")]), "a c off made-2 b made-1");
         assert_eq!(order(&[("made-2", "made-1")]), "a b off c made-2 made-1");
+
+        // The outfits of Atrium win over those of BodySlide, unless they have to lose to a mod.
+        let names = ["made-outfits", "a", "made-bodyslide"];
+        let order = |rules| {
+            let order = resolve_names(&names, rules).unwrap().order;
+            let ids: Vec<_> = order.into_iter().map(|row| row.variant_id).collect();
+            ids.join(" ")
+        };
+        assert_eq!(order(&[]), "a made-bodyslide made-outfits");
+        let rule = [("made-outfits", "made-bodyslide")];
+        assert_eq!(order(&rule), "a made-outfits made-bodyslide");
+        let rule = [("made-outfits", "a")];
+        assert_eq!(order(&rule), "made-outfits a made-bodyslide");
     }
 
     #[test]

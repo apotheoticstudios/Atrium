@@ -95,6 +95,9 @@ export function conflictsOf(files: PreviewFile[], rows: Row[], variants: Variant
 
 /** What a tool made from the other mods. */
 const isMade = (mod: Variant) => mod.id.startsWith('made-')
+/** What Outfit builder built. The library knows it by the same name. */
+const isBuilt = (mod: Variant) =>
+  isMade(mod) && mod.archive?.filename === 'Files that Outfits wrote'
 
 /** The keys under which there can be a choice for a file. The first one counts. */
 const keysOf = ({ key, also }: Shared) => (also === undefined ? [key] : [key, also])
@@ -105,11 +108,13 @@ export function judge(policy: Policy) {
   const losers = new Set(policy.rules.map((rule) => rule.before))
   const ruled = (winner: Variant, loser: Variant) => rules.has(loser.modId + ' ' + winner.modId)
   // The library puts the output of a tool behind the other mods, unless the rules lead elsewhere.
+  // The outfits are behind the output of the other tools, but only if they lose to no mod at all.
   const beats = (winner: Variant, loser: Variant) =>
     ruled(winner, loser) ||
     (isMade(winner) &&
       !isMade(loser) &&
-      !(losers.has(winner.modId) && chain(policy.rules, winner.modId, loser.modId)))
+      !(losers.has(winner.modId) && chain(policy.rules, winner.modId, loser.modId))) ||
+    (isBuilt(winner) && isMade(loser) && !isBuilt(loser) && !losers.has(winner.modId))
   return {
     /** 0 or 1 for the winner of a pair, or -1 while nobody chose. */
     winner: ({ mods: [a, b] }: Pair) => (beats(a, b) ? 0 : beats(b, a) ? 1 : -1),

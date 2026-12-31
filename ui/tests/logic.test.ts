@@ -179,6 +179,26 @@ test('nobody wins a file until every pair of it has a winner', () => {
   expect([ab, ac, bc].map((pair) => rest.winner(pair))).toEqual([1, 0, -1])
 })
 
+test('the outfits of Atrium win over those of BodySlide, unless somebody says otherwise', () => {
+  const made = (name: string, tool: string) => ({
+    ...variant(name),
+    id: `made-${name}`,
+    archive: { filename: `Files that ${tool} wrote` } as Variant['archive'],
+  })
+  const variants = [made('outfits', 'Outfits'), made('slide', 'BodySlide x64'), variant('robe')]
+  const rows = variants.map(({ id }) => ({ variantId: id, enabled: true }))
+  const providers = variants.map(({ id }, i) => ({ variantId: id, digest: String(i) }))
+  const both = { ...file('Meshes/robe.nif', {}), providers } as unknown as PreviewFile
+  const { pairs, files } = conflictsOf([both], rows, variants)
+  const [pair, own] = pairs
+  const all = new Set(['outfits', 'slide', 'robe'])
+  expect(pairs.map((one) => judge(nothing).winner(one))).toEqual([0, 0, 0])
+  expect(judge(nothing).file(files[0]).mod?.name).toBe('outfits')
+  expect(judge(decide(nothing, pair, 1, all)).winner(pair)).toBe(1)
+  // The library puts them before all other output then, so somebody has to say who wins there.
+  expect(judge(decide(nothing, own, 1, all)).winner(pair)).toBe(-1)
+})
+
 test('the folders of a list of paths become a tree', () => {
   const show = (branches: Branch<string>[], start = ''): string[] =>
     branches.flatMap(({ name, all, files, folders }) => [

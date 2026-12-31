@@ -576,6 +576,30 @@ mod tests {
     }
 
     #[test]
+    fn they_win_over_what_bodyslide_wrote_later() {
+        let mut world = world();
+        build(&world, &["Mine"]).unwrap();
+        keep(&mut world);
+        let mesh = world.dir.path().join("by hand.nif");
+        fs::write(&mesh, "by hand").unwrap();
+        let file = |key: &str| {
+            let file = (key.to_owned(), mesh.clone(), key.to_owned(), false);
+            (key.to_owned(), file)
+        };
+        let files = [file(IRON), file("meshes/only by hand.nif")].into();
+        let target = world.target();
+        let kept = world
+            .store
+            .keep_files(&target, "BodySlide x64", files, &mut |_| true);
+        assert_eq!(kept.unwrap().made, Made::Added);
+        world.rows = read_rows(&world.store.0, &target.id).unwrap();
+        world.saved();
+        deploy(&mut world);
+        assert_eq!(read(&world, IRON), "Mine: iron");
+        assert_eq!(read(&world, "meshes/only by hand.nif"), "by hand");
+    }
+
+    #[test]
     fn a_build_without_outfits_still_keeps_the_answers() {
         let mut world = world();
         build(&world, &["Mine"]).unwrap();
