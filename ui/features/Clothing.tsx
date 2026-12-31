@@ -267,12 +267,12 @@ export function Clothing({
     })
     return new Map(own.map((one) => [one.id, one]))
   }, [is, clothes, covered])
-  /** Who gets a thing, by its ID. */
+  /** Who gets a thing, by its ID, and who gets something of a mod, by its name. */
   const wearers = useMemo(() => {
-    const all = new Map<string, string[]>()
-    for (const { id: who, gets, or = [] } of is?.plan?.npcs ?? [])
-      for (const { id, pieces = [] } of [gets, ...or])
-        for (const one of [id, ...pieces]) {
+    const all = new Map<string, ClothingPerson[]>()
+    for (const who of is?.plan?.npcs ?? [])
+      for (const { id, pieces = [] } of [who.gets, ...(who.or ?? [])])
+        for (const one of [id, ...pieces].flatMap((id) => [id, id.split('~')[1]!])) {
           const own = all.get(one)
           if (own) own.push(who)
           else all.set(one, [who])
@@ -609,6 +609,9 @@ export function Clothing({
       </span>
     )
   }
+  /** How many people get one of these. */
+  const wearing = (all: Own[]) =>
+    looking ? 0 : sizeOf(all.flatMap(({ id }) => wearers.get(id) ?? []))
   const search = wanted.trim().toLowerCase()
   const isNamed = ({ name, kind, for: whose = '' }: Own) =>
     [name, whose, kind ? kindName(types, kind) : ''].some((text) =>
@@ -819,8 +822,6 @@ export function Clothing({
         )
       )
     }
-    const wearing = (all: Own[]) =>
-      looking ? 0 : new Set(all.flatMap(({ id }) => wearers.get(id) ?? [])).size
     const tile = (one: Shown): Tile => {
       const { id, name, kind, left, place, for: whose, from, all } = one
       const n = wearing(all)
@@ -1817,6 +1818,7 @@ export function Clothing({
   }
   function about(mod: ClothingMod) {
     const { things } = closets.get(mod.name)!
+    const worn = sizeOf(wearers.get(mod.name) ?? [])
     const odd = things.filter(({ kind, creature }) => !kind && !creature).length
     const skimpy = things.filter(({ kind }) => kind && isBelow('skimpy', kind)).length
     const more = [
@@ -1826,6 +1828,12 @@ export function Clothing({
     ]
     return (
       <>
+        {dressed > 0 && !looking && (
+          <span>
+            <Icon name="people" />
+            {worn ? `For ${people(worn)}` : 'Nobody gets it'}
+          </span>
+        )}
         {amounts(mod).map(([kind, name, n]) => (
           <span key={kind}>
             <Icon name={iconOf(kind)} />

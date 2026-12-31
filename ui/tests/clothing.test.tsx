@@ -315,7 +315,8 @@ test('a group comes to its place, and a mod can be for nobody', async () => {
   expect(chosen('Clothes for Guards')).not.toContain('Robes')
   expect(tile('Clothes for Guards', 'Robes').dataset.hint).toBe('These mods have no robes')
   await open('Your mods')
-  expect(wardrobe()[0]).toEqual(['Silk', 'Fine clothes: 2', '1 without a type'])
+  const about = ['For 2 people', 'Fine clothes: 2', '1 without a type']
+  expect(wardrobe()[0]).toEqual(['Silk', ...about])
   await press('Clothes of Silk')
   await press('Silk')
   expect(text('.at-pane')).toBe('Nobody gets clothes of this mod.')
@@ -1554,7 +1555,7 @@ test('what is for nobody is for nobody, also if somebody has it already', async 
   expect(select('Type of Hat').value).toBe('')
   await open('Your mods')
   expect(wardrobe()[0]).toEqual([
-    'Shop',
+    ...['Shop', 'For 2 people'],
     ...['Robes: 4', 'Heavy armor: 1', 'Underwear and nightwear: 1', '1 without a type'],
   ])
 })

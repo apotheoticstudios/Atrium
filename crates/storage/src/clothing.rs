@@ -18,9 +18,9 @@ use rusqlite::{params, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    collections::{BTreeMap, HashMap},
+    collections::{BTreeMap, BTreeSet, HashMap, HashSet},
     fmt::Write,
-    fs,
+    fs, iter,
     path::{Path, PathBuf},
     process::Command,
     thread,
@@ -214,6 +214,14 @@ struct NotDressed {
     who: Who,
     rule: String,
     why: String,
+}
+
+/// Mods whose clothes somebody wears for the first time.
+#[derive(Debug, Serialize)]
+pub struct News {
+    mods: BTreeSet<String>,
+    /// How many people wear something of them.
+    people: usize,
 }
 
 /// What clothes look like, without anybody in them.
@@ -459,20 +467,69 @@ impl Store {
         rules: &Rules,
         progress: &mut unpack::Report<'_>,
     ) -> Result<Kept> {
+        let done = self.renew_clothing(program, target, rules, None, progress);
+        done.map(|(kept, _)| kept)
+    }
+
+    /// The same, and what is new since that version of its mod.
+    pub(crate) fn renew_clothing(
+        &mut self,
+        program: Option<PathBuf>,
+        target: &Target,
+        rules: &Rules,
+        last: Option<&str>,
+        progress: &mut unpack::Report<'_>,
+    ) -> Result<(Kept, Option<News>)> {
         crate::check(&self.0, target)?;
         let rules = &rules.with(&self.people(&target.id)?);
         let reads = self.sees(&target.id, &OWN[1])?;
         let ready = self.ready_for(&PROGRAM, program.ok_or(MISSING)?, target, true)?;
-        let (_, files) = ready.write(rules)?;
+        let (plan, files) = ready.write(rules)?;
         // The list alone needs nobody to read it.
         if files.len() > 1 && !ready.data.join(DISTRIBUTOR).is_file() {
             return Err(NO_DISTRIBUTOR);
         }
+        let news = plan
+            .zip(last)
+            .map(|(plan, last)| self.news(&ready, &plan, last));
+        let news = news.transpose()?.filter(|news| news.people > 0);
         let _guard = library::wait(&self.1, progress)?;
         crate::check(&self.0, target)?;
         let kept = self.keep_files(target, SUBJECT, files, progress)?;
         self.saw(&target.id, &OWN[1], reads.as_deref(), kept.on())?;
-        Ok(kept)
+        Ok((kept, news))
+    }
+
+    /// Which mods the files of the last version do not name.
+    fn news(&self, ready: &Ready, plan: &Plan, last: &str) -> Result<News> {
+        let sql = "SELECT digest FROM variant_files WHERE variant_id=?1";
+        let mut find = self.0.prepare(sql)?;
+        let mut before = String::new();
+        for digest in find.query_map([last], |r| r.get::<_, String>(0))? {
+            let bytes = fs::read(self.1.join("blobs").join(digest?))?;
+            before += &String::from_utf8_lossy(&bytes);
+        }
+        let names = self.mod_names()?;
+        let files = &ready.analysis.files;
+        let is_new = |plugin: &str| {
+            let (_, key) = data_path(plugin).filter(|_| !before.contains(plugin))?;
+            let file = files.iter().find(|file| file.key == key)?;
+            names.get(&winner(file).variant_id)
+        };
+        let (mut known, mut mods, mut people) = (HashMap::new(), BTreeSet::new(), HashSet::new());
+        for one in &plan.npcs {
+            let things = iter::once(&one.gets).chain(&one.or);
+            let ids = things.flat_map(|thing| iter::once(&thing.id).chain(&thing.pieces));
+            for (_, plugin) in ids.filter_map(|id| id.split_once('~')) {
+                if let Some(name) = known.entry(plugin).or_insert_with(|| is_new(plugin)) {
+                    mods.insert(name.clone());
+                    // Somebody can have several records.
+                    people.insert(one.who.other_records.iter().chain([&one.who.id]).min());
+                }
+            }
+        }
+        let people = people.len();
+        Ok(News { mods, people })
     }
 
     /// What the clothes did when Skyrim ran last, and when that was. None if Spell Perk Item
@@ -778,7 +835,7 @@ mod tests {
             "id": "0xFirst~Guards.esp", "other_records": ["0xSecond~Guards.esp"],
             "name": "First of the Guards", "rule": "Guards", "what": "outfit", "woman": null, "group": "Guards",
             "gets": { "id": "0x800", "name": "Silk.esp, Wool.esp", "pieces": ["0x801~Silk.esp"] },
-            "or": [{ "id": "0x802~Silk.esp", "name": "Robe" }],
+            "or": [{ "id": "0x802~Wool.esp", "name": "Robe" }],
             "keeps": [{ "id": "0x803~Guards.esp", "name": "Shield" }]
         });
         assert_eq!(all["plan"]["npcs"], json!([first]));

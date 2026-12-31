@@ -149,12 +149,23 @@ test('Deploy renews clothes and looks with one more deploy, and outfits wait in 
   await until(() => !text('main').includes('out of date'))
   expect(text('main')).not.toContain('out of date')
 
+  // Whoever adds clothes wants to know who wears them.
+  await put((rows) => [...rows, clothes('Wool')])
+  await mount(props)
+  await over('Deploy')
+  expect(note()).toContain('Updated the clothes and looks')
+  expect(note()).toContain('1 person now wears something from Wool.')
+  await visit('problems')
+  await until(() => text('main').includes('The outfits are out of date'))
+  await over('Update')
+  asked.splice(0)
+
   // Without anything new, one deploy is enough and nothing is said.
   await put((rows) => [...rows, mod('Music', { 'music/song.xwm': bytes('made up') })])
   await mount(props)
   await over('Deploy')
   expect(asked.splice(0)).toEqual(['no'])
-  expect(deploys()).toBe(4)
+  expect(deploys()).toBe(7)
   expect(note()).not.toContain('Updated')
 })
 
@@ -329,7 +340,9 @@ test('an update can be cancelled, and a change meanwhile is not lost', async () 
   expect(cancelled).toBe(1)
   expect(label()).toBe('Cancelling')
   // It was just done with one of them, and does not go on.
-  await act(async () => answer(() => ({ made: 'clothes', outfits: null, lost: 0, failed: null })))
+  await act(async () =>
+    answer(() => ({ made: 'clothes', outfits: null, news: null, lost: 0, failed: null })),
+  )
   await until(() => label() !== 'Cancelling')
   expect(asked).toHaveLength(2)
   expect(note()).not.toContain('Can’t')

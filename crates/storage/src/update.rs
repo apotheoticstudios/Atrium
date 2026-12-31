@@ -84,6 +84,8 @@ pub struct Updated {
     made: Option<&'static str>,
     /// Outfits that wait for a yes.
     outfits: Option<NewOutfits>,
+    /// The mods whose clothes people wear for the first time.
+    news: Option<clothing::News>,
     /// How many outfits BodySlide could not build.
     lost: usize,
     /// What did not work. The tools after it wait.
@@ -287,8 +289,14 @@ impl Store {
                     })
                 }
                 "clothing" => rules(&due.list)
-                    .and_then(|rules| self.keep_clothing(Some(program), target, &rules, progress))
-                    .map(Some),
+                    .and_then(|rules| {
+                        let last = due.list.made.as_deref();
+                        self.renew_clothing(Some(program), target, &rules, last, progress)
+                    })
+                    .map(|(kept, news)| {
+                        done.news = news;
+                        Some(kept)
+                    }),
                 _ => rules(&due.list)
                     .and_then(|rules| self.keep_looks(Some(program), target, rules, progress))
                     .map(Some),
@@ -588,7 +596,11 @@ mod tests {
         clothes(&mut world, "Wool");
         deploy(&mut world);
         assert_eq!(due(&world), all_made);
-        assert_eq!(update(&mut world, all(), Build::Yes).0, all_made);
+        assert_eq!(step(&mut world, all(), Build::Yes)["news"], Value::Null);
+        // The second guard is another record of the first.
+        let done = step(&mut world, all(), Build::No);
+        assert_eq!(done["news"], json!({ "mods": ["Wool"], "people": 1 }));
+        assert_eq!(update(&mut world, all(), Build::No).0, ["looks"]);
         deploy(&mut world);
         assert_eq!(read(&world, "meshes/wool/robe_1.nif"), "Mine: Wool");
         assert!(read(&world, CLOTHES).contains("Silk.esp, Wool.esp"));

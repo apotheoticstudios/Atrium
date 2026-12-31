@@ -9,6 +9,7 @@ import type { Updated } from '../requests'
 import type { Progress, Target } from '../types'
 import { failure } from './failure'
 import type { Note } from './Notice'
+import { people } from './dress'
 import { count, fileName, list } from './words'
 
 type Kind = 'deploy' | 'purge'
@@ -233,6 +234,7 @@ export function useDeploy({
       )
     const made: string[] = []
     let [changed, lost] = [false, 0]
+    let news: Updated['news'] = null
     let failed: Updated['failed'] = null
     for (let round = 0; round < ROUNDS && !failed; round++) {
       making(build)
@@ -244,13 +246,19 @@ export function useDeploy({
         if (code === 'CANCELLED') throw err
         // The person changed the profile meanwhile.
         if (code === 'STALE_PROFILE') continue
-        step = { made: null, outfits: null, lost: 0, failed: { makes: MADE, message, off: false } }
+        step = {
+          made: null,
+          outfits: null,
+          news: null,
+          lost: 0,
+          failed: { makes: MADE, message, off: false },
+        }
       }
       if (cancelled.current) throw { code: 'CANCELLED', message: 'Cancelled.' }
-      const news = step?.outfits
-      if (build === 'ask' && news) {
-        if (asker.current === 'launch' && !refused.has(news.reads)) {
-          show(question(news.count, news.reads))
+      const outfits = step?.outfits
+      if (build === 'ask' && outfits) {
+        if (asker.current === 'launch' && !refused.has(outfits.reads)) {
+          show(question(outfits.count, outfits.reads))
           return false
         }
         build = asker.current === 'update' ? 'yes' : 'no'
@@ -259,6 +267,7 @@ export function useDeploy({
       const last = !step?.made && build !== 'yes'
       build = 'no'
       lost += step?.lost ?? 0
+      news = step?.news ?? news
       failed = step?.failed ?? null
       if (step?.made) made.push(step.made)
       changed ||= !!step?.made || !!failed?.off
@@ -284,7 +293,9 @@ export function useDeploy({
     if (trouble.current) show(trouble.current)
     else if (made.length) {
       const title = `Updated the ${list(made)}`
-      const text = 'They fit the mods of this profile again.'
+      const text = news
+        ? `${people(news.people)} now ${news.people === 1 ? 'wears' : 'wear'} something from ${list(news.mods)}.`
+        : 'They fit the mods of this profile again.'
       show((now) => now ?? { kind: 'check', title, text })
     }
   }
