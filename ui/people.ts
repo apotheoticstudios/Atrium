@@ -10,7 +10,7 @@ export type Person = {
 
 /** Something that gives clothes to somebody. */
 export type Reason = {
-  gives: { name: string }
+  gives: { id?: string; name: string }
   /** The file and the line, or the NPC itself. */
   place: string
   sure: boolean

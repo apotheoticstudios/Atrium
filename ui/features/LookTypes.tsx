@@ -143,7 +143,7 @@ export function samples(
   const some = [0, 1, 2, 3].flatMap((i) => from[Math.floor(i * step)] ?? [])
   return several(some.map(({ name }) => <Fragment key={name}>{draw(name)}</Fragment>))
 }
-const several = (all: ReactNode[]) =>
+export const several = (all: ReactNode[]) =>
   all.length > 1 ? (
     <span className="picture several" aria-hidden="true">
       {all}

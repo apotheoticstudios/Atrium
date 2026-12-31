@@ -781,6 +781,30 @@ test('before a save it says who changes, and what they had', async () => {
   expect(status()).toBe('2 people get a look once you save.')
 })
 
+test('the page of one person shows their clothes too', async () => {
+  const gives = { id: '0x1~A.esp', name: 'Robe' }
+  const reason = { gives, place: 'the NPC itself', sure: true }
+  const some = { ...reason, sure: false, chance: 50, place: 'Other_DISTR.ini, line 1' }
+  const asked: string[] = []
+  await made(
+    () => TWO,
+    true,
+    async (id) => {
+      asked.push(id)
+      return { clothes: { day: [some, reason], night: [], pieces: [] }, look: null }
+    },
+  )
+  await press('Give everyone a look')
+  await looked()
+  await find('Hilde')
+  await press('Hilde')
+  await press('Choose a look: Hilde')
+  await until(() => text('.now').includes('Robe'))
+  // What is only so in some places does not count.
+  expect(lines('What they get now')[0]).toEqual(['', 'Robe', 'Clothes, their own'])
+  expect(new Set(asked)).toEqual(new Set(['0xHilde']))
+})
+
 test('one person can have another look by chance', async () => {
   const sent = await made(({ again }) => {
     const [hilde, ...others] = TWO.plan!.npcs
@@ -793,7 +817,8 @@ test('one person can have another look by chance', async () => {
   await find('Hilde')
   await press('Hilde')
   await press('Choose a look: Hilde')
-  expect(lines('What they get now')[0]![1]).toMatch(/^Strong/)
+  const now = () => text('[aria-label="What they get now"]')
+  expect(now()).toContain('StrongShape')
   const again = button('Another look')!
   await press('Another look')
   await looked()
@@ -801,7 +826,7 @@ test('one person can have another look by chance', async () => {
   expect(button('Another look')).toBe(again)
   expect(sent.at(-1)!.again).toEqual({ '0xHilde': 1 })
   expect(sent.at(-1)!.rules).toEqual([])
-  expect(lines('What they get now')[0]![1]).toMatch(/^Slim/)
+  expect(now()).toContain('SlimShape')
   await press('Another look')
   await looked()
   expect(sent.at(-1)!.again).toEqual({ '0xHilde': 2 })
@@ -809,7 +834,7 @@ test('one person can have another look by chance', async () => {
   await find('Olaf')
   await press('Olaf')
   await press('Choose a look: Olaf')
-  expect(lines('What they get now').length).toBeGreaterThan(0)
+  expect(now()).toContain('Shape')
   expect(button('Another look')).toBeUndefined()
 })
 
@@ -1783,10 +1808,12 @@ test('the page of somebody shows all that they get, and warns of what is for oth
   await made(() => ({ ...TYPED, paints: TWO.paints, saved, needed: false, plan }))
   await looked()
   await go('Hilde')
+  await until(() => text('.now').includes('Rags'))
   expect(lines('What they get now')).toEqual([
-    ['Shape', 'D, by your choice for Hilde'],
-    ['Skin', 'Fair, made for Nords'],
-    ['Tattoo', 'Runes: Oak, by chance, from General', ''],
+    ['', 'Rags', 'Clothes, their own'],
+    ['', 'D', 'Shape, by your choice for Hilde'],
+    ['', 'Fair', 'Skin, made for Nords'],
+    ['', 'Runes: Oak', 'Tattoo, by chance, from General'],
   ])
   expect(text('.at-pane')).toContain('"D" is made for Orcs, and 1 of these people are not.')
 })

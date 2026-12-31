@@ -1,6 +1,7 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from 'react'
 import type { Bag, Looks as Answer, LooksRule, LooksRules, LookTags, Sex, Tagged } from '../looks'
 import type { IconName } from '../icons'
+import type { Reason } from '../people'
 import { Acts, Back, Bench, Choices, Find, Part, settled, Switch, Tiles, type Tile } from './Bench'
 import { Sliders, type Side } from './Kinds'
 import { Crowd, isIn } from './Crowd'
@@ -18,6 +19,7 @@ import {
   tree,
   typeName,
   withNumbers,
+  several,
   type Draw,
   type Start,
 } from './LookTypes'
@@ -48,7 +50,7 @@ import {
 } from './Person'
 import { RailLine } from './Rail'
 import { people, same, type Mirror } from './dress'
-import { nameOf, Picture, Sign, turnOf, usePictures, type Pictures } from './Garments'
+import { nameOf, Picture, Sign, turnOf, usePictures } from './Garments'
 import { modelOf, still } from './dummy'
 import { Turned } from './Turned'
 import { count, list, sized } from './words'
@@ -820,7 +822,12 @@ export function Looks({
         )}
         {warnings(rule.name)}
         {now.length > 0 && (
-          <Now all={now} inkOf={inkOf} pictures={pictures} old={looking}>
+          <Now
+            all={now}
+            draw={draw}
+            old={looking}
+            clothes={!many && <Worn one={now[0]!} maker={maker} busy={saving || busy} />}
+          >
             {now.some((one) => one.is_rolled) && (
               <button
                 className="at-btn t-small"
@@ -1591,56 +1598,101 @@ function anew(all: Gets[], again: LooksRules['again'] = {}) {
   return next
 }
 
-/** All that somebody gets, each with what decided it. */
+/** All that somebody gets, with a picture of each and what decided it. */
 function Now({
   all,
-  inkOf,
-  pictures,
+  draw,
   old,
+  clothes,
   children,
 }: {
   all: Gets[]
+  draw: Record<Bag, Draw>
   /** The new ones are on their way. It stays, so that nothing below it jumps. */
   old: boolean
+  /** What they wear, if they are one person. */
+  clothes?: ReactNode
   children: ReactNode
-  inkOf: Map<string, Answer['paints'][0]>
-  pictures: Pictures
 }) {
-  const each = (of: (one: Gets) => [what: string | null, by: string][]) => {
+  const each = (
+    title: string,
+    bag: Bag,
+    of: (one: Gets) => [what: string | null, by: string][],
+  ) => {
     const found = new Map(
-      all.flatMap(of).map(([what, by]) => [(what ?? '') + '\n' + by, { what, by }]),
+      all.flatMap((one) =>
+        of(one).map(([what, by]) => [
+          (what ?? '') + '\n' + by,
+          { title, bag, what, by, woman: one.woman ?? undefined },
+        ]),
+      ),
     )
     return [...found.values()]
   }
   const rows = [
-    ...each((one) => [[one.shape, one.shape_by]]).map((one) => ({ ...one, title: 'Shape' })),
-    ...each((one) => [[one.skin, one.skin_by]]).map((one) => ({ ...one, title: 'Skin' })),
-    ...each((one) =>
+    ...each('Shape', 'presets', (one) => [[one.shape, one.shape_by]]),
+    ...each('Skin', 'skins', (one) => [[one.skin, one.skin_by]]),
+    ...each('Tattoo', 'paints', (one) =>
       one.paints.map((paint): [string, string] => {
         const at = paint.search(/, (by|from|for|made|with|because) /)
         return at < 0 ? [paint, ''] : [paint.slice(0, at), paint.slice(at + 2)]
       }),
-    ).map((one) => ({ ...one, title: 'Tattoo' })),
+    ),
   ]
   return (
     <Part title="What they get now" aside={children}>
-      <ul className="at-facts groups" aria-label="What they get now" aria-busy={old}>
-        {rows.slice(0, MOST).map(({ title, what, by }) => {
-          const ink = inkOf.get(what ?? '')
-          return (
-            <li key={title + what + by}>
-              <span className="t-body">{title}</span>
-              <span className="t-small">
-                {what ? readable(what) : 'As in the game'}
-                {by && by !== NOBODY && <span className="muted">, {plainer(by)}</span>}
-              </span>
-              {ink?.texture && <Picture of={ink.texture} name={what!} pictures={pictures} />}
-            </li>
-          )
-        })}
+      <ul className="tiles large now" aria-label="What they get now" aria-busy={old}>
+        {clothes}
+        {rows.slice(0, MOST).map(({ title, bag, what, by, woman }) => (
+          <li key={title + what + by}>
+            {several(
+              oneOf(what ?? '').map((name) => (
+                <Fragment key={name}>{draw[bag](name, woman)}</Fragment>
+              )),
+            )}
+            <span className="name t-strong">{what ? readable(what) : 'As in the game'}</span>
+            <span className="muted t-small">
+              {[title, ...(by && by !== NOBODY ? [plainer(by)] : [])].join(', ')}
+            </span>
+          </li>
+        ))}
       </ul>
       {rows.length > MOST && <p className="t-small muted">And {rows.length - MOST} more.</p>}
     </Part>
+  )
+}
+/** What one person wears, as it is saved. The first reason that is sure counts. */
+function Worn({ one, maker, busy }: { one: Gets; maker: Mirror; busy: boolean }) {
+  const [is, setIs] = useState<{ id: string; day?: Reason[] }>()
+  const pictures = usePictures(maker.pictures, busy)
+  useEffect(() => {
+    let isHere = true
+    const know = (day?: Reason[]) => isHere && setIs({ id: one.id, day })
+    maker.person(one.id).then(
+      ({ clothes }) => know(clothes?.day),
+      // Without an answer the look is still right.
+      () => know(),
+    )
+    return () => void (isHere = false)
+  }, [one.id])
+  const day = is?.id === one.id ? is.day : undefined
+  if (is?.id === one.id && !day) return null
+  const wears = day?.find(({ sure }) => sure)
+  const by = !wears
+    ? undefined
+    : wears.place === 'the NPC itself'
+      ? 'their own'
+      : wears.place.includes('Atrium clothing')
+        ? 'from NPC clothing'
+        : 'from a mod'
+  return (
+    <li>
+      <Picture of={wears?.gives.id} icon="outfits" woman={one.woman} pictures={pictures} />
+      <span className="name t-strong">
+        {wears ? nameOf(wears.gives.name) || 'Without a name' : day ? 'None' : 'Looking'}
+      </span>
+      <span className="muted t-small">{['Clothes', by].filter(Boolean).join(', ')}</span>
+    </li>
   )
 }
 /** In percent: what the switch starts with, and the most that the program takes. */
@@ -1708,6 +1760,11 @@ function ownFirst(one: Gets, rule?: string) {
   return OWN + about(own) + (gets(more) ? `. Also ${about(more)}` : '')
 }
 
+/** Up to four of the things that the game chooses from. Three would leave a hole. */
+function oneOf(names: string) {
+  const all = /^one of (.*?)( and \d+ more)?$/.exec(names)?.[1]!.split(', ') ?? [names]
+  return all.slice(0, all.length < 4 ? 2 : 4)
+}
 /** Names of many things say nothing. */
 const readable = (names: string) =>
   names

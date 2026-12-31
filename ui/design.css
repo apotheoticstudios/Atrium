@@ -7154,7 +7154,13 @@ body {
   margin-right: 6px;
   vertical-align: -3px;
 }
-.at-pane .groups[aria-busy='true'] {
+/* What one person gets now. */
+.at-pane .now {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.at-pane .now[aria-busy='true'] {
   opacity: 0.5;
 }
 .at-pane .groups > li > .picture {
