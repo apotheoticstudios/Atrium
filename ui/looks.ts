@@ -1,7 +1,14 @@
 import type { Person } from './people'
 
 export type Sex = 'female' | 'male'
-/** In these three lists `*` is all that fit. In `presets`, `*women` and `*men` are all for them. */
+/** The three lists of looks, as the rules call them. */
+export type Bag = 'presets' | 'skins' | 'paints'
+/** How many of 100 get each type, by the ID of the type. What has no number shares the rest. */
+export type LooksShares = Partial<Record<Bag, Record<string, number>>>
+/** What the user knows better. `for` is a race, a group or a person, or nothing for everyone. */
+export type LookTags = { kind?: string; for?: string }
+/** In these three lists `*` is all that fit, and a type can stand behind it: `*` and then `/athletic`. In
+ * `presets`, `*women` and `*men` are all for them, and `*women/athletic` too. */
 export type LooksRule = {
   name: string
   /** Groups by their names, or single people by all their IDs. */
@@ -28,7 +35,29 @@ export type LooksRules = {
   heights?: boolean
   /** By their names, what nobody gets by chance: not with `everybody`, and not by `*`. A rule that
    * names one still gives it. */
-  without?: { presets?: string[]; skins?: string[]; paints?: string[] }
+  without?: Partial<Record<Bag, string[]>>
+  /** For those who get a look by `everybody`. Tattoos without a number are for nobody. */
+  shares?: { women?: LooksShares; men?: LooksShares }
+  /** Old people get a shape by chance too. */
+  old?: boolean
+  /** By the name of a look, or by the file that a mod has them in. */
+  types?: Partial<Record<Bag | 'files', Record<string, LookTags>>>
+}
+/** What the program knows about each shape, skin and tattoo. */
+export type Tagged = {
+  /** Its type, such as `tattoos/back/dragons`. */
+  kind: string
+  /** What decided it, such as "its name". */
+  by?: string[]
+  /** What else it is, such as `small`. */
+  tags?: string[]
+  /** The race, the group or the person who gets it, and nobody else by chance. */
+  made_for?: string
+  /** Why nobody should have it, such as "is only for tests". */
+  out?: string
+  /** Where it is in Data. */
+  file?: string
+  mod?: string
 }
 /** A tattoo on a plain ground, never on a body. */
 export type TattooPicture = {
@@ -59,36 +88,34 @@ export type Looks = {
   /** In the order in which their rules have to stand. */
   groups: { name: string; npcs: number; women?: number; men?: number }[]
   /** Those that do not fit are for another body, going by their names. `size` is how much more room
-   * the body takes with this shape than as it is built now, in percent, or less if below zero.
-   * `plain` is the body without any shape, such as "Zeroed Sliders". Nobody gets it by chance. */
-  presets: {
-    name: string
-    sex: Sex
-    fits: boolean
-    mod?: string
-    size?: number
-    plain?: boolean
-  }[]
+   * the body takes with this shape than as it is built now, in percent, or less if below zero. */
+  presets: (Tagged & { name: string; sex: Sex; fits: boolean; size?: number })[]
   /** `now` is the one that everybody has without a list. */
-  skins: {
+  skins: (Tagged & {
     name: string
     sexes: Sex[]
     fits: boolean
-    mod?: string
     now?: boolean
     /** Of the face, such as `#c49a80`. */
     colour?: string
-  }[]
+  })[]
   /** `sexes` and `fits` go by the names. Without them a tattoo is for all. `texture` is for its
-   * picture. */
-  paints: {
+   * picture. `label` is the name without the marks of its pack. */
+  paints: (Tagged & {
     name: string
+    label?: string
     places: string[]
-    mod?: string
     sexes?: Sex[]
     fits?: boolean
     texture?: string
-  }[]
+  })[]
+  /** All types that there are, in the order of a page. */
+  kinds: Record<Bag, string[]> & {
+    /** What the user reads for each part of a type. */
+    names: Record<string, string>
+    /** For whom something can be made, apart from single people. */
+    made_for: string[]
+  }
   /** Why nobody gets a tattoo in this game, whatever the rules say. */
   no_paints?: string
   /** Null without rules. */
