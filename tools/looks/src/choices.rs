@@ -3,7 +3,6 @@ use crate::catalog::About;
 use crate::files::Files;
 use crate::paints::{self, Area};
 use crate::rules::{Sex, Who, is_fine, is_person, look_up, sex};
-use crate::skins::Skin;
 use crate::special::Special;
 use crate::{catalog, check, colours, kinds, presets, skins, write};
 use atrium_plugins::{Data, Game};
@@ -12,7 +11,7 @@ use shared::bodies::named_in;
 use shared::bodies_of_preset;
 use shared::groups::GROUPS;
 use shared::project::{Preset, Project};
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::Path;
 
@@ -28,7 +27,6 @@ struct PresetChoice {
     size: Option<i32>,
     #[serde(flatten)]
     about: ForPage,
-    file: Option<String>,
 }
 
 /// What is the same for all three.
@@ -36,18 +34,28 @@ struct PresetChoice {
 struct ForPage {
     /// From the largest kind to the smallest, joined with a `/`.
     kind: String,
+    /// What decided that.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    by: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    tags: Vec<&'static str>,
     /// The race, the group or the person who gets it, and nobody else by chance.
     #[serde(skip_serializing_if = "Option::is_none")]
     made_for: Option<String>,
     /// Why nobody gets it by chance, and a page does not need to show it.
     #[serde(skip_serializing_if = "Option::is_none")]
     out: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    file: Option<String>,
 }
 
 impl From<About> for ForPage {
     fn from(about: About) -> Self {
         Self {
             kind: about.kind.join("/"),
+            by: about.by,
+            tags: about.tags,
+            file: about.file,
             made_for: about.made_for.map(|made| made.name),
             out: about.out,
         }
@@ -59,8 +67,6 @@ struct SkinChoice {
     name: String,
     sexes: Vec<Sex>,
     fits: bool,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    file: Option<String>,
     /// The name is that of a mod.
     #[serde(rename = "mod", skip_serializing_if = "Option::is_none")]
     of_mod: Option<String>,
@@ -83,7 +89,6 @@ struct PaintChoice {
     sexes: Vec<Sex>,
     fits: bool,
     places: BTreeSet<Area>,
-    file: Option<String>,
     /// For its picture, if it can have one.
     #[serde(skip_serializing_if = "Option::is_none")]
     texture: Option<String>,
@@ -111,6 +116,34 @@ pub struct Choices {
     /// Why nobody gets a paint in this game, whatever the rules say.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub no_paints: Option<&'static str>,
+    kinds: Kinds,
+}
+
+/// What a page needs to sort them, and to say what something is instead.
+#[derive(Serialize)]
+struct Kinds {
+    presets: Vec<String>,
+    skins: Vec<String>,
+    paints: Vec<String>,
+    /// Of each part of these, and of the tags.
+    names: BTreeMap<String, String>,
+    /// For whom something can be made, apart from single people.
+    made_for: Vec<String>,
+}
+
+fn kinds(special: &Special) -> Kinds {
+    let [presets, skins, paints] = kinds::all();
+    let all = [&presets, &skins, &paints].into_iter().flatten();
+    let parts = all.flat_map(|kind| kind.split('/')).chain(kinds::SIZES);
+    Kinds {
+        names: parts
+            .map(|part| (part.into(), kinds::name_of(part)))
+            .collect(),
+        made_for: special.groups().map(|group| group.name).collect(),
+        presets,
+        skins,
+        paints,
+    }
 }
 
 /// Who is in each group, in the order in which their rules should stand.
@@ -171,10 +204,6 @@ pub fn choices(data: &Data, plugins: Option<&Path>, mods: Option<&Path>) -> io::
             fits,
             size: about.size.filter(|_| fits),
             about: about.into(),
-            file: preset.file.file_name().map(|name| {
-                let folder = "CalienteTools/BodySlide/SliderPresets";
-                format!("{folder}/{}", name.to_string_lossy())
-            }),
         }
     });
     let mut presets: Vec<_> = presets.collect();
@@ -188,6 +217,7 @@ pub fn choices(data: &Data, plugins: Option<&Path>, mods: Option<&Path>) -> io::
     let labels = kinds::labels(&paints);
     Ok(Choices {
         no_paints: None,
+        kinds: kinds(&special),
         groups: game.map_or(Ok(Vec::new()), |game| groups(data, &game))?,
         presets,
         skins: skins
@@ -196,14 +226,9 @@ pub fn choices(data: &Data, plugins: Option<&Path>, mods: Option<&Path>) -> io::
             .map(|(skin, colour)| SkinChoice {
                 sexes: skin.sexes(),
                 fits: !write::is_foreign(&named_in(&skin.name), &report.families),
-                file: skin
-                    .of_mod
-                    .is_none()
-                    .then(|| home_of(&files, &skin))
-                    .flatten(),
                 of_mod: skin.of_mod.as_ref().map(|_| skin.name.clone()),
                 now: skin.sexes().into_iter().all(|sex| skin.is_now(sex)),
-                about: catalog::skin(&skin, colour.as_deref(), &special).into(),
+                about: catalog::skin(&files, &skin, colour.as_deref(), &special).into(),
                 name: skin.name,
                 colour,
             })
@@ -214,7 +239,6 @@ pub fn choices(data: &Data, plugins: Option<&Path>, mods: Option<&Path>) -> io::
             .map(|((name, parts), (about, label))| PaintChoice {
                 sexes: paints::sexes_of(name, parts),
                 fits: !write::is_foreign(&paints::bodies_of(name, parts), &report.families),
-                file: files.home(&parts[0].1),
                 texture: paints::texture_of(name, parts),
                 name: name.clone(),
                 label: Some(label).filter(|label| label != name),
@@ -223,13 +247,4 @@ pub fn choices(data: &Data, plugins: Option<&Path>, mods: Option<&Path>) -> io::
             })
             .collect(),
     })
-}
-
-/// Only if all of it is in one folder. A mix is from several mods.
-fn home_of(files: &Files, skin: &Skin) -> Option<String> {
-    let folder = |path: &str| path.split('\\').take(3).collect::<Vec<_>>().join("\\");
-    let mut paths = skin.textures.values();
-    let first = paths.next()?;
-    let is_one = paths.all(|path| folder(path) == folder(first));
-    is_one.then(|| files.home(first)).flatten()
 }

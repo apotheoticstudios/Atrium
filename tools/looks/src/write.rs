@@ -3,6 +3,7 @@
 //! For children both engines trust only the flag of the race, which some mods remove. They also
 //! find an NPC by the records that it was made from, and give random looks to everybody without a
 //! rule. So each file itself keeps out everybody who is not surely an adult. That has no setting.
+use crate::kinds;
 use crate::others::{OBODY, OSKIN, OWN, Others};
 use crate::paints::{Paints, bodies_of};
 use crate::rules::{Kept, Rules, Sex, Source, is_old, is_person, lists, sex};
@@ -249,14 +250,22 @@ fn by_plugin(game: &Game, ids: &[Id]) -> Ids {
 }
 
 pub fn no_such(rule: &str, what: &str, name: &str) -> String {
-    match name {
-        "*" => format!("{rule}: there is no {what} that fits and is turned on"),
-        "*women" | "*men" => {
-            let sex = &name[1..];
-            format!("{rule}: there is no {what} for {sex} that fits and is turned on")
-        }
-        _ => format!("{rule}: there is no {what} \"{name}\""),
+    // `*women/slim/petite` are all of this kind for women.
+    let of = name
+        .strip_prefix('*')
+        .map(|of| of.split_once('/').unwrap_or((of, "")));
+    let Some((sex @ ("" | "women" | "men"), kind)) = of else {
+        return format!("{rule}: there is no {what} \"{name}\"");
+    };
+    let mut meant = what.to_owned();
+    if !kind.is_empty() {
+        let names: Vec<_> = kind.split('/').map(kinds::name_of).collect();
+        meant += &format!(" of the type \"{}\"", names.join(", "));
     }
+    if !sex.is_empty() {
+        meant += &format!(" for {sex}");
+    }
+    format!("{rule}: there is no {meant} that fits and is turned on")
 }
 
 /// Presets and skins in the rules that are not there.

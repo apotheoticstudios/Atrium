@@ -261,7 +261,7 @@ fn write(
             by_chance: is_fine && is_by_chance,
             name: skin.name.clone(),
             sexes: skin.sexes(),
-            about: catalog::skin(skin, colour.as_deref(), &special),
+            about: catalog::skin(&all_files, skin, colour.as_deref(), &special),
         }
     }));
     let about = catalog::paints(&all_files, &paints, &special).map_err(named(&place))?;
@@ -271,6 +271,16 @@ fn write(
         sexes: paints::sexes_of(name, parts),
         about,
     }));
+    let types = &rules.types;
+    let of_names = [&types.presets, &types.skins, &types.paints];
+    for (items, of_names) in looks.iter_mut().zip(of_names) {
+        for Item { name, about, .. } in items {
+            let of_file = about.file.as_ref().and_then(|file| types.files.get(file));
+            for own in of_file.into_iter().chain(of_names.get(name)) {
+                about.correct(own, &special);
+            }
+        }
+    }
     let kinds = looks[2].iter();
     let kinds = kinds.map(|item| (item.name.clone(), item.about.kind[0]));
     rules.paint_kinds = kinds.collect();
@@ -284,10 +294,10 @@ fn write(
             is_off |= at < 2 && is_known && !item.by_chance;
         }
     }
-    let for_all = |at: usize, sex: Option<Sex>| -> Vec<String> {
+    let for_all = |at: usize, sex: Option<Sex>| -> Vec<&Item> {
         let items = looks[at].iter().filter(|item| item.is_for_all());
         let items = items.filter(|item| sex.is_none_or(|sex| item.sexes.contains(&sex)));
-        items.map(|item| item.name.clone()).collect()
+        items.collect()
     };
     let own = [Sex::Female, Sex::Male].map(|sex| for_all(0, Some(sex)));
     let own_skins = for_all(1, None);
@@ -299,7 +309,7 @@ fn write(
         let sexes = [Sex::Female, Sex::Male];
         let has_shapes = sexes.map(|sex| changes(sex) && !others.is_off(sex));
         let has_skins = sexes.map(|sex| {
-            let is_own = |skin: &&Skin| lists(&own_skins, &skin.name);
+            let is_own = |skin: &&Skin| own_skins.iter().any(|own| own.name == skin.name);
             let mut of_sex = packs.iter().filter(is_own);
             // If there is only the skin that all have already, nobody needs it from us.
             let is_new = of_sex.any(|skin| skin.sexes().contains(&sex) && !skin.is_now(sex));

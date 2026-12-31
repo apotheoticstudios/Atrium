@@ -367,11 +367,16 @@ fn the_choices_are_what_rules_can_name() {
     let preset = |name, sex, fits, file| {
         let file = format!("CalienteTools/BodySlide/SliderPresets/{file}.xml");
         let kind = match name {
-            "Lean" | "Slim" => "Slim/Slender",
-            "Strong" => "Athletic/Muscular",
-            _ => "Other",
+            "Lean" | "Slim" => "slim/slender",
+            "Strong" => "athletic/muscular",
+            _ => "other",
         };
-        json!({ "name": name, "sex": sex, "fits": fits, "kind": kind, "file": file })
+        let mut preset =
+            json!({ "name": name, "sex": sex, "fits": fits, "kind": kind, "file": file });
+        if kind != "other" {
+            preset["by"] = json!(["its name"]);
+        }
+        preset
     };
     let expected = [
         preset("Lean", "female", false, "y"),
@@ -390,7 +395,7 @@ fn the_choices_are_what_rules_can_name() {
             _ => "femalebody_1",
         };
         let file = format!("textures/oskin/{name}/{of}.dds").to_lowercase();
-        json!({ "name": name, "sexes": sexes, "fits": fits, "kind": "Other", "file": file })
+        json!({ "name": name, "sexes": sexes, "fits": fits, "kind": "other", "file": file })
     };
     let expected = [
         skin("Fair", json!(["female"]), true),
@@ -400,7 +405,7 @@ fn the_choices_are_what_rules_can_name() {
     ];
     let mut expected = expected.to_vec();
     // From two mods.
-    expected.push(json!({ "name": "Mix", "sexes": ["female"], "fits": true, "kind": "Other" }));
+    expected.push(json!({ "name": "Mix", "sexes": ["female"], "fits": true, "kind": "other" }));
     assert_eq!(found["skins"], json!(expected));
     let paints = found["paints"].as_array().unwrap();
     // From its own file, or from an archive.
@@ -410,11 +415,13 @@ fn the_choices_are_what_rules_can_name() {
     );
     let leaf = json!({
         "name": "Leaf", "sexes": ["female", "male"], "fits": true, "places": ["body", "hands"], "file": leaf,
-        "texture": leaf.to_string().replace('/', "\\"), "kind": "Tattoos/Body/Flowers and plants"
+        "texture": leaf.to_string().replace('/', "\\"), "kind": "tattoos/body/plants",
+        "by": ["its place in RaceMenu", "its name"]
     });
     let moss = json!({
         "name": "Moss", "sexes": ["female", "male"], "fits": true, "places": ["feet"], "file": "Moss.bsa",
-        "texture": "textures\\moss\\feet.dds", "kind": "Tattoos/Feet"
+        "texture": "textures\\moss\\feet.dds", "kind": "tattoos/feet",
+        "by": ["its place in RaceMenu"]
     });
     assert!(
         paints.contains(&leaf) && paints.contains(&moss),
@@ -1968,8 +1975,15 @@ fn each_skin_mod_is_a_choice() {
     };
     let (_, choices) = ask("choices", &[]);
     let skin = |name: &str, sexes: &[&str]| {
-        let kind = if name == "Cats" { "Khajiit" } else { "Other" };
-        json!({ "name": name, "mod": name, "sexes": sexes, "fits": true, "kind": kind })
+        let skin =
+            json!({ "name": name, "mod": name, "sexes": sexes, "fits": true, "kind": "other" });
+        if name == "Cats" {
+            let mut skin = skin;
+            skin["kind"] = json!("khajiit");
+            skin["by"] = json!(["its files"]);
+            return skin;
+        }
+        skin
     };
     let mut now = skin("Now", &["female", "male"]);
     let expected = json!([

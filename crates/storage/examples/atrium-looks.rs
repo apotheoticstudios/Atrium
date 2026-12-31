@@ -51,7 +51,8 @@ fn main() {
     match &*args[0] {
         "choices" => {
             let skin = |name: &&str| {
-                let mut skin = json!({ "name": name, "sexes": ["female"], "fits": true });
+                let mut skin = json!({ "name": name, "sexes": ["female"], "fits": true, "kind": "light",
+                    "by": ["its colour"] });
                 match mods.iter().any(|[of, ..]| of == name) {
                     true => skin["mod"] = json!(name),
                     false => skin["file"] = json!(format!("{name}.esp")),
@@ -62,13 +63,18 @@ fn main() {
             let answer = json!({
                 "groups": GROUPS.map(group),
                 "presets": [
-                    { "name": "Slim", "sex": "female", "fits": true, "size": -12, "file": "Fair.ESP" },
-                    { "name": "Old", "sex": "male", "fits": false }
+                    { "name": "Slim", "sex": "female", "fits": true, "size": -12, "file": "Fair.ESP",
+                        "kind": "slim/slender", "by": ["its name"], "tags": ["small"] },
+                    { "name": "Old", "sex": "male", "fits": false, "kind": "other" },
+                    { "name": "Zeroed", "sex": "female", "fits": true, "kind": "other",
+                        "out": "is only for tests" }
                 ],
                 "skins": skins.iter().map(skin).collect::<Vec<_>>(),
                 "paints": [{ "name": "Leaf", "places": ["hands"], "file": "Not there.esp",
-                    "sexes": ["female"], "fits": true, "texture": "textures\\leaf.dds" }],
-                "no_paints": "Not in this game"
+                    "sexes": ["female"], "fits": true, "texture": "textures\\leaf.dds",
+                    "kind": "tattoos/hands/plants", "by": ["its name"] }],
+                "no_paints": "Not in this game",
+                "kinds": kinds()
             });
             println!("{answer}");
         }
@@ -103,11 +109,26 @@ fn main() {
     }
 }
 
+/// Only a few of them.
+fn kinds() -> Value {
+    json!({
+        "presets": ["slim", "slim/slender", "curvy", "other"],
+        "skins": ["light", "dark", "other"],
+        "paints": ["tattoos", "tattoos/hands", "tattoos/hands/plants", "tattoos/body", "nails"],
+        "names": {
+            "slim": "Slim", "slender": "Slender", "curvy": "Curvy", "other": "Other", "light": "Light",
+            "dark": "Dark", "tattoos": "Tattoos", "hands": "Hands", "plants": "Flowers and plants",
+            "body": "Body", "nails": "Nails", "small": "Small"
+        },
+        "made_for": ["Orcs", "Guards"]
+    })
+}
+
 fn write(data: &Path, skins: &[&str], rules: &Value, output: &Path) -> Value {
     let all = |list: &Value, known: &[&str]| -> Option<String> {
         let names = list.as_array()?.iter().map(|name| name.as_str().unwrap());
         let names = names.flat_map(|name| match name {
-            "*" | "*women" => known.to_vec(),
+            "*" | "*women" | "*women/slim" | "*/tattoos/plants" => known.to_vec(),
             "*men" => vec![],
             name => vec![name],
         });

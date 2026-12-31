@@ -67,6 +67,9 @@ pub struct Rules {
     /// Old people get a shape by chance as well. And this one.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     old: bool,
+    /// What the user corrected: which kind a look is, and whom it is made for. And this one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    types: Option<Value>,
     /// The record of the profile, only for the program and in the list.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     people: Option<People>,
@@ -108,6 +111,8 @@ struct Choices {
     /// Why nobody gets a tattoo in this game, whatever the rules say.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     no_paints: Option<String>,
+    /// All kinds of looks with their names.
+    kinds: Value,
 }
 #[derive(Debug, Deserialize, Serialize)]
 struct Plan {
@@ -154,10 +159,11 @@ impl Choices {
         let files: HashMap<_, _> = files.map(|file| (&*file.key, file)).collect();
         let all = [&mut self.presets, &mut self.skins, &mut self.paints];
         for one in all.into_iter().flatten().filter_map(Value::as_object_mut) {
-            let Some(Value::String(path)) = one.remove("file") else {
+            // The rules can name all that is from one file, so the window needs it too.
+            let Some(path) = one.get("file").and_then(Value::as_str) else {
                 continue;
             };
-            let file = data_path(&path).and_then(|(_, key)| files.get(&*key));
+            let file = data_path(path).and_then(|(_, key)| files.get(&*key));
             let name = file.and_then(|file| ready.mods.get(&winner(file).variant_id));
             if let Some(name) = name {
                 one.insert("mod".into(), name.clone().into());
@@ -461,16 +467,21 @@ mod tests {
         );
         let farmers = json!({ "name": "Farmers", "npcs": 2, "women": 1, "men": 1 });
         assert_eq!(none["groups"][1], farmers);
-        let rough = json!({ "name": "Rough", "sexes": ["female"], "fits": true, "mod": "Rough" });
+        let rough = json!({
+            "name": "Rough", "sexes": ["female"], "fits": true, "mod": "Rough", "file": "Rough.esp",
+            "kind": "light", "by": ["its colour"]
+        });
         assert_eq!(none["skins"][1], rough);
         assert_eq!(none["presets"][0]["mod"], "Fair");
         assert_eq!(none["no_paints"], "Not in this game");
         // Nobody knows from where it is.
         let leaf = json!({
             "name": "Leaf", "places": ["hands"], "sexes": ["female"], "fits": true,
-            "texture": "textures\\leaf.dds"
+            "texture": "textures\\leaf.dds", "file": "Not there.esp",
+            "kind": "tattoos/hands/plants", "by": ["its name"]
         });
         assert_eq!(none["paints"][0], leaf);
+        assert_eq!(none["kinds"]["names"]["plants"], "Flowers and plants");
 
         let all = ask(&mut world, &guards()).unwrap();
         assert_eq!(all["needed"], true);
@@ -506,11 +517,12 @@ mod tests {
         assert_eq!(now["saved"], json!(heights));
         assert_eq!(now["saved"]["without"]["skins"][0], "Rough");
         let all = json!(everybody);
-        for new in ["heights", "without", "shares", "old"] {
+        for new in ["heights", "without", "shares", "old", "types"] {
             assert!(all.get(new).is_none(), "{new}");
         }
         let shares = json!({ "women": { "paints": { "Tattoos/Arms": 10 } } });
-        let general = json!({ "everybody": true, "rules": [], "player": null, "shares": shares, "old": true });
+        let general = json!({ "everybody": true, "rules": [], "player": null, "shares": shares, "old": true,
+            "types": { "presets": { "Slim": { "kind": "curvy", "for": "" } } } });
         assert_eq!(json!(rules(general.clone())), general);
         assert_eq!(ask(&mut world, &everybody).unwrap()["needed"], true);
         assert_eq!(keep(&mut world, &everybody).unwrap().made, Made::Updated);
@@ -671,7 +683,10 @@ mod tests {
             json!({ "name": "Guards", "presets": [], "skins": ["Pale", "Rosy"], "paints": [] });
         let both = rules(json!({ "rules": [both] }));
         let now = ask(&mut world, &both).unwrap();
-        let pale = json!({ "name": "Pale", "sexes": ["female"], "fits": true, "mod": "Pale" });
+        let pale = json!({
+            "name": "Pale", "sexes": ["female"], "fits": true, "mod": "Pale", "kind": "light",
+            "by": ["its colour"]
+        });
         assert_eq!(now["skins"][2], pale);
         assert_eq!(now["plan"].get("files"), None);
         // Its file won until now.

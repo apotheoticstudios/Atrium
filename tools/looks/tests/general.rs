@@ -109,8 +109,8 @@ fn what_is_made_for_somebody_is_only_for_them() {
 fn the_numbers_of_general_are_in_the_list() {
     let setup = setup("the_numbers_of_general");
     let women =
-        json!({ "presets": { "Slim": 25 }, "paints": { "Tattoos": 30, "Tattoos/Arms": 10 } });
-    let men = json!({ "presets": { "Other": 0 } });
+        json!({ "presets": { "slim": 25 }, "paints": { "tattoos": 30, "tattoos/arms": 10 } });
+    let men = json!({ "presets": { "other": 0 } });
     let rules = json!({ "rules": [], "everybody": true, "shares": { "women": women, "men": men } });
     let (_, plan) = setup.plan(&rules);
     let text = list(&setup);
@@ -140,8 +140,62 @@ fn the_numbers_of_general_are_in_the_list() {
     let (_, plan) = setup.plan(&own);
     let theirs = "Pack: Oak Arm, by the rule \"Guards\", for 5 of 100";
     assert_eq!(gets(&plan, "Anna Stone").2, [theirs]);
-    let wrong = json!({ "rules": [], "shares": { "men": { "skins": { "Light": 101 } } } });
+    let wrong = json!({ "rules": [], "shares": { "men": { "skins": { "light": 101 } } } });
     assert_eq!(setup.run(&wrong).0, 1);
+}
+
+#[test]
+fn a_rule_can_name_a_type() {
+    let setup = setup("a_rule_can_name_a_type");
+    let of = |list: &str, names: Value| {
+        let rule = json!([{ "name": "All", list: names }]);
+        let (_, text) = setup.run(&json!({ "rules": rule }));
+        let (_, plan) = setup.plan(&json!({ "rules": rule }));
+        (gets(&plan, "Anna Stone"), gets(&plan, "Bjorn"), text)
+    };
+    let (anna, bjorn, _) = of("presets", json!(["*/slim"]));
+    assert_eq!((anna.0, bjorn.0), (json!("Slim"), Value::Null));
+    let (anna, bjorn, _) = of("presets", json!(["*women/athletic", "*men"]));
+    assert_eq!((anna.0, bjorn.0), (json!("Strong"), json!("Tall")));
+    // On all places, or only on one.
+    let by = "by the rule \"All\"";
+    let (anna, ..) = of("paints", json!(["*/tattoos/dragons"]));
+    assert_eq!(anna.2, [format!("Pack: Dragon Back, {by}")]);
+    let (anna, ..) = of("paints", json!(["*/tattoos/arms", "*/scars"]));
+    let both = format!("one of Pack: Oak Arm, Pack: Scar 1, {by}");
+    assert_eq!(anna.2, [both]);
+    // What is for others is not meant, and a type that nobody has is said in words.
+    let (.., text) = of("paints", json!(["*/tattoos/belly"]));
+    let line = "All: there is no tattoo of the type \"Tattoos, Belly\" that fits and is turned on";
+    assert!(text.contains(line), "{text}");
+}
+
+#[test]
+fn the_user_knows_better() {
+    let setup = setup("the_user_knows_better");
+    let pack = "textures/actors/character/slavetats/pack";
+    let types = json!({
+        "presets": { "Altmer Beauty": { "for": "" }, "Strong": { "kind": "curvy", "for": "Orcs" } },
+        "paints": { "Pack: Dragon Back": { "kind": "scars/back" }, "Pack: Empty": { "kind": "nails" } },
+        "files": { format!("{pack}/oak arm.dds"): { "kind": "war-paint/arms" } }
+    });
+    let shares = json!({ "women": { "paints": { "war-paint": 100 } } });
+    let paints = json!([{ "name": "All", "presets": ["*/curvy", "Slim"], "paints": ["*/scars", "*/nails"] }]);
+    let (_, plan) =
+        setup.plan(&json!({ "rules": [], "everybody": true, "shares": shares, "types": types }));
+    let (shape, _, tattoos) = gets(&plan, "Anna Stone");
+    assert_eq!(shape, "one of Slim, Altmer Beauty");
+    assert_eq!(tattoos, ["Pack: Oak Arm, by chance, from General"]);
+    let (_, plan) = setup.plan(&json!({ "rules": paints, "types": types }));
+    // Strong is only for Orcs now, so nobody gets it by its type.
+    let (shape, _, tattoos) = gets(&plan, "Anna Stone");
+    assert_eq!(shape, "Slim");
+    let all = "one of Pack: Dragon Back, Pack: Scar 1, Pack: Empty, by the rule \"All\"";
+    assert_eq!(tattoos, [all]);
+    // What does not exist any more changes nothing.
+    let old = json!({ "presets": { "Slim": { "kind": "Gone", "for": "Nobody" } } });
+    let (_, plan) = setup.plan(&json!({ "rules": [], "everybody": true, "types": old }));
+    assert_eq!(gets(&plan, "Anna Stone").0, "one of Slim, Strong");
 }
 
 #[test]
@@ -158,7 +212,7 @@ fn old_people_get_a_shape_if_the_user_wants_it() {
 #[test]
 fn children_get_nothing_by_themselves_either() {
     let setup = setup("children_get_nothing_by_themselves");
-    let all = json!({ "Tattoos": 100, "Scars and marks": 100 });
+    let all = json!({ "tattoos": 100, "scars": 100 });
     let shares = json!({ "women": { "paints": all }, "men": { "paints": all } });
     let (_, plan) =
         setup.plan(&json!({ "rules": [], "everybody": true, "old": true, "shares": shares }));

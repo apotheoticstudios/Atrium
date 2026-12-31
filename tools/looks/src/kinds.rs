@@ -4,9 +4,127 @@ use crate::paints::{Area, Paints, Parts};
 use crate::pictures::is_private;
 use shared::bodies;
 use std::collections::{HashMap, HashSet};
+use std::sync::OnceLock;
 
-/// Like `["Tattoos", "Back", "Dragons"]`. A page and the rules join them with a `/`.
+/// Like `["tattoos", "back", "dragons"]`. A page and the rules join them with a `/`, and `name_of` has the
+/// words for the user.
 pub type Kind = Vec<&'static str>;
+
+const PLACES: [&str; 9] = [
+    "face", "neck", "chest", "belly", "back", "arms", "hands", "legs", "feet",
+];
+/// On several places, or nobody can tell where.
+const BODY: &str = "body";
+
+/// All kinds of shapes, of skins and of tattoos, in the order of a page.
+pub fn all() -> [Vec<String>; 3] {
+    let own = |all: &[&str]| {
+        all.iter()
+            .map(|kind| (*kind).to_owned())
+            .collect::<Vec<_>>()
+    };
+    let mut paints = own(&["tattoos"]);
+    for place in PLACES.into_iter().chain([BODY]) {
+        let place = format!("tattoos/{place}");
+        paints.push(place.clone());
+        paints.extend(STYLES.iter().map(|(style, _)| format!("{place}/{style}")));
+    }
+    for (kind, _) in TYPES.iter().chain([&(PRIVATE, "")]) {
+        paints.push((*kind).into());
+        if *kind == "makeup" {
+            paints.extend(MAKEUP.iter().map(|(what, _)| format!("makeup/{what}")));
+        } else if HAS_PLACES.contains(kind) {
+            let places = PLACES.into_iter().chain([BODY]);
+            paints.extend(places.map(|place| format!("{kind}/{place}")));
+        }
+    }
+    let shapes = [
+        "slim",
+        "slim/petite",
+        "slim/slender",
+        "average",
+        "athletic",
+        "athletic/toned",
+        "athletic/muscular",
+        "curvy",
+        "curvy/very-curvy",
+        "heavy",
+        "heavy/chubby",
+        "heavy/very-heavy",
+        OTHER,
+    ];
+    let skins = [
+        "light",
+        "medium",
+        "dark",
+        "khajiit",
+        "argonians",
+        "vampires",
+        OTHER,
+    ];
+    [own(&shapes), own(&skins), paints]
+}
+
+/// The kind with this ID, if there is one.
+pub fn known(id: &str) -> Option<Kind> {
+    static ALL: OnceLock<HashMap<String, Kind>> = OnceLock::new();
+    let all = ALL.get_or_init(|| {
+        let all = all().into_iter().flatten();
+        all.map(|id| (id.clone(), id.leak().split('/').collect()))
+            .collect()
+    });
+    all.get(id).cloned()
+}
+
+/// What the user reads for one part of a kind. `war-paint` is "War paint", and only a few need more.
+pub fn name_of(part: &str) -> String {
+    let longer = [
+        ("scars", "Scars and marks"),
+        ("dirt", "Dirt and blood"),
+        ("demons", "Demons and skulls"),
+        ("plants", "Flowers and plants"),
+        ("nordic", "Nordic and tribal"),
+        ("magic", "Runes and magic"),
+        ("stars", "Hearts, stars and moons"),
+        ("faith", "Faith and emblems"),
+    ];
+    if let Some((_, name)) = longer.iter().find(|(id, _)| *id == part) {
+        return (*name).into();
+    }
+    let mut name = part.replace('-', " ");
+    if let Some(first) = name.get(..1).map(str::to_uppercase) {
+        name.replace_range(..1, &first);
+    }
+    name
+}
+
+/// A kind, and what decided it, so that somebody can find out why it is wrong.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Told {
+    pub kind: Kind,
+    pub by: Vec<&'static str>,
+}
+
+impl Told {
+    fn new(kind: &'static str, by: &'static str) -> Self {
+        let kind = kind.split('/').collect();
+        #[rustfmt::skip]
+        return Self { kind, by: vec![by] };
+    }
+
+    /// Without a kind that somebody could name.
+    pub fn nothing() -> Self {
+        #[rustfmt::skip]
+        return Self { kind: vec![OTHER], by: Vec::new() };
+    }
+
+    fn add(&mut self, part: &'static str, by: &'static str) {
+        self.kind.push(part);
+        if !self.by.contains(&by) {
+            self.by.push(by);
+        }
+    }
+}
 /// With a comma between them.
 type Words = &'static str;
 
@@ -59,8 +177,16 @@ impl Said {
 
     /// The first kind that one of these texts names. An earlier text says more than a later one.
     fn first(all: &[Self], kinds: &[(&'static str, Words)]) -> Option<&'static str> {
-        let named = |said: &Self| kinds.iter().find(|(_, words)| said.any(words));
-        all.iter().find_map(named).map(|(kind, _)| *kind)
+        Self::first_of(all, kinds).map(|(kind, _)| kind)
+    }
+
+    /// With the place of the text that says it.
+    fn first_of(all: &[Self], kinds: &[(&'static str, Words)]) -> Option<(&'static str, usize)> {
+        let named = |(at, said): (usize, &Self)| {
+            let kind = kinds.iter().find(|(_, words)| said.any(words));
+            kind.map(|(kind, _)| (*kind, at))
+        };
+        all.iter().enumerate().find_map(named)
     }
 }
 
@@ -96,47 +222,119 @@ pub fn is_no_paint(name: &str, texture: &str) -> Option<&'static str> {
         .or_else(|| Said::first(&said, &kinds))
 }
 
-/// Names first. What they do not say, the size does: how much more room the body takes, in percent.
-pub fn of_shape(name: &str, build: Option<Build>) -> Kind {
+/// What the texts are, in their order.
+const TEXTS: [&str; 4] = ["its name", "its file", "its folder", "its mod"];
+
+/// The name first, since it says what somebody meant. Then the sliders for muscles, which do not make a body
+/// much larger, then how large it is, then all other sliders, and last its file.
+pub fn of_shape(name: &str, file: &str, sliders: &[(String, f32)], build: Option<Build>) -> Told {
     const BUILDS: &[(&str, Words)] = &[
-        ("Slim/Petite", "petite, tiny, small"),
+        ("slim/petite", "petite, tiny, small"),
         (
-            "Slim/Slender",
+            "slim/slender",
             "slim, slender, skinny, thin, light, lithe, svelte, lean",
         ),
         (
-            "Athletic/Muscular",
+            "athletic/muscular",
             "muscle, muscular, bodybuilder, ripped, buff, amazon, strong, warrior, barbarian, \
              brute",
         ),
         (
-            "Athletic/Toned",
+            "athletic/toned",
             "athletic, athlete, fit, fitness, toned, sporty, runner",
         ),
-        ("Heavy/Very heavy", "obese, ssbbw, fat, massive"),
+        ("heavy/very-heavy", "obese, ssbbw, fat, massive"),
         (
-            "Heavy/Chubby",
+            "heavy/chubby",
             "chubby, bbw, heavy, plump, stout, overweight, big belly",
         ),
-        ("Curvy/Very curvy", "bimbo, thicc, extreme, ultra"),
+        ("curvy/very-curvy", "bimbo, thicc, extreme, ultra"),
         (
-            "Curvy",
+            "curvy",
             "curvy, curves, curvaceous, voluptuous, hourglass, thick, busty, buxom, bombshell, \
              milf",
         ),
         (
-            "Average",
+            "average",
             "average, natural, normal, ordinary, realistic, regular, vanilla, common, balanced, \
              casual, modest, standard",
         ),
     ];
-    let named = Said::first(&[Said::by(name)], BUILDS);
-    let kind = named.or_else(|| build.map(Build::kind));
-    kind.map_or(vec![OTHER], |kind| kind.split('/').collect())
+    let named = |name: &str| Said::first(&[Said::by(name)], BUILDS);
+    if let Some(kind) = named(name) {
+        return Told::new(kind, TEXTS[0]);
+    }
+    if let Some(kind) = of_muscles(sliders) {
+        return Told::new(kind, "its sliders");
+    }
+    if let Some(build) = build {
+        return Told::new(build.kind(), "its size");
+    }
+    if let Some(kind) = of_sliders(sliders) {
+        return Told::new(kind, "its sliders");
+    }
+    named(file).map_or_else(Told::nothing, |kind| Told::new(kind, TEXTS[1]))
+}
+
+/// How far all sliders with these words in their names are up together, where one is 100 at most.
+fn sum(sliders: &[(String, f32)], words: &[&str]) -> f32 {
+    let sliders = sliders.iter().filter(|(name, _)| {
+        let name = name.to_lowercase();
+        words.iter().any(|word| name.starts_with(word))
+    });
+    sliders.map(|(_, value)| value.clamp(-100., 100.)).sum()
+}
+
+fn of_muscles(sliders: &[(String, f32)]) -> Option<&'static str> {
+    match sum(sliders, &["muscle"]) {
+        much if much >= 450. => Some("athletic/muscular"),
+        much if much >= 200. => Some("athletic/toned"),
+        _ => None,
+    }
+}
+
+/// CBBE, 3BA and TBD call their sliders like this. Others get no kind by it.
+fn of_sliders(sliders: &[(String, f32)]) -> Option<&'static str> {
+    let of = |words: &[&str]| sum(sliders, words);
+    let soft = of(&["chubby"]);
+    // What is only another form of these is not more of them.
+    let full: Vec<_> = sliders
+        .iter()
+        .filter(|(name, _)| {
+            const FULL: [&str; 12] = [
+                "breasts",
+                "doublemelon",
+                "butt",
+                "bigbutt",
+                "applecheeks",
+                "roundass",
+                "chubbybutt",
+                "hips",
+                "thighs",
+                "7b upper",
+                "7b lower",
+                "7b oppai high",
+            ];
+            FULL.contains(&&*name.to_lowercase())
+        })
+        .cloned()
+        .collect();
+    let full = sum(&full, &[""]);
+    let thin = of(&["breastssmall", "slimthighs", "legsthin", "hipnarrow"]);
+    if soft + full == 0. && thin == 0. {
+        return None;
+    }
+    Some(match full {
+        _ if soft >= 200. && of(&["chubbywaist"]) >= 50. => "heavy/chubby",
+        full if full >= 400. => "curvy/very-curvy",
+        full if full >= 170. => "curvy",
+        full if full < 60. && thin >= 30. => "slim/slender",
+        _ => "average",
+    })
 }
 
 /// What cannot be told. A page has these last.
-pub const OTHER: &str = "Other";
+pub const OTHER: &str = "other";
 
 /// How much more or less a shape is than the body as it is built, in percent.
 #[derive(Clone, Copy, Debug)]
@@ -152,13 +350,26 @@ impl Build {
     fn kind(self) -> &'static str {
         // Rounder than the waist grows is curvy, and all of it rounder is heavy.
         match self.curves - self.waist {
-            _ if self.waist >= 14 => "Heavy/Chubby",
-            more if more >= 22 => "Curvy/Very curvy",
-            more if more >= 9 => "Curvy",
-            _ if self.size <= -10 => "Slim/Petite",
-            _ if self.size <= -4 => "Slim/Slender",
-            _ => "Average",
+            _ if self.waist >= 14 => "heavy/chubby",
+            more if more >= 22 => "curvy/very-curvy",
+            more if more >= 9 => "curvy",
+            _ if self.size <= -10 => "slim/petite",
+            _ if self.size <= -4 => "slim/slender",
+            _ => "average",
         }
+    }
+}
+
+/// The tags of a shape beside its kind.
+pub const SIZES: [&str; 3] = ["small", "medium-size", "large"];
+
+impl Build {
+    pub fn size(self) -> &'static str {
+        SIZES[match self.size {
+            ..=-6 => 0,
+            6.. => 2,
+            _ => 1,
+        }]
     }
 }
 
@@ -167,9 +378,9 @@ pub fn of_colour(colour: &str) -> Option<&'static str> {
     let part = |at| u8::from_str_radix(colour.get(at..at + 2)?, 16).ok();
     let [red, green, blue] = [part(1)?, part(3)?, part(5)?].map(f32::from);
     Some(match 0.3 * red + 0.59 * green + 0.11 * blue {
-        light if light >= 185. => "Light",
-        light if light >= 150. => "Medium",
-        _ => "Dark",
+        light if light >= 185. => "light",
+        light if light >= 150. => "medium",
+        _ => "dark",
     })
 }
 
@@ -211,20 +422,19 @@ pub fn labels(paints: &Paints) -> Vec<String> {
         .collect();
     // What all of a pack begin with is its name, and no part of theirs.
     const PACK: usize = 5;
-    let mut firsts: HashMap<&str, (usize, Option<&str>)> = HashMap::new();
+    let mut firsts: HashMap<&str, (usize, HashMap<&str, usize>)> = HashMap::new();
     for (words, folder) in &all {
-        let first = words
-            .first()
-            .filter(|_| words.len() > 1)
-            .map(|word| &**word);
-        let (count, same) = firsts.entry(folder).or_insert((0, first));
+        let (count, same) = firsts.entry(folder).or_default();
         *count += 1;
-        if *same != first {
-            *same = None;
+        if let [first, _, ..] = &words[..] {
+            *same.entry(first).or_default() += 1;
         }
     }
     let label = |(words, folder): &(Vec<String>, String)| {
-        let is_pack = matches!(firsts[&**folder], (PACK.., Some(_)));
+        let (count, same) = &firsts[&**folder];
+        let same = words.first().and_then(|first| same.get(&**first));
+        // One or two are often written in another way.
+        let is_pack = words.len() > 1 && *count >= PACK && same.is_some_and(|n| n * 5 >= count * 4);
         let rest = &words[usize::from(is_pack)..];
         // The number of a pack in front, if there is more.
         let is_number = |word: &String| word.chars().all(|c| c.is_ascii_digit());
@@ -253,145 +463,172 @@ pub fn labels(paints: &Paints) -> Vec<String> {
         .collect()
 }
 
-/// `seen` is where the drawing is on the body, if that could be measured.
-pub fn of_paint(name: &str, parts: &[(Area, String)], seen: Option<&'static str>) -> Kind {
-    const TYPES: &[(&str, Words)] = &[
-        (
-            "Body hair",
-            "pubic, pube, bush, chest hair, body hair, armpit, happy trail",
-        ),
-        (
-            "Makeup",
-            "makeup, make up, eyeliner, eye liner, eyeshadow, eye shadow, lipstick, lips, blush, \
+/// Those that are not simply tattoos.
+const TYPES: &[(&str, Words)] = &[
+    (
+        "body-hair",
+        "pubic, pube, bush, chest hair, body hair, armpit, happy trail",
+    ),
+    (
+        "makeup",
+        "makeup, make up, eyeliner, eye liner, eyeshadow, eye shadow, lipstick, lips, blush, \
              mascara, eyelash, contour, highlight, cosmetic",
-        ),
-        (
-            "War paint",
-            "warpaint, war paint, facepaint, face paint, woad, pict",
-        ),
-        ("Nails", "nail, nailpolish, toenail, manicure"),
-        (
-            "Scars and marks",
-            "scar, scarred, freckle, mole, birthmark, beauty mark, vitiligo, burn, stretch mark, \
+    ),
+    (
+        "war-paint",
+        "warpaint, war paint, facepaint, face paint, woad, pict",
+    ),
+    ("nails", "nail, nailpolish, toenail, manicure"),
+    (
+        "scars",
+        "scar, scarred, freckle, mole, birthmark, beauty mark, vitiligo, burn, stretch mark, \
              stretchmark, wrinkle, vein, pox, tan line, tanline",
-        ),
-        (
-            "Dirt and blood",
-            "dirt, dirty, mud, muddy, grime, soot, filth, blood, bloody, bruise, wound, gore",
-        ),
-    ];
+    ),
+    (
+        "dirt",
+        "dirt, dirty, mud, muddy, grime, soot, filth, blood, bloody, bruise, wound, gore",
+    ),
+];
+const PRIVATE: &str = "private";
+/// Beside the tattoos.
+const HAS_PLACES: [&str; 3] = ["war-paint", "scars", "dirt"];
+const MAKEUP: &[(&str, Words)] = &[
+    ("eyeliner", "eyeliner, eye liner, mascara, eyelash"),
+    ("eyeshadow", "eyeshadow, eye shadow"),
+    ("lips", "lips, lipstick, lip"),
+    ("blush", "blush"),
+    ("contours", "contour, highlight"),
+];
+
+/// `home` is the file of its mod that has it. `seen` is where the drawing is on the body, if that could be
+/// measured.
+pub fn of_paint(
+    name: &str,
+    parts: &[(Area, String)],
+    home: &str,
+    seen: Option<&'static str>,
+) -> Told {
     let texture = parts.first().map_or("", |(_, texture)| texture);
     let (folder, file) = texture.rsplit_once('\\').unwrap_or(("", texture));
-    // The folder of a pack often says what all of it is.
-    let said = [name, file, folder.rsplit('\\').next().unwrap_or("")].map(Said::by);
-    let kind = Said::first(&said, TYPES);
-    if kind.is_none() && [name, texture].into_iter().any(is_private) {
-        return vec!["Private"];
-    }
-    let kind = kind.unwrap_or("Tattoos");
-    let mut all = vec![kind];
-    match kind {
-        "Body hair" | "Nails" => (),
-        "Makeup" => {
-            const MAKEUP: &[(&str, Words)] = &[
-                ("Eyeliner", "eyeliner, eye liner, mascara, eyelash"),
-                ("Eyeshadow", "eyeshadow, eye shadow"),
-                ("Lips", "lips, lipstick, lip"),
-                ("Blush", "blush"),
-                ("Contours", "contour, highlight"),
-            ];
-            all.extend(Said::first(&said, MAKEUP));
+    let folder = folder.rsplit('\\').next().unwrap_or("");
+    // The folder of a pack often says what all of it is, and its mod too.
+    let said = [name, file, folder, file_of(home)].map(Said::by);
+    let mut told = match Said::first_of(&said, TYPES) {
+        Some((kind, at)) => Told::new(kind, TEXTS[at]),
+        None if is_private(name) => return Told::new(PRIVATE, TEXTS[0]),
+        None if is_private(texture) => return Told::new(PRIVATE, TEXTS[1]),
+        // Nothing else is what most of them are.
+        None => Told {
+            kind: vec!["tattoos"],
+            by: Vec::new(),
+        },
+    };
+    let kind = told.kind[0];
+    if kind == "makeup" {
+        if let Some((what, at)) = Said::first_of(&said, MAKEUP) {
+            told.add(what, TEXTS[at]);
         }
-        _ => {
-            all.push(place_of(&said[..2], parts, seen));
-            let style = (kind == "Tattoos").then(|| Said::first(&said[..2], STYLES));
-            all.extend(style.flatten());
+    } else if kind == "tattoos" || HAS_PLACES.contains(&kind) {
+        let (place, by) = place_of(&said[..2], parts, seen);
+        told.add(place, by);
+        if kind == "tattoos"
+            && let Some((style, at)) = Said::first_of(&said[..2], STYLES)
+        {
+            told.add(style, TEXTS[at]);
         }
     }
-    all
+    told
 }
 
 const STYLES: &[(&str, Words)] = &[
-    ("Dragons", "dragon, dovah, dovahkiin, alduin, wyrm"),
+    ("dragons", "dragon, dovah, dovahkiin, alduin, wyrm"),
     (
-        "Demons and skulls",
+        "demons",
         "demon, devil, succubus, incubus, skull, skeleton, bone, death, reaper, daedra, \
              daedric, vampire, undead, curse",
     ),
     (
-        "Flowers and plants",
+        "plants",
         "flower, floral, rose, lotus, vine, lily, fleur, leaf, leaves, tree, blossom, \
              sakura, ivy, thorn, nature, petal, orchid, daisy",
     ),
     (
-        "Animals",
+        "animals",
         "animal, wolf, werewolf, raven, crow, bird, butterfly, bunny, rabbit, snake, \
              serpent, spider, fox, cat, bear, eagle, hawk, owl, deer, stag, lion, tiger, fish, \
              koi, manta, octopus, kraken, scorpion, horse, paw, moth, swallow, phoenix, feather",
     ),
     (
-        "Nordic and tribal",
+        "nordic",
         "nord, nordic, norse, viking, celtic, tribal, knot, maori, polynesian, totem, shaman",
     ),
     (
-        "Runes and magic",
+        "magic",
         "rune, runic, magic, mage, arcane, warlock, wizard, witch, sigil, glyph, pentagram, \
              occult, spell, all seeing eye, allseeingeye, third eye, apocrypha",
     ),
-    ("Hearts, stars and moons", "heart, star, moon, sun"),
+    ("stars", "heart, star, moon, sun"),
     (
-        "Faith and emblems",
+        "faith",
         "dibella, mara, talos, hircine, paladin, divine, cross, angel, holy, emblem, crest, \
              thalmor, banner, sign, guild",
     ),
     (
-        "Writing",
+        "writing",
         "letter, text, kanji, script, writing, quote, word",
     ),
     (
-        "Patterns",
+        "patterns",
         "pattern, line, stripe, dot, geometric, mandala, henna, lace, ornament, band",
     ),
 ];
 
 /// On the body the name counts before what was measured, since it says what somebody meant.
-fn place_of(said: &[Said], parts: &[(Area, String)], seen: Option<&'static str>) -> &'static str {
-    const NECK: (&str, Words) = ("Neck", "neck, throat, collar");
+fn place_of(
+    said: &[Said],
+    parts: &[(Area, String)],
+    seen: Option<&'static str>,
+) -> (&'static str, &'static str) {
+    const NECK: (&str, Words) = ("neck", "neck, throat, collar");
     const ON_BODY: &[(&str, Words)] = &[
         NECK,
         (
-            "Chest",
+            "chest",
             "chest, breast, boob, sternum, cleavage, pec, front",
         ),
         (
-            "Belly",
+            "belly",
             "belly, stomach, womb, abdomen, navel, waist, tummy",
         ),
-        ("Back", "back, spine, tramp"),
+        ("back", "back, spine, tramp"),
         (
-            "Arms",
+            "arms",
             "arm, forearm, shoulder, sleeve, bicep, wrist, elbow",
         ),
-        ("Legs", "leg, thigh, calf, knee, ankle, butt, hip"),
+        ("legs", "leg, thigh, calf, knee, ankle, butt, hip"),
     ];
+    const AREA: &str = "its place in RaceMenu";
     if parts.len() > 1 {
-        return "Body";
+        return (BODY, AREA);
     }
     match parts.first().map(|(area, _)| area) {
-        Some(Area::Hands) => "Hands",
-        Some(Area::Feet) => "Feet",
+        Some(Area::Hands) => ("hands", AREA),
+        Some(Area::Feet) => ("feet", AREA),
         // RaceMenu counts the neck to it, since both are one mesh.
-        Some(Area::Face) => Said::first(said, &[NECK]).unwrap_or("Face"),
+        Some(Area::Face) => match Said::first_of(said, &[NECK]) {
+            Some((neck, at)) => (neck, TEXTS[at]),
+            None => ("face", AREA),
+        },
         Some(Area::Body) | None => {
-            for said in said {
+            for (said, by) in said.iter().zip(TEXTS) {
                 let mut named = ON_BODY.iter().filter(|(_, words)| said.any(words));
                 match (named.next(), named.next()) {
-                    (Some(_), Some(_)) => return "Body",
-                    (Some((place, _)), None) => return place,
+                    (Some(_), Some(_)) => return (BODY, by),
+                    (Some((place, _)), None) => return (place, by),
                     _ => (),
                 }
             }
-            seen.unwrap_or("Body")
+            seen.map_or((BODY, AREA), |place| (place, "the drawing"))
         }
     }
 }
@@ -407,51 +644,52 @@ mod tests {
 
     fn paint(area: Area, name: &str, file: &str) -> String {
         let path = format!("textures\\actors\\character\\overlays\\{file}");
-        of_paint(name, &[(area, path)], None).join("/")
+        of_paint(name, &[(area, path)], "", None).kind.join("/")
     }
 
     #[test]
     fn tattoos_have_a_type_a_place_and_a_style() {
         use Area::{Body, Face, Hands};
         for (area, name, kind) in [
-            (Body, "DragonBack", "Tattoos/Back/Dragons"),
-            (Body, "[ST02] 08_Left arm Nokker", "Tattoos/Arms"),
-            (Body, "butterflythigh2", "Tattoos/Legs/Animals"),
-            (Body, "ChestHipLeg_Pattern", "Tattoos/Body/Patterns"),
+            (Body, "DragonBack", "tattoos/back/dragons"),
+            (Body, "[ST02] 08_Left arm Nokker", "tattoos/arms"),
+            (Body, "butterflythigh2", "tattoos/legs/animals"),
+            (Body, "ChestHipLeg_Pattern", "tattoos/body/patterns"),
             (
                 Hands,
                 "Rose for the back of the hand",
-                "Tattoos/Hands/Flowers and plants",
+                "tattoos/hands/plants",
             ),
-            (Face, "Neck_Tribal", "Tattoos/Neck/Nordic and tribal"),
-            (Face, "Warpaint 04", "War paint/Face"),
-            (Face, "FMS EyeShadow Lid 01", "Makeup/Eyeshadow"),
-            (Face, "Red Lipstick", "Makeup/Lips"),
-            (Body, "Scars 3", "Scars and marks/Body"),
-            (Hands, "Nails Black", "Nails"),
-            (Body, "Trimmed Pubic 2", "Body hair"),
+            (Face, "Neck_Tribal", "tattoos/neck/nordic"),
+            (Face, "Warpaint 04", "war-paint/face"),
+            (Face, "FMS EyeShadow Lid 01", "makeup/eyeshadow"),
+            (Face, "Red Lipstick", "makeup/lips"),
+            (Body, "Scars 3", "scars/body"),
+            (Hands, "Nails Black", "nails"),
+            (Body, "Trimmed Pubic 2", "body-hair"),
             // Neither about blood nor about a cat.
-            (Body, "BloodborneArm", "Tattoos/Arms"),
-            (Body, "Catalogue", "Tattoos/Body"),
+            (Body, "BloodborneArm", "tattoos/arms"),
+            (Body, "Catalogue", "tattoos/body"),
         ] {
             assert_eq!(paint(area, name, "one.dds"), kind, "{name}");
         }
         // The name says nothing, so its file does, and then its folder.
         assert_eq!(
             paint(Face, "Number 4", "eyeliner\\bold.dds"),
-            "Makeup/Eyeliner"
+            "makeup/eyeliner"
         );
         assert_eq!(
             paint(Body, "Number 4", "pack\\ravenback.dds"),
-            "Tattoos/Back/Animals"
+            "tattoos/back/animals"
         );
         let seen = [(Body, "textures\\tattoo7.dds".to_owned())];
-        assert_eq!(
-            of_paint("Tattoo 7", &seen, Some("Back")),
-            ["Tattoos", "Back"]
-        );
+        let told = of_paint("Tattoo 7", &seen, "warpaints of a clan.esp", Some("back"));
+        assert_eq!(told.kind.join("/"), "war-paint/back");
+        assert_eq!(told.by, ["its mod", "the drawing"]);
         let set = [(Body, "a.dds".into()), (Hands, "b.dds".into())];
-        assert_eq!(of_paint("Set", &set, None), ["Tattoos", "Body"]);
+        let told = of_paint("Set", &set, "", None);
+        assert_eq!(told.kind, ["tattoos", "body"]);
+        assert_eq!(told.by, ["its place in RaceMenu"]);
     }
 
     #[test]
@@ -464,19 +702,112 @@ mod tests {
             })
         };
         for (name, build, kind) in [
-            ("OWBody - Petite", None, "Slim/Petite"),
-            ("HIMBO Muscular", None, "Athletic/Muscular"),
-            ("Natural Curvy Body", None, "Curvy"),
-            ("Chubby", build(-20, 0, 0), "Heavy/Chubby"),
-            ("Diamond", build(0, 1, 2), "Average"),
-            ("Diamond", build(-12, -5, -6), "Slim/Petite"),
-            ("Diamond", build(9, 2, 15), "Curvy"),
-            ("Diamond", build(25, 5, 40), "Curvy/Very curvy"),
-            ("Diamond", build(30, 25, 40), "Heavy/Chubby"),
-            ("Diamond", None, "Other"),
+            ("OWBody - Petite", None, "slim/petite"),
+            ("HIMBO Muscular", None, "athletic/muscular"),
+            ("Natural Curvy Body", None, "curvy"),
+            ("Chubby", build(-20, 0, 0), "heavy/chubby"),
+            ("Diamond", build(0, 1, 2), "average"),
+            ("Diamond", build(-12, -5, -6), "slim/petite"),
+            ("Diamond", build(9, 2, 15), "curvy"),
+            ("Diamond", build(25, 5, 40), "curvy/very-curvy"),
+            ("Diamond", build(30, 25, 40), "heavy/chubby"),
+            ("Diamond", None, "other"),
         ] {
-            assert_eq!(of_shape(name, build).join("/"), kind, "{name} {build:?}");
+            let told = of_shape(name, "", &[], build);
+            assert_eq!(told.kind.join("/"), kind, "{name} {build:?}");
         }
+    }
+
+    #[test]
+    fn sliders_say_it_if_nothing_else_does() {
+        let of = |sliders: &[(&str, f32)], build, file| {
+            let sliders = sliders.iter();
+            let sliders: Vec<_> = sliders.map(|(name, up)| ((*name).into(), *up)).collect();
+            let told = of_shape("Diamond", file, &sliders, build);
+            (told.kind.join("/"), told.by.concat())
+        };
+        let muscles = [
+            ("MuscleAbs", 100.),
+            ("MuscleArms", 80.),
+            ("MuscleLegs", 60.),
+        ];
+        let small = Build {
+            size: -12,
+            waist: 0,
+            curves: 0,
+        };
+        for (sliders, build, file, kind, by) in [
+            // How large it is does not say this.
+            (
+                &muscles[..],
+                Some(small),
+                "",
+                "athletic/toned",
+                "its sliders",
+            ),
+            (
+                &[("Breasts", 80.), ("Butt", 95.)],
+                None,
+                "Slim",
+                "curvy",
+                "its sliders",
+            ),
+            (
+                &[("Breasts", 80.), ("Butt", 95.)],
+                Some(small),
+                "",
+                "slim/petite",
+                "its size",
+            ),
+            (
+                &[("SlimThighs", 40.)],
+                None,
+                "",
+                "slim/slender",
+                "its sliders",
+            ),
+            (
+                &[
+                    ("ChubbyWaist", 70.),
+                    ("ChubbyArms", 90.),
+                    ("ChubbyButt", 50.),
+                ],
+                None,
+                "",
+                "heavy/chubby",
+                "its sliders",
+            ),
+            (
+                &[("Something", 80.)],
+                None,
+                "Slim ones",
+                "slim/slender",
+                "its file",
+            ),
+            (&[("Something", 80.)], None, "", "other", ""),
+        ] {
+            let expected = (kind.to_owned(), by.to_owned());
+            assert_eq!(of(sliders, build, file), expected, "{sliders:?}");
+        }
+    }
+
+    #[test]
+    fn each_kind_has_an_id_and_a_name() {
+        let all = all();
+        let ids: Vec<_> = all.iter().flatten().collect();
+        assert_eq!(ids.iter().collect::<HashSet<_>>().len(), ids.len() - 1);
+        // Only shapes and skins can both be something else.
+        for id in ids {
+            assert_eq!(known(id).unwrap().join("/"), *id);
+            assert!(
+                id.chars()
+                    .all(|c| c.is_ascii_lowercase() || "-/".contains(c)),
+                "{id}"
+            );
+        }
+        assert!(known("tattoos/dragons").is_none() && known("Slim").is_none());
+        let words = ["war-paint", "back", "scars"].map(name_of);
+        assert_eq!(words, ["War paint", "Back", "Scars and marks"]);
     }
 
     #[test]
@@ -486,7 +817,7 @@ mod tests {
             ("3BA Reference", Some("is only for tests")),
             ("Hagraven Body", Some("is for creatures")),
             ("Greatest", None),
-            ("Curvy", None),
+            ("curvy", None),
         ] {
             assert_eq!(is_no_look(name), why, "{name}");
         }

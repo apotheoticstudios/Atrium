@@ -68,38 +68,11 @@ impl Body {
     }
 
     /// Only the sliders that change something.
-    // shortcut: reads the whole file for each preset, until packs have many hundreds in one file. 300 in
-    // one took 2 seconds for `choices`.
     pub fn sliders(&self, preset: &Preset) -> io::Result<Vec<Slider>> {
-        let text = fs::read(&preset.file)?;
-        let mut values: Vec<(String, [Option<f32>; 2])> = Vec::new();
-        let mut inside = false;
-        for tag in tags(&String::from_utf8_lossy(&text)) {
-            if tag.name == "Preset" {
-                // A second one with this name would not count.
-                if inside {
-                    break;
-                }
-                inside = !tag.end && tag.attribute("name").as_ref() == Some(&preset.name);
-            }
-            if !inside || tag.name != "SetSlider" || tag.end {
-                continue;
-            }
-            let (Some(name), Some(value)) = (tag.attribute("name"), number(&tag, "value")) else {
-                continue;
-            };
-            let at = values.iter().position(|(known, _)| *known == name);
-            let at = at.unwrap_or_else(|| {
-                values.push((name, [None; 2]));
-                values.len() - 1
-            });
-            let size = tag.attribute("size").unwrap_or_default();
-            for (end, word) in ["small", "big"].into_iter().enumerate() {
-                if size == word || size == "both" {
-                    values[at].1[end] = Some(value);
-                }
-            }
-        }
+        Ok(self.changes(values(preset)?))
+    }
+
+    pub fn changes(&self, values: Vec<(String, [Option<f32>; 2])>) -> Vec<Slider> {
         let sliders = values.into_iter().filter_map(|(name, [slim, heavy])| {
             let usual = self.0.get(&name).copied().unwrap_or_default();
             let share = |value: Option<f32>, usual_value: f32| {
@@ -115,8 +88,44 @@ impl Body {
             let plain = !slider.name.contains(char::is_control) && !slider.name.is_empty();
             (changes && plain && !usual.not_in_game).then_some(slider)
         });
-        Ok(sliders.collect())
+        sliders.collect()
     }
+}
+
+/// The sliders of a preset with their values as BodySlide shows them, for somebody slim and somebody heavy.
+// shortcut: reads the whole file for each preset, until packs have many hundreds in one file. 300 in
+// one took 2 seconds for `choices`.
+pub fn values(preset: &Preset) -> io::Result<Vec<(String, [Option<f32>; 2])>> {
+    let text = fs::read(&preset.file)?;
+    let mut values: Vec<(String, [Option<f32>; 2])> = Vec::new();
+    let mut inside = false;
+    for tag in tags(&String::from_utf8_lossy(&text)) {
+        if tag.name == "Preset" {
+            // A second one with this name would not count.
+            if inside {
+                break;
+            }
+            inside = !tag.end && tag.attribute("name").as_ref() == Some(&preset.name);
+        }
+        if !inside || tag.name != "SetSlider" || tag.end {
+            continue;
+        }
+        let (Some(name), Some(value)) = (tag.attribute("name"), number(&tag, "value")) else {
+            continue;
+        };
+        let at = values.iter().position(|(known, _)| *known == name);
+        let at = at.unwrap_or_else(|| {
+            values.push((name, [None; 2]));
+            values.len() - 1
+        });
+        let size = tag.attribute("size").unwrap_or_default();
+        for (end, word) in ["small", "big"].into_iter().enumerate() {
+            if size == word || size == "both" {
+                values[at].1[end] = Some(value);
+            }
+        }
+    }
+    Ok(values)
 }
 
 fn usual(tag: &Tag, weights: bool) -> Usual {

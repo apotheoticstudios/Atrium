@@ -2,9 +2,9 @@
 //! should not have it at all. `choices` shows it, and `write` gives by chance only what is for everyone.
 use crate::drawn::{self, Drawn};
 use crate::files::Files;
-use crate::kinds::{self, Kind, Said};
+use crate::kinds::{self, Kind, Said, Told};
 use crate::paints::Paints;
-use crate::rules::{Sex, in_parallel};
+use crate::rules::{OwnTags, Sex, in_parallel};
 use crate::skins::Skin;
 use crate::special::{MadeFor, Special};
 use crate::{presets, shapes, size};
@@ -14,12 +14,46 @@ use std::io;
 #[derive(Default)]
 pub struct About {
     pub kind: Kind,
+    /// What decided the kind. Nothing if nothing did.
+    pub by: Vec<&'static str>,
+    /// What else can be asked for, beside the kind.
+    pub tags: Vec<&'static str>,
     /// Only for these, and nobody else gets it by chance.
     pub made_for: Option<MadeFor>,
     /// Why it is nothing that somebody should have. A rule that names it still gives it.
     pub out: Option<&'static str>,
     /// Of a shape: how much larger it makes the body, in percent of all of it, or smaller if below zero.
     pub size: Option<i32>,
+    /// The file of Data that it is from, to know its mod.
+    pub file: Option<String>,
+}
+
+impl About {
+    /// `of` is a kind, or only parts of one in their order: `tattoos/dragons` are those on all places, and
+    /// `curvy/large` are the large ones of these.
+    pub fn is(&self, of: &str) -> bool {
+        let mut kind = self.kind.iter();
+        let mut parts = of.split('/');
+        parts.all(|part| self.tags.contains(&part) || kind.any(|own| *own == part))
+    }
+
+    /// The user always knows better.
+    pub fn correct(&mut self, own: &OwnTags, special: &Special) {
+        if let Some(kind) = own.kind.as_deref().and_then(kinds::known) {
+            self.kind = kind;
+            // Whoever says what it is wants to have it. A mesh for creatures still fits nobody.
+            self.out = self.out.filter(|out| *out == kinds::CREATURES);
+        }
+        match own.made_for.as_deref() {
+            Some("") => self.made_for = None,
+            Some(name) => {
+                if let Some(made_for) = special.called(name) {
+                    self.made_for = Some(made_for);
+                }
+            }
+            None => (),
+        }
+    }
 }
 
 /// In the order of `all`.
@@ -38,17 +72,31 @@ pub fn shapes(
     }
     let about = |preset: &&Preset| {
         let (usual, body) = &bodies[presets::sex(preset) as usize];
-        let sliders = usual.sliders(preset).ok();
+        let values = shapes::values(preset).ok();
+        let shown = values
+            .iter()
+            .flatten()
+            .filter_map(|(name, [slim, heavy])| Some((name.clone(), heavy.or(*slim)?)));
+        let shown: Vec<_> = shown.collect();
+        let sliders = values.map(|values| usual.changes(values));
         let changes = sliders.as_ref().is_none_or(|sliders| !sliders.is_empty());
         let file = preset.file.file_stem().unwrap_or_default();
-        let names = [&*preset.name, &file.to_string_lossy()];
+        let file = file.to_string_lossy();
+        let names = [&*preset.name, &file];
         // OBody NG looks for more words, but only in the name.
         const CLOTHES: &str = "outfit, clothed, padded, clvg, cleavage";
         let is_for_clothes = names.iter().any(|name| Said::by(name).any(CLOTHES));
         let build = body.as_ref().zip(sliders);
         let build = build.and_then(|(body, sliders)| body.more(&sliders));
+        let Told { kind, by } = kinds::of_shape(&preset.name, &file, &shown, build);
         About {
-            kind: kinds::of_shape(&preset.name, build),
+            kind,
+            by,
+            tags: build.iter().map(|build| build.size()).collect(),
+            file: preset.file.file_name().map(|name| {
+                let folder = "CalienteTools/BodySlide/SliderPresets";
+                format!("{folder}/{}", name.to_string_lossy())
+            }),
             made_for: special.made_for(&names, false),
             out: kinds::is_no_look(&preset.name)
                 .or((presets::is_plain(preset) || !changes).then_some("has no shape"))
@@ -60,13 +108,17 @@ pub fn shapes(
 }
 
 /// In the order of `all`. `colour` is like `#e2b59e`.
-pub fn skin(skin: &Skin, colour: Option<&str>, special: &Special) -> About {
-    let kind = match skin.whose() {
-        "People" => colour.and_then(kinds::of_colour).unwrap_or(kinds::OTHER),
-        others => others,
+pub fn skin(files: &Files, skin: &Skin, colour: Option<&str>, special: &Special) -> About {
+    let (kind, by) = match (skin.whose(), colour.and_then(kinds::of_colour)) {
+        ("people", Some(kind)) => (kind, Some("its colour")),
+        ("people", None) => (kinds::OTHER, None),
+        (others, _) => (others, Some("its files")),
     };
     About {
         kind: vec![kind],
+        by: by.into_iter().collect(),
+        tags: Vec::new(),
+        file: home_of(files, skin).filter(|_| skin.of_mod.is_none()),
         made_for: special.made_for(&[&skin.name], false),
         out: kinds::is_no_look(&skin.name),
         size: None,
@@ -85,8 +137,14 @@ pub fn paints(files: &Files, all: &Paints, special: &Special) -> io::Result<Vec<
         let texture = parts.first().map_or("", |(_, path): &(_, String)| path);
         let file = kinds::file_of(texture);
         let is_empty = drawn == Some(Drawn::Empty);
+        let home = files.home(texture);
+        let of_mod = home.as_deref().filter(|home| !home.ends_with(".dds"));
+        let Told { kind, by } = kinds::of_paint(name, parts, of_mod.unwrap_or(""), seen);
         About {
-            kind: kinds::of_paint(name, parts, seen),
+            kind,
+            by,
+            tags: Vec::new(),
+            file: home,
             made_for: special.made_for(&[name, file], true),
             out: is_empty
                 .then_some("has nothing on it")
@@ -99,4 +157,13 @@ pub fn paints(files: &Files, all: &Paints, special: &Special) -> io::Result<Vec<
         }
     };
     Ok(all.iter().map(about).collect())
+}
+
+/// Only if all of it is in one folder. A mix is from several mods.
+fn home_of(files: &Files, skin: &Skin) -> Option<String> {
+    let folder = |path: &str| path.split('\\').take(3).collect::<Vec<_>>().join("\\");
+    let mut paths = skin.textures.values();
+    let first = paths.next()?;
+    let is_one = paths.all(|path| folder(path) == folder(first));
+    is_one.then(|| files.home(first)).flatten()
 }

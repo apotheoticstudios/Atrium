@@ -1,12 +1,12 @@
 //! The rules of the user: who gets which shapes of the body, which skins and which paints.
-use crate::general::{Shares, Split};
+use crate::general::{Item, Shares, Split};
 use atrium_plugins::{Data, Game, Id, Npc, Part, childish};
 use serde::{Deserialize, Serialize};
 use shared::bodies::{self, is_for_children};
 use shared::groups::{self, GROUPS};
 use shared::person::{Adults, Fits, Person, all, any, can_follow, each};
 use shared::spid;
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::{io, slice, thread};
 
 /// From top to bottom. The first rule that fits an NPC counts, for the shape and for the skin. For
@@ -30,6 +30,8 @@ pub struct Rules {
     /// How much of what `everybody` gives is of which kind.
     #[serde(default)]
     pub shares: Shares,
+    #[serde(default)]
+    pub types: Types,
     /// Old people get a shape by chance too.
     #[serde(default)]
     pub old: bool,
@@ -49,6 +51,26 @@ pub struct Without {
     pub presets: Vec<String>,
     pub skins: Vec<String>,
     pub paints: Vec<String>,
+}
+
+/// What the user knows better about looks: by the name of each, or for all from one file of Data.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Types {
+    pub presets: BTreeMap<String, OwnTags>,
+    pub skins: BTreeMap<String, OwnTags>,
+    pub paints: BTreeMap<String, OwnTags>,
+    pub files: BTreeMap<String, OwnTags>,
+}
+
+/// What is not there stays as the program found it.
+#[derive(Default, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct OwnTags {
+    pub kind: Option<String>,
+    /// The name of a race, a group or a person, or nothing for everyone.
+    #[serde(rename = "for")]
+    pub made_for: Option<String>,
 }
 
 /// What the user has decided about people, the same for both tools for NPCs.
@@ -90,7 +112,8 @@ pub struct Rule {
     /// Whoever fits one of these lists is left out.
     pub except: Option<Who>,
     /// Presets of BodySlide. Each NPC gets one of them. In these three lists `Name*` means all
-    /// whose names start like this, and `*` means all. Here `*women` and `*men` are all for them.
+    /// whose names start like this, `*` means all, and `*/athletic` all of this kind. Here `*women` and
+    /// `*men` are all for them, and `*women/athletic` too.
     #[serde(default)]
     pub presets: Vec<String>,
     /// The presets for women and for men, once `fill_in_shapes` has looked them up.
@@ -156,13 +179,15 @@ impl Rule {
 
     /// `known` are the presets for women and for men that somebody can get by chance. What fits
     /// none of them stays, so that it is named as missing.
-    pub fn fill_in_shapes(&mut self, known: &[Vec<String>; 2]) {
+    pub fn fill_in_shapes(&mut self, known: &[Vec<&Item>; 2]) {
         for name in std::mem::take(&mut self.presets) {
-            let only = OF_SEX.iter().position(|of| of.eq_ignore_ascii_case(&name));
+            let (of, kind) = name.split_once('/').unwrap_or((&name, ""));
+            let only = OF_SEX.iter().position(|sex| sex.eq_ignore_ascii_case(of));
             let found = [0, 1].map(|sex| match only {
                 Some(of) if of != sex => Vec::new(),
-                Some(_) => known[sex].clone(),
-                None => starting(&name, &known[sex]),
+                Some(_) if kind.is_empty() => meant("*", &known[sex]),
+                Some(_) => meant(&format!("*/{kind}"), &known[sex]),
+                None => meant(&name, &known[sex]),
             });
             if found.iter().all(Vec::is_empty) {
                 for all in self.shapes.iter_mut().chain([&mut self.presets]) {
@@ -425,10 +450,10 @@ pub fn is_fine(look: &str) -> bool {
 
 /// Puts the names in for those with a `*` at the end. One that fits nothing stays, so that it is
 /// named as missing.
-pub fn fill_in(names: &mut Vec<String>, known: &[String]) {
+pub fn fill_in(names: &mut Vec<String>, known: &[&Item]) {
     let mut all: Vec<String> = Vec::new();
     for name in names.drain(..) {
-        let mut found = starting(&name, known);
+        let mut found = meant(&name, known);
         if found.is_empty() {
             found.push(name);
         }
@@ -437,14 +462,17 @@ pub fn fill_in(names: &mut Vec<String>, known: &[String]) {
     *names = all;
 }
 
-/// All that `Name*` means. Nothing without a `*`.
-fn starting(name: &str, known: &[String]) -> Vec<String> {
+/// All that `Name*` or `*/kind` means. Nothing without a `*`.
+fn meant(name: &str, known: &[&Item]) -> Vec<String> {
     let start = name.strip_suffix('*').map(str::to_lowercase);
-    let fits = |known: &&String| {
-        let start = start.as_ref();
-        start.is_some_and(|start| known.to_lowercase().starts_with(start))
+    let kind = name.strip_prefix("*/");
+    let fits = |item: &&&Item| match (&start, kind) {
+        (Some(start), _) => item.name.to_lowercase().starts_with(start),
+        (None, Some(kind)) => item.about.is(kind),
+        _ => false,
     };
-    known.iter().filter(fits).cloned().collect()
+    let found = known.iter().filter(fits);
+    found.map(|item| item.name.clone()).collect()
 }
 
 fn add(all: &mut Vec<String>, more: Vec<String>) {

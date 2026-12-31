@@ -175,12 +175,12 @@ impl Parts {
         let up = self.up(point);
         let is_behind = point[1] < self.middle[self.step(point)];
         match up {
-            _ if self.is_arm(point) => "Arms",
-            _ if up < 0.5 || is_behind && up < 0.6 => "Legs",
-            _ if up > 0.95 => "Neck",
-            _ if is_behind => "Back",
-            _ if up < 0.73 => "Belly",
-            _ => "Chest",
+            _ if self.is_arm(point) => "arms",
+            _ if up < 0.5 || is_behind && up < 0.6 => "legs",
+            _ if up > 0.95 => "neck",
+            _ if is_behind => "back",
+            _ if up < 0.73 => "belly",
+            _ => "chest",
         }
     }
 }
@@ -192,14 +192,14 @@ mod tests {
     /// Not a body, only a flat piece for each part at its height, with its own field of the texture.
     fn body() -> Surface {
         let pieces = [
-            ("Legs", [5., 0., 20.]),
-            ("Legs", [5., -4., 50.]),
-            ("Belly", [0., 5., 65.]),
-            ("Back", [0., -5., 65.]),
-            ("Chest", [0., 5., 82.]),
-            ("Back", [0., -5., 82.]),
-            ("Arms", [20., 0., 80.]),
-            ("Neck", [0., 0., 98.]),
+            ("legs", [5., 0., 20.]),
+            ("legs", [5., -4., 50.]),
+            ("belly", [0., 5., 65.]),
+            ("back", [0., -5., 65.]),
+            ("chest", [0., 5., 82.]),
+            ("back", [0., -5., 82.]),
+            ("arms", [20., 0., 80.]),
+            ("neck", [0., 0., 98.]),
         ];
         // Its front and its back at each height.
         let edges = (0..=50).flat_map(|z| [-5., 5.].map(|y| [0., y, z as f32 * 2.]));
@@ -241,14 +241,14 @@ mod tests {
         let map = Map::of(&body()).unwrap();
         for (fields, on) in [
             (&[][..], Drawn::Empty),
-            (&[0], Drawn::On(Some("Legs"))),
-            (&[1], Drawn::On(Some("Legs"))),
-            (&[2], Drawn::On(Some("Belly"))),
-            (&[3], Drawn::On(Some("Back"))),
-            (&[4], Drawn::On(Some("Chest"))),
-            (&[3, 5], Drawn::On(Some("Back"))),
-            (&[6], Drawn::On(Some("Arms"))),
-            (&[7], Drawn::On(Some("Neck"))),
+            (&[0], Drawn::On(Some("legs"))),
+            (&[1], Drawn::On(Some("legs"))),
+            (&[2], Drawn::On(Some("belly"))),
+            (&[3], Drawn::On(Some("back"))),
+            (&[4], Drawn::On(Some("chest"))),
+            (&[3, 5], Drawn::On(Some("back"))),
+            (&[6], Drawn::On(Some("arms"))),
+            (&[7], Drawn::On(Some("neck"))),
             (&[2, 4, 6], Drawn::On(None)),
         ] {
             assert_eq!(map.look(&texture(fields)), on, "{fields:?}");

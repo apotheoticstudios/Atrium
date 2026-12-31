@@ -6,6 +6,7 @@ use atrium_plugins::Game;
 use shared::person::several_records;
 use std::collections::BTreeMap;
 
+#[derive(Clone)]
 pub struct MadeFor {
     /// As a page calls them: "Orcs", "Thalmor", or the name of one person.
     pub name: String,
@@ -159,52 +160,101 @@ impl Special {
     /// `names` are the name itself and that of its file. `is_paint` is for tattoos: there the name of a race
     /// from a mod says what they show, like a succubus.
     pub fn made_for(&self, names: &[&str], is_paint: bool) -> Option<MadeFor> {
-        let made = |name: &str, who| {
-            Some(MadeFor {
-                name: name.into(),
-                who,
-            })
-        };
         let person = names.iter().find_map(|name| {
             let mut words = words(name);
             words.retain(|word| !lists(PLAIN, word) && !word.contains("oppai"));
             self.people.get(&words.join(" "))
         });
-        if let Some((name, npcs)) = person {
-            let npcs = npcs.clone();
-            #[rustfmt::skip]
-            return made(name, Who { npcs, ..Who::default() });
+        if let Some(person) = person {
+            return Some(of_person(person));
         }
         let said: Vec<_> = names.iter().map(|name| Said::by(name)).collect();
         let is = |(_, words, _): &&Group| said.iter().any(|said| said.any(words));
-        let ids = |ids: &str| ids.split(", ").map(String::from).collect::<Vec<_>>();
-        if let Some((name, _, factions)) = FACTIONS.iter().find(is) {
-            let factions = ids(factions);
-            #[rustfmt::skip]
-            return made(name, Who { factions, ..Who::default() });
+        if let Some(faction) = FACTIONS.iter().find(is) {
+            return Some(of_faction(faction));
         }
-        if let Some((name, _, keyword)) = Some(&VAMPIRES).filter(is) {
-            let keywords = ids(keyword);
-            #[rustfmt::skip]
-            return made(name, Who { keywords, ..Who::default() });
+        if is(&&VAMPIRES) {
+            return Some(of_vampires());
         }
         let mut of_mods = self.races.iter().filter(|_| !is_paint);
         let of_mod = of_mods.find(|(name, _)| said.iter().any(|said| said.has(name)));
         if let Some((_, (name, races))) = of_mod {
-            let races = races.clone();
-            #[rustfmt::skip]
-            return made(name, Who { races, ..Who::default() });
+            return Some(of_races(name, races.clone()));
         }
         // The Empire is on many tattoos.
-        let races = RACES.iter().chain([&ELVES]);
-        let mut races = races.filter(|(name, ..)| !is_paint || *name != "Imperials");
-        let (name, _, races) = races.find(is)?;
-        let races = ids(races).into_iter();
-        let races = races
-            .flat_map(|race| [format!("{race}Vampire"), race])
-            .collect();
-        #[rustfmt::skip]
-        return made(name, Who { races, ..Who::default() });
+        let mut races = RACES.iter().chain([&ELVES]);
+        let race = races.find(|race| (!is_paint || race.0 != "Imperials") && is(race));
+        race.map(of_race)
+    }
+
+    /// All groups that a look can be made for.
+    pub fn groups(&self) -> impl Iterator<Item = MadeFor> {
+        let of_mods = self.races.values();
+        let of_mods = of_mods.map(|(name, races)| of_races(name, races.clone()));
+        let races = RACES.iter().chain([&ELVES]).map(of_race).chain(of_mods);
+        races
+            .chain([of_vampires()])
+            .chain(FACTIONS.iter().map(of_faction))
+    }
+
+    /// Those with this name on a page.
+    pub fn called(&self, name: &str) -> Option<MadeFor> {
+        let person = self.people.values().find(|(known, _)| known == name);
+        let person = person.map(of_person);
+        person.or_else(|| self.groups().find(|group| group.name == name))
+    }
+}
+
+fn split(ids: &str) -> impl Iterator<Item = String> {
+    ids.split(", ").map(String::from)
+}
+
+fn of_person((name, npcs): &(String, Vec<String>)) -> MadeFor {
+    let npcs = npcs.clone();
+    MadeFor {
+        name: name.clone(),
+        who: Who {
+            npcs,
+            ..Who::default()
+        },
+    }
+}
+
+fn of_faction((name, _, factions): &Group) -> MadeFor {
+    let factions = split(factions).collect();
+    MadeFor {
+        name: (*name).into(),
+        who: Who {
+            factions,
+            ..Who::default()
+        },
+    }
+}
+
+fn of_vampires() -> MadeFor {
+    let (name, _, keywords) = VAMPIRES;
+    let keywords = split(keywords).collect();
+    MadeFor {
+        name: name.into(),
+        who: Who {
+            keywords,
+            ..Who::default()
+        },
+    }
+}
+
+fn of_race((name, _, races): &Group) -> MadeFor {
+    let races = split(races).flat_map(|race| [format!("{race}Vampire"), race]);
+    of_races(name, races.collect())
+}
+
+fn of_races(name: &str, races: Vec<String>) -> MadeFor {
+    MadeFor {
+        name: name.into(),
+        who: Who {
+            races,
+            ..Who::default()
+        },
     }
 }
 

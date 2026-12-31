@@ -2,6 +2,7 @@
 //! the files add up, and what decides, is as in OBody NG 5.3.3 and OSkin NG 1.3.0.
 use crate::bodygen::BodyGen;
 use crate::files::Files;
+use crate::general::Item;
 use crate::rules::{Sex, Who, is_fine, lists};
 use atrium_plugins::{Data, Game, Id, Npc, Part};
 use serde::Deserialize;
@@ -449,9 +450,10 @@ impl SkinRule {
     }
 
     /// Puts the names in if it is for all.
-    pub fn fill_in(&mut self, known: &[String]) {
+    pub fn fill_in(&mut self, known: &[&Item]) {
         if self.skins.iter().any(|name| name == "*") {
-            let left = known.iter().filter(|name| !lists(&self.except, name));
+            let names = known.iter().map(|item| &item.name);
+            let left = names.filter(|name| !lists(&self.except, name));
             self.skins = left.cloned().collect();
         }
     }
