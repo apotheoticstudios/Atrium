@@ -1,7 +1,7 @@
 //! What the part in the game did when Skyrim ran last, from its log. Each start of the game begins a
 //! new one.
 use serde::Serialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// What the engine writes, see `engine/src/main.cpp`. A test compares the two.
 const KNOWN: &str = " adults are known, and ";
@@ -24,9 +24,18 @@ pub struct Played {
     people: usize,
     /// The last of them with different names.
     such_as: Vec<String>,
+    /// All with different names, with what they had. The last one comes first.
+    met: Vec<Met>,
     /// What the user can repair.
     problems: Vec<String>,
     notes: Vec<String>,
+}
+
+#[derive(Serialize)]
+struct Met {
+    name: String,
+    /// "Slim with Fair and a tattoo"
+    look: String,
 }
 
 pub fn played(log: &str) -> Played {
@@ -59,7 +68,7 @@ pub fn played(log: &str) -> Played {
         } else if let Some((id, name, look)) = person(&line) {
             match look {
                 "nothing" => _ = people.remove(&id),
-                _ => _ = people.insert(id, (at, name.to_owned())),
+                _ => _ = people.insert(id, (at, name.to_owned(), readable(look))),
             }
         }
     }
@@ -78,19 +87,43 @@ pub fn played(log: &str) -> Played {
     }
     let mut last: Vec<_> = people.values().collect();
     last.sort_by(|a, b| b.cmp(a));
-    let mut such_as: Vec<String> = Vec::new();
-    for (_, name) in last {
-        let is_plain = !name.is_empty() && !name.contains(char::REPLACEMENT_CHARACTER);
-        if is_plain && !such_as.contains(name) && such_as.len() < SOME {
-            such_as.push(name.clone());
-        }
-    }
+    let mut names = BTreeSet::new();
+    let is_plain = |name: &str| !name.is_empty() && !name.contains(char::REPLACEMENT_CHARACTER);
+    last.retain(|(_, name, _)| is_plain(name) && names.insert(name));
+    let met = last.into_iter().map(|(_, name, look)| Met {
+        name: name.clone(),
+        look: look.clone(),
+    });
+    let met: Vec<_> = met.collect();
     Played {
         people: people.len(),
-        such_as,
+        such_as: met.iter().take(SOME).map(|one| one.name.clone()).collect(),
+        met,
         problems,
         notes,
     }
+}
+
+/// From `shape "Slim" skin "Fair" paint textures\a.dds`.
+fn readable(look: &str) -> String {
+    let named = |look: &str, what: &str| -> Option<(String, String)> {
+        let (name, rest) = look
+            .strip_prefix(what)?
+            .strip_prefix(" \"")?
+            .split_once('"')?;
+        Some((name.to_owned(), rest.trim_start().to_owned()))
+    };
+    let (shape, look) = named(look, "shape").unwrap_or((String::new(), look.to_owned()));
+    let (skin, look) = named(&look, "skin").unwrap_or((String::new(), look));
+    let tattoos = match look.matches(".dds").count() {
+        0 => String::new(),
+        1 => "a tattoo".into(),
+        many => format!("{many} tattoos"),
+    };
+    let others = [skin, tattoos].into_iter().filter(|one| !one.is_empty());
+    let others = others.collect::<Vec<_>>().join(" and ");
+    let all = [shape, others].into_iter().filter(|one| !one.is_empty());
+    all.collect::<Vec<_>>().join(" with ")
 }
 
 /// The number, the name and the look, from `Ysolda 0001A69A: shape "Slim"`.
@@ -147,6 +180,11 @@ mod tests {
         ];
         let expected = serde_json::json!({
             "people": 7, "such_as": ["Whiterun Guard", "Ysolda", "Hulda"],
+            "met": [
+                { "name": "Whiterun Guard", "look": "Slim" },
+                { "name": "Ysolda", "look": "Slim: more with a tattoo" },
+                { "name": "Hulda", "look": "Slim" },
+            ],
             "problems": [], "notes": []
         });
         assert_eq!(of(&log), expected);
@@ -154,6 +192,22 @@ mod tests {
         assert_eq!(nobody["notes"][0], "Nobody with a look came near");
         // The game may still be writing it.
         assert_eq!(of(&[])["notes"], serde_json::json!([]));
+    }
+
+    #[test]
+    fn a_look_is_said_in_words() {
+        let all = [
+            ("shape \"Slim\" skin \"Fair\"", "Slim with Fair"),
+            ("skin \"Fair\"", "Fair"),
+            ("paint textures\\war paint\\a.dds", "a tattoo"),
+            (
+                "shape \"S\" skin \"F\" paint textures\\a.dds paint textures\\b.dds",
+                "S with F and 2 tattoos",
+            ),
+        ];
+        for (log, words) in all {
+            assert_eq!(readable(log), words);
+        }
     }
 
     #[test]

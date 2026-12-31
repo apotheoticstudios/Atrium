@@ -664,6 +664,24 @@ test('it says what the looks did in the last game', async () => {
   played = null
 })
 
+test('whoever was near in the last game is on the page People, with the look of then', async () => {
+  const [near, gone] = ['Olaf', 'Gone'].map((name) => ({ name, look: 'Lean with Rough' }))
+  const met = [gone!, near!, { name: 'Hilde', look: 'Slim' }]
+  played = { at: Date.now(), people: 3, such_as: [], met, problems: [], notes: [] }
+  await made(() => TWO)
+  await press('Give everyone a look')
+  await looked()
+  await find('')
+  const title = 'Near you in your last game'
+  expect(lines(title)).toEqual([
+    ['Olaf', 'Lean with Rough'],
+    ['Hilde', 'Slim'],
+  ])
+  await find('hil')
+  expect(lines(title)).toEqual([['Hilde', 'Slim']])
+  played = null
+})
+
 test('Tools says when the looks did not work in the last game, until somebody has seen it', async () => {
   const line = () => text('.at-toollist [data-id]:has([aria-label="Edit NPC looks"]) .status')
   const problems = ['Nobody got a look: RaceMenu is not there.']

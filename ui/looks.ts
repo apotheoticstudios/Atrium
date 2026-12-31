@@ -84,6 +84,8 @@ export type LooksPlayed = {
   people: number
   /** Up to three of them. */
   such_as: string[]
+  /** The last of them with different names, with what they had. The last one comes first. */
+  met?: { name: string; look: string }[]
   /** What the user can repair, in words for the window. */
   problems: string[]
   /** What is so on purpose. */

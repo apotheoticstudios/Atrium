@@ -366,7 +366,7 @@ It draws tattoos into small PNG files, 256 x 256: only the part of the texture w
 cargo run -p atrium-looks -- played <AtriumLooks.log>
 ```
 
-It says as JSON what the part in the game did when Skyrim ran last: `people` is how many different people came near and had a look, `such_as` names up to three of them, `problems` is what the user can repair, such as "Nobody got a look: RaceMenu is not there.", and `notes` what is so on purpose. The log is `AtriumLooks.log` in `Documents\My Games\Skyrim Special Edition\SKSE`, and each start of the game begins a new one.
+It says as JSON what the part in the game did when Skyrim ran last: `people` is how many different people came near and had a look, `such_as` names up to three of them, `met` names all of them with what they had, the last one first, `problems` is what the user can repair, such as "Nobody got a look: RaceMenu is not there.", and `notes` what is so on purpose. The log is `AtriumLooks.log` in `Documents\My Games\Skyrim Special Edition\SKSE`, and each start of the game begins a new one.
 
 ```
 cargo run -p atrium-looks -- why <Data folder> <plugins.txt> <rules.json or --everybody> <NPC> [--json]

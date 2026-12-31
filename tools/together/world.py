@@ -266,6 +266,9 @@ for n, (name, file) in enumerate((('Farmer 3', '~Atrium clothing_DISTR.ini'), ('
 if not (lib.parents[2] / 'Documents').exists():
     log.parent.mkdir(parents=True)
     log.write_text(''.join(f'[21:40:07:123] {line}\n' for line in lines), encoding='utf-8')
+    # And the engine of NPC looks. One of them is not in the plugins any more, and a child has nothing.
+    looks = ['287 adults are known, and 267 of them have a look.', 'Farmer 3 00013BA3: shape "Slim"', 'College Mage 2 00013BA4: shape "Slim" skin "Fair Skin"', 'Whiterun Guard FF000801: shape "Warrior" skin "Weathered"', 'Whiterun Guard FF000802: shape "Strong" skin "Fair Skin" paint textures\\a.dds', 'Child 0001A6D8: nothing', 'Gone Person 0001A6D9: skin "Fair Skin"', 'Innkeeper 5 0001A69A: shape "Warrior" skin "Weathered" paint textures\\a.dds paint textures\\b.dds']
+    log.with_name('AtriumLooks.log').write_text(''.join(f'[21:40:07.123] [ 412 ] [I] {line}\n' for line in looks), encoding='utf-8')
     # Atrium only looks for it if it knows which Skyrim it is.
     ask({'launcher': {'type': 'demo'}, 'target': None})
 # All that Atrium keeps has the name of the catalogue, which is another one in the example.

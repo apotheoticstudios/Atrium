@@ -474,17 +474,14 @@ export function Looks({
     craft: { is, saving, neverChange, person },
     give: { name: 'Choose a look', go: (who: Chosen) => meet(together(personal, who)) },
   }
-  /** Opens the page of whoever is pressed in the row, with all who have this name. */
+  /** Opens the page of all who have this name. */
+  const visit = (name: string) => {
+    const all = lines.filter((one) => one.name === name)
+    const ids = all.flatMap(({ id, other_records = [] }) => [id, ...other_records])
+    meet(together(personal, knownAs({ name, ids }, all)))
+  }
   const crowd = (group?: string) => (
-    <Crowd
-      {...{ is, group }}
-      pictures={figures}
-      go={({ name }) => {
-        const all = lines.filter((one) => one.name === name)
-        const ids = all.flatMap(({ id, other_records = [] }) => [id, ...other_records])
-        meet(together(personal, knownAs({ name, ids }, all)))
-      }}
-    />
+    <Crowd {...{ is, group }} pictures={figures} go={({ name }) => visit(name)} />
   )
   const alone = new Map(personal.flatMap((rule) => rule.who.npcs!.map((id) => [id, rule.name])))
   const told = (all: typeof lines) =>
@@ -843,8 +840,24 @@ export function Looks({
     const { single, crowds } = parted(those, query)
     const wanted = query.trim().toLowerCase()
     const some = groups.filter(({ name }) => name.toLowerCase().includes(wanted))
+    const names = new Set(lines.map(({ name }) => name))
+    /** Whoever is not in the plugins any more is left out. */
+    const near = (played?.met ?? [])
+      .filter(({ name }) => names.has(name) && name.toLowerCase().includes(wanted))
+      .slice(0, MOST)
+      .flatMap(({ name, look }) =>
+        lines.filter((one) => one.name === name).map((one): Line => [one, name, look]),
+      )
     return (
       <>
+        {near.length > 0 && (
+          <Part
+            title="Near you in your last game"
+            about="The last ones come first, with the look that they had then."
+          >
+            <Everybody lines={near} query="" {...persons} />
+          </Part>
+        )}
         {some.length > 0 && (
           <Part title="Factions and groups">
             <ul className="at-facts groups">
