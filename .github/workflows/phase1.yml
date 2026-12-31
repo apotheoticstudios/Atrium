@@ -1,6 +1,7 @@
 name: Atrium desktop
+# A push starts nothing. DEVELOPMENT.md, "Tests and builds on GitHub", says when to start a run.
+# No `concurrency`: GitHub does not promise its order, so an older run could cancel the newest one.
 on:
-  push:
   pull_request:
   workflow_dispatch:
     inputs:
@@ -12,11 +13,7 @@ permissions:
   contents: read
 jobs:
   verify:
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-latest, macos-latest]
-    runs-on: ${{ matrix.os }}
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -24,8 +21,7 @@ jobs:
           node-version: 24
           cache: npm
       # The tests sync thousands of small files, for which the drive of Windows is far too slow.
-      - if: runner.os == 'Windows'
-        run: |
+      - run: |
           "TEMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
           "TMP=$env:RUNNER_TEMP" >> $env:GITHUB_ENV
       - run: rustup toolchain install stable --profile minimal --component rustfmt --component clippy
@@ -38,10 +34,8 @@ jobs:
       - run: cargo clippy --all-targets --locked -p atrium-clothing -p atrium-looks -p atrium-outfits -p atrium-plugins -p atrium-settings -- -D warnings
       - run: npm test
       - run: npm run tauri -- build --debug --no-bundle --ci
-      - if: runner.os == 'Windows'
-        run: cargo build --release --locked -p atrium-outfits -p atrium-clothing -p atrium-looks -p atrium-settings
+      - run: cargo build --release --locked -p atrium-outfits -p atrium-clothing -p atrium-looks -p atrium-settings
       - uses: actions/upload-artifact@v7
-        if: runner.os == 'Windows'
         with:
           name: for-the-folder
           path: |
@@ -139,7 +133,7 @@ jobs:
           name: pictures
           path: pictures
           retention-days: 5
-  # Never part of a push. It runs beside the tests, so its files are there before those are done.
+  # Only with `game-folder`. It runs beside the tests, so its files are there before those are done.
   test-build:
     if: github.event_name == 'workflow_dispatch' && inputs.game-folder
     needs: engine

@@ -157,11 +157,13 @@ The frontend depends on native IPC. A browser tab on the Vite port alone has no 
 npm run build
 cargo fmt --all --check
 cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked
+cargo clippy --all-targets --locked -p atrium-clothing -p atrium-looks -p atrium-outfits -p atrium-plugins -p atrium-settings -- -D warnings
 npm test
 npm run tauri -- build --debug --no-bundle --ci
 ```
 
-GitHub keeps the Windows build of every push to `main` for five days. Open the run under **Actions** and download `atrium-windows`. It is a folder with Atrium and the programs of its own tools, so keep its files together.
+GitHub tests Atrium on Windows only, for a pull request or when somebody [starts a run](DEVELOPMENT.md#tests-and-builds-on-github). So run these commands yourself before you push. A run that was started keeps its Windows build for five days. Open it under **Actions** and download `atrium-windows`. It is a folder with Atrium and the programs of its own tools, so keep its files together.
 
 On macOS replace `--no-bundle` with `--bundles app` to create a local app. The Rust example named bridge is a test transport. UI tests run actions against separate temporary SQLite databases with a fresh process for each command. The application only uses Tauri IPC.
 

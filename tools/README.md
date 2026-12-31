@@ -16,7 +16,7 @@ Everything about bodies, skin and clothes is for adult NPCs only. Children are l
 ## Everything in one folder
 
 Atrium shows a tool as soon as its program is beside it. `together/pack.ps1` puts that folder together: Atrium, the four programs, `AtriumLooks.dll` and
-`AtriumSettings.dll`, and the licences. GitHub does it after each push to `main`, as the download `atrium-windows`.
+`AtriumSettings.dll`, and the licences. GitHub does it in [each run](../DEVELOPMENT.md#tests-and-builds-on-github), as the download `atrium-windows`.
 
 GitHub also starts that Atrium on Windows in a made-up world and works with each tool as a user does. The download `pictures` has what it saw.
 

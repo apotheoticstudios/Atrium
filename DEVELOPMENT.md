@@ -45,7 +45,27 @@ Record the commit, relevant files, behaviour, tradeoff and licence for each inve
 
 Codex owns shared schemas, dependencies, app entry points, CI and integration. Claude 1 owns crates/storage and crates/deploy. Claude 2 owns ui/features and ui/tests. Each Claude worker uses a separate local Git clone and runs its own checks. Codex integrates the reviewed files in the main checkout. Each contributor returns changed paths, tests run, failures and open decisions. Codex checks both changes together, runs the stage exit test and records the result before advancing. No pushes or publication during planning.
 
-After each completed phase, Codex reviews the diff, commits the phase changes and pushes to `origin/main`. Verify the commit on GitHub and report the checks. Keep credentials, local proposals, build output and unrelated edits out of the commit. If the remote branch has advanced, reconcile the changes before pushing. Never force-push.
+After each completed phase, Codex reviews the diff, commits the phase changes and pushes to `origin/main`. Then it starts a run, as below. Keep credentials, local proposals, build output and unrelated edits out of the commit. If the remote branch has advanced, reconcile the changes before pushing. Never force-push.
+
+### Tests and builds on GitHub
+
+A push starts nothing on GitHub. Run the [checks](README.md#checks-and-packaging) on your Mac before you push, as GitHub has no Mac job. When a task is finished and pushed, start the whole Windows run once:
+
+```sh
+gh workflow run phase1.yml --ref main
+```
+
+If a build goes into the VM, start this one instead. It is the same run, and also builds the two versions for a [spare copy of Skyrim](#real-game-folder):
+
+```sh
+gh workflow run phase1.yml --ref main -f game-folder=true
+```
+
+- Nobody waits for the result. Go on or end your session. Whoever sees a run that failed fixes it.
+- Only a build for the VM has to wait until `verify` has passed.
+- A change that only touches documents needs no run. `[skip ci]` in a commit is no longer needed.
+- A run takes the newest commit of `main` at its start. Runs never cancel each other, so that one is always tested and no build is lost.
+- Each of these runs has the download `atrium-windows`, for five days. A pull request starts its tests automatically, but has no such download.
 
 ## Stage 0 decisions
 
@@ -615,7 +635,7 @@ Deploying into Skyrim's own folder is built and switched off. Without the featur
 npm run tauri -- build --debug --no-bundle --features game-folder
 ```
 
-On GitHub, **Actions** > **Atrium desktop** > **Run workflow** builds it for Windows if you tick the box there. Its download is `atrium-only-for-tests-with-a-spare-copy-of-skyrim`, a folder with all tools. The one with `-optimized` at its end is a release build of the same, for measuring how fast Atrium is. It has no console. Both come from the job `test-build`, which runs beside the tests, so wait for `verify (windows-latest)` before you rely on them. A push never builds either of them. No page chooses Skyrim as the target yet, so call `chooseGame` in the console of the window: `__TAURI__.core.invoke('deployment', { request: { type: 'chooseGame' } })`.
+GitHub builds it for Windows in a run [with `game-folder`](#tests-and-builds-on-github). Its download is `atrium-only-for-tests-with-a-spare-copy-of-skyrim`, a folder with all tools. The one with `-optimized` at its end is a release build of the same, for measuring how fast Atrium is. It has no console. Both come from the job `test-build`, which runs beside the tests, so wait for `verify` before you rely on them. No page chooses Skyrim as the target yet, so call `chooseGame` in the console of the window: `__TAURI__.core.invoke('deployment', { request: { type: 'chooseGame' } })`.
 
 A deployment then also places plugins, INI files and, if the profile has its own, saves. A copy of such a profile has its own too, and starts without any. What was there before comes back after a purge. Settings are compared one by one and load orders by plugin, so changes that the game made go into the profile.
 
