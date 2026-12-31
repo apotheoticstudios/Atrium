@@ -858,7 +858,9 @@ test('a measured shape is on a plain dummy, which can be turned around', async (
     const hers = image(tile('Shape for 3BA', 'Mine'))
     // One without measures keeps its sign.
     expect(tile('Shape for 3BA', 'Other').querySelector('.figure')).not.toBeNull()
-    expect(document.querySelectorAll('.at-bench [aria-label^="Turn "]')).toHaveLength(1)
+    // Automatic shows the one that it picks.
+    expect(image(tile('Shape for 3BA', 'Automatic'))).toBe(hers)
+    expect(document.querySelectorAll('.at-bench [aria-label^="Turn "]')).toHaveLength(2)
     await go('Men')
     await until(() => image(tile('Shape for HIMBO', 'Mine')))
     expect(image(tile('Shape for HIMBO', 'Mine'))).not.toBe(hers)

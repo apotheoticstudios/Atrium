@@ -316,9 +316,6 @@ export function Outfits({
     ].map((one) => ({ ...one, mod: plan.mods[one.mesh] ?? null }))
   /** How many outfits a search can find. */
   const known = all.length + plan.without.length + (plan.noFiles?.length ?? 0)
-  const automatically = (value: string, about?: string): Tile => ({
-    ...{ value, name: 'Automatic', about, picture: <Sign icon="suggested" /> },
-  })
   /** One version of an outfit, with a picture of the mesh that BodySlide starts from. */
   const tileOf = (
     { mesh, sets, shapes }: Plan['choices'][number],
@@ -381,7 +378,8 @@ export function Outfits({
                   label: `Versions of ${name}`,
                   now: at === MIXED ? 'Mixed' : at! < 0 ? 'Automatic' : version(versions[at!]!),
                   all: [
-                    automatically('-1'),
+                    // It can be another one for each outfit, so there is no picture of it.
+                    { value: '-1', name: 'Automatic', picture: <Sign icon="suggested" /> },
                     ...versions.map((one, i) => tileOf(of[0]!, i, String(i), version(one))),
                   ],
                   chosen: (value) => value === String(at),
@@ -417,7 +415,13 @@ export function Outfits({
                   label: `Version of ${chosen}`,
                   now: own ? short(own) : `Automatic: ${short(automatic.name)}`,
                   all: [
-                    automatically(AUTOMATIC, short(automatic.name)),
+                    tileOf(
+                      one,
+                      sets.indexOf(automatic.name),
+                      AUTOMATIC,
+                      'Automatic',
+                      short(automatic.name),
+                    ),
                     ...sets.map((set, i) =>
                       tileOf(one, i, set, short(set), several ? from[set] : undefined),
                     ),
@@ -528,6 +532,15 @@ export function Outfits({
     const { [body]: _, ...others } = choice.presets
     choose({ ...choice, presets: preset ? { ...others, [body]: preset } : others })
   }
+  /** How a shape looks, for its tile. */
+  const seen = (now: Plan['builds'][number], name: string, man: boolean) => ({
+    picture: now.forms?.[name] ? (
+      <Picture of={shapeOf(now, name)} icon={man ? 'figure' : 'woman'} pictures={figures} />
+    ) : (
+      isSized(now) && <Figure size={now.sizes[name]} woman={!man} />
+    ),
+    turn: turnOf(figures, { of: shapeOf(now, name), name }),
+  })
   const first = (value: string, auto: { name: string; why: string | null }): Tile => ({
     value,
     name: 'Automatic',
@@ -738,21 +751,12 @@ export function Outfits({
                 all={[
                   {
                     ...first(AUTOMATIC, now.automatic),
-                    picture: isSized(now) && <Sign icon="suggested" />,
+                    ...seen(now, now.automatic.name, who.man),
                   },
                   ...shapes.map((name) => ({
                     value: name,
                     name,
-                    picture: now.forms?.[name] ? (
-                      <Picture
-                        of={shapeOf(now, name)}
-                        icon={who.man ? 'figure' : 'woman'}
-                        pictures={figures}
-                      />
-                    ) : (
-                      isSized(now) && <Figure size={now.sizes[name]} woman={!who.man} />
-                    ),
-                    turn: turnOf(figures, { of: shapeOf(now, name), name }),
+                    ...seen(now, name, who.man),
                     about:
                       [
                         now.sizes[name] !== undefined && sized(now.sizes[name], 'the default body'),

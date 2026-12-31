@@ -7572,6 +7572,31 @@ button.picture:hover {
 .stage > canvas:active {
   cursor: grabbing;
 }
+.stage > button {
+  display: grid;
+  place-items: center;
+  place-self: center end;
+  z-index: 1;
+  width: 32px;
+  height: 48px;
+  margin: 0 var(--space-2);
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: var(--sheet);
+  color: var(--ink);
+  cursor: pointer;
+}
+.stage > button:hover {
+  background: var(--hover);
+}
+.stage > button > svg {
+  fill: currentColor;
+}
+/* The one at the left. */
+.stage > canvas + button {
+  justify-self: start;
+  transform: scaleX(-1);
+}
 .stage > .picture {
   background: none;
   pointer-events: none;

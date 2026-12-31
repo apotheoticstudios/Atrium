@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Arrow } from '../icons'
 import { Tiles } from './Bench'
 import { Dialog } from './Dialog'
 import { Track } from './Downloads'
@@ -30,6 +31,7 @@ function Shown({
         <Canvas
           key={String(female)}
           name={state ? name : `${name} in 3D. The arrow keys turn it.`}
+          ready={state === ''}
           load={() => pictures.model!(of, female)}
           done={setState}
         />
@@ -54,8 +56,7 @@ function Shown({
         <p className="t-small muted" role="status">
           {state === undefined
             ? 'Getting it ready'
-            : state ||
-              'Drag it or use the arrow keys to turn it. Scroll or press + to come closer.'}
+            : state || 'Drag it or use the arrows to turn it. Scroll or press + to come closer.'}
         </p>
         <button className="at-btn t-strong" onClick={close}>
           Close
@@ -65,13 +66,17 @@ function Shown({
   )
 }
 
+/** What `turned` takes for this much of the way around. */
+const EIGHTH = 25 * Math.PI
 const CANNOT = 'This computer cannot show it in 3D, so there is only the picture.'
 function Canvas({
   name,
+  ready,
   load,
   done,
 }: {
   name: string
+  ready: boolean
   load: () => ReturnType<NonNullable<Pictures['model']>>
   /** Says why there is nothing to see, or nothing if all is well. */
   done: (why: string) => void
@@ -109,7 +114,13 @@ function Canvas({
       removeEventListener('resize', again)
     }
   }, [])
-  return (
+  // Not everybody can drag or use a keyboard. A press is an eighth of the way around.
+  const step = (name: string, x: number) => (
+    <button aria-label={name} onClick={() => look(turned(view.current, x, 0))}>
+      <Arrow />
+    </button>
+  )
+  const stage = (
     <canvas
       ref={canvas}
       tabIndex={0}
@@ -141,5 +152,12 @@ function Canvas({
         look(next())
       }}
     />
+  )
+  return (
+    <>
+      {stage}
+      {ready && step('Turn left', -EIGHTH)}
+      {ready && step('Turn right', EIGHTH)}
+    </>
   )
 }
