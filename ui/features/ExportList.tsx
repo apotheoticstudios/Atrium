@@ -29,6 +29,7 @@ export function ExportList({
   const [text, setText] = useState<string>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [tries, setTries] = useState(0)
   useEffect(() => {
     let wanted = true
     setText(undefined)
@@ -42,7 +43,7 @@ export function ExportList({
     return () => {
       wanted = false
     }
-  }, [desk, format])
+  }, [desk, format, tries])
   async function store() {
     setBusy(true)
     setError('')
@@ -84,14 +85,20 @@ export function ExportList({
           Close
         </button>
         {text && <Copy key={format} text={text} title="" className="at-btn t-strong" />}
-        <button
-          type="button"
-          className="at-btn t-strong primary"
-          disabled={busy || !text}
-          onClick={() => void store()}
-        >
-          Save as
-        </button>
+        {text === undefined && error ? (
+          <button className="at-btn t-strong primary" onClick={() => setTries((n) => n + 1)}>
+            Try again
+          </button>
+        ) : (
+          <button
+            type="button"
+            className="at-btn t-strong primary"
+            disabled={busy || !text}
+            onClick={() => void store()}
+          >
+            Save as
+          </button>
+        )}
       </footer>
     </Dialog>
   )

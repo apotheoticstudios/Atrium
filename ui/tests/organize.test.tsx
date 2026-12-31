@@ -199,10 +199,20 @@ test('names, notes and marks change for one mod or for several', async () => {
 
 test('the mod list can be read, copied and saved', async () => {
   await three()
-  await mount()
+  let locked = true
+  const ask = (async (type: 'listText', more: never) => {
+    if (type === 'listText' && locked) throw { code: 'IO', message: 'The library is locked.' }
+    return desk.ask(type, more)
+  }) as Desk['ask']
+  await mount({ desk: { ...desk, ask } })
   await visit('profiles')
   await press('Export')
   await wait(100)
+  expect(text('.at-export [role=alert]')).toBe('The library is locked.')
+  locked = false
+  await press('Try again')
+  await wait(100)
+  expect(document.querySelector('.at-export [role=alert]')).toBeNull()
   expect(text('.at-export pre')).toContain('1. Oak 1.0')
   await press('Table')
   await wait(100)

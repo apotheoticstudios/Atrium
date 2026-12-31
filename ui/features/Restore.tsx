@@ -111,8 +111,10 @@ export function Restore({
   const [change, setChange] = useState<{ event: number; is: Difference }>()
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
+  const [tries, setTries] = useState(0)
   const fail = (err: unknown) => setError(failure(err).message)
   useEffect(() => {
+    setError('')
     // shortcut: the last 1,000 changes, use `before` once somebody looks for older ones.
     void save()
       .then(() => desk.ask('events', { query: states(profile.id, 1000) }))
@@ -121,7 +123,7 @@ export function Restore({
         (all) => setEvents(all.filter((event) => event.details.action !== 'renamed' || event.note)),
         fail,
       )
-  }, [])
+  }, [tries])
   useEffect(() => {
     if (chosen === undefined) return
     let wanted = true
@@ -195,13 +197,19 @@ export function Restore({
         <button className="at-btn t-strong quiet cancel" disabled={busy} onClick={close}>
           Cancel
         </button>
-        <button
-          className="at-btn t-strong primary"
-          disabled={busy || !lines?.length}
-          onClick={() => void go()}
-        >
-          Restore
-        </button>
+        {error && !events ? (
+          <button className="at-btn t-strong primary" onClick={() => setTries((n) => n + 1)}>
+            Try again
+          </button>
+        ) : (
+          <button
+            className="at-btn t-strong primary"
+            disabled={busy || !lines?.length}
+            onClick={() => void go()}
+          >
+            Restore
+          </button>
+        )}
       </footer>
     </Dialog>
   )
