@@ -122,7 +122,7 @@ impl Body {
             let is = |what| matches!(&*about(what).to_lowercase(), "true" | "1");
             match (tag.name, tag.end) {
                 ("SliderSet" | "SliderSetAddOn", end) => {
-                    inside = !end && about("name") == set.name;
+                    inside = !end && tag.at == set.at;
                 }
                 ("Slider", false) if inside => {
                     // These leave a part out, or only change the texture.

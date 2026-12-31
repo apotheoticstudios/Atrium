@@ -5,6 +5,10 @@ pub struct Tag<'a> {
     pub name: &'a str,
     /// `</name>`
     pub end: bool,
+    /// Where it starts in the text.
+    pub at: usize,
+    /// From `<` to `>`.
+    pub whole: &'a str,
     attributes: &'a str,
     text: &'a str,
 }
@@ -21,6 +25,7 @@ pub fn tags(source: &str) -> impl Iterator<Item = Tag<'_>> {
             }
             let close = end_of_tag(rest)?;
             let inside = &rest[1..close];
+            let (at, whole) = (source.len() - rest.len(), &rest[..=close]);
             rest = &rest[close + 1..];
             if inside.starts_with(['?', '!']) {
                 continue;
@@ -34,6 +39,8 @@ pub fn tags(source: &str) -> impl Iterator<Item = Tag<'_>> {
             return Some(Tag {
                 name,
                 end,
+                at,
+                whole,
                 attributes,
                 text,
             });

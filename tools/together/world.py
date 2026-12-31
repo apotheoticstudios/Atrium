@@ -172,6 +172,7 @@ def quests(*scripts):
     return plugin(0, ['Skyrim.esm'], [record('QUST', 0x1000800 + n, text('EDID', f'{name}Quest'), field('VMAD', menus.attached(name))) for n, name in enumerate(scripts)])
 
 
+WORK = ['Work Shirt', 'Patched Tunic']
 KNIGHTS = [f'{a} {b}' for a in ('Red', 'Blue', 'Green') for b in ('Plate', 'Cloak', 'Gauntlets', 'Boots', 'Helmet')]
 RUNES = [('Oak', 'Body'), ('Wolf', 'Body'), ('Raven', 'Face'), ('Knot', 'Hands')]
 PAINT, SKIN = 'textures/actors/character/slavetats/', 'textures/OSkin/'
@@ -195,6 +196,9 @@ mods = [
     clothes('Guards of the Holds', [('Steel Guard Set', BODY, HEAVY, 2800, 300, 0, 0), ('Knight Set', BODY, HEAVY, 3100, 500, 0, 0)]),
     clothes('Noble Wardrobe', [('Velvet Coat', BODY, CLOTH, 0, 220, RICH, 0), ('Silk Dress', BODY, CLOTH, 0, 180, RICH, 1), ('Winter Cloak', CLOAK, CLOTH, 0, 40, 0, 0)]),
     clothes('Northern Workwear', [('Work Shirt', BODY, CLOTH, 0, 4, POOR, 0), ('Patched Tunic', BODY, CLOTH, 0, 3, POOR, 0)]),
+    # Two mods with the same names, one for women and one for men.
+    ('Workwear for 3BA', {TOOL + 'SliderSets/Workwear 3BA.osp': slider_sets('', [(name, mesh(name) + 'f', mesh(name)) for name in WORK]), **shapes(WORK)}),
+    ('Workwear for HIMBO', {TOOL + 'SliderSets/Workwear HIMBO.osp': slider_sets('', [(name, mesh(name), mesh(name)) for name in WORK])}),
     clothes('Wild Leathers', [(f'{name} Leather', BODY, LIGHT, 2000 + 50 * n, 60 + n, 0, 0) for n, name in enumerate(('Wolf', 'Bear', 'Elk', 'Fox', 'Raven', 'Boar', 'Goat', 'Lynx', 'Hawk'))]),
     ('Better Camera', {'MCM/Config/BetterCamera/config.json': menu('BetterCamera', [
         {'id': 'bEnabled:Main', 'text': 'Enabled', 'type': 'toggle', 'help': 'Turns the camera on.', 'valueOptions': {'sourceType': 'ModSettingBool'}},

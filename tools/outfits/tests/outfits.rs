@@ -1740,7 +1740,9 @@ fn says_how_much_slimmer_or_fuller_a_shape_is() {
     let robe = slider("Wide", "small=\"0\" big=\"0\"", &["Body"]);
     let robe = robe.replace("BodyWide", "BodyRobe");
     let robe = with(set("Robe 3BA", "meshes\\robe", "a"), &robe);
-    data.sets("3BA", &[with(body, &all.concat()), robe]);
+    // Another one with the name of the body, in the same file, says nothing about it.
+    let other = robe.replace("Robe 3BA", "CBBE 3BBB Body Amazing");
+    data.sets("3BA", &[with(body, &all.concat()), robe, other]);
     let shapes = data.0.join("CalienteTools/BodySlide/ShapeData/x");
     fs::create_dir_all(&shapes).unwrap();
     let nif = mesh::Mesh {
@@ -2854,7 +2856,7 @@ fn bodyslide_finds_the_preset_whatever_its_name_is() {
 fn reads_the_sets_in_the_order_of_bodyslide() {
     let data = Data::new("order");
     // Folders come before files, and capital letters do not count. BodySlide only sees the first
-    // of several with one name.
+    // of several with one name, so the others get another one.
     let of = |file: &str, name: &str, mesh: &str| {
         data.sets(file, &[set(name, &format!("meshes\\{mesh}"), "robe")]);
     };
@@ -2871,10 +2873,83 @@ fn reads_the_sets_in_the_order_of_bodyslide() {
     fs::rename(slides.join("backup.osp"), slides.join("backup")).unwrap();
 
     let (_, text, _) = data.build(&[], &[]);
-    let sets = ["CBBE 3BBB Body Amazing", "IRON 3BA", "Silk 3BA", "Wool 3BA"];
+    let sets = [
+        "CBBE 3BBB Body Amazing",
+        "IRON 3BA",
+        "Iron 3BA (2)",
+        "Silk 3BA",
+        "SILK 3BA (2)",
+        "silk 3BA (3)",
+        "Wool 3BA",
+    ];
     assert_eq!(data.chosen("3BA"), sets);
-    let twice = "BodySlide only sees the first:\n  Iron 3BA\n  SILK 3BA\n  silk 3BA\n";
-    assert!(text.contains(twice), "{text}");
+    assert!(!text.contains("BodySlide only sees the first"), "{text}");
+}
+
+#[test]
+fn sets_with_the_same_name_are_all_built() {
+    let data = Data::new("same_name");
+    let sets = [
+        set("Iron", "meshes\\iron", "robe"),
+        // This name is taken, and stays with its own set.
+        set("Iron (2)", "meshes\\iron2", "robe"),
+    ];
+    data.sets("a", &sets);
+    // The same once more is no other outfit.
+    data.sets("b", &sets[..1]);
+    // Two in one file, of which the second has a name that XML has to write in another way.
+    let more = ["meshes\\fur", "meshes\\late"].map(|path| set("Iron", path, "a &amp; b"));
+    data.sets("c", &more);
+    let slides = data.0.join("CalienteTools/BodySlide/SliderSets");
+    let old = fs::read_to_string(slides.join("c.osp")).unwrap();
+    let old = old
+        .replace(" version=\"1\"", "")
+        .replace("DataFolder", "SetFolder");
+    fs::write(slides.join("c.osp"), old).unwrap();
+    // Whatever names an add-on means the first one, and old letters cannot be copied.
+    let add_on = |path| {
+        let set = set("More", path, "robe").replace("SliderSet ", "SliderSetAddOn ");
+        let set = set.replace("</SliderSet>", "</SliderSetAddOn>");
+        set.replace(
+            "<DataFolder>",
+            "<BaseProject ProjectName=\"Iron\"/><DataFolder>",
+        )
+    };
+    data.sets("d", &[add_on("meshes\\d"), add_on("meshes\\e")]);
+    let letters = set("IRON", "meshes\\letters", "robe").replace(">x<", ">J\u{e4}<");
+    let letters = format!("<SliderSetInfo version=\"1\">{letters}</SliderSetInfo>");
+    let bytes: Vec<u8> = letters.chars().map(|c| c as u8).collect();
+    fs::write(slides.join("e.osp"), bytes).unwrap();
+    // Left from a build that was stopped.
+    let own = slides.join("Atrium build");
+    fs::create_dir_all(&own).unwrap();
+    fs::write(own.join("0.osp"), "left from before").unwrap();
+    data.sets("Atrium build/7", &[set("Iron (3)", "meshes\\old", "robe")]);
+
+    let (_, text) = data.run("plan", &["--json"]);
+    assert!(text.contains("\"twice\":[\"More\",\"IRON\"]"), "{text}");
+    let (_, text, _) = data.build(&[], &[]);
+    let chosen = [
+        "CBBE 3BBB Body Amazing",
+        "Iron",
+        "Iron (2)",
+        "Iron (3)",
+        "Iron (4)",
+        "More",
+    ];
+    let mut built = data.chosen("3BA");
+    built.sort();
+    assert_eq!(built, chosen, "{text}");
+    let seen = fs::read_to_string(data.0.with_file_name("renamed")).unwrap();
+    let of = |name: &str, path: &str| {
+        let set = set(name, path, "a &amp; b").replace("DataFolder", "SetFolder");
+        format!("<SliderSetInfo>\n{set}\n</SliderSetInfo>\n")
+    };
+    assert_eq!(seen.matches("<SliderSet ").count(), 2, "{seen}");
+    for (name, path) in [("Iron (3)", "meshes\\fur"), ("Iron (4)", "meshes\\late")] {
+        assert!(seen.contains(&of(name, path)), "{seen}");
+    }
+    assert!(!own.exists());
 }
 
 #[test]

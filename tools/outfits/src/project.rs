@@ -1,6 +1,7 @@
 //! What BodySlide finds in its folder: slider sets, their groups, presets and its own settings.
 use crate::nif;
 use crate::xml::{encode, tags};
+use std::collections::hash_map::Entry;
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{MAIN_SEPARATOR_STR, Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -9,6 +10,8 @@ use std::{fs, io, iter, thread};
 
 /// Our own file. It is never read as a source, or an old build would decide about the next one.
 const OWN_GROUPS: &str = "Atrium build.xml";
+/// A folder in `SliderSets` with sets under another name, see `Renamed`.
+const OWN_SETS: &str = "Atrium build";
 const SKYRIM_SE: &str = "<TargetGame>4</TargetGame>";
 const MARK: &str = "<!-- Written by Atrium for each build. Changes are lost. -->";
 
@@ -41,6 +44,10 @@ pub struct Set {
     moves: Vec<String>,
     /// The set that it takes more sliders from.
     base: Option<String>,
+    /// Where it starts in its file.
+    pub at: usize,
+    /// Another set has its name too, so BodySlide gets it under this one.
+    renamed: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -111,7 +118,8 @@ pub struct Project {
     pub folder: PathBuf,
     pub sets: Vec<Set>,
     pub presets: Vec<Preset>,
-    /// Names that several sets have. BodySlide only sees the first of them.
+    /// Names that several sets have. BodySlide only sees the first of them, and these cannot get
+    /// another one.
     pub twice: Vec<String>,
     /// Sets that cannot be named in a group file, because their file is not UTF-8, and those that
     /// would write outside of the output folder.
@@ -200,18 +208,27 @@ impl Project {
         zaps: &HashMap<String, u64>,
     ) -> io::Result<()> {
         let folder = self.folder.join("SliderSets");
-        let mut names = HashSet::new();
-        let mut add_ons = Vec::new();
-        let all = [files(&folder, "osp")?, files(&folder, "xml")?].concat();
+        let mut names = HashMap::new();
+        let (mut add_ons, mut others) = (Vec::new(), Vec::new());
+        let mut all = [files(&folder, "osp")?, files(&folder, "xml")?].concat();
+        // Left from a build that was stopped.
+        all.retain(|file| !file.starts_with(folder.join(OWN_SETS)));
         for sets in in_parallel(&all, |file| sets_in(file)) {
             for (mut set, is_add_on) in sets? {
                 if set.name.contains('\u{fffd}') || !stays_inside(&set.output) {
                     self.unreadable.push(set.name);
                     continue;
-                } else if !names.insert(set.name.to_lowercase()) {
-                    self.twice.push(set.name);
-                    continue;
                 }
+                match names.entry(set.name.to_lowercase()) {
+                    Entry::Vacant(new) => new.insert(set.print),
+                    Entry::Occupied(first) => {
+                        // Often it is the same file twice, from two versions of a mod.
+                        if *first.get() != set.print {
+                            others.push((set, is_add_on));
+                        }
+                        continue;
+                    }
+                };
                 set.groups = groups.get(&set.name).cloned().unwrap_or_default();
                 set.print = mix(set.print, &[&format!("{:?}", zaps.get(&set.name))]);
                 if is_add_on {
@@ -220,6 +237,22 @@ impl Project {
                     self.sets.push(set);
                 }
             }
+        }
+        let mut read = HashMap::new();
+        for (mut set, is_add_on) in others {
+            // Whatever names an add-on means the first one.
+            if is_add_on || alone(&set, &mut read)?.is_none() {
+                self.twice.push(set.name);
+                continue;
+            }
+            set.groups = groups.get(&set.name).cloned().unwrap_or_default();
+            let mut new = (2..).map(|n| format!("{} ({n})", set.name));
+            set.name = new
+                .find(|name| !names.contains_key(&name.to_lowercase()))
+                .unwrap_or_default();
+            names.insert(set.name.to_lowercase(), set.print);
+            set.renamed = true;
+            self.sets.push(set);
         }
         self.add_sources(&mut add_ons)?;
         // BodySlide builds an add-on together with its set if both make the same mesh.
@@ -452,6 +485,23 @@ impl Project {
         Ok(())
     }
 
+    /// BodySlide only reads the first of several sets with one name. So for the time of a build, the
+    /// others are in files of our own, each under the name that it has here.
+    pub fn rename<'a>(&self, sets: impl Iterator<Item = &'a Set>) -> io::Result<Renamed> {
+        let renamed = Renamed(self.folder.join("SliderSets").join(OWN_SETS));
+        // Left from a build that was stopped.
+        renamed.delete()?;
+        let mut read = HashMap::new();
+        for (at, set) in sets.filter(|set| set.renamed).enumerate() {
+            let Some(xml) = alone(set, &mut read)? else {
+                continue;
+            };
+            fs::create_dir_all(&renamed.0)?;
+            fs::write(renamed.0.join(format!("{at}.osp")), xml)?;
+        }
+        Ok(renamed)
+    }
+
     /// Lets `build` start BodySlide with the shape of a preset, by the file and the name in it. A
     /// file of our own, because BodySlide builds another shape and says nothing if it cannot find
     /// the preset: it cuts the spaces off its name, and is stricter with old and damaged files.
@@ -543,6 +593,50 @@ impl Project {
     }
 }
 
+/// They are gone after the build.
+pub struct Renamed(PathBuf);
+
+impl Renamed {
+    fn delete(&self) -> io::Result<()> {
+        match fs::remove_dir_all(&self.0) {
+            Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+            _ => Ok(()),
+        }
+    }
+}
+
+impl Drop for Renamed {
+    fn drop(&mut self) {
+        let _ = self.delete();
+    }
+}
+
+/// A file with only this set, under its name of now. `None` if its letters are not UTF-8, or if
+/// BodySlide does not read its file at all. `read` has the files of before, as many can be in one.
+fn alone(set: &Set, read: &mut HashMap<PathBuf, String>) -> io::Result<Option<String>> {
+    let all = match read.entry(set.path.clone()) {
+        Entry::Vacant(new) => new.insert(text(&set.path)?),
+        Entry::Occupied(old) => old.into_mut(),
+    };
+    // It says how the rest is written.
+    let head = tags(all).find(|tag| tag.name == "SliderSetInfo" && !tag.end);
+    let from = all.get(set.at..).unwrap_or_default();
+    let mut tags = tags(from);
+    let (Some(head), Some(start)) = (head, tags.next()) else {
+        return Ok(None);
+    };
+    let Some(end) = tags.find(|tag| tag.end && tag.name == start.name) else {
+        return Ok(None);
+    };
+    let (kind, inside) = (start.name, &from[start.whole.len()..end.at]);
+    let whole = format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n{MARK}\n{}\n<{kind} name=\"{}\">{inside}</{kind}>\n</SliderSetInfo>\n",
+        head.whole,
+        encode(&set.name)
+    );
+    Ok(Some(whole).filter(|whole| !whole.contains('\u{fffd}')))
+}
+
 /// BodySlide's files have the separators of Windows, or both.
 pub fn local(path: &str) -> String {
     path.replace(['\\', '/'], MAIN_SEPARATOR_STR)
@@ -611,6 +705,8 @@ fn sets_in(file: &Path) -> io::Result<Vec<(Set, bool)>> {
                     folders: Vec::new(),
                     moves: Vec::new(),
                     base: None,
+                    at: tag.at,
+                    renamed: false,
                 });
             }
             ("OutputPath", false) => folder = tag.text(),

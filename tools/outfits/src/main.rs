@@ -565,6 +565,7 @@ fn build<'a>(
         project.own_files()?;
         project.write_groups(work.iter().map(|(b, sets, _)| (b.group(), &sets[..])))?;
     }
+    let _renamed = project.rename(work.iter().flat_map(|(_, sets, _)| sets.iter().copied()))?;
     for mesh in old {
         state.delete(&mesh)?;
     }

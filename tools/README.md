@@ -36,7 +36,7 @@ cargo run -p atrium-outfits -- build <Data folder> <output folder>
 
 `plan` changes nothing. `build` writes one file into the Data folder,
 `CalienteTools\BodySlide\SliderGroups\Atrium build.xml`, and everything else into the output folder. It needs BodySlide 6.1 or newer.
-Only while BodySlide runs, there is a second one beside it, `CalienteTools\BodySlide\Atrium preset.xml`, with the chosen preset.
+Only while BodySlide runs, there is a second one beside it, `CalienteTools\BodySlide\Atrium preset.xml`, with the chosen preset, and if several sets have the same name, the folder `SliderSets\Atrium build`. BodySlide only reads the first of these, so the others are in there as `<name> (2)` and so on.
 It builds only what has changed since the last build in the same output folder. With that folder, `plan` says whether a build is needed.
 
 Nothing has to be chosen. The builder takes a body, a preset and one of the sets that make the same mesh by itself, and says what told it.

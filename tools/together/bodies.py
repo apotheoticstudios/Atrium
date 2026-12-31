@@ -135,7 +135,7 @@ def build():
     groups = (here / 'SliderGroups/Atrium build.xml').read_text('utf-8')
     group = re.search(rf'<Group name="{re.escape(given["-gbuild"])}">(.*?)</Group>', groups, re.S)[1]
     members, log = set(re.findall(r'<Member name="(.*?)"', group)), []
-    for project in sorted((here / 'SliderSets').glob('*.osp')):
+    for project in sorted((here / 'SliderSets').rglob('*.osp')):
         for own, inside in re.findall(r'<SliderSet name="(.*?)">(.*?)</SliderSet>', project.read_text('utf-8'), re.S):
             if own not in members:
                 continue
