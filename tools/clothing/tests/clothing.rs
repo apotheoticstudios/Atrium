@@ -4065,14 +4065,23 @@ fn whoever_leads_others_wears_the_best_of_it() {
     }
     let folder = Folder::new("clothing-leaders");
     folder.plugins(&[("Skyrim.esm", city().bytes()), ("A.esp", new.bytes())]);
+    // From this version on, some of a crowd wear something else.
+    spid(&folder, [7, 3, 0]);
     let rules = json!([{"name": "Bandits", "who": {"groups": ["Bandits"]}, "mods": ["*"], "kinds": ["heavy"]}]);
     let plan = run(&folder, "plan", Some(rules)).unwrap();
+    // Also what only some of them wear.
     let worn = |of: &str| -> BTreeSet<String> {
         let all = plan["npcs"].as_array().unwrap().iter();
         let all = all.filter(|one| one["name"].as_str().unwrap().starts_with(of));
-        all.map(|one| one["gets"]["name"].as_str().unwrap().into())
+        let all = all.flat_map(|one| {
+            let or = one["or"].as_array().into_iter().flatten();
+            or.chain([&one["gets"]])
+        });
+        all.map(|thing| thing["name"].as_str().unwrap().into())
             .collect()
     };
+    let mut all = plan["npcs"].as_array().unwrap().iter();
+    assert!(all.any(|one| one["or"].is_array()));
     let best = ["PlateG", "PlateH", "PlateI"].map(String::from);
     assert_eq!(worn("Bandit Chief"), best.into());
     for others in ["Thug", "Stablemaster", "Mischief"] {

@@ -186,4 +186,6 @@ export type Clothing = {
   people: People
   /** Where "Undo changes" takes these back to, if they changed since then. */
   people_before?: People | null
+  /** The lists that were saved before, the newest first, and when that was. */
+  earlier?: { at: number; rules: ClothingRules }[]
 }

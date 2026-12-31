@@ -5,6 +5,7 @@ use super::{Chosen, NAMES, Planner, by_chance, chance_id};
 use super::{has_a_hole, is_bare, looks, suits_person};
 use crate::combine::is_ours;
 use crate::fit::Fit;
+use crate::leaders;
 use crate::person::{Fits, Person};
 use crate::spid::{Share, What};
 use atrium_plugins::Id;
@@ -195,6 +196,13 @@ impl Planner<'_> {
                 suits.then(|| rule.fit(game, looks(game, person), thing))
             })
         };
+        // Another one for a leader is as good as the first.
+        let mut leaders: HashSet<Id> = HashSet::new();
+        let mut best: HashSet<Id> = HashSet::new();
+        for (person, own) in crowd.iter().filter(|(one, _)| leaders::is_one(rule, one)) {
+            leaders.insert(person.npc.id);
+            best.insert(own.thing);
+        }
         let mut outfits = Vec::new();
         for (at, (.., thing)) in things.into_iter().enumerate() {
             if at >= OUTFITS && !has_line.contains(&thing) {
@@ -206,6 +214,7 @@ impl Planner<'_> {
                 let is_new = person.wears(thing) == Some(false);
                 // Whoever has a cloak keeps one.
                 let is_new = is_new && (has_it || !rule.has_over(game, own.thing));
+                let is_new = is_new && (best.contains(&thing) || !leaders.contains(&person.npc.id));
                 // `None` is less than all others.
                 let fits = is_new.then(|| suits(person, thing)).flatten();
                 fits.is_some_and(|fits| suits(person, own.thing).is_none_or(|own| fits <= own))

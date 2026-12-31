@@ -61,6 +61,7 @@ import {
 import {
   apart,
   begin,
+  Earlier,
   Everybody,
   Kept,
   LastGame,
@@ -1300,6 +1301,29 @@ export function Clothing({
     const starts = STARTS.filter(
       ({ value, numbers }) => same(numbers, {}) || !same(startOf(value), {}),
     )
+    const isStart = (value: string, { women, men, others }: General) => {
+      const numbers = startOf(value)
+      return others && same(women, numbers) && same(men, numbers)
+    }
+    const earlier = (
+      <Earlier
+        all={is!.earlier ?? []}
+        now={[all, is!.saved]}
+        about={({ rules, general }) => {
+          const own = rules.filter(({ who }) => who.npcs).length
+          const groups = rules.length - own
+          return list([
+            ...(general
+              ? [starts.find(({ value }) => isStart(value, general))?.name ?? 'Your own sliders']
+              : []),
+            ...(groups ? [count(groups, 'group')] : []),
+            ...(own ? [people(own)] : []),
+          ])
+        }}
+        disabled={saving}
+        use={choose}
+      />
+    )
     const problems = plan?.problems ?? []
     const lacking = (['women', 'men'] as const)
       .flatMap((sex) =>
@@ -1327,6 +1351,7 @@ export function Clothing({
             change, and people with special clothes, such as quest characters, keep them.
           </p>
         )}
+        {zero && earlier}
         {lastGame()}
         {!zero && starts.length > 1 && (
           <Part
@@ -1336,10 +1361,7 @@ export function Clothing({
             <Tiles
               label="How people dress"
               all={starts}
-              chosen={(value) => {
-                const numbers = startOf(value)
-                return others && same(women, numbers) && same(men, numbers)
-              }}
+              chosen={(value) => isStart(value, { women, men, others })}
               disabled={saving}
               press={(value) =>
                 setGeneral({ women: startOf(value), men: startOf(value), others: true })
@@ -1445,6 +1467,7 @@ export function Clothing({
             )}
           </Part>
         )}
+        {!zero && earlier}
       </>
     )
   }

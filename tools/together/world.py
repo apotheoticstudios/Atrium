@@ -59,7 +59,8 @@ GAME = [('Fine Clothes', BODY, CLOTH, 0, 90, RICH, 0), ('Farm Clothes', BODY, CL
         ('Iron Armor', BODY, HEAVY, 2500, 125, 0, 0), ('Hide Armor', BODY, LIGHT, 2000, 50, 0, 0), ('Guard Armor', BODY, LIGHT, 2300, 75, 0, 0)]
 PEOPLE = [('JobJarlFaction', 'Jarl', 9, 'Fine Clothes', 1), ('JobHousecarlFaction', 'Housecarl', 9, 'Iron Armor', 1), ('JobInnkeeperFaction', 'Innkeeper', 15, 'Farm Clothes', 1),
           ('CollegeofWinterholdFaction', 'College Mage', 14, 'Mage Robes', 1), ('GuardDialogueFaction', 'Whiterun Guard', 90, 'Guard Armor', 0),
-          ('BanditFaction', 'Bandit', 90, 'Hide Armor', 0), ('JobFarmerFaction', 'Farmer', 40, 'Farm Clothes', 1), ('DockFaction', 'Argonian', 12, 'Farm Clothes', 1)]
+          ('BanditFaction', 'Bandit', 90, 'Hide Armor', 0), ('JobFarmerFaction', 'Farmer', 40, 'Farm Clothes', 1), ('DockFaction', 'Argonian', 12, 'Farm Clothes', 1),
+          ('BanditFaction', 'Bandit Chief', 6, 'Hide Armor', 0)]
 # Of those with farm clothes every second couple lives in the second one, and everybody else in the first.
 TOWNS = {0x2100: 'CrimeFactionWhiterun', 0x2101: 'CrimeFactionRift'}
 RACES = {'Child': 0x802, 'Argonian': 0x803}

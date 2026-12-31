@@ -7420,6 +7420,10 @@ button.picture:hover {
   width: 76px;
   height: 76px;
 }
+.at-pane .earlier > li {
+  grid-template-columns: 112px minmax(0, 1fr) auto;
+  min-height: 40px;
+}
 /* People as plain figures in one row, on one floor. */
 .at-pane .crowd {
   display: grid;

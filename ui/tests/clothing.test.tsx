@@ -706,6 +706,36 @@ test('it says who changes with the next save, and one person can get something e
   expect(sent.at(-1)!.turns).toBeUndefined()
 })
 
+test('a list that was saved before comes back with one press', async () => {
+  const list = (women: Record<string, number>) => ({
+    ...{ rules: [], clothes: {} },
+    general: { women, men: {}, others: true },
+  })
+  const guards = { name: 'Guards', who: { groups: ['Guards'] }, mods: ['*'], kinds: [] }
+  const saved = list({})
+  const earlier = [
+    { at: 3e12, rules: saved },
+    { at: 2e12, rules: { ...list({ fine: 40 }), rules: [guards] } },
+  ]
+  const asked: unknown[] = []
+  await made((rules) => {
+    asked.push(rules)
+    return { ...PLAN, saved, earlier }
+  })
+  await looked()
+  const all = () => [...document.querySelectorAll('.earlier li')].map((one) => one.textContent)
+  // The one that is saved now is no earlier one.
+  expect(all()).toHaveLength(1)
+  expect(all()[0]).toContain('Your own sliders and 1 group')
+  await press(document.querySelector('.earlier button')!.getAttribute('aria-label')!)
+  await looked()
+  expect(asked.at(-1)).toEqual(earlier[1]!.rules)
+  expect(all()).toEqual([])
+  await press('Undo changes')
+  await looked()
+  expect(asked.at(-1)).toEqual(saved)
+})
+
 test('a mod whose list has none of its clothes says what is missing', async () => {
   const idle = [
     { name: 'Coats_DISTR.ini', title: 'Coats for Farmers', needs: ['Warm Coats.esp'] },

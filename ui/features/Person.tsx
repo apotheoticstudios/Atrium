@@ -3,7 +3,7 @@ import type { Card, Person, Reason } from '../people'
 import { Arrow, type IconName } from '../icons'
 import { Find, Part } from './Bench'
 import { Track } from './Downloads'
-import { people, type Mirror, type Wardrobe } from './dress'
+import { people, same, type Mirror, type Wardrobe } from './dress'
 import { failure } from './failure'
 import { nameOf, Picture, type Pictures } from './Garments'
 import { hint } from './Hint'
@@ -40,6 +40,48 @@ export const Other = ({ name, n = 1, go }: { name: string; n?: number; go?: () =
     )}
   </div>
 )
+/** What was saved before. Atrium keeps it by itself. */
+export function Earlier<Rules>({
+  all,
+  now,
+  about,
+  disabled,
+  use,
+}: {
+  all: { at: number; rules: Rules }[]
+  /** What there is already. */
+  now: (Rules | null)[]
+  /** What is in one of them, in a few words. */
+  about: (rules: Rules) => string
+  disabled: boolean
+  use: (rules: Rules) => void
+}) {
+  const others = all.filter(({ rules }) => !now.some((one) => same(one, rules)))
+  if (!others.length) return null
+  return (
+    <Part
+      title="Earlier lists"
+      about="The last ten that you saved. Take one back and look at it. It counts once you save."
+    >
+      <ul className="at-facts earlier">
+        {others.map(({ at, rules }) => (
+          <li key={at}>
+            <span className="t-body">{moment(at)}</span>
+            <span className="t-small muted">{about(rules)}</span>
+            <button
+              className="at-btn t-small"
+              aria-label={`Take back the list of ${moment(at)}`}
+              disabled={disabled}
+              onClick={() => use(rules)}
+            >
+              Take back
+            </button>
+          </li>
+        ))}
+      </ul>
+    </Part>
+  )
+}
 /** What a tool for people did in the last game. */
 export const LastGame = ({
   played,
